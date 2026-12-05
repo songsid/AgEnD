@@ -17,7 +17,7 @@ import { agentStopText, hra } from "./hub-room-agent-strings.js";
 import { WorkBarView } from "/assets/chat-composer.js";
 import { RailFrame } from "/assets/side-rail.js";
 import { Icon } from "/assets/ui-icons.js";
-import { Empty } from "/assets/ui-states.js";
+import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { Menu } from "/assets/ui-menu.js";
 import { toast } from "/assets/ui-toast.js";
@@ -303,6 +303,8 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
   return out;
 }
 
+/** The Hub's answers that end this person's access to a room (hub-client.js codes), as against a read that failed. */
+const REFUSALS = new Set(["denied", "not-member", "revoked", "not-found"]);
 /**
  * One room's store: `subscribe(fn)` → unsubscribe; `detail()` (the room GET: room, me, members, settings), `messages()`
  * (the thread's), `raw()` (seam-1 messages), `loaded()`, `error()`, `closed()` (archived, or I am no longer in it), `room()`;
@@ -312,7 +314,9 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
 export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = {}) {
   const subs = new Set(), ids = new Map(), expanded = new Set();
   // M-3340: `pins` — my own pins in this group room (null: this Hub offers none, or not read yet); nobody else's, ever.
-  const st = { live: true, detail: null, messages: [], loaded: false, error: null, removed: false, more: false, view: [], pins: null };
+  // `error`: the room read's (a refusal, or a read that failed with nothing read yet); `pageError`: the message pages'. Kept
+  // apart (Prism on #4841): a page's outcome never writes over, or clears, what the room's read said.
+  const st = { live: true, detail: null, messages: [], loaded: false, error: null, pageError: null, removed: false, more: false, view: [], pins: null };
   let loadingOlder = false;
   // The room's committed order (Ridge: `sequence`, from the stored row): a waiting answer replaced in place, or an event that
   // arrives out of order, is drawn where the room has it. Rows without it (a direct chat, an older Hub) keep arrival order.
@@ -338,11 +342,21 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   // already, and no live change to the detail (room.changed: a 1:1 agent's presence; presence.changed) came after it was
   // asked: those are newer. Before any detail, the first answer applies whatever raced it.
   let detailEvent = 0, detailAsked = 0, detailApplied = 0;
+  // M-4169 (Prism on #4841): a re-read's definitive refusal (removed, or no longer let in) is an answer too, through the same
+  // order as a read: the newest one applied stands — a refusal clears nothing older than it, a later read clears it.
   const askDetail = () => {
     const req = ++detailAsked, since = detailEvent;
     return Promise.resolve().then(() => client.room(roomId)).catch(() => null).then((d) => ({ d,
       /** Applies it if it is still the newest: true when applied. */
-      take: () => { if (!st.live || !d?.ok || req <= detailApplied || (since !== detailEvent && st.detail)) return false; detailApplied = req; st.detail = d; return true; } }));
+      take: () => {
+        if (!st.live || req <= detailApplied) return false;
+        if (d?.ok) {
+          if (since !== detailEvent && st.detail) return false;
+          detailApplied = req; st.detail = d; st.error = null; return true;
+        }
+        if (!REFUSALS.has(d?.code)) return false;
+        detailApplied = req; st.error = d.code; return true;
+      } }));
   };
   const rowAt = new Map();
   const live = (m) => { if (m && typeof m.id === "string") rowAt.set(m.id, ++liveTick); upsert(m); };
@@ -371,17 +385,19 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     const row = pageRow(m, since, i >= 0 ? st.messages[i] : undefined);
     if (i >= 0) st.messages[i] = row; else st.messages.push(row);
   };
-  const readDetail = async () => { const a = await askDetail(); if (!st.live) return; if (a.d?.ok) a.take(); else if (!st.detail) st.error = a.d?.code || "failed"; };
+  /** A room read's outcome, through the order fence; a read that failed (not a refusal) is said only while nothing is read. */
+  const takeDetail = (a) => { if (!a.take() && !a.d?.ok && !st.detail && !REFUSALS.has(st.error)) st.error = a.d?.code || "failed"; };
+  const readDetail = async () => { const a = await askDetail(); if (!st.live) return; takeDetail(a); };
   async function refresh() {
     const since = liveTick;
     const [asked, page] = await Promise.all([askDetail(), client.roomMessages(roomId, { limit: 50 })]);
     if (!st.live) return;
     const d = asked.d || { ok: false };
-    if (d.ok) asked.take(); else st.error = d.code || "failed";
-    if (page.ok) { for (const m of page.messages || []) fromPage(m, since); st.more = page.more === true; st.loaded = true; if (d.ok) st.error = null; }
+    takeDetail(asked);
+    if (page.ok) { for (const m of page.messages || []) fromPage(m, since); st.more = page.more === true; st.loaded = true; st.pageError = null; }
     else if (d.ok && d.room?.kind === "direct" && d.room.state === "closed" && d.room.archived && page.status === 403 && page.code === "revoked") {
-      st.messages = []; st.more = false; st.loaded = true; st.error = null;
-    } else st.error = page.code || "failed";
+      st.messages = []; st.more = false; st.loaded = true; st.pageError = null;
+    } else st.pageError = page.code || "failed";
     changed();
     if (st.loaded && catchAfterLoad) { catchAfterLoad = false; void catchUp(); }
     void readPins();
@@ -503,7 +519,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   void refresh();
   return {
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
-    detail: () => st.detail, raw: () => st.messages, messages: () => st.view, loaded: () => st.loaded, error: () => st.error,
+    detail: () => st.detail, raw: () => st.messages, messages: () => st.view, loaded: () => st.loaded, error: () => st.error || st.pageError, readError: () => st.error,
     closed: closedNow, removed: () => st.removed, more: () => st.more,
     room: () => ({ ...(st.detail?.room || {}), ownerName: "" }),
     // M-3125: this store carries files (pageCarriesFiles reads the mark), sent as the post's `files`.
@@ -603,27 +619,48 @@ function useRailWide() {
   useEffect(() => { if (!q) return undefined; const on = () => setWide(!!q.matches); q.addEventListener?.("change", on); return () => q.removeEventListener?.("change", on); }, []);
   return wide;
 }
-/** dev-claude2's members panel (hub-room-members.js), when this Hub serves it; otherwise the rail stays closed. */
+/**
+ * dev-claude2's members panel (hub-room-members.js), when this Hub serves it; otherwise the rail stays closed. M-4169: kept
+ * once loaded, so the next room draws it in its first frame: null while it loads, false when this Hub serves none (a failed
+ * load is tried again by the next room).
+ */
+let membersPanel = null, membersLoading = null;
+const loadMembersPanel = () => (membersLoading ??= import("./hub-room-members.js").then(
+  (m) => (membersPanel = typeof m.RoomMembersPanel === "function" ? m.RoomMembersPanel : false),
+  () => { membersLoading = null; return false; }));
 function useMembersPanel() {
-  const [Panel, setPanel] = useState(null);
-  useEffect(() => { let live = true; import("./hub-room-members.js").then((m) => { if (live && typeof m.RoomMembersPanel === "function") setPanel(() => m.RoomMembersPanel); }, () => {}); return () => { live = false; }; }, []);
+  const [Panel, setPanel] = useState(() => membersPanel);
+  useEffect(() => { if (membersPanel !== null) return undefined; let live = true; loadMembersPanel().then((C) => { if (live) setPanel(() => C); }); return () => { live = false; }; }, []);
   return Panel;
 }
+/**
+ * M-4169: a room switch draws the room's final frame at once, as the Fleet chat keeps its frame when another agent's chat
+ * opens: the members rail's place (shown or hidden as this device last chose — the one-to-one chat's context rail's
+ * choice: one right-hand panel), the header's members button and ⋯, and the box in its full shape are there from the
+ * first render, held until this visit's read answers. Nothing of an earlier visit is shown: the members, the box's words
+ * and files come from this visit's read; the purpose card from the list's row as it is now (its purpose, my own role in
+ * the room) until that read answers.
+ */
+const RAIL_KEY = "agend_hub_context";
+const roomRailOpen = () => { try { return localStorage.getItem(RAIL_KEY) !== "0"; } catch { return true; } };
+const setRoomRailPref = (open) => { try { localStorage.setItem(RAIL_KEY, open ? "1" : "0"); } catch { /* not remembered */ } };
 
 /**
  * A room of a Hub with rooms (spec §3–§5): its header (a square avatar, its name, "3 人 · 12 個 Agent · 房間助理"), the
  * Fleet chat's thread (panel-hub.js's HubThread, given as `Thread`: the thread wiring is one), the room's composer, and
  * the members panel on the right. `client`: the Hub client; `me`: { id } from the session.
  */
-export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", rooms = [], openRoom = () => {}, openDirect = null, goList = () => {}, onLeft = () => {}, onMe = () => {}, pinsOn = false, onRead = () => {},
+export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", scope = "", rooms = [], openRoom = () => {}, openDirect = null, goList = () => {}, onLeft = () => {}, onMe = () => {}, pinsOn = false, onRead = () => {},
   view = "chat", onView = () => {}, officeHref = (v) => v }) {
-  const store = useMemo(() => createRoomStore(roomId, { client, meId, pinsOn }), [roomId]);
+  // M-4169 (Prism on #4841): another sign-in on this page is another store — a read in flight for the last one lands nowhere.
+  const store = useMemo(() => createRoomStore(roomId, { client, meId, pinsOn }), [roomId, scope]);
   const [pinsOpen, setPinsOpen] = useState(false);
   useEffect(() => () => store.stop(), [store]);
   const [, tick] = useState(0);
   // The first read may land before this subscribes: read once more on subscribing.
   useEffect(() => { const off = store.subscribe(() => tick((n) => n + 1)); tick((n) => n + 1); return off; }, [store]);
-  const [reply, setReply] = useState(null), [rail, setRail] = useState(true), [sheet, setSheet] = useState(false);
+  const [reply, setReply] = useState(null), [rail, setRailState] = useState(roomRailOpen), [sheet, setSheet] = useState(false);
+  const setRail = (open) => { setRailState(open); setRoomRailPref(open); };
   // M-3125: the room's pending files, as in a 1:1 chat (hub-attachments.js): Attach left of the box, chips inside it.
   // The ref moves with every set, not on the next render: uploadChosen reads it between its own sets (as panel-hub.js does).
   const [files, setFilesState] = useState([]), filesRef = useRef([]), alive = useRef(true), [fileMsg, setFileMsg] = useState("");
@@ -665,13 +702,26 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     setLeaveError("");
     const m = await import("./hub-room-settings.js").catch(() => null);
     if (typeof m?.leaveRoom !== "function") return;
-    const r = await m.leaveRoom(client, roomId, store.detail()?.me?.id || meId);
+    const id = store.detail()?.me?.id || meId;
+    if (!id) return;                      // M-4169: not before this visit's own read names me (the menu holds it disabled)
+    const r = await m.leaveRoom(client, roomId, id);
     if (r.ok) onLeft(); else setLeaveError(r.text);
   };
-  const detail = store.detail(), room = detail?.room || listed || {}, group = room.kind === "group";
+  // M-4169: this visit's read, and nothing else; until it answers the list's row names the room and the page holds its
+  // frame (`waiting`). Removed from the room, or refused it: none of the read is shown and the box is closed.
+  const read = store.detail();
+  const gone = store.removed() || REFUSALS.has(store.error());
+  const detail = gone ? null : read;
+  // A read that failed (not a refusal) keeps the frame held, with the retry (Prism on #4841): never an open box unread.
+  const waiting = !read && !gone && !store.closed();
+  const readFailed = waiting && !!store.readError();
+  const closed = gone || store.closed();
+  const room = detail?.room || listed || {}, group = room.kind === "group";
+  // The purpose card: this visit's read; while it is out, the list's row as it is now (its purpose and my own role there).
+  const card = detail ? { purpose: detail.room?.purpose, role: detail.me?.role } : waiting && listed?.kind === "group" ? { purpose: listed.purpose, role: listed.role } : null;
   // M-4052 (Sentinel's M-4048 #6): the owner paused (or froze) this shared agent. The chat stays readable; it says so
   // where a question would go — never "ask your first question" — and the box is back once sharing resumes.
-  const sharePaused = !store.closed() && room.kind === "direct" && (room.exposureState === "paused" || room.exposureState === "frozen");
+  const sharePaused = !closed && room.kind === "direct" && (room.exposureState === "paused" || room.exposureState === "frozen");
   const pausedNote = room.exposureState === "frozen" ? hc("frozen", String(room.name || "")) : t("hubSharing.pausedChat", String(room.name || ""));
   // M-3533 R1 (design §2.1): the room's office, a tab beside Chat while a manager has it on (and this Hub serves it).
   const officeOn = group && client.roomOfficeV1 === true && detail?.settings?.office?.enabled === true;
@@ -694,7 +744,8 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
   // ids are per room, so the id is kept under this room's id).
   useEffect(() => { const id = detail && detail.me && detail.me.id; if (id) onMe(roomId, id); }, [detail && detail.me && detail.me.id]);
   // M-3125: Attach only where this page and this room carry files and the room is open; chosen files ride the next send.
-  const takesFiles = pageCarriesFiles(client, store) && roomTakesFiles(room) && !store.closed();
+  // M-4169: the room's files from this visit's read; while it is out, Attach's place is held (disabled) where the Hub takes files.
+  const pageFiles = pageCarriesFiles(client, store), takesFiles = pageFiles && roomTakesFiles(detail?.room) && !closed;
   // M-3311: `left` (what still fits) and `notice` serve a paste and a drop as the Fleet chat's (hub-attachments.js pasteToAttach).
   const attach = takesFiles ? { title: hf("attach"), left: () => MAX_FILES - filesRef.current.length, notice: (text) => { if (alive.current) toast(text); },
     onFiles: async (list) => {
@@ -702,10 +753,10 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
       const refused = await uploadChosen(client, room.id || roomId, list, { current: () => filesRef.current, set: setFiles, alive: () => alive.current });
       if (alive.current && refused.length) setFileMsg(refused.join(" "));
       return refused;
-    } } : null;
+    } } : waiting && pageFiles ? { title: hf("attach"), disabled: true, onFiles: () => [] } : null;
   // M-3311 (1): a file dragged onto the conversation is attached, as in the Fleet chat.
   const mainRef = useRef(null);
-  useFileDrop(mainRef, inOffice ? null : attach);
+  useFileDrop(mainRef, inOffice || !takesFiles ? null : attach);
   // M-3311 (3): a long paste's chip — 「改為文字」 puts its text back into the box (the Fleet chat's), and the chip goes.
   const asText = (key) => { const f = filesRef.current.find((x) => x.key === key); if (!f) return; setFiles(filesRef.current.filter((x) => x.key !== key)); putBackText(input.current, f.text); input.current?.focus(); };
   const pending = files.length || fileMsg ? html`<${PendingFiles} files=${files} onAsText=${asText} onRemove=${(key) => setFiles(filesRef.current.filter((f) => f.key !== key))}
@@ -837,9 +888,10 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     narrow && inOffice ? { key: "officeMore", label: hroom("officeOptions"), icon: "settings", onSelect: () => setOfficeMore(true) } : null,
     group && detail?.me?.role === "member" && detail?.settings?.membersCanAddOwnAgents === true && room.archived !== true && typeof client.roomOwnAgentCandidates === "function" ? { key: "ownAgents", label: roomSettingsText("addOwnAgents"), icon: "plus", onSelect: openOwnAgents } : null,
     group && detail?.me?.role === "manager" ? { key: "settings", label: hroom("roomSettings"), icon: "settings", onSelect: openSettings } : null,
-    group && detail?.me ? { key: "leave", label: hroom("leaveRoom"), icon: "close", onSelect: () => { void leave(); } } : null,
+    group && detail?.me ? { key: "leave", label: hroom("leaveRoom"), icon: "close", disabled: !read?.me?.id, onSelect: () => { void leave(); } } : null,
     pinCount ? { key: "pins", label: `${t("chat.pinsTitle")} · ${pinCount}`, icon: "pin", onSelect: () => setPinsOpen(true) } : null,
-    !narrow && detail?.me ? { key: "fullWidth", checkbox: true, checked: fullWidth, label: t("chat.fullWidth"), onSelect: () => { setHubChatWide(!fullWidth); setFullWidth(!fullWidth); } } : null,
+    // M-4169: while the room's read is out too, so ⋯ is in the header from the first frame (held until the read).
+    !narrow && (detail?.me || waiting) ? { key: "fullWidth", checkbox: true, checked: fullWidth, label: t("chat.fullWidth"), onSelect: () => { setHubChatWide(!fullWidth); setFullWidth(!fullWidth); } } : null,
     // M-3311 (4): a phone's header is one row (back, the room, members, ⋯) as the Fleet chat's — its text size and Notify
     // move into ⋯ there (hub-chat.css hides the two buttons at the same width).
     ...(narrow ? [
@@ -852,7 +904,8 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
   const line2 = narrow && inOffice ? hroom("tabOffice") : group ? `${countsLine(room.people, room.agents)}${hasAssistant ? ` · ${hroom("roomAssistant")}` : ""}`
     : room.assistant ? hroom("providedByHub") : room.agent?.answerOnly ? hp("answerOnlyAsker") : String(room.agent?.owner?.name || "");
   // M-3591: the panel takes the members rail's place while it shows a page (the members button brings the rail back).
-  const showRail = wide && rail && Panel && group && detail && !(panelOpen && !inOffice);
+  // M-4169: its place is kept while the panel or the room's read is on the way (no frame without it, then with it).
+  const showRail = wide && rail && Panel !== false && group && !gone && !(panelOpen && !inOffice);
   // The Fleet chat's working bar (Lumen): 「Notes 正在處理」, or 「2 個 Agent 正在處理」 — the answer row only when it arrives.
   // Who: this room's answers being worked on; the words: workingLine() (#3857), the one place that says it.
   const working = workingLine({ members: store.workers().map((w) => ({ ...w, presence: "working" })) });
@@ -888,7 +941,7 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     <${LightboxHost} />
     ${pinsOpen ? html`<${RoomPinsDialog} pins=${store.pins()} onClose=${() => setPinsOpen(false)} onJump=${(p) => void showPin(p)} onUnpin=${(p) => void togglePin(p.messageId)} />` : null}
     <section class="hub-chat-main" ref=${mainRef}>
-      ${attach && !inOffice ? html`<${DropOverlay} />` : null}
+      ${takesFiles && !inOffice ? html`<${DropOverlay} />` : null}
       <header class=${`hub-chat-head${room.agent?.answerOnly?" hub-answer-only-head":""}`} data-trust="panel-content">
         ${/* Lumen (spec §2): on a phone the header starts with the Fleet chat's back to the list. */ ""}
         <a class="icon-btn hub-back only-narrow" href=${inOffice ? officeHref("chat") : "/ui/hub"} aria-label=${t("hub.back")} title=${t("hub.back")}
@@ -902,14 +955,14 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
           return html`<a key=${v} class=${`seg-item${on ? " active" : ""}`} href=${officeHref(v)} aria-current=${on ? "page" : undefined} data-label=${label}
             onClick=${(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button > 0) return; e.preventDefault(); onView(v); }}>${label}</a>`; })}</nav>` : null}
         <span class="hub-head-tools"><${RoomPinsButton} count=${pinCount} onOpen=${() => setPinsOpen(true)} /><${TextSizeButton} /><${InstallAppButton} /><${HubNotifyToggle} /></span>
-        ${group && Panel ? html`<button type="button" class="icon-btn hub-room-rail-toggle" aria-pressed=${(wide ? showRail : sheet) ? "true" : "false"} title=${hroom("members")} aria-label=${hroom("members")}
+        ${group && Panel !== false ? html`<button type="button" class="icon-btn hub-room-rail-toggle" disabled=${waiting} aria-pressed=${(wide ? showRail : sheet) ? "true" : "false"} title=${hroom("members")} aria-label=${hroom("members")}
           onClick=${() => { if (!wide) { setSheet(true); return; } if (panelOpen && !inOffice) { closePanel(); setRail(true); return; } setRail(!rail); }}><${Icon} name="team" size=${18} /></button>` : null}
-        ${menuItems.length ? html`<${Menu} cls="hub-room-menu" label=${hroom("menu")} fit=${true} ownerKey=${roomId} items=${menuItems} />` : null}
+        ${menuItems.length ? html`<${Menu} cls="hub-room-menu" label=${hroom("menu")} fit=${true} ownerKey=${roomId} items=${menuItems} disabled=${waiting} />` : null}
       </header>
       ${inOffice ? html`<${RoomOffice} key=${roomId} client=${client} roomId=${roomId} members=${detail?.members || []}
         onMention=${(m) => { mentionNext.current = m; onView("chat"); }} onOpenChat=${chatWith} more=${officeMore} onMore=${setOfficeMore} />` : null}
-      ${!inOffice && group && typeof room.purpose === "string" ? html`<${RoomPurposeCard} initial=${firstCharacter(title || "?") || "?"} purpose=${room.purpose}
-        onEdit=${detail?.me?.role === "manager" && client.roomPurposeV1 === true ? openSettings : undefined} />` : null}
+      ${!inOffice && group && typeof card?.purpose === "string" ? html`<${RoomPurposeCard} initial=${firstCharacter(title || "?") || "?"} purpose=${card.purpose}
+        held=${!detail} onEdit=${card.role === "manager" && client.roomPurposeV1 === true ? (detail ? openSettings : () => {}) : undefined} />` : null}
       ${leaveError ? html`<p class="err hub-room-leave-err" role="alert">${leaveError}</p>` : null}
       ${room.closureReason === "owner-stopped-sharing" ? html`<p class="note" role="status">${hroom("noAnswerStopped", room.ownerName || room.agent?.owner?.name || "")}</p>` : null}
       ${inOffice ? null : html`<${Thread} store=${store} name=${title} panelKey=${panelKey} threadRef=${threadRef} extra=${extra}
@@ -923,14 +976,16 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
         ${room.kind === "direct" ? (status ? html`<${DirectStatusBar} statusOf=${statusOf} />` : null)
           : working ? html`<${WorkBarView} kind="working" label=${working.text} elapsed="" elapsedTitle="" />` : null}
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
-        <${RoomComposer} store=${sendStore} detail=${detail} reply=${reply} onReply=${setReply} closed=${store.closed()} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
+        ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
+        ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
+        <${RoomComposer} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} reply=${reply} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
           attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready")} />
       </div></div>`}
     </section>
     ${/* M-3591: the office has no thread, so no page panel beside it (leaving for the office closes it). */ ""}
     ${inOffice ? null : html`<${PreviewPanel} name=${panelKey} split=${split} msgs=${() => store.messages()} subscribe=${(fn) => store.subscribe(() => fn(panelKey, "msgs"))}
       keyOf=${msgKey} reveal=${(k) => threadRef.current && threadRef.current.reveal(k)} download=${downloadHtml} allow=${(commit) => setHubPreviewOptIn(true, commit)} />`}
-    ${showRail ? html`<${RailFrame} trust="hub-context" label=${hroom("members")} title=${hroom("members")} closeLabel=${hroom("cancel")} onClose=${() => setRail(false)}>${panel}</${RailFrame}>` : null}
+    ${showRail ? html`<${RailFrame} trust="hub-context" label=${hroom("members")} title=${hroom("members")} closeLabel=${hroom("cancel")} onClose=${() => setRail(false)}>${panel || html`<${Skeleton} variant="rows" lines=${4} />`}</${RailFrame}>` : null}
     ${!wide && sheet && panel && group ? html`<${Dialog} title=${hroom("members")} label=${hroom("members")} onClose=${() => setSheet(false)}><div class="hub-rail-sheet">${panel}</div></${Dialog}>` : null}
     ${ownAgents && detail ? html`<${ownAgents} key=${roomId} client=${client} roomId=${roomId} detail=${detail} onClose=${() => setOwnAgents(null)} onChanged=${() => { void store.refresh(); }} />` : null}
     ${settings && detail ? html`<${settings} client=${client} roomId=${roomId} detail=${detail} assistant=${hasAssistant}

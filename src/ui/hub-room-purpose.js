@@ -23,13 +23,14 @@ export function RoomPurposeHeader({purpose="",onEdit}){
  * page uses for its identity card (`.chat-card` with `.id-card.card-c`): the room's square picture, "Purpose" and the text
  * beside it, wrapping as it needs; a manager has Edit at its right. No purpose: a manager sees the card with "Add a purpose";
  * a member sees no card. The same card on a phone, where the purpose was only in the members sheet before.
+ * M-4169: `held` — drawn from the list's row while the room's read is out: Edit is in its place, disabled.
  */
-export function RoomPurposeCard({initial="?",purpose="",onEdit}){
+export function RoomPurposeCard({initial="?",purpose="",onEdit,held=false}){
  if(!purpose&&!onEdit)return null;
  return html`<div class="chat-card open hub-room-card" data-trust="panel-content"><section class="id-card card-c" aria-label=${rp("title")}><div class="id-row">
   <span class="av av-square hub-room-card-av" aria-hidden="true"><span class="av-text">${initial}</span></span>
   <div class="id-text"><p class="id-tagline">${rp("title")}</p>${purpose?html`<p class="id-bio">${purpose}</p>`:null}</div>
   ${/* The card's one action is the same button with or without a purpose: Edit, or Add a purpose (Lumen, #4349). */ ""}
-  ${onEdit?html`<button type="button" class=${`btn btn-sm hub-room-card-edit${purpose?"":" hub-room-card-add"}`} onClick=${onEdit}>${purpose?rp("edit"):rp("add")}</button>`:null}
+  ${onEdit?html`<button type="button" class=${`btn btn-sm hub-room-card-edit${purpose?"":" hub-room-card-add"}`} disabled=${held} onClick=${onEdit}>${purpose?rp("edit"):rp("add")}</button>`:null}
  </div></section></div>`;
 }
