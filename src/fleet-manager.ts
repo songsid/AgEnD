@@ -8896,7 +8896,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       } catch (error) {
         const failure = nativeDecisionFailure(error), card = read();
         if (failure === "changed" && card?.ticket.state === "pending") { text = t(proposal ? "contactProposal.expired" : "contactCard.changed"); repost = !proposal; }
-        else if (failure === "updating" && card?.ticket.state === "pending") text = t("contactHeld.updating");
+        // The click consumed this card's buttons; a fresh card is posted right after, so "press it again" has buttons to press
+        // (leader 12-05, Prism #4834). A proposal card is never posted again: it points to the web instead.
+        else if (failure === "updating" && card?.ticket.state === "pending") { text = t(proposal ? "contactHeld.failed" : "contactHeld.updating"); repost = !proposal; }
         else if (failure === "failed" && card?.ticket.state === "pending") text = t("contactHeld.failed");
         else text = nativeContactOutcome(card, { decided: false });
         this.logger.info({ ticket: id, code: (error as Error)?.message }, "A native contact card's decision did not apply");
