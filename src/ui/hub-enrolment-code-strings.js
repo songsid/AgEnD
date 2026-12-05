@@ -23,8 +23,8 @@ register("enrolmentCode", {
   "zh-TW": {
     create: "建立加入碼", expires: "有效到", hour: "1 小時後", today: "今天結束", week: "7 天後",
     max: "最多幾台", scope: "誰可以用", directory: "組織目錄中的任何人", group: "一個 AD 群組",
-    more: "更多", perPerson: "每人最多幾台", groupLabel: "AD 群組", dn: "群組完整名稱（DN）",
-    resolve: "查找群組", useDn: "使用群組完整名稱（DN）", choose: "請先選擇 AD 群組，再建立加入碼。", resolved: "已選擇群組：{0}",
+    more: "更多", perPerson: "每人最多幾台", groupLabel: "AD 群組", dn: "群組的辨別名稱（DN）",
+    resolve: "查找群組", useDn: "使用群組的辨別名稱", choose: "請先選擇 AD 群組，再建立加入碼。", resolved: "已選擇群組：{0}",
     scopeFailed: "無法確認這個群組，請重新選擇。", remove: "改選群組", cancel: "取消",
     lead: "仍須以組織帳號登入。加入碼只允許連接 Fleet，不會授予 Agent 提問或分享權限。",
     handoff: "在 AgEnD「設定 → Hub」輸入 {0} 和這組碼。", used: "已連接 {0} / {1}", pending: "{0} 台正在連接",

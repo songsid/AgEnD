@@ -43,7 +43,7 @@ describe("Administration leads with existing group and individual connection con
  });
  it("off: step 1 not done, step 3 off with its reason, no invitation, no link; enabling uses the existing revision and CSRF",async()=>{
   const f=await fixture({enabled:false});await until(()=>f.p.root.querySelector('li[data-step="1"] input[role="switch"]'));
-  expect(f.p.root.querySelector('li[data-step="3"] button').disabled).toBe(true);expect(f.p.root.textContent).toContain("Finish steps 1 and 2 first.");
+  expect(f.p.root.querySelector('li[data-step="3"] button').disabled).toBe(true);expect(f.p.root.querySelector("#hubJoinStep3Off").textContent).toBe("Paused while step 1 is off: no one can connect a Fleet with an organization account, and join codes don't work.");
   expect(f.p.root.querySelector(".hub-admin-individual")).toBeNull();expect(f.p.root.querySelector(".hub-join-advanced")).toBeNull();
   const input=f.p.root.querySelector('li[data-step="1"] input[role="switch"]');input.checked=true;fire(input,"change");await settle(15);
   const write=f.calls.find(x=>x.init.method==="PUT");expect(JSON.parse(write.init.body)).toEqual({enabled:true,expectedRevision:4});expect(write.init.headers["X-AgEnD-Hub-CSRF"]).toBe("exact-csrf");expect(f.copy).not.toHaveBeenCalled();

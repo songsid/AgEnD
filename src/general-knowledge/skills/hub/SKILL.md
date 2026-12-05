@@ -232,6 +232,11 @@ connected, the same card is also on the administrator's welcome page. Three step
 what the Hub has saved.
 
 1. **Let members connect Fleets with their organization account** — turn on **Allow organization-account Fleet connections**.
+   Turning it off asks first: connection requests still in progress end, and join codes stop working until it is back
+   on (**Turn off** / **Keep on**). After the save the card says "Saved: turned off." or "Saved: members can connect
+   Fleets." While it is off, steps 2 and 3 say "Paused while step 1 is off: no one can connect a Fleet with an
+   organization account, and join codes don't work." A live code does not complete step 2 then. **Advanced: connect
+   with a pairing code** still works.
 2. **Who can connect a Fleet** — the allowed list and roles decide it. The step counts the allowed-list entries that let
    people connect a Fleet ("1 of 3 allowed-list entries lets people connect a Fleet.", 「允許清單有 3 個項目，其中 1 個可以連接
    Fleet。」) and shows **Edit the allowed list**, which opens Permissions → **Allowed list** (the one
@@ -240,7 +245,8 @@ what the Hub has saved.
      with **Edit AD connection** on the Administration page, or use individual invitations or a join code.
 3. **Tell members how to connect** — once 1 and 2 are done the card shows one sentence with the Hub's address ("In
    AgEnD, open Settings → Hub, enter *hub.example.com*, then sign in with the organization account.") and **Copy these
-   instructions**. Before that the button is off: "Finish steps 1 and 2 first." Join codes are created here too.
+   instructions**. Before that the button is off and says what is missing ("Finish step 2 first.", or the paused line
+   while step 1 is off). Join codes are created here too.
 
 Under the card: **Individual invitations** (see [Administration](#administration)) and **Link with key fingerprint
 (Advanced)**, a long link that also carries the Hub's identity, for a member who must check the fingerprint by
@@ -253,9 +259,11 @@ Only the configured Hub administrator can manage them.
 
 **Create.** In step 3 of the card, **Create join code**:
 - **Valid until:** In 1 hour, End of today (the default), or In 7 days. A code cannot be extended.
-- **Maximum Fleets:** 1–200, 30 by default.
+- **Maximum Fleets:** 1–200, 30 by default. It is how many Fleets in total can connect with this code.
 - **Who can use it:** Anyone in the organization directory, or One AD group (search, or **Use the group's
-  distinguished name** → **Find group**).
+  distinguished name** → **Find group**). Search finds security groups by the start of their name inside the
+  directory's search base; when it finds nothing it says so and points to the distinguished name (on the allowed list, **Add by distinguished name**). A directory that
+  cannot list groups disables **One AD group** and says why.
 - Under **More**, **Fleets per person:** 1–8, 1 by default.
 
 The card then shows the code (8 characters, `XXXX-XXXX`) and "In AgEnD Settings → Hub, enter *hub.example.com* and this

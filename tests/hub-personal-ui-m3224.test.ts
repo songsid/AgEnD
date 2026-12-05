@@ -45,9 +45,12 @@ it("does not call enrollment while disabled or while the owner lacks permission"
 it("edits named people and teams while keeping settings writes explicit and scoped",async()=>{
  const p=page({url:"http://127.0.0.1/ui/hub/admin"});pages.push(p);words.setLang("en",{store:false});
  const client={personalAgentSettings:vi.fn(async()=>({ok:true,enabled:false,people:["corp/person"],teams:["team-one"],peopleInfo:[{id:"corp/person",name:"Alex",login:"alex"}],teamsInfo:[{id:"team-one",name:"Launch"}]})),
-  teams:async()=>({ok:true,teams:[{id:"team-one",name:"Launch"}]}),savePersonalAgentSettings:vi.fn(async v=>({ok:true,...v}))};
- await p.mount(h(ui.HubPersonalAgentAdmin,{client,scope:"admin-signin"}));await settle(20);expect(p.root.textContent).toContain("Alex");expect(p.root.textContent).toContain("Launch");expect(p.root.textContent).not.toContain("corp/person");
- const toggle=p.root.querySelector('input[type="checkbox"]');toggle.checked=true;fire(toggle,"change");await settle();expect(p.root.textContent).toContain("Unsaved changes");fire(p.root.querySelector("form"),"submit");await settle(20);
+  teams:async()=>({ok:true,teams:[{id:"team-one",name:"Launch"}]}),savePersonalAgentSettings:vi.fn(async(_scope:string,v:any)=>({ok:true,...v}))};
+ await p.mount(h(ui.HubPersonalAgentAdmin,{client,scope:"admin-signin"}));await settle(20);
+ // S-305: while off, the card shows only the off-state line (and the switch with its Save); the saved names wait under it.
+ expect(p.root.querySelector("[data-personal-off]")).toBeTruthy();expect(p.root.textContent).not.toContain("Alex");expect(p.root.querySelector('input[type="search"]')).toBeNull();
+ const toggle=p.root.querySelector('input[type="checkbox"]');toggle.checked=true;fire(toggle,"change");await settle();expect(p.root.textContent).toContain("Unsaved changes");
+ expect(p.root.querySelector("[data-personal-off]")).toBeNull();expect(p.root.textContent).toContain("Alex");expect(p.root.textContent).toContain("Launch");expect(p.root.textContent).not.toContain("corp/person");fire(p.root.querySelector("form"),"submit");await settle(20);
  expect(p.root.querySelector("select option")?.textContent).toBe("Choose a team");expect(client.savePersonalAgentSettings).toHaveBeenCalledWith("admin-signin",{enabled:true,people:["corp/person"],teams:["team-one"]});
 });
 
@@ -74,7 +77,7 @@ it("retries an unavailable administrator read with the shared error state",async
 
 it("retries a failed person search without saving the administrator's unsaved policy",async()=>{
  const p=page();pages.push(p);words.setLang("en",{store:false});
- const client={personalAgentSettings:async()=>({ok:true,enabled:false,people:[],teams:[]}),teams:async()=>({ok:true,teams:[]}),teamSuggestions:vi.fn().mockResolvedValueOnce({ok:false}).mockResolvedValue({ok:true,candidates:[]}),savePersonalAgentSettings:vi.fn()};
+ const client={personalAgentSettings:async()=>({ok:true,enabled:true,people:[],teams:[]}),teams:async()=>({ok:true,teams:[]}),teamSuggestions:vi.fn().mockResolvedValueOnce({ok:false}).mockResolvedValue({ok:true,candidates:[]}),savePersonalAgentSettings:vi.fn()};
  await p.mount(h(ui.HubPersonalAgentAdmin,{client,scope:"admin"}));await settle(20);change(p.root.querySelector('input[type="search"]'),"Alex");await settle();fire(button(p,"Search"),"click");await settle(20);
  fire(p.root.querySelector(".error-state button"),"click");await settle(20);expect(client.teamSuggestions).toHaveBeenCalledTimes(2);expect(client.savePersonalAgentSettings).not.toHaveBeenCalled();expect(p.root.querySelector(".error-state")).toBeNull();
 });

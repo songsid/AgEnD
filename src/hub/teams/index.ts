@@ -138,7 +138,9 @@ class Teams implements HubTeams {
   }
   async settings(ctx: HubRequestContext): Promise<TeamCreationSettings> {
     const actor = await this.who(ctx), permit = await this.creationPermit(ctx,actor); permit.assertCurrent();
-    return {revision:permit.image.revision, creators:actor.admin ? JSON.parse(permit.image.creators) : [], canCreate:permit.allowed, canConfigure:actor.admin};
+    // S-305: departments are AD groups; a directory that cannot list them gets no Department field (Lumen).
+    const directory = this.core.deps.directory, departments = directory.groupPolicy === "ad-direct-guid" && typeof directory.searchPolicyGroups === "function";
+    return {revision:permit.image.revision, creators:actor.admin ? JSON.parse(permit.image.creators) : [], canCreate:permit.allowed, canConfigure:actor.admin, departments};
   }
   async saveSettings(ctx: HubRequestContext, input: unknown): Promise<TeamCreationSettings> {
     const body = validated(creatorsInput,input), actor = await this.who(ctx); if (!actor.admin) throw new HubProtocolError("denied");

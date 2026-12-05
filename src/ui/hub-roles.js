@@ -7,12 +7,14 @@ import {RoleAudit} from "./hub-role-audit.js";
 import {personKey,personName,roleName,roleDescription,assignedSubjects,assignmentCount,subjectId,scopeName,roleError} from "./hub-role-view.js";
 import { dateTimeText } from "/assets/clock-text.js";
 const copy=value=>structuredClone(value);
+// S-305: the Administrator role is listed last, so the first Assign on the page is never the most powerful one.
+const adminLast=roles=>[...roles.filter(r=>r.kind!=="admin"),...roles.filter(r=>r.kind==="admin")];
 function Tabs({items,value,onChange,disabled=false,label}){
  return html`<div class="hub-role-tabs" role="tablist" aria-label=${label}>${items.map(item=>html`<button key=${item.key} type="button" role="tab" tabindex=${item.key===value?0:-1} onKeyDown=${e=>{const at=items.findIndex(row=>row.key===value),keys={ArrowRight:(at+1)%items.length,ArrowLeft:(at+items.length-1)%items.length,Home:0,End:items.length-1};if(Object.hasOwn(keys,e.key)){e.preventDefault();const next=keys[e.key];onChange(items[next].key);(e.currentTarget||e.target).parentNode.querySelectorAll('[role="tab"]')[next]?.focus();}}} aria-selected=${item.key===value} class=${item.key===value?"is-active":""} disabled=${disabled} onClick=${()=>onChange(item.key)}>${item.label}</button>`)}</div>`;
 }
 function RoleList({view,busy,canEdit,canAssign,onOpen,onAssign,onCreate}){
  return html`<section class="card hub-role-list-page"><div class="hub-card-head"><h2>${hr("roles")}</h2>${canEdit?html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${onCreate}>${hr("newRole")}</button>`:null}</div>
-  <div class="hub-team-table-wrap"><table class="hub-team-table hub-role-list"><thead><tr><th>${hr("role")}</th><th>${hr("rolePurpose")}</th><th>${hr("assignedTo")}</th><th></th></tr></thead><tbody>${view.policy.roles.map(role=>html`<tr key=${role.id} onClick=${()=>{if(!busy)onOpen(role.id);}}>
+  <div class="hub-team-table-wrap"><table class="hub-team-table hub-role-list"><thead><tr><th>${hr("role")}</th><th>${hr("rolePurpose")}</th><th>${hr("assignedTo")}</th><th></th></tr></thead><tbody>${adminLast(view.policy.roles).map(role=>html`<tr key=${role.id} onClick=${()=>{if(!busy)onOpen(role.id);}}>
    <td><button type="button" class="hub-role-row-open" disabled=${busy} onClick=${e=>{e.stopPropagation();onOpen(role.id);}}>${roleName(role,view)}</button><span class="tag">${hr(role.kind==="custom"?"custom":role.kind==="carried-over"?"carried":"builtin")}</span></td>
    <td class="hub-role-purpose">${roleDescription(role,view)}</td><td class="hub-role-assigned-count">${assignmentCount(view,role)}</td><td>${canAssign?html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${e=>{e.stopPropagation();onAssign(role.id);}}>${hr("assign")}</button>`:null}</td></tr>`)}</tbody></table></div></section>`;
 }

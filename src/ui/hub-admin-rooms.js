@@ -18,8 +18,9 @@ import { linkRoomsU2Css } from "./hub-room-new-strings.js";
 
 // S-296: the empty list's link lives with its consumer, so a tab that kept the release hub-admin-rooms-strings.js still has it.
 register("hubRoomCreation", {
-  en: { everyone: "Everyone who can chat with agents", noneGap: " ", noneGo: "Create one from the chat page with “{0}”" },
-  "zh-TW": { everyone: "所有可以和 Agent 聊天的人", noneGap: "", noneGo: "到聊天頁按「{0}」開房間" },
+  // S-305 (Lumen): the rooms "everyone" depends on the chat permission; this line gives that difference an address.
+  en: { everyone: "Everyone who can chat with agents", chatNote: "Who can chat with agents is set under Permissions.", noneGap: " ", noneGo: "Create one from the chat page with “{0}”" },
+  "zh-TW": { everyone: "所有可以和 Agent 聊天的人", chatNote: "誰可以和 Agent 聊天，在「權限」決定。", noneGap: "", noneGo: "到聊天頁按「{0}」開房間" },
 });
 linkRoomsU2Css();
 
@@ -75,7 +76,7 @@ export function AdminRooms({ client = hubClient() } = {}) {
     <section class="form hub-admin-creators"><h3>${hroom("whoCanCreate")}</h3>
       ${everyone !== null ? html`<label class="check"><input type="checkbox" checked=${everyone} disabled=${busy}
         onChange=${(e) => { const value = e.currentTarget.checked; setEveryone(value); void saveEveryone(value); }}
-        /><span>${t("hubRoomCreation.everyone")}</span></label>` : null}
+        /><span>${t("hubRoomCreation.everyone")}</span></label><p class="note" data-rooms-chat-note>${t("hubRoomCreation.chatNote")}</p>` : null}
       <p class="note">${ha("roleCreators")}</p>
       <${RoomPicker} client=${client} id="hubRoomCreators" alreadyLabel=${pasteText("alreadyListed")} kinds=${["person", "team"]} label=${hroom("addPeopleOrTeams")} placeholder=${hroom("addPeopleOrTeams")}
         picked=${creators} onChange=${(next) => busy ? false : saveCreators(next)} />

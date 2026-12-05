@@ -49,7 +49,7 @@ export function TeamPick({ client, disabled, onPick }) {
 }
 
 // groups (M-4147): offer "AD group" — false for a picker a non-admin uses (only a Hub admin adds a whole AD group).
-export function SubjectPicker({ personLabel = defaultPersonLabel, client, search, kind: controlled, onKind, onPick, selected, onClear, disabled = false, id: inputId, exclude = [], onUnsupported, label, groupId, resolve, onPickMany, already, afterAdd, groups: offerGroups = true }) {
+export function SubjectPicker({ personLabel = defaultPersonLabel, client, search, kind: controlled, onKind, onPick, selected, onClear, disabled = false, id: inputId, exclude = [], onUnsupported, label, groupId, resolve, onPickMany, already, afterAdd, groups: offerGroups = true, onUseDn }) {
  const [local, setLocal] = useState(offerGroups ? "group" : "person"), id = useMemo(() => inputId || `hubSubject${++sequence}`, [inputId]);
  const kind = controlled || local;
  const query = useMemo(() => search || ((kind, q) => (kind === "group" ? client.searchGroups?.(q) : client.searchAllowedPeople?.(q)) || { ok: false, reason: "unsupported" }), [client, search]);
@@ -66,6 +66,6 @@ export function SubjectPicker({ personLabel = defaultPersonLabel, client, search
        onPickMany=${onPickMany} already=${already} afterAdd=${afterAdd} />`
    : kind === "team" ? html`<${TeamPick} client=${client} disabled=${disabled} onPick=${picked} />`
    : !offerGroups ? null
-   : html`<${GroupSearch} client=${groups} id=${groupId || `${id}Group`} disabled=${disabled} exclude=${exclude} unknownHint=${g("failed")} onUnsupported=${onUnsupported} onPick=${picked} />`}
+   : html`<${GroupSearch} client=${groups} id=${groupId || `${id}Group`} disabled=${disabled} exclude=${exclude} unknownHint=${g("failed")} onUnsupported=${onUnsupported} onPick=${picked} onUseDn=${onUseDn} />`}
  </div>`;
 }
