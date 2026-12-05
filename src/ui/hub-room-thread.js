@@ -633,8 +633,9 @@ function useMembersPanel() {
  * M-4169: a room switch draws the room's final frame at once, as the Fleet chat keeps its frame when another agent's chat
  * opens: the members rail's place (shown or hidden as this device last chose — the one-to-one chat's context rail's
  * choice: one right-hand panel), the header's members button and ⋯, and the box in its full shape are there from the
- * first render, held until this visit's read answers. Nothing of an earlier visit is shown: the members, the purpose
- * card, the box's words and files come from this visit's read.
+ * first render, held until this visit's read answers. Nothing of an earlier visit is shown: the members, the box's words
+ * and files come from this visit's read; the purpose card from the list's row as it is now (its purpose, my own role in
+ * the room) until that read answers.
  */
 const RAIL_KEY = "agend_hub_context";
 const roomRailOpen = () => { try { return localStorage.getItem(RAIL_KEY) !== "0"; } catch { return true; } };
@@ -710,6 +711,8 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
   const waiting = !read && !store.error() && !store.closed();
   const closed = gone || store.closed();
   const room = detail?.room || listed || {}, group = room.kind === "group";
+  // The purpose card: this visit's read; while it is out, the list's row as it is now (its purpose and my own role there).
+  const card = detail ? { purpose: detail.room?.purpose, role: detail.me?.role } : waiting && listed?.kind === "group" ? { purpose: listed.purpose, role: listed.role } : null;
   // M-4052 (Sentinel's M-4048 #6): the owner paused (or froze) this shared agent. The chat stays readable; it says so
   // where a question would go — never "ask your first question" — and the box is back once sharing resumes.
   const sharePaused = !closed && room.kind === "direct" && (room.exposureState === "paused" || room.exposureState === "frozen");
@@ -952,8 +955,8 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
       </header>
       ${inOffice ? html`<${RoomOffice} key=${roomId} client=${client} roomId=${roomId} members=${detail?.members || []}
         onMention=${(m) => { mentionNext.current = m; onView("chat"); }} onOpenChat=${chatWith} more=${officeMore} onMore=${setOfficeMore} />` : null}
-      ${!inOffice && group && typeof detail?.room?.purpose === "string" ? html`<${RoomPurposeCard} initial=${firstCharacter(title || "?") || "?"} purpose=${detail.room.purpose}
-        onEdit=${detail?.me?.role === "manager" && client.roomPurposeV1 === true ? openSettings : undefined} />` : null}
+      ${!inOffice && group && typeof card?.purpose === "string" ? html`<${RoomPurposeCard} initial=${firstCharacter(title || "?") || "?"} purpose=${card.purpose}
+        held=${!detail} onEdit=${card.role === "manager" && client.roomPurposeV1 === true ? (detail ? openSettings : () => {}) : undefined} />` : null}
       ${leaveError ? html`<p class="err hub-room-leave-err" role="alert">${leaveError}</p>` : null}
       ${room.closureReason === "owner-stopped-sharing" ? html`<p class="note" role="status">${hroom("noAnswerStopped", room.ownerName || room.agent?.owner?.name || "")}</p>` : null}
       ${inOffice ? null : html`<${Thread} store=${store} name=${title} panelKey=${panelKey} threadRef=${threadRef} extra=${extra}

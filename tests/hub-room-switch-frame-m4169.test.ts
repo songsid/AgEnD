@@ -131,6 +131,32 @@ describe("a Hub room switch draws the room's final frame at once (M-4169)", () =
     await until(() => members(pg, "room-weekly") && card(pg, "room-weekly"));
   });
 
+  it("the purpose card is in the first frame from the list's row as it is now (its purpose, my own role); Edit held until the read", async () => {
+    const rows = (path: string, body: any) => {
+      if (path !== "/hub/v1/rooms") return;
+      for (const r of body.rooms || []) {
+        if (r.id === "room-rd") Object.assign(r, { purpose: "Ship the release", role: "member" });
+        if (r.id === "room-weekly") Object.assign(r, { purpose: "", role: "manager" });
+      }
+    };
+    const { pg, hold, release } = await desk({ patch: (path, body) => { rows(path, body); if (path === "/hub/v1/rooms/room-rd" && body?.room) body.room.purpose = "Ship the release"; } });
+    const edit = (id: string) => $(pg, `.hub-room-page[data-room="${id}"] .hub-room-card-edit`);
+    await until(() => members(pg, "room-weekly"));
+    hold("room-rd");
+    await go("/ui/hub?room=room-rd"); await until(() => roomPage(pg, "room-rd"));
+    expect(String(card(pg, "room-rd")?.textContent), "a member: the purpose, no Edit").toContain("Ship the release");
+    expect(edit("room-rd")).toBeNull();
+    release("room-rd"); await until(() => members(pg, "room-rd"));
+    expect(String(card(pg, "room-rd")?.textContent)).toContain("Ship the release");
+    // A manager's room with no purpose: the card with Add a purpose, held until the read.
+    hold("room-weekly");
+    await go("/ui/hub?room=room-weekly"); await until(() => roomPage(pg, "room-weekly"));
+    expect(card(pg, "room-weekly"), "a manager's card, from the row").toBeTruthy();
+    expect(off(edit("room-weekly")), "Add a purpose, held").toBe(true);
+    release("room-weekly"); await until(() => members(pg, "room-weekly"));
+    expect(off(edit("room-weekly"))).toBe(false);
+  });
+
   it("the rail hidden stays hidden on the next room (and on a reload: this device's choice)", async () => {
     const { pg } = await desk();
     await until(() => members(pg, "room-weekly"));
