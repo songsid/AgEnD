@@ -194,3 +194,54 @@ it("acknowledges a delayed member receipt without reviving a withdrawn question"
   expect(rig.db.prepare("SELECT stage,reason_code FROM hub_messages WHERE id=?").get(id))
     .toEqual({ stage: "cancelled", reason_code: "author-deleted" });
 });
+
+it("erases only the owner's direct answer, and keeps the ask and its file", async () => {
+  const w = await world(true), rig = r!;
+  const path = `/hub/v1/rooms/${w.roomId}`;
+  const upload = await fetch(rig.base + path + "/files", { method: "POST", body: "question file", headers: {
+    Origin: "https://hub.example.test", Cookie: w.a.cookie, "X-AgEnD-Hub-CSRF": w.a.csrf, "X-File-Name": "question.txt",
+  } });
+  expect(upload.status).toBe(200);
+  const { file: questionFile } = await upload.json() as { file: { id: string } };
+  const asked = await rig.call(w.a, "POST", path + "/messages", { text: "Question remains", files: [questionFile.id], idempotencyKey: randomUUID() });
+  expect(asked.status).toBe(200);
+  const id = asked.json.id, bytes = Buffer.from("erased answer file"), sha256 = createHash("sha256").update(bytes).digest("hex");
+  const file = { id: randomUUID(), name: "answer.txt", size: bytes.length, mime: "text/plain", sha256 };
+  await rig.http.receive(rig.frame("attachment.put", { id: file.id, offset: 0, total: bytes.length, sha256, data: bytes.toString("base64") }, w.link) as never, w.link);
+  await w.answer(id, "Answer to erase", undefined, [file]);
+  const target = `/hub/v1/agent-messages/${id}`;
+  expect((await rig.call(w.other, "GET", "/hub/v1/agent-messages")).json.messages).toEqual([]);
+  expect((await rig.call(w.other, "DELETE", target)).status).toBe(404);
+  expect((await rig.call(w.o, "GET", path + "/messages")).status).toBe(404);
+  const list = (await rig.call(w.o, "GET", "/hub/v1/agent-messages")).json;
+  expect(list.messages).toContainEqual(expect.objectContaining({ id, kind: "answer", recipient: "Alex" }));
+  expect(JSON.stringify(list)).not.toMatch(/Question remains|Answer to erase/);
+  expect((await rig.call(w.o, "DELETE", target)).status).toBe(200);
+  expect((await rig.call(w.o, "DELETE", target)).status).toBe(200);
+  const history = (await rig.call(w.a, "GET", path + "/messages")).json;
+  expect(history.messages).toContainEqual(expect.objectContaining({ id, text: "Question remains", files: [expect.objectContaining({ id: questionFile.id })] }));
+  expect(history.messages).toContainEqual(expect.objectContaining({ id: id + ":answer", text: "", removed: "owner" }));
+  expect(JSON.stringify(history)).not.toContain("Answer to erase");
+  expect(rig.db.prepare("SELECT id FROM hub_attachments ORDER BY id").all()).toEqual([{ id: questionFile.id }]);
+  expect(rig.db.prepare("SELECT reason_code,content_ref FROM hub_audit WHERE action='answer.deleted'").all()).toEqual([{ reason_code: "owner", content_ref: null }]);
+});
+
+it("allows the owner at delivery and the current owner to delete their agent's direct posts", async () => {
+  const w = await world(true), rig = r!;
+  async function post(text: string) {
+    const result = await rig.http.receive(rig.frame("room.post", { exposureId: w.grant.exposureId, room: w.roomId,
+      text, direct: true, idempotencyKey: randomUUID() }, w.link) as never, w.link) as any;
+    expect(result.payload.ok).toBe(true);
+    return (rig.db.prepare("SELECT id FROM hub_direct_posts ORDER BY sequence DESC LIMIT 1").get() as { id: string }).id;
+  }
+  await w.ask("Open the conversation");
+  const former = await post("First private text"), current = await post("Second private text");
+  const newOwner = rig.addPerson("new-owner", "New owner"), browser = await rig.signIn("new-owner");
+  rig.db.prepare("UPDATE hub_exposures SET owner=? WHERE id=?").run(personKeyString(newOwner), w.grant.exposureId);
+  for (const [viewer, id] of [[w.o, former], [browser, current]] as const) {
+    const list = await rig.call(viewer, "GET", "/hub/v1/agent-messages");
+    expect(list.json.messages).toContainEqual(expect.objectContaining({ id, kind: "post" }));
+    expect((await rig.call(viewer, "DELETE", `/hub/v1/agent-messages/${id}`)).status).toBe(200);
+  }
+  expect(rig.db.prepare("SELECT count(*) n FROM hub_direct_posts WHERE deleted_at IS NOT NULL").get()).toEqual({ n: 2 });
+});

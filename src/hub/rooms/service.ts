@@ -345,7 +345,7 @@ export class HubGroupRooms {
       && (!row.stage || row.stage === "answered" && !reactionAck)) {
       return { id: row.id, roomId: row.room_id, at: row.created_at, sequence: row.sequence,
         author: { kind: row.author_kind, id: row.author_id, name: row.author_name },
-        removed: row.deleted_at != null ? "author" : "retention", text: "", mentions: [],
+        removed: row.deleted_at != null ? row.deleted_by ?? "author" : "retention", text: "", mentions: [],
         ...(row.deleted_at == null ? { retentionDays: this.core.deps.contentRetentionDays?.() } : {}),
         ...(row.answer_to ? { answerTo: row.answer_to } : {}) };
     }
@@ -1066,7 +1066,7 @@ export class HubGroupRooms {
       if (before) { const row = db.prepare("SELECT sequence FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(validated(uuid, before), id, member.joined_sequence) as { sequence: number } | undefined;
         if (!row) throw new HubRoomRefusal(404, "not-found"); until = row.sequence; }
       const rows = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=? AND sequence<? AND (answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts original WHERE original.id=hub_room_posts.answer_to AND original.sequence>=?)) ORDER BY sequence DESC LIMIT ?").all(id, member.joined_sequence, member.joined_sequence, until, member.joined_sequence, limit + 1) as PostRow[];
-      return { messages: rows.slice(0, limit).reverse().map(row => this.projection(row, db)), more: rows.length > limit };
+      return { messages: rows.slice(0, limit).reverse().map(row => this.projectForMember(db, row, member)), more: rows.length > limit };
     }, this.fence(ctx));
   }
   async post(ctx: HubRequestContext, id: string, input: unknown): Promise<RoomMessage> {
@@ -1125,41 +1125,87 @@ export class HubGroupRooms {
     },this.fence(ctx));
     if(post)this.emit({type:"message.added",roomId:id,data:{roomId:id,message:this.projection(post)},sequence:post.sequence});
   }
-  async deleteOwnMessage(ctx: HubRequestContext, roomId: string, messageId: string): Promise<{ ok: true }> {
+  private ownsAgentPost(db: DB, post: PostRow, person: string): boolean {
+    return post.author_kind === "agent"
+      && (post.author_subject === person || readExposure(db, post.author_id)?.owner === person);
+  }
+
+  private projectForMember(db: DB, row: PostRow, member: MemberRow): RoomMessage {
+    const message = this.projection(row, db);
+    if (!message.removed && this.ownsAgentPost(db, row, member.subject)) message.canDeleteAsOwner = true;
+    return message;
+  }
+
+  private erasePost(db: DB, tx: HubTx, post: PostRow, by: NonNullable<PostRow["deleted_by"]>, now: number, extraRefs: string[] = []) {
+    const content = this.core.deps.content;
+    if (!content.removeMessage) throw new HubProtocolError("unavailable");
+    db.prepare("UPDATE hub_room_posts SET deleted_at=?, deleted_by=?, mentions='[]' WHERE id=?").run(now, by, post.id);
+    db.prepare("DELETE FROM hub_room_reactions WHERE post_id=?").run(post.id);
+    const pins = db.prepare("SELECT person FROM hub_room_pins WHERE post_id=?").all(post.id) as { person: string }[];
+    db.prepare("DELETE FROM hub_room_pins WHERE post_id=?").run(post.id);
+    redactSavedRoomContext(this.core, db, tx, post);
+    db.prepare(`UPDATE hub_room_posts SET stage='not-answered' WHERE id IN (
+      SELECT reply_id FROM hub_room_deliveries WHERE parent_id=? AND state='queued' AND sent_epoch=0
+        AND NOT EXISTS (SELECT 1 FROM hub_personal_jobs WHERE room_delivery_id=hub_room_deliveries.id AND state='working')
+      UNION SELECT reply_id FROM hub_room_assistant_calls WHERE parent_id=? AND state='queued'
+    )`).run(post.id, post.id);
+    db.prepare(`UPDATE hub_room_deliveries SET state='retired' WHERE parent_id=? AND state='queued' AND sent_epoch=0
+      AND NOT EXISTS (SELECT 1 FROM hub_personal_jobs WHERE room_delivery_id=hub_room_deliveries.id AND state='working')`).run(post.id);
+    db.prepare("UPDATE hub_room_assistant_calls SET state='failed',reason='deleted' WHERE parent_id=? AND state='queued'").run(post.id);
+    content.removeMessage(tx, post.id, [post.content_ref, ...extraRefs]);
+    this.core.deps.attachments?.removeMessage(db, post.room_id, post.id);
+    return { message: this.projection({ ...post, deleted_at: now, deleted_by: by }, db), pins };
+  }
+
+  roomOfPost(messageId: string): string | undefined {
+    return this.core.atomic(db => (db.prepare("SELECT room_id FROM hub_room_posts WHERE id=? AND author_kind='agent'")
+      .get(messageId) as { room_id: string } | undefined)?.room_id);
+  }
+
+  async deleteMessage(ctx: HubRequestContext, roomId: string, messageId: string, ownerOnly = false): Promise<{ ok: true; removed: "author" | "owner" | "manager" }> {
     if (ctx.application) throw new HubProtocolError("denied");
     const person = await this.who(ctx);
     const removed = this.core.atomic((db, tx) => {
-      const post = this.visiblePost(db, roomId, this.member(db, roomId, person), messageId);
-      if (post.author_kind !== "person" || post.author_subject !== person) throw new HubProtocolError("denied");
-      if (post.deleted_at != null) return undefined;
-      const content = this.core.deps.content;
-      if (!content.removeMessage) throw new HubProtocolError("unavailable");
+      const room = this.room(db, roomId);
+      const post = db.prepare("SELECT * FROM hub_room_posts WHERE id=? AND room_id=?").get(messageId, roomId) as PostRow | undefined;
+      if (!post) throw new HubRoomRefusal(404, "not-found");
+      const member = db.prepare("SELECT * FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?")
+        .get(roomId, person) as MemberRow | undefined;
+      let by: "author" | "owner" | "manager";
+      if (ownerOnly && !this.ownsAgentPost(db, post, person)) throw new HubProtocolError("not-found");
+      if (member && post.author_kind === "person" && post.author_subject === person) {
+        this.visiblePost(db, roomId, member, messageId);
+        by = "author";
+      } else if (this.ownsAgentPost(db, post, person)) {
+        by = "owner";
+      } else if (member?.role === "manager" && !room.assistant_for) {
+        by = "manager";
+      } else {
+        throw new HubProtocolError(member ? "denied" : "not-found");
+      }
+      if (post.author_kind === "system" || post.stage && post.stage !== "answered") throw new HubProtocolError("denied");
+      if (post.deleted_at != null) return { by: post.deleted_by === "with-question" ? by : post.deleted_by ?? "author", erased: [] };
       const now = this.core.now();
-      db.prepare("UPDATE hub_room_posts SET deleted_at=?, mentions='[]' WHERE id=?").run(now, post.id);
-      db.prepare("DELETE FROM hub_room_reactions WHERE post_id=?").run(post.id);
-      const pins = db.prepare("SELECT person FROM hub_room_pins WHERE post_id=?").all(post.id) as { person: string }[];
-      db.prepare("DELETE FROM hub_room_pins WHERE post_id=?").run(post.id);
-      redactSavedRoomContext(this.core, db, tx, post);
-      db.prepare(`UPDATE hub_room_posts SET stage='not-answered' WHERE id IN (
-        SELECT reply_id FROM hub_room_deliveries WHERE parent_id=? AND state='queued' AND sent_epoch=0
-          AND NOT EXISTS (SELECT 1 FROM hub_personal_jobs WHERE room_delivery_id=hub_room_deliveries.id AND state='working')
-        UNION SELECT reply_id FROM hub_room_assistant_calls WHERE parent_id=? AND state='queued'
-      )`).run(post.id, post.id);
-      db.prepare(`UPDATE hub_room_deliveries SET state='retired' WHERE parent_id=? AND state='queued' AND sent_epoch=0
-        AND NOT EXISTS (SELECT 1 FROM hub_personal_jobs WHERE room_delivery_id=hub_room_deliveries.id AND state='working')`).run(post.id);
-      db.prepare("UPDATE hub_room_assistant_calls SET state='failed',reason='deleted' WHERE parent_id=? AND state='queued'").run(post.id);
-      content.removeMessage(tx, post.id, [post.content_ref]);
-      this.core.deps.attachments?.removeMessage(db, roomId, post.id);
+      const set = this.buttons.forPost(db, post.id);
+      const erased = [this.erasePost(db, tx, post, by, now, set ? [set.content_ref] : [])];
+      if (set) {
+        const result = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND (id=? OR idempotency_key=?) AND deleted_at IS NULL")
+          .all(roomId, set.result_post, setKey(set.id)) as PostRow[];
+        for (const row of result) erased.push(this.erasePost(db, tx, row, "with-question", now));
+        db.prepare("DELETE FROM hub_room_votes WHERE set_id=?").run(set.id);
+        db.prepare("DELETE FROM hub_room_button_operations WHERE set_id=?").run(set.id);
+        db.prepare("DELETE FROM hub_room_buttons WHERE id=?").run(set.id);
+      }
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(person) },
-        action: "room.message-deleted", result: "completed", reasonCode: "author", roomId, messageId: post.id });
-      return { message: this.projection({ ...post, deleted_at: now }, db), pins };
+        action: "room.message-deleted", result: "completed", reasonCode: by === "manager" ? "room-manager" : by, roomId, messageId: post.id });
+      return { by, erased };
     }, this.fence(ctx));
-    if (removed) {
-      this.emit({ type: "message.updated", roomId, data: { roomId, message: removed.message }, sequence: removed.message.sequence });
-      for (const pin of removed.pins) this.emit({ type: "pins.changed", roomId, data: { roomId }, audiencePerson: pin.person });
-      this.emit({ type: "room.changed", roomId, data: { roomId } });
+    for (const { message, pins } of removed.erased) {
+      this.emit({ type: "message.updated", roomId, data: { roomId, message }, sequence: message.sequence });
+      for (const pin of pins) this.emit({ type: "pins.changed", roomId, data: { roomId }, audiencePerson: pin.person });
     }
-    return { ok: true };
+    if (removed.erased.length) this.emit({ type: "room.changed", roomId, data: { roomId } });
+    return { ok: true, removed: removed.by };
   }
 
   /**
@@ -1565,10 +1611,14 @@ export class HubGroupRooms {
       message?.answerTo && !db.prepare("SELECT 1 FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(message.answerTo, event.roomId, member.joined_sequence)) {
       return event.includeUnread ? unreadData() : null;
     }
-    if (message && message.removed !== "author") {
-      const deleted = db.prepare("SELECT * FROM hub_room_posts WHERE id=? AND room_id=? AND deleted_at IS NOT NULL")
-        .get(message.id, event.roomId) as PostRow | undefined;
-      if (deleted) return { ...event.data, message: this.projection(deleted, db), ...(event.includeUnread ? unreadData() : {}) };
+    if (message && (!message.removed || message.removed === "retention")) {
+      const post = db.prepare("SELECT * FROM hub_room_posts WHERE id=? AND room_id=?").get(message.id, event.roomId) as PostRow | undefined;
+      if (post?.deleted_at != null) {
+        return { ...event.data, message: this.projection(post, db), ...(event.includeUnread ? unreadData() : {}) };
+      }
+      if (post && !message.removed && this.ownsAgentPost(db, post, me)) {
+        return { ...event.data, message: { ...message, canDeleteAsOwner: true }, ...(event.includeUnread ? unreadData() : {}) };
+      }
     }
     if (event.includeUnread) return { ...event.data, ...unreadData() };
     if (event.type === "room.changed") return { roomId: event.roomId, room: this.summary(db, this.room(db, event.roomId), member) };

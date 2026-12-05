@@ -40,6 +40,43 @@ describe("A. the Hub takes an agent's reaction (room.react)", () => {
     const reactVia = (l: any, emoji: string) => r!.http.receive(r!.frame("room.react", { messageId: ask.messageId, roomId: id, exposureId: e.id, emoji }, l) as never, l);
     return { a, admin, e, id, q, react, reactVia, question, agentMember, fleetId, alex, link };
   }
+  it("lets the owner at the time and the current owner erase agent replies in a room", async () => {
+    const w = await world();
+    const rig = r!;
+    const receiver = await rig.signIn("alex");
+    const input = rig.sent.find(s => s.frame.type === "room.ask")!.frame.payload as HubRoomAsk;
+    const room = `/hub/v1/rooms/${w.id}`, messages = room + "/messages";
+    const respond = async (ask: HubRoomAsk, text: string) => {
+      const response = await rig.http.receive(rig.frame("room.answer", { messageId: ask.messageId, roomId: w.id,
+        exposureId: w.e.id, answerId: randomUUID(), text, buttons: { id: randomUUID().replaceAll("-", ""), labels: ["Answer choice"] } }, w.link) as never, w.link);
+      expect(response).toMatchObject({ type: "room.answer-ack" });
+      return (await rig.call(receiver, "GET", messages)).json.messages.find((message: { text: string }) => message.text === text).id as string;
+    };
+    const first = await respond(input, "Former owner's answer");
+    expect((await rig.call(receiver, "DELETE", `${messages}/${first}`)).status).toBe(403);
+    const secondPost = await rig.call(receiver, "POST", messages, { text: "Next?", mentions: [w.e.id], idempotencyKey: randomUUID() });
+    expect(secondPost.status).toBe(200);
+    let secondAsk!: HubRoomAsk;
+    await vi.waitFor(() => {
+      secondAsk = rig.sent.filter(s => s.frame.type === "room.ask").at(-1)!.frame.payload as HubRoomAsk;
+      expect(secondAsk.messageId).not.toBe(input.messageId);
+    });
+    const second = await respond(secondAsk, "Successor's answer");
+    const nextOwner = rig.addPerson("next-owner", "Next owner");
+    const next = await rig.signIn("next-owner");
+    rig.db.prepare("UPDATE hub_exposures SET owner=? WHERE id=?").run(personKeyString(nextOwner), w.e.id);
+    expect((await rig.call(w.admin, "DELETE", `${messages}/${first}`)).json.removed).toBe("owner");
+    const owned = await rig.call(next, "GET", "/hub/v1/agent-messages");
+    expect(owned.json.messages).toContainEqual(expect.objectContaining({ id: second, kind: "room-answer", recipient: null }));
+    expect(JSON.stringify(owned.json)).not.toContain("Successor's answer");
+    expect((await rig.call(next, "DELETE", `/hub/v1/agent-messages/${second}`)).status).toBe(200);
+    const history = (await rig.call(receiver, "GET", messages)).json.messages;
+    for (const id of [first, second]) expect(history).toContainEqual(expect.objectContaining({ id, text: "", removed: "owner" }));
+    expect(rig.db.prepare("SELECT count(*) n FROM hub_room_buttons").get()).toEqual({ n: 0 });
+    expect(rig.db.prepare("SELECT reason_code,content_ref FROM hub_audit WHERE action='room.message-deleted'").all())
+      .toEqual([{ reason_code: "owner", content_ref: null }, { reason_code: "owner", content_ref: null }]);
+  });
+
   it("shows under the question as the agent's; a later one replaces it; \"\" takes it back", async () => {
     const w = await world();
     expect(await w.react("👀")).toMatchObject({ type: "room.react-result", payload: { ok: true } });

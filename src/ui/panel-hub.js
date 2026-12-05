@@ -1389,6 +1389,40 @@ function linkSheet(file, mark) {
   link.setAttribute(mark, "1"); document.head.appendChild(link);
 }
 const linkHubSharingCss = () => linkSheet("hub-sharing.css", "data-hub-sharing-css");
+function OwnerAgentMessages({ client }) {
+  const cursor = useRef(null);
+  const [page, reload] = useRead(() => client.ownedMessages(cursor.current));
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const turnPage = (next) => { cursor.current = next; setError(null); return reload(); };
+  const erase = async (row) => {
+    if (busy) return;
+    const label = hroom(row.kind.endsWith("answer") ? "deleteAnswer" : "deleteMessage");
+    if (!await confirmDialog({ title: label, message: hroom("deleteConfirm"), confirmLabel: label, danger: true })) return;
+    setError(null); setBusy(true);
+    try {
+      const result = await client.deleteOwnedMessage(row.id);
+      if (!result.ok) { setError(errText(result)); return; }
+      await turnPage(null);
+    } finally { setBusy(false); }
+  };
+  const messages = page?.messages || [];
+  if (!messages.length && !page?.error && !cursor.current) return null;
+  return html`<section class="card hub-owned-messages"><h3>${hroom("agentMessages")}</h3><p class="note">${hroom("agentMessagesLead")}</p>
+    ${error || page?.error ? html`<${ErrorState} message=${error || page.error} onRetry=${reload} />` : null}
+    <div class="hub-rows">${messages.map(row => {
+      const label = hroom(row.kind.endsWith("answer") ? "deleteAnswer" : "deleteMessage");
+      return html`<div class="s-row hub-row" key=${row.id}><span class="hub-row-text"><strong>${row.agent || hroom("unknownAgent")}</strong>
+        <small class="note">${row.kind.startsWith("room-") ? hroom(row.kind === "room-answer" ? "agentRoomAnswer" : "agentRoomPost")
+          : hroom(row.kind === "answer" ? "agentAnswerTo" : "agentPostTo", row.recipient || hroom("agentRecipient"))} · ${when(row.at)}</small></span>
+        <${Menu} label=${label} items=${[{ key: "delete", label, icon: "trash", danger: true, disabled: busy, onSelect: () => erase(row) }]} /></div>`;
+    })}</div>
+    ${cursor.current || page?.next ? html`<div class="field-row">
+      ${cursor.current ? html`<button type="button" class="btn btn-sm" onClick=${() => turnPage(null)}>${hroom("agentNewest")}</button>` : null}
+      ${page?.next ? html`<button type="button" class="btn btn-sm" onClick=${() => turnPage(page.next)}>${hroom("agentOlder")}</button>` : null}
+    </div>` : null}
+  </section>`;
+}
 function HubMine() {
   const introSession=useSession();
   useStore(navStore);                                 // ?agent= changes without a new route
@@ -1440,6 +1474,8 @@ function HubMine() {
         <div class="hub-rows">${mine.map((e) => html`<a key=${e.id} class="s-row hub-row hub-row-link" href=${`/ui/hub/exposures?agent=${encodeURIComponent(e.id)}`}>
           <${Avatar} name=${e.displayName} /><span class="hub-row-text"><strong>${e.displayName}</strong>${e.intro?html`<small class="note">${e.intro}</small>`:null}<small class="note">${grantSummary(e.grants)}</small></span>
           ${stateTag(e.state, e.kind === "personal")}<${Icon} name="next" size=${16} /></a>`)}</div></section>` : null}
+      ${session?.features?.includes("message-moderation-v1") && typeof client.ownedMessages === "function"
+        ? html`<${OwnerAgentMessages} client=${client} />` : null}
       ${mine.length > 0 && session?.features?.includes("room-owner-requests-v1") ? html`<${LazyRoomPart} load=${() => import("./hub-room-owner-requests.js")} name="OwnerAgentRequestSetting" props=${{ client: client, scope: session.csrf }} />` : null}
     </div>`}</${PageHold}>${allowTarget ? html`<${AllowDialog} x=${allowTarget} act=${act} onClose=${() => setAllowTarget(null)} />` : null}</div>`;
 }

@@ -227,4 +227,15 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   Object.freeze({ component: "s3-message-deletion", version: 1, up(db: Database.Database) {
     db.exec("ALTER TABLE hub_room_posts ADD COLUMN deleted_at INTEGER; ALTER TABLE hub_messages ADD COLUMN deleted_at INTEGER; ALTER TABLE hub_messages ADD COLUMN deleted_answer INTEGER NOT NULL DEFAULT 0; ALTER TABLE hub_room_deliveries ADD COLUMN payload_redacted INTEGER NOT NULL DEFAULT 0;");
   } }),
+  Object.freeze({ component: "s3-message-moderation", version: 1, up(db: Database.Database) {
+    db.exec(`ALTER TABLE hub_room_posts ADD COLUMN deleted_by TEXT CHECK(deleted_by IN ('author','manager','owner','with-question'));
+      ALTER TABLE hub_messages ADD COLUMN answer_deleted_at INTEGER;
+      ALTER TABLE hub_direct_posts ADD COLUMN deleted_at INTEGER;
+      CREATE INDEX hub_answer_delete_owner ON hub_messages(owner) WHERE answer_ref IS NOT NULL AND answer_deleted_at IS NULL AND deleted_answer=0;
+      CREATE INDEX hub_answer_delete_exposure ON hub_messages(exposure_id) WHERE answer_ref IS NOT NULL AND answer_deleted_at IS NULL AND deleted_answer=0;
+      CREATE INDEX hub_direct_post_delete_owner ON hub_direct_posts(owner) WHERE deleted_at IS NULL;
+      CREATE INDEX hub_direct_post_delete_exposure ON hub_direct_posts(exposure_id) WHERE deleted_at IS NULL;
+      CREATE INDEX hub_room_post_delete_owner ON hub_room_posts(author_subject) WHERE author_kind='agent' AND deleted_at IS NULL;
+      CREATE INDEX hub_room_post_delete_exposure ON hub_room_posts(author_id) WHERE author_kind='agent' AND deleted_at IS NULL;`);
+  } }),
 ]);

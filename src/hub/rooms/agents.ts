@@ -30,7 +30,7 @@ type DB = Database.Database;
 export interface RoomPostRow {
   id: string; room_id: string; sequence: number; author_kind: RoomMessage["author"]["kind"]; author_id: string; author_subject: string;
   author_name: string; content_ref: string; digest: string; mentions: string; reply_to: string | null; idempotency_key: string | null; created_at: number;
-  deleted_at?: number | null; answer_to?: string | null; delivery_id?: string | null; stage?: RoomMessage["stage"] | null;
+  deleted_at?: number | null; deleted_by?: "author" | "manager" | "owner" | "with-question" | null; answer_to?: string | null; delivery_id?: string | null; stage?: RoomMessage["stage"] | null;
 }
 interface Delivery {
   id: string; room_id: string; parent_id: string; reply_id: string; exposure_id: string; exposure_revision: number; fleet_id: string|null; owner: string;

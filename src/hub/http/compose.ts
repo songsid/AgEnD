@@ -529,6 +529,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])];
     offered.push("mcp-apps-v1");
     if (deps.selfUpdate) offered.push(HUB_SELF_UPDATE_FEATURE);
+    if (deps.content.removeContent) offered.push("message-moderation-v1");
     if (deps.roomOffice) offered.push(HUB_ROOM_OFFICE_FEATURE);
     const features = offered.length ? { features: offered } : {};
     let r: RegExpExecArray | null;
@@ -746,6 +747,28 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method !== "DELETE") throw new HttpError(405, "method");
       csrf(); await guard(() => catalog.revokeGrant(ctx, uuid(r![1]), int(query.get("revision"))));
       outcome("Hub grant revoked", { grantId: r![1] }, req); return send(res, 200, { ok: true });
+    }
+    if (path === "/hub/v1/agent-messages") {
+      if (method !== "GET") throw new HttpError(405, "method");
+      signedIn();
+      const at = query.get("at"), id = query.get("id");
+      if ((at === null) !== (id === null)) throw new HubProtocolError("invalid");
+      return send(res, 200, await guard(() => rooms.ownedMessages(ctx, at !== null && id !== null ? { at: int(at), id: uuid(id) } : null)));
+    }
+    if ((r = m(/^\/hub\/v1\/agent-messages\/([^/]+)$/))) {
+      if (method !== "DELETE") throw new HttpError(405, "method");
+      signedIn(); csrf();
+      const id = uuid(r[1]), group = groupRooms.roomOfPost(id);
+      if (group) {
+        await guard(() => groupRooms.deleteMessage(ctx, group, id, true));
+        return send(res, 200, { ok: true });
+      }
+      const result = await guard(() => rooms.deleteOwnedMessage(ctx, id));
+      const audiencePerson = result.asker, roomId = result.roomId;
+      for (const id of result.related ? [result.messageId, result.related, result.related + ":answer"] : [result.messageId])
+        groupRooms.publish({ type: "message.updated", roomId, data: { roomId, messageId: id }, audiencePerson });
+      groupRooms.publish({ type: "room.changed", roomId, data: { roomId }, audiencePerson });
+      return send(res, 200, { ok: true });
     }
     // #3226 C: who asked the owner's agent and when (no content), for its owner only.
     if ((r = m(/^\/hub\/v1\/exposures\/([^/]+)\/activity$/))) {
@@ -1281,7 +1304,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       const viewer = signedIn();
       csrf();
       const roomId = uuid(r[1]), messageId = uuid(r[2]);
-      if (groupRooms.has(roomId)) return send(res, 200, await guard(() => groupRooms.deleteOwnMessage(ctx, roomId, messageId)));
+      if (groupRooms.has(roomId)) return send(res, 200, await guard(() => groupRooms.deleteMessage(ctx, roomId, messageId)));
       const result = await guard(() => rooms.deleteOwnQuestion(ctx, roomId, messageId));
       const audiencePerson = personKeyString(viewer.person);
       for (const id of result.related ? [messageId, result.related] : [messageId]) {

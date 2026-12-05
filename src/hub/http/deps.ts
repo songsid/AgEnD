@@ -30,6 +30,7 @@ export interface HubContentStore {
   put(tx: HubTx, payload: { question?: string; answer?: string; buttons?: HubAnswerButtons; pollBallot?: HubPollBallot }): string;
   /** Stores with audit-bound ciphertext seal app content to its immutable message instead of exposing an audit pointer. */
   bindMessage?(tx: HubTx, ref: string, messageId: string): void;
+  removeContent?(tx: HubTx, refs: readonly string[]): void;
   removeMessage?(tx: HubTx, messageId: string, refs: readonly string[]): void;
   redactRoomContext?(tx: HubTx, ref: string, question: string): void;
   /** S3's own room projection only, after its audience check. Undefined: retention removed it (shown as expired). */

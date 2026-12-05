@@ -34,7 +34,6 @@ it("keeps the author's deleted room message in place without its content, reacti
   expect(original.json.mentions).toEqual(["all"]);
   expect((await r.call(admin, "PUT", `/hub/v1/rooms/${room}/pins/${id}`)).status).toBe(200);
   expect((await r.call(admin, "POST", `${messages}/${id}/reactions`, { emoji: "👍", on: true })).status).toBe(200);
-  expect((await r.call(admin, "DELETE", `${messages}/${id}`)).status).toBe(403);
   expect((await r.call(author, "DELETE", `${messages}/${id}`)).status).toBe(200);
   expect((await r.call(author, "DELETE", `${messages}/${id}`)).status).toBe(200);
   expect((await r.call(admin, "GET", messages)).json.messages.at(-1)).toMatchObject({
@@ -51,6 +50,30 @@ it("keeps the author's deleted room message in place without its content, reacti
     .toEqual([{ reason_code: "author", content_ref: null }]);
 });
 
+it("allows room managers to remove other people's posts, with no global admin override", async () => {
+  r = await s3bRig({ realAudit: true });
+  const lead = r.addPerson("lead", "Lead"), author = r.addPerson("author", "Author"), reader = r.addPerson("reader", "Reader");
+  const [admin, manager, speaker, member] = await Promise.all([r.signIn("admin"), r.signIn("lead"), r.signIn("author"), r.signIn("reader")]);
+  const created = await r.call(admin, "POST", "/hub/v1/rooms", { name: "Moderated", people: [lead, author, reader].map(personKeyString) });
+  expect(created.status).toBe(200);
+  const room = `/hub/v1/rooms/${created.json.room.id}`, messages = room + "/messages";
+  const detail = (await r.call(admin, "GET", room)).json;
+  const managerId = detail.members.find((item: { name: string }) => item.name === "Lead").id;
+  expect((await r.call(admin, "PATCH", room + "/members/" + managerId, { role: "manager" })).status).toBe(200);
+  expect((await r.call(manager, "PATCH", room + "/members/" + detail.me.id, { role: "member" })).status).toBe(200);
+  const post = (await r.call(speaker, "POST", messages, { text: "Remove this post", idempotencyKey: randomUUID() })).json;
+  const target = `${messages}/${post.id}`;
+  expect((await r.call(member, "DELETE", target)).status).toBe(403);
+  expect((await r.call(admin, "DELETE", target)).status).toBe(403);
+  expect((await r.call(manager, "DELETE", target)).json).toMatchObject({ ok: true, removed: "manager" });
+  const history = (await r.call(member, "GET", messages)).json.messages;
+  expect(history.at(-1)).toMatchObject({ id: post.id, text: "", removed: "manager" });
+  expect((await r.call(manager, "DELETE", `${messages}/${history[0].id}`)).status).toBe(403);
+  const audit = r.db.prepare("SELECT actor,reason_code,content_ref FROM hub_audit WHERE action='room.message-deleted'").get();
+  expect(audit).toMatchObject({ reason_code: "room-manager", content_ref: null });
+  expect(JSON.parse((audit as { actor: string }).actor)).toEqual({ kind: "person", person: lead });
+});
+
 it("rolls back a group deletion if its session ends at commit", async () => {
   r = await s3bRig({ realAudit: true });
   const admin = await r.signIn("admin");
@@ -61,7 +84,7 @@ it("rolls back a group deletion if its session ends at commit", async () => {
   const ctx = new HubSessions(core).context({ headers: { cookie: admin.cookie } } as IncomingMessage);
   let checks = 0;
   try {
-    await expect(rooms.deleteOwnMessage({ ...ctx, isCurrent: () => ++checks < 3 }, room, message)).rejects.toMatchObject({ code: "revoked" });
+    await expect(rooms.deleteMessage({ ...ctx, isCurrent: () => ++checks < 3 }, room, message)).rejects.toMatchObject({ code: "revoked" });
     expect((await r.call(admin, "GET", `/hub/v1/rooms/${room}/messages`)).json.messages.at(-1)).toMatchObject({ id: message, text: "Must survive" });
     expect(r.db.prepare("SELECT 1 FROM hub_audit WHERE action='room.message-deleted'").get()).toBeUndefined();
   } finally { await rooms.close(); }
