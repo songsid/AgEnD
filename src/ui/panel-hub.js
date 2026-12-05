@@ -306,7 +306,8 @@ export function HubPanel({ route }) {
     return stop;
   }, [s && s.login]);
   // Join takes precedence over other query views. Rooms and Group permissions otherwise name their own pages.
-  const pageName = companyPage ? hj("title") : tab === "ask" && view === "ai-apps" ? hApps("title") : tab === "ask" && view === "app-consent" ? hApps("consentHeading") : tab === "exposures" ? hc("mine") : tab === "admin" ? hc("admin") : view === "email" && emailOffered(s) ? he("personal") : view === "notices" ? hc("noticesTitle")
+  const appsPage = aiAppsPage(s, tab, view);
+  const pageName = companyPage ? hj("title") : appsPage && view === "ai-apps" ? hApps("title") : appsPage ? hApps("consentHeading") : tab === "exposures" ? hc("mine") : tab === "admin" ? hc("admin") : view === "email" && emailOffered(s) ? he("personal") : view === "notices" ? hc("noticesTitle")
     : view === "invitations" ? hroom("invitationsTitle") : view === "teams" ? ht("mine") : hc("chats");
   useEffect(() => { if (companyPage || !(tab === "ask" && roomParam())) setTitle(pageName); }, [tab, view, pageName, roomParam(), companyPage]);
   let body = tab === "ask" ? roomParam() ? html`<${HubRoomLoading} />`
@@ -318,7 +319,7 @@ export function HubPanel({ route }) {
   if (s) body = tab === "ask" ? html`<${HubChats} />` : tab === "exposures" ? html`<${HubMine} />` : html`<${HubAdmin} admin=${!!s.admin} />`;
   if (s && tab === "ask" && joinRequest()) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-join">
     <${PanelHeader} title=${hj("title")} /><div data-trust="panel-content" class="panel-body hub-page-body"><${HubCompanyJoinPage} session=${s} /></div></div>`;
-  if (s && tab === "ask" && ["ai-apps", "app-consent"].includes(view) && s.features?.includes("mcp-apps-v1")) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-ai-apps">
+  if (appsPage) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-ai-apps">
     <${PanelHeader} title=${pageName}/><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
       <${LazyRoomPart} load=${()=>import("./hub-ai-apps.js")} name=${view==="app-consent"?"AppConsentPage":"MyAiAppsPage"}
         props=${{client:hubClient(),person:s.displayName,request:new URLSearchParams(location.search).get("request")||""}}/></div></div></div>`;
@@ -734,8 +735,9 @@ export function HubSide({ onPick } = {}) {
   if (!s) return null;
   const tab = route && route.panel === "hub" ? route.tab : "ask";
   const view = viewParam();
-  // M-4181: My AI apps (and an app's consent page, which it opens) is a view of the Ask tab, as Notices is.
-  const aiApps = tab === "ask" && (view === "ai-apps" || view === "app-consent");
+  // M-4181: My AI apps (and an app's consent page, which it opens) is a view of the Ask tab, as Notices is — the page the panel shows
+  // (aiAppsPage): a saved address on a Hub without AI apps shows Chats, and Chats is the row lit.
+  const aiApps = aiAppsPage(s, tab, view);
   const here = (key) => key === "ai-apps" ? aiApps : ["notices", "invitations", "teams"].includes(key) ? tab === "ask" && view === key
     : key === "ask" ? tab === "ask" && !aiApps && view !== "notices" && view !== "invitations" && view !== "teams" : tab === key;
   const go = (e, href) => { if (onPick) onPick(); if (e && (e.metaKey || e.ctrlKey)) return; e && e.preventDefault(); navigate(href); };
@@ -844,6 +846,9 @@ const ownMemberId = (r) => typeof r?.memberId === "string" && r.memberId ? r.mem
   : r?.kind === "direct" && typeof r.asker?.realm === "string" && typeof r.asker?.objectId === "string" ? `${r.asker.realm}/${r.asker.objectId}` : "";
 /** M-4181: My AI apps' address — a view of the Ask tab (hub-my-agents.js's empty state links to the same one; /ui/hub/ai-apps is no page). */
 export const AI_APPS_PATH = "/ui/hub?view=ai-apps";
+/** M-4181 (Prism): whether the Hub panel shows My AI apps or an app's consent page — the Ask tab on that view, where the Hub offers AI
+ *  apps (else the same address shows Chats). The panel, its title and the sidebar's active row all ask this. */
+export const aiAppsPage = (s, tab, view) => !!s && tab === "ask" && (view === "ai-apps" || view === "app-consent") && !!s.features?.includes("mcp-apps-v1");
 /** M-3190: 新聊天 is the launcher's own address (the sidebar's and the phone list's 新聊天 open it). */
 const NEW_CHAT_PATH = "/ui/hub?view=new";
 /**

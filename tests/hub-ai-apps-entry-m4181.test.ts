@@ -62,9 +62,23 @@ describe("M-4181: My AI apps has a sidebar row", () => {
     for (const path of ["/ui/hub?view=ai-apps", "/ui/hub?view=app-consent"]) {
       const pg = await hub({ features: ["mcp-apps-v1"], path });
       expect([named(pg, "My AI apps"), named(pg, "Chats")?.active], path).toEqual([{ label: "My AI apps", href: "/ui/hub?view=ai-apps", active: true, current: "page" }, false]);
+      await until(() => pg.root.querySelector(".p-hub-ai-apps"));
+      expect(pg.root.querySelector(".p-hub-ai-apps"), path).not.toBeNull();
     }
     const home = await hub({ features: ["mcp-apps-v1"] });
     expect([named(home, "Chats")?.active, named(home, "My AI apps")?.active]).toEqual([true, false]);
+  });
+
+  it("a saved My AI apps or consent address on a Hub without AI apps shows Chats, and Chats is the row lit (Prism)", async () => {
+    for (const path of ["/ui/hub?view=ai-apps", "/ui/hub?view=app-consent"]) {
+      const pg = await hub({ features: [], path });
+      expect(pg.root.querySelector(".p-hub-ai-apps"), path).toBeNull();
+      expect(named(pg, "Chats"), path).toMatchObject({ active: true, current: "page" });
+      expect(rows(pg).filter((r) => r.active).map((r) => r.label), path).toEqual(["Chats"]);
+      expect(pg.document.title, path).toMatch(/^Chats\b/);
+    }
+    expect([hubPanel.aiAppsPage({ features: ["mcp-apps-v1"] }, "ask", "app-consent"), hubPanel.aiAppsPage({ features: [] }, "ask", "ai-apps"),
+      hubPanel.aiAppsPage({ features: ["mcp-apps-v1"] }, "admin", "ai-apps"), hubPanel.aiAppsPage(null, "ask", "ai-apps")]).toEqual([true, false, false, false]);
   });
 
   it("one click opens the page", async () => {
@@ -85,7 +99,10 @@ describe("M-4181: My AI apps has a sidebar row", () => {
 
   it("My agents' empty state links to the page's own address (there is no /ui/hub/ai-apps page)", () => {
     const src = readFileSync(join(process.cwd(), "src/ui/hub-my-agents.js"), "utf8");
-    expect(src).toContain('<a href="/ui/hub?view=ai-apps">');
+    // Lumen: a line of its own under the paragraph, in the text-link look (it used to trail the sentence as if it were part of it).
+    expect(src).toContain('<p>${ms("apps")}</p><p class="hub-apps-link"><a class="hub-text-link" href="/ui/hub?view=ai-apps">${ms("appsLink")}</a></p>');
+    const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-my-agents.css"), "utf8");
+    expect(css).toContain(".hub-my-agents .hub-text-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }");
     expect(src).not.toContain("/ui/hub/ai-apps");
     expect(hubPanel.AI_APPS_PATH).toBe("/ui/hub?view=ai-apps");
   });
