@@ -72,6 +72,14 @@ export const roomFilesNegotiated = (features: ReadonlySet<string> | undefined): 
  * older 16-cap Hub closes before welcome. Do not silently truncate other features. */
 export const HUB_OPTIONAL_CAPABILITIES: readonly string[] = ["welcome-caps-v1", "attachments-v1", "buttons-v1", "quota-band-v1", "pairing-notices-v1", "pairing-notices-v2", "pairing-notices-v3", "member-leave-v1", "web-origin-v1", "member-relocation-v1", "room-answer-buttons-v1"];
 export const HUB_PAIRING_NOTICE_REVIEW_CAPABILITY = "pairing-notice-review-v1";
+/**
+ * M-3887 S3: just before a Hub restarts for an update, it tells each connected member that offered this, once:
+ * `hub.restarting { version, expectedBy }`. The member then says "restarting for an update" instead of "can't reach" while
+ * it is disconnected, until expectedBy. Bilateral: an older member never lists it and never gets the frame.
+ */
+export const HUB_RESTART_NOTICE_CAPABILITY = "hub-restart-notice-v1";
+/** The longest a restart notice may claim (the update marker's own maximum age). */
+export const HUB_RESTART_NOTICE_MAX_MS = 15 * 60_000;
 export const HUB_ATTACHMENT_FILE_MAX = 20 * 1024 * 1024;
 export const HUB_ATTACHMENTS_PER_MESSAGE = 10;
 /** Raw bytes per attachment chunk: base64 (4/3) plus the frame envelope stays under HUB_LIMITS.frame (256 KiB). */
@@ -243,6 +251,7 @@ export const serverFrameSchema = z.union([
   frame("pairing.notice-v2", pairingNoticeV2Schema),
   frame("pairing.notice-v3", pairingNoticeV3Schema),
   frame("pairing.notice-reviewed", z.strictObject({ id: uuid })),
+  frame("hub.restarting", z.strictObject({ version: z.string().regex(/^[0-9A-Za-z.+-]{1,64}$/), expectedBy: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) })),
   frame("relocate", relocationStatementSchema),
   frame("owner.result", ownerResultSchema),
 ]);

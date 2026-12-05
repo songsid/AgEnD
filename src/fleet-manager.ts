@@ -150,6 +150,7 @@ import type { CpuProfile } from "./cpu-profile.js";
 import { existsSync, readFileSync, mkdirSync, writeFileSync, unlinkSync, rmSync, readdirSync, renameSync, copyFileSync, chmodSync, statSync, accessSync, realpathSync, lstatSync, constants as fsConstants, type Dirent, openSync, closeSync, fsyncSync } from "node:fs";
 import { HubContactWindows } from "./hub-contact-windows.js";
 import { atomicWriteFileSync } from "./atomic-write.js";
+import { HubRestartNotice } from "./hub-restart-notice.js";
 import { POLICY_NOTICE_PREFIX, SharingPolicyAttention, type PolicyOffer } from "./hub-sharing-policy-attention.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { freemem, totalmem, homedir, hostname } from "node:os";
@@ -588,6 +589,9 @@ interface ReconcileOutcome {
 const SELF_RESTART_DEADLINE_MS = 300_000;
 /** M-3964: how long bare `/update` waits for its fresh update check before answering from the stored one. */
 const FRESH_UPDATE_OFFER_WAIT_MS = 10_000;
+/** M-3887 S3: how long members are told a Hub restart for an update takes (design §5: +5 min), and the most a notice may claim (protocol.ts HUB_RESTART_NOTICE_MAX_MS; not imported, so the Hub stays off the fleet's static graph). */
+const HUB_RESTART_EXPECTED_MS = 5 * 60_000;
+const HUB_RESTART_NOTICE_MAX_MS = 15 * 60_000;
 /** M-4041: how long a run's re-check holds new update-card posts if the run never starts. */
 const UPDATE_RUN_CARD_HOLD_MS = 30_000;
 
@@ -4741,7 +4745,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           attachPairingNotices: read => { this.hubPairingNotices = read; },
           // M-4097 P3: a committed hold change re-reads the holds (which pokes Needs you); else Needs you alone.
           pokeAttention: () => { const attention = this.hubPolicyAttentionOf(); if (attention) attention.reconcile(); else this.needsYou?.poke(); },
-          linkState: (state, digest) => { this.hubMemberLink = state; this.hubMemberLinkBinding = digest ?? null; },
+          linkState: (state, digest) => {
+            // M-3887 S3: a link that is up again ends the Hub's restart notice; a different binding never inherits it.
+            this.hubRestartNotice.linkChanged(state, digest ?? null, this.hubMemberLinkBinding);
+            this.hubMemberLink = state; this.hubMemberLinkBinding = digest ?? null;
+          },
+          hubRestarting: notice => this.hubRestartNotice.received(notice, this.hubMemberLinkBinding),
         },
       });
       // Stop began during the import: it holds this promise and closes the runtime; do not hand it out again.
@@ -4767,6 +4776,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       notices: () => this.hubPairingNotices,
       enabled: () => (this.rawFleetConfig as { hub_member?: { enabled?: unknown } })?.hub_member?.enabled === true,
       link: digest => (digest === this.hubMemberLinkBinding && this.hubMemberLink === "online" ? "online" : "offline"),
+      hubRestart: digest => this.hubRestartNotice?.view(digest, digest === this.hubMemberLinkBinding && this.hubMemberLink === "online") ?? null,
       hold: digest => digest === this.hubMemberLinkBinding
         ? this.hubMemberLink === "revoked" ? "revoked" : this.hubMemberLink === "rejected" ? "rejected" : null : null,
       // M-2921: tell the Hub before leaving (S1 HubRuntime.memberLeave: false when the Hub or the link cannot take it;
@@ -5409,6 +5419,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** The member link as the "Connect to a Hub" view shows it (S5's client lifecycle). */
   private hubMemberLink: "online" | "offline" | "revoked" | "rejected" = "offline";
   private hubMemberLinkBinding: string | null = null;
+  /** M-3887 S3: the Hub said it restarts for an update; shown while this binding's link is down, until its time has passed. */
+  private readonly hubRestartNotice = new HubRestartNotice(HUB_RESTART_NOTICE_MAX_MS);
   /** OutboundContext: the Hub representative's answer hook (null: no member service running, or not a Hub answer). */
   hubReport(input: { correlationId: string; caller: string; text: string; callerCurrent(): boolean; requestScope?:import("./request-hub-output.js").RequestHubOutputScope; extras?: import("./hub-report-target.js").HubReportExtras }): Promise<import("./hub-report-target.js").HubReportOutcome> | null {
     const result = this.hubReports?.(input) ?? null;
@@ -10941,6 +10953,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       this.failUpdateProgress(`${t("update.failure.shell")} ${t("update.failure.independent", launch.reason)}`);
       return null;
     }
+    // M-3887 S3: a Hub served from this process tells its members it restarts for an update, before it goes down.
+    // Bounded (HubServer.announceRestart) and best effort: it never holds or fails the update.
+    await this.announceHubRestart(pin);
     if (!stillAllowed()) {
       this.failUpdateProgress(t("not_authorized"));
       return null;
@@ -10962,6 +10977,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     watchUpdateLaunch(child, message => this.failUpdateProgress(message), logFd ? logPath : undefined, logFd?.offset, installed.agend);
     child.unref();
     return child;
+  }
+
+  /** M-3887 S3: the members' "restarting for an update" notice, from this host's Hub server if it is serving; how many were told. */
+  private async announceHubRestart(pin?: string): Promise<number> {
+    const runtime = this.hubRuntime as { announceRestart?: (p: { version: string; expectedBy: number }) => Promise<number> } | null | undefined;
+    const version = pin ?? readUpdateProgress(this.dataDir)?.progress.version ?? this.updateCheckState?.offer?.version;
+    if (typeof runtime?.announceRestart !== "function" || !version) return 0;
+    try { return await runtime.announceRestart({ version: version.replace(/^v/, ""), expectedBy: Date.now() + HUB_RESTART_EXPECTED_MS }); } catch { return 0; }
   }
 
   private async handleProfileSlash(data: ClassicStartSlashData, adapterId: string): Promise<void> {

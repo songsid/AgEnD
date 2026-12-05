@@ -41,7 +41,7 @@ export const MEMBER_COMPONENTS: HubMemberComponents = {
 };
 
 /** What the fleet gives the member side (FleetManager): its binding, agents and attachment points. */
-export type HubMemberHost = Pick<HubMemberFactoryOptions, "updates" | "attachUpdates" | "boundHub" | "agents" | "catalogAgents" | "pictureSources" | "maxCrossInstanceMessageBytes" | "sharingNotice" | "attachSharing" | "attachOwnerManage" | "representative" | "attachAgentIntro" | "attachAgentRooms" | "attachShareLapse" | "roomToolsChanged" | "roomConversationGeneration" | "attachRoomInputs" | "attachRoomOwed" | "roomReceipt" | "roomNotify" | "sawText" | "attachExposures" | "attachAttention" | "attachOwnerQuestions" | "ownerQuestionPing" | "ownerQuestionsChanged" | "attachPairingNotices" | "attachRecommendations" | "recommendationChanged" | "pokeAttention" | "linkState"> & {
+export type HubMemberHost = Pick<HubMemberFactoryOptions, "updates" | "attachUpdates" | "boundHub" | "agents" | "catalogAgents" | "pictureSources" | "maxCrossInstanceMessageBytes" | "sharingNotice" | "attachSharing" | "attachOwnerManage" | "representative" | "attachAgentIntro" | "attachAgentRooms" | "attachShareLapse" | "roomToolsChanged" | "roomConversationGeneration" | "attachRoomInputs" | "attachRoomOwed" | "roomReceipt" | "roomNotify" | "sawText" | "attachExposures" | "attachAttention" | "attachOwnerQuestions" | "ownerQuestionPing" | "ownerQuestionsChanged" | "attachPairingNotices" | "attachRecommendations" | "recommendationChanged" | "pokeAttention" | "linkState" | "hubRestarting"> & {
   views?: HubViewSource;
 };
 
@@ -148,6 +148,8 @@ export function hubDirectoryDiagnostics(log: HubRuntimeOptions["log"]): (d: HubD
 export class HubRuntime {
   /** The mounted member, if current, can narrow only its exact confirmed local binding. */
   memberLeave(expected: import("./types.js").HubMemberLeaveBinding): Promise<boolean> { return this.mount.memberLeave(expected); }
+  /** M-3887 S3: this host's Hub server, if it is serving, tells its members it restarts for an update now. */
+  announceRestart(payload: { version: string; expectedBy: number }): Promise<number> { return this.mount.announceRestart(payload); }
   private readonly directoryResponses: HubDirectoryResponseOwner;
   private mountedDirectory: HubMountedDirectory | null = null;
   private coldDirectory: Awaited<ReturnType<typeof createHubDirectoryColdSettings>> | null = null;
