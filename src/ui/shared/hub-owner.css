@@ -389,4 +389,5 @@
   .hub-perm-table, .hub-perm-table tbody, .hub-perm-table tr, .hub-perm-table :is(th, td) { display: block; width: auto; }
   .hub-perm-table tbody th { padding: var(--s-3) 0 var(--s-1); border-bottom: 0; }
   .hub-perm-table tbody td { padding-top: 0; }
+  .hub-person-perm-table tbody td:first-of-type { width: auto; padding-bottom: var(--s-1); border-bottom: 0; }   /* the stacked tag: no stray 7rem rule */
 }

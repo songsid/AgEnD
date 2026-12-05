@@ -123,7 +123,8 @@ export function PersonPermissions({ client, person }) {
         ${rows.map((row) => html`<tr key=${row.key} data-ability=${row.key} data-outcome=${row.outcome}>
           <th scope="row">${tp(row.key)}</th>
           <td><span class=${`tag ${row.outcome === "allow" || row.outcome === "legacy" ? "ok" : row.outcome === "unknown" ? "warn" : ""}`}>${tp(row.outcome)}</span></td>
-          <td><ul class="hub-perm-sources">${row.sources.length ? row.sources.map((s, i) => html`<li key=${i}>${s.to ? html`<a href=${`/ui/hub/admin?view=${s.to}`}>${s.text}</a>` : s.text}</li>`) : html`<li class="note">${tp("none")}</li>`}</ul>
+          <td>${row.sources.length ? html`<ul class="hub-perm-sources">${row.sources.map((s, i) => html`<li key=${i}>${s.to ? html`<a href=${`/ui/hub/admin?view=${s.to}`}>${s.text}</a>` : s.text}</li>`)}</ul>`
+              : row.why ? null : html`<ul class="hub-perm-sources"><li class="note">${tp("none")}</li></ul>`}
             ${row.why ? html`<p class="note" data-why>${row.why}</p>` : null}</td></tr>`)}
       </tbody></table>`}
   </div>`;

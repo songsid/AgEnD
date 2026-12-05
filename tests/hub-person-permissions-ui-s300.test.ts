@@ -46,6 +46,8 @@ it("on pick: each ability, its outcome and every source as a link — without ru
   expect(cells(p, "rooms")).toEqual([["Named list: team Design", "/ui/hub/admin?view=features"]]);
   expect(cells(p, "personal")).toEqual([["Off for everyone", "/ui/hub/admin?view=features"]]);
   expect(p.root.querySelector('tr[data-ability="apps"] [data-why]').textContent).toBe("No recent directory answer for this person, so this can’t be shown yet. It appears after they next sign in.");
+  // Can't tell with no source shows only the reason, never "Nothing grants it" (which reads as a definite no).
+  expect(cells(p, "apps")).toEqual([]);
   // Read only: no button, input or form inside the section (exclusions are shown, never edited).
   expect(section.querySelectorAll("button, input, select, form").length).toBe(0);
 });
@@ -57,6 +59,11 @@ it("zh-TW: the words, and Can't tell's reason", async () => {
   expect(cells(p, "chat").map((x) => x[0])).toEqual([`角色：Member（AD 群組 All Staff），到 ${until} 為止`, "允許清單：AD 群組 All Staff"]);
   expect(cells(p, "personal").map((x) => x[0])).toEqual(["全部關閉"]);
   expect(p.root.querySelector('tr[data-ability="apps"] [data-why]').textContent).toBe("這個人最近沒有組織目錄的回覆，所以還不能顯示。他下次登入後就會出現。");
+});
+it("not allowed and nothing grants it: says so (only Can't tell drops that line)", async () => {
+  const { p } = await mount({ view: { ...VIEW, personal: { enabled: true, outcome: "deny", sources: [] } } });
+  expect(cells(p, "personal")).toEqual([["Nothing grants it", null]]);
+  expect(p.root.querySelector('tr[data-ability="personal"] [data-why]')).toBeNull();
 });
 it("an older Hub (no person-permissions-v1): no section and no request", async () => {
   const { p, c } = await mount({ personPerms: false });
