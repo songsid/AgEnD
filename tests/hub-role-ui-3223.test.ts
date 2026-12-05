@@ -9,7 +9,7 @@ afterEach(async()=>{for(const p of pages.splice(0)){await p.unmount();p.restore(
 const button=(root:any,text:string)=>[...root.querySelectorAll("button")].find((b:any)=>b.textContent===text);
 // M-4187 R1: the Roles page is the comparison table; assigning opens the role (its column head) and presses the role page's own
 // "Assign people or AD groups" (the People tab's primary button), so the role is preselected as the old row Assign did.
-const assignFor=async(p:any,name:string)=>{fire([...p.root.querySelectorAll(".hub-rm-name")].find((b:any)=>b.textContent===name)!.closest("button"),"click");await settle(10);fire(p.root.querySelector(".hub-role-people .hub-card-head .btn-primary")!,"click");await settle(10);};
+const assignFor=async(p:any,name:string)=>{fire([...p.root.querySelectorAll(".hub-rm-name")].find((b:any)=>b.textContent===name)!.closest("button"),"click");await settle(10);fire(p.root.querySelector(".hub-role-members-bar .btn-primary")!,"click");await settle(10);};
 const view=()=>({policy:{realm:"corp",generation:"g1",revision:1,rolesActive:true,state:"enabled",everEnabled:true,roles:builtinRoles(),assignments:[],denies:[]},permissions:ROLE_PERMISSIONS,root:actor,actor,management:MANAGEMENT_PERMISSIONS,personLabels:[{id:`${actor.realm}/${actor.objectId}`,name:"Avery Chen"}],rootSelfUsed:false});
 async function mount(lang="en",overrides:any={}){
  const p=page({url:"http://127.0.0.1/ui/hub/admin?view=roles",storage:{agend_lang:lang}});pages.push(p);words.setLang(lang,{store:false});const ends=new Set<()=>void>();
@@ -105,7 +105,9 @@ it("a retained older client cannot silently ignore audit filters or export an un
 });
 
 it("shows permission disclosure cues and uses a recipient label in the zh-TW assignment drawer",async()=>{
- const {p}=await mount("zh-TW");await openRole(p.root,"主管");const tab=[...p.root.querySelectorAll('button[role="tab"]')].find((el:any)=>el.textContent.startsWith("權限"))!;fire(tab,"click");await settle(10);expect(p.root.querySelectorAll(".hub-role-disclosure")).toHaveLength(3);
+ const {p}=await mount("zh-TW");await openRole(p.root,"主管");const tab=[...p.root.querySelectorAll('button[role="tab"]')].find((el:any)=>el.textContent.startsWith("權限"))!;fire(tab,"click");await settle(10);
+ // M-4187 R2: a role page shows its three groups always open, with no disclosure to press.
+ expect(p.root.querySelectorAll(".hub-role-permission-head")).toHaveLength(3);expect(p.root.querySelectorAll(".hub-role-disclosure,.hub-role-permission-section > summary")).toHaveLength(0);
  await click(p.root,"‹ 角色");await assignFor(p,"主管");const panel=p.root.querySelector(".hub-role-panel")!;expect(panel.textContent).toContain("指派對象");expect(panel.textContent).not.toContain("操作者");
 });
 

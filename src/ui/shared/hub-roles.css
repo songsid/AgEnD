@@ -73,7 +73,11 @@
 .hub-role-permission > span { min-width:0; }
 .hub-role-permission :is(strong,small) { display:block; }
 .hub-role-permission small { margin:var(--s-1) 0; }
-.hub-role-permission-mark { color:var(--text-2); }
+/* M-4187 R2: the mark has a fixed width, so a label reads at the same place after ✓ or – (the leader saw – rows ~3 px off). */
+.hub-role-permission-mark { flex:none; width:1.5em; text-align:center; color:var(--text-2); }
+.hub-role-permission-mark.is-on { color:var(--text); font-weight:var(--fw-semibold); }
+.hub-role-permission-head { display:flex; align-items:center; justify-content:space-between; gap:var(--s-3); min-height:var(--tap); margin:0; font-size:var(--fs-md); font-weight:var(--fw-semibold); }
+.hub-role-permission-head > .note { font-weight:normal; }
 .hub-role-permission.is-readonly { cursor:default; }
 .hub-role-future { margin-top:var(--s-4); color:var(--text-2); }
 .hub-role-assignment { display:grid; gap:var(--s-4); }
@@ -125,3 +129,34 @@
 .hub-role-disclosure { flex:none; font-size:var(--fs-lg); line-height:1; }
 .hub-role-permission-section[open] > summary .hub-role-disclosure { transform:rotate(90deg); }
 .hub-role-permission-section > summary > strong { flex:1; }
+/* M-4187 R2 (the M-3883 design): a role's page: a text link back, the name with one line of facts, the description, then
+   Members as a table and Permissions as always-open lists. */
+.hub-role-back { margin-bottom:var(--s-2); }
+.hub-role-detail { scroll-margin-top:var(--s-4); }
+.hub-roles .hub-role-titlebar { margin:0 0 var(--s-2); align-items:flex-start; }
+.hub-role-titlebar h2 { margin:0; }
+.hub-role-titlebar h2:focus { outline:none; }
+.hub-role-facts { margin:var(--s-1) 0 0; color:var(--text-2); font-size:var(--fs-sm); }
+.hub-role-desc { margin:0 0 var(--s-4); }
+.hub-role-members-bar { display:flex; justify-content:flex-end; gap:var(--s-2); margin:var(--s-4) 0 var(--s-3); }
+.hub-role-members-bar > .btn { width:auto; flex:none; }
+.hub-role-permissions-tab { margin-top:var(--s-4); }
+.hub-mb-table { width:100%; border-collapse:separate; border-spacing:0; border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); }
+.hub-mb-table :is(th,td) { padding:var(--s-2) var(--s-3); border-bottom:1px solid var(--border); text-align:start; vertical-align:middle; font-weight:normal; }
+.hub-mb-table thead th { color:var(--text-2); font-size:var(--fs-sm); }
+.hub-mb-table tbody tr:last-child > * { border-bottom:0; }
+.hub-mb-table tbody th { min-width:10rem; }
+.hub-mb-name { font-weight:var(--fw-semibold); }
+.hub-mb-table tbody th small { display:block; margin-top:var(--s-1); font-weight:normal; }
+.hub-mb-empty { color:var(--text-2); }
+/* A phone: each member is one block, the name first, then each fact under its column's name. */
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+ .hub-mb-table, .hub-mb-table tbody, .hub-mb-table tr, .hub-mb-table :is(th,td) { display:block; }
+ .hub-mb-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+ .hub-mb-table tbody tr { padding:var(--s-3) var(--s-4); border-bottom:1px solid var(--border); }
+ .hub-mb-table tbody tr:last-child { border-bottom:0; }
+ .hub-mb-table :is(th,td) { padding:0; border:0; }
+ .hub-mb-table tbody td { display:flex; gap:var(--s-2); margin-top:var(--s-1); font-size:var(--fs-sm); }
+ .hub-mb-table tbody td[data-label]::before { content:attr(data-label); flex:none; min-width:6.5rem; color:var(--text-2); }
+ .hub-mb-table tbody td.hub-mb-empty::before { content:none; }
+}
