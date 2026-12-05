@@ -88,8 +88,9 @@ describe("M-3115 PR 2: one composer row on a phone", () => {
       ".p-chat .dock:has(.composer-field textarea:placeholder-shown):not(:has(.pending-files)) .work-bar .btn-stop { display: none; }",   // M-3198: a file keeps Stop
       ]) expect(bar).toContain(rule);
     // In the fresh-linked file (a tab on an older app.css gets them too), with Send-as-Stop's size.
-    expect(bar).toMatch(/\.ctx-ring \{[^}]*min-width: var\(--tap\); min-height: var\(--tap\)/);
-    expect(bar).toMatch(/\.composer-pick \{[^}]*min-height: var\(--tap\)/);
+    // M-4177: as tall as the composer's row (the tap target on a phone or a touch screen, app.css); an older app.css: the tap target.
+    expect(bar).toMatch(/\.ctx-ring \{[^}]*min-width: var\(--tap\); min-height: var\(--composer-line, var\(--tap\)\)/);
+    expect(bar).toMatch(/\.composer-pick \{[^}]*min-height: var\(--composer-line, var\(--tap\)\)/);
     expect(bar).toContain(".p-chat .composer .btn-send { width: var(--tap); min-width: var(--tap); min-height: var(--tap); }");
     expect(bar).toContain(".p-chat .work-bar .btn-stop { min-height: var(--tap); min-width: var(--tap); height: var(--tap); margin-block: calc((22px - var(--tap)) / 2);");
     expect(readFileSync(join(process.cwd(), "src/ui/shared/app.css"), "utf8")).not.toMatch(/\.composer-pick|\.ctx-ring/);

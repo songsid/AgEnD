@@ -79,6 +79,15 @@ export function guardComposerDrag(el) {
   };
 }
 
+/**
+ * M-4177 (Prism on #4849): the media where the box's row changes. Its padding and text size switch at the wider touch query
+ * (app.css `--composer-line`, tokens.css 16px fields), and the Fleet chat's line cap at the phone query
+ * (chat-work-bar.css). A draft's height is written on the box (fitComposerHeight), so crossing one leaves that height measured
+ * for the other row: the box is fitted again. Scripts ask the one phone query (M-3254): it and a coarse pointer change
+ * whenever the CSS's wider touch query does (with a fine pointer the two are the same width test).
+ */
+export const COMPOSER_ROW_MEDIA = ["(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)", "(pointer: coarse)"];
+
 /** A coarse pointer (a phone, a tablet): Enter makes a new line there and the box says "enter" to the keyboard. */
 export const touchScreen = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
@@ -102,11 +111,23 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
     fitComposerHeight(el, value, fitted.current); fitted.current = value;
   }, [value]);
   useEffect(() => guardComposerDrag(input.current), []);   // M-4055
+  // M-4177: the row's metrics changed (COMPOSER_ROW_MEDIA): measure the draft again, collapsed first (a same-length draft would
+  // keep its height otherwise). Never while an IME composes (M-3206: nothing is written to the box then) — the composition's end
+  // fits it instead.
+  const remeasure = useRef(false);
+  const refit = () => { const el = input.current; if (!el) return; remeasure.current = false; fitComposerHeight(el, el.value, null); fitted.current = el.value; };
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return undefined;
+    const lists = COMPOSER_ROW_MEDIA.map((q) => matchMedia(q)).filter((m) => m && typeof m.addEventListener === "function");
+    const changed = () => { if (composing.current) remeasure.current = true; else refit(); };
+    for (const m of lists) m.addEventListener("change", changed);
+    return () => { for (const m of lists) m.removeEventListener("change", changed); };
+  }, []);
   const onInput = (e) => { if (composing.current || e.isComposing) return; onValue(e.target.value); };
   const onCompositionStart = () => { composing.current = true; };
   // The composed text is the draft now (some engines send no input after it); a blur ends one that never ended.
   // Lower-case props below: an element has no oncomposition… property, so Preact would listen for "CompositionStart".
-  const onCompositionEnd = (e) => { if (!composing.current) return; composing.current = false; onValue(e.target.value); };
+  const onCompositionEnd = (e) => { if (!composing.current) return; composing.current = false; if (remeasure.current) refit(); onValue(e.target.value); };
   return html`<div class="composer" data-composer-focus onPointerDown=${(e) => focusComposerPadding(e, input.current)} onClick=${(e) => focusComposerPadding(e, input.current)}>
       ${attach ? html`<button id=${ids.attachBtn || "attachBtn"} type="button" class="icon-btn" title=${attach.title} aria-label=${attach.title} disabled=${attach.disabled === true} onClick=${() => fileIn.current && fileIn.current.click()}><${Icon} name="attach" /></button>
       <input ref=${fileIn} type="file" multiple hidden
