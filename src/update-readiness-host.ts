@@ -42,6 +42,8 @@ export interface HostDeps {
   lockHolder(path: string): { state: "free" | "unreadable" } | { state: "live" | "stale" | "unknown"; record: { pid: number } };
   /** An AgEnD update in progress for this home (its progress marker). */
   updateInProgress(home: string): boolean;
+  /** The in-progress marker's `startedAt` (null: none or unreadable) — which launch it is (S-252). */
+  updateMarkerStartedAt?(home: string): number | null;
   /** M-3770 2.1a: the update attempt journal's state for this home (update-journal.ts readCurrent). */
   journalState(home: string): "none" | "open" | "unknown" | "manual" | "closing";
 }
@@ -257,7 +259,12 @@ export async function checkSpace(d: HostDeps, home: string, install: { prefix: s
 }
 
 /** P8: a rehearsal or test marker, or another live update. `localOnly`: a launch's own re-proof (its own marker is not another update). */
-export async function checkQuiet(d: HostDeps, home: string, install: { prefix: string } | null, localOnly: boolean): Promise<PreflightCheck> {
+/**
+ * `ownLaunch` (S-252): the `startedAt` of the marker the fleet wrote for the launch asking now (a web press or a claimed
+ * idle update writes it before spawning its updater). That one marker is not another update; any other marker, a held
+ * lock or an unresolved journal still is.
+ */
+export async function checkQuiet(d: HostDeps, home: string, install: { prefix: string } | null, localOnly: boolean, ownLaunch?: number): Promise<PreflightCheck> {
   if (d.env.AGEND_REHEARSAL === "1" || d.env.AGEND_E2E === "1") return { id: "P8", ok: false, code: "rehearsal", detail: { path: d.env.AGEND_REHEARSAL === "1" ? "AGEND_REHEARSAL" : "AGEND_E2E" } };
   const marker = join(home, ".no-auto-update");
   if (await d.exists(marker)) return { id: "P8", ok: false, code: "rehearsal", detail: { path: marker } };
@@ -271,7 +278,8 @@ export async function checkQuiet(d: HostDeps, home: string, install: { prefix: s
   // M-3770 2.1a: an open, unknown or manual-recovery attempt in the journal is another update as far as anyone can tell.
   const journal = d.journalState(home);
   if (journal === "open" || journal === "unknown" || journal === "manual") return { id: "P8", ok: false, code: "update-running", detail: { path: join(home, ".update-journal", "current") } };
-  if (!localOnly && d.updateInProgress(home)) return { id: "P8", ok: false, code: "update-running", detail: { path: join(home, "update-in-progress.json") } };
+  const ownMarker = ownLaunch !== undefined && d.updateMarkerStartedAt?.(home) === ownLaunch;
+  if (!localOnly && !ownMarker && d.updateInProgress(home)) return { id: "P8", ok: false, code: "update-running", detail: { path: join(home, "update-in-progress.json") } };
   return { id: "P8", ok: true };
 }
 

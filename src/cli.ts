@@ -1865,6 +1865,9 @@ program
       // S-252: the readiness check is the running fleet's own (P2 and P3 judge the fleet, not this updater), or this
       // process's with no fleet on this home. Asked only with the switch on and a known target.
       let readiness: import("./update-selection-preflight.js").SelectionPreflight | null = null;
+      // The key a fleet hands the updater it launched: read once, and not passed on to anything this updater starts.
+      const launchKey = process.env.AGEND_UPDATE_LAUNCH_KEY;
+      delete process.env.AGEND_UPDATE_LAUNCH_KEY;
       if (switchedOn && targetVersion) {
         const [sel, rd, { readFleetLockRecord }, { loadFleetConfig }] = await Promise.all([import("./update-selection-preflight.js"), import("./update-readiness.js"), import("./fleet-lock.js"), import("./config.js")]);
         let port = 19280;
@@ -1874,7 +1877,7 @@ program
         readiness = await sel.selectionPreflight(targetVersion, {
           readLock: () => readFleetLockRecord(DATA_DIR),
           alive: pid => { try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === "EPERM"; } },
-          askFleet: target => sel.askFleetPreflight(port, token, target),
+          askFleet: target => sel.askFleetPreflight(port, token, target, fetch, 120_000, launchKey),
           runLocal: opts => rd.runUpdatePreflight(opts, { ...rd.defaultReadinessDeps(), home: DATA_DIR }),
         });
       }

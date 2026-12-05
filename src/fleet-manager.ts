@@ -446,7 +446,7 @@ import { HOME_UPDATE_LOCK_FILE } from "./home-update-lock.js";
 import { installedChannel, updateNoticeKey } from "./update-check.js";
 import { idleClaimOutcome, idleUpdateMessageId, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateCardView } from "./update-card.js";
 import { preflightAllows, preflightBlocking, preflightRefusal, preflightWords, type UpdatePreflight } from "./update-readiness.js";
-import { updatePreflightRequest } from "./update-selection-preflight.js";
+import { ownLaunchMarker, updatePreflightRequest } from "./update-selection-preflight.js";
 import { inUpdatePause, resolveUpdates } from "./update-settings.js";
 import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.js";
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
@@ -5807,6 +5807,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private updateCheckNow: { running: Promise<void> | null; lastAt: number } = { running: null, lastAt: 0 };
   /** M-3770 (#4480 §4): the last pre-flight — a diagnostic for the page; every launch proves its local checks again. */
   private updatePreflight: import("./update-readiness.js").UpdatePreflight | null = null;
+  /**
+   * S-252: the launch this fleet started last (a web press or a claimed idle update): a one-time key handed to its
+   * updater in the environment only, the claim it ran under, and the marker it wrote. The updater shows the key back on
+   * GET /update/preflight so that marker isn't read as another update while this fleet still owns the claim.
+   */
+  private updateLaunch: import("./update-selection-preflight.js").OwnLaunch | null = null;
   private updatePreflightRunning: Promise<void> | null = null;
   /** M-3770 1.6: the fix buttons' answers by person, fix and Idempotency-Key (the last 32), and the one fix running at a time. */
   private readonly updateFixAnswers = new Map<string, Promise<{ status: number; body: Record<string, unknown> }>>();
@@ -10923,8 +10929,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const logPath = updateLogPath(this.dataDir);
     const ts = new Date().toISOString();
     const logFd = openUpdateLog(logPath, `--- /update ${ts} ---`);
+    // S-252: the launch's own marker, bound to this claim by a key only its updater gets (never logged or printed).
+    const markerStartedAt = readUpdateProgress(this.dataDir)?.startedAt;
+    this.updateLaunch = this.webUpdateOwned && typeof markerStartedAt === "number"
+      ? { key: randomBytes(16).toString("hex"), claim: this.webUpdateOwned, markerStartedAt } : null;
     const child = spawn(launch.command, launch.args, {
-      detached: true, stdio: ["ignore", logFd ? logFd.fd : "ignore", logFd ? logFd.fd : "ignore"], env: withOrigin(origin),
+      detached: true, stdio: ["ignore", logFd ? logFd.fd : "ignore", logFd ? logFd.fd : "ignore"],
+      env: { ...withOrigin(origin), ...(this.updateLaunch ? { AGEND_UPDATE_LAUNCH_KEY: this.updateLaunch.key } : {}) },
     });
     if (logFd) closeSync(logFd.fd); // parent closes its copy; the child's fd stays open
     watchUpdateLaunch(child, message => this.failUpdateProgress(message), logFd ? logPath : undefined, logFd?.offset, installed.agend);
@@ -35647,7 +35658,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   /** M-3770: the pre-flight probes (runUpdatePreflight; tests stub that module, so no real npm or systemctl runs). */
-  protected async probeUpdatePreflight(opts: { target?: string | null; localOnly?: boolean }): Promise<import("./update-readiness.js").UpdatePreflight> {
+  protected async probeUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; ownLaunchMarker?: number }): Promise<import("./update-readiness.js").UpdatePreflight> {
     const { defaultReadinessDeps, runUpdatePreflight } = await import("./update-readiness.js");
     return runUpdatePreflight(opts, { ...defaultReadinessDeps(), home: this.dataDir });
   }
@@ -36452,7 +36463,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (req.method === "GET" && requestPath === "/update/preflight") {
         const asked = updatePreflightRequest(gateVia, !!gatewayRequestContext(req), new URL(req.url ?? "/", `http://localhost:${port}`));
         if (!asked.ok) { res.writeHead(asked.status, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
-        this.probeUpdatePreflight({ target: asked.target }).then(preflight => {
+        // A launch of this fleet's own, still owned, shows its key: its marker is not another update (Prism #4854).
+        const own = ownLaunchMarker(req.headers["x-agend-update-launch"], this.updateLaunch, this.webUpdateOwned);
+        this.probeUpdatePreflight({ target: asked.target, ...(own !== null ? { ownLaunchMarker: own } : {}) }).then(preflight => {
           res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
           res.end(JSON.stringify({ preflight }));
         }, err => {

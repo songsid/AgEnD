@@ -10,6 +10,7 @@
  * - anything else (an update or recovery holds fleet.lock, the fleet doesn't answer): no readiness result — selection
  *   keeps today's updater, and says why.
  */
+import { timingSafeEqual } from "node:crypto";
 import type { UpdatePreflight } from "./update-readiness.js";
 
 /** An exact version (never a dist-tag): what the route accepts and what `agend update` asks for. */
@@ -43,15 +44,16 @@ export function selectionClass(r: SelectionPreflight): UpdatePreflight["class"] 
 }
 
 /**
- * Ask the fleet on `port`. The token goes in the header only (never the URL). Any failure — refused, a timeout, not 200,
+ * Ask the fleet on `port`. The token goes in the header only (never the URL); so does `launchKey`, the key a fleet hands
+ * the updater it launched (AGEND_UPDATE_LAUNCH_KEY), so its own launch marker is not read as another update. Any failure — refused, a timeout, not 200,
  * a body that isn't a preflight — is no answer. The bound covers the fleet's own run (its npm ping is bounded at 90 s).
  */
 export async function askFleetPreflight(port: number, token: string, target: string,
-  fetchImpl: typeof fetch = fetch, timeoutMs = 120_000): Promise<UpdatePreflight | null> {
+  fetchImpl: typeof fetch = fetch, timeoutMs = 120_000, launchKey?: string): Promise<UpdatePreflight | null> {
   if (!EXACT_VERSION.test(target) || !token) return null;
   try {
     const resp = await fetchImpl(`http://127.0.0.1:${port}/update/preflight?target=${encodeURIComponent(target)}`, {
-      headers: { "X-Agend-Token": token }, signal: AbortSignal.timeout(timeoutMs),
+      headers: { "X-Agend-Token": token, ...(launchKey ? { "X-Agend-Update-Launch": launchKey } : {}) }, signal: AbortSignal.timeout(timeoutMs),
     });
     if (resp.status !== 200) return null;
     const body = await resp.json() as { preflight?: Partial<UpdatePreflight> };
@@ -72,4 +74,17 @@ export function updatePreflightRequest(via: "session" | "header-token" | null, t
   const target = url.searchParams.get("target") ?? "";
   if (!EXACT_VERSION.test(target)) return { ok: false, status: 400, error: "target must be an exact version" };
   return { ok: true, target };
+}
+
+/** The fleet's record of the updater it launched last (S-252, Prism #4854). */
+export interface OwnLaunch { key: string; claim: object; markerStartedAt: number }
+
+/**
+ * The marker `startedAt` the fleet exempts from P8 for this request, or null. Only when the request shows the key the
+ * fleet handed its own updater, and the fleet still owns the claim that launch ran under (`owned`, the same object).
+ */
+export function ownLaunchMarker(presented: unknown, launch: OwnLaunch | null, owned: object | null): number | null {
+  if (typeof presented !== "string" || !launch || !owned || owned !== launch.claim) return null;
+  const a = Buffer.from(presented), b = Buffer.from(launch.key);
+  return a.length === b.length && timingSafeEqual(a, b) ? launch.markerStartedAt : null;
 }

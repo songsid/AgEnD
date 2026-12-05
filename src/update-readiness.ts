@@ -29,7 +29,7 @@ import { isExactVersion } from "./update-check.js";
 import { startedByServiceManager, systemdServiceOf } from "./service-owner.js";
 import { checkQuiet, checkSharing, checkSpace, procUidBy, type HostDeps } from "./update-readiness-host.js";
 import { lockHolderAt } from "./home-update-lock.js";
-import { isUpdateInProgress } from "./update-marker.js";
+import { isUpdateInProgress, readUpdateProgress } from "./update-marker.js";
 import { readCurrent } from "./update-journal.js";
 import { launchdSessionType } from "./launchd-service-domain.js";
 import { createRequire } from "node:module";
@@ -189,6 +189,7 @@ export const defaultReadinessDeps = (): ReadinessDeps => ({
   freeBytes: async path => { try { const s = await statfs(path); return Number(s.bavail) * Number(s.bsize); } catch { return null; } },
   lockHolder: path => lockHolderAt(path, admission()),
   updateInProgress: home => { try { return isUpdateInProgress(home); } catch { return false; } },
+  updateMarkerStartedAt: home => { try { return readUpdateProgress(home)?.startedAt ?? null; } catch { return null; } },
   journalState: home => readCurrent(home).state,
 });
 
@@ -380,7 +381,7 @@ async function checkTarget(d: ReadinessDeps, install: Install, target: string): 
  * fleet" (nothing has to be this process, no fleet to bring back), never the updater's own pid and parent. With a
  * fleet running, the fleet answers (GET /update/preflight), so P2 and P3 judge the fleet.
  */
-export async function runUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; noFleet?: boolean } = {}, d: ReadinessDeps = defaultReadinessDeps()): Promise<UpdatePreflight> {
+export async function runUpdatePreflight(opts: { target?: string | null; localOnly?: boolean; noFleet?: boolean; ownLaunchMarker?: number } = {}, d: ReadinessDeps = defaultReadinessDeps()): Promise<UpdatePreflight> {
   // Each row is stamped when its check finished (Prism #4483 R2): a run that then waits on the network must not make
   // what it saw earlier look newer than a launch's re-proof made meanwhile.
   const checks: PreflightCheck[] = [];
@@ -395,7 +396,7 @@ export async function runUpdatePreflight(opts: { target?: string | null; localOn
   if (install) seen(await checkWrite(d, install));
   seen(await checkCopy(d, install, runningRoot));
   seen(await checkSpace(d, d.home, install));
-  seen(await checkQuiet(d, d.home, install, !!opts.localOnly));
+  seen(await checkQuiet(d, d.home, install, !!opts.localOnly, opts.ownLaunchMarker));
   if (install && !opts.localOnly) {
     seen(await checkSource(d, install));
     if (opts.target) seen(await checkTarget(d, install, opts.target));
