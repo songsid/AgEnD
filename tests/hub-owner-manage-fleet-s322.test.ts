@@ -11,7 +11,7 @@ import { HUB_OWNER_MANAGE_CAPABILITY, OWNER_REQUEST_TIMEOUT_MS, type HubOwnerReq
 import { createHubMemberOwnerApi, HubMemberOwnerManage, HubOwnerRefusal, OWNER_CHANGES_MAX, type HubMemberOwnerApi } from "../src/hub/member/owner-manage.js";
 import type { HubMemberLink } from "../src/hub/client.js";
 import { handleSettingsRequest } from "../src/settings-api.js";
-import { createSettingsReplay } from "../src/settings-request-capability.js";
+import { cacheSettingsBody, createSettingsReplay } from "../src/settings-request-capability.js";
 import { SettingsExecution } from "../src/settings-transaction.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
 import { isSettingsMutation, prepareSettingsEffect } from "../src/settings-effect.js";
@@ -196,11 +196,13 @@ describe("the held change", () => {
 });
 
 describe("the Settings routes", () => {
-  async function call(o: { method: string; path: string; json?: unknown; replay?: boolean; localAdmin?: () => boolean; admin?: boolean; gateway?: boolean; key?: string; api?: HubMemberOwnerApi | null }) {
+  async function call(o: { method: string; path: string; json?: unknown; replay?: boolean; passed?: boolean; localAdmin?: () => boolean; admin?: boolean; gateway?: boolean; key?: string; api?: HubMemberOwnerApi | null }) {
     const raw = Buffer.from(JSON.stringify(o.json ?? {}));
     const cap = new SettingsExecution({ current: () => true, snapshot: () => null });
     const req = o.replay ? createSettingsReplay({ method: o.method, url: o.path, body: raw, binding: "owned", localAdmin: o.localAdmin ?? (() => true) }, cap)
       : Object.assign(new EventEmitter(), { method: o.method, url: o.path, headers: { ...(o.admin === false ? {} : { "x-agend-token": "tok" }), ...(o.key ? { "idempotency-key": o.key } : {}) } }) as unknown as IncomingMessage;
+    // A request the confirmation layer let through as no change at all (its body cached with an execution): never a confirmed replay.
+    if (o.passed) cacheSettingsBody(req, raw, cap, "owned", () => true);
     if (o.gateway) bindGatewayRequest(req, { surface: "gateway", exposureId: "scratch", expectedOrigin: "https://scratch.invalid", isCurrent: () => true });
     const ctx = { webToken: "tok", webSessions: null, fleetConfig: { instances: {} }, logger: { warn: vi.fn() }, hubMemberOwner: () => o.api === undefined ? null : o.api };
     return new Promise<{ status: number; body: any }>((resolve) => {
@@ -215,6 +217,7 @@ describe("the Settings routes", () => {
   it("applies a held change only as a confirmed Settings replay: a public-link admin session may, the header token alone may not (G2)", async () => {
     const { api: a, calls } = api(), body = batch(item("grant", grantInput));
     expect(await call({ method: "POST", path: CHANGES, json: body, api: a })).toEqual({ status: 403, body: { error: "admin_confirmation_required" } });
+    expect(await call({ method: "POST", path: CHANGES, json: body, passed: true, api: a })).toEqual({ status: 403, body: { error: "admin_confirmation_required" } });
     // A verified admin over the Fleet's public link: the replay's principal is current while that link is (fleet-manager's localAdmin).
     const linkCurrent = { on: true };
     expect(await call({ method: "POST", path: CHANGES, json: body, replay: true, localAdmin: () => linkCurrent.on, api: a }))
