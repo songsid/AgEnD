@@ -45,7 +45,7 @@ Two items stay on the Hub because they are not owner pages. `GET /hub/v1/exposur
 
 A Fleet has exactly one Hub owner. It is fixed when the Fleet pairs (`pairing.ts:20-23`), and the Hub reads it from the authenticated link (`HubLinkContext.owner`), never from anything the Fleet sends. Owner calls over the link act as that person, and the Hub checks every call against that owner. This is the model `people.search` already uses for the agents' `hub_people_search` tool (`rooms/service.ts:526`).
 
-On the Fleet, the people who can reach Settings → Hub are its admins. That means an admin session, or the host's header token. Read-only and guest sessions see nothing (`settings-api.ts:110-121`). A Fleet admin acts as the Hub owner for that Fleet's own agents. This is already true for sharing: any Fleet admin can publish or withdraw. The page says so in one line under the Shared agents heading: "Changes here are made as {owner}, this Fleet's Hub owner." The owner's display name comes from `owner.view`. The Fleet sends the acting session's display label as an advisory `actor` field for the Hub audit line. It is never an identity, and the Hub never grants anything because of it.
+On the Fleet, the people who can reach Settings → Hub are its admins. That means an admin session, or the host's header token. Read-only and guest sessions see nothing (`settings-api.ts:110-121`). A Fleet admin acts as the Hub owner for that Fleet's own agents. This is already true for sharing: any Fleet admin can publish or withdraw. The page says so in one line under the Shared agents heading: "Changes here are made as {owner}, this Fleet's Hub owner." The owner's display name comes from `owner.view`. The Fleet may send the acting session's display label as an advisory `actor` field. It is never an identity, the Hub never grants anything because of it, and the Hub does not store it (the audit record has no free-text field). The Fleet keeps it in its own log.
 
 ### Gates and the threat each one answers
 
@@ -58,7 +58,7 @@ On the Fleet, the people who can reach Settings → Hub are its admins. That mea
 | **G5. Revision and epoch checks** (`exposureRevision`, grant `revision`, `sharingEpoch`) as the HTTP routes do today | Hub | Lost updates: a stale Fleet page undoing a newer change made from another tab |
 | **G6. AD groups stay Hub-admin only** (M-4147, `hubAdminForGroups`; D1). For group search, preview, grant, **extend** and the group entries of **Use the previous list**, the Hub checks `hub.admin` for `link.owner` (through G3's `requireAdmin`) and requires `ad-direct-guid`. `owner.view` returns `canGrantGroups` so the Fleet only offers groups when they will work. Any owner can still remove a group grant, as M-4147 promises | Hub | Granting a whole directory group is a wide blast radius. The user restricted it to Hub admins (hmsg-a920bf8b). Extending a group grant widens it in time, so it is the same act |
 | **G7. Bounded search.** Search returns at most 20 rows with only display name and login, and for groups the GUID, `cn` and DN, the same three fields the Hub page gets today (`grant-search.ts:18`); never email or directory configuration. It uses the existing 30-units-per-minute bucket, keyed per owner and Fleet | Hub | Directory enumeration through a Fleet. A token holder could otherwise page the whole directory faster than the Hub page allows |
-| **G8. Activity reads stay audited** (`exposure.activity-read`, with `via` and `actor`) | Hub | Owner snooping on who asked is allowed, but leaves a trace the Hub admin can see, as today |
+| **G8. Activity reads stay audited** (`exposure.activity-read`, plus the handler's `owner.fleet-request` row naming the Fleet) | Hub | Owner snooping on who asked is allowed, but leaves a trace the Hub admin can see, as today |
 | **G9. Capability negotiation** (`owner-manage-v1`, §5) | both | An older peer receiving a frame it doesn't know drops the whole link (`socket.ts:41-49`). Neither side sends owner frames unless both agreed |
 | **G10. Idempotent writes.** Every write carries a required `operationId`. The Hub records `(fleetId, operationId, op, payload digest, result)` in the same transaction as the effect and keeps it 24 hours. A retry with the same id and digest gets the recorded result; the same id with another digest is `conflict`; the record is keyed by the authenticated Fleet, so no other Fleet can read or replay it (§5) | Hub | A timeout followed by a retry creating two grants, or extending twice |
 
@@ -172,13 +172,13 @@ The Hub records no Fleet web address (the link carries the Hub's own web origin,
 | `sharing` | `{exposureId, revision, sharingEpoch, paused}` | `HubSharingService.change` |
 | `previous-access` | `{action: "view", exposureId}` or `{action: "use", exposureId, revision, digest}` | `HubPreviousAccess.view` / `.use`. The view adds `groupCount`. Use checks G6 first: for an owner who is not a Hub admin, group entries are skipped and returned as `groupsSkipped: n`; people and teams are restored. For a Hub admin, all entries are restored. (Today's browser restore has no such check; slice 4 removes that path) |
 | `activity` | `{exposureId}` | `rooms.activity` (audited) |
-| `intro` | `{exposureId, intro}` | `HubAgentIntros.save` (source `owner`) |
-| `quota` | `{exposureId, visible}` | `quota.setVisible` |
-| `room-discovery` | `{exposureId, findable}` | `HubRoomAgentDiscovery` |
+| `intro` | `{exposureId, revision, text}` | `HubAgentIntros.save` (source `owner`) |
+| `quota` | `{exposureId, revision, visible}` | `quota.setVisible` |
+| `room-discovery` | `{exposureId, exposureRevision, ifRevision, findable}` | `HubRoomAgentDiscovery.setting` |
 | `rooms` | `{exposureId}` | `groupRooms.roomsForExposure` |
 | `room-remove` | `{exposureId, roomId}` | **new** `groupRooms.removeAgent`: in one write fence it reads the exposure (owner `link.owner`, `fleet_id` the link's Fleet, `source_kind = 'fleet'`) and the room's member row with `kind = 'agent'`, `subject = exposureId`, `owner_at_join = link.owner`, and deletes only that row. There is no member id input, so no person and no other agent can be removed, and a room manager's rights never apply |
 
-**Hub side.** The handler builds the `HubRequestContext` for `link.owner` with session id `member:<fleetId>` (G3), checks G4 before calling the service, and audits with `via: "fleet"` and the advisory `actor`. Errors map to the codes the routes already use (`not-found`, `conflict`, `denied`, `unsupported`, `limited`, `unavailable`), plus `owner-ineligible` for G3 and `not-longer` for extend.
+**Hub side.** The handler builds the `HubRequestContext` for `link.owner` with session id `member:<fleetId>` (G3), checks G4 before calling the service, and writes one `owner.fleet-request` audit row (the person, `fleetId`, `exposureId`, `reasonCode` = the op) from the same `record` callback, so it commits with the effect. The services' own audit rows (`grant.created`, `exposure.paused`, …) stay as they are. Pause and Resume change the authorization version, which reconnects every Fleet (`refreshAuthorization`); the handler runs that refresh after its `owner.result` has been sent (bounded by 1 s), so the reply isn't lost to its own reconnect. The leases are already gone in the commit, so the delay sits inside the existing in-transit lease window. Errors map to the codes the routes already use (`not-found`, `conflict`, `denied`, `unsupported`, `limited`, `unavailable`), plus `owner-ineligible` for G3 and `not-longer` for extend.
 
 **Writes and replay (G10).** Every write service (`catalog.grant`, `extendGrant`, `revokeGrant`, `HubSharingService.change`, `HubPreviousAccess.use`, `HubAgentIntros.save`, `quota.setVisible`, `HubRoomAgentDiscovery`, `removeAgent`) takes an optional `record(db, tx, result)` callback that it runs inside its own transaction, after the effect. The owner handler passes one that inserts into a new `hub_owner_operations(fleet_id, operation_id, op, digest, result, at)` table with primary key `(fleet_id, operation_id)`. `digest` is SHA-256 over the canonical `{op, input}`. Before calling a service, the handler looks the id up: same digest returns the recorded result without calling the service; another digest is `conflict`. Rows older than 24 hours are pruned. A replay whose effect rolled back left no record, so it simply runs again.
 
@@ -276,8 +276,8 @@ Copy follows rule 7093bf80 and the Hub terms: zh-TW 房間 (not 聊天室), 分�
 | `hubOwner.pending.resume` | Resume sharing {agent} | 繼續分享 {agent} |
 | `hubOwner.pending.findable` | Let people add {agent} to rooms | 讓其他人可以把 {agent} 加入房間 |
 | `hubOwner.pending.previous` | Use the previous list for {agent} | 為 {agent} 用回先前的名單 |
-| `hubOwner.previousGroupsNeedAdmin` | {n} AD group(s) on the previous list need a Hub administrator and won't be added. | 先前名單中有 {n} 個 AD 群組需要 Hub 管理員才能加入，這次不會加入。 |
-| `hubOwner.partial` | Some changes didn't apply. The list shows what is in place now. | 部分變更沒有套用，清單顯示目前實際的狀態。 |
+| `hubOwner.previousGroupsNeedAdmin` | one: The people and teams are back on the list. 1 AD group on it needs a Hub administrator to add. / other: The people and teams are back on the list. {n} AD groups on it need a Hub administrator to add. | 先前名單中的人員和團隊已用回；其中 {n} 個 AD 群組要由 Hub 管理員加入。 |
+| `hubOwner.partial` | Part of this change applied. The list shows what is in place now; apply the rest again. | 這次的變更只套用了一部分。清單顯示目前實際的狀態，其餘的請再套用一次。 |
 | `hubOwner.loading` | Loading from the Hub… | 正在從 Hub 載入… |
 | `hubOwner.unreachable` | Can't reach the Hub right now. Sharing stays as it was; changes are available when the Hub is back. | 目前無法連線到 Hub。分享狀態維持不變，Hub 恢復後即可變更。 |
 | `hubOwner.ownerIneligible` | The Hub no longer lets {owner} manage sharing. Ask your Hub administrator. | Hub 已不再允許 {owner} 管理分享，請洽 Hub 管理員。 |
@@ -326,3 +326,11 @@ On Lumen's review (comment 7440567767), @9c20398e:
 - Away-from-computer access goes through the public link (7933bf90), checked above.
 - No owner notice at the removal release.
 - Lumen's UX PASS string points (comment 7440638873): pauseNote reworded so it matches the previous list kept in §3 and shown once under the heading; pending.extend says what is extended; zh 那台 Fleet and 那個房間.
+
+### Leader-decided 12/5 (Prism's review)
+
+- The owner freeze goes. Share off withdraws and keeps the list 24 hours for Use the previous list; Pause is the keep-everyone control. Rows frozen before the change have no kept list, which is fine (§3 "Freeze and Withdraw").
+- Use the previous list joins the held batch with one Apply. The header token reads and narrows only.
+- AD groups on a previous list are skipped for an owner who isn't a Hub admin, and the page says how many.
+- A batch applies item by item; when an item fails the row reloads and nothing retries silently.
+- Strings `pending.previous`, `previousGroupsNeedAdmin` (one/other) and `partial` as in the table (rule 7093bf80).
