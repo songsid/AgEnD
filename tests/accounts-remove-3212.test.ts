@@ -16,6 +16,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addAccountProfile, removeAccountProfile, type ProfileFs, type ProfileUsers } from "../src/accounts-profiles.js";
+import { profilesOnDisk, straySharedProfileFolders } from "../src/accounts-view.js";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
@@ -38,6 +39,18 @@ function withProfile(name = "spare") {
 }
 const remove = (data: string, over: Partial<Parameters<typeof removeAccountProfile>[1]> = {}, fs = me(), opts: Parameters<typeof removeAccountProfile>[3] = {}) =>
   removeAccountProfile(data, { backend: "claude-code", name: "spare", confirm: "spare", users: NOBODY, signingIn: false, ...over }, fs, opts);
+
+it("reserves default and reports a leftover folder without listing it as an account", () => {
+  const clean = scratch();
+  expect(addAccountProfile(clean, "claude-code", "default")).toEqual({ ok: false, error: "name" });
+  expect(addAccountProfile(clean, "codex", "Default")).toEqual({ ok: false, error: "name" });
+  expect(existsSync(join(clean, "credential-profiles"))).toBe(false);
+
+  const { data, home } = withProfile("default");
+  expect(straySharedProfileFolders(data)).toEqual([{ backend: "claude-code", name: "default" }]);
+  expect(profilesOnDisk(data, "claude-code")).toEqual([]);
+  expect(existsSync(join(home, ".credentials.json"))).toBe(true);
+});
 
 describe("Remove: every refusal deletes nothing", () => {
   it("in use by an agent, a ClassicBot room or the fleet default: refused, and who uses it is named", () => {

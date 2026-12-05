@@ -1,10 +1,10 @@
 ---
 title: Hub Group Permissions
-description: Decide by Active Directory group what colleagues may do on the AgEnD Hub (preview, off by default).
+description: Decide by Active Directory group what members may do on the AgEnD Hub (preview, off by default).
 ---
 
 :::caution
-**Preview. Available from 2.4.0-beta.1, and off by default.** Group permissions let a Hub administrator decide, by Active Directory security group, what signed-in colleagues may do on the AgEnD Hub. Until an administrator turns them on, the Hub behaves as before.
+**Preview. Available from 2.4.0-beta.1, and off by default.** Group permissions let a Hub administrator decide, by Active Directory security group, what signed-in members may do on the AgEnD Hub. Until an administrator turns them on, the Hub behaves as before.
 :::
 
 Everyone in your directory can still **sign in** to the Hub. Group permissions decide what each person can **do** after signing in:
@@ -23,12 +23,12 @@ A person who is in several groups gets everything any of their groups allows, an
 
 Group permissions need the Hub's directory to be **Active Directory over LDAPS (port 636)**. With any other directory the editor is read-only and says *"This Hub's directory can't be used for group permissions. Group permissions need Active Directory over LDAPS (port 636)."*
 
-Only the Hub's directory administrator can open it. Either:
+Hub administrators can open and change it. Either:
 
-- **On the Hub:** open the menu on your account in the sidebar (**Menu**), choose **Administration**, then, on the **Group permissions** card (tagged *Preview*), choose **Open group permissions**.
-- **From your fleet's dashboard** (the fleet that hosts the Hub): **Settings → Fleet → Hub**, then, on the **Group permissions** card, choose **Open on the Hub**. It opens the Hub's editor in a new tab.
+- **On the Hub:** choose **Administration** in the sidebar, then the **Permissions** tab. Where roles are offered, that tab shows the roles; open the allowed list with **Edit the allowed list** on the **Let members connect Fleets** card (**People and Fleets** tab). Without roles, the **Permissions** tab is the **Allowed list** itself.
+- **From your fleet's dashboard** (the fleet that hosts the Hub): **Settings → Fleet → Hub**, then, on the **Group permissions** card, choose **Open on the Hub**. It opens Administration's **Permissions** tab on the Hub in a new tab.
 
-Someone who is not the Hub administrator sees *"Only the Hub administrator can see this"* on the Administration page instead. If the Hub is too old to have the editor, the link says *"Group permissions aren't available on this Hub yet. Update the Hub, then try again."*
+Someone with a management role (for example managing join codes, or assigning roles) can open **Administration** too, but only sees the tabs for that role, and can't see or change the allowed list. Someone with neither sees *"Only Hub administrators can see this"* on the Administration page instead. If the Hub is too old to have the editor, the link says *"Group permissions aren't available on this Hub yet. Update the Hub, then try again."*
 
 ### Add a group
 
@@ -37,9 +37,9 @@ Someone who is not the Hub administrator sees *"Only the Hub administrator can s
 
 The group must be a **security group** that exists in the directory. The editor says so plainly if it is not: *"No such group in the directory."*, *"That is not a security group."*, *"That is not a distinguished name."*, or *"That group is already listed."*
 
-A new group starts with **Chat with agents** only, and **Fleets** set to 1. Tick **Share agents** or **Connect a fleet** as needed. **Fleets** (how many fleets each member may connect, 0–8) can only be changed while **Connect a fleet** is ticked. **Remove** takes a group off the list.
+A new entry starts with **Chat with agents** and **Connect a fleet**, and **Fleets** set to 1. Change either before you save, and tick **Share agents** if needed. **Fleets** (how many fleets each member may connect, 0–8) can only be changed while **Connect a fleet** is ticked. **Remove** takes a group off the list.
 
-Nothing changes until you save.
+Nothing changes until you save. On a list that was never turned on, the first entry turns it on when you save (*"Turns on when you save."*).
 
 ### Check what the change does, then save
 
@@ -53,7 +53,7 @@ As soon as your draft differs from what is saved, the editor checks who it affec
 | **Paused by this change** | Fleets, shared agents or chat access that the change pauses (see [Pause and resume](#4-turn-off-pause-and-resume)). |
 | **Held, unchanged: N people** | See below. |
 
-If no one loses anything, it says *"No one loses anything they can do now."* If the change would stop **you** from chatting with agents, it warns you first: *"After saving, you won't be able to chat with agents: you are not in a group that allows it."*
+If no one loses anything, it says *"No one loses anything they can do now."* If the change would stop **you** from chatting with agents, it warns you first: *"After saving, you won't be able to chat with agents: no entry applies to you."*
 
 **Held.** *"AD did not report group membership for these people. Nothing changes for them now: they gain nothing and nothing of theirs is paused. They are checked again at their next action."* Held people do not stop you from saving. The next time each of them does something on the Hub, the Hub asks the directory again and applies the policy then.
 
@@ -63,9 +63,9 @@ Then choose **Save**, or **Turn on and save** the first time. *"Saved."* confirm
 - If you waited too long, it says *"This check expired. Check again."*
 - If group permissions were saved from another tab or session, or fleets or shared agents changed on the Hub in the meantime: *"Someone else changed group permissions. Reload to see their version."*
 
-## 2. What a colleague sees after signing in
+## 2. What a member sees after signing in
 
-After signing in, a colleague's home page greets them (**Welcome, *name*** — *"What would you like to do?"*) with two cards, **Chat with an agent** and **Connect your fleet**. What the cards say depends on what their groups allow:
+After signing in, a member's home page greets them (**Welcome, *name*** — *"What would you like to do?"*) with two cards, **Chat with an agent** and **Connect your fleet**. What the cards say depends on what their groups allow:
 
 | Their access | What they see |
 |---|---|
@@ -95,7 +95,7 @@ You have at most one pending self-service offer. Starting again replaces its cod
 
 The Hub records a security notice for your other signed-in sessions, the Hub administrator and your other connected fleets. Offline delivery stays queued. Older fleet versions receive no new message until updated. Notices contain the fleet name and ID, not the code or credential. Expand **Earlier notices** and choose **Show older notices** to reach older retained records. A notice on your fleet offers **Review and revoke on the Hub**, where you sign in normally; that link grants no access. On the Hub, **Revoke this fleet** takes one click and affects only the named fleet.
 
-The administrator can still explicitly approve ordinary manual pairing when a colleague has no self-service group allowance or their group membership cannot be checked. The directory account must remain enabled and eligible. A deliberate person exclusion for **Connect a fleet** still blocks it; the administrator must lift that exclusion first. Manual approval grants no Chat, Share or self-service permission. It may exceed the person's fleet limit, but retained manual fleets count against later self-service pairing and all Hub capacity limits.
+The administrator can still explicitly approve ordinary manual pairing when a member has no self-service group allowance or their group membership cannot be checked. The directory account must remain enabled and eligible. A deliberate person exclusion for **Connect a fleet** still blocks it; the administrator must lift that exclusion first. Manual approval grants no Chat, Share or self-service permission. It may exceed the person's fleet limit, but retained manual fleets count against later self-service pairing and all Hub capacity limits.
 
 ## 4. Turn off, pause and resume
 
@@ -103,7 +103,7 @@ The administrator can still explicitly approve ordinary manual pairing when a co
 
   **Turning off pauses actions that depend on groups**, including chatting, sharing and self-service pairing, for the administrator too. Explicit manual pairing remains available; membership loss or switching off does not pause manual fleets. Person exclusions, directory ineligibility and revocation still apply. Fleets and shared agents that existed before group permissions were first turned on stay registered, but **nobody can ask any agent** until you turn group permissions on again **and** resume chat access in **Paused** (below). Once turned on, group permissions can be switched off but never return to the "never turned on" state.
 - **Take a group away:** **Remove** the group, check **What this change does**, then save.
-- **Resume something paused:** the editor's **Paused** section lists what was allowed by a group before and is paused now: fleets, shared agents and chat access (*"Allowed by a group before, paused now. Resume one after checking it is still wanted."*). Choose **Resume** on each one you still want (*"Resumed."*). Turning group permissions back on never resumes anything by itself: you decide, item by item.
+- **Resume something paused:** the editor's **Paused** section lists what was previously allowed by the list and is paused now: fleets, shared agents and chat access (*"Allowed by the list before, paused now. Resume one after checking it is still wanted."*). Choose **Resume** on each one you still want (*"Resumed."*). Turning group permissions back on never resumes anything by itself: you decide, item by item.
 - **Exclude a person:** **People excluded** is shown in the editor; adding someone to it from the editor is not available in this release.
 
 **Revoke your own fleet:** use **Revoke this fleet** beside that fleet on your Hub welcome page or in its security notice. This remains available after you lose self-service permission, while your directory account remains eligible. It revokes the exact current fleet generation. Adding or revoking a person from the group editor remains a separate follow-up.
@@ -112,3 +112,5 @@ The administrator can still explicitly approve ordinary manual pairing when a co
 
 - [Web Guide](/AgEnD/docs/web-guide/): signing in to your own fleet's dashboard.
 - [Concepts](https://github.com/songsid/AgEnD/blob/main/docs/concepts.md): host owner, fleet admin and other roles.
+
+- [Share agents, choose who may ask, and paste a list of people](../hub-sharing/)

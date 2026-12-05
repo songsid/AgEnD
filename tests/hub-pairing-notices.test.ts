@@ -220,3 +220,41 @@ describe("durable quick-pairing security notice outbox",()=>{
   await expect(quick(w)).rejects.toThrow("notice full");expect(w.raw().fleets).toEqual([]);expect(w.db.prepare("SELECT * FROM hub_group_resources").all()).toEqual([]);
  });
 });
+
+it("keeps delivery distinct from owner review and relays the review to existing Fleets", async () => {
+  const w = fixture();
+  w.enable(2);
+  const old = await w.approved();
+  await w.service.claim(old.input);
+  await quick(w);
+  const owner = session(w, w.owner, "review-owner");
+  const admin = session(w, w.administrator, "review-admin");
+  const notice = (await w.notices.forSession(owner))[0]!;
+  const link: HubLinkContext = {
+    fleetId: old.fleetId, owner: w.owner, linkEpoch: 1, current: () => true,
+    features: new Set(["welcome-caps-v1", "pairing-notices-v1", "pairing-notice-review-v1"]),
+  };
+  await w.notices.acknowledgeSession(owner, notice.id);
+  w.notices.acknowledgeFleet(link, notice.id);
+  expect((await w.notices.forSession(owner))[0]).not.toHaveProperty("reviewed");
+  await w.notices.reviewSession(admin, notice.id);
+  expect((await w.notices.forSession(admin))[0]).toMatchObject({ reviewed: true });
+  expect((await w.notices.forSession(owner))[0]).not.toHaveProperty("reviewed");
+  await w.notices.flushFleet(link);
+  expect(w.send).not.toHaveBeenCalled();
+  await expect(w.notices.reviewSession(session(w, w.other, "stranger"), notice.id)).rejects.toThrow("not-found");
+  await w.notices.reviewSession(owner, notice.id);
+  await w.notices.reviewSession(owner, notice.id);
+  expect(await w.notices.forSession(owner)).toEqual([{ ...notice, reviewed: true }]);
+  await w.notices.flushFleet(link);
+  expect(w.send).toHaveBeenCalledExactlyOnceWith(link.fleetId, {
+    v: 1, type: "pairing.notice-reviewed", requestId: notice.id, linkEpoch: link.linkEpoch, payload: { id: notice.id },
+  });
+  await expect(w.notices.flushFleet({ ...link, features: new Set(["welcome-caps-v1", "pairing-notices-v1"]) })).resolves.toBeUndefined();
+  expect(w.send).toHaveBeenCalledTimes(1);
+  expect(() => w.notices.acknowledgeReviewFleet({ ...link, fleetId: randomUUID() }, notice.id)).toThrow("not-found");
+  w.notices.acknowledgeReviewFleet(link, notice.id);
+  await w.notices.flushFleet(link);
+  expect(w.send).toHaveBeenCalledTimes(1);
+  expect(w.audit.verifyChain()).toMatchObject({ ok: true });
+});

@@ -7,6 +7,10 @@ afterEach(async () => { for (const rig of rigs.splice(0)) await rig.close(); });
 describe("admin GET scheduling against the actual 4/person eligibility cap", () => {
   it("raw concurrent requests exhaust admission; the same real routes through the client serialize and all finish", async () => {
     const rig = await s3bRig(); rigs.push(rig); const signed = await rig.signIn("admin"); expect(signed.status).toBe(200);
+    // M-4143: the Hub keeps an eligible person's answer; this test is about the live reads, so it keeps none (every request
+    // reads the directory, and admission bounds those reads).
+    rig.db.exec("CREATE TEMP TRIGGER m4143_live AFTER UPDATE OF status ON hub_people WHEN NEW.status='active' BEGIN UPDATE hub_people SET status='unknown' WHERE person=NEW.person; END");
+    rig.forgetEligibility("admin");
     const original = rig.directory.checkEligibility.bind(rig.directory); let active = 0, peak = 0, entered = 0;
     let release!: () => void, allFour!: () => void; const held = new Promise<void>(r => { release = r; }), four = new Promise<void>(r => { allFour = r; });
     rig.directory.checkEligibility = async key => {

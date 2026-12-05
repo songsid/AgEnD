@@ -14,6 +14,7 @@ import { IpcServer } from "../src/channel/ipc-bridge.js";
 import type { InstanceConfig } from "../src/types.js";
 import { setUsageFetcherForTests } from "../src/usage/usage-api.js";
 import { DeliveryOutbox } from "../src/delivery-outbox.js";
+import { settleFleetWrites } from "./helpers/fleet-scratch-dir.js";
 
 /**
  * An InstanceConfig as loadFleetConfig would hand it over: the three fields
@@ -935,8 +936,10 @@ describe("FleetManager", () => {
     (fm as any).handleSighup();
     expect(reconcile).not.toHaveBeenCalled();
 
-    (fm as any).finishStartup();
-    await vi.waitFor(() => expect(reconcile).toHaveBeenCalledTimes(1));
+    try {
+      (fm as any).finishStartup();
+      await vi.waitFor(() => expect(reconcile).toHaveBeenCalledTimes(1));
+    } finally { await settleFleetWrites(fm); }   // M-4102: finishStartup leaves a write in flight; the teardown removes the dir
   });
 
   it("coalesces concurrent SIGHUP reconciliations into one follow-up run", async () => {

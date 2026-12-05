@@ -62,6 +62,33 @@ it("projects the known Hub display name without changing its paired identity or 
 const shownOf = (api: { boundHub(): { hubId: string; binding: string | null } | null }) => { const b = api.boundHub()!; return { hubId: b.hubId, binding: b.binding }; };
 
 describe("the member's pairing backend", () => {
+  it("reviews a local notice only under the authority and mounted binding that displayed it", async () => {
+    const markReviewed = vi.fn((_id: string, current: () => boolean) => {
+      if (!current()) throw Error("review no longer current");
+    });
+    const list = () => [];
+    let inbox = { list, markReviewed };
+    const r = rig({ notices: () => inbox });
+    await r.api.connect({ address: "https://hub.test", code: "abcdef012345" }, yes);
+    r.answers.push("paired");
+    await r.api.confirmFingerprint(r.digest, yes); await r.flush();
+    const input = { id: randomUUID(), ...shownOf(r.api) };
+
+    expect(() => r.api.reviewNotice({ ...input, binding: "previous link" }, yes)).toThrow();
+    expect(() => r.api.reviewNotice({ ...input, hubId: randomUUID() }, yes)).toThrow();
+    expect(() => r.api.reviewNotice(input, () => false)).toThrow();
+    expect(markReviewed).not.toHaveBeenCalled();
+    r.api.reviewNotice(input, yes);
+    expect(markReviewed).toHaveBeenCalledExactlyOnceWith(input.id, expect.any(Function));
+
+    markReviewed.mockImplementationOnce((_id, current) => {
+      inbox = { list, markReviewed: vi.fn() };
+      expect(current()).toBe(false);
+      throw Error("review no longer current");
+    });
+    expect(() => r.api.reviewNotice(input, yes)).toThrow("review no longer current");
+  });
+
   it("connect: the address and code are checked here; then pending — the Hub's confirmations unknown (null), the local receipt false", async () => {
     const r = rig();
     expect(r.api.view()).toEqual({ state: "unpaired" });

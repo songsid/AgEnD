@@ -75,7 +75,7 @@ export async function uploadChosen(client, roomId, fileList, { current, set, ali
     let r;
     try { r = await client.upload(roomId, file); } catch { r = { ok: false, status: 0, code: "unreachable" }; }
     if (!alive()) break;
-    if (r && r.ok && r.file) set(current().map((f) => (f.key === key ? { ...f, state: "ready", id: r.file.id, name: r.file.name, size: r.file.size } : f)));
+    if (r && r.ok && r.file) set(current().map((f) => (f.key === key ? { ...f, state: "ready", id: r.file.id, name: r.file.name, size: r.file.size, mime: r.file.mime, url: r.file.url } : f)));
     else { set(current().filter((f) => f.key !== key)); refusals.push(hf("failed", file.name, uploadRefusal(r))); }
   }
   return refusals;

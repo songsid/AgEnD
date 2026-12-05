@@ -68,8 +68,8 @@ export interface HubRoomAnswer { notAnswered?:"finished-without-answer";messageI
   buttons?: HubAnswerButtons; attachments?: HubAttachmentRef[]; mentionFeedback?: true }
 export interface HubRoomAnswerAck { messageId: MessageId; answerId: string; mentionRefusals?: import("./room-mention-feedback-model.js").HubRoomMentionFeedback }
 /** M-3127 (agent reactions, on room-answer-buttons-v1): the agent's reaction to the room question it was asked ("" takes it back). */
-export interface HubRoomReact { messageId: MessageId; roomId: RoomId; exposureId: ExposureId; emoji: string }
-export interface HubRoomReactResult { messageId: MessageId; ok: boolean; code?: "invalid" | "denied" | "not-found" | "archived" | "revoked" }
+export interface HubRoomReact { messageId: MessageId; roomId: RoomId; exposureId: ExposureId; emoji: string; acknowledge?: true }
+export interface HubRoomReactResult { messageId: MessageId; ok: boolean; acknowledged?: true; code?: "invalid" | "denied" | "not-found" | "archived" | "revoked" }
 /** Proactive group-room messages are scoped by the authenticated link and its own published exposure. */
 export type HubRoomPostRefusalCode = "invalid" | "denied" | "revoked" | "not-found" | "archived" | "ambiguous-room" | "rate-limited" | "conflict" | "unavailable" | "stale" | "backpressure";
 export interface HubRoomListRequest { exposureId: ExposureId }
@@ -132,6 +132,7 @@ export interface HubRevocation {
 }
 
 export type HubMemberFrame =
+  | HubFrame<"sharing-policy.wait", import("./sharing-wait-model.js").HubSharingWait>
   | HubFrame<"question.close", import("./question-close-model.js").HubQuestionClose>
   | HubFrame<"agent.intro", import("./agent-intro-model.js").HubAgentIntro>
   | HubFrame<"agent.pictures", import("./agent-pictures-model.js").HubAgentPictures>
@@ -143,6 +144,7 @@ export type HubMemberFrame =
   | HubFrame<"room.context-input", import("./room-context-model.js").HubRoomContextInput>
   | HubFrame<"room.list", HubRoomListRequest>
   | HubFrame<"room.post", HubRoomPost>
+  | HubFrame<"room.history", import("./room-history-model.js").HubRoomHistory>
   | HubFrame<"room.members", HubRoomMembersRequest>
   | HubFrame<"people.search", HubPeopleSearch>
   | HubFrame<"room.post-answer-ack", HubRoomPostAnswerAck>
@@ -164,10 +166,12 @@ export type HubMemberFrame =
   | HubFrame<"attachment.put", HubAttachmentChunk>
   | HubFrame<"exposure.quota", HubExposureQuota>
   | HubFrame<"pairing.notice-ack", { id: string }>
+  | HubFrame<"pairing.notice-review-ack", { id: string }>
   | HubFrame<"relocate.ack", { revision: Epoch; digest: Sha256 }>;
 export type HubPairingNotice = {
   id: string; fleetId: string; generation: number; label: string; at: number;  revoked: boolean;
 } & ({ source: "group" | "manual"; codeId?: never } | { source: "code"; codeId: string });
+export type HubPairingNoticeStatus = HubPairingNotice & { reviewed?: true };
 /** #3429 option B: an issuer-signed member-address relocation (member-origin.ts). */
 export interface HubRelocation { v: 1; from: string; to: string; spkiSha256: Sha256; revision: Epoch; signature: string }
 export type HubServerFrame =
@@ -183,6 +187,7 @@ export type HubServerFrame =
   | HubFrame<"room.context-input-result", import("./room-context-model.js").HubRoomContextInputResult>
   | HubFrame<"room.list-result", HubRoomListResult>
   | HubFrame<"room.post-result", HubRoomPostResult>
+  | HubFrame<"room.history-result", import("./room-history-model.js").HubRoomHistoryResult>
   | HubFrame<"room.members-result", HubRoomMembersResult>
   | HubFrame<"people.search-result", HubPeopleSearchResult>
   | HubFrame<"room.post-answer", HubRoomPostAnswer>
@@ -205,6 +210,7 @@ export type HubServerFrame =
   | HubFrame<"pairing.notice", HubPairingNotice & { source: "group" }>
   | HubFrame<"pairing.notice-v2", Exclude<HubPairingNotice, { source: "code" }>>
   | HubFrame<"pairing.notice-v3", HubPairingNotice>
+  | HubFrame<"pairing.notice-reviewed", { id: string }>
   | HubFrame<"relocate", HubRelocation>;
 export interface HubServerTransport {
   start(): Promise<void>;
@@ -260,7 +266,7 @@ export type HubExposure=HubFleetExposure|HubPersonalExposure;
 export interface HubGrant {
   id: GrantId; revision: Epoch; owner: PersonKey; exposureId: ExposureId;
   exposureRevision: Epoch; approvedBy: PersonKey; approvedAt: Millis;
-  subject: { kind: "person"; person: PersonKey } | { kind: "group"; group: PersonKey } | { kind: "team"; teamId: string };
+  subject: { kind: "person"; person: PersonKey } | { kind: "group"; group: PersonKey; includeNested?: boolean } | { kind: "team"; teamId: string };
   /** Presentation only; the immutable subject key, never this label, determines access. */
   subjectLabel?: string;
   permissions: readonly ("ask" | "read-own-room")[];
@@ -298,7 +304,7 @@ export interface HubRequestContext {
   /** Exact synchronous identity/session fence, not a directory or permission proof. */
   isIdentityCurrent?(person: PersonKey, sessionId: string): boolean;
   current(): Promise<HubActor>; // authenticates again, checks mode/session/body continuation
-  requirePerson(): Promise<PersonKey>; // fresh directory eligibility; host repair is not an asker
+  requirePerson(): Promise<PersonKey>; // directory eligibility as the Hub keeps it (M-4143); host repair is not an asker
   requireAdmin(): Promise<HubActor>; // current local host or explicit Hub admin assignment
 }
 export interface HubCatalog {

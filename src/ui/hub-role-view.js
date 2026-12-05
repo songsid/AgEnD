@@ -3,7 +3,7 @@ import {hr} from "./hub-roles-strings.js";
 import { dateTimeText } from "/assets/clock-text.js";
 export const personKey=p=>`${p?.realm}/${p?.objectId}`;
 export const management=["fleets.manage","join.manage","roles.assign","audit.view","hub.admin"];
-export const permissionGroups=[{key:"usingHub",permissions:["ask_agents","publish_agents","pair_fleet"]},{key:"theirTeam",permissions:["team.view","team.usage"]},{key:"runningHub",permissions:["fleets.manage","join.manage","roles.assign","audit.view"]}];
+export const permissionGroups=[{key:"usingHub",permissions:["ask_agents","publish_agents","pair_fleet","rooms.create"]},{key:"theirTeam",permissions:["team.view","team.usage"]},{key:"runningHub",permissions:["fleets.manage","join.manage","roles.assign","audit.view"]}];
 const builtinNames={admin:"Administrator",manager:"Manager",member:"Member"};
 export function roleName(role,view){
  if(!role)return hr("unknownRole");
@@ -33,7 +33,7 @@ export function assignmentCount(view,role){
  const rows=assignedSubjects(view,role.id),p=rows.filter(r=>r.subject.kind==="person").length,g=rows.length-p;
  return !rows.length?hr("nobodyAssigned"):[p?hr(p===1?"peopleCountOne":"peopleCount",p):null,g?hr(g===1?"groupCountOne":"groupCount",g):null].filter(Boolean).join(" · ");
 }
-export const roleError=(out,save=false)=>out?.code==="last-administrator"?hr("lastAdmin"):["denied","self-target"].includes(out?.code)?hr("denied"):["expired","stale-preview","conflict"].includes(out?.code)?hr("stale"):out?.code==="invalid"?hr("invalid"):hr(save?"saveFailed":"failed");
+export const roleError=(out,save=false)=>out?.code==="last-administrator"?hr("lastAdmin"):out?.code==="self-target"?hr("selfTarget"):out?.code==="denied"?hr("denied"):["expired","stale-preview","conflict"].includes(out?.code)?hr("stale"):out?.code==="invalid"?hr("invalid"):hr(save?"saveFailed":"failed");
 export function changeLines(view,next,rootSelf=false){
  if(rootSelf)return [{text:hr("rootDefaults")}];
  const before=view.policy,lines=[];

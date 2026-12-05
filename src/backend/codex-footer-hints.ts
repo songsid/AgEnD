@@ -26,7 +26,7 @@ export function withCodexPassiveHintTail(pattern: RegExp): RegExp {
 // Positive tail shape for the known native contextless layout. Neither pattern authorizes input by itself:
 // callers still bind the native launch and check dialogs, work, liveness and the exact operation.
 const passiveComposer = (text: "Ask Codex to do anything" | "/status") => new RegExp(
-  String.raw`(?:^|\n)[>›][ \t⋆]+${text}[ \t⋆]*\r?\n(?:[ \t⋆]*\r?\n){0,3}${CODEX_PASSIVE_HINT_ROW}(?:\r?\n[ \t⋆]*)*$`, "iu");
+  String.raw`(?:^|\n)[>›][ \t⋆]+${text}[ \t⋆]*\r?\n(?:(?:[ \t⋆]*|─{4,}[ \t]*)\r?\n){0,3}${CODEX_PASSIVE_HINT_ROW}(?:\r?\n[ \t⋆]*)*$`, "iu");
 export const CODEX_EMPTY_PASSIVE_COMPOSER = passiveComposer("Ask Codex to do anything");
 export const CODEX_STATUS_PASSIVE_COMPOSER = passiveComposer("/status");
 
@@ -43,7 +43,7 @@ export function codexFooterlessResumeComposer(text: "Ask Codex to do anything" |
     const usage = String.raw`[ \t]+(?:Monthly limit|Weekly limit|5h limit):[ \t]+[^\r\n]+\r?\n`;
     prefixes.push(String.raw`(?:^|\n)/status[ \t]*\r?\n(?:${blank})*[ \t]+>_ OpenAI Codex \(v[0-9]+\.[0-9]+\.[0-9]+\)[ \t]*\r?\n(?:${blank}|${field})*[ \t]+Session:[ \t]+${sessionId}[ \t]*\r?\n(?:${blank}|${usage})*`);
   }
-  return new RegExp(String.raw`(?:${prefixes.join("|")})[>›][ \t]+${text}[ \t]*(?:\r?\n[ \t]*)*$`, "iu");
+  return new RegExp(String.raw`(?:${prefixes.join("|")})(?:─{4,}[ \t]*\r?\n)?[>›][ \t]+${text}[ \t]*(?:\r?\n(?:[ \t]*|─{4,}[ \t]*))*$`, "iu");
 }
 
 // Real 0.165 contextless /status completion replaces the passive footer. This is only the exact selected
@@ -54,4 +54,30 @@ export function isCodexStatusAutocompleteComposer(pane: string): boolean {
   return statusAutocomplete.test(text)
     && [...text.matchAll(/^[>›][ \t]+\/[a-z][a-z-]*[ \t]{2,}\S.*$/gmu)].length === 1
     && [...text.matchAll(/^[ \t]+\/statusline[ \t]{2,}configure which items appear in the status line[ \t]*$/gmu)].length === 1;
+}
+
+/**
+ * M-4156: from 0.174 Codex rules its composer — a `────` row directly above the `›` row and one directly below the
+ * composer's last row (codex-rs/tui bottom_pane/chat_composer.rs: the composer block gets `Borders::TOP | BOTTOM` when the
+ * user-message style has no background and the terminal palette has a gray). The rows carry no state; the readers were
+ * built on the unruled layout, so they drop exactly these two rows and nothing else. A rule anywhere else (a transcript
+ * line of dashes, one that is not next to a column-zero `›` row) stays, and an assistant cannot paint a column-zero `›`.
+ */
+export const CODEX_COMPOSER_RULE_ROW = String.raw`─{4,}[ \t]*`;
+const ruleRow = new RegExp(`^${CODEX_COMPOSER_RULE_ROW}$`, "u");
+export function stripCodexComposerRules(rows: readonly string[]): string[] {
+  const drop = new Set<number>();
+  for (let i = 0; i < rows.length; i++) {
+    if (!/^[›>]/.test(rows[i])) continue;
+    if (i > 0 && ruleRow.test(rows[i - 1])) drop.add(i - 1);
+    // The composer's wrapped or blank continuation rows, then its bottom rule.
+    let j = i + 1;
+    while (j < rows.length && (rows[j].trim() === "" || /^[ \t]/.test(rows[j]))) j++;
+    if (j < rows.length && ruleRow.test(rows[j])) drop.add(j);
+  }
+  return drop.size ? rows.filter((_, i) => !drop.has(i)) : [...rows];
+}
+/** The pane's rows (CR dropped) without the 0.174 composer rules: the shape every Codex row reader was built on. */
+export function codexPaneRows(pane: string): string[] {
+  return stripCodexComposerRules(pane.replace(/\r/g, "").split("\n"));
 }

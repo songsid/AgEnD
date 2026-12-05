@@ -8,6 +8,7 @@ import { ht } from "./text.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ensureAgendHome } from "../../agend-home.js";
+import { takeSharedLease } from "../../state-lease.js";
 import { canonicalCliEntry } from "../../cli-entry.js";
 import { getAgendHome } from "../../paths.js";
 import { createHubDirectory } from "../directory/index.js";
@@ -58,24 +59,32 @@ export async function runHubInitCommand(identity: HubIdentityProvider = hubIdent
   }
   const home = getAgendHome();
   ensureAgendHome(home, { create: true, label: "AgEnD home" });
-  const service = await realService(home);
-  const initializer = createHubInitializer({ home, identity, probe: realFleetProbe() });
-  const io = terminalIO();
-  const build = readInstalledBuild();
-  io.say(ht("build_info", installedBuildLabel(build.version, build.source,
-    { source: ht("build_source"), modified: ht("build_modified"), unknown: ht("build_unknown") }), build.version));
-  const outcome = await runHubInitWizard({
-    io,
-    home,
-    initializer,
-    createDirectory: createHubDirectory,
-    readFile: (path) => readFileSync(path, "utf8"),
-    createBrowserCertificate: origin => createBrowserCertificate(home, origin),
-    recoverBrowserCertificate: plan => recoverBrowserCertificate(home, plan.webOrigin, plan.webTls),
-    directoryCertificates: { inspect: inspectDirectoryCertificate, fetch: fetchDirectoryCa },
-    readSecretFile: readHubSecretFile,
-    service,
-  });
-  if (outcome === "refused") process.exitCode = 1;
-  return outcome;
+  const stateLease = takeSharedLease(home, "hub init");
+  if (!stateLease.ok) {
+    console.error(stateLease.reason);
+    process.exitCode = 1;
+    return "refused";
+  }
+  try {
+    const service = await realService(home);
+    const initializer = createHubInitializer({ home, identity, probe: realFleetProbe() });
+    const io = terminalIO();
+    const build = readInstalledBuild();
+    io.say(ht("build_info", installedBuildLabel(build.version, build.source,
+      { source: ht("build_source"), modified: ht("build_modified"), unknown: ht("build_unknown") }), build.version));
+    const outcome = await runHubInitWizard({
+      io,
+      home,
+      initializer,
+      createDirectory: createHubDirectory,
+      readFile: (path) => readFileSync(path, "utf8"),
+      createBrowserCertificate: origin => createBrowserCertificate(home, origin),
+      recoverBrowserCertificate: plan => recoverBrowserCertificate(home, plan.webOrigin, plan.webTls),
+      directoryCertificates: { inspect: inspectDirectoryCertificate, fetch: fetchDirectoryCa },
+      readSecretFile: readHubSecretFile,
+      service,
+    });
+    if (outcome === "refused") process.exitCode = 1;
+    return outcome;
+  } finally { stateLease.lease.release(); }
 }

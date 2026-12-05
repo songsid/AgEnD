@@ -34,7 +34,7 @@ describe("install.ps1 template", () => {
   it("has only validated build placeholders and the static personal-mode choice", () => {
     expect(template.split(RUNTIME_INSTALL_VERSION_TOKEN)).toHaveLength(2);
     expect(template.split(RUNTIME_INSTALL_SHA256_TOKEN)).toHaveLength(2);
-    expect(template.match(/@@[A-Z0-9_]+@@/g)!.sort()).toEqual([RUNTIME_INSTALL_SHA256_TOKEN, RUNTIME_INSTALL_VERSION_TOKEN,"@@AGEND_RUNTIME_PERSONAL@@"].sort());
+    expect(template.match(/@@[A-Z0-9_]+@@/g)!.sort()).toEqual([RUNTIME_INSTALL_SHA256_TOKEN, RUNTIME_INSTALL_VERSION_TOKEN,"@@AGEND_RUNTIME_PERSONAL@@", "@@AGEND_RUNTIME_PRIVACY@@"].sort());
     const script = renderRuntimeInstallScript(template, bundle);
     expect(script).toContain(`$pinnedVersion = '${bundle.version}'`); expect(script).toContain(`$pinnedSha256 = '${bundle.sha256}'`);
     expect(script).not.toMatch(/@@/);
@@ -236,11 +236,20 @@ describe("install.ps1 template", () => {
 
 describe("what the documentation, the page and the changelog promise", () => {
   const read = (file: string): string => readFileSync(file, "utf8");
+  // The 2.4.0 section of a changelog: where the entries live once their fragments are assembled.
+  const release240 = (changelog: string): string => {
+    const text = read(changelog);
+    const at = text.indexOf("## [2.4.0]");
+    expect(at, `${changelog} has a 2.4.0 section`).toBeGreaterThanOrEqual(0);
+    return text.slice(at, text.indexOf("\n## [", at + 1));
+  };
+  // Only a changes/ fragment falls back to the 2.4.0 section; a missing product file fails in read().
+  const shipped = (file: string): string => (!file.startsWith("changes/") || existsSync(file) ? read(file) : release240(file.includes(".zh-TW.") ? "docs/CHANGELOG.zh-TW.md" : "docs/CHANGELOG.md"));
   const en = read("docs/remote-runtime.md"), zh = read("docs/remote-runtime.zh-TW.md");
   const everything = ["docs/remote-runtime.md", "docs/remote-runtime.zh-TW.md", "src/ui/panel-runtimes.js", "src/ui/runtime-commands.js", "templates/runtime-install/install.ps1",
     "changes/3190-runtime-install-command.md", "changes/3190-runtime-install-command.zh-TW.md"];
   it("never names a way to turn certificate validation off, in the docs, the page, the command, the script or the changelog", () => {
-    for (const file of everything) expect(read(file), file).not.toMatch(/SkipCertificateCheck|ServerCertificateValidationCallback|CertificatePolicy|TrustAllCerts|NODE_TLS_REJECT_UNAUTHORIZED|strict-ssl|--insecure|curl[^\n]* -k\b/i);
+    for (const file of everything) expect(shipped(file), file).not.toMatch(/SkipCertificateCheck|ServerCertificateValidationCallback|CertificatePolicy|TrustAllCerts|NODE_TLS_REJECT_UNAUTHORIZED|strict-ssl|--insecure|curl[^\n]* -k\b/i);
   });
   it("tells the administrator what to do on a TLS failure, under Constrained Language Mode or AppLocker, and says the execution policy is never changed", () => {
     expect(en).toMatch(/certificate error[\s\S]*trust the AgEnD server's certificate[\s\S]*or use the ZIP/); expect(en).toMatch(/Never turn certificate validation off/);
@@ -279,7 +288,15 @@ describe("what the documentation, the page and the changelog promise", () => {
     for (const text of [en, zh]) { expect(text).toContain("ETag"); expect(text).toContain("If-None-Match"); expect(text).toContain("no-store"); expect(text).toContain("429"); }
   });
   it("names the changelog fragments after the upstream design issue, a pair in both languages", () => {
-    expect(existsSync("changes/3190-runtime-install-command.md")).toBe(true); expect(existsSync("changes/3190-runtime-install-command.zh-TW.md")).toBe(true);
+    // The intended entries, verbatim: each is a line of its fragment before the assembly, and exactly one line of the 2.4.0 section after it.
+    const pairs: [string, string, string][] = [
+      ["changes/3190-runtime-install-command.md", "docs/CHANGELOG.md", "- Settings → Runtime → Connect a computer opens on two install methods. **Windows (PowerShell)** shows a copyable install command with the confirmed AgEnD address filled in (the one-time token it carries and the pairing code under Manual options are described in the entries on connecting after the install); **Other install methods (ZIP)** keeps the existing download and `connect-agend.bat` flow unchanged. The install command downloads `install.ps1`, checks it against the SHA-256 the page shows, and runs it only if they match, so a modified script never runs whatever the TLS trust decision was. The script checks Node.js 22.14+, downloads this AgEnD's Runtime, verifies its pinned SHA-256 before unpacking, installs under `%LOCALAPPDATA%\\agend-runtime\\<version>` next to any earlier version (an existing version is never deleted), and adds `agend-runtime` to your user PATH. It needs no administrator rights."],
+      ["changes/3190-runtime-install-command.zh-TW.md", "docs/CHANGELOG.zh-TW.md", "- 設定 → Runtime → 連接電腦現在有兩種安裝方式。**Windows（PowerShell）**會顯示可複製的安裝指令，並帶入確認過的 AgEnD 位址（它帶的一次性 token，以及「手動選項」裡的配對碼，見安裝後接著連線的那幾則）；**其他安裝方式（ZIP）**維持原本的下載與 `connect-agend.bat` 流程。安裝指令會下載 `install.ps1`，先用頁面上顯示的 SHA-256 檢查，相符才執行，所以被改過的腳本不論 TLS 信任決定如何都不會執行。腳本會檢查 Node.js 22.14 以上、下載這台 AgEnD 的 Runtime、在解壓縮前驗證寫死的 SHA-256、安裝到 `%LOCALAPPDATA%\\agend-runtime\\<版本>`（放在較早版本旁邊，既有版本永遠不會被刪除），並把 `agend-runtime` 加進你的使用者 PATH。它不需要系統管理員權限。"],
+    ];
+    for (const [fragment, changelog, line] of pairs) {
+      if (existsSync(fragment)) expect(read(fragment).split("\n"), fragment).toContain(line);
+      else expect(release240(changelog).split("\n").filter((l) => l === line), changelog).toHaveLength(1);
+    }
     expect(existsSync("changes/15-runtime-install-command.md")).toBe(false); expect(existsSync("changes/15-runtime-install-command.zh-TW.md")).toBe(false);
   });
 });

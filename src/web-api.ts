@@ -1,4 +1,9 @@
 import { handleRequestContactApi, type RequestContactApiHost } from "./request-contact-api.js";
+import type { RoomCaller, TestRoom } from "./test-room.js";
+import { SCENE_LIMITS, sceneView, type SceneStore } from "./web-scenes.js";
+import type { PackSetStore } from "./web-office-pack-sets.js";
+import { testRoomOriginLine } from "./app-message-origin.js";
+import { projectRequestContextControl, projectRequestContextNeeds, requestContextControlSnapshot, type RequestContextControlHost } from "./request-context-control-api.js";
 import { historyQuery } from './host-monitoring-history-policy.js';
 import { instructionFileSizes } from "./instruction-file-sizes.js";
 import { handleClaudeCredentials, type ClaudeCredentialApi } from "./web-claude-credentials.js";
@@ -70,7 +75,7 @@ import { CreateInstanceArgs, CreateScheduleArgs, UpdateScheduleArgs, validateArg
 import { scheduleView } from "./web-schedules.js";
 import { DEFAULT_SCHEDULER_CONFIG } from "./scheduler/index.js";
 import type { Schedule, ScheduleRetry } from "./scheduler/types.js";
-import { CARD_PRIORITIES, CARD_SIZES, CARD_STATUSES, TaskBoardError, archiveAfterDays, cardCode, type Actor as BoardActor, type TaskBoard } from "./scheduler/task-board.js";
+import { CARD_PRIORITIES, CARD_SIZES, CARD_STATUSES, MAX_RECIPIENTS, TaskBoardError, archiveAfterDays, cardCode, type Actor as BoardActor, type Entry as BoardEntry, type EntryWake, type Handoff, type HandoffWhy, type MutationResult, type TaskBoard, type WakeSkip } from "./scheduler/task-board.js";
 import { TASK_REF_SEPARATOR, cardsForRefs, taskReadWay, taskRefBlock, taskRefCodes, taskRefView } from "./chat-task-refs.js";
 import { readStatuslineModel, resolveInstanceContext } from "./topic-commands.js";
 import { z } from "zod";
@@ -93,6 +98,7 @@ import type { WebSessionStore, SessionRecord, WebDeviceRow } from "./web-session
 import { OPERATOR, isOwnerEffectKey, type WebPrefsStore } from "./web-prefs.js";
 import { WEB_NAME_FALLBACK, type WebAccount, webPersonKey } from "./web-profile.js";
 import { updateAnswerLabel } from "./update-card.js";
+import { isUpdateFix, SERVICE_FIX_CONFIRM } from "./update-fix.js";
 import { commitTeamCreate, commitTeamUpdate } from "./outbound-handlers.js";
 import { parseMentionQuery, type MentionNames, type MentionQuery } from "./web-mentions.js";
 import { authorizeExplicitInstanceRemoval } from "./instance-removal.js";
@@ -183,7 +189,36 @@ const CardPatchSchema = z.object({
   projectId: z.number().int().nullable().optional(),
   log: z.string().max(BOARD_TEXT).optional(),
   comment: z.string().max(MAX_TEXT).optional(),
+  // Comment threads (docs/design/task-board.md): the comment this one answers, and whom it is for (the recipient chip).
+  replyTo: z.number().int().positive().optional(),
+  to: z.array(z.string().min(1).max(256)).max(MAX_RECIPIENTS).optional(),
 }).strict();
+
+/**
+ * A card's comments as the public link may read them (docs/design/task-board.md, "Comment threads"): a reply to a comment kept
+ * out of sight reads as a comment of its own (nothing says what it answers), and an instance kept out of sight is not named as
+ * the one who reacted, resolved or deleted.
+ */
+function threadsShown(comments: BoardEntry[], hiddenName: (name: string) => boolean): BoardEntry[] {
+  const ids = new Set(comments.map((e) => e.id));
+  return comments.map((e) => {
+    const { parentId, reactions, resolved, deleted, ...rest } = e;
+    const out: BoardEntry = { ...rest };
+    if (parentId !== undefined && ids.has(parentId)) out.parentId = parentId;
+    const kept = (reactions ?? []).map((r) => ({ ...r, by: r.by.filter((b) => !hiddenName(b.name)) })).filter((r) => r.by.length);
+    if (kept.length) out.reactions = kept;
+    if (resolved) out.resolved = hiddenName(resolved.by) ? { at: resolved.at, by: "" } : resolved;
+    if (deleted) out.deleted = hiddenName(deleted.by) ? { at: deleted.at, by: "" } : deleted;
+    return out;
+  });
+}
+
+/** A change to one comment of a card (docs/design/task-board.md, "Comment threads"), by the verb in the address. */
+const CommentEditSchema = z.object({ text: z.string().max(MAX_TEXT) }).strict();
+const CommentReactSchema = z.object({ emoji: z.string().min(1).max(64), on: z.boolean().optional() }).strict();
+const CommentResolveSchema = z.object({ resolved: z.boolean().optional() }).strict();
+const CommentDeleteSchema = z.object({}).strict();
+const CardReadSchema = z.object({}).strict();
 
 const CardMoveSchema = z.object({
   to: z.enum(CARD_STATUSES),
@@ -254,7 +289,13 @@ const SendMessageSchema = z.object({
   /** The sending page's own id for its pending bubble: echoed on the live event only (never recorded), so that page
    *  swaps its "sending" bubble for the real one even when the stream beats this answer. */
   clientId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
-}).strict().refine(v => v.message.trim().length > 0 || (v.attachments?.length ?? 0) > 0, { message: "a message or at least one file", path: ["message"] });
+  /**
+   * #4567/#4657: sent from the person's own Test Room scene (its session, test-room.ts): the agent is told where it came
+   * from ([App origin: …]), and the turn may act in that scene. `interaction`: an in-game gesture the host page recorded
+   * with a real user activation (header X-Agend-Scene-Gesture), sent as the host's own words instead of `message`.
+   */
+  scene: z.object({ session: z.string().regex(/^[0-9a-f]{32}$/), interaction: z.string().regex(/^[a-z0-9_-]{1,40}$/).optional() }).strict().optional(),
+}).strict().refine(v => v.message.trim().length > 0 || (v.attachments?.length ?? 0) > 0 || !!v.scene?.interaction, { message: "a message or at least one file", path: ["message"] });
 
 /** An instance name that is safe as one path segment (no separator, no NUL, not a dot name). */
 const safeInstanceSegment = (name: string): boolean => /^[^\\/\x00]+$/.test(name) && name !== "." && name !== "..";
@@ -269,9 +310,15 @@ const safeInstanceSegment = (name: string): boolean => /^[^\\/\x00]+$/.test(name
 const streamGuests = new WeakMap<ServerResponse, GuestRequest>();
 const streamContactProjection = new WeakMap<ServerResponse, (event: string, data: unknown) => unknown>();
 function contactNeedsFor(req: IncomingMessage, url: URL, ctx: WebApiContext, base: unknown[]): unknown[] {
+  base = projectRequestContextNeeds(req, url, ctx.requestContextControl, base);
   const auth=evaluateWebRequest(req as unknown as WebGateRequest,url,ctx.webToken??null,ctx.webSessions,{touch:false});
   const admin=auth.kind==='allow'&&auth.via==='session'&&auth.session.tier==='admin';
   base=admin?base:base.filter(item=>!item||typeof item!=='object'||(item as {type?:string}).type!=='host');
+  // Project private Hub questions per authenticated viewer. They never enter the broadcast Needs-you payload.
+  if (admin && ctx.ownerQuestionNeeds) {
+    const owner = ctx.hubPolicyAdminActor?.(req, url);
+    if (owner) base = [...base, ...ctx.ownerQuestionNeeds()];
+  }
   const ordinary = base.filter(item => !item || typeof item !== "object" || (item as { type?: string }).type !== "contact");
   if(ctx.requestContactApi){
     // Active host replaces the count-only fallback with per-target scoped ids, including before verification.
@@ -447,6 +494,7 @@ export interface AccountMachine { id: string; actor: string }
 export type AccountWriteResult = { ok: true } | { ok: false; error: string; clash?: string; users?: unknown; message?: string };
 
 export interface WebApiContext extends ClaudeCredentialApi {
+  requestContextControl?: RequestContextControlHost;
   /** Uninstalled until L. New API reads/decisions do not replace legacy routes while OFF. */
   requestContactApi?:RequestContactApiHost;
   hostHistoryQuery?(range:unknown,series:unknown):Promise<import('./host-monitoring-history.js').HostHistoryResult>;
@@ -584,6 +632,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   webEmoji?(id: string): Promise<CachedImage | null>;
   /** #1682: names for mention ids (only those asked; from memory, never a request); absent: no names. */
   webMentionNames?(query: MentionQuery): MentionNames;
+  /** M-4159: the names of the people seen in this fleet's chats (GET /ui/people, an admin's only). */
+  webPeopleSeen?(): string[];
   /** #1630: the custom emoji of the servers the fleet's Discord bots are in. */
   webEmojiList?(): Promise<Array<{ id: string; name: string; animated: boolean }>>;
   /** Absent means SSE_HEARTBEAT_MS; a test shortens it. */
@@ -637,6 +687,12 @@ export interface WebApiContext extends ClaudeCredentialApi {
   readonly officePackTools?: Pick<OfficePackTools, "changes" | "setApproval" | "decide">;
   /** #2513: the Office view's uploaded skin packs (web-office-skins/); absent: /ui/office-skins is not offered. */
   readonly officeSkins?: OfficeSkinStore;
+  /** #4567/#4657: the Test Room — each person's own scenes, their open sessions, and the pack sets they draw from. */
+  readonly testRoom?: TestRoom;
+  readonly scenes?: SceneStore;
+  readonly packSets?: PackSetStore;
+  /** #4657: whether an agent may be in a Test Room (exists, not hidden, its `scene` switch on). */
+  testRoomAgentAllowed?(agent: string): boolean;
   /** How often a person may upload or delete a skin pack (absent: no limit). */
   readonly officeSkinWrites?: OfficeWriteLimiter;
   readonly webAppearance?: WebAppearance;
@@ -666,7 +722,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** #2122: the usage report (Fleet → Usage); absent: not offered. */
   usageReport?(params: { range: import("./usage-report.js").UsageRange; group: import("./usage-report.js").UsageGroup }): Promise<unknown>;
   /** #1269: an instance's chat command from the web chat (web-commands.ts); absent: not offered. */
-  webCommand?(input: { instance: string; command: string; args?: string; confirm?: string; action?: WebModelAction }, opts: { publicLink: boolean; person?: WebPerson; authority?: HumanAuthority; identity?: WebSessionIdentity; guest?: boolean }): Promise<{ status: number; body: unknown }>;
+  webCommand?(input: { instance: string; command: string; args?: string; confirm?: string; action?: WebModelAction }, opts: { publicLink: boolean; person?: WebPerson; authority?: HumanAuthority; identity?: WebSessionIdentity; sessionHandle?: string; guest?: boolean }): Promise<{ status: number; body: unknown }>;
   /** #1939 S2b: "Authorize this browser" — the Confirm card in the account's DM; and what the app shows for this browser. */
   requestSessionAuthorization?(input: { session: SessionRecord | null; gateway: boolean; peer: WebPeer }): Promise<{ ok: true; expiresInMs: number } | { ok: false; refusal: string; retryAfterMs?: number }>;
   webSessionAuthorization?(input: { session: SessionRecord | null; gateway: boolean; peer: WebPeer }): { state: string; until?: number; expiresInMs?: number; reason?: string };
@@ -684,7 +740,11 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** #1386: the web's Acknowledge of a delivery item; `principal` is "web:<session handle>" or "cli". */
   acknowledgeNeedsItem?(id: string, principal: string): { status: number; message: string };
   /** M-3632: Needs you → "Try again" on held Hub work. */
+  ownerQuestionNeeds?(): unknown[];
+  decideOwnerQuestion?(id: string, decision: "allow" | "decline", currentActor: () => import("./contact-auth-types.js").ContactPerson | null): boolean;
   closeHubHeld?(id: string, actor: import("./contact-auth-types.js").ContactPerson): Promise<{ status: number; code: string }>;
+  /** M-4097 P3: save P2's rendered first-policy choice (`id` + level) for a verified administrator, re-read at the save. */
+  saveHubPolicyChoice?(agent: string, id: string, level: 1 | 2 | 3, actor: () => import("./contact-auth-types.js").ContactPerson | null): Promise<{ status: number; code: string }>;
   retryHubHeld?(id: string): { status: number; code: string };
   /** alpha.2 (M-2300): agents' requests waiting for a web-only fleet's verified owner; null: not that owner. */
   webAgentProposals?(req: IncomingMessage): import("./settings-confirmation.js").SettingsPendingView[] | null;
@@ -704,14 +764,18 @@ export interface WebApiContext extends ClaudeCredentialApi {
   webDeviceSignOut?(req: IncomingMessage, handle: string): { status: number; body: Record<string, unknown> };
   /** S-120 (D2a): close the open public link now (Settings → 存取與安全 → 總覽). Only closes; the route checks who asks. */
   closePublicLinkFromWeb?(): Promise<{ status: number; body: Record<string, unknown> }>;
+  /** The comment status (docs/design/task-board.md): how far the notices that carried comments got in the delivery outbox, by their keys. */
+  taskWakeProgress?(keys: readonly string[]): Map<string, import("./delivery-outbox.js").NoticeProgress>;
   /** #2910 D2: a web-only fleet's Notices (web-notices.ts); null on a fleet whose General says them. */
   webNoticesFeed?(): { view(): { items: unknown[]; seen: number; unread: number }; markSeen(id: number): number; unread(): number } | null;
   /** Answer one of them, exactly as a click on its platform button would. */
   /** `text`: #2675 — the typed answer, for the one action the page shows a text box for. */
+  hubPolicyAdminActor?(req: IncomingMessage, url: URL): import("./contact-auth-types.js").ContactPerson | null;
+  webPromptNeedsPolicyActor?(nonce: string): boolean;
   webPromptNeedsHuman?(nonce: string): boolean;
-  clickWebPrompt?(instance: string, nonce: string, action: string, text?: string, humanSession?: boolean): Promise<{ status: number; error?: string }>;
+  clickWebPrompt?(instance: string, nonce: string, action: string, text?: string, humanSession?: boolean, verifiedActor?: () => import("./contact-auth-types.js").ContactPerson | null): Promise<{ status: number; error?: string }>;
   /** #1266: a click on an agent reply's button. */
-  clickWebReplyButton?(instance: string, id: string, index: number, voter?: { key: string; userId: string; name: string; guest?: true; authority?: HumanAuthority; identity?: WebSessionIdentity }): Promise<{ status: number; error?: string; options?: number[] }>;
+  clickWebReplyButton?(instance: string, id: string, index: number, voter?: { key: string; userId: string; name: string; guest?: true; authority?: HumanAuthority; identity?: WebSessionIdentity; sessionHandle?: string }): Promise<{ status: number; error?: string; options?: number[] }>;
   /** Interrupt the current reply and drop what was queued for it; false when the instance is not running. */
   cancelInstance?(name: string): boolean;
   restartSingleInstance(name: string, opts?: { explicit?: boolean }): Promise<void>;
@@ -894,6 +958,8 @@ function handleAppIcon(req: IncomingMessage, res: ServerResponse, url: URL, ctx:
  *   POST /ui/update/check  look now (one a minute) → the GET's answer
  *   POST /ui/update/start  { confirm: "update-agend" } + Idempotency-Key → 202 { started } (the progress is the GET's)
  *   POST /ui/update/answer { action } + Idempotency-Key → 200 { card } (the one update offer)
+ *   POST /ui/update/fixes    { fix: "linger" } + Idempotency-Key → 200 { preflight } (M-3770 1.6: a pre-flight fix button);
+ *                            { fix: "service", confirm: "restart-as-service" } → 202 { restarting } (S-246), or 422 { reason }
  *   GET  /ui/update/log    { text, error } — the updater's own words, for the failure's "full log"
  * Signed-in sessions only (never the CLI's token or a guest; M-3278: the public link's sessions too, as locally); an
  * admin's for all but the version. Asked again once a body is in.
@@ -901,7 +967,7 @@ function handleAppIcon(req: IncomingMessage, res: ServerResponse, url: URL, ctx:
 function handleWebUpdate(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, path: string, method: string): boolean {
   const host = ctx.webUpdate;
   if (!host) { json(res, 404, { error: "not found" }); return true; }
-  const routes: Record<string, string> = { "/ui/update": "GET", "/ui/update/check": "POST", "/ui/update/start": "POST", "/ui/update/answer": "POST", "/ui/update/log": "GET" };
+  const routes: Record<string, string> = { "/ui/update": "GET", "/ui/update/check": "POST", "/ui/update/start": "POST", "/ui/update/answer": "POST", "/ui/update/fixes": "POST", "/ui/update/log": "GET" };
   if (!routes[path]) { json(res, 404, { error: "not found" }); return true; }
   if (routes[path] !== method) { res.setHeader("Allow", routes[path]!); json(res, 405, { error: "method not allowed" }); return true; }
   res.setHeader("Cache-Control", "no-store");
@@ -925,7 +991,7 @@ function handleWebUpdate(req: IncomingMessage, res: ServerResponse, url: URL, ct
   if (path === "/ui/update/log") { const l = host.updateLog(); json(res, 200, { text: l.text, error: l.error }); return true; }
   (async () => {
     let body: Record<string, unknown> = {};
-    try { body = await parseBody(req); } catch { if (path === "/ui/update/start" || path === "/ui/update/answer") { json(res, 400, { error: "Invalid JSON" }); return; } }
+    try { body = await parseBody(req); } catch { if (path === "/ui/update/start" || path === "/ui/update/answer" || path === "/ui/update/fixes") { json(res, 400, { error: "Invalid JSON" }); return; } }
     if (!permitWebContinuation(req, res, ctx) || res.destroyed) return;
     const now = who();
     if ("status" in now) { json(res, now.status, { error: now.error }); return; }
@@ -933,9 +999,10 @@ function handleWebUpdate(req: IncomingMessage, res: ServerResponse, url: URL, ct
     // Prism #3505 P2-3: the session that asked, still current and still an admin's, right up to an immediate launch.
     const stillAllowed = (): boolean => { const v = who(); return !("status" in v) && v.admin && v.person === now.person; };
     if (path === "/ui/update/check") {
+      const checkStartedAt = Date.now();
       const r = await host.checkUpdateNow();
       if (!r.ok) { json(res, r.status, { error: r.error }); return; }
-      json(res, 200, view(true));
+      json(res, 200, { ...view(true), checkStartedAt });
       return;
     }
     if (path === "/ui/update/answer") {
@@ -945,6 +1012,18 @@ function handleWebUpdate(req: IncomingMessage, res: ServerResponse, url: URL, ct
       if (!/^[A-Za-z0-9_.:-]{8,128}$/.test(key)) { json(res, 400, { error: "Idempotency-Key required (8-128 chars of [A-Za-z0-9_.:-])" }); return; }
       const answered = await host.answerUpdate(key, updateAnswerLabel(now.label), body, stillAllowed);
       json(res, answered.status, answered.ok ? { card: answered.card } : answered.body);
+      return;
+    }
+    if (path === "/ui/update/fixes") {
+      if (!host.fixUpdate) { json(res, 404, { error: "unavailable" }); return; }
+      const header = req.headers["idempotency-key"];
+      const key = typeof header === "string" ? header : "";
+      if (!/^[A-Za-z0-9_.:-]{8,128}$/.test(key)) { json(res, 400, { error: "Idempotency-Key required (8-128 chars of [A-Za-z0-9_.:-])" }); return; }
+      if (!isUpdateFix(body.fix)) { json(res, 400, { error: "fix must be one of: linger, service" }); return; }
+      // S-246: every Agent stops briefly — only once the page has asked.
+      if (body.fix === "service" && body.confirm !== SERVICE_FIX_CONFIRM) { json(res, 400, { error: `confirm must be "${SERVICE_FIX_CONFIRM}"` }); return; }
+      const fixed = await host.fixUpdate(key, now.person, body.fix, stillAllowed);
+      json(res, fixed.status, fixed.body);
       return;
     }
     const header = req.headers["idempotency-key"];
@@ -1164,6 +1243,179 @@ function officeSettingPut(req: IncomingMessage, res: ServerResponse, url: URL, c
   })().catch(err => {
     ctx.logger.error({ err: (err as Error).message }, o.failed);
     try { json(res, 500, { error: o.failed }); } catch { /* already answered */ }
+  });
+  return true;
+}
+
+/**
+ * #4567: who a Test Room request is from — a signed-in admin web session, as the person its account is (webPersonKey)
+ * and the session's admitted handle. Never a guest, never the CLI's header token, never anything the body says.
+ */
+function testRoomCaller(req: IncomingMessage, url: URL, ctx: WebApiContext): RoomCaller | { status: number; error: string } {
+  const verdict = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
+  if (verdict.kind !== "allow") return { status: 401, error: WEB_TOKEN_INVALID_MESSAGE };
+  if (verdict.via !== "session" || !verdict.session || verdict.session.tier !== "admin" || gatewayRequestContext(req)) return { status: 403, error: "test_room_person_only" };
+  return { person: webPersonKey(verdict.session.owner), handle: verdict.session.handle };
+}
+
+/**
+ * #4567: pack sets, kept with the skin packs (web-office-pack-sets.ts) and written through the same upload flow: read by
+ * any signed-in admin session, written by one, at the skin packs' write rate. Checked at save against the packs as they
+ * are; every use checks again.
+ *   GET /ui/office-pack-sets → { sets: [{ id, name, members: [{pack, sha}], ok, problem? }] }
+ *   POST /ui/office-pack-sets { id, name, members } → { set } | 400 { error, message }
+ *   DELETE /ui/office-pack-sets/<id> → { ok }
+ */
+function handlePackSets(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, path: string, method: string): boolean {
+  const sets = ctx.packSets;
+  res.setHeader("Cache-Control", "private, no-store");
+  if (!sets) { json(res, 404, { error: "pack_sets_not_kept" }); return true; }
+  const caller = testRoomCaller(req, url, ctx);
+  if ("status" in caller) { json(res, caller.status, { error: caller.error }); return true; }
+  const one = /^\/ui\/office-pack-sets\/([A-Za-z0-9_-]{1,40})$/.exec(path);
+  if ((method === "GET" || method === "HEAD") && path === "/ui/office-pack-sets") { json(res, 200, { sets: sets.list() }); return true; }
+  const limited = (): boolean => {
+    const allowed = ctx.officeSkinWrites ? ctx.officeSkinWrites.check(caller.person) : { ok: true as const };
+    if (allowed.ok) return false;
+    res.setHeader("Retry-After", String(allowed.retry_after_s));
+    json(res, 429, { error: "skins_rate_limited", retry_after_s: allowed.retry_after_s });
+    return true;
+  };
+  if (method === "DELETE" && one) {
+    if (limited()) return true;
+    if (!sets.remove(one[1]!)) { json(res, 404, { error: "pack_set_unknown" }); return true; }
+    ctx.officeSkinWrites?.record(caller.person);
+    json(res, 200, { ok: true });
+    return true;
+  }
+  if (method !== "POST" || path !== "/ui/office-pack-sets") { json(res, 404, { error: "not found" }); return true; }
+  (async () => {
+    let bytes: Buffer;
+    try { bytes = await readBoundedWebBody(req, 16 * 1024); } catch { json(res, 413, { error: "pack_set_too_large" }); return; }
+    if (!permitWebContinuation(req, res, ctx)) return;
+    const now = testRoomCaller(req, url, ctx);
+    if ("status" in now) { json(res, now.status, { error: now.error }); return; }
+    let body: unknown;
+    try { body = JSON.parse(bytes.toString("utf8")); } catch { json(res, 400, { error: "Invalid JSON" }); return; }
+    if (limited()) return;
+    const r = sets.put(body);
+    if (!r.ok) { json(res, 400, { error: r.error, message: r.message }); return; }
+    ctx.officeSkinWrites?.record(now.person);
+    json(res, 200, { set: r.set });
+  })().catch(err => {
+    ctx.logger.error({ err: (err as Error).message }, "Saving a pack set failed");
+    try { json(res, 500, { error: "Saving a pack set failed" }); } catch { /* already answered */ }
+  });
+  return true;
+}
+
+/**
+ * #4567/#4657: the Test Room. Every route reads and writes the caller's own bucket and sessions only (test-room.ts
+ * `mine`): nobody can list, open or poll another person's scene. The HTML goes out as JSON data; the page runs it only
+ * in the preview listener's sandboxed /scene frame.
+ *   GET /ui/scenes → { scenes, limits, packSets, agents, preview }
+ *   GET /ui/scenes/<id> → scene & { html }; POST /ui/scenes { id?, name, html, manifest }; DELETE /ui/scenes/<id>
+ *   PUT /ui/scenes/<id>/settings { actions?, packSet? }; POST /ui/scenes/<id>/reset; GET /ui/scenes/<id>/asset?name=
+ *   POST /ui/scene-sessions { scene, boot } → { session, scene, saved }
+ *   GET /ui/scene-sessions/<sid>/events?after=n → { events, next } | 410
+ *   POST /ui/scene-sessions/<sid>/state { data } | /activity { agent, end } | /close
+ */
+function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, path: string, method: string): boolean {
+  const room = ctx.testRoom, store = ctx.scenes;
+  res.setHeader("Cache-Control", "private, no-store");
+  if (!room || !store) { json(res, 404, { error: "test_room_not_kept" }); return true; }
+  const first = testRoomCaller(req, url, ctx);
+  if ("status" in first) { json(res, first.status, { error: first.error }); return true; }
+  const SID = "([0-9a-f]{32})", SCENE = "([0-9a-f]{12})";
+  const m = (re: string) => new RegExp(`^${re}$`).exec(path);
+  const reading = method === "GET" || method === "HEAD";
+  const agents = () => Object.keys(ctx.fleetConfig?.instances ?? {}).filter(n => ctx.testRoomAgentAllowed?.(n) === true)
+    .map(name => { const d = ctx.fleetConfig?.instances[name]?.display_name; return { name, ...(typeof d === "string" && d ? { display_name: d } : {}) }; });
+  if (reading) {
+    if (path === "/ui/scenes") {
+      json(res, 200, { scenes: store.list(first.person).map(sceneView), limits: SCENE_LIMITS, packSets: (ctx.packSets?.list() ?? []).map(s => ({ id: s.id, name: s.name, ok: s.ok })), agents: agents() });
+      return true;
+    }
+    const one = m(`/ui/scenes/${SCENE}`);
+    if (one) { const r = store.get(first.person, one[1]!); if (!r.ok) json(res, r.status, { error: r.error }); else json(res, 200, { ...sceneView(r.value), html: r.value.html }); return true; }
+    const asset = m(`/ui/scenes/${SCENE}/asset`);
+    if (asset) {
+      const meta = store.meta(first.person, asset[1]!), name = url.searchParams.get("name") ?? "";
+      if (!meta) { json(res, 404, { error: "scene_unknown" }); return true; }
+      if (!meta.packSet || !ctx.packSets) { json(res, 404, { error: "unavailable", message: "This scene draws from no pack set." }); return true; }
+      if (!name || name.length > 200) { json(res, 404, { error: "unavailable", message: "Ask for a file by its exact name." }); return true; }
+      const f = ctx.packSets.file(meta.packSet, name);
+      if (!f.ok) { json(res, 404, { error: f.error, message: f.message }); return true; }
+      res.setHeader("Content-Type", skinPictureType(f.bytes));
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+      res.writeHead(200);
+      res.end(method === "HEAD" ? undefined : f.bytes);
+      return true;
+    }
+    const events = m(`/ui/scene-sessions/${SID}/events`);
+    if (events) {
+      const after = Math.max(0, Number(url.searchParams.get("after")) || 0);
+      void room.poll(first, events[1]!, after).then(r => {
+        if (res.writableEnded) return;
+        if (!r) json(res, 410, { error: "session_ended" }); else json(res, 200, r);
+      }).catch(() => { try { json(res, 500, { error: "poll failed" }); } catch { /* gone */ } });
+      return true;
+    }
+    json(res, 404, { error: "not found" }); return true;
+  }
+  const one = m(`/ui/scenes/${SCENE}`);
+  if (method === "DELETE" && one) {
+    room.settingsChanged(first.person, one[1]!, false);   // its open copies lose their leases and activities first
+    const r = store.remove(first.person, one[1]!);
+    if (!r.ok) json(res, r.status, { error: r.error }); else json(res, 200, { ok: true });
+    return true;
+  }
+  const settings = method === "PUT" ? m(`/ui/scenes/${SCENE}/settings`) : null;
+  const reset = method === "POST" ? m(`/ui/scenes/${SCENE}/reset`) : null;
+  const sessionWrite = method === "POST" ? m(`/ui/scene-sessions/${SID}/(state|activity|close)`) : null;
+  const upload = method === "POST" && path === "/ui/scenes";
+  const open = method === "POST" && path === "/ui/scene-sessions";
+  if (!settings && !reset && !sessionWrite && !upload && !open) { json(res, 404, { error: "not found" }); return true; }
+  (async () => {
+    let bytes: Buffer;
+    try { bytes = await readBoundedWebBody(req, upload ? SCENE_LIMITS.htmlBytes * 2 + SCENE_LIMITS.manifestBytes + 64 * 1024 : 32 * 1024); }
+    catch { json(res, 413, { error: upload ? "scene_too_large" : "body_too_large" }); return; }
+    if (!permitWebContinuation(req, res, ctx)) return;
+    const now = testRoomCaller(req, url, ctx);
+    if ("status" in now) { json(res, now.status, { error: now.error }); return; }
+    let body: Record<string, unknown> = {};
+    if (bytes.length) {
+      try { const parsed = JSON.parse(bytes.toString("utf8")) as unknown; body = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}; }
+      catch { json(res, 400, { error: "Invalid JSON" }); return; }
+    }
+    if (upload) {
+      const r = store.put(now.person, body);
+      if (!r.ok) { json(res, r.status, { error: r.error, ...(r.detail ? { detail: r.detail } : {}) }); return; }
+      if (typeof body.id === "string") room.settingsChanged(now.person, r.value.id, false);   // a replaced scene: its open copies end
+      json(res, 200, sceneView(r.value)); return;
+    }
+    if (settings) {
+      if (body.packSet !== undefined && body.packSet !== null && !ctx.packSets?.get(String(body.packSet))) { json(res, 400, { error: "pack_set_unknown" }); return; }
+      const r = store.setSettings(now.person, settings[1]!, { actions: body.actions, packSet: body.packSet });
+      if (!r.ok) { json(res, r.status, { error: r.error }); return; }
+      room.settingsChanged(now.person, r.value.id, r.value.actions);
+      json(res, 200, sceneView(r.value)); return;
+    }
+    if (reset) { if (room.resetSaved(now, reset[1]!)) json(res, 200, { ok: true }); else json(res, 404, { error: "scene_unknown" }); return; }
+    if (open) {
+      const r = room.open(now, body.scene, body.boot);
+      if (!r.ok) json(res, r.status, { error: r.error }); else json(res, 200, { session: r.session, scene: r.scene, saved: r.saved });
+      return;
+    }
+    const [, sid, what] = sessionWrite!;
+    if (what === "close") { room.closeMine(now, sid); json(res, 200, { ok: true }); return; }
+    if (what === "state") { const r = room.reportState(now, sid, body.data); if (!r) json(res, 410, { error: "session_ended" }); else json(res, 200, r); return; }
+    const r = room.endActivity(now, sid, body.agent, body.end);
+    if (!r) json(res, 400, { error: "activity" }); else json(res, 200, r);
+  })().catch(err => {
+    ctx.logger.error({ err: (err as Error).message }, "A Test Room request failed");
+    try { json(res, 500, { error: "A Test Room request failed" }); } catch { /* already answered */ }
   });
   return true;
 }
@@ -1964,6 +2216,11 @@ function webIdentityOf(req: IncomingMessage, url: URL, ctx: WebApiContext): WebS
   const v = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
   return v.kind === "allow" && v.via === "session" ? ctx.webSessionIdentity?.(v.session) : undefined;
 }
+/** Exact admitted browser route, independent of whether its account can be recognised. Never from body/headers. */
+function webSessionHandleOf(req: IncomingMessage, url: URL, ctx: WebApiContext): string | undefined {
+  const v = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
+  return v.kind === "allow" && v.via === "session" ? v.session.handle : undefined;
+}
 /**
  * #1939 S1: whether this request carries `web-session` authority, asked as it stands now — on arrival without an instance,
  * after the body with the one it names (then confirmAfterBody joins the two). Never touches the session.
@@ -2119,7 +2376,7 @@ function webPersonOr401(req: IncomingMessage, res: ServerResponse, url: URL, ctx
  */
 function boardActor(req: IncomingMessage, url: URL, ctx: WebApiContext, p: WebPerson): BoardActor {
   const v = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
-  return v.kind === "allow" && v.via === "session" ? { kind: "person", name: p.name } : { kind: "script", name: "web-token" };
+  return v.kind === "allow" && v.via === "session" ? { kind: "person", name: p.name, key: p.key } : { kind: "script", name: "web-token" };
 }
 
 /**
@@ -2165,6 +2422,112 @@ async function serveCardFile(
     res.writeHead(200);
     res.end(bytes);
   } catch { miss(); }
+}
+
+/** A notice that has not been handed to delivery this long after its comment is lost (the fleet stopped while it was gathering it). */
+const WAKE_LOST_MS = 2 * 60_000;
+
+/**
+ * How far a comment's news got for one instance, as the card page shows it (docs/design/task-board.md, "Comment status"): what the
+ * board kept with the comment (`wakes`) and what the delivery outbox says of the notice that carried it. `sending`: gathered, not yet
+ * handed over (10 s); `queued`: handed over, the instance has not taken it (offline, paused, busy); `delivered`: put to the
+ * instance; `read`: its transcript shows it took it up; `failed` / `uncertain` / `withdrawn`: the delivery failed, could not be
+ * confirmed, or was dropped because the card changed again; `skipped`: not sent, `skip` says why. Whether the instance is working
+ * on it or has answered is the page's to say (it has the instance's state and the comments). No text, no key, no delivery id.
+ */
+export interface WakeView {
+  to: string;
+  why: EntryWake["why"];
+  state: "sending" | "queued" | "delivered" | "read" | "failed" | "uncertain" | "withdrawn" | "skipped" | "unknown";
+  skip?: WakeSkip;
+  /** M-3908: why a `failed` notice failed (the outbox's category, never its recorded text). */
+  failure?: import("./delivery-outbox.js").NoticeFailure;
+  /** When the comment was routed. */
+  at: string;
+  /** When the instance took it up (read). */
+  readAt?: string;
+}
+/** The person's unread, by card number (the board's `unreadFor`), without a card the viewer may not see. */
+function unreadBody(board: TaskBoard, person: { name: string; key?: string }, gone: ((name: string) => boolean) | undefined, hidden: (c: NonNullable<ReturnType<TaskBoard["findCard"]>>) => boolean): { total: number; cards: Record<string, { n: number; reasons: string[]; entries: number[]; at: string; by: string }> } {
+  const cards: Record<string, { n: number; reasons: string[]; entries: number[]; at: string; by: string }> = {};
+  for (const u of board.unreadFor(person, gone).cards) {
+    const card = board.findCard(u.id);
+    if (!card || hidden(card)) continue;
+    cards[u.id] = { n: u.n, reasons: u.reasons, entries: u.entries, at: u.at, by: u.by };
+  }
+  return { total: Object.keys(cards).length, cards };
+}
+
+/** A card's comments with the status of those written for instances (`wakeViews`); a comment nobody was meant to hear is as it was. */
+function withWakeViews<E extends { id: number; deleted?: unknown }>(comments: E[], stored: ReadonlyMap<number, EntryWake[]>, ctx: WebApiContext, hiddenName: (n: string) => boolean): Array<E & { wakes?: WakeView[] }> {
+  if (!stored.size) return comments;
+  // Each notice once (a gathered window of comments shares one), and none whose comment shows a skip (wakeViews reads no key for it).
+  const keys = [...new Set([...stored.values()].flat().flatMap((w) => (w.key && !w.skip ? [w.key] : [])))];
+  const progress = keys.length ? ctx.taskWakeProgress?.(keys) ?? new Map() : new Map();
+  const now = Date.now();
+  return comments.map((e) => {
+    const list = stored.get(e.id);
+    if (!list || e.deleted) return e;
+    const views = wakeViews(list.filter((w) => !hiddenName(w.to)), progress, now);
+    return views.length ? { ...e, wakes: views } : e;
+  });
+}
+
+/** How far one notice got, from what the board kept (`key` / `skip`, when it was routed) and what the delivery outbox says of it. */
+function noticeState(w: { at: string; key?: string; skip?: WakeSkip }, progress: ReadonlyMap<string, import("./delivery-outbox.js").NoticeProgress>, now: number): Pick<WakeView, "state" | "skip" | "readAt" | "failure"> {
+  if (w.skip) return { state: "skipped", skip: w.skip };
+  if (!w.key) return now - Date.parse(w.at) > WAKE_LOST_MS ? { state: "skipped", skip: "lost" } : { state: "sending" };
+  const p = progress.get(w.key);
+  if (!p) return { state: "unknown" };
+  switch (p.state) {
+    case "delivered": return p.consumedAt ? { state: "read", readAt: p.consumedAt } : { state: "delivered" };
+    case "failed": return { state: "failed", ...(p.failure ? { failure: p.failure } : {}) };
+    case "uncertain": return { state: "uncertain" };
+    case "cancelled": return { state: "withdrawn" };
+    default: return { state: "queued" };
+  }
+}
+
+export function wakeViews(wakes: ReadonlyArray<EntryWake>, progress: ReadonlyMap<string, import("./delivery-outbox.js").NoticeProgress>, now: number): WakeView[] {
+  return wakes.map((w): WakeView => ({ to: w.to, why: w.why, at: w.at, ...noticeState(w, progress, now) }));
+}
+
+/**
+ * A card handed to the instance that works it next, as the card page shows it (docs/design/task-board.md, "Handoffs"): the card, the
+ * instance, why (`ready`: everything it waited for is done; `assigned`), the card whose finishing readied it, when — and how far the notice
+ * got, in `wakeViews`' words (`state`, `skip`, `readAt`). No key, no delivery id, no text of the notice.
+ */
+export interface HandoffView extends Pick<WakeView, "state" | "skip" | "readAt" | "at" | "to"> {
+  /** The handoff's own number (the page's key for it), not a card's. */
+  id: number;
+  card: string;
+  why: HandoffWhy;
+  after: string | null;
+}
+
+export function handoffViews(list: ReadonlyArray<Handoff>, progress: ReadonlyMap<string, import("./delivery-outbox.js").NoticeProgress>, now: number): HandoffView[] {
+  return list.map((h): HandoffView => {
+    // (M-3908's `failure` is the comment status's: a hand-over says only that it failed.)
+    const { failure: _failure, ...state } = noticeState(h, progress, now);
+    return { id: h.id, card: h.card, to: h.to, why: h.why, after: h.after, at: h.at, ...state };
+  });
+}
+
+/**
+ * A card's handoffs (its own and, for a main task, those of its sub tasks) with how far each notice got — for a session that can write, never of an
+ * instance kept out of sight; the card whose finishing readied one (`after`) is numbered only if the viewer may see it (`hiddenCode`: a card kept out of
+ * sight reads as none, and the page says "S-2 can start" instead of "S-1 done").
+ */
+export function withHandoffViews(board: TaskBoard, ref: string, children: ReadonlyArray<{ uuid: string }>, ctx: WebApiContext, hiddenName: (n: string) => boolean, hiddenCode: (code: string) => boolean = () => false): HandoffView[] {
+  // The card read already has its sub tasks (with their uuids): only the card itself is looked up.
+  const own = board.findCard(ref);
+  const uuids = [...(own ? [own.uuid] : []), ...children.map((c) => c.uuid)];
+  const list = board.handoffsOf(uuids).filter((h) => !hiddenName(h.to)).map((h) => (h.after && hiddenCode(h.after) ? { ...h, after: null } : h));
+  if (!list.length) return [];
+  // Each notice once (one notice can carry several hand-overs), and none whose hand-over shows a skip (handoffViews reads no key for it), as withWakeViews.
+  const keys = [...new Set(list.flatMap((h) => (h.key && !h.skip ? [h.key] : [])))];
+  const progress = keys.length ? ctx.taskWakeProgress?.(keys) ?? new Map() : new Map();
+  return handoffViews(list, progress, Date.now());
 }
 
 function boardError(res: ServerResponse, err: unknown): void {
@@ -2592,6 +2955,7 @@ export function handleWebRequest(
       // #1386: "Needs you" rides the passive channels only — no endpoint of its own to poll. Over the public link,
       // without the task board's hidden cards (#2306 review).
       needs: visibleNeeds(ctx, linkRestricted(req, url, ctx), contactNeedsFor(req, url, ctx, ctx.needsYouItems?.() ?? [])),
+      requestContextCutover: requestContextControlSnapshot(req, url, ctx.requestContextControl),
       // #1577: the newest message this answer accounts for — after a restart, the last restored one until this process
       // records its own (`<boot>-0` would be after(0): the whole restored history again on every poll).
       cursor: history ? history.pollCursor() : null,
@@ -2626,6 +2990,7 @@ export function handleWebRequest(
     const guest = guestRequestOf(req);
     if (guest) { streamGuests.set(res, guest); guest.streamOpened?.(); }
     if (!guest) streamContactProjection.set(res, (event, value) => {
+      if (event === "request-context-control") return projectRequestContextControl(req, url, ctx.requestContextControl, value) ?? null;
       if (event === "needs") return { items: contactNeedsFor(req, url, ctx,
         (value && typeof value === "object" && Array.isArray((value as { items?: unknown }).items)) ? (value as { items: unknown[] }).items : []) };
       if (event === "contact-auth") {
@@ -2664,6 +3029,7 @@ export function handleWebRequest(
     if (!guest && ctx.listWebPrompts) res.write(`event: prompts\ndata: ${JSON.stringify(ctx.listWebPrompts())}\n\n`);
     // #1386: and "Needs you" as it is now; changes follow as `needs` events.
     if (!guest && ctx.needsYouItems) res.write(`event: needs\ndata: ${JSON.stringify({ items: contactNeedsFor(req, url, ctx, ctx.needsYouItems()) })}\n\n`);
+    if (!guest && ctx.requestContextControl) res.write(`event: request-context-control\ndata: ${JSON.stringify(requestContextControlSnapshot(req, url, ctx.requestContextControl) ?? null)}\n\n`);
     ctx.sseClients.add(res);
     // #1956: the heartbeat's status comes from the one build every open stream shares each tick (statusTick), with
     // this stream's own projection; this stream's checks stay its own.
@@ -3238,6 +3604,8 @@ export function handleWebRequest(
   }
 
   if (path === "/ui/office-skins" || path.startsWith("/ui/office-skins/")) return handleOfficeSkins(req, res, url, ctx, path, method);
+  if (path === "/ui/office-pack-sets" || path.startsWith("/ui/office-pack-sets/")) return handlePackSets(req, res, url, ctx, path, method);
+  if (path === "/ui/scenes" || path.startsWith("/ui/scenes/") || path === "/ui/scene-sessions" || path.startsWith("/ui/scene-sessions/")) return handleTestRoom(req, res, url, ctx, path, method);
   if (path === "/ui/office-pack-changes" || path.startsWith("/ui/office-pack-changes/")) return handleOfficePackChanges(req, res, url, ctx, path, method);
   if (path === "/ui/office-share" || path.startsWith("/ui/office-share/")) return handleOfficeShare(req, res, url, ctx, path, method);
   if (path === "/ui/page-share" || path.startsWith("/ui/page-share/")) return handlePageShare(req, res, url, ctx, path, method);
@@ -3282,6 +3650,18 @@ export function handleWebRequest(
     return true;
   }
 
+  // M-4159: the people seen in this fleet's chats, for the composer's @ menu — names only, from memory. An admin's only
+  // (the header token or an admin session, over the public link too: decision 7933bf90); a guest, a read-only session
+  // or a link visitor without one is refused here, whatever the route tables say, so no page that is not an admin's
+  // gets the list (a guest's menu has its granted agents only).
+  if (method === "GET" && path === "/ui/people") {
+    if (!adminAdmissionOf(req, url, ctx) || guestRequestOf(req)) { json(res, 403, { error: "admin_only" }); return true; }
+    let people: string[] = [];
+    try { people = ctx.webPeopleSeen?.() ?? []; } catch (err) { ctx.logger.debug({ err: (err as Error).message }, "people seen unavailable"); }
+    json(res, 200, { people });
+    return true;
+  }
+
   // ── Fleet prompts (C4): the hang / exit / interactive-prompt buttons, answerable here too ──
 
   if (method === "GET" && path === "/ui/prompts") {
@@ -3310,7 +3690,8 @@ export function handleWebRequest(
           json(res, 403, { error: "This decision needs a signed-in administrator" }); return;
         }
       }
-      const r = needsHuman ? await click(instance, nonce, action, text, true)
+      const r = ctx.webPromptNeedsPolicyActor?.(nonce) ? await click(instance, nonce, action, text, needsHuman, () => ctx.hubPolicyAdminActor?.(req, url) ?? null)
+        : needsHuman ? await click(instance, nonce, action, text, true)
         : text === undefined ? await click(instance, nonce, action) : await click(instance, nonce, action, text);
       // 409: answered elsewhere first, expired, or never open — the page drops the buttons on `gone`.
       json(res, r.status, r.status === 200 ? { answered: true } : { error: r.error ?? "Refused", ...(r.status === 409 ? { gone: true } : {}) });
@@ -3384,7 +3765,7 @@ export function handleWebRequest(
       // #1920 review: a guest's choice reaches the agent marked as a guest's, as its typed messages do.
       const { authority } = confirmAfterBody(arrival, webAuthorityOf(req, url, ctx, instance));
       const identity = webIdentityOf(req, url, ctx);
-      const r = await click(instance, id, index, { key: person.voterKey, userId: person.userId, name: person.name, ...(guest ? { guest: true as const } : {}), authority, ...(identity ? { identity } : {}) });
+      const r = await click(instance, id, index, { key: person.voterKey, userId: person.userId, name: person.name, ...(guest ? { guest: true as const } : {}), authority, ...(identity ? { identity } : {}), sessionHandle: webSessionHandleOf(req, url, ctx) });
       json(res, r.status, r.status === 200 ? { answered: true, ...(r.options ? { options: r.options } : {}) } : { error: r.error ?? "Refused", ...(r.status === 409 ? { gone: true } : {}) });
     })().catch(err => {
       ctx.logger.error({ err: (err as Error).message }, "Web reply-button click failed");
@@ -3678,6 +4059,27 @@ export function handleWebRequest(
     return true;
   }
 
+  if (method === "POST" && path === "/ui/needs/hub-owner-question") {
+    (async () => {
+      const readActor = () => adminAdmissionOf(req, url, ctx) ? ctx.hubPolicyAdminActor?.(req, url) ?? null : null;
+      const initial = readActor();
+      if (!initial) { json(res, 403, { error: "verification-required" }); return; }
+      const actor = () => {
+        const latest = readActor();
+        return latest?.platform === initial.platform && latest.adapterId === initial.adapterId &&
+          latest.userId === initial.userId ? latest : null;
+      };
+      const body = await parseBody(req);
+      if (!permitWebContinuation(req, res, ctx)) return;
+      if (!actor()) { json(res, 403, { error: "verification-required" }); return; }
+      if (typeof body.id !== "string" || body.id.length > 128 || !["allow", "decline"].includes(String(body.decision))) {
+        json(res, 400, { error: "invalid" }); return;
+      }
+      const ok = ctx.decideOwnerQuestion?.(body.id, body.decision as "allow" | "decline", actor);
+      json(res, ok ? 200 : 409, { ok: !!ok });
+    })().catch(() => { if (!res.headersSent) json(res, 400, { error: "invalid" }); });
+    return true;
+  }
   if (method === "POST" && path === "/ui/needs/hub-close") {
     (async () => {
       let body: Record<string, unknown>;
@@ -3688,6 +4090,24 @@ export function handleWebRequest(
       if (typeof body.id !== "string" || body.id.length > 200) { json(res, 400, { error: "invalid" }); return; }
       if (!ctx.closeHubHeld) { json(res, 503, { error: "unavailable", code: "unavailable" }); return; }
       const out = await ctx.closeHubHeld(body.id, actor);
+      json(res, out.status, { code: out.code, ...(out.status === 200 ? { ok: true } : { error: out.code }) });
+    })().catch(() => { if (!res.headersSent) json(res, 503, { error: "unavailable", code: "unavailable" }); });
+    return true;
+  }
+  // M-4097 P3: Needs you → a first Hub sharing policy chosen here. Only a verified administrator (contactActor, re-read
+  // inside the save); only P2's rendered choice by its id and level — the page never sends policy text.
+  if (method === "POST" && path === "/ui/needs/hub-policy") {
+    (async () => {
+      let body: Record<string, unknown>;
+      try { body = await parseBody(req); } catch { json(res, 400, { error: "invalid", code: "invalid" }); return; }
+      if (!permitWebContinuation(req, res, ctx)) return;
+      if (!ctx.contactActor?.(req, url)) { json(res, 403, { error: "verification-required", code: "verification-required" }); return; }
+      const { agent, id, level } = body ?? {};
+      if (typeof agent !== "string" || agent.length > 200 || typeof id !== "string" || id.length > 200 || (level !== 1 && level !== 2 && level !== 3)) {
+        json(res, 400, { error: "invalid", code: "invalid" }); return;
+      }
+      if (!ctx.saveHubPolicyChoice) { json(res, 503, { error: "unavailable", code: "unavailable" }); return; }
+      const out = await ctx.saveHubPolicyChoice(agent, id, level, () => ctx.contactActor?.(req, url) ?? null);
       json(res, out.status, { code: out.code, ...(out.status === 200 ? { ok: true } : { error: out.code }) });
     })().catch(() => { if (!res.headersSent) json(res, 503, { error: "unavailable", code: "unavailable" }); });
     return true;
@@ -3839,7 +4259,7 @@ export function handleWebRequest(
         const r = await run({ instance, command, args: str(body.args, MAX_COMMAND_ARGS), confirm: body.confirm as string | undefined, ...(body.action ? { action: body.action as WebModelAction } : {}) },
           // M-3278 (decision 7933bf90): `publicLink` is a request over the link by anyone but an admin session — the link's
           // admin runs /save and gets /model and /backend's Sign in, as on the local dashboard.
-          { publicLink: !!gatewayRequestContext(req) && !adminAdmissionOf(req, url, ctx), person, authority, ...(identity ? { identity } : {}), ...(guest ? { guest: true } : {}) });
+          { publicLink: !!gatewayRequestContext(req) && !adminAdmissionOf(req, url, ctx), person, authority, ...(identity ? { identity } : {}), sessionHandle: webSessionHandleOf(req, url, ctx), ...(guest ? { guest: true } : {}) });
         if (!stillAuthorized(req, res, url, ctx)) return;
         json(res, r.status, r.body);
       } finally { if (guest) guestCommandsRunning.delete(account); }
@@ -4130,11 +4550,17 @@ export function handleWebRequest(
   // ── Task board (scheduler/task-board.ts) ──────────────
   // Reads are the session's; every write is the signed-in person's, through the same rules an instance's tools use.
 
-  if (path === "/ui/tasks/board" || path === "/ui/tasks/search" || path === "/ui/tasks/refs" || path === "/ui/tasks/work" || path === "/ui/tasks/archive" || path.startsWith("/ui/tasks/cards") || path.startsWith("/ui/tasks/projects") || path.startsWith("/ui/tasks/files/")) {
+  if (path === "/ui/tasks/board" || path === "/ui/tasks/search" || path === "/ui/tasks/refs" || path === "/ui/tasks/work" || path === "/ui/tasks/archive" || path === "/ui/tasks/unread" || path.startsWith("/ui/tasks/cards") || path.startsWith("/ui/tasks/projects") || path.startsWith("/ui/tasks/files/")) {
     const board = ctx.scheduler?.db.board;
     // M-3668: how many days after it finished a main task leaves the board (defaults.task_board.archive_after_days).
     const archiveDays = archiveAfterDays(ctx.fleetConfig?.defaults?.task_board?.archive_after_days);
-    if (!board) { json(res, 503, { error: "The task board is not available", code: "unavailable", key: "unavailable" }); return true; }
+    if (!board) {
+      // The page asks for the person's unread on every admin page (task-unread.js), so a fleet with no task board answers it as it does a
+      // session that has none — nothing — and not with an error the browser logs as one.
+      if (method === "GET" && path === "/ui/tasks/unread") { res.setHeader("Cache-Control", "no-store"); json(res, 200, { enabled: false, total: 0, cards: {} }); return true; }
+      json(res, 503, { error: "The task board is not available", code: "unavailable", key: "unavailable" });
+      return true;
+    }
     // M-3278 (decision 7933bf90): an admin session changes the board over the public link too, as itself (boardActor), and
     // sees it whole; a read-only session over the link keeps the link's hiding.
     const gateway = linkRestricted(req, url, ctx);
@@ -4199,11 +4625,15 @@ export function handleWebRequest(
       // A main task kept out of sight is not named here either: its watchers go with it (the `parent` above reads as none).
       inheritedWatchers: d.card.parentId && hiddenRef(d.card.parentId) ? [] : d.inheritedWatchers.filter((n) => !hiddenName(n)),
       leader: d.leader && hiddenName(d.leader.name) ? null : d.leader,       // as a project's hidden lead: read as none
-      comments: d.comments.filter((e) => !hiddenName(e.author)),
+      comments: threadsShown(d.comments.filter((e) => !hiddenName(e.author)), hiddenName),
       logs: d.logs.filter((e) => !hiddenName(e.author)),
       history: d.history.filter((e) => !hiddenName(e.actor) && !mentionsHidden(e.data)).flatMap((e) => unnumberedEvent(e) ?? []),
+      // A sub task kept out of sight has no moves here, nor does one a hidden instance made.
+      subEvents: d.subEvents.filter((e) => !hiddenCode(e.card) && !hiddenName(e.actor) && !mentionsHidden(e.data)),
     };
     const card = /^\/ui\/tasks\/cards\/([^/]+)(?:\/(move|reorder|watchers))?$/.exec(path);
+    const comment = /^\/ui\/tasks\/cards\/([^/]+)\/comments\/(\d{1,12})\/(edit|react|resolve|delete)$/.exec(path);
+    const opened = /^\/ui\/tasks\/cards\/([^/]+)\/read$/.exec(path);
     const project = /^\/ui\/tasks\/projects\/(\d+)$/.exec(path);
     try {
       const ref = card ? decodeURIComponent(card[1]!) : "";
@@ -4236,6 +4666,24 @@ export function handleWebRequest(
         const body = JSON.stringify({ rev, cards: board.views(cards, scope, ctx.dispatcherGone).map(unnumbered), projects, leads, boardOff, stats: board.projectStats(ctx.dispatcherGone, archiveDays, leaveOut), archiveAfterDays: archiveDays, epoch });
         if (key) boardBodies.set(board, { key, body });
         jsonText(res, 200, body);
+        return true;
+      }
+      // What is new for this person (docs/design/task-board.md, "Unread"): the cards someone answered, named them on or handed them to
+      // confirm or answer. Theirs alone — an admin session's name; a read-only reader has no one, so no unread, no mark. Never cached
+      // (it moves with every comment) and never carries a hidden instance's card.
+      if (method === "GET" && path === "/ui/tasks/unread") {
+        res.setHeader("Cache-Control", "no-store");
+        const reader = adminAdmissionOf(req, url, ctx) ? webPersonOf(req, url, ctx) : null;
+        const who = reader ? boardActor(req, url, ctx, reader) : null;
+        if (!who || who.kind !== "person") { json(res, 200, { enabled: false, total: 0, cards: {} }); return true; }
+        json(res, 200, { enabled: true, ...unreadBody(board, who, ctx.dispatcherGone, hidden) });
+        return true;
+      }
+      if (method === "POST" && opened) {
+        // They opened the card: all of it so far is read. A card kept out of sight is "no such card", as everywhere.
+        const cardRef = decodeURIComponent(opened[1]!);
+        if (hidden(board.getCard(cardRef))) { json(res, 404, { error: "no such card", code: "not_found" }); return true; }
+        boardWrite(req, res, url, ctx, board, CardReadSchema, (_body, person) => { board.markRead(person, cardRef); return { ok: true, ...unreadBody(board, person, ctx.dispatcherGone, hidden) }; });
         return true;
       }
       if (method === "GET" && path === "/ui/tasks/work") {
@@ -4308,7 +4756,22 @@ export function handleWebRequest(
       if (method === "GET" && card && !card[2]) {
         const found = board.getCard(ref);
         if (hidden(found)) { json(res, 404, { error: "no such card", code: "not_found" }); return true; }
-        json(res, 200, { ...shown(board.detail(ref, scope, ctx.dispatcherGone)), ...(board.isArchived(found, archiveDays) ? { archived: true, archiveAfterDays: archiveDays } : {}) });
+        // `viewer`: who this request writes as — an admin session's person — so the page knows which comments are theirs to edit
+        // (and that it may react, resolve and delete); none for a read-only session, the CLI's token or a guest.
+        const viewerPerson = adminAdmissionOf(req, url, ctx) ? webPersonOf(req, url, ctx) : null;
+        const viewer = viewerPerson ? boardActor(req, url, ctx, viewerPerson) : null;
+        const read = shown(board.detail(ref, scope, ctx.dispatcherGone));
+        // The comment status: only to a session that can write (it is the writer's feedback), and never of an instance kept out of sight.
+        const withStatus = viewer ? withWakeViews(read.comments, board.entryWakes(ref), ctx, hiddenName) : read.comments;
+        // Each comment says whether it is the viewer's (two people who are both "web-user" are told apart by their key, not their name).
+        const mine = viewer && viewer.kind === "person" ? board.commentsWrittenBy(ref, viewer) : null;
+        // And which reactions are theirs: by the same key, so two people with one name do not press each other's chip.
+        const reacted = viewer && viewer.kind === "person" ? board.reactedBy(ref, viewer) : null;
+        const shownComments = mine ? withStatus.map((e) => ({ ...e, mine: mine.has(e.id), ...(e.reactions ? { reactions: e.reactions.map((r) => ({ ...r, mine: !!reacted?.has(`${e.id}|${r.emoji}`) })) } : {}) })) : withStatus;
+        // The handoffs, like the comment status, only to a session that can write (the delivery's state is the writer's feedback).
+        const handoffs = viewer ? withHandoffViews(board, ref, read.children, ctx, hiddenName, hiddenCode) : [];
+        json(res, 200, { ...read, comments: shownComments, ...(mine ? { viewer: { name: viewer!.name, kind: viewer!.kind } } : {}), ...(handoffs.length ? { handoffs } : {}),
+          ...(board.isArchived(found, archiveDays) ? { archived: true, archiveAfterDays: archiveDays } : {}) });
         return true;
       }
       if (method === "GET" && path === "/ui/tasks/archive") {
@@ -4330,6 +4793,21 @@ export function handleWebRequest(
           const { cards, said } = board.createCards(person, { cards: [spec] });
           return { card: board.view(cards[0]!, {}, ctx.dispatcherGone), notes: said };
         });
+        return true;
+      }
+      if (method === "POST" && comment) {
+        // One comment of a card: edit, react, resolve, delete. A card kept out of sight is "no such card"; over the link only an
+        // admin session gets here (above), and it sees the board whole.
+        const cardRef = decodeURIComponent(comment[1]!), entryId = Number(comment[2]);
+        const found = board.getCard(cardRef);
+        if (hidden(found)) { json(res, 404, { error: "no such card", code: "not_found" }); return true; }
+        const answer = (done: MutationResult & { entry: BoardEntry }) => ({ card: board.view(done.card, {}, ctx.dispatcherGone), comment: done.entry, notes: done.said });
+        switch (comment[3]) {
+          case "edit": boardWrite(req, res, url, ctx, board, CommentEditSchema, ({ text }, person) => answer(board.editComment(person, cardRef, entryId, text))); break;
+          case "react": boardWrite(req, res, url, ctx, board, CommentReactSchema, ({ emoji, on }, person) => answer(board.react(person, cardRef, entryId, emoji, on !== false))); break;
+          case "resolve": boardWrite(req, res, url, ctx, board, CommentResolveSchema, ({ resolved }, person) => answer(board.resolveThread(person, cardRef, entryId, resolved !== false))); break;
+          default: boardWrite(req, res, url, ctx, board, CommentDeleteSchema, (_body, person) => answer(board.deleteComment(person, cardRef, entryId)));
+        }
         return true;
       }
       if (method === "POST" && card) {
@@ -4859,7 +5337,7 @@ async function handleResendMessage(req: IncomingMessage, res: ServerResponse, ct
   } };
   let handedOff = false;
   try {
-    const delivered = ctx.deliverHumanToInstance ? await ctx.deliverHumanToInstance(instance, payload, webHumanOrigin(false, authority, webIdentityOf(req, new URL(req.url ?? "/", "http://localhost"), ctx)), row.text, { stillCurrent, ...(native ? { authorityCurrent } : {}) })
+    const delivered = ctx.deliverHumanToInstance ? await ctx.deliverHumanToInstance(instance, payload, webHumanOrigin(false, authority, webIdentityOf(req, url, ctx), !!guest, webSessionHandleOf(req, url, ctx)), row.text, { stillCurrent, ...(native ? { authorityCurrent } : {}) })
       : await ctx.deliverToInstance(instance, payload, { stillCurrent, ...(native ? { authorityCurrent } : {}) });
     if (delivered === false) throw new Error("delivery changed");
     handedOff = true;
@@ -4901,7 +5379,31 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         json(res, 400, { error: `${issue.path.join(".") || "body"}: ${issue.message}` });
         return;
       }
-      const { instance, message: sent, attachments = [], replyTo, clientId } = parsed.data;
+      const { instance, message: given, attachments = [], replyTo, clientId, scene: fromScene } = parsed.data;
+      // #4567/#4657: from the person's own Test Room scene — their own current scene session, an agent that may be in a
+      // Test Room, within their input limit; never a command. An interaction is the host's own words, and only with the
+      // host page's gesture header (it sends one only after a real user activation in the visible, focused page).
+      let room: { caller: RoomCaller; sid: string; gesture?: string; origin: string } | null = null;
+      let sent = given;
+      if (fromScene) {
+        const caller = testRoomCaller(req, new URL(req.url ?? "/", "http://localhost"), ctx);
+        if ("status" in caller) { json(res, caller.status, { error: caller.error }); return; }
+        if (!ctx.testRoom) { json(res, 404, { error: "test_room_not_kept" }); return; }
+        if (attachments.length || replyTo) { json(res, 400, { error: "scene_text_only" }); return; }
+        if (fromScene.interaction !== undefined && req.headers["x-agend-scene-gesture"] !== "1") { json(res, 403, { error: "gesture" }); return; }
+        if (fromScene.interaction === undefined && /^\s*\//.test(given)) { json(res, 400, { error: "scene_no_commands" }); return; }
+        const admitted = ctx.testRoom.admitInput(caller, fromScene.session, instance);
+        if (!admitted.ok) { json(res, admitted.status, { error: admitted.error }); return; }
+        if (fromScene.interaction !== undefined) {
+          const gesture = ctx.testRoom.interaction(admitted.scene, fromScene.interaction);
+          if (!gesture) { json(res, 400, { error: "interaction" }); return; }
+          sent = `(In the Test Room, the person did "${gesture.label}" to you.)`;
+          // What the agent is told; the dialogue never shows it. In its place the page draws the host's own line, a narration
+          // in the person's language ("（你對米娜做了「摸頭」）"), from the session's "line" event (test-room.ts), and a copy from
+          // the history after a reload is matched by this exact sentence (AGENT_GESTURE in ui/fleet-test-room.js): keep them in step.
+          room = { caller, sid: fromScene.session, gesture: gesture.label, origin: testRoomOriginLine(admitted.scene.name, gesture.label) };
+        } else room = { caller, sid: fromScene.session, origin: testRoomOriginLine(admitted.scene.name) };
+      }
       // #4145: this fleet's sign-in access token pasted here is hidden before it goes anywhere (the agent, the chat's
       // history, the topic's copy, the activity log), and taken back at once — a new one goes privately.
       const pasted = ctx.screenLoginToken?.(sent) ?? null;
@@ -4984,7 +5486,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         const named = cardsForRefs(ctx.scheduler.db.board, taskRefCodes(typed), hiddenCard).map((c) => c.code);
         if (named.length) tellBoardOff = () => ctx.emitSseEvent("message", { instance, role: "status", sender: "AgEnD", text: t("web.task_board_off_refs", instance, named.join(", ")), ts: new Date().toISOString(), messageId: newWebMessageId() });
       }
-      const deliveredText = delivery.text + refBlock;
+      const deliveredText = (room ? `${room.origin}\n` : "") + delivery.text + refBlock;
       // #1269: `/raw ` is pasted into the CLI with no [user:] envelope (the daemon's own check, on this exact text).
       // M-3278 (decision 7933bf90): the public link's admin session may do that too, as a local one may; anyone else
       // over the link (a guest) still may not.
@@ -5071,7 +5573,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       const reactions = ctx.pendingReactionsMeta?.(instance) ?? { meta: {}, consume: () => {} };
       try {
         const deliver = (name: string, payload: Record<string, unknown>) => ctx.deliverHumanToInstance
-          ? ctx.deliverHumanToInstance(name, payload, webHumanOrigin(false, authority, webIdentityOf(req, new URL(req.url ?? "/", "http://localhost"), ctx)), typed, { stillCurrent, ...(native ? { authorityCurrent } : {}) })
+          ? ctx.deliverHumanToInstance(name, payload, webHumanOrigin(false, authority, webIdentityOf(req, requestUrl, ctx), !!guest, webSessionHandleOf(req, requestUrl, ctx)), typed, { stillCurrent, ...(native ? { authorityCurrent } : {}) })
           : ctx.deliverToInstance(name, payload, { stillCurrent, ...(native ? { authorityCurrent } : {}) });
         delivered = await deliver(instance, {
           type: "fleet_inbound",
@@ -5115,6 +5617,8 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // The agent has it: from here on a repeat of this clientId is this send, whatever fails after (the echo, the
       // stream's copy) — a Retry then gets this messageId, never a second delivery.
       acceptedId = messageId;
+      // #4657: the single-turn lease waits under this message id for the turn it starts (test-room.ts).
+      if (room) { ctx.testRoom?.delivered(room.caller, room.sid, instance, messageId); if (room.gesture) ctx.testRoom?.line(room.caller, room.sid, instance, room.gesture, messageId); }
       reactions.consume();
       settleEcho?.(true);
       settleClassicEcho?.(true);
@@ -5131,7 +5635,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // #1920: the account that wrote it (a guest sees its own); channel-visible once its copy was sent (above).
       ctx.emitSseEvent("message", { instance, sender: person.name, role: "user", retryOwner: person.voterKey, text: message, ts, attachments: files.map(publicAttachment), messageId, ...(person.bound ? { from: person.voterKey } : {}),
         ...(quoted ? { replyTo: webChatReplyRef(quoted) } : {}), ...(clientId ? { clientId } : {}) });
-      json(res, 200, { sent: true, messageId });
+      json(res, 200, { sent: true, messageId, ...(room?.gesture ? { gesture: room.gesture } : {}) });
     } catch {
       // A failure after the agent has it is no failed send: the page is told it went (a Retry would only find it).
       if (res.headersSent) { /* answered already: the failure was in or after the answer */ }
@@ -5567,19 +6071,23 @@ function shellBodyTag(req: IncomingMessage, ctx: AppShellContext, mode: AppShell
  * — no cookie (the fleet's or the Hub's), no session, no Host: who is signed in is the page's own /hub/v1/session.
  */
 export const HUB_SHELL_DROPS = '<script src="/assets/agend-auth.js"></script>';
-export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string; preview?: Readonly<import("./hub/preview.js").HubPreviewView>; loginWithoutAt?: boolean }): void {
+export function serveHubWorkspaceShell(res: ServerResponse, hub: { name: string; preview?: Readonly<import("./hub/preview.js").HubPreviewView>; loginWithEmail?: boolean }): void {
   try {
     // Without the fleet's fetch wrapper (agend-auth.js): it reads the fleet's /auth/session for a CSRF value and answers
     // a 401 with the fleet's "session ended" banner. The Hub's pages carry the Hub's own CSRF (hub-client.js).
     const html = readFileSync(join(__dirname, "ui", "app.html"), "utf-8").replace(HUB_SHELL_DROPS, "");
     const attr = (v: string) => v.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
     const name = hubNameOf(hub.name);
+    // The Hub has not checked this browser's session yet. Its pre-module frame
+    // matches SessionLoading, rather than the Fleet's workspace-shaped skeleton.
+    const neutral = `<main id="main" class="session-loading-page" role="status" aria-busy="true" aria-label="Loading…"><div class="skeleton sk-inline" aria-hidden="true"><div class="sk-line"></div></div></main>`;
+    const page = html.replace(/<!--app-boot-->[\s\S]*?<!--\/app-boot-->/, neutral);
     const preview = hub.preview;
     const previewAttrs = preview ? ` data-dashboard-origin="${attr(preview.dashboardOrigin)}"`
       + (preview.previewOrigin && preview.bootId ? ` data-preview-origin="${attr(preview.previewOrigin)}" data-preview-boot="${attr(preview.bootId)}"`
         : ` data-preview-reason-code="${attr(preview.reasonCode ?? "notOffered")}" data-preview-reason="${attr(preview.reason ?? "")}"`) : "";
-    const body = `<body data-mode="full" data-web-transport="none" data-usage-panel="0" data-log-tab="0" data-hub="hub"${name ? ` data-hub-name="${attr(name)}"` : ""}${hub.loginWithoutAt ? ` data-hub-login="no-at"` : ""}${previewAttrs}>`;
-    sendPanelHtml(res, withAppIconLinks(html).replace("<body>", body), 200, { "Cache-Control": "no-store" }, { mediaSrc: "'none'", ...(preview?.previewOrigin ? { frameSrc: `${preview.previewOrigin}/frame` } : {}) });
+    const body = `<body data-mode="full" data-web-transport="none" data-usage-panel="0" data-log-tab="0" data-hub="hub"${name ? ` data-hub-name="${attr(name)}"` : ""}${hub.loginWithEmail ? ` data-hub-login="email-or-account"` : ""}${previewAttrs}>`;
+    sendPanelHtml(res, withAppIconLinks(page, "hub").replace("<body>", body), 200, { "Cache-Control": "no-store" }, { mediaSrc: "'none'", ...(preview?.previewOrigin ? { frameSrc: `${preview.previewOrigin}/frame` } : {}) });
   } catch {
     json(res, 500, { error: "app.html not found" });
   }
@@ -5617,7 +6125,7 @@ export function shellPreload(mode: AppShellMode, guest: boolean, path: string, w
     entries.push(PANEL_MODULES.chat);
     if (!guest) {
       if (panel && panel !== "chat" && panel !== "view" && PANEL_MODULES[panel]) entries.push(PANEL_MODULES[panel]);
-      entries.push("/ui/js/backend-signin.js", "/ui/js/agent-proposals.js");
+      entries.push("/ui/js/backend-signin.js", "/ui/js/agent-proposals.js", "/ui/js/task-unread.js");
       if (workspace) entries.push("/ui/js/chat-workspace.js", PANEL_MODULES.details, PANEL_MODULES.log, PANEL_MODULES.view);
     }
   }
@@ -5642,7 +6150,8 @@ export function serveAppShell(req: IncomingMessage, res: ServerResponse, ctx: Ap
     const mediaSrc = own ? `${own}/ui/file/` : "'none'";
     // A public-link page frames what its exposure's preview names (the quick-tunnel wildcard: its host is not known when
     // the page may load); every other page frames exactly the origin this load chose (#1723).
-    const previewFrames = p && "frameSrc" in p ? p.frameSrc : p?.previewOrigin ? `${p.previewOrigin}/frame` : null;
+    // #4567: a local page frames the Test Room's /scene too (the public link does not run scenes in v1).
+    const previewFrames = p && "frameSrc" in p ? p.frameSrc : p?.previewOrigin ? `${p.previewOrigin}/frame ${p.previewOrigin}/scene` : null;
     // M-3283: frame only the narrow file endpoint, never all of this origin. Recheck the actual session tier locally too.
     const fileViewer = own ? evaluateWebRequest(req as unknown as WebGateRequest, new URL(req.url ?? "/", "http://localhost"), ctx.webToken ?? null, ctx.webSessions, { touch: false }) : null;
     const fileFrame = own && fileViewer?.kind === "allow" && fileViewer.via === "session" && fileViewer.session.tier === "admin" ? `${own}/ui/reply-preview` : null;

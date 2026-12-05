@@ -69,11 +69,11 @@ it.each(["activeId", "paneLaunchId"])("switch-back holds visibly if Windows reta
   const get = windows.get.bind(windows);
   vi.spyOn(windows, "get").mockImplementation((id: string) => { const row = get(id); delete row.activeId; delete row.paneLaunchId; row[retained as "activeId" | "paneLaunchId"] = launchId; return row; });
   r.stop.mockClear(); r.start.mockClear(); r.fm.saveFleetConfig.mockClear();
-  await expect(r.fm.switchGeneralLocation({ ...r.request(), target: { location: "host" } }, () => true, r.execution())).rejects.toThrow("No replacement was started");
+  await expect(r.fm.switchGeneralLocation({ ...r.request(), target: { location: "host" } }, () => true, r.execution())).rejects.toThrow("General stays where it was");
   expect(r.stop).toHaveBeenCalledOnce(); expect(r.start).not.toHaveBeenCalled(); expect(r.fm.saveFleetConfig).not.toHaveBeenCalled();
   expect(r.fm.fleetConfig.instances.general).toBe(config); expect(r.store.read("general")).toMatchObject({ hold: "exit", pending: { phase: "prepared", to: "host" } });
   const attention = r.fm.generalLocationAttention("general");
-  expect(attention).toMatchObject({ offline: false, detail: expect.stringContaining("No replacement was started") });
+  expect(attention).toMatchObject({ offline: false, detail: expect.stringContaining("General stays where it was") });
   expect(deriveNeedsYou({ instances: [{ name: "general", generalLocation: attention }], deliveries: [], prompts: [], ownerOf: () => "dc" }))
     .toMatchObject([{ generalLocation: true, reason: "general_location_hold" }]);
 });
@@ -118,7 +118,7 @@ it("a switch awaiting capture holds web, platform and durable input before a pen
   try {
     await captured;
     expect(r.store.read("general")).toBeNull(); expect(r.fm.daemons.get("general")).toBe(daemon);
-    const hold = r.fm.generalLocationDeliveryHold("general"); expect(hold).toContain("No replacement was started");
+    const hold = r.fm.generalLocationDeliveryHold("general"); expect(hold).toContain("General stays where it was");
     const web = await new Promise<{ status: number; body: any }>((resolve, reject) => {
       const req = httpRequest({ host: "127.0.0.1", port, method: "POST", path: "/ui/send", headers: {
         host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}`, cookie: `${WEB_SESSION_COOKIE}=${sid}`,
@@ -144,7 +144,7 @@ it("an unconfirmed old host exit is visible, retains host config and starts noth
   const r = rig(); proof.exited = false;
   await expect(r.fm.switchGeneralLocation(r.request(), () => true, r.execution())).rejects.toThrow();
   expect(r.fm.fleetConfig.instances.general.runtime).not.toBe("windows"); expect(r.start).not.toHaveBeenCalled();
-  const attention = r.fm.generalLocationAttention("general"); expect(attention.detail).toContain("No replacement was started");
+  const attention = r.fm.generalLocationAttention("general"); expect(attention.detail).toContain("General stays where it was");
   const items = deriveNeedsYou({ instances: [{ name: "general", crashedAt: 1, paneRecovery: { key: "same", since: 1, detail: "duplicate" }, generalLocation: attention }], deliveries: [], prompts: [], ownerOf: () => "dc" });
   expect(items).toHaveLength(1); expect(items[0]).toMatchObject({ generalLocation: true, reason: "general_location_hold" });
 });

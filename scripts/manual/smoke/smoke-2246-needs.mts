@@ -34,7 +34,7 @@ function freshBoard(c: MatrixCase) {
     { title: zh ? "封存上一季" : "Archive last season", assignee: DEV },
   ] }).cards;
   board.moveCard(dev, review!.code, "claimed");
-  board.moveCard(person, review!.code, "review");                       // reached the person before it was wrapped up
+  board.moveCard(person, review!.code, "review");                       // reached the person with its checklist item unticked
   return { board, review: review!.code, blocked: blocked!.code, zh };
 }
 
@@ -66,7 +66,7 @@ for (const c of matrix()) {
     chk.reviewListed = titles.includes(labelOf(c, { en: "Waiting for your confirmation", zh: "等你確認" }));
     chk.blockedListed = titles.includes(labelOf(c, { en: "Blocked: asks you", zh: "卡住，在問你" }));
     const details = (await p.page.locator(".n-detail").allTextContents()).join("\n");
-    chk.saysWhatIsMissing = details.includes(b.review) && (details.includes("not wrapped up") || details.includes("還沒補齊"));
+    chk.saysWhatIsMissing = details.includes(b.review) && (details.includes("0 of 1 checklist items ticked") || details.includes("清單已勾 0/1 項"));
     chk.saysTheQuestion = details.includes(b.blocked) && (details.includes("Which season goes?") || details.includes("要歸檔哪一季？"));
     if (c.device === "phone") chk.noSideScroll = await p.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
     await p.page.screenshot({ path: shotPath(SMOKE, c, "1-needs") });

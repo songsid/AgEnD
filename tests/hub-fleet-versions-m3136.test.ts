@@ -74,7 +74,7 @@ it("refuses malformed, unoffered and foreign-owner reports without changing stor
   });
   await expect(report({ version: "2.4.0", runsAsService: true })).rejects.toMatchObject({ code: "revoked" });
   const ownerSession = await r.signIn("owner");
-  r.setEligible("owner", false);
+  r.setEligible("owner", false); await r.refreshPerson("owner");
   expect((await r.call(ownerSession, "GET", "/hub/v1/me/fleets")).status).toBe(401);
   const expired = await r.signIn("other");
   expect((await r.call(expired, "GET", "/hub/v1/me/fleets?owner=other")).status).toBe(400);

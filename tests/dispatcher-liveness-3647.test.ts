@@ -149,7 +149,7 @@ describe("the sweep (real ledger)", () => {
     r.at(T0 + 60 * MIN); await r.tick();
     expect(r.sent()).toHaveLength(1);
     expect(r.sent()[0]).toMatchObject({ to: "leader" });
-    expect(r.sent()[0]!.text).toMatch(/^\[Task board\] M-1 "Work M-1" — its assignee sentinel has been quiet for 1 h 00 min/);
+    expect(r.sent()[0]!.text).toMatch(/^\[Task board\] M-1 "Work M-1" — its assignee sentinel has been idle for 1 h 00 min since claiming the card/);
     for (const m of [61, 90, 300]) { r.at(T0 + m * MIN); await r.tick(); }
     expect(r.sent()).toHaveLength(1);                               // one per episode
     r.deliverAll();
@@ -385,7 +385,7 @@ describe("the board's stale filter, Needs you, the zh-TW words", async () => {
       r.at(T0 + 60 * MIN);
       await r.tick();
       {
-        expect(r.sent()[0]!.text).toBe("[Task board] M-20 \"Work M-20\" — 接手的 dev-z 接了這張卡，已經 1 小時 00 分沒有動靜（閒置中：沒有更新卡片、沒有發訊息、也沒有使用工具）。你可以問它（send_to_instance）、喚醒它，或把卡改派給別人。查看：task get M-20");
+        expect(r.sent()[0]!.text).toBe("[Task board] M-20 \"Work M-20\" — 接手的 dev-z 接了這張卡後，已閒置 1 小時 00 分。你可以問它（send_to_instance）、喚醒它，或把卡改派給別人。查看：task get M-20");
       }
     } finally { setLocale("en"); }
   });
@@ -453,4 +453,69 @@ it("a stale-process auth pause is a persistent error stop", () => {
   const f: AssigneeFacts = { process: "running", paused: { reason: "stale_auth", at: T0 } };
   expect(judgeAssignee(f, card, S, T0)).toMatchObject({ kind: "error", since: T0 });
   expect(stillStopped({ kind: "error", since: T0 }, f, card)).toBe(true);
+});
+
+
+it("M-3804 policy wait tells the dispatcher once, survives restart, and withdraws on recovery", async () => {
+  const r = rig({ cards: [claimed("M-100", "reviewer")] });
+  const facts: AssigneeFacts = { process: "running", prompt: { since: T0, reason: "codex_policy_recourse" } };
+  r.facts.set("reviewer", facts);
+  r.at(T0 + 10 * MIN); await r.tick();
+  expect(r.sent()).toHaveLength(1);
+  expect(r.sent()[0]).toMatchObject({ to: "leader" });
+  expect(r.sent()[0]!.text).toContain("Codex’s safety check stopped reviewer’s turn");
+  r.at(T0 + 30 * MIN); await r.tick();
+  expect(r.sent()).toHaveLength(1);
+  const restarted = rig({ cards: r.cards, startedAt: T0 + 30 * MIN, ledger: r.ledger });
+  restarted.facts.set("reviewer", facts);
+  restarted.at(T0 + 40 * MIN); await restarted.tick();
+  expect(restarted.sent()).toHaveLength(0);
+  // A queued alert is withdrawn; there is no delayed notification after the wait is gone.
+  r.facts.set("reviewer", { process: "running", execution: { state: "working", since: T0 + 31 * MIN } });
+  r.at(T0 + 31 * MIN); await r.tick();
+  expect(r.sent()).toHaveLength(0);
+  expect(r.ledger.listOpen()).toHaveLength(0);
+});
+
+
+it("M-3804 explicit handoff suppresses the later automatic prompt notice", async () => {
+  const r = rig({ cards: [claimed("M-100", "reviewer")] });
+  r.facts.set("reviewer", { process: "running", prompt: { since: T0, reason: "codex_policy_recourse" } });
+  r.ledger.open({ cardUuid: "uuid-M-100", assignee: "reviewer", dispatcher: "leader", dispatcherKind: "instance", kind: "prompt", since: T0,
+    detail: "codex_policy_recourse", noticeKey: "human-policy-notice", notifiedAt: T0, policyHandoff: `selection:${"a".repeat(64)}` });
+  r.at(T0 + 10 * MIN); await r.tick(); r.at(T0 + 30 * MIN); await r.tick();
+  expect(r.sent()).toHaveLength(0);
+  expect(r.ledger.get("uuid-M-100")!.policyHandoff).toBeTruthy();
+});
+
+
+it("M-3804 disabling automatic liveness preserves only the current policy prompt marker", async () => {
+  const r = rig({ cards: [claimed("M-100", "reviewer")] }); r.enabled = false;
+  r.facts.set("reviewer", { process: "running", prompt: { since: T0, reason: "codex_policy_recourse" } });
+  r.ledger.open({ cardUuid: "uuid-M-100", assignee: "reviewer", dispatcher: "leader", dispatcherKind: "instance", kind: "prompt", since: T0,
+    detail: "codex_policy_recourse", noticeKey: "manual", notifiedAt: T0, policyHandoff: `selection:${"a".repeat(64)}` });
+  r.at(T0 + 60 * MIN); await r.tick(); expect(r.ledger.get("uuid-M-100")!.policyHandoff).toBeTruthy(); expect(r.sent()).toHaveLength(0);
+  r.facts.set("reviewer", { process: "running", execution: { state: "working", since: T0 + 61 * MIN } });
+  r.at(T0 + 61 * MIN); await r.tick(); expect(r.ledger.get("uuid-M-100")).toBeNull();
+  r.cards.splice(0); r.at(T0 + 62 * MIN); await r.tick(); expect(r.ledger.get("uuid-M-100")).toBeNull(); expect(r.sent()).toHaveLength(0);
+});
+
+
+it.each([
+  ["crashed", { process: "crashed", crashedAt: T0 + 30 * MIN }],
+  ["gone", { process: "crashed", gone: { kind: "crash_loop", reason: "supervision stopped", at: T0 + 30 * MIN } }],
+  ["quiet", { process: "running", execution: { state: "idle", since: T0 } }],
+  ["prompt", { process: "running", prompt: { since: T0 + 30 * MIN, reason: "codex_policy_recourse" } }],
+] as Array<[string, AssigneeFacts]>)("M-3804 handoff does not suppress a later %s episode", async (kind, facts) => {
+  const r = rig({ cards: [claimed("M-100", "reviewer")] });
+  r.ledger.open({ cardUuid: "uuid-M-100", assignee: "reviewer", dispatcher: "leader", dispatcherKind: "instance", kind: "prompt", since: T0,
+    detail: "codex_policy_recourse", noticeKey: "human-policy-notice", notifiedAt: T0, policyHandoff: `selection:${"a".repeat(64)}` });
+  r.outbox.set("human-policy-notice", { to: "leader", text: "human reassignment request", state: "queued" });
+  r.facts.set("reviewer", facts);
+  r.at(T0 + 90 * MIN); await r.tick();
+  expect(r.ledger.get("uuid-M-100")).toMatchObject({ kind });
+  expect(r.ledger.get("uuid-M-100")!.policyHandoff).toBeUndefined();
+  expect(r.sent()).toHaveLength(2); // keep the person's notice; independently tell the dispatcher the new problem
+  expect(r.outbox.get("human-policy-notice")!.state).toBe("queued");
+  r.at(T0 + 91 * MIN); await r.tick(); expect(r.sent()).toHaveLength(2);
 });

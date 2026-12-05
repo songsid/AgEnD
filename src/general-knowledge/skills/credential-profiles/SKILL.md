@@ -31,6 +31,12 @@ Code behaves like Kiro: the profile is its whole config directory, conversations
 included, so switching is a new conversation. Say which one you are talking
 about.
 
+If Claude refuses a resumed session because it belongs to another AI account,
+Needs you shows the refusal. Start a fresh session on the current account or
+switch back to the account that started the conversation, then resend the
+original message from chat. If you switched accounts inside Claude’s terminal,
+restart the agent before resending.
+
 ## Is a profile already set up?
 
 A profile exists once someone has logged into it on the host. AgEnD cannot log
@@ -248,24 +254,33 @@ option on the same instance alone.
 
 ## Move an agent back to the default login
 
-A merge cannot remove a key, so send `null` for it:
+For an agent or ClassicBot room on the Fleet host, use `"default"` to select
+the CLI's shared sign-in explicitly:
 
 ```
 update_instance_config(
   name: "research-a",
-  config: { backend_options: { "kiro-cli": { "credential_profile": null } } },
+  config: { backend_options: { "kiro-cli": { "credential_profile": "default" } } },
 )
 ```
 
-The agent goes back to the login the host uses with no profile set, and is
-restarted for the same reason as any other switch.
+Use the same value under `backend_options.<backend>` with `create_instance`.
+With `update_instance_config`, `null` removes the override and inherits the
+fleet's choice, which can be a named account. The agent restarts when the
+configuration changes.
 
 ## Answer "which subscription is this agent on?"
 
-Read it from the instance config (`get_fleet_config` or `describe_instance`):
-`backend_options["kiro-cli"].credential_profile`. **No profile means the shared
-login** — the one `kiro-cli login` uses on the host with no environment set.
-Say "the default login", not "no subscription".
+`list_instances` and `describe_instance` return `credential_profile` for every
+agent and ClassicBot room: the profile's name, `"default"` for the shared login,
+`"invalid"` for a configured name that isn't a valid profile name, or null for a
+backend without profiles. `list_instances({ credential_profile: "work" })` lists
+who uses one profile, and the admin `/status` shows the same in its Profile
+column. The setting itself is `backend_options.<backend>.credential_profile`
+(`get_fleet_config`). **`"default"` selects the shared login**, even when the
+fleet has chosen a named profile. On the Fleet host, an instance with no
+override inherits the fleet's choice. Say "the default login" for the shared
+account.
 
 ## Answer "how much is left on each subscription?"
 

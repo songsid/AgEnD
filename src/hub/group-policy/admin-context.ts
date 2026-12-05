@@ -1,6 +1,5 @@
 /** Server-owned administrator/session boundary shared by the group-policy control. No routes or activation. */
 import type { HubActor, PersonKey } from "../types.js";
-import { personKeyString } from "../identity.js";
 import { HubProtocolError, identifier, person, validated } from "../validation.js";
 import type { GroupAdminContext } from "./admin-dto.js";
 
@@ -28,8 +27,12 @@ export function createHubGroupAdminBoundary(options: { administrator: PersonKey;
     assertCurrent(ctx);
     const actor = await ctx.requireAdmin();
     assertCurrent(ctx);
-    if (actor.kind !== "directory" || personKeyString(validated(person, actor.person)) !== personKeyString(administrator)) throw new HubProtocolError("denied");
-    return Object.freeze({ kind: "directory", person: Object.freeze(validated(person, actor.person)), sessionId: validated(identifier, actor.sessionId) });
+    // requireAdmin is the server-owned hub.admin decision. Enforce the directory
+    // boundary here without overriding that decision with a first-admin check.
+    if (actor.kind !== "directory") throw new HubProtocolError("denied");
+    const key = validated(person, actor.person);
+    if (key.realm !== administrator.realm) throw new HubProtocolError("denied");
+    return Object.freeze({ kind: "directory", person: Object.freeze(key), sessionId: validated(identifier, actor.sessionId) });
   };
   return {
     async begin(incoming: GroupAdminContext) {

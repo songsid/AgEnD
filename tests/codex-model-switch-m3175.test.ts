@@ -68,14 +68,16 @@ describe("M-3175: the codex switch, read and written as codex 0.164+ takes it", 
 
 describe("M-3175: the RUNNING codex's version, from the pane's processes", () => {
   /** A fake /proc: pane shell 100 → children; each child's exe a symlink (" (deleted)" kept in its text). */
-  function proc(children: Array<{ pid: number; ppid: number; exe: string | null }>) {
+  function proc(children: Array<{ pid: number; ppid: number; exe: string | null; argv?: string[] }>, pane?: string) {
     const root = mkdtempSync(join(dir, "proc-"));
     mkdirSync(join(root, "100"), { recursive: true });
     writeFileSync(join(root, "100", "status"), "Name:\tbash\nPPid:\t1\n");
+    if (pane) symlinkSync(pane, join(root, "100", "exe"));
     for (const c of children) {
       mkdirSync(join(root, String(c.pid)), { recursive: true });
       writeFileSync(join(root, String(c.pid), "status"), `Name:\tx\nPPid:\t${c.ppid}\n`);
       if (c.exe) symlinkSync(c.exe, join(root, String(c.pid), "exe"));
+      if (c.argv) writeFileSync(join(root, String(c.pid), "cmdline"), `${c.argv.join("\0")}\0`);
     }
     return root;
   }
@@ -94,6 +96,37 @@ describe("M-3175: the RUNNING codex's version, from the pane's processes", () =>
     expect(await codexRunningVersion(100, { procRoot: proc([{ pid: 101, ppid: 100, exe: a }, { pid: 102, ppid: 100, exe: b }]), printVersion: v })).toBeNull();
     expect(await codexRunningVersion(100, { procRoot: proc([{ pid: 101, ppid: 100, exe: a }]), printVersion: async () => "codex-cli" })).toBeNull();
     expect(await codexRunningVersion(100, { procRoot: proc([]), printVersion: v })).toBeNull();
+  });
+  it("M-4009: codex at the pane's PID itself (the shell ran `exec codex`), as well as a child; the same checks apply there", async () => {
+    const a = binary("a/bin/codex"), b = binary("b/bin/codex"), bash = binary("s/bin/bash");
+    const printVersion = vi.fn(async () => "codex-cli 0.169.0\n");
+    expect(await codexRunningVersion(100, { procRoot: proc([], a), printVersion })).toBe("0.169.0");                         // the pane PID alone
+    expect(printVersion).toHaveBeenCalledWith(a);
+    expect(await codexRunningVersion(100, { procRoot: proc([{ pid: 101, ppid: 100, exe: a }], a), printVersion })).toBe("0.169.0");   // and its own child: one binary
+    expect(await codexRunningVersion(100, { procRoot: proc([{ pid: 101, ppid: 100, exe: a }], bash), printVersion })).toBe("0.169.0"); // a shell at the PID, codex below
+    const v = async () => "codex-cli 0.169.0";
+    expect(await codexRunningVersion(100, { procRoot: proc([], `${a} (deleted)`), printVersion: v })).toBeNull();              // replaced, at the PID
+    expect(await codexRunningVersion(100, { procRoot: proc([{ pid: 101, ppid: 100, exe: b }], a), printVersion: v })).toBeNull(); // two binaries: PID and child
+    expect(await codexRunningVersion(100, { procRoot: proc([], bash), printVersion: v })).toBeNull();                           // a plain shell, nothing under it
+  });
+  it("M-4009 acceptance (real codex 0.169): the app-server daemon a codex starts (its own binary under CODEX_HOME) is not the CLI", async () => {
+    const a = binary("a/bin/codex"), d = binary("home/packages/app-server-daemon/releases/0.169.0/bin/codex"), bash = binary("s/bin/bash");
+    const daemon = (pid: number, ppid: number, exe = d) => ({ pid, ppid, exe, argv: [exe, "app-server", "--listen", "unix://", "--managed-daemon"] });
+    const printVersion = vi.fn(async () => "codex-cli 0.169.0\n");
+    // codex at the pane PID with its daemon children (the exact shape seen on a private tmux socket)
+    expect(await codexRunningVersion(100, { procRoot: proc([daemon(101, 100), daemon(102, 100)], a), printVersion })).toBe("0.169.0");
+    expect(printVersion).toHaveBeenLastCalledWith(a);
+    // a shell at the PID, codex below it, the daemon below codex
+    expect(await codexRunningVersion(100, { procRoot: proc([{ pid: 101, ppid: 100, exe: a, argv: [a] }, daemon(102, 101)], bash), printVersion })).toBe("0.169.0");
+    expect(printVersion).toHaveBeenLastCalledWith(a);
+    const v = async () => "codex-cli 0.169.0";
+    // only the daemon: no CLI, so unknown — never the daemon's version
+    expect(await codexRunningVersion(100, { procRoot: proc([daemon(101, 100)], bash), printVersion: v })).toBeNull();
+    // a replaced daemon binary does not hide the CLI; a replaced CLI is still unknown
+    expect(await codexRunningVersion(100, { procRoot: proc([daemon(101, 100, `${d} (deleted)`)], a), printVersion: v })).toBe("0.169.0");
+    expect(await codexRunningVersion(100, { procRoot: proc([daemon(101, 100)], `${a} (deleted)`), printVersion: v })).toBeNull();
+    // `app-server` is the argument right after the binary only; elsewhere it is an ordinary codex (two binaries: unknown)
+    expect(await codexRunningVersion(100, { procRoot: proc([{ pid: 101, ppid: 100, exe: d, argv: [d, "exec", "app-server"] }], a), printVersion: v })).toBeNull();
   });
 });
 

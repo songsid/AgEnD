@@ -1,0 +1,132 @@
+/**
+ * M-4084 (the user, 12/2): a Claude profile signed in by setup-token showed no subscription meters. The usage API
+ * needs a scope such a token lacks; its own agents' statuslines carry the 5-hour and weekly windows. They count only when
+ * provably this token's: the reading's `_agendLaunchId` names a launch spec in the same instance folder bound to the
+ * profile's current record (id, revision), and the conversation is under the profile's `projects/`. Up to 24 hours old,
+ * windows that reset since dropped, always with when it was last seen. No API call, no token value read.
+ */
+import { afterEach, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { ClaudeCredentialVault } from "../src/claude-credential-vault.js";
+
+/** #4730 review: readdir order is the file system's (ext4: hash order), so a test sets it: launch specs in name order, when asked. */
+const listing = vi.hoisted(() => ({ byName: false }));
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  const readdirSync = ((path: any, options?: any) => {
+    const out = fs.readdirSync(path, options) as unknown[];
+    return listing.byName && options === undefined ? [...(out as string[])].sort() : out;
+  }) as typeof fs.readdirSync;
+  return { ...fs, default: { ...fs, readdirSync }, readdirSync };
+});
+import { fetchClaudeUsage, redactManagedClaudeUsage, type ProviderUsage } from "../src/usage/providers.js";
+
+const dirs: string[] = [], vaults: ClaudeCredentialVault[] = [];
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); for (const v of vaults.splice(0)) v.close(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+const actor = { adapterId: "host", userId: "operator" }, value = "synthetic-" + "x".repeat(48);
+const NOW = Date.now(), H = 3_600_000;
+
+function rig(kind: "setup-token" | "api-key" = "setup-token") {
+  const home = mkdtempSync(join(tmpdir(), "claude-token-meter-")); dirs.push(home);
+  vi.stubEnv("HOME", home); vi.stubEnv("AGEND_HOME", home); vi.stubEnv("CLAUDE_CONFIG_DIR", join(home, "claude"));
+  writeFileSync(join(home, "fleet.yaml"), "defaults: {}\ninstances: {}\n");
+  const vault = new ClaudeCredentialVault(home); vaults.push(vault);
+  const record = vault.write("work", 0, { kind, value }, actor);
+  const profileHome = join(home, "credential-profiles", "claude-code", "work");
+  /** An agent's statusline and its launch spec (references only, as the real ones). */
+  const agent = (name: string, o: { five?: number; week?: number; fiveReset?: number; weekReset?: number; ageMs?: number; launchMatches?: boolean;
+    binding?: Partial<{ profile: string; id: string; revision: number; kind: string }>; transcriptHome?: string } = {}) => {
+    const dir = join(home, "instances", name); mkdirSync(dir, { recursive: true });
+    const launch = randomUUID();
+    const binding = { home, profile: "work", id: record.id, revision: record.revision, kind: "setup-token", ...o.binding };
+    writeFileSync(join(dir, `claude-credential-${randomUUID()}.json`), JSON.stringify({ binding, env: { AGEND_CLAUDE_LAUNCH_ID: o.launchMatches === false ? randomUUID() : launch, CLAUDE_CONFIG_DIR: profileHome }, ready: true }));
+    const file = join(dir, "statusline.json");
+    writeFileSync(file, JSON.stringify({
+      transcript_path: join(o.transcriptHome ?? profileHome, "projects", "-work", "s.jsonl"), _agendLaunchId: launch,
+      rate_limits: { five_hour: { used_percentage: o.five ?? 12, resets_at: Math.floor((o.fiveReset ?? NOW + 2 * H) / 1000) }, seven_day: { used_percentage: o.week ?? 44, resets_at: Math.floor((o.weekReset ?? NOW + 50 * H) / 1000) } },
+    }));
+    const at = (NOW - (o.ageMs ?? 5 * 60_000)) / 1000; utimesSync(file, at, at);
+  };
+  return { home, vault, record, agent, profileHome };
+}
+const row = { id: "claude:work", name: "Claude", profile: "work", status: "ok", metrics: [] } as unknown as ProviderUsage;
+const meters = (p: { metrics: Array<{ label: string; used?: number }> }) => p.metrics.map((m) => `${m.label} ${m.used}`);
+
+it("a setup-token profile shows its agent's 5h and weekly meters, with reset times and when they were last seen; no API call", async () => {
+  const r = rig(); r.agent("agent1", { five: 12, week: 44 });
+  const fetch = vi.fn(() => { throw Error("no provider calls allowed"); }); vi.stubGlobal("fetch", fetch);
+  const out = redactManagedClaudeUsage(row, NOW);
+  expect(meters(out)).toEqual(["Session 12", "Weekly 44"]);
+  expect(out.metrics.every((m) => typeof m.resetsAt === "string")).toBe(true);
+  expect(Math.abs(Date.parse(out.observedAt!) - (NOW - 300_000))).toBeLessThan(2000);
+  expect(out.hintI18n).toEqual({ key: "usage.hint.statusline_token_minutes", args: ["agent1", 5] });
+  expect(out.hint).toContain("Last seen 5m ago on agent1's statusline");
+  expect(JSON.stringify(out)).not.toContain(value);
+  // The fetch path (get_usage and Settings) lands on the same row.
+  const fetched = await fetchClaudeUsage(join(r.profileHome), { profile: "work" });
+  expect(meters(fetched)).toEqual(["Session 12", "Weekly 44"]);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("hours old: still shown up to 24 h with the age in hours; a window that reset since is dropped; older than 24 h: none", () => {
+  const r = rig(); r.agent("agent1", { ageMs: 5 * H, fiveReset: NOW - H });
+  const out = redactManagedClaudeUsage(row, NOW);
+  expect(meters(out)).toEqual(["Weekly 44"]);
+  expect(out.hintI18n).toEqual({ key: "usage.hint.statusline_token_hours", args: ["agent1", 5] });
+  const old = rig(); old.agent("agent1", { ageMs: 25 * H });
+  expect(redactManagedClaudeUsage(row, NOW).hintI18n?.key).toBe("usage.hint.claude_managed_source");
+});
+
+it("the freshest bound reading wins across the profile's agents", () => {
+  const r = rig(); r.agent("a", { week: 40, ageMs: 2 * H }); r.agent("b", { week: 47, ageMs: 10 * 60_000 });
+  expect(meters(redactManagedClaudeUsage(row, NOW))).toEqual(["Session 12", "Weekly 47"]);
+});
+
+it("never another token's numbers: another launch, an old revision, another profile's record, a conversation elsewhere, an API key", () => {
+  const cases: Array<(r: ReturnType<typeof rig>) => void> = [
+    (r) => r.agent("agent1", { launchMatches: false }),
+    (r) => r.agent("agent1", { binding: { revision: r.record.revision - 1 } }),
+    (r) => r.agent("agent1", { binding: { id: randomUUID() } }),
+    (r) => r.agent("agent1", { binding: { profile: "Other" } }),
+    (r) => r.agent("agent1", { transcriptHome: join(r.home, "credential-profiles", "claude-code", "Other") }),
+  ];
+  for (const [i, setup] of cases.entries()) {
+    const r = rig(); setup(r);
+    expect(redactManagedClaudeUsage(row, NOW).metrics, `case ${i}`).toEqual([]);
+  }
+  const key = rig("api-key"); key.agent("agent1", { binding: { kind: "api-key" } });
+  expect(redactManagedClaudeUsage(row, NOW).metrics).toEqual([]);
+  // A replaced token: the record's revision moves on, the running agent's launch is still bound to the old one.
+  const swapped = rig(); swapped.agent("agent1");
+  swapped.vault.write("work", swapped.record.revision, { kind: "setup-token", value: value + "2" }, actor);
+  expect(redactManagedClaudeUsage(row, NOW).metrics).toEqual([]);
+});
+
+it("a known-bad token (needs replacement) shows no meters", () => {
+  const r = rig(); r.agent("agent1");
+  expect(redactManagedClaudeUsage(row, NOW).metrics).toHaveLength(2);
+  r.vault.observeRequest("work", r.record.id, r.record.revision, "setup-token", { at: NOW, outcome: "auth-error" });
+  expect(r.vault.metadata("work")?.state).toBe("needs-replacement");
+  expect(redactManagedClaudeUsage(row, NOW).metrics).toEqual([]);
+});
+
+it("#4730 review: with 70 old launch specs piled up, the running launch's (newest, last in readdir order) still counts", () => {
+  const r = rig(); r.agent("agent1");
+  const dir = join(r.home, "instances", "agent1");
+  const [current] = readdirSync(dir).filter((f) => f.startsWith("claude-credential-"));
+  // The current spec takes a name that sorts after every old one, so a readdir-order cap would never reach it.
+  renameSync(join(dir, current!), join(dir, "claude-credential-ffffffff-ffff-4fff-bfff-ffffffffffff.json"));
+  for (let i = 0; i < 70; i++) {
+    const f = join(dir, `claude-credential-00000000-0000-4000-8000-${String(i).padStart(12, "0")}.json`);
+    writeFileSync(f, JSON.stringify({ binding: { profile: "work", id: r.record.id, revision: r.record.revision, kind: "setup-token" }, env: { AGEND_CLAUDE_LAUNCH_ID: randomUUID() }, ready: true }));
+    const at = (NOW - (i + 2) * H) / 1000; utimesSync(f, at, at);
+  }
+  const names = readdirSync(dir).filter((f) => f.startsWith("claude-credential-"));
+  expect(names.length).toBe(71);
+  expect(names.sort().at(-1)).toBe("claude-credential-ffffffff-ffff-4fff-bfff-ffffffffffff.json");
+  listing.byName = true;                                                       // the current spec is listed last of 71
+  try { expect(meters(redactManagedClaudeUsage(row, NOW))).toEqual(["Session 12", "Weekly 44"]); } finally { listing.byName = false; }
+});

@@ -1,0 +1,7 @@
+{
+  "scope": "All32 original PNGs inspected via8 labeled contact sheets; image hashes match.",
+  "modernBefore": "All8 omit buttons.",
+  "modernAfter": "All8 show Keep/Revise/Stop readable, unobscured, no clipping/overlap/visibly disabled choices.",
+  "legacy": "All16 retain buttons/layout;4 narrow pairs pixel-identical, wide small antialiasing/indicator edge differences only.",
+  "limits": "Static frames establish appearance, not clicks or DOM enabled state; actual enabled-state browser assertions and HTTP/member-frame click controls are separate."
+}

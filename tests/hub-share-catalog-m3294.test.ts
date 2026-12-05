@@ -48,7 +48,7 @@ it("retains offline metadata, clears it when switched off, and refuses foreign, 
   const fresh=r.link(id,owner,4,["welcome-caps-v1","agent-catalog-v1"]);
   await report({ revision:"b".repeat(64),enabled:false,requests:false,agents:[] },fresh);
   expect((await r.call(session,"GET","/hub/v1/me/agents")).json.fleets[0].catalog).toMatchObject({enabled:false,agents:[]});
-  r.setEligible("owner",false);
+  r.setEligible("owner",false); await r.refreshPerson("owner");
   expect((await r.call(session,"GET","/hub/v1/me/agents")).status).toBe(401);
 });
 it("purges a removed Fleet's private catalog and never shows it after revocation", async () => {

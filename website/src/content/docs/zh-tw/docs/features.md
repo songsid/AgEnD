@@ -23,7 +23,7 @@ Instance 跑在 tmux 裡，所以關掉終端機什麼事都不會發生。
 Fleet 在 `127.0.0.1` 的 `health_port`（預設 19280）上提供一個儀表板。它是一個有側邊欄的 app：
 
 - **聊天**（`/ui`）— 從瀏覽器跟任何 instance 說話。它和那個 instance 的 Telegram 或 Discord topic 是**同一段對話**：你送出的訊息會在 topic 裡顯示成 `🌐 <你的名字>: …`，agent 的回覆兩邊都看得到。可以傳檔案和圖片、按 **Stop** 停止，還有打勾顯示每則訊息走到哪一步。用 ↩ 或 R 回覆指定訊息；從網頁送出的回覆，在 Discord 和 Telegram 上也會是原生回覆。完全沒有聊天平台的 fleet 也能只靠儀表板運作。
-- **Fleet**（`/ui/fleet`）— **任務**看板（專案、主任務與子任務，附留言、依賴關係和歷史紀錄）、排程和 team，一張 General、team 與 instance 加上即時狀態的**組織圖**（組織圖也有**辦公室**檢視，把 fleet 畫成像素風辦公室），以及 prompt cache 的**快取**分析、**用量**、**聯絡授權**和**主機狀態**。標題列的**文件**會開啟這個網站。
+- **Fleet**（`/ui/fleet`）— **任務**看板（專案、主任務與子任務，附留言、依賴關係和歷史紀錄）、排程和 team，一張 General、team 與 instance 加上即時狀態的**組織圖**（組織圖也有**辦公室**檢視，把 fleet 畫成像素風辦公室），以及 prompt cache 的**快取**分析、**用量**、**授權**和**主機狀態**。標題列的**文件**會開啟這個網站。
 - **搜尋**（Ctrl+K，或 ⌘K）— 搜尋聊天訊息、agent 之間的訊息和任務，依 agent 分組。在聊天裡按 Ctrl+F 只搜那一個 agent。登入的管理員什麼都搜得到；受信任的訪客能搜尋它看得到的聊天。從 2.3.1 起索引預設不限天數（`web.search.retention_days` 未設定或 0；上限 30 萬筆；2.3.0 仍保留 90 天）。
 - **等你處理**（`/ui/needs`）— 所有 bot 等你處理的事集中在一個清單：權限詢問、卡住通知、登入、無法確認送達的訊息。在任何地方處理掉，每個清單都會消失。開啟 `needs_you.task_board` 後，等你處理的任務看板卡片也會加入這個清單。
 - **檢視**（`/view`）— 每個 agent 的即時終端畫面、名單、AI 訂閱用量，以及每個 agent 的個人資料和頭像。
@@ -32,9 +32,9 @@ Fleet 在 `127.0.0.1` 的 `health_port`（預設 19280）上提供一個儀表�
 
 冷啟動或完整重啟時，儀表板會在所有 agent 啟動完成前就打開，並顯示每個 agent 的啟動進度。
 
-**登入。** 在 General 送 `/web`（fleet 管理員），或在主機上執行 `agend web`，然後在登入頁輸入一次性代碼。代碼只能用一次、5 分鐘後失效。直接連到儀表板時，session 預設維持 48 小時（可設定）；透過公開連結開的 session 最多 8 小時、閒置 30 分鐘就結束，連結關閉時也會結束。用 `/web` 的代碼登入時，agent 看到的你就是你的 Discord 或 Telegram 帳號 — 用私下傳給你的代碼登入的瀏覽器會直接通過驗證，以你的帳號權限行事；否則只用來認人，不給任何權限。
+**登入。** 在 General 送 `/web`（fleet 管理員），或在主機上執行 `agend web`，然後在登入頁輸入一次性的裝置登入碼。它只能用一次、5 分鐘後失效。直接連到儀表板時，session 預設維持 48 小時（可設定）；透過公開連結開的 session 最多 8 小時、閒置 30 分鐘就結束，連結關閉時也會結束。用 `/web` 的裝置登入碼登入時，agent 看到的你就是你的 Discord 或 Telegram 帳號 — 用私下傳給你的裝置登入碼登入的瀏覽器會直接通過驗證，以你的帳號權限行事；否則只用來認人，不給任何權限。
 
-**從手機連。** `/web` 也能透過 Cloudflare Quick Tunnel 開一個**臨時公開連結**：你選它之前什麼都不會公開，連結和代碼私下傳給你，預設兩小時後關閉（或用 `/web revoke` 關掉）。用自己的網域（具名 Cloudflare tunnel，用 `web.public_link.hostname` 設定）時，網址每次都相同，最長可以開到七天，或直到你關掉為止。拿到它的人可以用你的聊天、終端機、檔案和大部分的儀表板 — 透過公開連結的管理員 session 也能修改排程、team 和辦公室；唯讀 session 或訪客不行 — 所以不要轉傳。
+**從手機連。** `/web` 也能透過 Cloudflare Quick Tunnel 開一個**臨時公開連結**：你選它之前什麼都不會公開（用自己的網域並設為 AgEnD 啟動時重新開啟時，重新啟動後也會自行開啟），連結和裝置登入碼私下傳給你，預設兩小時後關閉（或用 `/web revoke` 關掉）。用自己的網域（具名 Cloudflare tunnel，用 `web.public_link.hostname` 設定）時，網址每次都相同，最長可以開到七天，或直到你關掉為止。連結打開的是登入頁：登入的 Fleet 管理員可使用儀表板的管理功能，包括終端機、檔案與設定，但少數操作須在 AgEnD 電腦上或從儀表板本身的網址進行；訪客（須開啟訪客登入）只能使用訪客權限允許的聊天。不要轉傳。
 
 完整說明：[web-dashboard.zh-TW.md](https://github.com/songsid/AgEnD/blob/main/docs/web-dashboard.zh-TW.md)。
 
@@ -53,6 +53,18 @@ Fleet 在 `127.0.0.1` 的 `health_port`（預設 19280）上提供一個儀表�
 建立和替換 instance 需要允許它的工具權限組：`coordinator` 和 `full`（以及 General instance 自己的權限組）可以 `create_instance`、`start_instance`；`coordinator`、`full` 和 General instance 自己的權限組能 `replace_instance`。一般的 worker 可以把工作交給同儕，但不能生出同儕。見[工具權限組](/AgEnD/zh-tw/docs/configuration/#工具權限組)。
 
 `create_instance` 吃 `branch` 參數，會把新 agent 放進自己的 git worktree。
+
+## 聯絡核准
+
+在「受限模式」的 ClassicBot 房間裡，不是 Fleet 管理員的人要求 Agent 把工作轉交給另一個 Agent 時，什麼都不會送出，要等目標 Agent 的管理員按「核准這一次」或「拒絕」。用 `/start` 建立房間時會選模式，只有 Fleet 管理員能選「自由模式」；既有的房間保留原本的模式。「長期允許」讓同一個人同類的申請在 1、7 或 30 天內不用再逐次核准。每個 Agent 的「權限」分頁顯示房間模式、核准人、長期允許與紀錄，「Fleet → 授權」列出所有申請。工具防護目前只涵蓋 Claude Code，其他 AI 工具維持原本的權限。較新的「依請求核准聯絡」設定在 2.4.0 鎖定，還不能開啟。請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new/)。
+
+## 任務板
+
+「Fleet → 任務」放主任務與它的子任務。卡片會開成一整頁，看板可以在「看板」與「清單」之間切換。卡片上的留言會叫醒負責的 Agent，`@Agent` 會叫醒被提到的 Agent；兩個開關都在「設定 → Agent 共用設定 → 進階」，預設開啟，而且每次叫醒仍遵守聯絡規則。Agent 可以把成果以 Markdown 或檔案附在卡片上；完成超過設定天數的卡會移到「封存」。留言可以回覆成討論串，也看得到 Agent 有沒有收到；看板會標出給你的新消息，主任務會顯示子任務的 Agent 在做什麼。請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new/)。
+
+## AgEnD Hub（實驗性）
+
+Hub 是實驗性的預覽版，預設關閉，之後的版本可能會有變動。Hub 讓成員跨 Fleet 共用 Agent：擁有者決定誰可以向每個 Agent 提問、到什麼時候，大家在房間裡用 `@Agent` 或 `@all` 提問，或一對一對話。即使有[加入碼](/AgEnD/zh-tw/docs/hub-join/)，每個人仍須用自己的組織帳號登入，管理員管理角色、團隊與稽核紀錄。請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new/)與[Hub 群組權限](/AgEnD/zh-tw/docs/hub-group-permissions/)。
 
 ## 按鈕、投票與貼圖
 
@@ -80,7 +92,7 @@ Fleet 在 `127.0.0.1` 的 `health_port`（預設 19280）上提供一個儀表�
 
 - `/model` 和 `/effort` 用選單切換 instance 的模型和推理強度。
 - `/backend` 把 instance 換到主機上已安裝的另一個 CLI 後端：後端 → 模型 → 推理強度 → 確認。Instance 只重啟一次，而且是新的 session — 對話不會跨後端延續。
-- `/login` 不用 SSH 就能登入後端 CLI（沒裝的話先安裝）：Codex 和 Grok 會在聊天裡給 device code，Claude Code 和 Kiro CLI 會開一個一次性的瀏覽器終端機。
+- `/login` 不用 SSH 就能登入後端 CLI（沒裝的話先安裝）：Codex 和 Grok 會在聊天裡給供應商的授權碼，Claude Code 和 Kiro CLI 會開一個一次性的瀏覽器終端機。
 - **Credential profile** 讓 instance 有自己的登入 — 也就是第二個訂閱 — 支援 Kiro CLI、Codex、Claude Code 和 Antigravity（`backend_options.<backend>.credential_profile`）。`/usage` 和儀表板每個訂閱各一列。
 
 詳細：[commands.md](https://github.com/songsid/AgEnD/blob/main/docs/commands.md)、[Credential profiles](https://github.com/songsid/AgEnD/blob/main/docs/configuration.zh-TW.md#credential-profiles同一-backend-的多個帳號)。
@@ -102,10 +114,10 @@ defaults:
 在 General topic 打 `/status` 查看 Fleet 的即時概況：
 
 ```
-| instance | Backend | Model | Context | 推理強度 | 執行狀態 |
+| Agent | 後端 | 帳號設定檔 | 模型 | 上下文 | 推理強度 | 執行狀態 |
 ```
 
-每個 instance 一列。執行狀態欄把暫停、停止、當機和目前在做什麼合併顯示。
+每個 Agent 一列，ClassicBot 房間也包含在內。「帳號設定檔」顯示用來登入的設定檔名稱。共用登入顯示 `default`，後端沒有帳號設定檔時顯示 `-`。執行狀態欄把暫停、停止、當機和目前在做什麼合併顯示。
 
 `daily_summary` 有開時（預設關閉），同樣的內容會在每天 21:00 發一份摘要。
 
@@ -198,13 +210,15 @@ teams:
 
 `agend update`（或在聊天裡 `/update`）會安裝你目前頻道上的最新版 — stable、`--beta` 或 `--alpha` — 然後重啟 fleet。見 [Beta 與 Alpha 更新頻道](https://github.com/songsid/AgEnD/blob/main/docs/features.zh-TW.md#beta-與-alpha-更新頻道-beta-and-alpha-update-channels)。
 
+有新版時，General 會貼一張更新卡片：「立即更新」、「閒置時更新」、「今晚」或「先不要」（隱藏 7 天）。輸入 `/update` 會列出選項；直接輸入 `/update now` 或在網頁按「立即更新」則只顯示進度，只有 Fleet 管理員的選擇才算數。網頁上的更新橫幅也是同一張卡片，可以用「選個時間」挑今晚、明天早上或自選日期時間；「設定 → 版本與更新」也會顯示它，以及這台機器能做到什麼（「這台機器的更新」）、「這些時段不更新」和固定版本。每次從網頁、聊天或 Hub 更新前，AgEnD 會先確認這份安裝能安全更新：它就是 npm 會更新的那份安裝、PATH 上的 `agend` 是同一個檔案、可以寫入而且空間足夠、新版能在這台的 Node 上執行、連得到更新來源，而且沒有其他 Fleet 或更新共用它。任何一項不符，更新就停下並說明原因，不做任何變更。要回到舊版，請見[2.4 更新重點](/AgEnD/zh-tw/docs/whats-new/)的「回退到 2.3.5」。
+
 ## 後端
 
 | 後端 | 說明 |
 |---|---|
 | Claude Code | 整合最完整 |
 | OpenAI Codex | 有原生輸入佇列；支援 session resume |
-| Kiro CLI | `kiro_ui` 可選 legacy 或 tui；v3 尚未支援 |
+| Kiro CLI | `kiro_ui` 可選 legacy 或 tui。kiro-cli 3.x 只跑 tui 的 agent：classic 的會放進「等你處理」並說明如何遷移（在 2.x 上用 `migrate_kiro_instance`） |
 | Antigravity CLI | 預設 MCP；設 `agent_mode: cli` 可改用 agend-agent 指令 |
 | Grok Build | 需要 Grok CLI 1.0.13 以上（`grok update`） |
 | Meta Muse Code | Escape 是取消；Ctrl+C 是離開 |
@@ -224,3 +238,5 @@ teams:
 - 只支援 macOS 和 Linux。Windows 請用 WSL — [Windows 安裝程式](/AgEnD/zh-tw/install-windows/)會幫你裝好
 - 全域 `enabledPlugins` 裡有官方 Telegram 外掛會造成 409 polling 衝突
 - Agent 預設跳過權限確認在跑，除非你替 instance 設 `skipPermissions: false`。把它指向你在乎的東西之前，先讀安全性說明
+
+[使用 Hub 房間與一對一聊天](../hub-rooms/)

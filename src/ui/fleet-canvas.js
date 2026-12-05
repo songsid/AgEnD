@@ -37,6 +37,7 @@ import { createTrafficStore, FAR_K, HEAD, POLL_MS, sendingBy, trafficEdges } fro
 import { routeScene } from "./fleet-route-scene.js";
 import { K_MAX, K_MIN, fitView, gestureState, gestures, miniPoint, pinchView, wheelFactor, zoomAt, zoomKey } from "./fleet-canvas-view.js";
 import { createRouteClient, warmRouter } from "./fleet-route.js";
+import { TestRoomView, testRoomShown, testRoomName } from "./fleet-test-room.js";
 
 register("orgc", {
   en: {
@@ -74,10 +75,12 @@ export { K_MIN, K_MAX, fitView, pinchView, zoomAt };
 
 const MODE_KEY = "agend_org_mode", FOLD_KEY = "agend_org_folded", LIVE_KEY = "agend_org_live", KEY_KEY = "agend_org_key";
 const MODES = ["canvas", "list", "office"];
+// The Test Room (#scene v1) is one more view: never on a guest page, a share link, or ?safe=1 (fleet-test-room.js testRoomShown).
+const modeOk = (m) => MODES.includes(m) || (m === "testroom" && testRoomShown());
 /** The org page's view: this device's choice, else the canvas — on a phone the list (M-3166, Argon 5: a phone opens on it). */
 function readMode() {
   const phone = typeof matchMedia === "function" && matchMedia("(max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)").matches, fallback = phone ? "list" : "canvas";
-  try { const m = localStorage.getItem(MODE_KEY); return MODES.includes(m) ? m : fallback; } catch { return fallback; }
+  try { const m = localStorage.getItem(MODE_KEY); return modeOk(m) ? m : fallback; } catch { return fallback; }
 }
 function readLive() { try { return localStorage.getItem(LIVE_KEY) !== "0"; } catch { return true; } }
 function readFolded() {
@@ -496,24 +499,26 @@ export function OrgCanvas({ org, app, lease }) {
   const [keyOpen, setKeyOpen] = useState(readKeyOpen);
   const toggleKey = () => setKeyOpen((v) => { save(KEY_KEY, v ? "0" : "1"); return !v; });
   const modeBtn = (m) => html`<button type="button" class=${`btn btn-sm${mode === m ? " btn-primary" : ""}`} aria-pressed=${mode === m ? "true" : "false"}
-    onClick=${() => setMode(m)}>${tc(m)}</button>`;
+    onClick=${() => setMode(m)}>${m === "testroom" ? testRoomName() : tc(m)}</button>`;
+  const testRoom = testRoomShown();
   return html`<div class=${`org oc oc-${mode}`}>
     <div class="list-head org-head oc-bar">
       <span>${view.total === 1 ? t("org.instance") : t("org.instances", view.total)}</span><${OrgSummary} counts=${view.counts} />
       <div class="oc-tools">
-        ${mode !== "list" ? html`<label class="s-search oc-find"><${Icon} name="search" size=${14} /><span class="sr-only">${tc("find")}</span>
+        ${mode !== "list" && mode !== "testroom" ? html`<label class="s-search oc-find"><${Icon} name="search" size=${14} /><span class="sr-only">${tc("find")}</span>
           <input type="search" value=${query} placeholder=${tc("findShort")} autocomplete="off" onInput=${(e) => setQuery(e.target.value)} onKeyDown=${onFind} />
           ${q ? html`<span class="oc-found" role="status">${found ? (found === 1 ? tc("foundOne") : tc("found", found)) : tc("noMatch")}</span>` : null}</label>` : null}
         ${mode === "canvas" && live ? html`<${KeyToggle} open=${keyOpen} onToggle=${toggleKey} />` : null}
-        ${officeSheet ? null : html`<button type="button" class=${`btn btn-sm oc-live${live ? " on" : ""}`} aria-pressed=${live ? "true" : "false"} title=${live ? tc("liveOn") : tc("liveOff")}
+        ${officeSheet || mode === "testroom" ? null : html`<button type="button" class=${`btn btn-sm oc-live${live ? " on" : ""}`} aria-pressed=${live ? "true" : "false"} title=${live ? tc("liveOn") : tc("liveOff")}
           onClick=${() => setLive((v) => !v)}><span class="oc-live-dot" aria-hidden="true"></span>${tc("live")}</button>`}
-        <div class="seg-inline" role="group" aria-label=${tc("view")}>${modeBtn("canvas")}${modeBtn("list")}${modeBtn("office")}</div>
+        <div class="seg-inline" role="group" aria-label=${tc("view")}>${modeBtn("canvas")}${modeBtn("list")}${modeBtn("office")}${testRoom ? modeBtn("testroom") : null}</div>
         ${officeSheet ? html`<button type="button" class="icon-btn oo-more-btn" aria-haspopup="dialog" aria-expanded=${officeMore ? "true" : "false"}
           aria-label=${t("app.more")} title=${t("app.more")} onClick=${() => setOfficeMore(true)}><${Icon} name="more" /></button>` : null}
       </div>
     </div>
     ${mode === "canvas" && live && keyOpen ? html`<${Legend} />` : null}
-    ${mode === "list" ? html`<${OrgChart} org=${org} app=${app} bare=${true} sending=${sending} />`
+    ${mode === "testroom" ? html`<${TestRoomView} org=${org} app=${app} />`
+      : mode === "list" ? html`<${OrgChart} org=${org} app=${app} bare=${true} sending=${sending} />`
       : mode === "office" ? html`<${Office} view=${view} traffic=${live ? traffic : null} q=${q} lease=${lease} onOpen=${guestPage() ? null : openOfficeChatWindow} chatUi=${guestPage() ? null : officeTalk}
           more=${officeSheet && officeMore} onMore=${officeSheet ? setOfficeMore : null} live=${live} onLive=${setLive} />`
       : html`<${Canvas} view=${view} folded=${folded} onFold=${onFold} q=${q} jump=${jump} traffic=${live ? traffic : null} />`}

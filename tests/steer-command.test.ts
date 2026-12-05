@@ -107,7 +107,7 @@ describe("/steer topic command", () => {
       expect(await commands.handleInstanceCommand(inbound("/steer do it"), "worker")).toBe(true);
       // An honest refusal, not a silent queue fallback masquerading as a steer.
       expect(ipcSend).not.toHaveBeenCalled();
-      expect(String(sendText.mock.calls[0][1])).toContain("not supported");
+      expect(String(sendText.mock.calls[0][1])).toContain("/steer needs a backend that takes input mid-turn");
     },
   );
 

@@ -1,0 +1,1092 @@
+{
+  "source": "9a5a04db1969ad5dc4e9e54952c38f2e99cba31a",
+  "scope": "Actual sealed Hub factory, HTTPS, SQLite and shipped UI; inert directory; roles written to the Hub DB as the Roles page would. No live AD, Fleet, CLI or account.",
+  "checks": [
+    {
+      "name": "both TLS listeners adopted reserved sockets",
+      "ok": true
+    },
+    {
+      "name": "seeded",
+      "ok": true
+    },
+    {
+      "name": "no browser errors",
+      "ok": true
+    },
+    {
+      "name": "only owned Hub requests",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "path": "phone-dark-en-rooms-empty.png",
+      "sha256": "80e4b87c12d2fe316633e856831bef1d3ab4e32752bca3c20723db9f1a3a4d48"
+    },
+    {
+      "path": "phone-dark-zh-TW-rooms-empty.png",
+      "sha256": "9593f31ab3fd17cb03f1b7b5a3353c21ffa7904d0e8511599e5624f0fa2f6f9b"
+    },
+    {
+      "path": "phone-dark-zh-TW-tab-overview.png",
+      "sha256": "4abcdc9878b4127115f92cfcf92d9e607a58df02f70e25411b4e9c3093dfe011"
+    },
+    {
+      "path": "phone-dark-zh-TW-tab-people.png",
+      "sha256": "ec032d7ee2d8f42cba32805b7577fff5369053b557f0696f98cda2e34131541a"
+    },
+    {
+      "path": "phone-dark-zh-TW-tab-teams.png",
+      "sha256": "fabfb9e557178423babcf7b48252a4c031af287da249abd9c2aba62f6648d503"
+    },
+    {
+      "path": "phone-dark-zh-TW-tab-permissions.png",
+      "sha256": "14d75e148384f413b541e53ee86f442f4e4d429e30a831073e3ee6ec63e41aa0"
+    },
+    {
+      "path": "phone-dark-zh-TW-tab-features.png",
+      "sha256": "9b5a083e208fe0130fcda0b1253a7353768478091ed050424c4b73712379dba0"
+    },
+    {
+      "path": "phone-dark-zh-TW-tab-this-hub.png",
+      "sha256": "ebdaba4cd050350bc754b77793a3e3f72f1782e3808865440e5cb61e1769634c"
+    },
+    {
+      "path": "phone-dark-zh-TW-teams-row.png",
+      "sha256": "65d5691295b59322f35b5f10196d05b75ddbb381c8351a5ceae6885f0cfed088"
+    },
+    {
+      "path": "phone-dark-zh-TW-rooms-row.png",
+      "sha256": "079170006e71628d9ed748767dd25c359df5896ebc21a4379735d76ba49ed3fd"
+    },
+    {
+      "path": "phone-dark-zh-TW-overview-joined.png",
+      "sha256": "baac0161695dc88cfb6e8b930c83d6a3a5c9d9b513f13a77b67087f98b02d93a"
+    },
+    {
+      "path": "desk-light-en-tab-overview.png",
+      "sha256": "7cf1b52438f3499ccc8b76b0de70dd6396c4ff2ea9be8aaf68e856c7afa2c3d6"
+    },
+    {
+      "path": "desk-light-en-tab-people.png",
+      "sha256": "6306fc70093ae9f18bcf10550a03e1abef6833b4f0bd5043aa49eacad0754580"
+    },
+    {
+      "path": "desk-light-en-tab-teams.png",
+      "sha256": "a372858658a0d1eef7154cb54b8418d0f355b553669459f982e2b3ec32ef303c"
+    },
+    {
+      "path": "desk-light-en-tab-permissions.png",
+      "sha256": "5ada3aad3c5cf76f469276ce3985a24b6740921becca29066271c40b14f99a7d"
+    },
+    {
+      "path": "desk-light-en-tab-features.png",
+      "sha256": "71fff8151715acecb2ea8f9a98bdb6c290dac0277a426a74a478f57ad59f770b"
+    },
+    {
+      "path": "desk-light-en-tab-this-hub.png",
+      "sha256": "b905f17d7f8459332374e64f8f64c4d730e46fcbf3cac95282730bc2c8bf4ca5"
+    },
+    {
+      "path": "desk-light-en-overview-joined.png",
+      "sha256": "cf962e8c87d70b8204aa1707e86fdbaf282c4bb55b681ccc3f6559d218619792"
+    },
+    {
+      "path": "desk-light-zh-TW-tab-overview.png",
+      "sha256": "a3fdd8e81d42f3d3c4827a36674cf60a5cf672d1379c6266ecd838e951b6ae3c"
+    },
+    {
+      "path": "desk-light-zh-TW-tab-people.png",
+      "sha256": "2175c0a13e185c9a5d422b81a1b04dce090bfaf11d5b6d804ea357ec98e004e6"
+    },
+    {
+      "path": "desk-light-zh-TW-tab-teams.png",
+      "sha256": "b72f430cc37ed10cd58d006ebc872f35489e7f7aa63683f116b7ac07c6ebdca2"
+    },
+    {
+      "path": "desk-light-zh-TW-tab-permissions.png",
+      "sha256": "3473cc3f081b9f17cc81c16e49aefaea0c7a60b986ee4d5ff31d75d7167feb81"
+    },
+    {
+      "path": "desk-light-zh-TW-tab-features.png",
+      "sha256": "b9bec6361de07d5f2a5a78a3a14360440734fac53f65333d3669234d245f3e5a"
+    },
+    {
+      "path": "desk-light-zh-TW-tab-this-hub.png",
+      "sha256": "121f9ebd34efa3320514b4bd4affc2379e2d938019d25493f9fbf778cd0e29c6"
+    },
+    {
+      "path": "desk-light-zh-TW-roles-badge.png",
+      "sha256": "ec0d203ca92cf4b6dcd9083b2f89f093a38c34740627554852dcb5a9f0c540a7"
+    },
+    {
+      "path": "desk-light-zh-TW-overview-joined.png",
+      "sha256": "a2b35090c81f86eb9000f3f67b226158ca4c1998058f0e736df96e7ba78370e8"
+    },
+    {
+      "path": "phone-dark-en-tab-overview.png",
+      "sha256": "5c96d05e337dd4d58155b0be24b1c7e248f0ca0cdad0ae5bc8a9952b604f44a1"
+    },
+    {
+      "path": "phone-dark-en-tab-people.png",
+      "sha256": "acc000dcdf0107937f85106cef7844385f8981835bde579236170d4ad15c48d4"
+    },
+    {
+      "path": "phone-dark-en-tab-teams.png",
+      "sha256": "1b7738a354b9e35e15f0f81d698ef495fbd6dcd9bf163f801f0186f36bca059e"
+    },
+    {
+      "path": "phone-dark-en-tab-permissions.png",
+      "sha256": "1451cc49e73f19f74cd366b1861d46b5343ca09e8ca6362e7a2787b8615e6df2"
+    },
+    {
+      "path": "phone-dark-en-tab-features.png",
+      "sha256": "455726559f81cfdf1834988c0e18320432c3c0c3d25c48af53f34a0af9b1f540"
+    },
+    {
+      "path": "phone-dark-en-tab-this-hub.png",
+      "sha256": "3c44be69dd5c1b5f4aa670f3fecc0fcfcb6a2097b6e3e210c8174292a77d6c03"
+    },
+    {
+      "path": "phone-dark-en-teams-row.png",
+      "sha256": "36d6722e6a252c88daade0eb91a92a95bfeb5e3dca11afc2fd530e81d01ad73b"
+    },
+    {
+      "path": "phone-dark-en-rooms-row.png",
+      "sha256": "228a7a4209047f91c84c2509fc8995195b76e2ab5b46de85c7f067f4703661ac"
+    },
+    {
+      "path": "phone-dark-en-overview-joined.png",
+      "sha256": "69f7a44824be3b8dbefa049ed45d5dfb42cf24b33dbe12d74325762a9c5f5f05"
+    }
+  ],
+  "notes": [
+    {
+      "tag": "phone-dark-en",
+      "features": [
+        "agent-intro-defaults-v1",
+        "agent-sharing-v1",
+        "agent-intros-v1",
+        "admin-dashboard-v1",
+        "rooms-v1",
+        "room-purpose-v1",
+        "room-pins-v1",
+        "person-prefs-v1",
+        "person-directory-check-v1",
+        "email-notifications-v1",
+        "room-owner-requests-v1",
+        "room-agent-discovery-v1",
+        "personal-agents-v1",
+        "teams-v1",
+        "role-settings-v1",
+        "sharing-pause-v1",
+        "group-policy-v1",
+        "quick-pairing-v1",
+        "pairing-notice-review-v1",
+        "grant-subjects-v1",
+        "company-join-v1",
+        "enrolment-code-v1",
+        "directory-security-notices-v1",
+        "member-address-notices-v1",
+        "mcp-apps-v1",
+        "room-office-v1"
+      ]
+    },
+    {
+      "tag": "phone-dark-en",
+      "tabs": [
+        "Overview",
+        "People and Fleets",
+        "Teams",
+        "Permissions",
+        "Features",
+        "This Hub"
+      ]
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "features": [
+        "agent-intro-defaults-v1",
+        "agent-sharing-v1",
+        "agent-intros-v1",
+        "admin-dashboard-v1",
+        "rooms-v1",
+        "room-purpose-v1",
+        "room-pins-v1",
+        "person-prefs-v1",
+        "person-directory-check-v1",
+        "email-notifications-v1",
+        "room-owner-requests-v1",
+        "room-agent-discovery-v1",
+        "personal-agents-v1",
+        "teams-v1",
+        "role-settings-v1",
+        "sharing-pause-v1",
+        "group-policy-v1",
+        "quick-pairing-v1",
+        "pairing-notice-review-v1",
+        "grant-subjects-v1",
+        "company-join-v1",
+        "enrolment-code-v1",
+        "directory-security-notices-v1",
+        "member-address-notices-v1",
+        "mcp-apps-v1",
+        "room-office-v1"
+      ]
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "tabs": [
+        "總覽",
+        "成員與 Fleet",
+        "團隊",
+        "權限",
+        "功能",
+        "這個 Hub"
+      ]
+    },
+    {
+      "seed": "team",
+      "status": 201
+    },
+    {
+      "seed": "room",
+      "status": 200
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "view": "overview",
+      "active": "總覽",
+      "title": "管理 · AgEnD"
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "frame": "tab-overview",
+      "height": 2455,
+      "leftOver": 0
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "view": "people",
+      "active": "成員與 Fleet",
+      "title": "管理 · AgEnD"
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "frame": "tab-people",
+      "height": 1637,
+      "leftOver": 0
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "view": "teams",
+      "active": "團隊",
+      "title": "管理 · AgEnD"
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "frame": "tab-teams",
+      "height": 852,
+      "leftOver": 0
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "view": "permissions",
+      "active": "權限",
+      "title": "管理 · AgEnD"
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "frame": "tab-permissions",
+      "height": 1333,
+      "leftOver": 0
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "view": "features",
+      "active": "功能",
+      "title": "管理 · AgEnD"
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "frame": "tab-features",
+      "height": 1899,
+      "leftOver": 0
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "view": "this-hub",
+      "active": "這個 Hub",
+      "title": "管理 · AgEnD"
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "frame": "tab-this-hub",
+      "height": 2052,
+      "leftOver": 0
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "teamButton": {
+        "text": "管理",
+        "height": 44,
+        "lineHeight": 24
+      }
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "lastActivity": {
+        "text": "04:02",
+        "lines": 1,
+        "ws": "nowrap"
+      }
+    },
+    {
+      "tag": "desk-light-en",
+      "features": [
+        "agent-intro-defaults-v1",
+        "agent-sharing-v1",
+        "agent-intros-v1",
+        "admin-dashboard-v1",
+        "rooms-v1",
+        "room-purpose-v1",
+        "room-pins-v1",
+        "person-prefs-v1",
+        "person-directory-check-v1",
+        "email-notifications-v1",
+        "room-owner-requests-v1",
+        "room-agent-discovery-v1",
+        "personal-agents-v1",
+        "teams-v1",
+        "role-settings-v1",
+        "sharing-pause-v1",
+        "group-policy-v1",
+        "quick-pairing-v1",
+        "pairing-notice-review-v1",
+        "grant-subjects-v1",
+        "company-join-v1",
+        "enrolment-code-v1",
+        "directory-security-notices-v1",
+        "member-address-notices-v1",
+        "mcp-apps-v1",
+        "room-office-v1"
+      ]
+    },
+    {
+      "tag": "desk-light-en",
+      "tabs": [
+        "Overview",
+        "People and Fleets",
+        "Teams",
+        "Permissions",
+        "Features",
+        "This Hub"
+      ]
+    },
+    {
+      "tag": "desk-light-en",
+      "view": "overview",
+      "active": "Overview",
+      "title": "Administration · AgEnD"
+    },
+    {
+      "tag": "desk-light-en",
+      "frame": "tab-overview",
+      "height": 1627,
+      "leftOver": 0
+    },
+    {
+      "tag": "desk-light-en",
+      "view": "people",
+      "active": "People and Fleets",
+      "title": "Administration · AgEnD"
+    },
+    {
+      "tag": "desk-light-en",
+      "frame": "tab-people",
+      "height": 1541,
+      "leftOver": 0
+    },
+    {
+      "tag": "desk-light-en",
+      "view": "teams",
+      "active": "Teams",
+      "title": "Administration · AgEnD"
+    },
+    {
+      "tag": "desk-light-en",
+      "frame": "tab-teams",
+      "height": 908,
+      "leftOver": 0
+    },
+    {
+      "tag": "desk-light-en",
+      "view": "permissions",
+      "active": "Permissions",
+      "title": "Administration · AgEnD"
+    },
+    {
+      "tag": "desk-light-en",
+      "frame": "tab-permissions",
+      "height": 908,
+      "leftOver": 0
+    },
+    {
+      "tag": "desk-light-en",
+      "view": "features",
+      "active": "Features",
+      "title": "Administration · AgEnD"
+    },
+    {
+      "tag": "desk-light-en",
+      "frame": "tab-features",
+      "height": 1581,
+      "leftOver": 0
+    },
+    {
+      "tag": "desk-light-en",
+      "view": "this-hub",
+      "active": "This Hub",
+      "title": "Administration · AgEnD"
+    },
+    {
+      "tag": "desk-light-en",
+      "frame": "tab-this-hub",
+      "height": 1432,
+      "leftOver": 0
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "features": [
+        "agent-intro-defaults-v1",
+        "agent-sharing-v1",
+        "agent-intros-v1",
+        "admin-dashboard-v1",
+        "rooms-v1",
+        "room-purpose-v1",
+        "room-pins-v1",
+        "person-prefs-v1",
+        "person-directory-check-v1",
+        "email-notifications-v1",
+        "room-owner-requests-v1",
+        "room-agent-discovery-v1",
+        "personal-agents-v1",
+        "teams-v1",
+        "role-settings-v1",
+        "sharing-pause-v1",
+        "group-policy-v1",
+        "quick-pairing-v1",
+        "pairing-notice-review-v1",
+        "grant-subjects-v1",
+        "company-join-v1",
+        "enrolment-code-v1",
+        "directory-security-notices-v1",
+        "member-address-notices-v1",
+        "mcp-apps-v1",
+        "room-office-v1"
+      ]
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "tabs": [
+        "總覽",
+        "成員與 Fleet",
+        "團隊",
+        "權限",
+        "功能",
+        "這個 Hub"
+      ]
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "view": "overview",
+      "active": "總覽",
+      "title": "管理 · AgEnD"
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "frame": "tab-overview",
+      "height": 1603,
+      "leftOver": 0
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "view": "people",
+      "active": "成員與 Fleet",
+      "title": "管理 · AgEnD"
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "frame": "tab-people",
+      "height": 1541,
+      "leftOver": 0
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "view": "teams",
+      "active": "團隊",
+      "title": "管理 · AgEnD"
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "frame": "tab-teams",
+      "height": 908,
+      "leftOver": 0
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "view": "permissions",
+      "active": "權限",
+      "title": "管理 · AgEnD"
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "frame": "tab-permissions",
+      "height": 908,
+      "leftOver": 0
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "view": "features",
+      "active": "功能",
+      "title": "管理 · AgEnD"
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "frame": "tab-features",
+      "height": 1581,
+      "leftOver": 0
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "view": "this-hub",
+      "active": "這個 Hub",
+      "title": "管理 · AgEnD"
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "frame": "tab-this-hub",
+      "height": 1408,
+      "leftOver": 0
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "builtInBadge": {
+        "text": "內建",
+        "width": 38,
+        "height": 26,
+        "textWidth": 22,
+        "paddingLeft": "8px",
+        "paddingRight": "8px",
+        "display": "flex",
+        "overflowWrap": "anywhere"
+      }
+    },
+    {
+      "tag": "phone-dark-en",
+      "features": [
+        "agent-intro-defaults-v1",
+        "agent-sharing-v1",
+        "agent-intros-v1",
+        "admin-dashboard-v1",
+        "rooms-v1",
+        "room-purpose-v1",
+        "room-pins-v1",
+        "person-prefs-v1",
+        "person-directory-check-v1",
+        "email-notifications-v1",
+        "room-owner-requests-v1",
+        "room-agent-discovery-v1",
+        "personal-agents-v1",
+        "teams-v1",
+        "role-settings-v1",
+        "sharing-pause-v1",
+        "group-policy-v1",
+        "quick-pairing-v1",
+        "pairing-notice-review-v1",
+        "grant-subjects-v1",
+        "company-join-v1",
+        "enrolment-code-v1",
+        "directory-security-notices-v1",
+        "member-address-notices-v1",
+        "mcp-apps-v1",
+        "room-office-v1"
+      ]
+    },
+    {
+      "tag": "phone-dark-en",
+      "tabs": [
+        "Overview",
+        "People and Fleets",
+        "Teams",
+        "Permissions",
+        "Features",
+        "This Hub"
+      ]
+    },
+    {
+      "tag": "phone-dark-en",
+      "view": "overview",
+      "active": "Overview",
+      "title": "Administration · AgEnD"
+    },
+    {
+      "tag": "phone-dark-en",
+      "frame": "tab-overview",
+      "height": 2587,
+      "leftOver": 0
+    },
+    {
+      "tag": "phone-dark-en",
+      "view": "people",
+      "active": "People and Fleets",
+      "title": "Administration · AgEnD"
+    },
+    {
+      "tag": "phone-dark-en",
+      "frame": "tab-people",
+      "height": 1805,
+      "leftOver": 0
+    },
+    {
+      "tag": "phone-dark-en",
+      "view": "teams",
+      "active": "Teams",
+      "title": "Administration · AgEnD"
+    },
+    {
+      "tag": "phone-dark-en",
+      "frame": "tab-teams",
+      "height": 852,
+      "leftOver": 0
+    },
+    {
+      "tag": "phone-dark-en",
+      "view": "permissions",
+      "active": "Permissions",
+      "title": "Administration · AgEnD"
+    },
+    {
+      "tag": "phone-dark-en",
+      "frame": "tab-permissions",
+      "height": 1381,
+      "leftOver": 0
+    },
+    {
+      "tag": "phone-dark-en",
+      "view": "features",
+      "active": "Features",
+      "title": "Administration · AgEnD"
+    },
+    {
+      "tag": "phone-dark-en",
+      "frame": "tab-features",
+      "height": 1995,
+      "leftOver": 0
+    },
+    {
+      "tag": "phone-dark-en",
+      "view": "this-hub",
+      "active": "This Hub",
+      "title": "Administration · AgEnD"
+    },
+    {
+      "tag": "phone-dark-en",
+      "frame": "tab-this-hub",
+      "height": 2100,
+      "leftOver": 0
+    },
+    {
+      "tag": "phone-dark-en",
+      "teamButton": {
+        "text": "Manage",
+        "height": 44,
+        "lineHeight": 24
+      }
+    },
+    {
+      "tag": "phone-dark-en",
+      "lastActivity": {
+        "text": "04:02 AM",
+        "lines": 1,
+        "ws": "nowrap"
+      }
+    }
+  ],
+  "errors": [],
+  "foreign": [],
+  "calls": {
+    "phone-dark-en": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/rooms 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/session-limits 200",
+      "GET /hub/v1/admin/hub 200",
+      "GET /hub/v1/admin/email 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/rooms 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200"
+    ],
+    "phone-dark-zh-TW": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/rooms 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "POST /hub/v1/teams 201",
+      "POST /hub/v1/rooms 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "GET /hub/v1/me/prefs 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/rooms 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/hub 200",
+      "GET /hub/v1/admin/session-limits 200",
+      "GET /hub/v1/admin/email 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/rooms 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200"
+    ],
+    "desk-light-en": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/rooms 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/hub 200",
+      "GET /hub/v1/admin/session-limits 200",
+      "GET /hub/v1/admin/email 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200"
+    ],
+    "desk-light-zh-TW": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/personal-agents 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/admin/ai-apps 200",
+      "GET /hub/v1/admin/rooms/creators 200",
+      "GET /hub/v1/admin/rooms 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/session-limits 200",
+      "GET /hub/v1/admin/hub 200",
+      "GET /hub/v1/admin/email 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/roles 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200"
+    ]
+  },
+  "browser": "156.0.8078.4",
+  "status": "PASS"
+}

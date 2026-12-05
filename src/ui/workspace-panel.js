@@ -10,6 +10,7 @@
 // CLI's own record (src/workspace-follow.ts), with the lines it read or changed highlighted and this turn's steps in a
 // strip. It is polled only while this panel is open, Follow is on and the page is visible; what you do yourself
 // (another tab, file or folder, scrolling the file) pauses it until you resume.
+import { workspaceDiffPath } from "./workspace-diff-path.js";
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { t } from "/assets/app-i18n.js";
 import { Icon } from "/assets/ui-icons.js";
@@ -37,8 +38,17 @@ async function read(instance, op, path, extra) {
   let body = null;
   try { body = await r.json(); } catch { body = null; }
   if (!r.ok) return { ok: false, status: r.status, error: (body && typeof body.error === "string" && body.error) || "failed" };
+  // M-4024: a 200 whose body broke off (the connection dropped mid-JSON), or that lacks the shape its view reads, is a
+  // failed read, not an empty success.
+  if (!body || typeof body !== "object" || Array.isArray(body) || !(SHAPES[op] || (() => true))(body)) return { ok: false, status: r.status, error: "network" };
   return { ok: true, body };
 }
+/** What each view dereferences: a listing's entries, a repo's changed files, a file's kind (and a text file's text). */
+const SHAPES = {
+  list: (b) => Array.isArray(b.entries),
+  changes: (b) => b.repo === false || (b.repo === true && Array.isArray(b.files)),
+  file: (b) => typeof b.kind === "string" && (b.kind !== "text" || typeof b.text === "string"),
+};
 const ERRORS = { workspace_not_offered: "chat.wsNotOffered", not_found: "chat.wsNotFound", not_a_directory: "chat.wsNotFound", hidden: "chat.wsHidden",
   symlink: "chat.wsSymlink", outside: "chat.wsOutside", not_a_file: "chat.wsNotAFile", network: "chat.wsFailed", failed: "chat.wsFailed" };
 const errText = (e) => t(ERRORS[e] || "chat.wsFailed");
@@ -47,8 +57,8 @@ const size = (n) => (n == null ? "" : n < 1024 ? `${n} B` : n < 1024 * 1024 ? `$
 export function sectionsOf(patch) {
   const out = new Map();
   for (const sec of String(patch || "").split(/(?=^diff --git )/m)) {
-    const m = /^diff --git a\/(.*?) b\//.exec(sec);
-    if (!m) continue;
+    const path = workspaceDiffPath(sec);
+    if (path === null) continue;
     const lines = [];
     for (const l of sec.split("\n")) {
       if (/^(diff --git|index |--- |\+\+\+ |new file mode|deleted file mode|old mode|new mode|similarity index)/.test(l)) continue;
@@ -58,7 +68,7 @@ export function sectionsOf(patch) {
       else if (l.startsWith(" ")) lines.push({ t: " ", text: l.slice(1) });
       else if (l.startsWith("\\")) lines.push({ t: "h", text: l });
     }
-    out.set(m[1], lines);
+    out.set(path, lines);
   }
   return out;
 }
@@ -172,10 +182,13 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
     }
   };
   // The crumbs follow the file without dropping the viewer (loadDir would close it).
-  const loadDirQuiet = async (path, token = gen.current, automatic = false) => {
+  // `first` (M-4025): the first visit to Files has nothing else on screen, so a failed read shows the failure (Refresh retries).
+  const loadDirQuiet = async (path, token = gen.current, automatic = false, first = false) => {
     const mine = ++dirGen.current;
     const r = await read(instance, "list", path, listExtra());
-    if (r.ok && mine === dirGen.current && valid(token, automatic)) { setDir(path); setListing({ state: "ready", body: r.body, path }); }
+    if (mine !== dirGen.current || !valid(token, automatic)) return;
+    if (r.ok) { setDir(path); setListing({ state: "ready", body: r.body, path }); }
+    else if (first) setListing({ state: "failed", error: r.error, path });
   };
   actions.current = { show };
 
@@ -189,7 +202,7 @@ export function WorkspacePanel({ open, name, panel, fs, enterFs, leaveFs, onKey,
     return () => { alive.current = false; gen.current++; dirGen.current++; changesGen.current++; clearTimeout(changesTimer.current); };
   }, [instance]);
   // The first visit to Files lists the folder's top without closing a file Follow (or you) just opened.
-  useEffect(() => { if (tab === "files" && !listing && !file) loadDirQuiet(""); }, [tab]);
+  useEffect(() => { if (tab === "files" && !listing && !file) loadDirQuiet("", gen.current, false, true); }, [tab]);
   // The end of the agent's turn: its reply arrives — read Changes again (once, shortly after), never while hidden.
   useEffect(() => {
     if (typeof subscribe !== "function") return undefined;

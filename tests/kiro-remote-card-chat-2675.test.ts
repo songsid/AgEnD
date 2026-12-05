@@ -235,7 +235,7 @@ describe("#2675 the fleet: post, click, reply, dashboard, retire", () => {
     const { fm, adapter, repost } = setup(vi.fn(async (): Promise<RemoteCardOutcome> => ({ outcome: "stopped", step: "moving to option 2" })));
     await fm.postRemoteCard("worker", RICH());
     await (fm as any).dispatchAdapterCallback(click("opt-2", nonceOf(adapter)), "telegram-main", adapter);
-    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", expect.stringMatching(/^Could not confirm that answer on worker's screen/), "worker-topic");
+    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", expect.stringMatching(/^AgEnD stopped here: worker's screen didn't show that answer/), "worker-topic");
     expect(repost).toHaveBeenCalledTimes(1);
   });
 

@@ -1,4 +1,5 @@
 import {requireRequestContextPolicy,type RequestContextPolicyPort} from "./request-context-policy.js";
+import { redactForAgent } from "./settings-redaction.js";
 import { ProposeContactChangeArgs, ContactStateArgs, contactProposalRefusal } from "./contact-change-proposals.js";
 import { compactDeliveryStatus, compactSendAck } from "./tool-receipt-output.js";
 import { ContactHeldError } from "./contact-auth-service.js";
@@ -27,7 +28,7 @@ import { truncatePreview } from "./channel/markdown-chunk.js";
 import { crossInstanceVisibility, hideInternalMessageIds, senderTopicNotice, targetTopicNotice } from "./cross-instance-notice.js";
 import { instanceSupportsSteer } from "./steer-capability.js";
 import { assignDisplayLabels, displayInstanceName, readStatuslineModel } from "./topic-commands.js";
-import { CHAT_PROFILE_LOGIN_BACKENDS, credentialProfileLogin, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile } from "./backend/credential-profile.js";
+import { CHAT_PROFILE_LOGIN_BACKENDS, credentialProfileSignIn, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile } from "./backend/credential-profile.js";
 import type { CarryResult } from "./backend/claude-carry.js";
 import { kiroEngineCandidates, kiroEngineStatus } from "./kiro-engine-status.js";
 import { noPlaceMarkers, placeRef, renderPlaceRefs, stripPlaceRefs, webRoute } from "./topic-link.js";
@@ -48,7 +49,7 @@ import {
   ListInstancesArgs,
   ListTeamsArgs,
   ReplaceInstanceArgs,
-  HubSetIntroArgs, HubRoomListArgs, HubRoomPostArgs, HubRoomMembersArgs, HubPeopleSearchArgs,
+  HubSetIntroArgs, HubRoomListArgs, HubRoomHistoryArgs, HubRoomPostArgs, HubRoomMembersArgs, HubPeopleSearchArgs,
   ReportResultArgs,
   DeliveryStatusArgs,
   RequestInformationArgs,
@@ -60,6 +61,7 @@ import {
   GetFleetStatusArgs,
   GetInstanceLogsArgs,
   GetEffortArgs,
+  ProposeUpdateArgs,
   ClosePollArgs,
   KiroEngineStatusArgs,
   MigrateKiroInstanceArgs,
@@ -129,7 +131,7 @@ export interface OutboundContext {
     }[];
     getChannelIdByInstance?(name: string): string | undefined;
     getBackendByInstance?(name: string, fleetDefault?: string): string;
-    getModel?(channelId: string, adapterId?: string, fleetDefault?: string): string | undefined;
+    getModel?(channelId: string, adapterId?: string, fleetDefault?: string, fleetBackend?: string): string | undefined;
   } | null;
   lastActivityMs(name: string): number;
   /** M-3674: the last turn another agent started for `name` (a message from another instance it took up), ISO or null. */
@@ -146,6 +148,8 @@ export interface OutboundContext {
     { ok: true; channel: string; backend: string; profile: string | null; changed: boolean } | { ok: false; error: string; loginCommand?: string }>;
   /** The profile an instance was launched on (a ClassicBot room: its running daemon's), null for the shared login. */
   credentialProfileOf?(name: string, backend: string): string | null;
+  /** M-3943: the account an agent signs in with — a profile name, "default", "invalid", or null when its backend has none. */
+  credentialProfileLabel?(name: string, backend?: string): string | null;
   restartSingleInstance(name: string, opts?: { freshStart?: boolean; explicit?: boolean; carry?: { backend: string; from: string | null; to: string | null; result?: CarryResult | null } }): Promise<void>;
   /** Phase 2b: an operator wake that respects the warm hard cap (FleetManager.explicitWake). */
   explicitWake?(name: string, timeoutMs?: number, retryStoppedSession?: boolean): Promise<void>;
@@ -157,9 +161,11 @@ export interface OutboundContext {
     options?: OutboundDeliveryOptions,
   ): Promise<void | boolean>;
   /** Connected, caller-scoped room operations; tool arguments never select an agent. */
+  hubPolicyTool?(agent: string, operation: "read" | "offer", args: Record<string, unknown>, current: () => boolean): Promise<unknown>;
   hubSetIntro?(caller: import("./hub/member/room-post.js").RoomCaller,text:string,operationId:string):Promise<import("./hub/agent-intro-model.js").HubAgentIntroResult|import("./hub/member/room-post.js").ShareLapsed>;
   hubRoomToolsAvailable?(): boolean;
   hubRoomList?(caller: import("./hub/member/room-post.js").RoomCaller): Promise<import("./hub/member/room-post.js").RoomListResult>;
+  hubRoomHistory?(caller:import("./hub/member/room-post.js").RoomCaller,room:string,options?:import("./hub/room-history-model.js").RoomHistoryOptions):Promise<import("./hub/room-history-model.js").HubRoomHistoryResult|import("./hub/member/room-post.js").ShareLapsed>;
   hubRoomMembers?(caller: import("./hub/member/room-post.js").RoomCaller, room:string,options?:import("./hub/room-members-model.js").RoomMemberOptions): Promise<import("./hub/types.js").HubRoomMembersResult|import("./hub/member/room-post.js").ShareLapsed>;
   hubPeopleSearch?(caller: import("./hub/member/room-post.js").RoomCaller, q:string): Promise<import("./hub/types.js").HubPeopleSearchResult|import("./hub/member/room-post.js").ShareLapsed>;
   hubRoomPost?(caller: import("./hub/member/room-post.js").RoomCaller, value: {room:string;text:string;operationId:string;receiptId?:string;files?:string[]}): Promise<import("./hub/member/room-post.js").RoomPostResult>;
@@ -820,7 +826,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(ListInstancesArgs, rawArgs, "list_instances");
   if (!v.ok) { respond(null, v.error); return; }
   const senderLabel = meta.senderSessionName ?? meta.instanceName;
-  const { tags: filterTags, name: filterName, backend: filterBackend, status: filterStatus } = v.data;
+  const { tags: filterTags, name: filterName, backend: filterBackend, status: filterStatus, credential_profile: filterProfile } = v.data;
 
   // Build full instance list (fleet + classic)
   type FullInstance = {
@@ -836,6 +842,8 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     display_name: string | null;
     description: string | null;
     backend: string;
+    /** M-3943: a profile name, "default" for the shared login, "invalid", or null when the backend has no profiles. */
+    credential_profile: string | null;
     model: string;
     kind: "fleet-topic" | "classic";
     tags: string[];
@@ -859,6 +867,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
         display_name: config.display_name ?? null,
         description: config.description ?? null,
         backend,
+        credential_profile: ctx.credentialProfileLabel?.(name, backend) ?? null,
         model: "default", // placeholder, resolved later if needed
         kind: "fleet-topic" as const,
         tags: config.tags ?? [],
@@ -887,6 +896,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
         display_name: ch.displayName ?? `classic: ${ch.name}`,
         description: ch.description ?? `ClassicBot channel (${ch.name})`,
         backend,
+        credential_profile: ctx.credentialProfileLabel?.(ch.instanceName, backend) ?? null,
         model: "default", // placeholder
         kind: "classic" as const,
         tags: ["classic"],
@@ -911,6 +921,9 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
   }
   if (filterStatus) {
     allInstances = allInstances.filter(i => i.status === filterStatus);
+  }
+  if (filterProfile) {
+    allInstances = allInstances.filter(i => i.credential_profile === filterProfile);
   }
 
   const externalSessions = [...ctx.sessionRegistry.entries()]
@@ -942,6 +955,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     status: "running" | "paused" | "stopped";
     display_name?: string | null;
     backend: string;
+    credential_profile: string | null;
     model: string;
     kind: "fleet-topic" | "classic";
     tags: string[];
@@ -951,6 +965,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     status: i.status,
     ...(i.display_name ? { display_name: i.display_name } : {}),
     backend: i.backend,
+    credential_profile: i.credential_profile,
     model: i.model,
     kind: i.kind,
     tags: i.tags,
@@ -968,12 +983,16 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     return;
   }
 
-  // Tier 3: Summary output (counts only, no per-instance model resolution)
-  const byBackend: Record<string, number> = {};
-  const byStatus: Record<string, number> = {};
-  const byTag: Record<string, number> = {};
+  // Tier 3: Summary output (counts only, no per-instance model resolution).
+  // Keyed by names people choose (a profile or tag called "constructor"), so the
+  // counters have no prototype to inherit from (M-3943).
+  const byBackend: Record<string, number> = Object.create(null);
+  const byStatus: Record<string, number> = Object.create(null);
+  const byTag: Record<string, number> = Object.create(null);
+  const byProfile: Record<string, number> = Object.create(null);
   for (const inst of allInstances) {
     byBackend[inst.backend] = (byBackend[inst.backend] ?? 0) + 1;
+    if (inst.credential_profile !== null) byProfile[inst.credential_profile] = (byProfile[inst.credential_profile] ?? 0) + 1;
     byStatus[inst.status] = (byStatus[inst.status] ?? 0) + 1;
     for (const tag of inst.tags) {
       byTag[tag] = (byTag[tag] ?? 0) + 1;
@@ -984,8 +1003,9 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     by_backend: byBackend,
     by_status: byStatus,
     by_tag: byTag,
+    by_profile: byProfile,
     external_sessions: externalSessions.length,
-    _guidance: "Use list_instances({tags, backend, status, name}) to filter for a subset, or describe_instance(name) for a specific instance.",
+    _guidance: "Use list_instances({tags, backend, status, name, credential_profile}) to filter for a subset, or describe_instance(name) for a specific instance.",
   });
 };
 
@@ -1016,6 +1036,7 @@ const describeInstance: Handler = (ctx, rawArgs, respond) => {
         : null,
       topic_id: config.topic_id ?? null,
       backend: config.backend ?? "claude-code",
+      credential_profile: ctx.credentialProfileLabel?.(targetName, config.backend ?? "claude-code") ?? null,
       model: model?.model ?? config.model ?? "default",
       model_source: model?.source ?? (config.model ? "instance" : "unresolved"),
       last_activity: ctx.lastActivityMs(targetName) ? new Date(ctx.lastActivityMs(targetName)).toISOString() : null,
@@ -1030,6 +1051,10 @@ const describeInstance: Handler = (ctx, rawArgs, respond) => {
     if (channelId) {
       const channel = ctx.classicChannels.getAll().find(ch => ch.instanceName === targetName);
       const model = ctx.resolveInstanceModel?.(targetName);
+      const classicBackend = ctx.classicChannels.getBackendByInstance?.(
+        targetName,
+        ctx.fleetConfig?.defaults?.backend,
+      ) ?? ctx.fleetConfig?.defaults?.backend ?? "claude-code";
       respond({
         name: targetName,
         ...modelObservation,
@@ -1042,15 +1067,13 @@ const describeInstance: Handler = (ctx, rawArgs, respond) => {
         ...instancePresentation(ctx, targetName),
         last_paused_at: null,
         topic_id: channelId,
-        backend: ctx.classicChannels.getBackendByInstance?.(
-          targetName,
-          ctx.fleetConfig?.defaults?.backend,
-        ) ?? ctx.fleetConfig?.defaults?.backend ?? "claude-code",
+        backend: classicBackend,
+        credential_profile: ctx.credentialProfileLabel?.(targetName, classicBackend) ?? null,
         model: model?.model
-          ?? ctx.classicChannels.getModel?.(channelId, channel?.adapterId, ctx.fleetConfig?.defaults?.model)
+          ?? ctx.classicChannels.getModel?.(channelId, channel?.adapterId, ctx.fleetConfig?.defaults?.model, ctx.fleetConfig?.defaults?.backend)
           ?? "default",
         model_source: model?.source ?? (
-          ctx.classicChannels.getModel?.(channelId, channel?.adapterId, ctx.fleetConfig?.defaults?.model)
+          ctx.classicChannels.getModel?.(channelId, channel?.adapterId, ctx.fleetConfig?.defaults?.model, ctx.fleetConfig?.defaults?.backend)
             ? "classic"
             : "unresolved"
         ),
@@ -1275,11 +1298,16 @@ const proposeContactChange: Handler = async (ctx, raw, respond, meta) => {
   // Prism #4436 P3: field errors get the same localized sentence and next step as every other refusal.
   const parsed = ProposeContactChangeArgs.safeParse(raw);
   if (!parsed.success) { respond(null, contactProposalRefusal(parsed.error)); return; }
-  if (!meta?.instanceName || ctx.fleetConfig?.instances[meta.instanceName]?.general_topic !== true || !meta.callerCurrent?.()) {
+  // With request context on, the dispatch's originating call decides. Off (the default) there is none: the caller is
+  // current while its daemon generation is the one that sent the call, the same fence as hub_report's.
+  const name = meta?.instanceName, general = !!name && ctx.fleetConfig?.instances[name]?.general_topic === true;
+  const bootSent = general && !meta.callerCurrent && !ctx.requestContextPolicy ? meta.sourceDaemonBootId ?? ctx.getDaemonBootId?.(name) : undefined;
+  const callerCurrent = meta?.callerCurrent ?? (bootSent && ctx.getDaemonBootId ? () => ctx.getDaemonBootId!(name!) === bootSent : undefined);
+  if (!name || !general || !callerCurrent?.()) {
     respond(null, "Only a current configured General may propose a contact change"); return;
   }
   if (!ctx.requestContactChange) { respond(null, "Contact proposals are unavailable; use the web Permissions or Authorizations page"); return; }
-  try { respond(await ctx.requestContactChange(meta.instanceName, parsed.data.change, meta.callerCurrent)); }
+  try { respond(await ctx.requestContactChange(name, parsed.data.change, callerCurrent)); }
   catch (error) { respond(null, contactProposalRefusal(error)); }
 };
 
@@ -1326,6 +1354,19 @@ const closePoll: Handler = async (ctx, rawArgs, respond, meta) => {
   const r = await fm.closePollEarly(instance, v.data.poll_id);
   if (r.ok) respond({ closed: true, poll_id: v.data.poll_id, voted: r.voted });
   else respond(null, `close_poll: ${r.error}`);
+};
+
+/** M-3694 (S-265): General proposes an AgEnD update; nothing changes until a fleet admin confirms the card. */
+const proposeUpdate: Handler = async (ctx, rawArgs, respond, meta) => {
+  const v = validateArgs(ProposeUpdateArgs, rawArgs, "propose_update");
+  if (!v.ok) { respond(null, v.error); return; }
+  const fm = ctx as unknown as { requestUpdateProposal?(requester: string, at?: number): Promise<{ ok: true; text: string } | { ok: false; error: string }> };
+  if (!fm.requestUpdateProposal || !meta?.instanceName) { respond(null, "propose_update is not available here"); return; }
+  const at = v.data.at === undefined ? undefined : Date.parse(v.data.at);
+  if (at !== undefined && !Number.isFinite(at)) { respond(null, "Not proposed: `at` must be an ISO date and time, e.g. 2026-11-28T03:00:00+08:00."); return; }
+  const r = await fm.requestUpdateProposal(meta.instanceName, at);
+  if (!r.ok) { respond(null, r.error); return; }
+  respond({ status: "awaiting_admin_confirmation", note: r.text });
 };
 
 const getEffort: Handler = (ctx, rawArgs, respond, meta) => {
@@ -1497,16 +1538,65 @@ const getInstanceLogs: Handler = async (ctx, rawArgs, respond) => {
   }
 };
 
-const getFleetConfig: Handler = (ctx, rawArgs, respond) => {
+/**
+ * Prism #4561 R2: the Settings controls whose config key the fleet loader does not carry (Settings reads them from the
+ * raw fleet.yaml; settings-registry.js names each control's key). An agent's settings read projects exactly these
+ * leaves; a value that is not a scalar or a list of scalars is left out.
+ */
+export const RAW_SETTINGS_FIELDS: readonly string[] = [
+  "hub_member.enabled", "hub_member.share_from_hub",
+  "startup.concurrency", "startup.stagger_delay_ms",
+  "classic.admin_users", "classic.allowed_guilds",
+  "classic_defaults.backend", "classic_defaults.reply_completion_guard", "classic_defaults.reply_triggers", "classic_defaults.tool_progress",
+];   // Prism R3: Look (card.size, color/fx.show, widget.sidebar) is a web preference, not fleet.yaml — get_web_settings reads it
+const scalar = (v: unknown): boolean => v === null || ["string", "number", "boolean"].includes(typeof v);
+function rawSettingsFields(raw: Record<string, unknown>): Array<[string[], unknown]> {
+  const out: Array<[string[], unknown]> = [];
+  for (const field of RAW_SETTINGS_FIELDS) {
+    const path = field.split(".");
+    let v: unknown = raw;
+    for (const step of path) v = v && typeof v === "object" && !Array.isArray(v) && Object.hasOwn(v, step) ? (v as Record<string, unknown>)[step] : undefined;
+    if (v === undefined || !(scalar(v) || (Array.isArray(v) && v.every(scalar)))) continue;
+    out.push([path, v]);
+  }
+  return out;
+}
+
+const getFleetConfig: Handler = (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(GetFleetConfigArgs, rawArgs, "get_fleet_config");
   if (!v.ok) { respond(null, v.error); return; }
+  // M-3694 (S-266): the Settings page's own read of fleet.yaml (everything but the agents, which `instance` reads),
+  // credentials redacted for an agent (redactForAgent: by name and by shape). General's only: it reads what an administrator sees. Read-only.
+  if (v.data.scope === "settings") {
+    if (!isGeneralInstance(ctx.fleetConfig, meta?.instanceName ?? "")) { respond(null, "scope='settings' is General's; the person sees these in Settings."); return; }
+    // Prism #4561 (R1, R2): what Settings reads — the resolved fleet view (/api/settings/fleet), plus the Settings
+    // controls the loader does not carry, which Settings reads from the raw fleet.yaml (/api/settings/fleet/raw):
+    // only those named fields (RAW_SETTINGS_FIELDS), never a whole raw block — unmodeled vendor or future data stays out.
+    const { instances: _agents, ...rest } = (ctx.fleetConfig ?? {}) as Record<string, unknown>;
+    let raw: Record<string, unknown> = {};
+    try { raw = ((ctx as unknown as { getRawFleetConfig?(): Record<string, unknown> }).getRawFleetConfig?.() ?? {}) as Record<string, unknown>; } catch { raw = {}; }
+    const view: Record<string, unknown> = { ...rest };
+    for (const [field, value] of rawSettingsFields(raw)) {
+      const [top, ...restPath] = field;
+      if (Object.hasOwn(rest, top!)) continue;                                   // the resolved view already carries it
+      let at = view;
+      for (const step of [top!, ...restPath.slice(0, -1)]) {
+        if (!Object.hasOwn(at, step)) Object.defineProperty(at, step, { value: {}, writable: true, enumerable: true, configurable: true });
+        at = at[step] as Record<string, unknown>;
+      }
+      Object.defineProperty(at, restPath.at(-1)!, { value, writable: true, enumerable: true, configurable: true });
+    }
+    respond({ settings: redactForAgent(view), note: "Read-only. Credentials are redacted. A change: a tool that sets it, or the person in Settings (search with /)." });
+    return;
+  }
   if (v.data.scope === "instance") {
     if (!v.data.name) { respond(null, "name is required when scope='instance'"); return; }
     const cfg = ctx.fleetConfig?.instances[v.data.name];
     if (!cfg) { respond(null, `Instance '${v.data.name}' not found`); return; }
-    respond({ name: v.data.name, config: cfg });
+    // #4561 F1: credentials an agent never reads — by name, and by shape (webhooks, headers, URL userinfo and queries).
+    respond({ name: v.data.name, config: redactForAgent(cfg) });
   } else {
-    respond({ defaults: ctx.fleetConfig?.defaults ?? {} });
+    respond({ defaults: redactForAgent(ctx.fleetConfig?.defaults ?? {}) });
   }
 };
 
@@ -1565,6 +1655,24 @@ const updateInstanceConfig: Handler = async (ctx, rawArgs, respond, meta) => {
     } catch (err) { respond(null, err instanceof Error ? err.message : WINDOWS_CONFIG_REFUSED); }
     return;
   }
+  // M-3694 (S-263): effort, as the agent's Settings page and /effort set it (FleetManager.applyEffort: clamped to what
+  // its CLI takes, saved, switched in the session or restarted). With a backend switch it rides the switch's own launch
+  // check; with anything else it is its own call. Never the caller itself: a restart would end the turn asking.
+  // Fable #4556: "a switch" is a backend that differs from the one the agent runs (the #1808 check below runs only
+  // then); naming its current backend is no switch, so the effort rules here still apply.
+  const effortTarget = ctx.fleetConfig?.instances && Object.hasOwn(ctx.fleetConfig.instances, v.data.name) ? ctx.fleetConfig.instances[v.data.name] : undefined;
+  const effortBackendNow = (effortTarget as any)?.backend ?? ctx.fleetConfig?.defaults?.backend ?? "claude-code";
+  const effortSwitch = v.data.config.backend !== undefined && v.data.config.backend !== effortBackendNow;
+  if (v.data.config.effort !== undefined && !effortSwitch) {
+    const others = Object.entries(v.data.config).filter(([key, value]) => key !== "effort" && value !== undefined && !(key === "backend" && value === effortBackendNow));
+    if (others.length) { respond(null, "Set effort in its own update_instance_config call (or together with a backend switch)."); return; }
+    if (selfTarget) { respond(null, "Not changed: an agent doesn't set its own effort (a restart would end this turn). The person sets it in Settings, or with /effort in its topic."); return; }
+    const fm = ctx as unknown as { applyEffort?(n: string, level: string): Promise<string> };
+    if (!fm.applyEffort) { respond(null, "Effort can't be set here"); return; }
+    try { respond({ success: true, name: v.data.name, effort: v.data.config.effort, result: await fm.applyEffort(v.data.name, v.data.config.effort) }); }
+    catch (err) { respond(null, `Failed to set effort: ${(err as Error).message}`); }
+    return;
+  }
   applyInstanceConfigPatch(ctx, v.data.name, v.data.config, respond);
 };
 
@@ -1602,10 +1710,10 @@ async function updateClassicRoomProfile(ctx: OutboundContext, name: string, rawC
 
 /**
  * What update_instance_config merges into an instance — and, in-process only, what chat `/backend` (#1806) needs on
- * top: `effort`, and `null` for `model`/`effort` meaning "back to the inherited value". The MCP schema stays as it is,
- * so an agent can do neither.
+ * top: `null` for `model`/`effort` meaning "back to the inherited value", which no agent can send. An agent's `effort`
+ * (M-3694) is a level only: alone it goes through applyEffort, with a backend switch through this write.
  */
-export type InstanceConfigPatch = Omit<z.infer<typeof UpdateInstanceConfigArgs>["config"], "model">
+export type InstanceConfigPatch = Omit<z.infer<typeof UpdateInstanceConfigArgs>["config"], "model" | "effort">
   & { model?: string | null; effort?: string | null };
 
 /**
@@ -1749,7 +1857,8 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
   if ((profileSwitched || backendSwitched) && profileAfter) {
     // The same root the launcher resolves the profile under, so the store this
     // probes is the store the CLI will be pointed at.
-    const login = credentialProfileLogin(ctx.dataDir, backendAfter, profileAfter);
+    // M-4082: a profile with a saved setup-token or API key (not one that last failed) is signed in, as the launcher uses it.
+    const login = credentialProfileSignIn(ctx.dataDir, backendAfter, profileAfter);
     if (login.state === "signed-out") {
       rollback();
       // #1699 part 2: a claude-code profile can also be signed in from chat, in the browser terminal.
@@ -1921,17 +2030,47 @@ const updateFleetDefaults: Handler = (ctx, rawArgs, respond) => {
   if (!ctx.fleetConfig) { respond(null, "No fleet config loaded"); return; }
   const defaults = ctx.fleetConfig.defaults ?? {};
   const patch = v.data.defaults;
+  // #4559 (Prism): a save that fails leaves the live defaults as they were (the board reads its switch and leader there).
+  const hadDefaults = ctx.fleetConfig.defaults !== undefined, defaultsBefore = structuredClone(defaults);
+  // Checked before anything is touched: a refusal writes nothing, in memory either.
+  if (patch.task_board_leader !== undefined && patch.task_board_leader !== null && !Object.hasOwn(ctx.fleetConfig.instances ?? {}, patch.task_board_leader)) {
+    respond(null, `Not changed: '${patch.task_board_leader}' isn't one of this fleet's instances.`);
+    return;
+  }
   if (patch.backend !== undefined) (defaults as any).backend = patch.backend;
   if (patch.model !== undefined) (defaults as any).model = patch.model;
   if (patch.auto_pause_after !== undefined) (defaults as any).auto_pause_after = patch.auto_pause_after;
   if (patch.max_cross_instance_message_bytes !== undefined) {
     defaults.max_cross_instance_message_bytes = patch.max_cross_instance_message_bytes;
   }
+  // M-3694 (S-264): the task board for every agent (defaults.dashboard.task_board: unset is on, false is off), and its
+  // leader (defaults.task_board.leader: an instance of this fleet; null removes it). Both are read at each use.
+  const notes: string[] = [];
+  if (patch.task_board_on !== undefined) {
+    const dashboard = { ...((defaults as any).dashboard ?? {}) } as Record<string, unknown>;
+    if (patch.task_board_on) delete dashboard.task_board; else dashboard.task_board = false;
+    if (Object.keys(dashboard).length) (defaults as any).dashboard = dashboard; else delete (defaults as any).dashboard;
+    notes.push("Each agent's tool menu shows the change from its next start; the board itself follows at once.");
+  }
+  if (patch.task_board_leader !== undefined) {
+    const board = { ...((defaults as any).task_board ?? {}) } as Record<string, unknown>;
+    if (patch.task_board_leader === null) delete board.leader; else board.leader = patch.task_board_leader;
+    if (Object.keys(board).length) (defaults as any).task_board = board; else delete (defaults as any).task_board;
+  }
   (ctx.fleetConfig as any).defaults = defaults;
   try {
     ctx.saveFleetConfig();
-    respond({ success: true, applied: patch });
+    // After the save: the instance map is defaults-expanded and re-resolved from the YAML by it, so an agent still
+    // off once the defaults say on is off by its own setting (before it, every agent still showed the old default).
+    if (patch.task_board_on === true) {
+      const ownOff = Object.entries(ctx.fleetConfig.instances ?? {}).filter(([, inst]) => (inst as { dashboard?: { task_board?: unknown } })?.dashboard?.task_board === false).map(([name]) => name);
+      if (ownOff.length) notes.unshift(`These keep it off by their own setting: ${ownOff.join(", ")}.`);
+    }
+    respond({ success: true, applied: patch, ...(notes.length ? { notes } : {}) });
   } catch (err) {
+    for (const key of Object.keys(defaults)) delete (defaults as Record<string, unknown>)[key];
+    Object.assign(defaults, defaultsBefore);
+    if (hadDefaults) (ctx.fleetConfig as any).defaults = defaults; else delete (ctx.fleetConfig as any).defaults;
     respond(null, `Failed to save config: ${(err as Error).message}`);
   }
 };
@@ -2111,9 +2250,13 @@ const replaceInstance: Handler = async (ctx, rawArgs, respond) => {
 const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(BroadcastArgs, rawArgs, "broadcast");
   if (!v.ok) { respond(null, v.error); return; }
-  const { message, targets, team: teamName, tags: filterTags, task_summary, request_kind, requires_reply } = v.data;
+  const { message, targets, team: teamName, tags: filterTags, task_summary, request_kind, requires_reply, all } = v.data;
   if (ctx.hubContactRestricted?.(meta.instanceName)) { respond(null, hubContactRefusal(ctx, meta.instanceName)); return; }
   if (rejectOversizedCrossInstanceMessage(ctx, message, respond)) return;
+  // M-4098: every running instance only on an explicit all:true; an empty list is no list.
+  const scoped = !!teamName || !!targets?.length || !!filterTags?.length;
+  if (!scoped && !all) { respond(null, "broadcast needs recipients: pass team, targets or tags, or all: true to reach every running instance. Nothing was sent."); return; }
+  if (scoped && all) { respond(null, "broadcast: all: true cannot be combined with team, targets or tags. Nothing was sent."); return; }
 
   const senderLabel = meta.senderSessionName ?? meta.instanceName;
   const operationId = ctx.admitDurableDelivery ? meta.operationId ?? randomUUID() : meta.operationId;
@@ -2240,11 +2383,12 @@ const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {
     sent_to: sentTo,
     failed,
     count: sentTo.length,
+    recipients: targetNames.length,
     queued: true,
     ...(held.length ? { held } : {}),
     ...(operationId ? { operation_id: operationId } : {}),
     ...(ctx.admitDurableDelivery ? { durable: true, delivery_state: "queued" } : { durable: false }),
-  } : { sent: sentTo.length, queued: sentTo.length > 0, ...(held.length ? { held } : {}), ...(deliveryIds.length ? { delivery_ids: deliveryIds } : {}), ...(failed.length ? { failed } : {}) });
+  } : { sent: sentTo.length, queued: sentTo.length > 0, to: teamName ? `team ${teamName}` : targets?.length ? "targets" : filterTags?.length ? "tags" : "all running", recipients: targetNames.length, ...(held.length ? { held } : {}), ...(deliveryIds.length ? { delivery_ids: deliveryIds } : {}), ...(failed.length ? { failed } : {}) });
 };
 
 // ── Teams ────────────────────────────────────────────────────────────────
@@ -2672,9 +2816,19 @@ const deliveryStatus: Handler = (ctx, rawArgs, respond, meta) => {
 
 // ── Registry ────────────────────────────────────────────────────────────
 
-const hubRoom = (kind: "list"|"post"|"members"|"people"|"intro"): Handler => async (ctx, args, respond, meta) => {
+const hubPolicyTool = (operation: "read" | "offer"): Handler => async (ctx, args, respond, meta) => {
+  const boot = meta.sourceDaemonBootId ?? ctx.getDaemonBootId?.(meta.instanceName);
+  const current = () => (!meta.senderSessionName || meta.senderSessionName === meta.instanceName)
+    && (meta.callerCurrent?.() ?? true) && (!ctx.getDaemonBootId || !!boot && ctx.getDaemonBootId(meta.instanceName) === boot);
+  if (!current() || !ctx.hubPolicyTool) { respond(null, "Hub sharing policy unavailable"); return; }
+  try { respond(await ctx.hubPolicyTool(meta.instanceName, operation, args, current)); }
+  catch (error) { respond(null, (error as Error).message); }
+};
+
+const hubRoom = (kind: "list"|"post"|"members"|"history"|"people"|"intro"): Handler => async (ctx, args, respond, meta) => {
   if (meta.senderSessionName && meta.senderSessionName !== meta.instanceName) { respond(null, "Hub rooms require the invoking Fleet agent"); return; }
   const parsed = kind === "intro" ? validateArgs(HubSetIntroArgs,args,"hub_set_intro") : kind === "post" ? validateArgs(HubRoomPostArgs,args,"hub_room_post")
+    : kind === "history" ? validateArgs(HubRoomHistoryArgs,args,"hub_room_history")
     : kind === "members" ? validateArgs(HubRoomMembersArgs,args,"hub_room_members")
     : kind === "people" ? validateArgs(HubPeopleSearchArgs,args,"hub_people_search") : validateArgs(HubRoomListArgs,args,"hub_room_list");
   if (!parsed.ok) { respond(null, parsed.error); return; }
@@ -2696,15 +2850,19 @@ const hubRoom = (kind: "list"|"post"|"members"|"people"|"intro"): Handler => asy
       ...(value.receipt_id ? {receiptId:value.receipt_id} : {})}) ?? {ok:false as const,code:"unavailable"};
     const reasons:Record<string,string>={uncertain:"Not confirmed: this message may already have arrived; do not resend as a fresh call.",stale:"The sending agent or its sharing changed; check hub_room_list before trying again.",invalid:"Check the room, message and files; files are supported only in a compatible one-to-one chat.",conflict:"This operation or duplicate message was already used; check the chat before sending anything else.",unavailable:"No compatible connected Hub is available for this agent.",denied:"This agent is not allowed to post in that chat.",revoked:"The person's permission to ask this agent is no longer current.","not-found":"Use a current chat ID from hub_room_list."};
     respond(!result.ok&&!("message" in result)?{...result,message:reasons[result.code]??"This Hub refused the message; check hub_room_list before trying again."}:result);
-  } else if(kind === "members") {const {room,...options}=parsed.data as {room:string}&import("./hub/room-members-model.js").RoomMemberOptions;respond(await ctx.hubRoomMembers?.(caller,room,...(Object.keys(options).length?[options]:[]))??{ok:false,code:"unavailable"});}
+  } else if(kind === "history") {const {room,...options}=parsed.data as {room:string}&import("./hub/room-history-model.js").RoomHistoryOptions;respond(await ctx.hubRoomHistory?.(caller,room,options)??{ok:false,code:"unavailable"});}
+  else if(kind === "members") {const {room,...options}=parsed.data as {room:string}&import("./hub/room-members-model.js").RoomMemberOptions;respond(await ctx.hubRoomMembers?.(caller,room,...(Object.keys(options).length?[options]:[]))??{ok:false,code:"unavailable"});}
   else if(kind === "people") respond(await ctx.hubPeopleSearch?.(caller,(parsed.data as {q:string}).q)??{ok:false,code:"unavailable"});
   else respond(await ctx.hubRoomList?.(caller) ?? {ok:false,code:"unavailable"});
 };
 export const outboundHandlers = new Map<string, Handler>([
+  ["hub_policy", hubPolicyTool("read")],
+  ["hub_offer_policy", hubPolicyTool("offer")],
   ["hub_set_intro",hubRoom("intro")],
   ["hub_room_status", (ctx, _args, respond, meta) => { respond({available:(!meta.senderSessionName || meta.senderSessionName === meta.instanceName) && ctx.hubRoomToolsAvailable?.() === true}); }],
   ["hub_room_list", hubRoom("list")],
   ["hub_room_post", hubRoom("post")],
+  ["hub_room_history",hubRoom("history")],
   ["hub_room_members", hubRoom("members")],
   ["hub_people_search", hubRoom("people")],
   ["delivery_status", deliveryStatus],
@@ -2722,6 +2880,7 @@ export const outboundHandlers = new Map<string, Handler>([
   ["stop_instance", stopInstance],
   ["get_fleet_status", getFleetStatus],
   ["get_effort", getEffort],
+  ["propose_update", proposeUpdate],
   ["close_poll", closePoll],
   ["kiro_engine_status", kiroEngineStatusHandler],
   ["propose_contact_change", proposeContactChange],

@@ -1,0 +1,53 @@
+
+ ▐▛███▛█   Claude Code v2.1.334
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   /scratch/cwd
+
+
+❯ MCPART go
+
+● Calling claude-artifacts…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────
+ Tool use
+ claude-artifacts — Delete this arti… (MCP)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ slug:
+   │ 00000000-0000-4000-8000-0000000000
+   │ 01
+ artifact_title:
+   │ Example artifact with a fairly
+   │ long title for wrapping
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ About the claude-artifacts — Delete this …
+ │ Permanently delete an artifact the
+ │ user owns. Every delete asks the…
+ (ctrl+o to expand description)
+
+ Permanently delete
+ https://claude.ai/artifact/00000000-0000-4
+ 000-8000-000000000001?
+ Do you want to proceed?
+ ❯ No
+   Yes
+
+ Esc to cancel · Tab to amend

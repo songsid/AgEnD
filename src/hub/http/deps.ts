@@ -11,8 +11,8 @@ import type { HubPollBallot } from "../types.js";
 
 /** The `hub` section the sealed manifest covers — frozen, validated, never re-read from a request. */
 export interface HubHttpConfig {
-  /** M-3563: sign-in is by sAMAccountName (no "@" possible): the sign-in page may say to drop an "@…" part. */
-  readonly loginWithoutAt?: boolean;
+  /** AD sign-in supports exact email/UPN aliases; show the matching hint only on capable shells. */
+  readonly loginWithEmail?: boolean;
   readonly hubId: string;
   readonly name: string;
   readonly memberOrigin: string;
@@ -34,6 +34,10 @@ export interface HubContentStore {
   get(ref: string): { question?: string; answer?: string; buttons?: HubAnswerButtons; pollBallot?: HubPollBallot } | undefined;
 }
 export interface HubHttpDeps {
+  /** Production supplies this only from the mounted, exclusive SQLite owner. */
+  roomStreamAuthority?(): import("./stream-authority.js").RoomStreamAuthority | undefined;
+  /** Mount-owned key material for encrypting SMTP credentials and authenticating unsubscribe links. */
+  emailKey?: Buffer;
   roleAdmin?: import("../roles/admin-types.js").RoleAdminControl;
   /** Mount-local personal execution adapter; absent leaves personal sources unusable. */
   personal?: import("../personal/types.js").HubPersonalPort;
@@ -55,7 +59,7 @@ export interface HubHttpDeps {
   roomAgentRequests?(core: import("./core.js").HubCore, host: import("../invitations.js").RoomInvitationHost): import("../room-agent-requests.js").HubRoomAgentRequests;
   roomTeams?: import("../teams/types.js").HubTeamReader;
   /** C-owned Team list projection; suggestions confer no creation/membership authority. */
-  roomTeamCandidates?(db: Database.Database, prefix: string): readonly { id: string; name: string; people: number }[];
+  roomTeamCandidates?(db: Database.Database, prefix: string, viewer: import("../types.js").PersonId | null): readonly { id: string; name: string; people: number }[];
   /** M-3533 R1: offer the room office (room-office-v1); absent until the room page draws it (R1-page). */
   roomOffice?: boolean;
   /** Track A's optional host adapter; absent means the room assistant is disabled. */
@@ -73,6 +77,7 @@ export interface HubHttpDeps {
   /** Server-owned group permits; absent only in legacy injected compositions. */
   groups?: import("../group-policy/authorization.js").HubGroupAuthorization;
   management?: Pick<import("../roles/authority.js").HubManagementAuthority, "require">;
+  roomCreation?: Pick<import("../roles/authority.js").HubManagementAuthority, "requireRoomCreation">;
   /**
    * #3298 S-89: Administration → Group permissions and the signed-in welcome. Composed only with S-88's complete control; absent,
    * the routes answer 404 and the session carries no "group-policy-v1" mark (the pages show nothing of it).
@@ -88,6 +93,8 @@ export interface HubHttpDeps {
   /** Original security-notice recipients; independent of operational group or administrator permissions. */
   memberAddressNotices?: import("../settings-member-address-notices.js").HubMemberAddressNotices;
   directoryNotices?: Pick<import("../settings-directory-notices.js").HubDirectoryNotices, "forSession" | "acknowledgeSession">;
+  /** M-3975: the people-search index. Admin-only status, switch and refresh; searches go through the directory. */
+  peopleIndex?: import("../directory/people-index.js").HubPeopleIndex;
   store: HubTransportStore;
   /** Reconnect member links only after a committed authorization-version change. Absent: no resumable sharing. */
   refreshAuthorization?(): void;

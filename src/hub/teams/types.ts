@@ -27,6 +27,8 @@ export interface HubTeamExpansion {
  * Callers retain those current checks; no AD call or member enumeration occurs here.
  */
 export interface HubTeamReader {
+  /** New team selections require this current scope proof for non-admin viewers. */
+  visible?(db: Database.Database, teamId: string, person: PersonId): boolean;
   read(db: Database.Database, teamId: string): HubTeamSnapshot | null;
   expand(db: Database.Database, teamIds: readonly string[]): HubTeamExpansion;
   /** Live roster membership for ask grants and creator rights; null means the team is missing/deleted. */
@@ -56,13 +58,16 @@ export interface HubTeamView {
 export interface TeamCreationSettings {
   readonly revision: number; readonly creators: readonly {readonly kind: "person" | "group"; readonly id: string; readonly name: string}[];
   readonly canCreate: boolean; readonly canConfigure: boolean;
+  /** S-305: the directory can list AD groups, so a team may name its department (one of them). */
+  readonly departments: boolean;
 }
 export interface HubTeams extends HubTeamReader {
   settings(ctx: HubRequestContext): Promise<TeamCreationSettings>;
   saveSettings(ctx: HubRequestContext, input: unknown): Promise<TeamCreationSettings>;
-  candidates(db: Database.Database, prefix: string): readonly { readonly id: string; readonly name: string; readonly people: number }[];
+  candidates(db: Database.Database, prefix: string, viewer: PersonId | null): readonly { readonly id: string; readonly name: string; readonly people: number }[];
   /** Directory feedback only; the selected people/group are re-proved by create/update. */
-  suggestions(ctx: HubRequestContext, input: unknown): Promise<readonly { readonly kind: "person" | "group"; readonly id: string; readonly name: string; readonly login?: string }[]>;
+  suggestions(ctx: HubRequestContext, input: unknown): Promise<readonly { readonly kind: "person" | "group"; readonly id: string; readonly name: string; readonly login?: string }[]
+    | import("../people-resolve.js").HubResolved<{ readonly kind: "person"; readonly id: string; readonly name: string; readonly login: string; readonly department?: string }>>;
   list(ctx: HubRequestContext): Promise<readonly HubTeamView[]>;
   get(ctx: HubRequestContext, id: string): Promise<HubTeamView>;
   create(ctx: HubRequestContext, input: unknown): Promise<HubTeamView>;

@@ -45,7 +45,7 @@ it("mute is person-only, immediate, persistent and does not block ordinary quest
 it("refuses pause, expired grant, withdrawn share, inactive person and stale link without any delivery",async()=>{
  const w=await world();await w.ask();
  r!.db.prepare("UPDATE hub_exposures SET sharing_paused=1 WHERE id=?").run(w.exposureId);expect(await w.post()).toMatchObject({ok:false,message:expect.stringContaining("paused")});r!.db.prepare("UPDATE hub_exposures SET sharing_paused=0 WHERE id=?").run(w.exposureId);
- r!.setEligible("reader",false);expect(await w.post()).toMatchObject({ok:false,message:expect.stringContaining("active")});r!.setEligible("reader",true);
+ r!.setEligible("reader",false); await r!.refreshPerson("reader");expect(await w.post()).toMatchObject({ok:false,message:expect.stringContaining("active")});r!.setEligible("reader",true); await r!.refreshPerson("reader");
  r!.db.prepare("UPDATE hub_grants SET expires_at=0 WHERE id=?").run(w.grantId);expect(await w.post()).toMatchObject({ok:false});
  expect(r!.db.prepare("SELECT COUNT(*) AS n FROM hub_direct_posts").get()).toEqual({n:0});
 });
@@ -82,4 +82,19 @@ it("does not repeat an ordinary answer as a standalone post within a minute",asy
  const release=await r!.http.receive(r!.frame("authorize.request",{messageId:q.id,operationId:randomUUID(),exposureRevision:1,phase:"release-answer",answer:{answerId,contentDigest:digest}},w.link) as never,w.link) as any;expect(release.payload.ok).toBe(true);
  await r!.http.receive(r!.frame("answer",{messageId:q.id,answerId,text,contentDigest:digest,releaseLease:release.payload.lease},w.link) as never,w.link);
  expect(await w.post(text)).toMatchObject({ok:false,code:"conflict"});expect(await w.post("Extra details")).toMatchObject({ok:true});
+});
+
+it("restores a removed chat on a new agent post and keeps it hidden on a replay", async () => {
+  const w = await world(); await w.ask();
+  const hide = () => r!.call(w.a, "PATCH", `/hub/v1/rooms/${w.room}`, { hideChatGrant: w.grantId });
+  const listed = async () => (await r!.call(w.a, "GET", "/hub/v1/rooms")).json.rooms.map((room: {id:string}) => room.id);
+  expect((await hide()).status).toBe(200);
+  expect(await listed()).toEqual([]);
+  const key = randomUUID();
+  const posted = await w.post("New message", {idempotencyKey:key});
+  expect(posted.ok).toBe(true);
+  expect(await listed()).toEqual([w.room]);
+  await hide();
+  expect(await w.post("New message", {idempotencyKey:key})).toEqual(posted);
+  expect(await listed()).toEqual([]);
 });

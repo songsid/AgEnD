@@ -15,7 +15,9 @@
 .hub-role-list tr { cursor:pointer; }
 .hub-role-list tr:hover { background:var(--surface-2); }
 .hub-role-list td:first-child { min-width:0; }
-.hub-role-list td:first-child .tag { display:table; margin-top:var(--s-1); }
+/* S-297: a display:table badge left its padding out of its width (「內建」 measured 22 px for 22 px of text), so the word
+   ran over its own padding; a flex box of max-content width keeps the badge on its own line with the padding outside it. */
+.hub-role-list td:first-child .tag { display:flex; margin-top:var(--s-1); width:max-content; }
 .hub-role-list .hub-role-purpose { max-width:24rem; color:var(--text-2); }
 .hub-role-assigned-count { font-size:var(--fs-sm); }
 .hub-roles .s-actions { flex-wrap:nowrap; }

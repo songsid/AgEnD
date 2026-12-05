@@ -1,0 +1,341 @@
+{
+ "pr": 4826,
+ "card": "S-305",
+ "scope": "Real AD-profile scratch Hub (agend hub init + HubRuntime on 127.0.0.1) against the fake directory docker rig published on 127.0.0.1:636; the worktree UI served live; headless chromium. No stubs, no seeded rows, no live AD, Fleet, CLI or account.",
+ "frames": {
+  "01-05": "join steps: step 1 off (paused), on (saved), off confirm, turned off (saved + paused), back on",
+  "06-08": "join-code dialog: Maximum Fleets hint; no-match search with the noneDn line and the dialog's own DN route; DN input",
+  "09-10": "allowed list: no-match lines + Add by distinguished name; DN field focused",
+  "11-12": "roles: Administrator last; Administrator assign, People fixed, the role's people-only line",
+  "13-14": "teams: creators card on the list; New team editor alone (zh colon/joins)",
+  "15": "rooms chat note",
+  "16": "personal agents off: only the off line"
+ },
+ "not_shown": "Department hidden and One AD group disabled need a directory without AD group policy; this rig lists groups. Covered by tests/hub-teams-ui-track-c.test.ts, tests/hub-enrolment-code-picker-b2.test.ts and the hub-compose departments assertion.",
+ "measure_15": "phone en: note box 324 px of a 358 px parent, display block, not in the label, text-wrap pretty, lines 203 + 119 px (leader: intended, no change)",
+ "pictures": [
+  {
+   "file": "desk-en-01-step1-off-paused.png",
+   "source": "f10a33eb0b11551a1198b9f3135cce548afe8a38",
+   "sha256": "8b8b2a9cf702f3c3fc35429524bbd78f307d486b497adb1191fb335edcdec099"
+  },
+  {
+   "file": "desk-en-02-step1-on-saved.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "9744698d8034e645802e9aed841688ae4e44fc2ed795012578b9fd3ef235335f"
+  },
+  {
+   "file": "desk-en-03-step1-off-confirm.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "796bb11aaacf521caf7069e78aa64a57d0ec38b2eabc097c0482cacf4dd49663"
+  },
+  {
+   "file": "desk-en-04-step1-off-saved.png",
+   "source": "f10a33eb0b11551a1198b9f3135cce548afe8a38",
+   "sha256": "7d3ce6fd6a55af9e71051674aaf60fc8f7c6706a7bfdb728566893c20079d9d5"
+  },
+  {
+   "file": "desk-en-05-step1-on-again.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "9744698d8034e645802e9aed841688ae4e44fc2ed795012578b9fd3ef235335f"
+  },
+  {
+   "file": "desk-en-06-code-dialog-hint.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "2682b90e0c6d1a020cf40aac218225f5f2fb58e1489b62f87199910d9e9e1f66"
+  },
+  {
+   "file": "desk-en-07-code-dialog-no-match.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "884adf18769dff1408df3a19cad7c48de914d5ca4306c261b73314415e740f66"
+  },
+  {
+   "file": "desk-en-08-code-dialog-dn.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "b3bed79287de730638e9741972aebebba8d482739ea347a1d0ae59877491f32a"
+  },
+  {
+   "file": "desk-en-09-allowed-no-match.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "1ef2095978e3a3abd02dbb701132cc4cfe3793a98181283451b8316f51b6f200"
+  },
+  {
+   "file": "desk-en-10-allowed-dn-focused.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "c8e38e5f10070e1af45dcbb4d83f3e6bf8b9abbb6c33dd903c6dce847a98deb7"
+  },
+  {
+   "file": "desk-en-11-roles-order.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "166a4dfb674f99a06fc40487e88a7751f1e97e7459c6ac2e64d2944ae0375897"
+  },
+  {
+   "file": "desk-en-12-assign-admin-people-only.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "5ef82c2ed4d5d602003d2bd4ba9634829bee2784cae33a5b4be14e921e30cd35"
+  },
+  {
+   "file": "desk-en-13-teams-list-creators.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "66399792cc96df10f35d2157899b870a5146748307a87547382a8a85b9545dd3"
+  },
+  {
+   "file": "desk-en-14-team-editor-alone.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "1a240956fe80acc85508fb4c1b44315aea50539c122c955cd8d5fe155b32fa92"
+  },
+  {
+   "file": "desk-en-15-rooms-chat-note.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "501113b99b53ef03b7aa27d2621d3ca336b9dcc995096087b9a0a13d508dc808"
+  },
+  {
+   "file": "desk-en-16-personal-off.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "9a377212e58190d4724344f6f1b634bd7d678424ed67175dbd02f6386b4bf9eb"
+  },
+  {
+   "file": "desk-zh-TW-01-step1-off-paused.png",
+   "source": "f10a33eb0b11551a1198b9f3135cce548afe8a38",
+   "sha256": "456c40567f333bba6ef0cb2accfc70608352cca9f8b2c2a4b454c0b0e8177308"
+  },
+  {
+   "file": "desk-zh-TW-02-step1-on-saved.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "8fe21e128c21125115110940f9ef85295cd72060b1a3df8c2139e89dcff11927"
+  },
+  {
+   "file": "desk-zh-TW-03-step1-off-confirm.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "5f58adbaae997cdadc883d786dc06512ed2da067258cb53ee9adac7cf97dd28f"
+  },
+  {
+   "file": "desk-zh-TW-04-step1-off-saved.png",
+   "source": "f10a33eb0b11551a1198b9f3135cce548afe8a38",
+   "sha256": "9b5a972d3c158f89715e4683f64c0a8ba252e67df7c78b4145441121b1ac5f42"
+  },
+  {
+   "file": "desk-zh-TW-05-step1-on-again.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "8fe21e128c21125115110940f9ef85295cd72060b1a3df8c2139e89dcff11927"
+  },
+  {
+   "file": "desk-zh-TW-06-code-dialog-hint.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "a3a479dcaff89f1d8c5a2a0367ccd78de7968ab234decd86f789d5c0c1d30544"
+  },
+  {
+   "file": "desk-zh-TW-07-code-dialog-no-match.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "482c134783deeb1207f53fea529ea99004580d4551ea474cd65ff3f65b1df0e3"
+  },
+  {
+   "file": "desk-zh-TW-08-code-dialog-dn.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "06ae3cc93056fec0164142373e4e6bd30992b343413d862da01342cb07e6c31a"
+  },
+  {
+   "file": "desk-zh-TW-09-allowed-no-match.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "6beaacc7ca0dbac232da66c0b168ba66fbc99e7d0c9b16b3313cb191aabf30c4"
+  },
+  {
+   "file": "desk-zh-TW-10-allowed-dn-focused.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "85a6cb4840f45426d9296958e1f706045fce52a7b96610f8afcf6dd2235e1751"
+  },
+  {
+   "file": "desk-zh-TW-11-roles-order.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "a84b2755f60ed941bacda042027c0fcc0b9755bc1c46530e8a0af336f5fb81c3"
+  },
+  {
+   "file": "desk-zh-TW-12-assign-admin-people-only.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "2bd4f59dbfef36abe52ae9e50d85073e662d4c494e256edc5eab1593e325f507"
+  },
+  {
+   "file": "desk-zh-TW-13-teams-list-creators.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "c7778f2aa059877b6a5206d349e95fffa426e3a14f42e81559ff7ac2239867c0"
+  },
+  {
+   "file": "desk-zh-TW-14-team-editor-alone.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "34694571d0303789fea9395104bda41bf15e126bd11f88c5d4aef244b658e4c3"
+  },
+  {
+   "file": "desk-zh-TW-15-rooms-chat-note.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "a810e9e3c106c4d2351bc7021cf88c147310859f1f01d8c6cac2f164f6f90df2"
+  },
+  {
+   "file": "desk-zh-TW-16-personal-off.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "887d4210728aeb4102e291b09368af8e9f579fe9b637d950989dbb355b5a6a07"
+  },
+  {
+   "file": "phone-en-01-step1-off-paused.png",
+   "source": "f10a33eb0b11551a1198b9f3135cce548afe8a38",
+   "sha256": "574bedb04804b98d24a9139f439f329f66bce1855f4d0558c73c572d307a887e"
+  },
+  {
+   "file": "phone-en-02-step1-on-saved.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "6b065901b848e3e0170084d1dce49aec3f36ab898c9b496d4f5ca403c9b8bfc3"
+  },
+  {
+   "file": "phone-en-03-step1-off-confirm.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "40b171e6f449196b0a20fd3a000e33b5807ce46cf3cfc6872c795164e24ab996"
+  },
+  {
+   "file": "phone-en-04-step1-off-saved.png",
+   "source": "f10a33eb0b11551a1198b9f3135cce548afe8a38",
+   "sha256": "adcd2812d2254fb9bf09afd48451c6543045589ef1c061ec5b49e6722cea7ec8"
+  },
+  {
+   "file": "phone-en-05-step1-on-again.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "6b065901b848e3e0170084d1dce49aec3f36ab898c9b496d4f5ca403c9b8bfc3"
+  },
+  {
+   "file": "phone-en-06-code-dialog-hint.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "54b9a67b963e2ac446e947e56fd19037bd1fb2a571484920d63bbd07f41ca30a"
+  },
+  {
+   "file": "phone-en-07-code-dialog-no-match.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "8f1f3bfa65b921b2899b1a3e3cbde410808cc6b5a32993562ffe6d2e0aa2ad13"
+  },
+  {
+   "file": "phone-en-08-code-dialog-dn.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "d50a04e0ad8c3e1ab5d9db6f013933d42b3b711bd4d564ca15107d718d73e2b3"
+  },
+  {
+   "file": "phone-en-09-allowed-no-match.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "9d7f9a1587189d1611051ee1ab826f7610918d4382d75e67805b7a515a38f8e0"
+  },
+  {
+   "file": "phone-en-10-allowed-dn-focused.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "0ab3b460b2c2402d8ecfcfe611caabef13c819c430efe64a5a3b44b5dbf0bd69"
+  },
+  {
+   "file": "phone-en-11-roles-order.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "4e9292de6a3246028c817f4c7d3045944e2c1f1725b2742ba4142070fb6d8b53"
+  },
+  {
+   "file": "phone-en-12-assign-admin-people-only.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "85c5cc7523bae5c10264b53386256318bc322d31a963fdc1cc88e180c43bb69b"
+  },
+  {
+   "file": "phone-en-13-teams-list-creators.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "19165d4b495d9b88496d739e36e08ba5adcacaddcb91e6a6dc888a0cf1197469"
+  },
+  {
+   "file": "phone-en-14-team-editor-alone.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "fe6f51eca94d4c519f0d18a594ec1d08e1ca85d5cbbfef24fc84e0f14185f36f"
+  },
+  {
+   "file": "phone-en-15-rooms-chat-note.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "30174a75c2d7781f617db5da0bb2a276cfea1ff19ec8fb49b172eaa2b62aa78e"
+  },
+  {
+   "file": "phone-en-16-personal-off.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "baec50e943948df6b3660086d27b978ae87894a657455027748194b96199fa99"
+  },
+  {
+   "file": "phone-zh-TW-01-step1-off-paused.png",
+   "source": "f10a33eb0b11551a1198b9f3135cce548afe8a38",
+   "sha256": "f7504734e8cee883f3c3d4340a7964e2e54a3be3097477d13f754c7ab12f6e10"
+  },
+  {
+   "file": "phone-zh-TW-02-step1-on-saved.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "bb3e2503a41ed0234dff853f996c5898a8564a1829d63ec53fa079a0500e2a08"
+  },
+  {
+   "file": "phone-zh-TW-03-step1-off-confirm.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "7e9c3cff4e6bbe29c47f9807419132d408c4754e5db5097e8a0b79dae21ab79f"
+  },
+  {
+   "file": "phone-zh-TW-04-step1-off-saved.png",
+   "source": "f10a33eb0b11551a1198b9f3135cce548afe8a38",
+   "sha256": "00baaa7af01e445ef83343b4abdd34ceaa4b5789c1984816296374606ead245b"
+  },
+  {
+   "file": "phone-zh-TW-05-step1-on-again.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "bb3e2503a41ed0234dff853f996c5898a8564a1829d63ec53fa079a0500e2a08"
+  },
+  {
+   "file": "phone-zh-TW-06-code-dialog-hint.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "528bb1b40a80b2995fbca2f116d2a4ab611fef0862b490e645d4f7c95b548d93"
+  },
+  {
+   "file": "phone-zh-TW-07-code-dialog-no-match.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "c3d3ea5c4c64a45b5c32e81757cc51cfd607908299fe19810d62a1418f36c61d"
+  },
+  {
+   "file": "phone-zh-TW-08-code-dialog-dn.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "44dc98dbc4409447d09e084709a3d536c07b6f312719c4b0d07dbb2ca639590c"
+  },
+  {
+   "file": "phone-zh-TW-09-allowed-no-match.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "43f2d6bc97546772f899f64ed91363c9f3a04e02ee46acacfd72dc99c6f340ff"
+  },
+  {
+   "file": "phone-zh-TW-10-allowed-dn-focused.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "576cef7a638dc2c390568a3d1087626b8e8ae9a02a377c3d916ff64fb90d537c"
+  },
+  {
+   "file": "phone-zh-TW-11-roles-order.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "e83ddca8b09eed08744bfd8b5a943c8dc8c532378328af7db0851058f17463af"
+  },
+  {
+   "file": "phone-zh-TW-12-assign-admin-people-only.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "7762b1e0bca10bae013ac7f0971ae9cc4b68a5f79e387342d6b2ec09f605df73"
+  },
+  {
+   "file": "phone-zh-TW-13-teams-list-creators.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "a54cf0483004b3b313b6a525daa06ac936c10ed569c7c79812ef07aafccfe9d1"
+  },
+  {
+   "file": "phone-zh-TW-14-team-editor-alone.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "2172d6df2bec946da9643597be02ba62943cb4f6f0d726cdde3f5b00dc545ca5"
+  },
+  {
+   "file": "phone-zh-TW-15-rooms-chat-note.png",
+   "source": "6790e1f3e4f66024af4c4a2400d5af00601df7ca",
+   "sha256": "91792a26c3ac427451e6fbd894a9db2fda171350e16115dfb55305d969254245"
+  },
+  {
+   "file": "phone-zh-TW-16-personal-off.png",
+   "source": "c91ca75642bb9e287f57fcb7b7d4783c47da6f9e",
+   "sha256": "64490bad0afc0f85cf32303be323e47be664f9b07642a3b13f16ff93b7f752a3"
+  }
+ ],
+ "notes": [
+  "Frames 01 and 04 re-shot on f10a33eb after the Prism review (step 2 paused state, organization-account pause line); later commits change only the delegated-manager branch and the skill text, which the administrator frames do not show."
+ ]
+}

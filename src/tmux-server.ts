@@ -17,9 +17,9 @@
  */
 import { execFile } from "./child-process.js";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 export const SERVER_RECORD = "server.json";
 
@@ -93,11 +93,18 @@ export interface DecideInputs {
   facts: ServerFacts | { error: string } | null;
   /** The recorded pid is alive, started at the recorded time and runs the recorded binary. */
   recordedPidOurs: boolean;
+  /** The PID is present and the available identity fields do not disprove ownership. */
+  recordedPidMayBeLive: boolean;
 }
 
 /** §6 rule 2, pure. */
 export function decideServer(i: DecideInputs): ServerDecision {
-  if (!i.alive) return { kind: "fresh" };
+  if (!i.alive) {
+    // Losing the socket pathname leaves the process and its panes alive. Without a socket
+    // we cannot inspect the panes or use the recorded client to retire the server.
+    if (i.record && i.recordedPidMayBeLive) return { kind: "hold", reason: "its socket is unreachable and its recorded process has not been confirmed gone" };
+    return { kind: "fresh" };
+  }
   const r = i.record;
   let why: string;
   if (!r) why = "no record of the server AgEnD started";
@@ -168,15 +175,25 @@ export async function reconcileServer(a: ReconcileArgs): Promise<string | null> 
   let intact = false;
   if (alive && record) { try { intact = statSync(record.binary).isFile() && sha256File(record.binary) === record.sha256; } catch { intact = false; } }
   const facts = alive && record && intact && record.socket === a.socket ? await queryFacts(p, record.binary, a.socket) : null;
-  let pidOurs = false;
-  if (alive && record) {
-    const pr = await p.proc(record.serverPid);
-    pidOurs = !!pr && pr.start !== null && Math.abs(pr.start - record.serverStart) <= 2 && pr.exe !== null && sameFile(pr.exe, record.binary);
+  const pr = record ? await p.proc(record.serverPid) : null;
+  let pidOurs = false, pidMayBeLive = pr !== null;
+  if (pr && record) {
+    // A process start contradicting the recorded generation proves reuse. Missing identity
+    // (e.g. EPERM) says nothing; a short ps name or an unresolvable path is not a different executable.
+    const sameStart = pr.start !== null && Number.isSafeInteger(pr.start) && pr.start > 0
+      ? Math.abs(pr.start - record.serverStart) <= 2 : null;
+    const executable = pr.exe && isAbsolute(pr.exe) ? compareExecutable(pr.exe, record.binary) : null;
+    pidOurs = sameStart === true && executable === true;
+    pidMayBeLive = sameStart !== false && executable !== false;
   }
-  const d = decideServer({ socket: a.socket, current: a.current, alive, record, recordedClientIntact: intact, facts, recordedPidOurs: pidOurs });
+  const d = decideServer({ socket: a.socket, current: a.current, alive, record, recordedClientIntact: intact, facts,
+    recordedPidOurs: pidOurs, recordedPidMayBeLive: pidMayBeLive });
   a.log?.("tmux server reconcile", { decision: d.kind, ...(("reason" in d) ? { reason: d.reason } : {}) });
   if (d.kind === "fresh" || d.kind === "same") return null;
-  if (d.kind === "hold") return holdMessage(d.reason);
+  if (d.kind === "hold") {
+    if (!alive) return `AgEnD cannot start because ${d.reason}. Check the previous tmux server before retrying.`;
+    return holdMessage(d.reason);
+  }
   if (d.kind === "handover") {
     try { await p.run(d.client, ["-L", a.socket, "kill-server"]); } catch { /* checked by the positive-exit wait */ }
   } else {
@@ -213,8 +230,12 @@ export function pruneCopies(agendHome: string, keep: string[]): string[] {
   return removed;
 }
 
-function sameFile(a: string, b: string): boolean {
-  try { return realpathSync(a) === realpathSync(b); } catch { return a === b; }
+function compareExecutable(a: string, b: string): boolean | null {
+  if (a === b) return true;
+  try {
+    const left = statSync(a, { bigint: true }), right = statSync(b, { bigint: true });
+    return left.dev === right.dev && left.ino === right.ino;
+  } catch { return null; }
 }
 
 const execFileText = (file: string, args: string[]) => new Promise<string>((resolve, reject) =>
@@ -236,7 +257,7 @@ export const realProbes: ServerProbes = {
   run: execFileText,
   async proc(pid) {
     try { process.kill(pid, 0); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ESRCH") return null; }
-    // macOS: `ps -o comm=` names the executable; when it is not an absolute path, sameFile fails and the pid fallback
+    // macOS: `ps -o comm=` names the executable; when it is not an absolute path, the executable is unknown and the pid fallback
     // becomes a hold (fail closed).
     if (process.platform === "linux") {
       let exe: string | null = null;

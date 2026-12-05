@@ -313,7 +313,7 @@ describe("P2: a kiro-cli replaced in place is re-read at every launch (Prism #2)
       expect(launched).toEqual([]);              // nothing was launched on the 3.0 binary
       expect(daemon.healthCheckPaused).toBe(true);
       expect(ended).toHaveLength(1);
-      expect(ended[0].reason).toContain("no longer supports Classic");
+      expect(ended[0].reason).toContain("dropped Classic");
       await vi.advanceTimersByTimeAsync(5_000);
       expect(ended).toHaveLength(1);             // stopped, not failing every tick
     } finally {

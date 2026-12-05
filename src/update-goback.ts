@@ -1,3 +1,5 @@
+import {getLocale} from "./locale.js";
+import {requestContextGoBackUnavailable} from "./request-context-go-back-view.js";
 /**
  * M-3770 slice 2.5 (design update-transaction §5.7, rev 16; Fable's Go back review, Sentinel's S-230 read contract):
  * **Go back** — an update in reverse, through the same transaction. A new attempt `kind: "go-back"`, `goBackOf` the
@@ -7,7 +9,7 @@
  * update; the retained entry it returned to is then marked used. A go-back is not itself go-back-able.
  *
  * Offered (`readGoBackOffer`) only for a committed, unexpired, unused entry whose `from` version speaks this transaction
- * (`txProtocol`), whose artifacts are present and verify, on a systemd or detached install (launchd: S-260). retained.json
+ * (`txProtocol`), whose artifacts are present and verify, on a systemd, launchd or detached install. retained.json
  * is never permission on its own: S-230's guard (`requestContextGoBackAllowed`, injected until #4519 lands) is asked
  * under the locks before the attempt opens, and again at snapshotted → installing against the fresh snapshot.
  */
@@ -22,6 +24,8 @@ import { restoreHome } from "./update-restore.js";
 import { cacheRetainedUnavailable, readRetained, type RetainedEntry } from "./update-retained.js";
 import { readManifest } from "./update-snapshot-manifest.js";
 import { walkScope } from "./update-snapshot.js";
+import { hasHubServerState, isHubServerStatePath } from "./hub/server-state-paths.js";
+import { takeHubOwnerLease } from "./hub/owner-lease.js";
 import { runUpdate, type UpdateDeps, type UpdateResult } from "./update-forward.js";
 
 /** The lowest transaction protocol a version Go back returns to must speak (handoff takeover, the fleet's hand-back). */
@@ -57,6 +61,16 @@ function installedVersion(entries: RetainedEntry[], io: JournalIo, home: string)
   } catch { return null; }
 }
 
+function hubGoBackRefusal(home: string, snapshotDir: string): string | null {
+  const snapshot = readManifest(snapshotDir);
+  if (!hasHubServerState(home) && !snapshot?.entries.some(entry => isHubServerStatePath(entry.rel))) return null;
+  // Legacy retained packages cannot prove that they accept the live Hub schema and coordinate its writers.
+  // Restoring the older Hub unit to make such a package start could bring back revoked sessions and grants.
+  return getLocale() === "zh-TW"
+    ? "Hub 資料比這個版本可安全開啟的資料更新。請保留目前版本，或在接受遺失快照後變更的前提下，依文件從快照還原。"
+    : "This Hub's data is newer than this version can safely open. Stay on the current version, or follow the documented restore procedure if you accept losing changes made since the snapshot.";
+}
+
 /** Why an entry isn't offered (null: it is). Reads only; nothing is written. */
 function unavailableReason(home: string, e: RetainedEntry, now: number, io: JournalIo): string | null {
   if (e.used) return `Go back to ${e.from} was already used (${e.used.by})`;
@@ -67,8 +81,9 @@ function unavailableReason(home: string, e: RetainedEntry, now: number, io: Jour
   if (!record || record.stage !== "committed") return `the update to ${e.version} isn't recorded as committed`;
   const id = identityOf(record);
   if (!id) return "the update's recorded ownership is missing or malformed";
-  if (id.ownership.service?.kind === "launchd") return "Go back isn't available on macOS service installs yet";
   if (!readManifest(e.snapshotDir)) return "the snapshot from before the update is missing or unreadable";
+  const hubRefusal = hubGoBackRefusal(home, e.snapshotDir);
+  if (hubRefusal) return hubRefusal;
   const pre = readAttemptPreimage(e.preimage.dir, e.preimage.manifestSha256);
   if (!pre.ok) return `the package from before the update doesn't verify: ${pre.reason}`;
   if (e.unitPreimage !== null && !existsSync(e.unitPreimage)) return "the service definition from before the update is missing";
@@ -91,11 +106,14 @@ export function readGoBackOffer(home: string, now: number = Date.now(), io: Jour
   const byCommit = [...read.entries].sort((a, b) => Date.parse(b.committedAt) - Date.parse(a.committedAt));
   const candidate = byCommit.find(e => !e.used && e.version === installed) ?? null;
   for (const e of read.entries) {
-    const why = installed === null ? "the installed AgEnD version can't be read"
+    let contextReason:string|null=null;
+    try{if(requestContextGoBackUnavailable(home,e.attemptId))contextReason=getLocale()==="zh-TW"?"已無法退回上一版：已開啟依請求核准聯絡。":"Go back is no longer available: request-based contact approvals were enabled";}
+    catch{contextReason=getLocale()==="zh-TW"?"無法確認依請求核准聯絡的開啟記錄。":"Request-based contact approval history can't be checked";}
+    const why = contextReason ?? (installed === null ? "the installed AgEnD version can't be read"
       : e !== candidate ? (e.used ? `Go back to ${e.from} was already used (${e.used.by})`
         : e.version === installed ? `a later update (${candidate!.attemptId}) made ${installed} current again: Go back only returns one step`
           : `AgEnD ${installed} is installed now, not ${e.version}: Go back only returns one step`)
-        : unavailableReason(home, e, now, io);
+        : unavailableReason(home, e, now, io));
     if (why) unavailable.push({ attemptId: e.attemptId, reason: why });
     else eligible.push({ attemptId: e.attemptId, committedAt: Date.parse(e.committedAt), expiresAt: Date.parse(e.expiresAt), from: e.from, version: e.version });
   }
@@ -138,7 +156,9 @@ export function goBackAllowed(home: string, entry: { attemptId: string; committe
   if (!copy.ok) return { ok: false, reason: copy.reason, definitive: false };
   try {
     return guard(join(home, OUTBOX_DB), entry.attemptId, Date.parse(entry.committedAt), copy.path)
-      ? { ok: true } : { ok: false, reason: "request-based contact approvals were turned on after this update, which ended its Go back", definitive: true };
+      // A false answer now has more than one cause (Sentinel/M-3897): turning request-based approvals on, an owner's Stop of
+      // saved work, or an owner's Retire of an earlier request. Each one is permanent, and each ends Go back for it.
+      ? { ok: true } : { ok: false, reason: "a contact-approval change after this update (turning on request-based approvals, stopping saved work, or retiring an earlier request) ended its Go back", definitive: true };
   } catch (err) {
     return { ok: false, reason: `whether Go back is still allowed can't be read (${(err as Error).message})`, definitive: false };
   } finally { copy.cleanup(); }
@@ -210,11 +230,14 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
   return runUpdate(home, opened.attempt, { target: { name: init.from.name, version: kept.from, integrity: null }, command: ["agend-go-back", committedId] }, {
     ...d,
     // Blocking 2 (Fable): the guard again, right before anything is restored, against the snapshot just taken of now.
-    beforeInstall: () => goBackAllowed(home, retained, attemptDir(home, goBackId), d.guard),
+    beforeInstall: () => {
+      const reason = hubGoBackRefusal(home, kept.snapshotDir);
+      return reason ? { ok: false, reason } : goBackAllowed(home, retained, attemptDir(home, goBackId), d.guard);
+    },
     install: () => {
       const work = join(attemptDir(home, goBackId), "go-back");
       mkdirSync(work, { recursive: true, mode: 0o700 });
-      const h = restoreHome(home, work, { proveWritersGone: d.proveWritersGone }, { snapshotFrom: kept.snapshotDir });
+      const h = restoreHome(home, work, { proveWritersGone: d.proveWritersGone, takeHubRestoreLease: d.takeHubRestoreLease ?? takeHubOwnerLease }, { snapshotFrom: kept.snapshotDir });
       if (!h.ok) return { ok: false, reason: `the home from before ${kept.version} can't be restored: ${h.reason}` };
       const record = readAttemptRecord(home, goBackId, io);
       const id = record && identityOf(record);

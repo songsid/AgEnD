@@ -3,7 +3,7 @@
  * - the stub client's projections: connect checks (UX only), pending with both confirmations, paired with separate
  *   member/web origins, key changed (both fingerprints, labelled), held (a code), at least 128 comparison bits, exposures
  *   against a revision (a stale tab conflicts), withdraw/disconnect saying whether the Hub confirmed;
- * - the shell: no mark — nothing new drawn or loaded; a member page — "My fleet ↔ Hub" only once paired, opening the
+ * - the shell: no mark — nothing new drawn or loaded; a member page — "My Fleet ↔ Hub" only once paired, opening the
  *   approved web origin in a new tab (no opener); a Hub workspace — "AgEnD Hub · <name>", Ask / My exposures /
  *   Administration and no fleet list;
  * - Settings → Connect to a Hub through each state; the Hub's placeholder pages; en and zh-TW.
@@ -116,7 +116,7 @@ describe("the shell", () => {
     await until(() => pg.root.querySelector(".hub-switch"));
     const link = pg.root.querySelector(".hub-switch a") as any;
     expect([pg.root.querySelector(".hub-switch .is-current")!.textContent, link.textContent, link.getAttribute("href"), link.getAttribute("target"), link.getAttribute("rel")])
-      .toEqual(["My fleet", "Team Hub", "https://hub.example.test", "_blank", "noopener noreferrer"]);
+      .toEqual(["My Fleet", "Team Hub", "https://hub.example.test", "_blank", "noopener noreferrer"]);
     c.control.keyChanged();
     await until(() => !pg.root.querySelector(".hub-switch"));
     expect(pg.root.querySelector(".hub-switch")).toBeNull();
@@ -167,7 +167,7 @@ describe("the shell", () => {
       (pg.root.querySelector(".side-foot .hub-session-row button") as any).click(); await settle(5);
       expect([...pg.root.querySelectorAll(".side-foot [role=menuitem]")].map((b: any) => b.textContent.trim())).toEqual(["Alex (alex)", "Sign out"]);   // Argon #10: the nav's rows aren't repeated in the menu
       i18n.setLang("zh-TW", { store: false }); await settle(5);
-      expect(pg.root.querySelector("#sidebar .hub-side-rooms .side-new")!.textContent).toBe("新對話");
+      expect(pg.root.querySelector("#sidebar .hub-side-rooms .side-new")!.textContent).toBe("新聊天");
     } finally { g.fetch = realFetch; }
   });
 });
@@ -238,7 +238,7 @@ describe("Settings → Connect to a Hub", () => {
     expect([...pg.root.querySelectorAll(".hub-fp-label")].map((l: any) => l.textContent)).toEqual(["Approved key", "Key the Hub presents now"]);
     expect(pg.root.querySelector(".hub-key-changed a")).toBeNull();
     c.control.hold("unsaved"); await until(() => pg.root.querySelector(".hub-held"));
-    expect(pg.root.querySelector(".hub-held p")!.textContent).toBe("This fleet couldn't save its Hub settings. Nothing connects until they can be saved.");
+    expect(pg.root.querySelector(".hub-held p")!.textContent).toBe("This Fleet couldn't save its Hub settings. Nothing connects until they can be saved.");
   });
   it("zh-TW", async () => {
     stub();
@@ -297,9 +297,8 @@ describe("the Hub workspace's pages (S3b: the real client over /hub/v1/*)", () =
   });
 
   // M-3563 (the user, 11-24): Chrome / Edge offered the email address from their saved personal info for 帳號. The fields
-  // are a named login form; a login that works is handed to the browser's password manager as typed; an account typed
-  // as an email address (the directory's has no "@") is told what to type instead.
-  it("M-3563: a named login form; a refused 'user@domain' says to type the part before the @; a login that works is saved as typed", async () => {
+  // are a named login form; a login that works is handed to the browser's password manager as typed.
+  it("M-3563: a named login form; refusal is generic and successful input is offered to the browser as typed", async () => {
     let tries = 0;
     hubApi({
       "GET /hub/v1/session": () => [200, { signedIn: false, hub: { name: "Team Hub" } }],
@@ -318,20 +317,49 @@ describe("the Hub workspace's pages (S3b: the real client over /hub/v1/*)", () =
       const [login, pw] = ["#hubLogin", "#hubPassword"].map((sel) => pg.root.querySelector(sel) as any);
       expect([login.getAttribute("name"), login.getAttribute("autocomplete"), pw.getAttribute("name"), pw.getAttribute("autocomplete")])
         .toEqual(["username", "username", "password", "current-password"]);
-      // This Hub signs in by sAMAccountName (the shell's mark): an account typed with "@" is told what to type.
-      pg.document.body.setAttribute("data-hub-login", "no-at");
+      // The AD shell offers full-email sign-in; a refusal stays generic.
+      pg.document.body.setAttribute("data-hub-login", "email-or-account");
       input(pg, "#hubLogin", "alex@example.com"); input(pg, "#hubPassword", "pw"); await settle(5);
       fire(pg.root.querySelector(".hub-signin form")!, "submit");
       await until(() => pg.root.querySelector(".hub-signin [role=alert]"));
-      expect(pg.root.querySelector(".hub-signin [role=alert]")!.textContent).toBe("That account and password didn't work. Type only your account name, the part before the @ (for example alex), not your email address.");
+      expect(pg.root.querySelector(".hub-signin [role=alert]")!.textContent).toBe("That account and password didn't work.");
       expect(stored, "a refusal is never saved").toEqual([]);
       input(pg, "#hubLogin", " alex "); input(pg, "#hubPassword", "pw"); await settle(5);
       fire(pg.root.querySelector(".hub-signin form")!, "submit");
       await until(() => pg.root.querySelector(".hub-home"));
-      expect(stored).toEqual([{ id: "alex", password: "pw" }]);
+      expect(stored).toEqual([{ id: " alex ", password: "pw" }]);
     } finally {
       if (oldCred === undefined) delete nav.credentials; else Object.defineProperty(nav, "credentials", { configurable: true, value: oldCred });
       if (hadPC) g.PasswordCredential = oldPC; else delete g.PasswordCredential;
+    }
+  });
+  it("M-3795 DOM: submits browser-filled fields and removes the successful form with the exact typed credential", async () => {
+    const { calls } = hubApi({
+      "GET /hub/v1/session": () => [200, { signedIn: false, hub: { name: "Team Hub" } }],
+      "POST /hub/v1/session": () => [200, { ...SIGNED, login: "alex" }],
+      "GET /hub/v1/exposures": () => [200, { mine: [], askable: [] }],
+      "GET /hub/v1/rooms": () => [200, { rooms: [] }],
+    });
+    const pg = await mountTab("ask"); await until(() => pg.root.querySelector(".hub-signin form"));
+    const form = pg.root.querySelector(".hub-signin form") as any;
+    const login = form.querySelector("#hubLogin"), password = form.querySelector("#hubPassword");
+    expect(form.tagName.toLowerCase()).toBe("form");
+    expect([login.id, login.getAttribute("name"), login.getAttribute("autocomplete"), password.id, password.getAttribute("name"), password.getAttribute("autocomplete")])
+      .toEqual(["hubLogin", "username", "username", "hubPassword", "password", "current-password"]);
+    const oldPC = g.PasswordCredential, nav = g.navigator, oldCred = nav.credentials, stored: any[] = [];
+    g.PasswordCredential = class { constructor(o: any) { Object.assign(this, o); } };
+    Object.defineProperty(nav, "credentials", { configurable: true, value: { store: async (c: any) => { stored.push({ id: c.id, password: c.password, fieldLogin: login.value, fieldPassword: password.value, mounted: !!pg.root.querySelector(".hub-signin form") }); return c; } } });
+    try {
+      // Model a password manager filling native DOM values without framework input events.
+      login.value = " alex@example.test "; password.value = "pw";
+      fire(form, "submit"); await until(() => pg.root.querySelector(".hub-home"));
+      expect(calls.filter(x => x.method === "POST").map(x => x.body)).toEqual([{ login: "alex@example.test", password: "pw" }]);
+      expect(stored).toEqual([{ id: " alex@example.test ", password: "pw", fieldLogin: " alex@example.test ", fieldPassword: "pw", mounted: true }]);
+      expect(pg.root.querySelector(".hub-signin form")).toBeNull();
+      expect(pg.root.querySelector("#hubLogin")).toBeNull(); expect(pg.root.querySelector("#hubPassword")).toBeNull();
+    } finally {
+      if (oldPC === undefined) delete g.PasswordCredential; else g.PasswordCredential = oldPC;
+      if (oldCred === undefined) delete nav.credentials; else Object.defineProperty(nav, "credentials", { configurable: true, value: oldCred });
     }
   });
   // #4386 review: a Hub may sign in by an account that holds an "@" (userPrincipalName, mail): no mark, no such advice.
@@ -348,7 +376,7 @@ describe("the Hub workspace's pages (S3b: the real client over /hub/v1/*)", () =
     await until(() => pg.root.querySelector(".hub-signin [role=alert]"));
     expect(pg.root.querySelector(".hub-signin [role=alert]")!.textContent).toBe("That account and password didn't work.");
     // The lead says what is true now: the Hub keeps nothing; the browser may offer to save.
-    expect(pg.root.querySelector(".hub-signin-lead")!.textContent).toBe("Use your company account. The Hub checks your password with the directory and never keeps it; your browser may offer to save it for you.");
+    expect(pg.root.querySelector(".hub-signin-lead")!.textContent).toBe("Use your organization account. The Hub checks your password with the directory and never keeps it; your browser may offer to save it for you.");
   });
   it("M-3563: no Credential Management API (Firefox, Safari): signing in works as before, nothing thrown", async () => {
     expect(() => hubPanel.rememberLogin("alex", "pw")).not.toThrow();
@@ -387,7 +415,7 @@ describe("the Hub workspace's pages (S3b: the real client over /hub/v1/*)", () =
     (pg.root.querySelector("#sendBtn") as any).click();
     await until(() => pg.root.querySelector(".msg.user .tick"));
     expect(pg.root.querySelector(".msg.user .body")!.textContent).toContain("Q3?");
-    expect(pg.root.querySelector(".msg.user .tick")!.getAttribute("aria-label")).toBe("Waiting for the owner's fleet");
+    expect(pg.root.querySelector(".msg.user .tick")!.getAttribute("aria-label")).toBe("Sent");
     const ask = calls.find((x) => x.method === "POST" && x.path === `/hub/v1/rooms/${R1}/messages`)!;
     expect(ask.body.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
     expect(ask.body.text).toBe("Q3?");
@@ -413,7 +441,7 @@ describe("the Hub workspace's pages (S3b: the real client over /hub/v1/*)", () =
     expect(pg.root.querySelector(".hub-pairings .hub-fp-groups")!.textContent!.split(" ")).toHaveLength(8);
     await pg.mount(h(hubPanel.HubPanel, { route: { panel: "hub", tab: "admin" }, navKey: "hub:admin|1|en" }));
     await until(() => pg.root.querySelector(".hub-empty"));
-    expect(pg.root.querySelector(".hub-empty")!.textContent).toContain("Only the Hub administrator");
+    expect(pg.document.querySelector(".hub-empty")!.textContent).toContain("Only Hub administrators");
     expect(calls.some((x) => x.path.startsWith("/hub/v1/admin/"))).toBe(false);
   });
 

@@ -1,0 +1,813 @@
+// The Test Room (scene actions v1): the person's own H5 scene runs in the preview origin's sandboxed /scene frame, and
+// the agents act in it through the server's scene session. The page does three things, none of them the scene's:
+// - it checks every message the scene sends (parseSceneMessage) and forwards only what the protocol allows, each
+//   within its allowance (rateLimiter, stateSender);
+// - it draws the dialogue itself, outside the frame: who is in the room, the transcript (createTalk, the same chat
+//   the Office reads), the composer, the host lines, the "read" chips and the activity chips with their host Cancel;
+// - it sends an interaction only on a real user activation (gestureGate), so a scene cannot talk to an agent by itself.
+// The scene never receives a message text, a reply, or any API. Pure helpers are exported for the tests.
+import { html, useEffect, useMemo, useRef, useState } from "/assets/app-html.js";
+import { register, t } from "/assets/app-i18n.js";
+import { appStore, guestPage } from "/assets/app-store.js";
+import { assetUrl } from "/assets/asset-url.js";
+import { confirmDialog } from "/assets/ui-confirm.js";
+import { safeMode } from "/assets/owner-css.js";
+import "/assets/preview.js";
+import { buildOrgView } from "./fleet-org.js";
+import { createTalk } from "./fleet-office-talk.js";
+
+register("testroom", {
+  en: {
+    name: "Test Room", intro: "Run one of your scenes with your agents in it. The agents can act in the scene, and you talk to them here.",
+    scenes: "My scenes", none: "No scenes yet. Upload one below.", pick: "Pick a scene", run: "Run", stop: "Stop",
+    del: "Delete scene", delConfirm: "Delete the scene “{0}”? Its saved state goes with it.", sha: "Version {0}",
+    actions: "Scene actions", actionsHint: "Off: the agents cannot act in this scene.", packSet: "Skin pack set", packNone: "None (automatic)",
+    upload: "Upload a scene", sceneName: "Name", sceneFile: "Scene file (.html)", manifestFile: "Manifest (.json)", uploadBtn: "Upload", uploading: "Uploading…",
+    noAgents: "No agent can join yet. Turn on the agent’s Test Room switch in its settings (dashboard).",
+    who: "Who is in the room", inRoom: "{0} in the room", startFirst: "Run the scene to talk to them here.",
+    needName: "Give the scene a name.", needFiles: "Choose the scene file and the manifest.", badManifest: "The manifest file is not valid JSON.",
+    setsTitle: "Pack sets", setsHint: "A set is one shared pack plus per-student packs, each pinned to its current version.",
+    setName: "Set name", sharedPack: "Shared pack", studentPacks: "Per-student packs", createSet: "Create set", noSets: "No pack sets yet.",
+    noPacks: "No skin packs yet.", delSet: "Delete set", setOk: "OK", setBroken: "Problem: {0}", needShared: "Choose a shared pack.", needSetName: "Give the set a name.",
+    acts: "Running now", dialogue: "Dialogue", pickAgent: "Choose who to talk to", you: "You", gestureLine: "(You did “{0}” to {1}.)", readChip: "Read the scene’s state",
+    activityChip: "{0}: {1} · {2} left", cancel: "Cancel", resetSaved: "Reset saved state",
+    resetConfirm: "Reset the saved state of this scene for everyone? Open scenes start again from the beginning.", resetDone: "The saved state was reset.",
+    composer: "Say something to {0}…", send: "Send", notes: "Notes", dismiss: "Dismiss",
+    running: "Running", starting: "Starting the scene…", ended: "The scene session ended.", stopped: "Stopped.",
+    startupTimeout: "The scene did not say it was ready within 10 seconds.", lost: "The connection to the scene was lost.",
+    sceneError: "The scene reported: {0}", failed: "Could not do that ({0}).", previewOff: "Previews are not available here.",
+    err_scene_manifest: "The manifest does not match the format.", err_scene_name: "The name is not valid.", err_scene_empty: "The scene file is empty.",
+    err_too_large: "That file is too large.", err_test_room_person_only: "Only the person can use the Test Room.",
+    err_boot: "The preview service restarted. Reload this page.", err_gesture: "Click in the scene first, then try again.",
+    err_rate_limited: "Too many at once. Wait a moment.", err_unavailable: "That is not available.", err_network: "The server did not answer.",
+    err_scene_session: "That scene session is gone.", err_forbidden: "Only an admin can do that.",
+    err_interaction: "The agent cannot take that interaction.", err_session_ended: "The scene session ended.",
+  },
+  "zh-TW": {
+    name: "測試間", intro: "讓你的 Agent 進到你的場景裡。Agent 可以在場景中行動，你在這裡跟他們說話。",
+    scenes: "我的場景", none: "還沒有場景，請在下方上傳。", pick: "選一個場景", run: "開始", stop: "停止",
+    del: "刪除場景", delConfirm: "刪除場景「{0}」？它儲存的狀態也會一起刪除。", sha: "版本 {0}",
+    actions: "場景行動", actionsHint: "關閉時，Agent 不能在這個場景裡行動。", packSet: "外觀包組合", packNone: "不指定（自動）",
+    upload: "上傳場景", sceneName: "名稱", sceneFile: "場景檔（.html）", manifestFile: "清單檔（.json）", uploadBtn: "上傳", uploading: "上傳中…",
+    noAgents: "還沒有 Agent 可以加入。請到該 Agent 的設定（儀表板）打開「測試間」開關。",
+    who: "誰在房間裡", inRoom: "房間裡有 {0} 位", startFirst: "開始場景後，就能在這裡跟他們說話。",
+    needName: "請替場景取個名字。", needFiles: "請選擇場景檔和清單檔。", badManifest: "清單檔不是有效的 JSON。",
+    setsTitle: "外觀包組合", setsHint: "組合是一個共用外觀包，加上每位學生的外觀包，每個都固定在目前的版本。",
+    setName: "組合名稱", sharedPack: "共用外觀包", studentPacks: "每位學生的外觀包", createSet: "建立組合", noSets: "還沒有組合。",
+    noPacks: "還沒有外觀包。", delSet: "刪除組合", setOk: "正常", setBroken: "有問題：{0}", needShared: "請選擇共用外觀包。", needSetName: "請替組合取個名字。",
+    acts: "進行中", dialogue: "對話", pickAgent: "選擇要對話的 Agent", you: "你", gestureLine: "（你對{1}做了「{0}」）", readChip: "讀取場景的狀態",
+    activityChip: "{0}：{1} · 剩 {2}", cancel: "取消", resetSaved: "重設已儲存的狀態",
+    resetConfirm: "要重設這個場景大家已儲存的狀態嗎？開著的場景會從頭開始。", resetDone: "已重設儲存的狀態。",
+    composer: "對 {0} 說…", send: "送出", notes: "註記", dismiss: "關閉",
+    running: "執行中", starting: "場景啟動中…", ended: "場景已結束。", stopped: "已停止。",
+    startupTimeout: "場景 10 秒內沒有回報已準備好。", lost: "和場景的連線中斷了。",
+    sceneError: "場景回報：{0}", failed: "沒辦到（{0}）。", previewOff: "這裡無法使用預覽。",
+    err_scene_manifest: "清單格式不符。", err_scene_name: "名稱不合法。", err_scene_empty: "場景檔是空的。",
+    err_too_large: "檔案太大。", err_test_room_person_only: "只有本人可以使用測試間。",
+    err_boot: "預覽服務已重新啟動，請重新整理這個頁面。", err_gesture: "請先在場景裡點一下，再試一次。",
+    err_rate_limited: "太頻繁了，請稍候。", err_unavailable: "無法使用。", err_network: "伺服器沒有回應。",
+    err_scene_session: "這個場景已經結束。", err_forbidden: "只有管理員可以這樣做。",
+    err_interaction: "這個 Agent 不能接受這個互動。", err_session_ended: "場景已結束。",
+  },
+});
+const tr = (k, ...v) => t(`testroom.${k}`, ...v);
+const JSON_HEADERS = { "Content-Type": "application/json" };
+const STARTUP_MS = 10_000;
+const ASSET_MAX_BYTES = 4 * 1024 * 1024;
+const STATE_MAX_BYTES = 4096;
+const NAME_MAX = 128;
+const ID_RE = /^[a-z0-9_-]{1,40}$/;
+const SESSION_RE = /^[A-Za-z0-9_-]{8,80}$/;
+const ERROR_CODES = ["scene_manifest", "scene_name", "scene_empty", "test_room_person_only", "boot", "gesture", "rate_limited", "unavailable", "network", "scene_session", "forbidden", "interaction", "session_ended"];
+
+// ── Pure helpers (exported for tests) ──
+
+export const testRoomName = () => tr("name");
+
+/** The Test Room is offered on the dashboard only: not to a guest, not on a share link (/o/…), not in ?safe=1. */
+export function testRoomShown() {
+  try {
+    if (guestPage() || safeMode()) return false;
+    return !(globalThis.location && String(globalThis.location.pathname).startsWith("/o/"));
+  } catch { return false; }
+}
+
+export const isPlainObject = (v) => {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+};
+const str = (v, max) => typeof v === "string" && v.length > 0 && v.length <= max;
+const bounded = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
+
+/** The size of a value as JSON, or Infinity when it cannot be one (a cycle, a bigint): such a value is refused. */
+function jsonSize(v) {
+  try { return JSON.stringify(v).length; } catch { return Infinity; }
+}
+
+const SCENE_MESSAGES = {
+  state: ["data"], "activity.done": ["agent"], interact: ["agent", "id"], "asset.get": ["req", "name"], "talk.open": ["agent"], error: ["message"],
+};
+
+/**
+ * One message from the scene, checked: a plain object with v 1, a known type and exactly its fields, each bounded.
+ * Returns the checked message, or null (dropped silently). Membership (who is in the room, which interactions the
+ * manifest declares) is the view's to check.
+ */
+export function parseSceneMessage(d) {
+  if (!isPlainObject(d) || d.v !== 1 || typeof d.type !== "string" || !Object.hasOwn(SCENE_MESSAGES, d.type)) return null;
+  const allowed = SCENE_MESSAGES[d.type];
+  if (Object.keys(d).some((k) => k !== "v" && k !== "type" && !allowed.includes(k))) return null;
+  switch (d.type) {
+    case "state": return isPlainObject(d.data) && jsonSize(d.data) <= STATE_MAX_BYTES ? { type: "state", data: d.data } : null;
+    case "activity.done": return str(d.agent, NAME_MAX) ? { type: "activity.done", agent: d.agent } : null;
+    case "interact": return str(d.agent, NAME_MAX) && typeof d.id === "string" && ID_RE.test(d.id) ? { type: "interact", agent: d.agent, id: d.id } : null;
+    case "asset.get": return typeof d.req === "string" && d.req.length <= 64 && str(d.name, 200) ? { type: "asset.get", req: d.req, name: d.name } : null;
+    case "talk.open": return str(d.agent, NAME_MAX) ? { type: "talk.open", agent: d.agent } : null;
+    case "error": return typeof d.message === "string" ? { type: "error", message: d.message.slice(0, 300) } : null;
+    default: return null;
+  }
+}
+
+/**
+ * The gesture gate for in-scene interactions. offer() is true only when the page saw a real user activation (the
+ * activation is on, the page is visible and focused) and no interaction has used this activation yet. poll() (the view
+ * calls it on a short timer) sees the activation end, which is what lets the next click count. env: { navigator, document }.
+ */
+export function gestureGate(env) {
+  let spent = false;
+  const active = () => env.navigator?.userActivation?.isActive === true;
+  const visible = () => env.document?.visibilityState === "visible" && env.document.hasFocus?.() === true;
+  return {
+    offer() {
+      if (!active()) { spent = false; return false; }
+      if (spent || !visible()) return false;
+      spent = true;
+      return true;
+    },
+    poll() { if (!active()) spent = false; },
+  };
+}
+
+/** Scene state for the session, at most one send per `gapMs`, the latest value wins (the scene may send often). */
+export function stateSender({ send, gapMs = 500, now = () => Date.now(), later = (fn, ms) => setTimeout(fn, ms), cancel = (h) => clearTimeout(h) }) {
+  let latest = null, has = false, last = -Infinity, timer = null;
+  const flush = () => {
+    timer = null;
+    if (!has) return;
+    const data = latest;
+    has = false; latest = null; last = now();
+    send(data);
+  };
+  return {
+    offer(data) {
+      latest = data; has = true;
+      if (timer === null) timer = later(flush, Math.max(0, last + gapMs - now()));
+    },
+    close() { if (timer !== null) cancel(timer); timer = null; has = false; latest = null; },
+  };
+}
+
+/** A sliding allowance: at most `max` calls in any `windowMs`; each call answers true when it is within it. */
+export function rateLimiter(max, windowMs, now = () => Date.now()) {
+  const seen = [];
+  return () => {
+    const at = now();
+    while (seen.length && at - seen[0] >= windowMs) seen.shift();
+    if (seen.length >= max) return false;
+    seen.push(at);
+    return true;
+  };
+}
+
+/** Seconds as m:ss. */
+export function formatRemaining(seconds) {
+  const s = Math.max(0, Math.floor(Number(seconds) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/** The agents the server says may join a Test Room: { name, display }. Anything malformed is dropped. */
+export function agentsOf(v) {
+  if (!Array.isArray(v)) return [];
+  return v.filter((a) => isPlainObject(a) && str(a.name, NAME_MAX))
+    .slice(0, 500)
+    .map((a) => ({ name: a.name, display: str(a.display_name, NAME_MAX) ? a.display_name : a.name }));
+}
+
+/** A pack set's members: the shared pack first, then each student pack once, every one pinned at its sha. Null without a shared pack. */
+export function packSetMembers(shared, students) {
+  if (!shared || typeof shared.id !== "string") return null;
+  const seen = new Set([shared.id]);
+  const out = [{ pack: shared.id, sha: shared.sha }];
+  for (const p of students) {
+    if (p && typeof p.id === "string" && !seen.has(p.id)) { seen.add(p.id); out.push({ pack: p.id, sha: p.sha }); }
+  }
+  return out;
+}
+
+/** The text for a failed request: the server's code in words, else its message, else the status. */
+export function errorTextOf(d, status = 0) {
+  if (status === 413) return tr("err_too_large");
+  const code = isPlainObject(d) && typeof d.error === "string" ? d.error : "";
+  if (ERROR_CODES.includes(code)) return tr(`err_${code}`);
+  const msg = isPlainObject(d) ? (typeof d.message === "string" ? d.message : typeof d.detail === "string" ? d.detail : "") : "";
+  return msg ? msg.slice(0, 300) : tr("failed", status || code || "?");
+}
+
+export function randomHex(bytes) {
+  return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** The preview's address for the Test Room: { origin, bootId } as the server gave it, else null. */
+export function previewOf(v) {
+  return isPlainObject(v) && typeof v.bootId === "string" && typeof v.origin === "string" ? { origin: v.origin, bootId: v.bootId } : null;
+}
+
+async function api(path, init = {}) {
+  try {
+    const r = await fetch(path, { credentials: "same-origin", ...init, headers: { ...(init.body ? JSON_HEADERS : {}), ...(init.headers || {}) } });
+    const data = await r.json().catch(() => ({}));
+    return { ok: r.ok, status: r.status, data };
+  } catch {
+    return { ok: false, status: 0, data: { error: "network" } };
+  }
+}
+
+// ── The run: one scene session, from the frame's "ready" to the close ──
+
+/**
+ * Runs one scene. deps: { scene (id, name, html, manifest, persists), members ([{id, name, state}]), preview (AgendPreview:
+ * mountScene, availability), fetch, mount(frame) (puts the frame on the page), emit(event), gate }. The session is opened
+ * with the boot id the frame's own "ready" message carries.
+ * Events for the view: status, session, line, read, notice, activity, activity.end, talk.open, reset.
+ * Returns { stop(), cancel(agent), session() }.
+ */
+export function createRun({ scene, members, preview, fetch: f, mount, emit, gate, now = () => Date.now() }) {
+  const roomIds = new Set(members.map((m) => m.id));
+  const interactionIds = new Set((scene.manifest?.interactions || []).map((x) => x.id));
+  const frame = preview.mountScene(globalThis.document);
+  const abort = new AbortController();
+  const timers = { startup: 0, gate: 0, pause: 0 };
+  const allowTalk = rateLimiter(1, 1000, now), allowAsset = rateLimiter(60, 1000, now);
+  const sendState = stateSender({ send: (data) => { if (session) void sessionPost("state", { data }).catch(() => {}); } });
+  let session = "", port = null, ready = false, stopped = false, cursor = 0, failures = 0;
+
+  const sessionPost = (path, body, headers = {}) => f(`/ui/scene-sessions/${session}/${path}`, {
+    method: "POST", credentials: "same-origin", signal: abort.signal, headers: { ...JSON_HEADERS, ...headers }, body: JSON.stringify(body),
+  });
+  const post = (msg, transfer = []) => {
+    if (!port) return;
+    try { port.postMessage({ v: 1, ...msg }, transfer); } catch { /* the scene is gone */ }
+  };
+  const pause = (ms) => new Promise((resolve) => { timers.pause = setTimeout(resolve, ms); });
+  const safe = (v, max) => bounded(v, max);
+
+  function teardown() {
+    stopped = true;
+    clearTimeout(timers.startup); clearInterval(timers.gate); clearTimeout(timers.pause);
+    sendState.close();
+    globalThis.removeEventListener?.("message", onWin);
+    globalThis.removeEventListener?.("pagehide", onHide);
+    try { port?.close(); } catch { /* closed */ }
+    port = null;
+    abort.abort();
+    frame.remove();
+  }
+  function finish(kind, note = "") {
+    if (stopped) return;
+    const sid = session;
+    session = "";
+    teardown();
+    if (sid && kind !== "ended") {
+      void f(`/ui/scene-sessions/${sid}/close`, { method: "POST", credentials: "same-origin", headers: JSON_HEADERS, body: "{}" }).catch(() => {});
+    }
+    emit({ type: "status", status: kind, note });
+  }
+  /** The tab is going away: the close is sent as a beacon (no headers, so the server ends the session on its own clock too). */
+  function onHide() {
+    if (stopped || !session) return;
+    const sid = session;
+    session = "";
+    teardown();
+    try { globalThis.navigator?.sendBeacon?.(`/ui/scene-sessions/${sid}/close`, new Blob(["{}"], { type: "application/json" })); } catch { /* none */ }
+  }
+
+  async function openSession(boot) {
+    let r, d;
+    try {
+      r = await f("/ui/scene-sessions", { method: "POST", credentials: "same-origin", signal: abort.signal, headers: JSON_HEADERS, body: JSON.stringify({ scene: scene.id, boot }) });
+      d = await r.json().catch(() => ({}));
+    } catch { if (!stopped) finish("failed", tr("err_network")); return; }
+    if (stopped) return;
+    if (!r.ok || !isPlainObject(d) || typeof d.session !== "string" || !SESSION_RE.test(d.session)) { finish("failed", errorTextOf(d, r.status)); return; }
+    session = d.session;
+    emit({ type: "session", session });
+    handOff(d.saved);
+    void poll();
+  }
+
+  /** The scene gets its html and one port; the first thing on the port is init. */
+  function handOff(saved) {
+    const chan = new MessageChannel();
+    port = chan.port1;
+    port.onmessage = (e) => onScene(e.data);
+    frame.contentWindow.postMessage({ v: 1, type: "scene", ch: randomHex(16), html: scene.html }, "*", [chan.port2]);
+    post({
+      type: "init", scene: { id: scene.id, name: scene.name },
+      members: members.map((m) => ({ id: m.id, name: m.name, state: m.state })), manifest: scene.manifest, saved: saved ?? null,
+    });
+    emit({ type: "status", status: "running", note: "" });
+  }
+
+  async function poll() {
+    while (!stopped && session) {
+      let r;
+      try {
+        r = await f(`/ui/scene-sessions/${session}/events?after=${cursor}`, { credentials: "same-origin", signal: abort.signal });
+      } catch {
+        if (stopped) return;
+        if (++failures > 5) { finish("failed", tr("lost")); return; }
+        await pause(1000);
+        continue;
+      }
+      if (stopped) return;
+      if (r.status === 410) { finish("ended", tr("ended")); return; }
+      if (!r.ok) {
+        if (++failures > 5) { finish("failed", errorTextOf({}, r.status)); return; }
+        await pause(1000);
+        continue;
+      }
+      failures = 0;
+      const d = await r.json().catch(() => null);
+      if (!isPlainObject(d) || !Array.isArray(d.events)) { await pause(1000); continue; }
+      if (Number.isSafeInteger(d.next) && d.next > cursor) cursor = d.next;
+      for (const ev of d.events) handleEvent(ev);
+    }
+  }
+
+  /** What the server says happened, forwarded to the scene in the protocol's shape (the label stays with the page). */
+  function handleEvent(ev) {
+    if (!isPlainObject(ev)) return;
+    const agent = typeof ev.agent === "string" ? ev.agent : "";
+    const inRoom = roomIds.has(agent);
+    switch (ev.type) {
+      case "act":
+        if (!inRoom || typeof ev.action !== "string") return;
+        post({ type: "act", agent, action: ev.action, args: isPlainObject(ev.args) ? ev.args : {} });
+        if (isPlainObject(ev.activity)) {
+          emit({ type: "activity", agent, action: ev.action, label: safe(ev.label, 60), remaining: Number(ev.activity.remaining_s) || 0, at: now() });
+        }
+        return;
+      case "activity.end":
+        if (!inRoom || typeof ev.action !== "string") return;
+        post({ type: "activity.end", agent, action: ev.action, reason: safe(ev.reason, 20) });
+        emit({ type: "activity.end", agent, action: ev.action });
+        return;
+      case "read":
+        if (inRoom) emit({ type: "read", agent, text: safe(ev.text, 20000) });
+        return;
+      case "line":   // the host's own line for an interaction: the declared label, worded here in the page's language
+        if (inRoom && typeof ev.gesture === "string") emit({ type: "line", agent, gesture: safe(ev.gesture, 80), messageId: typeof ev.messageId === "string" ? safe(ev.messageId, 80) : "" });
+        return;
+      case "state.reset":
+        post({ type: "state.reset" });
+        emit({ type: "reset" });
+        return;
+      default:
+    }
+  }
+
+  /** What the scene asks, each request checked (parseSceneMessage) and within its membership and allowance. */
+  function onScene(d) {
+    const m = parseSceneMessage(d);
+    if (!m || stopped) return;
+    switch (m.type) {
+      case "state": sendState.offer(m.data); return;
+      case "activity.done":
+        if (roomIds.has(m.agent)) void sessionPost("activity", { agent: m.agent, end: "done" }).catch(() => {});
+        return;
+      case "interact": void interact(m); return;
+      case "asset.get": void asset(m); return;
+      case "talk.open":
+        if (roomIds.has(m.agent) && allowTalk()) emit({ type: "talk.open", agent: m.agent });
+        return;
+      case "error": emit({ type: "notice", text: tr("sceneError", m.message) }); return;
+      default:
+    }
+  }
+
+  /**
+   * A click in the scene: only with the person's own activation, once per activation (the gate). It goes through the
+   * chat's send as an interaction (no text); the reply is a host line. A 410 means the session is over.
+   */
+  async function interact(m) {
+    if (!roomIds.has(m.agent) || !interactionIds.has(m.id) || !gate.offer()) return;
+    try {
+      const r = await f("/ui/send", {
+        method: "POST", credentials: "same-origin", signal: abort.signal,
+        headers: { ...JSON_HEADERS, "X-Agend-Scene-Gesture": "1" },
+        body: JSON.stringify({ instance: m.agent, message: "", clientId: randomHex(16), scene: { session, interaction: m.id } }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (stopped) return;
+      if (r.ok && d.sent === true) {
+        return;   // the host line arrives as the session's "line" event, once
+      }
+      if (r.status === 410) { finish("ended", tr("ended")); return; }
+      emit({ type: "notice", text: errorTextOf(d, r.status) });
+    } catch { if (!stopped) emit({ type: "notice", text: errorTextOf({}, 0) }); }
+  }
+
+  /** A picture the scene asks for: the scene's own asset (never another scene's), or a plain "unavailable". */
+  async function asset(m) {
+    if (!allowAsset()) { post({ type: "asset", req: m.req, ok: false, error: "unavailable" }); return; }
+    try {
+      const r = await f(`/ui/scenes/${scene.id}/asset?name=${encodeURIComponent(m.name)}`, { credentials: "same-origin", signal: abort.signal });
+      const buf = r.ok ? await r.arrayBuffer() : null;
+      if (buf && buf.byteLength <= ASSET_MAX_BYTES) {
+        post({ type: "asset", req: m.req, ok: true, mime: r.headers.get("content-type") || "application/octet-stream", data: buf }, [buf]);
+      } else {
+        post({ type: "asset", req: m.req, ok: false, error: "unavailable" });
+      }
+    } catch { if (!stopped) post({ type: "asset", req: m.req, ok: false, error: "unavailable" }); }
+  }
+
+  const onWin = (e) => {
+    if (ready || stopped || !frame.contentWindow || e.source !== frame.contentWindow || e.origin !== "null") return;
+    const d = e.data;
+    if (!isPlainObject(d) || d.v !== 1 || d.type !== "ready" || d.ch !== null || typeof d.boot !== "string") return;
+    ready = true;
+    clearTimeout(timers.startup);
+    void openSession(d.boot);
+  };
+
+  mount(frame);
+  globalThis.addEventListener?.("message", onWin);
+  globalThis.addEventListener?.("pagehide", onHide);
+  timers.startup = setTimeout(() => { if (!ready) finish("failed", tr("startupTimeout")); }, STARTUP_MS);
+  timers.gate = setInterval(() => gate.poll(), 200);
+  emit({ type: "status", status: "starting", note: "" });
+
+  return {
+    stop: () => finish("stopped", tr("stopped")),
+    /** The host's own Cancel on an activity chip. */
+    cancel: (agent) => { if (session && roomIds.has(agent)) void sessionPost("activity", { agent, end: "cancel" }).catch(() => {}); },
+    session: () => session,
+  };
+}
+
+// ── The view ──
+
+const NAME_OF = (members, id) => { const m = members.find((x) => x.id === id); return m ? m.name : id; };
+
+/**
+ * One dialogue row list for an agent: its messages, with the host's lines and chips after the message they follow. An
+ * interaction's line (`of`: the web message id the agent was given) takes that message's place: the person sees the
+ * narration in their language, never the sentence written for the agent.
+ */
+// The sentence web-api.ts writes for the agent when the person makes a gesture. A copy that comes back from the chat's
+// history (after a reload) has no "line" event of this page to stand in for it, so it is drawn as the same narration.
+const AGENT_GESTURE = /^\(In the Test Room, the person did "([^"\n]{1,80})" to you\.\)$/;
+
+export function transcriptRows(agent, msgs, log, narrate) {
+  const after = new Map(), tail = [], instead = new Map();
+  const keys = new Set(msgs.map((m) => m.key));
+  const sent = new Set(msgs.filter((m) => m.role === "user" && m.messageId).map((m) => m.messageId));
+  for (const it of log) {
+    if (it.agent !== agent) continue;
+    if (it.of && sent.has(it.of)) instead.set(it.of, [...(instead.get(it.of) || []), it]);
+    else if (it.anchor && keys.has(it.anchor)) after.set(it.anchor, [...(after.get(it.anchor) || []), it]);
+    else tail.push(it);
+  }
+  const rows = [];
+  for (const m of msgs) {
+    const own = m.role === "user" && m.messageId ? instead.get(m.messageId) : undefined;
+    const told = !own && narrate && m.role === "user" && typeof m.text === "string" ? AGENT_GESTURE.exec(m.text) : null;
+    if (own) for (const it of own) rows.push({ kind: "log", it });
+    else if (told) rows.push({ kind: "log", it: { kind: "line", agent, text: narrate(told[1]) } });
+    else rows.push({ kind: "msg", m });
+    for (const it of after.get(m.key) || []) rows.push({ kind: "log", it });
+  }
+  for (const it of tail) rows.push({ kind: "log", it });
+  return rows;
+}
+
+function ErrorList({ notes, onDismiss }) {
+  if (!notes.length) return null;
+  return html`<ul class="tr-notes" aria-label=${tr("notes")}>${notes.map((n) => html`<li key=${n.key}>
+    <span>${n.text}</span> <button type="button" class="btn btn-sm btn-ghost" onClick=${() => onDismiss(n.key)}>${tr("dismiss")}</button></li>`)}</ul>`;
+}
+
+function SceneRow({ sc, on, pick }) {
+  return html`<li><button type="button" class=${`tr-scene${on ? " on" : ""}`} aria-pressed=${on ? "true" : "false"} onClick=${() => pick(sc.id)}>
+    <strong>${sc.name}</strong>
+    <span class="tr-meta">${tr("sha", String(sc.sha256 || "").slice(0, 12))}${sc.actions ? ` · ${tr("actions")}` : ""}${sc.persists ? ` · ${tr("resetSaved")}` : ""}</span>
+  </button></li>`;
+}
+
+function SceneSettings({ sc, packSets, busy, onActions, onPackSet, onDelete }) {
+  return html`<div class="tr-settings">
+    <label class="check"><input type="checkbox" checked=${sc.actions === true} disabled=${busy} onChange=${(e) => onActions(e.target.checked)} /> ${tr("actions")}</label>
+    <p class="tr-hint">${tr("actionsHint")}</p>
+    <label class="field"><span>${tr("packSet")}</span>
+      <select value=${sc.packSet || ""} disabled=${busy} onChange=${(e) => onPackSet(e.target.value || null)}>
+        <option value="">${tr("packNone")}</option>
+        ${packSets.map((p) => html`<option key=${p.id} value=${p.id}>${p.name}</option>`)}
+      </select></label>
+    <button type="button" class="btn btn-danger btn-sm" disabled=${busy} onClick=${onDelete}>${tr("del")}</button>
+  </div>`;
+}
+
+function UploadForm({ busy, onUpload }) {
+  const name = useRef(null), file = useRef(null), manifest = useRef(null);
+  const submit = (e) => {
+    e.preventDefault();
+    onUpload({ name: name.current.value, html: file.current.files?.[0] || null, manifest: manifest.current.files?.[0] || null });
+  };
+  return html`<form class="tr-upload" onSubmit=${submit}>
+    <h3>${tr("upload")}</h3>
+    <label class="field"><span>${tr("sceneName")}</span><input type="text" ref=${name} maxlength="80" required /></label>
+    <label class="field"><span>${tr("sceneFile")}</span><input type="file" ref=${file} accept=".html,text/html" required /></label>
+    <label class="field"><span>${tr("manifestFile")}</span><input type="file" ref=${manifest} accept=".json,application/json" required /></label>
+    <button type="submit" class="btn btn-primary" disabled=${busy}>${busy ? tr("uploading") : tr("uploadBtn")}</button>
+  </form>`;
+}
+
+function PackSets({ packs, sets, onCreate, onDelete }) {
+  const [name, setName] = useState(""), [shared, setShared] = useState(""), [students, setStudents] = useState([]);
+  const toggle = (id) => setStudents((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
+  const submit = (e) => {
+    e.preventDefault();
+    onCreate(name.trim(), shared, students);
+  };
+  return html`<section class="card tr-sets" aria-label=${tr("setsTitle")}>
+    <div class="s-group-head"><h3>${tr("setsTitle")}</h3></div>
+    <p class="tr-hint">${tr("setsHint")}</p>
+    ${sets.length ? html`<ul class="tr-set-list">${sets.map((s) => html`<li key=${s.id}>
+      <strong>${s.name}</strong> <span class=${`tr-meta${s.ok ? "" : " bad"}`}>${s.ok ? tr("setOk") : tr("setBroken", s.problem || "?")}</span>
+      <button type="button" class="btn btn-danger btn-sm" onClick=${() => onDelete(s)}>${tr("delSet")}</button></li>`)}</ul>`
+      : html`<p class="tr-hint">${tr("noSets")}</p>`}
+    ${packs.length ? html`<form class="tr-set-form" onSubmit=${submit}>
+      <label class="field"><span>${tr("setName")}</span><input type="text" value=${name} maxlength="80" onInput=${(e) => setName(e.target.value)} /></label>
+      <label class="field"><span>${tr("sharedPack")}</span>
+        <select value=${shared} onChange=${(e) => setShared(e.target.value)}>
+          <option value="">—</option>${packs.map((p) => html`<option key=${p.id} value=${p.id}>${p.name}</option>`)}
+        </select></label>
+      <fieldset class="tr-students"><legend>${tr("studentPacks")}</legend>
+        ${packs.filter((p) => p.id !== shared).map((p) => html`<label key=${p.id} class="check"><input type="checkbox" checked=${students.includes(p.id)} onChange=${() => toggle(p.id)} /> ${p.name}</label>`)}
+      </fieldset>
+      <button type="submit" class="btn btn-primary btn-sm">${tr("createSet")}</button>
+    </form>` : html`<p class="tr-hint">${tr("noPacks")}</p>`}
+  </section>`;
+}
+
+function Stage({ sc, room, agents, status, acts, now, holder, canRun, onRun, onStop, onToggleAgent, onCancel, onReset, members }) {
+  const running = status.kind === "running", busy = status.kind === "starting" || running;
+  return html`<section class="card tr-stage" aria-label=${sc.name}>
+    <div class="tr-stage-head">
+      <strong>${sc.name}</strong>
+      <span class=${`tr-status st-${status.kind}`} role="status">${status.kind === "idle" ? "" : status.kind === "running" ? tr("running") : status.kind === "starting" ? tr("starting") : status.note || tr("stopped")}</span>
+      <div class="tr-actions">
+        ${busy ? html`<button type="button" class="btn btn-sm" onClick=${onStop}>${tr("stop")}</button>`
+          : html`<button type="button" class="btn btn-primary btn-sm" disabled=${!canRun} onClick=${onRun}>${tr("run")}</button>`}
+        ${sc.persists ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${onReset}>${tr("resetSaved")}</button>` : null}
+      </div>
+    </div>
+    <fieldset class="tr-people" disabled=${busy}><legend>${tr("who")}</legend>
+      ${agents.length ? agents.map((a) => html`<label key=${a.name} class="check"><input type="checkbox" checked=${room.includes(a.name)} onChange=${() => onToggleAgent(a.name)} /> ${a.display}</label>`)
+        : html`<p class="tr-hint">${tr("noAgents")}</p>`}
+    </fieldset>
+    <div class="tr-frame" ref=${holder}></div>
+    ${acts.length ? html`<ul class="tr-acts" aria-label=${tr("acts")}>${acts.map((a) => html`<li key=${`${a.agent}|${a.action}`} class="tr-act">
+      <span>${tr("activityChip", NAME_OF(members, a.agent), a.label || a.action, formatRemaining(Math.max(0, a.remaining - (now - a.at) / 1000)))}</span>
+      <button type="button" class="btn btn-sm btn-ghost" onClick=${() => onCancel(a.agent)}>${tr("cancel")}</button></li>`)}</ul>` : null}
+  </section>`;
+}
+
+function Dialogue({ members, focus, setFocus, talk, log, canWrite, draft, setDraft, onSend }) {
+  const msgs = focus ? talk.thread(focus).msgs : [];
+  const rows = focus ? transcriptRows(focus, msgs, log, (g) => tr("gestureLine", g, NAME_OF(members, focus))) : [];
+  const onKey = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); onSend(); } };
+  return html`<section class="card tr-dialogue" aria-label=${tr("dialogue")}>
+    <div class="s-group-head"><h3>${tr("dialogue")}</h3></div>
+    ${members.length ? html`<div class="seg-inline tr-pick" role="group" aria-label=${tr("pickAgent")}>${members.map((m) => html`<button type="button" key=${m.id}
+      class=${`btn btn-sm${focus === m.id ? " btn-primary" : ""}`} aria-pressed=${focus === m.id ? "true" : "false"} onClick=${() => setFocus(m.id)}>${m.name}</button>`)}</div>`
+      : html`<p class="tr-hint">${tr("startFirst")}</p>`}
+    <div class="tr-log" role="log" aria-live="polite">${rows.map((r, i) => (r.kind === "msg"
+      ? html`<div key=${`m${i}`} class=${`tr-msg ${r.m.role === "user" ? "me" : "them"}${r.m.failed ? " failed" : ""}`}>
+          <span class="tr-who">${r.m.role === "user" ? tr("you") : NAME_OF(members, focus)}</span> <span class="tr-text">${r.m.text}</span></div>`
+      : r.it.kind === "line" ? html`<div key=${`l${i}`} class="tr-host" role="note">${r.it.text}</div>`
+      : r.it.kind === "read" ? html`<details key=${`r${i}`} class="tr-read"><summary>${tr("readChip")}</summary><pre>${r.it.text}</pre></details>`
+      : null))}</div>
+    <form class="tr-compose" onSubmit=${(e) => { e.preventDefault(); onSend(); }}>
+      <textarea rows="1" class="tr-input" value=${draft} disabled=${!focus || !canWrite} aria-label=${focus ? tr("composer", NAME_OF(members, focus)) : tr("pickAgent")}
+        placeholder=${focus ? tr("composer", NAME_OF(members, focus)) : tr("pickAgent")} onInput=${(e) => setDraft(e.target.value)} onKeyDown=${onKey}></textarea>
+      <button type="submit" class="btn btn-primary btn-sm" disabled=${!focus || !canWrite || !draft.trim()}>${tr("send")}</button>
+    </form>
+  </section>`;
+}
+
+/** The Test Room page: the scenes, the pack sets, the scene's run, and the dialogue with the agents in it. */
+export function TestRoomView({ org, app }) {
+  const [scenes, setScenes] = useState(null);
+  const [agents, setAgents] = useState([]);
+  const [packSets, setPackSets] = useState([]);
+  const [packs, setPacks] = useState([]);
+  const [sets, setSets] = useState([]);
+  const [preview, setPreview] = useState(null);
+  const [picked, setPicked] = useState("");
+  const [room, setRoom] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState({ kind: "idle", note: "" });
+  const [focus, setFocus] = useState("");
+  const [log, setLog] = useState([]);
+  const [acts, setActs] = useState([]);
+  const [notes, setNotes] = useState([]);
+  const [draft, setDraft] = useState("");
+  const [, bump] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
+  const runRef = useRef(null), holder = useRef(null), seq = useRef(0), sessionRef = useRef("");
+  const talk = useMemo(() => createTalk(), []);
+  const nodes = useMemo(() => {
+    const v = buildOrgView(org, app);
+    return [...v.top, ...v.teams.flatMap((tm) => tm.nodes), ...v.rest.nodes];
+  }, [org, app]);
+  const stateOf = (name) => { const n = nodes.find((x) => x.name === name); return n && typeof n.state === "string" ? n.state.slice(0, 16) : "idle"; };
+
+  const note = (text) => setNotes((list) => [...list, { key: `n${++seq.current}`, text }].slice(-20));
+  const dismiss = (key) => setNotes((list) => list.filter((n) => n.key !== key));
+  const addLog = (item) => setLog((list) => {
+    const msgs = item.agent ? talk.thread(item.agent).msgs : [];
+    const anchor = msgs.length ? msgs[msgs.length - 1].key : null;
+    return [...list, { ...item, key: `g${++seq.current}`, anchor }].slice(-200);
+  });
+
+  const load = async () => {
+    const [a, b, c] = await Promise.all([api("/ui/scenes"), api("/ui/office-skins"), api("/ui/office-pack-sets")]);
+    if (!a.ok) { setScenes([]); note(errorTextOf(a.data, a.status)); return; }
+    setScenes(Array.isArray(a.data.scenes) ? a.data.scenes : []);
+    setAgents(agentsOf(a.data.agents));
+    setPackSets(Array.isArray(a.data.packSets) ? a.data.packSets.filter((p) => isPlainObject(p) && typeof p.id === "string") : []);
+    setPreview(previewOf(a.data.preview));
+    if (b.ok && Array.isArray(b.data.packs)) setPacks(b.data.packs.filter((p) => isPlainObject(p) && typeof p.id === "string"));
+    if (c.ok && Array.isArray(c.data.sets)) setSets(c.data.sets.filter(isPlainObject));
+  };
+  useEffect(() => { ensureTestRoomStyle(); void load(); }, []);
+  // The live replies reach the dialogue as the Office's do (createTalk.take); the thread redraws on each change.
+  useEffect(() => talk.subscribe(() => bump((x) => x + 1)), [talk]);
+  useEffect(() => {
+    const on = appStore.get().streamOn;
+    if (typeof on !== "function") return undefined;
+    const off = on("message", (m) => talk.take(m));
+    return typeof off === "function" ? off : undefined;
+  }, [talk]);
+  useEffect(() => { if (focus) void talk.open(focus); }, [focus]);
+  useEffect(() => { if (acts.length === 0) return undefined; const h = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(h); }, [acts.length]);
+  useEffect(() => () => { runRef.current?.stop(); }, []);
+
+  const sc = scenes?.find((x) => x.id === picked) || null;
+  const running = status.kind === "running";
+  const members = room.map((name) => ({ id: name, name: agents.find((a) => a.name === name)?.display || name, state: stateOf(name) }));
+  const liveRoom = room.filter((name) => agents.some((a) => a.name === name));
+
+  const onEvent = (ev) => {
+    switch (ev.type) {
+      case "status":
+        setStatus({ kind: ev.status, note: ev.note || "" });
+        if (ev.status !== "running" && ev.status !== "starting") { sessionRef.current = ""; setActs([]); }
+        if (ev.note && ev.status !== "running" && ev.status !== "starting") note(ev.note);
+        return;
+      case "session": sessionRef.current = ev.session; return;
+      case "line": addLog({ kind: "line", agent: ev.agent, text: tr("gestureLine", ev.gesture, NAME_OF(members, ev.agent)), ...(ev.messageId ? { of: ev.messageId } : {}) }); return;
+      case "read": addLog({ kind: "read", agent: ev.agent, text: ev.text }); return;
+      case "notice": note(ev.text); return;
+      case "reset": note(tr("resetDone")); return;
+      case "activity":
+        setActs((list) => [...list.filter((a) => !(a.agent === ev.agent && a.action === ev.action)),
+          { agent: ev.agent, action: ev.action, label: ev.label, remaining: ev.remaining, at: ev.at }]);
+        return;
+      case "activity.end": setActs((list) => list.filter((a) => !(a.agent === ev.agent && a.action === ev.action))); return;
+      case "talk.open": setFocus(ev.agent); return;
+      default:
+    }
+  };
+
+  const start = async () => {
+    if (!sc || busy || running || !liveRoom.length) return;
+    const P = globalThis.AgendPreview;
+    const can = P ? P.availability() : { ok: false, reason: tr("previewOff") };
+    if (!can.ok) { setStatus({ kind: "failed", note: can.reason || tr("previewOff") }); return; }
+    setLog([]); setActs([]); setFocus(liveRoom[0]);
+    setStatus({ kind: "starting", note: "" });
+    const full = await api(`/ui/scenes/${encodeURIComponent(sc.id)}`);
+    if (!full.ok || !isPlainObject(full.data)) { setStatus({ kind: "failed", note: errorTextOf(full.data, full.status) }); return; }
+    runRef.current = createRun({
+      scene: { id: sc.id, name: sc.name, html: full.data.html, manifest: full.data.manifest, persists: full.data.persists === true },
+      members: liveRoom.map((name) => ({ id: name, name: agents.find((a) => a.name === name)?.display || name, state: stateOf(name) })),
+      preview: P, fetch: (u, o) => fetch(u, o), mount: (frame) => holder.current?.appendChild(frame),
+      emit: onEvent, gate: gestureGate({ navigator: globalThis.navigator, document: globalThis.document }),
+    });
+  };
+  const stop = () => { runRef.current?.stop(); runRef.current = null; };
+  const cancel = (agent) => runRef.current?.cancel(agent);
+  const send = () => {
+    const text = draft.trim(), sid = sessionRef.current;
+    if (!text || !focus || !sid || !running) return;
+    setDraft("");
+    void talk.send(focus, text, { scene: { session: sid } });
+  };
+
+  /** Another scene leaves the one that runs: its run stops first, so no frame is left behind. */
+  const pickScene = (id) => { if (id !== picked) { runRef.current?.stop(); runRef.current = null; setPicked(id); } };
+  const patchScene = (meta) => setScenes((list) => (list || []).map((x) => (x.id === meta.id ? { ...x, ...meta } : x)));
+  const sceneSettings = async (body) => {
+    if (!sc) return;
+    setBusy(true);
+    const r = await api(`/ui/scenes/${encodeURIComponent(sc.id)}/settings`, { method: "PUT", body: JSON.stringify(body) });
+    setBusy(false);
+    if (r.ok && isPlainObject(r.data)) patchScene(r.data); else note(errorTextOf(r.data, r.status));
+  };
+  const remove = async () => {
+    if (!sc) return;
+    const go = await confirmDialog({ title: tr("del"), message: tr("delConfirm", sc.name), confirmLabel: tr("del"), danger: true });
+    if (!go) return;
+    runRef.current?.stop(); runRef.current = null;
+    const r = await api(`/ui/scenes/${encodeURIComponent(sc.id)}`, { method: "DELETE" });
+    if (!r.ok) { note(errorTextOf(r.data, r.status)); return; }
+    setScenes((list) => (list || []).filter((x) => x.id !== sc.id));
+    setPicked("");
+  };
+  const reset = async () => {
+    if (!sc) return;
+    const go = await confirmDialog({ title: tr("resetSaved"), message: tr("resetConfirm"), confirmLabel: tr("resetSaved"), danger: true });
+    if (!go) return;
+    const r = await api(`/ui/scenes/${encodeURIComponent(sc.id)}/reset`, { method: "POST" });
+    note(r.ok ? tr("resetDone") : errorTextOf(r.data, r.status));
+  };
+  const upload = async ({ name, html: htmlFile, manifest: manifestFile }) => {
+    if (!name.trim()) { note(tr("needName")); return; }
+    if (!htmlFile || !manifestFile) { note(tr("needFiles")); return; }
+    let manifest;
+    try { manifest = JSON.parse(await manifestFile.text()); } catch { note(tr("badManifest")); return; }
+    if (!isPlainObject(manifest)) { note(tr("badManifest")); return; }
+    setBusy(true);
+    const r = await api("/ui/scenes", { method: "POST", body: JSON.stringify({ name: name.trim(), html: await htmlFile.text(), manifest }) });
+    setBusy(false);
+    if (!r.ok || !isPlainObject(r.data)) { note(errorTextOf(r.data, r.status)); return; }
+    setScenes((list) => [...(list || []).filter((x) => x.id !== r.data.id), r.data]);
+    setPicked(r.data.id);
+  };
+  const createSet = async (name, sharedId, studentIds) => {
+    if (!name) { note(tr("needSetName")); return; }
+    const shared = packs.find((p) => p.id === sharedId);
+    if (!shared) { note(tr("needShared")); return; }
+    const members = packSetMembers(shared, studentIds.map((id) => packs.find((p) => p.id === id)).filter(Boolean));
+    const r = await api("/ui/office-pack-sets", { method: "POST", body: JSON.stringify({ id: `set-${randomHex(6)}`, name, members }) });
+    if (!r.ok) { note(errorTextOf(r.data, r.status)); return; }
+    await load();
+  };
+  const deleteSet = async (s) => {
+    const go = await confirmDialog({ title: tr("delSet"), message: s.name, confirmLabel: tr("delSet"), danger: true });
+    if (!go) return;
+    const r = await api(`/ui/office-pack-sets/${encodeURIComponent(s.id)}`, { method: "DELETE" });
+    if (!r.ok) { note(errorTextOf(r.data, r.status)); return; }
+    await load();
+  };
+
+  if (scenes === null) return html`<p class="tr-hint">…</p>`;
+  return html`<div class="tr-page">
+    <p class="tr-hint">${tr("intro")}</p>
+    <${ErrorList} notes=${notes} onDismiss=${dismiss} />
+    <div class="tr-grid">
+      <section class="card tr-scenes" aria-label=${tr("scenes")}>
+        <div class="s-group-head"><h3>${tr("scenes")}</h3></div>
+        ${scenes.length ? html`<ul class="tr-scene-list">${scenes.map((x) => html`<${SceneRow} key=${x.id} sc=${x} on=${x.id === picked} pick=${pickScene} />`)}</ul>`
+          : html`<p class="tr-hint">${tr("none")}</p>`}
+        ${agents.length ? null : html`<p class="tr-hint">${tr("noAgents")}</p>`}
+        ${sc ? html`<${SceneSettings} sc=${sc} packSets=${packSets} busy=${busy} onActions=${(v) => sceneSettings({ actions: v })}
+          onPackSet=${(v) => sceneSettings({ packSet: v })} onDelete=${remove} />` : null}
+        <${UploadForm} busy=${busy} onUpload=${upload} />
+      </section>
+      <div class="tr-main">
+        ${sc ? html`<${Stage} sc=${sc} room=${room} agents=${agents} status=${status} acts=${acts} now=${now} holder=${holder}
+          canRun=${liveRoom.length > 0 && !busy} onRun=${start} onStop=${stop} onCancel=${cancel} onReset=${reset}
+          onToggleAgent=${(name) => setRoom((r) => (r.includes(name) ? r.filter((x) => x !== name) : [...r, name]))}
+          members=${members} />` : html`<section class="card tr-stage"><div ref=${holder} class="tr-frame"></div></section>`}
+        <${Dialogue} members=${members} focus=${focus} setFocus=${setFocus} talk=${talk} log=${log} canWrite=${running}
+          draft=${draft} setDraft=${setDraft} onSend=${send} />
+        <${PackSets} packs=${packs} sets=${sets} onCreate=${createSet} onDelete=${deleteSet} />
+      </div>
+    </div>
+  </div>`;
+}
+
+/** The Test Room's stylesheet, once (fleet-office-scene.js does the same for the Office's). */
+export function ensureTestRoomStyle() {
+  const doc = globalThis.document;
+  if (!doc?.head || doc.querySelector('link[data-test-room-css="1"]')) return;
+  const link = doc.createElement("link");
+  link.rel = "stylesheet";
+  link.href = assetUrl("/assets/test-room.css");
+  link.setAttribute("data-test-room-css", "1");
+  doc.head.appendChild(link);
+}

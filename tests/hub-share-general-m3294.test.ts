@@ -34,7 +34,7 @@ it("uses the deadline in the durable notice and distinguishes expiry from uncert
   const expired = world(); expired.value.undoUntil = Date.now() - 1; await expired.handle();
   expect(expired.controller.undo).not.toHaveBeenCalled(); expect(expired.host.retireNonceButtons.mock.calls[0]![2]).toContain("Use Settings → Hub");
   const uncertain = world(); uncertain.controller.undo.mockRejectedValue(new Error("lost result")); await uncertain.handle();
-  expect(uncertain.host.retireNonceButtons.mock.calls[0]![2]).toContain("not confirmed yet");
+  expect(uncertain.host.retireNonceButtons.mock.calls[0]![2]).toContain("Check Notices on the web for the Undo result");
 });
 it("retains the pre-restart fallback and refuses a controller replaced after the old button was posted", async () => {
   const w = world(); w.host.hubSharingController = { ...w.controller }; await w.handle();

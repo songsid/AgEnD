@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync, readdirSync, unlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync, readdirSync, unlinkSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { RolloutIndex, sharedRolloutIndex, resetSharedRolloutIndexesForTests, type RolloutFsOps } from "../src/rollout-index.js";
@@ -105,6 +105,19 @@ describe("it is shared and reused", () => {
     rollout("2026/08/01", "b", 0);
     expect(index.list()).toHaveLength(1);
     expect(index.list(true)).toHaveLength(2);
+  });
+
+  it("shares one index across isolated-home aliases and keeps an independent sessions tree separate", () => {
+    const shared = join(root, "shared");
+    const independent = join(root, "independent");
+    mkdirSync(shared);
+    mkdirSync(independent);
+    const first = join(root, "home-a");
+    const second = join(root, "home-b");
+    symlinkSync(shared, first, "junction");
+    symlinkSync(shared, second, "junction");
+    expect(sharedRolloutIndex(first)).toBe(sharedRolloutIndex(second));
+    expect(sharedRolloutIndex(first)).not.toBe(sharedRolloutIndex(independent));
   });
 
   it("the shared registry hands every source of one directory the same index", () => {

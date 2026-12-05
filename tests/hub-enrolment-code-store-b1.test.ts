@@ -95,6 +95,21 @@ describe("B1 private reusable enrolment-code store", () => {
     expect(r.tx(() => r.store.list())[0]).toMatchObject({ state: "exhausted", uses: 2, code: null });
     expect(() => r.store.lookup(made.code)).toThrow();
   });
+  it("S-307: list() says when each code ended (live: null), the same time on every read", () => {
+    const r = rig(), t0 = r.clock.now, owner = admin;
+    const live = r.create({ expires: "1h" }), revoked = r.create({ expires: "1h" }), expired = r.create({ expires: "1h" }), used = r.create({ expires: "7d", maxUses: 1 });
+    r.clock.now = t0 + 60_000; r.tx(() => r.store.revoke(revoked.id, admin));
+    r.clock.now = t0 + 120_000; r.tx(() => r.store.consume(r.store.get(used.id), { requestId: randomUUID(), fleetId: randomUUID(), owner }));
+    r.clock.now = t0 + 180_000;
+    const ended = (id: string) => r.tx(() => r.store.list()).find((c: any) => c.id === id)?.endedAt;
+    expect([ended(live.id), ended(revoked.id), ended(used.id)]).toEqual([null, t0 + 60_000, t0 + 120_000]);
+    r.clock.now = t0 + 3_600_000 + 5_000;
+    expect(ended(expired.id)).toBe(r.store.get(expired.id).expiresAt);
+    // Stable: the time end() recorded, not the time of this read.
+    r.clock.now = t0 + 7_200_000;
+    expect([ended(revoked.id), ended(used.id), ended(expired.id)]).toEqual([t0 + 60_000, t0 + 120_000, r.store.get(expired.id).expiresAt]);
+    expect(r.store.get(used.id).endedAt).toBe(t0 + 120_000);   // used up: the last use ended it
+  });
   it("revocation and expiry remove sealed copy once; already consumed receipt remains exact", () => {
     const r = rig(), made = r.create({ expires: "1h" }), first = r.store.get(made.id), use = { requestId: randomUUID(), fleetId: randomUUID(), owner: admin };
     r.tx(() => r.store.consume(first, use));

@@ -124,7 +124,7 @@ describe("independent chat updater plan", () => {
     if (event === "error") child.emit("error", Error("private manager detail"));
     else child.emit("exit", event === "exit" ? 1 : null, event === "signal" ? "SIGTERM" : null);
     child.emit("exit", 1, null); expect(fail).toHaveBeenCalledOnce();
-    expect(fail.mock.calls[0][0]).toContain("AgEnD could not finish the update automatically. Manual repair is not available here."); expect(fail.mock.calls[0][0]).not.toContain("private manager detail");
+    expect(fail.mock.calls[0][0]).toContain("AgEnD could not finish the update automatically. Once the cause is fixed, try the update again."); expect(fail.mock.calls[0][0]).not.toContain("private manager detail");
   });
 });
 
@@ -147,7 +147,7 @@ async function handler(platform: "discord" | "telegram", admin = () => true) {
   const failed = vi.fn();
   if (platform === "discord") {
     const fm = new FleetManager(scratch()); managers.push(fm);
-    Object.assign(fm, { fleetAdminGate: () => admin() ? "ok" : "denied", failUpdateProgress: failed });
+    Object.assign(fm, { fleetAdminGate: () => admin() ? "ok" : "denied", failUpdateProgress: failed, refreshUpdateOffer: async () => {} });   // M-3964: Update now looks again first; never the real npm here
     await (fm as any).handleUpdateSlash({ channelId: "general", userId: "admin", options: { now: true }, respond: vi.fn().mockResolvedValue(undefined) }, "discord-main");
   } else {
     const adapter = { id: "telegram-main", type: "telegram", sendText: vi.fn().mockResolvedValue({ messageId: "m" }) };
@@ -165,8 +165,8 @@ describe.each(["en", "zh-TW"] as const)("#1854 real entry failure copy in %s", l
     const failed = await handler(platform);
     expect(effects).toHaveLength(0);
     expect(failed.mock.calls).toEqual([[language === "en"
-      ? "AgEnD could not finish the update automatically. Manual repair is not available here. /update cannot verify the installed AgEnD (fixture install unproven)."
-      : "AgEnD 無法自動完成更新。這裡尚無手動修復功能。 /update 無法驗證已安裝的 AgEnD（fixture install unproven）。"]]);
+      ? "AgEnD could not finish the update automatically. Once the cause is fixed, try the update again. /update cannot verify the installed AgEnD (fixture install unproven)."
+      : "AgEnD 無法自動完成更新。排除原因後，請再試一次更新。 /update 無法驗證已安裝的 AgEnD（fixture install unproven）。"]]);
     expect(defaultUpdateLaunchDeps.cgroup).not.toHaveBeenCalled();
   });
 
@@ -176,8 +176,8 @@ describe.each(["en", "zh-TW"] as const)("#1854 real entry failure copy in %s", l
     const failed = await handler(platform);
     expect(effects).toHaveLength(0);
     expect(failed.mock.calls).toEqual([[language === "en"
-      ? "AgEnD could not finish the update automatically. Manual repair is not available here. /update cannot prepare an independent updater (cannot read the fleet's service cgroup)."
-      : "AgEnD 無法自動完成更新。這裡尚無手動修復功能。 /update 無法準備獨立的更新程序（cannot read the fleet's service cgroup）。"]]);
+      ? "AgEnD could not finish the update automatically. Once the cause is fixed, try the update again. /update cannot prepare an independent updater (cannot read the fleet's service cgroup)."
+      : "AgEnD 無法自動完成更新。排除原因後，請再試一次更新。 /update 無法準備獨立的更新程序（cannot read the fleet's service cgroup）。"]]);
   });
 });
 
@@ -206,7 +206,7 @@ describe.each(["discord", "telegram"] as const)("real %s update entry", platform
   it("scope refusal cannot fall back to the fleet cgroup", async () => {
     const failed = await handler(platform); effects[0].child.emit("exit", 1, null);
     expect(failed).toHaveBeenCalledOnce(); expect(effects).toHaveLength(1);
-    expect(failed.mock.calls[0][0]).toContain("AgEnD could not finish the update automatically. Manual repair is not available here.");
+    expect(failed.mock.calls[0][0]).toContain("AgEnD could not finish the update automatically. Once the cause is fixed, try the update again.");
   });
   it("revoked admin during the async plan cannot launch", async () => {
     let allowed = true; vi.mocked(defaultUpdateLaunchDeps.version).mockImplementation(async () => { allowed = false; return "systemd 255\n"; });
@@ -226,6 +226,7 @@ function deferred<T>() {
 /** Actual FleetManager context, handlers and admin gate; no fleet or adapter is started. */
 function fleetHandler(platform: "discord" | "telegram") {
   const fm = new FleetManager(scratch()); managers.push(fm);
+  (fm as any).refreshUpdateOffer = async () => {};   // M-3964: Update now looks again first; never the real npm here
   const adapter = { id: `${platform}-main`, type: platform, sendText: vi.fn().mockResolvedValue({ messageId: "m" }) };
   const config = { channel: { id: adapter.id, type: platform, group_id: "group", access: { allowed_users: ["admin"] } }, instances: {} };
   const failed = vi.fn();

@@ -85,6 +85,42 @@ describe("sealed group policy confirmation control", () => {
     w.directory.checkEligibility = vi.fn(async (person: PersonKey) => ({ eligible: true as const, person: { key: person, displayName: "Team member", login: "member", dn: "CN=Team member,DC=example", groups: [] } }));
     return { id, unseen, next: { ...w.proposal(), groups: [], teams: [{ teamId: id, name: "Product team", allow: ["ask_agents", "publish_agents", "pair_fleet"] as HubGroupPolicy["groups"][number]["allow"], maxFleets: 3 }] } };
   }
+  it("seals nested-only gains and losses including an unseen person, and refuses a changed or incomplete roster", async () => {
+    const w = fixture(), unseen = key();
+    await w.enableGroup();
+    const entry = (person: PersonKey) => ({key: person, dn: "CN=Example,DC=example", groups: [], login: person.objectId});
+    let indirect = [entry(unseen)], unavailable = false;
+    w.directory.roomGroupMembers = async (key, nested) => unavailable ? {ok: false, reason: "unknown"}
+      : {ok: true, group: {key, name: "Members"}, people: [entry(w.owner), ...(nested ? indirect : [])]};
+    const next = w.proposal(); next.groups[0]!.includeNested = true;
+    const preview = await w.control.preview({policy: next}, w.ctx);
+    expect(preview).toMatchObject({ok: true, impact: {nestedMembership: {gained: [{personId: personKeyString(unseen)}], lost: []}}});
+    if (!preview.ok) throw Error("expected a complete preview");
+    indirect = [];
+    expect(await w.control.apply({policy: next, previewDigest: preview.previewDigest}, w.ctx)).toMatchObject({ok: false, code: "stale-preview"});
+    unavailable = true;
+    expect(await w.control.preview({policy: next}, w.ctx)).toMatchObject({ok: false, code: "unknown"});
+    unavailable = false; indirect = [entry(unseen)];
+    expect((await w.apply(next)).result.ok).toBe(true);
+    const reverse = await w.control.preview({policy: w.proposal()}, w.ctx);
+    expect(reverse).toMatchObject({ok: true, impact: {nestedMembership: {gained: [], lost: [{personId: personKeyString(unseen)}]}}});
+  });
+  it("counts a newly reached person once and preserves permissions already held through another group", async () => {
+    const w = fixture(), child = key(), member = key(), denied = key();
+    const prior = w.proposal(), parent = prior.groups[0]!;
+    prior.groups.push({group: child, dn: "CN=Child,DC=example", allow: ["ask_agents"], maxFleets: 0});
+    prior.denies.push({person: denied, deny: ["publish_agents", "pair_fleet"]});
+    w.policy.replace(prior, w.administrator, w.action);
+    w.resolve.mockImplementation(async dn => ({ok: true, group: {key: dn === parent.dn ? w.group : child, dn}}));
+    w.directory.roomGroupMembers = async (group, nested) => ({
+      ok: true, group: {key: group, name: "Team"},
+      people: group.objectId === child.objectId || nested ? [member, denied].map(key => ({key, login: key.objectId, dn: "CN=Member,DC=example", groups: []})) : [],
+    });
+    const next = w.policy.read(); next.groups[0]!.includeNested = true;
+    const result = await w.control.preview({policy: next}, w.ctx);
+    expect(result).toMatchObject({ok: true, impact: {nestedMembership: {lost: [],
+      gained: [{personId: personKeyString(member), capabilities: ["publish_agents", "pair_fleet"]}]}}});
+  });
   it("T1 previews all local team members, including someone who has never signed in", async () => {
     const w = fixture(), t = teamProposal(w), preview = await w.control.preview({ policy: t.next }, w.ctx);
     expect(preview).toMatchObject({ ok: true, impact: { teamMembers: 2 } });

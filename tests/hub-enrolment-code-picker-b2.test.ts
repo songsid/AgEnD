@@ -30,6 +30,69 @@ async function choose(p: AppPage) {
   await new Promise(resolve => setTimeout(resolve, 330)); await settle(8);
   fire(p.root.querySelector("dialog .hub-group-hits button"), "click"); await settle(8);
 }
+describe("S-305: the create dialog's hints (Lumen, S-304 point 11)", () => {
+  it("Maximum Fleets says what it counts; an empty search offers the distinguished-name route there", async () => {
+    const c = fake({ searchGroups: vi.fn(async () => ({ ok: true, groups: [], truncated: false })) }), p = await mount(c);
+    expect(p.root.querySelector("#hubCodeMaxHint").textContent).toBe("How many Fleets in total can connect with this code (1–200).");
+    expect(p.root.querySelector("#hubCodeMax").getAttribute("aria-describedby")).toBe("hubCodeMaxHint");
+    const box = p.root.querySelector("#hubEnrolmentScopeSearch"); box.value = "zz"; fire(box, "input");
+    await new Promise(resolve => setTimeout(resolve, 330)); await settle(8);
+    expect(p.root.querySelector("#hubEnrolmentScopeSearchNote").textContent).toBe("No group starts with “zz”. The search finds security groups by the start of their name, inside the directory's search base.");
+    expect(p.root.querySelector("dialog [data-group-none-dn]").textContent).toBe("If you know the group's distinguished name, add it by that instead.");
+    // Leader (a): the dialog's own "Use the group's distinguished name" right below is the route, so no second button.
+    expect(p.root.querySelector("dialog [data-group-use-dn]")).toBeNull();
+    fire([...p.root.querySelectorAll("dialog button")].find((b: any) => b.textContent === "Use the group's distinguished name"), "click"); await settle(8);
+    expect(p.root.querySelector("#hubEnrolmentScopeSearch")).toBeNull(); expect(p.root.querySelector("#hubCodeGroupDn")).not.toBeNull();
+  });
+  it("zh-TW: the dialog names the DN 辨別名稱 like the allowed list (leader b)", async () => {
+    const c = fake({ searchGroups: vi.fn(async () => ({ ok: true, groups: [], truncated: false })) });
+    const p = page({ url: "https://hub.example.test/ui/hub/admin", storage: { agend_lang: "zh-TW" } }); mounted.push(p); i18n.setLang("zh-TW", { store: false });
+    try {
+      await p.mount(h(codes.HubEnrolmentCode, { client: c, enabled: true, host: "hub.example.test" })); await settle(15);
+      fire([...p.root.querySelectorAll("button")].find((b: any) => b.textContent === "建立加入碼"), "click"); await settle(10);
+      const select = p.root.querySelector("#hubCodeScope"); select.value = "group"; fire(select, "change"); await settle(8);
+      const box = p.root.querySelector("#hubEnrolmentScopeSearch"); box.value = "zz"; fire(box, "input"); await new Promise(resolve => setTimeout(resolve, 330)); await settle(8);
+      expect(p.root.querySelector("dialog [data-group-none-dn]").textContent).toBe("如果你知道群組的辨別名稱，可以改用它新增。");
+      const route = [...p.root.querySelectorAll("dialog button")].find((b: any) => b.textContent === "使用群組的辨別名稱"); expect(route).toBeTruthy();
+      fire(route, "click"); await settle(8);
+      expect(p.root.querySelector("label[for=hubCodeGroupDn]").textContent).toBe("群組的辨別名稱（DN）");
+      expect(p.root.textContent).not.toContain("完整名稱");
+    } finally { i18n.setLang("en", { store: false }); }
+  });
+  it.each([["en", "One AD group isn't available: this directory can't list groups (that needs Active Directory over LDAPS).", "How many Fleets in total can connect with this code (1–200).", "Create join code"],
+    ["zh-TW", "無法選「一個 AD 群組」：這個目錄無法列出群組（需要 Active Directory 並使用 LDAPS）。", "這組碼總共可以連接幾台 Fleet（1–200）。", "建立加入碼"]])("a directory that cannot list groups: One AD group is disabled and the dialog says why (%s)", async (lang, said, hint, create) => {
+    const c = fake({ groupPolicy: vi.fn(async () => ({ ok: true, supported: false })) });
+    const p = page({ url: "https://hub.example.test/ui/hub/admin", storage: { agend_lang: lang } }); mounted.push(p); i18n.setLang(lang, { store: false });
+    try {
+      await p.mount(h(codes.HubEnrolmentCode, { client: c, enabled: true, host: "hub.example.test" })); await settle(15);
+      const open = [...p.root.querySelectorAll("button")].find((b: any) => b.textContent === create);
+      fire(open, "click"); await settle(15);
+      expect([...p.root.querySelectorAll("#hubCodeScope option")].find((o: any) => o.value === "group").disabled).toBe(true);
+      expect(p.root.querySelector("[data-code-no-groups]").textContent).toBe(said);
+      expect(p.root.querySelector("#hubCodeMaxHint").textContent).toBe(hint);
+    } finally { i18n.setLang("en", { store: false }); }
+  });
+  it("Prism #4826: a late unsupported answer never widens a group draft to the whole directory", async () => {
+    let answer!: (v: any) => void; const held = new Promise(r => { answer = r; });
+    const c = fake({ groupPolicy: vi.fn(() => held) }), p = await mount(c);   // mount() picks One AD group while the read is held
+    expect(p.root.querySelector("#hubCodeScope").value).toBe("group");
+    answer({ ok: true, supported: false }); await settle(15);
+    expect(p.root.querySelector("#hubCodeScope").value).toBe("group");
+    expect(p.root.querySelector("[data-code-no-groups]")).not.toBeNull();
+    const create = () => [...p.root.querySelectorAll("dialog button")].find((b: any) => b.textContent === "Create join code");
+    expect(create().disabled).toBe(true);
+    fire(p.root.querySelector("#hubEnrolmentCreate"), "submit"); await settle(10); expect(c.createEnrolmentCode).not.toHaveBeenCalled();
+    const select = p.root.querySelector("#hubCodeScope"); select.value = "directory"; fire(select, "change"); await settle(8);
+    expect(create().disabled).toBe(false);
+    fire(p.root.querySelector("#hubEnrolmentCreate"), "submit"); await settle(12);
+    expect(c.createEnrolmentCode).toHaveBeenCalledTimes(1); expect(c.createEnrolmentCode.mock.calls[0][0].scope).toEqual({ kind: "directory" });
+  });
+  it("a directory that lists groups keeps the option", async () => {
+    const c = fake({ groupPolicy: vi.fn(async () => ({ ok: true, supported: true })) }), p = await mount(c);
+    expect([...p.root.querySelectorAll("#hubCodeScope option")].find((o: any) => o.value === "group").disabled).toBe(false); expect(p.root.querySelector("[data-code-no-groups]")).toBeNull();
+    expect(p.root.querySelector("#hubCodeScope").value).toBe("group");
+  });
+});
 describe("B2 scope uses U2's actual picker safely", () => {
   it("two pickers have separate labels; the selected hit is resolved before exact scope is sent", async () => {
     const c = fake(), p = await mount(c);

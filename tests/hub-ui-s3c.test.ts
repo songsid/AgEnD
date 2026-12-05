@@ -230,7 +230,7 @@ describe("the member card's pairing (S3c PR B)", () => {
     let p: any = { state: "held", hold: "disconnected", memberOrigin: "https://hub.test" };
     const cancel = vi.fn(async () => { p = { state: "unpaired" }; return p; });
     const pg = await cardWith(fake(p, { pairing: async () => p, cancel }));
-    expect(pg.root.querySelector(".hub-held p")!.textContent).toBe("Disconnected here. The Hub still lists this fleet until its administrator revokes it.");
+    expect(pg.root.querySelector(".hub-held p")!.textContent).toBe("Disconnected here. The Hub still lists this Fleet until its administrator revokes it.");
     const btn = pg.root.querySelector(".hub-held .btn") as any;
     expect(btn.textContent).toBe("Start over");
     btn.click();

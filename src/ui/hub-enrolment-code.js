@@ -3,10 +3,38 @@ import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { hubClient } from "./hub-client.js";
+import { register, t } from "/assets/app-i18n.js";
 import { he } from "./hub-enrolment-code-strings.js";
+// S-296: a code's scope line in its own words (full-width colon in zh-TW, "up to N Fleets per person"). They live with this
+// consumer, so a tab that kept the release hub-enrolment-code-strings.js still has them.
+register("hubCodeScopeLine", {
+  en: { many: "{0}: {1} · up to {2} Fleets per person", one: "{0}: {1} · up to 1 Fleet per person" },
+  "zh-TW": { many: "{0}：{1} · 每人最多 {2} 台", one: "{0}：{1} · 每人最多 1 台" },
+});
+// S-305 (Lumen, S-304 point 11): the create dialog's own lines, with their consumer.
+register("hubCodeCreate", {
+  en: { maxHint: "How many Fleets in total can connect with this code (1–200).",
+    noGroups: "One AD group isn't available: this directory can't list groups (that needs Active Directory over LDAPS)." },
+  "zh-TW": { maxHint: "這組碼總共可以連接幾台 Fleet（1–200）。",
+    noGroups: "無法選「一個 AD 群組」：這個目錄無法列出群組（需要 Active Directory 並使用 LDAPS）。" },
+});
+const hc = key => t(`hubCodeCreate.${key}`);
+// S-307: ended codes, grouped under their own collapsed heading. An ended code's text is wiped by the Hub (by design), so a
+// row says when it was created and when it ended instead (leader: option A).
+register("hubCodeEnded", {
+  en: { heading: "Ended codes ({0})", created: "Created {0}", ended: "Ended {0}" },
+  "zh-TW": { heading: "已結束的加入碼（{0}）", created: "建立於 {0}", ended: "結束於 {0}" },
+});
+const hx = (key, ...args) => t(`hubCodeEnded.${key}`, ...args);
+// When it ended: the Hub's endedAt; an older Hub without it still knows an expired code ended at its expiry.
+const endedAt = row => Number.isFinite(row.endedAt) ? row.endedAt : row.state === "expired" && Number.isFinite(row.expiresAt) ? row.expiresAt : null;
 import { jf } from "./hub-joincode-flow-strings.js";
 import { dateTimeText } from "/assets/clock-text.js";
+import { AdGroupsNote } from "./hub-ad-groups-note.js";
 export const enrolmentCodeV1 = true;
+// S-294: this copy takes `groupScope` (no AD-group scope unless true). A tab's older copy does not: a caller that must not
+// offer the group (a join.manage holder) mounts the slot only with this flag.
+export const enrolmentScopeGateV1 = true;
 const time = value => dateTimeText(value);
 const supported = client => client?.enrolmentCodeV1 === true && ["enrolmentCodes", "createEnrolmentCode", "revokeEnrolmentCode"].every(key => typeof client[key] === "function");
 const integer = (value, max) => Number.isSafeInteger(Number(value)) && Number(value) >= 1 && Number(value) <= max;
@@ -14,10 +42,16 @@ const errorText = (result, fallback) => result?.code === "backpressure" && resul
   : result?.code === "backpressure" && result.reason === "hourly-code-limit" ? jf("hourlyLimit")
   : he(result?.code === "backpressure" ? "limited" : result?.status === 403 ? "denied" : fallback);
 
-function CreateCode({ client, busy, enabled, onCreate, onClose }) {
+function CreateCode({ client, busy, enabled, onCreate, onClose, groupScope = true }) {
   const [expires, setExpires] = useState("today"), [max, setMax] = useState("30"), [perPerson, setPerPerson] = useState("1");
   const [scope, setScope] = useState("directory"), [group, setGroup] = useState(null), [dn, setDn] = useState("");
   const [picker, setPicker] = useState(null), [resolving, setResolving] = useState(false), [error, setError] = useState(null);
+  // S-305: a directory that cannot list groups (the allowed list's own answer) gets the group option disabled, with the reason.
+  // Prism #4826: a late answer never widens a draft. A group draft stays blocked until the administrator picks Directory.
+  const [noGroups, setNoGroups] = useState(false);
+  useEffect(() => { let on = true; if (groupScope && typeof client.groupPolicy === "function")
+    Promise.resolve().then(() => client.groupPolicy()).then(r => { if (on && r?.ok && r.supported === false) setNoGroups(true); }, () => {});
+    return () => { on = false; }; }, [client, groupScope]);
   const live = useRef(true), epoch = useRef(0), reading = useRef(false), allowed = useRef(enabled);
   allowed.current = enabled;
   useEffect(() => {
@@ -38,7 +72,7 @@ function CreateCode({ client, busy, enabled, onCreate, onClose }) {
     setGroup({ kind: "group", realm: r.realm, objectId: r.objectId, dn: r.dn });
   };
   const chooseScope = value => { epoch.current++; reading.current = false; setResolving(false); setScope(value); setGroup(null); setError(null); };
-  const valid = enabled && !busy && !resolving && integer(max, 200) && integer(perPerson, 8) && (scope === "directory" || group);
+  const valid = enabled && !busy && !resolving && integer(max, 200) && integer(perPerson, 8) && (scope === "directory" || group && !noGroups);
   const submit = event => { event.preventDefault(); if (!valid) return;
     onCreate({ expires, maxUses: Number(max), perPersonFleets: Number(perPerson), scope: scope === "directory" ? { kind: "directory" } : group });
   };
@@ -49,11 +83,15 @@ function CreateCode({ client, busy, enabled, onCreate, onClose }) {
       <p class="note">${he("lead")}</p>
       <label class="field" for="hubCodeExpires"><span>${he("expires")}</span><select id="hubCodeExpires" disabled=${busy} value=${expires} onChange=${e => setExpires(e.target.value)}>
         <option value="1h">${he("hour")}</option><option value="today">${he("today")}</option><option value="7d">${he("week")}</option></select></label>
-      <label class="field" for="hubCodeMax"><span>${he("max")}</span><input id="hubCodeMax" type="number" inputmode="numeric" min="1" max="200" step="1" required value=${max} disabled=${busy} onInput=${e => setMax(e.target.value)} /></label>
-      <label class="field" for="hubCodeScope"><span>${he("scope")}</span><select id="hubCodeScope" value=${scope} disabled=${busy || resolving} onChange=${e => chooseScope(e.target.value)}>
-        <option value="directory">${he("directory")}</option><option value="group">${he("group")}</option></select></label>
+      <label class="field" for="hubCodeMax"><span>${he("max")}</span><input id="hubCodeMax" type="number" inputmode="numeric" min="1" max="200" step="1" required value=${max} disabled=${busy} onInput=${e => setMax(e.target.value)} aria-describedby="hubCodeMaxHint" /><small class="note" id="hubCodeMaxHint">${hc("maxHint")}</small></label>
+      ${/* S-294: an AD-group scope picks the group through the allowed list's search and resolve (the Hub administrator's);
+          without it the code is for the whole directory, and the dialog does not offer the group. */ ""}
+      ${groupScope ? html`<label class="field" for="hubCodeScope"><span>${he("scope")}</span><select id="hubCodeScope" value=${scope} disabled=${busy || resolving} onChange=${e => chooseScope(e.target.value)}>
+        <option value="directory">${he("directory")}</option><option value="group" disabled=${noGroups}>${he("group")}</option></select></label>
+        ${noGroups ? html`<p class="note" data-code-no-groups>${hc("noGroups")}</p>` : null}` : null}
+      ${scope === "group" ? html`<${AdGroupsNote} />` : null}
       ${scope === "group" ? group ? html`<p class="note hub-fp-full">${he("resolved", group.dn)}</p><div class="n-actions"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => setGroup(null)}>${he("remove")}</button></div>`
-        : html`${picker ? html`<${picker.component} id="hubEnrolmentScopeSearch" client=${client} disabled=${busy || resolving || !enabled} label=${he("groupLabel")} onPick=${resolve} onUnsupported=${() => setPicker(null)} />
+        : html`${picker ? html`<${picker.component} id="hubEnrolmentScopeSearch" client=${client} disabled=${busy || resolving || !enabled} label=${he("groupLabel")} onPick=${resolve} onUnsupported=${() => setPicker(null)} dnRoute />
           <div class="n-actions"><button type="button" class="btn btn-sm" disabled=${busy || resolving || !enabled} onClick=${() => setPicker(null)}>${he("useDn")}</button></div>`
           : html`<label class="field" for="hubCodeGroupDn"><span>${he("dn")}</span><input id="hubCodeGroupDn" maxLength="4096" value=${dn} disabled=${busy || resolving} onInput=${e => setDn(e.target.value)} /></label>
             <div class="n-actions"><button type="button" class="btn btn-sm" disabled=${busy || resolving || !dn.trim() || !enabled} onClick=${() => resolve(null)}>${he("resolve")}</button></div>`}
@@ -64,7 +102,7 @@ function CreateCode({ client, busy, enabled, onCreate, onClose }) {
   </${Dialog}>`;
 }
 
-export function HubEnrolmentCode({ client = hubClient(), enabled = false, host = "", onChanged = () => {} }) {
+export function HubEnrolmentCode({ client = hubClient(), enabled = false, host = "", onChanged = () => {}, groupScope = true }) {
   const root = useRef(null), live = useRef(false), epoch = useRef(0), writing = useRef(false), reading = useRef(null), refresh = useRef(null), owner = useRef(client);
   owner.current = client;
   const [data, setData] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState(null);
@@ -127,6 +165,18 @@ export function HubEnrolmentCode({ client = hubClient(), enabled = false, host =
   };
   if (!usable) return null;
   const rows = data?.client === client ? data.codes : [];
+  const liveRows = rows.filter(row => row.state === "live"), ended = rows.filter(row => row.state !== "live");
+  const codeRow = row => { const isLive = row.state === "live", end = isLive ? null : endedAt(row);
+    return html`<section key=${row.id} data-enrolment-code=${row.id} data-code-state=${row.state}>
+      <p><span class="tag">${he(["live", "expired", "exhausted", "revoked"].includes(row.state) ? row.state : "expired")}</span> <span>${he("used", row.uses, row.maxUses)}</span></p>
+      ${isLive && row.code ? html`<code class="hub-fp-groups">${row.code}</code><p class="note">${he("handoff", host)}</p>` : null}
+      <p class="note">${t(row.perPersonFleets === 1 ? "hubCodeScopeLine.one" : "hubCodeScopeLine.many", he("scope"), row.scope?.kind === "group" ? row.scope.dn : he("directory"), row.perPersonFleets)}</p>
+      ${isLive ? html`<p class="note">${he("until", time(row.expiresAt))}${row.inFlight ? html` · ${he("pending", row.inFlight)}` : null}</p>`
+        : html`<p class="note" data-code-times>${[Number.isFinite(row.createdAt) ? hx("created", time(row.createdAt)) : null, end !== null ? hx("ended", time(end)) : null].filter(Boolean).join(" · ")}</p>`}
+      ${isLive && row.code ? html`<div class="n-actions"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => copy(row)}>${he(copied === row.id ? "copied" : "copy")}</button>
+        <button type="button" class="btn btn-sm btn-danger" disabled=${busy || !!endingRow} onClick=${() => setEnding({ client, id: row.id })}>${he("end")}</button></div>` : null}
+      ${row.recent?.length ? html`<details><summary>${he("recent")}</summary><ul>${row.recent.slice(0, 50).map((use, index) => html`<li key=${index}>${use.label} · ${use.owner?.name || use.owner?.login || ""} · ${time(use.at)}</li>`)}</ul></details>` : null}
+    </section>`; };
   const endingRow = ending?.client === client ? rows.find(row => row.id === ending.id && row.state === "live") : null;
   const joining = endingRow && Number.isSafeInteger(endingRow.inFlight) && endingRow.inFlight >= 0 ? endingRow.inFlight : 0;
   const names = Array.isArray(endingRow?.inFlightLabels) ? endingRow.inFlightLabels.filter(name => typeof name === "string").slice(0, 3) : [];
@@ -137,17 +187,11 @@ export function HubEnrolmentCode({ client = hubClient(), enabled = false, host =
     ${success ? html`<p class="note" role="status">${success}</p>` : null}
     ${capacity ? html`<p class="note" role="status">${he("capacity", capacity.free, capacity.max)}</p>` : null}
     ${loading ? html`<${Skeleton} variant="rows" lines=${2} />` : !rows.length && !error ? html`<${Empty} title=${he("empty")} hint=${he("emptyHint")} />` : null}
-    ${rows.map(row => html`<section key=${row.id} data-enrolment-code=${row.id}>
-      <p><span class="tag">${he(["live", "expired", "exhausted", "revoked"].includes(row.state) ? row.state : "expired")}</span> <span>${he("used", row.uses, row.maxUses)}</span></p>
-      ${row.state === "live" && row.code ? html`<code class="hub-fp-groups">${row.code}</code><p class="note hub-fp-full">${he("handoff", host)}</p>` : null}
-      <p class="note hub-fp-full">${he("scope")}: ${row.scope?.kind === "group" ? row.scope.dn : he("directory")} · ${he("perPerson")} ${row.perPersonFleets}</p>
-      <p class="note">${he("until", time(row.expiresAt))}${row.inFlight ? html` · ${he("pending", row.inFlight)}` : null}</p>
-      <div class="n-actions">${row.state === "live" && row.code ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => copy(row)}>${he(copied === row.id ? "copied" : "copy")}</button>
-        <button type="button" class="btn btn-sm btn-danger" disabled=${busy || !!endingRow} onClick=${() => setEnding({ client, id: row.id })}>${he("end")}</button>` : null}</div>
-      ${row.recent?.length ? html`<details><summary>${he("recent")}</summary><ul>${row.recent.slice(0, 50).map((use, index) => html`<li key=${index}>${use.label} · ${use.owner?.name || use.owner?.login || ""} · ${time(use.at)}</li>`)}</ul></details>` : null}
-    </section>`)}
+    ${liveRows.length ? html`<div class="hub-code-rows">${liveRows.map(codeRow)}</div>` : null}
+    ${ended.length ? html`<details class="hub-codes-ended" data-ended-codes=${ended.length}><summary>${hx("heading", ended.length)}</summary>
+      <div class="hub-code-rows">${ended.map(codeRow)}</div></details>` : null}
     ${copied === "failed" ? html`<p class="note" role="status">${he("copyFailed")}</p>` : null}
-    ${open ? html`<${CreateCode} client=${client} busy=${busy} enabled=${enabled} onCreate=${input => mutate("create", input)} onClose=${() => { if (!writing.current) setOpen(false); }} />` : null}
+    ${open ? html`<${CreateCode} client=${client} busy=${busy} enabled=${enabled} groupScope=${groupScope} onCreate=${input => mutate("create", input)} onClose=${() => { if (!writing.current) setOpen(false); }} />` : null}
     ${endingRow ? html`<${Dialog} title=${jf("endTitle")} busy=${busy} onClose=${() => { if (!writing.current) setEnding(null); }} actions=${html`
       <button type="button" class="btn" disabled=${busy} onClick=${() => setEnding(null)}>${he("cancel")}</button>
       <button type="button" class="btn btn-danger" disabled=${busy} onClick=${() => mutate("revoke", endingRow.id)}>${he("end")}</button>`}>

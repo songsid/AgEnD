@@ -11,6 +11,8 @@
  * - The welcome (S-89's projection over store.describe) is display only, for any signed-in person: one bounded fresh read, no
  *   audit, no provenance, no permit, and no GUID or DN evidence.
  */
+import { resolveEntries } from "../people-resolve.js";
+import { validPeopleQuery } from "../people-query.js";
 import { z } from "zod";
 import { identifier, person } from "../validation.js";
 import { parseGroupPolicy, type GroupCapability, type HubGroupPolicy } from "./model.js";
@@ -27,10 +29,14 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export const resolveRequest = z.strictObject({ dn });
 export type GroupResolveRequest = z.infer<typeof resolveRequest>;
 export const searchRequest = z.strictObject({ q: z.string().refine(s => !/[\u0000-\u001f\u007f]/.test(s))
-  .transform(s => s.trim()).pipe(z.string().min(2).max(64)) });
+  .transform(s => s.trim()).pipe(z.string().max(64).refine(validPeopleQuery)) });
 export type GroupSearchRequest = z.infer<typeof searchRequest>;
 export type GroupSearchResponse = import("../directory/groups.js").PolicyGroupSearch | { readonly ok: false; readonly reason: "limited" };
 export type AllowedPeopleSearchResponse = import("../directory/types.js").GrantPersonSearch | { readonly ok: false; readonly reason: "unsupported" | "limited" };
+/** M-3975: a pasted list of people for the allowed list. */
+export const resolvePeopleRequest = z.strictObject({ entries: resolveEntries });
+export type AllowedPeopleResolveResponse = ({ readonly ok: true } & import("../people-resolve.js").HubResolved<{ readonly person: import("../types.js").PersonKey; readonly login: string; readonly displayName: string }>)
+  | { readonly ok: false; readonly reason: "unsupported" | "limited" | "unknown" };
 export type GroupResolveResponse =
   | { readonly ok: true; readonly realm: string; readonly objectId: string; readonly dn: string }
   | { readonly ok: false; readonly reason: "unsupported" | "invalid" | "not-found" | "not-security-group" }
@@ -54,6 +60,8 @@ export interface GroupImpactPerson { readonly personId: string; readonly name: s
 export interface GroupImpactResource { readonly kind: "fleet" | "exposure" | "asker"; readonly id: string; readonly revision: number; readonly label: string | null; readonly owner: { readonly name: string | null } | null }
 /** Typed by the S-88 control; the editor shows each list. */
 export interface GroupImpact {
+  /** Effective capability changes for people in the selected AD rosters. */
+  readonly nestedMembership?: { readonly gained: readonly GroupImpactPerson[]; readonly lost: readonly GroupImpactPerson[] };
   /** Distinct people in the locally selected old/new team rosters, including people who have never signed in. */
   readonly teamMembers?: number;
   /** Every affected ask-grant holder and operational-action loser, the configured admin included. */
@@ -137,6 +145,7 @@ export interface HubGroupAdminControl {
   /** Absent in an older/injected control: keep the DN fallback. */
   search?(input: GroupSearchRequest, ctx: GroupAdminContext): Promise<GroupSearchResponse>;
   searchPeople?(input: GroupSearchRequest, ctx: GroupAdminContext): Promise<AllowedPeopleSearchResponse>;
+  resolvePeople?(input: z.infer<typeof resolvePeopleRequest>, ctx: GroupAdminContext): Promise<AllowedPeopleResolveResponse>;
   preview(input: GroupPreviewRequest, ctx: GroupAdminContext): Promise<GroupPreviewResponse>;
   apply(input: GroupApplyRequest, ctx: GroupAdminContext): Promise<GroupApplyResponse>;
   resume(input: GroupResumeRequest, ctx: GroupAdminContext): Promise<GroupResumeResponse>;

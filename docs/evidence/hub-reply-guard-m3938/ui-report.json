@@ -1,0 +1,883 @@
+{
+  "baseline": "ea55be232f2d6118b1da9481dd50ae2878764d8d",
+  "binding": [
+    {
+      "path": "src/ui/hub-chat-store.js",
+      "sha256": "888ab2c18db8c1fa158920e00e9a56b9a96eb7c50379e3c0ee786ca1079c4b6f"
+    },
+    {
+      "path": "src/ui/hub-chat-strings.js",
+      "sha256": "97e9fe5cc699c213c7fa69fc99820761c1649731e0342eab6eb2f90c0dd94176"
+    },
+    {
+      "path": "src/ui/panel-hub.js",
+      "sha256": "a8bc1a743774467bd1b5ef75b266d4fc01f9254f9e123f8685c28121170ae4ac"
+    },
+    {
+      "path": "src/ui/hub-room-thread.js",
+      "sha256": "76a6f4f47c574a65641ea02b38eee3aa030dd112631715bef1bf4af1abb65dd5"
+    },
+    {
+      "path": "src/ui/hub-room-strings.js",
+      "sha256": "89545ffeeb9135f6746b2831f597b16ffc76754c67b081a1030c40054c057719"
+    }
+  ],
+  "cases": [
+    {
+      "key": "modern-before-1366-light-en",
+      "view": "modern",
+      "version": "before",
+      "width": 1366,
+      "theme": "light",
+      "lang": "en",
+      "filename": "modern-before-1366-light-en.png",
+      "sha256": "3685dc37c4a225355739d67322a852a285d910f24a6f30f7f9e801f3c6afd660",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "modern-before-1366-light-zh-TW",
+      "view": "modern",
+      "version": "before",
+      "width": 1366,
+      "theme": "light",
+      "lang": "zh-TW",
+      "filename": "modern-before-1366-light-zh-TW.png",
+      "sha256": "6328e93ba6c052479ee34225c5ac9811a380aed60dccde9465be353d2a32fcbd",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "modern-before-1366-dark-en",
+      "view": "modern",
+      "version": "before",
+      "width": 1366,
+      "theme": "dark",
+      "lang": "en",
+      "filename": "modern-before-1366-dark-en.png",
+      "sha256": "66719c76b95899ed563c125260c814a8f434ea2f1fd7ac654d43eed9ab844fbe",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "modern-before-1366-dark-zh-TW",
+      "view": "modern",
+      "version": "before",
+      "width": 1366,
+      "theme": "dark",
+      "lang": "zh-TW",
+      "filename": "modern-before-1366-dark-zh-TW.png",
+      "sha256": "44e55fc992892b7f460dbfe5eb7eab8e488398515833475460eb10c91d145b93",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "modern-before-390-light-en",
+      "view": "modern",
+      "version": "before",
+      "width": 390,
+      "theme": "light",
+      "lang": "en",
+      "filename": "modern-before-390-light-en.png",
+      "sha256": "7e075e7dfd90818c765ec1701b9617adf2e7bfcc0883afa5f75b32593670f89a",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "modern-before-390-light-zh-TW",
+      "view": "modern",
+      "version": "before",
+      "width": 390,
+      "theme": "light",
+      "lang": "zh-TW",
+      "filename": "modern-before-390-light-zh-TW.png",
+      "sha256": "cc46b6ca4ba62e7c4a3a78ad581b573af9483bd73b0c8a8a720f7c4175a71c98",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "modern-before-390-dark-en",
+      "view": "modern",
+      "version": "before",
+      "width": 390,
+      "theme": "dark",
+      "lang": "en",
+      "filename": "modern-before-390-dark-en.png",
+      "sha256": "d7628580180aeed005f679010104db2e8f531ebd0111d3e53c40418f37a6c0ae",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "modern-before-390-dark-zh-TW",
+      "view": "modern",
+      "version": "before",
+      "width": 390,
+      "theme": "dark",
+      "lang": "zh-TW",
+      "filename": "modern-before-390-dark-zh-TW.png",
+      "sha256": "abfc0a5a8de9f5edc6b58f4a15b425cdcdea0b45c36dffc87585a8b801bae6b6",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "modern-after-1366-light-en",
+      "view": "modern",
+      "version": "after",
+      "width": 1366,
+      "theme": "light",
+      "lang": "en",
+      "filename": "modern-after-1366-light-en.png",
+      "sha256": "ad79e2915f8d549ac644b11c5851350408e2b36af8a6c1085e73fe216a1eef78",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "modern-after-1366-light-zh-TW",
+      "view": "modern",
+      "version": "after",
+      "width": 1366,
+      "theme": "light",
+      "lang": "zh-TW",
+      "filename": "modern-after-1366-light-zh-TW.png",
+      "sha256": "24b6519b8eed53b0968c587e21c78cd744a71238833a2cd6a1504ed7da764333",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "modern-after-1366-dark-en",
+      "view": "modern",
+      "version": "after",
+      "width": 1366,
+      "theme": "dark",
+      "lang": "en",
+      "filename": "modern-after-1366-dark-en.png",
+      "sha256": "81f75e7f5afc66c84f98eccdd78518dba4e02f9af90dc8c0d2f8abcb2d648682",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "modern-after-1366-dark-zh-TW",
+      "view": "modern",
+      "version": "after",
+      "width": 1366,
+      "theme": "dark",
+      "lang": "zh-TW",
+      "filename": "modern-after-1366-dark-zh-TW.png",
+      "sha256": "021f8b40e8806f7ce72843d5462ddb0ecb7d84c4b6d90d81ba7a7a3c3e0500a0",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "modern-after-390-light-en",
+      "view": "modern",
+      "version": "after",
+      "width": 390,
+      "theme": "light",
+      "lang": "en",
+      "filename": "modern-after-390-light-en.png",
+      "sha256": "044a7193a75df73154889d85c4c88ebc843cf30820f0b566a6338af754acbc9e",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "modern-after-390-light-zh-TW",
+      "view": "modern",
+      "version": "after",
+      "width": 390,
+      "theme": "light",
+      "lang": "zh-TW",
+      "filename": "modern-after-390-light-zh-TW.png",
+      "sha256": "ed9ecbd67addb388e36be205de817f297f97f86eebd3949cdb881c428b49ba40",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "modern-after-390-dark-en",
+      "view": "modern",
+      "version": "after",
+      "width": 390,
+      "theme": "dark",
+      "lang": "en",
+      "filename": "modern-after-390-dark-en.png",
+      "sha256": "fbbd4f13e8a6b22cf0776192cf94f481fc9a18c70d8f1edf8018d27a293894f6",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "modern-after-390-dark-zh-TW",
+      "view": "modern",
+      "version": "after",
+      "width": 390,
+      "theme": "dark",
+      "lang": "zh-TW",
+      "filename": "modern-after-390-dark-zh-TW.png",
+      "sha256": "f2b5800e607fa494c0d8ecdde0263fe996ba8d7a94598d90fc2a965ec830a134",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "legacy-before-1366-light-en",
+      "view": "legacy",
+      "version": "before",
+      "width": 1366,
+      "theme": "light",
+      "lang": "en",
+      "filename": "legacy-before-1366-light-en.png",
+      "sha256": "79b7b2015e8e4932e80e634f27bcce3e81fdce87a370255381905beb6272edda",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "legacy-before-1366-light-zh-TW",
+      "view": "legacy",
+      "version": "before",
+      "width": 1366,
+      "theme": "light",
+      "lang": "zh-TW",
+      "filename": "legacy-before-1366-light-zh-TW.png",
+      "sha256": "8e86759ad8a7d7467f1cf76730b8362808e25ed83cff7fc535dab0e4af8280e8",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "legacy-before-1366-dark-en",
+      "view": "legacy",
+      "version": "before",
+      "width": 1366,
+      "theme": "dark",
+      "lang": "en",
+      "filename": "legacy-before-1366-dark-en.png",
+      "sha256": "d57f40b598577662218e8e9030c587c7783f7e4d56224d14710a8d0b54c92191",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "legacy-before-1366-dark-zh-TW",
+      "view": "legacy",
+      "version": "before",
+      "width": 1366,
+      "theme": "dark",
+      "lang": "zh-TW",
+      "filename": "legacy-before-1366-dark-zh-TW.png",
+      "sha256": "91c18449070e66dcc101df4bae319a845ddeee69dc38d778d89f87e10af01d7a",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "legacy-before-390-light-en",
+      "view": "legacy",
+      "version": "before",
+      "width": 390,
+      "theme": "light",
+      "lang": "en",
+      "filename": "legacy-before-390-light-en.png",
+      "sha256": "387173184439475eac8e31864d7a2998701850869181d3a4ec15140bf763f621",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "legacy-before-390-light-zh-TW",
+      "view": "legacy",
+      "version": "before",
+      "width": 390,
+      "theme": "light",
+      "lang": "zh-TW",
+      "filename": "legacy-before-390-light-zh-TW.png",
+      "sha256": "ebdf8d1653a406ffc9efbaf0b71e786f0ba5d79715a13c18a46b7bf6cc17bd71",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "legacy-before-390-dark-en",
+      "view": "legacy",
+      "version": "before",
+      "width": 390,
+      "theme": "dark",
+      "lang": "en",
+      "filename": "legacy-before-390-dark-en.png",
+      "sha256": "e7fd5facac09d0b83982cef5de1bea46e060e21e51afc55606ab07e68cabdf9e",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "legacy-before-390-dark-zh-TW",
+      "view": "legacy",
+      "version": "before",
+      "width": 390,
+      "theme": "dark",
+      "lang": "zh-TW",
+      "filename": "legacy-before-390-dark-zh-TW.png",
+      "sha256": "378d145a836a091ca9b47956faada80c53b06cb5efd96c826e759bd15493b95f",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "legacy-after-1366-light-en",
+      "view": "legacy",
+      "version": "after",
+      "width": 1366,
+      "theme": "light",
+      "lang": "en",
+      "filename": "legacy-after-1366-light-en.png",
+      "sha256": "1c747080f951cf2d556b52393c59e9c2604c3e47b7a0ba623a4cbc9460c01774",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "legacy-after-1366-light-zh-TW",
+      "view": "legacy",
+      "version": "after",
+      "width": 1366,
+      "theme": "light",
+      "lang": "zh-TW",
+      "filename": "legacy-after-1366-light-zh-TW.png",
+      "sha256": "be4122441d934406883db2ea09dfd464a3c6fde6805599bbfd3ec83509003d34",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "legacy-after-1366-dark-en",
+      "view": "legacy",
+      "version": "after",
+      "width": 1366,
+      "theme": "dark",
+      "lang": "en",
+      "filename": "legacy-after-1366-dark-en.png",
+      "sha256": "e31881084795a57b07aa0726ceb8c6504e4cfa238669bc1c88e50af468f316bc",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "legacy-after-1366-dark-zh-TW",
+      "view": "legacy",
+      "version": "after",
+      "width": 1366,
+      "theme": "dark",
+      "lang": "zh-TW",
+      "filename": "legacy-after-1366-dark-zh-TW.png",
+      "sha256": "f2b863fe848ad8e06dc572228f67b4d050cda0c0f65309a0fc6ec2af9bf885f0",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "legacy-after-390-light-en",
+      "view": "legacy",
+      "version": "after",
+      "width": 390,
+      "theme": "light",
+      "lang": "en",
+      "filename": "legacy-after-390-light-en.png",
+      "sha256": "6e34eda5e14894f8a6492192717976ad93a499fb449ab7b1f99db70c22d85c8c",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "legacy-after-390-light-zh-TW",
+      "view": "legacy",
+      "version": "after",
+      "width": 390,
+      "theme": "light",
+      "lang": "zh-TW",
+      "filename": "legacy-after-390-light-zh-TW.png",
+      "sha256": "e0b70b8210f656f052172d1735ff791ee4a8a84d26a4b0502befdafc8f9db035",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "legacy-after-390-dark-en",
+      "view": "legacy",
+      "version": "after",
+      "width": 390,
+      "theme": "dark",
+      "lang": "en",
+      "filename": "legacy-after-390-dark-en.png",
+      "sha256": "cfe3f5a33ccaf03f1f26c12e725ee4448e6657f55ed4679b2ef8db4c8c63bb08",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    },
+    {
+      "key": "legacy-after-390-dark-zh-TW",
+      "view": "legacy",
+      "version": "after",
+      "width": 390,
+      "theme": "dark",
+      "lang": "zh-TW",
+      "filename": "legacy-after-390-dark-zh-TW.png",
+      "sha256": "b0c931a49814e5ebe5beeeeb82a413bf1d3dad9cea89dc2a5484801dc1d0a912",
+      "failures": [],
+      "foreign": [],
+      "writes": [],
+      "overflow": false
+    }
+  ],
+  "scope": "Synthetic modern and legacy Hub views; production UI modules; no live Hub, Fleet, directory, provider or model. Before ea55be232f2d6118b1da9481dd50ae2878764d8d; after UI hashes below. Browser-only serial run, all resources closed.",
+  "checks": [
+    {
+      "name": "fixture-grant",
+      "pass": true
+    },
+    {
+      "name": "fixture-room",
+      "pass": true
+    },
+    {
+      "name": "fixture-modern-members",
+      "pass": true
+    },
+    {
+      "name": "modern-before-1366-light-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "modern-before-1366-light-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "modern-before-1366-light-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "modern-before-1366-light-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "modern-before-1366-dark-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "modern-before-1366-dark-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "modern-before-1366-dark-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "modern-before-1366-dark-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "modern-before-390-light-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "modern-before-390-light-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "modern-before-390-light-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "modern-before-390-light-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "modern-before-390-dark-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "modern-before-390-dark-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "modern-before-390-dark-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "modern-before-390-dark-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "modern-after-1366-light-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "modern-after-1366-light-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "modern-after-1366-light-en:delivered-copy",
+      "pass": true
+    },
+    {
+      "name": "modern-after-1366-light-en:neutral-no-reply-copy",
+      "pass": true
+    },
+    {
+      "name": "modern-after-1366-light-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "modern-after-1366-light-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "modern-after-1366-light-zh-TW:delivered-copy",
+      "pass": true
+    },
+    {
+      "name": "modern-after-1366-light-zh-TW:neutral-no-reply-copy",
+      "pass": true
+    },
+    {
+      "name": "modern-after-1366-dark-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "modern-after-1366-dark-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "modern-after-1366-dark-en:delivered-copy",
+      "pass": true
+    },
+    {
+      "name": "modern-after-1366-dark-en:neutral-no-reply-copy",
+      "pass": true
+    },
+    {
+      "name": "modern-after-1366-dark-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "modern-after-1366-dark-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "modern-after-1366-dark-zh-TW:delivered-copy",
+      "pass": true
+    },
+    {
+      "name": "modern-after-1366-dark-zh-TW:neutral-no-reply-copy",
+      "pass": true
+    },
+    {
+      "name": "modern-after-390-light-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "modern-after-390-light-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "modern-after-390-light-en:delivered-copy",
+      "pass": true
+    },
+    {
+      "name": "modern-after-390-light-en:neutral-no-reply-copy",
+      "pass": true
+    },
+    {
+      "name": "modern-after-390-light-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "modern-after-390-light-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "modern-after-390-light-zh-TW:delivered-copy",
+      "pass": true
+    },
+    {
+      "name": "modern-after-390-light-zh-TW:neutral-no-reply-copy",
+      "pass": true
+    },
+    {
+      "name": "modern-after-390-dark-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "modern-after-390-dark-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "modern-after-390-dark-en:delivered-copy",
+      "pass": true
+    },
+    {
+      "name": "modern-after-390-dark-en:neutral-no-reply-copy",
+      "pass": true
+    },
+    {
+      "name": "modern-after-390-dark-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "modern-after-390-dark-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "modern-after-390-dark-zh-TW:delivered-copy",
+      "pass": true
+    },
+    {
+      "name": "modern-after-390-dark-zh-TW:neutral-no-reply-copy",
+      "pass": true
+    },
+    {
+      "name": "legacy-before-1366-light-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "legacy-before-1366-light-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "legacy-before-1366-light-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "legacy-before-1366-light-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "legacy-before-1366-dark-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "legacy-before-1366-dark-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "legacy-before-1366-dark-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "legacy-before-1366-dark-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "legacy-before-390-light-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "legacy-before-390-light-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "legacy-before-390-light-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "legacy-before-390-light-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "legacy-before-390-dark-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "legacy-before-390-dark-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "legacy-before-390-dark-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "legacy-before-390-dark-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-1366-light-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-1366-light-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-1366-light-en:delivered-copy",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-1366-light-en:neutral-no-reply-copy",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-1366-light-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-1366-light-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-1366-light-zh-TW:delivered-copy",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-1366-light-zh-TW:neutral-no-reply-copy",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-1366-dark-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-1366-dark-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-1366-dark-en:delivered-copy",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-1366-dark-en:neutral-no-reply-copy",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-1366-dark-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-1366-dark-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-1366-dark-zh-TW:delivered-copy",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-1366-dark-zh-TW:neutral-no-reply-copy",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-390-light-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-390-light-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-390-light-en:delivered-copy",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-390-light-en:neutral-no-reply-copy",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-390-light-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-390-light-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-390-light-zh-TW:delivered-copy",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-390-light-zh-TW:neutral-no-reply-copy",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-390-dark-en:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-390-dark-en:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-390-dark-en:delivered-copy",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-390-dark-en:neutral-no-reply-copy",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-390-dark-zh-TW:no-overflow",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-390-dark-zh-TW:no-errors-or-foreign-or-writes",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-390-dark-zh-TW:delivered-copy",
+      "pass": true
+    },
+    {
+      "name": "legacy-after-390-dark-zh-TW:neutral-no-reply-copy",
+      "pass": true
+    },
+    {
+      "name": "source-byte-identical",
+      "pass": true
+    },
+    {
+      "name": "resource-bound",
+      "pass": true
+    }
+  ],
+  "cleanedUp": true
+}

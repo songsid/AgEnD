@@ -39,7 +39,7 @@ const WORKER: readonly string[] = [
   // target that already exists — it is `send_to_instance` with a correlation
   // id, and a month of real traffic showed 572 of its 574 calls coming from
   // instances this would otherwise have silenced.
-  "hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_members", "hub_people_search",
+  "hub_policy", "hub_offer_policy", "hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_history","hub_room_members", "hub_people_search",
   "send_to_instance", "report_result", "request_information", "broadcast", "delegate_task", "delivery_status",
   // Knowing where it is and who is next to it. All read-only.
   "list_instances", "describe_instance", "list_teams", "list_models",
@@ -62,6 +62,8 @@ const WORKER: readonly string[] = [
   "set_web_ambient", "clear_web_ambient",
   // Its own character in the Office view (#2578): no target; off until a person switches office_access on.
   "office_view", "office_set",
+  // The person's own Test Room scene (#4657): only in a turn that person started there; off until scene_access is on.
+  "scene_actions", "scene_act",
   // The Office view's skin packs (#2692): everyone's, so off until a person switches office_pack_access on for it.
   "office_pack_check", "office_pack_upload", "office_pack_delete", "office_pack_restore", "office_pack_list", "office_set_style",
   // Its own schedules. Present here, but not a free hand: scheduleOpRefusal
@@ -84,6 +86,8 @@ const ORCHESTRATION: readonly string[] = [
   "deploy_template", "teardown_deployment",
   "create_team", "delete_team", "update_team",
   "update_fleet_defaults", "update_instance_config",
+  // M-3694 (S-265): asks only; a fleet admin's Confirm in General makes the update.
+  "propose_update",
   // #2598 B2: asks only; a fleet admin's Confirm in General makes the move.
   "migrate_kiro_instance",
   "reconcile_kiro_instance",
@@ -94,6 +98,14 @@ const ORCHESTRATION: readonly string[] = [
 ];
 
 const ALL_TOOLS = TOOLS.map(t => t.name);
+
+/**
+ * M-4114: what a shared agent needs to answer a Hub question, in every tool set. A Hub question arrives as a turn of its
+ * own and is answered with `report_result` to `agend-hub` (hub-reply-route.ts); an agent without it can be shared but can
+ * never answer. It is no new reach: every profile already has `send_to_instance`, and during a Hub answer turn
+ * request-context-policy keeps both to `agend-hub`. A tool the Hub answer comes to need goes here, and every profile gets it.
+ */
+export const HUB_ANSWER_TOOLS: readonly string[] = ["report_result"];
 
 /**
  * Three tiers plus the three that already existed.
@@ -113,7 +125,7 @@ export const TOOL_PROFILES: Readonly<Record<ToolSetName, readonly string[]>> = {
     "get_instance_logs", "get_fleet_config", "validate_config", "list_deployments",
     // Read-only runtime status, plus General-only requests that require a separate human confirmation.
     "kiro_engine_status", "propose_contact_change", "contact_state",
-    "hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_members", "hub_people_search",
+    "hub_policy", "hub_offer_policy", "hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_history","hub_room_members", "hub_people_search",
     "send_to_instance", "delegate_task", "request_information", "report_result", "broadcast", "delivery_status",
     ...ORCHESTRATION,
     "task", "list_decisions", "post_decision",
@@ -134,28 +146,32 @@ export const TOOL_PROFILES: Readonly<Record<ToolSetName, readonly string[]>> = {
     "set_web_ambient", "clear_web_ambient",
     // Its own character in the Office view (#2578), as a worker's.
     "office_view", "office_set",
+    // The person's own Test Room scene (#4657), as a worker's.
+    "scene_actions", "scene_act",
     // The Office view's skin packs (#2692), as a worker's: off until a person switches office_pack_access on.
     "office_pack_check", "office_pack_upload", "office_pack_delete", "office_pack_restore", "office_pack_list", "office_set_style",
   ],
   standard: [
     "reply", "react", "edit_message", "close_poll",
-    "hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_members", "hub_people_search",
+    "hub_policy", "hub_offer_policy", "hub_set_intro", "hub_room_list", "hub_room_post", "hub_room_history","hub_room_members", "hub_people_search",
     "send_to_instance", "broadcast", "list_instances", "describe_instance", "delivery_status",
     "list_decisions", "post_decision", "task", "set_display_name", "set_description", "list_emojis", "set_persona_emoji", "preview_emojis",
     "list_stickers", "preview_stickers",
     "get_web_theme", "set_web_theme", "set_web_theme_asset", "reset_web_theme",
     "get_web_appearance", "preview_web_appearance", "set_web_widget", "remove_web_widget", "set_web_ambient", "clear_web_ambient",
     "office_view", "office_set",
+    "scene_actions", "scene_act",
     "office_pack_check", "office_pack_upload", "office_pack_delete", "office_pack_restore", "office_pack_list", "office_set_style",
     "validate_config", "get_fleet_status", "get_usage", "get_effort", "get_instance_logs", "get_fleet_config", "kiro_engine_status", "get_cache_report", "get_usage_report",
     // Self-scheduling, same scope as worker (#895).
     "create_schedule", "list_schedules", "update_schedule", "delete_schedule",
+    ...HUB_ANSWER_TOOLS,
   ],
   // No schedules: keep `minimal` narrow while preserving the status lookup a
   // minimal sender needs to resolve an accepted operation safely. Persona emoji
   // is see-only here (v2.1.9): listing and previewing the server's emojis
   // change nothing; setting a stamp stays with the larger profiles.
-  minimal: ["reply", "send_to_instance", "delivery_status", "list_decisions", "download_attachment", "list_emojis", "preview_emojis", "list_stickers", "preview_stickers"],
+  minimal: ["reply", "send_to_instance", "delivery_status", "list_decisions", "download_attachment", "list_emojis", "preview_emojis", "list_stickers", "preview_stickers", ...HUB_ANSWER_TOOLS],
 };
 
 const PROFILE_SETS = Object.fromEntries(
@@ -358,6 +374,8 @@ export const IPC_TYPE_TOOLS: Readonly<Record<string, string>> = {
   fleet_delete_web_effect: "delete_web_effect",
   fleet_office_view: "office_view",
   fleet_office_set: "office_set",
+  fleet_scene_actions: "scene_actions",
+  fleet_scene_act: "scene_act",
   fleet_office_pack_check: "office_pack_check",
   fleet_office_pack_upload: "office_pack_upload",
   fleet_office_pack_delete: "office_pack_delete",
@@ -415,6 +433,8 @@ export const EARLY_AGENT_OP_TOOLS: Readonly<Record<string, string>> = {
   "effect-delete": "delete_web_effect",
   "office-view": "office_view",
   "office-set": "office_set",
+  "scene-actions": "scene_actions",
+  "scene-act": "scene_act",
   "office-pack-check": "office_pack_check",
   "office-pack-upload": "office_pack_upload",
   "office-pack-delete": "office_pack_delete",
@@ -440,6 +460,7 @@ const OWN_APPEARANCE_TOOLS: ReadonlySet<string> = new Set([
   "set_web_widget", "remove_web_widget",
   "set_web_ambient", "clear_web_ambient",
   "office_view", "office_set",
+  "scene_actions", "scene_act",
 ]);
 
 export function toolRefusedMessage(profile: ToolSetName, tool: string): string {

@@ -10,7 +10,7 @@ import type {HubSessions} from "../sessions.js";
 import {HubProtocolError,parseStrictJson} from "../validation.js";
 
 const paths=new Set(["/mcp","/.well-known/oauth-protected-resource","/.well-known/oauth-protected-resource/mcp","/.well-known/oauth-authorization-server",
-  "/mcp/oauth/register","/mcp/oauth/authorize","/mcp/oauth/token","/mcp/oauth/revoke","/hub/v1/me/ai-apps","/hub/v1/mcp/consent","/hub/v1/admin/ai-apps","/hub/v1/admin/ai-apps/search"]);
+  "/mcp/oauth/register","/mcp/oauth/authorize","/mcp/oauth/token","/mcp/oauth/revoke","/hub/v1/me/ai-apps","/hub/v1/mcp/consent","/hub/v1/admin/ai-apps","/hub/v1/admin/ai-apps/search","/hub/v1/admin/ai-apps/resolve"]);
 function json(res:ServerResponse,status:number,value:unknown,headers:Record<string,string>={}) {
   if(res.destroyed||res.writableEnded)return;
   res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer",...headers});res.end(JSON.stringify(value));
@@ -114,6 +114,9 @@ export class HubMcpDoor {
     if(path.startsWith("/hub/v1/me/ai-apps/")){if(method!=="DELETE"||url.searchParams.size)throw new HubProtocolError("invalid");await this.auth.disconnect(ctx,path.split("/").at(-1)!);return json(res,200,{ok:true});}
     if(path==="/hub/v1/admin/ai-apps/search") {
       if(method!=="GET")throw new HubProtocolError("invalid");return json(res,200,await this.policy.search(ctx,fields(url.searchParams)));
+    }
+    if(path==="/hub/v1/admin/ai-apps/resolve") {
+      if(method!=="POST"||url.searchParams.size)throw new HubProtocolError("invalid");return json(res,200,await this.policy.resolve(ctx,await body(req)));
     }
     if(path==="/hub/v1/admin/ai-apps") {
       if(url.searchParams.size)throw new HubProtocolError("invalid");

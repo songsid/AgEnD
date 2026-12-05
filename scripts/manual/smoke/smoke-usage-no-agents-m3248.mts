@@ -1,9 +1,10 @@
 // M-3248 (the user): in the AI usage panel a login no agent uses (e.g. Codex wii) said 「此帳號目前沒有 Agent」 as a line of
-// text beside its name. It is a quiet ⓘ there now (the muted text colour, never a warning's). M-3443 (no hover-only
-// mark): in the grouped view's rows (every window, and one line per login: #4054's compact mode) the ⓘ is only drawn —
-// the row is itself a button — and its words are part of the row's name; in a login's full card (the non-grouped view)
-// it is the shared info icon, a button whose words show on a focus, a hover or a tap. In the desk's side panel and the
-// phone's Usage dialog.
+// text beside its name. It is a quiet ⓘ there now (the muted text colour, never a warning's), the shared info icon (M-3443:
+// a button whose words show on a focus, a hover or a tap). M-4002: in the grouped view's rows (every window, and one line
+// per login: #4054's compact mode) it is that button too — the row is a box whose name is its own button, so the ⓘ is a
+// control beside it, never inside it — and a tap or hover on it shows the words without opening the card; in a login's
+// full card (the non-grouped view) likewise. (Here /api/ai-usage names no CLI, so the page cannot list agents: the ⓘ is
+// the server's "no agents" mark, as before.) In the desk's side panel and the phone's Usage dialog.
 // The real app on the shared fixture (in-process FleetManager, scratch home, loopback only, fake agents); /api/ai-usage
 // answered by a route. Headless. Cases: desk light en and dark zh-TW (the side panel), phone light en and dark zh-TW (the
 // dialog). Pictured per case: 1-rows (the mark), 2-one-line, 3-card (its words shown: focus on a desk, a tap on a phone).
@@ -45,38 +46,46 @@ try {
     const read = (scope: string) => page.evaluate(`(() => {
       var row = ${JSON.stringify(scope)} === "row" ? [].find.call(document.querySelectorAll(".u-crow"), function (r) { return /wii/.test((r.querySelector(".u-crow-name") || {}).textContent || ""); })
         : [].find.call(document.querySelectorAll(".u-provider"), function (s) { return /wii/.test((s.querySelector(".u-profile") || {}).textContent || ""); });
-      var m = row && (${JSON.stringify(scope)} === "row" ? row.querySelector(".u-na") : row.querySelector(".u-na-tip .info-tip-btn"));
+      var m = row && row.querySelector(".u-na-tip .info-tip-btn");
       var icon = m && (m.querySelector("svg") || m), sr = row && row.querySelector(".sr-only");
       var tip = [].find.call(document.querySelectorAll(".u-na-tip .info-tip-body"), function (b) { return !b.hidden; }) || null;
       var probe = document.createElement("span"); probe.style.color = "var(--text-3)"; document.body.append(probe); var muted = getComputedStyle(probe).color; probe.remove();
       var visible = [].filter.call(document.querySelectorAll(".u-crow, .u-provider"), function (e) { var c = e.cloneNode(true); [].forEach.call(c.querySelectorAll(".sr-only, .info-tip-body"), function (x) { x.remove(); }); return (c.textContent || "").indexOf(${JSON.stringify(WORDS)}) >= 0; }).length;
       var rr = icon && icon.getBoundingClientRect(), nr = row && row.querySelector(${JSON.stringify(scope)} === "row" ? ".u-crow-name" : ".u-profile-name, .u-profile").getBoundingClientRect(), tr = tip && tip.getBoundingClientRect();
       return { row: !!row, mark: !!m, tag: m && m.tagName, label: m && m.getAttribute("aria-label"), role: m && m.getAttribute("role"), hidden: m && m.getAttribute("aria-hidden"),
-        srWords: sr ? sr.textContent : null, controls: row && ${JSON.stringify(scope)} === "row" ? row.querySelectorAll("button, [tabindex]").length : null,
+        srWords: sr ? sr.textContent : null, controls: row && ${JSON.stringify(scope)} === "row" ? row.querySelectorAll(".u-crow-open button, .u-crow-open [tabindex]").length : null,
+        cards: document.querySelectorAll(".u-provider").length,
         muted: m ? getComputedStyle(m).color === muted : false, beside: !!(rr && nr && rr.left >= nr.left && Math.abs((rr.top + rr.bottom) / 2 - (nr.top + nr.bottom) / 2) <= 4 && rr.width <= 20),
         inline: visible, tip: tip ? { text: tip.textContent, l: Math.round(tr.left), r: Math.round(tr.right), t: Math.round(tr.top), h: Math.round(tr.height),
-          near: !!rr && ((tr.top >= rr.bottom && tr.top - rr.bottom <= 12) || (tr.bottom <= rr.top && rr.top - tr.bottom <= 12)) && tr.left <= rr.right && tr.right >= rr.left - 8 } : null,
+          // By the mark: a row's bubble opens under (or over) the whole row (M-4002: its figures stay in view), a card's under the ⓘ.
+          near: !!rr && (function () { var host = icon.closest(".u-crow"), v = host ? host.getBoundingClientRect() : rr;
+            return ((tr.top >= v.bottom - 0.5 && tr.top - v.bottom <= 12) || (tr.bottom <= v.top + 0.5 && v.top - tr.bottom <= 12)) && tr.left <= rr.right && tr.right >= rr.left - 8; })() } : null,
         expanded: row && row.getAttribute ? row.getAttribute("aria-expanded") : null, vw: innerWidth,
         wide: document.documentElement.scrollWidth > document.documentElement.clientWidth };
     })()`) as Promise<any>;
-    const markAt = (scope: string) => (scope === "row" ? page.locator(".u-crow").filter({ has: page.locator(".u-crow-name", { hasText: "wii" }) }).locator(".u-na")
+    const markAt = (scope: string) => (scope === "row" ? page.locator(".u-crow").filter({ has: page.locator(".u-crow-name", { hasText: "wii" }) }).locator(".u-na-tip .info-tip-btn")
       : page.locator(".u-provider").filter({ has: page.locator(".u-profile", { hasText: "wii" }) }).locator(".u-na-tip .info-tip-btn")).first();
     // Hover (desk) or tap (phone) the mark, when there is one (on the base there is none: the pictures are taken anyway).
     const poke = async (scope: string, how: "hover" | "tap" | "focus") => { const m = markAt(scope); if (!(await m.count())) return; await m.scrollIntoViewIfNeeded(); await page.waitForTimeout(300); await m[how](); };   // a scroll hides the words: let it settle first
     const shown = (x: any) => x.tip && x.tip.text === WORDS && x.tip.l >= 0 && x.tip.r <= x.vw && x.tip.h > 0 && x.tip.near;   // by the mark, inside the window
     try {
       need(await mounted(page, 30000), "the app mounted");
-      // 1. The grouped view, every window: the mark beside the name, quiet, only drawn; its words in the row's name (M-3443).
+      // 1. The grouped view, every window: the ⓘ beside the name, quiet, a button of its own (never inside the row's).
       await show(); await page.waitForTimeout(1500);
       const a = await read("row");
       need(a.row && a.mark && a.inline === 0, `rows: no inline words, a mark instead (${JSON.stringify({ row: a.row, mark: a.mark, inline: a.inline })})`);
-      need(a.tag === "SPAN" && a.hidden === "true" && a.srWords === WORDS && a.controls === 0, `rows: the mark only drawn, the words in the row's name, no control inside the row's button (${JSON.stringify({ tag: a.tag, hidden: a.hidden, srWords: a.srWords, controls: a.controls })})`);
+      need(a.tag === "BUTTON" && a.label === WORDS && a.controls === 0, `rows: the ⓘ a button named by the words, no control inside the row's own button (${JSON.stringify({ tag: a.tag, label: a.label, controls: a.controls })})`);
       need(a.muted && a.beside && !a.wide, `rows: muted (--text-3), right of the name; no sideways scroll (${JSON.stringify({ muted: a.muted, beside: a.beside, wide: a.wide })})`);
+      // M-4002: a hover (desk) or tap (phone) on the row's ⓘ shows the words by it and opens no card.
+      await poke("row", phone ? "tap" : "hover"); await page.waitForTimeout(250);
+      const ar = await read("row");
+      need(shown(ar) && ar.cards === 0, `rows: ${phone ? "a tap" : "a hover"} on the ⓘ shows the words, no card opens (${JSON.stringify({ tip: ar.tip, cards: ar.cards })})`);
       await page.screenshot({ path: shotPath(SMOKE, caseName(c), "1-rows") });
-      // 2. One line per login (#4054's compact mode): the mark still beside the name, its words still in the row's name.
+      await page.keyboard.press("Escape"); await page.mouse.move(1, 1); await page.waitForTimeout(200);
+      // 2. One line per login (#4054's compact mode): the ⓘ still beside the name, named by the words.
       await page.evaluate(`document.querySelector('.u-cgroup[data-group="Codex"] .u-cg-toggle').click()`); await page.waitForTimeout(400);
       const k = await read("row");
-      need(k.mark && k.muted && k.beside && k.inline === 0 && k.srWords === WORDS && !k.wide, `one line per login: the mark beside the name (${JSON.stringify({ mark: k.mark, muted: k.muted, beside: k.beside, inline: k.inline, srWords: k.srWords })})`);
+      need(k.mark && k.muted && k.beside && k.inline === 0 && k.label === WORDS && !k.wide, `one line per login: the ⓘ beside the name (${JSON.stringify({ mark: k.mark, muted: k.muted, beside: k.beside, inline: k.inline, label: k.label })})`);
       await page.screenshot({ path: shotPath(SMOKE, caseName(c), "2-one-line") });
       await page.evaluate(`document.querySelector('.u-cgroup[data-group="Codex"] .u-cg-toggle').click()`); await page.waitForTimeout(200);
       await page.evaluate(`document.querySelector('.u-cgroup[data-group="Codex"] .u-cg-toggle').click()`); await page.waitForTimeout(200);   // back to every window

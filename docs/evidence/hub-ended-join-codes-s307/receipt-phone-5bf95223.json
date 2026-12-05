@@ -1,0 +1,233 @@
+{
+  "source": "5bf95223244fb4f879b3b33786cbd4c04515c565",
+  "scope": "Actual sealed Hub factory, HTTPS, SQLite and shipped UI; inert directory; roles written to the Hub DB as the Roles page would. No live AD, Fleet, CLI or account.",
+  "checks": [
+    {
+      "name": "both TLS listeners adopted reserved sockets",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: heading with count",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: live code on top, outside the group",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: collapsed by default",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: the list clears Create join code (>=8px)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: Ended codes heading is a 44px touch target",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: two ended rows, revoked and expired",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: each ended row has Created and Ended",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: no Valid until, no code, no buttons on ended rows",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: heading with count",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: live code on top, outside the group",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: collapsed by default",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: the list clears Create join code (>=8px)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: Ended codes heading is a 44px touch target",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: two ended rows, revoked and expired",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: each ended row has Created and Ended",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: no Valid until, no code, no buttons on ended rows",
+      "ok": true
+    },
+    {
+      "name": "seeded",
+      "ok": true
+    },
+    {
+      "name": "no browser errors",
+      "ok": true
+    },
+    {
+      "name": "only owned Hub requests",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "path": "phone-dark-en-collapsed.png",
+      "sha256": "3950098cc88832476c1f9a8091fc2d0e7051d48ec390afee1e0bdfc8d4057cfd"
+    },
+    {
+      "path": "phone-dark-en-expanded.png",
+      "sha256": "79ba89e65f29cb98805121a01a65b9c1b9fd62a1ee0dacfe9fc3ec523bbb8c34"
+    },
+    {
+      "path": "phone-dark-zh-TW-collapsed.png",
+      "sha256": "444c50d5b2710242778f37a3256f1161a93f69a11eeb4f2d844c9b0a903c0b8c"
+    },
+    {
+      "path": "phone-dark-zh-TW-expanded.png",
+      "sha256": "d2e5c7f808f3777380a8b459a7569653b550639039c1169393c50aceb8352b74"
+    }
+  ],
+  "notes": [
+    {
+      "seed": {
+        "join": 200,
+        "codes": [
+          true,
+          true,
+          true
+        ],
+        "revoke": 200,
+        "expire": 1,
+        "done": true
+      }
+    },
+    {
+      "tag": "phone-dark-en",
+      "gapBelowCreate": 12
+    },
+    {
+      "tag": "phone-dark-en",
+      "summaryHeight": 44
+    },
+    {
+      "tag": "phone-dark-en",
+      "ended": [
+        {
+          "state": "revoked",
+          "text": "Ended Connected 0 / 30 Who can use it: Anyone in the organization directory · up to 1 Fleet per person Created 12/5/2026, 10:21:41 AM · Ended 12/5/2026, 10:21:41 AM",
+          "code": false,
+          "buttons": 0
+        },
+        {
+          "state": "expired",
+          "text": "Expired Connected 0 / 30 Who can use it: Anyone in the organization directory · up to 1 Fleet per person Created 12/5/2026, 8:21:41 AM · Ended 12/5/2026, 9:21:41 AM",
+          "code": false,
+          "buttons": 0
+        }
+      ]
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "gapBelowCreate": 12
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "summaryHeight": 44
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "ended": [
+        {
+          "state": "revoked",
+          "text": "已停用 已連接 0 / 30 誰可以用：組織目錄中的任何人 · 每人最多 1 台 建立於 2026/12/5 10:21:41 · 結束於 2026/12/5 10:21:41",
+          "code": false,
+          "buttons": 0
+        },
+        {
+          "state": "expired",
+          "text": "已過期 已連接 0 / 30 誰可以用：組織目錄中的任何人 · 每人最多 1 台 建立於 2026/12/5 08:21:41 · 結束於 2026/12/5 09:21:41",
+          "code": false,
+          "buttons": 0
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "foreign": [],
+  "calls": {
+    "phone-dark-en": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "PUT /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "PUT /hub/v1/admin/company-join 200",
+      "POST /hub/v1/admin/enrolment-codes 201",
+      "POST /hub/v1/admin/enrolment-codes 201",
+      "POST /hub/v1/admin/enrolment-codes 201",
+      "POST /hub/v1/admin/enrolment-codes/cfeef86c-94cc-4287-b562-3adee7ad67a0/revoke 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/enrolment-codes 200"
+    ],
+    "phone-dark-zh-TW": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "GET /hub/v1/me/prefs 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/enrolment-codes 200"
+    ]
+  },
+  "browser": "156.0.8078.4",
+  "fixture": "The expired row is DB-seeded: one SQLite UPDATE set its created_at to 2 h ago and expires_at to 1 h ago. That is stored data, and the real server returns and ends it on its own (list() wipes its text and records endedAt). The live and revoked codes were made through the real admin API.",
+  "status": "PASS"
+}

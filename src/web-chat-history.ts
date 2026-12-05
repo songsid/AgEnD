@@ -390,6 +390,8 @@ function nativeHistoryMessageId(value: unknown, role: WebChatRole): value is str
 }
 
 export interface NativeHistoryMessage {
+  replyTo?:WebChatReplyRef;
+  requestProvenance?:RequestProvenanceView;
   messageId: string;
   role: WebChatRole;
   sender: string;
@@ -829,6 +831,19 @@ export class WebChatHistory {
   instances(): string[] { return [...this.byInstance.keys()]; }
 
   /** The most recent `limit` messages of one instance, oldest first. */
+  /**
+   * M-4159: who wrote as a person in the kept window (role `user`), the newest first, each name once (as written; the
+   * caller folds case). Names only: never the account (`from`), never an agent's or the daemon's rows.
+   */
+  personSenders(): string[] {
+    const rows: Array<{ sender: string; ts: string; id: number }> = [];
+    for (const slot of this.byInstance.values()) {
+      for (const m of slot.messages) if (m.role === "user" && typeof m.sender === "string" && m.sender.trim()) rows.push({ sender: m.sender.trim(), ts: m.ts, id: m.id });
+    }
+    rows.sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : b.id - a.id));
+    return [...new Set(rows.map(r => r.sender))];
+  }
+
   list(instance: string, limit = this.perInstance): WebChatMessage[] {
     const slot = this.byInstance.get(instance);
     if (!slot) return [];

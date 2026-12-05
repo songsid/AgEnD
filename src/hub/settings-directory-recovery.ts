@@ -7,8 +7,10 @@ import { SERVER_SET, readKeyFile } from "./compose/storage.js";
 import { readHubIdentity, readHubMemberTls } from "./tls.js";
 import { HubTransportStore } from "./store.js";
 import { HubFileVersionFloor } from "./version-floor.js";
+import { takeHubServingOwnerLease } from "./owner-lease.js";
+import { hubMigrationsWithOwner } from "./owner-protocol.js";
 import { createHubDirectorySettingsDecision, type HubDirectorySettingsDecision } from "./settings-directory-decision.js";
-import { createHubDirectoryNotices, type HubDirectoryNotices } from "./settings-directory-notices.js";
+import { createHubDirectoryNotices, HUB_DIRECTORY_HOST_NOTICE_SINK, type HubDirectoryNotices } from "./settings-directory-notices.js";
 import { HUB_DIRECTORY_RECOVERY_MIGRATION } from "./settings-directory-recovery-intent.js";
 import { createHubDirectoryMountBarrier } from "./settings-directory-mount.js";
 import { createHubGroupPolicyStore } from "./group-policy/store.js";
@@ -30,14 +32,18 @@ export interface HubDirectoryRecoveryOptions {
 }
 function openState(options: HubDirectoryRecoveryOptions) {
   const { home, hubId, memberOrigin } = options, set = structuredClone(options.stateSet ?? SERVER_SET);
-  if (set.floors.length !== 1 || set.keys.length !== 1 || inspectStateSet(home, set) !== "complete") {
-    throw new HubStateError("hub-state-mismatch", "directory recovery requires the complete existing state set");
-  }
-  if (readHubIdentity({ home, memberOrigin }).hubId !== hubId) throw new HubStateError("hub-state-mismatch", "directory recovery identity differs");
-  const db = openHubDatabase(home, set.database, { create: false });
+  const ownerLease = takeHubServingOwnerLease(home);
+  let opened: ReturnType<typeof openHubDatabase> | undefined;
   let key: Buffer | undefined;
   try {
-    assertHubMigrationsCurrent(db, hubRoleMigrationsForState(db,options.migrations));
+    if (set.floors.length !== 1 || set.keys.length !== 1 || inspectStateSet(home, set) !== "complete") {
+      throw new HubStateError("hub-state-mismatch", "directory recovery requires the complete existing state set");
+    }
+    if (readHubIdentity({ home, memberOrigin }).hubId !== hubId) {
+      throw new HubStateError("hub-state-mismatch", "directory recovery identity differs");
+    }
+    const db = opened = openHubDatabase(home, set.database, { create: false });
+    assertHubMigrationsCurrent(db, hubMigrationsWithOwner(db, hubRoleMigrationsForState(db, options.migrations), ownerLease));
     // A registry row alone cannot replace the authority tables. These reads never recreate a lost component.
     for (const sql of [
       "SELECT singleton,operation_id,directory_epoch FROM hub_settings_head LIMIT 0",
@@ -54,8 +60,13 @@ function openState(options: HubDirectoryRecoveryOptions) {
       appendAudit: (record, owning) => audit.appendInTransaction(record, owning) });
     const decision = createHubDirectorySettingsDecision({ db, transport, hubId });
     decision.inspect(); // A raised/missing floor, lost head or browser epoch is never initialized to zero.
-    return { decision, db, transport, audit, close() { try { db.close(); } finally { key?.fill(0); } } };
-  } catch (error) { try { db.close(); } finally { key?.fill(0); } throw error; }
+    return { decision, db, transport, audit, close() {
+      try { db.close(); ownerLease?.release(); } finally { key?.fill(0); }
+    } };
+  } catch (error) {
+    try { opened?.close(); ownerLease?.release(); } finally { key?.fill(0); }
+    throw error;
+  }
 }
 function withState<T>(options: HubDirectoryRecoveryOptions, work: (participant: ReturnType<typeof openState>) => T): T {
   const state = openState(options);
@@ -76,7 +87,7 @@ export function withHubDirectoryRecovery<T>(options: HubDirectoryRecoveryOptions
 /** The same existing-state/floor checks; never create or migrate a database during address completion. */
 export function withHubWebAddressRecovery<T>(options: HubDirectoryRecoveryOptions & {initial:{certificateFile:string;keyFile:string}},
   work:(decision:HubWebAddressDecision)=>T):T {
-  return withState(options,({db,audit})=>work(createHubWebAddressDecision({db,audit,home:options.home,hubId:options.hubId,initial:options.initial})));
+  return withState(options,({db,audit})=>{ const decision=createHubWebAddressDecision({db,audit,home:options.home,hubId:options.hubId,initial:options.initial}); try { return work(decision); } finally { decision.close(); } });
 }
 
 /** A member operation can crash between identity selection and config installation. Only this existing-state
@@ -85,8 +96,10 @@ export function withHubWebAddressRecovery<T>(options: HubDirectoryRecoveryOption
 export function withHubMemberAddressRecovery<T>(options: HubDirectoryRecoveryOptions, work: (decision: HubMemberAddressDecision) => T): T {
   const material = readHubMemberTls({ home: options.home });
   if (material.identity.hubId !== options.hubId) throw new HubStateError("hub-state-mismatch", "Member address identity differs");
-  return withState({ ...options, memberOrigin: material.metadata.memberOrigin }, ({ db, transport }) =>
-    work(createHubMemberAddressDecision({ db, transport, home: options.home, hubId: options.hubId })));
+  return withState({ ...options, memberOrigin: material.metadata.memberOrigin }, ({ db, transport }) => {
+    const decision=createHubMemberAddressDecision({ db, transport, home: options.home, hubId: options.hubId });
+    try { return work(decision); } finally { decision.close(); }
+  });
 }
 
 /** Host-only cold access. A held/off listener is not permission to create/migrate state or start a directory client. */
@@ -115,7 +128,8 @@ export async function createHubDirectoryColdSettings(options: HubDirectoryRecove
   const hub = structuredClone(options.hub), owner = options.current.bind(options);
   if (owner() !== true || hub.hubId !== options.hubId || hub.memberOrigin !== options.memberOrigin) throw new HubStateError("service-unavailable", "The directory settings source changed");
   const state = openState(options), active = new Set<Promise<unknown>>();
-  let directory: HubDirectory | undefined, closed = false, closing: Promise<void> | null = null;
+  let directory: HubDirectory | undefined, notices: HubDirectoryNotices | undefined;
+  let closed = false, closing: Promise<void> | null = null;
   try {
     const barrier = createHubDirectoryMountBarrier({ home: options.home, hub, decision: state.decision, current: () => !closed && owner() === true });
     const config = structuredClone(hub.directory) as HubDirectoryConfig;
@@ -126,9 +140,12 @@ export async function createHubDirectoryColdSettings(options: HubDirectoryRecove
     const acceptedDirectory = directory;
     const policy = createHubGroupPolicyStore({ db: state.db, audit: state.audit, hubId: options.hubId, realm: config.realm,
       generation: options.generation, directory, current: barrier.current });
+    const hostNotices = notices = createHubDirectoryNotices({ db: state.db, transport: state.transport,
+      audit: state.audit, hubId: options.hubId, hostSink: HUB_DIRECTORY_HOST_NOTICE_SINK, current: barrier.current });
     const fence = () => { closed = true; barrier.close(); };
     const lease = Object.freeze({
       decision: state.decision,
+      hostNotices: Object.freeze({ forHost: hostNotices.forHost, acknowledgeHost: hostNotices.acknowledgeHost }),
       recoveryMode: hub.enabled === false ? "off" as const : "held" as const,
       current: barrier.current,
       source: () => state.db.transaction(() => {
@@ -153,6 +170,7 @@ export async function createHubDirectoryColdSettings(options: HubDirectoryRecove
         return closing ??= (async () => {
           await Promise.allSettled([...active]);
           await (acceptedDirectory as HubDirectory & { close?(): Promise<void> }).close?.();
+          hostNotices.close();
           state.close();
         })().catch(error => { closing = null; throw error; });
       },
@@ -163,6 +181,7 @@ export async function createHubDirectoryColdSettings(options: HubDirectoryRecove
     closed = true;
     const cleanup = async () => {
       await (directory as (HubDirectory & { close?(): Promise<void> }) | undefined)?.close?.();
+      notices?.close();
       state.close();
     };
     try { await cleanup(); }

@@ -76,6 +76,8 @@ vi.mock("../src/update-launch.js", async importOriginal => {
 import { FleetManager } from "../src/fleet-manager.js";
 import { TopicCommands } from "../src/topic-commands.js";
 import { DELAYED_UPDATE_SCRIPT } from "../src/update-dispatch.js";
+import { clearUpdateMarker, readUpdateProgress } from "../src/update-marker.js";
+import { ReplyTargetGoneError, StrictReplyRefusedError } from "../src/channel/message-edit-errors.js";
 
 const dirs: string[] = [];
 const scratch = () => { const d = mkdtempSync(join(tmpdir(), "agend-update-channel-")); dirs.push(d); return d; };
@@ -123,10 +125,15 @@ describe("a chat /update runs the installed `agend update`, by absolute path", (
       fleetConfig: { channel: { access: { allowed_users: ["admin"] } } },
       hasFleetAdmins: () => true, isFleetAdmin: (u: string) => u === "admin", isFleetStopping: () => false,
       dataDir: scratch(),
+      // M-3964: the run looks again before it is labelled.
+      // M-4041: as a run's re-check (forRun), which holds the update card until the run has begun.
+      refreshUpdateOffer: async (o?: { forRun?: boolean }) => { order.push(o?.forRun ? "refresh:forRun" : "refresh"); }, beginUpdateRun: () => { order.push("begin"); },
     } as any);
+    const order: string[] = [];
     const msg = { text: "/update now", chatId: "chat", threadId: "1", messageId: "m", userId: "admin", adapterId: "telegram-main", username: "op", timestamp: new Date() } as any;
     expect(await commands.handleGeneralCommand(msg)).toBe(true);
     expect(spawned).toEqual([{ cmd: "sh", args: PLAIN(prefix) }]);
+    expect(order).toEqual(["refresh:forRun", "begin"]);
   });
 
   it("bare /update and a bare slash do not launch", async () => {
@@ -177,7 +184,7 @@ describe("a chat /update runs the installed `agend update`, by absolute path", (
       await (fm as any).handleUpdateSlash({ command: "update", channelId: "c1", userId: "admin", options: { now: true }, respond }, "discord-main");
       expect(spawned).toEqual([]);
       expect(failed).toEqual([expect.stringContaining(reason)]);
-      expect(failed[0]).toContain("AgEnD could not finish the update automatically. Manual repair is not available here.");
+      expect(failed[0]).toContain("AgEnD could not finish the update automatically. Once the cause is fixed, try the update again.");
     } finally { fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); }
   });
 
@@ -330,5 +337,128 @@ describe("the update notice follows the same channel rule (#1182 review)", () =>
     expect(views).toEqual(["@songsid/agend"]);
     expect(posted).toEqual([]);   // M-3770 1.5: an installable offer is General's card (once), never the daily post
     expect(card).toMatchObject({ version: "2.1.11", channel: "stable", installable: true });
+  });
+});
+
+// M-3964: a fleet whose daily check ran before a newer beta came out answered bare /update with the older one. Bare
+// /update checks again first (bounded), and a wait says who it waits for and that /update now goes ahead at once.
+describe("M-3964: bare /update answers from a fresh check", () => {
+  function fleet(version: string) {
+    installed.version = version;
+    const fm = new FleetManager(scratch());
+    Object.assign(fm, { fleetAdminGate: () => "ok", runningAgendVersion: () => version, findGeneralInstance: () => null });
+    const close = () => { try { (fm as any).updateCard?.close(); } catch { /* already closed */ } fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); };
+    return { fm, close };
+  }
+
+  it("a slash /update after a newer beta came out offers the newer one, and launches nothing", async () => {
+    const { fm, close } = fleet("2.4.0-beta.25");
+    try {
+      registry.tags = { "@songsid/agend": "2.3.4", "@songsid/agend@beta": "2.4.0-beta.31" };
+      await (fm as any).checkForUpdates();                         // the daily check, the evening before
+      expect((fm as any).updateOfferView()).toMatchObject({ version: "2.4.0-beta.31" });
+      registry.tags = { "@songsid/agend": "2.3.4", "@songsid/agend@beta": "2.4.0-beta.34" };
+      const respond = vi.fn().mockResolvedValue(undefined);
+      await (fm as any).handleUpdateSlash({ command: "update", channelId: "c1", userId: "admin", respond }, "discord-main");
+      expect(String(respond.mock.calls[0]?.[0])).toContain("v2.4.0-beta.34");
+      expect(String(respond.mock.calls[0]?.[0])).toContain("/update now updates immediately");
+      expect(spawned).toEqual([]);
+    } finally { close(); }
+  });
+
+  // The user's fleet: Update now on a card from yesterday's check named beta.31 while `agend update` installed beta.34,
+  // and the card never settled. An unpinned run looks again first, so the card and the marker name what installs.
+  it("Update now (web and slash /update now) looks again first: the run is labelled with the newest on the line", async () => {
+    globalInstall();
+    for (const press of ["web", "slash"] as const) {
+      const { fm, close } = fleet("2.4.0-beta.25");
+      try {
+        registry.tags = { "@songsid/agend": "2.3.4", "@songsid/agend@beta": "2.4.0-beta.31" };
+        await (fm as any).checkForUpdates();
+        registry.tags = { "@songsid/agend": "2.3.4", "@songsid/agend@beta": "2.4.0-beta.34" };
+        if (press === "web") expect(await (fm as any).startWebUpdate("Ada", () => true)).toEqual({ ok: true });
+        else await (fm as any).handleUpdateSlash({ command: "update", channelId: "c1", userId: "admin", options: { now: true }, respond: vi.fn().mockResolvedValue(undefined) }, "discord-main");
+        expect((fm as any).updateOfferView(), press).toMatchObject({ state: "updating", version: "2.4.0-beta.34" });
+        if (press === "web") expect(readUpdateProgress((fm as any).dataDir)?.progress.version).toBe("2.4.0-beta.34");
+      } finally { clearUpdateMarker((fm as any).dataDir); close(); }
+    }
+  });
+
+  it("a check that does not finish in 10 s answers from the stored one", async () => {
+    const { fm, close } = fleet("2.4.0-beta.25");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      Object.assign(fm, { checkUpdateNow: () => new Promise(() => {}), describeUpdateOffer: () => "stored words" });
+      let words: string | undefined;
+      void (fm as any).describeFreshUpdateOffer().then((w: string) => { words = w; });
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(words).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(words).toBe("stored words");
+    } finally { vi.useRealTimers(); close(); }
+  });
+
+  // M-3967: where the fleet can show the card itself, the typed /update posts it there (and says nothing more); a state
+  // with no buttons answers in words.
+  it("a typed /update shows the card where it was typed, or answers in words", async () => {
+    const sendText = vi.fn().mockResolvedValue({ messageId: "p1", chatId: "chat", threadId: "1" });
+    const adapter = { id: "telegram-main", type: "telegram", sendText };
+    const shown: unknown[] = [];
+    let answer: string | null = null;
+    const commands = new TopicCommands({
+      adapter, adapters: new Map([["telegram-main", adapter]]),
+      fleetConfig: { channel: { access: { allowed_users: ["admin"] } } },
+      hasFleetAdmins: () => true, isFleetAdmin: (u: string) => u === "admin", isFleetStopping: () => false,
+      dataDir: scratch(), describeFreshUpdateOffer: async () => "fresh words",
+      // Prism #4769 (1): a replacement (the card here was deleted) posts the card.
+      showUpdateCard: async (here: { replaceGone?: string }) => { shown.push(here); return here.replaceGone ? null : answer; },
+    } as any);
+    const msg = { text: "/update", chatId: "chat", threadId: "1", messageId: "m", userId: "admin", adapterId: "telegram-main", username: "op", timestamp: new Date() } as any;
+    expect(await commands.handleGeneralCommand(msg)).toBe(true);
+    expect(shown).toEqual([{ adapter, adapterId: "telegram-main", chatId: "chat", threadId: "1" }]);
+    expect(sendText).not.toHaveBeenCalled();
+    answer = "AgEnD v2.4.0 is already current.";
+    expect(await commands.handleGeneralCommand(msg)).toBe(true);
+    expect(sendText).toHaveBeenCalledWith("chat", "AgEnD v2.4.0 is already current.", { threadId: "1" });
+    // M-4120: the current card is already here: no card; a reply to it says so.
+    (answer as unknown) = { kept: "card7" };
+    expect(await commands.handleGeneralCommand(msg)).toBe(true);
+    // Prism #4769 (1): a strict reply, so a card deleted on the platform is learned.
+    expect(sendText).toHaveBeenLastCalledWith("chat", expect.stringContaining("The update card is above"), { threadId: "1", replyTo: "card7", replyStrict: true });
+    // The card was deleted: the reply is refused (nothing sent) and the card is posted again here, with no pointer.
+    sendText.mockRejectedValueOnce(new ReplyTargetGoneError("card7", "message to be replied not found"));
+    const sends = sendText.mock.calls.length;
+    expect(await commands.handleGeneralCommand(msg)).toBe(true);
+    expect(shown.slice(3)).toEqual([{ adapter, adapterId: "telegram-main", chatId: "chat", threadId: "1" }, { adapter, adapterId: "telegram-main", chatId: "chat", threadId: "1", replaceGone: "card7" }]);
+    expect(sendText.mock.calls.length).toBe(sends + 1);
+    // Prism #4769 r2: refused over the reply for another reason: words that claim no reply, no second card.
+    sendText.mockRejectedValueOnce(new StrictReplyRefusedError("card7", "Cannot reply without permission to read message history"));
+    expect(await commands.handleGeneralCommand(msg)).toBe(true);
+    expect(sendText).toHaveBeenLastCalledWith("chat", "The current update card is already in this chat: use its buttons.", { threadId: "1" });
+    expect(shown).toHaveLength(6);
+    // Any other failure of the pointer is not a deleted card: no second card.
+    sendText.mockRejectedValueOnce(new Error("network down"));
+    await expect(commands.handleGeneralCommand(msg)).rejects.toThrow("network down");
+    expect(shown).toHaveLength(7);
+    // A member: the same refusal as before, no card.
+    const member = { ...msg, userId: "someone" };
+    expect(await commands.handleGeneralCommand(member)).toBe(true);
+    expect(shown).toHaveLength(7);
+    expect(spawned).toEqual([]);
+  });
+
+  it("a Telegram /update answers with the fresh words", async () => {
+    const sendText = vi.fn().mockResolvedValue({ messageId: "p1", chatId: "chat", threadId: "1" });
+    const adapter = { id: "telegram-main", type: "telegram", sendText };
+    const commands = new TopicCommands({
+      adapter, adapters: new Map([["telegram-main", adapter]]),
+      fleetConfig: { channel: { access: { allowed_users: ["admin"] } } },
+      hasFleetAdmins: () => true, isFleetAdmin: (u: string) => u === "admin", isFleetStopping: () => false,
+      dataDir: scratch(), describeUpdateOffer: () => "stale words", describeFreshUpdateOffer: async () => "fresh words",
+    } as any);
+    const msg = { text: "/update", chatId: "chat", threadId: "1", messageId: "m", userId: "admin", adapterId: "telegram-main", username: "op", timestamp: new Date() } as any;
+    expect(await commands.handleGeneralCommand(msg)).toBe(true);
+    expect(sendText).toHaveBeenCalledWith("chat", "fresh words", { threadId: "1" });
+    expect(spawned).toEqual([]);
   });
 });

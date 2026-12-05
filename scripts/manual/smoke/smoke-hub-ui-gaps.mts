@@ -95,10 +95,10 @@ const tagOf = (c: (typeof CASES)[number]) => `${c.device}-${c.theme}-${c.lang}`;
       await step2.scrollIntoViewIfNeeded().catch(() => {});
       await page.locator(".hub-join-card").screenshot({ path: join(OUT, `${tag}-2-join-card.png`) });
       let opened = false;
-      if (facts.link) { await page.click(".hub-join-card .hub-join-groups-link a"); await page.waitForTimeout(800); opened = (await page.evaluate("location.pathname + location.search")) === "/ui/hub/admin?view=groups";
+      if (facts.link) { await page.click(".hub-join-card .hub-join-groups-link a"); await page.waitForTimeout(800); opened = (await page.evaluate("location.pathname + location.search")) === "/ui/hub/admin?view=allowed-list";
         await page.screenshot({ path: join(OUT, `${tag}-3-editor.png`) }); }
       r[`${tag}-2`] = { ...facts, opened, errs };
-      if (AFTER && !(facts.link && facts.link.visible && facts.link.text === (en ? "All group permissions" : "所有群組權限") && opened && errs.length === 0)) fail.push(`${tag}-2: ${JSON.stringify({ facts, opened, errs })}`);
+      if (AFTER && !(facts.link && facts.link.visible && facts.link.text === (en ? "Edit the allowed list" : "編輯允許清單") && opened && errs.length === 0)) fail.push(`${tag}-2: ${JSON.stringify({ facts, opened, errs })}`);
       await ctx.close();
     }
   } catch (e) { fail.push("hub " + String((e as Error).stack ?? e).slice(0, 800)); }

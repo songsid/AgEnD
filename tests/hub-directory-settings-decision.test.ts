@@ -1,7 +1,7 @@
 /** Real private SQLite/FULL/WAL, transport floor and audit; staged-file images are inert hashes, not a file-writer test. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { applyHubMigrations, bindHubInstance, HUB_INSTANCE_MIGRATION, openHubDatabase } from "../src/hub/db.js";
@@ -75,6 +75,33 @@ function rig(options: { home?: string; hubId?: string } = {}) {
 afterEach(() => { for (const close of cleanup.splice(0)) close(); });
 
 describe("one durable directory decision", () => {
+  it("M3878 inspect validates changed malformed bytes after a good memo", () => {
+    const r = rig(); r.decision.inspect();
+    r.db.prepare("UPDATE hub_group_policy SET body=?").run('{"v":1,"v":1}');
+    expect(() => r.decision.inspect()).toThrow("invalid");
+  });
+  it("M3878 inspect hashes fresh equal-length raw changes and refuses the old expected image", () => {
+    const r = rig(), input = r.request();
+    const raw = (r.db.prepare("SELECT body FROM hub_group_policy").get() as { body: string }).body;
+    const changed = raw.replace("generation-old", "generation-new"); expect(changed.length).toBe(raw.length); expect(changed).not.toBe(raw);
+    r.db.prepare("UPDATE hub_group_policy SET body=?").run(changed);
+    expect(r.decision.inspect().policySha).not.toBe(input.expected.policySha);
+    const proof = vi.fn(); expect(() => r.decision.decide(input, proof)).toThrow("conflict"); expect(proof).not.toHaveBeenCalled();
+  });
+  it("M3878 inspect refuses a foreign SQL Hub owner even with a valid memo", () => {
+    const r = rig(); r.decision.inspect();
+    r.db.prepare("UPDATE hub_group_policy SET hub_id=?").run(randomUUID());
+    expect(() => r.decision.inspect()).toThrow("uncertain");
+  });
+  it("M3878 inspect validates fresh metadata without cloning policy or transport graphs", () => {
+    const r = rig(); r.decision.inspect();
+    const clone = vi.spyOn(globalThis, "structuredClone");
+    try {
+      const result = r.decision.inspect();
+      expect(result).toMatchObject({ transportRevision: 0, authorizationVersion: 0 });
+      expect(clone).not.toHaveBeenCalled();
+    } finally { clone.mockRestore(); }
+  });
   it("rebinds a complete roles graph through the existing decision and compensation without restoring old assignments", () => {
     const r = rig(), roles = convertGroupPolicy(r.policy(), { root: admin, now: 1000, rolesActive: true });
     roles.rolesActive = false;
@@ -719,7 +746,10 @@ describe("cold settings source without a directory sign-in", () => {
       expect(stopped).toBe(false); expect(lease.current()).toBe(false);
       expect(driverClose).not.toHaveBeenCalled(); expect(closeDb).not.toHaveBeenCalled();
       release(); await read; await closing;
-      expect(stopped).toBe(true); expect(driverClose).toHaveBeenCalledOnce(); expect(closeDb).toHaveBeenCalledOnce();
+      expect(stopped).toBe(true); expect(driverClose).toHaveBeenCalledOnce();
+      expect(closeDb.mock.contexts.map(db => (db as typeof r.db).name)).toEqual([
+        r.db.name, join(realpathSync(r.home), ".hub-owner.sqlite"),
+      ]);
     } finally { release(); await read; await closing; await lease.close(); closeDb.mockRestore(); }
   });
   it("awaits the old driver close acknowledgment before releasing its database", async () => {
@@ -731,7 +761,10 @@ describe("cold settings source without a directory sign-in", () => {
     try {
       await reached; await new Promise<void>(resolve => setImmediate(resolve));
       expect(done).toBe(false); expect(lease.current()).toBe(false); expect(closeDb).not.toHaveBeenCalled();
-      release(); await pending; expect(done).toBe(true); expect(closeDb).toHaveBeenCalledOnce();
+      release(); await pending; expect(done).toBe(true);
+      expect(closeDb.mock.contexts.map(db => (db as typeof r.db).name)).toEqual([
+        r.db.name, join(realpathSync(r.home), ".hub-owner.sqlite"),
+      ]);
     } finally { release(); await lease.close(); closeDb.mockRestore(); }
   });
   it("enforces the shared total32 limit, then releases errors and retries", async () => {

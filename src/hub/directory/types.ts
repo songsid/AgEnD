@@ -38,6 +38,7 @@ export interface DirectoryPerson {
 export type SignInRefusal =
   | "bad-input" // empty or malformed login/password (an empty password would be an unauthenticated bind)
   | "invalid-credentials" // unknown login, wrong password, or a lock the directory enforces on bind
+  | "backpressure" // server-owned resolved-account budget refused before a password bind
   | "not-eligible" // the account exists but is disabled or expired
   | "unavailable"; // the directory could not be reached or answered unexpectedly: fail closed
 
@@ -53,7 +54,22 @@ export type DirectoryLookupResult =
 export type GrantPersonSearch = { readonly ok: true; readonly people: readonly {
   readonly person: PersonKey; readonly login: string; readonly displayName: string; readonly department?: string;
 }[]; readonly truncated: boolean } | { readonly ok: false; readonly reason: "unknown" };
-/** Complete direct-members snapshot only; partial pages/referrals are never a smaller successful roster. */
+/** M-3975: one person of the people-search index. Search suggestions only; never an identity, grant or eligibility fact. */
+export interface IndexPerson { readonly objectId: string; readonly login: string; readonly displayName: string; readonly email?: string; readonly department?: string }
+/** The people who can join: members of the selected groups, direct by default and recursive per opt-in, or everyone the user filter admits when no groups are selected. Complete or nothing. */
+export type IndexPeopleRead = { readonly ok: true; readonly people: readonly IndexPerson[]; readonly missingGroups: number }
+  | { readonly ok: false; readonly reason: "unsupported" | "too-many" | "unknown" };
+/**
+ * M-3975: a pasted list, one row per entry. `exact` is one person whose account, email or whole display name is the entry
+ * (the picker may tick it); `possible` is one partial match (shown, never ticked by itself); `choose` lists up to 10;
+ * `none` found nobody. Suggestions only, like search: adding still resolves the person against the live directory.
+ */
+export type GrantPersonResolve = { readonly ok: true; readonly rows: readonly {
+  readonly entry: string; readonly match: "exact" | "possible" | "choose" | "none";
+  readonly people: readonly { readonly person: PersonKey; readonly login: string; readonly displayName: string; readonly department?: string }[];
+}[] } | { readonly ok: false; readonly reason: "unsupported" | "unknown" };
+export const GRANT_RESOLVE_MAX = 50;
+/** Complete roster in the requested membership mode; partial pages/referrals are never a smaller successful roster. */
 export type RoomGroupRoster = { readonly ok: true; readonly group: { readonly key: PersonKey; readonly name: string }; readonly people: readonly DirectoryPerson[] }
   | { readonly ok: false; readonly reason: "unsupported" | "unknown" | "not-found" };
 
@@ -74,13 +90,15 @@ export interface HubDirectory {
   readonly groupPolicy?: "ad-direct-guid";
   resolvePolicyGroup?(dn: string): Promise<import("./groups.js").PolicyGroupLookup>;
   searchPolicyGroups?(q: string): Promise<import("./groups.js").PolicyGroupSearch>;
-  roomGroupMembers?(key: PersonKey): Promise<RoomGroupRoster>;
+  roomGroupMembers?(key: PersonKey, includeNested?: boolean): Promise<RoomGroupRoster>;
   /** Directory reconfiguration continuity only: security group read by immutable key, not an old DN label. */
   checkPolicyGroup?(key: PersonKey): Promise<import("./groups.js").PolicyGroupLookup>;
-  readPolicyGroups?(key: PersonKey): Promise<import("./groups.js").PolicyGroupFacts>;
+  readPolicyGroups?(key: PersonKey, nestedGroupIds?: readonly string[]): Promise<import("./groups.js").PolicyGroupFacts>;
   readonly realm: string;
-  /** Verify a login and password with the directory. The password is used for one bind and never kept. */
-  signIn(login: string, password: string): Promise<SignInResult>;
+  /** Verify a login and password with the directory. The password is used for one bind and never kept.
+   * The optional server-owned gate reserves a password attempt for the resolved immutable account.
+   * It runs after enabled/unique selection, before binding; it is not authentication or an HTTP identity hint. */
+  signIn(login: string, password: string, beforePasswordBind?: (person: PersonKey) => boolean): Promise<SignInResult>;
   /** Narrow service-account lookup for local init, never exposed as a browser lookup endpoint. Missing = unavailable. */
   lookupForInitialization?(login: string): Promise<InitializationLookupResult>;
   /** Authenticated Hub-admin pairing selection only; not a public lookup, sign-in or grant. Missing keeps the existing known-person path. */
@@ -89,6 +107,10 @@ export interface HubDirectory {
   lookupForGrant?(login: string): Promise<DirectoryLookupResult>;
   /** Department is opt-in for room-picker presentation; ordinary search responses keep their existing shape. */
   searchGrantPeople?(q: string, options?: { readonly includeDepartment?: boolean }): Promise<GrantPersonSearch>;
+  /** M-3975: resolve a pasted list (at most GRANT_RESOLVE_MAX entries) from the people-search index; "unsupported" while it is off. */
+  resolveGrantPeople?(entries: readonly string[], options?: { readonly includeDepartment?: boolean }): Promise<GrantPersonResolve>;
+  /** M-3975: the people-search index snapshot (admin refresh or nightly). Bounded by `cap`; over it is "too-many", never a cut list. */
+  readIndexPeople?(scope: { readonly groups: readonly (PersonKey & { readonly includeNested?: boolean })[] } | { readonly all: true }, cap: number): Promise<IndexPeopleRead>;
   /** Per-request eligibility (design §4): exists, same immutable id, enabled. No cache; unreachable = not eligible. */
   checkEligibility(key: PersonKey): Promise<Eligibility>;
   /** Release the directory; later calls refuse (unavailable). */

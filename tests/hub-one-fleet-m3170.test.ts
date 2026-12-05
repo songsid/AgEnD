@@ -1,5 +1,5 @@
 /**
- * M-3170 (found in M-3149): with one qualifying Fleet, Connected fleets offered "Update 1 Fleets that allow it". Every
+ * M-3170 (found in M-3149): with one qualifying Fleet, Connected Fleets offered "Update 1 Fleets that allow it". Every
  * sentence that counts Fleets has its one-Fleet form in English; zh-TW's sentence is the same for every count.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -36,6 +36,6 @@ describe("one Fleet, said as one", () => {
     // M-3177: one Fleet in all, behind — never "1 of 1 Fleets…"; zh-TW the same sentence as for any count.
     expect(v.summaryText([row()], "2.4.0")).toBe("The Fleet needs an update.");
     words.setLang("zh-TW");
-    expect(v.summaryText([row()], "2.4.0")).toBe("1 個 Fleet 當中有 1 個需要更新。");
+    expect(v.summaryText([row()], "2.4.0")).toBe("1 台 Fleet 當中有 1 台需要更新。");
   });
 });

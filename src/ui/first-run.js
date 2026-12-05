@@ -16,7 +16,7 @@ register("firstRun", {
   },
   "zh-TW": {
     title: "連接聊天應用程式",
-    body: "AgEnD 只用這個瀏覽器也能運作。想同時從 Telegram 或 Discord 跟你的 agent 對話，就加一個機器人：設定精靈會檢查它的 token，並把它接到一個 agent。",
+    body: "AgEnD 只用這個瀏覽器也能運作。想同時從 Telegram 或 Discord 跟你的 agent 對話，就加一個機器人：設定精靈會檢查它的權杖，並把它接到一個 agent。",
     connect: "連接聊天應用程式", webOnly: "只用網頁",
   },
 });

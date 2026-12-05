@@ -29,7 +29,7 @@ async function world() {
   expect((await r.call(a, "POST", `/hub/v1/rooms/${room}/messages`, { idempotencyKey: randomUUID(), text: "Q?" })).status).toBe(200);
   await vi.waitFor(() => expect(r!.sent.some(s => s.frame.type === "question")).toBe(true));
   const messageId = (r.sent.find(s => s.frame.type === "question")!.frame.payload as HubQuestion).identity.messageId;
-  const admit = async () => ((await r!.http.receive(r!.frame("authorize.request", { messageId, operationId: randomUUID(), exposureRevision: 1, phase: "admit" }, link) as never, link)) as any).payload;
+  const admit = async (operationId = randomUUID()) => ((await r!.http.receive(r!.frame("authorize.request", { messageId, operationId, exposureRevision: 1, phase: "admit" }, link) as never, link)) as any).payload;
   const original = r.directory.checkEligibility.bind(r.directory);
   /**
    * The directory read for `who` fails `times` times, then answers normally. As the real LDAP directory does, a failure is
@@ -37,6 +37,8 @@ async function world() {
    */
   const failFor = (who: typeof asker, times: number, how: Array<"reply" | "throw" | "null"> = ["reply"]) => {
     let n = 0;
+    // M-4143: an eligible person's answer is kept, so the Hub reads the directory only for someone it holds no answer for.
+    r!.db.prepare("UPDATE hub_people SET status='unknown' WHERE person=?").run(personKeyString(who));
     vi.spyOn(r!.directory, "checkEligibility").mockImplementation(async key => {
       if (personKeyString(key) === personKeyString(who) && n < times) {
         const mode = how[Math.min(n++, how.length - 1)];
@@ -49,7 +51,7 @@ async function world() {
   };
   const leases = () => (r!.db.prepare("SELECT COUNT(*) n FROM hub_leases").get() as { n: number }).n;
   const said = (message: string) => logs.filter(l => l.message === message).map(l => l.meta);
-  return { owner, asker, admit, failFor, said, logs, leases };
+  return { owner, asker, admit, failFor, said, logs, leases, a, room, messageId, link, e };
 }
 
 describe("M-3600 authorize refusals", () => {
@@ -80,10 +82,10 @@ describe("M-3600 authorize refusals", () => {
   });
   it("a real refusal (the asker no longer eligible) is not retried and not logged as a failure", async () => {
     const w = await world();
-    r!.setEligible("alex", false);
+    r!.setEligible("alex", false); await r!.refreshPerson("alex");
     const before = r!.directoryCalls;
     expect(await w.admit()).toEqual({ ok: false, reasonCode: "revoked" });
-    expect(r!.directoryCalls - before).toBe(1);
+    expect(r!.directoryCalls - before).toBe(0);              // M-4143: the Hub's kept answer, no directory read
     expect(w.said("Hub authorize retrying after a transient refusal")).toEqual([]);
     expect(w.said("Hub authorize refused")).toEqual([]);
   });
@@ -93,4 +95,26 @@ describe("M-3600 authorize refusals", () => {
     const text = JSON.stringify(w.logs);
     for (const s of ["alex", "Alex", "olivia", "ldap timeout", personKeyString(w.asker)]) expect(text).not.toContain(s);
   });
+});
+
+
+it("M3935 accepts a repeated admit for the same operation on the unchanged Hub binding", async () => {
+  const w=await world(),operationId=randomUUID();
+  const first=await w.admit(operationId),second=await w.admit(operationId);
+  expect(first.ok).toBe(true);expect(second.ok).toBe(true);
+  expect(first.lease.operationId).toBe(operationId);expect(second.lease.operationId).toBe(operationId);
+  expect(second.lease.operationDigest).toBe(first.lease.operationDigest);
+  expect(w.leases()).toBe(2); // independently checked decisions; neither admission performed local input
+});
+
+
+it.each(["failed","rejected"] as const)("M3935 question-local %s is visible to its asker while the agent stays online",async stage=>{
+  const w=await world();
+  const row=r!.db.prepare("SELECT content_digest FROM hub_messages WHERE id=?").get(w.messageId) as {content_digest:string};
+  await r!.http.receive(r!.frame("receipt",{messageId:w.messageId,contentDigest:row.content_digest,stage,sequence:1,at:Date.now()},w.link) as never,w.link);
+  const page=await r!.call(w.a,"GET",`/hub/v1/rooms/${w.room}/messages`);
+  expect(page.json.entries.find((x:any)=>x.receipt.messageId===w.messageId).receipt.stage).toBe(stage);
+  const list=await r!.call(w.a,"GET","/hub/v1/rooms?v=2");
+  expect(list.json.rooms.find((x:any)=>x.id===w.room).agent.presence).toBe("idle");
+  expect((await r!.call(w.a,"GET",`/hub/v1/rooms/${w.room}`)).json.room.agent.presence).toBe("idle");
 });

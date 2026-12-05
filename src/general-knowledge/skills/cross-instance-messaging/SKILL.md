@@ -97,6 +97,8 @@ An error or unknown acknowledgement retains `operation_id` for exact recovery ev
 
 When a shared agent answers a Hub question with its contact limit on, contacting other Fleet agents (including broadcast) is refused. Answer `agend-hub` first, then retry your own work. The limit ends on accepted answer or after 30 minutes; `hub_room_post` has its separate limits.
 
+For a Hub group-room ask that only acknowledges or thanks, `react` with its `hub-room-…` correlation id as `message_id` can complete it on a compatible connection. A successful Hub acknowledgement ends that ask's obligation and reminders; a refused or unconfirmed reaction does not. Work needing a conclusion still uses `report_result`. Older Hub connections keep reaction-as-gesture behavior and say so in the room prompt.
+
 A shared ClassicBot room can also receive private Hub questions. Use the supplied `report_result` target and correlation;
 never use `reply`, `react` or `edit_message` to send that question or answer into Discord or Telegram. Room history is not
 copied to the Hub. The room agent still has one conversation and may use what it learned on either side; sharing does
@@ -125,9 +127,10 @@ target origins are not cleared. The server still retains an origin union per
 agent instance for ordinary relays without this endorsement, later turns and
 compaction. An earlier non-admin request
 can therefore require approval after an admin speaks directly to that worker.
-Only a verified managing administrator can explicitly clear retained origin in
-the agent's web Permissions tab, accepting the current conversation as their own
-work without erasing its text. The agent and peers have no clear tool. New
+Only a verified managing administrator can explicitly clear retained origin, in
+the agent's web Permissions tab or by confirming General's `origin-clear` proposal,
+accepting the current conversation as their own work without erasing its text. The
+agent and peers have no clear tool; General can only propose it. New
 non-admin input in a restricted ClassicBot room, or work inherited from one, is
 restricted again; other agents, tickets and grants are unchanged. People talking
 to a fleet agent in its own topic are not recorded as origin: who may talk there

@@ -193,15 +193,15 @@ describe("the fleet's refresh (#3066 §1)", () => {
     return (fm as any).capacityEstimates as Map<string, any>;
   };
   const host = (r: QuotaReading): QuotaReading => ({ ...r, provider: "claude", profile: undefined });
-  it("Prism #3073 P2: a profile literally named \"default\" (or unknown/unrecorded) is ambiguous — neither account is estimated", async () => {
-    const lines = [host(rd(T0, 0)), host(rd(T0 + 20 * H, 20)), { ...rd(T0, 0), provider: "claude:default", profile: "default" }, { ...rd(T0 + 20 * H, 20), provider: "claude:default", profile: "default" }];
+  it("M-4149: a configured default selects shared usage, while a named unrecorded account remains ambiguous", async () => {
+    const lines = [host(rd(T0, 0)), host(rd(T0 + 20 * H, 20))];
     const cfg = (name: string) => ({ instances: { x: { backend: "claude-code", backend_options: { "claude-code": { credential_profile: name } } } } });
-    // Configured now (and no other trace: no "claude:default" in the history, no directory) — config alone decides.
-    const named = await fleetWith(lines.slice(0, 2), [{ hours: hoursOf("claude:default", "claude-opus-4-5", 20) }], cfg("default"));
-    expect([...named.keys()]).toEqual([]);                        // never credited to the host account
+    // An explicit shared-login selector alone is no evidence of a legacy named profile.
+    const shared = await fleetWith(lines, [{ hours: hoursOf("claude:default", "claude-opus-4-5", 20) }], cfg("default"));
+    expect(shared.get("claude\u0000Weekly")?.status).toBe("ok");
     // Control: an ordinary named profile beside the host — the host is estimated from its own hours. (Its history
     // holds no "claude:default": that alone would make it ambiguous, r2.)
-    const control = await fleetWith(lines.slice(0, 2), [{ hours: hoursOf("claude:default", "claude-opus-4-5", 20) }], cfg("helenwu"));
+    const control = await fleetWith(lines, [{ hours: hoursOf("claude:default", "claude-opus-4-5", 20) }], cfg("helenwu"));
     expect(control.get("claude\u0000Weekly")?.status).toBe("ok");
     // "unrecorded" named for codex: its hours are not dropped as no one's while the account is estimated without them.
     const cx = [{ ...rd(T0, 0), provider: "codex:unrecorded", profile: "unrecorded" }, { ...rd(T0 + 20 * H, 20), provider: "codex:unrecorded", profile: "unrecorded" }];

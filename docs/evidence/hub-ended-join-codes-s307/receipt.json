@@ -1,0 +1,381 @@
+{
+  "source": "a50068137fbb6c1a216215a7ae49b504521362b1",
+  "scope": "Actual sealed Hub factory, HTTPS, SQLite and shipped UI; inert directory; roles written to the Hub DB as the Roles page would. No live AD, Fleet, CLI or account.",
+  "checks": [
+    {
+      "name": "both TLS listeners adopted reserved sockets",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: heading with count",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: live code on top, outside the group",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: collapsed by default",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: the list clears Create join code (>=8px)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: two ended rows, revoked and expired",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: each ended row has Created and Ended",
+      "ok": true
+    },
+    {
+      "name": "desk-light-en: no Valid until, no code, no buttons on ended rows",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: heading with count",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: live code on top, outside the group",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: collapsed by default",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: the list clears Create join code (>=8px)",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: two ended rows, revoked and expired",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: each ended row has Created and Ended",
+      "ok": true
+    },
+    {
+      "name": "desk-light-zh-TW: no Valid until, no code, no buttons on ended rows",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: heading with count",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: live code on top, outside the group",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: collapsed by default",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: the list clears Create join code (>=8px)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: two ended rows, revoked and expired",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: each ended row has Created and Ended",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-en: no Valid until, no code, no buttons on ended rows",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: heading with count",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: live code on top, outside the group",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: collapsed by default",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: the list clears Create join code (>=8px)",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: two ended rows, revoked and expired",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: each ended row has Created and Ended",
+      "ok": true
+    },
+    {
+      "name": "phone-dark-zh-TW: no Valid until, no code, no buttons on ended rows",
+      "ok": true
+    },
+    {
+      "name": "seeded",
+      "ok": true
+    },
+    {
+      "name": "no browser errors",
+      "ok": true
+    },
+    {
+      "name": "only owned Hub requests",
+      "ok": true
+    }
+  ],
+  "pictures": [
+    {
+      "path": "desk-light-en-collapsed.png",
+      "sha256": "b4eb256755b928f94c6fe773356dd0909c9ea0f1a665a4cbf384e8aab44440e3"
+    },
+    {
+      "path": "desk-light-en-expanded.png",
+      "sha256": "e07daecfd773725eb7bb90356045a1a7f8ff48bf921e0da9bf6c94e8536dfafa"
+    },
+    {
+      "path": "desk-light-zh-TW-collapsed.png",
+      "sha256": "6d5536b824f501369e0abb8087edbc81d199a5197ecd8fb9754b0f6aeb37f158"
+    },
+    {
+      "path": "desk-light-zh-TW-expanded.png",
+      "sha256": "97d7f8c77a0b834336799cdfd0b3cf587b93829f6be121baf57b5e1690a18688"
+    },
+    {
+      "path": "phone-dark-en-collapsed.png",
+      "sha256": "0b11a6085e84997766d62c2cef5818bee64fc6795374325082a2eb20ca3177e9"
+    },
+    {
+      "path": "phone-dark-en-expanded.png",
+      "sha256": "645e18604c250cb11dc02515ea664d38ee15b68268f39eb21868a69b869b64b1"
+    },
+    {
+      "path": "phone-dark-zh-TW-collapsed.png",
+      "sha256": "8384aae05f19c3e663e3fa3365bc69cf0284095d02fe06bd69654764af7afe53"
+    },
+    {
+      "path": "phone-dark-zh-TW-expanded.png",
+      "sha256": "616d2965e772c37c5813f2b3bf896cc09e1595ed2a6146c860b8ba1dc8eff317"
+    }
+  ],
+  "notes": [
+    {
+      "seed": {
+        "join": 200,
+        "codes": [
+          true,
+          true,
+          true
+        ],
+        "revoke": 200,
+        "expire": 1,
+        "done": true
+      }
+    },
+    {
+      "tag": "desk-light-en",
+      "gapBelowCreate": 12
+    },
+    {
+      "tag": "desk-light-en",
+      "ended": [
+        {
+          "state": "revoked",
+          "text": "Ended Connected 0 / 30 Who can use it: Anyone in the organization directory · up to 1 Fleet per person Created 12/5/2026, 10:18:17 AM · Ended 12/5/2026, 10:18:17 AM",
+          "code": false,
+          "buttons": 0
+        },
+        {
+          "state": "expired",
+          "text": "Expired Connected 0 / 30 Who can use it: Anyone in the organization directory · up to 1 Fleet per person Created 12/5/2026, 8:18:17 AM · Ended 12/5/2026, 9:18:17 AM",
+          "code": false,
+          "buttons": 0
+        }
+      ]
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "gapBelowCreate": 12
+    },
+    {
+      "tag": "desk-light-zh-TW",
+      "ended": [
+        {
+          "state": "revoked",
+          "text": "已停用 已連接 0 / 30 誰可以用：組織目錄中的任何人 · 每人最多 1 台 建立於 2026/12/5 10:18:17 · 結束於 2026/12/5 10:18:17",
+          "code": false,
+          "buttons": 0
+        },
+        {
+          "state": "expired",
+          "text": "已過期 已連接 0 / 30 誰可以用：組織目錄中的任何人 · 每人最多 1 台 建立於 2026/12/5 08:18:17 · 結束於 2026/12/5 09:18:17",
+          "code": false,
+          "buttons": 0
+        }
+      ]
+    },
+    {
+      "tag": "phone-dark-en",
+      "gapBelowCreate": 12
+    },
+    {
+      "tag": "phone-dark-en",
+      "ended": [
+        {
+          "state": "revoked",
+          "text": "Ended Connected 0 / 30 Who can use it: Anyone in the organization directory · up to 1 Fleet per person Created 12/5/2026, 10:18:17 AM · Ended 12/5/2026, 10:18:17 AM",
+          "code": false,
+          "buttons": 0
+        },
+        {
+          "state": "expired",
+          "text": "Expired Connected 0 / 30 Who can use it: Anyone in the organization directory · up to 1 Fleet per person Created 12/5/2026, 8:18:17 AM · Ended 12/5/2026, 9:18:17 AM",
+          "code": false,
+          "buttons": 0
+        }
+      ]
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "gapBelowCreate": 12
+    },
+    {
+      "tag": "phone-dark-zh-TW",
+      "ended": [
+        {
+          "state": "revoked",
+          "text": "已停用 已連接 0 / 30 誰可以用：組織目錄中的任何人 · 每人最多 1 台 建立於 2026/12/5 10:18:17 · 結束於 2026/12/5 10:18:17",
+          "code": false,
+          "buttons": 0
+        },
+        {
+          "state": "expired",
+          "text": "已過期 已連接 0 / 30 誰可以用：組織目錄中的任何人 · 每人最多 1 台 建立於 2026/12/5 08:18:17 · 結束於 2026/12/5 09:18:17",
+          "code": false,
+          "buttons": 0
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "foreign": [],
+  "calls": {
+    "desk-light-en": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "PUT /hub/v1/me/prefs 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "PUT /hub/v1/admin/company-join 200",
+      "POST /hub/v1/admin/enrolment-codes 201",
+      "POST /hub/v1/admin/enrolment-codes 201",
+      "POST /hub/v1/admin/enrolment-codes 201",
+      "POST /hub/v1/admin/enrolment-codes/97c03e90-2c14-4b40-95a6-7fe337062f08/revoke 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/enrolment-codes 200"
+    ],
+    "desk-light-zh-TW": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/enrolment-codes 200"
+    ],
+    "phone-dark-en": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/enrolment-codes 200"
+    ],
+    "phone-dark-zh-TW": [
+      "GET /hub/v1/session 200",
+      "POST /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/dashboard 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/rooms 200",
+      "GET /hub/v1/rooms/events 200",
+      "PATCH /hub/v1/me/email 200",
+      "GET /hub/v1/me/prefs 200",
+      "GET /hub/v1/admin/overview 200",
+      "GET /hub/v1/teams 200",
+      "GET /hub/v1/teams/settings 200",
+      "GET /hub/v1/session 200",
+      "GET /hub/v1/admin/company-join 200",
+      "GET /hub/v1/admin/group-policy 200",
+      "GET /hub/v1/admin/enrolment-codes 200",
+      "GET /hub/v1/admin/enrolment-codes 200"
+    ]
+  },
+  "browser": "156.0.8078.4",
+  "fixture": "The expired row is DB-seeded: one SQLite UPDATE set its created_at to 2 h ago and expires_at to 1 h ago. That is stored data, and the real server returns and ends it on its own (list() wipes its text and records endedAt). The live and revoked codes were made through the real admin API.",
+  "status": "PASS"
+}

@@ -104,7 +104,7 @@ describe("the single interaction observation", () => {
     expect(stale).toContain("15"); expect(stale).not.toContain("private-command-secret");
     expect(stale).toContain(locale === "en" ? "cannot confirm" : "無法確認");
     o.observe({ kind: "suspected_terminal_input", identity: "pw", suspected: true }, owner, 16000, 16000);
-    expect(interactionSummary(o.snapshot(owner, 16000))).toContain(locale === "en" ? "not confirmed" : "尚未確認");
+    expect(interactionSummary(o.snapshot(owner, 16000))).toContain(locale === "en" ? "may be waiting for input" : "可能在等輸入");
     for (const key of ["permission", "dangerous_command", "login", "dialog", "suspected_terminal_input"]) {
       expect(t(`interactive.kind.${key}`)).not.toContain("interactive.kind.");
     }

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
@@ -74,6 +76,48 @@ describe("Hub room-assistant administration with the real shared UI", () => {
     } else expect(notes).not.toContain(language === "en" ? "Signed in." : "已登入");
   });
 
+  // M-3957: the Usage card counts only the room assistant's answers; on a Hub that never turned it on, seven 0 rows read as
+  // "this Hub has no activity" next to Overview's shared-agent counts. The title and lead say what is counted.
+  it.each(["en", "zh-TW"])("titles the usage card for the room assistant and points to Overview (%s)", async language => {
+    const { p } = await fixture(language), card = p.root.querySelector("section.hub-assistant-usage") as any;
+    expect(card.getAttribute("aria-label")).toBe(language === "en" ? "Room assistant usage" : "房間助理用量");
+    expect(card.textContent).toContain(language === "en" ? "Overview" : "「總覽」");
+    expect([...card.querySelectorAll("td.n")].map((cell: any) => cell.textContent)).toEqual(usage().days.map(row => String(row.count)));
+    expect(card.querySelector("th.n")?.textContent).toBe(language === "en" ? "Answers" : "回答次數");
+  });
+  it.each(["en", "zh-TW"])("shows one note instead of seven 0 rows while the assistant is off and has never answered (%s)", async language => {
+    const zero = { days: usage().days.map(row => ({ ...row, count: 0 })), quota: { band: "unknown" } };
+    const off = await fixture(language, { assistantSettings: async () => ({ ok: true, ...view(), enabled: false }), assistantUsage: async () => ({ ok: true, ...zero }) });
+    const card = off.p.root.querySelector("section.hub-assistant-usage") as any;
+    expect(card.querySelector("table")).toBeNull(); expect(card.querySelectorAll("time")).toHaveLength(0);
+    expect(card.textContent).toContain(language === "en" ? "The room assistant is off and has not answered in the last 7 days." : "房間助理沒有開啟，近 7 天也沒有回答。");
+    expect(card.textContent).not.toContain(language === "en" ? "Quota status" : "額度");
+    expect(card.textContent).not.toMatch(/hubAssistant(Usage|Admin)\./);
+  });
+  it("keeps the unsaved-counts warning while the assistant is off with no answers (Prism #4632)", async () => {
+    const zero = { days: usage().days.map(row => ({ ...row, count: 0 })), quota: { band: "unknown" }, note: "usage-not-saved" };
+    const { p } = await fixture("en", { assistantSettings: async () => ({ ok: true, ...view(), enabled: false }), assistantUsage: async () => ({ ok: true, ...zero }) });
+    const card = p.root.querySelector("section.hub-assistant-usage") as any;
+    expect(card.textContent).toContain("The room assistant is off and has not answered in the last 7 days.");
+    expect(card.textContent).toContain("Some answer counts could not be saved.");
+  });
+  // Upgrade skew (Prism #4632): a tab holding the older shared hubAssistantAdmin dictionary still has the card's new words,
+  // because they live in the card's own module, never in the shared one.
+  it("keeps the card's new words out of the older shared dictionary", async () => {
+    const shared = readFileSync(join(process.cwd(), "src/ui/hub-assistant-admin-strings.js"), "utf8");
+    const own = readFileSync(join(process.cwd(), "src/ui/hub-assistant-usage-strings.js"), "utf8");
+    expect(shared).not.toMatch(/\boff:|usageOff/);
+    expect(own).toMatch(/register\("hubAssistantUsage"/);
+    expect(readFileSync(join(process.cwd(), "src/ui/hub-assistant-admin.js"), "utf8")).toContain('from "./hub-assistant-usage-strings.js"');
+  });
+  // Off with answers from before it was turned off, or on with none yet: the daily counts stay.
+  it.each([["off with earlier answers", false, true], ["on with no answers yet", true, false]])("keeps the daily counts when the assistant is %s", async (_label, enabled, answered) => {
+    const counts = answered ? usage() : { days: usage().days.map(row => ({ ...row, count: 0 })), quota: { band: "unknown" } };
+    const { p } = await fixture("en", { assistantSettings: async () => ({ ok: true, ...view(), enabled }), assistantUsage: async () => ({ ok: true, ...counts }) });
+    expect(p.root.querySelectorAll("section.hub-assistant-usage td.n")).toHaveLength(7);
+    expect(p.root.textContent).not.toContain("The room assistant is off and has not answered in the last 7 days.");
+  });
+
   it("saves the explicitly selected account and limits, without extra backend fields", async () => {
     const { p, c } = await fixture();
     change(p.root.querySelectorAll("select")[1], "team", "change");
@@ -147,7 +191,8 @@ describe("Hub room-assistant administration with the real shared UI", () => {
   });
 
   it.each([[false, true], [true, false], [true, true]])("mounts the lazy admin cards only with server feature=%s and client capability=%s", async (offered, capable) => {
-    const p = page({ url: "http://127.0.0.1:19290/ui/hub/admin" }); pages.push(p); p.document.body.setAttribute("data-hub", "hub"); words.setLang("en", { store: false });
+    // S-297: rooms and the room assistant are on Administration → Features.
+    const p = page({ url: "http://127.0.0.1:19290/ui/hub/admin?view=features" }); pages.push(p); p.document.body.setAttribute("data-hub", "hub"); words.setLang("en", { store: false });
     const read = vi.fn(async () => ({ ok: true, ...view() }));
     clients.setHubClient({ roomsLive: () => true, roomCreators: async () => ({ ok: true, people: [], teams: [] }), adminRooms: async () => ({ ok: true, rooms: [] }), assistantAdminV1: capable, assistantSettings: read, assistantUsage: async () => ({ ok: true, ...usage() }),
       rooms: async () => ({ ok: true, rooms: [] }), onSignedOut: () => () => {}, session: async () => ({ ok: true, signedIn: true, admin: true, displayName: "Admin", features: offered ? ["room-assistant-v1"] : [] }),
@@ -160,7 +205,7 @@ describe("Hub room-assistant administration with the real shared UI", () => {
     if (offered && capable) {
       expect(p.root.querySelector(".hub-admin-rooms")).toBeTruthy();
       expect(p.root.textContent.indexOf(p.root.querySelector(".hub-admin-rooms").textContent)).toBeLessThan(p.root.textContent.indexOf("Room assistant"));
-      expect(p.root.textContent.indexOf("Room assistant")).toBeLessThan(p.root.textContent.indexOf(p.root.querySelector(".hub-fleet-list").textContent));
+      expect(p.root.querySelector(".hub-fleet-list")).toBeNull();          // Connected Fleets stay on People and Fleets
     }
   });
 });

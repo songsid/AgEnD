@@ -223,7 +223,8 @@ export function HubConnectCard({ embedded = false, onPairing, labels = {}, prefi
     ${!embedded ? html`<h3>${hw("title")}</h3><p class="note">${hw("lead")}</p>` : null}
     ${client.stub ? html`<p class="note hub-preview" role="note">${hw("preview")}</p>` : null}
     ${body}
-    ${p?.state === "paired" && client.pairingNotices?.().length ? html`<${PairingNotices} memberNotices=${client.pairingNotices()} memberOrigin=${safeWebOrigin(p)} />` : null}
+    ${p?.state === "paired" && client.pairingNotices?.().length ? html`<${PairingNotices} key=${p.binding} memberNotices=${client.pairingNotices()} memberOrigin=${safeWebOrigin(p)}
+      reviewMember=${client.noticeReviewAvailable?.() ? id => client.reviewPairingNotice(id, p) : null} />` : null}
     ${msg && waitingForPairing(msg, p) ? html`<p class=${msg.error ? "err" : "note"} role=${msg.error ? "alert" : "status"}>${msg.text}</p>` : null}
     ${p && p.state === "paired" ? html`<${HubExposures} key=${`${p.binding}|${p.hub.hubId}|${p.hub.fingerprint?.digest}|${safeWebOrigin(p)}`} client=${client} pairing=${p} />` : null}
     ${/* M-3145 (versions spec §4.1): under Shared agents, the owner's switch for updates started by this Hub's administrator. */ ""}
@@ -295,15 +296,15 @@ function HubExposures({ client, pairing }) {
     <p class="note">${hw("classicRoomLead")}</p>
     <p class="note hub-sharing-hint">${t("hubSharingFleet.hint")}</p>
     ${readError ? html`<${ErrorState} message=${hw("errFailed")} onRetry=${load} />` : !rows ? html`<${Skeleton} variant="rows" lines=${3} />` : null}
-    ${rows?.some(row => row.contactLimitNotice) ? html`<div class="note hub-contact-notice" role="status">
-      <p>${hw("contactLimitNotice")}</p>
+    ${["contactLimitNotice", "sharingPolicyNotice"].map(notice => rows?.some(row => row[notice]) ? html`<div key=${notice} class="note hub-contact-notice" role="status">
+      <p>${hw(notice)}</p>
       <button type="button" class="btn btn-sm" disabled=${busy !== null} onClick=${async () => {
         setBusy("notice");
-        try { if (!(await client.acknowledgeContactLimitNotice())) throw Error(); await load(); }
+        try { if (!(await (notice === "sharingPolicyNotice" ? client.acknowledgeSharingPolicyNotice() : client.acknowledgeContactLimitNotice()))) throw Error(); await load(); }
         catch { if (live.current) setMsg({ error: true, text: hw("errUnsaved") }); }
         finally { if (live.current) setBusy(null); }
       }}>${hw("contactNoticeDone")}</button>
-    </div>` : null}
+    </div>` : null)}
     ${rows && !rows.length ? html`<p class="note">${hw("noAgents")}</p>` : null}
     ${rows && rows.length ? html`<ul class="hub-exposure-list">${rows.map((row) => html`<li key=${row.agent} class=${`hub-exposure${row.state === "published" ? " is-shared" : ""}`}>
       <label class="hub-exposure-main">

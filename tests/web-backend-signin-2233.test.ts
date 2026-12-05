@@ -154,7 +154,7 @@ describe("#2233 the Sign in dialog", () => {
     const cases: Array<[unknown, string, string[]]> = [
       [null, "Reloading the agents that use this account…", []],
       [{ woken: ["agent-b"], restarted: ["agent-a"], pending: [], failed: false }, "Reloaded to use this account:", ["agent-b", "Weaver"]],
-      [{ woken: [], restarted: [], pending: [], failed: false }, "No agent uses it yet, so nothing needed reloading.", []],
+      [{ woken: [], restarted: [], pending: [], failed: false }, "Ready: no agent uses it at the moment.", []],
       [{ woken: [], restarted: [], pending: ["agent-a"], failed: false }, "Still reloading (they come back on their own):", ["Weaver"]],
       [{ woken: [], restarted: [], pending: [], failed: true }, "could not be reloaded automatically", []],
     ];

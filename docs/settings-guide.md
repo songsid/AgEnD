@@ -1,0 +1,156 @@
+# Settings guide for 2.4
+
+Open **Settings** in the dashboard sidebar. To find a field without knowing its tab, press **/** in Settings and type its label or configuration key. **You** contains personal and device preferences. **Fleet** contains settings that affect other people and agents. Guests have no Fleet Settings page.
+
+A signed-in Fleet administrator can manage the Fleet, including over an authorized public link. Some controls specifically require the owner's verified session, the AgEnD computer, or permission on a paired PC. Those exceptions are identified below. The **Default** and **Inherited** labels show where the effective value came from. A value entered during setup can already differ from the built-in default.
+
+Edit a field or choose **Done** in its dialog, then read the pending-change bar. **Save** lists what applies immediately, what restarts one agent, and what needs a Fleet restart. **Discard** drops the draft. Leaving with unsaved changes shows the same number of edited fields as the save bar, including agent settings. A change that needs a restart can remain saved until you choose **Restart now**. A card with its own Save, Connect or Revoke button performs the action described there. The screenshots show AgEnD 2.4.0 running an isolated example Fleet.
+
+**What moved since 2.3.5?** Old tab addresses redirect to the corresponding Settings view.
+
+| Where you looked in 2.3.5 | Where to go in 2.4 |
+| --- | --- |
+| Device preferences for theme | Look. Language and names stay in Preferences. |
+| Agents for backend sign-ins and keys | AI accounts & keys. An individual agent's account selection stays in Agents. |
+| Agent defaults | Shared agent settings, at the same address. |
+| Windows CLI | Runtime for this PC and paired computers. |
+
+Custom CSS was already under Look in 2.3.5, ClassicBot under Chat & connections, and signed-in devices and public links under Access & security. A legacy ClassicBot link opens its section directly.
+
+## Preferences
+
+Choose how the dashboard addresses you and displays your list. The signed-in operator changes these personal preferences. Use **Save name** to apply a name immediately.
+
+- **Name** starts with the account identity or `web-user`. Enter a display name or use the account name again. **Names** puts the nickname first by default; choose **Real name first** to identify the instance by its configured name.
+- **Language** selects English or Traditional Chinese for the dashboard; the initial language follows the detected locale. The reply language lives in Shared agent settings.
+- **Sidebar agent list** starts compact on desktop and detailed on phones. In compact mode choose the display or instance name. **Allow HTML previews** is initially off.
+- **Replay tour** reopens the chat tour on this device. **View shortcuts** shows the keys for search, chat and Settings.
+
+![Preferences tab in the example Fleet](../website/public/assets/settings-guide/preferences.en.png)
+
+## Look
+
+Change the operator's appearance preferences. Controls marked **This device** apply only in the current browser.
+
+- **Theme** follows the system until you choose Light or Dark. **Colours → Choose** previews Default, Clear Sky, Meadow, Night Violet and Mint. Apply or cancel the palette on this device. **Settings content width** applies immediately; choose 1000, **1200** (default) or 1440 px.
+- **Identity cards** start at Medium; choose Small or Large, or override an individual card's size. **Identity colours** can appear on the name, left bar and ring; all three start on. Turning off colours keeps your choices.
+- **Show agents' themes, effects and widgets** starts on. **Effects: follow the system's reduced-motion setting** starts off on this device.
+- **Your sidebar widget** accepts a personal widget definition. **Custom CSS** starts without a personal sheet. Add assets, save and try a revision, then keep it within 15 seconds or it reverts. Select an earlier version, disable it everywhere, or switch it off only on this device. **Mods** lets the operator inspect, import, enable or remove an optional modification; review what it changes first. **Restore defaults** lists the appearance choices it will reset before applying them.
+
+![Look tab in the example Fleet](../website/public/assets/settings-guide/look.en.png)
+
+## Agents
+
+Find an agent to change its settings or lifecycle. Fleet administrators can create and manage agents. Runtime and Status filters start at **All**. Search narrows the list and **Clear filters** restores it.
+
+- **New agent** asks for backend, runtime, account, model, name and working directory. An empty directory uses the agent's own workspace. The setup wizard can also create the first General and connection. **Start**, **Stop**, **Pause** and **Wake** act on the selected agent. **Delete** is staged and identifies the associated chat topic before saving.
+- In **Settings → Basic info**, edit display name, description and tags. Non-Windows agents also have an instructions card. Edit instructions there. **Export** saves a portable template. **Load template** previews the fields it will fill. New agents have no custom instructions or tags unless configured.
+- **Runtime & model** selects the execution computer, available CLI/backend and model, and shows the supported reasoning effort. **Refresh models** refreshes the choices. The account picker appears for non-Windows agents on backends that support named accounts. An unset account follows the Fleet default. Leave the model unset to inherit the configured shared model when a non-Windows agent uses the Fleet default backend. Otherwise an unset model uses the CLI default. Changing the execution computer keeps its conversation history separate.
+- **Workspace** selects where files are read and written. **Channels** manages the chat binding and General topic. **Advanced** includes auto-pause, stuck timeout, agent mode/tool set, dashboard permissions, tool progress, bot-to-bot visibility, log level, delivered-reply guard, tips, lightweight/fallback options and status emojis. Use **Inherit** to remove an override; the field identifies the Fleet setting or built-in value. The change bar identifies any restart.
+
+![Agents tab in the example Fleet](../website/public/assets/settings-guide/agents.en.png)
+
+## Runtime
+
+Windows Runtime is experimental. Choose where Windows agents run. Fleet administrators manage these controls. On a paired PC its owner must also enable local management before installing a CLI or managing accounts there.
+
+- **Use this PC's Windows CLIs** and **Allow other Windows PCs to pair** both start off. One selects Windows on the AgEnD computer; the other permits connections from other computers. **Agents at once on each Windows PC** limits persistent terminal agents on each PC and defaults to 4 (1–16). Agents that run once per message have a separate execution limit.
+- **Connect a computer** offers a single-use PowerShell installer or **Manual options** for a pairing code/ZIP. Copy the install command or download the package on the AgEnD computer. Manual pairing requires comparing the fingerprints and approving the PC.
+- **This PC** shows CLI diagnostics and **Detect again** where supported. **Connected computers** starts empty. Refresh the machines or a machine's CLI inventory, inspect versions and accounts, install/update an available CLI, repair an installation or revoke pairing from its card. A disconnected machine shows its last inventory. [Windows runtime guide](https://github.com/songsid/AgEnD/blob/c2f0f2614d9d3222297d3871fa247465a1c133fd/docs/windows-runtime.md)
+
+![Runtime tab in the example Fleet](../website/public/assets/settings-guide/runtimes.en.png)
+
+## AI accounts & keys
+
+If Claude has ended a subscription sign-in, choose the account and sign in again, even if idle or paused agents still use it. After sign-in, affected agents restart and paused agents wake up. In **Get a token for me**, choose **Open sign-in page**. Paste the code returned by Claude into **Authorization code**, then choose **Submit authorization code**. The helper saves the resulting token encrypted. Use the separate setup-token field only if you obtained a setup-token yourself.
+
+Fleet administrators use the host's account cards and the separate rows for paired computers. An agent without an explicit profile follows its backend's Fleet default, initially the default connection. The connection state comes from the CLI.
+
+- **Connect / Reconnect** opens the available provider flow. **Add account** creates a named profile for a supported CLI. Select **Fleet default**, switch an agent's account, or use **Move agents here**. **Disconnect** signs out; **Remove** deletes an unused named profile. Read the affected agents and ClassicBot rooms first.
+- **Keep connection alive** is off until selected per account. Optional **Backup renewal** for Claude is also off. Installation and account options depend on the backend and machine. An absent CLI may offer **Install**; an older one may offer **Update**. Claude's npm install can offer **Switch to native install** and then a separate cleanup.
+- **Provider API keys** apply to the AgEnD host. Management is initially disabled (`web.provider_secrets`); when configured, administrators can verify and apply a key for new processes. Keys are separate from named subscription accounts. [Fleet operations](https://github.com/songsid/AgEnD/blob/b3c32977d5586c31d403ffb1bc7944eeba0434b4/docs/fleet-operations.md)
+
+![AI accounts & keys tab in the example Fleet](../website/public/assets/settings-guide/accounts.en.png)
+
+## Shared agent settings
+
+Set the values inherited by agents and the settings shared by the whole Fleet. Fleet administrators edit these. The count next to a shared value shows which agents actually inherit it.
+
+- **Run General on** defaults to the AgEnD host. Select an eligible Windows computer and save to move General's execution there. **Default backend** is Claude Code unless setup selected another. **Default model** uses the CLI default. **Refresh models** updates choices. When changing backend/model, **Next restart** is the default; **Restart running agents now** asks you to confirm the listed agents.
+- **Auto-pause** defaults to 0 minutes (off); **Tool progress** to Off. **Language (bot replies)** starts on Auto; **Daily tips** in General start on. **Project folders** starts empty, allowing any folder; add or remove permitted roots before saving.
+- In **Advanced**, **Agent mode** starts at MCP, **Tool set** follows the instance role unless explicitly selected, and **Log level** starts at info. **Bot-to-bot messages** defaults to Full, **Require a delivered reply** to on, and **Native replies trigger ClassicBot** to off. Under **Dashboard access**, Task board and Web settings start on; Appearance, Office and Office packs start off.
+- **Hang detector** starts on with a 10-minute timeout. Task-board **comment** and **progress** wakes start on; no board leader is set. By default, a finished main task appears in Archive after 3 days. Under **When an assignee stops**, **Tell the dispatcher** starts on; quiet, unanswered-prompt and crash-grace times default to 60, 10 and 5 minutes respectively.
+- **Startup concurrency** is automatic (2–10 based on available resources), or set 1–20. **Stagger delay** defaults to 500 ms. Saving a startup setting can require a Fleet restart.
+
+![Shared agent settings tab in the example Fleet](../website/public/assets/settings-guide/agent-defaults.en.png)
+
+## Notifications
+
+On the quota card, **In effect** shows the saved rule and recipient. When you edit a rule, **After saving** previews the valid draft until you save it.
+
+Configure host alerts and account quota reminders. Fleet administrators can change these rules. **View host health** opens the readings on a supported computer.
+
+- **Monitor this computer** and **Include agent footprint** start off. Turning monitoring off asks before deleting stored history. On WSL the backing drive is detected automatically; choose it manually if detection is unavailable.
+- **Host alert settings** defaults to **Needs you** on and **General** off. Select a resource to edit its warning, urgent and recovery thresholds. The explanatory text gives the fixed time each condition must persist. CPU defaults to 90/98/80% used; filesystems and inodes to 85/95/80% used; WSL backing drive to 60/30/65 GiB free. Memory follows pressure states. **Alert only at critical** starts on for a new macOS memory rule and off on Linux/WSL.
+- **Quota notices** start on at 10% remaining for the weekly period, sent to General. Select the Fleet, backend, agent or ClassicBot rule, choose inherit/on/off, edit percentages and periods, then save. The reminder is shared by agents using that account.
+
+![Notifications tab in the example Fleet](../website/public/assets/settings-guide/notifications.en.png)
+
+## Chat & connections
+
+The filter searches connections and ClassicBot rooms. Choose **Clear filter** if there are no matches, or **New connection** to connect your first app or bot.
+
+Fleet administrators manage connections, web echo and ClassicBot rooms here. A web-only Fleet starts without a chat connection.
+
+- **Connect your app** prepares a setup prompt or MCP configuration for Claude Code, Codex or another app. Choose the app and where it runs; enter the WSL distribution if prompted. **Copy setup prompt** copies configuration without a token. The local connector can chat and read tasks; it has no administrative controls.
+- **New connection** asks for platform, token, server/group and your user ID. Verify the bot before saving. New access is locked with an empty allowlist unless configured. Per connection, edit the access mode and allowed users, verify a changed binding, set status emojis, replace the token, retry a disconnected bot or delete the connection. Adding the first connection may require a restart.
+- **Web echo** defaults on for a bound topic. In **ClassicBot** choose a room to pause/wake or edit its backend, model, account, auto-pause, collaboration, web echo, context lines, tool progress and reply guard. Inheritable fields display the value they follow. **ClassicBot defaults and access** holds shared backend, progress, reply guard, native-reply trigger, administrators and allowed Discord guilds. Explicit admin/guild lists start empty.
+
+![Chat & connections tab in the example Fleet](../website/public/assets/settings-guide/chat.en.png)
+
+## Web dashboard
+
+Manage Fleet-wide dashboard features, storage and branding. Fleet administrators edit these controls; identity-card upload limits are offered from the regular dashboard.
+
+- **Agent log tab** and **Show thinking** start off. Thinking is admin-only. **Usage over the public link** and **Office levels** start on. **CDN libraries in HTML previews** starts off.
+- **Level titles for every office** uses built-in titles until you supply custom ranges or fixed titles. **Insert example** fills the editor; **Save titles** applies it.
+- **Archived chat files** defaults to 5 GB shared by all agents. Save a new limit after checking current usage. The oldest attachments go first when the limit is reached.
+- **App icon** starts with the AgEnD icon; choose a square image or restore the original. **Identity card upload limits** defaults: portraits 1024 × 1536 and 1536 KiB; banners 1600 × 600 and 768 KiB; 8 files and 4 MiB per agent. Raising limits requires confirmation.
+
+![Web dashboard tab in the example Fleet](../website/public/assets/settings-guide/web-dashboard.en.png)
+
+## Access & security
+
+Searching Settings for **Preview address** opens **Public & sharing**. If a fixed hostname is missing, the page focuses the prerequisite. On **Guests**, check the current chat permission and the result after saving. Guests can use chat only when guest sign-in is enabled.
+
+Review who can sign in and how they may act. The overview distinguishes a verified identity from an administrator role. The current administrator can tighten access immediately. Loosening access is checked on Apply; the owner's authenticator or a host-only rule may add a confirmation.
+
+- **Overview** lists signed-in devices, external entry points, owner verification and related settings. On a web-only Fleet, the verified owner can sign out other devices. On a chat Fleet, administrators can sign out guests and their own other sessions. Each administrator manages their own devices. To close a web-only Fleet’s outside connection, the verified owner must open the dashboard on the computer running AgEnD, go to **Owner verification**, and turn off **Allow connections from outside**.
+- **Sign-in & authority**: owner verification starts unset. Enroll an authenticator before enabling outside access on a web-only Fleet; initial setup and lost-authenticator recovery use the AgEnD computer. Each administrator manages their own authenticator and optional code requirement for remote changes. A verified owner of a web-only Fleet can approve a new device using its eight-character code.
+- **Sign-in notices** default to Topic. The optional device QR code starts off. Local administrator sessions default to 48 hours total and 48 hours idle. Public sessions default to 8 hours and 30 minutes idle; longer values require a fixed hostname and sessions cannot outlive the link or account limits.
+- **Web authority** starts on, **Only this computer** off, named- and temporary-link authority on, valid for up to 48 hours. You can revoke other devices' authorization. **Browser terminal** starts on for 10 minutes.
+- **Guests**: guest sign-in starts off; chat permission starts on if guests are enabled. Default session limits are 12 hours total and 120 minutes idle. Without explicit grants, visibility follows chat-platform access. **Start from today's guests** or **Add a person** to configure explicit people, agents/rooms and access levels. An empty explicit list grants nothing. Check recent changes before adjusting a person's access.
+- **Public & sharing**: offering temporary links starts on; no link opens until requested. A quick link defaults to 120 minutes using HTTP/2. Fixed hostname, preview address and connector credential start unset; fixed-address origin port defaults to 19282. Auto-open after restart starts off. Set or clear the connector credential and test the preview address where offered. Office links and shared preview pages are read-only; stop an active share to revoke it.
+- **Request-based contact approvals** cannot be enabled in 2.4.0. [Dashboard access](https://github.com/songsid/AgEnD/blob/e69ed60c7d19b8b4155c93b2b21844e2ce2184b6/docs/dashboard-access.md)
+
+![Access & security tab in the example Fleet](../website/public/assets/settings-guide/access.en.png)
+
+## Hub
+
+The Hub is experimental and off by default. Use this tab to connect a Fleet, or to host a Hub on the AgEnD computer. Fleet administration and Hub administration are separate roles.
+
+- **Allow this fleet to connect to a Hub** starts off. Enter the Hub address and sign in with your organization account, or open the manual pairing controls. A successful connection enables membership. Trusting a self-signed Hub certificate is a separate testing option, off in stable releases. A connected Fleet can open the Hub, pause/resume, reconnect or disconnect as appropriate.
+- **Let me share agents from the Hub page** defaults on after joining. Members still choose the agents to share and who may ask. Allowing the Hub to request Fleet updates starts off. [Share agents](https://github.com/songsid/AgEnD/blob/354f05d8630ddd137c7fa9b4975a69843cb80da5/docs/hub-sharing.md)
+- **Set up a Hub** on the host asks for web and Fleet connection addresses, directory settings, and the first administrator. On an existing host, the available cards manage directory sign-in, starting/stopping the Hub, addresses, the browser certificate, HTML preview and record retention. Directory and address changes use the host computer. HTML preview needs a separate port; the setup wizard suggests 30 days for question/answer content and 90 days for events. Without a saved policy, the built-in fallbacks are 7 and 30 days respectively. Group permissions opens the separate Hub administrator page. The wizard initially selects a generated certificate, loopback listeners on ports 19443 and 19444, and Active Directory with the host trust store and a 5000 ms directory timeout. [Join a Hub](https://github.com/songsid/AgEnD/blob/4cdf2e19cff016465f759ea17d35b9a1c637d4ed/docs/hub-join.md) · [Hub rooms](https://github.com/songsid/AgEnD/blob/8919e6382668d855fa52468e90ea3cc485689e5e/docs/hub-rooms.md)
+
+![Hub tab in the example Fleet](../website/public/assets/settings-guide/hub.en.png)
+
+## Advanced
+
+Check for an update or inspect configuration. Fleet administrators can change update policy and edit supported settings. The example installation's version number is fixture data.
+
+- **Version and update** shows current version, channel, latest and last checked. **Check for updates** refreshes the offer. When eligible choose **Update now**, **Update when idle**, **Pick a time** or **Not now** (a week). **Don't update during** starts without a window. Add days and hours, or set a version pin and the longest idle wait (24 hours by default). A pin is initially unset. [Fleet operations](https://github.com/songsid/AgEnD/blob/b3c32977d5586c31d403ffb1bc7944eeba0434b4/docs/fleet-operations.md)
+- **Configuration editor** starts read-only. Choose YAML or JSON, copy or download the file, or choose Edit. **Apply** stages an edit; **Save** writes it. Staged raw changes lock overlapping forms and the setup wizard until saved or discarded.
+- **Effective settings (read only)** shows the value and its source. Defaults include an empty host allowlist, open View, preview enabled, preview port derived from the dashboard port, no fixed preview origin, preview on public links and usage enabled. Search has no age limit and caps at 300,000 rows. Provider key management is off. Upload limits are 50 MB per file and 100 MB total. Archived messages have no default age limit and share 5 GB of attachments. The browser terminal binds to loopback without a tunnel.
+
+![Advanced tab in the example Fleet](../website/public/assets/settings-guide/advanced.en.png)

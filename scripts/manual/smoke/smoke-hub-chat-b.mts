@@ -198,7 +198,7 @@ try {
       return b.height > 0 && b.top >= 0 && b.bottom <= innerHeight && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest("[role=menuitem]") === x; }).map((x) => x.textContent.trim())`);
     await a.page.screenshot({ path: shot(`${tag}-7-list-and-menu`) });
     await a.page.keyboard.press("Escape");
-    check(`${tag}-chat`, picks.includes("Sales numbers") && picks.includes("Design guide") && emptyOk && /one conversation|同一段對話/.test(notice) && shownAtOnce && tick.length > 0
+    check(`${tag}-chat`, picks.includes("Sales numbers") && picks.includes("Design guide") && emptyOk && /one conversation|同一段聊天/.test(notice) && shownAtOnce && tick.length > 0
       && sent && answered && marks.code && marks.sender === agent && list.includes(agent) && menu.length === 2
       && layout.right <= 2 && layout.composerGap < 140 && !layout.stillWaiting
       && (c.device === "desk" ? rail.title && rail.cards >= 3 && rail.closedAfterReload && rail.reopened : rail.sheet && rail.cards >= 3)

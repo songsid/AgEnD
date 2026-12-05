@@ -13,9 +13,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { appendedConnections } from "../src/fleet-level-config.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { APPLY_FLEET_TARGET } from "../src/apply-job.js";
+import { removeFleetDir } from "./helpers/fleet-scratch-dir.js";
 
 const dirs: string[] = [];
-afterEach(() => { vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); delete process.env.AGEND_TEST_P6_TOKEN; delete process.env.AGEND_TEST_P6_PRIMARY; vi.useRealTimers(); });
+const fleets: unknown[] = [];   // M-4102: finishStartup leaves a write in flight; removeFleetDir waits for it
+afterEach(async () => { vi.restoreAllMocks(); const started = fleets.splice(0); for (const d of dirs.splice(0)) await removeFleetDir(d, ...started); delete process.env.AGEND_TEST_P6_TOKEN; delete process.env.AGEND_TEST_P6_PRIMARY; vi.useRealTimers(); });
 
 const primary = { id: "primary", type: "discord", mode: "topic", bot_token_env: "AGEND_TEST_P6_PRIMARY", group_id: "1", access: { mode: "locked", allowed_users: ["9"] } };
 const second = { id: "discord-2", type: "discord", mode: "topic", bot_token_env: "AGEND_TEST_P6_TOKEN", group_id: "1", access: { mode: "locked", allowed_users: [] } };
@@ -47,7 +49,7 @@ describe("appendedConnections", () => {
 function fleet(dir: string, channels: unknown[]) {
   const configPath = join(dir, "fleet.yaml");
   writeFileSync(configPath, yaml(channels));
-  const fm = new FleetManager(dir) as any;
+  const fm = new FleetManager(dir) as any; fleets.push(fm);
   fm.loadConfig(configPath);
   fm.startupComplete = true;
   fm.finishStartup();

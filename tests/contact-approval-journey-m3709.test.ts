@@ -183,7 +183,7 @@ describe("1. scenarios: a send is held (or not), and who may decide it", () => {
   it("during a Hub answer turn the agent's contacts are refused before any request is made (nothing to decide)", async () => {
     const w = world();
     w.setOrigin("lead", { kind: "unknown", people: [], receiptIds: [], chain: ["lead"] });
-    w.any.contactWindows().begin("lead", "hub-turn-1");
+    await w.any.contactWindows().begin("lead", "hub-turn-1");
     const result = await w.call("lead", "send_to_instance", { instance_name: "m365", message: "From the Hub question." });
     expect(JSON.stringify(result)).toMatch(/hub-contact-restricted|Hub/);
     expect(w.store.pending()).toEqual([]);
@@ -262,5 +262,22 @@ describe("2. where the request shows, and each way to decide it", () => {
       const poll = await w.browser(BOSS_B).request("GET", "/ui/poll");
       expect(poll.body.needs.filter((i: any) => i.type === "contact" && i.reason === "contact_request")).toEqual([]);
     });
+  });
+});
+
+describe("M-3864 R7: Clear retained origin names the admin who cleared it", () => {
+  it("the cleared origin and its history say the admin's name (their chat account's), not the bare account id", async () => {
+    const w = world();
+    w.setOrigin("lead", { kind: "unknown", people: [], receiptIds: ["r1"], chain: ["lead"] });
+    w.fm.noteWebSignIn({ adapterId: "a", userId: "admin-a", username: "Example admin" });
+    const b = w.browser(ADMIN_A);
+    const read = await b.request("GET", "/ui/api/instances/lead/contact-permissions");
+    expect(read.status).toBe(200);
+    const p = read.body;
+    const cleared = await b.request("POST", "/ui/api/instances/lead/contact-permissions/origin-clear",
+      { revision: p.revision, originRevision: p.originState.revision, generation: p.originState.generation });
+    expect(cleared.status).toBe(200);
+    expect(w.store.origin("lead")).toMatchObject({ kind: "human", people: [{ adapterId: "a", userId: "admin-a", label: "Example admin" }] });
+    expect(cleared.body.originState).toMatchObject({ people: [{ userId: "admin-a", label: "Example admin" }], lastCleared: { actor: { userId: "admin-a", label: "Example admin" } } });
   });
 });

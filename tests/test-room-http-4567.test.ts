@@ -1,0 +1,182 @@
+/**
+ * #4567 / #4657 v1 over HTTP, on a real FleetManager: the Test Room routes read and write the caller's own bucket and
+ * sessions only; the upload checks the manifest; a session needs the preview listener's current boot id; the /scene
+ * frame's policy is /frame's without a CDN; pack sets go through the pack upload flow; and /ui/send from a scene needs
+ * the host page's gesture header for an in-game interaction.
+ */
+import { request, type IncomingHttpHeaders, type Server } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("node:child_process", async importOriginal => {
+  const real = await importOriginal<typeof import("node:child_process")>();
+  const refuse = (name: string) => () => { throw new Error(`test room: no child process may start (${name})`); };
+  return { ...real, spawn: refuse("spawn"), spawnSync: refuse("spawnSync"), exec: refuse("exec"), execSync: refuse("execSync"),
+    execFile: refuse("execFile"), execFileSync: refuse("execFileSync"), fork: refuse("fork") };
+});
+
+const { FleetManager } = await import("../src/fleet-manager.js");
+const { csrfTokenFor, tokenEpoch } = await import("../src/web-session.js");
+const { createPreviewListener, previewFrameCsp } = await import("../src/web-preview.js");
+
+const dirs: string[] = [], servers: Server[] = [];
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const s of servers.splice(0)) s.close();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+interface Res { status: number; headers: IncomingHttpHeaders; body: string }
+function raw(port: number, method: string, path: string, headers: Record<string, string> = {}, body?: string): Promise<Res> {
+  return new Promise((resolve, reject) => {
+    const r = request({ host: "127.0.0.1", port, method, path, headers }, res => {
+      const chunks: Buffer[] = []; res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString("utf8") }));
+    });
+    r.on("error", reject); if (body !== undefined) r.write(body); r.end();
+  });
+}
+const BOOT = "b".repeat(32);
+const MANIFEST = { actions: [{ id: "wave", label: "Wave" }], state: { mood: { enum: ["calm", "sulky"], persist: true } }, interactions: [{ id: "pat", label: "Pat on the head" }] };
+
+async function fleet() {
+  const dir = mkdtempSync(join(tmpdir(), "agend-test-room-http-")); dirs.push(dir);
+  const fm = new FleetManager(dir) as any;
+  const quiet = () => {};
+  fm.logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: quiet, fatal: quiet, child: () => fm.logger };
+  vi.spyOn(fm, "notifyFleetError").mockImplementation(() => true);
+  fm.fleetConfig = { instances: { alpha: { working_directory: "/tmp", scene_access: true }, beta: { working_directory: "/tmp" } }, defaults: {} };
+  fm.initializeWebAuthTokens(); fm.startHealthServer(0);
+  await vi.waitFor(() => expect(fm.getDashboardAccess().ready).toBe(true));
+  // The preview listener as running (its boot id): a session is opened against it.
+  fm.previewListener = { bootId: BOOT, close() {} }; fm.previewListening = true;
+  const port = ((fm.healthServer as Server).address() as { port: number }).port, origin = `http://127.0.0.1:${port}`;
+  const session = (tier: "admin" | "read" = "admin", owner?: { adapterId: string; userId: string }) => {
+    const { sessionId } = fm.webSessions.create({ tier, surface: "local", label: "t", tokenEpoch: tokenEpoch(fm.webToken), ...(owner ? { owner } : {}) });
+    const cookie = `agend_session=${sessionId}`;
+    return { read: { cookie }, write: { cookie, origin, "x-agend-csrf": csrfTokenFor(sessionId), "content-type": "application/json" } };
+  };
+  const stop = () => new Promise<void>(r => { fm.testRoom.stop(); fm.previewListener = null; fm.previewListening = false; (fm.healthServer as Server).close(() => r()); });
+  return { fm, dir, port, session, stop };
+}
+const body = (r: Res) => JSON.parse(r.body);
+
+describe("the Test Room routes: the caller's own scenes and sessions only", () => {
+  it("an upload checks the manifest; another person neither lists, reads, opens nor deletes it", async () => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" }), bob = f.session("admin", { adapterId: "dc", userId: "2" });
+      const bad = await raw(f.port, "POST", "/ui/scenes", alice.write, JSON.stringify({ name: "Room", html: "<p>x</p>", manifest: { actions: [{ id: "x", label: "<b>" }] } }));
+      expect([bad.status, body(bad).error]).toEqual([400, "scene_manifest"]);
+      expect(body(bad).detail).toMatch(/label/);
+      const up = await raw(f.port, "POST", "/ui/scenes", alice.write, JSON.stringify({ name: "Room", html: "<p>x</p>", manifest: MANIFEST }));
+      expect(up.status).toBe(200);
+      const id = body(up).id as string;
+      expect(body(up)).toMatchObject({ actions: false, persists: true });
+      expect(body(await raw(f.port, "GET", "/ui/scenes", alice.read)).scenes).toHaveLength(1);
+      expect(body(await raw(f.port, "GET", "/ui/scenes", bob.read)).scenes).toEqual([]);
+      expect((await raw(f.port, "GET", `/ui/scenes/${id}`, bob.read)).status).toBe(404);
+      expect((await raw(f.port, "POST", "/ui/scene-sessions", bob.write, JSON.stringify({ scene: id, boot: BOOT }))).status).toBe(404);
+      expect((await raw(f.port, "DELETE", `/ui/scenes/${id}`, bob.write)).status).toBe(404);
+      expect(body(await raw(f.port, "GET", `/ui/scenes/${id}`, alice.read))).toMatchObject({ id, html: "<p>x</p>" });
+    } finally { await f.stop(); }
+  }, 30_000);
+
+  it("the list names only agents whose scene switch is on; a read-only session and an anonymous request are refused", async () => {
+    const f = await fleet();
+    try {
+      const list = body(await raw(f.port, "GET", "/ui/scenes", f.session("admin").read));
+      expect(list.agents.map((a: { name: string }) => a.name)).toEqual(["alpha"]);
+      expect((await raw(f.port, "GET", "/ui/scenes")).status).toBe(401);
+      const read = await raw(f.port, "GET", "/ui/scenes", f.session("read").read);
+      expect([read.status, body(read).error]).toEqual([403, "test_room_person_only"]);
+    } finally { await f.stop(); }
+  }, 30_000);
+
+  it("a session needs the preview listener's current boot id; its events are the opener's alone", async () => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" }), alice2 = f.session("admin", { adapterId: "dc", userId: "1" });
+      const id = body(await raw(f.port, "POST", "/ui/scenes", alice.write, JSON.stringify({ name: "Room", html: "<p>x</p>", manifest: MANIFEST }))).id;
+      const stale = await raw(f.port, "POST", "/ui/scene-sessions", alice.write, JSON.stringify({ scene: id, boot: "c".repeat(32) }));
+      expect([stale.status, body(stale).error]).toEqual([409, "boot"]);
+      const open = await raw(f.port, "POST", "/ui/scene-sessions", alice.write, JSON.stringify({ scene: id, boot: BOOT }));
+      expect(open.status).toBe(200);
+      const sid = body(open).session as string;
+      // Another web session of the same person (another sign-in) does not reach this tab's session either.
+      expect((await raw(f.port, "GET", `/ui/scene-sessions/${sid}/events?after=0`, alice2.read)).status).toBe(410);
+      const state = await raw(f.port, "POST", `/ui/scene-sessions/${sid}/state`, alice.write, JSON.stringify({ data: { mood: "sulky", hack: 1 } }));
+      expect(body(state)).toEqual({ ok: true, kept: ["mood"] });
+      const reset = await raw(f.port, "POST", `/ui/scenes/${id}/reset`, alice.write, "{}");
+      expect(reset.status).toBe(200);
+      const ev = await raw(f.port, "GET", `/ui/scene-sessions/${sid}/events?after=0`, alice.read);
+      expect(body(ev).events).toEqual([{ type: "state.reset", n: 1 }]);
+      // The preview listener restarts: the session is over.
+      f.fm.previewListener = { bootId: "d".repeat(32), close() {} };
+      expect((await raw(f.port, "GET", `/ui/scene-sessions/${sid}/events?after=1`, alice.read)).status).toBe(410);
+    } finally { await f.stop(); }
+  }, 30_000);
+});
+
+describe("POST /ui/send from a scene", () => {
+  it("an interaction needs the gesture header; a typed message may not be a command; an ended session is refused", async () => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" });
+      const id = body(await raw(f.port, "POST", "/ui/scenes", alice.write, JSON.stringify({ name: "Room", html: "<p>x</p>", manifest: MANIFEST }))).id;
+      const sid = body(await raw(f.port, "POST", "/ui/scene-sessions", alice.write, JSON.stringify({ scene: id, boot: BOOT }))).session;
+      const send = (b: unknown, extra: Record<string, string> = {}) => raw(f.port, "POST", "/ui/send", { ...alice.write, ...extra }, JSON.stringify(b));
+      const noGesture = await send({ instance: "alpha", message: "", scene: { session: sid, interaction: "pat" } });
+      expect([noGesture.status, body(noGesture).error]).toEqual([403, "gesture"]);
+      const cmd = await send({ instance: "alpha", message: "/status", scene: { session: sid } });
+      expect([cmd.status, body(cmd).error]).toEqual([400, "scene_no_commands"]);
+      const unknown = await send({ instance: "alpha", message: "", scene: { session: sid, interaction: "slap" } }, { "x-agend-scene-gesture": "1" });
+      expect([unknown.status, body(unknown).error]).toEqual([400, "interaction"]);
+      const offAgent = await send({ instance: "beta", message: "hi", scene: { session: sid } });
+      expect([offAgent.status, body(offAgent).error]).toEqual([403, "agent_not_in_test_room"]);
+      await raw(f.port, "POST", `/ui/scene-sessions/${sid}/close`, alice.write, "{}");
+      const ended = await send({ instance: "alpha", message: "hi", scene: { session: sid } });
+      expect([ended.status, body(ended).error]).toEqual([410, "session_ended"]);
+      const readOnly = await raw(f.port, "POST", "/ui/send", f.session("read").write, JSON.stringify({ instance: "alpha", message: "hi", scene: { session: sid } }));
+      expect(readOnly.status).toBe(403);
+    } finally { await f.stop(); }
+  }, 30_000);
+});
+
+describe("pack sets through the pack upload flow", () => {
+  it("GET lists, POST checks against the store (nothing kept on a refusal), DELETE removes; a read session cannot write", async () => {
+    const f = await fleet();
+    try {
+      const admin = f.session("admin");
+      expect(body(await raw(f.port, "GET", "/ui/office-pack-sets", admin.read))).toEqual({ sets: [] });
+      const refused = await raw(f.port, "POST", "/ui/office-pack-sets", admin.write, JSON.stringify({ id: "class-a", name: "Class A", members: [{ pack: "ghost", sha: "x" }] }));
+      expect([refused.status, body(refused).error]).toEqual([400, "missing"]);
+      expect(body(await raw(f.port, "GET", "/ui/office-pack-sets", admin.read))).toEqual({ sets: [] });
+      expect((await raw(f.port, "POST", "/ui/office-pack-sets", f.session("read").write, JSON.stringify({ id: "a", name: "A", members: [] }))).status).toBe(403);
+      expect((await raw(f.port, "DELETE", "/ui/office-pack-sets/class-a", admin.write)).status).toBe(404);
+    } finally { await f.stop(); }
+  }, 30_000);
+});
+
+describe("the /scene frame", () => {
+  it("has /frame's policy with the CDN off, and never names a CDN even when previews may use one", async () => {
+    const listen = async (cdn: boolean) => {
+      const l = createPreviewListener({ settings: { enabled: true, port: 0, origin: null }, healthPort: 19280, config: null, bootId: BOOT, cdn: () => cdn });
+      servers.push(l.server);
+      await new Promise<void>(r => l.server.listen(0, "127.0.0.1", () => r()));
+      return (l.server.address() as { port: number }).port;
+    };
+    const off = await listen(false), on = await listen(true);
+    const frame = await raw(off, "GET", "/frame", { host: "127.0.0.1" }), scene = await raw(off, "GET", "/scene", { host: "127.0.0.1" });
+    expect(scene.status).toBe(200);
+    expect(scene.headers["content-security-policy"]).toBe(frame.headers["content-security-policy"]);
+    const ancestors = String(scene.headers["content-security-policy"]).match(/frame-ancestors ([^;]*)/)![1]!.split(" ");
+    expect(scene.headers["content-security-policy"]).toBe(previewFrameCsp(ancestors));
+    const sceneOn = await raw(on, "GET", "/scene", { host: "127.0.0.1" });
+    expect(sceneOn.headers["content-security-policy"]).not.toMatch(/cdnjs|jsdelivr/);
+    expect(scene.body).toContain("AgendScene");
+    expect(scene.body).toContain(BOOT);
+  }, 30_000);
+});

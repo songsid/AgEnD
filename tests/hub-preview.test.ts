@@ -131,9 +131,15 @@ describe.skipIf(process.platform === "win32")("real Hub HTTPS preview lifecycle"
     expect((await r.call(w.other, "GET", w.file.url)).status).toBe(404);
     expect((await r.call(null, "GET", w.file.url)).status).toBe(401);
     r.people.get("owner")!.eligible = false;
+    // M-4150: the owner's answer is kept for the group-policy check too; the Hub's re-check is what sees "disabled".
+    await r.refreshPerson("owner");
     expect((await r.call(w.asker, "GET", w.file.url)).status).toBe(403);
+    expect((await r.call(w.owner, "GET", "/hub/v1/session")).json.signedIn).not.toBe(true);
     r.people.get("owner")!.eligible = true;
     w.owner = await r.signIn("owner"); // Eligibility failure also revokes the owner's old session.
+    // M-4143 (a deliberate change to the #3298 rule): the disabled owner was denied, not suspended; re-enabled and signed
+    // in, their shared agent works again with no administrator resume.
+    expect((await r.call(w.asker, "GET", w.file.url)).status).toBe(200);
     expect((await r.call(w.asker, "GET", w.file.url.replace(w.file.id, "00000000-0000-4000-8000-000000000000"))).status).toBe(404);
     const second = await r.htmlWorld("<!doctype html><h1>Another granted room</h1>");
     expect((await r.call(second.asker, "GET", second.file.url)).status).toBe(200);

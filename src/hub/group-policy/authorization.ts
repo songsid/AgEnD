@@ -3,7 +3,7 @@ import type Database from "better-sqlite3";
 import type { HubAuditStore } from "../audit/index.js";
 import type { HubActor, PersonKey } from "../types.js";
 import { enrolmentScope, type EnrolmentScope } from "../enrolment-code.js";
-import type { HubDirectory } from "../directory/types.js";
+import type { Eligibility, HubDirectory } from "../directory/types.js";
 import { personKeyString } from "../identity.js";
 import { identifier, person, uuid, validated } from "../validation.js";
 import type { HubManagementAuthority, HubJoinIssuerPermit } from "../roles/authority.js";
@@ -44,10 +44,14 @@ export interface HubGroupAuthorizationOptions {
   refreshAuthorization(): void;
   now?: () => number;
   directory?: Pick<HubDirectory, "checkEligibility">;
+  /** M-4143: told of a definitive "not eligible" ("gone"/"disabled") the directory gave a check here. Must not throw. */
+  onIneligible?(person: PersonKey): void;
+  /** M-4150: the owner's kept directory answer (HubCore.keptEligibility); read instead of the directory, with no directory slot. */
+  keptEligibility?(person: PersonKey): Promise<Eligibility>;
   /** Current issuer permission before first issuance; exact committed redelivery is checked by its owning service first. */
   management?: Pick<HubManagementAuthority, "requireJoinIssuer">;
-  /** The mounted role shortcut supplies a fresh hub.admin callback; legacy callers remain root-only. */
-  roleAdministrators?:boolean;
+  /** Mounted callers require hub.admin before resuming, including in group mode. */
+  roleAdministrators?: boolean;
 }
 function synchronous(result: unknown): void {
   if (result && typeof (result as { then?: unknown }).then === "function") {
@@ -55,7 +59,7 @@ function synchronous(result: unknown): void {
   }
 }
 export function createHubGroupAuthorization(options: HubGroupAuthorizationOptions) {
-  const roleAdministrators=options.roleAdministrators===true;
+  const roleAdministrators = options.roleAdministrators === true;
   const { db, policy: policyOf, binding: bindingOf, audit, current, version: versionOf,
     advanceAuthorization, refreshAuthorization, now } = options;
   const administrator = validated(person, options.administrator);
@@ -72,7 +76,7 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
   const capture = (incoming: GroupCheckContext) => {
     const caller = incoming.current.bind(incoming);
     return { requestId: validated(identifier, incoming.requestId), current: () => alive() && caller() === true,
-      ...(incoming.resource ? { resource: { ...incoming.resource } } : {}) };
+      ...(incoming.resource ? { resource: { ...incoming.resource } } : {}), ...(incoming.fresh === true ? { fresh: true as const } : {}) };
   };
   const issuer = async (who: PersonKey, ctx: GroupCheckContext): Promise<HubJoinIssuerPermit> => {
     if (options.management) return options.management.requireJoinIssuer(who, ctx);
@@ -131,13 +135,12 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
       policyCurrent();
       if (authenticated.kind !== "directory")throw new HubGroupAuthorizationError("denied");
       const who=validated(person,authenticated.person);
-      // Role mode is composed only with hub.admin-backed callers: the role shortcut and session-owned admin-read.
-      if(who.realm!==administrator.realm||personKeyString(who)!==personKeyString(administrator)&&!(roleAdministrators&&"rolesActive" in readHubOperationalPolicy(policy)))throw new HubGroupAuthorizationError("denied");
+      if (who.realm !== administrator.realm || !roleAdministrators && personKeyString(who) !== personKeyString(administrator)) throw new HubGroupAuthorizationError("denied");
       actor = { ...who };
       if (version() !== epoch) throw new HubGroupPolicyError("conflict");
     }
     let invalidated = false;
-    const resources = createHubGroupResources({ db, policy, audit, current: alive, now, directory: options.directory, invalidate(tx, changed) {
+    const resources = createHubGroupResources({ db, policy, audit, current: alive, now, directory: options.directory, onIneligible: options.onIneligible, keptEligibility: options.keptEligibility, invalidate(tx, changed) {
       if (tx !== db || !db.inTransaction) throw new HubGroupPolicyError("invalid");
       const previous = version();
       // A resume may advance only its captured epoch. This check is inside the lifecycle
@@ -192,7 +195,9 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
         if (policyOf() !== policy || JSON.stringify(readHubOperationalPolicy(policy)) !== image || JSON.stringify(bindingOf()) !== binding || version() !== epoch)
           throw new HubGroupPolicyError("conflict");
       };
+      // M-4150: issuance stays a fresh directory read (not the kept answer): it creates a credential, rarely.
       const result = await policy.withDirectoryRead(owner, () => options.directory!.checkEligibility(Object.freeze({ ...owner })));
+      if (!result.eligible && result.reason !== "unavailable") { try { options.onIneligible?.(owner); } catch { /* denied either way */ } }
       assertCurrent();
       if (!result.eligible) throw new HubGroupAuthorizationError(result.reason === "unavailable" ? "held" : "denied");
       if (personKeyString(result.person.key) !== personKeyString(owner)) throw new HubGroupAuthorizationError("denied");

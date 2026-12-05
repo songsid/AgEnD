@@ -45,9 +45,12 @@ it("does not call enrollment while disabled or while the owner lacks permission"
 it("edits named people and teams while keeping settings writes explicit and scoped",async()=>{
  const p=page({url:"http://127.0.0.1/ui/hub/admin"});pages.push(p);words.setLang("en",{store:false});
  const client={personalAgentSettings:vi.fn(async()=>({ok:true,enabled:false,people:["corp/person"],teams:["team-one"],peopleInfo:[{id:"corp/person",name:"Alex",login:"alex"}],teamsInfo:[{id:"team-one",name:"Launch"}]})),
-  teams:async()=>({ok:true,teams:[{id:"team-one",name:"Launch"}]}),savePersonalAgentSettings:vi.fn(async v=>({ok:true,...v}))};
- await p.mount(h(ui.HubPersonalAgentAdmin,{client,scope:"admin-signin"}));await settle(20);expect(p.root.textContent).toContain("Alex");expect(p.root.textContent).toContain("Launch");expect(p.root.textContent).not.toContain("corp/person");
- const toggle=p.root.querySelector('input[type="checkbox"]');toggle.checked=true;fire(toggle,"change");await settle();expect(p.root.textContent).toContain("Unsaved changes");fire(p.root.querySelector("form"),"submit");await settle(20);
+  teams:async()=>({ok:true,teams:[{id:"team-one",name:"Launch"}]}),savePersonalAgentSettings:vi.fn(async(_scope:string,v:any)=>({ok:true,...v}))};
+ await p.mount(h(ui.HubPersonalAgentAdmin,{client,scope:"admin-signin"}));await settle(20);
+ // S-305: while off, the card shows only the off-state line (and the switch with its Save); the saved names wait under it.
+ expect(p.root.querySelector("[data-personal-off]")).toBeTruthy();expect(p.root.textContent).not.toContain("Alex");expect(p.root.querySelector('input[type="search"]')).toBeNull();
+ const toggle=p.root.querySelector('input[type="checkbox"]');toggle.checked=true;fire(toggle,"change");await settle();expect(p.root.textContent).toContain("Unsaved changes");
+ expect(p.root.querySelector("[data-personal-off]")).toBeNull();expect(p.root.textContent).toContain("Alex");expect(p.root.textContent).toContain("Launch");expect(p.root.textContent).not.toContain("corp/person");fire(p.root.querySelector("form"),"submit");await settle(20);
  expect(p.root.querySelector("select option")?.textContent).toBe("Choose a team");expect(client.savePersonalAgentSettings).toHaveBeenCalledWith("admin-signin",{enabled:true,people:["corp/person"],teams:["team-one"]});
 });
 
@@ -74,7 +77,7 @@ it("retries an unavailable administrator read with the shared error state",async
 
 it("retries a failed person search without saving the administrator's unsaved policy",async()=>{
  const p=page();pages.push(p);words.setLang("en",{store:false});
- const client={personalAgentSettings:async()=>({ok:true,enabled:false,people:[],teams:[]}),teams:async()=>({ok:true,teams:[]}),teamSuggestions:vi.fn().mockResolvedValueOnce({ok:false}).mockResolvedValue({ok:true,candidates:[]}),savePersonalAgentSettings:vi.fn()};
+ const client={personalAgentSettings:async()=>({ok:true,enabled:true,people:[],teams:[]}),teams:async()=>({ok:true,teams:[]}),teamSuggestions:vi.fn().mockResolvedValueOnce({ok:false}).mockResolvedValue({ok:true,candidates:[]}),savePersonalAgentSettings:vi.fn()};
  await p.mount(h(ui.HubPersonalAgentAdmin,{client,scope:"admin"}));await settle(20);change(p.root.querySelector('input[type="search"]'),"Alex");await settle();fire(button(p,"Search"),"click");await settle(20);
  fire(p.root.querySelector(".error-state button"),"click");await settle(20);expect(client.teamSuggestions).toHaveBeenCalledTimes(2);expect(client.savePersonalAgentSettings).not.toHaveBeenCalled();expect(p.root.querySelector(".error-state")).toBeNull();
 });
@@ -154,7 +157,7 @@ it("lets the owner turn off a saved Answer only choice if the one-folder check l
 it.each(["en","zh-TW"])("gives a disabled Hub administrator a direct card link (%s)",async language=>{
  const data:any={...view(),enabled:false,computer:null};
  const admin=await fixture(language,data,{}, {isAdmin:true});
- const link=admin.p.root.querySelector("a");expect(link?.getAttribute("href")).toBe("/ui/hub/admin?view=manage&section=personal-agents");
+ const link=admin.p.root.querySelector("a");expect(link?.getAttribute("href")).toBe("/ui/hub/admin?view=features&section=personal-agents");   // S-297: the card lives on Features (and is brought into view)
  expect(link?.textContent).toBe(language==="en"?"Open the setting":"前往設定");
  expect(admin.client.personalEnrollment).not.toHaveBeenCalled();
  });
@@ -212,7 +215,7 @@ it("keeps Answer only inline and opt-in when editing a Claude agent to use Codex
 it("prefills an old private description without publishing it, with review and cut notices",async()=>{
  const data:any=view();data.agent={name:"Guide",description:"界".repeat(60),cli:"codex",revision:2,intro:"",exposureId:"exposure"};
  const {p,client}=await fixture("en",data);fire(button(p,"Edit"),"click");await settle();
- expect(p.root.textContent).toContain("Colleagues will see this line. Check it and save.");
+ expect(p.root.textContent).toContain("Members will see this line. Check it and save.");
  expect(p.root.textContent).toContain("Your earlier description was longer");
  const input=[...p.root.querySelectorAll("input")].find((el:any)=>el.getAttribute("placeholder")==="I handle…");expect(input?.value).toBe("界".repeat(50));
  expect(button(p,"Save personal agent")?.disabled).toBe(false);expect(client.savePersonalAgent).not.toHaveBeenCalled();expect(data.agent.description).toBe("界".repeat(60));

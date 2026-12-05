@@ -57,7 +57,7 @@ describe("the command an agy instance gets", () => {
     const r = rig("1.3.4");
     const answer = r.commands.compactInstance("w");
     expect(answer).toEqual({ sent: false, text: t("compact.unsupported_version", "antigravity", "1.3.4", "1.3.5") });
-    expect(answer.text).toContain("nothing was sent");
+    expect(answer.text).toContain("Update agy, then compact.");
     expect(r.sent).toEqual([]);
     expect(await r.commands.sendCompact("w")).toBe(answer.text);
   });

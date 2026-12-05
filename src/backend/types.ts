@@ -10,7 +10,11 @@ import { dirname, join } from "node:path";
 export type InstanceState = "idle" | "working" | "stuck";
 
 /** Interaction metadata is presentation only; execution/lifecycle gates remain three-valued. */
-export type InteractionKind = "permission" | "dangerous_command" | "login" | "dialog" | "kiro_choice" | "suspected_terminal_input" | "safety_review";
+export type InteractionKind = "permission" | "dangerous_command" | "login" | "dialog" | "kiro_choice" | "suspected_terminal_input" | "safety_review" | "policy_recourse";
+export interface CodexTranscriptLocation {
+  sessionsDir: string;
+  resumed: { path: string | null; id: string } | null;
+}
 export interface InteractionOwner {
   bootId: string;
   spawnGeneration: number;
@@ -350,8 +354,12 @@ export interface RemoteCardOption {
   description: string | null;
   /** A filtered CLI card retains the physical row, independent of its displayed choices. */
   row?: number;
-  /** A static report closes with q, never Enter. Only a code-owned reader sets this. */
-  submitKey?: "q";
+  /**
+   * The one key that answers this option, with no cursor walk. A static report closes with q, never Enter. M-4111: a
+   * screen with no options, only a footer (Claude's "Enter to continue · Esc to cancel"), answers each with its key.
+   * Only a code-owned reader sets this.
+   */
+  submitKey?: "q" | "Enter" | "Escape";
   /** Code-owned human confirmation before a session-changing choice. */
   confirmation?: { title: string; message: string; confirmLabel: string };
   /** M-3757: a plain subtitle shown under the option's button (the CLI's own label stays the button's words). */
@@ -408,6 +416,8 @@ export interface RemoteQuestionCard {
   /** Safety decisions require a signed-in human; script-token prompt clicks cannot answer them. */
   humanOnly?: true;
   /** M-3757: the usage-credits prompt's models, for the compact card (the agent is named where the card is posted). */
+  /** Provider-policy recourse: preserve its semantic reason when the remote card folds the wait. */
+  policyRecourse?: true;
   usageCreditsPrompt?: { model: string; target: string | null; picker: boolean };
 }
 
@@ -459,6 +469,12 @@ export interface RuntimeDialog {
    * very bug being discussed) would count as a live dialog and receive keys.
    */
   isActive?(pane: string): boolean;
+  /**
+   * M-4044: called once by the runtime poller as soon as the last of `keys` was accepted (each write accepted), before
+   * any wait or verification. A dialog whose answer is a one-time authorization (grok's Stop-subagents answer for AgEnD's own Stop)
+   * spends it here, so a dialog still showing — or an identical one replacing it — is not answered again.
+   */
+  onAnswered?(): void;
   /**
    * WHICH request the dialog is showing — the text that identifies it (what is being asked, about which path or
    * command), verbatim, excluding anything that merely ticks (a spinner, a timer, a status line). Two screens with
@@ -514,7 +530,7 @@ export interface RuntimeDialog {
    */
   literalKeys?: boolean;
   /** #2872: the parked notice adds this advice (Claude's session-resume prompt only). */
-  parkedAdvice?: "claude-resume";
+  parkedAdvice?: "claude-resume" | "claude-repo-trust";
   /**
    * A held dialog that a sibling entry could have answered automatically: why it didn't, as log fields (daemon.log, once
    * per hold). Log only, never shown in a channel; null when there is nothing to add.
@@ -894,6 +910,7 @@ export interface CliBackend {
   launchMayShowInputTransient?(): boolean;
 
   /** Positive pre-launch quota history, read only from the exact conversation being resumed. */
+  codexTranscriptLocation?(): CodexTranscriptLocation;
   quotaReplayHistory?(): { messages: readonly string[]; current(): boolean } | null;
   /** Grok wake: the command explicitly resumes the preserved window's conversation. */
   resumesPreservedQuotaHistory?(): boolean;
@@ -1068,6 +1085,13 @@ export interface CliBackend {
   getCancelKey(): string;
 
   /**
+   * M-4044: the daemon has just sent getCancelKey() for the person's Stop (cancel button, /cancel). A backend whose CLI
+   * may answer that key with a question of its own (grok: "Subagents are still running. Stop them?") uses this to tell
+   * its own Stop from a person's key in an attached pane. Optional; side-effect free for everyone else.
+   */
+  noteCancelSent?(): void;
+
+  /**
    * The CLI's live input box as drawn: its rows (none when it is empty) and the
    * pane width they were wrapped to, or null when the screen is not a layout
    * this backend can read. Only for a CLI that puts text back into the box by
@@ -1093,6 +1117,12 @@ export interface CliBackend {
 
   /** Clean up config files on shutdown. */
   cleanup?(config: CliBackendConfig): void;
+
+  /**
+   * M-4087: the launch's window was just created or respawned (respawn-window -k: the previous CLI was killed; a new
+   * window: the previous pane had died), so files only an earlier launch's CLI used can go. Best effort; never throws.
+   */
+  launchSpawned?(): void;
 
   /**
    * List selectable models for `/model`. Best-effort — may exec the CLI's own

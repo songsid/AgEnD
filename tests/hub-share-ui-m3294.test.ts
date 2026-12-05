@@ -76,7 +76,7 @@ it("offers Undo only to a Fleet admin, keeps Classic disclosure, and renders nam
 it("does not offer an expired Undo and localizes the notice in zh-TW", async () => {
   vi.spyOn(Date, "now").mockReturnValue(at + 86_400_000); updates.updateStore.set({ info: { admin: true } });
   const p = await mount(notices.HubSharingNotice, { notice: { hubSharing: value() } }, "zh-TW");
-  expect(p.root.textContent).toContain("沒有人可以問"); expect(p.root.textContent).toContain("已經無法在這裡復原"); expect(p.root.querySelector("button")).toBeNull();
+  expect(p.root.textContent).toContain("選好誰可以問之後，大家就能問它"); expect(p.root.textContent).toContain("已經無法在這裡復原"); expect(p.root.querySelector("button")).toBeNull();
 });
 it("updates the same notice id on SSE and ignores older stages, while ordinary duplicate notices stay unchanged", () => {
   vi.spyOn(Date, "now").mockReturnValue(at);

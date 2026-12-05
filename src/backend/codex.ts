@@ -22,9 +22,9 @@ import { execFileSync } from "node:child_process";
 import { execFile } from "../child-process.js";
 import { promisify } from "node:util";
 import { basename, dirname, join, resolve } from "node:path";
-import { stripCodexPassiveHintRow, withCodexPassiveHintTail, CODEX_EMPTY_PASSIVE_COMPOSER, codexFooterlessResumeComposer, isCodexStatusAutocompleteComposer } from "./codex-footer-hints.js";
+import { stripCodexPassiveHintRow, withCodexPassiveHintTail, codexPaneRows, CODEX_COMPOSER_RULE_ROW, CODEX_EMPTY_PASSIVE_COMPOSER, codexFooterlessResumeComposer, isCodexStatusAutocompleteComposer } from "./codex-footer-hints.js";
 import { codexPackageWarning } from "./codex-package.js";
-import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputUnavailableTransient, type McpServerEntry, type ModelOption, type RuntimeDialog, type StartupDialog, probeCliVersion, resolveBinary, shellQuote, validateModel, validateProvider, warnIfModelMismatch } from "./types.js";
+import { type CliBackend, type CliBackendConfig, type CodexTranscriptLocation, type ErrorPattern, type InputUnavailableTransient, type McpServerEntry, type ModelOption, type RuntimeDialog, type StartupDialog, probeCliVersion, resolveBinary, shellQuote, validateModel, validateProvider, warnIfModelMismatch } from "./types.js";
 import {
   credentialHomeSpec,
   credentialProfileHome,
@@ -42,9 +42,10 @@ import { appendWithMarker, removeMarker } from "./marker-utils.js";
 import { CODEX_PROJECT_DOC_MAX_BYTES } from "../instruction-file-sizes.js";
 import { type CodexResumePlan, type ExactCwdSession, checkResumeId, codexSiblingState, codexStateDbAbsent, codexThreadRowExists, cwdRolloutsProvenAbsent, findExactCwdCodexSession, planCodexResume, newestResumableRollout } from "./codex-session-lookup.js";
 import { t } from "../locale.js";
-import { snapshotCodexQuotaHistory, snapshotCodexSessionQuotaHistory } from "./codex-quota-history.js";
+import { snapshotCodexQuotaHistory, selectedCodexRolloutPath } from "./codex-quota-history.js";
 import { quotaLine, quotaLowLine, quotaPausedLine } from "../quota-notice.js";
 import { parse as parseToml } from "smol-toml";
+import { codexPolicyRecourseVisible, codexPolicyRecourseCard } from "./codex-policy-recourse.js";
 import { codexPrecaution } from "./codex-precaution.js";
 import { selectionCard } from "../selection-card.js";
 /**
@@ -344,13 +345,14 @@ type CodexTrustPrompt = {
 /** A folder-trust prompt's cancel option, and the footer that must come with it. */
 const CODEX_TRUST_CANCEL_FOOTER: Readonly<Record<string, RegExp>> = {
   "Quit": /^\s*enter continue\s*·\s*esc quit\s*$/i,
-  "Back to Agent Command Center": /^\s*enter continue\s*·\s*esc back\s*$/i,
+  // 0.174 appends ` · ^c quit` to the startup screen's footer when it fits (onboarding/trust_directory.rs); the options are the same.
+  "Back to Agent Command Center": /^\s*enter continue\s*·\s*esc back(?:\s*·\s*(?:ctrl\+|\^|⌃)c quit)?\s*$/i,
 };
 
 /** Only the bottom, live Codex 0.156 folder-access screen can own stdin. */
 function codexTrustPromptState(pane: string): CodexTrustPrompt {
   const noPrompt: CodexTrustPrompt = { active: false, folder: null, root: null, rootNote: "absent", safeChoice: false, trustCursor: false };
-  const rows = pane.replace(/\r/g, "").split("\n");
+  const rows = codexPaneRows(pane);
   let last = rows.length - 1;
   while (last >= 0 && rows[last].trim() === "") last--;
   if (last < 0) return noPrompt;
@@ -409,7 +411,7 @@ function codexTrustPromptState(pane: string): CodexTrustPrompt {
 /** Unknown/older trust layouts are still input-blocking, never auto-answered. */
 function codexTrustVariantActive(pane: string): boolean {
   if (codexTrustPromptState(pane).active) return true;
-  const rows = pane.replace(/\r/g, "").split("\n");
+  const rows = codexPaneRows(pane);
   let last = rows.length - 1;
   while (last >= 0 && rows[last].trim() === "") last--;
   if (last < 0) return false;
@@ -479,7 +481,7 @@ const USAGE_LIMIT_CONTINUE = "Continue with Luna Reserve";
  *   - NOT followed by the Codex idle compositor (Context footer / Ask Codex row)
  */
 function codexUsageLimitMenuVisible(pane: string): boolean {
-  const rows = pane.replace(/\r/g, "").split("\n");
+  const rows = codexPaneRows(pane);
   let last = rows.length - 1;
   while (last >= 0 && rows[last].trim() === "") last--;
   if (last < 0) return false;
@@ -515,7 +517,7 @@ function codexUsageLimitMenuVisible(pane: string): boolean {
 
 /** Rate-switch prompts are economic choices, not a fixed keyboard position. */
 function codexRateSwitchVisible(pane: string): boolean {
-  const rows = pane.replace(/\r/g, "").split("\n");
+  const rows = codexPaneRows(pane);
   let last = rows.length - 1;
   while (last >= 0 && rows[last].trim() === "") last--;
   let title = -1;
@@ -558,7 +560,7 @@ function codexRateSwitchVisible(pane: string): boolean {
  * followed by the composer and never matches.
  */
 function codexRateSwitchPickerVisible(pane: string): boolean {
-  const rows = pane.replace(/\r/g, "").split("\n").filter(row => row.trim() !== "");
+  const rows = codexPaneRows(pane).filter(row => row.trim() !== "");
   // Narrow panes wrap the option descriptions (#1100, the 80x24 AgEnD legacy
   // size: `Fast and affordable model for easier` / `tasks.`). The wrapped rest
   // sits under the description column, indented far past the option markers and
@@ -616,7 +618,7 @@ const WORKSPACE_LIMIT_PROMPTS: ReadonlyArray<readonly [title: RegExp, question: 
 ];
 
 function codexWorkspaceLimitPromptVisible(pane: string): boolean {
-  const rows = pane.replace(/\r/g, "").split("\n").filter(row => row.trim() !== "");
+  const rows = codexPaneRows(pane).filter(row => row.trim() !== "");
   let i = rows.length - 1;
   const take = (shape: RegExp): boolean => {
     if (i < 0 || !shape.test(rows[i])) return false;
@@ -650,7 +652,7 @@ function ownedComposerRow(rows: readonly string[]): number {
 
 /** Unknown pickers own stdin too; never type or press Enter into one. */
 function codexUnknownSelectionVisible(pane: string): boolean {
-  const rows = pane.replace(/\r/g, "").split("\n");
+  const rows = codexPaneRows(pane);
   let last = rows.length - 1;
   while (last >= 0 && rows[last].trim() === "") last--;
   if (last < 0 || !(/\benter\b.*\besc\b/i.test(rows[last])
@@ -689,7 +691,7 @@ const CODEX_EXHAUSTED_429_ROW = String.raw`(?:${CODEX_STATUS_GLYPH})[ \t]+exceed
  * and later occurrences are missed.
  */
 export function codexLiveRowMatches(pane: string, rowPattern: RegExp): boolean {
-  const rows = pane.replace(/\r/g, "").split("\n");
+  const rows = codexPaneRows(pane);
   while (rows.length && rows[rows.length - 1].trim() === "") rows.pop();
   let composer = -1;
   for (let i = rows.length - 1; i >= Math.max(0, rows.length - 12); i--) {
@@ -734,8 +736,28 @@ const CODEX_DISCONNECT_ROW = new RegExp(
   String.raw`^[ \t]*•[ \t]+(?:Reconnecting to (?:app-)?server(?:…|\.\.\.)|Reconnect failed[ \t]+—[ \t]+check the endpoint, then relaunch)[ \t]+\(\d+[hms](?:[ \t]+\d+[hms])*\)[ \t]*$`,
   "u",
 );
+/**
+ * M-4156: from codex 0.174 a failed reconnect leaves no status row. Codex hides the status indicator, adds an error
+ * item to the transcript, and replaces the footer hints (codex-rs/tui chatwidget/reconnect.rs `reconnect_failed`,
+ * snapshot `active_reconnect__reconnect_failed`):
+ *
+ *   ■ Automatic reconnect failed. Check the server and press Ctrl+R to retry. Your draft is still editable. …
+ *   › Ask Codex to do anything
+ *     GPT-5.6-Sol default · /tmp/project
+ *     ^r reconnect · ^c quit                       (`^r reconnect in Insert mode` with Vim keys)
+ *
+ * When the session cannot be retried, the hints are only `^c quit` and the item reads
+ * `■ Automatic reconnect could not restore this session. …`. The `reconnect` hint is set only by that failure,
+ * so it alone is proof. The bare `^c quit` footer also needs the give-up item since the last user message (Codex
+ * may add the underlying error, `■ Automatic reconnect timed out while …`, after it).
+ */
+// The same row may carry a right-aligned item after the hints (context, a Vim mode, a mode indicator or the warnings
+// notice: chat_composer.rs `show_right`; lesson #3060), always two or more spaces away.
+const CODEX_RECONNECT_FOOTER = /^\s*(?:ctrl\+|\^|⌃)r reconnect(?: in Insert mode)? · (?:ctrl\+|\^|⌃)c quit(?:\s{2,}\S.*)?\s*$/u;
+const CODEX_QUIT_ONLY_FOOTER = /^\s*(?:ctrl\+|\^|⌃)c quit(?:\s{2,}\S.*)?\s*$/u;
+const CODEX_RECONNECT_GAVE_UP_ITEM = /^■\s+Automatic reconnect (?:failed\. Check the server and press Ctrl\+R to retry\.|could not restore this session\.)/u;
 export function codexAppServerDisconnected(pane: string): boolean {
-  const rows = pane.replace(/\r/g, "").split("\n");
+  const rows = codexPaneRows(pane);
   while (rows.length && rows[rows.length - 1].trim() === "") rows.pop();
   let composer = -1;
   for (let i = rows.length - 1; i >= Math.max(0, rows.length - 12); i--) {
@@ -743,10 +765,24 @@ export function codexAppServerDisconnected(pane: string): boolean {
   }
   if (composer < 0) return false;
   // Nothing after the composer but its draft's continuation rows and the footer.
-  if (rows.slice(composer + 1).some(row => /^[•■⚠]/.test(row))) return false;
+  const below = rows.slice(composer + 1);
+  if (below.some(row => /^[•■⚠]/.test(row))) return false;
+  if (below.some(row => CODEX_RECONNECT_FOOTER.test(row))) return true;   // 0.174+: retry offered
   let status = composer - 1;
   while (status >= 0 && rows[status].trim() === "") status--;
-  return status >= 0 && CODEX_DISCONNECT_ROW.test(rows[status]);
+  if (status < 0) return false;
+  if (CODEX_DISCONNECT_ROW.test(rows[status])) return true;   // ≤ 0.173, and 0.174 while reconnecting
+  // 0.174+, no retry: nothing but `^c quit` for hints, and the give-up item among the items since the last user
+  // message. Codex may add the underlying error (`■ Automatic reconnect timed out while …`) after it.
+  if (!below.some(row => CODEX_QUIT_ONLY_FOOTER.test(row))) return false;
+  for (let i = status; i >= 0 && !/^[›>]/.test(rows[i]); i--) {
+    if (!rows[i].startsWith("■")) continue;
+    // A narrow pane wraps the item onto indented rows: read the whole item, not its first row (#4807 review).
+    let item = rows[i];
+    for (let j = i + 1; j < rows.length && /^[ \t]+\S/.test(rows[j]); j++) item += ` ${rows[j]}`;
+    if (CODEX_RECONNECT_GAVE_UP_ITEM.test(item.replace(/\s+/gu, " "))) return true;
+  }
+  return false;
 }
 
 /**
@@ -766,7 +802,7 @@ const CODEX_RESUME_CWD_FOOTER = new RegExp(String.raw`^\s*enter continue · esc 
  * bottom block only, so a transcript that quotes the text cannot hold delivery.
  */
 function codexSessionLockVisible(pane: string): boolean {
-  const rows = pane.replace(/\r/g, "").split("\n");
+  const rows = codexPaneRows(pane);
   let last = rows.length - 1;
   while (last >= 0 && rows[last].trim() === "") last--;
   if (last < 0 || !CODEX_SESSION_LOCK_FOOTER.test(rows[last])) return false;
@@ -787,7 +823,7 @@ function codexSessionLockVisible(pane: string): boolean {
  * human instead of being treated as ready or answered.
  */
 function codexResumeCwdPickerVisible(pane: string): boolean {
-  const rows = pane.replace(/\r/g, "").split("\n");
+  const rows = codexPaneRows(pane);
   let last = rows.length - 1;
   while (last >= 0 && rows[last].trim() === "") last--;
   if (last < 0 || !CODEX_RESUME_CWD_FOOTER.test(rows[last])) return false;
@@ -802,7 +838,7 @@ function codexResumeCwdPickerVisible(pane: string): boolean {
 
 /** Only the complete, current Codex installer picker may receive Escape. */
 function codexUpdatePickerVisible(pane: string): boolean {
-  const rows = pane.replace(/\r/g, "").split("\n");
+  const rows = codexPaneRows(pane);
   let last = rows.length - 1;
   while (last >= 0 && rows[last].trim() === "") last--;
   if (last < 0 || !/^\s*Press enter to continue\s*$/.test(rows[last])) return false;
@@ -1112,7 +1148,7 @@ export class CodexPaneDetectors {
 
   private nativeContextlessRows(pane: string): string[] | null {
     if (!this.nativeContextlessPattern() || codexAppServerDisconnected(pane)) return null;
-    const rows = pane.replace(/\r/g, "").split("\n");
+    const rows = codexPaneRows(pane);
     while (rows.length && !rows.at(-1)!.trim()) rows.pop();
     if (isCodexStatusAutocompleteComposer(pane)) return rows;
     if (this.nativeResumeComposerPattern("Ask Codex to do anything")?.test(pane) === true || this.nativeResumeComposerPattern("/status")?.test(pane) === true) return rows;
@@ -1129,7 +1165,7 @@ export class CodexPaneDetectors {
   private composerFrame(pane: string): { rows: string[]; contextFooter: boolean } | null {
     // A composer with no app-server behind it accepts text and never submits it (#1099).
     if (codexAppServerDisconnected(pane)) return null;
-    const rows = pane.replace(/\r/g, "").split("\n");
+    const rows = codexPaneRows(pane);
     while (rows.length && !rows[rows.length - 1].trim()) rows.pop();
     stripCodexPassiveHintRow(rows);
     const footer = rows.pop() ?? "";
@@ -1185,7 +1221,7 @@ export class CodexPaneDetectors {
     // Astra's 0.154 theme animates U+22C6 star points across otherwise-stable
     // idle chrome.  Remove only that observed decorative glyph; broader
     // punctuation stripping could turn real tool output into a false prompt.
-    const rows = pane.replace(/\r/g, "").split("\n").map(row => row.replace(/⋆/gu, ""));
+    const rows = codexPaneRows(pane).map(row => row.replace(/⋆/gu, ""));
     while (rows.length && !rows.at(-1)!.trim()) rows.pop();
     stripCodexPassiveHintRow(rows);
     let prompt = -1;
@@ -1235,7 +1271,7 @@ export class CodexPaneDetectors {
     // prompt, between prompt/footer, and below the footer. A drafted composer
     // is also idle once this same bottom footer proves it owns the screen.
     // Only indented continuation rows may wrap it; a column-zero output or selection row still breaks ownership.
-    const contextReady = withCodexPassiveHintTail(/(?:^|\n)[>›][ \t⋆]+(?!\d+\.)\S[^\r\n]*\r?\n(?:(?:[ \t][^\r\n]*|⋆[ \t⋆]*|)\r?\n)*[ \t⋆]+(?:[0-9a-f-]{36}[ \t]+·[ \t]+)?Context[ \t]+(?:\d+%[ \t]+(?:left|used)|\d+…|…)[^\r\n]*(?:\r?\n[ \t⋆]*)*$/i);
+    const contextReady = withCodexPassiveHintTail(/(?:^|\n)[>›][ \t⋆]+(?!\d+\.)\S[^\r\n]*\r?\n(?:(?:[ \t][^\r\n]*|⋆[ \t⋆]*|─{4,}[ \t]*|)\r?\n)*[ \t⋆]+(?:[0-9a-f-]{36}[ \t]+·[ \t]+)?Context[ \t]+(?:\d+%[ \t]+(?:left|used)|\d+…|…)[^\r\n]*(?:\r?\n[ \t⋆]*)*$/i);
     const footerPattern = this.configuredStatusLineFooterPattern();
     if (!footerPattern) return contextReady;
 
@@ -1245,7 +1281,7 @@ export class CodexPaneDetectors {
     // structural proof, never a deny-list of known dialogs.
     const footerSource = footerPattern.source.slice(1, -1);
     const noContextReady = withCodexPassiveHintTail(new RegExp(
-      String.raw`(?:^|\n)[>›][ \t⋆]*Ask Codex to do anything[ \t⋆]*\r?\n(?:[ \t⋆]*\r?\n){0,3}${footerSource}(?:\r?\n[ \t⋆]*)*$`,
+      String.raw`(?:^|\n)[>›][ \t⋆]*Ask Codex to do anything[ \t⋆]*\r?\n(?:(?:[ \t⋆]*|${CODEX_COMPOSER_RULE_ROW})\r?\n){0,3}${footerSource}(?:\r?\n[ \t⋆]*)*$`,
       "iu",
     ));
     // #978: a configured footer that carries a Context item in any position
@@ -1254,7 +1290,7 @@ export class CodexPaneDetectors {
     // indented line that merely contains `Context N% left` cannot pass.
     const configuredContextReady = this.configuredHasContextItem()
       ? withCodexPassiveHintTail(new RegExp(
-        String.raw`(?:^|\n)[>›][ \t⋆]+(?!\d+\.)\S[^\r\n]*\r?\n(?:(?:[ \t][^\r\n]*|⋆[ \t⋆]*|)\r?\n)*(?=[^\r\n]*${CODEX_CONTEXT_ITEM})${footerSource}(?:\r?\n[ \t⋆]*)*$`,
+        String.raw`(?:^|\n)[>›][ \t⋆]+(?!\d+\.)\S[^\r\n]*\r?\n(?:(?:[ \t][^\r\n]*|⋆[ \t⋆]*|─{4,}[ \t]*|)\r?\n)*(?=[^\r\n]*${CODEX_CONTEXT_ITEM})${footerSource}(?:\r?\n[ \t⋆]*)*$`,
         "iu",
       ))
       : null;
@@ -1342,7 +1378,7 @@ export class CodexPaneDetectors {
     if (/↳|Messages to be submitted/i.test(pane)) return false;
     if (codexUsageLimitMenuVisible(pane) || codexRateSwitchVisible(pane)
       || codexUnknownSelectionVisible(pane) || codexUpdatePickerVisible(pane)) return false;
-    const rows = pane.replace(/\r/g, "").split("\n").filter(row => row.trim() !== "");
+    const rows = codexPaneRows(pane).filter(row => row.trim() !== "");
     return rows.slice(-6).some(row => /^[>›][ \t⋆]*Ask Codex to do anything[ \t⋆]*$/.test(row));
   }
 
@@ -1438,6 +1474,31 @@ export class CodexPaneDetectors {
         pattern: new RegExp(
           String.raw`^[ \t]*•[ \t]+Reconnect failed[ \t]+—[ \t]+check the endpoint, then relaunch[ \t]+\(\d+[hms](?:[ \t]+\d+[hms])*\)[ \t]*$`
           + String.raw`(?=\n(?:[ \t]*\n)*[›>][^\n]*(?:\n(?![•■⚠›>])[^\n]*)*(?![\s\S]))`,
+          "mu",
+        ),
+        type: "network",
+        action: "notify",
+        message: "Codex lost its app-server connection and could not reconnect — restart the instance (messages cannot be delivered until then)",
+      },
+      {
+        // M-4156: the same terminal stage from codex 0.174, which shows no status row (see codexAppServerDisconnected).
+        // A failure Codex can retry leaves the footer `^r reconnect · ^c quit` (a right-aligned item may follow on the
+        // row). Only the LIVE footer counts: it is the last non-blank row of the pane.
+        pattern: new RegExp(String.raw`^[ \t]*${CODEX_CTRL}r reconnect(?: in Insert mode)? · ${CODEX_CTRL}c quit(?:[ \t]{2,}\S[^\n]*)?[ \t]*$(?![\s\S]*\S)`, "mu"),
+        type: "network",
+        action: "notify",
+        message: "Codex lost its server connection and its automatic reconnect failed — press Ctrl+R in its pane to retry, or restart the instance (messages cannot be delivered until then)",
+      },
+      {
+        // M-4156: 0.174's failure Codex cannot retry: the give-up item with no user row between it and the LAST
+        // composer (Codex may add the underlying error after it), then only the bare `^c quit` footer at the end. A
+        // narrow pane wraps the item onto indented rows, so any word gap may be a line break. Up to 0.173 the same item
+        // is followed by the `• Reconnect failed …` row the pattern above owns, at whatever indent that one accepts:
+        // that row ends this one, so the pane raises one notice (#4807 review).
+        pattern: new RegExp(
+          String.raw`^■[ \t]+` + "Automatic reconnect could not restore this session.".split(" ").map(word => word.replace(".", String.raw`\.`)).join(String.raw`(?:[ \t]+|[ \t]*\n[ \t]+)`)
+          + String.raw`(?:(?!\n(?:[›>]|[ \t]*•[ \t]+Reconnect failed[ \t]+—[ \t]+check the endpoint, then relaunch\b))[\s\S])*`
+          + String.raw`\n[›>][^\n]*(?:\n(?![•■⚠›>])[^\n]*)*?\n[ \t]*${CODEX_CTRL}c quit(?:[ \t]{2,}\S[^\n]*)?[ \t]*$(?![\s\S]*\S)`,
           "mu",
         ),
         type: "network",
@@ -1550,6 +1611,18 @@ export class CodexPaneDetectors {
         formatMessage: (m) => `Codex ${m[2].toLowerCase()} limit: less than ${m[1]}% left`,
         notice: (m) => (m ? quotaLowLine(m[2]!, m[1]!) : quotaLine("Codex", "usage")),
       },
+      // M-4093: codex names a 5-hour window "5h" (get_limits_duration) and prints its warning next to the weekly one.
+      // A pattern of its own, not one more alternative above: the daemon reports a pattern's LAST match, so a shared
+      // pattern would turn the weekly notice into the 5h one whenever both lines are on screen.
+      {
+        pattern: /less\s+than\s+(\d+)\s*%\s+of\s+your\s+(5h)\s+limit/i,
+        type: "quota",
+        action: "notify",
+        message: "Codex usage limit running low",
+        quotaAdvisory: true,
+        formatMessage: (m) => `Codex ${m[2].toLowerCase()} limit: less than ${m[1]}% left`,
+        notice: (m) => (m ? quotaLowLine(m[2]!, m[1]!) : quotaLine("Codex", "usage")),
+      },
     ];
   }
 
@@ -1562,6 +1635,7 @@ export class CodexPaneDetectors {
       this.updatePickerDialog(),
       this.rateSwitchPickerDialog(),
       ...this.sessionHoldDialogs(),
+      this.policyRecourseHoldDialog(),
       this.unknownSelectionHoldDialog(),
     ];
   }
@@ -1740,6 +1814,19 @@ export class CodexPaneDetectors {
     };
   }
 
+  private policyRecourseHoldDialog(): RuntimeDialog {
+    return {
+      pattern: /You can choose a rewrite to start a new chat/,
+      description: t("codex.policy_recourse.reason"),
+      keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true, humanOnly: true,
+      interactionKind: "policy_recourse",
+      isActive: codexPolicyRecourseVisible,
+      // The binding includes every actual label; changed suggestions retire old answer buttons.
+      requestIdentity: pane => codexPolicyRecourseCard(pane)?.identity ?? null,
+      remoteCard: codexPolicyRecourseCard,
+    };
+  }
+
   private unknownSelectionHoldDialog(): RuntimeDialog {
     return {
       pattern: /^\s*[›❯>]\s+\S/m,
@@ -1777,6 +1864,7 @@ export class CodexPaneDetectors {
       this.usageLimitLunaReserveDialog(),
       this.workspaceLimitPromptDialog(),
       ...this.sessionHoldDialogs(),
+      this.policyRecourseHoldDialog(),
       this.unknownSelectionHoldDialog(),
     ];
   }
@@ -1786,7 +1874,7 @@ export class CodexPaneDetectors {
       pattern: /(?:^|\n)\s*Resuming session…\s*(?:\n|$)/,
       description: "Codex session resume in progress",
       isActive: (pane: string) => {
-        const rows = pane.split(/\r?\n/);
+        const rows = codexPaneRows(pane);
         return codexBoxedResumeLoading(rows) || codexUnboxedResumeLoading(rows);
       },
     }];
@@ -1815,6 +1903,11 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
   private authorizedTrust: { cwd: string; root: string } | null = null;
   /** Set by buildCommand when the resume plan fell back; read once by the daemon. */
   private launchWarning: string | null = null;
+  private resumedRollout: CodexTranscriptLocation["resumed"] = null;
+  codexTranscriptLocation() {
+    return { sessionsDir: join(this.isolatedCodexHome, "sessions"), resumed: this.resumedRollout };
+  }
+
   private quotaReplay: ReturnType<typeof snapshotCodexQuotaHistory> = null;
   quotaReplayHistory(): ReturnType<typeof snapshotCodexQuotaHistory> { return this.quotaReplay; }
   /** Set by writeConfig when the status_line could not be made verifiable (#931). */
@@ -1923,7 +2016,7 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
 
   readRawPasteSession(pane: string): { sessionId: string; sessionsDir: string } | null {
     if (!this.isDeliveryInputReadyPane(pane)) return null;
-    const rows = pane.replace(/\r/g, "").split("\n");
+    const rows = codexPaneRows(pane);
     while (rows.length && !rows.at(-1)!.trim()) rows.pop();
     stripCodexPassiveHintRow(rows);
     // Full first item and a complete numeric Context item. Truncation is readiness chrome, never ownership proof.
@@ -1945,6 +2038,7 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
   consumeQuietLaunchNotes(): string[] { const notes = this.quietLaunchNotes; this.quietLaunchNotes = []; return notes; }
 
   buildCommand(config: CliBackendConfig): string {
+    this.resumedRollout = null;
     this.lastKnownModel = config.model?.trim() || null;
     this.credentialProfile = this.readProfile(config);
     // #2886: `--full-auto` is gone from codex (no supported version, 0.155 on, accepts it: the instance never started);
@@ -1971,6 +2065,7 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
       const check = checkResumeId(join(this.isolatedCodexHome, "sessions"), config.workingDirectory, retainedGeneral);
       if (!check.ok) throw new ResumeBlockedError(t("general_location.start_failed"), t("general_location.start_failed"));
       this.lastLaunchResumes = true;
+      this.resumedRollout = check.rollout;
       this.quotaReplay = snapshotCodexQuotaHistory(check.rollout.path);
       cmd = `${this.binaryPath} resume ${shellQuote(retainedGeneral)} ${approvalFlag}`;
     } else if (config.skipResume) {
@@ -1978,6 +2073,7 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
     } else {
       const resumeBy = (id: string, why: string, bytes: number | null, path: string): string => {
         this.lastLaunchResumes = true;
+        this.resumedRollout = { path, id };
         this.quotaReplay = snapshotCodexQuotaHistory(path);
         this.writeResumeAttempt(id);
         const large = bytes !== null && bytes > CODEX_RESUME_LARGE_BYTES ? ` ${t("codex.resume_large", String(Math.round(bytes / (1024 * 1024))))}` : "";
@@ -2547,7 +2643,9 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
     const plan = this.planResume(config);
     this.lastLaunchResumes = plan.mode === "resume" || plan.mode === "last";
     if (plan.mode === "resume") {
-      this.quotaReplay = snapshotCodexSessionQuotaHistory(this.stateDbPath(), config.workingDirectory, plan.id);
+      const path = selectedCodexRolloutPath(this.stateDbPath(), config.workingDirectory, plan.id);
+      this.resumedRollout = { path, id: plan.id };
+      this.quotaReplay = path ? snapshotCodexQuotaHistory(path) : null;
       return `${this.binaryPath} resume ${shellQuote(plan.id)} ${approvalFlag}`;
     }
     if (plan.mode === "last") {
