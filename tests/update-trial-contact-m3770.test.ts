@@ -124,7 +124,7 @@ it("the request-context card API answers 503 updating with Retry-After and the l
   const r = await ended;
   expect(r.status).toBe(503);
   expect(r.set["Retry-After"]).toBe("10");
-  expect(JSON.parse(r.body)).toEqual({ error: "updating", message: "AgEnD is updating. Nothing was recorded; try again in a moment." });
+  expect(JSON.parse(r.body)).toEqual({ error: "updating", message: "AgEnD is updating. Press it again shortly to record your choice." });
 });
 
 it("the native card's decision during the trial shows the updating text and keeps the request pending", async () => {
@@ -137,6 +137,5 @@ it("the native card's decision during the trial shows the updating text and keep
   const port: any = { read: () => pending, decide: () => { throw updateTrialRefusal(); } };
   const principal: any = { person: { platform: "discord", adapterId: "d", userId: "u", label: "U" } };
   await fm.decideSameContactCard(port, principal, { contactTicketId: "R1", contactSnapshot: {}, messageId: "m" }, "approve", { messageId: "m" });
-  expect(retired).toEqual(["AgEnD is updating. Nothing was recorded; try again in a moment."]);
+  expect(retired).toEqual(["AgEnD is updating. Press it again shortly to record your choice."]);
 });
-

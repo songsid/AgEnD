@@ -160,7 +160,7 @@ An old fleet that an abandon never stopped walks its hand-back from the same pas
   - The commit opens these sources in `leaveTrial` (part 4). It also lifts the hold before `deliverInbox` admits the held copies.
 - **The internal callers that admit** (Fable, part 3 follow-up):
   - A contact approval pressed in the trial: the decision and its delivery are one SQLite transaction (`ContactAuthStore.decide` calls `admit` inside it). The refusal rolls both back: the ticket stays `pending` at its revision, and nothing is queued.
-    - The web answers 503 `updating` with `Retry-After`, both the classic and the request-context card APIs. The page says "AgEnD is updating. Nothing was recorded; try again in a moment."
+    - The web answers 503 `updating` with `Retry-After`, both the classic and the request-context card APIs. The page says "AgEnD is updating. Press it again shortly to record your choice."
     - The native Discord/Telegram card shows the same text (`contactHeld.updating`).
     - A decline admits nothing, so it is recorded. A rollback would return the ticket to pending, and it shows up again.
   - The outcome-notice sweep doesn't run in the trial: its state is durable, so the notices go after the commit.
