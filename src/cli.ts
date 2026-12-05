@@ -70,7 +70,7 @@ import {
   pidAlive,
   processStartMs,
 } from "./update-check.js";
-import { clearUpdateMarker, markUpdateInProgress, readUpdateProgress, setUpdateProgressStage, type UpdateReceipt } from "./update-marker.js";
+import { clearUpdateMarker, endUpdateProgress, markUpdateInProgress, readUpdateProgress, setUpdateProgressStage, type UpdateReceipt } from "./update-marker.js";
 import { describeSignalSource, forceAllowed, gateFleetControl, recordInstanceControl, withOrigin } from "./fleet-control-audit.js";
 import { takeUpdateLaunch } from "./update-selection-preflight.js";
 import { dropUpdateNpmBounds, npmAllowScripts, npmGlobalPrefix, withoutUpdateNpmBounds } from "./update-npm-env.js";
@@ -1981,8 +1981,9 @@ program
         } else {
         const words = phase2Words(r, targetVersion);
         for (const line of words.lines) (words.exitCode ? console.error : console.log)(line);
-        // A refresh warning travels with the completion (the chat's and the web's update receipt), with its command.
-        setUpdateProgressStage(DATA_DIR, words.exitCode ? "failed" : "complete", words.exitCode ? { error: words.lines.join(" ").trim() }
+        // A refresh warning travels with the completion (the chat's and the web's update receipt), with its command. A
+        // CLI update's marker (no receipt) is removed instead (S-252: an abandon left it, and P8 took it for a live update).
+        endUpdateProgress(DATA_DIR, words.exitCode ? "failed" : "complete", words.exitCode ? { error: words.lines.join(" ").trim() }
           : { version: targetVersion, ...(words.notice ? { warning: words.notice, ...(words.command ? { cleanupCommand: words.command } : {}) } : {}) });
         process.exitCode = words.exitCode;
         return;

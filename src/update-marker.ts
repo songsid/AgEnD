@@ -253,6 +253,17 @@ export function clearUpdateMarker(dataDir: string): void {
 }
 
 /**
+ * S-252: an update that ends in this process. A receipt's marker (chat or web) gets its final stage; a marker with no
+ * receipt (a CLI `agend update`) has no stage to write, so this process's own is removed — otherwise, when no fleet
+ * restarts to clear it (an attempt abandoned before the fleet stopped), a later update's readiness check (P8) takes it
+ * for one still running. Another process's marker is never removed.
+ */
+export function endUpdateProgress(dataDir: string, stage: "failed" | "complete", details: Parameters<typeof setUpdateProgressStage>[2] = {}): void {
+  if (setUpdateProgressStage(dataDir, stage, details)) return;
+  if (readMarker(dataDir)?.pid === process.pid) clearUpdateMarker(dataDir);
+}
+
+/**
  * Is an update in flight? False for a marker older than the max age — an
  * abandoned marker must not silence real incidents forever.
  */
