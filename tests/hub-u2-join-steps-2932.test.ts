@@ -24,7 +24,7 @@ describe("step 3 and the join-code slot", () => {
     expect(b.disabled).toBe(true); expect(b.getAttribute("aria-describedby")).toBe("hubJoinStep3Off");
     // S-305: it names what is missing — step 1 off pauses the rest (codes too); with step 1 on, only step 2.
     expect(p.root.textContent).not.toContain("Finish steps 1 and 2 first.");
-    expect(p.root.querySelector("#hubJoinStep3Off").textContent).toBe(s1 ? "Finish step 2 first." : "Paused while step 1 is off: no one can connect a Fleet, and join codes don't work.");
+    expect(p.root.querySelector("#hubJoinStep3Off").textContent).toBe(s1 ? "Finish step 2 first." : "Paused while step 1 is off: no one can connect a Fleet with an organization account, and join codes don't work.");
   });
   it.each([["en", "In AgEnD, open Settings → Hub, enter hub.example.com, then sign in with the organization account."], ["zh-TW", "在 AgEnD 的「設定 → Hub」輸入 hub.example.com，再用組織帳號登入。"]])("steps done (%s): the sentence and its copy", async (lang, sentence) => {
     const p = await mount(js.JoinStep3, { webOrigin: "https://hub.example.com:443", step1: true, step2: true }, lang);
@@ -161,7 +161,9 @@ describe("step 2: who can join", () => {
     expect(writes).toEqual([false]);
     await p.mount(h(js.HubJoinCard, { ...props, view: { enabled: false, revision: 5, companyLink: null } })); await settle(10);
     expect(p.root.querySelector("[data-step1-saved]").getAttribute("data-step1-saved")).toBe("off");
-    const paused = lang === "en" ? "Paused while step 1 is off: no one can connect a Fleet, and join codes don't work." : "步驟 1 關閉時暫停：沒有人能連接 Fleet，加入碼也不能用。";
+    // Prism #4826: the live code connects no one while step 1 is off, so step 2 neither claims it nor counts it as done.
+    expect(p.root.querySelector("[data-step2-by-code]")).toBeNull(); expect(p.root.querySelector("li[data-step='2'] .tag.ok")).toBeNull();
+    const paused = lang === "en" ? "Paused while step 1 is off: no one can connect a Fleet with an organization account, and join codes don't work." : "步驟 1 關閉時暫停：沒有人能用組織帳號連接 Fleet，加入碼也不能用。";
     expect(p.root.querySelector("[data-step2-paused]").textContent).toBe(paused);
     expect(p.root.querySelector("#hubJoinStep3Off").textContent).toBe(paused);
     // Turning it back on writes at once (no question) and says so.
@@ -169,6 +171,7 @@ describe("step 2: who can join", () => {
     await p.mount(h(js.HubJoinCard, { ...props, view: { enabled: true, revision: 6, companyLink: null } })); await settle(10);
     expect(p.root.querySelector("[data-step1-saved]").textContent).toBe(lang === "en" ? "Saved: members can connect Fleets." : "已儲存：成員可以連接 Fleet。");
     expect(p.root.querySelector("[data-step2-paused]")).toBeNull();
+    expect(p.root.querySelector("[data-step2-by-code]")).toBeTruthy();
   });
   it("S-296: with no live code the empty list still says so, and no reason is shown", async () => {
     const c = client({ codes: [] });

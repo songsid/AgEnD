@@ -234,8 +234,9 @@ what the Hub has saved.
 1. **Let members connect Fleets with their organization account** — turn on **Allow organization-account Fleet connections**.
    Turning it off asks first: connection requests still in progress end, and join codes stop working until it is back
    on (**Turn off** / **Keep on**). After the save the card says "Saved: turned off." or "Saved: members can connect
-   Fleets." While it is off, steps 2 and 3 say "Paused while step 1 is off: no one can connect a Fleet, and join codes
-   don't work."
+   Fleets." While it is off, steps 2 and 3 say "Paused while step 1 is off: no one can connect a Fleet with an
+   organization account, and join codes don't work." A live code does not complete step 2 then. The link with key
+   fingerprint (Advanced) still works.
 2. **Who can connect a Fleet** — the allowed list and roles decide it. The step counts the allowed-list entries that let
    people connect a Fleet ("1 of 3 allowed-list entries lets people connect a Fleet.", 「允許清單有 3 個項目，其中 1 個可以連接
    Fleet。」) and shows **Edit the allowed list**, which opens Permissions → **Allowed list** (the one

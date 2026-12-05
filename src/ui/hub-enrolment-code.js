@@ -38,9 +38,10 @@ function CreateCode({ client, busy, enabled, onCreate, onClose, groupScope = tru
   const [scope, setScope] = useState("directory"), [group, setGroup] = useState(null), [dn, setDn] = useState("");
   const [picker, setPicker] = useState(null), [resolving, setResolving] = useState(false), [error, setError] = useState(null);
   // S-305: a directory that cannot list groups (the allowed list's own answer) gets the group option disabled, with the reason.
+  // Prism #4826: a late answer never widens a draft. A group draft stays blocked until the administrator picks Directory.
   const [noGroups, setNoGroups] = useState(false);
   useEffect(() => { let on = true; if (groupScope && typeof client.groupPolicy === "function")
-    Promise.resolve().then(() => client.groupPolicy()).then(r => { if (on && r?.ok && r.supported === false) { setNoGroups(true); setScope(s => s === "group" ? "directory" : s); } }, () => {});
+    Promise.resolve().then(() => client.groupPolicy()).then(r => { if (on && r?.ok && r.supported === false) setNoGroups(true); }, () => {});
     return () => { on = false; }; }, [client, groupScope]);
   const live = useRef(true), epoch = useRef(0), reading = useRef(false), allowed = useRef(enabled);
   allowed.current = enabled;
@@ -62,7 +63,7 @@ function CreateCode({ client, busy, enabled, onCreate, onClose, groupScope = tru
     setGroup({ kind: "group", realm: r.realm, objectId: r.objectId, dn: r.dn });
   };
   const chooseScope = value => { epoch.current++; reading.current = false; setResolving(false); setScope(value); setGroup(null); setError(null); };
-  const valid = enabled && !busy && !resolving && integer(max, 200) && integer(perPerson, 8) && (scope === "directory" || group);
+  const valid = enabled && !busy && !resolving && integer(max, 200) && integer(perPerson, 8) && (scope === "directory" || group && !noGroups);
   const submit = event => { event.preventDefault(); if (!valid) return;
     onCreate({ expires, maxUses: Number(max), perPersonFleets: Number(perPerson), scope: scope === "directory" ? { kind: "directory" } : group });
   };

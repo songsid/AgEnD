@@ -37,7 +37,7 @@ register("hubJoinSteps", {
     groupsPage: "Edit the allowed list", advanced: "Link with key fingerprint (Advanced)", advancedHint: "Only for a member who must check the key fingerprint by hand.",
     exceptions: "Individual invitations", otherWays: "Other ways",
     // S-305 (S-304 points 1–2): steps 2–3 while step 1 is off; step 3 names only the step still missing; turning step 1 off.
-    paused: "Paused while step 1 is off: no one can connect a Fleet, and join codes don't work.", step3Need2: "Finish step 2 first.",
+    paused: "Paused while step 1 is off: no one can connect a Fleet with an organization account, and join codes don't work.", step3Need2: "Finish step 2 first.",
     offConfirm: "Turn this off? Connection requests still in progress end, and join codes stop working until you turn it back on.", offYes: "Turn off", offNo: "Keep on",
     savedOn: "Saved: members can connect Fleets.", savedOff: "Saved: turned off. Join codes don't work until you turn it back on.",
   },
@@ -54,7 +54,7 @@ register("hubJoinSteps", {
     unsupported: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請到「這個 Hub」分頁的「編輯 AD 連線」檢查，或改用個別邀請。", unsupportedNoEditor: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請改用個別邀請。", repair: "已儲存的權限需要在「群組權限」頁修復。",
     groupsPage: "編輯允許清單", advanced: "含金鑰指紋的連結（進階）", advancedHint: "只給需要自己核對金鑰指紋的成員。",
     exceptions: "個別邀請", otherWays: "其他方式",
-    paused: "步驟 1 關閉時暫停：沒有人能連接 Fleet，加入碼也不能用。", step3Need2: "請先完成步驟 2。",
+    paused: "步驟 1 關閉時暫停：沒有人能用組織帳號連接 Fleet，加入碼也不能用。", step3Need2: "請先完成步驟 2。",
     offConfirm: "要關閉嗎？還在進行的連接要求會結束，加入碼也會失效，直到你重新開啟。", offYes: "關閉", offNo: "保持開啟",
     savedOn: "已儲存：成員可以連接 Fleet。", savedOff: "已儲存：已關閉。重新開啟之前，加入碼都不能用。",
   },
@@ -154,7 +154,8 @@ export function HubJoinCard({ view, busy = false, error = null, onToggle, onRetr
   useEffect(() => { if (want !== null && !busy && view && view.enabled === want && !error) { setSaved(want); setWant(null); } else if (error) setWant(null); }, [busy, view, error, want]);
   const write = (on) => { setAskOff(false); setSaved(null); setWant(on); onToggle?.(on); };
   const toggle = (on) => { if (on) write(true); else { setSaved(null); setAskOff(true); } };
-  const s1 = !!view && view.enabled === true, s2 = step2Done(policy, codes);
+  // Prism #4826: while step 1 is off a live code connects no one, so it neither completes step 2 nor gets the reason line.
+  const s1 = !!view && view.enabled === true, s2 = step2Done(policy, s1 ? codes : null);
   // S-296: done by a live join code alone (no saved row lets anyone connect): the reason replaces step 2's empty-list line.
   const byCode = s2 && !(policy && policy.state === "enabled" && policyRows(policy).some(groupLetsJoin));
   const origin = webOrigin || (typeof location !== "undefined" ? location.origin : "");

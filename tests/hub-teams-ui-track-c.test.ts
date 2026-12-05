@@ -165,7 +165,10 @@ it.each([["en","Leads (up to 5): ","Up to 200 members, including the lead. Leads
 });
 it("S-305: a team that already has a department keeps its line even where none can be listed", async () => {
   const {p}=await mount("admin","en",{teamSettings:vi.fn(async () => ({ok:true,settings:{revision:1,canCreate:true,canConfigure:true,creators:[],departments:false}}))});
-  await open(p); expect([...p.root.querySelectorAll(".hub-team-head p.note")].map((n:any)=>n.textContent)).toContain("Department: Engineering");
+  await open(p); const line=[...p.root.querySelectorAll(".hub-team-head")].find((n:any)=>n.textContent.includes("Department: Engineering"));
+  expect(line).toBeTruthy();
+  // Prism #4826: the label and Clear stay; Change (a group search this directory cannot do) is not offered.
+  expect([...line.querySelectorAll("button")].map((b:any)=>b.textContent)).toEqual(["No department"]);
 });
 it("a permitted manager can create with no department, and ordinary members cannot edit", async () => {
   const {p,c}=await mount("lead","en",{teamSettings:vi.fn(async () => ({ok:true,settings:{revision:1,canCreate:true,canConfigure:false,creators:[]}}))});

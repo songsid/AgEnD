@@ -72,6 +72,21 @@ describe("S-305: the create dialog's hints (Lumen, S-304 point 11)", () => {
       expect(p.root.querySelector("#hubCodeMaxHint").textContent).toBe(hint);
     } finally { i18n.setLang("en", { store: false }); }
   });
+  it("Prism #4826: a late unsupported answer never widens a group draft to the whole directory", async () => {
+    let answer!: (v: any) => void; const held = new Promise(r => { answer = r; });
+    const c = fake({ groupPolicy: vi.fn(() => held) }), p = await mount(c);   // mount() picks One AD group while the read is held
+    expect(p.root.querySelector("#hubCodeScope").value).toBe("group");
+    answer({ ok: true, supported: false }); await settle(15);
+    expect(p.root.querySelector("#hubCodeScope").value).toBe("group");
+    expect(p.root.querySelector("[data-code-no-groups]")).not.toBeNull();
+    const create = () => [...p.root.querySelectorAll("dialog button")].find((b: any) => b.textContent === "Create join code");
+    expect(create().disabled).toBe(true);
+    fire(p.root.querySelector("#hubEnrolmentCreate"), "submit"); await settle(10); expect(c.createEnrolmentCode).not.toHaveBeenCalled();
+    const select = p.root.querySelector("#hubCodeScope"); select.value = "directory"; fire(select, "change"); await settle(8);
+    expect(create().disabled).toBe(false);
+    fire(p.root.querySelector("#hubEnrolmentCreate"), "submit"); await settle(12);
+    expect(c.createEnrolmentCode).toHaveBeenCalledTimes(1); expect(c.createEnrolmentCode.mock.calls[0][0].scope).toEqual({ kind: "directory" });
+  });
   it("a directory that lists groups keeps the option", async () => {
     const c = fake({ groupPolicy: vi.fn(async () => ({ ok: true, supported: true })) }), p = await mount(c);
     expect([...p.root.querySelectorAll("#hubCodeScope option")].find((o: any) => o.value === "group").disabled).toBe(false); expect(p.root.querySelector("[data-code-no-groups]")).toBeNull();

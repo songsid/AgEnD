@@ -20,7 +20,7 @@ const el = async (name, loc, note = "") => { if (ONLY.length && !ONLY.includes(n
   const tall = await page.evaluate(() => Math.max(document.documentElement.scrollHeight, ...[...document.querySelectorAll("*")].filter(e => { const c = getComputedStyle(e); return /(auto|scroll)/.test(c.overflowY) && e.scrollHeight > e.clientHeight + 4; }).map(e => e.scrollHeight + e.getBoundingClientRect().top + 80)));
   await page.setViewportSize({ width: W, height: Math.min(Math.max(H, Math.ceil(tall)), 5000) }); await page.waitForTimeout(900);
   const l = typeof loc === "string" ? page.locator(loc).first() : loc; await l.scrollIntoViewIfNeeded();
-  await l.screenshot({ path: `${E}/${name}.png` }); await page.setViewportSize({ width: W, height: H }); log(`shot ${name} ${note} | ${(await l.innerText()).replace(/\n+/g, " | ").slice(0, 500)}`); };
+  await l.screenshot({ path: `${E}/${name}.png` }); await page.setViewportSize({ width: W, height: H }); log(`shot ${name} ${note} | ${(await l.innerText()).replace(/\n+/g, " | ").slice(0, 500).trimEnd()}`); };
 const T = (en, z) => zh ? z : en;
 const A = async (v) => { await page.goto(`${h.webOrigin}/ui/hub/admin?view=${v}`); await page.waitForTimeout(2500); };
 const step = async (name, fn) => { try { await fn(); } catch (e) { log(`FAIL ${name}: ${String(e.message).split("\n")[0]}`); await page.screenshot({ path: `${E}/${name}-error.png` }).catch(() => {}); } };
