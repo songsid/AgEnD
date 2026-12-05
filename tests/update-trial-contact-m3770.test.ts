@@ -124,19 +124,31 @@ it("the request-context card API answers 503 updating with Retry-After and the l
   const r = await ended;
   expect(r.status).toBe(503);
   expect(r.set["Retry-After"]).toBe("10");
-  expect(JSON.parse(r.body)).toEqual({ error: "updating", message: "AgEnD is updating. Nothing was recorded; try again in a moment." });
+  expect(JSON.parse(r.body)).toEqual({ error: "updating", message: "AgEnD is updating. Press it again shortly to record your choice." });
 });
 
-it("the native card's decision during the trial shows the updating text and keeps the request pending", async () => {
+it("the native card's decision during the trial says press it again, and a fresh card with live buttons follows (Prism #4834)", async () => {
   const fm: any = Object.create(FleetManager.prototype);
   const retired: string[] = [];
   const pending = { ticket: { state: "pending" } };
-  Object.assign(fm, { logger: { info: vi.fn(), warn: vi.fn() }, heldTicketCards: new Map(),
+  const fresh = { id: "R1", state: "pending" };
+  const synced: Array<{ id: string; posted: boolean }> = [];
+  const cards = new Set(["R1"]);
+  Object.assign(fm, { logger: { info: vi.fn(), warn: vi.fn() }, heldTicketCards: cards,
     retireNonceButtons: async (_e: unknown, _m: unknown, text: string) => { retired.push(text); },
-    contactService: () => ({ host: { store: { get: () => null } } }) });
+    contactService: () => ({ host: { store: { get: () => fresh } } }),
+    syncHeldTicketCard: (ticket: { id: string }) => { synced.push({ id: ticket.id, posted: cards.has(ticket.id) }); } });
   const port: any = { read: () => pending, decide: () => { throw updateTrialRefusal(); } };
   const principal: any = { person: { platform: "discord", adapterId: "d", userId: "u", label: "U" } };
   await fm.decideSameContactCard(port, principal, { contactTicketId: "R1", contactSnapshot: {}, messageId: "m" }, "approve", { messageId: "m" });
-  expect(retired).toEqual(["AgEnD is updating. Nothing was recorded; try again in a moment."]);
-});
+  expect(retired).toEqual(["AgEnD is updating. Press it again shortly to record your choice."]);
+  // The card is dropped from the posted set before the sync, so the sync posts a fresh one (with new buttons).
+  expect(synced).toEqual([{ id: "R1", posted: false }]);
 
+  // A General's proposal card is never posted again: no "press it again" there, the web instead.
+  retired.length = 0; synced.length = 0; cards.add("R1");
+  const proposal = { contactTicketId: "R1", contactSnapshot: {}, messageId: "m", generalName: "general", contactProposalCurrent: () => true };
+  await fm.decideSameContactCard(port, principal, proposal, "approve", { messageId: "m" });
+  expect(retired).toEqual(["Couldn't decide it here. Open Fleet › Authorizations on the dashboard."]);
+  expect(synced).toEqual([{ id: "R1", posted: true }]);
+});
