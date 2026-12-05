@@ -33,7 +33,10 @@
 .hub-rm-sub { display:block; color:var(--text-2); font-size:var(--fs-sm); font-weight:normal; white-space:nowrap; }
 .hub-rm-group th { background:var(--surface-2); color:var(--text-2); font-size:var(--fs-sm); font-weight:var(--fw-semibold); padding-top:var(--s-1); padding-bottom:var(--s-1); }
 .hub-rm-table tbody th[scope=row],.hub-rm-table tfoot th { font-weight:normal; }
-.hub-rm-table tbody th[scope=row] .tag { margin-inline-start:var(--s-1); font-weight:normal; white-space:nowrap; }
+/* The team tag may wrap inside the names column, so it never widens that column past 11rem and squeezes the roles. */
+.hub-rm-table tbody th[scope=row] .tag { margin-inline-start:var(--s-1); font-weight:normal; white-space:normal; }
+/* Role names in the head wrap whole words only (the touch rules' anywhere-wrap broke "Administrat/or" at 1024). */
+.hub-roles .hub-rm-table thead :is(th,.hub-rm-name,.hub-rm-sub) { overflow-wrap:normal; word-break:normal; }
 .hub-rm-table td.is-on { color:var(--text); font-weight:var(--fw-semibold); }
 .hub-rm-table td.is-off { color:var(--text-2); }
 .hub-rm-table tfoot :is(th,td) { border-bottom:0; color:var(--text-2); }
