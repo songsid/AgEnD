@@ -191,7 +191,7 @@ it("keeps a direct answer time unchanged after a later receipt and exact answer 
   const link = r.link(fleetId, r.admin);
   const exposure: HubExposure = { id: exposureId, fleetId, owner: r.admin, displayName: "Agent", revision: 1, state: "published", dataViewId: "a", allowedTools: [], policyDigest: "b".repeat(64) };
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [exposure] }, link) as never, link);
-  const grant = (await r.call(admin, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: "asker", days: 1 })).json.grant;
+  const grant = (await r.fixtureGrant(admin, { exposureId, exposureRevision: 1, login: "asker", days: 1 })).json.grant;
   const room = (await r.call(asker, "POST", "/hub/v1/rooms", { exposureId, grantId: grant.id })).json.room.id;
   const messageId = (await r.call(asker, "POST", `/hub/v1/rooms/${room}/messages`, { text: "Question", idempotencyKey: randomUUID() })).json.receipt.messageId;
   const digest = (text: string) => createHash("sha256").update(text).digest("hex"), answerId = randomUUID(), text = "Answer";

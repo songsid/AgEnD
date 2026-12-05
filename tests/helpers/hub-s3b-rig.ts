@@ -9,7 +9,11 @@
 import Database from "better-sqlite3";
 import { createHubAudit, HUB_AUDIT_MIGRATION } from "../../src/hub/audit/index.js";
 import { createHubUnitOfWork, hubTxDatabase } from "../../src/hub/db.js";
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import { HubCore } from "../../src/hub/http/core.js";
+import { HubSessions } from "../../src/hub/sessions.js";
+import { HubCatalogService } from "../../src/hub/catalog.js";
+import { validated, uuid } from "../../src/hub/validation.js";
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { HubTransportStore, migrateHubTransportStore } from "../../src/hub/store.js";
 import { HubPairingService } from "../../src/hub/pairing.js";
@@ -146,6 +150,20 @@ export async function s3bRig(opts: { directory?: HubDirectory; now?: () => numbe
     let json: any = null; try { json = JSON.parse(text); } catch { /* not json */ }
     return { status: r.status, json, text, headers: r.headers };
   };
+  // Seed chat fixtures through the grant service. The removed owner HTTP endpoints are never intercepted by call().
+  const setupCore = new HubCore(httpDeps, sql);
+  const setupSessions = new HubSessions(setupCore);
+  const setupCatalog = new HubCatalogService(setupCore);
+  const ownerContext = (b: Browser) => setupSessions.context({ headers: { cookie: b.cookie } } as IncomingMessage);
+  const fixtureGrant = async (b: Browser, input: Parameters<HubCatalogService["grant"]>[1]) => {
+    const grant = await setupCatalog.grant(ownerContext(b), input);
+    return { status: 200, json: { grant } };
+  };
+  const fixtureRevokeGrant = async (b: Browser, grantId: string, revision: number) => {
+    await setupCatalog.revokeGrant(ownerContext(b), validated(uuid, grantId), revision);
+    return { status: 200, json: { ok: true } };
+  };
+  const fixtureFreeze = (b: Browser, exposure: string, revision: number) => setupCatalog.freeze(ownerContext(b), exposure, revision, false);
   /** An authenticated member link as S1 would hand it over. */
   const fleets = new Map<string, HubLinkContext & { alive: boolean }>();
   /** `features`: the link's enabled optional features (none by default, as for an older member). */
@@ -156,7 +174,7 @@ export async function s3bRig(opts: { directory?: HubDirectory; now?: () => numbe
   const frame = <T extends string, P>(type: T, payload: P, l: HubLinkContext) => ({ v: 1 as const, type, requestId: randomUUID(), linkEpoch: l.linkEpoch, payload });
 
   return {
-    db, httpDeps, sql, get http() { return http; }, auditStore: realAudit, base, server, hubId, admin, addPerson, people, directory, issuer, keys, store, pairing, audits, contents, sent, signIn, call, link, frame, config,
+    db, httpDeps, sql, get http() { return http; }, auditStore: realAudit, base, server, hubId, admin, addPerson, people, directory, issuer, keys, store, pairing, audits, contents, sent, signIn, call, fixtureGrant, fixtureRevokeGrant, fixtureFreeze, link, frame, config,
     restartHttp: async () => { await http.close(); http = createHubHttp(httpDeps, sql); },
     get directoryCalls() { return directoryCalls; },
     setEligible: (login: string, v: boolean) => { people.get(login)!.eligible = v; },

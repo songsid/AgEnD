@@ -20,7 +20,7 @@ async function world() {
   await frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId, owner, displayName: "Notes", revision: 1, state: "published", dataViewId: "v", allowedTools: [], policyDigest: "b".repeat(64) }] });
   await frame("agent.state", { exposureId, state: "idle" });
   const o = await r.signIn("owner"), a = await r.signIn("asker");
-  const granted = await r.call(o, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: "asker", days: 7 });
+  const granted = await r.fixtureGrant(o, { exposureId, exposureRevision: 1, login: "asker", days: 7 });
   const roomId = (await r.call(a, "POST", "/hub/v1/rooms", { exposureId, grantId: granted.json.grant.id })).json.room.id as string;
   const state = (s: "idle" | "working") => frame("agent.state", { exposureId, state: s });
   return { a, roomId, state };

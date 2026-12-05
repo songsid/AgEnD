@@ -44,7 +44,7 @@ it("a one-to-one chat's row has no role", async () => {
   const owner = r.addPerson("owner", "Owner"), o = await r.signIn("owner"), admin = await r.signIn("admin");
   const fleetId = randomUUID(), exposureId = randomUUID(), link = r.link(fleetId, owner);
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId, owner, displayName: "Notes", revision: 1, state: "published", dataViewId: "v", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
-  const granted = await r.call(o, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: "admin", days: 7 });
+  const granted = await r.fixtureGrant(o, { exposureId, exposureRevision: 1, login: "admin", days: 7 });
   const id = (await r.call(admin, "POST", "/hub/v1/rooms", { exposureId, grantId: granted.json.grant.id })).json.room.id as string;
   const row = (await r.call(admin, "GET", "/hub/v1/rooms?v=2")).json.rooms.find((x: any) => x.id === id);
   expect(row).toMatchObject({ kind: "direct" });

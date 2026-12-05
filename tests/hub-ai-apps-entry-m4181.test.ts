@@ -49,10 +49,11 @@ const rows = (pg: AppPage) => [...pg.root.querySelectorAll("#sidebar .side-nav .
 const named = (pg: AppPage, label: string) => rows(pg).find((r) => r.label === label);
 
 describe("M-4181: My AI apps has a sidebar row", () => {
-  it("under My agents when the Hub offers AI apps; none when it doesn't", async () => {
+  it("after Chats when the Hub offers AI apps; none when it doesn't", async () => {
     const on = await hub({ features: ["mcp-apps-v1"] });
     const labels = rows(on).map((r) => r.label);
-    expect(labels.slice(0, 3)).toEqual(["Chats", "My agents", "My AI apps"]);
+    expect(labels.slice(0, 2)).toEqual(["Chats", "My AI apps"]);
+    expect(labels).not.toContain("My agents");
     expect(named(on, "My AI apps")).toMatchObject({ href: "/ui/hub?view=ai-apps", active: false });
     const off = await hub({ features: [] });
     expect(rows(off).map((r) => r.label)).not.toContain("My AI apps");
@@ -111,13 +112,11 @@ describe("M-4181: My AI apps has a sidebar row", () => {
     expect(named(phone, "My AI apps")?.href).toBe("/ui/hub?view=ai-apps");
   });
 
-  it("My agents' empty state links to the page's own address (there is no /ui/hub/ai-apps page)", () => {
-    const src = readFileSync(join(process.cwd(), "src/ui/hub-my-agents.js"), "utf8");
-    // Lumen: a line of its own under the paragraph, in the text-link look (it used to trail the sentence as if it were part of it).
-    expect(src).toContain('<p>${ms("apps")}</p><p class="hub-apps-link"><a class="hub-text-link" href="/ui/hub?view=ai-apps">${ms("appsLink")}</a></p>');
-    const css = readFileSync(join(process.cwd(), "src/ui/shared/hub-my-agents.css"), "utf8");
-    expect(css).toContain(".hub-my-agents .hub-text-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }");
-    expect(src).not.toContain("/ui/hub/ai-apps");
+  it("the personal-agent retirement page points to My AI apps", async () => {
+    const pg = await hub({ features: ["mcp-apps-v1"], path: "/ui/hub/personal-agent" });
+    await until(() => pg.root.textContent?.includes("Personal agents are replaced"));
+    expect(pg.root.textContent).toContain("Personal agents are replaced by My AI apps");
+    expect(pg.root.querySelector(`main a[href="${hubPanel.AI_APPS_PATH}"]`)?.textContent).toBe("My AI apps");
     expect(hubPanel.AI_APPS_PATH).toBe("/ui/hub?view=ai-apps");
   });
 

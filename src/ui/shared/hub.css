@@ -89,9 +89,6 @@ a.hub-switch-item:focus-visible { outline: 2px solid var(--focus); outline-offse
 .hub-badge { font-size: var(--fs-xs); font-weight: var(--fw-medium); padding: 1px var(--s-2); border-radius: var(--r-full); background: var(--surface-2); color: var(--text-2); }
 .hub-badge.state-published { background: var(--ok-bg); color: var(--ok); }
 .hub-badge.state-frozen { background: var(--warn-bg); color: var(--warn); }
-.hub-grant { display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: var(--s-2); margin-top: var(--s-2); }
-.hub-grant .field { flex: 1 1 200px; min-width: 0; }
-.hub-grant .field-row { flex: 1 1 100%; flex-wrap: wrap; }
 .hub-offer { display: grid; gap: var(--s-1); margin-top: var(--s-2); }
 .hub-code { font-family: var(--font-mono); font-size: var(--fs-lg); letter-spacing: .12em; user-select: all; }
 .hub-session { display: flex; align-items: center; gap: var(--s-2); }

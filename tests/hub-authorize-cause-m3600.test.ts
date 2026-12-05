@@ -23,7 +23,7 @@ async function world() {
   const fleetId = randomUUID(), link = r.link(fleetId, owner, 1, []);
   const e: HubExposure = { id: randomUUID(), fleetId, owner, displayName: "Desk", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) };
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [e] }, link) as never, link);
-  const g = await r.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "alex", days: 7 });
+  const g = await r.fixtureGrant(o, { exposureId: e.id, exposureRevision: 1, login: "alex", days: 7 });
   const room = (await r.call(a, "POST", "/hub/v1/rooms", { exposureId: e.id, grantId: g.json.grant.id })).json.room.id;
   await r.http.receive(r.frame("reconcile", { afterReceiptSequence: 0, messages: [] }, link) as never, link);
   expect((await r.call(a, "POST", `/hub/v1/rooms/${room}/messages`, { idempotencyKey: randomUUID(), text: "Q?" })).status).toBe(200);

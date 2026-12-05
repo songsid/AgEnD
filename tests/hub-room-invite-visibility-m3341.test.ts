@@ -48,7 +48,7 @@ it("refuses a hidden agent id like a missing one, without identity disclosure or
 
 it("still invites an askable agent for its owner's room-only consent", async () => {
   const w = await world();
-  const granted = await w.r.call(w.ownerSession, "POST", "/hub/v1/grants", {
+  const granted = await w.r.fixtureGrant(w.ownerSession, {
     exposureId: w.hidden.id, exposureRevision: 1, login: "admin", days: 7,
   });
   expect(granted.status).toBe(200);
@@ -100,7 +100,7 @@ it("returns the same empty team result with only hidden agents as with no publis
 
 it("returns only allowed team agents, without excluded-owner rows or counts", async () => {
   const w = await world(), allowed = await w.publish(w.owner, "Allowed example agent");
-  expect((await w.r.call(w.ownerSession, "POST", "/hub/v1/grants", {
+  expect((await w.r.fixtureGrant(w.ownerSession, {
     exposureId: allowed.id, exposureRevision: 1, login: "admin", days: 7,
   })).status).toBe(200);
   const answer = await teamFor(w)();
@@ -115,7 +115,7 @@ it("returns only allowed team agents, without excluded-owner rows or counts", as
 
 it("rechecks the grant before commit if an invitation effect invalidates its proof", async () => {
   const w = await world();
-  expect((await w.r.call(w.ownerSession, "POST", "/hub/v1/grants", {
+  expect((await w.r.fixtureGrant(w.ownerSession, {
     exposureId: w.hidden.id, exposureRevision: 1, login: "admin", days: 7,
   })).status).toBe(200);
   const append = w.r.httpDeps.audit.append.bind(w.r.httpDeps.audit);

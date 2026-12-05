@@ -323,6 +323,7 @@ export class HubServer {
       // A diagnostic refusal or failed write never changes the link's authority or availability.
       try {
         if (!context.features.has(HUB_FLEET_INFO_CAPABILITY)) throw new HubProtocolError("incompatible");
+        if (frame.type === "fleet.info" && frame.payload.ownerManage && !connection.ownerOffered) throw new HubProtocolError("incompatible");
         if (frame.type === "fleet.info" && frame.payload.updatesAllowed !== undefined && !context.features.has(HUB_FLEET_UPDATE_CAPABILITY)) throw new HubProtocolError("incompatible");
         if (frame.type === "fleet.info" && frame.payload.recommendations && this.options.capabilities?.includes(HUB_RECOMMENDATION_CAPABILITY)) (context.features as Set<string>).add(HUB_RECOMMENDATION_CAPABILITY);
         if (frame.type === "fleet.recommendation-ack" && !context.features.has(HUB_RECOMMENDATION_CAPABILITY)) throw new HubProtocolError("incompatible");

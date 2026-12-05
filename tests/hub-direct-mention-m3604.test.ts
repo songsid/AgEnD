@@ -22,7 +22,7 @@ async function direct() {
   const other: HubExposure = { ...desk, id: randomUUID(), displayName: "Other" };
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [desk, other] }, link) as never, link);
   const o = await r.signIn("olivia"), a = await r.signIn("alex");
-  const g = await r.call(o, "POST", "/hub/v1/grants", { exposureId: desk.id, exposureRevision: 1, login: "alex", days: 7 });
+  const g = await r.fixtureGrant(o, { exposureId: desk.id, exposureRevision: 1, login: "alex", days: 7 });
   const room = (await r.call(a, "POST", "/hub/v1/rooms", { exposureId: desk.id, grantId: g.json.grant.id })).json.room.id as string;
   const send = (text: string, mentions?: unknown) => r!.call(a, "POST", `/hub/v1/rooms/${room}/messages`, { idempotencyKey: randomUUID(), text, ...(mentions === undefined ? {} : { mentions }) });
   const questions = () => r!.sent.filter(s => s.frame.type === "question").map(s => (s.frame.payload as HubQuestion).text);

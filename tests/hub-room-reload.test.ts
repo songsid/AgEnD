@@ -13,7 +13,7 @@ async function chat(options: { now?: () => number } = {}) {
   await rig.http.receive(rig.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId: link.fleetId, owner,
     displayName: "Reload agent", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
   const o = await rig.signIn("owner"), a = await rig.signIn("asker");
-  const grant = (await rig.call(o, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: "asker", days: 7 })).json.grant;
+  const grant = (await rig.fixtureGrant(o, { exposureId, exposureRevision: 1, login: "asker", days: 7 })).json.grant;
   const roomId = (await rig.call(a, "POST", "/hub/v1/rooms", { exposureId, grantId: grant.id })).json.room.id;
   const path = `/hub/v1/rooms/${roomId}/messages`;
   expect((await rig.call(a, "POST", path, { idempotencyKey: randomUUID(), text: "History survives an immediate reload" })).status).toBe(200);
@@ -30,7 +30,7 @@ it("an immediate same-session reload returns the actual chat instead of429", asy
 it("rechecks the grant on an immediate reload, without a cached allow", async () => {
   const { a, o, path, grant } = await chat();
   expect((await rig!.call(a, "GET", path)).status).toBe(200);
-  expect((await rig!.call(o, "DELETE", `/hub/v1/grants/${grant.id}?revision=1`)).status).toBe(200);
+  expect((await rig!.fixtureRevokeGrant(o, grant.id, 1)).status).toBe(200);
   const revoked = await rig!.call(a, "GET", path);
   expect(revoked.status).toBe(403);expect(revoked.text).not.toContain("History survives");
 });
@@ -65,7 +65,7 @@ it("different rooms and cursors share the same session work allowance", async ()
   const id = randomUUID();
   await rig!.http.receive(rig!.frame("exposure.snapshot", { revision: 2, exposures: [{ id, fleetId: link.fleetId, owner,
     displayName: "Other room", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "c".repeat(64) }] }, link) as never, link);
-  const g = (await rig!.call(o,"POST","/hub/v1/grants",{exposureId:id,exposureRevision:1,login:"asker",days:7})).json.grant;
+  const g = (await rig!.fixtureGrant(o, {exposureId:id,exposureRevision:1,login:"asker",days:7})).json.grant;
   const second = (await rig!.call(a,"POST","/hub/v1/rooms",{exposureId:id,grantId:g.id})).json.room.id;
   // Publishing the second snapshot withdraws the old exposure; use the new room and varying cursors.
   const time = vi.spyOn(performance,"now").mockReturnValue(1000);
@@ -147,7 +147,7 @@ it("a real grant revocation during the final room view cannot disclose history",
     const value=await original.call(this,ctx,roomId);entered();await gate;return value;
   });
   const pending=rig!.call(a,"GET",path);
-  try{await started;expect((await rig!.call(o,"DELETE",`/hub/v1/grants/${grant.id}?revision=1`)).status).toBe(200);}
+  try{await started;expect((await rig!.fixtureRevokeGrant(o, grant.id, 1)).status).toBe(200);}
   finally{release();view.mockRestore();}
   const denied=await pending;expect(denied.status).toBe(403);expect(denied.text).not.toContain("History survives");
 });

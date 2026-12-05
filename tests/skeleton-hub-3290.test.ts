@@ -20,7 +20,7 @@ function api(overrides: Record<string, () => Reply | Promise<Reply>>) {
     "/hub/v1/exposures": () => [200, { mine: [{ id: AGENT, displayName: "Guide", state: "published", grants: [], revision: 1 }], askable: [] }],
     "/hub/v1/pairings": () => [200, { pairings: [] }],
     [`/hub/v1/rooms/${ROOM}/messages`]: () => [200, { entries: [], room }],
-    [`/hub/v1/exposures/${AGENT}/activity`]: () => [200, { activity: [] }],
+    "/hub/v1/me/fleets": () => [200, { fleets: [] }],
     "/hub/v1/admin/overview": () => [200, { fleets: [], pairings: [] }], ...overrides,
   };
   client.setHubClient(client.createHubWebClient({ fetchImpl: async (url: string) => {
@@ -73,27 +73,24 @@ describe("#3290 Hub initial reads", () => {
     await until(() => p!.root.querySelector(".hub-room-empty"));
   });
 
-  it("shows owner lists and recent activity only after their own reads, not a false empty", async () => {
-    const catalog = held(), pairings = held(); api({ "/hub/v1/exposures": () => catalog.promise, "/hub/v1/pairings": () => pairings.promise });
-    await mount("exposures"); await until(() => p!.root.querySelector(".hub-owner .sk-rows"));
-    expect(p!.root.querySelector(".hub-empty")).toBeNull();
-    catalog.release([200, { mine: [{ id: AGENT, displayName: "Guide", state: "published", grants: [] }] }]); pairings.release([200, { pairings: [] }]);
-    await until(() => p!.root.querySelector(".hub-shared")); expect(p!.root.querySelector(".hub-owner .skeleton")).toBeNull();
-    await p!.unmount(); p!.restore(); p = undefined;
-    const activity = held(); api({ [`/hub/v1/exposures/${AGENT}/activity`]: () => activity.promise });
-    await mount("exposures", `?agent=${AGENT}`); await until(() => p!.root.querySelector(".hub-owner .sk-rows"));
-    expect(p!.root.textContent).not.toContain("No questions yet");
-    activity.release([200, { activity: [] }]); await until(() => !p!.root.querySelector(".hub-owner .skeleton"));
+  it("shows a skeleton until the pointer Fleet list is known", async () => {
+    const fleets = held(); api({ "/hub/v1/me/fleets": () => fleets.promise });
+    await mount("exposures", `?agent=${AGENT}&grant=1`);
+    await until(() => p!.root.querySelector(".hub-owner .sk-rows"));
+    expect(p!.root.textContent).not.toContain("You have no Fleet");
+    fleets.release([200, { fleets: [{ id: "fleet", label: "Office Fleet", connected: true, ownerManage: true }] }]);
+    await until(() => p!.root.textContent.includes("Office Fleet"));
+    expect(p!.root.querySelector(".hub-owner .skeleton")).toBeNull();
   });
 
-  it("retains recent activity during a refresh and after a refresh failure", async () => {
-    const refresh = held(); let reads = 0;
-    api({ [`/hub/v1/exposures/${AGENT}/activity`]: () => ++reads === 1 ? [200, { activity: [{ askerName: "Sam", askedAt: 1, stage: "answered" }] }] : refresh.promise });
-    await mount("exposures", `?agent=${AGENT}`); await until(() => p!.root.textContent.includes("Sam"));
-    fire([...p!.root.querySelectorAll("button")].find(b => b.textContent === "Refresh")!, "click"); await settle();
-    expect(p!.root.querySelector(".hub-owner .skeleton")).toBeNull(); expect(p!.root.textContent).toContain("Sam");
-    refresh.release([503, { code: "unreachable" }]); await until(() => p!.root.querySelector(".hub-owner .error-state"));
-    expect(p!.root.textContent).toContain("Sam");
+  it("retries a failed pointer Fleet list", async () => {
+    let available = false;
+    api({ "/hub/v1/me/fleets": () => available ? [200, { fleets: [] }] : [503, { code: "unreachable" }] });
+    await mount("exposures");
+    await until(() => p!.root.querySelector(".hub-owner .error-state"));
+    available = true;
+    fire(p!.root.querySelector(".hub-owner .error-state button")!, "click");
+    await until(() => p!.root.textContent.includes("You have no Fleet"));
   });
 
   it("does not call unknown admin fleets zero, and a failure has a working Retry", async () => {

@@ -53,7 +53,7 @@ it("a one-to-one: {} reads every answer; {upTo: question} still leaves that ques
   const fleetId = randomUUID(), link = r.link(fleetId, r.admin, 1, CAPS);
   const exposure = { id: randomUUID(), fleetId, owner: r.admin, displayName: "Notes", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) };
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [exposure] }, link) as never, link);
-  const grant = await r.call(admin, "POST", "/hub/v1/grants", { exposureId: exposure.id, exposureRevision: 1, login: "alex", days: 7 });
+  const grant = await r.fixtureGrant(admin, { exposureId: exposure.id, exposureRevision: 1, login: "alex", days: 7 });
   const direct = (await r.call(a, "POST", "/hub/v1/rooms", { exposureId: exposure.id, grantId: grant.json.grant.id })).json.room.id as string;
   const ask = async (text: string, answer: string) => {
     const q = await r!.call(a, "POST", `/hub/v1/rooms/${direct}/messages`, { idempotencyKey: randomUUID(), text });

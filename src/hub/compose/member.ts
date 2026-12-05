@@ -11,11 +11,8 @@ import { HubDirectRooms } from "../member/direct-rooms.js";
 import { HUB_DIRECT_POST_CAPABILITY } from "../direct-posts-model.js";
 import {HubMemberAgentIntro} from "../member/agent-intro.js";
 import { createHubMemberOwnerApi, HubMemberOwnerManage } from "../member/owner-manage.js";
-import { HUB_MEMBER_SHARING_MIGRATION, HubMemberSharingJournal } from "../member/sharing-journal.js";
-import { HubMemberSharing } from "../member/sharing.js";
-import { HubMemberSharingLink } from "../member/sharing-link.js";
-import { sharingNotice } from "../member/sharing-result.js";
-import { HubMemberAgentCatalog, memberAgentCatalog, hubPageSharingEnabled, type MemberCatalogAgent } from "../member/agent-catalog.js";
+import { HUB_MEMBER_SHARING_MIGRATION } from "../member/sharing-journal.js";
+import { type MemberCatalogAgent } from "../member/agent-catalog.js";
 import { HubMemberAgentPictures, type MemberPictureSources } from "../member/agent-pictures.js";
 import { cropInWorker, reduceInWorker } from "../../hub-picture-reduce.js";
 import {HubRoomMentionFeedback,HUB_ROOM_MENTION_FEEDBACK_MIGRATION,verifyRoomMentionFeedback} from "../member/room-mention-feedback.js";
@@ -118,8 +115,6 @@ export interface HubMemberFactoryOptions {
   catalogAgents?(): MemberCatalogAgent[];
   /** M-3533 R2b: an agent's pictures as its owner's Fleet shows them (the sidebar's disc, the identity card's portrait). */
   pictureSources?(agent: string): MemberPictureSources;
-  sharingNotice?(notice: import("../../hub-sharing-notice.js").HubSharingNotice): Promise<boolean>;
-  attachSharing?(controller: import("../../hub-sharing-notice.js").HubSharingController | null): void;
   /** M-4183 S-322: Settings → Hub → Shared agents over owner-manage-v1 (null: no member running). */
   attachOwnerManage?(api: import("../member/owner-manage.js").HubMemberOwnerApi | null): void;
   /** Current Fleet message-body limit, applied to room history rendering only. */
@@ -520,7 +515,6 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       throw err;
     };
     try {
-      const catalogEnabled = hubPageSharingEnabled(cfg);
       // 0. Every slice present and a current binding, before any I/O.
       if (!options.components.execution || !options.components.exposures) {
         throw new HubStateError("hub-incomplete", "the Hub member side (S4 / S3c) is not in this build");
@@ -939,40 +933,6 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         // S5's readiness: the agent's lifecycle token, recorded against the consent inside S3c's atomic publish.
         readinessCandidate: (candidate) => service.readinessCandidate(candidate),
       });
-      const catalogAgents = () => (options.catalogAgents?.() ?? []).map(agent => {
-        const exposure = exposures.list().find(row => row.agent === agent.instance)?.committed?.exposure;
-        return { ...agent, exposure: exposure ? { id: exposure.id, revision: exposure.revision, state: exposure.state } : null };
-      });
-      const sharingLive = () => live() && profileCurrent();
-      const sharingJournal = new HubMemberSharingJournal({ db, binding: roomBinding, owner: profile.owner, fleetId: profile.fleetId,
-        agentToken: options.representative.agentToken, current: sharingLive, now });
-      const sharing = options.catalogAgents && options.sharingNotice && options.attachSharing ? new HubMemberSharing({
-        journal: sharingJournal, store: exposures, api, current: sharingLive, now, enabled: () => catalogEnabled,
-        agents: catalogAgents, catalog: (): ReturnType<typeof memberAgentCatalog> => memberAgentCatalog(catalogEnabled, catalogEnabled ? catalogAgents() : [], true,
-          catalog?.lapseActive() ? agent => shareLapsed(agent) : undefined),
-        lapsed: agent => shareLapsed(agent),
-        notice: record => options.sharingNotice!(sharingNotice(record, hubName())),
-        snapshot: () => sender.afterCommit(),
-      }) : null;
-      const sharingLink = sharing ? new HubMemberSharingLink({ sharing, journal: sharingJournal, current: sharingLive,
-        failed: () => options.log("warn", "Hub sharing is not confirmed yet") }) : null;
-      const sharingController: import("../../hub-sharing-notice.js").HubSharingController | null = sharing ? {
-        view: key => {
-          if (!sharingLive()) return null;
-          const record = sharingJournal.byNotice(key);
-          return record && record.noticeAt !== null ? sharingNotice(record, hubName()) : null;
-        },
-        undo: async (key, actor, authorized) => {
-          const record = await sharing.undo(key, actor, authorized);
-          void sharingLink?.flush();
-          return sharingNotice(record, hubName());
-        },
-      } : null;
-      teardown.add("Hub sharing requests", () => { sharingLink?.close(); options.attachSharing?.(null); });
-
-      const catalog: HubMemberAgentCatalog | null = options.catalogAgents ? new HubMemberAgentCatalog({ current: live, enabled: catalogEnabled, agents: catalogAgents, requests: !!sharing, lapsed: agent => shareLapsed(agent),
-        failed: () => options.log("warn", "The owner agent catalog was not sent") }) : null;
-      teardown.add("owner agent catalog", () => catalog?.close());
       // M-3533 R2b: each published share's pictures, for the Hub's room offices (agent-pictures-v1, when the Hub offers it).
       const pictures: HubMemberAgentPictures | null = options.pictureSources ? new HubMemberAgentPictures({ current: live, reduce: reduceInWorker, crop: cropInWorker,
         exposures: () => exposures.list().flatMap(row => { const e = row.committed?.exposure; return e && e.state === "published" ? [{ id: e.id, agent: row.agent }] : []; }),
@@ -986,10 +946,8 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         receiveRecommendations: !!recommendations,
         agentIntro: true,
         ownerManage: true,
-        agentCatalog: !!catalog,
         agentPictures: !!pictures,
         agentCharacters: !!pictures,
-        exposureRequests: !!sharing,
         roomContext: !!options.roomConversationGeneration && !!options.attachRoomInputs,
         roomMentionFeedback:!!options.roomNotify,
         home: options.home,
@@ -1017,9 +975,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           }
           if (l.current() && live()) {
             online = l;
-            catalog?.connected(l);
             pictures?.connected(l);
-            sharingLink?.connected(l);
             quota.start(l);
             terminalHold = false; reportLink("online");
             intro.connected(l); owner.connected(l);
@@ -1031,8 +987,6 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           }
         },
         receive: (frame, l) => {
-          if (frame.type === "exposure.request" && sharingLink) { sharingLink.receive(frame.requestId, frame.payload, l); return Promise.resolve(); }
-          if (frame.type === "agent.catalog-refresh" && catalog) { if (l.current() && live()) return catalog.refresh(true); return Promise.resolve(); }
           if (updates && (frame.type === "fleet.update" || frame.type === "fleet.update-cancel" || frame.type === "fleet.update-status-ack")) {
             try {
               if (frame.type === "fleet.update") updates.receive(frame.payload, l);
@@ -1088,9 +1042,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           }
         },
         hold: (code) => {
-          catalog?.disconnected();
           pictures?.disconnected();
-          sharingLink?.disconnected();
           stopDisplay();
           stopRooms();
           updates?.connected(null);
@@ -1114,7 +1066,6 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           scheduleExpiry();
           options.attachAttention(() => [...service.attentionItems(),...room.attentionItems()], (id) => service.retryHeld(id), (id) => service.closeHeld(id));
           options.attachExposures(api);
-          options.attachSharing?.(sharingController);
           options.attachOwnerManage?.(ownerApi);
           options.attachRoomAskers?.({verifiedAsker:(id,expected)=>room.verifiedAsker(id,expected)});
           options.attachAgentRooms?.(posts);
@@ -1140,7 +1091,6 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
             options.representative.attachQuestionDelivered?.(null);
             options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);
             options.attachExposures(null);
-          options.attachSharing?.(null);
             intro.connected(null); owner.connected(null); options.attachOwnerManage?.(null);
             options.attachAgentRooms?.(null);
             options.attachShareLapse?.(null);
@@ -1156,7 +1106,6 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         },
         fence() {
           fenced = true;
-          catalog?.close();
           stopDisplay();
           updates?.close(); options.attachUpdates?.(null);
           stopRooms();
@@ -1169,7 +1118,6 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           options.representative.attachQuestionSettled?.(null);
             options.attachRoomInputs?.(null);options.attachRoomOwed?.(null);options.attachRoomAskers?.(null);
           options.attachExposures(null);
-          options.attachSharing?.(null);
           intro.connected(null); owner.connected(null); options.attachOwnerManage?.(null);
           options.attachAgentRooms?.(null);
           options.attachShareLapse?.(null);
