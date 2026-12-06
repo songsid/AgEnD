@@ -236,6 +236,9 @@ describe("AgEnD on this Hub: a press is the card's own answer", () => {
     const host = fm.hubSelfUpdateHost();
     expect(host.state().pause).toEqual([{ days: [1, 3], from: "09:00", to: "18:00" }]);
     expect(host.state().hubOnly).toBe(true);
+    expect([host.state().maxIdleWait, typeof host.state().timeZone]).toEqual([24, "string"]);   // M-4194: Pick a time's hint
+    fm.fleetConfig = { instances: {}, updates: { maxIdleWait: 6 } };
+    expect(host.state().maxIdleWait).toBe(6);
     fm.fleetConfig = { instances: { a: {} } };
     expect(host.state().pause).toEqual([]);
   });

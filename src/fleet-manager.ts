@@ -452,7 +452,7 @@ import { inUpdatePause, resolveUpdates } from "./update-settings.js";
 import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.js";
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
 import { resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
-import { failureCause, isWebUpdateTarget, readLogTail, RUNNING_AGEND_VERSION, updateOffer, webProgressOf, webUpdateTarget, type UpdateOffer, type WebUpdateHost, type WebUpdatePin, type WebUpdateProgress } from "./web-update.js";
+import { failureCause, hostTimeZone, isWebUpdateTarget, readLogTail, RUNNING_AGEND_VERSION, updateOffer, webProgressOf, webUpdateTarget, type UpdateOffer, type WebUpdateHost, type WebUpdatePin, type WebUpdateProgress } from "./web-update.js";
 import { admitProfileLogin, LoginController, LOGIN_TOKEN_RESEND_PREFIX, POST_LOGIN_RECOVERY_DEADLINE_MS, type PostLoginRecovery, type LoginChat, type LoginStartOptions } from "./login-controller.js";
 import { WebBackendLogins, dashboardSignInSupported, type SignInTarget } from "./web-backend-login.js";
 import { CLAUDE_NPM_PACKAGE, claudeInstallKind, displayHostPath, type ClaudeInstall } from "./claude-install-kind.js";
@@ -36056,6 +36056,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       startHubRequestedUpdate: (key, person, stillAllowed, id) => this.startHubRequestedUpdateOnce(key, person, stillAllowed, id),
       updateLog: () => ({ text: readLogTail(updateLogPath(this.dataDir)), error: readUpdateProgress(this.dataDir)?.progress.error ?? null }),
       card: () => this.refreshUpdateCard(),
+      schedulePlan: () => { const u = resolveUpdates(this.fleetConfig?.updates); return { pause: u.pause, maxIdleWait: u.maxIdleWait, timeZone: hostTimeZone() }; },
       answerUpdate: (key, by, body, stillAllowed) => this.ensureUpdateCard().answer(key, by, body, stillAllowed),
       fixUpdate: (key, person, fix, stillAllowed) => this.fixUpdateOnce(key, person, fix, stillAllowed),
     };
@@ -36075,7 +36076,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           // Nothing to wait for on a Hub-only host: the page labels Update when idle "Update now" there (design §2).
           hubOnly: Object.keys(this.fleetConfig?.instances ?? {}).length === 0,
           // Read-only on the Hub (the leader's scope cut, 12-06): set in this host's own Settings → Update.
-          pause: resolveUpdates(this.fleetConfig?.updates).pause };
+          pause: resolveUpdates(this.fleetConfig?.updates).pause,
+          // M-4194: Pick a time on the Hub says when a time inside a window really starts (the windows are this host's time).
+          maxIdleWait: resolveUpdates(this.fleetConfig?.updates).maxIdleWait, timeZone: hostTimeZone() };
       },
       check: () => host.checkUpdateNow(),
       answer: (key, by, body, stillAllowed) => host.answerUpdate!(key, by, body, stillAllowed),

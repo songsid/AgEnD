@@ -183,7 +183,7 @@ export function HubSelfUpdateCard({ client: given = null } = {}) {
     if (!live.current) return;
     if (r.ok) setInfo(r); else toast(refusalText(r, version), false);
   };
-  const pick = async () => { const when = await pickTimeDialog({ title: hu("pickTitle"), note: hu("pickNote") }); if (when) await answer({ action: "pick-time", at: when }, true); };
+  const pick = async () => { const when = await pickTimeDialog({ title: hu("pickTitle"), note: hu("pickNote"), plan: { pause: info.pause, maxIdleWait: info.maxIdleWait, timeZone: info.timeZone } }); if (when) await answer({ action: "pick-time", at: when }, true); };
   // Nothing to wait for on a Hub-only host: the card's Update when idle starts at once, so it is offered as "Update now".
   const nowAction = info.hubOnly ? { action: "when-idle" } : { action: "now", confirm: "update-agend" };
   const btn = (label, run, primary = false, off = false) => html`<button type="button" class=${`btn btn-sm${primary ? " btn-primary" : ""}`} disabled=${busy || off} onClick=${() => { void run(); }}>${label}</button>`;
