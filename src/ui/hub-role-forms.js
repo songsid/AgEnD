@@ -1,24 +1,49 @@
-import {html,useMemo,useRef,useState} from "/assets/app-html.js";
+import {html,useEffect,useMemo,useRef,useState} from "/assets/app-html.js";
 import {Dialog} from "/assets/ui-dialog.js";
-import {PeopleSearch} from "./hub-subject-picker.js";
+import {PeopleSearch,subjectText} from "./hub-subject-picker.js";
+import {searchablePeopleQuery} from "./hub-people-query.js";
 import {GroupSearch} from "./hub-group-search.js";
 import {hr} from "./hub-roles-strings.js";
 import {personKey,personName,roleName,roleDescription,permissionGroups,management,changeLines,reviewImpact,scopeName,valueLines} from "./hub-role-view.js";
 import { dateTimeText } from "/assets/clock-text.js";
 // S-305: the Administrator role is listed last, so the first and default Assign is never the most powerful one.
 const adminLast=roles=>[...roles.filter(r=>r.kind!=="admin"),...roles.filter(r=>r.kind==="admin")];
-import { pasteText } from "./hub-people-paste.js";
+import { pasteText, PeoplePaste } from "./hub-people-paste.js";
 import { AdGroupsNote } from "./hub-ad-groups-note.js";
 import { register, t, lang } from "/assets/app-i18n.js";
 // S-305 (leader, frame 12): the assign form has no permission list above it, so its people-only line names the role.
 register("hubRoleAssign", {
-  en: { adminPeopleOnly: "The Administrator role can be given to people only, not to AD groups.", rolePeopleOnly: "This role manages the Hub, so it can be given to people only, not to AD groups." },
-  "zh-TW": { adminPeopleOnly: "管理員角色只能指派給人員，不能指派給 AD 群組。", rolePeopleOnly: "這個角色可以管理 Hub，只能指派給人員，不能指派給 AD 群組。" },
+  en: { adminPeopleOnly: "The Administrator role can be given to people only, not to AD groups.", rolePeopleOnly: "This role manages the Hub, so it can be given to people only, not to AD groups.",
+    // M-4187 R4: the add drawer (one search for people and AD groups) and the Review's fact lines.
+    find: "Search people and AD groups", findHint: "Type a name, login or group name: 2 letters or more, or 1 Chinese character.",
+    none: "No people or AD groups match.", more: "Showing the first {0}. Type more of the name to narrow the list.", results: "Search results",
+    peopleFailed: "People could not be searched just now. Try again.", groupsFailed: "AD groups could not be searched just now. Try again.",
+    selected: "{0} selected", needWho: "Choose who receives the role.", needScope: "Choose the AD group this role applies to.",
+    badDates: "The end must be after the start.", badLimit: "The Fleet limit must be a whole number from 0 to 8.",
+    scopeGroupHelp: "The role covers the people in one AD group.", wholeHubHelp: "The role covers everyone in this Hub.",
+    wholeHubAdminOnly: "Only a Hub administrator can choose the whole Hub.",
+    noTeamScope: "This role has no team permissions, so it applies to the whole Hub.", adminScope: "This role manages the Hub, so it applies to the whole Hub.",
+    limitHint: "Leave it empty to use the role's default ({0}).", editNamed: "Change {0} in “{1}”",
+    nobodyElse: "Nobody else loses access." },
+  "zh-TW": { adminPeopleOnly: "管理員角色只能指派給人員，不能指派給 AD 群組。", rolePeopleOnly: "這個角色可以管理 Hub，只能指派給人員，不能指派給 AD 群組。",
+    find: "搜尋人員和 AD 群組", findHint: "輸入姓名、帳號或群組名稱：至少 2 個英文字母，或 1 個中文字。",
+    none: "找不到符合的人員或 AD 群組。", more: "只顯示前 {0} 筆，請多輸入幾個字縮小範圍。", results: "搜尋結果",
+    peopleFailed: "目前無法搜尋人員，請再試一次。", groupsFailed: "目前無法搜尋 AD 群組，請再試一次。",
+    selected: "已選取 {0} 項", needWho: "請選擇指派對象。", needScope: "請選擇這個角色適用的 AD 群組。",
+    badDates: "結束時間必須晚於開始時間。", badLimit: "Fleet 台數上限必須是 0 到 8 的整數。",
+    scopeGroupHelp: "角色只涵蓋一個 AD 群組裡的人。", wholeHubHelp: "角色涵蓋這個 Hub 的所有人。",
+    wholeHubAdminOnly: "只有 Hub 管理員可以選擇整個 Hub。",
+    noTeamScope: "這個角色沒有團隊權限，所以適用整個 Hub。", adminScope: "這個角色可以管理 Hub，所以適用整個 Hub。",
+    limitHint: "留空就使用角色預設（{0} 台）。", editNamed: "變更 {0} 在「{1}」的設定",
+    nobodyElse: "其他人都不會失去權限。" },
 });
+const ra=(key,...args)=>t(`hubRoleAssign.${key}`,...args);
 /** An AD group by its name (the first part of its path), never the whole path (M-4187 R2). */
 export const groupName=dn=>{const m=/^cn=((?:\\.|[^,])+)/i.exec(dn||"");return m?m[1].replace(/\\(.)/g,"$1"):dn||"";};
 /** The rest of an AD group's path after its name ("OU=Groups,DC=example,DC=test"), to tell same-named groups apart. */
 export const groupPath=dn=>/^(?:\\.|[^,])+,(.*)$/.exec(dn||"")?.[1]??"";
+/** A path with a line break allowed after each comma (Lumen #4877): a long path wraps between its parts, never inside "DC=test". */
+export const pathText=path=>(String(path||"").match(/(?:\\.|[^,])+,?/g)||[]).flatMap((part,i,all)=>i<all.length-1?[part,html`<wbr/>`]:[part]);
 /** Lower-cased group names that stand for more than one DN in the policy: those, and only those, carry their path. */
 export const sameNamed=view=>{const seen=new Map();for(const a of view.policy.assignments)for(const dn of [a.subject.kind==="group"?a.subject.dn:null,a.scope?.kind==="group"?a.scope.dn??a.scope.name:null])if(dn){const k=groupName(dn).toLowerCase();if(!seen.has(k))seen.set(k,new Set());seen.get(k).add(dn.toLowerCase());}
  return new Set([...seen].filter(([,dns])=>dns.size>1).map(([k])=>k));};
@@ -66,12 +91,34 @@ export function PermissionSections({permissions,onChange,disabled=false,readOnly
 // M-4187 R3 (Prism #4877): a removal names the group as the table does, with its path, and says which scope leaves, so two
 // assignments of one subject to one role are told apart before Save. An older hub-role-view.js gives no gone: the plain line stays.
 // The leader (#4877): a path only where two groups share a name (as the table and the box names), right under that name.
+// M-4187 R4: a name the proposal shares with another group (a new scope beside an old one) carries its path too.
 const shared=(view,dn)=>!!dn&&sameNamed(view).has(groupName(dn).toLowerCase());
+const pathNote=(view,dn)=>shared(view,dn)?html` <small class="note hub-mb-path">${pathText(groupPath(dn))}</small>`:null;
+const memberText=(view,s)=>s.kind==="group"?groupName(s.dn):personName(view,s.person);
 const goneText=(view,a)=>{const dn=a.subject.kind==="group"?a.subject.dn:null;
- return html`${hr("removingRole",roleName(view.policy.roles.find(r=>r.id===a.roleId),view),dn?groupName(dn):personName(view,a.subject.person))}${shared(view,dn)?html` <small class="note hub-mb-path">${groupPath(dn)}</small>`:null}`;};
-const goneDetail=(view,a)=>{const dn=a.scope?.kind==="group"?a.scope.dn??a.scope.name:null;
- return html`<p class="hub-role-gone-scope"><span class="hub-role-gone-label">${hr("appliesTo")}${colon()}</span><span class="hub-role-gone-name"><strong>${dn?groupName(dn):hr("wholeHub")}</strong>${shared(view,dn)?html` <small class="note hub-mb-path">${groupPath(dn)}</small>`:null}</span></p>`;};
+ return html`${hr("removingRole",roleName(view.policy.roles.find(r=>r.id===a.roleId),view),memberText(view,a.subject))}${pathNote(view,dn)}`;};
+const scopeDn=scope=>scope?.kind==="group"?scope.dn??scope.name:null;
+const scopeText=(view,scope)=>{const dn=scopeDn(scope);return html`<strong>${dn?groupName(dn):hr("wholeHub")}</strong>${pathNote(view,dn)}`;};
+/** One fact of a change: "Applies to: Sales North", with the label in its own box so a long value wraps beside it. */
+const fact=(label,value)=>html`<p class="hub-role-gone-scope"><span class="hub-role-gone-label">${label}${colon()}</span><span class="hub-role-gone-name">${value}</span></p>`;
+const goneDetail=(view,a)=>fact(hr("appliesTo"),scopeText(view,a.scope));
+const giveText=(view,next,a)=>html`${hr("givingRole",roleName(next.roles.find(r=>r.id===a.roleId),view),memberText(view,a.subject))}${a.subject.kind==="group"?pathNote(view,a.subject.dn):null}`;
+/** M-4187 R4 (the M-3883 design §4): the Review lists only what changes, and names a group by its name. A new assignment shows
+ *  its scope and whatever else was set; a changed one shows each field that differs, before → after. */
+const when=at=>at?dateTimeText(at):null;
+function assignmentFacts(view,before,after){
+ const rows=[],limit=v=>v==null?null:String(v);
+ const add=(label,old,now,show)=>{if(!before){if(now!==null)rows.push(fact(label,show(now)));}else if(JSON.stringify(old)!==JSON.stringify(now))rows.push(fact(label,html`${old===null?"–":show(old)} → ${now===null?"–":show(now)}`));};
+ if(!before)rows.push(fact(hr("appliesTo"),scopeText(view,after.scope)));else if(JSON.stringify(before.scope)!==JSON.stringify(after.scope))rows.push(fact(hr("appliesTo"),html`${scopeText(view,before.scope)} → ${scopeText(view,after.scope)}`));
+ add(hr("start"),when(before?.startsAt),when(after.startsAt),v=>v);
+ if(!before){if(after.expiresAt)rows.push(fact(hr("ends"),when(after.expiresAt)));}else if((before.expiresAt||null)!==(after.expiresAt||null))rows.push(fact(hr("ends"),`${before.expiresAt?when(before.expiresAt):hr("noEnd")} → ${after.expiresAt?when(after.expiresAt):hr("noEnd")}`));
+ add(hr("limitPeople"),limit(before?.maxFleets),limit(after.maxFleets),v=>v);
+ return rows;
+}
 export function Review({view,checked}){
+ // Names shared across the current policy and the proposal (a new scope can share a name with an old one) carry their paths.
+ // Only the names: the change lines, removals and impact read the current policy as before.
+ const named=checked.policy?{...view,policy:{...view.policy,assignments:[...view.policy.assignments,...checked.policy.assignments.filter(a=>!view.policy.assignments.some(b=>b.id===a.id))]}}:view;
  // Prism (#4877): the removed assignments come from the two policies here, not from changeLines(): a tab may hold the release's
  // hub-role-view.js (Permissions' summary loads it). changeLines() lists removals last, one per removed assignment, in the
  // current policy's order, on the release and now; those lines get their assignment so the Review can name its scope.
@@ -81,21 +128,19 @@ export function Review({view,checked}){
  const assignmentPermissions=(checked.policy?.assignments||[]).filter(a=>JSON.stringify(a)!==JSON.stringify(view.policy.assignments.find(old=>old.id===a.id))).flatMap(a=>checked.policy.roles.find(r=>r.id===a.roleId)?.permissions||[]);
  const warnings=[...new Set([...(checked.policy?.roles||[]).flatMap(role=>role.permissions.filter(p=>!view.policy.roles.find(r=>r.id===role.id)?.permissions.includes(p))),...assignmentPermissions].filter(p=>management.includes(p)))];
  return html`<div class="hub-role-review" data-role-review>${view.policy.state==="never-enabled"?html`<p class="s-info">${hr("selfLegacy")}</p>`:null}
-  ${lines.map((line,i)=>html`<section key=${i} class="hub-role-change"><h3>${line.gone?goneText(view,line.gone):line.text}</h3>
-   ${line.gone?goneDetail(view,line.gone):null}
+  ${lines.map((line,i)=>html`<section key=${i} class="hub-role-change"><h3>${line.gone?goneText(named,line.gone):line.after?.subject?giveText(named,checked.policy,line.after):line.text}</h3>
+   ${line.gone?goneDetail(named,line.gone):null}
    ${line.added?.length?html`<p><strong>${hr("added")}: </strong>${line.added.map(p=>hr(p)).join(" · ")}</p>`:null}
    ${line.removed?.length?html`<p><strong>${hr("removed")}: </strong>${line.removed.map(p=>hr(p)).join(" · ")}</p>`:null}
    ${line.added&&!line.added.length&&!line.removed.length?html`<p class="note">${hr("noPermissionChanges")}</p>`:null}
    ${line.before?.name!==line.after?.name&&line.before?.name&&line.after?.name?html`<p>${roleName(line.before,view)} → ${roleName(line.after,view)}</p>`:null}
    ${line.after?.description!==undefined?html`<p>${hr("rolePurpose")}: ${line.before?.description||"–"} → ${line.after.description||"–"}</p>`:null}
    ${line.after?.defaultMaxFleets!==undefined?html`<p>${hr("quota")}${colon()}${line.before?.defaultMaxFleets??"–"} → ${line.after.defaultMaxFleets}</p>`:null}
-   ${line.after?.scope?html`<p>${hr("scope")}: ${line.before?.scope?scopeName(line.before.scope):"–"} → ${scopeName(line.after.scope)}</p>
-    ${line.after.startsAt||line.before?.startsAt?html`<p>${hr("start")}: ${line.before?.startsAt?dateTimeText(line.before.startsAt):"–"} → ${line.after.startsAt?dateTimeText(line.after.startsAt):"–"}</p>`:null}
-    <p>${hr("ends")}: ${line.before?.expiresAt?dateTimeText(line.before.expiresAt):hr("noEnd")} → ${line.after.expiresAt?dateTimeText(line.after.expiresAt):hr("noEnd")}</p>
-    ${line.after.maxFleets!==null||line.before?.maxFleets!=null?html`<p>${hr("override")}: ${line.before?.maxFleets??"–"} → ${line.after.maxFleets??"–"}</p>`:null}`:null}
+   ${line.after?.subject?assignmentFacts(named,line.before,line.after):null}
    ${line.deleted?html`<p class="note">${hr("deleteAssignments",line.removedAssignments)}</p>`:null}</section>`)}
   ${!lines.length?html`<p>${hr("nothingChanged")}</p>`:null}
   <section><h3>${hr("whatHappens")}</h3>${!impact.lost.length&&!impact.resources.length&&!impact.unknown.length?html`<p class="s-info">${hr("nobodyLoses")}</p>`:html`
+   ${!impact.lost.length&&!impact.resources.length?html`<p class="s-info" data-nobody-else>${ra("nobodyElse")}</p>`:null}
    ${impact.lost.length?html`<details open><summary>${hr(impact.lost.length===1?"losingPeopleOne":"losingPeople",impact.lost.length)} · ${hr("showWho")}</summary><ul>${impact.lost.map((row,i)=>html`<li key=${i}><strong>${row.name}</strong><small class="note">${row.permissions.map(p=>hr(p)).join(" · ")}</small></li>`)}</ul></details>`:null}
    ${impact.resources.length?html`<details><summary>${hr(impact.resources.length===1?"pausingResourcesOne":"pausingResources",impact.resources.length)} · ${hr("showWhich")}</summary><ul>${impact.resources.map((row,i)=>html`<li key=${i}>${row.label||row.name||hr("unknownRole")}</li>`)}</ul></details>`:null}
    ${impact.unknown.length?html`<details><summary>${hr(impact.unknown.length===1?"unverifiedPeopleOne":"unverifiedPeople",impact.unknown.length)} · ${hr("showWho")}</summary><ul>${impact.unknown.map((row,i)=>html`<li key=${i}>${row.name}</li>`)}</ul></details>`:null}`}</section>
@@ -116,30 +161,84 @@ export function RoleWizard({view,role,checked,busy,onCheck,onApply,onBack,onCanc
    <div class="hub-role-actions"><button type="submit" class="btn btn-primary" disabled=${busy||!valid}>${hr("continue")}</button></div></form>`:actual===2?html`<section class="card hub-role-editor"><${PermissionSections} permissions=${draft.permissions} onChange=${permissions=>setDraft({...draft,permissions})} disabled=${busy}/></section>`:html`<section class="card"><${Review} view=${view} checked=${checked}/></section>`}
   ${actual>1?html`<div class="hub-role-actions hub-role-wizard-actions"><button type="button" class="btn" disabled=${busy} onClick=${()=>{if(checked)onBack();else setStep(1);}}>${hr("back")}</button><button type="button" class="btn btn-primary" disabled=${busy||!valid} onClick=${actual===3?onApply:check}>${hr(busy?(actual===3?"saving":"checking"):actual===3?(existing?"apply":"create"):"review")}</button></div>`:null}</section>`;
 }
+/** M-4187 R4 (the M-3883 design §4): one search for people and AD groups together. Each hit has a checkbox, and several can be ticked
+ *  across several searches. Both answers come from the existing role search (GET /hub/v1/roles/search, once per kind); a role that
+ *  runs the Hub searches people only. A failed half says so and keeps the other half's hits. */
+function WhoSearch({client,peopleOnly,disabled,full,has,onToggle,id="hubRoleSubject"}){
+ const [q,setQ]=useState(""),[answer,setAnswer]=useState(null),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0),seq=useRef(0);
+ useEffect(()=>{const mine=++seq.current,text=q.trim();setAnswer(null);
+  if(!searchablePeopleQuery(text)){setBusy(false);return undefined;}
+  setBusy(true);const timer=setTimeout(async()=>{
+   const ask=async kind=>{try{return await client.roleSearch(kind,text);}catch{return {ok:false};}};
+   const people=await ask("person"),groups=peopleOnly?{ok:true,candidates:[]}:await ask("group");
+   if(mine!==seq.current)return;setBusy(false);setAnswer({people,groups});
+  },300);return()=>{clearTimeout(timer);seq.current++;};
+ },[q,client,peopleOnly,retry]);
+ const part=out=>out?.ok&&Array.isArray(out.candidates)?out.candidates:[],hits=answer?[...part(answer.people),...part(answer.groups)]:[];
+ const failed=answer?[answer.people,answer.groups].filter(out=>!out?.ok):[],limited=failed.some(out=>out?.status===429);
+ const note=busy?subjectText("searching"):!answer?(peopleOnly?subjectText("peopleHint"):ra("findHint")):limited?subjectText("limited")
+  :failed.length===2||failed.length&&peopleOnly?subjectText("failed"):!answer.people?.ok?ra("peopleFailed"):!answer.groups?.ok?ra("groupsFailed")
+  :!hits.length?(peopleOnly?subjectText("none"):ra("none")):part(answer.people).length>=20||part(answer.groups).length>=20?ra("more",hits.length):"";
+ return html`<div class="hub-as-find">
+  <label class="field" for=${id}><span>${peopleOnly?subjectText("findPerson"):ra("find")}</span><input id=${id} type="search" class="hub-as-search" autocomplete="off" spellcheck=${false}
+   disabled=${disabled} value=${q} placeholder=${subjectText("query")} aria-describedby=${`${id}Note`} onInput=${e=>setQ(e.target.value)}/></label>
+  <p id=${`${id}Note`} class="note" role="status">${note}</p>
+  ${failed.length&&!busy?html`<button type="button" class="btn btn-sm" disabled=${disabled} onClick=${()=>setRetry(n=>n+1)}>${subjectText("retry")}</button>`:null}
+  ${hits.length?html`<ul class="hub-as-hits" aria-label=${ra("results")}>${hits.map(row=>{const on=has(row);return html`<li key=${row.kind+personKey(row.key)}><label class="hub-as-hit">
+    <input type="checkbox" checked=${on} disabled=${disabled||!on&&full} onChange=${()=>onToggle(row)}/>${who(row)}</label></li>`;})}</ul>`:null}
+ </div>`;
+}
+/** A person or AD group as the drawer lists it: the name, then the sign-in name or "AD group" with the group's path. */
+const who=row=>html`<span class="hub-as-name"><strong>${row.name}</strong>${row.kind==="group"?html`<small class="note">${subjectText("group")}</small>${groupPath(row.dn)?html`<small class="note hub-mb-path">${pathText(groupPath(row.dn))}</small>`:null}`:row.login?html`<small class="note">${row.login}</small>`:null}</span>`;
 export function AssignPanel({view,client,roleId:initialRole,assignment,checked,busy,failure,onReload,onCheck,onApply,onBack,onClose,onRemember}){
- const subjectId=assignment?.subject.kind==="person"?assignment.subject.person:assignment?.subject.group;
- const [roleId,setRoleId]=useState(assignment?.roleId||initialRole||(view.policy.roles.find(r=>r.kind==="member")||adminLast(view.policy.roles)[0])?.id),[kind,setKind]=useState(assignment?.subject.kind||"person"),[selected,setSelected]=useState(()=>assignment?[{kind:assignment.subject.kind,key:subjectId,name:assignment.subject.kind==="person"?personName(view,assignment.subject.person):groupName(assignment.subject.dn),dn:assignment.subject.dn}]:[]);
+ const subjectKey=assignment?.subject.kind==="person"?assignment.subject.person:assignment?.subject.group;
+ // Opened from a role, the role is known and named in the title; only the People tab's Assign asks for it.
+ const [roleId,setRoleId]=useState(assignment?.roleId||initialRole||(view.policy.roles.find(r=>r.kind==="member")||adminLast(view.policy.roles)[0])?.id);
+ const [selected,setSelected]=useState(()=>assignment?[{kind:assignment.subject.kind,key:subjectKey,name:assignment.subject.kind==="person"?personName(view,assignment.subject.person):groupName(assignment.subject.dn),dn:assignment.subject.dn}]:[]);
  const [whole,setWhole]=useState(assignment?.scope.kind==="hub"),[scope,setScope]=useState(assignment?.scope.kind==="group"?{key:assignment.scope.group,dn:assignment.scope.dn,name:groupName(assignment.scope.dn)}:null),[start,setStart]=useState(dateValue(assignment?.startsAt)),[end,setEnd]=useState(dateValue(assignment?.expiresAt)),[limit,setLimit]=useState(assignment?.maxFleets==null?"":String(assignment.maxFleets));
  const role=view.policy.roles.find(r=>r.id===roleId),adminRole=role.permissions.some(p=>management.includes(p)),teamRole=role.permissions.some(p=>p.startsWith("team.")),startsAt=start?new Date(start).getTime():0,expiresAt=end?new Date(end).getTime():null;
- const valid=selected.length>0&&selected.length<=50&&(!adminRole||selected.every(s=>s.kind==="person"))&&(!teamRole||adminRole||whole&&view.management.includes("hub.admin")||scope)&&Number.isFinite(startsAt)&&(expiresAt===null||Number.isFinite(expiresAt)&&expiresAt>startsAt)&&(limit===""||Number.isInteger(Number(limit))&&Number(limit)>=0&&Number(limit)<=8);
- const pick=row=>{if(assignment)setSelected([row]);else setSelected(old=>old.some(s=>s.kind===row.kind&&personKey(s.key)===personKey(row.key))?old:[...old,row]);if(row.kind==="person")onRemember(row);};
+ const canWhole=view.management.includes("hub.admin"),scoped=teamRole&&!adminRole;
+ const datesOk=Number.isFinite(startsAt)&&(expiresAt===null||Number.isFinite(expiresAt)&&expiresAt>startsAt),limitOk=limit===""||Number.isInteger(Number(limit))&&Number(limit)>=0&&Number(limit)<=8;
+ // The foot says what is still missing, first thing first; with nothing missing it counts the selection.
+ const missing=!selected.length?ra("needWho"):scoped&&!(whole&&canWhole)&&!scope?ra("needScope"):!datesOk?ra("badDates"):!limitOk?ra("badLimit"):"";
+ const valid=!missing&&selected.length<=50&&(!adminRole||selected.every(s=>s.kind==="person"));
+ const same=(a,b)=>a.kind===b.kind&&personKey(a.key)===personKey(b.key),has=row=>selected.some(s=>same(s,row));
+ const add=row=>{setSelected(old=>old.some(s=>same(s,row))||old.length>=50?old:[...old,row]);if(row.kind==="person")onRemember(row);};
+ const toggle=row=>{if(has(row))setSelected(old=>old.filter(s=>!same(s,row)));else add(row);};
+ const resolve=useMemo(()=>typeof client.roleResolve==="function"?async entries=>{const out=await client.roleResolve(entries);
+  return Array.isArray(out?.resolved)?{...out,resolved:out.resolved.map(row=>({...row,candidates:row.candidates.map(c=>({person:c.key,displayName:c.name,login:c.login}))}))}:out;}:undefined,[client]);
  const check=()=>{if(!valid||busy)return;const policy=copy(view.policy);
-  for(const subject of selected){const replacement={id:assignment?.id||`assignment:${crypto.randomUUID()}`,roleId,subject:subject.kind==="person"?{kind:"person",person:subject.key}:{kind:"group",group:subject.key,dn:subject.dn},scope:!teamRole||adminRole||whole?{kind:"hub"}:{kind:"group",group:scope.key,dn:scope.dn},startsAt,expiresAt,maxFleets:limit===""?null:Number(limit),assignedBy:assignment?.assignedBy||view.actor,assignedAt:assignment?.assignedAt||0};
+  for(const subject of selected){const replacement={id:assignment?.id||`assignment:${crypto.randomUUID()}`,roleId,subject:subject.kind==="person"?{kind:"person",person:subject.key}:{kind:"group",group:subject.key,dn:subject.dn},scope:!scoped||whole?{kind:"hub"}:{kind:"group",group:scope.key,dn:scope.dn},startsAt,expiresAt,maxFleets:limit===""?null:Number(limit),assignedBy:assignment?.assignedBy||view.actor,assignedAt:assignment?.assignedAt||0};
    if(assignment)policy.assignments=policy.assignments.map(row=>row.id===assignment.id?replacement:row);else policy.assignments.push(replacement);
   }onCheck(policy);
  };
- const actions=checked?html`<button type="button" class="btn" disabled=${busy} onClick=${onBack}>${hr("back")}</button><button type="button" class="btn btn-primary" disabled=${busy} onClick=${onApply}>${hr(busy?"saving":"apply")}</button>`:html`<button type="button" class="btn" disabled=${busy} onClick=${onClose}>${hr("cancel")}</button><button type="button" class="btn btn-primary" disabled=${busy||!valid} onClick=${check}>${hr("review")}</button>`;
- return html`<${Dialog} title=${checked?hr("review"):hr("assignNamed",roleName(role,view))} drawer=${true} wide=${true} cls="hub-role-panel" busy=${busy} onClose=${onClose} actions=${actions}>
+ const actions=checked?html`<button type="button" class="btn" disabled=${busy} onClick=${onBack}>${hr("back")}</button><button type="button" class="btn btn-primary" disabled=${busy} onClick=${onApply}>${hr(busy?"saving":"apply")}</button>`
+  :html`<span class=${`hub-as-summary${missing?" is-missing":""}`} role="status">${missing||ra("selected",selected.length)}</span><button type="button" class="btn" disabled=${busy} onClick=${onClose}>${hr("cancel")}</button><button type="button" class="btn btn-primary" disabled=${busy||!valid} onClick=${check}>${hr("review")}</button>`;
+ const title=checked?hr("review"):assignment?ra("editNamed",selected[0]?.name||"",roleName(role,view)):hr("assignNamed",roleName(role,view));
+ const radio=(on,disabled,onChange,label,help)=>html`<label class="hub-as-radio"><input type="radio" name="hubRoleScopeKind" checked=${on} disabled=${disabled} onChange=${onChange}/><span><strong>${label}</strong><small class="note">${help}</small></span></label>`;
+ return html`<${Dialog} title=${title} drawer=${true} wide=${true} cls="hub-role-panel hub-as" busy=${busy} onClose=${onClose} actions=${actions}>
   ${failure?html`<p class="err" role="alert">${failure}</p><button type="button" class="btn" disabled=${busy} onClick=${onReload}>${hr("reloadRoles")}</button>`:null}
-  ${checked?html`<${Review} view=${view} checked=${checked}/>`:html`<div class="hub-role-assignment">
-   <label class="field"><span>${hr("role")}</span><select value=${roleId} disabled=${busy} onChange=${e=>{setRoleId(e.target.value);setSelected([]);setKind("person");}}>${adminLast(view.policy.roles).map(r=>html`<option key=${r.id} value=${r.id}>${roleName(r,view)}</option>`)}</select></label>
-   ${adminRole?html`<div class="field" data-subject-fixed="person"><span>${hr("subject")}</span><strong>${hr("people")}</strong></div>`:html`<label class="field"><span>${hr("subject")}</span><select value=${kind} disabled=${busy} onChange=${e=>setKind(e.target.value)}><option value="person">${hr("people")}</option><option value="group">${hr("groups")}</option></select></label>`}
-   ${adminRole?html`<p class="s-info" data-assign-people-only>${t(role.kind==="admin"?"hubRoleAssign.adminPeopleOnly":"hubRoleAssign.rolePeopleOnly")}</p>`:kind==="group"?html`<p class="s-info">${hr("groupCost")}</p><${AdGroupsNote}/>`:null}
-   ${selected.length?html`<div class="hub-role-selected-box"><div class="chips hub-role-selected">${selected.map(s=>html`<span class="tag" key=${s.kind+personKey(s.key)} title=${s.dn||null}>${s.name}<button type="button" class="icon-btn" disabled=${busy} aria-label=${hr("removeSelection",s.name)} onClick=${()=>setSelected(old=>old.filter(row=>row!==s))}>×</button></span>`)}</div>${assignment&&selected[0]?.kind==="group"&&groupPath(selected[0].dn)?html`<small class="note hub-mb-path">${groupPath(selected[0].dn)}</small>`:null}</div>`:null}
-   <${RoleSearch} key=${kind} client=${client} kind=${kind} disabled=${busy||selected.length>=50} id="hubRoleSubject" onPick=${pick} multiple=${!assignment} room=${50-selected.length}
-    already=${row=>selected.some(s=>s.kind==="person"&&personKey(s.key)===personKey(row.person))}/>
-   ${teamRole&&!adminRole?html`<label class="field"><span>${hr("appliesTo")}</span><select value=${whole?"hub":"group"} disabled=${busy} onChange=${e=>setWhole(e.target.value==="hub")}><option value="group">${hr("scopeGroup")}</option><option value="hub" disabled=${!view.management.includes("hub.admin")}>${hr("wholeHub")}</option></select></label>${!whole?scope?html`<div class="s-row"><span><strong>${scope.name}</strong>${groupPath(scope.dn)?html` <small class="note hub-mb-path">${groupPath(scope.dn)}</small>`:null}</span><button type="button" class="btn btn-sm" disabled=${busy} onClick=${()=>setScope(null)}>${hr("changeSubject")}</button></div>`:html`<${RoleSearch} client=${client} kind="group" id="hubRoleScope" disabled=${busy} onPick=${setScope}/>`:null}`:null}
-   <details open=${!!assignment} class="hub-role-more"><summary>${hr("moreOptions")}</summary><div class="grid2"><label class="field"><span>${hr("start")}</span><input type="datetime-local" value=${start} disabled=${busy} onInput=${e=>setStart(e.target.value)}/></label><label class="field"><span>${hr("ends")}</span><input type="datetime-local" value=${end} disabled=${busy} onInput=${e=>setEnd(e.target.value)}/></label></div>
-   ${role.permissions.includes("pair_fleet")?html`<label class="field"><span>${hr("limitPeople")} · ${hr("quota")}${colon()}${role.defaultMaxFleets}</span><span class="hub-group-fleets"><input type="number" min="0" max="8" step="1" value=${limit} disabled=${busy} onInput=${e=>setLimit(e.target.value)}/></span></label>`:null}</details>
+  ${checked?html`<${Review} view=${view} checked=${checked}/>`:html`<div class="hub-role-assignment hub-as-body">
+   ${!initialRole&&!assignment?html`<label class="field"><span>${hr("role")}</span><select value=${roleId} disabled=${busy} onChange=${e=>{setRoleId(e.target.value);setSelected([]);}}>${adminLast(view.policy.roles).map(r=>html`<option key=${r.id} value=${r.id}>${roleName(r,view)}</option>`)}</select></label>`:null}
+   <section class="hub-as-step"><h3>${hr("subject")}</h3>
+    ${assignment?html`<div class="hub-as-fixed">${who({...selected[0],login:null})}</div>`:html`
+    ${adminRole?html`<p class="s-info" data-assign-people-only>${t(role.kind==="admin"?"hubRoleAssign.adminPeopleOnly":"hubRoleAssign.rolePeopleOnly")}</p>`:null}
+    <${WhoSearch} key=${adminRole?"people":"both"} client=${client} peopleOnly=${adminRole} disabled=${busy} full=${selected.length>=50} has=${has} onToggle=${toggle}/>
+    ${resolve?html`<${PeoplePaste} resolve=${resolve} view=${p=>({id:personKey(p.person),name:p.displayName||p.login||"",detail:p.login&&p.login!==p.displayName?p.login:""})} disabled=${busy} already=${row=>has({kind:"person",key:row.person})?pasteText("alreadyListed"):null}
+     onAdd=${rows=>{const fit=rows.slice(0,Math.max(0,50-selected.length));for(const row of fit)add({kind:"person",key:row.person,name:row.displayName,login:row.login});return {notAdded:rows.slice(fit.length).map(row=>({id:personKey(row.person),reason:pasteText("overLimit",50)}))};}}/>`:null}
+    ${selected.length?html`<div class="hub-as-picked"><h4 class="hub-as-count">${ra("selected",selected.length)}</h4><ul>${selected.map(s=>html`<li key=${s.kind+personKey(s.key)}>${who(s)}
+      <button type="button" class="hub-role-row-open hub-as-remove" disabled=${busy} aria-label=${hr("removeSelection",s.name)} onClick=${()=>setSelected(old=>old.filter(row=>!same(row,s)))}>${hr("remove")}</button></li>`)}</ul>
+     ${selected.some(s=>s.kind==="group")?html`<p class="note">${hr("groupCost")}</p><${AdGroupsNote}/>`:null}</div>`:null}`}
+   </section>
+   <section class="hub-as-step"><h3>${hr("appliesTo")}</h3>
+    ${scoped?html`<div class="hub-as-radios" role="radiogroup" aria-label=${hr("appliesTo")}>
+     ${radio(!whole,busy,()=>setWhole(false),hr("scopeGroup"),ra("scopeGroupHelp"))}
+     ${!whole?html`<div class="hub-as-scope">${scope?html`<span class="hub-as-name"><strong>${scope.name}</strong>${groupPath(scope.dn)?html`<small class="note hub-mb-path">${pathText(groupPath(scope.dn))}</small>`:null}</span><button type="button" class="btn btn-sm" disabled=${busy} onClick=${()=>setScope(null)}>${hr("changeSubject")}</button>`
+      :html`<${RoleSearch} client=${client} kind="group" id="hubRoleScope" disabled=${busy} onPick=${row=>setScope({key:row.key,dn:row.dn,name:row.name})}/>`}</div>`:null}
+     ${radio(whole,busy||!canWhole,()=>setWhole(true),hr("wholeHub"),ra(canWhole?"wholeHubHelp":"wholeHubAdminOnly"))}</div>`
+    :html`<p class="hub-as-static"><strong>${hr("wholeHub")}</strong><small class="note">${ra(adminRole?"adminScope":"noTeamScope")}</small></p>`}
+   </section>
+   <details open=${!!assignment} class="hub-role-more hub-as-more"><summary>${hr("moreOptions")}</summary><div class="grid2"><label class="field"><span>${hr("start")}</span><input type="datetime-local" value=${start} disabled=${busy} onInput=${e=>setStart(e.target.value)}/></label><label class="field"><span>${hr("ends")}</span><input type="datetime-local" value=${end} disabled=${busy} onInput=${e=>setEnd(e.target.value)}/></label></div>
+    ${role.permissions.includes("pair_fleet")?html`<label class="field hub-as-limit"><span>${hr("limitPeople")}</span><input type="number" class="hub-as-num" min="0" max="8" step="1" inputmode="numeric" value=${limit} placeholder=${String(role.defaultMaxFleets)} disabled=${busy} aria-describedby="hubRoleLimitNote" onInput=${e=>setLimit(e.target.value)}/></label><small class="note" id="hubRoleLimitNote">${ra("limitHint",role.defaultMaxFleets)}</small>`:null}</details>
   </div>`}</${Dialog}>`;
 }

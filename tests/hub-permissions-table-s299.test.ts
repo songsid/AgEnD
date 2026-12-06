@@ -240,7 +240,8 @@ describe("S-299 one allowed-list editor", () => {
   it("the AD-group line is on the allowed list, a role assignment for a group, a join code's group and AI apps' named list", async () => {
     const p = await editorPage(fake());
     expect(p.root.querySelector(".hub-groups-list [data-ad-groups-note]").textContent).toBe("Members of an AD group are managed in your organization’s directory, not here.");
-    expect(src("hub-role-forms.js")).toContain('kind==="group"?html`<p class="s-info">${hr("groupCost")}</p><${AdGroupsNote}/>`');
+    // M-4187 R4: the drawer shows it once a ticked AD group is in the selection.
+    expect(src("hub-role-forms.js")).toContain('selected.some(s=>s.kind==="group")?html`<p class="note">${hr("groupCost")}</p><${AdGroupsNote}/>`');
     expect(src("hub-enrolment-code.js")).toContain('${scope === "group" ? html`<${AdGroupsNote} />` : null}');
     expect(src("hub-ai-apps.js")).toMatch(/<\$\{SubjectPicker\}[^]*?\/><\$\{AdGroupsNote\}\/>`:null\}/);
     expect(typeof note.AdGroupsNote).toBe("function");
