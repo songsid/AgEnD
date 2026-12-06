@@ -351,6 +351,9 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
 /* An empty state inside a step (尚無加入碼) starts at the step's edge like the step's own words, not centred in the step. S-302: also
    when it sits in a slot inside the step (the join-code slot's 「No join codes」 is not the step body's own child). */
 .hub-admin-col .hub-step-body .empty { align-items: flex-start; text-align: start; padding: var(--s-2) 0; }
+/* M-3887 S2, desk: the three versions (current, available, recommended) on one row; a phone keeps the two-column grid. It sits
+   above the touch block below, which must come after every desk block (M-4129). */
+@media (min-width: 900px) and (pointer: fine), (min-width: 900px) and (pointer: none), (min-width: 900px) and (min-height: 501px), (min-width: 1024px) { .hub-self-update-versions { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 /* M-4129: a touch screen keeps the fingertip size on every admin button and field. A touch tablet (wider than a phone, taller
    than 500 px) matches the desk query above as well; this block comes after the desk blocks and wins there. A phone already
    has these sizes. */
@@ -402,3 +405,28 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
   .hub-perm-table tbody td { padding-top: 0; }
   .hub-person-perm-table tbody td:first-of-type { width: auto; padding-bottom: var(--s-1); border-bottom: 0; }   /* the stacked tag: no stray 7rem rule */
 }
+/* M-3887 S2: Overview → AgEnD on this Hub. */
+/* The surface and corners of Overview's own tiles (.hub-ov-card), so the section reads as one of them. */
+.hub-self-update-card { display: flex; flex-direction: column; gap: var(--s-2); background: var(--surface-2); border-radius: var(--r-md); }
+.hub-self-update-pause { margin-top: var(--s-3); display: flex; flex-direction: column; gap: var(--s-1); }
+.hub-self-update-pause-title { font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--text-2); }
+/* The page's own background on the tile surface (--inline-code is the tile's colour here, so it would not show). */
+.hub-self-update-help code { white-space: nowrap; font-family: var(--font-mono); background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-sm); padding: 0 0.3em; margin: 0; }
+/* Fill the width: Administration's text-wrap: pretty and CJK word-break: keep-all (both rules above) kept a long zh run
+   such as 「的人和已連接的」 whole and left a third of a 360 px line empty here. The command and the menu path stay nowrap. */
+.hub-admin-col .hub-self-update-card :is(p, .note) { text-wrap: wrap; word-break: normal; }
+.hub-self-update-card p, .hub-self-update-card ul { margin: 0; }
+.hub-self-update-pause-list { list-style: none; padding: 0; }
+.hub-self-update-mark { display: inline-flex; vertical-align: -2px; margin-inline-end: var(--s-1); }
+.hub-self-update-preflight.ok .hub-self-update-mark { color: var(--ok); }
+.hub-self-update-preflight.warn .hub-self-update-mark { color: var(--warn); }
+.hub-self-update-path { white-space: nowrap; }
+.hub-self-update-checked { flex-wrap: wrap; gap: var(--s-2); }
+.hub-self-update-actions { flex-wrap: wrap; gap: var(--s-2); }
+.hub-self-update .btn:not(.btn-primary) { border-color: var(--border-strong); }
+.hub-self-update-compact > summary { cursor: pointer; font-weight: var(--fw-semibold); list-style: none; display: flex; align-items: center; gap: var(--s-1); }
+.hub-self-update-compact > summary::-webkit-details-marker { display: none; }
+/* The app's chevron (points down): turned to point right while folded. */
+.hub-self-update-chevron { display: inline-flex; color: var(--text-3); transform: rotate(-90deg); transition: transform .15s; }
+.hub-self-update-compact[open] .hub-self-update-chevron { transform: none; }
+.hub-self-update-compact[open] > summary { margin-bottom: var(--s-2); }

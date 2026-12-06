@@ -307,7 +307,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     if (r.status === 401 && mine === generation) { retireReads(); csrf = null; codeNotices = false; roomsLive = false; teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
     if (!r.ok) return { ok: false, status: r.status, code: (json && typeof json.code === "string" && json.code) || "failed", retryAfter: Number(r.headers.get("Retry-After")) || 0,
       ...(method === "POST" && path === "/hub/v1/admin/enrolment-codes" && r.status === 429 && json?.code === "backpressure"
-        && ["live-code-limit", "hourly-code-limit"].includes(json.reason) ? { reason: json.reason } : {}), ...roomRefusal(json) };
+        && ["live-code-limit", "hourly-code-limit"].includes(json.reason) ? { reason: json.reason } : {}), ...roomRefusal(json), ...hubUpdateRefusal(method, path, json) };
     return { ok: true, ...(json && typeof json === "object" ? json : {}) };
   }
   const id = (v) => encodeURIComponent(String(v));
@@ -318,6 +318,10 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
   };
   // Track U2: a refused room write says what the person is told — 409 people-limit the room's would-be head count (the
   // deduplicated union, the creator and current members included) and the limit; 503 group-unavailable which group.
+  // M-3887 S2 (Fable #4867 F1): a refused hub-update answer keeps the card's reason and pre-flight, so the page can say which.
+  const hubUpdateRefusal = (method, path, json) => method !== "POST" || path !== "/hub/v1/admin/hub-update/answer" || !json || typeof json !== "object" ? {}
+    : { ...(["pinned", "nothing_offered", "not_installable"].includes(json.error) ? { error: json.error } : {}),
+      ...(json.code === "preflight" && json.preflight && typeof json.preflight === "object" ? { preflight: json.preflight } : {}) };
   const roomRefusal = (json) => json?.code === "people-limit" && Number.isSafeInteger(json.people)
     ? { people: json.people, limit: Number.isSafeInteger(json.limit) ? json.limit : 100 }
     : json?.code === "group-unavailable" && typeof json.group === "string" ? { group: json.group }
@@ -730,6 +734,12 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     commitHubName(ref) { return call("POST", "/hub/v1/admin/hub/name/commit", { ref }); },
     /** This client has the This Hub calls (a cached older client does not: the card is then left out). */
     thisHubV1: true,
+    // M-3887 S2: AgEnD on this Hub — the Hub host's own update card (read, check, answer; only the configured administrator presses).
+    hubUpdate() { return call("GET", "/hub/v1/admin/hub-update"); },
+    checkHubUpdate() { return call("POST", "/hub/v1/admin/hub-update/check", {}); },
+    answerHubUpdate(body) { return call("POST", "/hub/v1/admin/hub-update/answer", body); },
+    /** This client has the hub-update calls (an older cached client does not: the card is then left out). */
+    hubSelfUpdateV1: true,
     /** Paired with directory-editor-v1 and the current read DTO; cached clients cannot offer the editor. */
     directoryEditorV1: true,
     directorySettings(signal) { return call("GET", "/hub/v1/admin/hub/directory", undefined, signal); },
