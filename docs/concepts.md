@@ -235,6 +235,23 @@ the General topic (approved by the user 2026-11-04).
 - Code: `src/config-validator.ts:385-393` (empty `allowed_users` grants nobody).
 - Refs: —
 
+## Hub administrator and Manage joining
+
+A Hub administrator manages that Hub's roles and settings in **Administration**.
+This authority is specific to the Hub. **Manage joining** (`join.manage`) lets a
+role holder manage Fleet invitations and join codes. Editing the **Allowed
+list** requires the Hub administrator permission.
+
+- Code: `src/hub/roles/authority.ts`, `src/ui/hub-roles-strings.js`.
+
+## Hub room asker identity
+
+A Hub question can carry a verified asker identity scoped to that room and
+question, when both ends support it. It identifies who asked and grants no Fleet
+administrator or local go-ahead authority.
+
+- Code: `src/hub/room-asker-identity.ts`, `src/hub/member/room-asker-store.ts`.
+
 ## guest (web)
 
 A person who is not a fleet admin, signed in on the dashboard with a guest
