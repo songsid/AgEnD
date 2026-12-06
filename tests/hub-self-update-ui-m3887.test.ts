@@ -245,12 +245,13 @@ it.each([
 });
 
 it.each([
-  ["en", [0, 1, 2, 3, 4, 5, 6], "00:00", "Every day 00:00–End of day"], ["zh-TW", [0, 1, 2, 3, 4, 5, 6], "00:00", "每天 00:00–一天結束"],
-  ["en", [6, 0], "18:00", "Sat, Sun 18:00–End of day"], ["zh-TW", [1, 2, 3, 4, 5], "22:00", "週一至週五 22:00–一天結束"],
-])("%s: a window ending 23:59 reads as the end of the day (M-4196): %j from %s → %s", async (language, days, from, line) => {
+  ["en", [0, 1, 2, 3, 4, 5, 6], "00:00", "Every day 00:00–End of day"], ["zh-TW", [0, 1, 2, 3, 4, 5, 6], "00:00", "每天 00:00 到一天結束"],
+  ["en", [6, 0], "18:00", "Sat, Sun 18:00–End of day"], ["zh-TW", [1, 2, 3, 4, 5], "22:00", "週一至週五 22:00 到一天結束"],
+])("%s: a window ending 23:59 reads as the end of the day (M-4196; zh-TW joins words with 到, Lumen #4888 note 1): %j from %s → %s", async (language, days, from, line) => {
   const p = page({ storage: { agend_lang: language } }); pages.push(p); words.setLang(language, { store: false });
   expect(ui.pauseLine({ days, from, to: "23:59" })).toBe(line);
   expect(ui.pauseLine({ days, from: "23:59", to: "06:00" })).not.toContain(language === "en" ? "End of day" : "一天結束");   // only an end
+  expect(ui.pauseLine({ days, from, to: "18:30" })).toMatch(new RegExp(`${from}–18:30$`));                                   // numeric ends keep the dash
 });
 
 it.each([
