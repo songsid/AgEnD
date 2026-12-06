@@ -10,7 +10,7 @@ import { confirmDialog } from "./ui-confirm.js";
 import { Dialog } from "./ui-dialog.js";
 import { toast } from "./ui-toast.js";
 import { Icon } from "./ui-icons.js";
-import { dateTimeText } from "./clock-text.js";
+import { dateTimeText, zoneWallClock } from "./clock-text.js";
 
 register("updatecard", {
   en: {
@@ -404,15 +404,6 @@ const WEEK = 7 * 24 * 60 * 60_000;
  */
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const hhmm = (v) => { const m = HHMM.exec(String(v)); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
-const WEEKDAY = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-function wallClock(ms, timeZone) {
-  try {
-    const parts = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ms));
-    const get = (t) => parts.find((p) => p.type === t)?.value;
-    const day = WEEKDAY[get("weekday")], h = Number(get("hour")), m = Number(get("minute"));
-    return day === undefined || !Number.isFinite(h) || !Number.isFinite(m) ? null : { day, min: (h % 24) * 60 + m };
-  } catch { return null; }
-}
 /** A sentence with its time kept on one line (a phone wrapped 「12月7 / 日週一 07:00」 mid-date). */
 const atSlot = (text, when) => { const [before, after = ""] = String(text).split("\u0001"); return html`${before}<span class="uc-when">${when}</span>${after}`; };
 /** The ask-again line: with the window's end (kept on one line) when it has one, else the line without it. */
@@ -426,18 +417,20 @@ export function pauseOutlook(at, plan) {
     return from === null || end === null || from === end || !Array.isArray(w.days) ? null : { days: w.days, from, to: end === 23 * 60 + 59 ? 24 * 60 : end };
   }).filter(Boolean);
   const held = (day, min) => windows.some((w) => w.days.includes(day) && (w.from < w.to ? min >= w.from && min < w.to : min >= w.from || min < w.to));
-  const start = wallClock(at, plan.timeZone);
+  const start = zoneWallClock(at, plan.timeZone);
   if (!start || !held(start.day, start.min)) return null;
   const hours = Number.isInteger(plan.maxIdleWait) && plan.maxIdleWait >= 1 && plan.maxIdleWait <= 168 ? plan.maxIdleWait : 24;
   const base = at - (at % 60_000);
-  for (let k = 1; k < hours * 60; k++) {
+  // Minutes are counted from `at` on the wall clock; a minute found free is read again in the zone (Fable #4889: a DST
+  // change inside the window moves the wall clock by an hour), and the walk goes on if that real minute is still held.
+  const free = (k) => {
     const t = start.min + k;
-    if (!held((start.day + Math.floor(t / 1440)) % 7, t % 1440)) return { kind: "after", at: base + k * 60_000 };
-  }
-  for (let k = hours * 60; k <= 8 * 24 * 60; k++) {
-    const t = start.min + k;
-    if (!held((start.day + Math.floor(t / 1440)) % 7, t % 1440)) return { kind: "ask", hours, ends: base + k * 60_000 };
-  }
+    if (held((start.day + Math.floor(t / 1440)) % 7, t % 1440)) return false;
+    const real = zoneWallClock(base + k * 60_000, plan.timeZone);
+    return !real || !held(real.day, real.min);
+  };
+  for (let k = 1; k < hours * 60; k++) if (free(k)) return { kind: "after", at: base + k * 60_000 };
+  for (let k = hours * 60; k <= 8 * 24 * 60; k++) if (free(k)) return { kind: "ask", hours, ends: base + k * 60_000 };
   return { kind: "ask", hours, ends: null };
 }
 /** Pick a time: tonight, tomorrow morning, or another time in the next 7 days. Resolves to ms epoch or null.

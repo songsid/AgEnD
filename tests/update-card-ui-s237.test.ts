@@ -724,6 +724,13 @@ describe("M-4194: Pick a time says when a time inside a \"Don't update during\" 
     expect(uc.pauseOutlook(at, { pause: NIGHTS, maxIdleWait: 24, timeZone: "Europe/London" })).toBeNull();   // 15:00 there
   });
 
+  it("a DST change inside the window: the start is the real first free minute (Fable #4889)", () => {
+    // New York leaves DST on Sun 2026-11-01 at 02:00 EDT → 01:00 EST. A 00:00–02:00 window entered at 00:30 EDT (04:30 UTC)
+    // lets go at 02:00 EST (07:00 UTC), not at the first wall-clock count of 02:00 (06:00 UTC, which is 01:00 EST: still held).
+    const at = Date.UTC(2026, 10, 1, 4, 30);
+    expect(uc.pauseOutlook(at, { pause: [{ days: [0], from: "00:00", to: "02:00" }], maxIdleWait: 24, timeZone: "America/New_York" })).toEqual({ kind: "after", at: Date.UTC(2026, 10, 1, 7, 0) });
+  });
+
   it("a window longer than the longest wait for idle asks again; nothing to go by says nothing", () => {
     const at = Date.UTC(2026, 11, 7, 14, 0);                                            // 22:00 in Taipei: 8 hours of window
     const ends = Date.UTC(2026, 11, 7, 22, 0);                                          // 06:00 in Taipei
