@@ -67,7 +67,11 @@ async function world() {
   const sender = new HubMemberAgentPictures({ current: () => true, reduce: reduceInProcess,
     exposures: () => [{ id: notes, agent: "notes" }, { id: plan, agent: "plan" }], sources: (agent) => sources.get(agent) ?? { disc: null, portrait: null } });
   const look = async (id: string) => (await r!.call(a, "GET", `/hub/v1/rooms/${roomId}`)).json.members.find((m: any) => m.id === id).look;
-  const mine = async () => (await r!.call(admin, "GET", "/hub/v1/me/agents")).json.fleets.find((f: any) => f.id === fleetId).picturesTooLarge ?? null;
+  const mine = () => {
+    const rows = r!.db.prepare("SELECT exposure_id, too_large FROM hub_agent_pictures WHERE exposure_id IN (?,?) AND too_large <> ''")
+      .all(notes, plan) as { exposure_id: string; too_large: string }[];
+    return rows.length ? Object.fromEntries(rows.map(row => [row.exposure_id, row.too_large.split(",")])) : null;
+  };
   const served = async (id: string, slot: string) => { const res = await fetch(`${r!.base}/hub/v1/rooms/${roomId}/agents/${id}/picture/${slot}`, { headers: { Cookie: a.cookie } });
     return { status: res.status, type: res.headers.get("content-type"), bytes: Buffer.from(await res.arrayBuffer()) }; };
   const source = (key: string, bytes: Buffer) => ({ key, load: () => ({ bytes }) });

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import yaml from "js-yaml";
 import { createHubInitializer } from "../../src/hub/init/initializer.js";
 import { hubIdentityProvider } from "../../src/hub/init/identity.js";
+import { FEATURES } from "./hub-owner-manage-world.js";
 import { createHubServerFactory } from "../../src/hub/compose/server.js";
 import { createHubHttp, HUB_HTTP_MIGRATIONS } from "../../src/hub/http/compose.js";
 import { hubTxDatabase } from "../../src/hub/db.js";
@@ -107,17 +108,21 @@ export async function hubPreviewRig(opts: { preview?: boolean; start?: boolean }
       const claimed = await pairing.claim({ pairingId: pending.pairingId, fleetId: pending.fleetId, claimSecret: pending.claimSecret });
       if (claimed.status !== "approved") throw Error("paired fixture fleet not approved");
       const binding = await pairing.connect(claimed.credential), fleetId = binding.fleetId, ownerKey = binding.owner;
-      const link: HubLinkContext = { fleetId, owner: ownerKey, linkEpoch: binding.linkEpoch, features: new Set(["welcome-caps-v1", "attachments-v1"]),
+      const link: HubLinkContext = { fleetId, owner: ownerKey, linkEpoch: binding.linkEpoch, features: new Set([...FEATURES, "attachments-v1"]),
         current: () => alive && pairing.bindingCurrent(fleetId, binding.generation, binding.revocationVersion) };
       const frame = <T extends string, P>(type: T, payload: P) => ({ v: 1 as const, type, requestId: randomUUID(), linkEpoch: link.linkEpoch, payload });
       const exposureId = randomUUID();
       await http.receive(frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId, owner: ownerKey, displayName: "Atlas", revision: 1,
         state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }) as HubMemberFrame & { type: "exposure.snapshot" }, link);
-      const grant = (await call(owner, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: "asker", days: 7 })).json.grant;
+      const out = (await http.owner({ op: "grant", operationId: randomUUID(), input: { exposureId, exposureRevision: 1,
+        login: "asker", subject: { kind: "person", person: people.get("asker")!.person.key }, days: 7 } }, link)).result;
+      if (!out.ok || out.op !== "grant") throw Error("Fixture grant failed");
+      const grant = { id: out.value.grantId, revision: out.value.revision };
+      const revokeGrant = async () => (await http.owner({ op: "revoke", operationId: randomUUID(), input: { grantId: grant.id, revision: grant.revision } }, link)).result;
       const room = (await call(asker, "POST", "/hub/v1/rooms", { exposureId, grantId: grant.id })).json.room;
       const upload = await call(asker, "POST", `/hub/v1/rooms/${room.id}/files`, Buffer.from(html), { "X-File-Name": "preview.html" });
       if (upload.status !== 200) throw Error(`HTML upload failed: ${upload.status} ${upload.text}`);
-      return { owner, asker, other, grant, room, file: upload.json.file, link };
+      return { owner, asker, other, grant, revokeGrant, room, file: upload.json.file, link };
     };
     return { home, config, factory, service, webOrigin, previewOrigin, webPort, previewPort, memberPort, certs, call, signIn, htmlWorld, people, webRequests,
       certificate: () => certificate, fence: () => { alive = false; service?.fence(); },

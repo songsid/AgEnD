@@ -30,7 +30,7 @@ async function oneToOne(features: string[], directoryName?: string, suppliedName
   const exposure: HubExposure = { id: randomUUID(), fleetId, owner, displayName: "Desk", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) };
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [exposure] }, link) as never, link);
   const o = await r.signIn("owner"), a = await r.signIn("asker");
-  const grant = await r.call(o, "POST", "/hub/v1/grants", { exposureId: exposure.id, exposureRevision: 1, login: "asker", days: 7 });
+  const grant = await r.fixtureGrant(o, { exposureId: exposure.id, exposureRevision: 1, login: "asker", days: 7 });
   if (directoryName) r.db.prepare("UPDATE hub_people SET display_name=? WHERE person=?").run(directoryName, personKeyString(asker));
   const room = (await r.call(a, "POST", "/hub/v1/rooms", { exposureId: exposure.id, grantId: grant.json.grant.id })).json.room.id as string;
   const asked = await r.call(a, "POST", `/hub/v1/rooms/${room}/messages`, { idempotencyKey: randomUUID(), text: "Which report is mine?", ...(suppliedName ? { askerName: suppliedName } : {}) });

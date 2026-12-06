@@ -9,7 +9,7 @@
  */
 import { afterEach, expect, it, vi } from "vitest";
 import Database from "better-sqlite3";
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createHash, createPrivateKey, createPublicKey, randomBytes, randomUUID } from "node:crypto";
@@ -23,6 +23,9 @@ import { beginHubPairing, claimHubPairing } from "../src/hub/pairing-client.js";
 import { HubMemberClient, type HubMemberLink } from "../src/hub/client.js";
 import { readPrivateFile } from "../src/hub/private-files.js";
 import { signAsker, verifyAsker, personKeyString } from "../src/hub/identity.js";
+import { HubCore } from "../src/hub/http/core.js";
+import { HubSessions } from "../src/hub/sessions.js";
+import { HubCatalogService } from "../src/hub/catalog.js";
 import { createHubHttp, HUB_HTTP_MIGRATIONS } from "../src/hub/http/compose.js";
 import type { HubAuditRecord, HubDirectory, HubQuestion, HubTx, PersonKey } from "../src/hub/types.js";
 
@@ -80,9 +83,13 @@ it.each([-300,0,300])("pairs, publishes, grants, asks, leases and answers end to
   let enabled = true, server!: HubServer;
   const pairing = new HubPairingService({ store, directory, enabled: () => enabled, fenceFleet: (id, reason) => server?.fenceFleet(id, reason),
     identity: { hubId: identity.hubId, memberOrigin, webOrigin, spkiSha256: identity.spkiSha256, issuerPublicKey: identity.issuerPublicKey } });
-  const http = createHubHttp({ uow, audit, directory, pairing, store, content, now:()=>Date.now()+hubSkew, current: () => ({ serverEnabled: () => enabled, memberEnabled: () => false, epoch: () => 0 }), transport: () => (enabled ? server : null),
+  const deps: Parameters<typeof createHubHttp>[0] = { uow, audit, directory, pairing, store, content, now:()=>Date.now()+hubSkew, current: () => ({ serverEnabled: () => enabled, memberEnabled: () => false, epoch: () => 0 }), transport: () => (enabled ? server : null),
     config: Object.freeze({ hubId: identity.hubId, name: "Team Hub", memberOrigin, webOrigin, administrator: people.get("admin")! }),
-    issuer: { keyId: identity.issuerKeyId, sign: (e) => signAsker(e, issuerKey) } }, sql);
+    issuer: { keyId: identity.issuerKeyId, sign: (e) => signAsker(e, issuerKey) } };
+  const http = createHubHttp(deps, sql);
+  const setupCore = new HubCore(deps, sql);
+  const setupSessions = new HubSessions(setupCore);
+  const setupCatalog = new HubCatalogService(setupCore);
   server = new HubServer({ home: root, hubId: identity.hubId, memberOrigin, listen: { host: "127.0.0.1", port }, pairing,
     current: () => enabled, hold: () => {}, receive: async(frame, link) => {
       const result=await http.receive(frame,link);
@@ -104,10 +111,11 @@ it.each([-300,0,300])("pairs, publishes, grants, asks, leases and answers end to
     const r = await fetch(`${base}/hub/v1/session`, { method: "POST", headers: { "Content-Type": "application/json", Origin: webOrigin }, body: JSON.stringify({ login, password: `pw-${login}` }) });
     expect(r.status).toBe(200);
     const csrf = ((await r.json()) as { csrf: string }).csrf, cookie = (r.headers.get("set-cookie") ?? "").split(";")[0]!;
-    return async (method: string, path: string, body?: unknown) => {
+    const call = async (method: string, path: string, body?: unknown) => {
       const res = await fetch(`${base}${path}`, { method, headers: { Origin: webOrigin, Cookie: cookie, "X-AgEnD-Hub-CSRF": csrf, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
       return { status: res.status, json: await res.json() as any };
     };
+    return Object.assign(call, { cookie });
   };
   const admin = await browser("admin"), olivia = await browser("olivia"), alex = await browser("alex");
 
@@ -158,11 +166,11 @@ it.each([-300,0,300])("pairs, publishes, grants, asks, leases and answers end to
 
   // The owner sees her exposure (mirrored from the snapshot) and grants the asker on its exact revision.
   await vi.waitFor(async () => expect((await olivia("GET", "/hub/v1/exposures")).json.mine).toHaveLength(1));
-  const g = await olivia("POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: "alex", days: 1 });
-  expect(g.status).toBe(200);
+  const ownerSession = setupSessions.context({ headers: { cookie: olivia.cookie } } as IncomingMessage);
+  const grant = await setupCatalog.grant(ownerSession, { exposureId, exposureRevision: 1, login: "alex", days: 1 });
   const cat = await alex("GET", "/hub/v1/exposures");
   expect(cat.json.askable.map((x: any) => x.exposure.displayName)).toEqual(["Sales numbers"]);
-  const room = await alex("POST", "/hub/v1/rooms", { exposureId, grantId: g.json.grant.id });
+  const room = await alex("POST", "/hub/v1/rooms", { exposureId, grantId: grant.id });
   const ask = await alex("POST", `/hub/v1/rooms/${room.json.room.id}/messages`, { idempotencyKey: randomUUID(), text: "What were Q3 sales?" });
   expect(ask.json.receipt.stage).toBe("queued");
 

@@ -119,7 +119,11 @@ async function world(o: { hubCharacters?: boolean } = {}) {
     exposures: () => [{ id: notes, agent: "notes" }, { id: plan, agent: "plan" }], sources: (agent) => sources.get(agent) ?? { disc: null, portrait: null } });
   const office = async (id: string) => (await r!.call(a, "GET", `/hub/v1/rooms/${roomId}/office/state`)).json.instances.find((i: any) => i.name === id);
   const member = async (id: string) => (await r!.call(a, "GET", `/hub/v1/rooms/${roomId}`)).json.members.find((m: any) => m.id === id);
-  const mine = async () => (await r!.call(admin, "GET", "/hub/v1/me/agents")).json.fleets.find((f: any) => f.id === fleetId).picturesTooLarge ?? null;
+  const mine = () => {
+    const rows = r!.db.prepare("SELECT exposure_id, too_large FROM hub_agent_pictures WHERE exposure_id IN (?,?) AND too_large <> ''")
+      .all(notes, plan) as { exposure_id: string; too_large: string }[];
+    return rows.length ? Object.fromEntries(rows.map(row => [row.exposure_id, row.too_large.split(",")])) : null;
+  };
   const served = async (who: { cookie: string }, id: string, pose: string) => { const res = await fetch(`${r!.base}/hub/v1/rooms/${roomId}/agents/${id}/character/${pose}`, { headers: { Cookie: who.cookie } });
     return { status: res.status, type: res.headers.get("content-type"), bytes: Buffer.from(await res.arrayBuffer()) }; };
   const character = (key: string, set: Record<string, unknown> = OWN_SET, pictures = new Map([["chars.png", sheet(3, 2) as Uint8Array]])) =>

@@ -227,11 +227,12 @@ describe("M-3533 R2b: agent pictures on the Hub", () => {
     await expect(r!.http.receive(r!.frame("agent.pictures", { revision: "7".repeat(64), agents: [] }, old) as never, old)).rejects.toMatchObject({ code: "incompatible" });
   });
 
-  it("too large: only the owner's own view says which picture; members see the agent as before", async () => {
+  it("too large: records omitted pictures internally; room members see the agent as before", async () => {
     const w = await world();
     await w.send("agent.pictures", { revision: "8".repeat(64), agents: [{ exposureId: w.notes, disc: null, portrait: null, tooLarge: ["disc", "portrait"] }] });
-    const mine = await r!.call(w.admin, "GET", "/hub/v1/me/agents");
-    expect(mine.json.fleets.find((f: any) => f.id === w.fleetId).picturesTooLarge).toEqual({ [w.notes]: ["disc", "portrait"] });
+    expect(r!.db.prepare("SELECT too_large FROM hub_agent_pictures WHERE exposure_id=?").get(w.notes))
+      .toEqual({ too_large: "disc,portrait" });
+    expect((await r!.call(w.admin, "GET", "/hub/v1/me/agents")).status).toBe(404);
     expect((await w.member(w.notes)).look).toBeUndefined();
     expect(JSON.stringify((await r!.call(w.a, "GET", `/hub/v1/rooms/${w.roomId}`)).json)).not.toContain("tooLarge");
   });

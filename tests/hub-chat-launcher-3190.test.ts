@@ -102,7 +102,7 @@ it.each(["en", "zh-TW"])("the hidden assistant alone leaves the phone launcher a
     expect(pg.root.querySelector('[data-launch="removed"]')?.textContent).toContain(lang === "en" ? "New chat" : "新聊天");
     expect(rows(pg)).toHaveLength(1);
     const removed = pg.root.querySelector('[data-launch="removed"]')!;
-    expect(removed.querySelector(".hub-launch-share")?.getAttribute("href")).toBe("/ui/hub/exposures");
+    expect(removed.querySelector(".hub-launch-share")).toBeNull();
     const create = removed.querySelector("button")!;
     expect(create.textContent).toBe(i18n.t("hubChat.launchNewRoom"));
     fire(create, "click");
@@ -111,14 +111,14 @@ it.each(["en", "zh-TW"])("the hidden assistant alone leaves the phone launcher a
   } finally { restore(); }
 });
 
-it("retains Share without offering room creation to a non-creator after removal", async () => {
+it("keeps New chat open without offering actions the person cannot take", async () => {
   const { pg, restore } = await hubAt("/ui/hub", { canCreateRooms: false,
     list: rooms => rooms.filter(r => r.assistant).map(r => ({ ...r, hiddenFromList: true })),
   });
   try {
     await until(() => pg.root.querySelector('[data-launch="removed"]'));
     const removed = pg.root.querySelector('[data-launch="removed"]')!;
-    expect(removed.querySelector(".hub-launch-share")?.getAttribute("href")).toBe("/ui/hub/exposures");
+    expect(removed.querySelector(".hub-launch-share")).toBeNull();
     expect(removed.querySelector("button")).toBeNull();
   } finally { restore(); }
 });
@@ -348,7 +348,7 @@ describe("M-3567: useRead — the newest read wins", () => {
 // action (the room list); without rooms the hint says the agent's owner grants access. Sharing one's own agent is secondary.
 describe("M-4052: New chat with nothing shared to ask", () => {
   const none = (pg: AppPage) => pg.root.querySelector('[data-launch="none-shared"]') as any;
-  it.each(["en", "zh-TW"] as const)("in rooms: View my rooms is the main action and opens the room list; Share is a quiet link (%s)", async (lang) => {
+  it.each(["en", "zh-TW"] as const)("in rooms: View my rooms is the main action and opens the room list (%s)", async (lang) => {
     i18n.setLang(lang, { store: false });
     const { pg, writes, restore } = await hubAt("/ui/hub?view=new");
     try {
@@ -358,20 +358,19 @@ describe("M-4052: New chat with nothing shared to ask", () => {
       expect(primary).toHaveLength(1);
       expect(primary[0].getAttribute("data-launch")).toBe("my-rooms"); expect(primary[0].getAttribute("href")).toBe("/ui/hub");
       expect(primary[0].textContent).toBe(i18n.t("hubChat.launchMyRooms"));
-      const share = none(pg).querySelector(".hub-launch-share");
-      expect(share.classList.contains("btn-ghost")).toBe(true); expect(share.classList.contains("btn-primary")).toBe(false);
+      expect(none(pg).querySelector(".hub-launch-share")).toBeNull();
       fire(primary[0], "click"); await settle(10);
       expect(writes.at(-1)).toEqual(["pushState", "/ui/hub"]);
     } finally { restore(); }
   });
 
-  it("without rooms: the hint says the agent's owner gives access; no View my rooms", async () => {
+  it("without rooms: the hint explains how the agent's owner can allow questions; no View my rooms", async () => {
     const { pg, restore } = await hubAt("/ui/hub?view=new", { list: (rooms) => rooms.filter((r: any) => r.kind !== "group") });
     try {
       await until(() => none(pg));
-      expect(none(pg).querySelector("p").textContent).toBe("Ask the agent's owner to give you access in My agents.");
+      expect(none(pg).querySelector("p").textContent).toBe("Ask the agent's owner to allow you to ask it. They do this in their Fleet's Settings\u00a0→\u00a0Hub.");
       expect(none(pg).querySelector('[data-launch="my-rooms"]')).toBeNull();
-      expect(none(pg).querySelector(".hub-launch-share").classList.contains("btn-primary")).toBe(false);
+      expect(none(pg).querySelector(".hub-launch-share")).toBeNull();
     } finally { restore(); }
   });
 });

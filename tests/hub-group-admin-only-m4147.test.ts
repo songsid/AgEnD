@@ -6,6 +6,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { FEATURES } from "./helpers/hub-owner-manage-world.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { personKeyString } from "../src/hub/identity.js";
 import { HubCore } from "../src/hub/http/core.js";
@@ -91,27 +92,36 @@ describe("\"Allow access to <agent>\": an AD-group grant is a Hub admin's", () =
       audit: { appendInTransaction() {} } as never, current: () => true, now: () => at });
     (r.httpDeps as any).grantDirectory = { policy: () => policy, binding: () => ({ kind: "ready" }) };
     const browser = await r.signIn("olivia"), asker = await r.signIn("alex");
-    const exposureId = randomUUID(), link = r.link(randomUUID(), owner);
+    const exposureId = randomUUID(), fleetId = randomUUID(), link = r.link(fleetId, owner, 1, FEATURES);
+    r.store.mutate({ requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture", result: "completed", at }, state => {
+      state.fleets.push({ id: fleetId, owner, generation: 1, status: "active", credentialHash: "a".repeat(64) });
+    });
     await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId: link.fleetId, owner,
       displayName: "Shared agent", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
-    const groupGrant = () => r.call(browser, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, days: 90, subject: { kind: "group", group, dn } });
-    const search = (kind: "person" | "group") => r.call(browser, "POST", `/hub/v1/exposures/${exposureId}/grant-subjects/search`, { exposureRevision: 1, kind, q: "En" });
+    const call = async (op: string, input: unknown, operationId?: string) =>
+      (await r.http.owner({ op, input, ...(operationId ? { operationId } : {}) } as never, link)).result;
+    const groupInput = { exposureId, exposureRevision: 1, days: 90, subject: { kind: "group", group, dn } };
+    const groupGrant = () => call("grant", groupInput, randomUUID());
+    const search = (kind: "person" | "group") => call("search", { exposureId, exposureRevision: 1, kind, q: "En" });
+    const preview = () => call("grant-preview", groupInput);
     const grants = () => (r.db.prepare("SELECT COUNT(*) n FROM hub_grants").get() as { n: number }).n;
-    return { r, owner, recipient, group, dn, browser, asker, exposureId, groupGrant, search, grants };
+    return { r, owner, recipient, group, dn, browser, asker, exposureId, call, groupGrant, search, preview, grants };
   }
 
   it("an owner who is not a Hub admin: a group grant is refused and group search answers unsupported; a person grant works", async () => {
     const w = await world();
     const out = await w.groupGrant();
-    expect(out.status).toBe(403); expect(w.grants()).toBe(0);
+    expect(out).toMatchObject({ ok: false, code: "denied" }); expect(w.grants()).toBe(0);
     expect((w.r.directory as any).resolvePolicyGroup).not.toHaveBeenCalled();
     const found = await w.search("group");
-    expect(found.status).toBe(200); expect(found.json).toEqual({ ok: false, reason: "unsupported" });
+    expect(found).toMatchObject({ ok: true, value: { ok: false, reason: "unsupported" } });
     expect((w.r.directory as any).searchPolicyGroups).not.toHaveBeenCalled();
-    const preview = await w.r.call(w.browser, "POST", "/hub/v1/grants/preview", { exposureId: w.exposureId, exposureRevision: 1, days: 90, subject: { kind: "group", group: w.group, dn: w.dn } });
-    expect(preview.status).toBe(403); expect(preview.text).not.toContain("Alex");   // who a group would let in is a Hub admin's read too
-    expect((await w.search("person")).json.ok).toBe(true);
-    expect((await w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 7 })).status).toBe(200);
+    const preview = await w.preview();
+    expect(preview).toMatchObject({ ok: false, code: "denied" });
+    expect(JSON.stringify(preview)).not.toContain("Alex");
+    expect(await w.search("person")).toMatchObject({ ok: true, value: { ok: true } });
+    expect(await w.call("grant", { exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 7,
+      subject: { kind: "person", person: w.recipient } }, randomUUID())).toMatchObject({ ok: true });
   });
 
   it("a group grant made while the owner was a Hub admin keeps applying, stays listed, and its owner can still revoke it", async () => {
@@ -120,14 +130,16 @@ describe("\"Allow access to <agent>\": an AD-group grant is a Hub admin's", () =
     const spy = vi.spyOn(HubCore.prototype, "management").mockImplementation(async function (this: HubCore, _ctx, permission) {
       return { actor: {} as never, assertCurrent: () => {} } as never;
     });
-    const made = await w.groupGrant(); expect(made.status).toBe(200);
+    const made = await w.groupGrant();
     spy.mockRestore(); expect(HubCore.prototype.management).toBe(real);
-    expect((await w.groupGrant()).status).toBe(403);                       // no longer an admin: a new one is refused
-    const mine = await w.r.call(w.browser, "GET", "/hub/v1/exposures");
-    expect(JSON.stringify(mine.json)).toContain(made.json.grant.id);     // still listed for its owner
+    if (!made.ok || made.op !== "grant") throw Error(`group grant refused: ${JSON.stringify(made)}`);
+    const grantId = made.value.grantId;
+    expect(await w.groupGrant()).toMatchObject({ ok: false, code: "denied" });
+    const mine = await w.call("grants", { exposureId: w.exposureId });
+    expect(JSON.stringify(mine)).toContain(grantId);
     const asked = await w.r.call(w.asker, "GET", "/hub/v1/exposures");
-    expect(asked.json.askable.map((x: any) => x.grant.id)).toEqual([made.json.grant.id]);   // still applies
-    expect((await w.r.call(w.browser, "DELETE", `/hub/v1/grants/${made.json.grant.id}?revision=${made.json.grant.revision ?? 1}`)).status).toBe(200);
+    expect(asked.json.askable.map((x: any) => x.grant.id)).toEqual([grantId]);
+    expect(await w.call("revoke", { grantId, revision: 1 }, randomUUID())).toMatchObject({ ok: true });
     expect((await w.r.call(w.asker, "GET", "/hub/v1/exposures")).json.askable).toEqual([]);
   });
 });

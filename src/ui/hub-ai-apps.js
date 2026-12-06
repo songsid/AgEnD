@@ -7,7 +7,7 @@ import {ha} from "./hub-ai-apps-strings.js";
 import { assetUrl } from "/assets/asset-url.js";
 import { pasteText } from "./hub-people-paste.js";
 import { AdGroupsNote } from "./hub-ad-groups-note.js";
-/* M-4181 (Lumen, the leader's copy): the list card says what it lists; the page keeps the title My AI apps. Its own namespace — a new key is
+/* M-4181 (Lumen, the leader's copy): the list card says what it lists. Its own namespace — a new key is
    never added to the shared hub-ai-apps-strings.js, which an open tab may hold from the release before. */
 register("hubAppsList",{en:{connected:"Connected apps"},"zh-TW":{connected:"已連接的 App"}});
 
@@ -72,7 +72,7 @@ export function appConnectionDates(connected,lastUsed,now=Date.now()){
 export function MyAiAppsPage({client}){
  const scope=useMemo(()=>client.aiAppsScope?.(),[client]),[view,reload]=useRead(client,"aiApps",undefined,scope),[busy,setBusy]=useState(null),[note,setNote]=useState(""),life=useLife(client),[ready,retry]=useStyle();
  const disconnect=async id=>{if(busy)return;const mine=life.current;setBusy(id);let out;try{out=await client.disconnectAiApp(scope,id);}catch{out={ok:false};}if(mine!==life.current)return;setBusy(null);setNote(out.ok?ha("disconnected"):errorText(out));if(out.ok)reload();};
- return html`<div class="s-section-layout hub-ai-apps">${!ready?html`<section class="card"><${StyleWait} ready=${ready} retry=${retry}/></section>`:view===null?html`<section class="card"><p role="status">${ha("loading")}</p></section>`:!view.ok?html`<section class="card"><${ReadError} value=${view} retry=${reload}/></section>`:html`
+ return html`<div class="s-section-layout hub-ai-apps" aria-busy=${ready===null||view===null?"true":undefined}>${!ready?html`<section class="card"><${StyleWait} ready=${ready} retry=${retry}/></section>`:view===null?html`<section class="card"><p role="status">${ha("loading")}</p></section>`:!view.ok?html`<section class="card"><${ReadError} value=${view} retry=${reload}/></section>`:html`
   ${/* M-4052 (Sentinel's M-4048 #8): while this account may not connect an app, no setup steps or copy actions (a copied
      prompt read as "ready to use"); the reason and the existing connections stay, and the steps come back once allowed. */ ""}
   ${view.available===false?html`<section class="card"><p role="status">${ha("denied")}</p></section>`:html`<${SetupCard} address=${view.address}/>`}

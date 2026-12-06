@@ -464,7 +464,7 @@ it("keeps direct-chat grants, receipts and old history shapes alongside seam-1 m
   const link = r.link(fleetId, owner); await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId, owner,
     displayName: "Probe", revision: 1, state: "published", dataViewId: "v", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
   const o = await r.signIn("owner"), a = await r.signIn("alex");
-  const grant = await r.call(o, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: "alex", days: 7 });
+  const grant = await r.fixtureGrant(o, { exposureId, exposureRevision: 1, login: "alex", days: 7 });
   const opened = await r.call(a, "POST", "/hub/v1/rooms", { exposureId, grantId: grant.json.grant.id }), id = opened.json.room.id;
   const key = randomUUID(), ask = await r.call(a, "POST", `/hub/v1/rooms/${id}/messages`, { text: "Direct question", mentions: [], idempotencyKey: key });
   expect(ask.json).toMatchObject({ id: ask.json.receipt.messageId, text: "Direct question", idempotencyKey: key, receipt: { stage: "queued" } });
@@ -493,6 +493,6 @@ it("keeps direct-chat grants, receipts and old history shapes alongside seam-1 m
     expect(latest).toMatchObject({ messages: [{ text }], more: true });
     expect((await r.call(a, "GET", `/hub/v1/rooms/${id}/messages?before=${latest.messages[0].id}&limit=1`)).json.messages[0].text).toBe("Direct question");
   } finally { clearTimeout(deadline); stop.abort(); }
-  await r.call(o, "DELETE", `/hub/v1/grants/${grant.json.grant.id}?revision=1`);
+  await r.fixtureRevokeGrant(o, grant.json.grant.id, 1);
   expect((await r.call(a, "GET", `/hub/v1/rooms/${id}/messages`)).status).toBe(403);
 });

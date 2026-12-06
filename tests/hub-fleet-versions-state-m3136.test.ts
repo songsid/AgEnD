@@ -28,11 +28,17 @@ it("accepts only bounded version/service values and never takes an identity or a
 it("adds its own schema component, retains a report, and makes an older migration plan refuse it", () => {
   const db = new Database(":memory:");
   try {
+    const old = { component: "s3-fleet-versions", version: 1, up() {
+      db.exec(`CREATE TABLE hub_fleet_versions (
+        fleet_id TEXT PRIMARY KEY, version TEXT, runs_as_service INTEGER,
+        version_reported_at INTEGER, last_connected_at INTEGER NOT NULL, capabilities TEXT NOT NULL
+      )`);
+    } };
+    applyHubMigrations(db, [old]);
+    db.prepare("INSERT INTO hub_fleet_versions(fleet_id, version, runs_as_service, version_reported_at, last_connected_at, capabilities) VALUES(?,?,?,?,?,?)").run(randomUUID(), "2.4.0", 0, 10, 9, "[]");
     applyHubMigrations(db, [HUB_FLEET_VERSIONS_MIGRATION]);
-    db.prepare("INSERT INTO hub_fleet_versions VALUES(?,?,?,?,?,?)").run(randomUUID(), "2.4.0", 0, 10, 9, "[]");
-    applyHubMigrations(db, [HUB_FLEET_VERSIONS_MIGRATION]);
-    expect(db.prepare("SELECT version FROM hub_fleet_versions").get()).toEqual({ version: "2.4.0" });
-    expect(() => applyHubMigrations(db, [])).toThrow("s3-fleet-versions");
+    expect(db.prepare("SELECT version, owner_manage FROM hub_fleet_versions").get()).toEqual({ version: "2.4.0", owner_manage: null });
+    expect(() => applyHubMigrations(db, [old])).toThrow("s3-fleet-versions");
   } finally { db.close(); }
 });
 

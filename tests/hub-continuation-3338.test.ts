@@ -34,6 +34,7 @@ function api({ mine = [exposure()], askable = [] as any[], signedIn = true, memb
     let json: any = {};
     if (path === "/hub/v1/session") { if (method === "POST") signedIn = true; json = signedIn ? signed : { signedIn: false }; }
     else if (path === "/hub/v1/exposures") json = { mine, askable };
+    else if (path === "/hub/v1/me/fleets") json = { fleets: [] };
     else if (path === "/hub/v1/admin/overview") json = { fleets: [], pairings: [] };
     else if (path === "/hub/v1/admin/pairings") json = { code: "abcd1234abcd", expiresAt: 2_000_000_000_000, ...(memberOrigin ? { memberOrigin } : {}) };
     else if (path === "/hub/v1/rooms") json = { rooms: [] };
@@ -45,25 +46,6 @@ function api({ mine = [exposure()], askable = [] as any[], signedIn = true, memb
   panel.resetHubSession(); return calls;
 }
 function exposure(state = "published") { return { id: ID, displayName: "Worker", revision: 7, state, grants: [] }; }
-describe("#3370 grant refusal inside the active form", () => {
-  it.each(["en", "zh-TW"])("explains an unknown or ineligible recipient without a second click in %s", async lang => {
-    const calls = api({ grantFailure: { code: "not-found", status: 404 } }); i18n.setLang(lang, { store: false });
-    const pg = await mount(`/ui/hub/exposures?agent=${ID}&grant=1`, panel.HubPanel, { route: { tab: "exposures" } });
-    await until(() => pg.root.querySelector(".hub-grant")); input(pg, ".hub-grant input", "unknown-colleague"); await settle(3);
-    fire(pg.root.querySelector(".hub-grant")!, "submit"); await until(() => pg.root.querySelector(".hub-grant [role=alert]"));
-    expect(pg.root.querySelector(".hub-grant [role=alert]")?.textContent).toContain(lang === "en" ? "Check the sign-in name and that the account is active" : "請確認登入名稱正確、帳號仍可使用");
-    expect(pg.root.textContent).not.toContain("Not found, or not available to you.");
-    expect(calls.filter(c => c.path === "/hub/v1/grants")).toHaveLength(1);
-    input(pg, ".hub-grant input", "alex"); await settle(3); expect(pg.root.querySelector(".hub-grant [role=alert]")).toBeNull();
-  });
-  it.each(["en", "zh-TW"])("explains a directory outage without exposing its internals in %s", async lang => {
-    api({ grantFailure: { code: "unavailable", status: 503 } }); i18n.setLang(lang, { store: false });
-    const pg = await mount(`/ui/hub/exposures?agent=${ID}&grant=1`, panel.HubPanel, { route: { tab: "exposures" } });
-    await until(() => pg.root.querySelector(".hub-grant")); input(pg, ".hub-grant input", "alex"); await settle(3);
-    fire(pg.root.querySelector(".hub-grant")!, "submit"); await until(() => pg.root.querySelector(".hub-grant [role=alert]"));
-    expect(pg.root.querySelector(".hub-grant [role=alert]")?.textContent).toContain(lang === "en" ? "The directory couldn't be checked" : "目前無法查核目錄服務");
-  });
-});
 describe("#3337 the administrator's code handoff", () => {
   it.each(["en", "zh-TW"])("uses the fleet address label and copies address plus code in %s", async lang => {
     api(); i18n.setLang(lang, { store: false });
@@ -136,17 +118,14 @@ describe("#3338 exact-agent continuation", () => {
     const pg = await mount("/ui/settings/hub", card.HubConnectCard); await until(() => pg.root.querySelector(".hub-exposure"));
     expect(pg.root.querySelector(".hub-exposure a")).toBeNull();
   });
-  it("retains the exact agent across sign-in; opens Allow once, never posts a grant before submission", async () => {
+  it("keeps the old exact-agent URL through sign-in and opens the sharing pointer", async () => {
     const calls = api({ signedIn: false });
     const pg = await mount(`/ui/hub/exposures?agent=${ID}&grant=1`, panel.HubPanel, { route: { tab: "exposures" } });
     await until(() => pg.root.querySelector(".hub-signin")); input(pg, "#hubLogin", "owner"); input(pg, "#hubPassword", "pw"); await settle(4);
-    fire(pg.root.querySelector(".hub-signin form")!, "submit"); await until(() => pg.root.querySelector(".hub-grant"));
-    expect(pg.root.querySelector(".hub-grant")).not.toBeNull();
+    fire(pg.root.querySelector(".hub-signin form")!, "submit");
+    await until(() => pg.root.querySelector("[data-hub-owner-pointer]"));
+    expect(pg.root.textContent).toContain("Settings → Hub");
     expect(calls.filter(c => c.path === "/hub/v1/grants")).toHaveLength(0);
-    input(pg, ".hub-grant input", "alex"); await settle(4); fire(pg.root.querySelector(".hub-grant")!, "submit");
-    await until(() => calls.some(c => c.path === "/hub/v1/grants"));
-    expect(calls.find(c => c.path === "/hub/v1/grants")).toMatchObject({ method: "POST", body: { exposureId: ID, exposureRevision: 7, login: "alex", days: 7 }, csrf: "c".repeat(64) });
-    await until(() => !pg.root.querySelector(".hub-grant")); await settle(10); expect(pg.root.querySelector(".hub-grant")).toBeNull();
   });
   it.each(["unknown", "not-owner", "withdrawn", "frozen", "no-intent"])("never opens Allow for %s", async control => {
     api({ mine: ["unknown", "not-owner"].includes(control) ? [] : [exposure(["withdrawn", "frozen"].includes(control) ? control : "published")], askable: control === "not-owner" ? [exposure()] : [] });

@@ -69,12 +69,7 @@ describe("M-4129 round 2 markup (class and attribute only)", () => {
     for (const label of ['data-label=${ha("colPeople")}', 'data-label=${ha("colAgents")}', 'data-label=${hroom("roomManager")}', 'data-label=${ha("colLast")}', 'data-label=${ha("colState")}'])
       expect(src).toContain(label);
   });
-  it("Personal Agent: the search box, 搜尋 and the paste list share one row", () => {
-    const src = readFileSync(join(process.cwd(), "src/ui/hub-personal-agent.js"), "utf8");
-    const row = src.indexOf('<div class="hub-step-form hub-personal-find">'), find = src.indexOf('${hp("find")}</button>'), paste = src.indexOf("<${PeoplePaste}"), end = src.indexOf(":null}</div>", paste);
-    expect(row).toBeGreaterThan(0);
-    expect(row < find && find < paste && paste < end).toBe(true);
-  });
+
 });
 
 describe("M-4129 stylesheet", () => {

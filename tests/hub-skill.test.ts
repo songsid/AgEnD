@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
 import { GENERAL_SKILL_NAMES } from "../src/general-role.js";
 import { AGENT_WHATS_NEW } from "../src/agent-whats-new.js";
+import { GRANT_MAX_MS } from "../src/hub/catalog.js";
 import { enrolmentCreate } from "../src/hub/enrolment-code.js";
 import { HUB_EXPOSURE_MAX } from "../src/hub/member/exposures.js";
 import { hubPilotTrustSettings } from "../src/hub-pilot-trust-settings.js";
@@ -87,8 +88,8 @@ describe("the hub skill", () => {
     expect(FLAT).toContain("| An individual invitation | valid 10 minutes |");
     expect(source("src/ui/hub-join-queue.js")).toMatch(/mine\.attempts >= 9/);   // the first try plus 8 retries
     expect(FLAT).toContain("| Queue retries when the Hub is busy | 8 |");
-    expect(source("src/ui/panel-hub.js")).toContain("const DAYS = [1, 7, 30, 90];");
-    expect(FLAT).toContain("**For** 1, 7, 30 or 90 days");
+    expect(GRANT_MAX_MS / 86_400_000).toBe(90);
+    expect(FLAT).toContain("capped at 90 days server-side");
   });
 
   it("every label it quotes is a string the UI has", () => {
@@ -102,14 +103,13 @@ describe("the hub skill", () => {
       "Connected. You can close this tab.", "Reconnect", "Remove this connection", "Other ways", "Allow this fleet to connect to a Hub", "Hub membership",
       "Connection needs attention", "Recover this connection", "Cancel connection", "Check again", "Open Hub", "Replace saved Hub identity",
       "Shared agents", "Waiting for your confirmation", "Shared: Hub questions go to this agent's own conversation.", "Don't share it", "Share again",
-      "This Fleet has no agents to share yet.", "Pause sharing", "Resume sharing", "Sharing paused", "Stop sharing…", "Sharing stopped on the Hub", "Allow someone to ask…", "My agents", "Who may ask",
-      "Allow…", "Their sign-in name", "Hasn't signed in to Hub yet", "Revoke…", "Recent questions", "Subscription quota", "Show quota to people asking",
+      "This Fleet has no agents to share yet.", "Sharing paused", "Stop sharing…", "Sharing stopped on the Hub", "Who may ask",
       "Chats", "New chat", "Waiting for the owner's Fleet", "At the owner's fleet", "Answered", "Not answered", "Outcome unknown",
       "Open on the Hub", "Connect a Fleet", "People excluded", "What this change does", "Turn on and save", "Turn off", "Resume", "Paused",
       "Chat with an agent", "Connect your fleet", "Connected Fleets", "Organization sign-in name", "Create invitation", "Copy invitation",
       "Advanced: connect with a pairing code", "Notices", "Acknowledge", "This Hub", "Hub name", "Set up a Hub", "Set up on this computer",
       "Test connection and review", "Create Hub", "Open Hub sign-in", "Checking whether the Hub is ready…", "Only Hub administrators can see this",
-      "已帶入加入碼。", "讓成員連接 Fleet", "以組織帳號登入", "恢復這次連接", "個別邀請", "還沒登入過 Hub", "停止分享", "分享的 Agent", "登入 Hub", "Hub 位址", "加入碼",
+      "已帶入加入碼。", "讓成員連接 Fleet", "以組織帳號登入", "恢復這次連接", "個別邀請", "停止分享", "分享的 Agent", "登入 Hub", "Hub 位址", "加入碼",
       "This Hub uses a self-signed test certificate", "Certificate fingerprint", "Show the full fingerprint", "Trust this Hub and continue", "Trust again and continue",
       "Allow trusting a Hub with a self-signed certificate (for testing)", "信任這個 Hub 並繼續", "重新信任並繼續", "允許信任自簽憑證的 Hub（測試用）",
       // #3776: the colleague-join card's link to the full group editor, and the uncertain card's Check again (zh).
@@ -141,7 +141,7 @@ describe("the hub skill", () => {
     expect(roles).toContain("Nine permissions can be chosen");
     expect(roles).toContain("the two approval permissions are not available");
     const sharing = FLAT.slice(FLAT.indexOf("## Sharing agents"), FLAT.indexOf("## Who may ask"));
-    for (const text of ["**Pause sharing**", "**Resume sharing**", "Expiry time keeps running", "**Stop sharing…**", "Resume cannot undo Stop sharing or a Hub policy hold"])
+    for (const text of ["Fleet **Settings → Hub**", "pause and resume sharing", "Expiry time keeps running", "**Stop sharing…**", "Resume cannot undo Stop sharing or a Hub policy hold"])
       expect(sharing, text).toContain(text);
   });
 

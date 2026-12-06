@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomBytes, randomUUID } from "node:crypto";
+import type { IncomingMessage } from "node:http";
 import Database from "better-sqlite3";
 import { person, s3bRig } from "./helpers/hub-s3b-rig.js";
 import { HubCore } from "../src/hub/http/core.js";
+import { HubSessions } from "../src/hub/sessions.js";
+import { HubSharingService } from "../src/hub/sharing.js";
 import { HubPolicyService } from "../src/hub/policy.js";
 import { createHubGroupPolicyStore, groupPolicyMigration } from "../src/hub/group-policy/store.js";
 import { HubProtocolError } from "../src/hub/validation.js";
@@ -25,10 +28,23 @@ async function world() {
     state: "published" as const, dataViewId: "agent", allowedTools: [], policyDigest: agentPolicyDigest("helper") };
   const snapshot = (revision: number, l = link, exposures = [e]) => r.http.receive(r.frame("exposure.snapshot", { revision, exposures }, l) as never, l);
   await snapshot(1);
-  const granted = await r.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "asker", days: 7 });
+  const granted = await r.fixtureGrant(o, { exposureId: e.id, exposureRevision: 1, login: "asker", days: 7 });
   expect(granted.status).toBe(200);
   const room = await r.call(a, "POST", "/hub/v1/rooms", { exposureId: e.id, grantId: granted.json.grant.id }); expect(room.status).toBe(200);
-  const change = (paused: boolean, sharingEpoch: number, browser = o, extra = {}) => r.call(browser, "POST", `/hub/v1/exposures/${e.id}/sharing`, { revision: 1, sharingEpoch, paused, ...extra });
+  const core = new HubCore(r.httpDeps, r.sql);
+  const sessions = new HubSessions(core);
+  const sharing = new HubSharingService(core);
+  const errorStatuses: Record<string, number> = { invalid: 400, denied: 403, revoked: 403, "not-found": 404, conflict: 409, stale: 409, unavailable: 503 };
+  const change = async (paused: boolean, sharingEpoch: number, browser = o, extra = {}) => {
+    const ctx = sessions.context({ headers: { cookie: browser.cookie } } as IncomingMessage);
+    if (!sessions.session(ctx.token)) return { status: 401 };
+    try {
+      await sharing.change(ctx, e.id, { revision: 1, sharingEpoch, paused, ...extra });
+      return { status: 200 };
+    } catch (error) {
+      return { status: error instanceof HubProtocolError ? errorStatuses[error.code] ?? 500 : 500 };
+    }
+  };
   return { r, e, link, o, a, asker, outsider, roomId: room.json.room.id, snapshot, change, now: () => at, advance: (ms: number) => { at += ms; } };
 }
 /** Real admission/journal/representative + Client.authorize; only the wire and local IPC sink are inert.
@@ -170,7 +186,7 @@ describe("M-3015 resumable sharing", () => {
   });
   it("permanent Stop sharing cannot be undone by Resume or a reconnect", async () => {
     const w = await world(); expect((await w.change(true, 0)).status).toBe(200);
-    expect((await w.r.call(w.o, "POST", `/hub/v1/exposures/${w.e.id}/freeze`, { revision: 1 })).status).toBe(200);
+    await w.r.fixtureFreeze(w.o, w.e.id, 1);
     expect((await w.change(false, 2)).status).toBe(403); await w.snapshot(2);
     expect((await w.r.call(w.a, "GET", "/hub/v1/exposures")).json.askable).toEqual([]);
   });
@@ -200,7 +216,7 @@ describe("M-3015 resumable sharing", () => {
       audit: { appendInTransaction() {} } as never, current: () => true, now: w.now });
     w.r.httpDeps.grantDirectory = { policy: () => policy, binding: () => ({ kind: "ready" }) };
     w.r.db.prepare("UPDATE hub_grants SET state='revoked'").run();
-    expect((await w.r.call(w.o, "POST", "/hub/v1/grants", { exposureId: w.e.id, exposureRevision: 1, days: 30, subject: { kind: "group", group, dn } })).status).toBe(200);
+    expect((await w.r.fixtureGrant(w.o, { exposureId: w.e.id, exposureRevision: 1, days: 30, subject: { kind: "group", group, dn } })).status).toBe(200);
     const rows = w.r.db.prepare("SELECT * FROM hub_grants").all();
     expect((await w.change(true, 0)).status).toBe(200); expect((await w.change(false, 1)).status).toBe(200);
     expect(w.r.db.prepare("SELECT * FROM hub_grants").all()).toEqual(rows);
@@ -243,7 +259,7 @@ describe("M-3015 resumable sharing", () => {
     try {
       if (mode === "session") await w.r.call(w.o, "DELETE", "/hub/v1/session");
       else if (mode === "owner") w.r.db.prepare("UPDATE hub_exposures SET owner=? WHERE id=?").run(`corp/${randomUUID()}`, w.e.id);
-      else expect((await w.r.call(w.o, "POST", `/hub/v1/exposures/${w.e.id}/freeze`, { revision: 1 })).status).toBe(200);
+      else await w.r.fixtureFreeze(w.o, w.e.id, 1);
     } finally { release(); }
     expect((await pending).status).not.toBe(200);
     const row = w.r.db.prepare("SELECT sharing_paused FROM hub_exposures WHERE id=?").get(w.e.id) as any;

@@ -48,7 +48,8 @@ import { RoomAssistantService } from "../src/hub/assistant/service.js";
 import { HUB_ROOM_INVITATIONS_MIGRATION } from "../src/hub/invitations.js";
 import { personKeyString } from "../src/hub/identity.js";
 import { RuntimeInstallService } from "../src/runtime-install.js";
-import { runtimeEnrollTokenId } from "../src/runtime-protocol.js";
+import { RUNTIME_CONNECT_PATH } from "../src/runtime-protocol.js";
+import { WebSocket } from "ws";
 
 const roots: string[] = [];
 const reservations: ReturnType<typeof hubListenerPorts>[] = [];
@@ -2561,50 +2562,62 @@ describe.skipIf(process.platform === "win32")("directory Save decision borrowing
 
 /** Production factory wiring: no manual consent migration or dependency injection in this fixture. */
 describe.skipIf(process.platform === "win32")("room consent factory composition", () => {
-  it("registers personal agents once and mounts the default-off owner and private Runtime paths", async () => {
-    // Only archive packaging is substituted; schema, factory, HTTP, owner and Runtime are production objects.
-    const installer = vi.spyOn(RuntimeInstallService.prototype, "installer").mockReturnValue({ version: "2.4.0-test", scriptSha256: "a".repeat(64), scriptBytes: 10, bundleSha256: "b".repeat(64) });
+  it("keeps the personal-agent schema and refuses existing Runtime entry points", async () => {
     const r = await directoryRuntimeRig();
     try {
       const plan = hubServerDatabasePlan(r.hub.config.hub, r.entry.migrations);
       expect(plan.migrations.filter(m => m.component === "s3-personal-agents")).toHaveLength(1);
-      expect(Reflect.get(r.deps, "personalAgents")).toBeTypeOf("function");
+      expect(r.deps.personalAgents).toBeUndefined();
       r.deps.uow.atomic(tx => {
         const db = hubTxDatabase(tx);
-        expect(db.prepare("SELECT enabled FROM hub_personal_settings WHERE id=1").get()).toEqual({ enabled: 0 });
         expect(db.prepare("SELECT version FROM hub_schema WHERE component='s3-personal-agents'").get()).toEqual({ version: 1 });
         expect(db.prepare("SELECT COUNT(*) AS n FROM hub_personal_agents").get()).toEqual({ n: 0 });
       });
       const signed = await directoryBrowser(r.hub, undefined, { login: ADMIN.login, password: "Dummy-browser-only" });
-      expect(signed.json.features).toContain("personal-agents-v1");
-      expect((await directoryBrowser(r.hub, signed.cookie, undefined, "/hub/v1/admin/personal-agents")).json).toEqual({ enabled: false, people: [], teams: [], peopleInfo: [], teamsInfo: [] });
-      expect((await directoryBrowser(r.hub, signed.cookie, undefined, "/hub/v1/me/personal-agent")).status).toBe(200);
-      const headers = { "X-AgEnD-Hub-CSRF": signed.json.csrf };
-      expect((await directoryBrowser(r.hub, signed.cookie, {}, "/hub/v1/me/personal-agent/enrollment", { headers })).status).toBe(403);
-      const body = { nonce: randomBytes(24).toString("hex"), tid: "a".repeat(64) };
-      expect((await directoryBrowser(r.hub, undefined, body, "/runtime/v1/enroll-hello")).status).toBe(404);
-      const enabled = await directoryBrowser(r.hub, signed.cookie, { enabled: true, people: [], teams: [] }, "/hub/v1/admin/personal-agents", { method: "PUT", headers });
-      expect(enabled.status).toBe(200);
-      const issued = await directoryBrowser(r.hub, signed.cookie, {}, "/hub/v1/me/personal-agent/enrollment", { headers });
-      expect(issued.status).toBe(200);
-      const input = { nonce: randomBytes(24).toString("hex"), tid: runtimeEnrollTokenId(issued.json.token) };
-      // A browser Origin is refused even after enabling; the private Runtime uses a plain HTTPS request.
-      expect((await directoryBrowser(r.hub, undefined, input, "/runtime/v1/enroll-hello")).status).toBe(403);
-      const hello = await new Promise<{ status: number; json: any }>((resolve, reject) => {
-        const req = request({ host: "127.0.0.1", port: r.hub.webPort, path: "/runtime/v1/enroll-hello", servername: "hub.example.test", ca: r.hub.caPem,
-          agent: false, method: "POST", headers: { "Content-Type": "application/json" } }, res => {
-          let text = ""; res.setEncoding("utf8"); res.on("data", chunk => { text += chunk; });
-          res.on("end", () => { try { resolve({ status: res.statusCode!, json: JSON.parse(text) }); } catch (error) { reject(error); } });
-        });
-        req.on("error", reject); req.end(JSON.stringify(input));
+      expect(signed.json.features).not.toContain("personal-agents-v1");
+      expect((await directoryBrowser(r.hub, signed.cookie, undefined, "/hub/v1/admin/personal-agents")).status).toBe(404);
+      expect((await directoryBrowser(r.hub, signed.cookie, undefined, "/hub/v1/me/personal-agent")).status).toBe(410);
+      const retired = await directoryBrowser(r.hub, undefined, {}, "/runtime/v1/enroll-hello");
+      expect(retired).toMatchObject({ status: 410, json: { code: "hubPointer.personalRetired" } });
+      const closed = await new Promise<{ code: number; text: string }>((resolve, reject) => {
+        const tls = { servername: "hub.example.test", ca: r.hub.caPem };
+        const ws = new WebSocket(`wss://127.0.0.1:${r.hub.webPort}${RUNTIME_CONNECT_PATH}`, tls);
+        ws.once("error", reject);
+        ws.once("close", (code, reason) => resolve({ code, text: reason.toString() }));
       });
-      expect(hello.status).toBe(200);
-      expect(hello.json.publicKey).toBeTypeOf("string");
+      expect(closed).toEqual({ code: 1008, text: "Personal agents are replaced by My AI apps: connect your own Claude Code or Codex there." });
+    } finally { await r.runtime.close(); }
+  });
+
+  it("freezes a previously published personal agent when the Hub starts again", async () => {
+    const r = await directoryRuntimeRig(undefined, { people: [NOTICE_READER] });
+    const exposureId = randomUUID(), agentId = randomUUID(), now = Date.now();
+    const owner = personKeyString(ADMIN.key), reader = personKeyString(NOTICE_READER.key);
+    const readExposure = (db: Database.Database) =>
+      db.prepare("SELECT state, frozen_through FROM hub_exposures WHERE id=?").get(exposureId);
+    try {
       r.deps.uow.atomic(tx => {
         const db = hubTxDatabase(tx);
-        expect(db.prepare("SELECT owner FROM hub_personal_enrollments").all()).toEqual([{ owner: personKeyString(ADMIN.key) }]);
+        db.prepare("INSERT INTO hub_personal_agents(id,owner,machine_id,cli,created_at,updated_at) VALUES(?,?,?,'codex',?,?)")
+          .run(agentId, owner, randomUUID(), now, now);
+        db.prepare(`INSERT INTO hub_exposures(id,owner,display_name,revision,state,updated_at,source_kind,personal_agent_id)
+          VALUES(?,?,?,3,'published',?,'personal',?)`).run(exposureId, owner, "Example personal agent", now, agentId);
+        db.prepare(`INSERT INTO hub_grants(id,revision,owner,exposure_id,exposure_revision,approved_by,approved_at,subject,permissions,starts_at,expires_at,state)
+          VALUES(?,1,?,?,3,?,?,?,'["ask"]',?,?,'active')`).run(randomUUID(), owner, exposureId, owner, now, reader, now, now + 60_000);
       });
-    } finally { try { await r.runtime.close(); } finally { installer.mockRestore(); } }
+      expect(r.deps.uow.atomic(tx => readExposure(hubTxDatabase(tx)))).toEqual({ state: "published", frozen_through: -1 });
+
+      await r.runtime.close();
+      r.build();
+      await r.runtime.apply(r.hub.config);
+      expect(r.runtime.serverHealth(r.hub.config.hub), JSON.stringify(r.runtime.currentHolds())).toBe("ready");
+      expect(r.deps.uow.atomic(tx => readExposure(hubTxDatabase(tx)))).toEqual({ state: "frozen", frozen_through: 3 });
+
+      const session = await directoryBrowser(r.hub, undefined, { login: NOTICE_READER.login, password: "Dummy-browser-only" });
+      expect(session.status).toBe(200);
+      expect(await directoryBrowser(r.hub, session.cookie, undefined, "/hub/v1/exposures"))
+        .toMatchObject({ status: 200, json: { askable: [] } });
+    } finally { await r.runtime.close(); }
   });
 
   it("registers Team migrations and mounts Team routes through the sealed Hub factory", async () => {
@@ -2658,7 +2671,7 @@ describe.skipIf(process.platform === "win32")("room consent factory composition"
     } finally { await r.runtime.close(); }
   });
 
-  it("retains pending consent across a sealed-Hub restart, then accepts and removes only the owner's agent over HTTPS", async () => {
+  it("retains pending consent across a sealed-Hub restart, then accepts and lets the linked owner remove its agent", async () => {
     const r = await directoryRuntimeRig(undefined, { people: [NOTICE_READER] });
     try {
       const root = await directoryBrowser(r.hub, undefined, { login: ADMIN.login, password: "Dummy-browser-only" });
@@ -2669,15 +2682,16 @@ describe.skipIf(process.platform === "win32")("room consent factory composition"
       r.deps.store.mutate({ at: Date.now(), requestId: randomUUID(), actor: { kind: "person", person: ADMIN.key }, action: "test.fleet", result: "completed" }, state => {
         state.fleets.push({ id: fleetId, owner: NOTICE_READER.key, credentialHash: "a".repeat(64), generation: 1, status: "active" });
       });
+      const fleetLink = { fleetId, owner: NOTICE_READER.key, linkEpoch: 1,
+        features: new Set(["welcome-caps-v1", "fleet-update-v1", "owner-manage-v1"]), current: () => true };
       await r.http.receive({ v: 1, type: "exposure.snapshot", requestId: randomUUID(), linkEpoch: 1, payload: { revision: 1,
         exposures: [{ id: exposureId, fleetId, owner: NOTICE_READER.key, displayName: "Project notes", revision: 1,
           state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] } },
-      { fleetId, owner: NOTICE_READER.key, linkEpoch: 1, features: new Set(), current: () => true });
-      const consentOwner = await directoryBrowser(r.hub, undefined, { login: NOTICE_READER.login, password: "Dummy-browser-only" });
-      const grant = await directoryBrowser(r.hub, consentOwner.cookie,
-        { exposureId, exposureRevision: 1, login: ADMIN.login, days: 7 }, "/hub/v1/grants",
-        { headers: { "X-AgEnD-Hub-CSRF": consentOwner.json.csrf } });
-      expect(grant.status).toBe(200);
+      fleetLink);
+      const grant = await r.http.owner!({ op: "grant", operationId: randomUUID(), input: {
+        exposureId, exposureRevision: 1, login: ADMIN.login, days: 7, subject: { kind: "person", person: ADMIN.key },
+      } }, fleetLink);
+      expect(grant.result).toMatchObject({ ok: true });
       const invited = await directoryBrowser(r.hub, root.cookie, { agents: [exposureId] }, `/hub/v1/rooms/${roomId}/invitations`, { headers });
       expect(invited.status).toBe(200);
       const invitationId = invited.json.invited[0].id;
@@ -2696,13 +2710,11 @@ describe.skipIf(process.platform === "win32")("room consent factory composition"
         expect(db.prepare("SELECT COUNT(*) AS n FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=?").get(roomId, exposureId)).toEqual({ n: 1 });
         expect(db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(roomId, personKeyString(NOTICE_READER.key))).toBeUndefined();
       });
-      const rooms = await directoryBrowser(r.hub, owner.cookie, undefined, `/hub/v1/exposures/${exposureId}/rooms`);
-      expect(rooms.status).toBe(200); expect(rooms.json.rooms).toHaveLength(1);
-      expect(rooms.json.rooms[0]).toMatchObject({ id: roomId, name: "Consent project" });
-      const left = await directoryBrowser(r.hub, owner.cookie, undefined, `/hub/v1/rooms/${roomId}/members/${rooms.json.rooms[0].memberId}`,
-        { method: "DELETE", headers: ownerHeaders });
-      expect(left.status).toBe(200);
-      expect((await directoryBrowser(r.hub, owner.cookie, undefined, `/hub/v1/exposures/${exposureId}/rooms`)).json).toEqual({ rooms: [] });
+      const rooms = async () => (await r.http.owner!({ op: "rooms", input: { exposureId } }, fleetLink)).result;
+      expect(await rooms()).toMatchObject({ ok: true, value: { rooms: [{ id: roomId, name: "Consent project" }] } });
+      const left = await r.http.owner!({ op: "room-remove", operationId: randomUUID(), input: { exposureId, roomId } }, fleetLink);
+      expect(left.result).toMatchObject({ ok: true });
+      expect(await rooms()).toMatchObject({ ok: true, value: { rooms: [] } });
     } finally { await r.runtime.close(); }
   });
 });
@@ -2720,7 +2732,7 @@ describe.skipIf(process.platform === "win32")("M-3118 member capability composit
 });
 
 describe.skipIf(process.platform!=="linux")("personal receiver registration seam (inert, unstarted factory)",()=>{
-  it.each([false,true])("mounts the private personal service only for an explicit migration plan: %s",async registered=>{
+  it.each([false,true])("retains registered personal state without mounting a Runtime: %s",async registered=>{
     const hub=await initializedHub(),real=await import("../src/hub/runtime.js").then(m=>m.S3B_HTTP_ENTRY());
     const {HUB_PERSONAL_AGENTS_MIGRATION,HUB_PERSONAL_ANSWER_ONLY_MIGRATION}=await import("../src/hub/personal/schema.js");
     let deps:HubHttpDeps|undefined,http:HubHttp|undefined;
@@ -2728,12 +2740,11 @@ describe.skipIf(process.platform!=="linux")("personal receiver registration seam
       createHubHttp(value){deps=value;http=real.createHubHttp(value);return http;}};
     const f=factory(hub.home,entry),service=await f.create(hub.config.hub,()=>true);
     try{
-      expect(http!.features?.includes("personal-agents-v1")).toBe(registered);
-      expect(typeof deps!.personalAgents==="function").toBe(registered);
-      expect(typeof deps!.personalInstaller==="function").toBe(registered);
-      expect(existsSync(join(hub.home,"hub/personal-runtime"))).toBe(registered);
-      if(registered){expect(statSync(join(hub.home,"hub/personal-runtime")).mode&0o777).toBe(0o700);
-        deps!.uow.atomic(tx=>expect(hubTxDatabase(tx).prepare("SELECT enabled FROM hub_personal_settings").get()).toEqual({enabled:0}));}
+      expect(http!.features).not.toContain("personal-agents-v1");
+      expect(deps!.personalAgents).toBeUndefined();
+      expect(deps!.personalInstaller).toBeUndefined();
+      expect(existsSync(join(hub.home,"hub/personal-runtime"))).toBe(false);
+      if (registered) deps!.uow.atomic(tx => expect(hubTxDatabase(tx).prepare("SELECT enabled FROM hub_personal_settings").get()).toEqual({ enabled: 0 }));
     }finally{await service.close();}
   });
 });
@@ -2798,16 +2809,11 @@ describe.skipIf(process.platform === "win32")("M3223 production role activation"
     expect((await directoryBrowser(r.hub,ordinary.cookie,undefined,path)).status,path+" ordinary").toBe(403);checked++;
    }
    expect(checked).toBe(adminReads.length);
-   const roomsPath="/hub/v1/rooms",personalPath="/hub/v1/me/personal-agent",groupPath="/hub/v1/admin/group-policy";
-   const personalSettings=await directoryBrowser(r.hub,second.cookie,{enabled:true,people:[],teams:[]},"/hub/v1/admin/personal-agents",
-    {method:"PUT",headers:{"X-AgEnD-Hub-CSRF":second.json.csrf}});
-   expect(personalSettings.status).toBe(200);
+   const roomsPath="/hub/v1/rooms",groupPath="/hub/v1/admin/group-policy";
    for(const [browser,allowed,tag] of [[root,true,"root"],[second,true,"second"],[ordinary,false,"ordinary"]] as const){
     const headers={"X-AgEnD-Hub-CSRF":browser.json.csrf};
     expect((await directoryBrowser(r.hub,browser.cookie,undefined,roomsPath+"?v=2")).json.me.canCreateRooms,tag).toBe(allowed);
     expect((await directoryBrowser(r.hub,browser.cookie,{name:`${tag} room`},roomsPath,{headers})).status,tag).toBe(allowed?200:403);
-    expect((await directoryBrowser(r.hub,browser.cookie,undefined,personalPath)).json.canAdd,tag).toBe(allowed);
-    expect((await directoryBrowser(r.hub,browser.cookie,{},personalPath+"/enrollment",{headers})).status,tag).toBe(allowed?200:403);
     expect((await directoryBrowser(r.hub,browser.cookie,undefined,groupPath)).status,tag).toBe(allowed?200:403);
    }
    for(const browser of [root,second])expect((await directoryBrowser(r.hub,browser.cookie,undefined,"/hub/v1/teams/settings")).json.settings.canConfigure).toBe(true);
@@ -2849,31 +2855,6 @@ describe.skipIf(process.platform === "win32")("M3223 production role activation"
    expect((await ask(root)).status,"root").toBe(200);
    expect((await ask(assigner)).status,"roles.assign only").toBe(403);
    expect((await ask(auditor)).status,"audit.view only").toBe(403);
-  }finally{installer.mockRestore();await r.runtime.close();}
- },60000);
- // Fable R1 (#4825): the personal-agent row follows prepareCreator — a role-assigned Hub administrator not on the creator
- // list can add one (#4816), and the view says so from the same hub.admin decision; a member can't, and the view agrees.
- it("S-300: personal agents for a second Hub administrator who isn't on the creator list: the view and the decision agree",async()=>{
-  const installer=vi.spyOn(RuntimeInstallService.prototype,"installer").mockReturnValue({
-   version:"2.4.0-test",scriptSha256:"a".repeat(64),scriptBytes:10,bundleSha256:"b".repeat(64),
-  });
-  const r=await directoryRuntimeRig(undefined,{people:[NOTICE_READER,NOTICE_OTHER]});
-  try{
-   const root=await directoryBrowser(r.hub,undefined,{login:ADMIN.login,password:"Dummy-browser-only"});expect(root.status).toBe(200);
-   const read=await directoryBrowser(r.hub,root.cookie,undefined,"/hub/v1/roles"),headers={"X-AgEnD-Hub-CSRF":root.json.csrf};
-   const proposal=structuredClone(read.json.view.policy);
-   proposal.assignments.push({id:"second-admin",roleId:"builtin:admin",subject:{kind:"person",person:NOTICE_READER.key},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:ADMIN.key,assignedAt:0});
-   const preview=await directoryBrowser(r.hub,root.cookie,{policy:proposal},"/hub/v1/roles/preview",{headers});
-   expect((await directoryBrowser(r.hub,root.cookie,{policy:proposal,previewDigest:preview.json.previewDigest},"/hub/v1/roles/apply",{headers})).json).toMatchObject({ok:true});
-   expect((await directoryBrowser(r.hub,root.cookie,{enabled:true,people:[],teams:[]},"/hub/v1/admin/personal-agents",{method:"PUT",headers})).status).toBe(200);
-   const second=await directoryBrowser(r.hub,undefined,{login:NOTICE_READER.login,password:"Dummy-browser-only"}),member=await noticeSignInForDirectory(r,NOTICE_OTHER);
-   const view=async(who:typeof ADMIN.key)=>(await directoryBrowser(r.hub,root.cookie,{person:`${who.realm}/${who.objectId}`},"/hub/v1/admin/people/permissions",{headers})).json.personal;
-   const canAdd=async(b:{cookie:string})=>(await directoryBrowser(r.hub,b.cookie,undefined,"/hub/v1/me/personal-agent")).json.canAdd;
-   expect(await canAdd(second)).toBe(true);
-   expect(await view(NOTICE_READER.key)).toMatchObject({enabled:true,outcome:"allow",sources:[{kind:"role",roleId:"builtin:admin",roleName:"Administrator",via:"person"}]});
-   expect(await canAdd(member)).toBe(false);
-   expect(await view(NOTICE_OTHER.key)).toMatchObject({enabled:true,outcome:"deny",sources:[]});
-   expect(await view(ADMIN.key)).toMatchObject({outcome:"allow",sources:[{kind:"administrator"}]});
   }finally{installer.mockRestore();await r.runtime.close();}
  },60000);
 });

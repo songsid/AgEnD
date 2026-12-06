@@ -21,7 +21,7 @@ async function world(options: { features?: string[]; askerAdmin?: boolean } = {}
     allowedTools: [], policyDigest: "b".repeat(64) };
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [exposure] }, link) as never, link);
   const o = await r.signIn("owner"), a = await r.signIn(askerLogin), admin = await r.signIn("admin");
-  const grant = await r.call(o, "POST", "/hub/v1/grants", { exposureId: exposure.id, exposureRevision: 1, login: askerLogin, days: 7 });
+  const grant = await r.fixtureGrant(o, { exposureId: exposure.id, exposureRevision: 1, login: askerLogin, days: 7 });
   expect(grant.status).toBe(200);
   const room = await r.call(a, "POST", "/hub/v1/rooms", { exposureId: exposure.id, grantId: grant.json.grant.id });
   expect(room.status).toBe(200);
@@ -101,7 +101,7 @@ describe("Hub buttons use ordinary durable question delivery", () => {
   it("requires the grant even for an idempotent repeat and refuses disabled people", async () => {
     const w = await world(), b = wire(); await w.answer(b);
     const key = randomUUID(); expect((await w.click(b, { index: 0, idempotencyKey: key })).status).toBe(200);
-    expect((await r!.call(w.o, "DELETE", `/hub/v1/grants/${w.grant.id}?revision=${w.grant.revision}`)).status).toBe(200);
+    expect((await r!.fixtureRevokeGrant(w.o, w.grant.id, w.grant.revision)).status).toBe(200);
     expect((await w.click(b, { index: 0, idempotencyKey: key })).status).toBe(403);
     expect(w.questions()).toHaveLength(1);
   });
@@ -259,7 +259,7 @@ describe("Hub buttons use ordinary durable question delivery", () => {
   it("revocation before a deadline prevents automatic results and admits no question", async () => {
     vi.useFakeTimers({ now: 1_000_000, toFake: ["Date", "setTimeout", "clearTimeout"] });
     const w = await world(), b = wire({ multi: true }); await w.answer(b);
-    expect((await r!.call(w.o, "DELETE", `/hub/v1/grants/${w.grant.id}?revision=${w.grant.revision}`)).status).toBe(200);
+    expect((await r!.fixtureRevokeGrant(w.o, w.grant.id, w.grant.revision)).status).toBe(200);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(w.questions()).toEqual([]);
     expect(r!.db.prepare("SELECT state,result_state FROM hub_answer_buttons WHERE id=?").get(b.id)).toEqual({ state: "closed", result_state: "cancelled" });

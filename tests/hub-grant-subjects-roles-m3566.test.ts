@@ -1,6 +1,7 @@
 /** M-3566: owner grant search and AD-group grant checks keep working once a roles policy is the stored canonical policy. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { FEATURES } from "./helpers/hub-owner-manage-world.js";
 import { person, s3bRig } from "./helpers/hub-s3b-rig.js";
 import { createHubGroupPolicyStore, groupPolicyMigration } from "../src/hub/group-policy/store.js";
 import { initialGroupPolicy } from "../src/hub/group-policy/model.js";
@@ -38,12 +39,24 @@ async function world() {
     expect(policy.canonical!().kind).toBe("roles");
     expect(() => policy.read()).toThrow(); // the legacy group-only reader refuses it: the trap this card fixes
   };
-  const browser = await r.signIn("olivia"), asker = await r.signIn("alex");
-  const exposureId = randomUUID(), link = r.link(randomUUID(), owner);
+  await r.signIn("olivia");
+  const asker = await r.signIn("alex"), exposureId = randomUUID(), fleetId = randomUUID();
+  r.store.mutate({ requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture", result: "completed", at }, state => {
+    state.fleets.push({ id: fleetId, owner, generation: 1, status: "active", credentialHash: "a".repeat(64) });
+  });
+  const link = r.link(fleetId, owner, 1, FEATURES);
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId: link.fleetId, owner,
     displayName: "Shared agent", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
-  const grant = () => r.call(browser, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, days: 90, subject: { kind: "group", group, dn } });
-  const search = (kind: "person" | "group") => r.call(browser, "POST", `/hub/v1/exposures/${exposureId}/grant-subjects/search`, { exposureRevision: 1, kind, q: "Al" });
+  const agent = { exposureId, exposureRevision: 1 };
+  const grant = async () => {
+    const result = (await r.http.owner({ op: "grant", operationId: randomUUID(),
+      input: { ...agent, days: 90, subject: { kind: "group", group, dn } } }, link)).result;
+    if (!result.ok || result.op !== "grant") throw Error(`Fixture group grant failed: ${JSON.stringify(result)}`);
+    return result.value.grantId;
+  };
+  const search = async (kind: "person" | "group") => (await r.http.owner({
+    op: "search", input: { ...agent, kind, q: "Al" },
+  }, link)).result;
   return { r, recipient, group, dn, asker, grant, search, activateRoles };
 }
 
@@ -51,30 +64,27 @@ describe("M-3566 owner grants with an active roles policy", () => {
   it("person search in the grant dialog answers the directory's people", async () => {
     const w = await world(); w.activateRoles();
     const out = await w.search("person");
-    expect(out.status).toBe(200);
-    expect(out.json).toEqual({ ok: true, people: [{ person: w.recipient, login: "alex", displayName: "Alex Chen" }], truncated: false });
+    expect(out).toMatchObject({ ok: true, value: { ok: true, people: [{ person: w.recipient, login: "alex", displayName: "Alex Chen" }], truncated: false } });
   });
   it("group search in the grant dialog answers the directory's groups", async () => {
     const w = await world(); w.activateRoles();
     const out = await w.search("group");
-    expect(out.status).toBe(200);
-    expect(out.json).toEqual({ ok: true, groups: [{ objectId: w.group.objectId, cn: "Engineering", dn: w.dn }], truncated: false });
+    expect(out).toMatchObject({ ok: true, value: { ok: true, groups: [{ objectId: w.group.objectId, cn: "Engineering", dn: w.dn }], truncated: false } });
   });
   it("an AD-group grant can be created and the member's agent list still loads and shows it", async () => {
     const w = await world(); w.activateRoles();
-    const created = await w.grant();
-    expect(created.status).toBe(200);
+    const grantId = await w.grant();
     const view = await w.r.call(w.asker, "GET", "/hub/v1/exposures");
     expect(view.status).toBe(200);
-    expect(view.json.askable.map((x: any) => x.grant.id)).toEqual([created.json.grant.id]);
+    expect(view.json.askable.map((x: any) => x.grant.id)).toEqual([grantId]);
   });
   it("a group grant made before roles were on still reaches the member's agent list afterwards", async () => {
     const w = await world();
-    const created = await w.grant(); expect(created.status).toBe(200);
+    const grantId = await w.grant();
     w.activateRoles();
     const view = await w.r.call(w.asker, "GET", "/hub/v1/exposures");
     expect(view.status).toBe(200);
-    expect(view.json.askable.map((x: any) => x.grant.id)).toEqual([created.json.grant.id]);
+    expect(view.json.askable.map((x: any) => x.grant.id)).toEqual([grantId]);
   });
   it("a roles policy change between the read and its fence still refuses the result", async () => {
     const w = await world(); w.activateRoles();
@@ -86,7 +96,6 @@ describe("M-3566 owner grants with an active roles policy", () => {
       return { ok: true, people: [{ person: w.recipient, login: "alex", displayName: "Alex Chen" }], truncated: false };
     });
     const out = await w.search("person");
-    expect(out.status).toBe(503);
-    expect(out.json.ok).not.toBe(true);
+    expect(out).toMatchObject({ ok: false });
   });
 });

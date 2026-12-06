@@ -18,8 +18,7 @@ async function world(rich = false, askerIsOwner = false) {
   if (rich) for (const feature of ["attachments-v1", "buttons-v1", "direct-posts-v1", "welcome-caps-v1", "room-ask-v1", "room-post-v1"]) (link.features as Set<string>).add(feature);
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId, owner, displayName: "Synthetic", revision: 1, state: "published", dataViewId: "v", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
   const o = await r.signIn("owner"), a = askerIsOwner ? o : await r.signIn("alex"), other = await r.signIn("other");
-  const grant = await r.call(o, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: askerIsOwner ? "owner" : "alex", days: 7 });
-  expect(grant.status).toBe(200);
+  const grant = await r.fixtureGrant(o, { exposureId, exposureRevision: 1, login: askerIsOwner ? "owner" : "alex", days: 7 });
   const opened = await r.call(a, "POST", "/hub/v1/rooms", { exposureId, grantId: grant.json.grant.id }); expect(opened.status).toBe(200);
   const roomId = opened.json.room.id, core = new HubCore(r.httpDeps, r.sql), sessions = new HubSessions(core), service = new HubRoomsService(core, new HubPolicyService(core));
   const context = (cookie: string) => sessions.context({ headers: { cookie } } as IncomingMessage);
@@ -51,7 +50,7 @@ it("selects one direct event row and preserves every existing entry/message proj
 });
 it("does not disclose another room or another asker through an exact ID", async () => {
   const w = await world(), id = await w.ask("private");
-  const grant = await r!.call(w.o, "POST", "/hub/v1/grants", { exposureId: w.grant.exposureId, exposureRevision: 1, login: "other", days: 7 });
+  const grant = await r!.fixtureGrant(w.o, { exposureId: w.grant.exposureId, exposureRevision: 1, login: "other", days: 7 });
   const otherRoom = await r!.call(w.other, "POST", "/hub/v1/rooms", { exposureId: w.grant.exposureId, grantId: grant.json.grant.id });
   expect(otherRoom.status).toBe(200);
   const otherMessage = await r!.call(w.other, "POST", `/hub/v1/rooms/${otherRoom.json.room.id}/messages`, { text: "another room", idempotencyKey: randomUUID() });
@@ -73,7 +72,7 @@ it("selects a visible old message outside the newest page without broadening roo
 });
 it("retains fresh grant refusal on exact selection", async () => {
   const w = await world(), id = await w.ask("private");
-  expect((await r!.call(w.o, "DELETE", `/hub/v1/grants/${w.grant.id}?revision=1`)).status).toBe(200);
+  expect((await r!.fixtureRevokeGrant(w.o, w.grant.id, 1)).status).toBe(200);
   await expect(w.service.readPage(w.ctx, w.roomId, 0, w.key, { before: null, limit: 100, messageId: id })).rejects.toBeDefined();
 });
 
@@ -228,6 +227,8 @@ it("erases only the owner's direct answer, and keeps the ask and its file", asyn
   const erasedRefs = [refs.answer_ref, ...ballots.map(row => row.content_ref)];
   const stored = rig.db.prepare("SELECT ref FROM hub_audit_content WHERE ref=?");
   for (const ref of [refs.question_ref, ...erasedRefs]) expect(stored.get(ref)).toEqual({ ref });
+  w.link.alive = false;
+  rig.http.memberClosed?.(w.link.fleetId);
   const target = `/hub/v1/agent-messages/${id}`;
   const withoutCsrf = await fetch(rig.base + target, {
     method: "DELETE", headers: { Origin: "https://hub.example.test", Cookie: w.o.cookie },

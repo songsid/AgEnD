@@ -241,7 +241,7 @@ class RoomAgentRequests implements HubRoomAgentRequests {
       if (!equal(row, before)) throw new HubProtocolError("conflict");
       const fleets = this.core.deps.store.read().fleets, retired = new Set(fleets.filter(f => f.status === "revoked").map(f => f.id));
       const own = (db.prepare("SELECT * FROM hub_exposures WHERE owner=? ORDER BY display_name,id").all(actor.id) as ExposureRow[])
-        .filter(e => e.fleet_id === null || !retired.has(e.fleet_id));
+        .filter(e => e.source_kind !== "personal" && e.fleet_id !== null && !retired.has(e.fleet_id));
       const choices: OwnerAgentChoice[] = own.map(e => {
         const state = exposureOf(e).state, joined = !!db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=?").get(row.room_id, e.id);
         const reason = state === "withdrawn" ? "not-shared" : state === "paused" ? "paused" : state !== "published" ? "unavailable" : joined ? "already-in-room" : undefined;
@@ -264,7 +264,7 @@ class RoomAgentRequests implements HubRoomAgentRequests {
     validated(uuid, id); const body = validated(acceptSchema, input), actor = await this.who(ctx); this.expire(ctx, actor.id);
     const selected = (db: DB) => {
       const e = readExposure(db, body.exposureId);
-      if (!e || e.owner !== actor.id) throw new HubProtocolError("not-found");
+      if (!e || e.owner !== actor.id || e.source_kind === "personal") throw new HubProtocolError("not-found");
       if (e.revision !== body.revision || exposureOf(e).state !== "published") throw new HubProtocolError("conflict");
       return e;
     };

@@ -75,8 +75,6 @@ import { stageContactFiles, type ContactFileLease } from "./contact-auth-files.j
 import { ContactOriginClearSchema, ContactPermissionsSchema, sameContactPerson } from "./contact-auth-policy.js";
 import { CLASSIC_RESTRICTED_TOOLS, type ContactGuardStatus, type ContactOrigin, type ContactOriginClear, type ContactPerson, type ContactPermissions, type ContactPermissionsWrite, type ContactRoomTools, type ContactTicket, type ContactTicketDecision } from "./contact-auth-types.js";
 import { contactPersonKey, normalizeContactPersonKey, type ContactRequest } from "./contact-auth-store.js";
-import { hubSharingNoticeText, type HubSharingNotice, type HubSharingController } from "./hub-sharing-notice.js";
-import { hubPageSharingSettings } from "./hub-page-sharing-settings.js";
 import { replyPreviews } from "./reply-preview-spec.js";
 import { settingsSummary, translatedSummary, type SettingsSummaryPresentation } from "./settings-summary.js";
 import { readInstalledBuild } from "./build-provenance.js";
@@ -1261,7 +1259,6 @@ interface UpdateChatCardHere { adapter: ChannelAdapter; adapterId: string; chatI
    * never replaces a newer live one (Prism #4769 r2).
    */
   replaceGone?: string }
-const HUB_SHARING_CALLBACK_PREFIX = "hub-share:";
 /** M-3680: a held contact request's card in General ("contact-ticket:" + 32 hex + ":approve" = 55 bytes, under Telegram's 64). */
 const CONTACT_TICKET_PREFIX = "contact-ticket:";
 /** How many requests' cards are remembered (one card per request; a decided one is forgotten at once). */
@@ -4228,57 +4225,6 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     else await this.startHubRequestedUpdateOnce(`chat:${nonce}`, `${adapterId}:${data.userId}`, () => this.fleetAdminGate(data.userId ?? "", adapterId) === "ok" && !this.shuttingDown, id);
     return true;
   }
-  private hubSharingController: HubSharingController | null = null;
-  private readonly pendingHubSharing = new Map<string, { key: string; controller: HubSharingController }>();
-  hubSharing(): HubSharingController | null { return this.hubSharingController; }
-  private async recordHubSharingNotice(value: HubSharingNotice): Promise<boolean> {
-    const store = this.webNoticeStore(); if (!store) return false;
-    const text = hubSharingNoticeText(value, (key, ...args) => t(key, ...args));
-    const notice = store.upsertSharing(value, text); if (!notice) return false;
-    this.emitSseEvent("notice", { notice, unread: store.unread() });
-    if (value.state === "complete" && !this.webOnlyPromptPlace() && store.startSharingChat(value.key)) {
-      void this.postHubSharingChat(value, text).catch(() => this.logger.warn("Hub sharing chat notice not confirmed; Undo remains in web Notices"));
-    }
-    return true;
-  }
-  private async postHubSharingChat(value: HubSharingNotice, text: string): Promise<void> {
-    const general = this.findGeneralInstance(), controller = this.hubSharingController;
-    if (!general || !controller) return;
-    if (!value.rows.some(row => row.state === "shared" || row.state === "stopped") || Date.now() >= value.undoUntil) {
-      this.notifyInstanceTopic(general, text); return;
-    }
-    const adapter = this.getAdapterForInstance(general), adapterId = this.getInstanceAdapterId(general), chatId = this.getGroupIdForInstance(general);
-    if (!adapter || !adapterId || !chatId) return;
-    const threadId = String(this.fleetConfig?.instances[general]?.topic_id ?? "");
-    const nonce = await this.postNonceButtonPromptOrThrow({ prefix: HUB_SHARING_CALLBACK_PREFIX, alertType: "tip", instanceName: general,
-      adapter, adapterId, chatId, ...(threadId ? { threadId } : {}), message: text, choices: [{ action: "undo", label: t("hub_sharing.undo") }],
-      expiredText: t("hub_sharing.expired"), timeoutMs: Math.max(1, value.undoUntil - Date.now()) });
-    if (this.hubSharingController !== controller || this.shuttingDown) return;
-    this.pendingHubSharing.set(nonce, { key: value.key, controller });
-    const timer = setTimeout(() => this.pendingHubSharing.delete(nonce), Math.max(1, value.undoUntil - Date.now())); timer.unref();
-  }
-  private async handleHubSharingCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
-    const claimed = this.consumeNonceCallback(HUB_SHARING_CALLBACK_PREFIX, /^hub-share:([0-9a-f]{32}):undo$/, data, adapterId, adapter,
-      { keepText: true, notice: t("hub_sharing.restart") }, userId => this.fleetAdminGate(userId, adapterId) === "ok");
-    if (claimed === null) return false; if (claimed === "consumed") return true;
-    const nonce = data.callbackData.slice(HUB_SHARING_CALLBACK_PREFIX.length, HUB_SHARING_CALLBACK_PREFIX.length + 32);
-    const pending = this.pendingHubSharing.get(nonce); this.pendingHubSharing.delete(nonce);
-    const current = () => !!pending && this.hubSharingController === pending.controller && !this.shuttingDown
-      && this.fleetAdminGate(data.userId ?? "", adapterId) === "ok";
-    let text = t("hub_sharing.restart");
-    if (pending && current()) {
-      try {
-        const value = pending.controller.view(pending.key);
-        if (value && Date.now() >= value.undoUntil) text = t("hub_sharing.expired");
-        else if (value) {
-          const result = await pending.controller.undo(pending.key, `${adapterId}:${data.userId}`, current);
-          text = hubSharingNoticeText(result, (key, ...args) => t(key, ...args));
-        }
-      } catch { text = t("hub_sharing.uncertain"); this.logger.warn("Hub sharing Undo not confirmed; use web Notices"); }
-    }
-    await this.retireNonceButtons(claimed.entry, claimed.entry.messageId ?? data.messageId, text);
-    return true;
-  }
 
   private hubPairingNotices: import("./hub/member/pairing-notices.js").HubPairingNoticeController | null = null;
   hubMemberPairing(): ReturnType<typeof import("./hub/member/pairing-api.js").createHubMemberPairingApi> | null { return this.hubMemberPairingApi; }
@@ -4680,8 +4626,6 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           agents: () => this.hubMemberAgents(),
           catalogAgents: () => this.hubCatalogAgents(),
           pictureSources: agent => this.hubPictureSources(agent),
-          sharingNotice: value => this.recordHubSharingNotice(value),
-          attachSharing: controller => { this.hubSharingController = controller; },
           attachOwnerManage: api => { this.hubMemberOwnerApi = api; },
           maxCrossInstanceMessageBytes: () => this.fleetConfig?.defaults?.max_cross_instance_message_bytes,
           // P1 representative mode (docs/design/hub-representative-agent.md): ordinary delivery + the report_result hook.
@@ -6435,7 +6379,6 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       generalLocation: input => this.previewGeneralLocation(input),
       requestContextControl: () => this.requestContextControl?.snapshot() ?? null,
       hubMembership: raw => hubMembershipSettings(raw),
-      hubPageSharing: raw => hubPageSharingSettings(raw),
       guestDerivedScopes: () => this.guestDerivedScopes(),
       hostMonitoringAvailable: () => this.hostMonitoringAvailable(),
       hubPilotTrust: raw => hubPilotTrustSettings(raw, RUNNING_AGEND_VERSION),
@@ -23861,7 +23804,6 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (await this.handleContactTicketCallback(data, adapterId, adapter)) return true;
     if (await this.handleSettingsChangeCallback(data, adapterId, adapter)) return true;
     if (await this.handleKiroMigrateCallback(data, adapterId, adapter)) return true;
-    if (await this.handleHubSharingCallback(data, adapterId, adapter)) return true;
     if (await this.handleHubFleetUpdateCallback(data, adapterId, adapter)) return true;
     if (await this.handleHubUpdateCallback(data, adapterId, adapter)) return true;
     if (await this.handleUpdateCardCallback(data, adapterId, adapter)) return true;   // M-3770 1.5

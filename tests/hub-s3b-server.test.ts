@@ -28,7 +28,7 @@ async function world(r: Rig) {
   const e = exposure(fleetId, owner);
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [e] }, link) as never, link);
   const o = await r.signIn("olivia"), a = await r.signIn("alex");
-  const g = await r.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "alex", days: 7 });
+  const g = await r.fixtureGrant(o, { exposureId: e.id, exposureRevision: 1, login: "alex", days: 7 });
   expect(g.status).toBe(200);
   const room = await r.call(a, "POST", "/hub/v1/rooms", { exposureId: e.id, grantId: g.json.grant.id });
   expect(room.status).toBe(200);
@@ -192,13 +192,13 @@ describe("Hub catalog mirror and grants (S3b)", () => {
     rig = await s3bRig();
     const { e, o, a } = await world(rig);
     rig.addPerson("bea");
-    expect((await rig.call(a, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "bea", days: 1 })).status).toBe(404);
-    expect((await rig.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 2, login: "bea", days: 1 })).status).toBe(409);   // reject stale revision before recipient lookup
+    await expect(rig.fixtureGrant(a, { exposureId: e.id, exposureRevision: 1, login: "bea", days: 1 })).rejects.toMatchObject({ code: "not-found" });
+    await expect(rig.fixtureGrant(o, { exposureId: e.id, exposureRevision: 2, login: "bea", days: 1 })).rejects.toMatchObject({ code: "conflict" });   // reject stale revision before recipient lookup
     await rig.signIn("bea");
-    expect((await rig.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 2, login: "bea", days: 1 })).status).toBe(409);
-    expect((await rig.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "bea", days: 400 })).status).toBe(400);
-    expect((await rig.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "olivia", days: 1 })).status).toBe(200);   // the owner may allow themselves (#4723)
-    expect((await rig.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "bea", days: 1 })).status).toBe(200);
+    await expect(rig.fixtureGrant(o, { exposureId: e.id, exposureRevision: 2, login: "bea", days: 1 })).rejects.toMatchObject({ code: "conflict" });
+    await expect(rig.fixtureGrant(o, { exposureId: e.id, exposureRevision: 1, login: "bea", days: 400 })).rejects.toMatchObject({ code: "invalid" });
+    expect((await rig.fixtureGrant(o, { exposureId: e.id, exposureRevision: 1, login: "olivia", days: 1 })).status).toBe(200);   // the owner may allow themselves (#4723)
+    expect((await rig.fixtureGrant(o, { exposureId: e.id, exposureRevision: 1, login: "bea", days: 1 })).status).toBe(200);
   });
 
   it("a grant goes to whoever the directory says holds that login NOW: a rename never redirects it; a shared label is refused (Fable on #3112)", async () => {
@@ -208,25 +208,24 @@ describe("Hub catalog mirror and grants (S3b)", () => {
     await rig.signIn("bob");                                   // the Hub knows "bob" → Bob Old
     rig.rename("bob", "robert");                               // the directory renames him …
     const newBob = rig.addPerson("bob", "Bob New");             // … and gives "bob" to a new colleague (never signed in)
-    const g = await rig.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "bob", days: 1 });
-    expect(g.status).toBe(404);                                 // not to Bob Old
+    await expect(rig.fixtureGrant(o, { exposureId: e.id, exposureRevision: 1, login: "bob", days: 1 })).rejects.toMatchObject({ code: "not-found" });                                 // not to Bob Old
     expect(rig.db.prepare("SELECT COUNT(*) AS n FROM hub_grants WHERE subject=?").get(`${bob.realm}/${bob.objectId}`)).toEqual({ n: 0 });
     await rig.signIn("bob");                                   // the new colleague signs in: now "bob" is theirs
-    const g2 = await rig.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "bob", days: 1 });
+    const g2 = await rig.fixtureGrant(o, { exposureId: e.id, exposureRevision: 1, login: "bob", days: 1 });
     expect(g2.status).toBe(200);
-    expect(g2.json.grant.subject.person).toEqual(newBob);
+    expect(g2.json.grant.subject).toEqual({ kind: "person", person: newBob });
     // Two rows carrying one label (case-insensitively): refused, whoever the directory says.
     rig.addPerson("sam");
     await rig.signIn("sam");
     rig.db.prepare("INSERT INTO hub_people(person, realm, object_id, display_name, login_label, status, last_checked_at) VALUES(?,?,?,?,?,'active',0)")
       .run(`corp/${randomUUID()}`, "corp", randomUUID(), "Other Sam", "SAM");
-    expect((await rig.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "sam", days: 1 })).status).toBe(404);
+    await expect(rig.fixtureGrant(o, { exposureId: e.id, exposureRevision: 1, login: "sam", days: 1 })).rejects.toMatchObject({ code: "not-found" });
   });
 
   it("a new exposure revision leaves the old grant inapplicable; a freeze stops asking", async () => {
     rig = await s3bRig();
     const { e, link, a, o, roomId } = await world(rig);
-    await rig.call(o, "POST", `/hub/v1/exposures/${e.id}/freeze`, { revision: 1 });
+    await rig.fixtureFreeze(o, e.id, 1);
     expect((await rig.call(a, "POST", `/hub/v1/rooms/${roomId}/messages`, { idempotencyKey: randomUUID(), text: "hi" })).status).toBe(403);
     await rig.http.receive(rig.frame("exposure.snapshot", { revision: 2, exposures: [{ ...e, revision: 2, policyDigest: "c".repeat(64) }] }, link) as never, link);
     expect((await rig.call(a, "GET", "/hub/v1/exposures")).json.askable).toHaveLength(0);
@@ -264,7 +263,7 @@ describe("Hub rooms, dispatch, leases and answers (S3b)", () => {
     expect((await rig.call(a, "GET", `/hub/v1/rooms/${roomId}/messages`)).status).toBe(200);
     const again = await rig.call(a, "GET", `/hub/v1/rooms/${roomId}/messages`);
     expect(again.status).toBe(200); // A page reopen is not an abusive polling loop.
-    await rig.call(o, "DELETE", `/hub/v1/grants/${grant.id}?revision=1`);
+    await rig.fixtureRevokeGrant(o, grant.id, 1);
     const a2 = await rig.signIn("alex");                      // a fresh session: not paced
     expect((await rig.call(a2, "GET", `/hub/v1/rooms/${roomId}/messages`)).status).toBe(403);
   });
@@ -374,13 +373,13 @@ describe("Hub rooms, dispatch, leases and answers (S3b)", () => {
     const r = await rig.http.receive(rig.frame("authorize.request", { messageId, operationId: randomUUID(), exposureRevision: 1, phase: "release-answer",
       answer: { answerId, contentDigest: sha(text) } }, link) as never, link) as any;
     expect(r.payload.ok).toBe(true);
-    await rig.call(o, "DELETE", `/hub/v1/grants/${grant.id}?revision=1`);
+    await rig.fixtureRevokeGrant(o, grant.id, 1);
     await expect(rig.http.receive(rig.frame("answer", { messageId, answerId, text, contentDigest: sha(text), releaseLease: r.payload.lease }, link) as never, link))
       .rejects.toMatchObject({ code: "revoked" });
     expect(rig.db.prepare("SELECT answer_ref, stage FROM hub_messages WHERE id=?").get(messageId)).toEqual({ answer_ref: null, stage: "queued" });
     expect([...rig.contents.values()].some((c) => c.answer !== undefined)).toBe(false);
     expect(rig.db.prepare("SELECT state FROM hub_rooms WHERE id=?").get(roomId)).toEqual({ state: "closed" });
-    const next = await rig.call(o, "POST", "/hub/v1/grants", { exposureId: grant.exposureId, exposureRevision: 1, login: "alex", days: 7 });
+    const next = await rig.fixtureGrant(o, { exposureId: grant.exposureId, exposureRevision: 1, login: "alex", days: 7 });
     expect(next.status).toBe(200);
     expect(rig.db.prepare("SELECT state, grant_id FROM hub_rooms WHERE id=?").get(roomId)).toEqual({ state: "active", grant_id: next.json.grant.id });
     await expect(rig.http.receive(rig.frame("answer", { messageId, answerId, text, contentDigest: sha(text), releaseLease: r.payload.lease }, link) as never, link))
@@ -423,7 +422,7 @@ describe("Hub rooms, dispatch, leases and answers (S3b)", () => {
     const { a, o, roomId, link, grant } = await world(rig);
     rig.setTransport(false);
     const ask = await rig.call(a, "POST", `/hub/v1/rooms/${roomId}/messages`, { idempotencyKey: randomUUID(), text: "Q" });
-    await rig.call(o, "DELETE", `/hub/v1/grants/${grant.id}?revision=1`);
+    await rig.fixtureRevokeGrant(o, grant.id, 1);
     rig.setTransport(true);
     await rig.http.receive(rig.frame("reconcile", { afterReceiptSequence: 0, messages: [] }, link) as never, link);
     await new Promise((r) => setTimeout(r, 30));

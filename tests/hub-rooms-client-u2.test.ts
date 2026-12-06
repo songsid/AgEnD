@@ -48,13 +48,6 @@ describe("rooms client, track U2", () => {
     expect((await client.cancelRoomInvitation("room-weekly", "inv-0001")).status).toBe(404);
   });
 
-  it("agentRooms: the group rooms an agent is in, with the member id to remove it by", async () => {
-    const { client, calls } = await live();
-    const r = await client.agentRooms("exp-02");
-    expect(r.rooms).toEqual([{ id: "room-weekly", name: "每週主管會議", people: 3, memberId: "exp-02" }, { id: "room-rd", name: "專案例會", people: 2, memberId: "exp-02" }]);
-    expect(calls.at(-1)).toMatchObject({ method: "GET", path: "/hub/v1/exposures/exp-02/rooms" });
-  });
-
   it("roomGroup: a chosen AD group's count; a refused room write carries people/limit (409 people-limit) or group (503 group-unavailable)", async () => {
     const { client, calls } = await live();
     expect(await client.roomGroup("group-tm1")).toEqual({ ok: true, kind: "group", id: "group-tm1", name: "研發一部", people: 20 });

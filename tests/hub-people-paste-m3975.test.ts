@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import { FEATURES } from "./helpers/hub-owner-manage-world.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { createHubPeopleIndex, withHubPeopleIndex } from "../src/hub/directory/people-index.js";
 import { mapResolved } from "../src/hub/people-resolve.js";
@@ -99,35 +100,41 @@ describe("the places' routes take a pasted list", () => {
   });
   it("who may ask: the owner's grant-subject search takes entries (people only); an outsider can't", async () => {
     let at = Date.now();
-    r = await s3bRig({ now: () => at }); const owner = r.addPerson("olivia"), recipient = r.addPerson("alex", "Alex Chen"); r.addPerson("outsider");
+    r = await s3bRig({ now: () => at }); const owner = r.addPerson("olivia"), recipient = r.addPerson("alex", "Alex Chen"), outsider = r.addPerson("outsider");
     Object.assign(r.directory, { groupPolicy: "ad-direct-guid", searchGrantPeople: vi.fn(async () => ({ ok: true, people: [], truncated: false })),
       resolveGrantPeople: vi.fn(async (entries: readonly string[]) => ({ ok: true, rows: entries.map(entry => ({ entry, match: "possible", people: [{ person: recipient, login: "alex", displayName: "Alex Chen" }] })) })) });
     groupPolicyMigration(r.hubId, "corp", "directory-v1").up(r.db);
     const policy = createHubGroupPolicyStore({ db: r.db, hubId: r.hubId, realm: "corp", generation: "directory-v1", directory: r.directory,
       audit: { appendInTransaction() {} } as never, current: () => true, now: () => at });
     (r.httpDeps as any).grantDirectory = { policy: () => policy, binding: () => ({ kind: "ready" }) };
-    const browser = await r.signIn("olivia"), other = await r.signIn("outsider");
-    const exposureId = randomUUID(), link = r.link(randomUUID(), owner);
+    await r.signIn("olivia");
+    await r.signIn("outsider");
+    const exposureId = randomUUID(), fleetId = randomUUID(), otherFleet = randomUUID();
+    r.store.mutate({ requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture", result: "completed", at }, state => {
+      state.fleets.push({ id: fleetId, owner, generation: 1, credentialHash: "a".repeat(64), status: "active" },
+        { id: otherFleet, owner: outsider, generation: 1, credentialHash: "b".repeat(64), status: "active" });
+    });
+    const link = r.link(fleetId, owner, 1, FEATURES), otherLink = r.link(otherFleet, outsider, 1, FEATURES);
     await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId: link.fleetId, owner,
       displayName: "Shared agent", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
-    const path = `/hub/v1/exposures/${exposureId}/grant-subjects/search`;
-    const out = await r.call(browser, "POST", path, { exposureRevision: 1, kind: "person", entries: ["alex"] });
-    expect(out.status).toBe(200);
-    expect(out.json).toEqual({ ok: true, resolved: [{ entry: "alex", match: "possible", candidates: [{ person: recipient, login: "alex", displayName: "Alex Chen" }] }] });
-    expect((await r.call(other, "POST", path, { exposureRevision: 1, kind: "person", entries: ["alex"] })).status).not.toBe(200);
-    for (const bad of [{ exposureRevision: 1, kind: "group", entries: ["x"] }, { exposureRevision: 1, kind: "person", entries: ["x"], q: "al" }, { exposureRevision: 1, kind: "person" }])
-      expect((await r.call(browser, "POST", path, bad)).status, JSON.stringify(bad)).toBe(400);
+    const find = async (query: object, peer = link) => (await r!.http.owner({ op: "search", input: { exposureId, exposureRevision: 1, ...query } } as never, peer)).result;
+    const out = await find({ kind: "person", entries: ["alex"] });
+    expect(out).toMatchObject({ ok: true, value: { ok: true, resolved: [{ entry: "alex", match: "possible",
+      candidates: [{ person: recipient, login: "alex", displayName: "Alex Chen" }] }] } });
+    expect(await find({ kind: "person", entries: ["alex"] }, otherLink)).toMatchObject({ ok: false, code: "not-found" });
+    for (const bad of [{ kind: "group", entries: ["x"] }, { kind: "person", entries: ["x"], q: "al" }, { kind: "person" }])
+      expect(await find(bad), JSON.stringify(bad)).toMatchObject({ ok: false, code: "invalid" });
     // The directory's resolve changing under a running list is refused (Fable, #4652: the fence was untested).
     (r.directory as any).resolveGrantPeople = vi.fn(async (entries: readonly string[]) => { (r!.directory as any).resolveGrantPeople = async () => ({ ok: false, reason: "unsupported" });
       return { ok: true, rows: entries.map(entry => ({ entry, match: "possible", people: [{ person: recipient, login: "alex", displayName: "Alex Chen" }] })) }; });
-    expect((await r.call(browser, "POST", path, { exposureRevision: 1, kind: "person", entries: ["alex"] })).status).not.toBe(200);
-    // Units on a fresh session: 25 searches + a 50-entry list = 30; one more is limited (Fable, #4652).
+    expect(await find({ kind: "person", entries: ["alex"] })).toMatchObject({ ok: false });
+    // On the next rate window, 25 searches and a 50-entry list use exactly 30 units.
+    at += 61_000;
     (r.directory as any).resolveGrantPeople = async (entries: readonly string[]) => ({ ok: true, rows: entries.map(entry => ({ entry, match: "none", people: [] })) });
-    const fresh = await r.signIn("olivia"), fifty = Array.from({ length: 50 }, (_, n) => `p${n}`);
-    for (let n = 0; n < 25; n++) expect((await r.call(fresh, "POST", path, { exposureRevision: 1, kind: "person", q: "Al" })).status).toBe(200);
-    expect((await r.call(fresh, "POST", path, { exposureRevision: 1, kind: "person", entries: fifty })).json.ok).toBe(true);
-    expect((await r.call(fresh, "POST", path, { exposureRevision: 1, kind: "person", entries: ["one"] })).status).toBe(429);
-    at += 1;
+    const fifty = Array.from({ length: 50 }, (_, n) => `p${n}`);
+    for (let n = 0; n < 25; n++) expect(await find({ kind: "person", q: "Al" })).toMatchObject({ ok: true, value: { ok: true } });
+    expect(await find({ kind: "person", entries: fifty })).toMatchObject({ ok: true, value: { ok: true } });
+    expect(await find({ kind: "person", entries: ["one"] })).toMatchObject({ ok: true, value: { ok: false, reason: "limited" } });
   });
   it("teams: suggestions take entries for an admin or the team's lead, never for others, and count as one search", async () => {
     r = await s3bRig(); const lead = r.addPerson("lead"), member = r.addPerson("member"); r.addPerson("other");

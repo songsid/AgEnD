@@ -93,8 +93,8 @@ describe("pairing for owners who have never signed in", () => {
     const w = await world(), owner = await w.r.signIn("olivia"), link = w.r.link(randomUUID(), w.owner), exposureId = randomUUID();
     await w.r.http.receive(w.r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId: link.fleetId, owner: w.owner,
       displayName: "Example", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
-    const response = await w.r.call(owner, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: "other", days: 7 });
-    expect(response.status).toBe(404); expect(w.lookup).not.toHaveBeenCalled();
+    await expect(w.r.fixtureGrant(owner, { exposureId, exposureRevision: 1, login: "other", days: 7 })).rejects.toMatchObject({ code: "not-found" });
+    expect(w.lookup).not.toHaveBeenCalled();
     expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_grants").get()).toEqual({ n: 0 });
   });
 

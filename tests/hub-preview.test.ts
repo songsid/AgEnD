@@ -144,7 +144,7 @@ describe.skipIf(process.platform === "win32")("real Hub HTTPS preview lifecycle"
     const second = await r.htmlWorld("<!doctype html><h1>Another granted room</h1>");
     expect((await r.call(second.asker, "GET", second.file.url)).status).toBe(200);
     expect((await r.call(second.asker, "GET", w.file.url.replace(w.room.id, second.room.id))).status).toBe(404);
-    expect((await r.call(w.owner, "DELETE", `/hub/v1/grants/${w.grant.id}?revision=${w.grant.revision}`)).status).toBe(200);
+    expect(await w.revokeGrant()).toMatchObject({ ok: true });
     expect((await r.call(w.asker, "GET", w.file.url)).status).toBe(403);
     const frame = await r.call(null, "GET", "/frame", undefined, {}, "preview");
     expect(frame.text).not.toContain("Only the asker sees this"); expect(frame.text).not.toContain(w.file.id);

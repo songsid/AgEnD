@@ -2,7 +2,7 @@
  * cid-hub-shell-parity (the user: 「agend 排得很好看, agend hub 醜到不行」; the approved mockup): the Hub's sidebar is the
  * fleet dashboard's own (style guide rule 1), in a mini DOM:
  * - the brand is one line, "AgEnD Hub" — the Hub's name its tooltip, absent when the Hub has none (#3426);
- * - the dashboard's rows: Conversations, My agents, Administration (the administrator only), Notices (only where the
+ * - the dashboard's rows: Chats, Administration (the administrator only), Notices (only where the
  *   Hub offers its security notices — and no count: the Hub exposes no read state), Search (Ctrl K: the conversation
  *   filter), New conversation (the side-new row, never a bordered pill);
  * - the conversation list under its section label, its empty state one line (no paragraph); the main page's too;
@@ -41,6 +41,7 @@ async function hub(o: { admin?: boolean; management?: string[]; features?: strin
     calls.push(key);
     const json = key === "GET /hub/v1/session" ? session : key === "GET /hub/v1/rooms" ? { rooms: o.rooms ?? [] } : key === "GET /hub/v1/notices" ? { notices: o.notices ?? [] }
       : key === "GET /hub/v1/exposures" ? { mine: o.mine ?? [], askable: [] }
+      : key === "GET /hub/v1/me/fleets" ? { fleets: [] }
       : key === "GET /hub/v1/me/agent-request-settings" ? { accepting: true }
       : key.endsWith("/room-discovery") ? { findable: false, available: true, revision: 0, exposureRevision: 1 }
       : key === "GET /hub/v1/admin/overview" ? { fleets: [], pairings: [], permissions: o.management ?? (o.admin ? ["fleets.manage", "join.manage"] : []) }
@@ -69,17 +70,12 @@ async function hub(o: { admin?: boolean; management?: string[]; features?: strin
 const rows = (pg: AppPage) => [...pg.root.querySelectorAll(".side-nav .side-row .grow")].map((x: any) => x.textContent);
 
 describe("the Hub's sidebar is the dashboard's (cid-hub-shell-parity)", () => {
-  it("keeps room findability after the main who-may-ask setting on the access page", async () => {
-    const id = "11111111-2222-4333-8444-555555555555";
-    const pg = await hub({ path: `/ui/hub/exposures?agent=${id}`, features: ["room-agent-discovery-v1"],
-      mine: [{ id, displayName: "Example helper", state: "published", revision: 1, grants: [] }] });
-    await import("/ui/js/hub-room-owner-requests.js");
-    await until(() => pg.root.querySelector(".hub-room-discovery-setting"));
-    const discovery = pg.root.querySelector(".hub-room-discovery-setting");
-    expect(discovery).toBeTruthy();
-    const cards = [...discovery.parentElement.children];
-    const access = cards.find((card: any) => card.querySelector("h3")?.textContent === "Who may ask");
-    expect(access).toBeTruthy(); expect(cards.indexOf(discovery)).toBeGreaterThan(cards.indexOf(access));
+  it("sends legacy sharing bookmarks to the Fleet Settings pointer", async () => {
+    const pg = await hub({ path: "/ui/hub/exposures?agent=example", features: ["room-agent-discovery-v1"] });
+    await until(() => pg.root.querySelector("[data-hub-owner-pointer]"));
+    await settle(10);
+    expect(pg.root.querySelector("[data-hub-owner-pointer]")?.textContent).toContain("Settings → Hub");
+    expect(pg.root.querySelector(".hub-room-discovery-setting")).toBeNull();
   });
 
   it("switches the loaded admin page when a query-only tab changes, and back again", async () => {
@@ -102,40 +98,13 @@ describe("the Hub's sidebar is the dashboard's (cid-hub-shell-parity)", () => {
     expect(pg.root.querySelector(".hub-roles")).toBeNull();
   });
 
-  it("places request opt-out after an owned agent list and hides it after the loaded empty state", async () => {
-    const options = { path: "/ui/hub/exposures", features: ["rooms-v1", "room-owner-requests-v1"] };
-    const empty = await hub(options);
-    await import("/ui/js/hub-room-owner-requests.js");
-    await until(() => empty.root.querySelector(".hub-empty")); await settle();
-    expect(empty.root.querySelector(".hub-owner-request-setting")).toBeNull();
-    expect(calls).not.toContain("GET /hub/v1/me/agent-request-settings");
-    await empty.unmount(); mounted.splice(mounted.indexOf(empty), 1); empty.restore();
-    const owner = await hub({ ...options, mine: [{ id: "example-owned-agent", displayName: "Example helper", state: "published", grants: [] }] });
-    await until(() => owner.root.querySelector(".hub-owner-request-setting"));
-    const layout = owner.root.querySelector(".s-section-layout"), children = [...layout.children];
-    expect(children.indexOf(owner.root.querySelector(".hub-owner-request-setting"))).toBeGreaterThan(children.indexOf(owner.root.querySelector(".hub-shared")));
+  it("keeps the room-request preference on Invitations", async () => {
+    const pg = await hub({ path: "/ui/hub?view=invitations", features: ["rooms-v1", "room-owner-requests-v1"] });
+    await until(() => pg.root.querySelector(".hub-owner-request-setting"));
+    expect(pg.root.querySelector(".hub-owner-request-setting")).toBeTruthy();
     expect(calls).toContain("GET /hub/v1/me/agent-request-settings");
   });
 
-  it("keeps personal-agent administration out of a Fleet manager's page while mounting it for administrators", async () => {
-    const options = { path: "/ui/hub/admin", features: ["personal-agents-v1", "role-settings-v1"] };
-    const limited = await hub({ ...options, management: ["fleets.manage"] });
-    await until(() => calls.includes("GET /hub/v1/admin/overview") && limited.root.querySelector("#hub-admin-fleets"));
-    expect(limited.root.querySelector("#hub-admin-fleets")).toBeTruthy();
-    // The page can render before LazyRoomPart resolves; flush only after its module has evaluated.
-    await import("/ui/js/hub-personal-agent.js");
-    await settle();
-    expect(limited.root.querySelector("[data-personal-admin]")).toBeNull();
-    expect(calls).not.toContain("GET /hub/v1/admin/personal-agents");
-    await limited.unmount(); mounted.splice(mounted.indexOf(limited), 1); limited.restore();
-    // S-297: personal agents are on Administration → Features (Hub administrators only); a Fleet manager has no such tab.
-    expect(limited.root.querySelector('.hub-admin-tab[href="/ui/hub/admin?view=features"]')).toBeNull();
-    const administrator = await hub({ ...options, admin: true, path: "/ui/hub/admin?view=features" });
-    await until(() => administrator.root.querySelector("[data-personal-admin]"));
-    expect(administrator.root.querySelector("[data-personal-admin]")).toBeTruthy();
-    await until(() => calls.includes("GET /hub/v1/admin/personal-agents"));
-    expect(calls).toContain("GET /hub/v1/admin/personal-agents");
-  });
   it("M-3190 (Argon): the brand, AgEnD Hub, with the Hub's name on a small line under it — and plain AgEnD Hub when the Hub has no name (#3426)", async () => {
     const named = await hub();
     const brand = named.root.querySelector(".side-head .brand")!;
@@ -199,7 +168,7 @@ describe("the Hub's sidebar is the dashboard's (cid-hub-shell-parity)", () => {
       pg.root.querySelector(".hub-home-pick .hub-launch-title")!.textContent, pg.root.querySelector(".hub-home-pick .hub-launch-empty strong")!.textContent])
       .toEqual([null, "hub-home is-launch", "今天想找哪位 Agent？", "還沒有人直接分享 Agent 給你"]);
     await pg.unmount(); mounted.splice(0); pg.restore();
-    // Elsewhere (My agents) the sidebar's list says it, in one line.
+    // On the sharing pointer the sidebar's list says it, in one line.
     const other = await hub({ lang: "zh-TW", path: "/ui/hub/exposures" });
     await until(() => other.root.querySelector("#sidebar .side-empty"));
     expect(other.root.querySelector("#sidebar .side-empty")!.textContent).toBe("還沒有聊天");
@@ -218,7 +187,7 @@ describe("the Hub's sidebar is the dashboard's (cid-hub-shell-parity)", () => {
 
 describe("Argon's review of the Hub shell (cid-hub-ux-fixes)", () => {
   const qp = ["quick-pairing-v1"];
-  it("#1/#5: the security notices show on the Notices page only — under its header, never pinned above Chats, My agents or Administration", async () => {
+  it("#1/#5: the security notices show on the Notices page only — under its header, never pinned above Chats, the sharing pointer or Administration", async () => {
     for (const path of ["/ui/hub", "/ui/hub/exposures", "/ui/hub/admin"]) {
       const pg = await hub({ admin: true, features: qp, notices: [NOTICE], path });
       await until(() => pg.root.querySelector(".p-hub .panel-body"));
@@ -281,14 +250,4 @@ describe("directory notices in the current Hub shell", () => {
 it("offers role notices only on the existing Notices destination, without a false pairing-empty message",async()=>{
  const pg=await hub({admin:true,features:["role-settings-v1","quick-pairing-v1"],path:"/ui/hub?view=notices"});await settle(15);
  expect(rows(pg)).toContain("Notices");expect(calls).toContain("GET /hub/v1/roles/notices");expect(pg.root.textContent).toContain("Administrator notices");expect(pg.root.textContent).not.toContain("No security notices");
-});
-
-it.each(["en","zh-TW"])("does not label a saved personal publication as already shared (%s)",async lang=>{
- const pg=await hub({path:"/ui/hub/exposures",lang,mine:[{id:"11111111-1111-4111-8111-111111111111",kind:"personal",displayName:"Notes",state:"published",grants:[]}]});
- await until(()=>pg.root.querySelector(".hub-shared .tag"));expect(pg.root.querySelector(".hub-shared h3")?.textContent).toBe(lang==="en"?"My agents · 1":"我的 Agent · 1");
- expect(pg.root.querySelector(".hub-shared .tag")?.textContent).toBe(lang==="en"?"Saved":"已儲存");
-});
-it("keeps Fleet publication labels unchanged",async()=>{
- const pg=await hub({path:"/ui/hub/exposures",mine:[{id:"11111111-1111-4111-8111-111111111111",kind:"fleet",displayName:"Notes",state:"published",grants:[]}]});
- await until(()=>pg.root.querySelector(".hub-shared .tag"));expect(pg.root.querySelector(".hub-shared h3")?.textContent).toBe("Shared · 1");expect(pg.root.querySelector(".hub-shared .tag")?.textContent).toBe("Shared");
 });

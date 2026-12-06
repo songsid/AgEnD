@@ -223,8 +223,7 @@ it("choosing who a grant goes to by login still asks the directory now, not the 
   (r!.directory as any).lookupForGrant = async (login: string) => login.toLowerCase() === "bob"
     ? { ok: true, person: { key: w.bob, login: "bob", dn: "private", displayName: "Bob", groups: [] } } : { ok: false, reason: "not-found" };
   const before = r!.directoryCalls;
-  const g = await r!.call(w.admin, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "bob", days: 1 });
-  expect(g.status).toBe(404);
+  await expect(r!.fixtureGrant(w.admin, { exposureId: e.id, exposureRevision: 1, login: "bob", days: 1 })).rejects.toMatchObject({ code: "not-found" });
   expect(r!.directoryCalls - before).toBe(1);                         // the live recheck of that person
   expect(r!.db.prepare("SELECT COUNT(*) n FROM hub_grants").get()).toEqual({ n: 0 });
 });
@@ -237,7 +236,7 @@ it("a directory-settings save drops every kept answer: an owner outside the new 
   const fleetId = randomUUID(), exposureId = randomUUID(), link = r.link(fleetId, owner);
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId, owner, displayName: "Synthetic", revision: 1, state: "published", dataViewId: "v", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
   const o = await r.signIn("owner"), a = await r.signIn("asker");
-  const granted = await r.call(o, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: "asker", days: 7 });
+  const granted = await r.fixtureGrant(o, { exposureId, exposureRevision: 1, login: "asker", days: 7 });
   const roomId = (await r.call(a, "POST", `/hub/v1/rooms`, { exposureId, grantId: granted.json.grant.id })).json.room.id;
   const ask = (who: { cookie: string; csrf: string }) => r!.call(who, "POST", `/hub/v1/rooms/${roomId}/messages`, { text: "Example question", idempotencyKey: randomUUID() });
   expect((await ask(a)).status).toBe(200);

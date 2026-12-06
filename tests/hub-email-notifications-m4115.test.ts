@@ -159,7 +159,7 @@ async function directFixture() {
       state: "published", dataViewId: "v", allowedTools: [], policyDigest: "b".repeat(64) }],
   }, link) as never, link);
   const ownerSession = await f.r.signIn("owner");
-  const grant = await f.r.call(ownerSession, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: "aster", days: 7 });
+  const grant = await f.r.fixtureGrant(ownerSession, { exposureId, exposureRevision: 1, login: "aster", days: 7 });
   expect(grant.status).toBe(200);
   const room = await f.r.call(f.aster, "POST", "/hub/v1/rooms", { exposureId, grantId: grant.json.grant.id });
   expect(room.status).toBe(200);

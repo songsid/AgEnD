@@ -263,6 +263,7 @@ export class HubMemberClient implements HubMemberTransport {
           if((value.type==="room.answer"||value.type==="room.post")&&value.payload.mentionFeedback&&!features.has(HUB_ROOM_MENTION_FEEDBACK_CAPABILITY))return Promise.reject(new HubProtocolError("incompatible"));
           if (value.type === "fleet.recommendation-ack" && !canReceiveRecommendation) return Promise.reject(new HubProtocolError("incompatible"));
           if (value.type === "fleet.update-status" && !features.has(HUB_FLEET_UPDATE_CAPABILITY)) return Promise.reject(new HubProtocolError("incompatible"));
+          if (value.type === "fleet.info" && value.payload.ownerManage && !features.has(HUB_OWNER_MANAGE_CAPABILITY)) return Promise.reject(new HubProtocolError("incompatible"));
           if (value.type === "fleet.info" && value.payload.updatesAllowed !== undefined && !features.has(HUB_FLEET_UPDATE_CAPABILITY)) return Promise.reject(new HubProtocolError("incompatible"));
           if (value.type === "fleet.info" && !canReportInfo) return Promise.reject(new HubProtocolError("incompatible"));
           if (value.type === "exposure.quota" && !features.has("quota-band-v1")) return Promise.reject(new HubAuthorizationError("unavailable", "incompatible"));
@@ -281,7 +282,7 @@ export class HubMemberClient implements HubMemberTransport {
       const statement = features.has(HUB_WEB_ORIGIN_CAPABILITY) ? frame.payload.webOrigin : undefined, learn = this.options.webOrigin;
       const learned = statement && learn ? Promise.resolve().then(() => view.current() ? learn(statement, view) : undefined).catch(() => undefined) : Promise.resolve();
       void learned.then(async () => {
-        if (canReportInfo && this.options.fleetInfo && view.current()) await view.send({ v: 1, type: "fleet.info", requestId: randomUUID(), linkEpoch: epoch, payload: { version: this.options.fleetInfo.version, runsAsService: this.options.fleetInfo.runsAsService, ...(features.has(HUB_FLEET_UPDATE_CAPABILITY) && this.options.fleetInfo.updatesAllowed !== undefined ? { updatesAllowed: this.options.fleetInfo.updatesAllowed } : {}), ...(canReceiveRecommendation ? { recommendations: true as const } : {}) } });
+        if (canReportInfo && this.options.fleetInfo && view.current()) await view.send({ v: 1, type: "fleet.info", requestId: randomUUID(), linkEpoch: epoch, payload: { version: this.options.fleetInfo.version, runsAsService: this.options.fleetInfo.runsAsService, ...(features.has(HUB_FLEET_UPDATE_CAPABILITY) && this.options.fleetInfo.updatesAllowed !== undefined ? { updatesAllowed: this.options.fleetInfo.updatesAllowed } : {}), ...(canReceiveRecommendation ? { recommendations: true as const } : {}), ...(features.has(HUB_OWNER_MANAGE_CAPABILITY) ? { ownerManage: true as const } : {}) } });
         await this.options.reconcile(view);
       }).then(async () => {
         if (!view.current()) return;

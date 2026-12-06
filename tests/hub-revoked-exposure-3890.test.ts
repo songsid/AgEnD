@@ -23,7 +23,7 @@ async function world(groupsEnabled = true) {
   const roomIds: string[] = [];
   for (const [i, login] of ["dave", "alice"].entries()) {
     for (const [browser, exposure] of [[carol, stale], [admin, good]] as const) {
-      const grant = await r.call(browser, "POST", "/hub/v1/grants", { exposureId: exposure.id, exposureRevision: 1, login, days: 7 }); expect(grant.status).toBe(200);
+      const grant = await r.fixtureGrant(browser, { exposureId: exposure.id, exposureRevision: 1, login, days: 7 }); expect(grant.status).toBe(200);
       const room = await r.call(viewers[i]!, "POST", "/hub/v1/rooms", { exposureId: exposure.id, grantId: grant.json.grant.id }); expect(room.status).toBe(200);
       if (exposure === good) roomIds.push(room.json.room.id);
     }

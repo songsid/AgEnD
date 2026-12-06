@@ -437,34 +437,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     agentIntroDefaultsV1: true,
     introNotice: () => call("GET", "/hub/v1/me/intro-notice"),
     acknowledgeIntroNotice: () => call("DELETE", "/hub/v1/me/intro-notice"),
-    agentSharingV1: true,
-    ownAgents(scope) { return scope && scope === csrf ? call("GET", "/hub/v1/me/agents") : Promise.resolve(retired()); },
-    refreshOwnAgents(scope, fleetId) { return scope && scope === csrf ? call("POST", "/hub/v1/me/agents/refresh", { fleetId }) : Promise.resolve(retired()); },
-    requestAgentSharing(scope, input) { return scope && scope === csrf ? call("POST", "/hub/v1/me/agent-sharing", input) : Promise.resolve(retired()); },
-    agentSharingRequest(scope, requestId) { return scope && scope === csrf ? call("GET", `/hub/v1/me/agent-sharing/${id(requestId)}`) : Promise.resolve(retired()); },
-    previousAgentAccess(scope, exposureId) { return scope && scope === csrf ? call("GET", `/hub/v1/me/agents/${id(exposureId)}/previous-access`) : Promise.resolve(retired()); },
-    usePreviousAgentAccess(scope, exposureId, input) { return scope && scope === csrf ? call("POST", `/hub/v1/me/agents/${id(exposureId)}/previous-access`, input) : Promise.resolve(retired()); },
-    ownerGrant(scope, input) { return scope && scope === csrf ? call("POST", "/hub/v1/grants", input) : Promise.resolve(retired()); },
-    ownerSharing(scope, exposureId, revision, sharingEpoch, paused) { return scope && scope === csrf ? call("POST", `/hub/v1/exposures/${id(exposureId)}/sharing`, { revision, sharingEpoch, paused }) : Promise.resolve(retired()); },
-    agentIntrosV1: true,
-    saveAgentIntro: (exposureId, revision, text) => call("PUT", `/hub/v1/exposures/${id(exposureId)}/intro`, {revision,text}),
     catalog() { return call("GET", "/hub/v1/exposures"); },
-    sharingPauseV1: true,
-    sharing(exposureId, revision, sharingEpoch, paused) { return call("POST", `/hub/v1/exposures/${id(exposureId)}/sharing`, { revision, sharingEpoch, paused }); },
-    previewGroupGrant(input, signal) { return call("POST", "/hub/v1/grants/preview", input, signal); },
-    grant(input) { return call("POST", "/hub/v1/grants", input); },
-    grantSubjectsV1: true,
-    async searchGrantSubjects(exposureId, exposureRevision, kind, q, signal) {
-      const out = await call("POST", `/hub/v1/exposures/${id(exposureId)}/grant-subjects/search`, { exposureRevision, kind, q }, signal);
-      return signal?.aborted ? { ok: false, status: 0, code: "unreachable" } : out;
-    },
-    // M-3975: a pasted list of people, resolved by each place's own route → { resolved: [{ entry, match, candidates }] }
-    // or { resolved: null, reason: "people-search-off" } while the administrator's People search is off.
-    resolveGrantSubjects(exposureId, exposureRevision, entries) { return call("POST", `/hub/v1/exposures/${id(exposureId)}/grant-subjects/search`, { exposureRevision, kind: "person", entries }); },
-    revokeGrant(grantId, revision) { return call("DELETE", `/hub/v1/grants/${id(grantId)}?revision=${id(revision)}`); },
-    activity(exposureId) { return call("GET", `/hub/v1/exposures/${id(exposureId)}/activity`); },
-    freeze(exposureId, revision, admin = false) { return call("POST", `/hub/v1/${admin ? "admin/" : ""}exposures/${id(exposureId)}/freeze`, { revision }); },
-    quotaVisibility(exposureId, revision, visible) { return call("POST", `/hub/v1/exposures/${id(exposureId)}/quota`, { revision, visible }); },
+    freeze(exposureId, revision) { return call("POST", `/hub/v1/admin/exposures/${id(exposureId)}/freeze`, { revision }); },
     rooms() { return call("GET", "/hub/v1/rooms"); },
     openRoom(exposureId, grantId) { return call("POST", "/hub/v1/rooms", { exposureId, grantId }); },
     /** #3226 D2: this client carries files (ask sends `extras.files`; upload exists); hub-attachments checks the mark. */
@@ -703,13 +677,6 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     },
     welcome() { return call("GET", "/hub/v1/me/welcome"); },
     // M-3137 / M-3136 (versions spec §2.3): the signed-in person's own active Fleets with their version state (the banner).
-    personalAgent(scope) { return scope && scope === csrf ? call("GET", "/hub/v1/me/personal-agent") : Promise.resolve(retired()); },
-    refreshPersonalAgent(scope) { return scope && scope === csrf ? call("POST", "/hub/v1/me/personal-agent/refresh", {}) : Promise.resolve(retired()); },
-    savePersonalAgent(scope, input) { return scope && scope === csrf ? call("PUT", "/hub/v1/me/personal-agent", input) : Promise.resolve(retired()); },
-    personalEnrollment(scope) { return scope && scope === csrf ? call("POST", "/hub/v1/me/personal-agent/enrollment", {}) : Promise.resolve(retired()); },
-    disconnectPersonalAgent(scope) { return scope && scope === csrf ? call("DELETE", "/hub/v1/me/personal-agent", {}) : Promise.resolve(retired()); },
-    personalAgentSettings(scope) { return scope && scope === csrf ? call("GET", "/hub/v1/admin/personal-agents") : Promise.resolve(retired()); },
-    savePersonalAgentSettings(scope, input) { return scope && scope === csrf ? call("PUT", "/hub/v1/admin/personal-agents", input) : Promise.resolve(retired()); },
     myFleets() { return call("GET", "/hub/v1/me/fleets"); },
     // M-3162 / M-3161: Administration → Overview's counts for Today or 7 days, in the viewer's time zone (counts only).
     adminDashboard({ range = "7d", timeZone = "UTC" } = {}) { return call("GET", `/hub/v1/admin/dashboard?range=${encodeURIComponent(range)}&timeZone=${encodeURIComponent(timeZone)}`); },

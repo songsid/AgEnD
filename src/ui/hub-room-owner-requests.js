@@ -105,7 +105,7 @@ const validOwnerRequest = row => row && row.kind === "owner-request" && typeof r
 const choiceReason = row => hrq(({ "not-shared": "notShared", paused: "paused", "already-in-room": "inRoom" })[row.reason] || "unavailable");
 function myAgentsHint(text) {
   const label = hrq("myAgents"), at = text.indexOf(label);
-  return at < 0 ? text : html`${text.slice(0, at)}<a href="/ui/hub/exposures">${label}</a>${text.slice(at + label.length)}`;
+  return at < 0 ? text : html`${text.slice(0, at)}<a class="hub-welcome-settings-path" href="/ui/hub/exposures">${label}</a>${text.slice(at + label.length)}`;
 }
 
 /** Feature-gated separately from legacy invitations, so cached readers keep their original API shape. */
@@ -194,14 +194,14 @@ function OwnerRequestCard({ client, scope, item, busy, onAnswer }) {
     <p class="hub-owner-request-title">${hrq("requestLead", request.by?.name || "", request.room.name)}</p>
     ${request.note ? html`<blockquote>${hrq("quotedNote", request.note)}</blockquote>` : null}
     <p class="note">${hrq(request.room.people === 1 ? "requestBodyOne" : "requestBody", Number(request.room.people) || 0)}</p>
-    ${view && !available.length ? html`<p class="note">${myAgentsHint(hrq("noAgents"))}</p>` : null}
-    ${view ? html`<fieldset class="hub-owner-agent-choices" disabled=${busy}><legend>${hrq(available.length > 1 && !chosen ? "chooseAgent" : "which")}</legend>
-      ${view.choices.length ? view.choices.map(row => html`<label class="check" key=${row.key}>
+    ${view && !view.choices.length ? html`<p class="note">${myAgentsHint(hrq("noAgents"))}</p>` : null}
+    ${view?.choices.length ? html`<fieldset class="hub-owner-agent-choices" disabled=${busy}><legend class="note">${hrq(available.length > 1 && !chosen ? "chooseAgent" : "which")}</legend>
+      ${view.choices.map(row => html`<label class="check" key=${row.key}>
         <input type="radio" name=${"owner-request-" + item.id} value=${row.key} disabled=${!row.canAdd} checked=${selected === row.key} onChange=${() => setSelected(row.key)} />
         <span><strong>${row.name}</strong>${row.kind === "classic-room" ? html` <small class="tag">${hrq("classic")}</small>` : null}
           ${row.intro ? html`<small class="note">${row.intro}</small>` : null}
           ${!row.canAdd ? html`<small class="note">${myAgentsHint(choiceReason(row))}</small>` : null}</span>
-      </label>`) : null}
+      </label>`)}
     </fieldset>` : null}
     ${error ? html`<p class="note" role="alert">${error} <button class="btn btn-link" onClick=${() => { void load(); }}>${hrq("retry")}</button></p>` : null}
     <div class="field-row">${available.length ? html`<button type="button" class="btn btn-primary" disabled=${busy || !chosen} onClick=${() => { void act(chosen); }}>${hrq("add")}</button>` : null}
@@ -233,36 +233,4 @@ function OwnerRequestSetting({ client, scope }) {
     <input type="checkbox" checked=${accepting === false} disabled=${busy || accepting === null} onChange=${change} />
     <span>${hrq("stopRequests")}</span></label><p class="note">${hrq("stopHint")}</p>
     ${message ? html`<p class="note" role="status">${message}</p>` : null}</section>`;
-}
-
-export function OwnerAgentDiscoverySetting({ client, scope, exposure } = {}) {
-  if (!scope || !exposure?.id || typeof client?.agentRoomDiscovery !== "function") return null;
-  return html`<${AgentDiscoverySetting} key=${scope + ":" + exposure.id + ":" + exposure.revision + ":" + (exposure.sharingEpoch || 0)} client=${client} scope=${scope} exposure=${exposure} />`;
-}
-function AgentDiscoverySetting({ client, scope, exposure }) {
-  const [view, setView] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const live = useRef(true), writing = useRef(false), generation = useRef(0);
-  const load = async () => {
-    if (writing.current) return;
-    const mine = ++generation.current;
-    let r; try { r = await client.agentRoomDiscovery(scope, exposure.id); } catch { r = null; }
-    if (!live.current || mine !== generation.current) return;
-    if (r?.ok && typeof r.findable === "boolean" && typeof r.available === "boolean") { setView(r); setError(""); }
-    else setError(hrq("loadFailed"));
-  };
-  useEffect(() => { live.current = true; writing.current = false; setBusy(false); setView(null); void load(); return () => { live.current = false; generation.current++; }; }, [client, scope, exposure.id]);
-  const change = async event => {
-    if (writing.current || !view?.available) return;
-    const findable = event.target.checked; writing.current = true; setBusy(true); setError("");
-    const mine = ++generation.current;
-    let r; try { r = await client.agentRoomDiscovery(scope, exposure.id, { findable, ifRevision: view.revision, exposureRevision: view.exposureRevision }); } catch { r = null; }
-    if (!live.current || mine !== generation.current) return;
-    writing.current = false; setBusy(false);
-    if (r?.ok) setView(r); else { setError(hrq("actionFailed")); if (r?.status === 403 || r?.status === 409) void load(); }
-  };
-  return html`<section class="card hub-room-discovery-setting"><label class="check"><input type="checkbox" checked=${view?.findable === true} disabled=${busy || !view?.available} onChange=${change} /><span>${hrq("discoveryLabel")}</span></label>
-    <p class="note">${hrq("discoveryHint")}</p>
-    ${view?.reason ? html`<p class="note">${hrq(view.reason === "owner-disabled" ? "discoveryOptOut" : view.reason === "paused" ? "discoveryPaused" : "discoveryUnshared")}</p>` : null}
-    ${error ? html`<p class="note" role="alert">${error} <button class="btn btn-link" onClick=${() => { void load(); }}>${hrq("retry")}</button></p>` : null}
-  </section>`;
 }

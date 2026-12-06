@@ -232,7 +232,7 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
       state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, link), link);
     for (const l of ["olivia", "alex", "ben"]) await rig.signIn(l);
     const o = await rig.signIn("olivia");
-    const g = (await rig.call(o, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: "alex", days: 7 })).json.grant;
+    const g = (await rig.fixtureGrant(o, { exposureId, exposureRevision: 1, login: "alex", days: 7 })).json.grant;
     alex = await rig.signIn("alex"); ben = await rig.signIn("ben");
     R1 = (await rig.call(alex, "POST", "/hub/v1/rooms", { exposureId, grantId: g.id })).json.room.id;
   });
@@ -273,7 +273,7 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
   it("a revoked grant closes the room: still listed (as closed, with its name), its history no longer readable", async () => {
     const o = await rig.signIn("olivia");
     const g = (await rig.call(o, "GET", "/hub/v1/exposures")).json.mine[0].grants[0];
-    expect((await rig.call(o, "DELETE", `/hub/v1/grants/${g.id}?revision=${g.revision}`)).status).toBe(200);
+    expect((await rig.fixtureRevokeGrant(o, g.id, g.revision)).status).toBe(200);
     const listed = (await rig.call(alex, "GET", "/hub/v1/rooms")).json.rooms;
     expect(listed.map((r: any) => [r.id, r.state, r.exposureName, r.ownerName, r.grantExpiresAt, r.waiting, r.features])).toEqual([[R1, "closed", "Sales numbers", "Olivia Chen", 0, false, []]]);
     const fresh = await rig.signIn("alex");          // a session of its own: the room's reads are paced per session
@@ -282,7 +282,7 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
   it("removes only the asker's closed chat from both lists and shows it again on a fresh grant", async () => {
     rig.addPerson("returning-reader", "Returning Reader");
     const reader = await rig.signIn("returning-reader"), owner = await rig.signIn("olivia");
-    const grant = async () => (await rig.call(owner, "POST", "/hub/v1/grants", {
+    const grant = async () => (await rig.fixtureGrant(owner, {
       exposureId, exposureRevision: 1, days: 7, login: "returning-reader",
     })).json.grant;
     const first = await grant();
@@ -301,7 +301,7 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
     await hide(reader, first.id);
     expect((await rig.call(reader, "POST", "/hub/v1/rooms", { exposureId, grantId: first.id })).json.room.id).toBe(room);
     expect((await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms).toMatchObject([{ id: room }]);
-    const revoke = (id: string) => rig.call(owner, "DELETE", `/hub/v1/grants/${id}?revision=1`);
+    const revoke = (id: string) => rig.fixtureRevokeGrant(owner, id, 1);
     expect((await revoke(first.id)).status).toBe(200);
     expect((await hide(owner, first.id)).status).toBe(404);
     expect((await hide(reader, first.id)).status).toBe(200);
@@ -320,7 +320,7 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
     rig.addPerson("returning", "Returning member");
     await rig.signIn("returning");
     const owner = await rig.signIn("olivia");
-    const allow = async (login: string) => (await rig.call(owner, "POST", "/hub/v1/grants", {
+    const allow = async (login: string) => (await rig.fixtureGrant(owner, {
       exposureId, exposureRevision: 1, days: 7, login,
     })).json.grant;
     const original = await allow("returning");
@@ -328,7 +328,7 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
     const chat = (await rig.call(originalReader, "POST", "/hub/v1/rooms", { exposureId, grantId: original.id })).json.room.id;
     const key = randomUUID();
     expect((await rig.call(originalReader, "POST", `/hub/v1/rooms/${chat}/messages`, { idempotencyKey: key, text: "Unanswered question" })).status).toBe(200);
-    expect((await rig.call(owner, "DELETE", `/hub/v1/grants/${original.id}?revision=1`)).status).toBe(200);
+    expect((await rig.fixtureRevokeGrant(owner, original.id, 1)).status).toBe(200);
     const oldGrant = original.id;
     const oldQuestion = rig.db.prepare("SELECT id, idempotency_key FROM hub_messages WHERE room_id=? AND idempotency_key=?").get(chat, key);
     await allow("ben");
@@ -349,7 +349,7 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
     expect(rig.db.prepare("SELECT grant_id FROM hub_messages WHERE id=?").get(oldQuestion.id).grant_id).toBe(oldGrant);
     // A historical withdrawal stays on its message. Revoking only the new grant is a different closure.
     rig.db.prepare("UPDATE hub_messages SET reason_code='owner-stopped-sharing' WHERE id=?").run(oldQuestion.id);
-    await rig.call(owner, "DELETE", `/hub/v1/grants/${fresh.id}?revision=1`);
+    await rig.fixtureRevokeGrant(owner, fresh.id, 1);
     const closed = (await rig.call(reader, "GET", "/hub/v1/rooms")).json.rooms.find((r: any) => r.id === chat);
     expect(closed.state).toBe("closed");
     expect(closed.closureReason).toBeUndefined();
@@ -359,7 +359,7 @@ describe("the Hub's rooms for the chat (the real listener)", () => {
   });
   it("folds a pre-upgrade closed chat behind the open chat for the same asker and exposure without changing stored history", async () => {
     const owner = await rig.signIn("olivia"), reader = await rig.signIn("alex");
-    const current = (await rig.call(owner,"POST","/hub/v1/grants",{exposureId,exposureRevision:1,login:"alex",days:7})).json.grant;
+    const current = (await rig.fixtureGrant(owner, {exposureId,exposureRevision:1,login:"alex",days:7})).json.grant;
     const open = (await rig.call(reader,"POST","/hub/v1/rooms",{exposureId,grantId:current.id})).json.room.id;
     // Seed the persisted shape from pre-upgrade releases: 100 later closed rooms on this
     // exposure and a separate older closed chat that must still make the first page.

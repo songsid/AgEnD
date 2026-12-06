@@ -11,7 +11,7 @@ async function world() {
   const fleetId = randomUUID(), exposureId = randomUUID(), link = r.link(fleetId, owner);
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId, owner, displayName: "Synthetic", revision: 1, state: "published", dataViewId: "v", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
   const o = await r.signIn("owner"), a = await r.signIn("asker");
-  const granted = await r.call(o, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: "asker", days: 7 });
+  const granted = await r.fixtureGrant(o, { exposureId, exposureRevision: 1, login: "asker", days: 7 });
   const opened = await r.call(a, "POST", "/hub/v1/rooms", { exposureId, grantId: granted.json.grant.id }); expect(opened.status).toBe(200);
   const text = "protected direct event", asked = await r.call(a, "POST", `/hub/v1/rooms/${opened.json.room.id}/messages`, { text, idempotencyKey: randomUUID() }); expect(asked.status).toBe(200);
   const receipt = () => r!.http.receive(r!.frame("receipt", { messageId: asked.json.id, contentDigest: createHash("sha256").update(text).digest("hex"), stage: "delivered", sequence: 1, at: Date.now() }, link) as never, link);
@@ -27,7 +27,7 @@ it.each(["grant-revoked", "grant-expired", "room-held", "grant-inactive", "asker
   const w = await world(), stream = await openedStream(w.a.cookie);
   try {
     switch (change) {
-      case "grant-revoked": expect((await r!.call(w.o, "DELETE", `/hub/v1/grants/${w.grantId}?revision=1`)).status).toBe(200); break;
+      case "grant-revoked": expect((await r!.fixtureRevokeGrant(w.o, w.grantId, 1)).status).toBe(200); break;
       case "grant-expired": r!.db.prepare("UPDATE hub_grants SET expires_at=0 WHERE id=?").run(w.grantId); break;
       case "room-held": r!.db.prepare("UPDATE hub_rooms SET state='held' WHERE id=?").run(w.roomId); break;
       case "grant-inactive": r!.db.prepare("UPDATE hub_grants SET state='revoked' WHERE id=?").run(w.grantId); break;

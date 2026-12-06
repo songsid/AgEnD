@@ -2,6 +2,10 @@ import { groupPolicyMigration, createHubGroupPolicyStore, inspectHubGroupPolicyB
 import { HUB_GROUP_RESOURCES_MIGRATION } from "../src/hub/group-policy/resources.js";
 import { createHubGroupAuthorization } from "../src/hub/group-policy/authorization.js";
 import { HubCore } from "../src/hub/http/core.js";
+import { HubSessions } from "../src/hub/sessions.js";
+import { HubProtocolError } from "../src/hub/validation.js";
+import { HubRoomAgentDiscovery } from "../src/hub/room-agent-discovery.js";
+import type { IncomingMessage } from "node:http";
 import { personKeyString } from "../src/hub/identity.js";
 import { HUB_ROOM_AGENT_DISCOVERY_MIGRATION } from "../src/hub/room-agent-discovery-model.js";
 import { randomUUID } from "node:crypto";
@@ -23,11 +27,24 @@ async function world() {
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [exposure] }, link) as never, link);
   const created = await r.call(manager, "POST", "/hub/v1/rooms", { name: "Example project" }); expect(created.status).toBe(200);
   const room = created.json.room.id, path = `/hub/v1/exposures/${exposure.id}/room-discovery`;
-  const settings = () => r.call(browser, "GET", path);
-  const save = (findable: boolean, ifRevision: number, exposureRevision = 1) => r.call(browser, "PUT", path, { findable, ifRevision, exposureRevision });
+  const core = new HubCore(r.httpDeps, r.sql);
+  const sessions = new HubSessions(core);
+  const discovery = new HubRoomAgentDiscovery(core);
+  const setting = async (caller: typeof browser, input?: unknown) => {
+    const ctx = sessions.context({ headers: { cookie: caller.cookie } } as IncomingMessage);
+    try {
+      return { status: 200, json: await discovery.setting(ctx, exposure.id, input) };
+    } catch (error) {
+      if (!(error instanceof HubProtocolError)) throw error;
+      const status: Record<string, number> = { invalid: 400, denied: 403, revoked: 403, "not-found": 404, conflict: 409, stale: 409, unavailable: 503 };
+      return { status: status[error.code] ?? 500, json: { code: error.code } };
+    }
+  };
+  const settings = () => setting(browser);
+  const save = (findable: boolean, ifRevision: number, exposureRevision = 1) => setting(browser, { findable, ifRevision, exposureRevision });
   const candidates = () => r.call(manager, "GET", "/hub/v1/rooms/candidates?kind=agent&discovery=1&q=Example");
   const invite = () => r.call(manager, "POST", `/hub/v1/rooms/${room}/invitations`, { agents: [exposure.id] });
-  return { r, owner, manager, browser, link, exposure, room, path, settings, save, candidates, invite };
+  return { r, owner, manager, browser, link, exposure, room, path, setting, settings, save, candidates, invite };
 }
 it("defaults discovery off, then permits a room-only invitation without direct ask rights", async () => {
   const w = await world(), initial = await w.settings();
@@ -44,12 +61,12 @@ it("defaults discovery off, then permits a room-only invitation without direct a
   expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_room_members WHERE kind='agent'").get()).toEqual({ n: 0 });
 });
 
-it("keeps settings owner-only, revision-bound and protected by CSRF", async () => {
+it("keeps settings owner-only and revision-bound; the former browser write is gone", async () => {
   const w = await world();
-  expect((await w.r.call(w.manager, "GET", w.path)).status).toBe(404);
-  expect((await w.r.call(w.manager, "PUT", w.path, { findable: true, ifRevision: 0, exposureRevision: 1 })).status).toBe(404);
-  expect((await w.r.call(w.browser, "PUT", w.path, { findable: true, ifRevision: 0, exposureRevision: 1 }, { "X-AgEnD-Hub-CSRF": "wrong" })).status).toBe(403);
-  expect((await w.r.call(w.browser, "PUT", w.path, { findable: true, ifRevision: 0, exposureRevision: 1, owner: w.owner })).status).toBe(400);
+  expect((await w.setting(w.manager)).status).toBe(404);
+  expect((await w.setting(w.manager, { findable: true, ifRevision: 0, exposureRevision: 1 })).status).toBe(404);
+  expect((await w.r.call(w.browser, "PUT", w.path, { findable: true, ifRevision: 0, exposureRevision: 1 }, { "X-AgEnD-Hub-CSRF": "wrong" })).status).toBe(404);
+  expect((await w.setting(w.browser, { findable: true, ifRevision: 0, exposureRevision: 1, owner: w.owner })).status).toBe(400);
   expect((await w.save(true, 0, 2)).status).toBe(409);
   expect((await w.save(true, 7)).status).toBe(409);
   expect((await w.save(true, 0)).status).toBe(200);
@@ -70,7 +87,7 @@ it("owner opt-out suppresses discovery while retaining the per-agent choice", as
 
 it("preserves ordinary askable invitations during opt-out without a discovery badge", async () => {
   const w = await world();
-  expect((await w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposure.id, exposureRevision: 1, login: "admin", days: 7 })).status).toBe(200);
+  expect((await w.r.fixtureGrant(w.browser, { exposureId: w.exposure.id, exposureRevision: 1, login: "admin", days: 7 })).status).toBe(200);
   expect((await w.save(true, 0)).status).toBe(200);
   expect((await w.r.call(w.browser, "PUT", "/hub/v1/me/agent-request-settings", { accepting: false })).status).toBe(200);
   const rows = (await w.candidates()).json.candidates;
@@ -185,7 +202,7 @@ it("keeps a legacy schema's capability and routes absent", async () => {
   expect((await w.r.call(w.browser, "GET", "/hub/v1/session")).json.features).toContain("room-agent-discovery-v1");
   w.r.db.exec("DROP TABLE hub_room_agent_discovery"); await w.r.restartHttp();
   expect((await w.r.call(w.browser, "GET", "/hub/v1/session")).json.features).not.toContain("room-agent-discovery-v1");
-  expect((await w.settings()).status).toBe(404);
+  expect((await w.r.call(w.browser, "GET", w.path)).status).toBe(404);
   expect((await w.candidates()).json.candidates).toEqual([]);
 });
 
@@ -232,7 +249,7 @@ it("applies the same discovery visibility to team expansion without an omitted-a
 
 it("does not let discovery opt-out interrupt an already askable invitation", async () => {
   const w = await world();
-  expect((await w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposure.id, exposureRevision: 1, login: "admin", days: 7 })).status).toBe(200);
+  expect((await w.r.fixtureGrant(w.browser, { exposureId: w.exposure.id, exposureRevision: 1, login: "admin", days: 7 })).status).toBe(200);
   expect((await w.save(true, 0)).status).toBe(200);
   const original = HubCore.prototype.groupExposure; let entered = false, release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });

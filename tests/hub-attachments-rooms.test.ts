@@ -15,7 +15,7 @@ async function world(r: Rig, names = ["Sales"]) {
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: es }, link) as never, link);
   const o = await r.signIn("olivia"), a = await r.signIn("alex"), rooms: string[] = [], grants: string[] = [];
   for (const e of es) {
-    const g = await r.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "alex", days: 7 });
+    const g = await r.fixtureGrant(o, { exposureId: e.id, exposureRevision: 1, login: "alex", days: 7 });
     grants.push(g.json.grant.id);
     rooms.push((await r.call(a, "POST", "/hub/v1/rooms", { exposureId: e.id, grantId: g.json.grant.id })).json.room.id);
   }
@@ -112,7 +112,7 @@ async function sentWithFile(r: Rig) {
 it("P1: every chunk is a fresh disclosure — a permitted pull works; after a grant revoke, an exposure withdrawal or a disabled person it is refused", async () => {
   for (const change of ["none", "revoke", "withdraw", "disable-asker", "disable-owner"] as const) {
     rig = await s3bRig({ attachments: true }); const w = await sentWithFile(rig);
-    if (change === "revoke") expect((await rig.call(w.o, "DELETE", `/hub/v1/grants/${w.grants[0]}?revision=1`)).status).toBe(200);   // the real catalog path
+    if (change === "revoke") expect((await rig.fixtureRevokeGrant(w.o, w.grants[0], 1)).status).toBe(200);   // the real catalog path
     if (change === "withdraw") await rig.http.receive(rig.frame("exposure.snapshot", { revision: 2, exposures: [] }, w.link) as never, w.link);
     if (change === "disable-asker") rig.setEligible("alex", false); await rig.refreshPerson("alex");
     if (change === "disable-owner") rig.setEligible("olivia", false); await rig.refreshPerson("olivia");

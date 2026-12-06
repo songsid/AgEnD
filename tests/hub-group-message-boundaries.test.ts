@@ -34,7 +34,7 @@ async function world(options: { manual?: boolean; enable?: boolean } = {}) {
   const exposure: HubExposure = { id: randomUUID(), fleetId, owner, displayName: "Representative", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) };
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [exposure] }, link) as never, link);
   const o = await r.signIn("owner"), a = await r.signIn("asker");
-  const grant = await r.call(o, "POST", "/hub/v1/grants", { exposureId: exposure.id, exposureRevision: 1, login: "asker", days: 7 });
+  const grant = await r.fixtureGrant(o, { exposureId: exposure.id, exposureRevision: 1, login: "asker", days: 7 });
   expect(grant.status).toBe(200);
   const opened = await r.call(a, "POST", "/hub/v1/rooms", { exposureId: exposure.id, grantId: grant.json.grant.id });
   expect(opened.status).toBe(200);
@@ -93,7 +93,7 @@ describe("group permits at message effects", () => {
     const owner = personKeyString(w.owner);
     const team = await teams.create(ctx, { name: "Office", department: group, members: [owner] });
     await teams.update(ctx, team.id, { leads: [owner], members: [owner] });
-    const shared = await r.call(w.o, "POST", "/hub/v1/grants", { exposureId: w.exposure.id, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: team.id } });
+    const shared = await r.fixtureGrant(w.o, { exposureId: w.exposure.id, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: team.id } });
     expect(shared.status).toBe(200);
     const catalog = async () => {
       const res = await r.call(browser, "GET", "/hub/v1/exposures");
@@ -151,7 +151,7 @@ describe("group permits at message effects", () => {
     expect((await w.ask()).status).toBe(403); // First denied action cannot create asker provenance.
     expect((await w.r.call(w.a, "POST", "/hub/v1/rooms", { exposureId: w.exposure.id, grantId: w.grant.id })).status).toBe(403);
     expect(w.r.db.prepare("SELECT * FROM hub_messages").all()).toEqual([]);
-    expect((await w.r.call(w.o, "DELETE", `/hub/v1/grants/${w.grant.id}?revision=1`)).status).toBe(200);
+    expect((await w.r.fixtureRevokeGrant(w.o, w.grant.id, 1)).status).toBe(200);
   });
   it("a fresh allowance admits one question; a complete removal suspends its canonical asker and blocks later leases and reads", async () => {
     const w = await world(); expect((await w.ask()).status).toBe(200);

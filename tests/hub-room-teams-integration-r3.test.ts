@@ -1,6 +1,8 @@
 /** The real HTTP/session/SQLite composition of C's Team provider and R's room consumers. */
 import { afterEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
+import { HubCore } from "../src/hub/http/core.js";
+import { ownerServiceFixture } from "./helpers/hub-owner-service-fixture.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { createHubRoomInvitations, HUB_ROOM_INVITATIONS_MIGRATION } from "../src/hub/invitations.js";
 import { personKeyString } from "../src/hub/identity.js";
@@ -18,7 +20,8 @@ async function world() {
   r.directory.searchPolicyGroups = async () => ({ ok: true, groups: [{ objectId: department, cn: "Engineering", dn: "CN=Engineering,DC=example,DC=test" }], truncated: false });
   r.httpDeps.uow.atomic(tx => { HUB_TEAMS_MIGRATION.up(r!.sql(tx)); HUB_TEAM_MANAGEMENT_MIGRATION.up(r!.sql(tx)); HUB_TEAM_GRANTS_MIGRATION.up(r!.sql(tx)); });
   let instances = 0;
-  r.httpDeps.teams = core => { instances++; return createHubTeams(core); };
+  let teams!: ReturnType<typeof createHubTeams>;
+  r.httpDeps.teams = core => { instances++; return teams = createHubTeams(core); };
   HUB_ROOM_INVITATIONS_MIGRATION.up(r.db);
   r.httpDeps.roomInvitations = createHubRoomInvitations;
   await r.restartHttp();
@@ -29,7 +32,7 @@ async function world() {
     const handed = await r!.call(admin,"PATCH",`/hub/v1/teams/${made.json.team.id}`,{leads:[leadId],members:[leadId,memberId]});
     return {...made,json:handed.json};
   };
-  return { admin, l, m, o, leadId, memberId, outsiderId, department, create, instances: () => instances };
+  return { admin, l, m, o, leadId, memberId, outsiderId, department, create, teams, instances: () => instances };
 }
 
 it("mounts one Team instance for CRUD, static suggestions and room candidates", async () => {
@@ -97,7 +100,9 @@ it("projects canAsk for a Team grant and removes it after a live roster edit wit
   const exposureId = randomUUID(), link = r!.link(randomUUID(), r!.admin);
   await r!.http.receive(r!.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId: link.fleetId, owner: r!.admin,
     displayName: "Project notes", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
-  const grant = await r!.call(w.admin, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, days: 1, subject: { kind: "team", teamId } }); expect(grant.status).toBe(200);
+  const service = ownerServiceFixture(new HubCore({ ...r!.httpDeps, roomTeams: w.teams }, r!.sql));
+  const grant = await service.grant(w.admin, { exposureId, exposureRevision: 1, days: 1, subject: { kind: "team", teamId } });
+  expect(grant.status).toBe(200);
   const room = await r!.call(w.admin, "POST", "/hub/v1/rooms", { name: "Team asks", people: [w.memberId, w.outsiderId], agents: [exposureId] }); expect(room.status).toBe(200);
   const path = `/hub/v1/rooms/${room.json.room.id}`;
   const canAsk = async (browser: typeof w.m) => (await r!.call(browser, "GET", path)).json.members.find((m: { id: string }) => m.id === exposureId).canAsk;

@@ -13,7 +13,7 @@ it("M3949 the asker receives the neutral no-reply reason after a wire receipt, e
   const fleetId=randomUUID(),exposureId=randomUUID(),link=r.link(fleetId,owner,1,[HUB_NO_REPLY_RECEIPT_CAPABILITY]);
   await r.http.receive(r.frame("exposure.snapshot",{revision:1,exposures:[{id:exposureId,fleetId,owner,displayName:"Synthetic",revision:1,state:"published",dataViewId:"agent",allowedTools:[],policyDigest:"b".repeat(64)}]},link) as never,link);
   const o=await r.signIn("owner"),a=await r.signIn("asker");
-  const granted=await r.call(o,"POST","/hub/v1/grants",{exposureId,exposureRevision:1,login:"asker",days:7});expect(granted.status).toBe(200);
+  const granted=await r.fixtureGrant(o, {exposureId,exposureRevision:1,login:"asker",days:7});expect(granted.status).toBe(200);
   const opened=await r.call(a,"POST","/hub/v1/rooms",{exposureId,grantId:granted.json.grant.id});expect(opened.status).toBe(200);
   const text="A synthetic question",asked=await r.call(a,"POST",`/hub/v1/rooms/${opened.json.room.id}/messages`,{text,idempotencyKey:randomUUID()});expect(asked.status).toBe(200);
   const receipt={messageId:asked.json.id,contentDigest:sha256(text),stage:"failed" as const,sequence:1,at:Date.now(),reasonCode:"finished-without-answer"};

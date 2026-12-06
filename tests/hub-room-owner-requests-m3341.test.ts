@@ -38,6 +38,21 @@ async function world(realAudit = false) {
     get service() { return service; }, now: () => now, setNow: (value: number) => { now = value; } };
 }
 
+it("omits retired personal agents from the room request and refuses them as a choice", async () => {
+  const w = await world();
+  const agentId = randomUUID(), exposureId = randomUUID();
+  w.r.db.prepare("INSERT INTO hub_personal_agents(id,owner,machine_id,cli,created_at,updated_at) VALUES(?,?,?,'codex',?,?)")
+    .run(agentId, w.ownerId, randomUUID(), w.now(), w.now());
+  w.r.db.prepare("INSERT INTO hub_exposures(id,owner,display_name,revision,state,updated_at,source_kind,personal_agent_id) VALUES(?,?,?,1,'frozen',?,'personal',?)")
+    .run(exposureId, w.ownerId, "Example retired agent", w.now(), agentId);
+  const request = await w.request();
+  expect(request.status).toBe(200);
+  const owner = await w.ownerSession();
+  const path = `/hub/v1/agent-requests/${request.json.request.id}`;
+  expect((await w.r.call(owner, "GET", path)).json.choices).toEqual([]);
+  expect((await w.r.call(owner, "POST", path + "/accept", { exposureId, revision: 1 })).status).toBe(404);
+});
+
 it("requests a person with no agent, without revealing an inventory or the private hint to managers", async () => {
   const w = await world(true), answer = await w.request();
   expect(answer.status).toBe(200);

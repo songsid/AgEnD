@@ -1,7 +1,6 @@
 /**
- * M-3543, the Hub side (the user's choice A, 2026-11-23): "Share again" of a LAPSED agent republishes it at the next
- * revision and keeps the people who may ask it — only active, unexpired grants, their original expiry. A published agent
- * that did not lapse still cannot be shared again, and the carry is one switchable step. The real Hub HTTP rig.
+ * M-3543: when Fleet Settings republishes a lapsed share, the Hub carries active, unexpired grants to the next
+ * revision with their original expiry. The real Hub HTTP rig.
  */
 import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
@@ -12,7 +11,7 @@ import { hubLinkCapabilities } from "../src/hub/compose/server.js";
 import { hubWelcomeCapabilities } from "../src/hub/server.js";
 import { carryLapsePermissions, consumeLapse, hasLapse, HUB_LAPSE_CARRY, rememberLapse } from "../src/hub/lapse-carry.js";
 import { memberAgentCatalog } from "../src/hub/member/agent-catalog.js";
-import type { HubFleetExposure, HubMemberFrame } from "../src/hub/types.js";
+import type { HubFleetExposure } from "../src/hub/types.js";
 import { personKeyString } from "../src/hub/identity.js";
 
 let rig: Awaited<ReturnType<typeof s3bRig>> | undefined;
@@ -39,9 +38,6 @@ async function world() {
       exposure: { id: exposureId, revision, state, ...(lapsed ? { lapsed: true as const } : {}) } }] };
     await r.http.receive(r.frame("agent.catalog", body, link), link); return body;
   };
-  const browser = await r.signIn("owner");
-  const shareAgain = async (revision: string) => r.call(browser, "POST", "/hub/v1/me/agent-sharing", { idempotencyKey: randomUUID(), fleetId, catalogRevision: revision, share: ["Docs"], stop: [] });
-  const result = async (id: string, results: unknown[]) => r.http.receive({ ...r.frame("exposure.request-result", { noticeAt: now, undoUntil: now + 86_400_000, results }, link), requestId: id } as Exclude<HubMemberFrame, { type: "hello" }>, link);
   const grant = (state: "active" | "revoked", expiresAt: number) => {
     const id = randomUUID();
     r.db.prepare(`INSERT INTO hub_grants(id,revision,owner,exposure_id,exposure_revision,approved_by,approved_at,subject,permissions,starts_at,expires_at,state)
@@ -52,8 +48,7 @@ async function world() {
   let snap = 1;
   const snapshot = async (revision: number, state: "published" | "withdrawn" = "published") =>
     r.http.receive(r.frame("exposure.snapshot", { revision: ++snap, exposures: [{ ...exposure(revision), state }] }, link), link);
-  const stop = async (revision: string) => r.call(browser, "POST", "/hub/v1/me/agent-sharing", { idempotencyKey: randomUUID(), fleetId, catalogRevision: revision, share: [], stop: [exposureId] });
-  return { r, now: () => now, owner, reader, fleetId, link, exposureId, catalog, shareAgain, result, grant, read, snapshot, stop };
+  return { r, now: () => now, owner, reader, fleetId, link, exposureId, catalog, grant, read, snapshot };
 }
 
 describe("negotiation: only with exposure requests, and only to a member that can read a 32-name welcome", () => {
@@ -71,25 +66,6 @@ describe("negotiation: only with exposure requests, and only to a member that ca
     expect(lapsed.revision).not.toBe(plain.revision);
     expect(agentCatalogSchema.safeParse(lapsed).success).toBe(true);
     expect(memberAgentCatalog(true, [row], false, () => true).agents[0]).not.toHaveProperty("exposure");
-  });
-});
-
-describe("Share again on the Hub", () => {
-  it("a lapsed agent: accepted; on the Fleet's republish its active, unexpired grants move to the new revision with their expiry", async () => {
-    const w = await world();
-    const live = w.grant("active", w.now() + 86_400_000), expired = w.grant("active", w.now() - 1), revoked = w.grant("revoked", w.now() + 86_400_000);
-    const report = await w.catalog(true);
-    const accepted = await w.shareAgain(report.revision);
-    expect(accepted.status).toBe(200);
-    await w.result(accepted.json.id, [{ instance: "Docs", ok: true, before: { id: w.exposureId, revision: 1, state: "published" }, after: { id: w.exposureId, revision: 2, state: "published" } }]);
-    expect(w.read(live)).toEqual({ exposure_revision: 2, expires_at: w.now() + 86_400_000, state: "active" });
-    expect(w.read(expired)).toMatchObject({ exposure_revision: 1 });
-    expect(w.read(revoked)).toMatchObject({ exposure_revision: 1, state: "revoked" });
-  });
-  it("a published agent that did not lapse: still refused (no Share again of a working share)", async () => {
-    const w = await world();
-    const report = await w.catalog(false);
-    expect((await w.shareAgain(report.revision)).status).not.toBe(200);
   });
 });
 
@@ -111,16 +87,6 @@ describe("carryLapsePermissions: one switchable step", () => {
 });
 
 describe("#4361 review: Share again from the Fleet's Settings, and a stop of a lapsed agent", () => {
-  it("a stop requested while the catalog says lapsed settles and revokes as before (the stored pointer has no catalog-only flag)", async () => {
-    const w = await world();
-    const live = w.grant("active", w.now() + 86_400_000);
-    const report = await w.catalog(true);
-    const accepted = await w.stop(report.revision);
-    expect(accepted.status).toBe(200);
-    await w.result(accepted.json.id, [{ exposureId: w.exposureId, ok: true, before: { id: w.exposureId, revision: 1, state: "published" }, after: { id: w.exposureId, revision: 2, state: "withdrawn" } }]);
-    expect(w.r.db.prepare("SELECT state, result FROM hub_sharing_requests WHERE id=?").get(accepted.json.id)).toMatchObject({ state: "complete" });
-    expect(w.read(live).state).toBe("revoked");
-  });
   it("the Fleet's republish of a lapsed agent (snapshot only, no Hub request) keeps its active grants with their expiry", async () => {
     const w = await world();
     const live = w.grant("active", w.now() + 86_400_000), expired = w.grant("active", w.now() - 1);
@@ -153,7 +119,7 @@ describe("#4361 review: Share again from the Fleet's Settings, and a stop of a l
 });
 
 describe("#4361 review (P1): a Fleet's catalog never moves another Fleet's grants", () => {
-  it("Fleet A claiming Fleet B's exposure (catalog lapsed → republished, its own snapshot, a Hub-page Share again) leaves B unchanged", async () => {
+  it("Fleet A claiming Fleet B's exposure (catalog lapsed → republished and its own snapshot) leaves B unchanged", async () => {
     let now = 1_800_000_000_000;
     const r = rig = await s3bRig({ now: () => now });
     const ownerA = r.addPerson("attacker", "Attacker"), ownerB = r.addPerson("victim", "Victim"), reader = r.addPerson("reader", "Reader");
@@ -185,16 +151,6 @@ describe("#4361 review (P1): a Fleet's catalog never moves another Fleet's grant
     // 2. Fleet A's snapshot naming B's exposure is refused by its binding; nothing moves.
     await expect(r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: victim, owner: ownerA, fleetId: fleetA, displayName: "X", revision: 2,
       state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, linkA) as never, linkA)).rejects.toBeTruthy();
-    expect(read()).toEqual(unchanged);
-    // 3. A Hub-page Share again by A's owner whose catalog points at B's exposure: the result is answered, nothing carries.
-    const report = await catalogA(1, true);
-    const browser = await r.signIn("attacker");
-    const accepted = await r.call(browser, "POST", "/hub/v1/me/agent-sharing", { idempotencyKey: randomUUID(), fleetId: fleetA, catalogRevision: report.revision, share: ["X"], stop: [] });
-    if (accepted.status === 200) {
-      await r.http.receive({ ...r.frame("exposure.request-result", { noticeAt: now, undoUntil: now + 86_400_000,
-        results: [{ instance: "X", ok: true, before: { id: victim, revision: 1, state: "published" }, after: { id: victim, revision: 2, state: "published" } }] }, linkA),
-        requestId: accepted.json.id } as Exclude<HubMemberFrame, { type: "hello" }>, linkA).catch(() => undefined);
-    }
     expect(read()).toEqual(unchanged);
     // B's own later republish is not authorized by A's evidence either.
     await r.http.receive(r.frame("exposure.snapshot", { revision: 2, exposures: [{ id: victim, owner: ownerB, fleetId: fleetB, displayName: "Victim agent", revision: 2,

@@ -1,3 +1,6 @@
+import { WebSocketServer } from "ws";
+import { RUNTIME_CONNECT_PATH, RUNTIME_ENROLL_HELLO_PATH, RUNTIME_ENROLL_PATH, RUNTIME_ROTATE_PATH, PERSONAL_AGENT_RETIRED, PERSONAL_AGENT_RETIRED_MESSAGE } from "../../runtime-protocol.js";
+import { freezeRetiredPersonalExposures } from "../personal/retirement.js";
 import { HUB_SHARING_WAIT_CAPABILITY } from "../sharing-wait-model.js";
 import { clearHubReadStatements } from "../read-statement.js";
 import {HUB_ROOM_HISTORY_CAPABILITY} from "../room-history-model.js";
@@ -13,9 +16,6 @@ import {HUB_ROOM_BRIEF_CAPABILITY} from "../room-brief-model.js";
 import {HUB_AGENT_INTRO_CAPABILITY} from "../agent-intro-model.js";
 import { HUB_AGENT_CHARACTERS_CAPABILITY, HUB_AGENT_PICTURES_CAPABILITY } from "../agent-pictures-model.js";
 import { HUB_AGENT_CATALOG_CAPABILITY, HUB_AGENT_CATALOG_LAPSE_CAPABILITY, HUB_EXPOSURE_REQUEST_CAPABILITY } from "../agent-catalog-model.js";
-import {HubPersonalRuntimeHost} from "../personal/runtime-host.js";
-import {HubPersonalOwnerHost} from "../personal/owner-host.js";
-import {HubPersonalTurns} from "../personal/turns.js";
 import {HUB_PERSONAL_AGENTS_MIGRATION} from "../personal/schema.js";
 import { HUB_ROOM_MENTION_FEEDBACK_CAPABILITY } from "../room-mention-feedback-model.js";
 import {hubRoleMigrationsForState} from "../roles/migrations.js";
@@ -533,11 +533,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         },
         withDirectoryRead: <T>(person: PersonKey, work: () => Promise<T>) => directoryReads.withDirectoryRead(person, work),
       });
-      // The composing layer stays absent until its migration is explicitly registered.
-      let personalOwner:HubPersonalOwnerHost|undefined;
-      const personalHost=migrations.some(m=>m.component===HUB_PERSONAL_AGENTS_MIGRATION.component)?new HubPersonalRuntimeHost({home:options.home,current:live,
-        enabled:()=>((db.prepare("SELECT enabled FROM hub_personal_settings WHERE id=1").get() as {enabled:number}|undefined)?.enabled===1),now,log:options.log}):undefined;
-      if(personalHost)teardown.add("the personal Runtime receiver",()=>personalHost.close());
+      if (migrations.some(m => m.component === HUB_PERSONAL_AGENTS_MIGRATION.component)) freezeRetiredPersonalExposures(db);
       const binding = () => inspectHubGroupPolicyBinding(db, settings.hubId, resolvedDirectory.realm, groupGeneration);
       // The people who can join: the policy's AD groups; while it names none and was never turned on, everyone the
       // directory's user filter admits; otherwise (people named one by one) only the people the Hub already lists.
@@ -591,7 +587,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       });
       const groupControl = createHubGroupAdminControl({ db, audit, directory, administrator: settings.administrator,
         directoryReads,
-        transport: store, inventory: createHubGroupAdminInventory({ db, transport: store, realm: resolvedDirectory.realm,personalSource:e=>personalOwner?.sourceMaterial(db,e)??null }),
+        transport: store, inventory: createHubGroupAdminInventory({ db, transport: store, realm: resolvedDirectory.realm }),
         authorization: groups, policy, binding, current: live, version: () => store.read().revocationVersion, now,
         advanceAuthorization: database => {
           if (database !== db || !db.inTransaction) throw new HubStateError("service-unavailable", "the group policy transaction is unavailable");
@@ -672,10 +668,6 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         roomStreamAuthority,
         // M-3533 R1: rooms' offices (the room page draws them; room-office-v1).
         roomOffice: true,
-        ...(personalHost?{personalAgents:(core:import("../http/core.js").HubCore)=>{
-          const owner=new HubPersonalOwnerHost(core,personalHost.runtime);personalOwner=owner;
-          return {owner,turns:new HubPersonalTurns(core,personalHost.runtime,owner)};
-        },personalInstaller:()=>personalHost.install.installer()}:{}),
         ...(migrations.some(m => m.component === HUB_TEAMS_MIGRATION.component) ? { teams: core => createHubTeams(core, { allowedListUsesTeam: hubAllowedListUsesTeam }) } : {}),
         log: (level, message, meta) => options.log(level, message, meta),
         roomInvitations: createHubRoomInvitations,
@@ -829,7 +821,11 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           webLog("info", "Hub HTTP malformed request", who, who.remote);
           res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Connection: "close" }).end("Bad request"); return;
         }
-        if(personalHost?.handle(req,res,url))return;
+        if ([RUNTIME_ENROLL_HELLO_PATH, RUNTIME_ENROLL_PATH, RUNTIME_ROTATE_PATH, RUNTIME_CONNECT_PATH].includes(url.pathname)) {
+          res.writeHead(410, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" })
+            .end(JSON.stringify({ code: PERSONAL_AGENT_RETIRED, message: PERSONAL_AGENT_RETIRED_MESSAGE }));
+          return;
+        }
         if (http.handle(req, res)) return;
         res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" }).end("Not found");
       };
@@ -858,7 +854,17 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
               { ...browserCertificate.material(), minVersion: "TLSv1.2" },
               serveWeb,
             );
-            if(personalHost)server.on("upgrade",(req,socket,head)=>personalHost.upgrade(req,socket,head));
+            const retiredRuntime = new WebSocketServer({ noServer: true, clientTracking: false });
+            server.on("upgrade", (req, socket, head) => {
+              let path: string;
+              try { path = new URL(req.url ?? "/", settings.webOrigin).pathname; }
+              catch { socket.destroy(); return; }
+              if (path !== RUNTIME_CONNECT_PATH) { socket.destroy(); return; }
+              retiredRuntime.handleUpgrade(req, socket, head, ws => {
+                ws.on("error", () => {});
+                ws.close(1008, PERSONAL_AGENT_RETIRED_MESSAGE);
+              });
+            });
             const responses = options.directoryResponses?.listener(server);
             responseListener = responses ?? null;
             teardown.add("the Hub web listener", () => {
@@ -915,7 +921,6 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         fence() {
           if (roomAssistant) void roomAssistant.close().catch(() => {}); // fence asks now; teardown retains any failed drain
           fenced = true;
-          personalHost?.close();
           directoryReads.fence();
           generation += 1;
           memberServer?.fence();
@@ -923,7 +928,6 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         async close() {
           if (roomAssistant) void roomAssistant.close().catch(() => {});
           fenced = true;
-          personalHost?.close();
           directoryReads.fence();
           // Rejects while any step is unconfirmed; S1 keeps ownership and retries this close before any replacement.
           await teardown.run();

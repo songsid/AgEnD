@@ -126,17 +126,3 @@ it("zh-TW uses the page's clock words, not the browser's locale", async () => {
   expect(seen).toContain("zh-TW"); expect(seen).not.toContain(undefined);
   expect(text(p)).toContain("12,000 人");
 });
-it("the personal-agent people search finds with a one-character Chinese surname (Prism, #4650)", async () => {
-  const p = page(); pages.push(p); words.setLang("zh-TW", { store: false });
-  const personal = await import("/ui/js/hub-personal-agent.js");
-  const client = { personalAgentSettings: async () => ({ ok: true, enabled: true, people: [], teams: [] }), teams: async () => ({ ok: true, teams: [] }),
-    teamSuggestions: vi.fn(async () => ({ ok: true, candidates: [] })), savePersonalAgentSettings: vi.fn() };
-  await p.mount(h(personal.HubPersonalAgentAdmin, { client, scope: "admin" })); await settle(20);
-  const input = p.root.querySelector('input[type="search"]') as any; input.value = "王"; fire(input, "input"); await settle(10);
-  const find = [...p.root.querySelectorAll("button")].find((b: any) => b.textContent === "搜尋") as any;
-  expect(find?.disabled).toBe(false);
-  fire(find, "click"); await settle(20);
-  expect(client.teamSuggestions).toHaveBeenCalledWith("person", "王");
-  input.value = "w"; fire(input, "input"); await settle(10);
-  expect(([...p.root.querySelectorAll("button")].find((b: any) => b.textContent === "搜尋") as any)?.disabled).toBe(true);
-});

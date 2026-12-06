@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
+import { FEATURES } from "./helpers/hub-owner-manage-world.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { applyHubMigrations } from "../src/hub/db.js";
 import { HUB_HTTP_MIGRATIONS } from "../src/hub/http/schema.js";
@@ -13,17 +14,23 @@ async function world() {
   let now = Date.parse("2026-11-06T10:00:00Z");
   const r = rig = await s3bRig({ now: () => now });
   const owner = r.addPerson("owner"), asker = r.addPerson("asker");
-  const link = r.link(randomUUID(), owner);
-  (link.features as Set<string>).add("welcome-caps-v1"); (link.features as Set<string>).add("quota-band-v1");
+  const fleetId = randomUUID();
+  r.store.mutate({ requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture", result: "completed", at: now }, state => {
+    state.fleets.push({ id: fleetId, owner, generation: 1, status: "active", credentialHash: "a".repeat(64) });
+  });
+  const link = r.link(fleetId, owner, 1, [...FEATURES, "quota-band-v1"]);
   const e: HubExposure = { id: randomUUID(), fleetId: link.fleetId, owner, displayName: "Representative", revision: 1,
     state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) };
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [e] }, link) as never, link);
   const o = await r.signIn("owner"), a = await r.signIn("asker"), admin = await r.signIn("admin");
-  const grant = (await r.call(o, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login: "asker", days: 7 })).json.grant;
+  const grant = (await r.fixtureGrant(o, { exposureId: e.id, exposureRevision: 1, login: "asker", days: 7 })).json.grant;
   const room = (await r.call(a, "POST", "/hub/v1/rooms", { exposureId: e.id, grantId: grant.id })).json.room;
   const update = (quota: HubQuota, exposureId = e.id, l = link) => r.http.receive(r.frame("exposure.quota", { exposureId, quota }, l) as never, l);
   const roomView = async () => (await r.call(a, "GET", "/hub/v1/rooms")).json.rooms[0];
-  return { r, o, a, admin, link, e, grant, room, update, roomView, advance: (ms = 30_000) => { now += ms; } };
+  const visibility = async (visible: unknown, revision = 1, peer = link) => (await r.http.owner({
+    op: "quota", operationId: randomUUID(), input: { exposureId: e.id, revision, visible },
+  } as never, peer)).result;
+  return { r, o, a, admin, link, e, grant, room, update, roomView, visibility, advance: (ms = 30_000) => { now += ms; } };
 }
 describe("Hub quota projection and privacy", () => {
   it("migrates an existing Hub with the real migration runner, reopens, and refuses an older build", () => {
@@ -52,24 +59,23 @@ describe("Hub quota projection and privacy", () => {
   it("the owner hides per agent; every asker/owner projection omits the value, while grants keep working", async () => {
     const w = await world(); await w.update({ band: "exhausted" });
     const count = w.r.audits.length;
-    expect((await w.r.call(w.o, "POST", `/hub/v1/exposures/${w.e.id}/quota`, { revision: 1, visible: false })).json).toEqual({ quotaVisible: false });
-    expect(w.r.audits).toHaveLength(count);
+    expect(await w.visibility(false)).toMatchObject({ ok: true, value: { visible: false } });
+    expect(w.r.audits.slice(count).map(event => event.action)).toEqual(["owner.fleet-request"]);
     expect(await w.roomView()).not.toHaveProperty("quota");
     expect((await w.r.call(w.a, "GET", `/hub/v1/rooms/${w.room.id}/messages`)).json.room).not.toHaveProperty("quota");
     const mine = (await w.r.call(w.o, "GET", "/hub/v1/exposures")).json.mine[0];
     expect(mine).toMatchObject({ quotaVisible: false, revision: 1 }); expect(mine).not.toHaveProperty("quota");
     expect(w.r.db.prepare("SELECT visible FROM hub_quota_preferences WHERE exposure_id=?").get(w.e.id)).toEqual({ visible: 0 });
-    expect((await w.r.call(w.o, "POST", `/hub/v1/exposures/${w.e.id}/quota`, { revision: 1, visible: true })).json).toMatchObject({ quotaVisible: true, quota: { band: "exhausted" } });
+    expect(await w.visibility(true)).toMatchObject({ ok: true, value: { visible: true } });
+    expect(await w.roomView()).toMatchObject({ quota: { band: "exhausted" } });
   });
-  it("visibility writes require the owner, current revision, Origin and CSRF, with strict boolean input", async () => {
-    const w = await world(), path = `/hub/v1/exposures/${w.e.id}/quota`, body = { revision: 1, visible: false };
-    for (const who of [w.a, w.admin]) expect((await w.r.call(who, "POST", path, body)).status).toBe(404);
-    expect((await w.r.call(null, "POST", path, body)).status).toBe(401);
-    expect((await w.r.call(w.o, "POST", path, { ...body, revision: 0 })).status).toBe(409);
-    expect((await w.r.call(w.o, "POST", path, { ...body, visible: "false" })).status).toBe(400);
-    expect((await w.r.call(w.o, "POST", path, { ...body, percent: 95 })).status).toBe(400);
-    expect((await w.r.call(w.o, "POST", path, body, { Origin: "https://other.invalid" })).status).toBe(403);
-    expect((await w.r.call(w.o, "POST", path, body, { "X-AgEnD-Hub-CSRF": "bad" })).status).toBe(403);
+  it("visibility writes require the matching Fleet, current revision and boolean input", async () => {
+    const w = await world(), path = `/hub/v1/exposures/${w.e.id}/quota`;
+    const other = w.r.link(randomUUID(), w.link.owner, 1, FEATURES);
+    expect(await w.visibility(false, 1, other)).toMatchObject({ ok: false });
+    expect(await w.visibility(false, 2)).toMatchObject({ ok: false, code: "conflict" });
+    expect(await w.visibility("false")).toMatchObject({ ok: false, code: "invalid" });
+    expect((await w.r.call(w.o, "POST", path, { revision: 1, visible: false })).status).toBe(404);
     expect((await w.roomView()).quota.band).toBe("unknown");
   });
   it("refuses unnegotiated or cross-fleet updates, rate-limits band changes and forgets a retired link", async () => {

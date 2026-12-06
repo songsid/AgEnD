@@ -30,7 +30,7 @@ async function world() {
   const e: HubExposure = { id: randomUUID(), fleetId, owner: r.admin, displayName: "Notes", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) };
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [e] }, link) as never, link);
   const room = async (who: typeof a, login: string) => {
-    const grant = await r!.call(owner, "POST", "/hub/v1/grants", { exposureId: e.id, exposureRevision: 1, login, days: 7 });
+    const grant = await r!.fixtureGrant(owner, { exposureId: e.id, exposureRevision: 1, login, days: 7 });
     const opened = await r!.call(who, "POST", "/hub/v1/rooms", { exposureId: e.id, grantId: grant.json.grant.id });
     expect(opened.status).toBe(200); return opened.json.room.id as string;
   };

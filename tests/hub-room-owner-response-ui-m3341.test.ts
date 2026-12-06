@@ -44,7 +44,7 @@ it.each(["en", "zh-TW"])("shows room-only disclosure and preselects one shared a
   const radios = p.root.querySelectorAll('input[type="radio"]');
   expect(radios[0].checked).toBe(true); expect(radios[1].disabled).toBe(true);
   expect(p.root.querySelector('a[href="/ui/hub/exposures"]')).toBeTruthy();
-  expect([...p.root.querySelectorAll('a[href="/ui/hub/exposures"]')].every(a => a.textContent === (lang === "en" ? "My agents" : "我的 Agent"))).toBe(true);
+  expect([...p.root.querySelectorAll('a[href="/ui/hub/exposures"]')].every(a => a.textContent === (lang === "en" ? "Fleet Settings → Hub" : "Fleet 的「設定 → Hub」"))).toBe(true);
   expect(f.c.acceptOwnerAgentRequest).not.toHaveBeenCalled();
   fire(button(p, lang === "en" ? "Add to this room" : "加入這個房間"), "click");
   await vi.waitFor(() => expect(f.c.acceptOwnerAgentRequest).toHaveBeenCalledTimes(1));
@@ -70,11 +70,24 @@ it("allows private decline with no shared choice and never makes an add call", a
   const f = fixture(); f.c.ownerAgentRequest.mockResolvedValue({ ok: true, request, choices: [unshared] });
   const p = await render("en", f.c);
   expect(button(p, "Add to this room")).toBeUndefined();
-  expect([...p.root.querySelectorAll('a[href="/ui/hub/exposures"]')].every(a => a.textContent === "My agents")).toBe(true);
+  const links = p.root.querySelectorAll('a[href="/ui/hub/exposures"]');
+  expect(links).toHaveLength(1);
+  expect(links[0].textContent).toBe("Fleet Settings → Hub");
+  expect(p.root.textContent).toContain("This agent isn't shared yet.");
+  expect(p.root.textContent).not.toContain("You have no shared agent to add.");
   fire(button(p, "Decline"), "click");
   await vi.waitFor(() => expect(f.c.declineOwnerAgentRequest).toHaveBeenCalledWith("scope", request.id));
   expect(f.c.acceptOwnerAgentRequest).not.toHaveBeenCalled();
   await vi.waitFor(() => expect(p.root.textContent).toContain("Request declined."));
+});
+
+it("shows the generic sharing hint when the choices list is empty", async () => {
+  const f = fixture(), p = page(); pages.push(p);
+  f.c.ownerAgentRequest.mockResolvedValue({ ok: true, request, choices: [] });
+  await p.mount(h(ui.OwnerAgentRequestsList, { client: f.c }));
+  await vi.waitFor(() => expect(p.root.textContent).toContain("You have no shared agent to add."));
+  expect(p.root.querySelector("legend")).toBeNull();
+  expect(p.root.querySelectorAll('a[href="/ui/hub/exposures"]')).toHaveLength(1);
 });
 
 it("retires a held next page when an invitation event reloads the owner list", async () => {

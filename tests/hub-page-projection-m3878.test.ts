@@ -35,7 +35,7 @@ async function cost(count: number, endpoint: string) {
 it.each([
   "/hub/v1/rooms/ROOM",
   "/hub/v1/exposures",
-  "/hub/v1/me/agents",
+  "/hub/v1/me/fleets",
   "/hub/v1/admin/dashboard?range=7d&timeZone=UTC",
   "/hub/v1/admin/overview",
 ])("bounds shared-state reads while projecting eight items: %s", async endpoint => {

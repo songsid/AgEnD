@@ -37,6 +37,7 @@ export function parseRoute(pathname) {
   // AgEnD Hub P1: a Hub workspace's pages (served only by a Hub's own listener; this fleet's answers not found).
   if (pathname === "/ui/hub") return { panel: "hub", tab: "ask" };
   if (pathname === "/ui/hub/exposures") return { panel: "hub", tab: "exposures" };
+  if (pathname === "/ui/hub/personal-agent") return { panel: "hub", tab: "personal-retired" };
   if (pathname === "/ui/hub/admin") return { panel: "hub", tab: "admin" };
   // #1523 N2: one instance's Details (`agent` is no Fleet tab; a tab is one segment).
   let m = /^\/ui\/fleet\/agent\/([^/]+)$/.exec(pathname);
@@ -122,7 +123,7 @@ export function routePath(route) {
   if (route.panel === "settings") return settingsPath(route.section);
   if (route.panel === "needs") return NEEDS_PATH;
   if (route.panel === "notices") return NOTICES_PATH;
-  if (route.panel === "hub") return route.tab === "exposures" ? "/ui/hub/exposures" : route.tab === "admin" ? "/ui/hub/admin" : "/ui/hub";
+  if (route.panel === "hub") return route.tab === "exposures" ? "/ui/hub/exposures" : route.tab === "personal-retired" ? "/ui/hub/personal-agent" : route.tab === "admin" ? "/ui/hub/admin" : "/ui/hub";
   if (route.panel === "view") return viewPath(route.instance);
   if (route.panel === "details") return detailsPath(route.instance);
   if (route.panel === "log") return logPath(route.instance);

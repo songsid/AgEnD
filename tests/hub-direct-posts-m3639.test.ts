@@ -9,7 +9,7 @@ async function world(){
   const link=r.link(fleetId,owner);for(const f of [HUB_DIRECT_POST_CAPABILITY,"welcome-caps-v1","room-ask-v1","room-post-v1","attachments-v1"])(link.features as Set<string>).add(f);
   await r.http.receive(r.frame("exposure.snapshot",{revision:1,exposures:[{id:exposureId,fleetId,owner,displayName:"Demo agent",revision:1,state:"published",dataViewId:"v",allowedTools:[],policyDigest:"b".repeat(64)}]},link) as never,link);
   const o=await r.signIn("owner"),a=await r.signIn("reader");
-  const grant=await r.call(o,"POST","/hub/v1/grants",{exposureId,exposureRevision:1,login:"reader",days:7});expect(grant.status).toBe(200);
+  const grant=await r.fixtureGrant(o, {exposureId,exposureRevision:1,login:"reader",days:7});expect(grant.status).toBe(200);
   const opened=await r.call(a,"POST","/hub/v1/rooms",{exposureId,grantId:grant.json.grant.id});expect(opened.status).toBe(200);const room=opened.json.room.id;
   async function post(text="Follow-up",extra:Record<string,unknown>={}){const result=await r!.http.receive(r!.frame("room.post",{exposureId,room,text,direct:true,idempotencyKey:randomUUID(),...extra},link) as never,link) as any;return result.payload;}
   async function ask(){const response=await r!.call(a,"POST",`/hub/v1/rooms/${room}/messages`,{text:"Question",idempotencyKey:randomUUID()});expect(response.status).toBe(200);return response.json;}

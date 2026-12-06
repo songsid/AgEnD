@@ -84,7 +84,7 @@ describe("A. the Hub takes an agent's reaction (room.react)", () => {
     const ownerHistory = (await rig.call(w.admin, "GET", messages)).json.messages;
     expect(ownerHistory).toContainEqual(expect.objectContaining({ id: first, canDeleteAsOwner: true }));
 
-    const grant = await rig.call(w.admin, "POST", "/hub/v1/grants", {
+    const grant = await rig.fixtureGrant(w.admin, {
       exposureId: w.e.id, exposureRevision: 1, login: "alex", days: 7,
     });
     expect(grant.status).toBe(200);

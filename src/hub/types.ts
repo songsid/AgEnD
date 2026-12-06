@@ -14,7 +14,7 @@ export type PersonId = string;    // personKeyString(key), not a login/name
 export interface HubFrame<T extends string, P> {
   v: 1; type: T; requestId: string; linkEpoch: Epoch; payload: P;
 }
-export interface HubFleetInfo { version: string; runsAsService: boolean; recommendations?: true; updatesAllowed?: boolean }
+export interface HubFleetInfo { version: string; runsAsService: boolean; recommendations?: true; updatesAllowed?: boolean; ownerManage?: true }
 export interface HubHello {
   supportedVersions: readonly number[];
   capabilities: readonly string[]; // P1: identity-v1, receipts-v1, reconcile-v1

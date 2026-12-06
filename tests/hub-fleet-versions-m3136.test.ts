@@ -20,7 +20,7 @@ it("shows a never-connected Fleet as unknown and exposes only the signed-in owne
   expect(overview.json.recommendedVersion).toBeNull();
   expect(overview.json.fleets.find((f: any) => f.id === id)).toMatchObject({ version: null, runsAsService: null,
     versionReportedAt: null, lastConnectedAt: null, connected: false, versionState: "unknown" });
-  expect((await r.call(person, "GET", "/hub/v1/me/fleets")).json).toEqual({ fleets: [{ id, label: "Office", version: null, versionState: "unknown" }] });
+  expect((await r.call(person, "GET", "/hub/v1/me/fleets")).json).toEqual({ fleets: [{ id, label: "Office", version: null, versionState: "unknown", connected: false, ownerManage: null }] });
   expect((await r.call(person, "GET", "/hub/v1/admin/overview")).status).toBe(403);
   expect((await r.call(null, "GET", "/hub/v1/me/fleets")).status).toBe(401);
 });

@@ -6,6 +6,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { FEATURES } from "./helpers/hub-owner-manage-world.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { personKeyString } from "../src/hub/identity.js";
 import { HubCore } from "../src/hub/http/core.js";
@@ -96,31 +97,39 @@ describe("\"Allow access\": the admin permit is re-checked after the group read"
     const policy = createHubGroupPolicyStore({ db: r.db, hubId: r.hubId, realm: "corp", generation: "directory-v1", directory: r.directory,
       audit: { appendInTransaction() {} } as never, current: () => true, now: () => at });
     (r.httpDeps as any).grantDirectory = { policy: () => policy, binding: () => ({ kind: "ready" }) };
-    const browser = await r.signIn("admin"), gate = revocableAdmin();
-    const exposureId = randomUUID(), link = r.link(randomUUID(), owner);
+    await r.signIn("admin");
+    const gate = revocableAdmin(), exposureId = randomUUID(), fleetId = randomUUID();
+    r.store.mutate({ requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture", result: "completed", at }, state => {
+      state.fleets.push({ id: fleetId, owner, generation: 1, status: "active", credentialHash: "a".repeat(64) });
+    });
+    const link = r.link(fleetId, owner, 1, FEATURES);
     await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId: link.fleetId, owner,
       displayName: "Shared agent", revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
     const grants = () => (r.db.prepare("SELECT COUNT(*) n FROM hub_grants").get() as { n: number }).n;
-    return { r, group, dn, browser, gate, exposureId, resolve, search, grants };
+    const agent = { exposureId, exposureRevision: 1 };
+    const grant = async () => (await r.http.owner({ op: "grant", operationId: randomUUID(), input: {
+      ...agent, days: 90, subject: { kind: "group", group, dn }, } }, link)).result;
+    const find = async () => (await r.http.owner({ op: "search", input: { ...agent, kind: "group", q: "En" } }, link)).result;
+    return { gate, resolve, search, grants, grant, find };
   }
 
   it("a group grant: revoked while the group is resolved → refused, no grant", async () => {
     const w = await world();
-    const out = w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, days: 90, subject: { kind: "group", group: w.group, dn: w.dn } });
+    const out = w.grant();
     await w.resolve.inside; w.gate.revoke(); w.resolve.release();
-    expect((await out).status).toBe(403); expect(w.grants()).toBe(0);
+    expect(await out).toMatchObject({ ok: false }); expect(w.grants()).toBe(0);
   });
   it("group search: revoked while the directory searches → no groups returned", async () => {
     const w = await world();
-    const out = w.r.call(w.browser, "POST", `/hub/v1/exposures/${w.exposureId}/grant-subjects/search`, { exposureRevision: 1, kind: "group", q: "En" });
+    const out = w.find();
     await w.search.inside; w.gate.revoke(); w.search.release();
     const res = await out;
-    expect(res.json?.ok).not.toBe(true); expect(res.text).not.toContain("Engineering");
+    expect(res).toMatchObject({ ok: false }); expect(JSON.stringify(res)).not.toContain("Engineering");
   });
   it("control: not revoked, the held group grant goes through", async () => {
     const w = await world();
-    const out = w.r.call(w.browser, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, days: 90, subject: { kind: "group", group: w.group, dn: w.dn } });
+    const out = w.grant();
     await w.resolve.inside; w.resolve.release();
-    expect((await out).status).toBe(200); expect(w.grants()).toBe(1);
+    expect(await out).toMatchObject({ ok: true }); expect(w.grants()).toBe(1);
   });
 });

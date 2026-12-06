@@ -30,7 +30,7 @@ async function world() {
   const group = await r.call(o, "POST", "/hub/v1/rooms", { name: "Planning", people: [personKeyString(asker)] });
   expect(group.status).toBe(200); const groupId = group.json.room.id;
   expect((await r.call(o, "POST", `/hub/v1/rooms/${groupId}/members`, { kind: "agent", id: exposureId })).status).toBe(200);
-  const grant = await r.call(o, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: "asker", days: 7 });
+  const grant = await r.fixtureGrant(o, { exposureId, exposureRevision: 1, login: "asker", days: 7 });
   expect(grant.status).toBe(200);
   const direct = await r.call(a, "POST", "/hub/v1/rooms", { exposureId, grantId: grant.json.grant.id });
   expect(direct.status).toBe(200); const directId = direct.json.room.id;

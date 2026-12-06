@@ -358,7 +358,7 @@ function hubMarks() {
  * The Hub workspace's sidebar — cid-hub-shell-parity (the user's approved mockup): the fleet dashboard's own, so the two
  * read as one product (style guide rule 1). The brand: "AgEnD Hub" and, when it has one, the Hub's name on a small line under it
  * (M-3190, Argon: it replaced the welcome's greeting on 對話); the rows, the conversation list and the foot come from the Hub's lazy
- * module (HubSide, HubFoot). An older Hub module without them gets its HubNav and session row, or the three page links.
+ * module (HubSide, HubFoot). An older Hub module without them gets its HubNav and session row, or the page links.
  */
 function HubSidebar({ route }) {
   const name = String(document.body?.dataset?.hubName || "").trim();
@@ -370,7 +370,7 @@ function HubSidebar({ route }) {
       <span class="side-brand"><span class="side-brand-line"><a class="brand" href="/ui/hub" onClick=${closeDrawer}>${t("hubShell.brand")}</a><span class="tag warn hub-preview-tag">${t("hubShell.preview")}</span></span>${name ? html`<small class="side-brand-name" title=${name}>${name}</small>` : null}</span>
       <button type="button" class="icon-btn side-collapse" onClick=${toggleSidebar} aria-label=${narrow() ? t("app.closeMenu") : t("app.collapse")} title=${narrow() ? t("app.closeMenu") : t("app.collapse")} aria-controls="sidebar"><${Icon} name=${narrow() ? "close" : "sidebar"} /></button>
     </div>
-    <${HubSideSlot} fallback=${html`<nav data-trust="navigation" class="side-nav" aria-label=${t("app.menu")}>${row("ask", "/ui/hub", "chat")}${row("exposures", "/ui/hub/exposures", "globe")}${row("admin", "/ui/hub/admin", "key")}</nav>`} />
+    <${HubSideSlot} fallback=${html`<nav data-trust="navigation" class="side-nav" aria-label=${t("app.menu")}>${row("ask", "/ui/hub", "chat")}${row("admin", "/ui/hub/admin", "key")}</nav>`} />
     <div class="side-foot" data-trust="navigation"><${HubFootSlot} /></div>
     <${SidebarResize} />
   </aside>`;
@@ -723,8 +723,6 @@ register("pendingSummary", {
     "hub.run.stop": "Stop this fleet's Hub and pause chats with shared agents. Valid sign-ins can resume when it runs again. Nothing is deleted.",
     "hub.preview.on": "Serve HTML previews on this Hub at port {0}.",
     "hub.preview.off": "Stop serving HTML previews on this Hub.",
-    "hub.pageSharing.enable": "Allow the connected Hub to apply sharing changes requested by this Fleet's owner, and send its agent names and descriptions to that owner.",
-    "hub.pageSharing.disable": "Turn off sharing from the Hub page and stop sending its agent list. Existing shares are unchanged.",
     "hub.membership.enable": "Enable this fleet's Hub membership. Connecting and sharing an agent are separate choices.",
     "hub.membership.disable": "Disable this fleet's Hub membership. New Hub work and answer disclosure stop; existing agent conversations remain.",
     "hub.companyJoin.confirm": "Connect this Fleet to Hub {0} using your organization account. Agent sharing stays separate.",
@@ -784,8 +782,6 @@ register("pendingSummary", {
     "hub.run.stop": "停止這個 Fleet 的 Hub，暫停與分享的 Agent 的對話。再次執行後，仍有效的登入狀態可以恢復。不會刪除任何資料。",
     "hub.preview.on": "在這個 Hub 的連接埠 {0} 提供 HTML 預覽。",
     "hub.preview.off": "停止在這個 Hub 提供 HTML 預覽。",
-    "hub.pageSharing.enable": "允許已連接的 Hub 套用這個 Fleet 擁有者要求的分享變更，並把 Agent 名稱與說明傳給擁有者。",
-    "hub.pageSharing.disable": "關閉從 Hub 頁面分享並停止傳送 Agent 清單，既有分享不變。",
     "hub.membership.enable": "啟用這個 Fleet 的 Hub 成員功能。連接與分享 Agent 需另外選擇。",
     "hub.membership.disable": "停用這個 Fleet 的 Hub 成員功能。停止新的 Hub 工作與回答傳送；既有 Agent 對話會保留。",
     "hub.companyJoin.confirm": "以組織帳號將這個 Fleet 連接到 Hub {0}。分享 Agent 需另外選擇。",
@@ -846,8 +842,6 @@ const pendingSummaryArguments = Object.fromEntries([
   ["hub.run.stop", ""],
   ["hub.preview.on", "s"],
   ["hub.preview.off", ""],
-  ["hub.pageSharing.enable", ""],
-  ["hub.pageSharing.disable", ""],
   ["hub.membership.enable", ""],
   ["hub.membership.disable", ""],
   ["hub.companyJoin.confirm", "s"],
