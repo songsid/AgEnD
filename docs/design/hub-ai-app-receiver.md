@@ -1,5 +1,7 @@
 # Hub message reminders in your own AI app
 
+**2026-12-06 使用者確認第一版範圍。** 只計入聊天室指名提及的訊息，下次送出提示時提醒則數。成員之間的私訊等 Hub 支援後再議，主動查看 Hub 訊息另案提案。
+
 **Proposal for review.** Connect the AI app you already use to your Hub inbox. The first version delivers a count on your next prompt. You read and answer in the Hub. The feature starts off.
 
 ## 這一版還不能做什麼
