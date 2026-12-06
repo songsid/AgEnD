@@ -916,16 +916,17 @@ function pendingSummaryLine(line, descriptor, dns) {
 const unescapeSummary = text => text.replace(/\\([\\`*_~[\]()<>|])/g, "$1");
 /**
  * S-333 (Prism #4898 P3): a group's DN with a break opportunity (<wbr>) after each comma that ends an RDN — not one
- * escaped (`\,`, read in escape pairs so `\\,` still ends one) — so a long DN wraps there, not inside a word.
+ * escaped (`\,`, read in escape pairs so `\\,` still ends one) — so a long DN wraps there, not inside a word. The DN
+ * stays its raw text (Prism #4898 r2): the card's markdown unescape would turn `\\,` into what reads as `\,`.
  */
 function dnBreaks(dn) {
   const out = [];
   let from = 0;
   for (let i = 0; i < dn.length; i++) {
     if (dn[i] === "\\") { i++; continue; }
-    if (dn[i] === "," && /^[A-Za-z][A-Za-z0-9-]*=/.test(dn.slice(i + 1))) { out.push(unescapeSummary(dn.slice(from, i + 1)), html`<wbr />`); from = i + 1; }
+    if (dn[i] === "," && /^[A-Za-z][A-Za-z0-9-]*=/.test(dn.slice(i + 1))) { out.push(dn.slice(from, i + 1), html`<wbr />`); from = i + 1; }
   }
-  out.push(unescapeSummary(dn.slice(from)));
+  out.push(dn.slice(from));
   return out;
 }
 /** A summary line for the card: its text, with break points only inside the DN arguments (presentation only; chat's text is unchanged). */

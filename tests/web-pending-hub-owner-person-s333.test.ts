@@ -86,7 +86,9 @@ it("breaks only inside a DN argument (Prism #4898 P3): never in a plain line, a 
   expect(items.map(li => li.querySelectorAll("wbr").length)).toEqual([0, 0, 2, 1]);
   expect([...items[2]!.querySelectorAll("wbr")].map(b => b.nextSibling?.textContent)).toEqual(["OU=G,", "DC=corp"]);
   expect(items[3]!.querySelector("wbr")!.nextSibling?.textContent).toBe("OU=G");
-  // The agent's "A,OU=b" sits outside the DN: no break there; and every line's text is its plain line, the card's unescape applied.
-  expect(items[2]!.textContent).toBe(lines[2]!.text.replace(/\\([\\`*_~[\]()<>|])/g, "$1"));
+  // The agent's "A,OU=b" sits outside the DN: no break there. The DN stays raw (Prism #4898 r2): its `\\\\,` pair is shown
+  // and copied as it is, never collapsed into what reads as an escaped comma.
+  expect(items[2]!.textContent).toBe(lines[2]!.text);
+  expect(items[2]!.textContent).toContain("CN=a\\\\,OU=G,DC=corp");
   expect(items[3]!.textContent).toBe(lines[3]!.text);
 });
