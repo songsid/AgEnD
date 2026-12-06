@@ -105,7 +105,7 @@ const goneDetail=(view,a)=>fact(hr("appliesTo"),scopeText(view,a.scope));
 const giveText=(view,next,a)=>html`${hr("givingRole",roleName(next.roles.find(r=>r.id===a.roleId),view),memberText(view,a.subject))}${a.subject.kind==="group"?pathNote(view,a.subject.dn):null}`;
 /** M-4187 R4 (the M-3883 design §4): the Review lists only what changes, and names a group by its name. A new assignment shows
  *  its scope and whatever else was set; a changed one shows each field that differs, before → after. */
-const when=at=>at?dateTimeText(at):null;
+const when=at=>at?endText(at):null;
 function assignmentFacts(view,before,after){
  const rows=[],limit=v=>v==null?null:String(v);
  const add=(label,old,now,show)=>{if(!before){if(now!==null)rows.push(fact(label,show(now)));}else if(JSON.stringify(old)!==JSON.stringify(now))rows.push(fact(label,html`${old===null?"–":show(old)} → ${now===null?"–":show(now)}`));};
@@ -213,7 +213,7 @@ export function AssignPanel({view,client,roleId:initialRole,assignment,checked,b
   }onCheck(policy);
  };
  const actions=checked?html`<button type="button" class="btn" disabled=${busy} onClick=${onBack}>${hr("back")}</button><button type="button" class="btn btn-primary" disabled=${busy} onClick=${onApply}>${hr(busy?"saving":"apply")}</button>`
-  :html`<span class=${`hub-as-summary${missing?" is-missing":""}`} role="status">${missing||ra("selected",selected.length)}</span><button type="button" class="btn" disabled=${busy} onClick=${onClose}>${hr("cancel")}</button><button type="button" class="btn btn-primary" disabled=${busy||!valid} onClick=${check}>${hr("review")}</button>`;
+  :html`<span class=${`hub-as-summary${missing?" is-missing":""}`} role="status">${missing||(assignment?"":ra("selected",selected.length))}</span><button type="button" class="btn" disabled=${busy} onClick=${onClose}>${hr("cancel")}</button><button type="button" class="btn btn-primary" disabled=${busy||!valid} onClick=${check}>${hr("review")}</button>`;
  const title=checked?hr("review"):assignment?ra("editNamed",selected[0]?.name||"",roleName(role,view)):hr("assignNamed",roleName(role,view));
  const radio=(on,disabled,onChange,label,help)=>html`<label class="hub-as-radio"><input type="radio" name="hubRoleScopeKind" checked=${on} disabled=${disabled} onChange=${onChange}/><span><strong>${label}</strong><small class="note">${help}</small></span></label>`;
  return html`<${Dialog} title=${title} drawer=${true} wide=${true} cls="hub-role-panel hub-as" busy=${busy} onClose=${onClose} actions=${actions}>

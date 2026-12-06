@@ -252,7 +252,8 @@
 .hub-as-hits > li + li { border-top:1px solid var(--border); }
 .hub-as-hit { display:flex; align-items:flex-start; gap:var(--s-3); min-height:var(--tap); padding:var(--s-2) var(--s-3); cursor:pointer; }
 .hub-as-hit:has(input:disabled) { cursor:default; }
-.hub-as-hit > input, .hub-as-radio > input { margin-top:3px; }
+/* The vision pass: the box and the radio level with their label's first line, whatever its line height. */
+.hub-as-hit > input, .hub-as-radio > input { margin-top:3px; margin-top:max(0px, calc((1lh - 18px) / 2)); }
 .hub-as-name { flex:1; min-width:0; }
 .hub-as-name > :is(strong,small) { display:block; }
 .hub-as-name > small.note { margin:0; }
@@ -275,11 +276,14 @@
 .hub-as-scope > .hub-group-search { flex:1; min-width:0; }
 .hub-as-scope > .btn { flex:none; margin-inline-start:auto; }
 .hub-as-static { margin:0; }
+/* A fact, not a second heading under "Applies to". */
+.hub-as-static > strong { font-weight:normal; }
 /* The leader (#4877): the Fleet limit read as a tiny empty square. It is a real field now, with the role's default as its hint. */
 .hub-role-panel .field.hub-as-limit { max-width:20rem; margin:var(--s-3) 0 0; }
 .hub-role-panel .field .hub-as-num { width:7em; min-height:var(--tap); }
 .hub-as-limit + .note { display:block; margin-top:var(--s-1); }
-.hub-as .dlg-actions { align-items:center; }
+.hub-as .dlg-actions { align-items:center; border-top:1px solid var(--border); }
+.hub-as-more .grid2 { margin:var(--s-1) 0 var(--s-3); }
 .hub-as-summary { margin-inline-end:auto; min-width:0; color:var(--text-2); font-size:var(--fs-sm); }
 .hub-as-summary.is-missing { color:var(--text); }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {

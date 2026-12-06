@@ -109,11 +109,15 @@ it.each(["en","zh-TW"] as const)("opening an assignment changes that assignment 
  const {p,client}=await mount(lang),l=L[lang];await open(p,l.manager);fire([...p.root.querySelectorAll(".hub-mb-table tbody button.hub-mb-name")].find((b:any)=>text(b)==="Support Team")!,"click");await settle(10);
  const panel=p.root.querySelector(".hub-role-panel")!;expect(text(panel.querySelector(".dlg-title"))).toBe(l.edit);
  // The subject is fixed: no search, no paste box; the fold with the dates and the Fleet limit is open.
- expect(panel.querySelector("#hubRoleSubject")).toBeNull();expect(panel.querySelector(".hub-paste-open")).toBeNull();expect((panel.querySelector(".hub-as-more") as any).open).toBe(true);
+ expect(panel.querySelector("#hubRoleSubject")).toBeNull();expect(panel.querySelector(".hub-paste-open")).toBeNull();
+ // The vision pass: with the subject fixed and nothing missing, the foot counts nothing ("1 selected" would be odd).
+ expect(foot(panel)).toBe("");expect((panel.querySelector(".hub-as-more") as any).open).toBe(true);
  const ends=panel.querySelectorAll('input[type="datetime-local"]')[1] as any;ends.value="2027-03-31T18:00";fire(ends,"input");await settle(5);await click(panel,l.review);
  const proposed=client.rolePreview.mock.calls[0][0];expect(proposed.assignments).toHaveLength(1);expect(proposed.assignments[0]).toMatchObject({id:"a2",scope:{kind:"group",group:sales,dn:salesDn}});
  const facts=[...panel.querySelectorAll("[data-role-review] .hub-role-change .hub-role-gone-scope")].map(text);
  expect(facts).toHaveLength(1);expect(facts[0]).toMatch(lang==="en"?/^Ends: No end date → .*2027/:/^結束時間：無結束日期 → .*2027/);
+ // The end to the minute, as the table shows it (no seconds).
+ expect(facts[0]).not.toMatch(/\d:\d\d:\d\d/);
  expect(text(panel.querySelector("[data-role-review] h3"))).not.toContain("CN=");
 });
 it("the Fleet limit is a field with the role's default as its placeholder, only for a role that can connect a Fleet",async()=>{
@@ -182,5 +186,8 @@ it("the drawer's CSS: the foot's line on its own row on a phone, drawn boxes and
  const phone=css.slice(css.lastIndexOf("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)"));
  expect(phone).toContain(".hub-as .dlg-actions > .hub-as-summary { flex:1 0 100%;");
  expect(css).toContain(".hub-roles > .hub-role-page-review { margin-top:var(--s-4); }");
+ expect(css).toContain(".hub-as .dlg-actions { align-items:center; border-top:1px solid var(--border); }");
+ expect(css).toContain(".hub-as-hit > input, .hub-as-radio > input { margin-top:3px; margin-top:max(0px, calc((1lh - 18px) / 2)); }");
+ expect(css).toContain(".hub-as-static > strong { font-weight:normal; }");
 });
 const click=async(root:any,label:string)=>{const el=button(root,label);expect(el,`button ${label}`).toBeTruthy();fire(el,"click");await settle(15);};
