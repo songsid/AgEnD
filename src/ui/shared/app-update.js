@@ -25,7 +25,7 @@ register("update", {
     stage_installed: "{0} is installed — restarting AgEnD…", stage_starting: "Starting AgEnD {0}…", theNewVersion: "the new version",
     step: "Step {0} of 4 · {1} s elapsed", stepHint: "AgEnD restarts when it is done; Agents stop briefly.", closeOk: "Closing this page does not affect the update.",
     failed_network: "Update failed: the update source could not be reached.", failed_permission: "Update failed: no permission to install the new version.",
-    failed_other: "Update failed: the update did not finish.", unchanged: "AgEnD is still v{0}; nothing was changed.",
+    failed_other: "Update failed: the update did not finish.", unchanged: "AgEnD is still on v{0}. Nothing was changed.",
     afterInstall: "The new version may be installed, but AgEnD did not finish restarting.", retry: "Try again", fullLog: "See the full log",
     logTitle: "Update log", logEmpty: "No update log yet.", logCause: "What the updater said", cardTitle: "AgEnD update",
     current: "AgEnD is up to date (v{0}).", updated: "AgEnD is updated to v{0}", reloadSub: "Reload this tab to use the new version.", reload: "Reload",
@@ -36,6 +36,8 @@ register("update", {
     hubLine: "the version {0} recommends", recChanged: "The Hub's recommended version changed. Look at the banner again.",
     hubAsked: "the version {0} ({1}) asked for", requestGone: "This update request is no longer waiting.",
     goingBack: "Going back to {0}…", goBackFailed: "Going back did not finish.",
+    wentBack: "AgEnD went back to v{0}.", wentBackSub: "Its data is as it was just before v{1} was installed.", wentBackReload: "Reload this tab to use v{0}.",
+    goBackRolledBackSub: "AgEnD is back on v{0}, as it was before you chose Go back. Nothing was changed.",
   },
   "zh-TW": {
     available: "AgEnD v{0} 已推出（目前 v{1}）", availableSub: "{0} · 只有管理員看得到", now: "立即更新", later: "稍後",
@@ -58,6 +60,8 @@ register("update", {
     hubLine: "{0} 建議的版本", recChanged: "Hub 建議的版本已變更，請再看一次橫幅。",
     hubAsked: "{0}（{1}）要求的版本", requestGone: "這個更新要求已經不在等待中。",
     goingBack: "正在退回 {0}…", goBackFailed: "退回沒有完成。",
+    wentBack: "AgEnD 已退回 v{0}。", wentBackSub: "資料已回到安裝 v{1} 之前的樣子。", wentBackReload: "重新載入這個分頁即可使用 v{0}。",
+    goBackRolledBackSub: "AgEnD 已回到 v{0}，和你選擇退回之前一樣，沒有任何變更。",
   },
 });
 
@@ -300,6 +304,25 @@ function usePhoneWidth() {
   }, []);
   return on;
 }
+/** Is version `a` older than `b`? x.y.z numerically, then a prerelease before its release, then the prerelease's parts. */
+export function isOlderVersion(a, b) {
+  const parse = (v) => { const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/.exec(String(v || "")); return m ? { n: [+m[1], +m[2], +m[3]], pre: m[4] ? m[4].split(".") : [] } : null; };
+  const x = parse(a), y = parse(b);
+  if (!x || !y) return false;
+  for (let i = 0; i < 3; i++) if (x.n[i] !== y.n[i]) return x.n[i] < y.n[i];
+  if (!x.pre.length || !y.pre.length) return x.pre.length > 0 && y.pre.length === 0;
+  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i++) {
+    const p = x.pre[i], q = y.pre[i];
+    if (p === undefined) return true;
+    if (q === undefined) return false;
+    if (p === q) continue;
+    const pn = /^\d+$/.test(p), qn = /^\d+$/.test(q);
+    if (pn && qn) return +p < +q;
+    if (pn !== qn) return pn;
+    return p < q;
+  }
+  return false;
+}
 export function UpdateLine() {
   usePolling();
   const s = useStore(updateStore);
@@ -312,8 +335,27 @@ export function UpdateLine() {
   if (!info) return html`<${LogDialog} /><${CardDialog} />`;
   const p = info.progress;
   let line = null;
-  if (s.loadedVersion && info.current !== s.loadedVersion && s.reloadDismissed !== info.current) {
-    line = html`<${Line} tone="ok" icon="check" title=${t("update.updated", info.current)} sub=${[t("update.reloadSub")]}>
+  // S-329: how the last web Go back ended, after the restart (the boot keeps which attempt; the journal says how). Went
+  // back is everyone's (it replaces "updated" on the reload line); a Go back that didn't finish is an admin's.
+  const gb = info.goBackResult && s.dismissed !== `go-back:${info.goBackResult.startedAt}` ? info.goBackResult : null;
+  const stale = !!s.loadedVersion && info.current !== s.loadedVersion;
+  const dismissGoBack = () => { const k = `go-back:${gb.startedAt}`; remember(DISMISSED_KEY, k); updateStore.set({ dismissed: k, ...(stale ? { reloadDismissed: info.current } : {}) }); };
+  if (gb && !active && gb.outcome === "went-back" && gb.version === info.current) {
+    line = html`<${Line} tone="ok" icon="check" title=${t("update.wentBack", gb.version)}
+      sub=${[...(gb.installed ? [t("update.wentBackSub", gb.version, gb.installed)] : []), ...(stale ? [t("update.wentBackReload", gb.version)] : [])]}>
+      ${stale ? html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => location.reload()}>${t("update.reload")}</button>` : null}
+      <${Dismiss} onClick=${dismissGoBack} /></${Line}>`;
+  } else if (gb && !active && info.admin && (gb.outcome === "rolled-back" || gb.outcome === "unknown")) {
+    // The fallback (no outcome in the journal) says nothing about what changed: the log does.
+    line = html`<${Line} tone="bad" icon="alert" title=${t("update.goBackFailed")}
+      sub=${gb.outcome === "rolled-back" ? [t("update.goBackRolledBackSub", info.current)] : []}>
+      <button type="button" class="btn btn-sm" onClick=${openLog}>${t("update.fullLog")}</button>
+      <${Dismiss} onClick=${dismissGoBack} /></${Line}>`;
+  } else if (s.loadedVersion && info.current !== s.loadedVersion && s.reloadDismissed !== info.current) {
+    // Prism #4897 P2-2: a fleet now on an OLDER version than this tab loaded went back (a Go back to a version without
+    // S-329 says nothing of it): never "updated".
+    const back = isOlderVersion(info.current, s.loadedVersion);
+    line = html`<${Line} tone="ok" icon="check" title=${t(back ? "update.wentBack" : "update.updated", info.current)} sub=${[back ? t("update.wentBackReload", info.current) : t("update.reloadSub")]}>
       <button type="button" class="btn btn-sm btn-primary" onClick=${() => location.reload()}>${t("update.reload")}</button>
       <${Dismiss} onClick=${() => updateStore.set({ reloadDismissed: info.current })} /></${Line}>`;
   } else if (!info.admin) {

@@ -40,7 +40,7 @@ import { compareSemver } from "./update-check.js";
 import { SYSINFO_BACKEND_IDS, type BackendCliVersionSnapshot, type SysInfoBackendId } from "./backend/types.js";
 import { recordInternalRequest, withOrigin } from "./fleet-control-audit.js";
 import { resolveInstalledAgend } from "./update-dispatch.js";
-import { resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
+import { joinSentences, resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
 import { selfCommand } from "./cli-entry.js";
 import { GENERAL_POINTING_REFUSALS, placeSuffix } from "./topic-link.js";
 
@@ -1824,7 +1824,7 @@ export class TopicCommands {
     if (preflightRefusal) { this.ctx.failUpdateProgress?.(preflightRefusal); return; }
     const installed = await resolveInstalledAgend();
     if (!installed.ok) {
-      this.ctx.failUpdateProgress?.(`${t("update.failure.shell")} ${t("update.failure.installed", installed.reason)}`);
+      this.ctx.failUpdateProgress?.(joinSentences(t("update.failure.shell"), t("update.failure.installed", installed.reason)));
       return;
     }
     const { spawn } = await import("./child-process.js");
@@ -1832,7 +1832,7 @@ export class TopicCommands {
     recordInternalRequest(this.ctx.dataDir, "update", origin);
     const launch = await resolveUpdateLaunch(installed.agend, undefined, installed.npmDir);
     if (!launch.ok) {
-      this.ctx.failUpdateProgress?.(`${t("update.failure.shell")} ${t("update.failure.independent", launch.reason)}`);
+      this.ctx.failUpdateProgress?.(joinSentences(t("update.failure.shell"), t("update.failure.independent", launch.reason)));
       return;
     }
     await this.ctx.refreshUpdateOffer?.({ forRun: true });   // M-3964: the run's label is what it installs; M-4041: no card under it

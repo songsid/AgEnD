@@ -57,6 +57,9 @@ export function extractUpdateCause(output: string): string | null {
   return maskSecrets(lines[lines.length - 1]).slice(0, 300);
 }
 
+/** Sentences joined with a space, except after full-width punctuation (zh: 「。完整紀錄」, never 「。 完整紀錄」). */
+export const joinSentences = (text: string, next: string): string => !text ? next : /[\u3000-\u303f\uff01-\uff0f\uff1a-\uff1f]$/.test(text) ? text + next : `${text} ${next}`;
+
 /** A version or dist-tag as the updater printed it, safe to put in a suggested command; else a placeholder. */
 function updateTarget(output: string): string {
   const to = /Updating AgEnD v\S+ → v(\S+?)\.\.\./.exec(output)?.[1] ?? /Updating AgEnD to (\S+?)\.\.\./.exec(output)?.[1];
@@ -247,6 +250,9 @@ export function watchUpdateLaunch(
   logOffset?: number,
   /** The `agend` the updater runs: there at launch and gone after a failure → reinstalling is the fix (#1829). */
   agendPath?: string,
+  /** S-329: a Go back's updater. Its failure reported here is a refusal before anything was restored (this fleet is
+   *  still running: the restore needs it stopped), so it never says "try the update again". */
+  goBack = false,
 ): void {
   let reported = false;
   const agendAtLaunch = agendPath !== undefined && existsSync(agendPath);
@@ -255,17 +261,19 @@ export function watchUpdateLaunch(
     if (reported) return;
     reported = true;
     const tail = logPath != null && logOffset != null ? readRunTail(logPath, logOffset) : null;
-    const cause = tail === null ? null : extractUpdateCause(tail);
+    // S-329 (leader, frame 4): the cause sentence ends with its own period ("Cause: {0}."), so the updater line's trailing
+    // ./。 and leading indent are dropped (never "changed..").
+    const cause = tail === null ? null : (extractUpdateCause(tail)?.trim().replace(/[.。]+$/, "") || null);
     const fix = updateFixHint(tail ?? "", { agendGone: agendAtLaunch && !existsSync(agendPath!) });
     // The persisted marker caps this text at 300 chars: keep the action and log before raw diagnostics.
     // M-2797: the network is what failed: say that plainly (the old version still runs), not "could not finish".
     const offline = !fix && cause !== null && failureCause(cause) === "network";
     fail([
-      fix ? t("update.failure.fix", fix) : offline ? t("update.failure.network") : t("update.failure.shell"),
+      goBack ? t("update.failure.goBackShell") : fix ? t("update.failure.fix", fix) : offline ? t("update.failure.network") : t("update.failure.shell"),
       ...(logPath ? [t("update.failure.log", logPath)] : []),
-      t("update.failure.summary", reason),
+      t(goBack ? "update.failure.goBackSummary" : "update.failure.summary", reason),
       ...(cause ? [t("update.failure.cause", cause)] : []),
-    ].join(" "));
+    ].reduce(joinSentences, ""));
   };
 
   child.once("error", () => report(t("update.failure.launch")));

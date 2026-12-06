@@ -452,7 +452,8 @@ import { boundLaunch, launchMarkerOf, ownLaunchMarker, UPDATE_CHAT_LAUNCH_ENV, U
 import { inUpdatePause, resolveUpdates } from "./update-settings.js";
 import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.js";
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
-import { resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
+import { joinSentences, resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
+import { readGoBackResultRecord, goBackResultOf } from "./update-goback-outcome.js";
 import { failureCause, hostTimeZone, isWebUpdateTarget, readLogTail, RUNNING_AGEND_VERSION, updateOffer, webGoBackView, webProgressOf, webUpdateTarget, type UpdateOffer, type WebGoBackChanges, type WebUpdateHost, type WebUpdatePin, type WebUpdateProgress } from "./web-update.js";
 import { beyondConfirmed, goBackChanges, readGoBackOffer } from "./update-goback.js";
 import { admitProfileLogin, LoginController, LOGIN_TOKEN_RESEND_PREFIX, POST_LOGIN_RECOVERY_DEADLINE_MS, type PostLoginRecovery, type LoginChat, type LoginStartOptions } from "./login-controller.js";
@@ -10955,7 +10956,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     const installed = await resolveInstalledAgend();
     if (!installed.ok) {
-      fail(`${t("update.failure.shell")} ${t("update.failure.installed", installed.reason)}`);
+      fail(joinSentences(t(goBack ? "update.failure.goBackShell" : "update.failure.shell"), t("update.failure.installed", installed.reason)));
       return null;
     }
     recordInternalRequest(this.dataDir, "update", origin);
@@ -10963,7 +10964,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // S-327: `goBack` — the installed agend's `update --go-back <id>` instead, launched the same way.
     const launch = await resolveUpdateLaunch(installed.agend, undefined, installed.npmDir, pin, goBack?.attemptId);
     if (!launch.ok) {
-      fail(`${t("update.failure.shell")} ${t("update.failure.independent", launch.reason)}`);
+      fail(joinSentences(t(goBack ? "update.failure.goBackShell" : "update.failure.shell"), t("update.failure.independent", launch.reason)));
       return null;
     }
     // M-3887 S3: a Hub served from this process tells its members it restarts for an update, before it goes down.
@@ -10999,7 +11000,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     });
     } catch (err) { if (logFd) closeSync(logFd.fd); throw err; }
     if (logFd) closeSync(logFd.fd); // parent closes its copy; the child's fd stays open
-    watchUpdateLaunch(child, message => fail(message), logFd ? logPath : undefined, logFd?.offset, installed.agend);
+    watchUpdateLaunch(child, message => fail(message), logFd ? logPath : undefined, logFd?.offset, installed.agend, !!goBack);
     child.unref();
     return child;
   }
@@ -36085,6 +36086,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       answerUpdate: (key, by, body, stillAllowed) => this.ensureUpdateCard().answer(key, by, body, stillAllowed),
       fixUpdate: (key, person, fix, stillAllowed) => this.fixUpdateOnce(key, person, fix, stillAllowed),
       goBackOffer: () => this.cachedGoBackView(),
+      goBackResult: () => this.webGoBackResult(),
       goBackChanges: attemptId => this.webGoBackChanges(attemptId),
       startGoBack: (key, person, stillAllowed, attemptId, setAside) => this.startWebGoBackOnce(key, person, stillAllowed, attemptId, setAside),
     };
@@ -36092,6 +36094,20 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   /** Prism #4896 P2-3: the offer as GET /ui/update shows it — its records only, read at most every 10 minutes. */
   private goBackOfferCache: { view: ReturnType<typeof webGoBackView>; at: number } | null = null;
+  /** S-329: an ended Go back's outcome (went back or rolled back) is final; cached by its attempt so the poll reads the journal only until then. */
+  private goBackResultCache: { startedAt: number; attemptId: string; result: import("./update-goback-outcome.js").GoBackResult } | null = null;
+  private webGoBackResult(): import("./update-goback-outcome.js").GoBackResult | null {
+    const record = readGoBackResultRecord(this.dataDir);
+    if (!record) return null;
+    const c = this.goBackResultCache;
+    if (c && c.startedAt === record.startedAt && c.attemptId === record.attemptId) return c.result;
+    try {
+      const result = goBackResultOf(this.dataDir, record);
+      // Prism #4897 r3: only a terminal outcome is final; "unknown" may be an attempt still being published, read again.
+      if (result && result.outcome !== "unknown") this.goBackResultCache = { startedAt: record.startedAt, attemptId: record.attemptId, result };
+      return result;
+    } catch { return null; }
+  }
 
   /**
    * Prism #4896 P2-3 (r2): GET /ui/update's Go back offer from the records only (readGoBackOffer verify:false: no

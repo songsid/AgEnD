@@ -23,6 +23,7 @@ import { barrierHand, commitHands, installHand, proveHand, refreshServiceDefinit
 import { drainHand, kitSources, liveHand, updaterManager, waitTakeover, type HostEnv } from "./update-host.js";
 import { handedBack } from "./update-recovery/runner.js";
 import { readGoBackOffer, runGoBack, type GoBackGuard } from "./update-goback.js";
+import { forgetGoBackResult, keepGoBackResult } from "./update-goback-outcome.js";
 import { createWriterBoundMarker, isUpdateInProgress, readUpdateProgress, updateMarkerState } from "./update-marker.js";
 import { isOwnLaunchMarker, launchMarkerOf } from "./update-selection-preflight.js";
 
@@ -172,6 +173,8 @@ export interface GoBackInput {
   committedId: string;
   /** Prism #4896 P2-1: a web Go back's confirmed set-aside items (runGoBack refuses anything beyond them). */
   confirmedSetAside?: readonly string[];
+  /** S-329: the web receipt (its startedAt) this Go back was launched for; none for one typed in a terminal. */
+  webReceipt?: number;
   /**
    * The host's service now (systemd), or null for a detached fleet — the CLI passes what it finds. Safe because the driver
    * proves it is the committed update's own (its recorded ownership, service included: ownershipDiff, Prism #4876) and
@@ -241,6 +244,11 @@ export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & {
     if (changed.length) return { ran: false, reason: `the install changed since that update (${changed.join(", ")})` };
     const claimed = x.claimProgress?.() ?? null;
     if (claimed !== null) return { ran: false, reason: claimed };
+    // S-329 (Prism #4897 P2-1): which attempt is this web Go back's, recorded by this code (the newer version's) before it
+    // opens, so the page reads exactly its outcome even on a fleet that boots an older version. A terminal Go back clears
+    // a previous web Go back's record instead (Fable #4897). Best effort: neither ever stops the Go back.
+    if (i.webReceipt !== undefined) keepGoBackResult(i.home, { startedAt: i.webReceipt, goBackOf: i.committedId, attemptId: id, version: entry.from });
+    else forgetGoBackResult(i.home);
     x.log(`  Going back from AgEnD v${old.version} to v${entry.from} (go-back ${id} of ${i.committedId})`);
     const mailbox = { from: { pid: x.self.pid, token: service.token }, sleep: x.host.sleep, now: x.host.now, log: x.log, io };
     const result = runGoBack(i.home, i.committedId, { id, updater: x.self, from: { name, version: old.version, integrity: old.integrity },
