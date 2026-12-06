@@ -171,6 +171,10 @@
 .hub-pp-table :is(th,td) { vertical-align:top; }
 /* The name is a 44 px button with its text centred, so the other cells' first line drops to the name's line. */
 .hub-pp-table tbody td { padding-top:calc(var(--s-2) + (var(--tap) - 1lh) / 2); }
+/* The name's box is the button's height, without a line box around it, so its line meets the cells' (the R5 rig read 4–5 px on desk). */
+.hub-pp-table tbody th > .hub-mb-name { display:flex; flex-wrap:wrap; align-items:center; min-height:var(--tap); }
+/* A role's name stays whole: lines break at 「、」 or a space, not inside 管理員 (the R5 vision pass, zh on a phone). */
+.hub-pp-roles { word-break:keep-all; }
 .hub-pp-bar { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-3); margin-bottom:var(--s-3); }
 .hub-pp-filter { flex:0 1 20rem; min-width:0; min-height:36px; }
 .hub-pp-show { margin:0; }

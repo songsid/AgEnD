@@ -66,6 +66,7 @@ it.each(["en","zh-TW"] as const)("People is a table: Name, Type, Roles as words,
  // Each scope on its own line: a group's name may hold a comma ("Sales, North"), so a comma list would blur them.
  const alexScopes=[...[...table(p).querySelectorAll("tbody tr")].find((tr:any)=>text(tr.children[0])==="Alex Chen")!.children[3].querySelectorAll(".hub-pp-scope")].map(text);expect(alexScopes).toEqual([w.whole,w.sales]);
  expect(rows.find(r=>r[0]==="Support Team")).toEqual(["Support Team",w.group,w.teamRoles,w.sales]);
+ expect(text(table(p).querySelector(".hub-pp-roles"))).toBeTruthy();
  const section=p.root.querySelector(".hub-role-people")!;
  expect(section.querySelector(".tag")).toBeNull();expect(section.querySelector(".chips")).toBeNull();expect(section.querySelector("input[type=checkbox]")).toBeNull();
  expect(text(section)).not.toContain("CN=");
@@ -166,4 +167,5 @@ it("CSS: the People columns, the bar on a phone, touch targets, and Review's off
  // The R5 vision pass: multi-line Roles or Applies to left the name centred beside a later line.
  expect(css).toMatch(/\.hub-pp-table :is\(th,td\) \{ vertical-align:top; \}/);
  expect(css).toMatch(/\.hub-pp-table tbody td \{ padding-top:calc\(var\(--s-2\) \+ \(var\(--tap\) - 1lh\) \/ 2\); \}/);expect(phone).toMatch(/\.hub-pp-table tbody td \{ padding-top:0; \}/);
+ expect(css).toMatch(/\.hub-pp-table tbody th > \.hub-mb-name \{ display:flex; flex-wrap:wrap; align-items:center; min-height:var\(--tap\); \}/);expect(css).toMatch(/\.hub-pp-roles \{ word-break:keep-all; \}/);
 });

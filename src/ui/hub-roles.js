@@ -79,7 +79,7 @@ function People({view,roleId=null,busy,onOpen,onAssign}){
    ${onAssign?html`<button type="button" class="btn btn-primary hub-pp-assign" disabled=${busy} onClick=${onAssign}>${hr("assignPeople")}</button>`:null}</div>
   ${all.length?html`<table class="hub-mb-table hub-pp-table"><thead><tr>${head.map((h,i)=>html`<th scope="col" class=${cols[i]} key=${h}>${h}</th>`)}</tr></thead><tbody>
    ${rows.map(row=>html`<tr key=${row.id}><th scope="row" data-label=${head[0]}><span class="hub-mb-name"><button type="button" class="hub-role-row-open" disabled=${busy} onClick=${()=>onOpen(row.subject)}>${row.label}</button>${mine(row)?hm("youMark"):null}</span>${row.subject.kind==="group"?path(row.subject.dn):null}</th>
-    <td data-label=${head[1]}>${hm(row.subject.kind==="person"?"typePerson":"typeGroup")}</td><td data-label=${head[2]}><span>${roleWords(row)}</span></td><td data-label=${head[3]}><span class="hub-pp-scopes">${scopes(row)}</span></td></tr>`)}
+    <td data-label=${head[1]}>${hm(row.subject.kind==="person"?"typePerson":"typeGroup")}</td><td data-label=${head[2]}><span class="hub-pp-roles">${roleWords(row)}</span></td><td data-label=${head[3]}><span class="hub-pp-scopes">${scopes(row)}</span></td></tr>`)}
    ${!rows.length?html`<tr><td colspan="4" class="hub-mb-empty">${t("hubRoleAssign.none")}</td></tr>`:null}</tbody></table>`:html`<p class="note">${hr("nobodyAssigned")}</p>`}</section>`;
 }
 function PersonRoles({view,subject,busy,onBack,onEdit,onRemove}){
