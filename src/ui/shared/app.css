@@ -2328,7 +2328,7 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
 .pending-head strong { flex: 1; }
 .pending-left { font-variant-numeric: tabular-nums; color: var(--text-3); font-size: var(--fs-xs); }
 .pending-label { color: var(--text-2); }
-.pending-summary { list-style: disc; padding-left: var(--s-5); color: var(--text-2); font-size: var(--fs-xs); }
+.pending-summary { list-style: disc; padding-left: var(--s-5); color: var(--text-2); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .pending-actions { display: flex; justify-content: flex-end; }
 .pending-self { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); }
 .pending-self > .note { flex: 1 1 16rem; min-width: 0; }

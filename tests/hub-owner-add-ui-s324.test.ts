@@ -600,7 +600,9 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
   });
 
   it("one way to allow someone per row: no Hub page link where this page adds people itself; an AD group shows its path, wrapping after commas, without its CN (Lumen #4894)", async () => {
-    const o = owner({}, { canGrantGroups: true });
+    // The second CN carries an RFC 4514 escaped comma: it is part of the CN, never the path (capture rig find).
+    const groups = { ok: true, value: { ok: true, groups: [{ objectId: GR, cn: "Release managers", dn: "CN=Release managers,OU=Groups,DC=corp" }, { objectId: GR2, cn: "Ops, East", dn: "CN=Ops\\, East,OU=Groups,DC=corp" }], truncated: false } };
+    const o = owner({ ownerSearch: vi.fn(async () => groups) }, { canGrantGroups: true });
     const { pg, detail, button, search } = await rig(o);
     expect([...pg.root.querySelectorAll("a")].some((a: any) => /grant=1/.test(a.getAttribute("href") || ""))).toBe(false);
     expect([...pg.root.querySelectorAll("button")].filter((b: any) => b.textContent === "Allow someone to ask…")).toHaveLength(1);
@@ -609,6 +611,7 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     const meta = detail().querySelector(".shared-agent-results .shared-agent-meta");
     expect(meta.textContent).toBe("OU=Groups,DC=corp");
     expect(meta.querySelectorAll("wbr")).toHaveLength(1);
+    expect([...detail().querySelectorAll(".shared-agent-results .shared-agent-meta")].map((m: any) => m.textContent)).toEqual(["OU=Groups,DC=corp", "OU=Groups,DC=corp"]);
     fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
     expect(detail().querySelector(".shared-agent-picked .shared-agent-meta").textContent).toBe("OU=Groups,DC=corp");
   });
