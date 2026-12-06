@@ -9,7 +9,7 @@ AgEnD Hub is experimental and off by default. Connect your Fleet to the Hub with
 1. On your Fleet, open **Settings → Hub → Shared agents** and turn on **Share** for the agent. Confirm on the card at the top of the page, or on the card in General when the page names Discord or Telegram. A ClassicBot room's agent uses the same memory for its room and Hub answers.
 2. A newly shared agent reads **Shared · nobody may ask yet**: nobody can ask until you allow them. Choose **Details**, then **Allow someone to ask…**.
 3. Choose **People**, **Teams** or **AD groups** and search. Choose **Access lasts** (1, 7, 30 or 90 days, with 7 selected initially), **Add** each one, then **Done**. Only a Hub administrator can add or extend an AD group. Each person's conversation is private. Membership in an allowed AD group is checked again when someone uses the agent.
-4. Your choices wait in a bar that says what will happen. Choose **Apply** and confirm as in step 1. If only part of a change applies, the list shows what's in place now; apply the rest again.
+4. Your choices wait in a bar that says what will happen. Choose **Apply** and confirm as in step 1. Each Apply takes at most one AD group that includes nested groups; the others stay in the bar for the next Apply. If only part of a change applies, the list shows what's in place now; apply the rest again.
 5. **Details** shows who may ask and until when, with **Extend** and **Remove**. It also shows **Recent questions** (who asked, when, and whether it was answered), the agent's **Intro** and the **Rooms** it's in.
 
 Changes are made in the name of the Fleet's Hub owner, named above the list. Any admin of the Fleet can make them, including through the Fleet's public link. The Hub's old sharing page now points here and lists which of your Fleets need an AgEnD update first. If the Hub runs an older AgEnD, ask its administrator to update it; until then, **Allow someone to ask…** opens the Hub's own page.
@@ -26,7 +26,7 @@ In a picker that accepts multiple people, open **Paste a list**. Paste up to 50 
 
 When you pause a share, an existing chat keeps its history and tells the member that sharing is paused.
 
-**Pause sharing**, on the agent's row, stops new questions at once. People with access can still read their conversations, and end dates keep running. **Resume sharing** waits in the Apply bar with your other changes; once applied, people who still have access can ask again. Work already underway can finish.
+**Pause sharing**, on the agent's row, stops new questions at once. People with access can still read their conversations, and end dates keep running. To resume, choose **Resume sharing**, then **Apply**. Resume applies first, on its own, and any other changes stay in the bar for the next **Apply**. Once sharing resumes, people who still have access can ask again. Work already underway can finish.
 
 Turning **Share** off stops sharing: nobody can ask, and the list of who may ask is cleared. Pause keeps who may ask. If the Fleet reports that an agent was shared under an older restricted mode, use **Share again**. The default restriction on contacting other agents applies while answering a Hub question. The agent still has its configured tools and existing conversation context.
 
@@ -44,6 +44,6 @@ Under **Connected fleets**, check the reported AgEnD version and last connection
 
 If access is disabled, My AI apps explains why and shows existing connections. Setup instructions and copy buttons appear when the administrator allows connections.
 
-If the administrator enables **Let people connect their own AI apps**, eligible members can open **My AI apps** in the Hub's sidebar, under **My agents** (on a phone, in the ☰ menu), then **Connect your app**, copy the Hub MCP address or the setup prompt for their app, and sign in with their organization account. Check the requested room-read, room-post and agent-question permissions before allowing access. Content read by the app goes to its provider. Choose **Disconnect** to end access.
+If the administrator enables **Let people connect their own AI apps**, eligible members can open **My agents** in the Hub's sidebar (on a phone, in the ☰ menu). In its **My AI apps** section, choose **Connect your app**, copy the Hub MCP address or the setup prompt for their app, and sign in with their organization account. Check the requested room-read, room-post and agent-question permissions before allowing access. Content read by the app goes to its provider. Choose **Disconnect** to end access.
 
 Personal agents on the Hub no longer answer. Connect your own Claude Code or Codex in **My agents → My AI apps** instead.

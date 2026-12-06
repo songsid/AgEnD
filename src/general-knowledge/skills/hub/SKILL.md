@@ -460,13 +460,17 @@ Sharing lets nobody ask yet. The owner allows a person, or a Team when Teams is 
   Hub administrator can add or extend an AD group: "Only a Hub administrator can add an AD group. Add people or a team
   instead." Owners can still remove a group grant.
 - Adds, **Extend** and **Resume sharing** gather in a bar, "N changes waiting to apply", with **Apply** (套用) and
-  **Discard** (捨棄). It says what will happen, for example *Allow 2 people to ask "Ada" for 7 days*. One Apply sends the
-  whole batch for confirmation: on the confirm card at the top of the page, or on the card in General when the page
-  names Discord or Telegram. **Extend** keeps the chat open ("Their chat stays open, and their access will end on
+  **Discard** (捨棄). It says what will happen, for example *Allow 2 people to ask "Ada" for 7 days*. Apply sends the
+  changes for confirmation: on the confirm card at the top of the page, or on the card in General when the page names
+  Discord or Telegram. Two cases leave changes in the bar for the next Apply. While sharing is paused, Apply sends
+  **Resume sharing** alone ("Resume sharing applies first. The other changes stay here for the next Apply."). Each Apply
+  takes at most one AD group that includes nested groups, counting a change that replaces such a grant; the page says
+  how many more stay. **Extend** keeps the chat open ("Their chat stays open, and their access will end on
   *date*."); access that already ends more than 90 days from now can't be extended.
 - A batch applies item by item. If one fails: "Only part of this change was applied. The list shows what's in place now.
   Apply the rest again." An item marked **Not confirmed** is sent again exactly as before on the next Apply, so it can't
-  run twice.
+  run twice, while that is still safe. When the page says it is too long ago to send again, check Who may ask: remove
+  the waiting item, and add it again only if the grant is missing.
 - **Remove** asks first ("Their access to this agent ends now, and their chat with it closes.") and applies at once.
 - Group grants bind the directory's immutable GUID, not its name. Every action checks current membership. By default a group grant covers direct members. Select **Include members of nested groups** (包含巢狀群組的成員) to include members of its subgroups; one such group goes in each Apply. Primary groups are excluded. An AD group manager can change who may ask, as the dialog explains. Each person's chat stays private. Joining or leaving takes effect on the next check. Unknown membership is unavailable, not a grant removal.
 - New personal, group and Team grants are capped at 90 days server-side. Existing longer grants keep their recorded expiry, ID and revision, and remain revocable; show their actual date without shortening it.
