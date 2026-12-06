@@ -414,6 +414,8 @@ describe("Settings → Hub: Remove, Pause, Resume, the Settings section, the int
     input().value = "I answer release questions"; fire(input(), "input"); await settle(3);
     fire(intro().querySelector("form"), "submit");
     await until(() => intro().querySelector(".shared-agent-intro-text")?.textContent === "I answer release questions");
+    expect(intro().querySelector("input")).toBeNull();   // saved: the field closes
+    expect(intro().querySelector(".shared-agent-intro-text").textContent).toBe("I answer release questions");
     expect(o.ownerIntro.mock.calls[0]!.slice(0, 3)).toEqual([E1, 3, "I answer release questions"]);
     expect(o.ownerIntro.mock.calls[0]![3]).toMatch(UUID);
   });
