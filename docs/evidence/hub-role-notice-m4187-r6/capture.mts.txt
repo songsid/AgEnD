@@ -188,6 +188,54 @@ try{
    }catch(e:any){(receipt.caseErrors??=[]).push({tag,error:String(e?.message||e).slice(0,600)});(receipt.failed??=[]).push(tag+" threw (see caseErrors)");}finally{await ctx.close();}
   }
  }
+ // ---- M-4187 R6, Prism #4892: group permissions switched off ("suspended"). Runs last, on this run's own throwaway Hub. ----
+ // The Hub starts never-enabled and the server never lets a policy return there once enabled (src/hub/roles/change.ts:43), so it
+ // goes never-enabled → enabled → suspended through the real roles preview and apply, is captured, and is switched back on.
+ const setState=(state:string)=>seed.evaluate(async(state:string)=>{const s=await(await fetch("/hub/v1/session")).json(),h={"Content-Type":"application/json","X-AgEnD-Hub-CSRF":s.csrf};
+   const v=(await(await fetch("/hub/v1/roles")).json()).view,policy=structuredClone(v.policy);policy.state=state;if(state!=="never-enabled")policy.everEnabled=true;
+   const pre=await(await fetch("/hub/v1/roles/preview",{method:"POST",headers:h,body:JSON.stringify({policy})})).json();
+   const app=pre.ok?await(await fetch("/hub/v1/roles/apply",{method:"POST",headers:h,body:JSON.stringify({policy,previewDigest:pre.previewDigest})})).json():null;
+   const after=(await(await fetch("/hub/v1/roles")).json()).view;return {preview:pre.ok??pre,apply:app?.ok??app,state:after.policy.state,rolesActive:after.policy.rolesActive,assignments:after.policy.assignments.map((a:any)=>a.id).sort(),rootSelfUsed:after.rootSelfUsed};},state);
+ const P:any={en:{paused:"Group permissions are switched off. Saving records these for you, and they take effect when group permissions are switched back on.",selfPaused:"Chat, sharing and Fleet permissions are paused. Their assignments are kept.",back:"Back"},
+  "zh-TW":{paused:"群組權限目前已關閉。儲存後會先記下這些設定，等群組權限重新開啟才會生效。",selfPaused:"聊天、分享與 Fleet 權限已暫停，仍保留角色指派。",back:"返回"}};
+ const sus:any=receipt.suspended={};
+ try{
+  sus.start=await seed.evaluate(async()=>{const v=(await(await fetch("/hub/v1/roles")).json()).view;return {state:v.policy.state,rolesActive:v.policy.rolesActive,assignments:v.policy.assignments.map((a:any)=>a.id).sort(),rootSelfUsed:v.rootSelfUsed};});
+  sus.enabled=await setState("enabled");check("S0 group permissions switched on (real preview and apply)",sus.enabled.apply===true&&sus.enabled.state==="enabled");
+  sus.off=await setState("suspended");check("S0 group permissions switched off: state suspended",sus.off.apply===true&&sus.off.state==="suspended");
+  for(const lang of LANGS){const pw2=P[lang];
+   for(const [device,viewport,touch] of cases.filter(([d])=>d==="desk"||(d==="phone"&&lang==="zh-TW"))){
+    const tag=`r6-${device}-light-${lang}-off`,ctx=await browser.newContext({ignoreHTTPSErrors:true,viewport,isMobile:device==="phone",hasTouch:touch,locale:lang});
+    try{
+     await ctx.addInitScript("window.__name=fn=>fn;");await ctx.addInitScript(({lang}:any)=>{localStorage.setItem("agend_theme","light");localStorage.setItem("agend_lang",lang);localStorage.setItem("agend_tour_done","1");localStorage.setItem("agend_firstrun_dismissed","1");},{lang});
+     const page=await ctx.newPage();page.on("pageerror",(e:any)=>receipt.errors.push({tag,error:e.message}));
+     await page.goto(origin+"/ui/hub/admin?view=roles");await page.locator("#hubLogin").fill(ADMIN.login);await page.locator("#hubPassword").fill("Synthetic-browser-only");await page.locator("#hubPassword").press("Enter");
+     await page.locator(".hub-roles .hub-rm").waitFor();await page.waitForTimeout(800);await page.evaluate(()=>document.fonts.ready);
+     const c:any=sus[tag]={};
+     const snap=async(name:string,loc?:any)=>{const file=`${tag}${name}.png`;if(loc)await loc.screenshot({path:join(out,file)});else{
+       const need=await page.evaluate(()=>{let el=document.querySelector(".hub-roles")?.parentElement as any;while(el&&el!==document.body){const cs=getComputedStyle(el);if(/(auto|scroll)/.test(cs.overflowY)&&el.scrollHeight>el.clientHeight+1)return Math.ceil(innerHeight+el.scrollHeight-el.clientHeight+8);el=el.parentElement;}return Math.ceil(document.documentElement.scrollHeight);});
+       if(need>viewport.height){await page.setViewportSize({width:viewport.width,height:need});await page.waitForTimeout(500);}await page.screenshot({path:join(out,file)});await page.setViewportSize(viewport);await page.waitForTimeout(300);}
+      receipt.screens.push({tag:tag+name,file,sha256:hash(readFileSync(join(out,file)))});};
+     c.notice=await page.evaluate(()=>{const n=document.querySelector(".hub-roles > .hub-role-root-notice") as any;return n?{ps:[...n.querySelectorAll("p")].map((p:any)=>p.textContent.replace(/ /g," ")),button:n.querySelector(".btn")?.disabled===false}:null;});
+     check(`${tag} S1 the notice adds the switched-off line under its sentence; its button stays available`,!!c.notice&&c.notice.ps.length===2&&c.notice.ps[1]===pw2.paused&&c.notice.button);
+     await snap("-s1-notice",device==="desk"?page.locator(".hub-role-root-notice"):undefined);
+     if(device==="desk"){
+      await page.locator(".hub-role-root-notice .btn").click();await page.locator("[data-role-review]").waitFor();await page.waitForTimeout(500);
+      c.review=await page.evaluate(()=>({paused:document.querySelector("[data-role-review] [data-self-paused]")?.textContent??null,legacy:!!document.querySelector("[data-self-legacy]"),focus:document.activeElement?.matches?.(".hub-role-root-review h2")??false}));
+      check(`${tag} S2 the review carries the paused banner, and focus is on its heading`,c.review.paused===pw2.selfPaused&&!c.review.legacy&&c.review.focus);
+      await snap("-s2-review");
+      await page.locator(".hub-role-actions .btn").filter({hasText:new RegExp("^"+pw2.back+"$")}).click();await page.waitForTimeout(500);
+      c.back=await page.evaluate(()=>document.activeElement?.matches?.(".hub-role-root-notice .btn")??false);check(`${tag} S2 after Back focus is on the notice's button`,c.back);
+     }
+    }catch(e:any){(receipt.caseErrors??=[]).push({tag,error:String(e?.message||e).slice(0,600)});(receipt.failed??=[]).push(tag+" threw (see caseErrors)");}finally{await ctx.close();}
+   }
+  }
+ }finally{
+  sus.back=await setState("enabled");
+  check("S3 switched back on through the real preview and apply",sus.back.apply===true&&sus.back.state==="enabled");
+  check("S3 end state matches the start but for never-enabled → enabled (a policy never returns to never-enabled): the same assignments, rolesActive unchanged, rootSelfUsed false",
+   JSON.stringify(sus.back.assignments)===JSON.stringify(sus.start.assignments)&&JSON.stringify(sus.back.assignments)===JSON.stringify(sus.enabled.assignments)&&sus.back.rolesActive===sus.start.rolesActive&&sus.back.rootSelfUsed===false&&JSON.stringify(sus.back.assignments)===JSON.stringify(sus.off.assignments));
+ }
  check("no browser errors",receipt.errors.length===0);receipt.status=receipt.failed?.length?"FAIL":"PASS";
 }catch(error:any){receipt.status="FAIL";receipt.error=error.stack;throw error;}
 finally{await browser?.close();await runtime?.close();rmSync(home,{recursive:true,force:true});if(certs)rmSync(certs.dir,{recursive:true,force:true});receipt.cleaned=true;writeFileSync(join(out,"receipt.json"),JSON.stringify({...receipt,runtimeLog:undefined},null,2));}

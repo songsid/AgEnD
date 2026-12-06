@@ -75,6 +75,27 @@ it("it never shows to anyone but the first administrator",async()=>{
 it("the limit never parts at a line end: no-break spaces bind 'up to 8 Fleets' and 「最多 8 台 Fleet」",()=>{
  const src=readFileSync("src/ui/hub-roles.js","utf8");expect(src).toContain("up\u00a0to\u00a08\u00a0Fleets");expect(src).toContain("（最多\u00a08\u00a0台\u00a0Fleet）");
 });
+// Prism (#4892): with group permissions switched off, self-use stays denied, so the notice says saving only records the defaults;
+// the preview stays available and its review carries the paused banner.
+const PAUSED={en:"Group permissions are switched off. Saving records these for you, and they take effect when group permissions are switched back on.",
+ "zh-TW":"群組權限目前已關閉。儲存後會先記下這些設定，等群組權限重新開啟才會生效。"} as const;
+const SELF_PAUSED={en:"Chat, sharing and Fleet permissions are paused. Their assignments are kept.","zh-TW":"聊天、分享與 Fleet 權限已暫停，仍保留角色指派。"} as const;
+it.each(["en","zh-TW"] as const)("switched off: the notice says saving only records the defaults; the review says they are paused (%s)",async lang=>{
+ const {p,client}=await mount(lang,v=>{v.policy.state="suspended";v.policy.rolesActive=false;}),w=W[lang],box=notice(p);
+ expect([...box.querySelectorAll("p")].map(text)).toEqual([w.text,PAUSED[lang]]);
+ const btn=button(box,w.button);expect(btn.disabled).toBe(false);fire(btn,"click");await settle(15);
+ expect(client.roleRootPreview).toHaveBeenCalledTimes(1);expect(text(p.root.querySelector("[data-role-review] [data-self-paused]"))).toBe(SELF_PAUSED[lang]);
+ expect(p.root.querySelector("[data-self-legacy]")).toBeNull();
+});
+it("not switched off: no paused line in the notice, no paused banner in its review",async()=>{
+ const {p}=await mount("en"),box=notice(p);expect(box.querySelector("[data-root-paused]")).toBeNull();
+ fire(button(box,W.en.button),"click");await settle(15);expect(p.root.querySelector("[data-role-review]")).toBeTruthy();expect(p.root.querySelector("[data-self-paused]")).toBeNull();
+});
+it("Prism (#4892): opening the review from the notice moves focus to its heading; Back returns it to the notice's button",async()=>{
+ const {p}=await mount("en");await tab(p,W.en.audit);fire(button(notice(p),W.en.button),"click");await settle(15);
+ const head=p.root.querySelector(".hub-role-root-review h2") as any;expect(head,"review heading").toBeTruthy();expect(p.document.activeElement).toBe(head);
+ fire(button(p.root,"Back"),"click");await settle(15);expect(p.document.activeElement).toBe(notice(p).querySelector(".btn"));
+});
 it.each(["en","zh-TW"] as const)("People: each role's name is its own box, so a two-word name stays whole; the words read as before (%s)",async lang=>{
  const {p}=await mount(lang,v=>{v.policy.assignments.push({id:"a2",roleId:kind("admin"),subject:{kind:"person",person:alex},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:1});});
  await tab(p,W[lang].people);
