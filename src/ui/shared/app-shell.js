@@ -1542,8 +1542,34 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (up !== was) shellStore.set({ keyboard: up });
       fit();
     };
+    // #4894 (a phone's first tap on a tab, right after typing in a search, did nothing): a tap moves the focus at its
+    // mousedown, and the shell refitted there (the keyboard going down, the follow window) moved the control under the
+    // finger before its mouseup, so the click landed on the parent. A focus change that a touch-screen tap makes is taken
+    // after that tap's click (or TAP_MS at most, if no click comes); one with no tap (a key, a script) at once, as before.
+    // The focus reaching a text field (its keyboard coming up, or staying up from field to field) is never held: what was
+    // held is taken first, then it, at once.
+    const TAP_MS = 350;
+    let tapAt = 0, tapTimer = 0, tapQueue = [];
+    const tapped = () => { if (coarse()) tapAt = now(); };
+    const flushTap = () => {
+      if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
+      tapTimer = 0; tapAt = 0;
+      const queue = tapQueue; tapQueue = [];
+      for (const run of queue) run();
+    };
+    const clicked = () => { if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0; };
     // M-3327: a focusout whose focus goes to another text field is not the keyboard going away (it stays up).
     const focusChanged = (e) => {
+      const toText = e?.type === "focusin" ? isTextEntry(e.target) : isTextEntry(e?.relatedTarget);
+      if (toText) { if (tapQueue.length) flushTap(); focusTaken(e); return; }
+      if (tapAt && now() - tapAt < TAP_MS && typeof setTimeout === "function") {
+        tapQueue.push(() => focusTaken(e));
+        if (!tapTimer) tapTimer = setTimeout(flushTap, TAP_MS);
+        return;
+      }
+      focusTaken(e);
+    };
+    const focusTaken = (e) => {
       leaving = e?.type === "focusout" && !isTextEntry(e.relatedTarget);
       // M-4054: when a text field took the focus — judged again STALE_MS later, as no reading of the view may come.
       if (e?.type === "focusin" && isTextEntry(e.target)) {
@@ -1561,10 +1587,16 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     vv.addEventListener("scroll", fit);
     document.addEventListener("focusin", focusChanged);
     document.addEventListener("focusout", focusChanged);
+    document.addEventListener("pointerdown", tapped, true);
+    document.addEventListener("pointerup", tapped, true);
+    document.addEventListener("click", clicked, true);
     document.addEventListener("compositionstart", start, true);
     document.addEventListener("compositionend", end, true);
     return () => {
       vv.removeEventListener("resize", check); vv.removeEventListener("scroll", fit); document.removeEventListener("focusin", focusChanged); document.removeEventListener("focusout", focusChanged);
+      document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true); document.removeEventListener("click", clicked, true);
+      if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
+      tapQueue = [];
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       if (downTimer && typeof clearTimeout === "function") clearTimeout(downTimer);
       if (moveTimer && typeof clearTimeout === "function") clearTimeout(moveTimer);
