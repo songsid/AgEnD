@@ -2473,12 +2473,17 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
   .uc-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); width: 100%; }   /* the week on one row */
   .uc-day { justify-content: center; gap: 2px; }
 }
+/* S-327: the card is one grid whose label column every <dl> in it shares (subgrid), so Go back's values line up with the rows above */
+.s-update { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: var(--s-4); row-gap: var(--s-3); }
+.s-update > * { grid-column: 1 / -1; min-width: 0; }
 .s-update dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px var(--s-4); margin: 0 0 var(--s-3); font-size: var(--fs-sm); }
+.s-update > dl { grid-template-columns: subgrid; }   /* only the card's own lists: a nested one keeps its own columns */
 .s-update dt { color: var(--text-2); }
 .s-update dd { margin: 0; }
 .s-update dd.new { color: var(--accent); font-weight: 600; }
 .s-update .s-update-note { color: var(--text-2); margin: 0 0 var(--s-3); }
 .s-update .s-update-row { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.s-update .s-goback { border-top: 1px solid var(--border); padding-top: var(--s-3); margin-top: var(--s-3); }   /* S-327: Go back, its own block */
 .pill.ver-new { text-transform: none; letter-spacing: 0; background: var(--accent-fill); color: var(--accent); margin-left: 6px; }
 /* #2233: the backend sign-in dialog and Settings' list */
 .signin-field { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; margin: var(--s-2) 0; }

@@ -13,7 +13,7 @@
  * machine reboots) must not leave the fleet permanently unable to report a real
  * crash — a stale marker is ignored, and the next fleet startup deletes it.
  */
-import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
 
@@ -65,6 +65,8 @@ export interface UpdateProgressState {
   cleanupCommand?: string;
   /** #1660: the retire outcome is still owed (set before restart) or recorded. */
   cleanup?: "pending" | "done";
+  /** S-327: this record is a Go back's (`version` is the one it returns to), not an update's. */
+  goBack?: true;
 }
 
 /** Which update receipt a cleanup outcome belongs to (owner fence, #1660). */
@@ -175,10 +177,30 @@ function readMarkerOnce(dataDir: string): { kind: "absent" } | { kind: "unreadab
     const parsed = JSON.parse(text) as Partial<UpdateMarker>;
     if (typeof parsed.startedAt !== "number" || !Number.isFinite(parsed.startedAt)) return { kind: "unreadable" };
     if (typeof parsed.pid !== "number" || !Number.isFinite(parsed.pid)) return { kind: "unreadable" };
-    return { kind: "marker", marker: parsed as UpdateMarker };
+    return { kind: "marker", marker: withOwnOutcome(dataDir, parsed as UpdateMarker) };
   } catch {
     return { kind: "unreadable" };
   }
+}
+
+/**
+ * Prism #4896 r2: a receipt's own terminal outcome, kept beside the marker under a name only that receipt has
+ * (its startedAt and writer pid). Written there, never into the shared path, a late failure can't land on a successor
+ * published meanwhile; every reader sees it projected onto the marker only while that same receipt is the marker.
+ */
+function outcomePath(dataDir: string, startedAt: number, pid: number): string {
+  return join(dataDir, `update-in-progress.${startedAt}-${pid}.outcome.json`);
+}
+
+function withOwnOutcome(dataDir: string, marker: UpdateMarker): UpdateMarker {
+  if (!marker.progress) return marker;
+  let text: string;
+  try { text = readFileSync(outcomePath(dataDir, marker.startedAt, marker.pid), "utf-8"); } catch { return marker; }
+  try {
+    const o = JSON.parse(text) as { startedAt?: unknown; pid?: unknown; progress?: UpdateProgressState };
+    if (o.startedAt !== marker.startedAt || o.pid !== marker.pid || !o.progress || typeof o.progress.stage !== "string") return marker;
+    return { ...marker, progress: o.progress };
+  } catch { return marker; }
 }
 
 function writeMarker(dataDir: string, marker: UpdateMarker): boolean {
@@ -192,11 +214,12 @@ function writeMarker(dataDir: string, marker: UpdateMarker): boolean {
 }
 
 /** Persist the channel message that `/update` will edit across process restart. False: it could not be written. */
-export function beginUpdateProgress(dataDir: string, target: UpdateProgressTarget, now = Date.now()): boolean {
+export function beginUpdateProgress(dataDir: string, target: UpdateProgressTarget, now = Date.now(), goBack?: { version: string }): boolean {
   return writeMarker(dataDir, {
     startedAt: now,
     pid: process.pid,
-    progress: { operation: "update", stage: "preparing", target },
+    // Prism #4896 P2-2: a Go back's receipt is whole in its one write (no second write that could land on a successor).
+    progress: { operation: "update", stage: "preparing", target, ...(goBack ? { version: goBack.version, goBack: true as const } : {}) },
   });
 }
 
@@ -232,7 +255,7 @@ export function readUpdateProgress(dataDir: string): (UpdateMarker & { progress:
 export function setUpdateProgressStage(
   dataDir: string,
   stage: UpdateProgressStage,
-  details: { version?: string; error?: string; warning?: string; cleanupCommand?: string; cleanup?: "pending" | "done" } = {},
+  details: { version?: string; error?: string; warning?: string; cleanupCommand?: string; cleanup?: "pending" | "done"; goBack?: true } = {},
 ): boolean {
   const marker = readMarker(dataDir);
   if (!marker?.progress) return false;
@@ -246,10 +269,28 @@ export function setUpdateProgressStage(
     ...(details.warning !== undefined ? { warning: details.warning.replace(/\s+/g, " ").trim().slice(0, 300) } : {}),
     ...(details.cleanupCommand !== undefined ? { cleanupCommand: details.cleanupCommand } : {}),
     ...(details.cleanup !== undefined ? { cleanup: details.cleanup } : {}),
+    ...(details.goBack ? { goBack: true as const } : {}),
     // M-2738 (rig): a second failure (the CLI's, then the launch watcher's) keeps the stage the update failed in.
     ...(stage === "failed" ? { failedStage: previousStage === "failed" ? marker.progress.failedStage ?? previousStage : previousStage } : {}),
   };
   return writeMarker(dataDir, marker);
+}
+
+/**
+ * Prism #4896 P2-2: setUpdateProgressStage, only on the receipt started at `startedAt` by this process — a launch's late
+ * failure never lands on a successor's record. False: not that receipt (left untouched), or it could not be written.
+ */
+export function setOwnUpdateProgressStage(dataDir: string, startedAt: number, stage: "failed", details: { error: string }): boolean {
+  const marker = readMarker(dataDir);
+  if (!marker?.progress || marker.startedAt !== startedAt || marker.pid !== process.pid) return false;
+  const previous = marker.progress.stage;
+  const progress: UpdateProgressState = { ...marker.progress, stage, error: details.error.replace(/\s+/g, " ").trim().slice(0, 300),
+    failedStage: previous === "failed" ? marker.progress.failedStage ?? previous : previous };
+  // Written under the receipt's own name: the shared marker is never rewritten here (a successor's stays as it is).
+  try {
+    atomicWriteFileSync(outcomePath(dataDir, startedAt, process.pid), JSON.stringify({ startedAt, pid: process.pid, progress }), { mode: 0o600 });
+    return true;
+  } catch { return false; }
 }
 
 /** Called by `agend update` before it touches anything. */
@@ -280,6 +321,8 @@ export function createWriterBoundMarker(dataDir: string, now: number, pid: numbe
 /** Called when the update finishes or gives up, and by the new fleet on startup. */
 export function clearUpdateMarker(dataDir: string): void {
   try { unlinkSync(markerPath(dataDir)); } catch { /* absent is the goal */ }
+  // Prism #4896 r2: every receipt's own outcome goes with it (none can match a marker that is gone).
+  try { for (const n of readdirSync(dataDir)) if (/^update-in-progress\.\d+-\d+\.outcome\.json$/.test(n)) try { unlinkSync(join(dataDir, n)); } catch { /* gone */ } } catch { /* unreadable home */ }
 }
 
 /** Only ESRCH proves a pid gone (EPERM: another user's live process; anything else proves nothing). */

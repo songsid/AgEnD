@@ -23,7 +23,8 @@ import { barrierHand, commitHands, installHand, proveHand, refreshServiceDefinit
 import { drainHand, kitSources, liveHand, updaterManager, waitTakeover, type HostEnv } from "./update-host.js";
 import { handedBack } from "./update-recovery/runner.js";
 import { readGoBackOffer, runGoBack, type GoBackGuard } from "./update-goback.js";
-import { createWriterBoundMarker, isUpdateInProgress, updateMarkerState } from "./update-marker.js";
+import { createWriterBoundMarker, isUpdateInProgress, readUpdateProgress, updateMarkerState } from "./update-marker.js";
+import { isOwnLaunchMarker, launchMarkerOf } from "./update-selection-preflight.js";
 
 export interface Phase2Input {
   home: string;
@@ -169,6 +170,8 @@ export interface GoBackInput {
   home: string;
   /** The committed attempt to go back from (its retained entry). */
   committedId: string;
+  /** Prism #4896 P2-1: a web Go back's confirmed set-aside items (runGoBack refuses anything beyond them). */
+  confirmedSetAside?: readonly string[];
   /**
    * The host's service now (systemd), or null for a detached fleet — the CLI passes what it finds. Safe because the driver
    * proves it is the committed update's own (its recorded ownership, service included: ownershipDiff, Prism #4876) and
@@ -255,6 +258,7 @@ export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & {
       commit: commitHands(i.home, id, mailbox),
       handBack: a => x.waitHandedBack(() => handedBack(i.home, a.id, io)),
       guard: x.guard, now: () => x.date().getTime(),
+      ...(i.confirmedSetAside ? { confirmedSetAside: i.confirmedSetAside } : {}),
       io,
     });
     return { ran: true, from: entry.from, result };
@@ -283,8 +287,12 @@ export function goBackWords(r: GoBackRunResult): { lines: string[]; exitCode: nu
  * A record that can't be written refuses ("can't be recorded"). Nothing writes a stage after this: the web's progress —
  * adopting the fleet's receipt for a launch and its stages — comes with the web trigger (S-327 PR B).
  */
-export function claimGoBackProgress(home: string, now = Date.now(), pid = process.pid): string | null {
+export function claimGoBackProgress(home: string, now = Date.now(), pid = process.pid, launch?: { receipt: number; fleetPid: number }): string | null {
   const busy = "another update's progress is on record";
+  // S-327 PR B: the fleet's own record for THIS web launch (its receipt, still "preparing", by the running fleet): the
+  // fleet writes its stages; this updater only proceeds under it, writing nothing.
+  const marker = launch ? readUpdateProgress(home) : null;
+  if (marker && launch && isOwnLaunchMarker(launchMarkerOf(marker), launch.receipt, launch.fleetPid)) return null;
   if (isUpdateInProgress(home)) return busy;
   const created = createWriterBoundMarker(home, now, pid);
   if (created === "failed") return "the update's progress can't be recorded";

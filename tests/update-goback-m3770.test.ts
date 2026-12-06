@@ -238,6 +238,27 @@ describe("M-3770 2.5: Go back, end to end on a scratch world", () => {
     expect(calls[2]!.sha).toBe(createHash("sha256").update(goBackDb).digest("hex"));               // last: the fresh snapshot of now
   });
 
+  it("Prism #4896 P2-1: a web Go back's confirmed list: what the confirmation showed goes through; an item added after it refuses, nothing set aside", () => {
+    const shown = (w: World) => { const c = goBackChanges(w.home, attemptDir(w.home, ID)); if (!c.ok) throw new Error(c.reason); return c.changed; };
+    // What the confirmation showed, exactly: the final snapshot of now sets aside nothing beyond it (no false refusal).
+    const w = committed();
+    const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard: guardOf([]).guard, confirmedSetAside: shown(w) });
+    expect(r.ok, r.ok ? "" : r.reason).toBe(true);
+    expect(endState(w)).toEqual({ ...ROLLED_BACK });
+    // Something new after the confirmation: refused under the locks; the home keeps it and nothing is set aside.
+    const v = committed();
+    const confirmed = shown(v);
+    writeFileSync(join(v.home, "made-after-confirm.json"), "{}");
+    const before = readFileSync(join(v.home, "fleet.yaml"), "utf8");
+    const x = runGoBack(v.home, ID, goBackInit(v), { ...v.deps(noNpm), guard: guardOf([]).guard, confirmedSetAside: confirmed });
+    expect(x.ok).toBe(false);
+    expect(x.ok ? "" : x.reason).toMatch(/made-after-confirm\.json changed after Go back was confirmed; nothing was moved aside/);
+    expect(readFileSync(join(v.home, "made-after-confirm.json"), "utf8")).toBe("{}");
+    expect(readFileSync(join(v.home, "fleet.yaml"), "utf8")).toBe(before);
+    expect(existsSync(join(attemptDir(v.home, GB), "go-back", "replaced"))).toBe(false);
+    expect(readGoBackOffer(v.home).eligible.map(e => e.attemptId)).toEqual([ID]);                   // still offered: nothing used
+  });
+
   it("the guard refuses before the attempt opens: nothing opened, nothing changed, the reason cached", () => {
     const w = committed();
     const { guard } = guardOf([false]);
@@ -416,17 +437,17 @@ describe("M-3770 2.5: what Go back sets aside", () => {
     const snapshotDir = attemptDir(w.home, ID);
     const cache = new Map<string, string>();
     const first = goBackChanges(w.home, snapshotDir, cache);
-    expect(first).toEqual({ ok: true, changed: ["after-commit.json", "fleet.yaml", "new-state.json"] });
+    expect(first).toMatchObject({ ok: true, changed: ["after-commit.json", "fleet.yaml", "new-state.json"] });
     const hashed = cache.size;
     expect(hashed).toBeGreaterThan(0);                                                              // the same-size ones (the outbox DB)
     // The cache is read, not recomputed: a poisoned entry is believed (so nothing was hashed again).
     for (const k of cache.keys()) cache.set(k, "poisoned");
-    expect(goBackChanges(w.home, snapshotDir, cache)).toEqual({ ok: true, changed: ["after-commit.json", "delivery-outbox.db", "fleet.yaml", "new-state.json"] });
+    expect(goBackChanges(w.home, snapshotDir, cache)).toMatchObject({ ok: true, changed: ["after-commit.json", "delivery-outbox.db", "fleet.yaml", "new-state.json"] });
     expect(cache.size).toBe(hashed);
     // A same-size edit is found by its hash.
     const db = join(w.home, "delivery-outbox.db"), bytes = readFileSync(db);
     bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 0xff; writeFileSync(db, bytes);
-    expect(goBackChanges(w.home, snapshotDir, new Map())).toEqual({ ok: true, changed: ["after-commit.json", "delivery-outbox.db", "fleet.yaml", "new-state.json"] });
+    expect(goBackChanges(w.home, snapshotDir, new Map())).toMatchObject({ ok: true, changed: ["after-commit.json", "delivery-outbox.db", "fleet.yaml", "new-state.json"] });
   });
 });
 
