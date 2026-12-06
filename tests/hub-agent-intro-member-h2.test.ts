@@ -3,19 +3,28 @@ import {randomUUID} from "node:crypto";
 import {HubMemberAgentIntro} from "../src/hub/member/agent-intro.js";
 import {defaultAgentIntro} from "../src/hub/agent-intro-model.js";
 import type {HubMemberLink} from "../src/hub/client.js";
-it("sends nothing to an old Hub, derives only the first 50 visible characters, and binds the invoking agent",async()=>{
+it("sends nothing to an old Hub, sends a shortened default within 50 visible characters, and binds the invoking agent",async()=>{
  const local={agent:"guide",id:randomUUID(),revision:1,description:"界".repeat(60)+"\nprivate instructions"};
  const exchange=vi.fn(async(frame:any)=>({type:"agent.intro-result",payload:{ok:true,intro:frame.payload.text,introBy:frame.payload.source,introAt:1,changed:true}}));
  const features=new Set<string>(),link={features,current:()=>true,exchange,linkEpoch:1} as unknown as HubMemberLink;
  const member=new HubMemberAgentIntro({current:()=>true,exposures:()=>[local]});member.connected(link);await member.defaults();expect(exchange).not.toHaveBeenCalled();
  expect(await member.set({agent:"guide",current:()=>true},"Hello",randomUUID())).toEqual({ok:false,code:"unsupported"});
  features.add("agent-intro-v1");member.connected(link);await member.defaults();expect(exchange).toHaveBeenCalledTimes(1);
- expect(exchange.mock.calls[0][0].payload).toEqual({exposureId:local.id,revision:1,text:"界".repeat(50),source:"default"});
+ expect(exchange.mock.calls[0][0].payload).toEqual({exposureId:local.id,revision:1,text:"界".repeat(49)+"…",source:"default"});
  await member.defaults();expect(exchange).toHaveBeenCalledTimes(1);
  expect(await member.set({agent:"other",current:()=>true},"forged",randomUUID())).toEqual({ok:false,code:"denied"});
  expect((await member.set({agent:"guide",current:()=>true},"My own line",randomUUID())).ok).toBe(true);
  expect(exchange.mock.calls[1][0].payload).toMatchObject({exposureId:local.id,text:"My own line",source:"agent"});member.close();
- expect(defaultAgentIntro("👨‍👩‍👧‍👦".repeat(51))).toBe("👨‍👩‍👧‍👦".repeat(50));
+ expect(defaultAgentIntro("👨‍👩‍👧‍👦".repeat(51))).toBe("👨‍👩‍👧‍👦".repeat(49)+"…");
+});
+it("shortens an English default at a word boundary", () => {
+  const first = "I help with planning, meeting notes, and to-do";
+  expect(defaultAgentIntro(first + " lists for the whole team.")).toBe(first + "…");
+  expect(defaultAgentIntro("x".repeat(60))).toBe("x".repeat(49) + "…");
+});
+it("leaves a short first line and an exact-limit line intact", () => {
+  expect(defaultAgentIntro("  Notes   and plans.\nPrivate instructions.")).toBe("Notes and plans.");
+  expect(defaultAgentIntro("界".repeat(50))).toBe("界".repeat(50));
 });
 it("serializes the default burst and discards a result after its caller or exposure retires",async()=>{
  let active=0,max=0,current=true,live=true;const locals=[0,1,2].map(n=>({agent:`agent-${n}`,id:randomUUID(),revision:1,description:"Guide"}));let release:()=>void=()=>{};
