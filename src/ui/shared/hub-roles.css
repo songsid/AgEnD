@@ -173,6 +173,8 @@
 .hub-pp-table tbody td { padding-top:calc(var(--s-2) + (var(--tap) - 1lh) / 2); }
 /* The name's box is the button's height, without a line box around it, so its line meets the cells' (the R5 rig read 4–5 px on desk). */
 .hub-pp-table tbody th > .hub-mb-name { display:flex; flex-wrap:wrap; align-items:center; min-height:var(--tap); }
+/* A flex item drops its leading space, so " (You)" keeps it here (en); the zh 「（你）」 has none. */
+.hub-pp-you { white-space:pre; }
 /* A role's name stays whole: lines break at 「、」 or a space, not inside 管理員 (the R5 vision pass, zh on a phone). */
 .hub-pp-roles { word-break:keep-all; }
 .hub-pp-bar { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-3); margin-bottom:var(--s-3); }

@@ -72,6 +72,8 @@ it.each(["en","zh-TW"] as const)("People is a table: Name, Type, Roles as words,
  expect(text(section)).not.toContain("CN=");
  // The name is the button; "(You)" follows it as text, outside the button.
  const avery=[...table(p).querySelectorAll("tbody th")].find((th:any)=>text(th).startsWith("Avery")) as any;expect(text(avery.querySelector("button"))).toBe("Avery Chen");
+ // In its own span, which keeps the leading space the flex name box would drop (the R5 vision pass: "陳管理員(You)").
+ expect(avery.querySelector(".hub-pp-you").textContent).toBe(lang==="en"?" (You)":"（你）");
 });
 it.each(["en","zh-TW"] as const)("the filter narrows by name; the switch shows All, People or AD groups; nothing matching says so (%s)",async lang=>{
  const {p}=await mount(lang,{tweak:withAlex}),w=W[lang];await tab(p,w.people);
@@ -167,5 +169,5 @@ it("CSS: the People columns, the bar on a phone, touch targets, and Review's off
  // The R5 vision pass: multi-line Roles or Applies to left the name centred beside a later line.
  expect(css).toMatch(/\.hub-pp-table :is\(th,td\) \{ vertical-align:top; \}/);
  expect(css).toMatch(/\.hub-pp-table tbody td \{ padding-top:calc\(var\(--s-2\) \+ \(var\(--tap\) - 1lh\) \/ 2\); \}/);expect(phone).toMatch(/\.hub-pp-table tbody td \{ padding-top:0; \}/);
- expect(css).toMatch(/\.hub-pp-table tbody th > \.hub-mb-name \{ display:flex; flex-wrap:wrap; align-items:center; min-height:var\(--tap\); \}/);expect(css).toMatch(/\.hub-pp-roles \{ word-break:keep-all; \}/);
+ expect(css).toMatch(/\.hub-pp-table tbody th > \.hub-mb-name \{ display:flex; flex-wrap:wrap; align-items:center; min-height:var\(--tap\); \}/);expect(css).toMatch(/\.hub-pp-roles \{ word-break:keep-all; \}/);expect(css).toMatch(/\.hub-pp-you \{ white-space:pre; \}/);
 });
