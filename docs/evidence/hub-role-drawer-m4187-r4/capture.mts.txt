@@ -1,0 +1,181 @@
+/** Separate real initialized Hub servers, production runtime/HTTPS/UI/SQLite; inert AD, no Fleet or vendor CLI. */
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { createServer } from "node:net";
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+const repo=process.env.REPO??process.cwd(),out=process.env.OUT!,mode=process.env.MODE??"after",current=mode!=="before";
+if(!out)throw Error("OUT is required");
+if(!readFileSync("/proc/version","utf8").toLowerCase().includes("microsoft"))throw Error("Run headless inside WSL only");
+mkdirSync(out,{recursive:true});mkdirSync(join(repo,".artifacts"),{recursive:true});
+const home=mkdtempSync(join(repo,".artifacts/roles-browser-"));process.env.AGEND_HOME=home;
+const load=(file:string)=>import(join(repo,file));
+const git=(...args:string[])=>execFileSync("git",["-C",repo,...args],{encoding:"utf8"}).trim();
+const hash=(value:string|Buffer)=>createHash("sha256").update(value).digest("hex");
+const receipt:any={mode,head:git("rev-parse","HEAD"),tree:git("rev-parse","HEAD^{tree}"),dirty:git("status","--porcelain","--untracked-files=no"),checks:[],screens:[],errors:[],scope:"Separate initialized production Hub runtime/HTTPS/SQLite and assets from REPO. Synthetic AD people/groups; no real credentials, Fleet or model process. Headless Chromium inside WSL."};
+const check=(label:string,value:unknown)=>{receipt.checks.push({label,pass:!!value});if(!value)throw Error(label);};
+const port=async()=>{const server=createServer();await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));const value=(server.address() as any).port;await new Promise<void>(resolve=>server.close(()=>resolve()));return value;};
+let runtime:any,browser:any,certs:any;
+try{
+ const [{createHubInitializer},{hubIdentityProvider},{makeTestCerts,ADMIN},{HubRuntime},{default:yaml}]=await Promise.all([load("src/hub/init/initializer.ts"),load("src/hub/init/identity.ts"),load("tests/support/hub-init-fixtures.ts"),load("src/hub/runtime.ts"),import("js-yaml")]);
+ certs=makeTestCerts();const webPort=await port();let memberPort=await port();while(memberPort===webPort)memberPort=await port();
+ const origin=`https://hub.example.test:${webPort}`;
+ const alex={key:{realm:"corp",objectId:"11111111-1111-4111-8111-111111111111"},login:"alex",displayName:"Alex Chen · 陳同仁",dn:"uid=alex,dc=example,dc=test",groups:[]};
+ const GROUPS=[{key:{realm:"corp",objectId:"22222222-2222-4222-8222-222222222222"},dn:"CN=Support Team,OU=Groups,DC=example,DC=test",name:"Support Team"},{key:{realm:"corp",objectId:"33333333-3333-4333-8333-333333333333"},dn:"CN=Sales North,OU=Groups,DC=example,DC=test",name:"Sales North"},{key:{realm:"corp",objectId:"55555555-5555-4555-8555-555555555555"},dn:"CN=Sales North,OU=EMEA Regional Offices,OU=Groups,DC=example,DC=test",name:"Sales North"}];
+ const NESTED={key:{realm:"corp",objectId:"66666666-6666-4666-8666-666666666666"},dn:"CN=Field Ops,OU=Groups,DC=example,DC=test",name:"Field Ops"};
+ // M-4187 R4: more synthetic people, so the one search finds several; each is eligible, none signs in.
+ const extra=[["55555555-aaaa-4aaa-8aaa-000000000001","jo","Jo Lin · 林佳"],["55555555-aaaa-4aaa-8aaa-000000000002","kim","Kim Park · 朴金"],["55555555-aaaa-4aaa-8aaa-000000000003","lee","Lee Wang · 王立"]].map(([id,login,displayName])=>({key:{realm:"corp",objectId:id},login,displayName,dn:`uid=${login},dc=example,dc=test`,groups:[]}));
+ const people=[{...ADMIN,displayName:"Avery Chen · 陳管理員",groups:[]},alex,...extra];
+ const starts=(q:string,...xs:string[])=>xs.some(x=>x.toLowerCase().startsWith(q.trim().toLowerCase()));
+ const plan={name:"Example company",webOrigin:origin,memberOrigin:`https://hub.example.test:${memberPort}`,webListen:{host:"127.0.0.1",port:webPort},memberListen:{host:"127.0.0.1",port:memberPort},webTls:{certFile:certs.cert,keyFile:certs.key},directory:{realm:"corp",url:"ldaps://directory.example.test",baseDn:"dc=example,dc=test",bindDn:"cn=reader,dc=example,dc=test",profile:"openldap"},bindPasswordRef:"file:hub/secrets/directory-bind",administrator:ADMIN.key,retention:{contentDays:30,eventDays:180},coexistence:"dedicated"};
+ const init=createHubInitializer({home,identity:hubIdentityProvider(),probe:{pidAlive:()=>false}}),confirmation=await init.prepareConfirmation(plan,{bindPassword:"Synthetic-bind-password-only"});await init.commit(plan,confirmation.reference);
+ const config=yaml.load(readFileSync(join(home,"fleet.yaml"),"utf8"));
+ runtime=new HubRuntime({home,readConfig:()=>config,log:(level:string,message:string,meta:any)=>{receipt.runtimeLog??=[];receipt.runtimeLog.push({level,message,meta});},createDirectory:()=>({realm:"corp",groupPolicy:"ad-direct-guid",close:async()=>{},signIn:async(login:string,password:string)=>{const p=people.find(p=>p.login===login);return p&&password==="Synthetic-browser-only"?{ok:true,person:p}:{ok:false,reason:"invalid-credentials"};},checkEligibility:async(key:any)=>{const p=people.find(p=>p.key.objectId===key.objectId&&p.key.realm===key.realm);return p?{eligible:true,person:p}:{eligible:false,reason:"disabled"};},searchGrantPeople:async(q:string)=>({ok:true,people:people.slice(1).filter(p=>starts(q,p.displayName,p.login)).map(p=>({person:p.key,displayName:p.displayName,login:p.login})),truncated:false}),searchPolicyGroups:async(q:string)=>({ok:true,groups:GROUPS.filter(g=>starts(q,g.name)).map(g=>({objectId:g.key.objectId,cn:g.name,dn:g.dn})),truncated:false}),resolvePolicyGroup:async(dn:string)=>{const g=GROUPS.find(g=>g.dn===dn);return g?{ok:true,group:{key:g.key,dn:g.dn}}:{ok:false,reason:"not-found"};},readPolicyGroups:async(key:any)=>({kind:"complete",person:key,groups:[],observedAt:Date.now()})})});
+ await runtime.apply(config);check("production Hub ready",runtime.serverHealth(config.hub)==="ready");
+ const pw=createRequire(process.env.PW_DIR+"/")("playwright-core");
+ browser=await pw.chromium.launch({headless:true,executablePath:process.env.CHROME,env:{...process.env,...(process.env.RIG_FONTCONFIG?{FONTCONFIG_FILE:process.env.RIG_FONTCONFIG}:{})},args:["--no-sandbox","--host-resolver-rules=MAP hub.example.test 127.0.0.1"]});receipt.browser=browser.version();
+ // Seed through the real checked preview/apply (as R2/R3): a custom role named in the capture's language, Alex as Manager, custom,
+ // Administrator and Member, and the AD group Support Team as Manager for Sales North (with an end) and for the other Sales North.
+ const LANGS=(process.env.LANGS??"en,zh-TW").split(","),THEMES=(process.env.THEMES??"light,dark").split(",");
+ const CUSTOM:any={en:{name:"Support leads",description:"Help a team with its agents"},"zh-TW":{name:"支援組長",description:"協助團隊使用 Agent"}};
+ const seedCtx=await browser.newContext({ignoreHTTPSErrors:true});const seed=await seedCtx.newPage();await seed.addInitScript("window.__name=fn=>fn;");
+ await seed.goto(origin+"/ui/hub/admin?view=roles");await seed.locator("#hubLogin").fill(ADMIN.login);await seed.locator("#hubPassword").fill("Synthetic-browser-only");await seed.locator("#hubPassword").press("Enter");await seed.locator(".hub-roles .hub-rm-table").first().waitFor();
+ {const ac=await browser.newContext({ignoreHTTPSErrors:true});const ap=await ac.newPage();await ap.addInitScript("window.__name=fn=>fn;");await ap.goto(origin+"/ui/hub/admin?view=roles");
+  await ap.locator("#hubLogin").fill(alex.login);await ap.locator("#hubPassword").fill("Synthetic-browser-only");await ap.locator("#hubPassword").press("Enter");
+  await ap.waitForFunction(()=>!document.querySelector("#hubLogin"),null,{timeout:15000});await ap.waitForTimeout(800);await ac.close();}
+ const write=(lang:string)=>seed.evaluate(async({alexKey,groups,custom}:any)=>{
+  const s=await(await fetch("/hub/v1/session")).json(),h={"Content-Type":"application/json","X-AgEnD-Hub-CSRF":s.csrf};
+  const v=(await(await fetch("/hub/v1/roles")).json()).view,policy=structuredClone(v.policy),had=policy.roles.find((r:any)=>r.id==="custom:support-leads");
+  if(had){had.name=custom.name;had.description=custom.description;}else{
+   policy.roles.push({id:"custom:support-leads",name:custom.name,kind:"custom",description:custom.description,permissions:["ask_agents","publish_agents","team.view","team.usage"],defaultMaxFleets:2});
+   const mgr=policy.roles.find((r:any)=>r.kind==="manager").id,admin=policy.roles.find((r:any)=>r.kind==="admin").id,base={maxFleets:null,startsAt:0,assignedBy:v.actor,assignedAt:0};
+   policy.assignments.push({...base,id:"seed-a",roleId:mgr,subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null},{...base,id:"seed-b",roleId:"custom:support-leads",subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null},
+    {...base,id:"seed-c",roleId:mgr,subject:{kind:"group",group:groups[0].key,dn:groups[0].dn},scope:{kind:"group",group:groups[1].key,dn:groups[1].dn},expiresAt:Date.UTC(2027,2,31,10,0)},
+    {...base,id:"seed-d",roleId:admin,subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null},
+    {...base,id:"seed-e",roleId:mgr,subject:{kind:"group",group:groups[0].key,dn:groups[0].dn},scope:{kind:"group",group:groups[2].key,dn:groups[2].dn},expiresAt:null},
+    {...base,id:"seed-f",roleId:policy.roles.find((r:any)=>r.kind==="member").id,subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null});}
+  const pre=await(await fetch("/hub/v1/roles/preview",{method:"POST",headers:h,body:JSON.stringify({policy})})).json();
+  const app=await(await fetch("/hub/v1/roles/apply",{method:"POST",headers:h,body:JSON.stringify({policy,previewDigest:pre.previewDigest})})).json();
+  const after=(await(await fetch("/hub/v1/roles")).json()).view;return {preview:pre.ok??pre,apply:app.ok??app,roles:after.policy.roles.map((r:any)=>r.name),assignments:after.policy.assignments.length,labels:after.personLabels};
+ },{alexKey:alex.key,groups:GROUPS,custom:CUSTOM[lang]});
+ const count=()=>seed.evaluate(async()=>(await(await fetch("/hub/v1/roles")).json()).view.policy.assignments.length);
+ const W:any={en:{manager:"Manager",admin:"Administrator",assign:"Assign Manager",needWho:"Choose who receives the role.",needScope:"Choose the AD group this role applies to.",three:"3 selected",review:"Review",back:"Back",cancel:"Cancel",
+   edit:"Change Support Team in “Manager”",findPerson:"Find a person",removeConfirm:"Remove from this role",clear:"Clear selection",more:"More options",limitHint:"Leave it empty to use the role's default (2).",people:"People",assignPeople:"Assign people or AD groups",member:"Member"},
+  "zh-TW":{manager:"主管",admin:"管理員",assign:"指派「主管」",needWho:"請選擇指派對象。",needScope:"請選擇這個角色適用的 AD 群組。",three:"已選取 3 項",review:"檢查變更",back:"返回",cancel:"取消",
+   edit:"變更 Support Team 在「主管」的設定",findPerson:"尋找人員",removeConfirm:"從這個角色移除",clear:"取消選取",more:"更多選項",limitHint:"留空就使用角色預設（2 台）。",people:"人員",assignPeople:"指派人員或 AD 群組",member:"成員"}};
+ const cases:[string,{width:number,height:number},boolean][]= [["desk",{width:1440,height:1000},false],["phone",{width:390,height:844},true],["tablet-touch",{width:1024,height:768},true]];
+ receipt.seed={};
+ for(const lang of LANGS){const w=W[lang];
+  receipt.seed[lang]=await write(lang);check(`seeded (${lang})`,receipt.seed[lang].apply===true&&receipt.seed[lang].assignments===6);
+  for(const [device,viewport,touch] of cases)for(const theme of THEMES){
+   if(device==="tablet-touch"&&theme!=="light")continue;
+   if(process.env.ONLY&&!process.env.ONLY.split(",").includes(device))continue;
+   const tag=`r4-${device}-${theme}-${lang}`,ctx=await browser.newContext({ignoreHTTPSErrors:true,viewport,isMobile:device==="phone",hasTouch:touch,locale:lang});
+   try{
+    await ctx.addInitScript("window.__name=fn=>fn;");await ctx.addInitScript(({theme,lang}:any)=>{localStorage.setItem("agend_theme",theme);localStorage.setItem("agend_lang",lang);localStorage.setItem("agend_tour_done","1");localStorage.setItem("agend_firstrun_dismissed","1");},{theme,lang});
+    const page=await ctx.newPage();page.on("pageerror",(e:any)=>receipt.errors.push({tag,error:e.message}));
+    await page.goto(origin+"/ui/hub/admin?view=roles");await page.locator("#hubLogin").fill(ADMIN.login);await page.locator("#hubPassword").fill("Synthetic-browser-only");await page.locator("#hubPassword").press("Enter");
+    await page.locator(".hub-roles .hub-rm").waitFor();await page.waitForTimeout(800);await page.evaluate(()=>document.fonts.ready);
+    const c:any=(receipt.cases??={})[tag]={},light=theme==="light";
+    const shot=async(name:string)=>{const file=`${tag}${name}.png`;await page.screenshot({path:join(out,file),fullPage:false});receipt.screens.push({tag:tag+name,file,sha256:hash(readFileSync(join(out,file)))});};
+    // The drawer is a modal at the viewport's height: its body scrolls between the head and the foot. A tall frame grows the viewport
+    // to the body's whole content (so every part is in one picture); the plain frame keeps the real viewport (the foot in view).
+    const tall=async(name:string)=>{const need=await page.evaluate(()=>{const d=document.querySelector(".hub-role-panel .dlg-box")!,b=d.querySelector(".dlg-body")!;return Math.ceil(d.getBoundingClientRect().height+(b.scrollHeight-b.clientHeight)+8);});
+     if(need>viewport.height){await page.setViewportSize({width:viewport.width,height:need});await page.waitForTimeout(400);}await shot(name);await page.setViewportSize(viewport);await page.waitForTimeout(300);};
+    const press=async(loc:any)=>{if(touch){await loc.scrollIntoViewIfNeeded();await page.waitForTimeout(250);await loc.tap();}else await loc.click();await page.waitForTimeout(600);};
+    const type=async(sel:string,text:string)=>{const el=page.locator(sel);if(touch){await el.scrollIntoViewIfNeeded();await el.tap();}await el.fill(text);await page.waitForTimeout(900);};
+    const panelText=()=>page.locator(".hub-role-panel").evaluate((el:any)=>el.textContent.replace(/\s+/g," "));
+    // In the drawer: the foot (its line, Cancel, Review) inside the viewport; every touch control at least 44 px; no word broken mid-word.
+    const footIn=()=>page.evaluate(()=>{const a=document.querySelector(".hub-role-panel .dlg-actions")!.getBoundingClientRect();return a.top>=0&&a.bottom<=innerHeight+0.5;});
+    const small=()=>page.evaluate(()=>[...document.querySelectorAll(".hub-role-panel :is(button,a,summary,input,select)")].filter((b:any)=>{const r=b.getBoundingClientRect();return r.width>0&&r.height>0&&b.checkVisibility({visibilityProperty:true});})
+      .map((b:any)=>{const t=b.closest(".hub-as-hit,.hub-as-radio")||b;return {t:(b.textContent||b.getAttribute("aria-label")||b.type||"").trim().slice(0,30),h:Math.round(t.getBoundingClientRect().height)};}).filter((b:any)=>b.h<44));
+    const broken=(sel:string)=>page.evaluate((sel:string)=>{const out:string[]=[];for(const el of document.querySelectorAll(sel+" *")){
+      for(const n of [...el.childNodes].filter((x:any)=>x.nodeType===3&&x.textContent.trim())){const r=document.createRange();r.selectNodeContents(n);const rects=[...r.getClientRects()].filter(q=>q.width>0);if(!rects.length)continue;const tops=new Set(rects.map(q=>Math.round(q.top)));
+       const words=n.textContent!.trim().split(/\s+/).length;if(!/[㐀-鿿]/.test(n.textContent!)&&tops.size>words)out.push(n.textContent!.trim());}}return out;},sel);
+    const overflow=()=>page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
+    const panelOver=()=>page.evaluate(()=>{const b=document.querySelector(".hub-role-panel .dlg-body")!;return b.scrollWidth-b.clientWidth;});
+    const sane=async(step:string)=>{c[step]={foot:await footIn(),small:touch?await small():[],broken:await broken(".hub-role-panel"),over:await overflow(),panelOver:await panelOver()};
+     check(`${tag} ${step}: the foot in view`,c[step].foot);if(touch)check(`${tag} ${step}: touch targets ≥ 44 px`,c[step].small.length===0);check(`${tag} ${step}: no word broken mid-word`,c[step].broken.length===0);check(`${tag} ${step}: no sideways overflow`,c[step].over<=1&&c[step].panelOver<=1);};
+    const openRole=async(i:number|"last")=>{const loc=page.locator(device==="phone"?".hub-rm-narrow .hub-rm-row":".hub-rm-table .hub-rm-role");await press(i==="last"?loc.last():loc.nth(i));await page.locator(".hub-mb-table").waitFor();await page.waitForTimeout(400);};
+    const before=await count();
+    // 1. Manager → Assign: the drawer opens with the role in its title; nothing ticked, so the foot asks for who.
+    await openRole(0);await press(page.locator(".hub-role-members-bar .btn-primary"));await page.locator(".hub-role-panel").waitFor();await page.waitForTimeout(500);
+    c.title=await page.locator(".hub-role-panel .dlg-title").textContent();c.selects=await page.locator(".hub-role-panel select").count();c.foot1=await page.locator(".hub-as-summary").textContent();c.reviewOff=await page.locator(".hub-role-panel .dlg-actions .btn-primary").isDisabled();
+    check(tag+" 1 the drawer names the role, has no role or kind menu, and the foot asks who",c.title===w.assign&&c.selects===0&&c.foot1===w.needWho&&c.reviewOff);await sane("1");await shot("-1-add-empty");
+    // 2. One search, three ticks across three searches (a group and two people).
+    await type("#hubRoleSubject","Su");await page.locator(".hub-as-hit").filter({hasText:"Support Team"}).waitFor();
+    c.hit=await page.locator(".hub-as-hit").filter({hasText:"Support Team"}).evaluate((el:any)=>[...el.querySelectorAll("strong,small")].map((x:any)=>x.textContent));
+    check(tag+" 2 a group's hit: name, AD group, its path; no CN=",c.hit[0]==="Support Team"&&c.hit.length===3&&/^OU=/.test(c.hit[2])&&!c.hit.join(" ").includes("CN="));
+    await press(page.locator(".hub-as-hit").filter({hasText:"Support Team"}));
+    await type("#hubRoleSubject","Jo");await press(page.locator(".hub-as-hit").filter({hasText:"Jo Lin"}));
+    await type("#hubRoleSubject","Ki");await press(page.locator(".hub-as-hit").filter({hasText:"Kim Park"}));
+    c.picked=await page.locator(".hub-as-picked li strong").allTextContents();c.foot2=await page.locator(".hub-as-summary").textContent();
+    check(tag+" 2 three ticked across searches, listed below; the foot asks for the group",c.picked.length===3&&c.picked[0]==="Support Team"&&c.foot2===w.needScope);
+    c.count=await page.locator(".hub-as-count").textContent();check(tag+" 2 the list's count",c.count===w.three);
+    await sane("2");await shot("-2-add-picked");if(light)await tall("-2b-add-picked-all");
+    // 3. Applies to: search the group inside the first radio row and pick the first Sales North; Change at the row's far edge (c6681).
+    await type("#hubRoleScope","Sa");await page.locator(".hub-as-scope .hub-group-hits button").first().waitFor();await press(page.locator(".hub-as-scope .hub-group-hits button").first());
+    c.scope=await page.evaluate(()=>{const s=document.querySelector(".hub-as-scope")!,b=s.querySelector(".btn")!,n=s.querySelector("strong")!,cs=getComputedStyle(s),r=s.getBoundingClientRect(),q=b.getBoundingClientRect();
+     return {name:n.textContent,path:s.querySelector(".hub-mb-path")?.textContent,gap:Math.round(r.right-parseFloat(cs.paddingRight)-q.right),btn:b.textContent};});
+    // The vision pass: each box and radio level with its label's first line (≤ 1.5 px).
+    c.level=await page.evaluate(()=>[...document.querySelectorAll(".hub-role-panel :is(.hub-as-hit,.hub-as-radio)")].map((l:any)=>{const i=l.querySelector("input").getBoundingClientRect(),s=l.querySelector("strong"),r=document.createRange();r.selectNodeContents(s);const q=[...r.getClientRects()][0]!;return Math.round(((i.top+i.bottom)/2-(q.top+q.bottom)/2)*10)/10;}));
+    check(tag+" 3 every box and radio level with its label's first line",c.level.length>=3&&c.level.every((d:number)=>Math.abs(d)<=1.5));
+    c.foot3=await page.locator(".hub-as-summary").textContent();c.reviewOn=!(await page.locator(".hub-role-panel .dlg-actions .btn-primary").isDisabled());
+    check(tag+" 3 the chosen group with its path; Change at the row's edge (≤ 1 px)",c.scope.name==="Sales North"&&/^OU=/.test(c.scope.path||"")&&Math.abs(c.scope.gap)<=1);
+    check(tag+" 3 nothing missing: the foot counts; Review is on",c.foot3===w.three&&c.reviewOn);await sane("3");await shot("-3-add-scope");if(light)await tall("-3b-add-scope-all");
+    // 4. More options: the Fleet limit is a field with the role's default as its placeholder, and a hint (c6681).
+    await press(page.locator(".hub-as-more > summary"));
+    c.limit=await page.evaluate(()=>{const i=document.querySelector(".hub-as-num") as any,r=i.getBoundingClientRect();return {w:Math.round(r.width),h:Math.round(r.height),ph:i.placeholder,hint:document.querySelector("#hubRoleLimitNote")?.textContent};});
+    check(tag+" 4 the Fleet limit field: wide enough for its placeholder, the default as placeholder, a hint",c.limit.w>=60&&c.limit.h>=(touch?44:30)&&c.limit.ph==="2"&&c.limit.hint===w.limitHint);
+    await sane("4");if(light)await tall("-4-more");
+    // 5. Review: one line per ticked subject, each by name; only what was set (Applies to); the shared name carries its path.
+    await press(page.locator(".hub-role-panel .dlg-actions .btn-primary"));await page.locator(".hub-role-panel [data-role-review]").waitFor();await page.waitForTimeout(400);
+    c.review=await page.evaluate(()=>[...document.querySelectorAll(".hub-role-panel .hub-role-change")].map((ch:any)=>({h3:ch.querySelector("h3").textContent.replace(/\s+/g," ").trim(),facts:[...ch.querySelectorAll(".hub-role-gone-scope")].map((f:any)=>f.textContent.replace(/\s+/g," ").trim()),path:ch.querySelector(".hub-role-gone-name .hub-mb-path")?.textContent})));
+    c.reviewText=await panelText();
+    check(tag+" 5 three lines, by name, no CN=",c.review.length===3&&["Support Team","Jo Lin","Kim Park"].every(n=>c.review.some((x:any)=>x.h3.includes(n)))&&!c.reviewText.includes("CN="));
+    check(tag+" 5 each line lists only Applies to, the shared Sales North with its path",c.review.every((x:any)=>x.facts.length===1&&x.facts[0].includes("Sales North")&&/^OU=Groups/.test(x.path||"")));
+    await sane("5");await shot("-5-add-review");if(light)await tall("-5b-add-review-all");
+    await press(page.locator(".hub-role-panel .dlg-actions .btn").filter({hasText:new RegExp("^"+w.back+"$")}));c.backKept=await page.locator(".hub-as-picked li").count();check(tag+" 5 Back keeps the three",c.backKept===3);
+    await press(page.locator(".hub-role-panel .dlg-actions .btn").filter({hasText:new RegExp("^"+w.cancel+"$")}));await page.locator(".hub-role-panel").waitFor({state:"detached"});
+    // 6. A member's name opens that assignment: the subject fixed, the fold open, the limit field and Change at the edge.
+    if(light){await press(page.locator(".hub-mb-table button.hub-mb-name").filter({hasText:"Support Team"}).first());await page.locator(".hub-role-panel").waitFor();await page.waitForTimeout(500);
+     c.edit=await page.evaluate(()=>{const p=document.querySelector(".hub-role-panel")!,s=p.querySelector(".hub-as-scope"),b=s?.querySelector(".btn"),cs=s?getComputedStyle(s):null;
+      return {title:p.querySelector(".dlg-title")!.textContent,search:!!p.querySelector("#hubRoleSubject"),open:(p.querySelector(".hub-as-more") as any).open,ph:(p.querySelector(".hub-as-num") as any)?.placeholder,limitW:Math.round(p.querySelector(".hub-as-num")!.getBoundingClientRect().width),
+       gap:s&&b?Math.round(s.getBoundingClientRect().right-parseFloat(cs!.paddingRight)-b.getBoundingClientRect().right):null};});
+     check(tag+" 6 edit: its title, no search, the fold open, the limit field, Change at the edge",c.edit.title===w.edit&&!c.edit.search&&c.edit.open&&c.edit.ph==="2"&&c.edit.limitW>=60&&Math.abs(c.edit.gap)<=1);
+     await sane("6");await tall("-6-edit");
+     await page.locator(".hub-role-panel input[type=datetime-local]").nth(1).fill("2027-06-30T18:00");await page.waitForTimeout(300);
+     await press(page.locator(".hub-role-panel .dlg-actions .btn-primary"));await page.locator(".hub-role-panel [data-role-review]").waitFor();await page.waitForTimeout(400);
+     c.editReview=await page.evaluate(()=>[...document.querySelectorAll(".hub-role-panel .hub-role-change .hub-role-gone-scope")].map((f:any)=>f.textContent.replace(/\s+/g," ").trim()));
+     check(tag+" 6 the edit's Review lists only the end that changed",c.editReview.length===1&&/2027/.test(c.editReview[0])&&c.editReview[0].includes("→"));await sane("6r");await shot("-6b-edit-review");
+     await press(page.locator(".hub-role-panel .dlg-actions .btn").filter({hasText:new RegExp("^"+w.back+"$")}));await press(page.locator(".hub-role-panel .dlg-actions .btn").filter({hasText:new RegExp("^"+w.cancel+"$")}));await page.locator(".hub-role-panel").waitFor({state:"detached"});}
+    // 7. A removal-only check confirms with what it does, in red (c6677); the phone review card sits clear of the intro.
+    if(light){await press(page.locator(".hub-mb-table tbody tr").filter({hasText:"Alex"}).locator(".hub-mb-hit"));await press(page.locator(".hub-role-members-bar .btn.danger"));await page.locator(".hub-role-page-review").waitFor();await page.waitForTimeout(500);
+     c.confirm=await page.evaluate(()=>{const b=[...document.querySelectorAll(".hub-role-page-review .hub-role-actions .btn")].at(-1) as any,l=document.querySelector(".hub-roles .hub-page-lead")!.getBoundingClientRect(),k=document.querySelector(".hub-role-page-review")!.getBoundingClientRect();
+      return {text:b.textContent,danger:b.classList.contains("danger"),gap:Math.round(k.top-l.bottom)};});
+     check(tag+" 7 the removal confirm says Remove from this role, in red",c.confirm.text===w.removeConfirm&&c.confirm.danger);check(tag+" 7 the review card ≥ 16 px under the intro",c.confirm.gap>=16);
+     await shot("-7-remove-confirm");await press(page.locator(".hub-role-page-review .hub-role-actions .btn").first());await press(page.locator(".hub-mb-clear"));}
+    // 8. Administrator: the first administrator's "You" stays beside the name (c6677); its drawer is people only.
+    if(light){await press(page.locator(".hub-role-back"));await page.locator(".hub-rm").waitFor();await openRole("last");
+     c.you=await page.evaluate(()=>{const n=document.querySelector(".hub-mb-table tr.is-fixed .hub-mb-name")!,t=n.querySelector(".tag")!,r=document.createRange();r.selectNodeContents(n.firstChild!);const q=[...r.getClientRects()].filter(x=>x.width>0);
+      return {nameTop:Math.round(q[0]!.top),nameBottom:Math.round(q.at(-1)!.bottom),tagTop:Math.round(t.getBoundingClientRect().top),tagBottom:Math.round(t.getBoundingClientRect().bottom),rowH:Math.round(n.closest("tr")!.getBoundingClientRect().height),thW:Math.round(n.closest("th")!.getBoundingClientRect().width),textW:Math.round(q.reduce((a,x)=>a+x.width,0)),tagW:Math.round(t.getBoundingClientRect().width),cols:[...document.querySelectorAll(".hub-mb-table thead th")].map((x:any)=>Math.round(x.getBoundingClientRect().width)),note:document.querySelector(".hub-mb-table tr.is-fixed th small")?.textContent,otherH:Math.round(document.querySelector(".hub-mb-table tbody tr:not(.is-fixed)")!.getBoundingClientRect().height)};});
+     if(device!=="phone")check(tag+" 8 You beside the first administrator's name, on its line",c.you.tagTop<c.you.nameBottom&&c.you.tagBottom>c.you.nameTop);
+     await press(page.locator(".hub-role-members-bar .btn-primary"));await page.locator(".hub-role-panel").waitFor();await page.waitForTimeout(400);
+     c.only=await page.evaluate(()=>({line:!!document.querySelector(".hub-role-panel [data-assign-people-only]"),label:document.querySelector(".hub-role-panel label[for=hubRoleSubject]")?.firstElementChild?.textContent,fact:!!document.querySelector(".hub-role-panel .hub-as-static"),radios:document.querySelectorAll(".hub-role-panel input[type=radio]").length}));
+     await type("#hubRoleSubject","Su");c.onlyNote=await page.locator("#hubRoleSubjectNote").textContent();
+     check(tag+" 8 Administrator's drawer: people only, its line, Whole Hub as a fact, no group hits",c.only.line&&c.only.label===w.findPerson&&c.only.fact&&c.only.radios===0&&await page.locator(".hub-as-hit").count()===0);
+     await sane("8");await shot("-8-people-only");await press(page.locator(".hub-role-panel .dlg-actions .btn").filter({hasText:new RegExp("^"+w.cancel+"$")}));}
+    // 9. The People tab's Assign asks for the role (desk, light).
+    if(light&&device==="desk"){await press(page.locator(".hub-role-back"));await press(page.locator('.hub-role-top [role="tab"]').nth(1));await press(page.locator(".hub-role-people .hub-card-head .btn-primary"));await page.locator(".hub-role-panel").waitFor();await page.waitForTimeout(400);
+     c.peopleTab=await page.evaluate(()=>{const s=document.querySelector(".hub-role-panel select") as any;return {value:s?.selectedOptions?.[0]?.textContent,last:s?[...s.options].at(-1).textContent:null};});
+     check(tag+" 9 the People tab's Assign asks for the role (Member first, Administrator last)",c.peopleTab.value===w.member&&c.peopleTab.last===w.admin);await sane("9");await shot("-9-people-tab");}
+    c.after=await count();check(tag+" nothing was saved",c.after===before);
+   }finally{await ctx.close();}
+  }
+ }
+ check("no browser errors",receipt.errors.length===0);receipt.status="PASS";
+}catch(error:any){receipt.status="FAIL";receipt.error=error.stack;throw error;}
+finally{await browser?.close();await runtime?.close();rmSync(home,{recursive:true,force:true});if(certs)rmSync(certs.dir,{recursive:true,force:true});receipt.cleaned=true;writeFileSync(join(out,"receipt.json"),JSON.stringify({...receipt,runtimeLog:undefined},null,2));}
+console.log(JSON.stringify({status:receipt.status,checks:receipt.checks.length,screens:receipt.screens.length,out}));
+process.exit(0);
