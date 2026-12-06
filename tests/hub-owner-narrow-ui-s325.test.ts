@@ -584,7 +584,9 @@ describe("Settings → Hub: Remove, Pause, Resume, the Settings section, the int
 
   it("stopped on the Hub: the list and rooms show, but nothing can be changed and there is no Pause or Resume", async () => {
     const r = await rig(owner(hubOf({ exposure: summary(E1, { state: "frozen" }) })), { open: false });
-    expect(r.atlas().querySelector(".shared-agent-summary").textContent).toBe("Sharing stopped on the Hub");
+    // M-4208 (design §3): the stopped line sits under the Share switch, which is off; the summary doesn't repeat it.
+    expect(r.atlas().querySelector(".hub-exposure-stopped").textContent).toContain("Sharing stopped on the Hub");
+    expect(r.atlas().querySelector(".shared-agent-summary")).toBeNull();
     expect(r.atlas().querySelector(".shared-agent-pause, .shared-agent-resume")).toBeNull();
     fire(r.atlas().querySelector(".shared-agent-toggle"), "click");
     await r.until(() => r.detail()?.querySelector(".shared-agent-grants"));
