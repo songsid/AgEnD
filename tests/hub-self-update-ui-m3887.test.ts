@@ -245,8 +245,8 @@ it.each([
 });
 
 it.each([
-  ["en", "Pick a time", "When should the Hub update?", "The Hub updates at that time once the agents on its computer are idle. Choose a time within the next 7 days. If that time is in a \"Don't update during\" window, it waits for the window to end, for up to the Hub computer's \"Longest wait for idle\" (24 hours unless changed). After that, it asks again."],
-  ["zh-TW", "選擇時間", "Hub 要什麼時候更新？", "Hub 會在那個時間、等這台電腦上的 Agent 都閒置後更新。請選擇 7 天內的時間。如果那個時間在「這些時段不更新」內，會等時段結束，但最多等到 Hub 這台電腦設定的「等 Agent 閒下來的上限」（預設 24 小時），之後會再詢問。"],
+  ["en", "Pick a time", "When should the Hub update?", "The Hub updates at that time, once the agents on its computer are idle and outside any \"Don't update during\" window. If it can't start within the \"Longest wait for idle\" (24 hours by default), it asks again. Choose a time within the next 7 days."],
+  ["zh-TW", "選擇時間", "要在什麼時候更新？", "Hub 會在那個時間更新，但要等這台電腦上的 Agent 都閒置，且不在「這些時段不更新」內。如果超過「等 Agent 閒下來的上限」（預設 24 小時）還無法開始，會再詢問。請選擇 7 天內的時間。"],
 ])("%s: Pick a time on the Hub says the Hub's own words, its pause windows included (M-3887 follow-up, Lumen #4867 note 3)", async (language, label, title, note) => {
   const { p } = await mount(language);
   await press(p, label);
