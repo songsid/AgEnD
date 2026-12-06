@@ -28,8 +28,9 @@ register("updatecard", {
     nowBodyIdle: "AgEnD restarts for a few minutes; your agents pick up where they were.", nowGo: "Update now",
     pickTitle: "When should AgEnD update?", pickTonight: "Tonight", pickMorning: "Tomorrow morning", pickOther: "Another time", pickDay: "Day", pickAt: "Time",
     pickHint: "It still waits until your agents are idle at that time. Within the next 7 days.", pickGo: "Schedule", pickBad: "Pick a time in the next 7 days.",
-    pickPaused: "That time is in a \"Don't update during\" window, so the update starts after {0}.",
-    pickPausedAsk: "That time is in a \"Don't update during\" window longer than the longest wait for idle ({0} hours), so it asks again instead of updating.",
+    pickPaused: "That time is in a \"Don't update during\" window, so the update can start at {0} at the earliest.",
+    pickPausedAsk: "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" ({0} hours). You'll be asked to choose a time again.",
+    pickPausedAskOne: "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" (1 hour). You'll be asked to choose a time again.",
     changed: "The update changed while you were looking. Here it is again.", running: "An update is already running.",
     failedAnswer: "That didn't work: {0}",
     loginPathMissing: "Your login shell cannot find AgEnD. On this computer, run {0}.",
@@ -102,8 +103,9 @@ register("updatecard", {
     nowBodyIdle: "AgEnD 會重新啟動幾分鐘，Agent 之後從原處繼續。", nowGo: "立即更新",
     pickTitle: "要在什麼時候更新？", pickTonight: "今晚", pickMorning: "明天早上", pickOther: "其他時間", pickDay: "日期", pickAt: "時間",
     pickHint: "到了那個時間，仍會等 Agent 閒置才開始。可排定在未來 7 天內。", pickGo: "排定", pickBad: "請選擇未來 7 天內的時間。",
-    pickPaused: "這個時間在「這些時段不更新」內，所以會在 {0} 之後才開始更新。",
-    pickPausedAsk: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（{0} 小時）還長，所以會再詢問，不會更新。",
+    pickPaused: "這個時間在「這些時段不更新」內，所以最快 {0} 才會開始更新。",
+    pickPausedAsk: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（{0} 小時）還長，到時會再請你選擇時間。",
+    pickPausedAskOne: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（1 小時）還長，到時會再請你選擇時間。",
     changed: "這個更新剛剛有變動，以下是最新狀態。", running: "已經有一個更新在進行中。",
     failedAnswer: "沒有成功：{0}",
     loginPathMissing: "登入 shell 找不到 AgEnD。請在這台電腦執行 {0}。",
@@ -464,7 +466,7 @@ export function PickTimeHost() {
         <label class="uc-pick-field"><span>${tc("pickAt")}</span><select class="input uc-pick-time" value=${time} onChange=${(e) => setTime(e.currentTarget.value)}>
           ${dayTimes(15).map((x) => html`<option value=${x}>${x}</option>`)}</select></label>
       </div>` : null}
-      ${held ? html`<p class="uc-pick-paused" role="status">${held.kind === "after" ? tc("pickPaused", fmtTime(held.at)) : tc("pickPausedAsk", held.hours)}</p>` : null}
+      ${held ? html`<p class="uc-pick-paused" role="status">${held.kind === "after" ? tc("pickPaused", fmtTime(held.at)) : (held.hours === 1 ? tc("pickPausedAskOne") : tc("pickPausedAsk", held.hours))}</p>` : null}
       <p class="muted uc-pick-hint">${note ?? tc("pickHint")}</p>
     </div>
   </${Dialog}>`;

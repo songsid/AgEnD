@@ -265,7 +265,7 @@ it.each([
   expect((p.root.querySelector("dialog .dlg-title") ?? p.document.querySelector("dialog .dlg-title"))?.textContent).toBe(title);
 });
 
-it.each([["en", "Pick a time", /^That time is in a "Don't update during" window, so the update starts after .*06:00\.$/], ["zh-TW", "選擇時間", /^這個時間在「這些時段不更新」內，所以會在 .*06:00 之後才開始更新。$/]])
+it.each([["en", "Pick a time", /^That time is in a "Don't update during" window, so the update can start at .*06:00 at the earliest\.$/], ["zh-TW", "選擇時間", /^這個時間在「這些時段不更新」內，所以最快 .*06:00 才會開始更新。$/]])
 ("%s: Pick a time on the Hub says when a time inside the host's window really starts (M-4194)", async (language, label, line) => {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const { p } = await mount(language, { hubUpdate: vi.fn(async () => view({ pause: [{ days: [0, 1, 2, 3, 4, 5, 6], from: "22:00", to: "06:00" }], maxIdleWait: 24, timeZone: zone })) });

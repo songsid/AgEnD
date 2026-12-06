@@ -744,8 +744,8 @@ describe("M-4194: Pick a time says when a time inside a \"Don't update during\" 
   const paused = () => p.document.querySelector("dialog .uc-pick-paused")?.textContent ?? null;
   const choose = async (i: number) => { const r = ([...p.document.querySelectorAll('dialog input[type="radio"]')] as any[])[i]; r.checked = true; r.dispatchEvent(new Event("change")); await settle(4); };
 
-  it.each([["en", /^That time is in a "Don't update during" window, so the update starts after .*06:00\.$/], ["zh-TW", /^這個時間在「這些時段不更新」內，所以會在 .*06:00 之後才開始更新。$/]])
-  ("%s: Tonight 22:00 in a 22:00–06:00 window says it starts after 06:00; Tomorrow morning 08:00 says nothing", async (language, line) => {
+  it.each([["en", /^That time is in a "Don't update during" window, so the update can start at .*06:00 at the earliest\.$/], ["zh-TW", /^這個時間在「這些時段不更新」內，所以最快 .*06:00 才會開始更新。$/]])
+  ("%s: Tonight 22:00 in a 22:00–06:00 window says it can start at 06:00 at the earliest; Tomorrow morning 08:00 says nothing", async (language, line) => {
     try {
       i18n.setLang(language, { store: false });
       await pickWith({ pause: NIGHTS, maxIdleWait: 24, timeZone: ZONE });
@@ -754,12 +754,15 @@ describe("M-4194: Pick a time says when a time inside a \"Don't update during\" 
     } finally { i18n.setLang("en", { store: false }); }
   });
 
-  it.each([["en", "That time is in a \"Don't update during\" window longer than the longest wait for idle (6 hours), so it asks again instead of updating."],
-    ["zh-TW", "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（6 小時）還長，所以會再詢問，不會更新。"]])
-  ("%s: a window that outlasts the wait says it asks again", async (language, line) => {
+  it.each([
+    ["en", 6, "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" (6 hours). You'll be asked to choose a time again."],
+    ["zh-TW", 6, "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（6 小時）還長，到時會再請你選擇時間。"],
+    ["en", 1, "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" (1 hour). You'll be asked to choose a time again."],
+    ["zh-TW", 1, "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（1 小時）還長，到時會再請你選擇時間。"],
+  ])("%s: a window that outlasts a %i-hour wait says they'll be asked again", async (language, wait, line) => {
     try {
       i18n.setLang(language, { store: false });
-      await pickWith({ pause: NIGHTS, maxIdleWait: 6, timeZone: ZONE });
+      await pickWith({ pause: NIGHTS, maxIdleWait: wait, timeZone: ZONE });
       expect(paused()).toBe(line);
     } finally { i18n.setLang("en", { store: false }); }
   });
