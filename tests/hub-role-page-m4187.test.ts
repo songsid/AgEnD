@@ -196,7 +196,8 @@ it("a selection belongs to one role's page",async()=>{
 it("the selection's CSS: the tint, the drawn box with a dash, 44 px on touch, and on a phone Select all in the bar",()=>{
  const css=readFileSync(new URL("../src/ui/shared/hub-roles.css",import.meta.url),"utf8");
  expect(css).toContain(".hub-mb-table tbody tr.is-selected > * { background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }");
- expect(css).toContain(".hub-mb-hit input:indeterminate::after");expect(css).toContain("@media (pointer: coarse) { .hub-mb-hit { min-width:var(--tap); min-height:var(--tap); } }");
+ expect(css).toContain(".hub-mb-hit input:indeterminate::after");
+ expect(css).toContain("@media (pointer: coarse) { .hub-mb-table th .note a { display:inline-flex; align-items:center; min-height:var(--tap); } }");expect(css).toContain("@media (pointer: coarse) { .hub-mb-hit { min-width:var(--tap); min-height:var(--tap); } }");
  const phone=css.slice(css.indexOf("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {\n .hub-mb-table, .hub-mb-table tbody"));
  expect(phone).toContain(".hub-mb-table thead .hub-mb-hit { visibility:hidden; }");expect(phone).toContain(".hub-mb-all { display:block; }");
  // Two rows in both states, so the table does not move when a row is ticked.
