@@ -43,8 +43,7 @@ export function changeLines(view,next,rootSelf=false){
  for(const role of next.roles){const old=before.roles.find(r=>r.id===role.id);if(!old||changed(old,role))lines.push({text:hr(old?"changingRole":"creatingRole",roleName(role,view)),added:role.permissions.filter(p=>!old?.permissions.includes(p)),removed:old?.permissions.filter(p=>!role.permissions.includes(p))||[],before:old,after:role});}
  for(const role of before.roles)if(!next.roles.some(r=>r.id===role.id))lines.push({text:hr("deletingRole",roleName(role,view)),deleted:true,removedAssignments:before.assignments.filter(a=>a.roleId===role.id).length});
  for(const a of next.assignments){const old=before.assignments.find(r=>r.id===a.id);if(!old||changed(old,a))lines.push({text:hr("givingRole",roleName(next.roles.find(r=>r.id===a.roleId),view),subjectName(view,a.subject)),before:old,after:a});}
- // gone: the removed assignment itself, so the Review can say which scope leaves (Prism #4877: one subject may hold a role in two scopes).
- for(const a of before.assignments)if(!next.assignments.some(r=>r.id===a.id))lines.push({text:hr("removingRole",roleName(before.roles.find(r=>r.id===a.roleId),view),subjectName(view,a.subject)),gone:a});
+ for(const a of before.assignments)if(!next.assignments.some(r=>r.id===a.id))lines.push({text:hr("removingRole",roleName(before.roles.find(r=>r.id===a.roleId),view),subjectName(view,a.subject))});
  return lines;
 }
 export function reviewImpact(checked,view){

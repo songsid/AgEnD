@@ -259,3 +259,13 @@ it.each(["en","zh-TW"] as const)("the review: no path where a name is unique; Wh
  expect(p.root.querySelectorAll(".hub-role-review .hub-mb-path")).toHaveLength(0);
  expect(changes.map(c=>text(c.querySelector(".hub-role-gone-name strong")))).toEqual(lang==="en"?["Whole Hub","Sales, North"]:["整個 Hub","Sales, North"]);
 });
+// Prism (#4877) P3: only a Hub administrator can open the allowed list; a delegated assigner is told whom to ask, with no link.
+it.each(["en","zh-TW"] as const)("a delegated assigner's nested row says to ask a Hub administrator, with no link (%s)",async lang=>{
+ const nestedGroup={realm:"corp",objectId:"55555555-5555-4555-8555-555555555555"};
+ const {p}=await mount(lang,v=>{v.management=["roles.assign"];const manager=v.policy.roles.find((r:any)=>r.kind==="manager")!.id;
+  v.policy.assignments.push({id:"legacy:group:5555",roleId:manager,subject:{kind:"group",group:nestedGroup,dn:"CN=Field Ops,OU=Groups,DC=corp,DC=example",includeNested:true},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:0});}),l=L[lang];
+ await open(p,l.manager);
+ const row=[...p.root.querySelectorAll(".hub-mb-table tbody tr")].find((tr:any)=>text(tr).includes("Field Ops")) as any;
+ expect(row.querySelector("input[type=checkbox]").disabled).toBe(true);expect(row.querySelector("a")).toBeNull();
+ expect(text(row.querySelector("th small.note"))).toBe(lang==="en"?"This group includes nested groups. Ask a Hub administrator to remove it in the allowed list.":"這個群組包含子群組，請 Hub 管理員到允許清單移除。");
+});

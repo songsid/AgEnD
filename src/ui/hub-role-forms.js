@@ -72,7 +72,12 @@ const goneText=(view,a)=>{const dn=a.subject.kind==="group"?a.subject.dn:null;
 const goneDetail=(view,a)=>{const dn=a.scope?.kind==="group"?a.scope.dn??a.scope.name:null;
  return html`<p class="hub-role-gone-scope"><span class="hub-role-gone-label">${hr("appliesTo")}${colon()}</span><span class="hub-role-gone-name"><strong>${dn?groupName(dn):hr("wholeHub")}</strong>${shared(view,dn)?html` <small class="note hub-mb-path">${groupPath(dn)}</small>`:null}</span></p>`;};
 export function Review({view,checked}){
- const lines=changeLines(view,checked.policy,checked.rootSelf),impact=reviewImpact(checked,view);
+ // Prism (#4877): the removed assignments come from the two policies here, not from changeLines(): a tab may hold the release's
+ // hub-role-view.js (Permissions' summary loads it). changeLines() lists removals last, one per removed assignment, in the
+ // current policy's order, on the release and now; those lines get their assignment so the Review can name its scope.
+ const raw=changeLines(view,checked.policy,checked.rootSelf),impact=reviewImpact(checked,view);
+ const gone=checked.rootSelf||!checked.policy?[]:view.policy.assignments.filter(a=>!checked.policy.assignments.some(b=>b.id===a.id)),from=raw.length-gone.length;
+ const lines=raw.map((line,i)=>i>=from&&from>=0?{...line,gone:gone[i-from]}:line);
  const assignmentPermissions=(checked.policy?.assignments||[]).filter(a=>JSON.stringify(a)!==JSON.stringify(view.policy.assignments.find(old=>old.id===a.id))).flatMap(a=>checked.policy.roles.find(r=>r.id===a.roleId)?.permissions||[]);
  const warnings=[...new Set([...(checked.policy?.roles||[]).flatMap(role=>role.permissions.filter(p=>!view.policy.roles.find(r=>r.id===role.id)?.permissions.includes(p))),...assignmentPermissions].filter(p=>management.includes(p)))];
  return html`<div class="hub-role-review" data-role-review>${view.policy.state==="never-enabled"?html`<p class="s-info">${hr("selfLegacy")}</p>`:null}
