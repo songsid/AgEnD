@@ -96,11 +96,11 @@ describe("Settings → Hub: Remove, Pause, Resume, the Settings section, the int
   const PAIRED = { state: "paired", binding: "b1", hub: { hubId: "h", name: "Team", memberOrigin: "https://hub.test", webOrigin: "https://hub.test", fingerprint: { kind: "hub-key", digest: "a".repeat(64) } }, link: "online" };
   const ok = async () => ({ ok: true, value: {} });
   // The Hub as a mutable fake: each write changes what the next read returns.
-  const owner = (hub: { exposure: any; grants: any[]; rooms: any[]; intro?: any; canGrantGroups?: boolean; cursor?: string; more?: any[] }, over: Record<string, unknown> = {}): any => ({
+  const owner = (hub: { exposure: any; grants: any[]; rooms: any[]; intro?: any; canGrantGroups?: boolean; cursor?: string; more?: any[]; pages?: Record<string, any> }, over: Record<string, unknown> = {}): any => ({
     ownerManageV1: true,
     ownerView: vi.fn(async () => ({ ok: true, state: "ready", value: { exposures: [hub.exposure, summary(E2, { displayName: "Bolt" })], canGrantGroups: hub.canGrantGroups === true, ownerName: "Grace" }, groupRealm: "corp" })),
     ownerDetail: vi.fn(async () => ({ ok: true, value: { exposure: hub.exposure, intro: hub.intro === undefined ? { text: "I review code", by: "owner" } : hub.intro, grants: hub.grants, ...(hub.cursor ? { cursor: hub.cursor } : {}) } })),
-    ownerGrants: vi.fn(async () => ({ ok: true, value: { grants: hub.more ?? [] } })), ownerActivity: vi.fn(async () => ({ ok: true, value: { activity: [] } })),
+    ownerGrants: vi.fn(async (_e: string, cursor: string) => ({ ok: true, value: hub.pages ? hub.pages[cursor] : { grants: hub.more ?? [] } })), ownerActivity: vi.fn(async () => ({ ok: true, value: { activity: [] } })),
     ownerRooms: vi.fn(async () => ({ ok: true, value: { rooms: hub.rooms } })),
     ownerSearch: vi.fn(async () => ({ ok: true, value: { ok: true, groups: [{ objectId: GR, cn: "Release managers", dn: "CN=Release managers,OU=Groups,DC=corp" }], truncated: false } })),
     // The real Hub refuses a group's preview while the agent is paused (grant-change-preview.ts).
@@ -435,6 +435,38 @@ describe("Settings → Hub: Remove, Pause, Resume, the Settings section, the int
     fire(atlas().querySelector(".shared-agent-toggle"), "click"); await until(() => detail()?.querySelector(".shared-agent-more"));
     expect(detail().querySelector(".shared-agent-pending-line").textContent).toBe("Extend access for 1\u00a0entry");   // page 1 doesn't settle it
     fire(detail().querySelector(".shared-agent-more"), "click"); await until(() => !detail().querySelector(".shared-agent-more")); await settle(5);
+    expect(detail().querySelector(".shared-agent-pending")).toBeNull();
+  });
+
+  it("pages settle staged extends against the whole list: a middle page keeps one it doesn't name; the last keeps one on page 1", async () => {
+    const who = (id: string, name: string, n: string) => grant(id, { ...PERSON, person: { realm: "corp", objectId: `${n.repeat(8)}-9999-4aaa-8bbb-cccccccccccc` }, name, login: name.toLowerCase() });
+    const A = who("abababab-1111-4222-8333-444444444444", "Ann", "1"), B = who("cdcdcdcd-1111-4222-8333-444444444444", "Bo", "2");
+    const hub = hubOf({ cursor: "c1", pages: { c1: { grants: [A], cursor: "c2" }, c2: { grants: [B] } } }), o = owner(hub);
+    const { atlas, detail, until } = await rig(o);
+    const rows = () => detail().querySelectorAll(".shared-agent-grant");
+    const extend = async (row: any) => { fire(row.querySelector(".shared-agent-extend-toggle"), "click"); await settle(5);
+      fire([...row.querySelectorAll(".shared-agent-extend button")].find((b: any) => b.textContent === "Add"), "click"); await settle(5); };
+    fire(detail().querySelector(".shared-agent-more"), "click"); await until(() => rows().length === 3);
+    fire(detail().querySelector(".shared-agent-more"), "click"); await until(() => rows().length === 4);
+    await extend(rows()[0]);                                                              // Ada, page 1
+    await extend(rows()[3]);                                                              // Bo, the last page
+    fire(atlas().querySelector(".shared-agent-toggle"), "click"); await settle(5);
+    fire(atlas().querySelector(".shared-agent-toggle"), "click"); await until(() => detail()?.querySelector(".shared-agent-more"));
+    const line = () => detail().querySelector(".shared-agent-pending-line")?.textContent;
+    fire(detail().querySelector(".shared-agent-more"), "click"); await until(() => rows().length === 3); await settle(5);
+    expect(line()).toBe("Extend access for 2\u00a0entries");                             // the middle page doesn't name Bo
+    fire(detail().querySelector(".shared-agent-more"), "click"); await until(() => rows().length === 4); await settle(5);
+    expect(line()).toBe("Extend access for 2\u00a0entries");                             // the last page: Ada is on page 1
+  });
+
+  it("a findable pick where the owner's own Hub opt-out keeps it off (shared, not offered): the next read drops it", async () => {
+    const hub = hubOf(), o = owner(hub);
+    const { detail, until } = await rig(o);
+    const sw = () => detail().querySelector(".shared-agent-findable input");
+    sw().checked = true; fire(sw(), "change"); await settle(5);
+    hub.exposure = { ...hub.exposure, findable: { on: false, available: false, revision: 0 } };
+    const usage = detail().querySelector(".shared-agent-usage input"); usage.checked = true; fire(usage, "change");
+    await until(() => o.ownerDetail.mock.calls.length >= 2); await settle(10);
     expect(detail().querySelector(".shared-agent-pending")).toBeNull();
   });
 
