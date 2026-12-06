@@ -23,7 +23,7 @@ import { verifyRecoveryKit } from "./update-recovery/kit.js";
 import { restoreHome } from "./update-restore.js";
 import { cacheRetainedUnavailable, readRetained, type RetainedEntry } from "./update-retained.js";
 import { readManifest } from "./update-snapshot-manifest.js";
-import { walkScope } from "./update-snapshot.js";
+import { SIDECARS, walkScope } from "./update-snapshot.js";
 import { hasHubServerState, isHubServerStatePath } from "./hub/server-state-paths.js";
 import { takeHubOwnerLease } from "./hub/owner-lease.js";
 import { runUpdate, type UpdateDeps, type UpdateResult } from "./update-forward.js";
@@ -129,8 +129,16 @@ export function readGoBackOffer(home: string, now: number = Date.now(), io: Jour
 export function privateSnapshotDb(home: string, snapshotDir: string): { ok: true; path: string | null; cleanup(): void } | { ok: false; reason: string } {
   const manifest = readManifest(snapshotDir);
   if (!manifest) return { ok: false, reason: "the snapshot's manifest can't be read" };
-  const files = manifest.entries.filter(e => e.type === "file" && (e.rel === OUTBOX_DB || e.rel.startsWith(`${OUTBOX_DB}-`)));
-  if (!files.some(e => e.rel === OUTBOX_DB)) return { ok: true, path: null, cleanup: () => {} };
+  // Sentinel (S-252): only a manifest with no outbox entry at all means "the snapshot has none" (null). An outbox entry
+  // that isn't a regular file, or sidecars with no DB beside them, is unverifiable — never read as absence.
+  // Exactly the DB and SQLite's own sidecars (Prism #4875): a neighbour such as delivery-outbox.db-backup/ is not the DB.
+  const files = manifest.entries.filter(e => e.rel === OUTBOX_DB || SIDECARS.some(x => e.rel === `${OUTBOX_DB}${x}`));
+  const odd = files.find(e => e.type !== "file");
+  if (odd) return { ok: false, reason: `the snapshot's ${odd.rel} is a ${odd.type}, not a file` };
+  if (!files.some(e => e.rel === OUTBOX_DB)) {
+    if (files.length) return { ok: false, reason: `the snapshot has ${files.map(e => e.rel).join(", ")} but no ${OUTBOX_DB}` };
+    return { ok: true, path: null, cleanup: () => {} };
+  }
   mkdirSync(journalDir(home), { recursive: true, mode: 0o700 });
   const dir = mkdtempSync(join(journalDir(home), "go-back-check-"));
   const cleanup = () => { rmSync(dir, { recursive: true, force: true }); };
@@ -229,10 +237,18 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
   const steps: Substeps = { done: n => done.has(n), record: n => { done.add(n); } };
   return runUpdate(home, opened.attempt, { target: { name: init.from.name, version: kept.from, integrity: null }, command: ["agend-go-back", committedId] }, {
     ...d,
-    // Blocking 2 (Fable): the guard again, right before anything is restored, against the snapshot just taken of now.
+    // Blocking 2 (Fable): the guard again, right before anything is restored, under the locks and with the fleet stopped.
+    // First against the image the restore actually puts back (`kept.snapshotDir`): the check before the attempt opened
+    // ran while the fleet was still live, so On (or a Stop/Retire) may have landed since (Sentinel, S-252). Then against
+    // the snapshot just taken of now, which recovery would restore.
     beforeInstall: () => {
       const reason = hubGoBackRefusal(home, kept.snapshotDir);
-      return reason ? { ok: false, reason } : goBackAllowed(home, retained, attemptDir(home, goBackId), d.guard);
+      if (reason) return { ok: false, reason };
+      const target = goBackAllowed(home, retained, kept.snapshotDir, d.guard);
+      // Prism #4874: the guard's own false about the retained image is permanent, as before opening: cache it so the
+      // offer stops showing that image. A read or verification failure isn't (not cached; the offer stays).
+      if (!target.ok && target.definitive) cacheRetainedUnavailable(home, committedId, target.reason, io);
+      return target.ok ? goBackAllowed(home, retained, attemptDir(home, goBackId), d.guard) : target;
     },
     install: () => {
       const work = join(attemptDir(home, goBackId), "go-back");

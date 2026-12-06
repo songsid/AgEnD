@@ -137,6 +137,9 @@
 /* The leader (#4863): a role opened under "Who can do what" and its sub-tabs, halfway down the page, with four tab rows
    stacked. While a role's page is open, Permissions' summary steps aside (the back link brings it back). */
 .hub-perm-top:has(+ .hub-admin-col .hub-role-detail) { display:none; }
+.hub-perm-top:has(+ .hub-admin-col .hub-role-page-review) { display:none; }
+.hub-role-page-review { scroll-margin-top:var(--s-4); }
+.hub-role-page-review h2:focus { outline:none; }
 .hub-role-back { margin-bottom:var(--s-2); }
 .hub-role-detail { scroll-margin-top:var(--s-4); }
 .hub-roles .hub-role-titlebar { margin:0 0 var(--s-2); align-items:flex-start; }
@@ -153,10 +156,34 @@
 .hub-mb-table tbody tr:last-child > * { border-bottom:0; }
 /* The same column widths on every role's page, so Type and the rest do not move from role to role. */
 .hub-mb-table { table-layout:fixed; }
-.hub-mb-table thead th:nth-child(1) { width:34%; }
-.hub-mb-table thead th:nth-child(2) { width:16%; }
-.hub-mb-table thead th:nth-child(3) { width:26%; }
-.hub-mb-table thead th:nth-child(4) { width:24%; }
+/* The leader (#4870 captures): Applies to gets the room a scope's name needs. Name takes what is left (30 % without the
+   selection column). */
+.hub-mb-table .hub-mb-c-type { width:14%; }
+.hub-mb-table .hub-mb-c-scope { width:32%; }
+.hub-mb-table .hub-mb-c-ends { width:24%; }
+.hub-mb-table:not(.is-selectable) .hub-mb-c-name { width:30%; }
+/* M-4187 R3 (design §3): a checkbox per row, Select all in the head; a ticked row is tinted. */
+.hub-mb-table .hub-mb-check { width:3rem; padding-inline-end:0; }
+.hub-mb-table tbody tr.is-selected > * { background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }
+.hub-mb-hit { display:inline-flex; align-items:center; gap:var(--s-2); min-width:32px; min-height:32px; cursor:pointer; }
+.hub-mb-hit:has(input:disabled) { cursor:default; }
+/* The box draws its own 2 px outline, so the unticked box keeps 3:1 against the card in dark mode (as the paste list). */
+.hub-mb-hit input[type=checkbox] { appearance:none; -webkit-appearance:none; display:inline-grid; place-content:center; box-sizing:border-box;
+  flex:none; width:18px; height:18px; min-width:0; min-height:0; margin:0; padding:0; border:2px solid var(--text-2); border-radius:4px;
+  background:var(--surface); box-shadow:none; cursor:inherit; }
+.hub-mb-hit input:is(:checked,:indeterminate) { background:var(--accent-fill); border-color:var(--accent-fill); }
+.hub-mb-hit input:checked::after { content:""; width:4px; height:8px; margin-top:-2px; border:solid var(--on-accent); border-width:0 2px 2px 0; transform:rotate(45deg); }
+.hub-mb-hit input:indeterminate::after { content:""; width:8px; height:2px; background:var(--on-accent); }
+.hub-mb-hit input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+/* The leader (#4877): a box nobody here can tick reads as disabled: a grey fill and a light border, not a dimmed live box. */
+.hub-mb-hit input:disabled { background:var(--surface-2); border-color:var(--border); }
+@media (pointer: coarse) { .hub-mb-hit { min-width:var(--tap); min-height:var(--tap); } }
+/* The nested group's way to the allowed list: the page's text link (accent, a full tap height), on its own line under the note. */
+.hub-mb-table th .hub-mb-allowed { align-self:flex-start; font-size:var(--fs-sm); }
+/* The bar: Add while nothing is ticked; the selection's count and actions while anything is. Select all lives here on a phone only. */
+.hub-role-members-bar { align-items:center; flex-wrap:wrap; }
+.hub-mb-all { display:none; }
+.hub-mb-count { font-weight:var(--fw-semibold); }
 .hub-mb-name { font-weight:var(--fw-semibold); }
 .hub-mb-table tbody th small { display:block; margin-top:var(--s-1); font-weight:normal; }
 .hub-mb-empty { color:var(--text-2); }
@@ -164,6 +191,14 @@
 .hub-mb-path { display:block; margin-top:var(--s-1); font-size:var(--fs-xs); overflow-wrap:anywhere; }
 /* The leader (#4870): in the panel a group's path belongs to its chip, tight under it, and is no larger than the chip's label. */
 .hub-role-panel .hub-mb-path { font-size:var(--fs-2xs); }
+/* The review (#4877): a shared name's path sits right under that name, the subject's inside the heading, the scope's under the scope. */
+.hub-role-change h3 .hub-mb-path { font-weight:normal; }
+/* The leader (#4877 phone frames): the label stays put and the scope name with its path wraps as one block beside it, so every
+   line stacks the same way; the label keeps its trailing space (en ": "). */
+.hub-role-gone-scope { display:flex; align-items:baseline; }
+.hub-role-gone-label { flex:none; white-space:pre; }
+.hub-role-gone-name { min-width:0; }
+.hub-role-gone-name .hub-mb-path { overflow-wrap:anywhere; }
 /* A phone: each member is one block, the name first, then each fact under its column's name. */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
  .hub-mb-table, .hub-mb-table tbody, .hub-mb-table tr, .hub-mb-table :is(th,td) { display:block; }
@@ -177,4 +212,26 @@
  /* The value may shrink, so a long AD path wraps inside the block (the leader saw it pass the card's edge). */
  .hub-mb-table tbody td > span { min-width:0; overflow-wrap:anywhere; }
  .hub-mb-table tbody td.hub-mb-empty::before { content:none; }
+ /* The header row is hidden, so Select all sits in the bar; each row's box is a column beside the member's block. */
+ .hub-mb-table thead .hub-mb-hit { visibility:hidden; }
+ .hub-mb-all { display:block; }
+ /* Two rows in both states, so ticking moves nothing: Select all (and the count) above, the actions below. */
+ .hub-role-members-bar:has(.hub-mb-all) { display:grid; grid-template-columns:minmax(0,1fr) auto auto; column-gap:var(--s-3); row-gap:var(--s-2); }
+ /* Select all's box stands in the rows' box column: the card's 1 px border plus the member block's padding. */
+ .hub-role-members-bar .hub-mb-all { grid-area:1 / 1; padding-inline-start:calc(var(--s-4) + 1px); }
+ .hub-role-members-bar .hub-mb-count { grid-area:1 / 2 / 2 / -1; justify-self:end; }
+ .hub-role-members-bar:has(.hub-mb-all) > :is(.btn,.hub-mb-clear) { grid-row:2; }
+ .hub-role-members-bar:has(.hub-mb-all) > .btn-primary { grid-column:1 / -1; justify-self:end; }
+ .hub-mb-table.is-selectable tbody tr:not(:has(.hub-mb-empty)) { display:grid; grid-template-columns:auto minmax(0,1fr); column-gap:var(--s-2); }
+ .hub-mb-table.is-selectable tbody tr > :not(.hub-mb-check) { grid-column:2; }
+ .hub-mb-table tbody td.hub-mb-check { grid-column:1; grid-row:1 / span 4; display:block; margin:0; }
+ /* The vision pass: the ticked member is one tinted block to the card's edge, not a tinted strip per fact. */
+ .hub-mb-table tbody tr.is-selected { background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }
+ .hub-mb-table tbody tr.is-selected > * { background:none; }
+ .hub-mb-table tbody tr:first-child { border-radius:var(--r-md) var(--r-md) 0 0; }
+ .hub-mb-table tbody tr:last-child { border-radius:0 0 var(--r-md) var(--r-md); }
+ .hub-mb-table tbody tr:only-child { border-radius:var(--r-md); }
+ /* The name keeps the box's 44 px line, so a note under it (the first administrator, you) does not pull the box off the name. */
+ .hub-mb-table.is-selectable tbody th { justify-content:flex-start; }
+ .hub-mb-table.is-selectable tbody th > .hub-mb-name { display:flex; flex-wrap:wrap; align-items:center; column-gap:var(--s-1); min-height:var(--tap); }
 }

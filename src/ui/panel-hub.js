@@ -1277,6 +1277,7 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
       ...(typeof ex.linkOf === "function" ? { linkOf: (x) => ex.linkOf(x) } : {}),
       // M-3340: Pin / Unpin where the page keeps pins (a room of a Hub with room-pins-v1: extra.pin), mine only.
       ...(typeof ex.pin === "function" ? { pin: (x) => ex.pin(x), pinned: (x) => ex.pinned?.(x) === true, canPin: (x) => ex.canPin?.(x) !== false } : {}),
+      ...(typeof ex.deleteMessage === "function" ? { deleteMessage: ex.deleteMessage, canDelete: ex.canDelete, deleteLabel: ex.deleteLabel } : {}),
     });
     // M-3311 (2): the Fleet chat's 「引用」 — a passage selected in one message goes into this conversation's composer as a quote
     // at the caret (chat-quote.js; panel-chat.js's own install), through the box's typing path. `extra.quote.field()`: the box.
@@ -1603,7 +1604,9 @@ function HubAdmin({ admin }) {
   const selected = view === "manage" && sectionParam() === "personal-agents" && features ? "features" : ADMIN_TAB_VIEWS[view];
   const current = view === "" ? tabs[0] : tabs.includes(selected) ? selected : tabs[0];
   const bar = html`<${AdminTabs} tabs=${tabs} current=${current} />`;
-  if (current === "overview") return html`${bar}<div class="col hub-owner hub-admin-col hub-admin-ov-col"><${LazyRoomPart} load=${() => import("./hub-admin-overview.js")} name="HubAdminOverview"
+  // M-3887 S2: AgEnD on this Hub — the Hub host's own update, at the top of Overview (a Hub that offers it, a client that can ask).
+  const selfUpdate = s?.features?.includes("hub-self-update-v1") && hubClient()?.hubSelfUpdateV1 === true;
+  if (current === "overview") return html`${bar}<div class="col hub-owner hub-admin-col hub-admin-ov-col">${selfUpdate ? html`<${LazyRoomPart} load=${() => import("./hub-self-update.js")} name="HubSelfUpdateCard" props=${{ client: hubClient() }} />` : null}<${LazyRoomPart} load=${() => import("./hub-admin-overview.js")} name="HubAdminOverview"
     props=${{ client: hubClient(), onOpen: openAdminTab, onGone: () => { setOverviewGone(true); openAdminTab("people"); } }} /></div>`;
   // This Hub: what the Hub is (with its AD connection page), how long a sign-in lasts, and email. ?view=email lands on its card.
   if (current === "this-hub") return html`${bar}${directory && view === "directory" ? html`<${LazyDirectory} session=${s} />` : html`<div class="col hub-owner hub-admin-col"><div class="s-section-layout">

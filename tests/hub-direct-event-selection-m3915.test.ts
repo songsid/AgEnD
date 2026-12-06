@@ -119,3 +119,78 @@ it("M3977 real direct answer retains three stored buttons in the current view an
   const refreshed=await r!.call(w.a,"GET",`/hub/v1/rooms/${w.roomId}/messages`);
   expect(refreshed.json.messages.find((m:any)=>m.id===`${id}:answer`).buttons).toMatchObject({state:"chosen",chosen:1});
 });
+
+it("deleting an answered question erases the answer and its buttons", async () => {
+  const w = await world(true);
+  const id = await w.ask("Question to erase");
+  const buttons: HubAnswerButtons = { id: randomUUID().replaceAll("-", ""), labels: ["Erase this choice"], values: ["choice"] };
+  await w.answer(id, "Answer to erase", buttons);
+  const rig = r!;
+  const messages = `/hub/v1/rooms/${w.roomId}/messages`;
+  const visible = await rig.call(w.a, "GET", messages);
+  expect(visible.json.messages).toContainEqual(expect.objectContaining({ id: id + ":answer", text: "Answer to erase", buttons: expect.objectContaining({ id: buttons.id }) }));
+  const clicked = await rig.call(w.a, "POST", `/hub/v1/rooms/${w.roomId}/buttons`, { setId: buttons.id, index: 0, idempotencyKey: randomUUID() });
+  expect(clicked.status).toBe(200);
+  const selection = clicked.json.receipt.messageId;
+  const refs = rig.db.prepare("SELECT question_ref,answer_ref FROM hub_messages WHERE id=?").get(id) as { question_ref: string; answer_ref: string };
+  const removed = await rig.call(w.a, "DELETE", `${messages}/${id}`);
+  expect(removed.status).toBe(200);
+  expect(removed.json).toMatchObject({ clearedAnswer: true, related: selection });
+  const history = await rig.call(w.a, "GET", messages);
+  expect(history.json.messages).toContainEqual(expect.objectContaining({ id, removed: "author", deletedQuestionAndAnswer: true, text: "" }));
+  expect(history.json.messages).toContainEqual(expect.objectContaining({ id: selection, removed: "with-question", text: "" }));
+  expect(JSON.stringify(history.json)).not.toMatch(/Question to erase|Answer to erase|Erase this choice/);
+  for (const ref of Object.values(refs)) expect(rig.auditStore?.content.get(ref)).toBeUndefined();
+  expect(rig.db.prepare("SELECT 1 FROM hub_answer_buttons WHERE id=?").get(buttons.id)).toBeUndefined();
+});
+
+
+it("keeps an answer that arrived after the asker deleted a running question", async () => {
+  const w = await world(true);
+  const id = await w.ask("Already started");
+  const rig = r!;
+  const permit = await rig.http.receive(rig.frame("authorize.request", {
+    messageId: id, operationId: randomUUID(), exposureRevision: 1, phase: "begin",
+  }, w.link) as never, w.link);
+  expect(permit).toMatchObject({ payload: { ok: true } });
+  const messages = `/hub/v1/rooms/${w.roomId}/messages`;
+  const removed = await rig.call(w.a, "DELETE", `${messages}/${id}`);
+  expect(removed.status).toBe(200);
+  expect(removed.json.clearedAnswer).toBe(false);
+  await w.answer(id, "Late but expected answer");
+  const history = await rig.call(w.a, "GET", messages);
+  expect(history.json.messages).toContainEqual(expect.objectContaining({ id: id + ":answer", text: "Late but expected answer", replyTo: id }));
+  const deletedQuestion = history.json.messages.find((message: {id:string}) => message.id === id);
+  expect(deletedQuestion).toMatchObject({ id, removed: "author", text: "" });
+  expect(deletedQuestion).not.toHaveProperty("deletedQuestionAndAnswer");
+  const repeated = await rig.call(w.a, "DELETE", `${messages}/${id}`);
+  expect(repeated.json.clearedAnswer).toBe(true);
+  const finalHistory = await rig.call(w.a, "GET", messages);
+  expect(finalHistory.json.messages).toContainEqual(expect.objectContaining({ id, removed: "author", deletedQuestionAndAnswer: true }));
+  expect(JSON.stringify(finalHistory.json)).not.toContain("Late but expected answer");
+});
+
+
+it("rolls back direct deletion if its session ends at commit", async () => {
+  const w = await world(true);
+  const id = await w.ask("Must survive");
+  let checks = 0;
+  await expect(w.service.deleteOwnQuestion({ ...w.ctx, isCurrent: () => ++checks < 2 }, w.roomId, id)).rejects.toMatchObject({ code: "revoked" });
+  const page = await r!.call(w.a, "GET", `/hub/v1/rooms/${w.roomId}/messages`);
+  expect(page.json.messages).toContainEqual(expect.objectContaining({ id, text: "Must survive" }));
+  expect(r!.db.prepare("SELECT 1 FROM hub_audit WHERE action='question.deleted'").get()).toBeUndefined();
+});
+
+it("acknowledges a delayed member receipt without reviving a withdrawn question", async () => {
+  const w = await world(true);
+  const rig = r!;
+  const id = await w.ask("Withdraw this");
+  const messages = `/hub/v1/rooms/${w.roomId}/messages`;
+  const { content_digest } = rig.db.prepare("SELECT content_digest FROM hub_messages WHERE id=?").get(id) as { content_digest: string };
+  expect((await rig.call(w.a, "DELETE", `${messages}/${id}`)).status).toBe(200);
+  const receipt = { messageId: id, contentDigest: content_digest, stage: "delivered", sequence: 1, at: Date.now() };
+  await expect(rig.http.receive(rig.frame("receipt", receipt, w.link) as never, w.link))
+    .resolves.toMatchObject({ type: "receipt", payload: receipt });
+  expect(rig.db.prepare("SELECT stage,reason_code FROM hub_messages WHERE id=?").get(id))
+    .toEqual({ stage: "cancelled", reason_code: "author-deleted" });
+});

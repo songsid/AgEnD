@@ -210,7 +210,7 @@ describe("M-3770 2.5: Go back, end to end on a scratch world", () => {
     expect(offer.eligible.map(e => [e.attemptId, e.from, e.version])).toEqual([[ID, "2.4.0", "2.4.1"]]);
     expect(offer.latestDeadline).toBe(offer.eligible[0]!.expiresAt);
     const before = treeHash(attemptDir(w.home, ID)), preBefore = treeHash(join(w.o.prefix, ".agend-rollback", `attempt-${ID}`));
-    const { guard, calls } = guardOf([true, true]);
+    const { guard, calls } = guardOf([true, true, true]);
     const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard });
     expect(r.ok, r.ok ? "" : r.reason).toBe(true);
     expect(endState(w)).toEqual({ ...ROLLED_BACK });                                                 // 2.4.0's home, package and unit; route off
@@ -224,16 +224,18 @@ describe("M-3770 2.5: Go back, end to end on a scratch world", () => {
     const kept = readRetained(w.home);
     expect(kept.ok && kept.entries.map(e => [e.attemptId, e.used?.by ?? null])).toEqual([[ID, GB]]);
     expect(readGoBackOffer(w.home).eligible).toEqual([]);
-    // The guard: asked twice, each with a private verified copy (0700, on the home's volume) that is gone afterwards.
+    // The guard: asked three times, each with a private verified copy (0700, on the home's volume) that is gone afterwards.
     expect(calls.map(c => [c.liveDb, c.attemptId, c.committedAt, c.existed, c.dirMode])).toEqual([
+      [join(w.home, "delivery-outbox.db"), ID, offer.eligible[0]!.committedAt, true, 0o700],
       [join(w.home, "delivery-outbox.db"), ID, offer.eligible[0]!.committedAt, true, 0o700],
       [join(w.home, "delivery-outbox.db"), ID, offer.eligible[0]!.committedAt, true, 0o700],
     ]);
     for (const c of calls) { expect(c.snapshotDb!.startsWith(journalDir(w.home))).toBe(true); expect(existsSync(join(c.snapshotDb!, ".."))).toBe(false); }
-    const committedDb = readFileSync(join(attemptDir(w.home, ID), "snapshot", "delivery-outbox.db"));
-    expect(calls[0]!.sha).toBe(createHash("sha256").update(committedDb).digest("hex"));            // first: the committed snapshot's
+    const committedSha = createHash("sha256").update(readFileSync(join(attemptDir(w.home, ID), "snapshot", "delivery-outbox.db"))).digest("hex");
+    expect(calls[0]!.sha).toBe(committedSha);                                                      // first: the committed snapshot's, before opening
+    expect(calls[1]!.sha).toBe(committedSha);                                                      // then, stopped: the image the restore puts back
     const goBackDb = readFileSync(join(attemptDir(w.home, GB), "snapshot", "delivery-outbox.db"));
-    expect(calls[1]!.sha).toBe(createHash("sha256").update(goBackDb).digest("hex"));               // then: the fresh snapshot of now
+    expect(calls[2]!.sha).toBe(createHash("sha256").update(goBackDb).digest("hex"));               // last: the fresh snapshot of now
   });
 
   it("the guard refuses before the attempt opens: nothing opened, nothing changed, the reason cached", () => {
@@ -264,9 +266,9 @@ describe("M-3770 2.5: Go back, end to end on a scratch world", () => {
     expect(readCurrent(w.home).state).toBe("none");
   });
 
-  it("the guard refuses at snapshotted → installing (On changed meanwhile): rolled back to now, the entry still offered", () => {
+  it("the guard refuses the fresh snapshot of now at snapshotted → installing: rolled back to now, the entry still offered", () => {
     const w = committed();
-    const { guard } = guardOf([true, false]);
+    const { guard } = guardOf([true, true, false]);                                                // the retained image passes; the fresh one doesn't
     const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard });
     expect(r).toMatchObject({ ok: false, outcome: "rolled-back" });
     expect(readFileSync(join(w.home, "fleet.yaml"), "utf8")).toBe("version: new\nedited: later\n");
@@ -275,6 +277,40 @@ describe("M-3770 2.5: Go back, end to end on a scratch world", () => {
     expect(JSON.parse(readFileSync(join(w.o.packagePath, "package.json"), "utf8")).version).toBe("2.4.1");
     expect(readCurrent(w.home).state).toBe("none");
     expect(readGoBackOffer(w.home).eligible.map(e => e.attemptId)).toEqual([ID]);                   // not used
+  });
+
+  it("S-252 (Sentinel): On lands after the first check — the restore's own image is checked again before restoring, and refused", () => {
+    const w = committed();
+    const retainedSha = createHash("sha256").update(readFileSync(join(attemptDir(w.home, ID), "snapshot", "delivery-outbox.db"))).digest("hex");
+    // On is activated right after the first check, while the fleet still runs (a row lands in the live DB). The guard
+    // answers as S-230 does: a snapshot older than the activation (the retained image) no longer matches; the fresh
+    // snapshot of now, taken after it, still equals the live DB.
+    const { guard: base, calls } = guardOf([]);
+    const guard: GoBackGuard = (...a) => {
+      base(...a);
+      if (calls.length === 1) { const db = new Database(join(w.home, "delivery-outbox.db")); db.exec("INSERT INTO marker VALUES ('On activated')"); db.close(); return true; }
+      return calls.at(-1)!.sha !== retainedSha;
+    };
+    const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard });
+    expect(r).toMatchObject({ ok: false, outcome: "rolled-back" });
+    expect(calls.map(c => c.sha === retainedSha)).toEqual([true, true]);                          // before opening, then the restore's own image
+    expect(readFileSync(join(w.home, "fleet.yaml"), "utf8")).toBe("version: new\nedited: later\n");
+    expect(existsSync(join(w.home, "after-commit.json"))).toBe(true);
+    expect(JSON.parse(readFileSync(join(w.o.packagePath, "package.json"), "utf8")).version).toBe("2.4.1");
+    // Prism #4874: the guard's own false about that image is permanent — cached, the offer no longer shows it.
+    const offer = readGoBackOffer(w.home);
+    expect(offer.eligible).toEqual([]);
+    expect(offer.unavailable).toEqual([{ attemptId: ID, reason: expect.stringMatching(/a contact-approval change after this update .* ended its Go back/) }]);
+  });
+
+  it("S-252 (Prism #4874): the restore's own image can't be read at the recheck — rolled back, nothing cached, the entry still offered", () => {
+    const w = committed();
+    const { guard: base, calls } = guardOf([]);
+    const guard: GoBackGuard = (...a) => { base(...a); if (calls.length === 2) throw new Error("database is locked"); return true; };
+    const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard });
+    expect(r).toMatchObject({ ok: false, outcome: "rolled-back" });
+    expect(calls).toHaveLength(2);
+    expect(readGoBackOffer(w.home).eligible.map(e => e.attemptId)).toEqual([ID]);
   });
 
   it("the offer refuses: expired, an old-protocol from-version, a missing snapshot, a used entry", () => {

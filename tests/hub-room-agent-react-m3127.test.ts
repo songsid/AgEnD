@@ -95,6 +95,7 @@ describe("A. the Hub takes an agent's reaction (room.react)", () => {
     expect(r!.db.prepare("SELECT state,reason_code,answer_id FROM hub_room_deliveries WHERE id=?").get(delivery.id)).toEqual({state:"answered",reason_code:"acknowledged-by-reaction",answer_id:null});
     const messages=(await r!.call(w.a,"GET",`/hub/v1/rooms/${w.id}/messages`)).json.messages;
     expect(messages.find((m:any)=>m.id===delivery.reply_id)).toMatchObject({stage:"answered",acknowledgedByReaction:true});
+    expect((await r!.call(w.a, "GET", `/hub/v1/rooms/${w.id}`)).json.room).not.toHaveProperty("lastRemoved");
     expect((r!.db.prepare("SELECT COUNT(*) n FROM hub_room_posts").get() as any).n).toBe(count);
     expect(await w.react("👍", {acknowledge:true})).toMatchObject({payload:{ok:true,acknowledged:true}});
     expect((await w.question()).ask.answered).toBe(1);

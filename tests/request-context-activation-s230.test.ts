@@ -78,6 +78,20 @@ it("a backwards clock cannot permit an unlisted pre-activation snapshot", () => 
   expect(requestContextGoBackAllowed(r.db, "20261126T010206Z-deadbeef", 3000)).toBe(false);
 });
 
+it("a live store without activation history only accepts a snapshot with empty history", () => {
+  const r = rig(), live = snapshot(r.db);
+  expect(requestContextGoBackAllowed(live, r.id, 1000)).toBe(true);
+  expect(requestContextGoBackAllowed(live, r.id, 1000, snapshot(r.db))).toBe(true);
+  commitRequestContextActivation(r.db, { ...r.value, invalidates: [], offeredLatestDeadline: null }, r.lease, () => true);
+  expect(requestContextGoBackAllowed(live, r.id, 1000, snapshot(r.db))).toBe(false);
+});
+
+it("a live store without activation history refuses malformed snapshot activation history", () => {
+  const r = rig(), live = snapshot(r.db);
+  r.db.exec("CREATE TABLE request_context_compatibility(singleton INTEGER PRIMARY KEY, required_dispatch_version INTEGER)");
+  expect(() => requestContextGoBackAllowed(live, r.id, 1000, snapshot(r.db))).toThrow(/Activation history unavailable/);
+});
+
 it("post-activation snapshots remain safe across clock shifts; missing or altered history is refused", () => {
   const r = rig(); commitRequestContextActivation(r.db, r.value, r.lease, () => true);
   const good = snapshot(r.db), writable = snapshot(r.db, false), id = "20261126T010207Z-deadbeef";
@@ -120,6 +134,12 @@ function stopImage(db:Database.Database):RequestContextResolution {
  db.prepare("INSERT INTO request_context_drain_v1(root_id,epoch,owner) VALUES (?,?,?)").run(value.rootId,value.fenceEpoch,value.owner);
  db.transaction(()=>writeRequestContextResolution(db,value))();return value;
 }
+it("a live store without activation history refuses a snapshot with resolution state but no activation", () => {
+  const r = rig(), live = snapshot(r.db);
+  stopImage(r.db);
+  expect(() => requestContextGoBackAllowed(live, r.id, 1000, snapshot(r.db))).toThrow(/Resolution without activation history/);
+});
+
 it("M-3896 Go back preserves the permanent guard and exact stop history in both directions",()=>{
  const r=rig();commitRequestContextActivation(r.db,r.value,r.lease,()=>true);
  const id="20261126T010205Z-deadbeef",before=snapshot(r.db),first=stopImage(r.db),one=snapshot(r.db);

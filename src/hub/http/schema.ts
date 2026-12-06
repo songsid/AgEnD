@@ -224,4 +224,7 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
       PRIMARY KEY (fleet_id, operation_id));
       CREATE INDEX hub_owner_operations_at ON hub_owner_operations(at);`);
   } }),
+  Object.freeze({ component: "s3-message-deletion", version: 1, up(db: Database.Database) {
+    db.exec("ALTER TABLE hub_room_posts ADD COLUMN deleted_at INTEGER; ALTER TABLE hub_messages ADD COLUMN deleted_at INTEGER; ALTER TABLE hub_messages ADD COLUMN deleted_answer INTEGER NOT NULL DEFAULT 0; ALTER TABLE hub_room_deliveries ADD COLUMN payload_redacted INTEGER NOT NULL DEFAULT 0;");
+  } }),
 ]);

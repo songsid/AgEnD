@@ -307,7 +307,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     if (r.status === 401 && mine === generation) { retireReads(); csrf = null; codeNotices = false; roomsLive = false; teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
     if (!r.ok) return { ok: false, status: r.status, code: (json && typeof json.code === "string" && json.code) || "failed", retryAfter: Number(r.headers.get("Retry-After")) || 0,
       ...(method === "POST" && path === "/hub/v1/admin/enrolment-codes" && r.status === 429 && json?.code === "backpressure"
-        && ["live-code-limit", "hourly-code-limit"].includes(json.reason) ? { reason: json.reason } : {}), ...roomRefusal(json) };
+        && ["live-code-limit", "hourly-code-limit"].includes(json.reason) ? { reason: json.reason } : {}), ...roomRefusal(json), ...hubUpdateRefusal(method, path, json) };
     return { ok: true, ...(json && typeof json === "object" ? json : {}) };
   }
   const id = (v) => encodeURIComponent(String(v));
@@ -318,6 +318,10 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
   };
   // Track U2: a refused room write says what the person is told — 409 people-limit the room's would-be head count (the
   // deduplicated union, the creator and current members included) and the limit; 503 group-unavailable which group.
+  // M-3887 S2 (Fable #4867 F1): a refused hub-update answer keeps the card's reason and pre-flight, so the page can say which.
+  const hubUpdateRefusal = (method, path, json) => method !== "POST" || path !== "/hub/v1/admin/hub-update/answer" || !json || typeof json !== "object" ? {}
+    : { ...(["pinned", "nothing_offered", "not_installable"].includes(json.error) ? { error: json.error } : {}),
+      ...(json.code === "preflight" && json.preflight && typeof json.preflight === "object" ? { preflight: json.preflight } : {}) };
   const roomRefusal = (json) => json?.code === "people-limit" && Number.isSafeInteger(json.people)
     ? { people: json.people, limit: Number.isSafeInteger(json.limit) ? json.limit : 100 }
     : json?.code === "group-unavailable" && typeof json.group === "string" ? { group: json.group }
@@ -544,6 +548,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     /** M-3533 R1: a group room's office, as a share link's /state reads (409 office-off while a manager has it off). */
     roomOfficeState(roomId) { return call("GET", `/hub/v1/rooms/${id(roomId)}/office/state`); },
     /** M-3340: pin (`on`) or unpin a group-room message for me only → { pins }. Past 50: the Hub refuses (pins-full). */
+    deleteRoomMessage(roomId, messageId) { return call("DELETE", `/hub/v1/rooms/${id(roomId)}/messages/${id(messageId)}`); },
     pinRoomMessage(roomId, messageId, on) { return call(on ? "PUT" : "DELETE", `/hub/v1/rooms/${id(roomId)}/pins/${id(messageId)}`); },
     /** Read through `upTo` (an open room's newest message); without it (M-4116: Mark as read), the whole room. */
     markRoomRead(roomId, upTo) { return call("POST", `/hub/v1/rooms/${id(roomId)}/read`, upTo === undefined ? {} : { upTo }); },
@@ -729,6 +734,12 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     commitHubName(ref) { return call("POST", "/hub/v1/admin/hub/name/commit", { ref }); },
     /** This client has the This Hub calls (a cached older client does not: the card is then left out). */
     thisHubV1: true,
+    // M-3887 S2: AgEnD on this Hub — the Hub host's own update card (read, check, answer; only the configured administrator presses).
+    hubUpdate() { return call("GET", "/hub/v1/admin/hub-update"); },
+    checkHubUpdate() { return call("POST", "/hub/v1/admin/hub-update/check", {}); },
+    answerHubUpdate(body) { return call("POST", "/hub/v1/admin/hub-update/answer", body); },
+    /** This client has the hub-update calls (an older cached client does not: the card is then left out). */
+    hubSelfUpdateV1: true,
     /** Paired with directory-editor-v1 and the current read DTO; cached clients cannot offer the editor. */
     directoryEditorV1: true,
     directorySettings(signal) { return call("GET", "/hub/v1/admin/hub/directory", undefined, signal); },
@@ -764,6 +775,14 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
     return r.ok && r.body && Array.isArray(r.body.exposures) ? r.body.exposures : r.status === 404 ? null : [];
   };
   const fail = (r) => ({ ok: false, error: r.status === 404 ? "unavailable" : (r.body && typeof r.body.error === "string" ? r.body.error : "unsaved") });
+  const owner = async (path) => {
+    try {
+      const r = await confirm.api(path);
+      if (r.ok && r.body && r.body.ok === true) return r.body;
+      // 404: this host has no owner routes, or no member is composed (the route's own `unavailable` 404).
+      return { ok: false, error: r.status === 404 ? "absent" : r.body && typeof r.body.error === "string" ? r.body.error : "unavailable" };
+    } catch { return { ok: false, error: "unavailable" }; }
+  };
   // Pairing (S3c PR B): GET the projection; connect / confirm / disconnect go through the Settings confirmation (a 202:
   // "sent for confirmation", followed in the background; the poll shows the result); cancel at once.
   const pairingNow = async () => {
@@ -844,6 +863,15 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
       return r.ok && r.body && typeof r.body === "object" ? { ok: true, ...r.body } : { ok: false, status: r.status };
     },
     async exposures() { const rows = await listed(); return rows || []; },
+    // M-4183 S-323: the owner's reads over owner-manage-v1 (the slice-2 routes, local admin only). Each answer is the
+    // route's own: { ok: true, value } (the list adds `state`), or { ok: false, error } with the Hub's or the route's code;
+    // a host without the routes (404) is "absent" and the page keeps today's section.
+    ownerManageV1: true,
+    ownerView(cursor) { return owner(`/api/hub/member/agents${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`); },
+    ownerDetail(exposureId) { return owner(`/api/hub/member/agents/${encodeURIComponent(exposureId)}`); },
+    ownerGrants(exposureId, cursor) { return owner(`/api/hub/member/agents/${encodeURIComponent(exposureId)}/grants${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`); },
+    ownerActivity(exposureId) { return owner(`/api/hub/member/agents/${encodeURIComponent(exposureId)}/activity`); },
+    ownerRooms(exposureId, cursor) { return owner(`/api/hub/member/agents/${encodeURIComponent(exposureId)}/rooms${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`); },
     async acknowledgeSharingPolicyNotice() {
       const r = await confirm.api("/api/hub/member/sharing-policy-notice", { method: "POST", body: "{}" });
       return r.ok && r.body?.ok === true;

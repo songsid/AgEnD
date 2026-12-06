@@ -45,6 +45,8 @@ const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
 interface RoomRow { id: string; asker: string; exposure_id: string; owner_at_creation: string; grant_id: string; state: HubRoom["state"]; created_at: number }
 /** A room as the conversation list shows it (#3226 B). */
 export interface HubRoomListItem extends HubRoom {
+  canDeleteOwn?: boolean;
+  lastRemoved?: "author" | "retention";
   agentKind?: "personal"; answerOnly?:true; exposureName: string; exposureState: HubExposure["state"]; ownerName: string;
   directMessagesMuted?:boolean; closureReason?: "owner-stopped-sharing";
   grantExpiresAt: number; lastAt: number; waiting: boolean; features: readonly string[];
@@ -75,7 +77,7 @@ export interface HubFileView { id: string; name: string; size: number; mime: str
 const fileView = (roomId: string, r: HubAttachmentRef): HubFileView => ({ id: r.id, name: r.name, size: r.size, mime: r.mime, url: `/hub/v1/rooms/${roomId}/files/${r.id}` });
 export interface HubRoomEntryView extends HubRoomEntry {
   /** M-3596: an open question's progress — when it was handed to the agent, else how many open questions to it came first. */
-  reopened?:true; ownPost?:true; startedAt?: number; ahead?: number; idempotencyKey?: string; via?:{id:string;name:string}; buttons?: import("../reply-buttons-controller.js").ReplyButtonsView; pollResult?: true; expired?: boolean; questionFiles?: HubFileView[]; answerFiles?: HubFileView[] }
+  reopened?:true; ownPost?:true; startedAt?: number; ahead?: number; idempotencyKey?: string; via?:{id:string;name:string}; buttons?: import("../reply-buttons-controller.js").ReplyButtonsView; pollResult?: true; expired?: boolean; questionRemoved?: "author" | "retention" | "with-question"; answerRemoved?: "retention" | "with-question"; deletedQuestionAndAnswer?: true; retentionDays?: number; questionFiles?: HubFileView[]; answerFiles?: HubFileView[] }
 /** Internal event selection, never a browser-supplied history option. Authority and projection remain shared. */
 type RoomPageSelection = { before: string | null; limit: number; messageId?: string };
 const FILES = "attachments-v1";
@@ -125,11 +127,25 @@ export class HubRoomsService {
   }
 
   private roomListItem(r:RoomViewRow,features:readonly string[]):HubRoomListItem {
-    const item=roomListItem(r,features);
-    return this.core.atomic(db=>{if(!directPostsAvailable(db))return item;
-      const last=db.prepare("SELECT MAX(created_at) AS at FROM hub_direct_posts WHERE room_id=?").get(r.id) as {at:number|null};
-      const mute=db.prepare("SELECT muted FROM hub_direct_mutes WHERE room_id=?").get(r.id) as {muted:number}|undefined;
-      return {...item,lastAt:Math.max(item.lastAt,last.at??0),directMessagesMuted:!!mute?.muted};});
+    const item = { ...roomListItem(r,features), canDeleteOwn: this.core.deps.content.removeMessage !== undefined };
+    return this.core.atomic(db => {
+      const own = directPostsAvailable(db);
+      const lastPost = own ? db.prepare("SELECT created_at,content_ref FROM hub_direct_posts WHERE room_id=? ORDER BY sequence DESC LIMIT 1")
+        .get(r.id) as { created_at:number; content_ref:string } | undefined : undefined;
+      const mute = own ? db.prepare("SELECT muted FROM hub_direct_mutes WHERE room_id=?").get(r.id) as { muted:number } | undefined : undefined;
+      let lastRemoved: HubRoomListItem["lastRemoved"];
+      if (r.state === "active" && item.canDeleteOwn) {
+        const message = db.prepare("SELECT deleted_at,question_ref,answer_ref FROM hub_messages WHERE room_id=? ORDER BY sequence DESC LIMIT 1")
+          .get(r.id) as Pick<MessageRow, "deleted_at" | "question_ref" | "answer_ref"> | undefined;
+        if (lastPost && lastPost.created_at >= item.lastAt) {
+          if (this.core.deps.content.get(lastPost.content_ref) === undefined) lastRemoved = "retention";
+        } else if (message) {
+          if (message.deleted_at != null && (!message.answer_ref || !this.core.deps.content.get(message.answer_ref))) lastRemoved = "author";
+          else if (this.core.deps.content.get(message.answer_ref ?? message.question_ref) === undefined) lastRemoved = "retention";
+        }
+      }
+      return { ...item, ...(lastRemoved ? { lastRemoved } : {}), ...(own ? { lastAt: Math.max(item.lastAt,lastPost?.created_at ?? 0), directMessagesMuted: !!mute?.muted } : {}) };
+    });
   }
   private store(): HubAttachmentStore { const s = this.core.deps.attachments; if (!s) throw new HubProtocolError("incompatible"); return s; }
   /** The optional features of a fleet's current link (empty while it has none: nothing new is offered or sent). */
@@ -455,6 +471,48 @@ export class HubRoomsService {
     };
   }
 
+  async deleteOwnQuestion(ctx: HubRequestContext, roomId: string, messageId: string): Promise<{ ok: true; related?: string; clearedAnswer: boolean }> {
+    if (ctx.application) throw new HubProtocolError("denied");
+    const asker = await ctx.requirePerson(), me = personKeyString(asker);
+    return this.core.atomic((db, tx) => {
+      const msg = readMessage(db, messageId);
+      if (!msg || msg.room_id !== roomId || msg.asker !== me) throw new HubProtocolError("not-found");
+      const content = this.core.deps.content;
+      if (msg.deleted_at != null && (msg.deleted_answer === 1 || msg.answer_ref === null)) {
+        return { ok: true, clearedAnswer: msg.deleted_answer === 1 };
+      }
+      if (!content.removeMessage) throw new HubProtocolError("unavailable");
+      const now = this.core.now();
+      const clearedAnswer = msg.answer_ref !== null;
+      db.prepare("UPDATE hub_messages SET deleted_at=COALESCE(deleted_at,?),deleted_answer=? WHERE id=?").run(now, Number(clearedAnswer), messageId);
+      db.prepare(`UPDATE hub_messages SET stage='cancelled',reason_code='author-deleted',stage_at=?
+        WHERE id=? AND stage IN ('queued','delivered')
+          AND NOT EXISTS (SELECT 1 FROM hub_leases WHERE message_id=hub_messages.id AND phase='begin')
+          AND NOT EXISTS (SELECT 1 FROM hub_personal_jobs WHERE direct_message_id=hub_messages.id AND state='working')`).run(now, messageId);
+      const buttons = db.prepare("SELECT id,ballot_ref,result_key FROM hub_answer_buttons WHERE message_id=?").get(messageId) as
+        { id: string; ballot_ref: string | null; result_key: string } | undefined;
+      let related: string | undefined;
+      if (buttons) {
+        db.prepare("DELETE FROM hub_button_operations WHERE set_id=?").run(buttons.id);
+        db.prepare("DELETE FROM hub_answer_buttons WHERE id=?").run(buttons.id);
+        const result = db.prepare("SELECT * FROM hub_messages WHERE room_id=? AND idempotency_key=?").get(roomId, buttons.result_key) as MessageRow | undefined;
+        if (result && result.id !== messageId && result.asker === me) {
+          db.prepare(`UPDATE hub_messages SET deleted_at=?, stage='cancelled', stage_at=?,
+            reason_code='author-deleted-derived' WHERE id=?`).run(now, now, result.id);
+          content.removeMessage(tx, result.id, [result.question_ref, ...(result.answer_ref ? [result.answer_ref] : [])]);
+          this.core.deps.attachments?.removeMessage(db, roomId, result.id);
+          related = result.id;
+        }
+      }
+      const refs = [msg.question_ref, msg.answer_ref, buttons?.ballot_ref].filter((ref): ref is string => !!ref);
+      content.removeMessage(tx, messageId, refs);
+      this.core.deps.attachments?.removeMessage(db, roomId, messageId);
+      this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: asker },
+        action: "question.deleted", result: "completed", reasonCode: "author", roomId, messageId });
+      return { ok: true, clearedAnswer, ...(related ? { related } : {}) };
+    }, { assertCurrent() { if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } });
+  }
+
   /** The room's entries after `after`, for its asker only — both people and the grant re-checked; paced per session. */
   async read(ctx: HubRequestContext, roomId: string, after: number, sessionKey: string): Promise<readonly HubRoomEntryView[]> {
     return (await this.readPage(ctx, roomId, after, sessionKey)).entries;
@@ -490,6 +548,7 @@ export class HubRoomsService {
     if (!ownerId || !(await this.core.eligible(personFromString(ownerId)))) throw new HubProtocolError("revoked");
     await ctx.current();
     const permit = await this.core.exposureGrant(room.exposure_id, room.grant_id, asker, this.core.groupContext(ctx));
+    const view = await this.view(ctx, roomId);
     let ownRows:DirectPostRow[]=[];
     let reopens: { id: string; sequence: number; at: number }[] = [];
     let selectedCount=0;
@@ -547,8 +606,13 @@ export class HubRoomsService {
         : { ahead: (ahead.get(m.exposure_id, m.id, m.created_at) as { n: number }).n }]));
     }) : new Map<string, { startedAt: number } | { ahead: number }>();
     const entries:HubRoomEntryView[] = rows.map((m) => {
-      const q = this.core.deps.content.get(m.question_ref), a = m.answer_ref ? this.core.deps.content.get(m.answer_ref) : undefined;
-      const expired = q === undefined || (m.answer_ref !== null && a === undefined);
+      const derived = m.deleted_at != null && m.reason_code === "author-deleted-derived";
+      const q = m.deleted_at == null ? this.core.deps.content.get(m.question_ref) : undefined;
+      const a = m.answer_ref && !derived ? this.core.deps.content.get(m.answer_ref) : undefined;
+      const questionRemoved = derived ? "with-question" as const : m.deleted_at != null ? "author" as const : q === undefined ? "retention" as const : undefined;
+      const answerRemoved = m.deleted_at != null && a === undefined ? "with-question" as const
+        : m.answer_ref !== null && a === undefined ? "retention" as const : undefined;
+      const expired = questionRemoved === "retention" || answerRemoved === "retention";
       // #3226 B: when it was asked (the chat's time on the question), beside the receipt's stage time; D: the files, as B maps them.
       const f = files?.get(m.id), qf = f?.question.map(r => fileView(roomId, r)) ?? [], af = f?.answer.map(r => fileView(roomId, r)) ?? [];
       return { messageId: m.id, sequence: m.sequence, receipt: m.grant_id !== room.grant_id && !m.answer_id && (["queued","consumed","delivered"].includes(m.stage) || ["revoked","owner-stopped-sharing","stale"].includes(m.reason_code ?? ""))
@@ -556,19 +620,20 @@ export class HubRoomsService {
           ? { ...receiptOf(m), stage: "failed" as const, reasonCode: expiredSharingWait(m.reason_code)! } : receiptOf(m), askedAt: m.created_at, idempotencyKey: m.idempotency_key,...(appOrigins.has(m.id)?{via:appOrigins.get(m.id)!}:{}), ...(views.get(m.id) ? { buttons: views.get(m.id) } : {}),
         // Explicit blank also replaces the old prompt in a cached tab's merged entry; old renderers show no text.
         ...(pollResults.has(m.id) ? { pollResult: true as const, question: "" } : q?.question !== undefined ? { question: q.question } : {}),
-        ...(a?.answer !== undefined ? { answer: a.answer } : {}), ...(expired ? { expired: true } : {}),
+        ...(a?.answer !== undefined ? { answer: a.answer } : {}), ...(expired ? { expired: true, retentionDays: this.core.deps.contentRetentionDays?.() } : {}),
+        ...(questionRemoved ? { questionRemoved } : {}), ...(answerRemoved ? { answerRemoved } : {}),
+        ...(questionRemoved === "author" && m.deleted_answer === 1 ? { deletedQuestionAndAnswer: true as const } : {}),
         ...(qf.length ? { questionFiles: qf } : {}), ...(af.length ? { answerFiles: af } : {}), ...(progress.get(m.id) ?? {}) };
     });
     for(const post of ownRows){
       const answer=this.core.deps.content.get(post.content_ref)?.answer;
       const refs=this.core.deps.attachments?this.core.atomic(db=>this.core.deps.attachments!.forMessage(db,post.id,"answer")):[];
-      entries.push({ownPost:true,messageId:post.id,sequence:post.sequence,askedAt:post.created_at,receipt:{messageId:post.id,contentDigest:post.digest,stage:"answered",sequence:0,at:post.created_at},...(answer===undefined?{expired:true}:{answer}),...(refs.length?{answerFiles:refs.map(f=>fileView(roomId,f))}:{})});
+      entries.push({ownPost:true,messageId:post.id,sequence:post.sequence,askedAt:post.created_at,receipt:{messageId:post.id,contentDigest:post.digest,stage:"answered",sequence:0,at:post.created_at},...(answer===undefined?{expired:true,answerRemoved:"retention" as const,retentionDays:this.core.deps.contentRetentionDays?.()}:{answer}),...(refs.length?{answerFiles:refs.map(f=>fileView(roomId,f))}:{})});
     }
     for (const event of reopens) entries.push({ reopened:true, messageId:event.id, sequence:event.sequence,
       receipt:{messageId:event.id,contentDigest:sha("direct-reopened"),stage:"answered",sequence:0,at:event.at} });
     entries.sort((a,b)=>a.sequence-b.sequence);
-    const view = await this.view(ctx, roomId);
-    // Content and the awaited room projection can cross a grant deadline. Check only after both settle.
+    // Recheck the room and grant after the final await and the message reads.
     this.core.atomic(db => { this.askerRoom(db, roomId, asker, this.core.now(), "read-own-room", permit.grant); }, permit);
     if (ctx.isCurrent && !ctx.isCurrent()) throw new HubProtocolError("revoked");
     return { entries, room: view, grantProof: permit.grant, ...(page ? { more } : {}) };
@@ -695,7 +760,7 @@ export class HubRoomsService {
       if (POSITIVE.includes(msg.stage) && next !== 0 && next < known) throw new HubProtocolError("stale");   // never downgrade evidence
       db.prepare("INSERT INTO hub_receipts(fleet_id, sequence, message_id, content_digest, stage, at, member_delivery_id, reason_code) VALUES(?,?,?,?,?,?,?,?)")
         .run(link.fleetId, r.sequence, r.messageId, r.contentDigest, r.stage, r.at, r.memberDeliveryId ?? null, r.reasonCode ?? null);
-      const stopped = msg.stage === "cancelled" && (msg.reason_code === "owner-stopped-sharing" || msg.reason_code === "share-needs-reshare" || msg.reason_code === "owner-declined");
+      const stopped = msg.stage === "cancelled" && (msg.reason_code === "owner-stopped-sharing" || msg.reason_code === "share-needs-reshare" || msg.reason_code === "owner-declined" || msg.reason_code === "author-deleted" || msg.reason_code === "author-deleted-derived");
       const policyExpired = r.stage === "failed" && (msg.reason_code === "sharing-policy-expired"
         || msg.reason_code === "sharing-policy-wait" && now >= msg.expires_at);
       const stage = stopped ? msg.stage : msg.stage === "answered" && r.stage !== "answered" && !TERMINAL.has(r.stage) ? msg.stage : r.stage;

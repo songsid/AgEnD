@@ -29,6 +29,8 @@ export interface HubSelfUpdateState {
   card: unknown;
   /** No agents on this host: Update when idle starts at once, so the page calls it "Update now". */
   hubOnly?: boolean;
+  /** The host's "Don't update during" windows (updates.pause), shown read-only: they are set in the host's own Settings. */
+  pause?: ReadonlyArray<{ days: readonly number[]; from: string; to: string }>;
 }
 
 /** What the fleet process gives the Hub: its own update host (web-update.ts WebUpdateHost), narrowed. */
@@ -115,7 +117,8 @@ export async function handleHubSelfUpdateHttp(host: HubSelfUpdateHost | undefine
   const view = (canPress: boolean) => {
     const st = host.state();
     return { ok: true, canPress, current: st.current, offer: st.offer, recommended: q.recommended?.() ?? null, checkedAt: st.checkedAt,
-      checkFailed: st.checkFailed, preflight: st.preflight ?? null, progress: st.progress ?? null, card: st.card ?? null, hubOnly: st.hubOnly === true };
+      checkFailed: st.checkFailed, preflight: st.preflight ?? null, progress: st.progress ?? null, card: st.card ?? null, hubOnly: st.hubOnly === true,
+      pause: (st.pause ?? []).map(w => ({ days: [...w.days], from: w.from, to: w.to })) };
   };
   /**
    * The configured administrator, still current; anything else is refused. requireAdmin alone isn't enough: with Roles
@@ -175,7 +178,9 @@ export async function handleHubSelfUpdateHttp(host: HubSelfUpdateHost | undefine
       ...(Object.hasOwn(body, "at") ? { at: body.at } : {}) }, stillAllowed);
     if (!answered.ok) {
       try { q.audit({ requestId: q.ctx.requestId, actor, action: audited, result: "denied", reasonCode: refusalCode(answered) }); } catch { /* the held record remains */ }
-      q.send(answered.status, { ok: false, ...answered.body });
+      // Fable #4867 F1: the card's own refusal key as `code` (the Hub web client keeps `code`; the body's fields stay as they were).
+      const refusal = answered.body as { key?: unknown };
+      q.send(answered.status, { ok: false, ...answered.body, code: typeof refusal.key === "string" ? refusal.key : "invalid" });
       return true;
     }
     try { q.audit({ requestId: q.ctx.requestId, actor, action: audited, result: "completed", reasonCode: `${from}->${to}` }); } catch { /* recorded as held */ }

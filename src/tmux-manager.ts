@@ -582,9 +582,13 @@ export class TmuxManager implements Pane {
    * pane — so a caller that stopped waiting (its owner stopped, its deadline passed) is never followed by a late pane
    * write. `timeoutMs` bounds each tmux call.
    */
+  private pasteNotSent = false;
+  lastInputWasNotSent(): boolean { return this.pasteNotSent; }
+
   private async loadAndPaste(text: string, opts: { guard?: () => boolean; timeoutMs?: number } = {}): Promise<boolean> {
     const target = tmuxWindowTarget(this.sessionName, this.windowId);
     const allowed = () => !opts.guard || opts.guard();
+    this.pasteNotSent = true;
     const bufName = `paste-${this.windowId}-${Date.now()}`;
     this.lastPasteError = null;
     this.lastPasteFailureRecoverable = false;
@@ -613,6 +617,7 @@ export class TmuxManager implements Pane {
     try {
       if (!allowed()) return false;
       pasteStarted = true;
+      this.pasteNotSent = false;
       try {
         await execBounded(TmuxManager.tmuxArgs(["paste-buffer", "-d", "-b", bufName, "-t", target, "-p"]), opts.timeoutMs);
         return true;

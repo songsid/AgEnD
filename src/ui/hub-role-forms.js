@@ -19,6 +19,9 @@ register("hubRoleAssign", {
 export const groupName=dn=>{const m=/^cn=((?:\\.|[^,])+)/i.exec(dn||"");return m?m[1].replace(/\\(.)/g,"$1"):dn||"";};
 /** The rest of an AD group's path after its name ("OU=Groups,DC=example,DC=test"), to tell same-named groups apart. */
 export const groupPath=dn=>/^(?:\\.|[^,])+,(.*)$/.exec(dn||"")?.[1]??"";
+/** Lower-cased group names that stand for more than one DN in the policy: those, and only those, carry their path. */
+export const sameNamed=view=>{const seen=new Map();for(const a of view.policy.assignments)for(const dn of [a.subject.kind==="group"?a.subject.dn:null,a.scope?.kind==="group"?a.scope.dn??a.scope.name:null])if(dn){const k=groupName(dn).toLowerCase();if(!seen.has(k))seen.set(k,new Set());seen.get(k).add(dn.toLowerCase());}
+ return new Set([...seen].filter(([,dns])=>dns.size>1).map(([k])=>k));};
 /** An assignment's end to the minute ("3/31/2027, 6:00 PM"; zh 「2027/3/31 18:00」), without seconds. */
 export const endText=at=>dateTimeText(at,{year:"numeric",month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"});
 const copy=value=>structuredClone(value);
@@ -60,12 +63,26 @@ export function PermissionSections({permissions,onChange,disabled=false,readOnly
   <summary><span class="hub-role-disclosure" aria-hidden="true">›</span><strong>${hr(group.key)}</strong>${count(group)}</summary>${list(group)}</details>`)}
   <details class="hub-role-future"><summary>${hr("notAvailable")}</summary><p class="note">${hr("team.approve_join")} · ${hr("team.approve_ask")}</p></details></div>`;
 }
+// M-4187 R3 (Prism #4877): a removal names the group as the table does, with its path, and says which scope leaves, so two
+// assignments of one subject to one role are told apart before Save. An older hub-role-view.js gives no gone: the plain line stays.
+// The leader (#4877): a path only where two groups share a name (as the table and the box names), right under that name.
+const shared=(view,dn)=>!!dn&&sameNamed(view).has(groupName(dn).toLowerCase());
+const goneText=(view,a)=>{const dn=a.subject.kind==="group"?a.subject.dn:null;
+ return html`${hr("removingRole",roleName(view.policy.roles.find(r=>r.id===a.roleId),view),dn?groupName(dn):personName(view,a.subject.person))}${shared(view,dn)?html` <small class="note hub-mb-path">${groupPath(dn)}</small>`:null}`;};
+const goneDetail=(view,a)=>{const dn=a.scope?.kind==="group"?a.scope.dn??a.scope.name:null;
+ return html`<p class="hub-role-gone-scope"><span class="hub-role-gone-label">${hr("appliesTo")}${colon()}</span><span class="hub-role-gone-name"><strong>${dn?groupName(dn):hr("wholeHub")}</strong>${shared(view,dn)?html` <small class="note hub-mb-path">${groupPath(dn)}</small>`:null}</span></p>`;};
 export function Review({view,checked}){
- const lines=changeLines(view,checked.policy,checked.rootSelf),impact=reviewImpact(checked,view);
+ // Prism (#4877): the removed assignments come from the two policies here, not from changeLines(): a tab may hold the release's
+ // hub-role-view.js (Permissions' summary loads it). changeLines() lists removals last, one per removed assignment, in the
+ // current policy's order, on the release and now; those lines get their assignment so the Review can name its scope.
+ const raw=changeLines(view,checked.policy,checked.rootSelf),impact=reviewImpact(checked,view);
+ const gone=checked.rootSelf||!checked.policy?[]:view.policy.assignments.filter(a=>!checked.policy.assignments.some(b=>b.id===a.id)),from=raw.length-gone.length;
+ const lines=raw.map((line,i)=>i>=from&&from>=0?{...line,gone:gone[i-from]}:line);
  const assignmentPermissions=(checked.policy?.assignments||[]).filter(a=>JSON.stringify(a)!==JSON.stringify(view.policy.assignments.find(old=>old.id===a.id))).flatMap(a=>checked.policy.roles.find(r=>r.id===a.roleId)?.permissions||[]);
  const warnings=[...new Set([...(checked.policy?.roles||[]).flatMap(role=>role.permissions.filter(p=>!view.policy.roles.find(r=>r.id===role.id)?.permissions.includes(p))),...assignmentPermissions].filter(p=>management.includes(p)))];
  return html`<div class="hub-role-review" data-role-review>${view.policy.state==="never-enabled"?html`<p class="s-info">${hr("selfLegacy")}</p>`:null}
-  ${lines.map((line,i)=>html`<section key=${i} class="hub-role-change"><h3>${line.text}</h3>
+  ${lines.map((line,i)=>html`<section key=${i} class="hub-role-change"><h3>${line.gone?goneText(view,line.gone):line.text}</h3>
+   ${line.gone?goneDetail(view,line.gone):null}
    ${line.added?.length?html`<p><strong>${hr("added")}: </strong>${line.added.map(p=>hr(p)).join(" · ")}</p>`:null}
    ${line.removed?.length?html`<p><strong>${hr("removed")}: </strong>${line.removed.map(p=>hr(p)).join(" · ")}</p>`:null}
    ${line.added&&!line.added.length&&!line.removed.length?html`<p class="note">${hr("noPermissionChanges")}</p>`:null}
