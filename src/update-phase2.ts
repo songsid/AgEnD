@@ -14,14 +14,16 @@ import { readFleetLockRecord } from "./fleet-lock.js";
 import { plistProgramArguments } from "./plist-args.js";
 import { acquireHomeUpdateLock } from "./home-update-lock.js";
 import { acquireInstallLock, type InstallLock, type InstallLockDeps } from "./install-lock.js";
-import { openingIdentity, type OwnedService } from "./install-ownership.js";
+import { identityOf, openingIdentity, ownershipDiff, type OwnedService } from "./install-ownership.js";
 import { acquireServiceLock } from "./service-lock.js";
 import type { Lease } from "./state-lease.js";
-import { defaultJournalIo, newAttemptId, openAttempt, type JournalIo, type LivenessDeps, type ProcessStartRecord } from "./update-journal.js";
+import { defaultJournalIo, newAttemptId, openAttempt, readAttemptRecord, type JournalIo, type LivenessDeps, type ProcessStartRecord } from "./update-journal.js";
 import { runUpdate, type UpdateDeps, type UpdateResult } from "./update-forward.js";
 import { barrierHand, commitHands, installHand, proveHand, refreshServiceDefinition, type InstallHandEnv, type RefreshOutcome } from "./update-hands.js";
 import { drainHand, kitSources, liveHand, updaterManager, waitTakeover, type HostEnv } from "./update-host.js";
 import { handedBack } from "./update-recovery/runner.js";
+import { readGoBackOffer, runGoBack, type GoBackGuard } from "./update-goback.js";
+import { createWriterBoundMarker, isUpdateInProgress, updateMarkerState } from "./update-marker.js";
 
 export interface Phase2Input {
   home: string;
@@ -161,4 +163,135 @@ export function phase2Words(r: Phase2Result, version: string): { lines: string[]
   if (f?.kind === "refreshed" || f?.kind === "unchanged") lines.push(`  ${f.note}`);
   else if (f) { notice = `${f.warning}. Run \`${f.command}\` to refresh it.`; lines.push(`  ⚠ ${notice}`); return { lines, exitCode: 0, notice, command: f.command }; }
   return { lines, exitCode: 0, notice };
+}
+
+export interface GoBackInput {
+  home: string;
+  /** The committed attempt to go back from (its retained entry). */
+  committedId: string;
+  /**
+   * The host's service now (systemd), or null for a detached fleet — the CLI passes what it finds. Safe because the driver
+   * proves it is the committed update's own (its recorded ownership, service included: ownershipDiff, Prism #4876) and
+   * that it runs the fleet (MainPID = fleet.lock's holder) before anything stops.
+   */
+  service: OwnedService | null;
+  cliEntry: string;
+}
+
+export type GoBackRunResult =
+  | { ran: false; reason: string }
+  | { ran: true; from: string; result: ReturnType<typeof runGoBack> };
+
+/**
+ * S-327: `agend update --go-back <attempt>` — Go back (§5.7) on a real host, as `runTransactionUpdate` drives an update:
+ * the offer first (only the one-step entry `readGoBackOffer` offers; its version and the install's prefix come from it
+ * and the committed record), then the three locks in order, the running fleet proven the service's, the install proven,
+ * and `runGoBack` with the same hands — no install hand (the restore is the committed attempt's own artifacts, no npm)
+ * and S-230's real guard (update-goback-guard.ts) under the locks. No service refresh after: the restored unit is the
+ * old version's own. Locks and the state lease are released whatever happens.
+ */
+export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & {
+  guard: GoBackGuard;
+  /**
+   * Take the update's progress record for this Go back (Prism #4876 P2-1), once the locks are held and the install and
+   * the entry are proven — before the attempt opens. A reason refuses, the record untouched; null: it's this Go back's.
+   */
+  claimProgress?(): string | null;
+}): GoBackRunResult {
+  const io = x.io ?? defaultJournalIo;
+  const offer = readGoBackOffer(i.home, x.date().getTime(), io);
+  const entry = offer.eligible.find(e => e.attemptId === i.committedId);
+  if (!entry) return { ran: false, reason: offer.unavailable.find(u => u.attemptId === i.committedId)?.reason ?? `no Go back is offered for ${i.committedId}` };
+  const committed = readAttemptRecord(i.home, i.committedId, io);
+  const identity = committed && identityOf(committed);
+  if (!committed || !identity) return { ran: false, reason: "the update's recorded ownership can't be read" };
+  const name = committed.to.name, prefixPath = identity.ownership.prefix;
+  const spec = `${name}@${entry.from}`;
+  const held: InstallLock[] = [];
+  let lease: Lease | null = null;
+  const releaseAll = () => { lease?.release(); lease = null; for (const l of held.splice(0).reverse()) if (l.ok) l.release(); };
+  try {
+    const home = acquireHomeUpdateLock(i.home, { spec, installPrefix: prefixPath }, x.lockDeps);
+    if (!home.ok) return { ran: false, reason: home.reason };
+    held.push(home);
+    const prefix = acquireInstallLock(prefixPath, { spec, agendHome: i.home }, x.lockDeps);
+    if (!prefix.ok) return { ran: false, reason: prefix.reason };
+    held.push(prefix);
+    const id = newAttemptId(x.date(), x.hex8());
+    const service = acquireServiceLock(i.home, id, x.lockDeps);
+    if (!service.ok) return { ran: false, reason: service.reason };
+    held.push(service);
+    const rec = readFleetLockRecord(i.home);
+    const oldFleet = rec?.role === "fleet" && x.host.exists(rec.pid) ? { pid: rec.pid, nonce: rec.nonce } : null;
+    if (i.service && oldFleet) {
+      const mainPid = updaterManager(i.home, i.service, () => null, x.host).mainPid();
+      if (mainPid !== oldFleet.pid) return { ran: false, reason: `the running fleet (pid ${oldFleet.pid}) isn't ${i.service.unit}'s (its MainPID is ${mainPid ?? "unreadable"})` };
+    }
+    const live = liveHand({ home: i.home, prefix: prefixPath, service: i.service }, x.host);
+    const now = live();
+    if (!now.ownership.ok) return { ran: false, reason: `the install can't be proven: ${now.ownership.reason}` };
+    if (now.tuple.state !== "complete") return { ran: false, reason: `the installed AgEnD can't be read whole: ${now.tuple.reason}` };
+    const ownership = now.ownership.value, old = now.tuple.tuple;
+    // Prism #4876 P2-2: the retained artifacts are that install's — the same user, home, prefix, package, bins and service
+    // (a detached update's retained entry has no unit preimage for a service attached since). Refused before anything stops.
+    const changed = ownershipDiff(identity.ownership, ownership);
+    if (changed.length) return { ran: false, reason: `the install changed since that update (${changed.join(", ")})` };
+    const claimed = x.claimProgress?.() ?? null;
+    if (claimed !== null) return { ran: false, reason: claimed };
+    x.log(`  Going back from AgEnD v${old.version} to v${entry.from} (go-back ${id} of ${i.committedId})`);
+    const mailbox = { from: { pid: x.self.pid, token: service.token }, sleep: x.host.sleep, now: x.host.now, log: x.log, io };
+    const result = runGoBack(i.home, i.committedId, { id, updater: x.self, from: { name, version: old.version, integrity: old.integrity },
+      extra: openingIdentity(ownership, old, oldFleet, x.date()) }, {
+      self: x.self, liveness: x.liveness, isProcessAlive: pid => x.host.exists(pid),
+      proveWritersGone: () => x.proveWritersGone(),
+      plistArgs: plistProgramArguments,
+      manager: updaterManager(i.home, i.service, () => { const t = live().tuple; return t.state === "complete" ? [t.tuple.interpreter, t.tuple.entry] : null; }, x.host),
+      waitTakeover: waitTakeover(i.home, x.host),
+      barrier: a => { const b = barrierHand(i.home, oldFleet, mailbox)(a); if (b.ok) x.progress?.("stopping"); return b; },
+      drain: drainHand(i.home, l => { lease = l; }, x.takeLease),
+      kit: kitSources(i.cliEntry, x.host),
+      live,
+      prove: proveHand(i.home, id, { ...mailbox, timeoutMs: x.proveMs }),
+      commit: commitHands(i.home, id, mailbox),
+      handBack: a => x.waitHandedBack(() => handedBack(i.home, a.id, io)),
+      guard: x.guard, now: () => x.date().getTime(),
+      io,
+    });
+    return { ran: true, from: entry.from, result };
+  } finally {
+    releaseAll();
+  }
+}
+
+/** What `agend update --go-back` prints, in Phase 2's words. */
+export function goBackWords(r: GoBackRunResult): { lines: string[]; exitCode: number } {
+  if (!r.ran) return { lines: [`  ✗ Not gone back: ${r.reason}. Nothing was changed.`], exitCode: 1 };
+  const res = r.result;
+  if (res.ok) return { lines: [`  ✓ Went back to v${r.from}.`], exitCode: 0 };
+  const how = res.outcome === "refused" || res.outcome === "abandoned" ? "nothing was changed" : res.outcome === "rolled-back" ? "the current version runs again"
+    : res.outcome === "manual" ? "it needs a person: run `agend update --resolve`" : "it resumes on the next fleet start";
+  return { lines: [`  ✗ Not gone back to v${r.from}: ${res.reason} — ${how}.`], exitCode: 1 };
+}
+
+/**
+ * Prism #4876 (r1–r3): `agend update --go-back` marks an update as running only where that touches no one else's record.
+ * Fleet progress writers take none of the updater's locks, so this never deletes, replaces or rewrites a record:
+ * - no record: our own tagged one (S-252), by an exclusive create — a receipt a fleet publishes meanwhile is kept;
+ * - a record that reads as one and isn't in progress (settled, expired, or a writer's proven gone): left exactly as it is;
+ * - a record that can't be read (a directory, a truncated write): refused, unchanged;
+ * - one in progress: refused, byte-identical.
+ * A record that can't be written refuses ("can't be recorded"). Nothing writes a stage after this: the web's progress —
+ * adopting the fleet's receipt for a launch and its stages — comes with the web trigger (S-327 PR B).
+ */
+export function claimGoBackProgress(home: string, now = Date.now(), pid = process.pid): string | null {
+  const busy = "another update's progress is on record";
+  if (isUpdateInProgress(home)) return busy;
+  const created = createWriterBoundMarker(home, now, pid);
+  if (created === "failed") return "the update's progress can't be recorded";
+  if (created === "created") return null;
+  // One is there. Classified from ONE read (r5): free only when that read proves it inactive — settled, expired, or a
+  // writer's proven gone (left untouched); active (one a fleet published since the check above) is busy; one that can't
+  // be read, or is gone again, refuses, unchanged (r4).
+  const state = updateMarkerState(home);
+  return state === "inactive" ? null : state === "active" ? busy : "the update's progress record can't be read";
 }

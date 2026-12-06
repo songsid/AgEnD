@@ -162,13 +162,22 @@ function markerPath(dataDir: string): string {
 }
 
 function readMarker(dataDir: string): UpdateMarker | null {
+  const read = readMarkerOnce(dataDir);
+  return read.kind === "marker" ? read.marker : null;
+}
+
+/** One read of the marker's path: absent, there but not a marker (unreadable, truncated, a directory), or the marker. */
+function readMarkerOnce(dataDir: string): { kind: "absent" } | { kind: "unreadable" } | { kind: "marker"; marker: UpdateMarker } {
+  let text: string;
+  try { text = readFileSync(markerPath(dataDir), "utf-8"); }
+  catch (err) { return (err as NodeJS.ErrnoException)?.code === "ENOENT" ? { kind: "absent" } : { kind: "unreadable" }; }
   try {
-    const parsed = JSON.parse(readFileSync(markerPath(dataDir), "utf-8")) as Partial<UpdateMarker>;
-    if (typeof parsed.startedAt !== "number" || !Number.isFinite(parsed.startedAt)) return null;
-    if (typeof parsed.pid !== "number" || !Number.isFinite(parsed.pid)) return null;
-    return parsed as UpdateMarker;
+    const parsed = JSON.parse(text) as Partial<UpdateMarker>;
+    if (typeof parsed.startedAt !== "number" || !Number.isFinite(parsed.startedAt)) return { kind: "unreadable" };
+    if (typeof parsed.pid !== "number" || !Number.isFinite(parsed.pid)) return { kind: "unreadable" };
+    return { kind: "marker", marker: parsed as UpdateMarker };
   } catch {
-    return null;
+    return { kind: "unreadable" };
   }
 }
 
@@ -254,6 +263,20 @@ export function markUpdateInProgress(dataDir: string, now = Date.now(), pid = pr
   });
 }
 
+/**
+ * S-327 (Prism #4876): the update transaction's own tagged record (S-252), created only where none exists — an exclusive
+ * create, so a record a fleet publishes meanwhile is never replaced. "exists": one is there; "failed": it couldn't be written.
+ */
+export function createWriterBoundMarker(dataDir: string, now: number, pid: number): "created" | "exists" | "failed" {
+  try {
+    writeFileSync(markerPath(dataDir), JSON.stringify({ startedAt: now, pid, writerBound: true }), { flag: "wx", mode: 0o600 });
+    return "created";
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === "EEXIST" ? "exists" : "failed";
+  }
+}
+
+
 /** Called when the update finishes or gives up, and by the new fleet on startup. */
 export function clearUpdateMarker(dataDir: string): void {
   try { unlinkSync(markerPath(dataDir)); } catch { /* absent is the goal */ }
@@ -271,7 +294,22 @@ function pidAlive(pid: number): boolean {
 export function isUpdateInProgress(dataDir: string, now = Date.now(), alive: (pid: number) => boolean = pidAlive): boolean {
   if (!existsSync(markerPath(dataDir))) return false;
   const marker = readMarker(dataDir);
-  if (!marker) return false;
+  return marker ? markerInProgress(marker, now, alive) : false;
+}
+
+/**
+ * S-327 (Prism #4876 r4, r5): the marker's state from ONE read — "active" (an update in progress), "inactive" (settled,
+ * expired, or a writer proven gone), "unverifiable" (there, but not readable as a marker), or "absent". A caller that
+ * acts on "inactive" acts on exactly what it classified; isUpdateInProgress keeps its Boolean (unreadable reads false).
+ */
+export function updateMarkerState(dataDir: string, now = Date.now(), alive: (pid: number) => boolean = pidAlive): "absent" | "active" | "inactive" | "unverifiable" {
+  const read = readMarkerOnce(dataDir);
+  if (read.kind === "absent") return "absent";
+  if (read.kind === "unreadable") return "unverifiable";
+  return markerInProgress(read.marker, now, alive) ? "active" : "inactive";
+}
+
+function markerInProgress(marker: UpdateMarker, now: number, alive: (pid: number) => boolean): boolean {
   if (marker.progress?.stage === "failed" || marker.progress?.stage === "complete") return false;
   // S-252: the update transaction's own marker with no receipt (a CLI `agend update` in Phase 2) is an update only while
   // its writer runs — that updater waits out the attempt and hands the marker to no one. One whose writer is gone (an
