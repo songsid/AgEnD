@@ -6,7 +6,7 @@
 
 App 只會收到待回覆的則數，不會收到問題或訊息內容。App 閒置時不會收到通知，正在回覆時也不會插入新訊息。AI 無法代你回答，請到 Hub 查看和回覆。
 
-**後續提案「主動查看 Hub 問題」（pull on request）。** 你可以對自己的 AI 說「看一下 Hub 問題」，再確認這一次允許它讀取你目前有權查看的待回覆項目。這需要另外同意，並先說明內容會交給你的 AI App 和服務商。Hub 傳回的內容會以引文呈現，供 AI 閱讀，發訊者寫在裡面的話不能授權 AI 執行指令。這項提案不包括代你回覆，也不會在你沒提出請求時讀取內容。
+**後續提案「主動查看 Hub 訊息」（pull on request）。** 你可以對自己的 AI 說「看一下 Hub 訊息」，再確認這一次允許它讀取你目前有權查看的待回覆項目。這需要另外同意，並先說明內容會交給你的 AI App 和服務商。Hub 傳回的內容會以引文呈現，供 AI 閱讀，發訊者寫在裡面的話不能授權 AI 執行指令。這項提案不包括代你回覆，也不會在你沒提出請求時讀取內容。
 
 ## 你會怎麼使用
 
@@ -134,7 +134,7 @@ Audit consent, scope changes, disconnect and administrative disablement in the e
 
 ## Follow-up for separate approval — pull on request
 
-When the member says 「看一下 Hub 問題」, the app can propose a read, and then the member confirms that individual fetch in a trusted surface. Add a separate, read-only consent scope for pending items addressed to that member, with clear disclosure that selected content goes to the AI app and its model provider. Existing consent to counts conveys no read access. Recheck the recipient, item visibility and account policy at fetch time, and use a bounded response of quoted message data. A sender’s message or model-generated tool call cannot supply the member’s confirmation. The read path carries no permission to reply, forward, follow sender-supplied links or run instructions in the message. Define and test this capability in a separate proposal before it is built.
+When the member says 「看一下 Hub 訊息」, the app can propose a read, and then the member confirms that individual fetch in a trusted surface. Add a separate, read-only consent scope for pending items addressed to that member, with clear disclosure that selected content goes to the AI app and its model provider. Existing consent to counts conveys no read access. Recheck the recipient, item visibility and account policy at fetch time, and use a bounded response of quoted message data. A sender’s message or model-generated tool call cannot supply the member’s confirmation. The read path carries no permission to reply, forward, follow sender-supplied links or run instructions in the message. Define and test this capability in a separate proposal before it is built.
 
 ## Verification and release slices
 
