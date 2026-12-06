@@ -28,7 +28,7 @@ Only the Hub administrator can open it. Either:
 - **On the Hub:** in the sidebar, choose **Administration → Permissions → Allowed list**.
 - **From your fleet's dashboard** (the fleet that hosts the Hub): **Settings → Hub**, then, on the **Group permissions** card, choose **Open on the Hub**. It opens the Hub's editor in a new tab.
 
-The Administration page is for Hub administrators and people with designated roles. The allowed list requires a Hub administrator. If the Hub is too old to have the editor, the link says *"Group permissions aren't available on this Hub yet. Update the Hub, then try again."*
+The Administration page is for Hub administrators and people whose role gives them access. The allowed list requires a Hub administrator. If the Hub is too old to have the editor, the link says *"Group permissions aren't available on this Hub yet. Update the Hub, then try again."*
 
 ### See who can do what
 
