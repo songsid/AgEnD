@@ -1,6 +1,12 @@
 # Tick members and remove them from a role (M-4187 R3)
 
-All sheets come from one run at source `cfffd27a0`: 322 checks, 58 frames, PASS, no page errors.
+Sheets 1–6 and 8 come from one run at source `cfffd27a0`: 322 checks, 58 frames, PASS, no page errors. Sheets 7 and 9 come from a narrowed run at `d206c972b` (`ONLY=none EXTRA=1`): 28 checks, 6 frames, PASS, no page errors.
+
+The code changes between the two heads are:
+- `659d4de8b`: the review's "Applies to" label is its own box, and the scope with its path wraps beside it. Only the review's markup and CSS changed.
+- `d206c972b`: the review derives removals itself, with the same output for an administrator; a delegated assigner's nested note has no link. The rig signs in as the administrator, so that note is covered by a mounted test.
+
+Neither change touches what sheets 1–6 and 8 show, except sheet 4's review lines. Those carry no path there (no name is shared), so the new layout draws them as before.
 
 **Setup** (the same as R2's, in `../hub-role-page-m4187-r2/`):
 - **The Hub:** the real Hub web app, served by a separately initialized production Hub runtime (HTTPS, SQLite) on 127.0.0.1. It has synthetic directory people and AD groups and no Fleet.
