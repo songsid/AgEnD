@@ -5420,6 +5420,15 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .s-hub-connection .shared-agent-detail :is(button, a, label, input) { -webkit-tap-highlight-color: transparent; }
 .shared-agent-nested { display: inline-flex; gap: var(--s-1); align-items: center; }
 .shared-agent-list > li.shared-agent-grant > .shared-agent-extend-toggle { flex: none; }
+/* S-325: Extend and Remove side by side at a grant's end; Remove from room at a room's end; the Settings switches. */
+.shared-agent-grant-actions { display: inline-flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-1); }
+.shared-agent-rooms .shared-agent-list > li { align-items: center; flex-wrap: nowrap; }
+.shared-agent-room-remove { margin-left: auto; flex: none; }
+.shared-agent-setting { display: flex; align-items: center; gap: var(--s-2); }
+.shared-agent-findable-why, .shared-agent-detail > .shared-agent-action-notice, .shared-agent-row-notice { margin: 0; }
+.shared-agent-intro-form { display: grid; gap: var(--s-1); min-width: 0; }
+.shared-agent-intro-form .note { margin: 0; }
+.shared-agent-intro-edit { justify-self: start; }
 .shared-agent-extend { flex-basis: 100%; display: grid; gap: var(--s-1); margin-top: var(--s-1); }
 .shared-agent-extend > .btn { justify-self: start; }
 .shared-agent-extend .note, .shared-agent-add-form .note { margin: 0; }
@@ -5436,7 +5445,7 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .shared-agent-row-pending { color: var(--accent); font-weight: 600; }
 .shared-agent-unconfirmed { display: block; color: var(--text-2); overflow-wrap: anywhere; }
 @media (max-width: 899px), (pointer: coarse) {
-  .s-hub-connection :is(.shared-agent-toggle, .shared-agent-more, .shared-agent-allow, .shared-agent-done, .shared-agent-add, .shared-agent-extend-toggle, .shared-agent-pending-actions .btn, .shared-agent-search .btn, .seg-item) { min-height: var(--tap); }
+  .s-hub-connection :is(.shared-agent-toggle, .shared-agent-more, .shared-agent-allow, .shared-agent-done, .shared-agent-add, .shared-agent-extend-toggle, .shared-agent-remove, .shared-agent-room-remove, .shared-agent-pause, .shared-agent-resume, .shared-agent-intro-edit, .shared-agent-intro-form .btn, .shared-agent-pending-actions .btn, .shared-agent-search .btn, .seg-item) { min-height: var(--tap); }
   .s-hub-connection .shared-agent-picked .chip-btn { min-width: var(--tap); min-height: var(--tap); }
 }
 

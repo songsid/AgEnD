@@ -24,7 +24,7 @@ import { hpf, pairingCodeState, pairingFailure } from "./hub-pairing-form-string
 import { HubPageSharingSettings } from "./settings-hub-page-sharing.js";
 import { HubUpdateConsent } from "./settings-hub-updates.js";
 import { timeText } from "/assets/clock-text.js";
-import { HubOwnerDetail, OwnerRowPending, ownerHeadingLine, ownerRowLine, readOwnerView } from "./settings-hub-owner.js";
+import { HubOwnerDetail, OwnerRowPending, OwnerRowSharing, ownerHeadingLine, ownerRowLine, readOwnerView } from "./settings-hub-owner.js";
 import { ow } from "./settings-hub-owner-strings.js";
 
 register("hubSharingFleet", {
@@ -331,6 +331,8 @@ function HubExposures({ client, pairing }) {
     <p class="note">${hw("classicRoomLead")}</p>
     <p class="note hub-sharing-hint">${t("hubSharingFleet.hint")}</p>
     ${owned && ownerHeadingLine(ownerView) ? html`<p class=${`note shared-agent-heading${ownerView.state === "error" ? " shared-agent-unreachable" : ""}`} role=${ownerView.state === "error" ? "status" : null}>${ownerHeadingLine(ownerView)}</p>` : null}
+    ${/* S-325: what Pause keeps, once under the heading (design §6), where the rows offer it. */ ""}
+    ${ownerView?.state === "ready" && typeof client.ownerPause === "function" ? html`<p class="note shared-agent-pause-note">${ow("pauseNote")}</p>` : null}
     ${readError ? html`<${ErrorState} message=${hw("errFailed")} onRetry=${load} />` : !rows ? html`<${Skeleton} variant="rows" lines=${3} />` : null}
     ${["contactLimitNotice", "sharingPolicyNotice"].map(notice => rows?.some(row => row[notice]) ? html`<div key=${notice} class="note hub-contact-notice" role="status">
       <p>${hw(notice)}</p>
@@ -374,6 +376,8 @@ function HubExposures({ client, pairing }) {
       ${ownerDetail(row) ? html`<div class="shared-agent-row">
         ${ownerRowLine(ownerView.summaries.get(row.exposureId)) ? html`<small class="shared-agent-summary">${ownerRowLine(ownerView.summaries.get(row.exposureId))}</small>` : null}
         <span class="shared-agent-row-end">${open !== row.agent ? html`<${OwnerRowPending} client=${client} exposureId=${row.exposureId} />` : null}
+        <${OwnerRowSharing} client=${client} exposureId=${row.exposureId} summary=${ownerView.summaries.get(row.exposureId)} open=${open === row.agent}
+          onOpen=${() => setOpen(row.agent)} onChanged=${loadOwner} />
         <button type="button" class="btn btn-sm shared-agent-toggle" aria-expanded=${open === row.agent ? "true" : "false"} aria-controls=${`hub-owner-${row.agent}`}
           aria-label=${ow(open === row.agent ? "hideDetailsFor" : "detailsFor", row.display)} onClick=${() => setOpen(current => current === row.agent ? null : row.agent)}>${ow(open === row.agent ? "hideDetails" : "details")}</button></span>
       </div>
