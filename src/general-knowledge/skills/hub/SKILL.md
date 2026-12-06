@@ -28,8 +28,8 @@ For signing in to a person's *own* dashboard (`/web`, codes, the authenticator a
 | join codes, 加入碼, create, end, used up, limits | [Join codes](#join-codes) |
 | Settings → Hub, Hub address, "address space code", Join code included | [Connecting a Fleet](#connecting-a-fleet) |
 | needs attention, Recover this connection, queue, timed out, cancel | [Held, refused and queued connections](#held-refused-and-queued-connections) |
-| Shared agents, Share, Not shared, Pause sharing, Resume sharing, Stop sharing, ClassicBot rooms | [Sharing agents](#sharing-agents) |
-| Allow someone to ask, AD group, name search, how long, Revoke, Recent questions | [Who may ask](#who-may-ask) |
+| Shared agents, Share, Not shared, Details, Pause sharing, Resume sharing, Sharing stopped on the Hub, ClassicBot rooms | [Sharing agents](#sharing-agents) |
+| Allow someone to ask, AD group, name search, how long, Extend, Remove, Apply, Recent questions | [Who may ask](#who-may-ask) |
 | New chat, asking someone's agent, Waiting / Answered, favorites (最愛) | [Asking an agent](#asking-an-agent) |
 | @agent, @all, room answers, Idle, Paused, Stopped | [Agents in a Hub room](#agents-in-a-hub-room) |
 | room creators, room administration, Hub assistant | [Rooms and the Hub assistant](#rooms-and-the-hub-assistant) |
@@ -397,9 +397,25 @@ On your Fleet, **Settings → Hub**, under **Shared agents** (分享的 Agent), 
 - Each agent has a switch, **Share** *name*. Turning it on asks for your confirmation first ("Waiting for your
   confirmation"): on the confirm card at the top of the page, or on the card in General when the page names Discord or
   Telegram. Then the row reads "Shared: Hub questions go to this agent's own conversation."
-- Turning the switch off withdraws the agent.
-- Manage sharing from the Fleet that runs the agent, in **Settings → Hub → Shared agents**. The old Hub page shows
-  where to go and which connected Fleets need an update. Existing allowances, pauses and end dates carry over.
+- Turning the switch off stops sharing: nobody can ask it any more, questions still waiting are closed as not answered,
+  and its Who may ask list is cleared. Turned on again, it is shared with nobody allowed yet.
+- Everything about a shared agent is managed here, on the Fleet that runs it; the Hub has no sharing page. Fleet
+  admins see it; read-only and guest sessions don't. Over the Fleet's public link, a verified admin can do it away from
+  the computer. Above the list: "Changes here are made as *name*, this Fleet's Hub owner." (在這裡的變更會以這個 Fleet
+  的 Hub 擁有者 *name* 的名義進行。) Every change is made in that person's name, whoever presses the button.
+- A shared row reads **Shared · Who may ask: N** (已分享 · 可以提問的對象：N), **Shared · nobody may ask yet**,
+  **Sharing paused** or **Sharing stopped on the Hub**. **Details** (詳細資料) opens [Who may ask](#who-may-ask),
+  **Recent questions**, **Intro** (**Edit intro**, one line of up to 50 characters that askers see), **Rooms** (each
+  with **Remove from room**, which asks first) and **Settings**: **Show usage level to askers** and **People can add it
+  to rooms** (see [Agents in a Hub room](#agents-in-a-hub-room)).
+- Old Hub links to the sharing page now open **My agents → Shared agents**, which says "Shared agents are managed in
+  the Fleet that runs them: open that Fleet's Settings → Hub." and lists your connected Fleets, online or offline. A
+  Fleet on an older AgEnD reads "Update AgEnD on that Fleet to manage who may ask."; until it updates, its agents stay
+  shared and every allowance keeps applying, but who may ask can't change. Existing allowances, pauses and end dates
+  carried over when sharing moved to the Fleet.
+- When the Hub runs an older AgEnD, the page reads "To manage who may ask here, ask your Hub administrator to update the
+  Hub." and each shared row keeps **Allow someone to ask…**, which opens the Hub's own page. When the Hub can't be
+  reached: "Can't reach the Hub right now. Sharing stays as it is, and you can make changes when the Hub is back."
 - **Who may share:** when group permissions are on, only people whose AD group, team, or personal row has **Share agents**. Otherwise the row
   reads "Not shared: your Hub administrator hasn't allowed you to share agents. It will be shared once they do."
   (未分享：Hub 管理員還沒有允許你分享 Agent。) with **Don't share it** to take the request back.
@@ -424,24 +440,42 @@ On your Fleet, **Settings → Hub**, under **Shared agents** (分享的 Agent), 
   "This Fleet has no agents to share yet."
 - "Shared under the older restricted mode. Hub questions are refused until you share this agent again." → **Share
   again**.
-- In Fleet **Settings → Hub**, an owner can pause and resume sharing. Pause hides the agent from new-chat choices and refuses new questions; existing authorized chats say **Sharing paused** and stay readable. Person and AD group grants, IDs and original expiry dates are kept. Expiry time keeps running: resume does not extend or resurrect an expired/revoked grant, and live AD membership and Hub group permissions still apply. Reconnecting the Fleet or restarting the Hub never resumes sharing.
+- **Pause sharing** (暫停分享) on a shared row applies at once; **Resume sharing** (繼續分享) waits in the Apply bar with the
+  other changes (see [Who may ask](#who-may-ask)). Under the heading: "Pause keeps who may ask. Turning Share off stops
+  sharing the agent on the Hub." Pause hides the agent from new-chat choices and refuses new questions; existing authorized chats say **Sharing paused** and stay readable. Person and AD group grants, IDs and original expiry dates are kept. Expiry time keeps running: resume does not extend or resurrect an expired/revoked grant, and live AD membership and Hub group permissions still apply. Reconnecting the Fleet or restarting the Hub never resumes sharing.
 - Pause is not instantaneous cancellation: a pre-Pause authorization whose result is already travelling to the Fleet may start its one first input within its existing lease (at most five seconds). Already-running work may finish. The committed authorization version makes members reconnect; after a member observes that fence, old capabilities stay unusable even after Resume. No new authorization is admitted while paused, and old answer-release leases are retired immediately. Do not promise an instant halt or automatic replay.
-- **Stop sharing…** (停止分享) is separate and permanent for the current publication. It means: "No one can ask it any more. To share it again, it has to
-  be shared again from its fleet, and everyone has to be allowed to ask again. What was asked stays readable." Its
-  state then reads **Sharing stopped on the Hub**. Resume cannot undo Stop sharing or a Hub policy hold. The Fleet Share switch still controls publication; use Fleet **Settings → Hub** for a resumable pause.
+- **Sharing stopped on the Hub** (已在 Hub 停止分享) marks an agent stopped on the Hub before sharing moved to the Fleet. The
+  Hub no longer offers Stop sharing. The row shows the Share switch off with that line under it. Nobody can ask it, and
+  what was asked stays readable.
 
 ## Who may ask
 
 Sharing lets nobody ask yet. The owner allows a person, or a Team when Teams is offered; a Hub admin can also allow an AD security group; Hub eligibility and operational group permissions still apply.
 
-- In Fleet **Settings → Hub → Shared agents**, manage who may ask and for how long. Only a Hub administrator can
-  add an AD security group. Owners can still revoke an existing group grant. Search for a person or choose a team
-  where the Hub offers Teams.
-- Group grants bind the directory's immutable GUID, not its name. Every action checks current membership. By default a group grant covers direct members. Select **Include nested groups** (包含子群組) to include members of its subgroups. Primary groups are excluded. An AD group manager can change who may ask, as the dialog explains. Each person's chat stays private. Joining or leaving takes effect on the next check. Unknown membership is unavailable, not a grant removal.
+- In Fleet **Settings → Hub → Shared agents**, open the agent's **Details**. **Who may ask** (誰可以提問) lists each
+  **Person**, **Team** and **AD group** with **Valid until** *date* or **Expired**, plus **Extend** (延長) and **Remove**
+  (移除). A long list ends in **Show more**.
+- **Allow someone to ask…** (允許他人提問…): choose **People**, **Teams** (where the Hub offers them) or **AD groups**, search (people by name or
+  login, or **Paste a list** of up to 50), choose **Access lasts** (1, 7, 30 or 90 days), **Add**, then **Done**. Only a
+  Hub administrator can add or extend an AD group: "Only a Hub administrator can add an AD group. Add people or a team
+  instead." Owners can still remove a group grant.
+- Adds, **Extend** and **Resume sharing** gather in a bar, "N changes waiting to apply", with **Apply** (套用) and
+  **Discard** (捨棄). It says what will happen, for example *Allow 2 people to ask "Ada" for 7 days*. Apply sends the
+  changes for confirmation: on the confirm card at the top of the page, or on the card in General when the page names
+  Discord or Telegram. Two cases leave changes in the bar for the next Apply. While sharing is paused, Apply sends
+  **Resume sharing** alone ("Resume sharing applies first. The other changes stay here for the next Apply."). Each Apply
+  takes at most one AD group that includes nested groups, counting a change that replaces such a grant; the page says
+  how many more stay. **Extend** keeps the chat open ("Their chat stays open, and their access will end on
+  *date*."); access that already ends more than 90 days from now can't be extended.
+- A batch applies item by item. If one fails: "Only part of this change was applied. The list shows what's in place now.
+  Apply the rest again." An item marked **Not confirmed** is sent again exactly as before on the next Apply, so it can't
+  run twice, while that is still safe. When the page says it is too long ago to send again, check Who may ask: remove
+  the waiting item, and add it again only if the grant is missing.
+- **Remove** asks first ("Their access to this agent ends now, and their chat with it closes.") and applies at once.
+- Group grants bind the directory's immutable GUID, not its name. Every action checks current membership. By default a group grant covers direct members. Select **Include members of nested groups** (包含巢狀群組的成員) to include members of its subgroups; one such group goes in each Apply. Primary groups are excluded. An AD group manager can change who may ask, as the dialog explains. Each person's chat stays private. Joining or leaving takes effect on the next check. Unknown membership is unavailable, not a grant removal.
 - New personal, group and Team grants are capped at 90 days server-side. Existing longer grants keep their recorded expiry, ID and revision, and remain revocable; show their actual date without shortening it.
 - A person covered by several grants sees one agent entry, preferring an existing still-authorized conversation. History is never transferred to a different grant.
-- Revoke access in the same Fleet settings. An affected conversation closes when the person no longer has access.
-- Recent question activity shows who asked, when, and whether it was answered. What they asked goes only to the
+- **Recent questions** (最近的提問) shows who asked, when, and **Answered**, **Waiting** or **Not answered**. What they asked goes only to the
   shared agent's own conversation. Exact usage stays in the Fleet.
 
 ## Asking an agent
@@ -591,7 +625,7 @@ When you cannot find an agent in Room settings, search for it, then choose **Ask
 
 The requested owner sees the card under **Invitations**, with the sidebar count. Choose an already shared agent and **Add to this room**, or **Decline**. An unshared agent must first be shared in Fleet **Settings → Hub**. Adding here lets room members @ it in that room and see its answers; it reads recent room messages when @-ed. Room managers may add more people later. It does not grant one-to-one access or make the owner a person in the room. In **Invitations**, **Don't let room managers ask me for agents** stops new requests; pending ones stay answerable until they expire. These controls require the matching service; requests are shown on the Hub only.
 
-In Fleet **Settings → Hub**, the agent’s owner can turn on **Room managers can find this agent** (房間管理員可以找到這個 Agent), off by default. Managers can then find its name, published introduction and owner in the room picker and choose **Ask {owner}**. The owner still accepts the named invitation; finding it grants no one-to-one access. Pausing sharing hides it and resuming restores the choice. A new publication after stopping sharing defaults to off. The owner's **Don't let room managers ask me for agents** hides these discovery-only rows and disables the switches without erasing their values; already askable agents keep today's invitation rules. Turning discovery off does not cancel pending invitations or remove existing room members. The switch and rows require the matching room-discovery service; the normal direct-chat catalog does not list these agents.
+In Fleet **Settings → Hub**, under the agent's **Details → Settings**, the owner can turn on **People can add it to rooms** (其他人可以把它加入房間), off by default. Turning it on waits in the Apply bar; turning it off applies at once. Managers can then find its name, published introduction and owner in the room picker and choose **Ask {owner}**. The owner still accepts the named invitation; finding it grants no one-to-one access. Pausing sharing hides it and resuming restores the choice. A new publication after stopping sharing defaults to off. The owner's **Don't let room managers ask me for agents** hides these discovery-only rows and disables the switches without erasing their values; already askable agents keep today's invitation rules. Turning discovery off does not cancel pending invitations or remove existing room members. The switch and rows require the matching room-discovery service; the normal direct-chat catalog does not list these agents.
 
 When the Hub offers room invitations, a room manager can invite another owner's shared agent. The owner sees
 **Invitations** (邀請) above the chat list. The invitation names the inviter,

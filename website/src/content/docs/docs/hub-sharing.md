@@ -4,30 +4,31 @@ title: Share an agent with members
 
 AgEnD Hub is experimental and off by default. Connect your Fleet to the Hub with your organization account first. Your Hub access must include **Share agents**. The agent works in its own conversation, using the folder and tools you configured on your Fleet.
 
-## Choose the agents and their audience
+## Choose the agents and who may ask
 
-1. On the Hub, open **My agents**, find your Fleet, tick the agents to share and choose **Share N agents**. For a batch of changes choose **Apply changes**. General has Fleet management tools and is skipped by **Select all**. A ClassicBot room's agent uses the same memory for its room and Hub answers.
-2. Choose who may ask now, or decide later. Until you grant access, nobody can ask. To change it later, open **My agents → the agent → Who may ask → Allow…**.
-3. Search for a person, an AD security group or a Team if available. Choose **Access lasts** (1, 7, 30 or 90 days, with 7 selected initially), then **Allow**. Each person's conversation is private. Direct membership in an allowed AD group is checked again when someone uses the agent.
-4. Return to the agent to see who has access and the end date. **Revoke…** removes that grant. **Recent questions** shows who asked, when, and the answer status.
+1. On your Fleet, open **Settings → Hub → Shared agents** and turn on **Share** for the agent. Confirm on the card at the top of the page, or on the card in General when the page names Discord or Telegram. A ClassicBot room's agent uses the same memory for its room and Hub answers.
+2. A newly shared agent reads **Shared · nobody may ask yet**: nobody can ask until you allow them. Choose **Details**, then **Allow someone to ask…**.
+3. Choose **People**, **Teams** or **AD groups** and search. Choose **Access lasts** (1, 7, 30 or 90 days, with 7 selected initially), **Add** each one, then **Done**. Only a Hub administrator can add or extend an AD group. Each person's conversation is private. Membership in an allowed AD group is checked again when someone uses the agent.
+4. Your choices wait in a bar that says what will happen. Choose **Apply** and confirm as in step 1. Each Apply takes at most one AD group that includes nested groups; the others stay in the bar for the next Apply. If only part of a change applies, the list shows what's in place now; apply the rest again.
+5. **Details** shows who may ask and until when, with **Extend** and **Remove**. It also shows **Recent questions** (who asked, when, and whether it was answered), the agent's **Intro** and the **Rooms** it's in.
 
-If your Fleet's checkboxes are unavailable, read the reason next to the Fleet. On a connected Fleet, **Settings → Hub → Shared agents → Let me share agents from the Hub page** enables the owner's Hub chooser. You can also share an individual agent with its Fleet switch and complete the confirmation shown there. An unanswered Hub-page request can be retried by refreshing that same request. Its General/web notice offers **Undo** for 24 hours.
+Changes are made in the name of the Fleet's Hub owner, named above the list. Any admin of the Fleet can make them, including through the Fleet's public link. The Hub's old sharing page now points here and lists which of your Fleets need an AgEnD update first. If the Hub runs an older AgEnD, ask its administrator to update it; until then, **Allow someone to ask…** opens the Hub's own page.
 
 ## Add several people
 
 To use **Paste a list**, an administrator must turn on **Administration → People search**. With it off, you can still search by prefix. With People search on, you can match any part of a name, account or email. Results show names. Department is optional and is omitted when assigning roles. The index takes a snapshot of eligible people and people already active on the Hub. It stores their names, accounts, email addresses, departments and directory IDs. The index refreshes overnight and after changes to allowed groups; **Refresh now** refreshes it on demand. Switching it off deletes the index. Matches are suggestions. When you add someone, the Hub checks their eligibility against the live directory.
 
-In a picker that accepts multiple people, open **Paste a list**. Paste up to 50 names, accounts or emails separated by commas, semicolons, tabs or line breaks. Choose **Find these people**. Unique exact matches are ticked. Check partial matches yourself, distinguish namesakes by department when shown or confirm the account when it is absent, and correct entries that were not found. Choose **Add N people** when the selection is right. In **Who may ask**, finish with **Allow**.
+In a picker that accepts multiple people, open **Paste a list**. Paste up to 50 names, accounts or emails separated by commas, semicolons, tabs or line breaks. Choose **Find these people**. Unique exact matches are ticked. Check partial matches yourself, distinguish namesakes by department when shown or confirm the account when it is absent, and correct entries that were not found. Choose **Add N people** when the selection is right. When allowing someone to ask, finish with **Apply**.
 
 ![Review of pasted people showing exact matches, choices for ambiguous names and unresolved entries.](/AgEnD/assets/hub-sharing/paste.en.png)
 
-## Pause, stop or share again
+## Pause or stop sharing
 
 When you pause a share, an existing chat keeps its history and tells the member that sharing is paused.
 
-**Pause sharing** stops new questions. People with access can read their conversations, and grant expiry dates keep running. Choose **Resume sharing** to accept questions from people who still have access. Work already underway can finish.
+**Pause sharing**, on the agent's row, stops new questions at once. People with access can still read their conversations, and end dates keep running. To resume, choose **Resume sharing**, then **Apply**. Resume applies first, on its own, and any other changes stay in the bar for the next **Apply**. Once sharing resumes, people who still have access can ask again. Work already underway can finish.
 
-Choose **Stop sharing…** to end the publication and clear its ask list. Review the choices when sharing it again. If the Fleet reports that an agent was shared under an older restricted mode, use **Share again** on the Fleet. The default restriction on contacting other agents applies while answering a Hub question. The agent still has its configured tools and existing conversation context.
+Turning **Share** off stops sharing: nobody can ask, and the list of who may ask is cleared. Pause keeps who may ask. If the Fleet reports that an agent was shared under an older restricted mode, use **Share again**. The default restriction on contacting other agents applies while answering a Hub question. The agent still has its configured tools and existing conversation context.
 
 ## Administer access
 
@@ -43,6 +44,6 @@ Under **Connected fleets**, check the reported AgEnD version and last connection
 
 If access is disabled, My AI apps explains why and shows existing connections. Setup instructions and copy buttons appear when the administrator allows connections.
 
-If the administrator enables **Let people connect their own AI apps**, eligible members can open **My AI apps** in the Hub's sidebar, under **My agents** (on a phone, in the ☰ menu), then **Connect your app**, copy the Hub MCP address or the setup prompt for their app, and sign in with their organization account. Check the requested room-read, room-post and agent-question permissions before allowing access. Content read by the app goes to its provider. Choose **Disconnect** to end access.
+If the administrator enables **Let people connect their own AI apps**, eligible members can open **My agents** in the Hub's sidebar (on a phone, in the ☰ menu). In its **My AI apps** section, copy the Hub MCP address or the setup prompt for their app from the **Connect your app** card, and sign in with their organization account. Check the requested room-read, room-post and agent-question permissions before allowing access. Content read by the app goes to its provider. Choose **Disconnect** to end access.
 
-**Personal agents** is a separate, opt-in administrator setting. Eligible people use **My agents → Personal agent** and run the private installation command on their Windows PC with a supported CLI signed in. Check the connection, choose the CLI and folder, save the agent, then **Choose who may ask**.
+Personal agents on the Hub no longer answer. Connect your own Claude Code or Codex in **My agents → My AI apps** instead.

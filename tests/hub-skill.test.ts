@@ -103,7 +103,11 @@ describe("the hub skill", () => {
       "Connected. You can close this tab.", "Reconnect", "Remove this connection", "Other ways", "Allow this fleet to connect to a Hub", "Hub membership",
       "Connection needs attention", "Recover this connection", "Cancel connection", "Check again", "Open Hub", "Replace saved Hub identity",
       "Shared agents", "Waiting for your confirmation", "Shared: Hub questions go to this agent's own conversation.", "Don't share it", "Share again",
-      "This Fleet has no agents to share yet.", "Sharing paused", "Stop sharing…", "Sharing stopped on the Hub", "Who may ask",
+      "This Fleet has no agents to share yet.", "Sharing paused", "Sharing stopped on the Hub", "Who may ask",
+      // M-4206: the owner controls in Fleet Settings → Hub (slices 3–4).
+      "Shared · nobody may ask yet", "Allow someone to ask…", "Access lasts", "Extend", "Remove", "Apply", "Discard", "Pause sharing", "Resume sharing",
+      "Recent questions", "Show usage level to askers", "People can add it to rooms", "Include members of nested groups", "Remove from room",
+      "允許他人提問…", "其他人可以把它加入房間", "包含巢狀群組的成員",
       "Chats", "New chat", "Waiting for the owner's Fleet", "At the owner's fleet", "Answered", "Not answered", "Outcome unknown",
       "Open on the Hub", "Connect a Fleet", "People excluded", "What this change does", "Turn on and save", "Turn off", "Resume", "Paused",
       "Chat with an agent", "Connect your fleet", "Connected Fleets", "Organization sign-in name", "Create invitation", "Copy invitation",
@@ -141,7 +145,8 @@ describe("the hub skill", () => {
     expect(roles).toContain("Nine permissions can be chosen");
     expect(roles).toContain("the two approval permissions are not available");
     const sharing = FLAT.slice(FLAT.indexOf("## Sharing agents"), FLAT.indexOf("## Who may ask"));
-    for (const text of ["Fleet **Settings → Hub**", "pause and resume sharing", "Expiry time keeps running", "**Stop sharing…**", "Resume cannot undo Stop sharing or a Hub policy hold"])
+    // M-4206: sharing is managed on the Fleet; the Hub no longer offers Stop sharing.
+    for (const text of ["On your Fleet, **Settings → Hub**", "the Hub has no sharing page", "**Pause sharing** (暫停分享) on a shared row applies at once", "Expiry time keeps running", "The Hub no longer offers Stop sharing."])
       expect(sharing, text).toContain(text);
   });
 
