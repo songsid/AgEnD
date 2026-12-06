@@ -963,8 +963,8 @@ function handleAppIcon(req: IncomingMessage, res: ServerResponse, url: URL, ctx:
  *   GET  /ui/update/log    { text, error } — the updater's own words, for the failure's "full log"
  *   GET  /ui/update/go-back?attempt=<id>  { attemptId, from, committedAt, changed } — S-327: what Go back sets aside, for
  *                          its confirmation (only the entry offered now; 409 { error } otherwise)
- *   POST /ui/update/go-back { confirm: "go-back-agend", attemptId } + Idempotency-Key → 202 { started } (S-327; the
- *                          progress is the GET's). The GET /ui/update answer carries `goBack` (WebGoBackView) for an admin.
+ *   POST /ui/update/go-back { confirm: "go-back-agend", attemptId, setAside } + Idempotency-Key → 202 { started } (S-327;
+ *                          the progress is the GET's; 409 go_back_changed when more would be set aside than was shown). The GET /ui/update answer carries `goBack` (WebGoBackView) for an admin.
  * Signed-in sessions only (never the CLI's token or a guest; M-3278: the public link's sessions too, as locally); an
  * admin's for all but the version. Asked again once a body is in.
  */
@@ -1052,7 +1052,12 @@ function handleWebUpdate(req: IncomingMessage, res: ServerResponse, url: URL, ct
       // A literal, never a boolean (as Update's): a replayed `true` never means "go back".
       if (body.confirm !== GO_BACK_CONFIRM) { json(res, 400, { error: `confirm must be the literal "${GO_BACK_CONFIRM}"` }); return; }
       if (typeof body.attemptId !== "string" || !GO_BACK_ATTEMPT.test(body.attemptId)) { json(res, 400, { error: "attemptId must be an update's id" }); return; }
-      const r = await host.startGoBack(key, now.person, stillAllowed, body.attemptId);
+      // Prism #4896 P2-1: the set-aside items the confirmation showed — the start refuses anything beyond them.
+      const setAside = body.setAside;
+      if (!Array.isArray(setAside) || setAside.length > 1000 || !setAside.every((x: unknown) => typeof x === "string" && x.length > 0 && x.length <= 255 && !x.includes("/"))) {
+        json(res, 400, { error: "setAside must list the items the confirmation showed" }); return;
+      }
+      const r = await host.startGoBack(key, now.person, stillAllowed, body.attemptId, setAside as string[]);
       if (!r.ok) { json(res, r.status, { error: r.error }); return; }
       ctx.logger.info({ person: now.person }, "web: go back started");
       json(res, 202, { started: true });

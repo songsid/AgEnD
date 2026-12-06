@@ -358,3 +358,53 @@ describe("S-327 PR B: the web launch names its receipt — read once, removed fr
     expect(takeUpdateLaunch({ [UPDATE_LAUNCH_RECEIPT_ENV]: "99999999999999999" })).toEqual({ key: undefined, chat: false });
   });
 });
+
+describe("Prism #4896: the confirmed list and the receipt's own writes", () => {
+  const path = (home: string) => join(home, "update-in-progress.json");
+  const scratchHome = () => { const h = mkdtempSync(join(tmpdir(), "goback-own-")); dirs.push(h); return h; };
+  it("P2-1: takeUpdateLaunch takes the confirmed list out of the environment; malformed is 'invalid', never absent", async () => {
+    const { takeUpdateLaunch, GO_BACK_SET_ASIDE_ENV } = await import("../src/update-selection-preflight.js");
+    const env: NodeJS.ProcessEnv = { [GO_BACK_SET_ASIDE_ENV]: JSON.stringify(["fleet.yaml", "instances"]) };
+    expect(takeUpdateLaunch(env)).toEqual({ key: undefined, chat: false, setAside: ["fleet.yaml", "instances"] });
+    expect(env).toEqual({});
+    expect(takeUpdateLaunch({ [GO_BACK_SET_ASIDE_ENV]: "[]" }).setAside).toEqual([]);
+    for (const bad of ["x", "{}", "[1]", "[\"a/b\"]", "[\"\"]"]) expect(takeUpdateLaunch({ [GO_BACK_SET_ASIDE_ENV]: bad }).setAside, bad).toBe("invalid");
+    expect("setAside" in takeUpdateLaunch({})).toBe(false);
+  });
+
+  it("P2-1: a database and its sidecars are one item; only items beyond the confirmed ones are named", async () => {
+    const { beyondConfirmed } = await import("../src/update-goback.js");
+    expect(beyondConfirmed(["task-board.db", "fleet.yaml"], ["task-board.db-wal", "fleet.yaml", "instances"])).toEqual([]);
+    expect(beyondConfirmed(["schedules.db-shm", "new.json", "fleet.yaml"], ["fleet.yaml"])).toEqual(["new.json", "schedules.db"]);
+  });
+
+  it("P2-1: the CLI refuses an unreadable confirmed list before anything; a readable one goes to the driver", () => {
+    const src = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");
+    const fn = src.slice(src.indexOf("async function goBackFromCli("), src.indexOf("async function resolveOrRecover("));
+    expect(fn.indexOf('UPDATE_LAUNCH.setAside === "invalid"')).toBeGreaterThan(-1);
+    expect(fn.indexOf('UPDATE_LAUNCH.setAside === "invalid"')).toBeLessThan(fn.indexOf("transactionServiceOf()"));
+    expect(fn).toMatch(/Array\.isArray\(UPDATE_LAUNCH\.setAside\) \? \{ confirmedSetAside: UPDATE_LAUNCH\.setAside \} : \{\}/);
+    expect(readFileSync(join(process.cwd(), "src", "update-phase2.ts"), "utf8")).toMatch(/\.\.\.\(i\.confirmedSetAside \? \{ confirmedSetAside: i\.confirmedSetAside \} : \{\}\),/);
+  });
+
+  it("P2-2: setOwnUpdateProgressStage writes only on its own receipt (startedAt and this process)", async () => {
+    const { beginUpdateProgress, setOwnUpdateProgressStage, readUpdateProgress } = await import("../src/update-marker.js");
+    const h = scratchHome();
+    const { webUpdateTarget } = await import("../src/web-update.js");
+    expect(beginUpdateProgress(h, webUpdateTarget(1_000), 1_000, { version: "2.4.0" })).toBe(true);
+    expect(readUpdateProgress(h)!.progress).toMatchObject({ stage: "preparing", version: "2.4.0", goBack: true });   // whole in one write
+    const mine = readFileSync(path(h), "utf8");
+    expect(setOwnUpdateProgressStage(h, 999, "failed", { error: "x" })).toBe(false);
+    expect(readFileSync(path(h), "utf8")).toBe(mine);
+    expect(setOwnUpdateProgressStage(h, 1_000, "failed", { error: "x" })).toBe(true);
+    expect(readUpdateProgress(h)!.progress).toMatchObject({ stage: "failed", error: "x" });
+  });
+
+  it("P2-2: the web Go back writes its receipt once (no stage write after it) and fails only its own", () => {
+    const src = readFileSync(join(process.cwd(), "src", "fleet-manager.ts"), "utf8");
+    const fn = src.slice(src.indexOf("private async startWebGoBack("), src.indexOf("private startWebGoBackOnce("));
+    expect(fn).toMatch(/persistUpdateProgress\(this\.dataDir, webUpdateTarget\(startedAt\), startedAt, \{ version: entry\.from \}\)/);
+    expect(fn).not.toMatch(/setUpdateProgressStage\(|failUpdateProgress\(/);
+    expect(fn).toMatch(/setOwnUpdateProgressStage\(this\.dataDir, startedAt, "failed"/);
+  });
+});

@@ -194,11 +194,12 @@ function writeMarker(dataDir: string, marker: UpdateMarker): boolean {
 }
 
 /** Persist the channel message that `/update` will edit across process restart. False: it could not be written. */
-export function beginUpdateProgress(dataDir: string, target: UpdateProgressTarget, now = Date.now()): boolean {
+export function beginUpdateProgress(dataDir: string, target: UpdateProgressTarget, now = Date.now(), goBack?: { version: string }): boolean {
   return writeMarker(dataDir, {
     startedAt: now,
     pid: process.pid,
-    progress: { operation: "update", stage: "preparing", target },
+    // Prism #4896 P2-2: a Go back's receipt is whole in its one write (no second write that could land on a successor).
+    progress: { operation: "update", stage: "preparing", target, ...(goBack ? { version: goBack.version, goBack: true as const } : {}) },
   });
 }
 
@@ -253,6 +254,16 @@ export function setUpdateProgressStage(
     ...(stage === "failed" ? { failedStage: previousStage === "failed" ? marker.progress.failedStage ?? previousStage : previousStage } : {}),
   };
   return writeMarker(dataDir, marker);
+}
+
+/**
+ * Prism #4896 P2-2: setUpdateProgressStage, only on the receipt started at `startedAt` by this process — a launch's late
+ * failure never lands on a successor's record. False: not that receipt (left untouched), or it could not be written.
+ */
+export function setOwnUpdateProgressStage(dataDir: string, startedAt: number, stage: UpdateProgressStage, details: Parameters<typeof setUpdateProgressStage>[2] = {}): boolean {
+  const marker = readMarker(dataDir);
+  if (!marker?.progress || marker.startedAt !== startedAt || marker.pid !== process.pid) return false;
+  return setUpdateProgressStage(dataDir, stage, details);
 }
 
 /** Called by `agend update` before it touches anything. */

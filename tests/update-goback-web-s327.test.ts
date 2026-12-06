@@ -47,11 +47,11 @@ vi.mock("../src/update-launch.js", async importOriginal => {
 
 // S-327: the retained update's offer and what Go back would set aside (the real ones read a committed attempt on disk).
 const ID = "20261127T180000Z-a1b2c3d4", COMMITTED = Date.parse("2026-11-27T18:00:00Z");
-const goBack = vi.hoisted(() => ({ eligible: true, changes: { ok: true, changed: ["fleet.yaml", "instances"] } as { ok: true; changed: string[] } | { ok: false; reason: string } }));
+const goBack = vi.hoisted(() => ({ eligible: true, reads: 0, changes: { ok: true, changed: ["fleet.yaml", "instances"] } as { ok: true; changed: string[] } | { ok: false; reason: string } }));
 vi.mock("../src/update-goback.js", async importOriginal => {
   const real = await importOriginal<typeof import("../src/update-goback.js")>();
   return { ...real,
-    readGoBackOffer: () => goBack.eligible
+    readGoBackOffer: () => (goBack.reads++, goBack.eligible)
       ? { eligible: [{ attemptId: ID, from: "2.3.5-beta.1", version: "2.3.5-beta.2", committedAt: COMMITTED, expiresAt: Date.now() + 86_400_000 }], latestDeadline: Date.now() + 86_400_000, unavailable: [] }
       : { eligible: [], latestDeadline: null, unavailable: [{ attemptId: ID, reason: "the update's Go back window has ended" }] },
     goBackChanges: () => goBack.changes };
@@ -62,11 +62,12 @@ const { csrfTokenFor, tokenEpoch } = await import("../src/web-session.js");
 const { isPublicWebRoute } = await import("../src/public-web-gateway.js");
 const { DELAYED_GO_BACK_SCRIPT } = await import("../src/update-dispatch.js");
 const { readUpdateProgress } = await import("../src/update-marker.js");
-const { WEB_UPDATE_ADAPTER } = await import("../src/web-update.js");
-const { UPDATE_LAUNCH_RECEIPT_ENV } = await import("../src/update-selection-preflight.js");
+const { WEB_UPDATE_ADAPTER, webUpdateTarget } = await import("../src/web-update.js");
+const { UPDATE_LAUNCH_RECEIPT_ENV, GO_BACK_SET_ASIDE_ENV } = await import("../src/update-selection-preflight.js");
+const { beginUpdateProgress } = await import("../src/update-marker.js");
 
 const dirs: string[] = [];
-afterEach(() => { spawned.length = 0; preflight.checks = null; preflight.network = null; preflight.hold = null; preflight.calls.length = 0; installed.ok = true; installed.gate = null; goBack.eligible = true; goBack.changes = { ok: true, changed: ["fleet.yaml", "instances"] }; vi.useRealTimers(); vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { spawned.length = 0; preflight.checks = null; preflight.network = null; preflight.hold = null; preflight.calls.length = 0; installed.ok = true; installed.gate = null; goBack.eligible = true; goBack.reads = 0; goBack.changes = { ok: true, changed: ["fleet.yaml", "instances"] }; vi.useRealTimers(); vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 function raw(port: number, method: string, path: string, headers: Record<string, string> = {}, body?: string): Promise<{ status: number; body: any }> {
   return new Promise((resolve, reject) => {
@@ -102,7 +103,8 @@ async function fleet() {
   const stop = async () => { try { fm.updateCard?.close(); } catch { /* already closed */ } fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); await new Promise<void>(r => (fm.healthServer as Server).close(() => r())); };
   return { fm, dir, port, session, offer, stop };
 }
-const GO = (attemptId = ID) => JSON.stringify({ confirm: "go-back-agend", attemptId });
+const SHOWN = ["fleet.yaml", "instances"];
+const GO = (attemptId = ID, setAside: unknown = SHOWN) => JSON.stringify({ confirm: "go-back-agend", attemptId, setAside });
 const settle = () => new Promise(r => setTimeout(r, 30));
 
 describe("S-327: Go back on the dashboard's routes", () => {
@@ -119,13 +121,36 @@ describe("S-327: Go back on the dashboard's routes", () => {
     } finally { await f.stop(); }
   });
 
-  it("an admin's GET /ui/update carries the one step back; with none, why", async () => {
+  it("an admin's GET /ui/update carries the one step back, read off the poll (Prism #4896 P2-3); with none, why", async () => {
     const f = await fleet();
     try {
       const admin = f.session("admin");
-      expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: { attemptId: ID, from: "2.3.5-beta.1", version: "2.3.5-beta.2", committedAt: COMMITTED, expiresAt: expect.any(Number) }, unavailable: null });
+      // Not read yet: nothing said; the read runs after the answer, once, and later polls answer from it.
+      expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toBeNull();
+      await vi.waitFor(() => expect(goBack.reads).toBe(1));
+      for (let i = 0; i < 5; i++) expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: { attemptId: ID, from: "2.3.5-beta.1", version: "2.3.5-beta.2", committedAt: COMMITTED, expiresAt: expect.any(Number) }, unavailable: null });
+      expect(goBack.reads).toBe(1);
+      // Past its deadline by the clock: not offered, without another read.
+      f.fm.goBackOfferCache.view.eligible.expiresAt = Date.now() - 1;
+      expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack.eligible).toBeNull();
+      expect(goBack.reads).toBe(1);
+    } finally { await f.stop(); }
+    const g = await fleet();
+    try {
       goBack.eligible = false;
-      expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: null, unavailable: "the update's Go back window has ended" });
+      const admin = g.session("admin");
+      await raw(g.port, "GET", "/ui/update", admin.read);
+      await vi.waitFor(() => expect(goBack.reads).toBeGreaterThan(1));
+      expect((await raw(g.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: null, unavailable: "the update's Go back window has ended" });
+    } finally { await g.stop(); }
+  });
+
+  it("the offer is not read while an update runs (Prism #4896 P2-3)", async () => {
+    const f = await fleet();
+    try {
+      f.fm.webUpdateOwned = { startedAt: Date.now() };
+      await raw(f.port, "GET", "/ui/update", f.session("admin").read); await settle();
+      expect(goBack.reads).toBe(0);
     } finally { await f.stop(); }
   });
 
@@ -149,6 +174,8 @@ describe("S-327: Go back on the dashboard's routes", () => {
       expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write(), GO())).status).toBe(400);                            // no key
       expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0001"), JSON.stringify({ confirm: "update-agend", attemptId: ID }))).status).toBe(400);
       expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0001"), JSON.stringify({ confirm: "go-back-agend", attemptId: "x" }))).status).toBe(400);
+      expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0001"), JSON.stringify({ confirm: "go-back-agend", attemptId: ID }))).status).toBe(400);   // no setAside
+      for (const bad of ["fleet.yaml", [1], ["a/b"], [""]]) expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0001"), GO(ID, bad))).status, JSON.stringify(bad)).toBe(400);
       expect(spawned).toEqual([]);
       expect(await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0001"), GO())).toEqual({ status: 202, body: { started: true } });
       await vi.waitFor(() => expect(spawned).toHaveLength(1));
@@ -158,12 +185,67 @@ describe("S-327: Go back on the dashboard's routes", () => {
       // Every admin tab's line says it is a Go back (the leader's Q2).
       expect((await raw(f.port, "GET", "/ui/update", f.session("admin").read)).body.progress).toMatchObject({ stage: "preparing", version: "2.3.5-beta.1", web: true, kind: "go-back" });
       expect(spawned[0]!.env?.[UPDATE_LAUNCH_RECEIPT_ENV]).toBe(String(marker.startedAt));
+      expect(JSON.parse(spawned[0]!.env?.[GO_BACK_SET_ASIDE_ENV] ?? "null")).toEqual(SHOWN);
       // The same request again: the same answer, nothing launched twice. Another: refused while it runs.
       expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0001"), GO())).status).toBe(202);
       expect(await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0002"), GO())).toEqual({ status: 409, body: { error: "update_running" } });
       expect(await raw(f.port, "POST", "/ui/update/start", admin.write("k-gb-0003"), JSON.stringify({ confirm: "update-agend" }))).toMatchObject({ status: 409 });
       expect(spawned).toHaveLength(1);
     } finally { await f.stop(); }
+  });
+
+  it("Prism #4896 P2-1: more set aside than the confirmation showed, or unreadable now: 409, no record, nothing launched", async () => {
+    const f = await fleet();
+    try {
+      const admin = f.session("admin");
+      goBack.changes = { ok: true, changed: ["fleet.yaml", "instances", "new-thing"] };      // added after the preview
+      expect(await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-chg-1"), GO())).toEqual({ status: 409, body: { error: "go_back_changed" } });
+      goBack.changes = { ok: false, reason: "the snapshot's manifest can't be read" };
+      expect(await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-chg-2"), GO())).toEqual({ status: 409, body: { error: "go_back_unreadable" } });
+      await settle();
+      expect(readUpdateProgress(f.dir)).toBeNull();
+      expect(spawned).toEqual([]);
+      // Less than shown (an item changed back), or a database's sidecar for the database: within what was confirmed.
+      goBack.changes = { ok: true, changed: ["instances", "fleet.yaml-wal"].slice(0, 1) };
+      expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-chg-3"), GO())).status).toBe(202);
+      await vi.waitFor(() => expect(spawned).toHaveLength(1));
+    } finally { await f.stop(); }
+  });
+
+  it("Prism #4896 P2-2: the receipt replaced before the spawn: nothing launched, the successor's record untouched", async () => {
+    const f = await fleet();
+    let open!: () => void;
+    installed.gate = new Promise<void>(r => { open = r; });
+    try {
+      expect((await raw(f.port, "POST", "/ui/update/go-back", f.session("admin").write("k-gb-succ-1"), GO())).status).toBe(202);
+      const mine = readUpdateProgress(f.dir)!;
+      expect(beginUpdateProgress(f.dir, webUpdateTarget(mine.startedAt + 5), mine.startedAt + 5)).toBe(true);   // a successor
+      const successor = readFileSync(join(f.dir, "update-in-progress.json"), "utf8");
+      open(); await settle(); await settle();
+      expect(spawned).toEqual([]);
+      expect(readFileSync(join(f.dir, "update-in-progress.json"), "utf8")).toBe(successor);
+    } finally { open?.(); await f.stop(); }
+  });
+
+  it("Prism #4896 P2-2: the old child's late failure never lands on a successor's record; on its own, it does", async () => {
+    const f = await fleet();
+    try {
+      expect((await raw(f.port, "POST", "/ui/update/go-back", f.session("admin").write("k-gb-late-1"), GO())).status).toBe(202);
+      await vi.waitFor(() => expect(spawned).toHaveLength(1));
+      const mine = readUpdateProgress(f.dir)!;
+      expect(beginUpdateProgress(f.dir, webUpdateTarget(mine.startedAt + 5), mine.startedAt + 5)).toBe(true);
+      const successor = readFileSync(join(f.dir, "update-in-progress.json"), "utf8");
+      spawned[0]!.child.emit("exit", 1, null); await settle();
+      expect(readFileSync(join(f.dir, "update-in-progress.json"), "utf8")).toBe(successor);
+    } finally { await f.stop(); }
+    spawned.length = 0;
+    const g = await fleet();
+    try {
+      expect((await raw(g.port, "POST", "/ui/update/go-back", g.session("admin").write("k-gb-late-2"), GO())).status).toBe(202);
+      await vi.waitFor(() => expect(spawned).toHaveLength(1));
+      spawned[0]!.child.emit("exit", 1, null); await settle();
+      expect(readUpdateProgress(g.dir)!.progress).toMatchObject({ stage: "failed", goBack: true });
+    } finally { await g.stop(); }
   });
 
   it("POST for an update no longer offered: 409, no record, nothing launched", async () => {

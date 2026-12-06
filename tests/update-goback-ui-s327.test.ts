@@ -76,9 +76,25 @@ describe("S-327: Go back in Settings → Version and update", () => {
     expect(posts()).toHaveLength(0);                                                  // nothing started before the answer
     (dialog().querySelector("[data-confirm=yes]") as any).click();
     await vi.waitFor(() => expect(posts()).toHaveLength(1)); await settle(10);
-    expect(posts()[0]!.body).toEqual({ confirm: "go-back-agend", attemptId: ID });
+    expect(posts()[0]!.body).toEqual({ confirm: "go-back-agend", attemptId: ID, setAside: ["fleet.yaml", "instances"] });
     expect(posts()[0]!.key).toMatch(/^go-back-/);
     expect(toasts()).toContain("Going back to v2.4.0 started.");
+  });
+
+  it("Prism #4896 P2-1: more set aside than shown (go_back_changed): says so and asks again with the fresh list", async () => {
+    let previews = 0;
+    await mount(INFO(OFFER), r => (r.url === `/ui/update/go-back?attempt=${ID}` ? { body: CHANGES(++previews === 1 ? ["fleet.yaml"] : ["fleet.yaml", "new-thing"]) }
+      : r.url === "/ui/update/go-back" ? (posts().length === 1 ? { status: 409, body: { error: "go_back_changed" } } : { status: 202, body: { started: true } }) : undefined));
+    goBackButton().click();
+    await vi.waitFor(() => expect(dialog()).not.toBeNull()); await settle(5);
+    (dialog().querySelector("[data-confirm=yes]") as any).click();
+    await vi.waitFor(() => expect(toasts()).toContain("What Go back moves aside has changed. Check it again."));
+    await vi.waitFor(() => expect([...(dialog()?.querySelectorAll(".confirm-more li") ?? [])].map((li: any) => li.textContent)).toEqual(["fleet.yaml", "new-thing"]));
+    expect(posts()).toHaveLength(1);                                                  // nothing more until asked again
+    (dialog().querySelector("[data-confirm=yes]") as any).click();
+    await vi.waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1]!.body.setAside).toEqual(["fleet.yaml", "new-thing"]);
+    await vi.waitFor(() => expect(toasts()).toContain("Going back to v2.4.0 started."));
   });
 
   it("Cancel: nothing is started", async () => {
@@ -86,6 +102,7 @@ describe("S-327: Go back in Settings → Version and update", () => {
     goBackButton().click();
     await vi.waitFor(() => expect(dialog()).not.toBeNull()); await settle(5);
     expect(dialog().textContent).toContain("Nothing has changed in AgEnD's data since then.");
+    expect(dialog().textContent).not.toContain("moved aside");                         // the sheet's review: no contradiction
     ([...dialog().querySelectorAll("button")] as any[]).find(b => b.textContent === "Cancel").click();
     await settle(10);
     expect(posts()).toHaveLength(0);

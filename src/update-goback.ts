@@ -204,7 +204,45 @@ export function goBackChanges(home: string, snapshotDir: string, cache: HashCach
   return { ok: true, changed: [...changed].sort() };
 }
 
-export interface GoBackDeps extends Omit<UpdateDeps, "install" | "beforeInstall"> { guard: GoBackGuard; now?(): number }
+/** A database and SQLite's own sidecars are one item for the confirmed scope (a checkpoint moves changes between them). */
+export function setAsideItem(name: string): string {
+  return name.replace(/-(wal|shm|journal)$/, "");
+}
+
+/** Prism #4896 P2-1: the confirmed items that don't cover `changed` (empty: everything set aside was confirmed). */
+export function beyondConfirmed(changed: readonly string[], confirmed: readonly string[]): string[] {
+  const ok = new Set(confirmed.map(setAsideItem));
+  return [...new Set(changed.map(setAsideItem))].filter(x => !ok.has(x)).sort();
+}
+
+/**
+ * Prism #4896 P2-1: what a restore from `beforeDir` would set aside of the home `afterDir` snapshotted — the same top-level
+ * items goBackChanges names, read from the two manifests (the final snapshot of now, taken with the fleet stopped).
+ */
+export function snapshotChanges(beforeDir: string, afterDir: string): { ok: true; changed: string[] } | { ok: false; reason: string } {
+  const before = readManifest(beforeDir), after = readManifest(afterDir);
+  if (!before) return { ok: false, reason: "the snapshot's manifest can't be read" };
+  if (!after) return { ok: false, reason: "the snapshot of now can't be read" };
+  const top = (rel: string) => rel.split("/")[0]!;
+  const b = new Map(before.entries.map(e => [e.rel, e])), a = new Map(after.entries.map(e => [e.rel, e]));
+  const changed = new Set<string>();
+  for (const rel of new Set([...b.keys(), ...a.keys()])) {
+    const x = b.get(rel), y = a.get(rel);
+    if (!x || !y || x.type !== y.type) { changed.add(top(rel)); continue; }
+    if (x.type === "link" ? x.target !== y.target : x.type === "file" && (x.size !== y.size || x.sha256 !== y.sha256)) changed.add(top(rel));
+  }
+  return { ok: true, changed: [...changed].sort() };
+}
+
+export interface GoBackDeps extends Omit<UpdateDeps, "install" | "beforeInstall"> {
+  guard: GoBackGuard;
+  now?(): number;
+  /**
+   * Prism #4896 P2-1: what the person confirmed would be moved aside (the web's confirmation). Given, the restore is
+   * refused when the final snapshot of now would set aside anything beyond it (or can't be compared). Absent: the CLI's.
+   */
+  confirmedSetAside?: readonly string[];
+}
 
 /**
  * §5.7: Go back to the committed attempt `committedId`. The caller holds the three locks and the EXCLUSIVE state lease,
@@ -248,7 +286,15 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
       // Prism #4874: the guard's own false about the retained image is permanent, as before opening: cache it so the
       // offer stops showing that image. A read or verification failure isn't (not cached; the offer stays).
       if (!target.ok && target.definitive) cacheRetainedUnavailable(home, committedId, target.reason, io);
-      return target.ok ? goBackAllowed(home, retained, attemptDir(home, goBackId), d.guard) : target;
+      if (!target.ok) return target;
+      // Prism #4896 P2-1: under the locks, with the fleet stopped and now snapshotted: nothing beyond what was confirmed.
+      if (d.confirmedSetAside) {
+        const now = snapshotChanges(kept.snapshotDir, attemptDir(home, goBackId));
+        if (!now.ok) return { ok: false, reason: `what Go back would move aside can't be compared with what was confirmed: ${now.reason}` };
+        const beyond = beyondConfirmed(now.changed, d.confirmedSetAside);
+        if (beyond.length) return { ok: false, reason: `${beyond.join(", ")} changed after Go back was confirmed; nothing was moved aside` };
+      }
+      return goBackAllowed(home, retained, attemptDir(home, goBackId), d.guard);
     },
     install: () => {
       const work = join(attemptDir(home, goBackId), "go-back");

@@ -175,6 +175,7 @@ import {
   isUpdateInProgress,
   readUpdateProgress,
   sameUpdateMarker,
+  setOwnUpdateProgressStage,
   setUpdateProgressStage,
   updateMarkerIdentity,
   updateProgressOperation,
@@ -447,13 +448,13 @@ import { HOME_UPDATE_LOCK_FILE } from "./home-update-lock.js";
 import { installedChannel, updateNoticeKey } from "./update-check.js";
 import { idleClaimOutcome, idleUpdateMessageId, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateCardView } from "./update-card.js";
 import { preflightAllows, preflightBlocking, preflightRefusal, preflightWords, type UpdatePreflight } from "./update-readiness.js";
-import { boundLaunch, launchMarkerOf, ownLaunchMarker, UPDATE_CHAT_LAUNCH_ENV, UPDATE_LAUNCH_KEY_ENV, UPDATE_LAUNCH_RECEIPT_ENV, updatePreflightRequest } from "./update-selection-preflight.js";
+import { boundLaunch, launchMarkerOf, ownLaunchMarker, UPDATE_CHAT_LAUNCH_ENV, UPDATE_LAUNCH_KEY_ENV, UPDATE_LAUNCH_RECEIPT_ENV, GO_BACK_SET_ASIDE_ENV, updatePreflightRequest } from "./update-selection-preflight.js";
 import { inUpdatePause, resolveUpdates } from "./update-settings.js";
 import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.js";
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
 import { resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
 import { failureCause, hostTimeZone, isWebUpdateTarget, readLogTail, RUNNING_AGEND_VERSION, updateOffer, webGoBackView, webProgressOf, webUpdateTarget, type UpdateOffer, type WebGoBackChanges, type WebUpdateHost, type WebUpdatePin, type WebUpdateProgress } from "./web-update.js";
-import { goBackChanges, readGoBackOffer } from "./update-goback.js";
+import { beyondConfirmed, goBackChanges, readGoBackOffer } from "./update-goback.js";
 import { admitProfileLogin, LoginController, LOGIN_TOKEN_RESEND_PREFIX, POST_LOGIN_RECOVERY_DEADLINE_MS, type PostLoginRecovery, type LoginChat, type LoginStartOptions } from "./login-controller.js";
 import { WebBackendLogins, dashboardSignInSupported, type SignInTarget } from "./web-backend-login.js";
 import { CLAUDE_NPM_PACKAGE, claudeInstallKind, displayHostPath, type ClaudeInstall } from "./claude-install-kind.js";
@@ -10479,6 +10480,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     else this.clearSettledUpdateMarker(bootUpdateMarker);
     if (this.reloadPending) this.scheduleReconcile();
     void this.sweepOrphanedCancelButtons();
+    // Prism #4896 P2-3: Go back's offer read once off the boot path, so Settings has it before the first poll.
+    try { this.cachedGoBackView(); } catch (err) { this.logger.warn({ err }, "Go back offer read not scheduled"); }
     void this.parkedNotices.sweep().catch(err => this.logger.warn({ err }, "Parked-dialog notice sweep failed"));
   }
 
@@ -10931,35 +10934,39 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * independently with its log — or a failure in the progress marker. `stillAllowed` is asked again once the awaits
    * are done (the asker may have lost the right, or the fleet begun stopping, meanwhile).
    */
-  private async launchInstalledUpdate(origin: string, claim: { startedAt: number } | null, stillAllowed: () => boolean, pin?: string, kind: "press" | "unattended" = "press", goBack?: string): Promise<import("node:child_process").ChildProcess | null> {
+  private async launchInstalledUpdate(origin: string, claim: { startedAt: number } | null, stillAllowed: () => boolean, pin?: string, kind: "press" | "unattended" = "press", goBack?: { attemptId: string; setAside: readonly string[] }): Promise<import("node:child_process").ChildProcess | null> {
     const { spawn } = await import("./child-process.js");
+    // Prism #4896 P2-2: a Go back's failures land only on its own receipt (the claim's startedAt, by this fleet), never on
+    // a successor's record published since — early refusals and the launch watcher's late exit alike.
+    const fail = goBack && claim ? (message: string) => { setOwnUpdateProgressStage(this.dataDir, claim.startedAt, "failed", { error: message }); }
+      : (message: string) => this.failUpdateProgress(message);
     // S-252 (Prism #4854 r2/r3): `claim` — the one the calling launch made (web, claimed idle/Hub), null for a chat
     // /update — and its own marker as they are now, proved unchanged before the key. Never inferred from webUpdateOwned.
     const atEntry = { claim, marker: launchMarkerOf(readUpdateProgress(this.dataDir)) };
     // M-3770 (#4480 §4): the machine's pre-flight, proven again now — before the installed agend is resolved or run.
     const refused = await this.updatePreflightGate(kind);
     if (refused) {
-      this.failUpdateProgress(refused);
+      fail(refused);
       return null;
     }
     const installed = await resolveInstalledAgend();
     if (!installed.ok) {
-      this.failUpdateProgress(`${t("update.failure.shell")} ${t("update.failure.installed", installed.reason)}`);
+      fail(`${t("update.failure.shell")} ${t("update.failure.installed", installed.reason)}`);
       return null;
     }
     recordInternalRequest(this.dataDir, "update", origin);
     // M-3140: `pin` — this exact version (a Hub's recommendation, re-resolved by the caller), not the install's channel.
     // S-327: `goBack` — the installed agend's `update --go-back <id>` instead, launched the same way.
-    const launch = await resolveUpdateLaunch(installed.agend, undefined, installed.npmDir, pin, goBack);
+    const launch = await resolveUpdateLaunch(installed.agend, undefined, installed.npmDir, pin, goBack?.attemptId);
     if (!launch.ok) {
-      this.failUpdateProgress(`${t("update.failure.shell")} ${t("update.failure.independent", launch.reason)}`);
+      fail(`${t("update.failure.shell")} ${t("update.failure.independent", launch.reason)}`);
       return null;
     }
     // M-3887 S3: a Hub served from this process tells its members it restarts for an update, before it goes down.
     // Bounded (HubServer.announceRestart) and best effort: it never holds or fails the update.
     await this.announceHubRestart(pin);
     if (!stillAllowed()) {
-      this.failUpdateProgress(t("not_authorized"));
+      fail(t("not_authorized"));
       return null;
     }
     const logPath = updateLogPath(this.dataDir);
@@ -10971,14 +10978,20 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const own = claim ? boundLaunch(atEntry, { claim: this.webUpdateOwned, marker: launchMarkerOf(readUpdateProgress(this.dataDir)) },
       process.pid, () => randomBytes(16).toString("hex")) : null;
     if (claim) this.updateLaunch = own;
+    // Prism #4896 P2-2: a Go back runs only on the receipt it was bound to; lost (replaced, or no longer this claim's), nothing starts.
+    if (goBack && !own) {
+      if (logFd) closeSync(logFd.fd);
+      fail(t("update.failure.launch"));
+      return null;
+    }
     const child = spawn(launch.command, launch.args, {
       detached: true, stdio: ["ignore", logFd ? logFd.fd : "ignore", logFd ? logFd.fd : "ignore"],
       env: { ...withOrigin(origin), ...(own ? { [UPDATE_LAUNCH_KEY_ENV]: own.key } : {}), ...(claim ? {} : { [UPDATE_CHAT_LAUNCH_ENV]: "1" }),
         // S-327 PR B: a Go back's updater recognises the receipt this launch wrote (named here, proven bound above) and never writes it.
-        ...(goBack && own ? { [UPDATE_LAUNCH_RECEIPT_ENV]: String(own.markerStartedAt) } : {}) },
+        ...(goBack && own ? { [UPDATE_LAUNCH_RECEIPT_ENV]: String(own.markerStartedAt), [GO_BACK_SET_ASIDE_ENV]: JSON.stringify(goBack.setAside) } : {}) },
     });
     if (logFd) closeSync(logFd.fd); // parent closes its copy; the child's fd stays open
-    watchUpdateLaunch(child, message => this.failUpdateProgress(message), logFd ? logPath : undefined, logFd?.offset, installed.agend);
+    watchUpdateLaunch(child, message => fail(message), logFd ? logPath : undefined, logFd?.offset, installed.agend);
     child.unref();
     return child;
   }
@@ -36063,10 +36076,35 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       schedulePlan: () => { const u = resolveUpdates(this.fleetConfig?.updates); return { pause: u.pause, maxIdleWait: u.maxIdleWait, timeZone: hostTimeZone() }; },
       answerUpdate: (key, by, body, stillAllowed) => this.ensureUpdateCard().answer(key, by, body, stillAllowed),
       fixUpdate: (key, person, fix, stillAllowed) => this.fixUpdateOnce(key, person, fix, stillAllowed),
-      goBackOffer: () => webGoBackView(readGoBackOffer(this.dataDir)),
+      goBackOffer: () => this.cachedGoBackView(),
       goBackChanges: attemptId => this.webGoBackChanges(attemptId),
-      startGoBack: (key, person, stillAllowed, attemptId) => this.startWebGoBackOnce(key, person, stillAllowed, attemptId),
+      startGoBack: (key, person, stillAllowed, attemptId, setAside) => this.startWebGoBackOnce(key, person, stillAllowed, attemptId, setAside),
     };
+  }
+
+  /** Prism #4896 P2-3: the offer as GET /ui/update shows it — read in the background at most every 10 minutes, never on the poll. */
+  private goBackOfferCache: { view: ReturnType<typeof webGoBackView>; at: number } | null = null;
+  private goBackOfferReading = false;
+
+  /**
+   * Prism #4896 P2-3: GET /ui/update's Go back offer without verifying the retained package on every poll (readGoBackOffer
+   * walks and hashes it). The last read, with an offer past its deadline dropped by the clock; a fresh read is scheduled
+   * off the request when it is older than 10 minutes, and never while an update runs. Starting Go back (and the updater,
+   * under its locks) still reads it whole.
+   */
+  private cachedGoBackView(): ReturnType<typeof webGoBackView> | null {
+    const cached = this.goBackOfferCache, now = Date.now();
+    if ((!cached || now - cached.at > 600_000) && !this.goBackOfferReading && !this.webUpdateOwned && !isUpdateInProgress(this.dataDir)) {
+      this.goBackOfferReading = true;
+      setImmediate(() => {
+        try { this.goBackOfferCache = { view: webGoBackView(readGoBackOffer(this.dataDir)), at: Date.now() }; }
+        catch (err) { this.logger.warn({ err }, "Go back offer read failed"); }
+        finally { this.goBackOfferReading = false; }
+      });
+    }
+    const view = cached?.view ?? null;
+    if (view?.eligible && !(view.eligible.expiresAt > now)) return { eligible: null, unavailable: view.unavailable };
+    return view;
   }
 
   /** S-327: what Go back from `attemptId` sets aside, for its confirmation — only for the entry offered now. */
@@ -36084,40 +36122,47 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * in its own scope (`agend update --go-back <id>`, update-phase2.ts runGoBackUpdate), which proves everything again
    * under its locks with S-230's guard. Only the entry offered now; never while an update runs or the fleet stops.
    */
-  private async startWebGoBack(person: string, stillAllowed: () => boolean, attemptId: string): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  private async startWebGoBack(person: string, stillAllowed: () => boolean, attemptId: string, setAside: readonly string[]): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
     if (this.shuttingDown) return { ok: false, status: 409, error: "stopping" };
     // Synchronous from here to the claim: a second start cannot slip in between on the event loop.
     if (this.webUpdateOwned || isUpdateInProgress(this.dataDir)) return { ok: false, status: 409, error: "update_running" };
     const entry = readGoBackOffer(this.dataDir).eligible.find(e => e.attemptId === attemptId);
     if (!entry) return { ok: false, status: 409, error: "go_back_unavailable" };
+    // Prism #4896 P2-1: the confirmation named what is moved aside; read it again now, and anything beyond what was
+    // confirmed (or nothing readable) refuses — the page then shows the fresh list. The updater checks it once more,
+    // under the locks against the final snapshot of now (runGoBack's confirmedSetAside).
+    const now = goBackChanges(this.dataDir, updateAttemptDir(this.dataDir, attemptId));
+    if (!now.ok) return { ok: false, status: 409, error: "go_back_unreadable" };
+    if (beyondConfirmed(now.changed, setAside).length) return { ok: false, status: 409, error: "go_back_changed" };
     const startedAt = Date.now();
     const claim = { startedAt };
     this.webUpdateOwned = claim;
+    this.goBackOfferCache = null;
     const release = () => { if (this.webUpdateOwned === claim) this.webUpdateOwned = null; };
-    if (!persistUpdateProgress(this.dataDir, webUpdateTarget(startedAt), startedAt)
-      || !setUpdateProgressStage(this.dataDir, "preparing", { version: entry.from, goBack: true })) {
+    // Prism #4896 P2-2: the receipt whole in one write.
+    if (!persistUpdateProgress(this.dataDir, webUpdateTarget(startedAt), startedAt, { version: entry.from })) {
       release();
       this.logger.error("Web Go back refused: its progress marker could not be written");
       return { ok: false, status: 503, error: "progress_not_recorded" };
     }
-    void this.launchInstalledUpdate(`web go-back by ${person}`, claim, () => !this.shuttingDown && stillAllowed(), undefined, "press", attemptId).then(child => {
+    void this.launchInstalledUpdate(`web go-back by ${person}`, claim, () => !this.shuttingDown && stillAllowed(), undefined, "press", { attemptId, setAside: [...setAside] }).then(child => {
       if (!child) { release(); return; }
       child.once("exit", release);
       child.once("error", release);
     }, err => {
       release();
       this.logger.error({ err }, "Web Go back launch failed");
-      this.failUpdateProgress(t("update.failure.launch"));
+      setOwnUpdateProgressStage(this.dataDir, startedAt, "failed", { error: t("update.failure.launch") });
     });
     return { ok: true };
   }
 
   /** S-327: a Go back start's answer for its key, the same on a retry (shares the web update's 32-answer cache). */
-  private startWebGoBackOnce(key: string, person: string, stillAllowed: () => boolean, attemptId: string): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
-    const cacheKey = JSON.stringify(["go-back", person, attemptId, key]);
+  private startWebGoBackOnce(key: string, person: string, stillAllowed: () => boolean, attemptId: string, setAside: readonly string[]): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+    const cacheKey = JSON.stringify(["go-back", person, attemptId, [...setAside].sort(), key]);
     const known = this.webUpdateStarts.get(cacheKey);
     if (known) return known;
-    const answer = this.startWebGoBack(person, stillAllowed, attemptId);
+    const answer = this.startWebGoBack(person, stillAllowed, attemptId, setAside);
     this.webUpdateStarts.set(cacheKey, answer);
     while (this.webUpdateStarts.size > 32) this.webUpdateStarts.delete(this.webUpdateStarts.keys().next().value!);
     return answer;

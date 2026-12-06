@@ -238,6 +238,27 @@ describe("M-3770 2.5: Go back, end to end on a scratch world", () => {
     expect(calls[2]!.sha).toBe(createHash("sha256").update(goBackDb).digest("hex"));               // last: the fresh snapshot of now
   });
 
+  it("Prism #4896 P2-1: a web Go back's confirmed list: what the confirmation showed goes through; an item added after it refuses, nothing set aside", () => {
+    const shown = (w: World) => { const c = goBackChanges(w.home, attemptDir(w.home, ID)); if (!c.ok) throw new Error(c.reason); return c.changed; };
+    // What the confirmation showed, exactly: the final snapshot of now sets aside nothing beyond it (no false refusal).
+    const w = committed();
+    const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard: guardOf([]).guard, confirmedSetAside: shown(w) });
+    expect(r.ok, r.ok ? "" : r.reason).toBe(true);
+    expect(endState(w)).toEqual({ ...ROLLED_BACK });
+    // Something new after the confirmation: refused under the locks; the home keeps it and nothing is set aside.
+    const v = committed();
+    const confirmed = shown(v);
+    writeFileSync(join(v.home, "made-after-confirm.json"), "{}");
+    const before = readFileSync(join(v.home, "fleet.yaml"), "utf8");
+    const x = runGoBack(v.home, ID, goBackInit(v), { ...v.deps(noNpm), guard: guardOf([]).guard, confirmedSetAside: confirmed });
+    expect(x.ok).toBe(false);
+    expect(x.ok ? "" : x.reason).toMatch(/made-after-confirm\.json changed after Go back was confirmed; nothing was moved aside/);
+    expect(readFileSync(join(v.home, "made-after-confirm.json"), "utf8")).toBe("{}");
+    expect(readFileSync(join(v.home, "fleet.yaml"), "utf8")).toBe(before);
+    expect(existsSync(join(attemptDir(v.home, GB), "go-back", "replaced"))).toBe(false);
+    expect(readGoBackOffer(v.home).eligible.map(e => e.attemptId)).toEqual([ID]);                   // still offered: nothing used
+  });
+
   it("the guard refuses before the attempt opens: nothing opened, nothing changed, the reason cached", () => {
     const w = committed();
     const { guard } = guardOf([false]);

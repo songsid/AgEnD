@@ -2479,6 +2479,7 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
 .s-update dd.new { color: var(--accent); font-weight: 600; }
 .s-update .s-update-note { color: var(--text-2); margin: 0 0 var(--s-3); }
 .s-update .s-update-row { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.s-update .s-goback { border-top: 1px solid var(--border); padding-top: var(--s-3); margin-top: var(--s-3); }   /* S-327: Go back, its own block */
 .pill.ver-new { text-transform: none; letter-spacing: 0; background: var(--accent-fill); color: var(--accent); margin-left: 6px; }
 /* #2233: the backend sign-in dialog and Settings' list */
 .signin-field { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; margin: var(--s-2) 0; }

@@ -171,11 +171,11 @@ export interface WebUpdateHost {
    */
   fixUpdate?(key: string, person: string, fix: import("./update-fix.js").UpdateFix, stillAllowed: () => boolean): Promise<{ status: number; body: Record<string, unknown> }>;
   /** S-327: the Go back Settings → Version offers (admin only). */
-  goBackOffer?(): WebGoBackView;
+  goBackOffer?(): WebGoBackView | null;   // null: not read yet (Prism #4896 P2-3: read off the poll)
   /** S-327: what Go back would set aside (top-level home entries changed since that update), for its confirmation. */
   goBackChanges?(attemptId: string): WebGoBackChanges;
   /** S-327: Go back from that committed update, for `person` (an admin's session); the same answer for the same `key`. */
-  startGoBack?(key: string, person: string, stillAllowed: () => boolean, attemptId: string): Promise<{ ok: true } | { ok: false; status: number; error: string }>;
+  startGoBack?(key: string, person: string, stillAllowed: () => boolean, attemptId: string, setAside: readonly string[]): Promise<{ ok: true } | { ok: false; status: number; error: string }>;
 }
 
 /**

@@ -170,6 +170,8 @@ export interface GoBackInput {
   home: string;
   /** The committed attempt to go back from (its retained entry). */
   committedId: string;
+  /** Prism #4896 P2-1: a web Go back's confirmed set-aside items (runGoBack refuses anything beyond them). */
+  confirmedSetAside?: readonly string[];
   /**
    * The host's service now (systemd), or null for a detached fleet — the CLI passes what it finds. Safe because the driver
    * proves it is the committed update's own (its recorded ownership, service included: ownershipDiff, Prism #4876) and
@@ -256,6 +258,7 @@ export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & {
       commit: commitHands(i.home, id, mailbox),
       handBack: a => x.waitHandedBack(() => handedBack(i.home, a.id, io)),
       guard: x.guard, now: () => x.date().getTime(),
+      ...(i.confirmedSetAside ? { confirmedSetAside: i.confirmedSetAside } : {}),
       io,
     });
     return { ran: true, from: entry.from, result };

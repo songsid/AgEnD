@@ -124,17 +124,32 @@ export const UPDATE_CHAT_LAUNCH_ENV = "AGEND_UPDATE_CHAT_LAUNCH";
 /**
  * S-327 PR B: set by the fleet on a web Go back's updater — the `startedAt` of the progress record the fleet wrote for that
  * launch. `agend update --go-back` recognises that record as its own launch's (it writes nothing to it: the fleet does).
+ * Recognition, not proof (Fable #4896 P3): the value is the marker's startedAt, readable by the same user in the home —
+ * never treat it as authenticating the launch (the S-252 key does that; the locks still serialise every updater).
  */
 export const UPDATE_LAUNCH_RECEIPT_ENV = "AGEND_UPDATE_LAUNCH_RECEIPT";
+/** Prism #4896 P2-1: set by the fleet on a web Go back's updater — the set-aside items the person confirmed (a JSON array). */
+export const GO_BACK_SET_ASIDE_ENV = "AGEND_GO_BACK_SET_ASIDE";
+
+/** The confirmed items, or "invalid" when the variable is there but isn't a list of names (a Go back then refuses). */
+function setAsideOf(raw: string | undefined): string[] | "invalid" | undefined {
+  if (raw === undefined) return undefined;
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return Array.isArray(v) && v.length <= 1000 && v.every(x => typeof x === "string" && x.length > 0 && x.length <= 255 && !x.includes("/")) ? v as string[] : "invalid";
+  } catch { return "invalid"; }
+}
 
 /** Take the launch key, the chat mark and the Go back receipt out of `env` (Prism #4854 r2: no npm or other subprocess inherits them). */
-export function takeUpdateLaunch(env: NodeJS.ProcessEnv = process.env): { key: string | undefined; chat: boolean; receipt?: number } {
+export function takeUpdateLaunch(env: NodeJS.ProcessEnv = process.env): { key: string | undefined; chat: boolean; receipt?: number; setAside?: string[] | "invalid" } {
   const key = env[UPDATE_LAUNCH_KEY_ENV], chat = env[UPDATE_CHAT_LAUNCH_ENV] === "1", raw = env[UPDATE_LAUNCH_RECEIPT_ENV];
+  const setAside = setAsideOf(env[GO_BACK_SET_ASIDE_ENV]);
   delete env[UPDATE_LAUNCH_KEY_ENV];
   delete env[UPDATE_CHAT_LAUNCH_ENV];
   delete env[UPDATE_LAUNCH_RECEIPT_ENV];
+  delete env[GO_BACK_SET_ASIDE_ENV];
   const receipt = raw !== undefined && /^\d{1,16}$/.test(raw) ? Number(raw) : null;
-  return { key: key || undefined, chat, ...(receipt !== null && Number.isSafeInteger(receipt) ? { receipt } : {}) };
+  return { key: key || undefined, chat, ...(receipt !== null && Number.isSafeInteger(receipt) ? { receipt } : {}), ...(setAside !== undefined ? { setAside } : {}) };
 }
 
 /**
