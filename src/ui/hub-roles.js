@@ -59,27 +59,35 @@ function RoleMatrix({view,busy,canEdit,onOpen,onCreate,focusRole=null,onFocused}
 }
 /** M-4187 R5 (the M-3883 design §5): People as a table: Name, Type, Roles, Applies to. A name filter and All / People / AD groups
  *  as one switch. Roles are words, not tags; "(You)" follows your own name as text; a group by its name, with its path when two
- *  share it. A name opens that person's or group's roles, as before. No selection here (user 12-06, Q3). */
+ *  share it. A name opens that person's or group's roles, as before. No selection here (user 12-06, Q3).
+ *  Prism and Lumen (#4886): each role stays with its scope. A person or group is one row per scope it holds roles in (Name and
+ *  Type span them), and each such row lists that scope's roles, so "Manager for Sales North, Member for the whole Hub" never
+ *  reads as two loose lists. */
 function People({view,roleId=null,busy,onOpen,onAssign}){
  const [filter,setFilter]=useState("all"),[q,setQ]=useState(""),needle=q.trim().toLocaleLowerCase();
- const clash=sameNamed(view),path=dn=>dn&&clash.has(groupName(dn).toLowerCase())?html` <small class="note hub-mb-path">${pathText(groupPath(dn))}</small>`:null;
+ const clash=sameNamed(view),shared=dn=>!!dn&&clash.has(groupName(dn).toLowerCase());
+ const path=(dn,id=null)=>shared(dn)?html` <small class="note hub-mb-path" id=${id}>${pathText(groupPath(dn))}</small>`:null;
  const order=adminLast(view.policy.roles).map(r=>r.id),sep=hm("listSep");
  const all=assignedSubjects(view,roleId).map(row=>({...row,label:memberName(view,row.subject)}));
  const rows=all.filter(row=>(filter==="all"||row.subject.kind===filter)&&(!needle||row.label.toLocaleLowerCase().includes(needle)));
- const roleWords=row=>[...new Set([...(row.fixed?[hr("admin")]:[]),...[...new Set(row.assignments.map(a=>a.roleId))].sort((a,b)=>order.indexOf(a)-order.indexOf(b)).map(id=>roleName(view.policy.roles.find(r=>r.id===id),view))])].join(sep);
- const scopes=row=>{const seen=new Map();if(row.fixed)seen.set("hub",{kind:"hub"});for(const a of row.assignments){const k=a.scope?.kind==="group"?JSON.stringify(a.scope.group??a.scope.dn):"hub";if(!seen.has(k))seen.set(k,a.scope);}
-  // Each scope on its own line: a group's name may hold a comma ("Sales, North"), so a comma list would blur two scopes.
-  return [...seen.values()].map((scope,i)=>html`<span key=${i} class="hub-pp-scope">${appliesTo(scope)}${scope?.kind==="group"?path(scope.dn??scope.name):null}</span>`);};
+ // One part per scope, the whole Hub first, then the groups as the assignments list them; each part's roles in the matrix's order.
+ const parts=row=>{const by=new Map(),put=(scope,id)=>{const k=scope?.kind==="group"?JSON.stringify(scope.group??scope.dn):"hub";if(!by.has(k))by.set(k,{key:k,scope,ids:new Set()});by.get(k).ids.add(id);};
+  if(row.fixed)put({kind:"hub"},"builtin:admin");for(const a of row.assignments)put(a.scope,a.roleId);
+  return [...by.values()].sort((a,b)=>(a.key==="hub"?0:1)-(b.key==="hub"?0:1)).map(part=>({...part,words:[...new Set([...part.ids].sort((a,b)=>order.indexOf(a)-order.indexOf(b)).map(id=>id==="builtin:admin"&&row.fixed&&!view.policy.roles.some(r=>r.id===id)?hr("admin"):roleName(view.policy.roles.find(r=>r.id===id),view)))].join(sep)}));};
  const mine=row=>row.subject.kind==="person"&&personKey(row.subject.person)===personKey(view.actor);
  const head=[hm("memberName"),hm("memberType"),hr("roles"),hr("appliesTo")],cols=["hub-pp-c-name","hub-pp-c-type","hub-pp-c-roles","hub-pp-c-scope"];
  const shows=[["all",hr("all")],["person",hr("people")],["group",hr("groups")]];
+ const scopeCell=part=>html`<td data-label=${head[3]}><span class="hub-pp-scope">${appliesTo(part.scope)}${part.scope?.kind==="group"?path(part.scope.dn??part.scope.name):null}</span></td>`;
  return html`<section class="card hub-role-people"><div class="hub-pp-bar">
-   <input type="search" class="hub-pp-filter" aria-label=${hm("filterName")} placeholder=${hm("filterName")} value=${q} disabled=${busy} onInput=${e=>setQ(e.target.value)}/>
+   <div class="field hub-pp-find"><input type="search" class="hub-pp-filter" aria-label=${hm("filterName")} placeholder=${hm("filterName")} value=${q} disabled=${busy} onInput=${e=>setQ(e.target.value)}/></div>
    <div class="field hub-pp-show"><div class="s-seg" role="radiogroup" aria-label=${hm("show")}>${shows.map(([key,label])=>html`<label key=${key} class=${`s-seg-opt${filter===key?" on":""}`}><input type="radio" name="hubPeopleShow" value=${key} checked=${filter===key} disabled=${busy} onChange=${()=>setFilter(key)}/>${label}</label>`)}</div></div>
    ${onAssign?html`<button type="button" class="btn btn-primary hub-pp-assign" disabled=${busy} onClick=${onAssign}>${hr("assignPeople")}</button>`:null}</div>
   ${all.length?html`<table class="hub-mb-table hub-pp-table"><thead><tr>${head.map((h,i)=>html`<th scope="col" class=${cols[i]} key=${h}>${h}</th>`)}</tr></thead><tbody>
-   ${rows.map(row=>html`<tr key=${row.id}><th scope="row" data-label=${head[0]}><span class="hub-mb-name"><button type="button" class="hub-role-row-open" disabled=${busy} onClick=${()=>onOpen(row.subject)}>${row.label}</button>${mine(row)?html`<span class="hub-pp-you">${hm("youMark")}</span>`:null}</span>${row.subject.kind==="group"?path(row.subject.dn):null}</th>
-    <td data-label=${head[1]}>${hm(row.subject.kind==="person"?"typePerson":"typeGroup")}</td><td data-label=${head[2]}><span class="hub-pp-roles">${roleWords(row)}</span></td><td data-label=${head[3]}><span class="hub-pp-scopes">${scopes(row)}</span></td></tr>`)}
+   ${rows.map((row,i)=>{const own=parts(row),n=own.length,end=i===rows.length-1?" is-end":"";
+    // Prism (#4886): two groups that share a name are told apart by their path, so the name's button carries it as its description.
+    const pathId=row.subject.kind==="group"&&shared(row.subject.dn)?`hubPpPath${i}`:null;
+    return own.map((part,j)=>html`<tr key=${row.id+"|"+part.key} class=${[j?"is-more":"",j<n-1?"has-more":""].filter(Boolean).join(" ")}>${j===0?html`<th scope="row" rowspan=${n} class=${end.trim()} data-label=${head[0]}><span class="hub-mb-name"><button type="button" class="hub-role-row-open" disabled=${busy} aria-describedby=${pathId} onClick=${()=>onOpen(row.subject)}>${row.label}</button>${mine(row)?html`<span class="hub-pp-you">${hm("youMark")}</span>`:null}</span>${row.subject.kind==="group"?path(row.subject.dn,pathId):null}</th>
+     <td rowspan=${n} class=${end.trim()} data-label=${head[1]}>${hm(row.subject.kind==="person"?"typePerson":"typeGroup")}</td>`:null}<td data-label=${head[2]}><span class="hub-pp-roles">${part.words}</span></td>${scopeCell(part)}</tr>`);})}
    ${!rows.length?html`<tr><td colspan="4" class="hub-mb-empty">${t("hubRoleAssign.none")}</td></tr>`:null}</tbody></table>`:html`<p class="note">${hr("nobodyAssigned")}</p>`}</section>`;
 }
 function PersonRoles({view,subject,busy,onBack,onEdit,onRemove}){

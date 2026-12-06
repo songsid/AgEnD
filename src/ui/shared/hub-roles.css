@@ -177,13 +177,19 @@
 .hub-pp-you { white-space:pre; }
 /* A role's name stays whole: lines break at 「、」 or a space, not inside 管理員 (the R5 vision pass, zh on a phone). */
 .hub-pp-roles { word-break:keep-all; }
+/* Prism and Lumen (#4886): a row per scope a person holds roles in; Name and Type span them. Inside one person the pairs sit close,
+   without a rule between them, so the person still reads as one row; the spanning cells end the table without a second line. */
+.hub-pp-table tbody tr.has-more > td:nth-last-child(-n+2) { border-bottom:0; padding-bottom:0; }
+.hub-pp-table tbody tr.is-more > td { padding-top:var(--s-2); }
+.hub-pp-table tbody .is-end { border-bottom:0; }
 .hub-pp-bar { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-3); margin-bottom:var(--s-3); }
-.hub-pp-filter { flex:0 1 20rem; min-width:0; min-height:36px; }
+/* The filter is a shared field (.field input: the Hub's border, background and placeholder), as the drawer's search is (the leader, #4886). */
+.hub-pp-find { flex:0 1 20rem; min-width:0; margin:0; }
 .hub-pp-show { margin:0; }
 .hub-pp-show .s-seg-opt { flex:none; padding:0 var(--s-3); }
 .hub-pp-assign { margin-inline-start:auto; }
 @media (pointer: coarse) {
- .hub-pp-filter, .hub-pp-show .s-seg-opt { min-height:var(--tap); }
+ .hub-pp-show .s-seg-opt { min-height:var(--tap); }
 }
 /* M-4187 R3 (design §3): a checkbox per row, Select all in the head; a ticked row is tinted. */
 .hub-mb-table .hub-mb-check { width:3rem; padding-inline-end:0; }
@@ -314,8 +320,11 @@
 .hub-as-summary.is-missing { color:var(--text); }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
  .hub-as .dlg-actions { flex-wrap:wrap; }
- .hub-pp-filter { flex:1 1 100%; }
+ .hub-pp-find { flex:1 1 100%; }
  .hub-pp-table tbody td { padding-top:0; }
+ .hub-pp-table tbody tr.has-more { border-bottom:0; padding-bottom:0; }
+ .hub-pp-table tbody tr.is-more { padding-top:var(--s-2); }
+ .hub-pp-table tbody tr.is-more > td { padding-top:0; }
  .hub-pp-assign { margin-inline-start:0; }
  .hub-as .dlg-actions > .hub-as-summary { flex:1 0 100%; margin:0 0 var(--s-1); }
  .hub-as-scope { flex-wrap:wrap; }

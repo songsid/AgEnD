@@ -132,6 +132,18 @@ export function Review({view,checked}){
  const lines=raw.map((line,i)=>i>=from&&from>=0?{...line,gone:gone[i-from]}:line);
  const assignmentPermissions=(checked.policy?.assignments||[]).filter(a=>JSON.stringify(a)!==JSON.stringify(view.policy.assignments.find(old=>old.id===a.id))).flatMap(a=>checked.policy.roles.find(r=>r.id===a.roleId)?.permissions||[]);
  const warnings=[...new Set([...(checked.policy?.roles||[]).flatMap(role=>role.permissions.filter(p=>!view.policy.roles.find(r=>r.id===role.id)?.permissions.includes(p))),...assignmentPermissions].filter(p=>management.includes(p)))];
+ // The never-enabled banner speaks of what a change gives (the leader, #4881); Prism (#4886): only a line that grants or widens
+ // something counts. A new assignment; a changed one that reaches more people (another scope, the whole Hub, another role or
+ // subject), starts earlier, ends later or never, or raises its Fleet limit; a role that gains a permission or a higher default
+ // limit; a new role; turning roles on; the first administrator's defaults. Removals, deletions, renames and narrowing do not.
+ const scopeKey=scope=>scope?.kind==="group"?JSON.stringify(scope.group??scope.dn):"hub";
+ const limitOf=a=>a.maxFleets??(checked.policy?.roles||view.policy.roles).find(r=>r.id===a.roleId)?.defaultMaxFleets??0;
+ const widens=(b,a)=>a.roleId!==b.roleId||JSON.stringify(a.subject)!==JSON.stringify(b.subject)
+  ||scopeKey(a.scope)!==scopeKey(b.scope)&&!(a.scope?.kind==="group"&&b.scope?.kind!=="group")
+  ||(a.startsAt||0)<(b.startsAt||0)||b.expiresAt!=null&&(a.expiresAt==null||a.expiresAt>b.expiresAt)||limitOf(a)>limitOf(b);
+ const grants=line=>line.gone||line.deleted?false:line.after?.subject?!line.before||widens(line.before,line.after)
+  :line.added?line.added.length>0||!line.before||(line.after?.defaultMaxFleets??0)>(line.before?.defaultMaxFleets??0)
+  :!!(checked.rootSelf||checked.policy?.rolesActive&&!view.policy.rolesActive);
  // Lumen (#4881): new assignments that share every fact (one role, one scope, the same dates and limit) are one card: each
  // name's line, then the facts once, not the same scope and path under every line.
  const fresh=lines.filter(line=>line.after?.subject&&!line.before&&!line.gone);
@@ -148,7 +160,7 @@ export function Review({view,checked}){
    ${line.after?.defaultMaxFleets!==undefined?html`<p>${hr("quota")}${colon()}${line.before?.defaultMaxFleets??"–"} → ${line.after.defaultMaxFleets}</p>`:null}
    ${line.after?.subject?assignmentFacts(named,line.before,line.after):null}
    ${line.deleted?html`<p class="note">${hr("deleteAssignments",line.removedAssignments)}</p>`:null}</section>`;
- return html`<div class="hub-role-review" data-role-review>${view.policy.state==="never-enabled"&&lines.some(line=>!line.gone&&!line.deleted)?html`<p class="s-info" data-self-legacy>${hr("selfLegacy")}</p>`:null}
+ return html`<div class="hub-role-review" data-role-review>${view.policy.state==="never-enabled"&&lines.some(grants)?html`<p class="s-info" data-self-legacy>${hr("selfLegacy")}</p>`:null}
   ${blocks.map((block,i)=>block.group?html`<section key=${i} class="hub-role-change" data-shared-facts>${block.group.map((line,j)=>html`<h3 key=${j}>${giveText(named,checked.policy,line.after,false)}</h3>`)}${assignmentFacts(named,null,block.group[0].after)}</section>`:change(block.line,i))}
   ${!lines.length?html`<p>${hr("nothingChanged")}</p>`:null}
   <section><h3>${hr("whatHappens")}</h3>${!impact.lost.length&&!impact.resources.length&&!impact.unknown.length?html`<p class="s-info" data-no-loss>${ra("noLoss")}</p>`:html`

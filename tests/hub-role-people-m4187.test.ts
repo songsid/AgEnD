@@ -46,25 +46,29 @@ const L={
   review:"檢查變更",applies:"適用範圍：",none:"找不到符合的人員或 AD 群組。",edit:"變更 Support Team 在「主管」的設定"},
 } as const;
 const tab=async(p:AppPage,label:string)=>{fire([...p.root.querySelectorAll('.hub-role-top [role="tab"]')].find((b:any)=>text(b)===label)!,"click");await settle(10);};
-const W={en:{people:"People",head:["Name","Type","Roles","Applies to"],avery:"Avery Chen (You)",admin:"Administrator",whole:"Whole Hub",person:"Person",group:"AD group",alexRoles:"Manager, Member",teamRoles:"Manager",sales:"Sales, North",
+const W={en:{people:"People",head:["Name","Type","Roles","Applies to"],avery:"Avery Chen (You)",admin:"Administrator",whole:"Whole Hub",person:"Person",group:"AD group",alexRoles:"Member, Administrator",teamRoles:"Manager",sales:"Sales, North",
   filter:"Filter by name",show:"Show",shows:["All","People","AD groups"],none:"No people or AD groups match."},
- "zh-TW":{people:"人員",head:["名稱","類型","角色","適用範圍"],avery:"Avery Chen（你）",admin:"管理員",whole:"整個 Hub",person:"人員",group:"AD 群組",alexRoles:"主管、成員",teamRoles:"主管",sales:"Sales, North",
+ "zh-TW":{people:"人員",head:["名稱","類型","角色","適用範圍"],avery:"Avery Chen（你）",admin:"管理員",whole:"整個 Hub",person:"人員",group:"AD 群組",alexRoles:"成員、管理員",teamRoles:"主管",sales:"Sales, North",
   filter:"以名稱篩選",show:"顯示",shows:["全部","人員","AD 群組"],none:"找不到符合的人員或 AD 群組。"}} as const;
 const member=()=>builtinRoles().find(r=>r.kind==="member")!.id;
 const withAlex=(v:any)=>{v.personLabels.push({id:`${alex.realm}/${alex.objectId}`,name:"Alex Chen"});
  v.policy.assignments.push({id:"a3",roleId:member(),subject:{kind:"person",person:alex},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:1},
-  {id:"a1",roleId:manager(),subject:{kind:"person",person:alex},scope:{kind:"group",group:sales,dn:salesDn},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:1});};
+  {id:"a1",roleId:manager(),subject:{kind:"person",person:alex},scope:{kind:"group",group:sales,dn:salesDn},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:1},
+  {id:"a4",roleId:builtinRoles().find(r=>r.kind==="admin")!.id,subject:{kind:"person",person:alex},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:1});};
 const table=(p:AppPage)=>p.root.querySelector(".hub-role-people .hub-pp-table") as any;
 const cells=(p:AppPage)=>[...table(p).querySelectorAll("tbody tr")].map((tr:any)=>[...tr.children].map(text));
+// One entry per person or group: its first row (the scope rows after it carry no name).
+const mains=(p:AppPage)=>[...table(p).querySelectorAll("tbody tr:not(.is-more)")].map((tr:any)=>text(tr.children[0]));
 it.each(["en","zh-TW"] as const)("People is a table: Name, Type, Roles as words, Applies to by name; (You) as text; no tags, no boxes (%s)",async lang=>{
  const {p}=await mount(lang,{tweak:withAlex}),w=W[lang];await tab(p,w.people);
  expect([...table(p).querySelectorAll("thead th")].map(text)).toEqual(w.head);
  const rows=cells(p);
  expect(rows.find(r=>r[0].startsWith("Avery"))).toEqual([w.avery,w.person,w.admin,w.whole]);
- // Roles in the matrix's order (Administrator last), as words; scopes once each, by name.
- expect(rows.find(r=>r[0]==="Alex Chen")).toEqual(["Alex Chen",w.person,w.alexRoles,`${w.whole}${w.sales}`]);
- // Each scope on its own line: a group's name may hold a comma ("Sales, North"), so a comma list would blur them.
- const alexScopes=[...[...table(p).querySelectorAll("tbody tr")].find((tr:any)=>text(tr.children[0])==="Alex Chen")!.children[3].querySelectorAll(".hub-pp-scope")].map(text);expect(alexScopes).toEqual([w.whole,w.sales]);
+ // Prism and Lumen (#4886): one row per scope, each with that scope's roles (in the matrix's order, Administrator last, as words).
+ // Alex: Member and Administrator for the whole Hub, Manager for Sales, North; Name and Type span the two rows.
+ const at=rows.findIndex(r=>r[0]==="Alex Chen");
+ expect(rows[at]).toEqual(["Alex Chen",w.person,w.alexRoles,w.whole]);expect(rows[at+1]).toEqual([w.teamRoles,w.sales]);
+ const trs=[...table(p).querySelectorAll("tbody tr")] as any[];expect(trs[at].querySelector("th").getAttribute("rowspan")).toBe("2");expect(trs[at+1].classList.contains("is-more")).toBe(true);
  expect(rows.find(r=>r[0]==="Support Team")).toEqual(["Support Team",w.group,w.teamRoles,w.sales]);
  expect(text(table(p).querySelector(".hub-pp-roles"))).toBeTruthy();
  const section=p.root.querySelector(".hub-role-people")!;
@@ -77,10 +81,12 @@ it.each(["en","zh-TW"] as const)("People is a table: Name, Type, Roles as words,
 });
 it.each(["en","zh-TW"] as const)("the filter narrows by name; the switch shows All, People or AD groups; nothing matching says so (%s)",async lang=>{
  const {p}=await mount(lang,{tweak:withAlex}),w=W[lang];await tab(p,w.people);
- const box=p.root.querySelector(".hub-pp-filter") as any;expect(box.getAttribute("placeholder")).toBe(w.filter);expect(box.getAttribute("aria-label")).toBe(w.filter);
+ const box=p.root.querySelector(".hub-pp-filter") as any;
+ // The leader (#4886): the filter is a shared field, so it takes the Hub's field look and placeholder, as the drawer's search does.
+ expect(box.parentElement.classList.contains("field")).toBe(true);expect(box.getAttribute("placeholder")).toBe(w.filter);expect(box.getAttribute("aria-label")).toBe(w.filter);
  const seg=p.root.querySelector(".hub-pp-show .s-seg")!;expect(seg.getAttribute("role")).toBe("radiogroup");expect(seg.getAttribute("aria-label")).toBe(w.show);
  expect([...seg.querySelectorAll(".s-seg-opt")].map(text)).toEqual(w.shows);expect(text(seg.querySelector(".s-seg-opt.on"))).toBe(w.shows[0]);
- const names=()=>cells(p).map(r=>r[0]);
+ const names=()=>mains(p);
  expect(names()).toHaveLength(3);
  box.value="  sUP ";fire(box,"input");await settle(5);expect(names()).toEqual(["Support Team"]);
  box.value="zz";fire(box,"input");await settle(5);expect(names()).toEqual([w.none]);
@@ -106,7 +112,7 @@ it("a name opens that person's roles; Assign still asks for the role",async()=>{
 it("nobody assigned keeps its line, without an empty table",async()=>{
  const {p}=await mount("en",{tweak:v=>{v.policy.assignments=[];}});await tab(p,"People");
  // The first administrator is always listed, so the table stays; with roleId filtering nothing it would say Nobody yet.
- expect(cells(p).map(r=>r[0])).toEqual(["Avery Chen (You)"]);
+ expect(mains(p)).toEqual(["Avery Chen (You)"]);
 });
 it("Lumen (#4881): the role page keeps its look behind the drawer's Review, and after Back",async()=>{
  const {p}=await mount("en"),panel=await drawer(p,"Manager");
@@ -162,12 +168,53 @@ it("the never-enabled banner still shows on a change that grants",async()=>{
 it("CSS: the People columns, the bar on a phone, touch targets, and Review's off state in the drawer's foot",()=>{
  const css=readFileSync("src/ui/shared/hub-roles.css","utf8").replace(/\/\*[\s\S]*?\*\//g,"");
  expect(css).toMatch(/\.hub-pp-table \.hub-pp-c-name \{ width:34%; \}/);expect(css).toMatch(/\.hub-pp-table \.hub-pp-c-roles \{ width:24%; \}/);expect(css).toMatch(/\.hub-pp-table \.hub-pp-c-scope \{ width:28%; \}/);
- const phone=css.slice(css.lastIndexOf("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)"));expect(phone).toMatch(/\.hub-pp-filter \{ flex:1 1 100%; \}/);
- expect(css).toMatch(/@media \(pointer: coarse\) \{\s*\.hub-pp-filter, \.hub-pp-show \.s-seg-opt \{ min-height:var\(--tap\); \}/);
+ const phone=css.slice(css.lastIndexOf("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px)"));expect(phone).toMatch(/\.hub-pp-find \{ flex:1 1 100%; \}/);
+ expect(css).toMatch(/@media \(pointer: coarse\) \{\s*\.hub-pp-show \.s-seg-opt \{ min-height:var\(--tap\); \}/);
  expect(css).toMatch(/\.hub-as \.dlg-actions \.btn:disabled \{ color:var\(--text-3\); border-color:var\(--border-strong\); \}/);
  expect(css).not.toMatch(/\.hub-role-filter/);
  // The R5 vision pass: multi-line Roles or Applies to left the name centred beside a later line.
  expect(css).toMatch(/\.hub-pp-table :is\(th,td\) \{ vertical-align:top; \}/);
  expect(css).toMatch(/\.hub-pp-table tbody td \{ padding-top:calc\(var\(--s-2\) \+ \(var\(--tap\) - 1lh\) \/ 2\); \}/);expect(phone).toMatch(/\.hub-pp-table tbody td \{ padding-top:0; \}/);
  expect(css).toMatch(/\.hub-pp-table tbody th > \.hub-mb-name \{ display:flex; flex-wrap:wrap; align-items:center; min-height:var\(--tap\); \}/);expect(css).toMatch(/\.hub-pp-roles \{ word-break:keep-all; \}/);expect(css).toMatch(/\.hub-pp-you \{ white-space:pre; \}/);
+ expect(css).toMatch(/\.hub-pp-table tbody tr\.has-more > td:nth-last-child\(-n\+2\) \{ border-bottom:0; padding-bottom:0; \}/);expect(phone).toMatch(/\.hub-pp-table tbody tr\.has-more \{ border-bottom:0; padding-bottom:0; \}/);
+});
+// Prism (#4886): swapping two roles' scopes changes what the row says.
+it.each([[false,[["Member","Whole Hub"],["Manager","Sales, North"]]],[true,[["Manager","Whole Hub"],["Member","Sales, North"]]]] as const)("the same person with the scopes swapped (%s) reads differently",async(swap,want)=>{
+ const scoped=(v:any)=>{withAlex(v);v.policy.assignments=v.policy.assignments.filter((a:any)=>a.id!=="a4");
+  const m=v.policy.assignments.find((a:any)=>a.id==="a1"),b=v.policy.assignments.find((a:any)=>a.id==="a3");if(swap){const t=m.scope;m.scope=b.scope;b.scope=t;}};
+ const {p}=await mount("en",{tweak:scoped});await tab(p,"People");const rows=cells(p),at=rows.findIndex(r=>r[0]==="Alex Chen");
+ expect([rows[at].slice(2),rows[at+1]]).toEqual(want);
+});
+it("Prism (#4886): a same-named group's button is described by its path",async()=>{
+ const emea={realm:"corp",objectId:"99999999-9999-4999-8999-999999999999"},emeaDn="CN=Support Team,OU=EMEA,DC=corp,DC=example";
+ const {p}=await mount("en",{tweak:v=>{v.policy.assignments.push({id:"a9",roleId:member(),subject:{kind:"group",group:emea,dn:emeaDn},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:1});}});
+ await tab(p,"People");
+ const buttons=[...table(p).querySelectorAll("tbody th button")].filter((b:any)=>text(b)==="Support Team") as any[];expect(buttons).toHaveLength(2);
+ const described=buttons.map(b=>text(p.root.querySelector("#"+b.getAttribute("aria-describedby"))));
+ expect(described.sort()).toEqual(["OU=EMEA,DC=corp,DC=example","OU=Groups,DC=corp,DC=example"]);
+ // A name nobody shares needs no description.
+ expect([...table(p).querySelectorAll("tbody th button")].find((b:any)=>text(b).startsWith("Avery"))!.hasAttribute("aria-describedby")).toBe(false);
+});
+const neverWith=(limit:number)=>(v:any)=>{v.policy.state="never-enabled";v.policy.assignments[0].maxFleets=limit;};
+it("Prism (#4886): lowering an assignment's Fleet limit shows no never-enabled banner",async()=>{
+ const {p}=await mount("en",{tweak:neverWith(4)});await open(p,"Manager");fire([...p.root.querySelectorAll(".hub-mb-table tbody button.hub-mb-name")].find((b:any)=>text(b)==="Support Team")!,"click");await settle(10);
+ const panel=p.root.querySelector(".hub-role-panel")!,limit=panel.querySelector(".hub-as-num") as any;limit.value="2";fire(limit,"input");await settle(5);fire(button(panel,"Review"),"click");await settle(15);
+ expect(panel.querySelector("[data-role-review]")).toBeTruthy();expect(panel.querySelector("[data-self-legacy]")).toBeNull();
+});
+it("raising it, or ending it later, still shows the banner",async()=>{
+ {const {p}=await mount("en",{tweak:neverWith(2)});await open(p,"Manager");fire([...p.root.querySelectorAll(".hub-mb-table tbody button.hub-mb-name")].find((b:any)=>text(b)==="Support Team")!,"click");await settle(10);
+  const panel=p.root.querySelector(".hub-role-panel")!,limit=panel.querySelector(".hub-as-num") as any;limit.value="4";fire(limit,"input");await settle(5);fire(button(panel,"Review"),"click");await settle(15);
+  expect(panel.querySelector("[data-self-legacy]")).toBeTruthy();}
+});
+it("ending an assignment earlier shows no banner; ending it later does",async()=>{
+ const ends=(v:any)=>{v.policy.state="never-enabled";v.policy.assignments[0].expiresAt=new Date("2027-03-01T10:00").getTime();};
+ const run=async(value:string)=>{const {p}=await mount("en",{tweak:ends});await open(p,"Manager");fire([...p.root.querySelectorAll(".hub-mb-table tbody button.hub-mb-name")].find((b:any)=>text(b)==="Support Team")!,"click");await settle(10);
+  const panel=p.root.querySelector(".hub-role-panel")!,end=panel.querySelectorAll('input[type="datetime-local"]')[1] as any;end.value=value;fire(end,"input");await settle(5);fire(button(panel,"Review"),"click");await settle(15);return !!panel.querySelector("[data-self-legacy]");};
+ expect(await run("2027-02-01T10:00")).toBe(false);
+});
+it("ending it later shows the banner",async()=>{
+ const ends=(v:any)=>{v.policy.state="never-enabled";v.policy.assignments[0].expiresAt=new Date("2027-03-01T10:00").getTime();};
+ const {p}=await mount("en",{tweak:ends});await open(p,"Manager");fire([...p.root.querySelectorAll(".hub-mb-table tbody button.hub-mb-name")].find((b:any)=>text(b)==="Support Team")!,"click");await settle(10);
+ const panel=p.root.querySelector(".hub-role-panel")!,end=panel.querySelectorAll('input[type="datetime-local"]')[1] as any;end.value="2027-04-01T10:00";fire(end,"input");await settle(5);fire(button(panel,"Review"),"click");await settle(15);
+ expect(panel.querySelector("[data-self-legacy]")).toBeTruthy();
 });
