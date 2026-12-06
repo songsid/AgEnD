@@ -118,7 +118,7 @@ describe("Settings → Hub: Remove, Pause, Resume, the Settings section, the int
     ownerRoomRemove: vi.fn(async (_e: string, id: string) => { hub.rooms = hub.rooms.filter(r => r.id !== id); return ok(); }),
     ...over,
   });
-  const hubOf = (over: Record<string, unknown> = {}) => ({ exposure: summary(E1), grants: [grant(G1, PERSON), grant(G2, TEAM, { expired: true, expiresAt: Date.now() - DAY })],
+  const hubOf = (over: Record<string, unknown> = {}): { exposure: any; grants: any[]; rooms: any[]; [k: string]: any } => ({ exposure: summary(E1), grants: [grant(G1, PERSON), grant(G2, TEAM, { expired: true, expiresAt: Date.now() - DAY })],
     rooms: [{ id: R1, name: "Release room", people: 4 }, { id: R2, name: "Ops", people: 2 }], ...over });
   async function rig(o: Record<string, any>, { lang = "en", open = true } = {}) {
     i18n.setLang(lang, { store: false });
