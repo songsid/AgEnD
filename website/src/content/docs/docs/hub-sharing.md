@@ -44,6 +44,6 @@ Under **Connected fleets**, check the reported AgEnD version and last connection
 
 If access is disabled, My AI apps explains why and shows existing connections. Setup instructions and copy buttons appear when the administrator allows connections.
 
-If the administrator enables **Let people connect their own AI apps**, eligible members can open **My agents** in the Hub's sidebar (on a phone, in the ☰ menu). In its **My AI apps** section, choose **Connect your app**, copy the Hub MCP address or the setup prompt for their app, and sign in with their organization account. Check the requested room-read, room-post and agent-question permissions before allowing access. Content read by the app goes to its provider. Choose **Disconnect** to end access.
+If the administrator enables **Let people connect their own AI apps**, eligible members can open **My agents** in the Hub's sidebar (on a phone, in the ☰ menu). In its **My AI apps** section, copy the Hub MCP address or the setup prompt for their app from the **Connect your app** card, and sign in with their organization account. Check the requested room-read, room-post and agent-question permissions before allowing access. Content read by the app goes to its provider. Choose **Disconnect** to end access.
 
 Personal agents on the Hub no longer answer. Connect your own Claude Code or Codex in **My agents → My AI apps** instead.
