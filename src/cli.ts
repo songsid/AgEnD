@@ -278,6 +278,10 @@ async function transactionServiceOf(): Promise<{ kind: "systemd" | "launchd" | n
  */
 async function goBackFromCli(committedId: string): Promise<void> {
   if (!/^\d{8}T\d{6}Z-[a-f0-9]{8}$/.test(committedId)) { console.error("  ✗ Not gone back: that isn't an update's id."); process.exitCode = 1; return; }
+  // Prism #4896 P2-1: a web Go back names what the person confirmed would be moved aside; unreadable, nothing runs.
+  // A launch bound to the fleet's receipt is the web's: it must carry the list (Prism #4896 r2); `agend update --go-back` typed
+  // by a person (no receipt) has none and keeps the CLI's path.
+  if (UPDATE_LAUNCH.setAside === "invalid" || (UPDATE_LAUNCH.receipt !== undefined && UPDATE_LAUNCH.setAside === undefined)) { console.error("  ✗ Not gone back: what was confirmed can't be read. Nothing was changed."); process.exitCode = 1; return; }
   const service = await transactionServiceOf();
   if (service.kind === "launchd") { console.error("  ✗ Not gone back: Go back on macOS comes with launchd's update transaction. Nothing was changed."); process.exitCode = 1; return; }
   const { spawnSync } = await import("node:child_process");
@@ -291,8 +295,13 @@ async function goBackFromCli(committedId: string): Promise<void> {
   const liveness = { processStart: admission.processStart, startTicks: admission.startTicks, bootId: admission.bootId, exists: admission.exists };
   const hands = realHands(DATA_DIR);
   // Prism #4876: an update is marked running only under the locks, once everything is proven, and only where no one
-  // else's record is touched (claimGoBackProgress). No stage is written after it (the web's progress comes with PR B).
-  const r = runGoBackUpdate({ home: DATA_DIR, committedId, service: service.owned, cliEntry: canonicalCliEntry() }, {
+  // else's record is touched (claimGoBackProgress). No stage is written after it: a web launch's record is the fleet's
+  // (S-327 PR B: recognised by the receipt the fleet named at spawn, never written here).
+  const { readFleetLockRecord } = await import("./fleet-lock.js");
+  const fleetPid = readFleetLockRecord(DATA_DIR)?.pid ?? null;
+  const launch = UPDATE_LAUNCH.receipt !== undefined && fleetPid !== null ? { receipt: UPDATE_LAUNCH.receipt, fleetPid } : undefined;
+  const confirmed = Array.isArray(UPDATE_LAUNCH.setAside) ? { confirmedSetAside: UPDATE_LAUNCH.setAside } : {};
+  const r = runGoBackUpdate({ home: DATA_DIR, committedId, service: service.owned, cliEntry: canonicalCliEntry(), ...confirmed }, {
     host: realHostEnv(), liveness, self, hex8: () => randomBytes(4).toString("hex"), date: () => new Date(),
     lockDeps: { ...liveness, pid: process.pid, newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) },
     installEnv: { run: (command, args, o) => { const x = spawnSync(command, args, { stdio: "inherit", env: o.env, cwd: o.cwd }); return { status: x.status, signal: x.signal }; } },
@@ -300,7 +309,7 @@ async function goBackFromCli(committedId: string): Promise<void> {
     waitHandedBack: done => hands.waitHandedBack(done),
     log: line => console.log(line),
     guard: realGoBackGuard,
-    claimProgress: () => claimGoBackProgress(DATA_DIR),
+    claimProgress: () => claimGoBackProgress(DATA_DIR, Date.now(), process.pid, launch),
   });
   const words = goBackWords(r);
   for (const line of words.lines) (words.exitCode ? console.error : console.log)(line);

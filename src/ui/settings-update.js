@@ -10,6 +10,8 @@ import { checkUpdateNow, hubNeed, openHubUpdateDialog, openUpdateDialog, refresh
 import { dateTimeText } from "/assets/clock-text.js";
 // M-3770 1.4: the update card's Settings part (a module of its own; its deps are passed, never imported back).
 import { UpdateCardSettings, cardActions } from "/assets/update-card-ui.js";
+// S-327: Go back, one step (a module of its own; app-update.js's parts are passed in).
+import { GoBackRow } from "./settings-goback.js";
 
 register("supdate", {
   en: { title: "Version and update", current: "Current version", line: "Update line", latest: "Latest", checked: "Last checked",
@@ -69,6 +71,7 @@ export function UpdateSection() {
       <button type="button" class="btn" disabled=${checking || starting || updateActive(info)} onClick=${check} title=${t("supdate.checkHint")}>${checking ? t("supdate.checking") : t("supdate.check")}</button>
     </div>
     ${info.card !== undefined ? html`<${UpdateCardSettings} info=${info} deps=${CARD_DEPS} />` : null}
+    <${GoBackRow} info=${info} deps=${{ busy: checking || starting || updateActive(info), refresh: () => refreshUpdate(), setStarting: CARD_DEPS.setStarting }} />
   </section>`;
 }
 /** M-3770 1.4: what update-card-ui.js needs from app-update.js, passed in. */

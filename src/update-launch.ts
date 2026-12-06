@@ -6,7 +6,7 @@ import { appendFileSync, closeSync, existsSync, fchmodSync, openSync, readFileSy
 import { readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
-import { updateCommand } from "./update-dispatch.js";
+import { goBackCommand, updateCommand } from "./update-dispatch.js";
 import { maskSecrets } from "./log-steps.js";
 import { t } from "./locale.js";
 import { failureCause } from "./web-update.js";
@@ -198,10 +198,15 @@ export type UpdateLaunch = { ok: true; command: string; args: string[]; scope?: 
   | { ok: false; reason: string };
 
 /** Same UID, no privileged or remote manager, no credentials in argv. No unsafe detached fallback. */
-export async function resolveUpdateLaunch(agend: string, deps: UpdateLaunchDeps = defaultUpdateLaunchDeps, npmDir?: string, pin?: string): Promise<UpdateLaunch> {
+export async function resolveUpdateLaunch(agend: string, deps: UpdateLaunchDeps = defaultUpdateLaunchDeps, npmDir?: string, pin?: string, goBack?: string): Promise<UpdateLaunch> {
   // M-3140: `pin` pins the update to that exact release (a Hub's recommendation); refused unless it is one.
+  // S-327: `goBack` — the Go back from that committed update instead (`agend update --go-back <id>`), in the same scope.
   let plain: ReturnType<typeof updateCommand>;
-  try { plain = updateCommand(agend, npmDir, pin); } catch { return { ok: false, reason: "the version to install is not an exact version" }; }
+  if (goBack !== undefined) {
+    try { plain = goBackCommand(agend, goBack); } catch { return { ok: false, reason: "the update to go back from isn't an update's id" }; }
+  } else {
+    try { plain = updateCommand(agend, npmDir, pin); } catch { return { ok: false, reason: "the version to install is not an exact version" }; }
+  }
   if (deps.platform !== "linux") return { ok: true, ...plain };
   let before: string;
   try { before = await deps.cgroup(); }

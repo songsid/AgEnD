@@ -3,9 +3,10 @@
 // the install proven; the opening identity (the current install as `from`, the running fleet as generation old); the
 // update's hands minus the install (no npm) and S-230's guard passed through; no refresh. Go back itself is stubbed here
 // (its own end-to-end test is update-goback-m3770): this pins what the driver gives it and what it says.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const offer = { eligible: [] as unknown[], latestDeadline: null, unavailable: [] as { attemptId: string; reason: string }[] };
@@ -225,9 +226,10 @@ describe("S-327: cli.ts wires --go-back", () => {
     expect(fn).toMatch(/import\("\.\/update-goback-guard\.js"\)/);
     expect(fn).toMatch(/guard: realGoBackGuard,/);
     expect(fn).not.toMatch(/markUpdateInProgress|clearUpdateMarker/);
-    // Prism #4876 r3: the CLI writes no stage at all (the web's progress comes with PR B), and never reads a launch receipt.
-    expect(fn).not.toMatch(/setUpdateProgressStage\(|setClaimedProgressStage|adoptUpdateMarker|UPDATE_LAUNCH\.receipt|progress: stage/);
-    expect(fn).toMatch(/claimProgress: \(\) => claimGoBackProgress\(DATA_DIR\),/);
+    // Prism #4876 r3: the CLI writes no stage at all; a web launch's record is the fleet's, recognised by its receipt (PR B).
+    expect(fn).not.toMatch(/setUpdateProgressStage\(|setClaimedProgressStage|adoptUpdateMarker|markUpdateInProgress|progress: stage/);
+    expect(fn).toMatch(/UPDATE_LAUNCH\.receipt !== undefined && fleetPid !== null \? \{ receipt: UPDATE_LAUNCH\.receipt, fleetPid \} : undefined/);
+    expect(fn).toMatch(/claimProgress: \(\) => claimGoBackProgress\(DATA_DIR, Date\.now\(\), process\.pid, launch\),/);
     expect(fn).toMatch(/if \(service\.kind === "launchd"\) \{/);
     expect(fn).toMatch(/\^\\d\{8\}T\\d\{6\}Z-\[a-f0-9\]\{8\}\$/);
   });
@@ -314,6 +316,21 @@ describe("Prism #4876 r1–r3: claimGoBackProgress — an exclusive create only;
     finally { markerReads = null; }
   });
 
+  it("PR B: this web launch's own record (the fleet's preparing receipt at the named startedAt, by the running fleet): proceeds, writing nothing", () => {
+    const h = scratchHome();
+    const own = webReceipt("preparing");
+    writeFileSync(path(h), own);
+    expect(claimGoBackProgress(h, 1_000, 4_200_043, { receipt: STARTED, fleetPid: FLEET })).toBeNull();
+    expect(recordOf(h)).toBe(own);
+    // Another startedAt, another fleet, or no longer preparing: busy, untouched.
+    expect(claimGoBackProgress(h, 1_000, 4_200_043, { receipt: STARTED + 1, fleetPid: FLEET })).toBe(BUSY);
+    expect(claimGoBackProgress(h, 1_000, 4_200_043, { receipt: STARTED, fleetPid: FLEET + 1 })).toBe(BUSY);
+    const moved = webReceipt("downloading");
+    writeFileSync(path(h), moved);
+    expect(claimGoBackProgress(h, 1_000, 4_200_043, { receipt: STARTED, fleetPid: FLEET })).toBe(BUSY);
+    expect(recordOf(h)).toBe(moved);
+  });
+
   it("updateMarkerState: absent, active, inactive, unverifiable", () => {
     const h = scratchHome();
     expect(updateMarkerState(h)).toBe("absent");
@@ -329,5 +346,135 @@ describe("Prism #4876 r1–r3: claimGoBackProgress — an exclusive create only;
     chmodSync(h, 0o500); undo.push(() => chmodSync(h, 0o700));
     expect(claimGoBackProgress(h, 1_000, 4_200_043)).toBe("the update's progress can't be recorded");
     expect(existsSync(path(h))).toBe(false);
+  });
+});
+
+describe("S-327 PR B: the web launch names its receipt — read once, removed from the environment", () => {
+  it("takeUpdateLaunch: the receipt's startedAt (digits only), taken out like the key", async () => {
+    const { takeUpdateLaunch, UPDATE_LAUNCH_RECEIPT_ENV } = await import("../src/update-selection-preflight.js");
+    const env: NodeJS.ProcessEnv = { [UPDATE_LAUNCH_RECEIPT_ENV]: "1796000000123" };
+    expect(takeUpdateLaunch(env)).toEqual({ key: undefined, chat: false, receipt: 1796000000123 });
+    expect(env).toEqual({});
+    expect(takeUpdateLaunch({ [UPDATE_LAUNCH_RECEIPT_ENV]: "12x" })).toEqual({ key: undefined, chat: false });
+    expect(takeUpdateLaunch({ [UPDATE_LAUNCH_RECEIPT_ENV]: "99999999999999999" })).toEqual({ key: undefined, chat: false });
+  });
+});
+
+describe("Prism #4896: the confirmed list and the receipt's own writes", () => {
+  const path = (home: string) => join(home, "update-in-progress.json");
+  const scratchHome = () => { const h = mkdtempSync(join(tmpdir(), "goback-own-")); dirs.push(h); return h; };
+  it("P2-1: takeUpdateLaunch takes the confirmed list out of the environment; malformed is 'invalid', never absent", async () => {
+    const { takeUpdateLaunch, GO_BACK_SET_ASIDE_ENV } = await import("../src/update-selection-preflight.js");
+    const env: NodeJS.ProcessEnv = { [GO_BACK_SET_ASIDE_ENV]: JSON.stringify(["fleet.yaml", "instances"]) };
+    expect(takeUpdateLaunch(env)).toEqual({ key: undefined, chat: false, setAside: ["fleet.yaml", "instances"] });
+    expect(env).toEqual({});
+    expect(takeUpdateLaunch({ [GO_BACK_SET_ASIDE_ENV]: "[]" }).setAside).toEqual([]);
+    for (const bad of ["x", "{}", "[1]", "[\"a/b\"]", "[\"\"]"]) expect(takeUpdateLaunch({ [GO_BACK_SET_ASIDE_ENV]: bad }).setAside, bad).toBe("invalid");
+    expect("setAside" in takeUpdateLaunch({})).toBe(false);
+  });
+
+  it("P2-1 (r4): the lists are items at the source; compared as they are", async () => {
+    const { beyondConfirmed } = await import("../src/update-goback.js");
+    expect(beyondConfirmed(["task-board.db", "fleet.yaml"], ["task-board.db", "fleet.yaml", "instances"])).toEqual([]);
+    expect(beyondConfirmed(["new.json", "fleet.yaml", "new.json"], ["fleet.yaml"])).toEqual(["new.json"]);
+  });
+
+  it("Prism r4: a WAL-only change previews as its database; the settled snapshot (checkpointed, no WAL) compares equal", async () => {
+    const { goBackChanges, snapshotChanges, beyondConfirmed } = await import("../src/update-goback.js");
+    const { SNAPSHOT_MANIFEST } = await import("../src/update-snapshot-manifest.js");
+    const home = scratchHome(), before = scratchHome(), after = scratchHome();
+    const sha = (t: string) => createHash("sha256").update(t).digest("hex");
+    writeFileSync(join(home, "task-board.db"), "db0"); chmodSync(join(home, "task-board.db"), 0o600);
+    writeFileSync(join(home, "task-board.db-wal"), "wal"); chmodSync(join(home, "task-board.db-wal"), 0o600);
+    mkdirSync(join(home, "notes-journal"), { mode: 0o700 }); chmodSync(join(home, "notes-journal"), 0o700);
+    const m = (entries: unknown[]) => JSON.stringify({ schema: 1, home, databases: [{ rel: "task-board.db", userVersion: 1, schemaSha256: "x" }], entries });
+    writeFileSync(join(before, SNAPSHOT_MANIFEST), m([{ rel: "task-board.db", type: "file", mode: 0o600, size: 3, sha256: sha("db0") }]));
+    const preview = goBackChanges(home, before);
+    // The WAL is named as its database; an ordinary directory with a SQLite-like suffix stays its own item.
+    expect(preview).toEqual({ ok: true, changed: ["notes-journal", "task-board.db"] });
+    // Stopped and settled: the WAL checkpointed into the database, no WAL file left.
+    writeFileSync(join(after, SNAPSHOT_MANIFEST), m([{ rel: "task-board.db", type: "file", mode: 0o600, size: 3, sha256: sha("db1") },
+      { rel: "notes-journal", type: "dir", mode: 0o700 }]));
+    const final = snapshotChanges(before, after);
+    expect(final).toEqual({ ok: true, changed: ["notes-journal", "task-board.db"] });
+    expect(beyondConfirmed(final.ok ? final.changed : [], preview.ok ? preview.changed : [])).toEqual([]);
+    // A directory or link named like a sidecar of a classified database is never folded into it.
+    writeFileSync(join(after, SNAPSHOT_MANIFEST), m([{ rel: "task-board.db", type: "file", mode: 0o600, size: 3, sha256: sha("db0") },
+      { rel: "task-board.db-journal", type: "dir", mode: 0o700 }, { rel: "task-board.db-shm", type: "link", mode: 0o777, target: "x" }]));
+    expect(snapshotChanges(before, after)).toEqual({ ok: true, changed: ["task-board.db-journal", "task-board.db-shm"] });
+  });
+
+  it("P2-1 (r2): a mode-only change is a change, in the preview and in the stopped snapshot's comparison", async () => {
+    const { goBackChanges, snapshotChanges } = await import("../src/update-goback.js");
+    const { SNAPSHOT_MANIFEST } = await import("../src/update-snapshot-manifest.js");
+    const home = scratchHome(), before = scratchHome(), after = scratchHome();
+    writeFileSync(join(home, "fleet.yaml"), "x"); chmodSync(join(home, "fleet.yaml"), 0o600);
+    const sha = createHash("sha256").update("x").digest("hex");
+    const manifest = (mode: number) => JSON.stringify({ schema: 1, home, databases: [], entries: [{ rel: "fleet.yaml", type: "file", mode, size: 1, sha256: sha }] });
+    writeFileSync(join(before, SNAPSHOT_MANIFEST), manifest(0o644)); writeFileSync(join(after, SNAPSHOT_MANIFEST), manifest(0o600));
+    expect(goBackChanges(home, before)).toEqual({ ok: true, changed: ["fleet.yaml"] });
+    expect(snapshotChanges(before, after)).toEqual({ ok: true, changed: ["fleet.yaml"] });
+    expect(snapshotChanges(after, after)).toEqual({ ok: true, changed: [] });
+  });
+
+
+  it("P2-1: the CLI refuses an unreadable confirmed list before anything; a readable one goes to the driver", () => {
+    const src = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");
+    const fn = src.slice(src.indexOf("async function goBackFromCli("), src.indexOf("async function resolveOrRecover("));
+    expect(fn.indexOf('UPDATE_LAUNCH.setAside === "invalid"')).toBeGreaterThan(-1);
+    // Prism r2: a receipt-bound (web) launch without the list refuses; a person's `agend update --go-back` has neither.
+    expect(fn).toContain('(UPDATE_LAUNCH.receipt !== undefined && UPDATE_LAUNCH.setAside === undefined)');
+    expect(fn.indexOf('UPDATE_LAUNCH.setAside === "invalid"')).toBeLessThan(fn.indexOf("transactionServiceOf()"));
+    expect(fn).toMatch(/Array\.isArray\(UPDATE_LAUNCH\.setAside\) \? \{ confirmedSetAside: UPDATE_LAUNCH\.setAside \} : \{\}/);
+    expect(readFileSync(join(process.cwd(), "src", "update-phase2.ts"), "utf8")).toMatch(/\.\.\.\(i\.confirmedSetAside \? \{ confirmedSetAside: i\.confirmedSetAside \} : \{\}\),/);
+  });
+
+  it("P2-2 (r2): a receipt's failure lives under its own name: a successor published meanwhile is never rewritten, nor shown failed", async () => {
+    const { beginUpdateProgress, setOwnUpdateProgressStage, readUpdateProgress, clearUpdateMarker, isUpdateInProgress } = await import("../src/update-marker.js");
+    const { webUpdateTarget } = await import("../src/web-update.js");
+    const h = scratchHome(), A = Date.now() - 2_000, B = A + 1_000;
+    beginUpdateProgress(h, webUpdateTarget(A), A, { version: "2.4.0" });
+    // A successor replaces the receipt between the failure's check and its write: simulate by failing after it landed.
+    beginUpdateProgress(h, webUpdateTarget(B), B);
+    const successor = readFileSync(path(h), "utf8");
+    expect(setOwnUpdateProgressStage(h, A, "failed", { error: "x" })).toBe(false);
+    expect(readFileSync(path(h), "utf8")).toBe(successor);
+    expect(readUpdateProgress(h)!.progress.stage).toBe("preparing");
+    // The failure written for the first receipt (as if it raced in): stays under that receipt's name, never the successor's.
+    beginUpdateProgress(h, webUpdateTarget(A), A, { version: "2.4.0" });
+    expect(setOwnUpdateProgressStage(h, A, "failed", { error: "x" })).toBe(true);
+    beginUpdateProgress(h, webUpdateTarget(B), B);
+    expect(readUpdateProgress(h)!.progress.stage).toBe("preparing");                 // the successor, as published
+    expect(isUpdateInProgress(h)).toBe(true);
+    // Prism's race exactly: the failure's one read sees its own receipt, the successor is on disk by the write.
+    const own = JSON.stringify({ startedAt: A, pid: process.pid, progress: { operation: "update", stage: "preparing", target: webUpdateTarget(A), version: "2.4.0", goBack: true } });
+    markerReads = [own];
+    try { expect(setOwnUpdateProgressStage(h, A, "failed", { error: "late" })).toBe(true); } finally { markerReads = null; }
+    expect(readFileSync(path(h), "utf8")).toBe(successor);
+    expect(readUpdateProgress(h)!.progress.stage).toBe("preparing");
+    clearUpdateMarker(h);
+    expect(readdirSync(h).filter(n => n.startsWith("update-in-progress"))).toEqual([]);
+  });
+
+  it("P2-2: setOwnUpdateProgressStage writes only on its own receipt (startedAt and this process)", async () => {
+    const { beginUpdateProgress, setOwnUpdateProgressStage, readUpdateProgress } = await import("../src/update-marker.js");
+    const h = scratchHome();
+    const { webUpdateTarget } = await import("../src/web-update.js");
+    expect(beginUpdateProgress(h, webUpdateTarget(1_000), 1_000, { version: "2.4.0" })).toBe(true);
+    expect(readUpdateProgress(h)!.progress).toMatchObject({ stage: "preparing", version: "2.4.0", goBack: true });   // whole in one write
+    const mine = readFileSync(path(h), "utf8");
+    expect(setOwnUpdateProgressStage(h, 999, "failed", { error: "x" })).toBe(false);
+    expect(readFileSync(path(h), "utf8")).toBe(mine);
+    expect(setOwnUpdateProgressStage(h, 1_000, "failed", { error: "x" })).toBe(true);
+    expect(readFileSync(path(h), "utf8")).toBe(mine);                                  // the shared record itself untouched
+    expect(readUpdateProgress(h)!.progress).toMatchObject({ stage: "failed", error: "x", failedStage: "preparing", goBack: true });   // projected
+  });
+
+  it("P2-2: the web Go back writes its receipt once (no stage write after it) and fails only its own", () => {
+    const src = readFileSync(join(process.cwd(), "src", "fleet-manager.ts"), "utf8");
+    const fn = src.slice(src.indexOf("private async startWebGoBack("), src.indexOf("private startWebGoBackOnce("));
+    expect(fn).toMatch(/persistUpdateProgress\(this\.dataDir, webUpdateTarget\(startedAt\), startedAt, \{ version: entry\.from \}\)/);
+    expect(fn).not.toMatch(/setUpdateProgressStage\(|failUpdateProgress\(/);
+    expect(fn).toMatch(/setOwnUpdateProgressStage\(this\.dataDir, startedAt, "failed"/);
   });
 });
