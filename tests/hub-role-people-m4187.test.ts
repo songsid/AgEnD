@@ -174,6 +174,13 @@ it("narrowing an assignment from the whole Hub to one AD group shows no never-en
  fire(button(panel,"Review"),"click");await settle(15);
  expect(text(panel.querySelector("[data-role-review]"))).toContain("Sales, North");expect(panel.querySelector("[data-self-legacy]")).toBeNull();
 });
+it("with group permissions switched off, a change that grants carries the paused banner instead (Prism #4892)",async()=>{
+ const {p}=await mount("en",{tweak:v=>{v.policy.state="suspended";}}),panel=await drawer(p,"Manager");await search(panel,"Jo");await tick(panel,"Jo Lin");
+ const scope=panel.querySelector("#hubRoleScope") as any;scope.value="Su";fire(scope,"input");
+ await vi.waitFor(()=>expect(panel.querySelector(".hub-as-scope .hub-group-hits button")).toBeTruthy());fire(panel.querySelector(".hub-as-scope .hub-group-hits button")!,"click");await settle(5);
+ fire(button(panel,"Review"),"click");await settle(15);
+ expect(text(panel.querySelector("[data-self-paused]"))).toBe("Chat, sharing and Fleet permissions are paused. Their assignments are kept.");expect(panel.querySelector("[data-self-legacy]")).toBeNull();
+});
 it("CSS: the People columns, the bar on a phone, touch targets, and Review's off state in the drawer's foot",()=>{
  const css=readFileSync("src/ui/shared/hub-roles.css","utf8").replace(/\/\*[\s\S]*?\*\//g,"");
  expect(css).toMatch(/\.hub-pp-table \.hub-pp-c-name \{ width:34%; \}/);expect(css).toMatch(/\.hub-pp-table \.hub-pp-c-roles \{ width:24%; \}/);expect(css).toMatch(/\.hub-pp-table \.hub-pp-c-scope \{ width:28%; \}/);

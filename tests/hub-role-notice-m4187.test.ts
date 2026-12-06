@@ -75,20 +75,17 @@ it("it never shows to anyone but the first administrator",async()=>{
 it("the limit never parts at a line end: no-break spaces bind 'up to 8 Fleets' and 「最多 8 台 Fleet」",()=>{
  const src=readFileSync("src/ui/hub-roles.js","utf8");expect(src).toContain("up\u00a0to\u00a08\u00a0Fleets");expect(src).toContain("（最多\u00a08\u00a0台\u00a0Fleet）");
 });
-// Prism (#4892): with group permissions switched off, self-use stays denied, so the notice says saving only records the defaults;
-// the preview stays available and its review carries the paused banner.
-const PAUSED={en:"Group permissions are switched off. Saving records these for you, and they take effect when group permissions are switched back on.",
- "zh-TW":"群組權限目前已關閉。儲存後會先記下這些設定，等群組權限重新開啟才會生效。"} as const;
-const SELF_PAUSED={en:"Chat, sharing and Fleet permissions are paused. Their assignments are kept.","zh-TW":"聊天、分享與 Fleet 權限已暫停，仍保留角色指派。"} as const;
-it.each(["en","zh-TW"] as const)("switched off: the notice says saving only records the defaults; the review says they are paused (%s)",async lang=>{
- const {p,client}=await mount(lang,v=>{v.policy.state="suspended";v.policy.rolesActive=false;}),w=W[lang],box=notice(p);
+// Prism and Lumen (#4892): with group permissions switched off, self-use stays denied, so the notice stays but its button is
+// off, and a second line says why; the check is never asked for.
+const PAUSED={en:"Group permissions are switched off. Switch them back on to apply these.","zh-TW":"群組權限目前已關閉。重新開啟後才能套用。"} as const;
+it.each(["en","zh-TW"] as const)("switched off: the notice says why, and its button is off (%s)",async lang=>{
+ const {p,client}=await mount(lang,v=>{v.policy.state="suspended";}),w=W[lang],box=notice(p);
  expect([...box.querySelectorAll("p")].map(text)).toEqual([w.text,PAUSED[lang]]);
- const btn=button(box,w.button);expect(btn.disabled).toBe(false);fire(btn,"click");await settle(15);
- expect(client.roleRootPreview).toHaveBeenCalledTimes(1);expect(text(p.root.querySelector("[data-role-review] [data-self-paused]"))).toBe(SELF_PAUSED[lang]);
- expect(p.root.querySelector("[data-self-legacy]")).toBeNull();
+ const btn=button(box,w.button);expect(btn.disabled).toBe(true);expect(btn.hasAttribute("disabled")).toBe(true);expect(btn.getAttribute("aria-describedby")).toBe(box.querySelector("[data-root-off]").id);
+ fire(btn,"click");await settle(15);expect(client.roleRootPreview).not.toHaveBeenCalled();expect(p.root.querySelector("[data-role-review]")).toBeNull();
 });
-it("not switched off: no paused line in the notice, no paused banner in its review",async()=>{
- const {p}=await mount("en"),box=notice(p);expect(box.querySelector("[data-root-paused]")).toBeNull();
+it("not switched off: no paused line in the notice, the button on, no paused banner in its review",async()=>{
+ const {p}=await mount("en"),box=notice(p);expect(box.querySelector("[data-root-off]")).toBeNull();expect(button(box,W.en.button).getAttribute("aria-describedby")).toBeNull();
  fire(button(box,W.en.button),"click");await settle(15);expect(p.root.querySelector("[data-role-review]")).toBeTruthy();expect(p.root.querySelector("[data-self-paused]")).toBeNull();
 });
 it("Prism (#4892): opening the review from the notice moves focus to its heading; Back returns it to the notice's button",async()=>{
@@ -116,6 +113,7 @@ it("CSS: the bordered notice, under its words on a phone; whole role names; one 
  expect(css).toContain(".hub-role-root-notice h2 { margin:0; font-size:var(--fs-md); line-height:var(--lh-md); font-weight:var(--fw-semibold); }");
  expect(css).toContain(".hub-role-root-notice > .btn { flex:none; width:auto; }");
  const phone=css.slice(css.lastIndexOf(PHONE));
+ expect(css).toContain(".hub-role-root-notice > .btn:disabled { color:var(--text-3); border-color:var(--border-strong); }");
  expect(phone).toContain(" .hub-role-root-notice { flex-direction:column; align-items:stretch; gap:var(--s-3); }");
  expect(phone).toContain(" .hub-role-root-notice > .btn { width:100%; }");
  // The admin column's old rules for the notice (a paragraph beside the button, its own padding) are gone with them.

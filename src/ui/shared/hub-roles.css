@@ -66,6 +66,9 @@
 .hub-role-root-notice h2 { margin:0; font-size:var(--fs-md); line-height:var(--lh-md); font-weight:var(--fw-semibold); }
 .hub-role-root-notice p { margin:var(--s-1) 0 0; color:var(--text-2); font-size:var(--fs-sm); text-wrap:pretty; }
 .hub-role-root-notice > .btn { flex:none; width:auto; }
+/* Off while group permissions are switched off (Lumen #4892): still the dashed off button, read as a button in light and dark
+   (the drawer's off Review, #4886). */
+.hub-role-root-notice > .btn:disabled { color:var(--text-3); border-color:var(--border-strong); }
 .hub-role-stepper { list-style:none; display:flex; gap:var(--s-5); padding:0; margin:var(--s-4) 0; }
 .hub-role-stepper li { display:flex; align-items:center; gap:var(--s-2); color:var(--text-2); }
 .hub-role-stepper li > span { display:flex; align-items:center; justify-content:center; width:var(--s-6); height:var(--s-6); border-radius:var(--r-full); background:var(--surface-2); }

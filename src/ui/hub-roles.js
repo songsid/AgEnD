@@ -25,7 +25,7 @@ register("hubRoleMatrix",{
   filterName:"Filter by name",show:"Show",youMark:" (You)",listSep:", ",
   rootTitle:"Give yourself chat, sharing and Fleets",
   rootText:"Running this Hub as its first administrator doesn't give you chat, agent sharing or Fleets of your own. The button adds all three, up to 8 Fleets, and shows what changes before anything is saved.",
-  rootPaused:"Group permissions are switched off. Saving records these for you, and they take effect when group permissions are switched back on."},
+  rootOff:"Group permissions are switched off. Switch them back on to apply these."},
  "zh-TW":{corner:"各角色可以做什麼",yes:"可以",no:"不可以",held:"{0}／{1} 項權限",fleetLimit:"預設 Fleet 台數上限 {0}",adminFixed:"內建的 Hub 管理權限，包含開房間。",
   members:"指派對象",memberName:"名稱",memberType:"類型",typePerson:"人員",typeGroup:"AD 群組",
   selected:"已選取 {0} 項",removeFromRole:"從這個角色移除",clearSelection:"取消選取",selectRow:"選取 {0}，{1}",
@@ -34,7 +34,7 @@ register("hubRoleMatrix",{
   filterName:"以名稱篩選",show:"顯示",youMark:"（你）",listSep:"、",
   rootTitle:"為自己開啟聊天、分享和 Fleet",
   rootText:"以第一位管理員身分管理這個 Hub，不包含自己聊天、分享 Agent 和連接 Fleet。按下按鈕即可一次取得（最多 8 台 Fleet），儲存前會先顯示有什麼改變。",
-  rootPaused:"群組權限目前已關閉。儲存後會先記下這些設定，等群組權限重新開啟才會生效。"}});
+  rootOff:"群組權限目前已關閉。重新開啟後才能套用。"}});
 const hm=(key,...args)=>t(`hubRoleMatrix.${key}`,...args);
 /** What a role lets its holders do, as the server decides it: Hub administration (hub.admin) always includes creating rooms
  *  (roles/authority.ts adminCanCreate; Features → Rooms governs everyone else), though the stored role never lists it.
@@ -195,6 +195,9 @@ export function HubRoles({client}){
  // M-3883 §6–7: no lead sentence; the first administrator's notice heads the page on the three top tabs, so switching tabs
  // never moves the tab strip, and it goes once used.
  const rootNotice=!!(view&&root&&!view.rootSelfUsed&&!roleFlow&&!wizard&&!checked&&!page);
+ // Lumen (#4892): with group permissions switched off the defaults can't take effect, and the check would list a loss, so the
+ // notice stays but its button is off and says why.
+ const rootOff=view?.policy?.state==="suspended";
  // Prism (#4892): the notice's button replaces the page with its review, so focus goes to the review's heading, and back to the
  // notice's button after Back.
  const rootBack=useRef(false);
@@ -202,7 +205,7 @@ export function HubRoles({client}){
  useEffect(()=>{if(!rootNotice||!rootBack.current)return;rootBack.current=false;globalThis.document?.querySelector?.(".hub-role-root-notice .btn")?.focus?.();},[rootNotice]);
  useEffect(()=>{if(!roleFlow||checked?.origin!=="page")return;const h=globalThis.document?.querySelector?.(".hub-role-page-review h2");h?.scrollIntoView?.({block:"start"});h?.focus?.({preventScroll:true});},[roleFlow,checked]);
  if(styled!==true)return html`<section class="card"><p role="status">${hr(styled===false?"styleFailed":"styleLoading")}</p>${styled===false?html`<button type="button" class="btn" onClick=${()=>{setStyled(null);setStyleRetry(n=>n+1);}}>${hr("retry")}</button>`:null}</section>`;
- return html`<div class="hub-roles">${rootNotice?html`<aside class="hub-role-root-notice" aria-labelledby="hubRoleRootTitle"><div class="hub-role-root-text"><h2 id="hubRoleRootTitle">${hm("rootTitle")}</h2><p>${hm("rootText")}</p>${view.policy?.state==="suspended"?html`<p class="hub-role-root-paused" data-root-paused>${hm("rootPaused")}</p>`:null}</div><button type="button" class="btn" disabled=${busy} onClick=${()=>preview(null,"page",true)}>${hr("rootDefaults")}</button></aside>`:null}
+ return html`<div class="hub-roles">${rootNotice?html`<aside class="hub-role-root-notice" aria-labelledby="hubRoleRootTitle"><div class="hub-role-root-text"><h2 id="hubRoleRootTitle">${hm("rootTitle")}</h2><p>${hm("rootText")}</p>${rootOff?html`<p class="hub-role-root-off" id="hubRoleRootOff" data-root-off>${hm("rootOff")}</p>`:null}</div><button type="button" class="btn" disabled=${busy||rootOff} aria-describedby=${rootOff?"hubRoleRootOff":null} onClick=${()=>{if(!rootOff)preview(null,"page",true);}}>${hr("rootDefaults")}</button></aside>`:null}
   ${failure&&!assign&&!settings?html`<p class="err" role="alert">${failure}</p><button type="button" class="btn" disabled=${busy} onClick=${refresh}>${hr("reloadRoles")}</button>`:null}${saved?html`<p role="status">${hr("saved")}</p>`:null}${!view&&!failure?html`<p role="status">${hr("loading")}</p>`:null}
   ${roleFlow?null:view?html`<div class="hub-role-top"><${Tabs} label=${hr("title")} items=${[...(view.policy?[{key:"roles",label:hr("roles")},{key:"people",label:hr("people")}]:[]),...(view.management.includes("audit.view")?[{key:"audit",label:hr("audit")}]:[])]} value=${tab} disabled=${busy} onChange=${key=>{setTab(key);setPage(null);setWizard(null);setChecked(null);setFailure(null);}}/>
    ${canEdit?html`<details class="hub-role-menu"><summary aria-label=${hr("rolesSettings")}>⋯</summary><button type="button" class="btn" disabled=${busy} onClick=${()=>{setSettings(true);setChecked(null);setFailure(null);}}>${hr("rolesSettings")}</button></details>`:null}</div>`:null}
