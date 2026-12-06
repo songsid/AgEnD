@@ -799,7 +799,7 @@ register("pendingSummary", {
     "hub.owner.summary.grantGroupNested": "允許 {1} 的群組 {0}（含巢狀群組）向「{2}」提問，為期 {3}\u00a0天",
     "hub.owner.summary.grantGroupDirect": "允許 {1} 的群組 {0}（僅直接成員）向「{2}」提問，為期 {3}\u00a0天",
     "hub.owner.summary.grantTeam": "允許團隊「{0}」向「{1}」提問，為期 {2}\u00a0天",
-    "hub.owner.summary.extend": "將 {0} 向「{1}」提問的期限延長到從現在起 {2}\u00a0天",
+    "hub.owner.summary.extend": "延長 {0} 向「{1}」提問的權限，到 {2}\u00a0天後結束",
     "hub.owner.summary.resume": "繼續分享「{0}」",
     "hub.owner.summary.findable": "讓房間可以找到「{0}」",
     "hub.owner.summary.previous": "把停止分享前可以向「{0}」提問的人加回來",
