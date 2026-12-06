@@ -21,12 +21,14 @@ register("hubRoleMatrix",{
   members:"Members",memberName:"Name",memberType:"Type",typePerson:"Person",typeGroup:"AD group",
   selected:"{0} selected",removeFromRole:"Remove from this role",clearSelection:"Clear selection",selectRow:"Select {0}, {1}",
   nestedHelp:"This group includes nested groups. Remove it in the allowed list.",
-  nestedAsk:"This group includes nested groups. Ask a Hub administrator to remove it in the allowed list."},
+  nestedAsk:"This group includes nested groups. Ask a Hub administrator to remove it in the allowed list.",
+  filterName:"Filter by name",show:"Show",youMark:" (You)",listSep:", "},
  "zh-TW":{corner:"各角色可以做什麼",yes:"可以",no:"不可以",held:"{0}／{1} 項權限",fleetLimit:"預設 Fleet 台數上限 {0}",adminFixed:"內建的 Hub 管理權限，包含開房間。",
   members:"指派對象",memberName:"名稱",memberType:"類型",typePerson:"人員",typeGroup:"AD 群組",
   selected:"已選取 {0} 項",removeFromRole:"從這個角色移除",clearSelection:"取消選取",selectRow:"選取 {0}，{1}",
   nestedHelp:"這個群組包含子群組，請到允許清單移除。",
-  nestedAsk:"這個群組包含子群組，請 Hub 管理員到允許清單移除。"}});
+  nestedAsk:"這個群組包含子群組，請 Hub 管理員到允許清單移除。",
+  filterName:"以名稱篩選",show:"顯示",youMark:"（你）",listSep:"、"}});
 const hm=(key,...args)=>t(`hubRoleMatrix.${key}`,...args);
 /** What a role lets its holders do, as the server decides it: Hub administration (hub.admin) always includes creating rooms
  *  (roles/authority.ts adminCanCreate; Features → Rooms governs everyone else), though the stored role never lists it.
@@ -55,13 +57,38 @@ function RoleMatrix({view,busy,canEdit,onOpen,onCreate,focusRole=null,onFocused}
     <span class="hub-rm-row-main"><strong>${roleName(role,view)}</strong><span class="hub-rm-sub">${kindText(role)} · ${assignmentCount(view,role)}</span>
      <span class="hub-rm-sub">${hm("held",n.held,n.total)} · ${hm("fleetLimit",role.defaultMaxFleets)}</span></span><span aria-hidden="true" class="hub-rm-chev">›</span></button></li>`;})}</ul></section>`;
 }
+/** M-4187 R5 (the M-3883 design §5): People as a table: Name, Type, Roles, Applies to. A name filter and All / People / AD groups
+ *  as one switch. Roles are words, not tags; "(You)" follows your own name as text; a group by its name, with its path when two
+ *  share it. A name opens that person's or group's roles, as before. No selection here (user 12-06, Q3).
+ *  Prism and Lumen (#4886): each role stays with its scope. A person or group is one row per scope it holds roles in (Name and
+ *  Type span them), and each such row lists that scope's roles, so "Manager for Sales North, Member for the whole Hub" never
+ *  reads as two loose lists. */
 function People({view,roleId=null,busy,onOpen,onAssign}){
- const [filter,setFilter]=useState("all"),rows=assignedSubjects(view,roleId).filter(row=>filter==="all"||row.subject.kind===filter);
- return html`<section class="card hub-role-people"><div class="hub-card-head"><h2>${hr("people")}</h2>${onAssign?html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${onAssign}>${hr("assignPeople")}</button>`:null}</div>
-  <label class="field hub-role-filter"><span>${hr("subject")}</span><select value=${filter} disabled=${busy} onChange=${e=>setFilter(e.target.value)}><option value="all">${hr("all")}</option><option value="person">${hr("people")}</option><option value="group">${hr("groups")}</option></select></label>
-  <ul class="hub-rows">${rows.map(row=>html`<li class="s-row hub-row" key=${row.id}><span class="hub-row-text"><button type="button" class="hub-role-row-open" disabled=${busy} onClick=${()=>onOpen(row.subject)}>${row.name}</button>
-   <span class="chips">${row.fixed?html`<span class="tag">${hr("admin")}</span>`:null}${[...new Set(row.assignments.map(a=>a.roleId))].map(id=>html`<span class="tag" key=${id}>${roleName(view.policy.roles.find(r=>r.id===id),view)}</span>`)}${row.subject.kind==="person"&&personKey(row.subject.person)===personKey(view.actor)?html`<span class="tag">${hr("you")}</span>`:null}</span>
-   <small class="note">${row.fixed?hr("firstAdminHelp"):[...new Set(row.assignments.map(a=>scopeName(a.scope)))].join(" · ")}</small></span></li>`)}</ul>${!rows.length?html`<p class="note">${hr("nobodyAssigned")}</p>`:null}</section>`;
+ const [filter,setFilter]=useState("all"),[q,setQ]=useState(""),needle=q.trim().toLocaleLowerCase();
+ const clash=sameNamed(view),shared=dn=>!!dn&&clash.has(groupName(dn).toLowerCase());
+ const path=(dn,id=null)=>shared(dn)?html` <small class="note hub-mb-path" id=${id}>${pathText(groupPath(dn))}</small>`:null;
+ const order=adminLast(view.policy.roles).map(r=>r.id),sep=hm("listSep");
+ const all=assignedSubjects(view,roleId).map(row=>({...row,label:memberName(view,row.subject)}));
+ const rows=all.filter(row=>(filter==="all"||row.subject.kind===filter)&&(!needle||row.label.toLocaleLowerCase().includes(needle)));
+ // One part per scope, the whole Hub first, then the groups as the assignments list them; each part's roles in the matrix's order.
+ const parts=row=>{const by=new Map(),put=(scope,id)=>{const k=scope?.kind==="group"?JSON.stringify(scope.group??scope.dn):"hub";if(!by.has(k))by.set(k,{key:k,scope,ids:new Set()});by.get(k).ids.add(id);};
+  if(row.fixed)put({kind:"hub"},"builtin:admin");for(const a of row.assignments)put(a.scope,a.roleId);
+  return [...by.values()].sort((a,b)=>(a.key==="hub"?0:1)-(b.key==="hub"?0:1)).map(part=>({...part,words:[...new Set([...part.ids].sort((a,b)=>order.indexOf(a)-order.indexOf(b)).map(id=>id==="builtin:admin"&&row.fixed&&!view.policy.roles.some(r=>r.id===id)?hr("admin"):roleName(view.policy.roles.find(r=>r.id===id),view)))].join(sep)}));};
+ const mine=row=>row.subject.kind==="person"&&personKey(row.subject.person)===personKey(view.actor);
+ const head=[hm("memberName"),hm("memberType"),hr("roles"),hr("appliesTo")],cols=["hub-pp-c-name","hub-pp-c-type","hub-pp-c-roles","hub-pp-c-scope"];
+ const shows=[["all",hr("all")],["person",hr("people")],["group",hr("groups")]];
+ const scopeCell=part=>html`<td data-label=${head[3]}><span class="hub-pp-scope">${appliesTo(part.scope)}${part.scope?.kind==="group"?path(part.scope.dn??part.scope.name):null}</span></td>`;
+ return html`<section class="card hub-role-people"><div class="hub-pp-bar">
+   <div class="field hub-pp-find"><input type="search" class="hub-pp-filter" aria-label=${hm("filterName")} placeholder=${hm("filterName")} value=${q} disabled=${busy} onInput=${e=>setQ(e.target.value)}/></div>
+   <div class="field hub-pp-show"><div class="s-seg" role="radiogroup" aria-label=${hm("show")}>${shows.map(([key,label])=>html`<label key=${key} class=${`s-seg-opt${filter===key?" on":""}`}><input type="radio" name="hubPeopleShow" value=${key} checked=${filter===key} disabled=${busy} onChange=${()=>setFilter(key)}/>${label}</label>`)}</div></div>
+   ${onAssign?html`<button type="button" class="btn btn-primary hub-pp-assign" disabled=${busy} onClick=${onAssign}>${hr("assignPeople")}</button>`:null}</div>
+  ${all.length?html`<table class="hub-mb-table hub-pp-table"><thead><tr>${head.map((h,i)=>html`<th scope="col" class=${cols[i]} key=${h}>${h}</th>`)}</tr></thead><tbody>
+   ${rows.map((row,i)=>{const own=parts(row),n=own.length,end=i===rows.length-1?" is-end":"";
+    // Prism (#4886): two groups that share a name are told apart by their path, so the name's button carries it as its description.
+    const pathId=row.subject.kind==="group"&&shared(row.subject.dn)?`hubPpPath${i}`:null;
+    return own.map((part,j)=>html`<tr key=${row.id+"|"+part.key} class=${[j?"is-more":"",j<n-1?"has-more":""].filter(Boolean).join(" ")}>${j===0?html`<th scope="row" rowspan=${n} class=${end.trim()} data-label=${head[0]}><span class="hub-mb-name"><button type="button" class="hub-role-row-open" disabled=${busy} aria-describedby=${pathId} onClick=${()=>onOpen(row.subject)}>${row.label}</button>${mine(row)?html`<span class="hub-pp-you">${hm("youMark")}</span>`:null}</span>${row.subject.kind==="group"?path(row.subject.dn,pathId):null}</th>
+     <td rowspan=${n} class=${end.trim()} data-label=${head[1]}>${hm(row.subject.kind==="person"?"typePerson":"typeGroup")}</td>`:null}<td data-label=${head[2]}><span class="hub-pp-roles">${part.words}</span></td>${scopeCell(part)}</tr>`);})}
+   ${!rows.length?html`<tr><td colspan="4" class="hub-mb-empty">${t("hubRoleAssign.none")}</td></tr>`:null}</tbody></table>`:html`<p class="note">${hr("nobodyAssigned")}</p>`}</section>`;
 }
 function PersonRoles({view,subject,busy,onBack,onEdit,onRemove}){
  const row=assignedSubjects(view).find(row=>row.id===subjectId(subject)),own=subject.kind==="person"&&personKey(subject.person)===personKey(view.actor),canAssign=view.management.includes("roles.assign");
@@ -150,7 +177,8 @@ export function HubRoles({client}){
  const root=view&&personKey(view.root)===personKey(view.actor),canEdit=!!view?.management.includes("hub.admin"),canAssign=!!view?.management.includes("roles.assign"),selectedRole=view?.policy?.roles.find(r=>r.id===page?.id);
  // M-4187 R3: a role page's check-then-save (Remove from this role, Delete role) stays in the page's place: no top tabs, and
  // Permissions' summary steps aside as it does for the page (.hub-role-page-review in hub-roles.css; not .hub-role-review, the Review component's own root, which panels show too). It opens at its heading.
- const roleFlow=!!(view&&selectedRole&&!wizard&&(!checked||checked.origin==="page"));
+ // Lumen (#4881): the add drawer's Review (origin "assign") is still on the role's page, so the page behind it keeps its look.
+ const roleFlow=!!(view&&selectedRole&&!wizard&&(!checked||checked.origin==="page"||checked.origin==="assign"));
  // M-4187 R4 (Lumen #4877): a check that only removes assignments confirms with what it does: "Remove from this role" on a role's
  // page (the button that started it), "Remove" from a person's roles. Anything else keeps Save changes; deleting a role, Delete role.
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
@@ -158,7 +186,7 @@ export function HubRoles({client}){
   &&checked.policy.assignments.length<view.policy.assignments.length&&checked.policy.assignments.every(a=>same(a,view.policy.assignments.find(b=>b.id===a.id))));
  const deleting=!!(checked?.policy&&view&&checked.policy.roles.length<view.policy.roles.length);
  const confirm=busy?hr("saving"):deleting?hr("delete"):removalOnly?(roleFlow?hm("removeFromRole"):hr("remove")):hr("apply");
- useEffect(()=>{if(!roleFlow||!checked)return;const h=globalThis.document?.querySelector?.(".hub-role-page-review h2");h?.scrollIntoView?.({block:"start"});h?.focus?.({preventScroll:true});},[roleFlow,checked]);
+ useEffect(()=>{if(!roleFlow||checked?.origin!=="page")return;const h=globalThis.document?.querySelector?.(".hub-role-page-review h2");h?.scrollIntoView?.({block:"start"});h?.focus?.({preventScroll:true});},[roleFlow,checked]);
  if(styled!==true)return html`<section class="card"><p role="status">${hr(styled===false?"styleFailed":"styleLoading")}</p>${styled===false?html`<button type="button" class="btn" onClick=${()=>{setStyled(null);setStyleRetry(n=>n+1);}}>${hr("retry")}</button>`:null}</section>`;
  return html`<div class="hub-roles"><p class="s-page-lead hub-page-lead">${hr("lead")}</p>
   ${failure&&!assign&&!settings?html`<p class="err" role="alert">${failure}</p><button type="button" class="btn" disabled=${busy} onClick=${refresh}>${hr("reloadRoles")}</button>`:null}${saved?html`<p role="status">${hr("saved")}</p>`:null}${!view&&!failure?html`<p role="status">${hr("loading")}</p>`:null}
