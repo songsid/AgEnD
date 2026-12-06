@@ -1,3 +1,4 @@
+import { ownerPreview, type OwnerMessagePreview } from "./owner-preview.js";
 import { redactSavedRoomContext } from "./context.js";
 import {HUB_ROOM_HISTORY_CAPABILITY,ROOM_HISTORY_BYTES,ROOM_HISTORY_NOTE,roomHistorySchema,type HubRoomHistoryResult} from "../room-history-model.js";
 import { validPeopleQuery } from "../people-query.js";
@@ -1069,6 +1070,29 @@ export class HubGroupRooms {
       return { messages: rows.slice(0, limit).reverse().map(row => this.projectForMember(db, row, member)), more: rows.length > limit };
     }, this.fence(ctx));
   }
+  /** Called within the owner list's fenced read, using the same member and history gates as room messages. */
+  ownerMessagePreview(db: DB, person: string, roomId: string, postId: string): OwnerMessagePreview {
+    let roomTitle: string | undefined;
+    try {
+      const member = this.member(db, roomId, person);
+      roomTitle = this.room(db, roomId).name;
+      const post = this.visiblePost(db, roomId, member, postId);
+      const message = this.projection(post, db);
+      const preview = ownerPreview(message.removed ? undefined : message.text, !!message.files?.length);
+      let questionAt: number | undefined;
+      if (preview.kind !== "text" && post.answer_to) {
+        try {
+          const question = this.visiblePost(db, roomId, member, post.answer_to);
+          if (question.deleted_by !== "with-question") questionAt = question.created_at;
+        } catch (error) { if (!(error instanceof HubRoomRefusal)) throw error; }
+      }
+      return { preview, roomTitle, ...(questionAt === undefined ? {} : { questionAt }) };
+    } catch (error) {
+      if (!(error instanceof HubRoomRefusal)) throw error;
+      return { preview: { kind: "unavailable" }, ...(roomTitle === undefined ? {} : { roomTitle }) };
+    }
+  }
+
   async post(ctx: HubRequestContext, id: string, input: unknown): Promise<RoomMessage> {
     const body = validated(postSchema, input), me = await this.who(ctx);
     const files = body.files ?? [];

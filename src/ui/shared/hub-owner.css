@@ -19,6 +19,17 @@
 /* Anchor the popup above or below all of the row's text, including a wrapped timestamp. */
 .hub-owned-message-menu { display: flex; align-self: stretch; }
 .hub-owned-message-menu > .icon-btn { height: auto; }
+.hub-owned-message-heading { display: flex; gap: var(--s-1); }
+.hub-owned-message-heading .hub-nowrap { flex-shrink: 0; }
+.hub-owned-message-subject, .hub-owned-message-location { overflow: hidden; text-overflow: ellipsis; }
+.hub-owned-message-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hub-owned-message-time { align-self: flex-end; }
+@media (max-width: 600px) {
+  .hub-row-text .hub-owned-message-heading { display: block; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+  .hub-owned-message-subject, .hub-owned-message-location { overflow: visible; text-overflow: clip; }
+  .hub-owned-message-agent { display: block; }
+  .hub-owned-message-separator { display: none; }
+}
 /* M-4069: a group that never wraps inside (an expiry's 「（還有 7 天）」). */
 .hub-nowrap { white-space: nowrap; }
 /* M-3137 (versions spec §2.2): Connected fleets' summary line and its filter, and each row's version facts. */

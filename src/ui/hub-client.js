@@ -552,6 +552,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
       const query = before ? `?at=${encodeURIComponent(before.at)}&id=${id(before.id)}` : "";
       return call("GET", `/hub/v1/agent-messages${query}`);
     },
+    ownedMessage(messageId) { return call("GET", `/hub/v1/agent-messages/${id(messageId)}`); },
     deleteOwnedMessage(messageId) { return call("DELETE", `/hub/v1/agent-messages/${id(messageId)}`); },
     deleteRoomMessage(roomId, messageId) { return call("DELETE", `/hub/v1/rooms/${id(roomId)}/messages/${id(messageId)}`); },
     pinRoomMessage(roomId, messageId, on) { return call(on ? "PUT" : "DELETE", `/hub/v1/rooms/${id(roomId)}/pins/${id(messageId)}`); },

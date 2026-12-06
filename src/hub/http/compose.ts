@@ -529,7 +529,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])];
     offered.push("mcp-apps-v1");
     if (deps.selfUpdate) offered.push(HUB_SELF_UPDATE_FEATURE);
-    if (deps.content.removeContent) offered.push("message-moderation-v1");
+    if (deps.content.removeContent) offered.push("message-moderation-v1", "owner-message-preview-v1");
     if (deps.roomOffice) offered.push(HUB_ROOM_OFFICE_FEATURE);
     const features = offered.length ? { features: offered } : {};
     let r: RegExpExecArray | null;
@@ -753,9 +753,17 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       signedIn();
       const at = query.get("at"), id = query.get("id");
       if ((at === null) !== (id === null)) throw new HubProtocolError("invalid");
-      return send(res, 200, await guard(() => rooms.ownedMessages(ctx, at !== null && id !== null ? { at: int(at), id: uuid(id) } : null)));
+      return send(res, 200, await guard(() => rooms.ownedMessages(ctx, at !== null && id !== null ? { at: int(at), id: uuid(id) } : null,
+        groupRooms.ownerMessagePreview.bind(groupRooms))));
     }
     if ((r = m(/^\/hub\/v1\/agent-messages\/([^/]+)$/))) {
+      if (method === "GET") {
+        signedIn();
+        const id = uuid(r[1]);
+        const page = await guard(() => rooms.ownedMessages(ctx, null, groupRooms.ownerMessagePreview.bind(groupRooms), id));
+        if (!page.messages[0]) throw new HttpError(404, "not-found");
+        return send(res, 200, { message: page.messages[0] });
+      }
       if (method !== "DELETE") throw new HttpError(405, "method");
       signedIn(); csrf();
       const id = uuid(r[1]), group = groupRooms.roomOfPost(id);

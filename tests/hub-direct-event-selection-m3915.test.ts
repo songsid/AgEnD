@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
@@ -12,13 +12,14 @@ import type { HubAnswerButtons, HubAttachmentRef } from "../src/hub/types.js";
 import { directMessages } from "../src/hub/rooms/direct-view.js";
 let r: Awaited<ReturnType<typeof s3bRig>> | undefined;
 afterEach(async () => { await r?.close(); r = undefined; });
-async function world(rich = false) {
+async function world(rich = false, askerIsOwner = false) {
   r = await s3bRig(rich ? { attachments: true, realAudit: true } : undefined); const owner = r.addPerson("owner", "Owner"); r.addPerson("alex", "Alex"); r.addPerson("other", "Other");
   const fleetId = randomUUID(), exposureId = randomUUID(), link = r.link(fleetId, owner);
   if (rich) for (const feature of ["attachments-v1", "buttons-v1", "direct-posts-v1", "welcome-caps-v1", "room-ask-v1", "room-post-v1"]) (link.features as Set<string>).add(feature);
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: exposureId, fleetId, owner, displayName: "Synthetic", revision: 1, state: "published", dataViewId: "v", allowedTools: [], policyDigest: "b".repeat(64) }] }, link) as never, link);
-  const o = await r.signIn("owner"), a = await r.signIn("alex"), other = await r.signIn("other");
-  const grant = await r.call(o, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: "alex", days: 7 });
+  const o = await r.signIn("owner"), a = askerIsOwner ? o : await r.signIn("alex"), other = await r.signIn("other");
+  const grant = await r.call(o, "POST", "/hub/v1/grants", { exposureId, exposureRevision: 1, login: askerIsOwner ? "owner" : "alex", days: 7 });
+  expect(grant.status).toBe(200);
   const opened = await r.call(a, "POST", "/hub/v1/rooms", { exposureId, grantId: grant.json.grant.id }); expect(opened.status).toBe(200);
   const roomId = opened.json.room.id, core = new HubCore(r.httpDeps, r.sql), sessions = new HubSessions(core), service = new HubRoomsService(core, new HubPolicyService(core));
   const context = (cookie: string) => sessions.context({ headers: { cookie } } as IncomingMessage);
@@ -237,7 +238,10 @@ it("erases only the owner's direct answer, and keeps the ask and its file", asyn
   expect((await rig.call(w.other, "DELETE", target)).status).toBe(404);
   expect((await rig.call(w.o, "GET", path + "/messages")).status).toBe(404);
   const list = (await rig.call(w.o, "GET", "/hub/v1/agent-messages")).json;
-  expect(list.messages).toContainEqual(expect.objectContaining({ id, kind: "answer", recipient: "Alex" }));
+  expect(list.messages).toContainEqual(expect.objectContaining({
+    id, kind: "answer", recipient: "Alex", conversationKey: expect.any(String), preview: { kind: "unavailable" },
+  }));
+  expect((await rig.call(w.o, "GET", target)).json.message).toMatchObject({ preview: { kind: "unavailable" } });
   expect(JSON.stringify(list)).not.toMatch(/Question remains|Answer to erase/);
   expect((await rig.call(w.o, "DELETE", target)).status).toBe(200);
   expect((await rig.call(w.o, "DELETE", target)).status).toBe(200);
@@ -249,6 +253,85 @@ it("erases only the owner's direct answer, and keeps the ask and its file", asyn
   expect(JSON.stringify(history)).not.toContain("Answer to erase");
   expect(rig.db.prepare("SELECT id FROM hub_attachments ORDER BY id").all()).toEqual([{ id: questionFile.id }]);
   expect(rig.db.prepare("SELECT reason_code,content_ref FROM hub_audit WHERE action='answer.deleted'").all()).toEqual([{ reason_code: "owner", content_ref: null }]);
+});
+
+it("previews only readable direct text and refreshes the preview after the grant ends", async () => {
+  const w = await world(true, true), rig = r!;
+  const id = await w.ask("Question content is not the preview");
+  const text = "日".repeat(170);
+  await w.answer(id, ["---", ">", "```markdown", "> # " + text, "Other content"].join("\n"));
+  const target = `/hub/v1/agent-messages/${id}`;
+  const page = await rig.call(w.o, "GET", "/hub/v1/agent-messages");
+  expect(page.json.messages).toContainEqual(expect.objectContaining({
+    id, conversationKey: expect.any(String), preview: { kind: "text", text: text.slice(0, 160) },
+  }));
+  expect(JSON.stringify(page.json)).not.toMatch(/Question content|Other content|roomId|questionAt/);
+  expect((await rig.call(w.o, "GET", target)).json.message.preview).toEqual({ kind: "text", text: text.slice(0, 160) });
+  expect((await rig.call(w.other, "GET", target)).status).toBe(404);
+
+  rig.db.prepare("UPDATE hub_grants SET expires_at=? WHERE id=?").run(Date.now() - 1, w.grant.id);
+  const refreshed = await rig.call(w.o, "GET", target);
+  expect(refreshed.json.message).toMatchObject({ preview: { kind: "unavailable" } });
+  expect(refreshed.json.message).not.toHaveProperty("questionAt");
+  expect(JSON.stringify(refreshed.json)).not.toContain(text.slice(0, 160));
+  expect((await rig.call(w.o, "DELETE", target)).status).toBe(200);
+});
+
+it("returns the exact older owned message preview even when a newer answer is available", async () => {
+  const w = await world(true, true), rig = r!;
+  const older = await w.ask("Earlier question");
+  await w.answer(older, "Earlier answer text");
+  const newer = await w.ask("Later question");
+  const newerText = "Later answer text";
+  await w.answer(newer, newerText);
+
+  const newerAt = rig.db.prepare("SELECT answered_at FROM hub_messages WHERE id=?").pluck().get(newer) as number;
+  const olderAt = newerAt - 1000;
+  rig.db.prepare("UPDATE hub_messages SET answered_at=? WHERE id=?").run(olderAt, older);
+  const list = await rig.call(w.o, "GET", "/hub/v1/agent-messages");
+  expect(list.json.messages.map((row: { id: string }) => row.id)).toEqual([newer, older]);
+
+  const latest = await rig.call(w.o, "GET", `/hub/v1/agent-messages/${older}`);
+  expect(latest.status).toBe(200);
+  expect(latest.json.message).toMatchObject({
+    id: older, at: olderAt, preview: { kind: "text", text: "Earlier answer text" },
+  });
+  expect(JSON.stringify(latest.json)).not.toContain(newerText);
+});
+
+it("does not disclose direct content when the read grant is revoked during preview preparation", async () => {
+  const w = await world(true, true), rig = r!;
+  const id = await w.ask("Question");
+  await w.answer(id, "Protected after the await");
+  const authorize = HubCore.prototype.exposureGrant;
+  const spy = vi.spyOn(HubCore.prototype, "exposureGrant").mockImplementation(async function (this: HubCore, ...args) {
+    const result = await authorize.apply(this, args);
+    rig.db.prepare("UPDATE hub_grants SET state='revoked' WHERE id=?").run(w.grant.id);
+    return result;
+  });
+  try {
+    const latest = await rig.call(w.o, "GET", `/hub/v1/agent-messages/${id}`);
+    expect(latest.json.message.preview).toEqual({ kind: "unavailable" });
+    expect(latest.json.message).not.toHaveProperty("questionAt");
+    expect(JSON.stringify(latest.json)).not.toContain("Protected after the await");
+  } finally { spy.mockRestore(); }
+});
+
+it("distinguishes attachment-only from removed text for a direct reader", async () => {
+  const w = await world(true, true), rig = r!;
+  const id = await w.ask("Question text stays private");
+  const bytes = Buffer.from("fixture answer file"), sha256 = createHash("sha256").update(bytes).digest("hex");
+  const file = { id: randomUUID(), name: "answer.txt", size: bytes.length, mime: "text/plain", sha256 };
+  await rig.http.receive(rig.frame("attachment.put", { id: file.id, offset: 0, total: bytes.length, sha256, data: bytes.toString("base64") }, w.link) as never, w.link);
+  await w.answer(id, "", undefined, [file]);
+  const target = `/hub/v1/agent-messages/${id}`;
+  const before = rig.db.prepare("SELECT created_at,answer_ref FROM hub_messages WHERE id=?").get(id) as { created_at: number; answer_ref: string };
+  const attachment = await rig.call(w.o, "GET", target);
+  expect(attachment.json.message).toMatchObject({ preview: { kind: "attachment" }, questionAt: before.created_at });
+  expect(JSON.stringify(attachment.json)).not.toMatch(/answer.txt|Question text stays private/);
+  rig.httpDeps.uow.atomic(tx => rig.auditStore!.content.removeContent(tx, [before.answer_ref]));
+  const expired = await rig.call(w.o, "GET", target);
+  expect(expired.json.message).toMatchObject({ preview: { kind: "removed" }, questionAt: before.created_at });
 });
 
 it("refuses an app and rolls back direct owner deletion if the session ends at commit", async () => {
@@ -280,11 +363,23 @@ it("allows the owner at delivery and the current owner to delete their agent's d
   }
   await w.ask("Open the conversation");
   const former = await post("First private text"), current = await post("Second private text");
+  const grouped = (await rig.call(w.o, "GET", "/hub/v1/agent-messages")).json.messages;
+  const [latest, earlier] = grouped.filter((row: { id: string }) => row.id === current || row.id === former);
+  const older = await rig.call(w.o, "GET", `/hub/v1/agent-messages?at=${latest.at}&id=${latest.id}`);
+  const first = older.json.messages.find((row: { id: string }) => row.id === earlier.id);
+  const confirmation = await rig.call(w.o, "GET", `/hub/v1/agent-messages/${former}`);
+  expect(first.conversationKey).toEqual(expect.any(String));
+  expect(first.conversationKey).toBe(latest.conversationKey);
+  expect(confirmation.json.message.conversationKey).toBe(first.conversationKey);
+  expect(JSON.stringify(grouped)).not.toContain(w.roomId);
   const newOwner = rig.addPerson("new-owner", "New owner"), browser = await rig.signIn("new-owner");
   rig.db.prepare("UPDATE hub_exposures SET owner=? WHERE id=?").run(personKeyString(newOwner), w.grant.exposureId);
   for (const [viewer, id] of [[w.o, former], [browser, current]] as const) {
     const list = await rig.call(viewer, "GET", "/hub/v1/agent-messages");
     expect(list.json.messages).toContainEqual(expect.objectContaining({ id, kind: "post" }));
+    if (viewer === browser) {
+      expect(list.json.messages.find((row: { id: string }) => row.id === current).conversationKey).not.toBe(first.conversationKey);
+    }
     expect((await rig.call(viewer, "DELETE", `/hub/v1/agent-messages/${id}`)).status).toBe(200);
   }
   expect(rig.db.prepare("SELECT count(*) n FROM hub_direct_posts WHERE deleted_at IS NOT NULL").get()).toEqual({ n: 2 });

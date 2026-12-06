@@ -94,7 +94,11 @@ it.each(["bound", "v1"])("#3823 (%s): a new Fleet binding never replays the revo
   r.db.prepare(`INSERT INTO hub_messages(id,room_id,idempotency_key,sequence,fleet_id,exposure_id,exposure_revision,grant_id,grant_revision,asker,owner,content_digest,question_ref,stage,stage_at,created_at,expires_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'cancelled',?,?,?)`).run(q.identity.messageId, q.identity.roomId, randomUUID(), 1, profile.fleetId, q.identity.exposureId, 1, q.identity.grantId, 1,
       "directory/fixture", "directory/fixture", q.identity.contentDigest, "fixture", Date.now(), Date.now(), Date.now() + 60000);
-  const rooms = new HubRoomsService({ atomic: <T>(work: (db: Database.Database) => T) => r.db.transaction(() => work(r.db)).immediate() } as HubCore, {} as HubPolicyService);
+  const core = {
+    deps: {},
+    atomic: <T>(work: (db: Database.Database) => T) => r.db.transaction(() => work(r.db)).immediate(),
+  } as HubCore;
+  const rooms = new HubRoomsService(core, {} as HubPolicyService);
   const next = await rePair(r); expect(next.fleetId).not.toBe(profile.fleetId);
   const currentLink = { fleetId: next.fleetId, owner: r.owner, linkEpoch: 1, current: () => true, features: new Set<string>() };
   expect(() => rooms.reconcile({ afterReceiptSequence: 0, messages: [{ messageId: q.identity.messageId, contentDigest: q.identity.contentDigest }] }, currentLink)).toThrow("conflict");

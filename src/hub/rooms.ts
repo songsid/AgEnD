@@ -1,3 +1,4 @@
+import { ownerPreview, type OwnerMessagePreview } from "./rooms/owner-preview.js";
 import { sharingWaitReason, expiredSharingWait, type HubSharingWait } from "./sharing-wait-model.js";
 import { reopenDirectRoom, reopenMembershipRoom } from "./direct-room-regrant.js";
 import { HUB_QUESTION_CLOSE_CAPABILITY, questionCloseSchema, type HubQuestionClose, type HubQuestionCloseResult } from "./question-close-model.js";
@@ -14,7 +15,7 @@ import { HUB_QUESTION_CLOSE_CAPABILITY, questionCloseSchema, type HubQuestionClo
  * - Reads re-check both people and the grant on every poll, and are paced.
  */
 import { directPostsAvailable, nextDirectSequence, type DirectPostRow } from "./direct-posts.js";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { HubButtonsService, type HubButtonQuestion } from "./buttons.js";
 import { buttonsDigest } from "./buttons-model.js";
@@ -41,6 +42,14 @@ export const ROOM_POLL_MS = 10_000;
 const ENVELOPE_MS = 120_000;
 const RANK: Record<string, number> = { queued: 1, delivered: 2, consumed: 3, answered: 4 };
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
+
+type RoomDb = Parameters<Parameters<HubCore["atomic"]>[0]>[0];
+type OwnedRow = {
+  id: string; at: number; agent: string | null; recipient: string | null;
+  kind: "answer" | "post" | "room-answer" | "room-post";
+  roomId: string; asker: string | null;
+};
+type ReadGroupPreview = (db: RoomDb, person: string, roomId: string, postId: string) => OwnerMessagePreview;
 
 interface RoomRow { id: string; asker: string; exposure_id: string; owner_at_creation: string; grant_id: string; state: HubRoom["state"]; created_at: number }
 /** A room as the conversation list shows it (#3226 B). */
@@ -85,12 +94,14 @@ const b64 = (data: string): Buffer => { const b = Buffer.from(data, "base64"); i
 
 export class HubRoomsService {
   private readonly appOrigins:boolean;
+  private readonly ownerConversationKey: Buffer;
   /** The newest link seen per fleet (from S1's receive): dispatch uses it only while it is current. */
   private readonly links = new Map<string, HubLinkContext>();
   private readonly polls = new RoomReadPacer(ROOM_POLL_MS / ROOM_READ_BURST);
   private readonly flushing = new Set<string>();
   readonly buttons: HubButtonsService;
   constructor(private readonly core: HubCore, private readonly policy: HubPolicyService) {
+    this.ownerConversationKey = core.deps.ownerConversationKey ?? randomBytes(32);
     this.appOrigins=core.atomic(db=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hub_mcp_direct_questions'").get());
     this.buttons = new HubButtonsService(core, {
       insert: (db, tx, input) => this.insertQuestion(db, tx, input).receipt,
@@ -171,7 +182,7 @@ export class HubRoomsService {
       throw new HubProtocolError("revoked");
     return { room: r, exposure, grant };
   }
-  private async ownerEligible(ctx: HubRequestContext, roomId: string): Promise<{ asker: import("./types.js").PersonKey; room: RoomRow; permit: HubOperationPermit }> {
+  private async ownerEligible(ctx: HubRequestContext, roomId: string): Promise<{ asker: import("./types.js").PersonKey; room: RoomRow; ownerId: string; permit: HubOperationPermit }> {
     const asker = await ctx.requirePerson(), me = personKeyString(asker);
     const room = this.core.atomic((db) => db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(roomId) as RoomRow | undefined);
     if (!room || room.asker !== me) throw new HubProtocolError("not-found");
@@ -179,7 +190,7 @@ export class HubRoomsService {
     if (!ownerId || !(await this.core.eligible(personFromString(ownerId)))) throw new HubProtocolError("revoked");
     await ctx.current();
     const permit = await this.core.exposureGrant(room.exposure_id, room.grant_id, asker, this.core.groupContext(ctx));
-    return { asker, room, permit };
+    return { asker, room, ownerId, permit };
   }
 
   /** Before any upload body is read: the asker, their room and grant, a link that takes files, and room in their budget. */
@@ -473,32 +484,90 @@ export class HubRoomsService {
     };
   }
 
-  /** Metadata for the owner's agent messages. Historical ownership is scoped per message. */
-  async ownedMessages(ctx: HubRequestContext, before: { at: number; id: string } | null) {
+  private ownedRows(db: RoomDb, owner: string, before: { at: number; id: string } | null, target?: string): OwnedRow[] {
+    return db.prepare(`WITH owned AS (SELECT m.id, COALESCE(m.answered_at,m.stage_at) at, e.display_name agent,
+        p.display_name recipient, 'answer' kind, m.room_id roomId, m.asker asker
+      FROM hub_messages m LEFT JOIN hub_exposures e ON e.id=m.exposure_id LEFT JOIN hub_people p ON p.person=m.asker
+      WHERE (m.owner=@owner OR m.exposure_id IN (SELECT id FROM hub_exposures WHERE owner=@owner)) AND m.answer_ref IS NOT NULL AND m.answer_deleted_at IS NULL AND m.deleted_answer=0
+      UNION ALL
+      SELECT d.id,d.created_at,e.display_name,p.display_name,'post',d.room_id,r.asker
+      FROM hub_direct_posts d JOIN hub_rooms r ON r.id=d.room_id
+      LEFT JOIN hub_exposures e ON e.id=d.exposure_id LEFT JOIN hub_people p ON p.person=r.asker
+      WHERE (d.owner=@owner OR d.exposure_id IN (SELECT id FROM hub_exposures WHERE owner=@owner)) AND d.deleted_at IS NULL
+      UNION ALL
+      SELECT p.id,p.created_at,p.author_name,NULL,
+        CASE WHEN p.answer_to IS NULL THEN 'room-post' ELSE 'room-answer' END,p.room_id,NULL
+      FROM hub_room_posts p
+      WHERE (p.author_subject=@owner OR p.author_id IN (SELECT id FROM hub_exposures WHERE owner=@owner))
+        AND p.author_kind='agent' AND p.deleted_at IS NULL AND (p.stage IS NULL OR p.stage='answered')
+        AND EXISTS(SELECT 1 FROM hub_audit_content a WHERE a.ref=p.content_ref)
+      ) SELECT * FROM owned WHERE (@target IS NULL OR id=@target)
+        AND (@at IS NULL OR at<@at OR (at=@at AND id<@id)) ORDER BY at DESC,id DESC LIMIT 51`)
+      .all({ owner, at: before?.at ?? null, id: before?.id ?? null, target: target ?? null }) as OwnedRow[];
+  }
+
+  /** Deletion authority selects rows. Normal conversation reads alone can enrich a row. */
+  async ownedMessages(ctx: HubRequestContext, before: { at: number; id: string } | null, groupPreview?: ReadGroupPreview, target?: string) {
     if (ctx.application) throw new HubProtocolError("denied");
     const person = await ctx.requirePerson(), me = personKeyString(person);
+    const session = { assertCurrent() { if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } };
+    const candidates = this.core.atomic(db => this.ownedRows(db, me, before, target).slice(0, 50), session);
+    const direct = new Map<string, Awaited<ReturnType<HubRoomsService["ownerEligible"]>>>();
+    for (const roomId of new Set(candidates.filter(row => row.asker === me).map(row => row.roomId))) {
+      try { direct.set(roomId, await this.ownerEligible(ctx, roomId)); }
+      catch (error) { if (!(error instanceof HubProtocolError)) throw error; }
+      session.assertCurrent();
+    }
     return this.core.atomic(db => {
-      const page = db.prepare(`WITH owned AS (SELECT m.id, COALESCE(m.answered_at,m.stage_at) at, e.display_name agent, p.display_name recipient, 'answer' kind
-        FROM hub_messages m LEFT JOIN hub_exposures e ON e.id=m.exposure_id LEFT JOIN hub_people p ON p.person=m.asker
-        WHERE (m.owner=@owner OR m.exposure_id IN (SELECT id FROM hub_exposures WHERE owner=@owner)) AND m.answer_ref IS NOT NULL AND m.answer_deleted_at IS NULL AND m.deleted_answer=0
-        UNION ALL
-        SELECT d.id,d.created_at,e.display_name,p.display_name,'post'
-        FROM hub_direct_posts d JOIN hub_rooms r ON r.id=d.room_id
-        LEFT JOIN hub_exposures e ON e.id=d.exposure_id LEFT JOIN hub_people p ON p.person=r.asker
-        WHERE (d.owner=@owner OR d.exposure_id IN (SELECT id FROM hub_exposures WHERE owner=@owner)) AND d.deleted_at IS NULL
-        UNION ALL
-        SELECT p.id,p.created_at,p.author_name,NULL,
-          CASE WHEN p.answer_to IS NULL THEN 'room-post' ELSE 'room-answer' END
-        FROM hub_room_posts p
-        WHERE (p.author_subject=@owner OR p.author_id IN (SELECT id FROM hub_exposures WHERE owner=@owner))
-          AND p.author_kind='agent' AND p.deleted_at IS NULL AND (p.stage IS NULL OR p.stage='answered')
-          AND EXISTS(SELECT 1 FROM hub_audit_content a WHERE a.ref=p.content_ref)
-        ) SELECT * FROM owned WHERE @at IS NULL OR at<@at OR (at=@at AND id<@id) ORDER BY at DESC,id DESC LIMIT 51`)
-        .all({ owner: me, at: before?.at ?? null, id: before?.id ?? null }) as
-        { id: string; at: number; agent: string | null; recipient: string | null; kind: "answer" | "post" | "room-answer" | "room-post" }[];
-      const messages = page.slice(0, 50), last = messages.at(-1);
-      return { messages, ...(page.length > 50 && last ? { next: { at: last.at, id: last.id } } : {}) };
-    }, { assertCurrent() { if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } });
+      const selected = this.ownedRows(db, me, before, target);
+      const messages = selected.slice(0, 50).map(({ roomId, asker, ...row }) => {
+        let context: OwnerMessagePreview = { preview: { kind: "unavailable" } };
+        if (row.kind.startsWith("room-") && groupPreview) context = groupPreview(db, me, roomId, row.id);
+        else {
+          const access = asker === me ? direct.get(roomId) : undefined;
+          if (access) context = this.directOwnerPreview(db, roomId, row, access);
+        }
+        // Stable within this Hub and viewer, without exposing the room identifier.
+        const conversationKey = createHmac("sha256", this.ownerConversationKey).update(JSON.stringify([me, roomId])).digest("base64url");
+        return { ...row, conversationKey, ...context };
+      });
+      const last = messages.at(-1);
+      return { messages, ...(selected.length > 50 && last ? { next: { at: last.at, id: last.id } } : {}) };
+    }, session);
+  }
+
+  private directOwnerPreview(db: RoomDb, roomId: string, row: Pick<OwnedRow, "id" | "kind">, access: Awaited<ReturnType<HubRoomsService["ownerEligible"]>>): OwnerMessagePreview {
+    const unavailable: OwnerMessagePreview = { preview: { kind: "unavailable" } };
+    try {
+      access.permit.assertCurrent();
+      const { room, exposure, grant } = this.askerRoom(db, roomId, access.asker, this.core.now(), "read-own-room", access.permit.grant);
+      if (room.grant_id !== access.room.grant_id || room.exposure_id !== access.room.exposure_id
+        || personKeyString(exposure.owner) !== access.ownerId || personKeyString(grant.owner) !== access.ownerId) return unavailable;
+      const status = db.prepare("SELECT status FROM hub_people WHERE person=?").pluck().get(access.ownerId);
+      if (status !== undefined && status !== "active") return unavailable;
+    } catch (error) {
+      if (error instanceof HubProtocolError) return unavailable;
+      throw error;
+    }
+
+    let ref: string | null, questionAt: number | undefined;
+    if (row.kind === "post") {
+      const post = db.prepare("SELECT content_ref FROM hub_direct_posts WHERE id=? AND room_id=? AND deleted_at IS NULL")
+        .get(row.id, roomId) as { content_ref: string } | undefined;
+      if (!post) return unavailable;
+      ref = post.content_ref;
+    } else {
+      const message = readMessage(db, row.id);
+      if (!message || message.room_id !== roomId || message.answer_deleted_at != null || message.deleted_answer) return unavailable;
+      ref = message.answer_ref;
+      // A derived result erased with its question is absent from the normal projection.
+      if (message.deleted_at != null && message.reason_code === "author-deleted-derived") return unavailable;
+      questionAt = message.created_at;
+    }
+    const text = ref ? this.core.deps.content.get(ref)?.answer : undefined;
+    const hasFiles = text !== undefined && !text.trim() && !!this.core.deps.attachments?.forMessage(db, row.id, "answer").length;
+    const preview = ownerPreview(text, hasFiles);
+    return { preview, ...(preview.kind !== "text" && questionAt !== undefined ? { questionAt } : {}) };
   }
 
   async deleteOwnedMessage(ctx: HubRequestContext, id: string) {
@@ -607,13 +676,7 @@ export class HubRoomsService {
   private async readCurrent(ctx: HubRequestContext, roomId: string, after: number, page?: RoomPageSelection): Promise<{ entries: readonly HubRoomEntryView[]; room: HubRoomListItem; grantProof?: HubGrantSubjectProof; more?: boolean }> {
     if (page && (!Number.isSafeInteger(page.limit) || page.limit < 1 || page.limit > 100)) throw new HubProtocolError("invalid");
     if (page?.messageId !== undefined && (typeof page.messageId !== "string" || page.before !== null || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?::answer)?$/.test(page.messageId))) throw new HubProtocolError("invalid");
-    const asker = await ctx.requirePerson(), me = personKeyString(asker);
-    const room = this.core.atomic((db) => db.prepare("SELECT * FROM hub_direct_room_access WHERE id=?").get(roomId) as RoomRow | undefined);
-    if (!room || room.asker !== me) throw new HubProtocolError("not-found");
-    const ownerId = this.core.atomic((db) => readExposure(db, room.exposure_id)?.owner);
-    if (!ownerId || !(await this.core.eligible(personFromString(ownerId)))) throw new HubProtocolError("revoked");
-    await ctx.current();
-    const permit = await this.core.exposureGrant(room.exposure_id, room.grant_id, asker, this.core.groupContext(ctx));
+    const { asker, room, permit } = await this.ownerEligible(ctx, roomId);
     const view = await this.view(ctx, roomId);
     let ownRows:DirectPostRow[]=[];
     let reopens: { id: string; sequence: number; at: number }[] = [];
