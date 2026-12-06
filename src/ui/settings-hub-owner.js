@@ -196,6 +196,14 @@ function rebased(items, fresh) {
     return [p];
   });
 }
+/** Prism #4899: the unsent extends a page of grants names take that page's revisions; the rest stay (a page is partial). */
+function rebasedExtends(items, grants) {
+  return items.map(p => {
+    if (p.kind !== "extend" || p.sent) return p;
+    const g = grants.find(y => y.id === p.grantId);
+    return !g || g.revision === p.revision ? p : { ...p, revision: g.revision, operationId: operationId() };
+  });
+}
 // S-325: what an at-once action's refusal says. Changed or gone on the Hub: changedElsewhere. No answer, or the link
 // dropped: the change may have run, so notConfirmed. The owner's standing or the Hub: their own lines. Anything else
 // was refused before it ran: notMade. Every one is followed by the row read again.
@@ -338,8 +346,10 @@ async function applyOwner(client, id, { exposure, grants, onChanged }) {
   if (e.applying || e.acting || !exposure) return;
   const previewed = previewedBy(grants), ready = e.items.filter(p => resendable(p, at));
   if (!ready.length) return;
-  // A Resume goes right after the one previewed group (S-325): the grants after it then meet an agent that is shared.
-  const batch = [...ready.filter(previewed).slice(0, 1), ...ready.filter(p => p.kind === "resume"), ...ready.filter(p => !previewed(p) && p.kind !== "resume")];
+  // While the agent is paused, a Resume goes alone (S-325, Prism #4899): a group's preview and a team's or group's name
+  // are refused by the Hub until sharing runs, so the other picks wait, rebased on the read after it, for the next Apply.
+  const batch = exposure.state === "paused" ? ready.filter(p => p.kind === "resume") : [...ready.filter(previewed).slice(0, 1), ...ready.filter(p => !previewed(p))];
+  if (!batch.length) return;
   const update = (fn) => setEntry(e, s => ({ items: fn(s.items) }));
   setEntry(e, { applying: {}, notice: null });
   let built = null;
@@ -400,7 +410,8 @@ async function applyOwner(client, id, { exposure, grants, onChanged }) {
 const pickName = (p) => p.kind === "extend" ? ow("extendFor", p.name) : p.kind === "resume" ? ow("resume") : p.kind === "findable" ? ow("findable") : p.name;
 const graphemes = (text) => typeof Intl !== "undefined" && Intl.Segmenter ? [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(String(text))].length : [...String(text)].length;
 /** The intro, as the Hub shows it, and (S-325) Edit: one line, up to 50 characters (the Hub's own bound), Save at once.
- * A saved intro closes the field; a refused one keeps what was typed, under the row's notice. */
+ * A saved intro closes the field; a refused one keeps what was typed, under the row's notice. With no intro on the Hub
+ * (it answers null for an empty one), the owner can still write the first (Prism #4899). */
 function OwnerIntro({ intro, editable, busy, onSave }) {
   const [text, setText] = useState(null), live = useRef(true);
   useEffect(() => () => { live.current = false; }, []);
@@ -409,7 +420,7 @@ function OwnerIntro({ intro, editable, busy, onSave }) {
   return html`<section class="shared-agent-section shared-agent-intro">
     <h5>${ow("intro")}</h5>
     ${intro.by === "default" ? html`<p class="note">${ow("introDefault")}</p>` : null}
-    ${text === null ? html`<p class="shared-agent-intro-text">${intro.text}</p>
+    ${text === null ? html`${intro.text ? html`<p class="shared-agent-intro-text">${intro.text}</p>` : html`<p class="note shared-agent-intro-none">${ow("introNone")}</p>`}
       ${editable ? html`<button type="button" class="btn btn-sm shared-agent-intro-edit" disabled=${busy} onClick=${() => setText(intro.text)}>${ow("introEdit")}</button>` : null}`
     : html`<form class="shared-agent-intro-form" onSubmit=${save}>
       <input type="text" aria-label=${ow("intro")} value=${text} disabled=${busy} aria-invalid=${n > 50 ? "true" : null} onInput=${ev => setText(ev.target.value)} />
@@ -467,15 +478,19 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
   // An Apply settled, from this mount or an earlier one of the row: its read is the list now.
   useEffect(() => { if (e.fresh !== seen.current && e.snapshot) { seen.current = e.fresh; loads.current++; setState(e.snapshot); } });
   // Show more: the next page below the rows already shown; one at a time per list.
+  // Prism #4899: a page answered after a newer read of the row (an action's or an Apply's) belongs to the list that read
+  // replaced, so it never lands; a page of grants rebases the unsent extends it names (their fresh revisions).
   const next = async (list) => {
     if (more) return;
     setMore(list);
+    const n = loads.current;
     try {
       const r = list === "grants" ? await client.ownerGrants(exposureId, state.grantsCursor) : await client.ownerRooms(exposureId, state.roomsCursor);
-      if (!live.current) return;
+      if (!live.current || n !== loads.current) return;
       if (r?.ok !== true) { setState(s => ({ ...s, [`${list}MoreError`]: r?.error || "unavailable" })); return; }
       setState(s => list === "grants" ? { ...s, grants: [...s.grants, ...r.value.grants], grantsCursor: r.value.cursor ?? null, grantsMoreError: null }
         : { ...s, rooms: [...s.rooms, ...r.value.rooms], roomsCursor: r.value.cursor ?? null, roomsMoreError: null });
+      if (list === "grants") setEntry(e, v => ({ items: rebasedExtends(v.items, r.value.grants) }));
     } finally { if (live.current) setMore(null); }
   };
   // A pick joins the pending change (joinItems); what doesn't fit is not added, and the page says so.
@@ -492,6 +507,9 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
     ...(g.subject.kind === "person" && g.subject.login ? { login: g.subject.login } : {}), days }]); };
   const previewed = previewedBy(state.grants || []), ready = pending.filter(p => resendable(p));
   const waiting = ready.filter(previewed).slice(1);
+  // Paused: only a Resume can apply now; the other picks wait for the Apply after it (Prism #4899).
+  const pausedNow = state.exposure?.state === "paused", resumeReady = ready.some(p => p.kind === "resume");
+  const heldBack = pausedNow ? ready.filter(p => p.kind !== "resume").length : 0;
   const apply = () => applyOwner(client, exposureId, { exposure: state.exposure, grants: state.grants || [], onChanged });
   if (state.loading) return html`<div class="shared-agent-detail" aria-busy="true"><p class="note">${ow("loading")}</p></div>`;
   if (state.error) return html`<div class="shared-agent-detail"><p class="s-info shared-agent-unreachable" role="status">${readError(state.error)}</p></div>`;
@@ -513,7 +531,8 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
     await act(key => client.ownerRoomRemove(exposureId, r.id, key));
   };
   // Findable: on joins the pending change (it widens who can reach the agent, G2); off runs at once, or, while only the
-  // pick is pending, takes the pick back.
+  // pick is pending, takes the pick back. Where the Hub doesn't offer it (paused, the owner's opt-out), it refuses both
+  // ways, so the switch waits, whatever the stored value (Prism #4899).
   const findableItem = pending.find(p => p.kind === "findable");
   const setFindable = (on) => {
     if (on) { join([{ key: "f", kind: "findable", exposureRevision: x.revision, ifRevision: x.findable.revision }]); return; }
@@ -556,11 +575,12 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
         ${pending.some(p => p.uncertain && resendable(p)) ? html`<p class="note shared-agent-unconfirmed-note">${ow("uncertainItem")}</p>` : null}
         ${pending.some(p => p.uncertain && !resendable(p)) ? html`<p class="note shared-agent-unconfirmed-note">${ow("uncertainOld")}</p>` : null}
         ${state.exposure ? pendingLines(pending, state.exposure.displayName).map((line, i) => html`<p key=${i} class="shared-agent-pending-line">${line}</p>`) : null}
-        ${waiting.length ? html`<p class="note shared-agent-split">${ow("previewSplit", waiting.length)}</p>` : null}` : null}
+        ${waiting.length && !pausedNow ? html`<p class="note shared-agent-split">${ow("previewSplit", waiting.length)}</p>` : null}
+        ${heldBack ? html`<p class="note shared-agent-resume-first">${ow(resumeReady ? "resumeFirst" : "pausedWait")}</p>` : null}` : null}
         ${notice ? html`<p class=${notice.error ? "err" : "note"} role=${notice.error ? "alert" : "status"}>${notice.text}</p>` : null}
         ${applying?.id ? html`<p class="note shared-agent-confirm-place" role="status">${confirmHere(applying.id)}</p>` : null}
         ${pending.length ? html`<div class="field-row shared-agent-pending-actions">
-          <button type="button" class="btn btn-primary btn-sm" disabled=${busy || !manageable || !ready.length} onClick=${apply}>${ow("apply")}</button>
+          <button type="button" class="btn btn-primary btn-sm" disabled=${busy || !manageable || !ready.length || (pausedNow && !resumeReady)} onClick=${apply}>${ow("apply")}</button>
           <button type="button" class="btn btn-sm" disabled=${applying !== null} onClick=${() => { update(() => []); setNotice(null); }}>${ow("discard")}</button>
         </div>` : null}
       </div>` : null}
@@ -573,14 +593,14 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
           <small class="shared-agent-stage">${stageWord(a.stage)}</small>
         </li>`)}</ul>` : html`<p class="note">${ow("recentNone")}</p>`}
     </section>
-    ${state.intro ? html`<${OwnerIntro} key=${x?.revision} intro=${state.intro} editable=${narrows} busy=${busy}
+    ${state.intro || narrows ? html`<${OwnerIntro} key=${x?.revision} intro=${state.intro ?? { text: "", by: null }} editable=${narrows} busy=${busy}
       onSave=${(text) => act(key => client.ownerIntro(exposureId, x.revision, text, key))} />` : null}
     ${x ? html`<section class="shared-agent-section shared-agent-settings">
       <h5>${ow("settings")}</h5>
       <label class="check shared-agent-setting shared-agent-usage"><input class="s-ui-toggle" type="checkbox" role="switch" checked=${x.quotaVisible === true}
         disabled=${busy || !narrows} onChange=${ev => act(key => client.ownerQuota(exposureId, x.revision, ev.target.checked, key))} /> <span>${ow("showUsage")}</span></label>
       <label class="check shared-agent-setting shared-agent-findable"><input class="s-ui-toggle" type="checkbox" role="switch" checked=${x.findable.on || !!findableItem}
-        disabled=${busy || !narrows || (!x.findable.on && (!x.findable.available || !manageable)) || !!findableItem?.uncertain} onChange=${ev => setFindable(ev.target.checked)} /> <span>${ow("findable")}</span></label>
+        disabled=${busy || !narrows || !x.findable.available || (!x.findable.on && !manageable) || !!findableItem?.uncertain} onChange=${ev => setFindable(ev.target.checked)} /> <span>${ow("findable")}</span></label>
       ${!x.findable.available ? html`<small class="note shared-agent-findable-why">${ow(x.state === "paused" ? "findablePaused" : "findableOptOut")}</small>` : null}
     </section>` : null}
     <section class="shared-agent-section shared-agent-rooms">
