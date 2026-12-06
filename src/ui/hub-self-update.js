@@ -23,6 +23,7 @@ register("hubSelfUpdate", {
     canUpdate: "AgEnD can update itself here.", cantUpdate: "AgEnD can't update here until this is fixed:",
     outage: "Updating restarts the Hub. People signed in to the Hub and connected Fleets are disconnected for about a minute and reconnect by themselves. Agents' work on other Fleets is not affected.",
     updateNow: "Update now", whenIdle: "Update when idle", pickTime: "Pick a time", notNow: "Not now", cancel: "Cancel",
+    pickNote: "The Hub updates at that time once the agents on its computer are idle. Choose a time within the next 7 days. If that time is in a \"Don't update during\" window, it waits until the window ends.",
     confirmTitle: "Update the Hub to v{0}?", confirmGo: "Update the Hub",
     confirmNow: "The Hub restarts now. People signed in to the Hub and connected Fleets are disconnected for about a minute and reconnect by themselves. Agents' work on other Fleets is not affected.",
     confirmIdle: "The Hub restarts once the agents on its computer are idle. People signed in to the Hub and connected Fleets are then disconnected for about a minute and reconnect by themselves. Agents' work on other Fleets is not affected.",
@@ -46,6 +47,7 @@ register("hubSelfUpdate", {
     canUpdate: "AgEnD 可以在這裡自行更新。", cantUpdate: "AgEnD 要等這個問題處理後才能在這裡更新：",
     outage: "更新會讓 Hub 重新啟動。登入 Hub 的人和已連接的 Fleet 會中斷約一分鐘，之後自動重新連接。其他 Fleet 上 Agent 的工作不受影響。",
     updateNow: "立即更新", whenIdle: "閒置時更新", pickTime: "選擇時間", notNow: "稍後再說", cancel: "取消",
+    pickNote: "Hub 會在那個時間、等這台電腦上的 Agent 都閒置後更新。請選擇 7 天內的時間。如果那個時間在「這些時段不更新」內，會等時段結束再更新。",
     confirmTitle: "要把 Hub 更新到 v{0} 嗎？", confirmGo: "更新 Hub",
     confirmNow: "Hub 會立即重新啟動。登入 Hub 的人和已連接的 Fleet 會中斷約一分鐘，之後自動重新連接。其他 Fleet 上 Agent 的工作不受影響。",
     confirmIdle: "等 Hub 這台電腦上的 Agent 都閒置後，Hub 會重新啟動。屆時登入 Hub 的人和已連接的 Fleet 會中斷約一分鐘，之後自動重新連接。其他 Fleet 上 Agent 的工作不受影響。",
@@ -176,7 +178,7 @@ export function HubSelfUpdateCard({ client: given = null } = {}) {
     if (!live.current) return;
     if (r.ok) setInfo(r); else toast(refusalText(r, version), false);
   };
-  const pick = async () => { const when = await pickTimeDialog(); if (when) await answer({ action: "pick-time", at: when }, true); };
+  const pick = async () => { const when = await pickTimeDialog({ note: hu("pickNote") }); if (when) await answer({ action: "pick-time", at: when }, true); };
   // Nothing to wait for on a Hub-only host: the card's Update when idle starts at once, so it is offered as "Update now".
   const nowAction = info.hubOnly ? { action: "when-idle" } : { action: "now", confirm: "update-agend" };
   const btn = (label, run, primary = false, off = false) => html`<button type="button" class=${`btn btn-sm${primary ? " btn-primary" : ""}`} disabled=${busy || off} onClick=${() => { void run(); }}>${label}</button>`;

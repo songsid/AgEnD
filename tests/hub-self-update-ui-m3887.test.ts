@@ -243,3 +243,13 @@ it.each([
   const p = page({ storage: { agend_lang: language } }); pages.push(p); words.setLang(language, { store: false });
   expect(ui.pauseLine({ days, from: "09:00", to: "18:00" })).toBe(line);
 });
+
+it.each([
+  ["en", "Pick a time", "The Hub updates at that time once the agents on its computer are idle. Choose a time within the next 7 days. If that time is in a \"Don't update during\" window, it waits until the window ends."],
+  ["zh-TW", "選擇時間", "Hub 會在那個時間、等這台電腦上的 Agent 都閒置後更新。請選擇 7 天內的時間。如果那個時間在「這些時段不更新」內，會等時段結束再更新。"],
+])("%s: Pick a time on the Hub says the Hub's own words, its pause windows included (M-3887 follow-up, Lumen #4867 note 3)", async (language, label, note) => {
+  const { p } = await mount(language);
+  await press(p, label);
+  const hint = p.root.querySelector(".uc-pick-hint") ?? p.document.querySelector(".uc-pick-hint");
+  expect(hint?.textContent).toBe(note);
+});
