@@ -163,4 +163,7 @@ it("CSS: the People columns, the bar on a phone, touch targets, and Review's off
  expect(css).toMatch(/@media \(pointer: coarse\) \{\s*\.hub-pp-filter, \.hub-pp-show \.s-seg-opt \{ min-height:var\(--tap\); \}/);
  expect(css).toMatch(/\.hub-as \.dlg-actions \.btn:disabled \{ color:var\(--text-3\); border-color:var\(--border-strong\); \}/);
  expect(css).not.toMatch(/\.hub-role-filter/);
+ // The R5 vision pass: multi-line Roles or Applies to left the name centred beside a later line.
+ expect(css).toMatch(/\.hub-pp-table :is\(th,td\) \{ vertical-align:top; \}/);
+ expect(css).toMatch(/\.hub-pp-table tbody td \{ padding-top:calc\(var\(--s-2\) \+ \(var\(--tap\) - 1lh\) \/ 2\); \}/);expect(phone).toMatch(/\.hub-pp-table tbody td \{ padding-top:0; \}/);
 });

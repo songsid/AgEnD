@@ -167,6 +167,10 @@
 .hub-pp-table .hub-pp-c-roles { width:24%; }
 .hub-pp-table .hub-pp-c-scope { width:28%; }
 .hub-pp-scope { display:block; }
+/* A row's name, type and roles start at its top line, beside the first scope, when Roles or Applies to takes several lines. */
+.hub-pp-table :is(th,td) { vertical-align:top; }
+/* The name is a 44 px button with its text centred, so the other cells' first line drops to the name's line. */
+.hub-pp-table tbody td { padding-top:calc(var(--s-2) + (var(--tap) - 1lh) / 2); }
 .hub-pp-bar { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-3); margin-bottom:var(--s-3); }
 .hub-pp-filter { flex:0 1 20rem; min-width:0; min-height:36px; }
 .hub-pp-show { margin:0; }
@@ -305,6 +309,7 @@
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
  .hub-as .dlg-actions { flex-wrap:wrap; }
  .hub-pp-filter { flex:1 1 100%; }
+ .hub-pp-table tbody td { padding-top:0; }
  .hub-pp-assign { margin-inline-start:0; }
  .hub-as .dlg-actions > .hub-as-summary { flex:1 0 100%; margin:0 0 var(--s-1); }
  .hub-as-scope { flex-wrap:wrap; }
