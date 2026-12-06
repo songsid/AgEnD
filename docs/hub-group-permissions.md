@@ -80,17 +80,15 @@ When chatting isn't available to them now, **Chats** says why in one line: *"You
 
 An administrator gets the same **Chats**. On a Hub with no fleet connected yet, they also get one line that can be dismissed: *"Your Hub is ready: create a join code to invite members →"* with **Open Administration**.
 
-## 3. Quick pairing
+## 3. Connecting your own fleet
 
-When **Connect a fleet** is allowed and there is a free slot:
+When **Connect a fleet** is allowed and they are under their fleet limit:
 
-1. On the Hub welcome page, type a **Fleet name** you and your Hub admin will recognise and choose **Connect my fleet**. The Hub shows its **Hub address**, a **One-time code** and when the code expires (ten minutes).
-2. In that fleet's web dashboard, open **Settings → Fleet → Hub**. If **Allow this fleet to connect to a Hub** (under **Hub membership**) is off, turn it on first. That change waits for its confirmation (*"Waiting for owner confirmation…"*): confirm it where its card says, in General or on this dashboard.
-3. Type the Hub address into the fleet's **Hub address** box and choose **Sign in with organization account**; a Hub tab opens for organization sign-in, then the fleet connects. (If the Hub doesn't offer organization sign-in, use **Other ways** below the box instead: enter the member address shown with the code — it ends in a port — in **Hub address** and the 12-character code in **Pairing code**, then choose **Connect**.) Complete the local Settings confirmation if one is offered.
-4. The fleet shows a **Waiting for approval** card with a pairing fingerprint, and the Hub shows its own. Compare them. On the fleet, choose **It matches the Hub's screen**; on the Hub, choose **They match**. If they differ, choose **They differ** and check the address before starting again. Neither screen's confirmation replaces the other.
-5. The Hub shows **Connected** only after the fleet has saved its pin and connected. Pairing does not share any agent. Sharing still needs its own permission and confirmation. **Connect another fleet** starts another pairing while capacity remains.
+1. In that fleet's web dashboard, open **Settings → Hub**. Type the Hub's address in **Hub address** (for example `hub.example.com`, without `https://`). With a join code, type the address, a space, then the code.
+2. The page finds the Hub and shows the name this fleet will appear as; **Rename** changes it. Choose **Sign in with organization account**. If the page first asks them to confirm it's really them, they confirm on the confirm card, or in General when the page names Discord or Telegram.
+3. A Hub tab opens. They sign in and choose **Sign in and connect Fleet**. The tab says *"Connected. You can close this tab."*, and the fleet shows that it is connected with their organization account.
 
-You have at most one pending self-service offer. Starting again replaces its code and invalidates the old attempt. **Stop pairing** or expiry frees the pending slot. Retained fleets, including manually approved and paused fleets, count against later self-service pairing. If the directory cannot confirm access, pairing waits; it never uses an old permission to finish. Follow any uncertain-outcome warning on the fleet before trying again.
+Connecting shares no agent. Sharing still needs its own permission and confirmation. If the directory can't confirm access, connecting waits; it never uses an old permission to finish. A Hub without organization sign-in offers the older pairing code under **Other ways**, below the box.
 
 The Hub records a security notice for your other signed-in sessions, the Hub administrator and your other connected fleets. Offline delivery stays queued. Older fleet versions receive no new message until updated. Notices contain the fleet name and ID, not the code or credential. Expand **Earlier notices** and choose **Show older notices** to reach older retained records. A notice on your fleet offers **Review and revoke on the Hub**, where you sign in normally; that link grants no access. On the Hub, **Revoke this fleet** takes one click and affects only the named fleet.
 
@@ -105,7 +103,7 @@ The administrator can still explicitly approve ordinary manual pairing when a me
 - **Resume something paused:** the editor's **Paused** section lists what was previously allowed by the list and is paused now: fleets, shared agents and chat access (*"Allowed by the list before, paused now. Resume one after checking it is still wanted."*). Choose **Resume** on each one you still want (*"Resumed."*). Turning group permissions back on never resumes anything by itself: you decide, item by item.
 - **Exclude a person:** **People excluded** is shown in the editor; adding someone to it from the editor is not available in this release.
 
-**Revoke your own fleet:** use **Revoke this fleet** in that fleet's security notice on the Hub's **Notices** page, or choose **Disconnect** in the fleet's own Settings → Hub. This remains available after you lose self-service permission, while your directory account remains eligible. It revokes the exact current fleet generation. Adding or revoking a person from the group editor remains a separate follow-up.
+**Revoke your own fleet:** use **Revoke this fleet** in that fleet's security notice on the Hub's **Notices** page, or choose **Remove this connection** in the fleet's own Settings → Hub. This remains available after you lose self-service permission, while your directory account remains eligible. It revokes the exact current fleet generation. Adding or revoking a person from the group editor remains a separate follow-up.
 
 ## See also
 
