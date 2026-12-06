@@ -5392,8 +5392,32 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .shared-agent-meta, .shared-agent-when, .shared-agent-stage { color: var(--text-2); }
 .shared-agent-intro-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .shared-agent-more { justify-self: start; }
+/* S-324: Allow someone to ask, Extend and the pending change. */
+.shared-agent-allow, .shared-agent-paste-open { justify-self: start; }
+.shared-agent-add-form { padding: var(--s-2); border: 1px solid var(--border); border-radius: var(--r-md); gap: var(--s-2); }
+.shared-agent-kinds, .shared-agent-days { flex-wrap: wrap; }
+.shared-agent-search { display: flex; gap: var(--s-2); min-width: 0; }
+.shared-agent-search input { flex: 1 1 auto; min-width: 0; }
+.shared-agent-results > li, .shared-agent-resolved li, .shared-agent-picked > li { align-items: center; }
+.shared-agent-results .shared-agent-add, .shared-agent-resolved .shared-agent-add { margin-left: auto; }
+.shared-agent-resolved .shared-agent-list { flex-basis: 100%; padding-left: var(--s-3); }
+.shared-agent-paste { display: grid; gap: var(--s-1); }
+.shared-agent-paste textarea { width: 100%; box-sizing: border-box; }
+.shared-agent-paste > .btn { justify-self: start; }
+.shared-agent-nested { display: inline-flex; gap: var(--s-1); align-items: center; }
+.shared-agent-list > li.shared-agent-grant > .shared-agent-extend-toggle { flex: none; }
+.shared-agent-extend { flex-basis: 100%; display: grid; gap: var(--s-1); margin-top: var(--s-1); }
+.shared-agent-extend > .btn { justify-self: start; }
+.shared-agent-extend .note, .shared-agent-add-form .note { margin: 0; }
+.shared-agent-pending { display: grid; gap: var(--s-1); padding: var(--s-2); border-radius: var(--r-md); background: var(--surface-2); min-width: 0; }
+.shared-agent-pending > h6 { margin: 0; font-size: var(--fs-sm); }
+.shared-agent-pending-line { margin: 0; overflow-wrap: anywhere; }
+.shared-agent-pending .err, .shared-agent-pending .note { margin: 0; }
+.shared-agent-pending-actions { gap: var(--s-2); }
+.shared-agent-admin-only { margin: 0; }
 @media (max-width: 899px), (pointer: coarse) {
-  .s-hub-connection :is(.shared-agent-toggle, .shared-agent-more) { min-height: var(--tap); }
+  .s-hub-connection :is(.shared-agent-toggle, .shared-agent-more, .shared-agent-allow, .shared-agent-paste-open, .shared-agent-add, .shared-agent-extend-toggle, .shared-agent-pending-actions .btn, .shared-agent-search .btn, .seg-item) { min-height: var(--tap); }
+  .s-hub-connection .shared-agent-picked .chip-btn { min-width: var(--tap); min-height: var(--tap); }
 }
 
 /* Agent page: the menu of Settings and of an agent's Details & settings page (both are `.p-settings` with a `.s-nav`):

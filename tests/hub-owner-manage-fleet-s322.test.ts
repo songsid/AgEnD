@@ -133,7 +133,7 @@ describe("the owner call", () => {
 });
 
 /** The API over a recorded owner: each call's op, input and operation id, answered by `answer`. */
-function api(answer: (op: string, input: any) => unknown = () => ({})) {
+function api(answer: (op: string, input: any) => unknown = () => ({}), ownerRealm?: () => string | undefined) {
   const calls: { op: string; input: any; operationId?: string }[] = [];
   const owner = new HubMemberOwnerManage({ current: () => true });
   vi.spyOn(owner, "call").mockImplementation(async (op: string, input: unknown, operationId?: string) => {
@@ -141,9 +141,9 @@ function api(answer: (op: string, input: any) => unknown = () => ({})) {
     const out = answer(op, input); if (out instanceof HubOwnerRefusal) throw out; return out as never;
   });
   vi.spyOn(owner, "state").mockReturnValue("ready");
-  return { calls, owner, api: createHubMemberOwnerApi({ owner, exposureName: id => id === E ? "Atlas" : undefined }) };
+  return { calls, owner, api: createHubMemberOwnerApi({ owner, exposureName: id => id === E ? "Atlas" : undefined, ...(ownerRealm ? { ownerRealm } : {}) }) };
 }
-const batch = <T,>(...items: T[]) => ({ items });
+const batch = (...items: any[]) => ({ items });
 const item = (kind: string, input: unknown, operationId = randomUUID()) => ({ kind, operationId, input });
 
 describe("the held change", () => {
@@ -303,7 +303,10 @@ describe("the Settings routes", () => {
 
   it("reads and narrows for an admin (G1), says hubTooOld without asking an older Hub, and maps the Idempotency-Key onto the operation id", async () => {
     const { api: a, calls, owner } = api(op => op === "view" ? { exposures: [], canGrantGroups: true, ownerName: "Owner" } : {});
-    expect(await call({ method: "GET", path: "/api/hub/member/agents", api: a })).toEqual({ status: 200, body: { ok: true, state: "ready", value: { exposures: [], canGrantGroups: true, ownerName: "Owner" } } });
+    expect(await call({ method: "GET", path: "/api/hub/member/agents", api: a })).toEqual({ status: 200, body: { ok: true, state: "ready", value: { exposures: [], canGrantGroups: true, ownerName: "Owner" }, groupRealm: null } });
+    // S-324: the view names the realm a group grant from this page takes: the paired owner's (the Hub's group rows carry none).
+    const realm = api(op => op === "view" ? { exposures: [], canGrantGroups: true, ownerName: "Owner" } : {}, () => "corp").api;
+    expect(await call({ method: "GET", path: "/api/hub/member/agents", api: realm })).toMatchObject({ status: 200, body: { ok: true, groupRealm: "corp" } });
     expect((await call({ method: "GET", path: "/api/hub/member/agents", api: a, admin: false })).status).toBe(403);
     expect(await call({ method: "GET", path: "/api/hub/member/agents", api: a, gateway: true, admin: false })).toEqual({ status: 403, body: { error: "hub_member_not_over_public_link" } });
     expect((await call({ method: "GET", path: "/api/hub/member/agents", api: null })).status).toBe(404);

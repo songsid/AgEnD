@@ -2664,7 +2664,8 @@ function hubMemberOwnerRoute(req: IncomingMessage, res: ServerResponse, url: URL
     void api.read("view", { ...(cursor ? { cursor } : {}) }).then(value => {
       if (guestSettingsCaller(req, url, ctx) !== caller) return json(res, 401, { error: "no longer authorized" });
       if ((ctx.hubMemberOwner?.() ?? null) !== api) return json(res, 409, { ok: false, error: "unavailable" });
-      json(res, 200, { ok: true, state, value });
+      // S-324: the realm a group grant from this page names (the paired owner's; the Hub's group rows carry none).
+      json(res, 200, { ok: true, state, value, groupRealm: api.groupRealm() });
     }, refused);
     return true;
   }

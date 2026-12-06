@@ -781,9 +781,9 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
     return r.ok && r.body && Array.isArray(r.body.exposures) ? r.body.exposures : r.status === 404 ? null : [];
   };
   const fail = (r) => ({ ok: false, error: r.status === 404 ? "unavailable" : (r.body && typeof r.body.error === "string" ? r.body.error : "unsaved") });
-  const owner = async (path) => {
+  const owner = async (path, body) => {
     try {
-      const r = await confirm.api(path);
+      const r = await confirm.api(path, body === undefined ? undefined : { method: "POST", body: JSON.stringify(body) });
       if (r.ok && r.body && r.body.ok === true) return r.body;
       // 404: this host has no owner routes, or no member is composed (the route's own `unavailable` 404).
       return { ok: false, error: r.status === 404 ? "absent" : r.body && typeof r.body.error === "string" ? r.body.error : "unavailable" };
@@ -878,6 +878,31 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
     ownerGrants(exposureId, cursor) { return owner(`/api/hub/member/agents/${encodeURIComponent(exposureId)}/grants${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`); },
     ownerActivity(exposureId) { return owner(`/api/hub/member/agents/${encodeURIComponent(exposureId)}/activity`); },
     ownerRooms(exposureId, cursor) { return owner(`/api/hub/member/agents/${encodeURIComponent(exposureId)}/rooms${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`); },
+    // M-4183 S-324: the reads that carry a body (a search or pasted list; a group's preview), POST and never stored, and the
+    // held change that widens who may ask (G2): one Settings confirmation for every item, followed to its decision.
+    ownerSearch(exposureId, body) { return owner(`/api/hub/member/agents/${encodeURIComponent(exposureId)}/search`, body); },
+    ownerGrantPreview(exposureId, body) { return owner(`/api/hub/member/agents/${encodeURIComponent(exposureId)}/grant-preview`, body); },
+    /**
+     * { ok: true, partial, items } once applied (each item's own outcome); { ok: false, error } otherwise: the route's
+     * refusal before anything was held (`conflict` when the Hub no longer confirms a name), "absent" (an older host),
+     * "not-applied" with the decided `state` (turned down, expired, withdrawn, failed: `detail` says why) or "uncertain"
+     * (the answer was lost: the page reads the Hub again). `onPending(id)` names the held request while it waits.
+     */
+    async ownerApply(items, { label, onPending } = {}) {
+      let r;
+      try { r = await confirm.api("/api/hub/member/agents/changes", { method: "POST", headers: { "Idempotency-Key": confirm.newKey("hub") }, body: JSON.stringify({ items }) }); }
+      catch { return { ok: false, error: "uncertain" }; }
+      if (!confirm.isPendingResponse(r)) return { ok: false, error: r.status === 404 ? "absent" : r.body && typeof r.body.error === "string" ? r.body.error : "uncertain" };
+      try { onPending?.(r.body.pending_change.id); } catch { /* the page's own failure */ }
+      let view;
+      try { view = await confirm.track(r.body.pending_change, label); } catch { return { ok: false, error: "uncertain" }; }
+      if (view?.state !== "applied") {
+        const detail = typeof view?.outcome?.detail === "string" ? /^apply_rejected: ([a-z_-]{1,64})$/.exec(view.outcome.detail)?.[1] : undefined;
+        return { ok: false, error: "not-applied", state: view?.state ?? "unknown", ...(detail ? { detail } : {}) };
+      }
+      const result = view.outcome?.result;
+      return result && result.ok === true && Array.isArray(result.items) ? { ok: true, partial: result.partial === true, items: result.items } : { ok: false, error: "uncertain" };
+    },
     async acknowledgeSharingPolicyNotice() {
       const r = await confirm.api("/api/hub/member/sharing-policy-notice", { method: "POST", body: "{}" });
       return r.ok && r.body?.ok === true;

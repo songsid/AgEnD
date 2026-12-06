@@ -117,6 +117,11 @@ export type HubOwnerItemOutcome = { operationId: string; kind: HubOwnerChangeKin
 
 export interface HubMemberOwnerApi {
   state(): HubOwnerState;
+  /**
+   * S-324: the realm a group grant names, the paired owner's own (the Hub's group search returns no realm, and the Hub
+   * refuses a group outside its directory's realm). Null when this member has no paired owner.
+   */
+  groupRealm(): string | null;
   read<O extends "view" | "detail" | "grants" | "search" | "grant-preview" | "previous-view" | "activity" | "rooms">(op: O, input: unknown): Promise<HubOwnerValue<O>>;
   /** A narrowing or own-agent write that runs at once (G2 leaves it out of the held change). */
   write<O extends "revoke" | "sharing" | "intro" | "quota" | "room-discovery" | "room-remove">(op: O, input: unknown, operationId: string): Promise<HubOwnerValue<O>>;
@@ -167,10 +172,13 @@ export function createHubMemberOwnerApi(deps: {
   owner: HubMemberOwnerManage;
   /** This Fleet's shared agent behind an exposure id, for the summary (the Hub's G4 decides whose it really is). */
   exposureName(exposureId: string): string | undefined;
+  /** S-324: the paired owner's realm (for a group grant's subject). */
+  ownerRealm?(): string | undefined;
 }): HubMemberOwnerApi {
   const name = (id: string) => deps.exposureName(id) ?? id.slice(0, 8);
   return {
     state: () => deps.owner.state(),
+    groupRealm: () => deps.ownerRealm?.() || null,
     read: (op, input) => deps.owner.call(op, input),
     write: (op, input, operationId) => {
       // Findable on widens who can reach the agent: only through the held change.
