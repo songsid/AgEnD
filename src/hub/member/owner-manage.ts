@@ -162,15 +162,15 @@ function grantLine(r: GrantRequest, agent: string, confirmed?: string) {
     const key = s.includeNested ? "hub.owner.summary.grantGroupNested" : "hub.owner.summary.grantGroupDirect";
     const scope = s.includeNested ? "including nested groups" : "direct members only";
     const cn = groupGrantName(confirmed), group = cn === confirmed ? confirmed : `${cn} (${confirmed})`;
-    return summaryLine(`Allow the group ${group} in ${s.group.realm} (${scope}) to ask "${agent}" for ${r.days} days`, summaryMessage(key, group, s.group.realm, agent, r.days));
+    return summaryLine(`Allow the group ${group} in ${s.group.realm} (${scope}) to ask "${agent}" for ${r.days}\u00a0days`, summaryMessage(key, group, s.group.realm, agent, r.days));
   }
   if (s.kind === "team") {
     const team = confirmed;
     if (team === undefined) throw new HubOwnerRefusal("conflict", false);
-    return summaryLine(`Allow the team "${team}" to ask "${agent}" for ${r.days} days`, summaryMessage("hub.owner.summary.grantTeam", team, agent, r.days));
+    return summaryLine(`Allow the team "${team}" to ask "${agent}" for ${r.days}\u00a0days`, summaryMessage("hub.owner.summary.grantTeam", team, agent, r.days));
   }
   const login = r.login ?? "";
-  return summaryLine(`Allow ${login} to ask "${agent}" for ${r.days} days`, summaryMessage("hub.owner.summary.grant", login, agent, r.days));
+  return summaryLine(`Allow ${login} to ask "${agent}" for ${r.days}\u00a0days`, summaryMessage("hub.owner.summary.grant", login, agent, r.days));
 }
 
 export function createHubMemberOwnerApi(deps: {
@@ -200,7 +200,7 @@ export function createHubMemberOwnerApi(deps: {
           case "extend": {
             const who = resolved(operationId);
             if (who === undefined || exposureId === undefined) throw new HubOwnerRefusal("conflict", false);
-            return summaryLine(`Extend access to "${name(exposureId)}" for ${who}, so it ends ${r.input.days} days from now`,
+            return summaryLine(`Extend access to "${name(exposureId)}" for ${who}, so it ends ${r.input.days}\u00a0days from now`,
               summaryMessage("hub.owner.summary.extend", who, name(exposureId), r.input.days));
           }
           case "sharing": return summaryLine(`Resume sharing "${name(r.input.exposureId)}"`, summaryMessage("hub.owner.summary.resume", name(r.input.exposureId)));
