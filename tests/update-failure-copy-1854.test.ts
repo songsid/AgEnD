@@ -27,8 +27,8 @@ describe.each(["en", "zh-TW"] as const)("#1854 watcher in %s", locale => {
     child.emit("exit", 1, null);
     const reason = locale === "en"
       ? event === "error" ? "updater launch failed" : event === "signal" ? "updater was interrupted" : event === "exit" ? "updater exited 7" : "updater exited without a status"
-      : event === "error" ? "更新程序啟動失敗" : event === "signal" ? "更新程序遭中斷" : event === "exit" ? "更新程序結束，結束碼 7" : "更新程序沒有回報結束碼";
-    expect(messages).toEqual([`${genericFailure(locale)} ${locale === "en" ? `/update could not complete (${reason}).` : `/update 未完成（${reason}）。`}`]);
+      : event === "error" ? "更新程式啟動失敗" : event === "signal" ? "更新程式遭中斷" : event === "exit" ? "更新程式結束，結束碼 7" : "更新程式沒有回報結束碼";
+    expect(messages).toEqual([`${genericFailure(locale)}${locale === "en" ? " " : ""}${locale === "en" ? `/update could not complete (${reason}).` : `/update 未完成（${reason}）。`}`]);
     expect(messages[0]).not.toContain("private manager detail");
   });
 
@@ -56,7 +56,7 @@ describe.each(["en", "zh-TW"] as const)("#1854 watcher in %s", locale => {
     child.emit("exit", 1, null);
     expect(messages).toHaveLength(1);
     const message = messages[0]!;
-    const logLabel = locale === "en" ? `Full log: ${path}.` : `完整日誌：${path}。`;
+    const logLabel = locale === "en" ? `Full log: ${path}.` : `完整紀錄：${path}。`;
     const causeLabel = locale === "en" ? "Cause: npm error code EACCES" : "原因：npm error code EACCES";
     expect(message.startsWith(genericFailure(locale))).toBe(true);
     expect(message).toContain(logLabel);

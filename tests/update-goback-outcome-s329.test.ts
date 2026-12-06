@@ -12,7 +12,8 @@ import { forgetGoBackResult, goBackResultOf, keepGoBackResult, readGoBackResultR
 import { attemptDir, finish, fleetStartGate, openAttempt, readCurrent } from "../src/update-journal.js";
 import { beginUpdateProgress, clearUpdateMarker, createWriterBoundMarker, markUpdateInProgress } from "../src/update-marker.js";
 import { classify, rollbackEligible, WRITER_INVENTORY } from "../src/update-snapshot-scope.js";
-import { updateLogPath, watchUpdateLaunch } from "../src/update-launch.js";
+import { joinSentences, updateLogPath, watchUpdateLaunch } from "../src/update-launch.js";
+import { setLocale } from "../src/locale.js";
 import { webUpdateTarget } from "../src/web-update.js";
 
 const dirs: string[] = [];
@@ -135,7 +136,8 @@ describe("S-329: a Go back refused before the restore", () => {
     child.emit("exit", 1, null);
     expect(message.startsWith("Go back did not start. Nothing was changed. Full log: ")).toBe(true);
     expect(message).toContain("Go back was refused (updater exited 1).");
-    expect(message).toMatch(/Cause: +✗ Not gone back to v2\.5\.0/);
+    expect(message).toContain("Cause: ✗ Not gone back to v2.5.0: the update's Go back window has ended — nothing was changed.");
+    expect(message).not.toContain("..");                                                         // the updater's own period, once
     expect(message).not.toMatch(/try the update again|\/update could not complete/);
     // An update's failure is unchanged.
     let upd = "";
@@ -146,10 +148,27 @@ describe("S-329: a Go back refused before the restore", () => {
     expect(upd).toContain("/update could not complete (updater exited 1).");
   });
 
+  it("zh joins its sentences with no space after full-width punctuation, and names the log 完整紀錄 and the updater 更新程式", () => {
+    const h = home(), logPath = updateLogPath(h);
+    writeFileSync(logPath, "--- Go back ---\n  ✗ Not gone back to v2.5.0: the update's Go back window has ended — nothing was changed.\n");
+    setLocale("zh-TW");
+    try {
+      const child = new EventEmitter();
+      let message = "";
+      watchUpdateLaunch(child as never, m => { message = m; }, logPath, 0, undefined, true);
+      child.emit("exit", 1, null);
+      expect(message).toBe(`退回沒有開始，沒有任何變更。完整紀錄：${logPath}。退回遭到拒絕（更新程式結束，結束碼 1）。原因：✗ Not gone back to v2.5.0: the update's Go back window has ended — nothing was changed。`);
+    } finally { setLocale("en"); }
+    expect(joinSentences("A.", "B")).toBe("A. B");
+    expect(joinSentences("甲。", "乙")).toBe("甲。乙");
+    expect(joinSentences("原因：", "✗")).toBe("原因：✗");
+    expect(joinSentences("", "B")).toBe("B");
+  });
+
   it("the fleet's early refusals of a Go back use the same words (source pin)", () => {
     const src = readFileSync(join(process.cwd(), "src", "fleet-manager.ts"), "utf8");
     const fn = src.slice(src.indexOf("private async launchInstalledUpdate("), src.indexOf("private async announceHubRestart("));
-    expect(fn.match(/t\(goBack \? "update\.failure\.goBackShell" : "update\.failure\.shell"\)/g)?.length).toBe(2);
+    expect(fn.match(/fail\(joinSentences\(t\(goBack \? "update\.failure\.goBackShell" : "update\.failure\.shell"\), /g)?.length).toBe(2);
     expect(fn).toMatch(/installed\.agend, !!goBack\);/);
   });
 });

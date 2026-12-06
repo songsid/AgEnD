@@ -452,7 +452,7 @@ import { boundLaunch, launchMarkerOf, ownLaunchMarker, UPDATE_CHAT_LAUNCH_ENV, U
 import { inUpdatePause, resolveUpdates } from "./update-settings.js";
 import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.js";
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
-import { resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
+import { joinSentences, resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
 import { readGoBackResultRecord, goBackResultOf } from "./update-goback-outcome.js";
 import { failureCause, hostTimeZone, isWebUpdateTarget, readLogTail, RUNNING_AGEND_VERSION, updateOffer, webGoBackView, webProgressOf, webUpdateTarget, type UpdateOffer, type WebGoBackChanges, type WebUpdateHost, type WebUpdatePin, type WebUpdateProgress } from "./web-update.js";
 import { beyondConfirmed, goBackChanges, readGoBackOffer } from "./update-goback.js";
@@ -10956,7 +10956,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     const installed = await resolveInstalledAgend();
     if (!installed.ok) {
-      fail(`${t(goBack ? "update.failure.goBackShell" : "update.failure.shell")} ${t("update.failure.installed", installed.reason)}`);
+      fail(joinSentences(t(goBack ? "update.failure.goBackShell" : "update.failure.shell"), t("update.failure.installed", installed.reason)));
       return null;
     }
     recordInternalRequest(this.dataDir, "update", origin);
@@ -10964,7 +10964,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // S-327: `goBack` — the installed agend's `update --go-back <id>` instead, launched the same way.
     const launch = await resolveUpdateLaunch(installed.agend, undefined, installed.npmDir, pin, goBack?.attemptId);
     if (!launch.ok) {
-      fail(`${t(goBack ? "update.failure.goBackShell" : "update.failure.shell")} ${t("update.failure.independent", launch.reason)}`);
+      fail(joinSentences(t(goBack ? "update.failure.goBackShell" : "update.failure.shell"), t("update.failure.independent", launch.reason)));
       return null;
     }
     // M-3887 S3: a Hub served from this process tells its members it restarts for an update, before it goes down.

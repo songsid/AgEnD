@@ -166,7 +166,7 @@ describe.each(["en", "zh-TW"] as const)("#1854 real entry failure copy in %s", l
     expect(effects).toHaveLength(0);
     expect(failed.mock.calls).toEqual([[language === "en"
       ? "AgEnD could not finish the update automatically. Once the cause is fixed, try the update again. /update cannot verify the installed AgEnD (fixture install unproven)."
-      : "AgEnD 無法自動完成更新。排除原因後，請再試一次更新。 /update 無法驗證已安裝的 AgEnD（fixture install unproven）。"]]);
+      : "AgEnD 無法自動完成更新。排除原因後，請再試一次更新。/update 無法驗證已安裝的 AgEnD（fixture install unproven）。"]]);
     expect(defaultUpdateLaunchDeps.cgroup).not.toHaveBeenCalled();
   });
 
@@ -177,7 +177,7 @@ describe.each(["en", "zh-TW"] as const)("#1854 real entry failure copy in %s", l
     expect(effects).toHaveLength(0);
     expect(failed.mock.calls).toEqual([[language === "en"
       ? "AgEnD could not finish the update automatically. Once the cause is fixed, try the update again. /update cannot prepare an independent updater (cannot read the fleet's service cgroup)."
-      : "AgEnD 無法自動完成更新。排除原因後，請再試一次更新。 /update 無法準備獨立的更新程序（cannot read the fleet's service cgroup）。"]]);
+      : "AgEnD 無法自動完成更新。排除原因後，請再試一次更新。/update 無法準備獨立的更新程式（cannot read the fleet's service cgroup）。"]]);
   });
 });
 
