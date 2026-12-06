@@ -37,7 +37,7 @@ register("updatecard", {
     machine: "Updates on this machine", self: "AgEnD can update itself here.", adminOnly: "Updates here need you:",
     stop: "AgEnD can't update here until this is fixed.", notChecked: "not checked yet", checking: "Not checked yet: it's checked when AgEnD starts and once a day.",
     pauseTitle: "Don't update during", pauseHint: "Days and hours when AgEnD never updates (a waiting update waits for the window to end).",
-    pauseAdd: "Add a time", pauseRemove: "Remove", from: "From", to: "To", save: "Save", saved: "Saved.", saveFailed: "Couldn't save: {0}",
+    pauseAdd: "Add a time", pauseRemove: "Remove", from: "From", to: "To", endOfDay: "End of day", save: "Save", saved: "Saved.", saveFailed: "Couldn't save: {0}",
     noChange: "Nothing changed.", readFailed: "Couldn't read the update settings, so they can't be changed here right now.", readRetry: "Try again",
     settingsLabel: "When AgEnD updates", pending: "Waiting for confirmation: this lets updates go ahead sooner.", applied: "Confirmed and saved.",
     advanced: "Advanced", pin: "Pin to a version", pinHint: "No update is offered while a version is pinned. Leave empty for none.",
@@ -109,7 +109,7 @@ register("updatecard", {
     machine: "這台機器的更新", self: "AgEnD 可以在這裡自行更新。", adminOnly: "這裡的更新需要你來進行：",
     stop: "這個問題解決前，AgEnD 無法在這裡更新。", notChecked: "尚未檢查", checking: "尚未檢查：AgEnD 啟動時和每天會檢查一次。",
     pauseTitle: "這些時段不更新", pauseHint: "AgEnD 絕不會在這些日子和時段更新（等待中的更新會等時段結束）。",
-    pauseAdd: "新增時段", pauseRemove: "移除", from: "從", to: "到", save: "儲存", saved: "已儲存。", saveFailed: "無法儲存：{0}",
+    pauseAdd: "新增時段", pauseRemove: "移除", from: "從", to: "到", endOfDay: "一天結束", save: "儲存", saved: "已儲存。", saveFailed: "無法儲存：{0}",
     noChange: "沒有變更。", readFailed: "讀不到更新設定，所以現在無法在這裡修改。", readRetry: "再試一次",
     settingsLabel: "AgEnD 何時更新", pending: "等待確認中：這項變更會讓更新提早進行。", applied: "已確認並儲存。",
     advanced: "進階", pin: "固定在某個版本", pinHint: "固定版本時不會提供任何更新。留空表示不固定。",
@@ -549,6 +549,11 @@ const updateCurrentVersion = () => currentVersion;
 
 /** Half-hour choices, plus a saved value that isn't on the half hour (written by hand in fleet.yaml) so it is kept. */
 const timeChoices = (current) => { const all = dayTimes(30); return current && !all.includes(current) ? [...all, current].sort() : all; };
+/** M-4196: a window's end. HH:MM can't say 24:00, so the last choice is "End of day", saved as 23:59, which the updater
+ *  reads as the end of the day (#4884). A 23:59 written in fleet.yaml shows as that choice, never twice. */
+export const END_OF_DAY = "23:59";
+const endChoices = (current) => [...timeChoices(current === END_OF_DAY ? "" : current), END_OF_DAY];
+const endLabel = (x) => (x === END_OF_DAY ? tc("endOfDay") : x);
 
 /**
  * The controls: when not to update (pause windows) and, under Advanced, the pin and the longest wait. PUT /api/settings/fleet/updates.
@@ -632,7 +637,7 @@ export function UpdatesControls() {
       ${pause.map((w, i) => html`<div class="uc-pause-row" key=${i}>
         <div class="uc-days" role="group" aria-label=${tc("pauseTitle")}>${dayNames.map((n, d) => html`<label class="check uc-day"><input type="checkbox" checked=${w.days.includes(d)} onChange=${() => toggleDay(i, d)} /><span>${n}</span></label>`)}</div>
         <label class="uc-time">${tc("from")} <select class="input" value=${w.from} onChange=${(e) => setRow(i, { from: e.currentTarget.value })}>${timeChoices(w.from).map((x) => html`<option value=${x}>${x}</option>`)}</select></label>
-        <label class="uc-time">${tc("to")} <select class="input" value=${w.to} onChange=${(e) => setRow(i, { to: e.currentTarget.value })}>${timeChoices(w.to).map((x) => html`<option value=${x}>${x}</option>`)}</select></label>
+        <label class="uc-time">${tc("to")} <select class="input" value=${w.to} onChange=${(e) => setRow(i, { to: e.currentTarget.value })}>${endChoices(w.to).map((x) => html`<option value=${x}>${endLabel(x)}</option>`)}</select></label>
         <button type="button" class="btn btn-sm" onClick=${() => setPause((rows) => rows.filter((_, j) => j !== i))}>${tc("pauseRemove")}</button>
       </div>`)}
       <div class="uc-row-actions">

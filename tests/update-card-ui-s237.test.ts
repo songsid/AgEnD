@@ -650,3 +650,45 @@ describe("S-277: the Update now question's singular, and the phone banner while 
     upd.updateStore.set({ cardOpen: false, cardAsking: false });
   });
 });
+
+describe("M-4196: the To list ends with End of day (saved as 23:59, the #4884 end-of-day rule)", () => {
+  const fleetWith = (pause: unknown[]) => (r: Req) => (r.url === "/ui/update" ? { body: ADMIN() }
+    : r.url === "/api/settings/fleet" && r.method === "GET" ? { body: { instances: {}, updates: { pause, maxIdleWait: 24 } } }
+    : r.url === "/api/settings/fleet/updates" ? { body: { ok: true } } : undefined);
+  const selects = () => [...p.root.querySelectorAll(".uc-pause-row .uc-time select")] as any[];
+  const labels = (sel: any) => ([...sel.querySelectorAll("option")] as any[]).map((o) => o.textContent);
+  const values = (sel: any) => ([...sel.querySelectorAll("option")] as any[]).map((o) => o.getAttribute("value") ?? o.value);
+
+  it.each([["en", "End of day"], ["zh-TW", "一天結束"]])("%s: a fleet.yaml 23:59 shows as %s, once and last; From has no such choice", async (language, word) => {
+    try {
+      i18n.setLang(language, { store: false });
+      const { UpdateSection } = await import("/ui/js/settings-update.js");
+      answer = fleetWith([{ days: [0, 1, 2, 3, 4, 5, 6], from: "00:00", to: "23:59" }]);
+      await p.mount(h(UpdateSection, {})); await settle(10);
+      const [from, to] = selects();
+      expect(to.value).toBe("23:59");
+      expect(labels(to).at(-1)).toBe(word);
+      expect(values(to).at(-1)).toBe("23:59");
+      expect(values(to).filter((v: string) => v === "23:59").length).toBe(1);
+      expect(labels(to)).not.toContain("23:59");
+      expect(labels(to).at(-2)).toBe("23:30");
+      expect(labels(from)).not.toContain(word);
+      expect(labels(from).at(-1)).toBe("23:30");
+    } finally { i18n.setLang("en", { store: false }); }
+  });
+
+  it("choosing End of day saves 23:59; other hand-written ends are kept as before", async () => {
+    const { UpdateSection } = await import("/ui/js/settings-update.js");
+    answer = fleetWith([{ days: [1, 2, 3, 4, 5], from: "09:00", to: "18:10" }]);
+    await p.mount(h(UpdateSection, {})); await settle(10);
+    const to = selects()[1];
+    expect(to.value).toBe("18:10");
+    expect(labels(to).slice(-2)).toEqual(["23:30", "End of day"]);
+    expect(labels(to)).toContain("18:10");
+    to.value = "23:59"; to.dispatchEvent(new MiniEvent("change", { bubbles: true })); await settle(4);
+    ([...p.root.querySelectorAll(".uc-pause .btn-primary")] as any[])[0].click();
+    const saves = () => reqs.filter(r => r.url === "/api/settings/fleet/updates");
+    await vi.waitFor(() => expect(saves().length).toBe(1));
+    expect(saves()[0]!.body).toEqual({ pause: [{ days: [1, 2, 3, 4, 5], from: "09:00", to: "23:59" }] });
+  });
+});
