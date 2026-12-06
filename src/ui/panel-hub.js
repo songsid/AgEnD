@@ -1415,7 +1415,7 @@ function ownerMessageText(row) {
     attachment: "agentPreviewAttachment", removed: "agentPreviewRemoved", empty: "agentPreviewEmpty",
   }[row.preview?.kind] || "agentPreviewUnavailable");
 }
-function OwnerAgentMessages({ client, scope, showPreview }) {
+export function OwnerAgentMessages({ client, scope, showPreview }) {
   const generation = useRef(0), acting = useRef(false), conversations = useRef(new Map());
   const [page, setPage] = useState(null);
   const [error, setError] = useState(null);
