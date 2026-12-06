@@ -121,6 +121,7 @@ export { SERVER_SET } from "./storage.js";
 export interface HubHttpDeps {
   roomStreamAuthority?: import("../http/deps.js").HubHttpDeps["roomStreamAuthority"];
   emailKey?: Buffer;
+  ownerConversationKey?: import("../http/deps.js").HubHttpDeps["ownerConversationKey"];
   contentRetentionDays?(): number;
   roleAdmin?:import("../roles/admin-types.js").RoleAdminControl;
   teams?: import("../http/deps.js").HubHttpDeps["teams"];
