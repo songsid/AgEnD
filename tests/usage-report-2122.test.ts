@@ -340,6 +340,19 @@ describe("the report: honest by construction", () => {
     expect(b.amount).toBeCloseTo((100 * ro.input + 800 * ro.read + 20 * ro.output) / 1e6, 10);
     expect(b.flags).toContain("cache_write_not_reported");
   });
+  it("includes GPT-6.2 Sol Codex usage at Standard API rates", () => {
+    const model = "gpt-6.2-sol";
+    expect(ratesFor(model, 272_000)).toMatchObject({ input: 2, read: 0.10, output: 10, write: 2.50 });
+    expect(ratesFor(model, 272_001)).toMatchObject({ input: 4, read: 0.20, output: 15, write: 5 });
+
+    const ledger = emptyLedger();
+    addTurn(ledger, cursor("codex"), turn(h, model, { write5m: 0, write1h: 0, write: 0 }), 0, "unrecorded");
+    const report = input([ok("b", "codex", ledger)]);
+    const row = report.rows.find(x => x.key === "b")!;
+    expect(row).toMatchObject({ priced: "all", flags: ["cache_write_not_reported"] });
+    expect(row.amount).toBeCloseTo(0.00048, 10);
+    expect(report.totals.amount).toBeCloseTo(0.00048, 10);
+  });
   it("an unpriced model: tokens shown, amount null, the instance's sum partial", () => {
     const l = ledgerWith([h], "default", "mystery-model-1");
     addTurn(l, cursor(), turn(h + 1000), 0, "default");

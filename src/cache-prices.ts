@@ -64,6 +64,9 @@ const TABLE: Record<string, Row> = {
   "claude-sonnet-4": { rates: [claude(3, 0.30, 15)] },
   "claude-haiku-5-5": { rates: [claude(0.10, 0.01, 0.50), claude(0.50, 0.05, 2.50)], longOver: 100_000 },
   "claude-haiku-4-5": { rates: [claude(1, 0.10, 5)] },
+  // Standard global rates checked 2026-12-06: https://developers.openai.com/api/docs/pricing
+  // Long-context threshold and multipliers: https://developers.openai.com/api/docs/models/gpt-6.2-sol
+  "gpt-6.2-sol": { rates: [openai(2, 0.10, 2.50, 10), openai(4, 0.20, 5, 15)], longOver: 272_000 },
   "gpt-6.1-sol": { rates: [openai(2, 0.10, 2.50, 10), openai(4, 0.20, 5, 15)], longOver: 272_000 },
   "gpt-6.1-terra": { rates: [openai(1, 0.05, 1.25, 5), openai(2, 0.10, 2.50, 7.50)], longOver: 272_000 },
   "gpt-6-sol": { rates: [openai(2, 0.20, 2.50, 10), openai(4, 0.40, 5, 15)], longOver: 272_000 },
