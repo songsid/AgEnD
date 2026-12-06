@@ -48,7 +48,7 @@ describe("Settings → Hub: a share stopped on the Hub can be shared again (M-42
     expect(atlas.querySelector(".shared-agent-summary").textContent).toBe("Sharing stopped on the Hub");
     const again = atlas.querySelector(".shared-agent-share-again");
     expect([again.textContent, again.getAttribute("aria-label")]).toEqual(["Share again", "Share Atlas again"]);
-    expect(atlas.querySelector(".shared-agent-stopped-note").textContent).toBe("Share again to let people ask it. You'll allow them again after that.");
+    expect(atlas.querySelector(".shared-agent-stopped-note").textContent).toBe("To let people ask it again, share it again, then choose who may ask.");
     expect(atlas.querySelector(".shared-agent-pause, .shared-agent-resume")).toBeNull();
     // A share that runs is untouched: Pause, no Share again, no note.
     expect(rowEl("bolt").querySelector(".shared-agent-share-again, .shared-agent-stopped-note")).toBeNull();
@@ -70,7 +70,7 @@ describe("Settings → Hub: a share stopped on the Hub can be shared again (M-42
     const { rowEl } = await rig([row("atlas", E1)], [summary(E1, { state: "frozen" })], "zh-TW");
     expect(rowEl("atlas").querySelector(".shared-agent-share-again").textContent).toBe("重新分享");
     expect(rowEl("atlas").querySelector(".shared-agent-share-again").getAttribute("aria-label")).toBe("重新分享 Atlas");
-    expect(rowEl("atlas").querySelector(".shared-agent-stopped-note").textContent).toBe("重新分享後，就能再讓人提問。之後要重新允許可以提問的人。");
+    expect(rowEl("atlas").querySelector(".shared-agent-stopped-note").textContent).toBe("要再讓人提問，請重新分享，再選擇誰可以提問。");
   });
 
   it("a row the Fleet holds as frozen keeps its Share switch usable: turning it on asks for the share confirmation", async () => {

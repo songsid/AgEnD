@@ -63,7 +63,7 @@ register("sharedAgents", {
     introHint: "One line about what this agent handles. Askers can see it. Up to 50 characters.", introCount: "{0}/50",
     pendingResume: "Resume sharing \"{0}\"", pendingFindable: "Let people add \"{0}\" to rooms",
     notMade: "That change wasn't made. Showing the Hub's latest state.",
-    shareAgainFor: "Share {0} again", stoppedNote: "Share again to let people ask it. You'll allow them again after that.",
+    shareAgainFor: "Share {0} again", stoppedNote: "To let people ask it again, share it again, then choose who may ask.",
   },
   "zh-TW": {
     madeAs: "在這裡的變更會以這個 Fleet 的 Hub 擁有者 {0} 的名義進行。",
@@ -122,7 +122,7 @@ register("sharedAgents", {
     introHint: "用一句話說明這個 Agent 負責什麼，提問者會看到。最多 50 個字。", introCount: "{0}/50",
     pendingResume: "繼續分享「{0}」", pendingFindable: "讓其他人可以把「{0}」加入房間",
     notMade: "這項變更沒有完成。目前顯示 Hub 的最新狀態。",
-    shareAgainFor: "重新分享 {0}", stoppedNote: "重新分享後，就能再讓人提問。之後要重新允許可以提問的人。",
+    shareAgainFor: "重新分享 {0}", stoppedNote: "要再讓人提問，請重新分享，再選擇誰可以提問。",
   },
 });
 
