@@ -35,7 +35,7 @@ register("sharedAgents", {
     nobodyYet: "已分享 · 還沒有人可以提問", paused: "已暫停分享", stoppedOnHub: "已在 Hub 停止分享",
     whoMayAsk: "誰可以提問", nobodyList: "還沒有人可以提問。",
     kindPerson: "人員", kindTeam: "團隊", kindGroup: "AD 群組",
-    until: "有效至 {0}", expired: "已過期",
+    until: "有效到 {0}", expired: "已過期",
     recent: "最近的提問", recentNone: "還沒有人提問。",
     stageAnswered: "已回答", stageWaiting: "等待中", stageNot: "未回答",
     intro: "簡介", introDefault: "使用預設簡介。",

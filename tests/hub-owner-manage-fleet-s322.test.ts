@@ -177,26 +177,69 @@ describe("the held change", () => {
     expect(calls).toEqual([]);
   });
 
-  it("summarizes from what the Hub checks again: the login, the group's DN, this Fleet's agent name", () => {
-    const { api: a } = api();
+  it("summarizes from what the Hub checks again: the login, the group's CN from its DN, the resolved extend name, this Fleet's agent name", () => {
+    const { api: a } = api(), ext = { ...item("extend", { grantId: G, revision: 1, days: 3 }), exposureId: E };
     const out = a.preview(batch(item("grant", grantInput),
       item("grant", { exposureId: E, exposureRevision: 1, subject: { kind: "group", group: { realm: "corp", objectId: randomUUID() }, dn: "CN=Ops\\, East,OU=G,DC=corp" }, days: 30 }),
-      item("extend", { grantId: G, revision: 1, days: 3 }), item("resume", { exposureId: randomUUID(), revision: 2, sharingEpoch: 4 })));
-    expect(out.summary).toEqual([`Allow ada to ask "Atlas" for 7 days`, `Allow the group CN=Ops\\, East,OU=G,DC=corp in corp (direct members only) to ask "Atlas" for 30 days`,
-      `Extend grant ${G.slice(0, 8)} to 3 days from now`, expect.stringMatching(/^Resume sharing "[0-9a-f]{8}"$/), "These changes are made as this Fleet's Hub owner."]);
+      ext, item("resume", { exposureId: randomUUID(), revision: 2, sharingEpoch: 4 })), { [ext.operationId]: "Ada Lovelace (ada)" });
+    expect(out.summary).toEqual([`Allow ada to ask "Atlas" for 7 days`, `Allow the group Ops, East in corp (direct members only) to ask "Atlas" for 30 days`,
+      `Extend Ada Lovelace (ada)'s access to "Atlas" so it ends 3 days from now`, expect.stringMatching(/^Resume sharing "[0-9a-f]{8}"$/), "These changes are made as this Fleet's Hub owner."]);
+    expect(out.summary_i18n![2]).toMatchObject({ parts: [{ key: "hub.owner.summary.extend", args: ["Ada Lovelace (ada)", "Atlas", 3] }] });
     expect(out.summary_i18n![0]).toMatchObject({ parts: [{ key: "hub.owner.summary.grant", args: ["ada", "Atlas", 7] }] });
   });
 
   it("tells same-named groups apart by their DN, and says whether nested groups are included", () => {
     const { api: a } = api(), group = (dn: string, nested?: true) => item("grant", { exposureId: E, exposureRevision: 1, days: 7,
       subject: { kind: "group", group: { realm: "corp", objectId: randomUUID() }, dn, ...(nested ? { includeNested: true } : {}) } });
-    const out = a.preview(batch(group("CN=Ops,OU=East,DC=corp"), group("CN=Ops,OU=West,DC=corp"), group("CN=Ops,OU=West,DC=corp", true),
-      item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: G } })));
+    const team = item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: G } });
+    const out = a.preview(batch(group("CN=Ops,OU=East,DC=corp"), group("CN=Ops,OU=West,DC=corp"), group("CN=Ops,OU=West,DC=corp", true), team), { [team.operationId]: "Platform" });
     expect(new Set(out.summary.slice(0, 3)).size).toBe(3);
     expect(out.summary[2]).toContain("including nested groups");
     expect(out.summary_i18n!.slice(0, 4).map(l => (l as any).parts[0].key)).toEqual(["hub.owner.summary.grantGroupDirect", "hub.owner.summary.grantGroupDirect",
       "hub.owner.summary.grantGroupNested", "hub.owner.summary.grantTeam"]);
     expect((out.summary_i18n![1] as any).parts[0].args).toEqual(["CN=Ops,OU=West,DC=corp", "corp", "Atlas", 7]);
+    expect(out.summary[3]).toBe(`Allow the team "Platform" to ask "Atlas" for 7 days`);
+    // One group alone shows its CN; a DN with no CN shows as it is.
+    expect(a.preview(batch(group("CN=Ops,OU=East,DC=corp"))).summary[0]).toBe(`Allow the group Ops in corp (direct members only) to ask "Atlas" for 7 days`);
+    expect(a.preview(batch(group("OU=Ops,DC=corp"))).summary[0]).toContain("the group OU=Ops,DC=corp in corp");
+  });
+
+  it("never shows a short id: a team grant or an extend without its resolved name refuses the summary", () => {
+    const { api: a } = api(), team = item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: G } });
+    const ext = item("extend", { grantId: G, revision: 1, days: 3 });
+    expect(() => a.preview(batch(team))).toThrow(expect.objectContaining({ code: "conflict" }));
+    expect(() => a.preview(batch(ext), { [ext.operationId]: "Ada (ada)" })).toThrow(expect.objectContaining({ code: "conflict" }));   // no exposureId: no agent name
+    expect(() => a.preview(batch({ ...ext, exposureId: E }))).toThrow(expect.objectContaining({ code: "conflict" }));
+  });
+
+  it("resolves the names from the Hub when proposed: a team only under the id the Hub's team search returns, an extend from its agent's grant list", async () => {
+    const T = randomUUID(), other = randomUUID(), cursor = "c".repeat(20);
+    const grantRow = (id: string, subject: unknown) => ({ id, revision: 1, expiresAt: 1, expired: false, approvedAt: 1, subject });
+    const { api: a, calls } = api((op, input) => op === "search" ? { ok: true, teams: [{ id: other, name: "Platform", people: 3 }, { id: T, name: "Platform", people: 5 }], truncated: false }
+      : op === "grants" && !input.cursor ? { grants: [grantRow(randomUUID(), { kind: "team", teamId: other, name: "Other" })], cursor }
+      : op === "grants" ? { grants: [grantRow(G, { kind: "person", person: P, name: "Ada Lovelace", login: "ada" })] } : {});
+    const team = { ...item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: T } }), label: "Platform" };
+    const ext = { ...item("extend", { grantId: G, revision: 1, days: 3 }), exposureId: E };
+    const labels = await a.labels(batch(team, ext, item("grant", grantInput)));
+    expect(labels).toEqual({ [team.operationId]: "Platform", [ext.operationId]: "Ada Lovelace (ada)" });
+    expect(calls.map(c => [c.op, c.operationId])).toEqual([["search", undefined], ["grants", undefined], ["grants", undefined]]);
+    expect(calls[0]!.input).toEqual({ exposureId: E, exposureRevision: 1, kind: "team", q: "Platform" });
+    expect(calls[2]!.input).toEqual({ exposureId: E, cursor });
+    expect(a.preview(batch(team, ext), labels).summary.slice(0, 2)).toEqual([`Allow the team "Platform" to ask "Atlas" for 7 days`, `Extend Ada Lovelace (ada)'s access to "Atlas" so it ends 3 days from now`]);
+  });
+
+  it("refuses the proposal when the Hub does not confirm a name: an unknown team id, no label, a grant not on the list", async () => {
+    const T = randomUUID();
+    const { api: a } = api(op => op === "search" ? { ok: true, teams: [{ id: randomUUID(), name: "Platform", people: 3 }], truncated: false } : op === "grants" ? { grants: [] } : {});
+    const team = item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: T } });
+    await expect(a.labels(batch({ ...team, label: "Platform" }))).rejects.toMatchObject({ code: "conflict" });
+    await expect(a.labels(batch(team))).rejects.toMatchObject({ code: "conflict" });
+    await expect(a.labels(batch({ ...item("extend", { grantId: G, revision: 1, days: 3 }), exposureId: E }))).rejects.toMatchObject({ code: "conflict" });
+    await expect(a.labels(batch(item("extend", { grantId: G, revision: 1, days: 3 })))).rejects.toMatchObject({ code: "conflict" });
+    const { api: limited } = api(op => op === "search" ? { ok: false, reason: "limited" } : {});
+    await expect(limited.labels(batch({ ...team, label: "Platform" }))).rejects.toMatchObject({ code: "conflict" });
+    // A label is a hint the Hub's search takes, so it must be one: bounded, trimmed.
+    await expect(a.labels(batch({ ...team, label: "x".repeat(65) }))).rejects.toMatchObject({ code: "invalid" });
   });
 
   it("sends nothing more once the change's own authority ends: answered items keep their outcome, the rest are not sent", async () => {
@@ -347,6 +390,35 @@ describe("the confirmation layer, before the route", () => {
     } finally { store.close(); }
   });
 
+  it("names team grants and extends on the pending summary as the Hub confirms them, and refuses a proposal it can't confirm (S-324)", async () => {
+    const store = new SettingsConfirmationStore({ audit: vi.fn() });
+    try {
+      const { api: a } = api();
+      const answer: { labels: () => Promise<Record<string, string>> } = { labels: async () => ({}) };
+      const gate = new SettingsHttpConfirmation(store, {
+        principal: () => ({ id: "session-1", label: "Firefox", source: "web_session", current: () => true, localAdmin: () => true, requester: { handle: "h1", label: "Firefox" } }),
+        baseline: async () => ({ config: { instances: {} }, classic: {}, fingerprint: settingsFingerprint({ instances: {} }),
+          hubOwnerChanges: (raw: unknown, labels?: Record<string, string>) => a.preview(raw, labels) } as never),
+        hubOwnerLabels: () => answer.labels(),
+        snapshot: () => ({ instances: {} }),
+      });
+      const propose = (body: unknown) => new Promise<{ status: number; body: any }>((resolve) => {
+        const req: any = Object.assign(new EventEmitter(), { method: "POST", url: "/api/hub/member/agents/changes", headers: { "idempotency-key": randomUUID(), "content-type": "application/json" }, destroy: () => {} });
+        let status = 0;
+        const res: any = { destroyed: false, headersSent: false, once: () => {}, setHeader: () => {}, writeHead(code: number) { status = code; }, end(v: string) { resolve({ status, body: JSON.parse(v) }); } };
+        expect(gate.handle(req, res, new URL(req.url, "http://localhost"), () => { throw new Error("the route must not run"); })).toBe(true);
+        queueMicrotask(() => { req.emit("data", Buffer.from(JSON.stringify(body))); req.emit("end"); });
+      });
+      const team = { ...item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: G } }), label: "Platform" };
+      answer.labels = async () => { throw new HubOwnerRefusal("conflict", false); };
+      expect(await propose(batch(team))).toEqual({ status: 409, body: expect.objectContaining({ error: "conflict" }) });
+      expect(store.list("session-1")).toEqual([]);
+      answer.labels = async () => ({ [team.operationId]: "Platform" });
+      expect(await propose(batch(team))).toMatchObject({ status: 202, body: { result: "pending_confirmation" } });
+      expect(store.list("session-1")[0]!.summary).toEqual([`Allow the team "Platform" to ask "Atlas" for 7 days`, "These changes are made as this Fleet's Hub owner."]);
+    } finally { store.close(); }
+  });
+
   it("keeps the answered items on the pending record when the confirmation goes stale mid-way: the next item is not sent", async () => {
     const store = new SettingsConfirmationStore({ audit: vi.fn() });
     try {
@@ -355,10 +427,12 @@ describe("the confirmation layer, before the route", () => {
       const ctx = { webToken: "tok", webSessions: null, fleetConfig: { instances: {} }, logger: { warn: vi.fn() }, hubMemberOwner: () => a };
       const gate = new SettingsHttpConfirmation(store, {
         principal: () => ({ id: "session-1", label: "Firefox", source: "web_session", current: () => true, localAdmin: () => true, requester: { handle: "h1", label: "Firefox" } }),
-        baseline: async () => ({ config: { instances: {} }, classic: {}, fingerprint: settingsFingerprint({ instances: {} }), hubOwnerChanges: (raw: unknown) => a.preview(raw) } as never),
+        baseline: async () => ({ config: { instances: {} }, classic: {}, fingerprint: settingsFingerprint({ instances: {} }),
+          hubOwnerChanges: (raw: unknown, labels?: Record<string, string>) => a.preview(raw, labels) } as never),
+        hubOwnerLabels: async (raw: unknown) => ({ [(raw as typeof body).items[1]!.operationId]: "Ada Lovelace (ada)" }),
         snapshot: () => ({ instances: {} }),
       });
-      const body = batch(item("grant", grantInput), item("extend", { grantId: G, revision: 1, days: 3 }));
+      const body = batch(item("grant", grantInput), { ...item("extend", { grantId: G, revision: 1, days: 3 }), exposureId: E });
       const proposed = await new Promise<{ status: number; body: any }>((resolve) => {
         const req: any = Object.assign(new EventEmitter(), { method: "POST", url: "/api/hub/member/agents/changes", headers: { "idempotency-key": randomUUID(), "content-type": "application/json" }, destroy: () => {} });
         let status = 0;

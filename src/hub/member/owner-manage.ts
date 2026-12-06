@@ -20,6 +20,7 @@ import {
   type HubOwnerRequest, type HubOwnerResult, type OwnerErrorCode, type OwnerOp,
 } from "../owner-manage-model.js";
 import { settingsSummary, summaryLine, summaryMessage } from "../../settings-summary.js";
+import { groupGrantName } from "../group-grant-name.js";
 import type { SettingsSummaryPresentation } from "../../settings-summary.js";
 
 export type HubOwnerState = "unavailable" | "hub-too-old" | "ready";
@@ -74,9 +75,15 @@ export class HubMemberOwnerManage {
 const uuid = z.string().uuid();
 const epoch = z.number().int().min(0);
 export const OWNER_CHANGES_MAX = 50;
+/** S-324: grant-list pages read to name one agent's extends (100 grants a page). */
+const OWNER_LABEL_PAGES = 10;
+// S-324: two advisory hints, never authority. A team grant's `label` is the name the owner picked, which the Hub's own
+// team search must confirm for that team id; an extend's `exposureId` says whose grant list names its subject. Both
+// only feed the confirmation summary (`labels`), and a name the Hub does not confirm refuses the proposal.
+const hint = z.string().trim().min(1).max(64);
 const changeItem = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("grant"), operationId: uuid, input: z.unknown() }),
-  z.strictObject({ kind: z.literal("extend"), operationId: uuid, input: z.unknown() }),
+  z.strictObject({ kind: z.literal("grant"), operationId: uuid, input: z.unknown(), label: hint.optional() }),
+  z.strictObject({ kind: z.literal("extend"), operationId: uuid, input: z.unknown(), exposureId: uuid.optional() }),
   z.strictObject({ kind: z.literal("resume"), operationId: uuid, input: z.strictObject({ exposureId: uuid, revision: epoch, sharingEpoch: epoch }) }),
   z.strictObject({ kind: z.literal("findable"), operationId: uuid, input: z.strictObject({ exposureId: uuid, exposureRevision: epoch.min(1), ifRevision: epoch }) }),
   z.strictObject({ kind: z.literal("previous"), operationId: uuid, input: z.unknown() }),
@@ -84,7 +91,9 @@ const changeItem = z.discriminatedUnion("kind", [
 const changesSchema = z.strictObject({ items: z.array(changeItem).min(1).max(OWNER_CHANGES_MAX) })
   .refine(v => new Set(v.items.map(i => i.operationId)).size === v.items.length);
 export type HubOwnerChangeKind = z.infer<typeof changeItem>["kind"];
-type Planned = { kind: HubOwnerChangeKind; operationId: string; request: Extract<HubOwnerRequest, { operationId: string }> };
+type Planned = { kind: HubOwnerChangeKind; operationId: string; request: Extract<HubOwnerRequest, { operationId: string }>; label?: string; exposureId?: string };
+/** S-324: the names the Hub confirmed for a held change's summary, by operation id (team grants and extends). */
+export type HubOwnerLabels = Readonly<Record<string, string>>;
 
 /** Each item as the owner call it becomes, checked against the protocol schema; anything else refuses the whole change. */
 export function ownerChanges(raw: unknown): Planned[] {
@@ -98,7 +107,9 @@ export function ownerChanges(raw: unknown): Planned[] {
       : { op: "previous-use", input: item.input };
     const request = ownerRequestSchema.safeParse({ ...call, operationId: item.operationId });
     if (!request.success || !("operationId" in request.data)) throw new HubOwnerRefusal("invalid", false);
-    return { kind: item.kind, operationId: item.operationId, request: request.data as Planned["request"] };
+    return { kind: item.kind, operationId: item.operationId, request: request.data as Planned["request"],
+      ...("label" in item && item.label !== undefined ? { label: item.label } : {}),
+      ...("exposureId" in item && item.exposureId !== undefined ? { exposureId: item.exposureId } : {}) };
   });
 }
 
@@ -109,8 +120,17 @@ export interface HubMemberOwnerApi {
   read<O extends "view" | "detail" | "grants" | "search" | "grant-preview" | "previous-view" | "activity" | "rooms">(op: O, input: unknown): Promise<HubOwnerValue<O>>;
   /** A narrowing or own-agent write that runs at once (G2 leaves it out of the held change). */
   write<O extends "revoke" | "sharing" | "intro" | "quota" | "room-discovery" | "room-remove">(op: O, input: unknown, operationId: string): Promise<HubOwnerValue<O>>;
-  /** The held change's confirmation summary, from the request alone (no Hub call). */
-  preview(raw: unknown): { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
+  /**
+   * The held change's confirmation summary, from the request and the names `labels` resolved (no Hub call here). A team
+   * grant or an extend without its resolved name refuses (`conflict`): the summary never shows a short id or free text.
+   */
+  preview(raw: unknown, labels?: HubOwnerLabels): { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
+  /**
+   * S-324: resolve those names from the Hub when the change is proposed. A team's name only when the Hub's team search
+   * returns that very team id under it; an extend's subject from that agent's grant list (a person as "name (login)").
+   * Anything the Hub does not confirm refuses with `conflict`, and the page reloads.
+   */
+  labels(raw: unknown): Promise<HubOwnerLabels>;
   /**
    * Apply a confirmed held change: every item in order, each on its own. `current` is the Fleet's own authority for this
    * change (the Settings execution, its live administrator, the same member), asked again before each item is sent: the
@@ -122,17 +142,23 @@ export interface HubMemberOwnerApi {
 
 type GrantRequest = Extract<HubOwnerRequest, { op: "grant" }>["input"];
 /**
- * A grant's summary line from what the Hub itself checks again, never a free-text name: a person's login; a group's full
- * DN and realm (two groups may share a CN) and whether members of nested groups are included; a team's id.
+ * A grant's summary line from what the Hub itself checks again, never a free-text name: a person's login; a group's CN
+ * from the DN the Hub resolves again (the DN itself only when it has no CN, S-324), its realm and whether members of
+ * nested groups are included; a team's name as the Hub's team search confirmed it (`labels`).
  */
-function grantLine(r: GrantRequest, agent: string) {
+function grantLine(r: GrantRequest, agent: string, team?: string, sameName?: (cn: string) => boolean) {
   const s = r.subject;
   if (s.kind === "group") {
     const key = s.includeNested ? "hub.owner.summary.grantGroupNested" : "hub.owner.summary.grantGroupDirect";
     const scope = s.includeNested ? "including nested groups" : "direct members only";
-    return summaryLine(`Allow the group ${s.dn} in ${s.group.realm} (${scope}) to ask "${agent}" for ${r.days} days`, summaryMessage(key, s.dn, s.group.realm, agent, r.days));
+    // Two groups in one change with the same CN are told apart by their full DN.
+    const cn = groupGrantName(s.dn), group = sameName?.(cn) ? s.dn : cn;
+    return summaryLine(`Allow the group ${group} in ${s.group.realm} (${scope}) to ask "${agent}" for ${r.days} days`, summaryMessage(key, group, s.group.realm, agent, r.days));
   }
-  if (s.kind === "team") return summaryLine(`Allow a team (${s.teamId.slice(0, 8)}) to ask "${agent}" for ${r.days} days`, summaryMessage("hub.owner.summary.grantTeam", s.teamId.slice(0, 8), agent, r.days));
+  if (s.kind === "team") {
+    if (team === undefined) throw new HubOwnerRefusal("conflict", false);
+    return summaryLine(`Allow the team "${team}" to ask "${agent}" for ${r.days} days`, summaryMessage("hub.owner.summary.grantTeam", team, agent, r.days));
+  }
   const login = r.login ?? "";
   return summaryLine(`Allow ${login} to ask "${agent}" for ${r.days} days`, summaryMessage("hub.owner.summary.grant", login, agent, r.days));
 }
@@ -152,12 +178,22 @@ export function createHubMemberOwnerApi(deps: {
       if (op === "sharing" && (input as { paused?: unknown } | null)?.paused !== true) return Promise.reject(new HubOwnerRefusal("denied", false));
       return deps.owner.call(op, input, operationId);
     },
-    preview(raw) {
-      const lines = ownerChanges(raw).map(({ request: r }) => {
+    preview(raw, labels = {}) {
+      const resolved = (id: string) => Object.prototype.hasOwnProperty.call(labels, id) ? labels[id] : undefined;
+      const planned = ownerChanges(raw), cns = new Map<string, Set<string>>();
+      for (const { request: r } of planned) if (r.op === "grant" && r.input.subject.kind === "group") {
+        const cn = groupGrantName(r.input.subject.dn); cns.set(cn, (cns.get(cn) ?? new Set()).add(r.input.subject.dn.toLowerCase()));
+      }
+      const sameName = (cn: string) => (cns.get(cn)?.size ?? 0) > 1;
+      const lines = planned.map(({ request: r, operationId, exposureId }) => {
         switch (r.op) {
-          case "grant": return grantLine(r.input, name(r.input.exposureId));
-          case "extend": return summaryLine(`Extend grant ${r.input.grantId.slice(0, 8)} to ${r.input.days} days from now`,
-            summaryMessage("hub.owner.summary.extend", r.input.grantId.slice(0, 8), r.input.days));
+          case "grant": return grantLine(r.input, name(r.input.exposureId), resolved(operationId), sameName);
+          case "extend": {
+            const who = resolved(operationId);
+            if (who === undefined || exposureId === undefined) throw new HubOwnerRefusal("conflict", false);
+            return summaryLine(`Extend ${who}'s access to "${name(exposureId)}" so it ends ${r.input.days} days from now`,
+              summaryMessage("hub.owner.summary.extend", who, name(exposureId), r.input.days));
+          }
           case "sharing": return summaryLine(`Resume sharing "${name(r.input.exposureId)}"`, summaryMessage("hub.owner.summary.resume", name(r.input.exposureId)));
           case "room-discovery": return summaryLine(`Let rooms find "${name(r.input.exposureId)}"`, summaryMessage("hub.owner.summary.findable", name(r.input.exposureId)));
           case "previous-use": return summaryLine(`Add back the people who could ask "${name(r.input.exposureId)}" before sharing stopped`, summaryMessage("hub.owner.summary.previous", name(r.input.exposureId)));
@@ -165,6 +201,41 @@ export function createHubMemberOwnerApi(deps: {
         }
       });
       return settingsSummary([...lines, summaryLine("These changes are made as this Fleet's Hub owner.", summaryMessage("hub.owner.summary.madeAs"))]);
+    },
+    async labels(raw) {
+      const out: Record<string, string> = {};
+      const grantLists = new Map<string, Map<string, string>>();
+      // An extend's subject, from its agent's grant list (paged, bounded): the name the Hub stores, never the page's.
+      const grantNames = async (exposureId: string) => {
+        let names = grantLists.get(exposureId);
+        if (names) return names;
+        names = new Map();
+        let cursor: string | undefined;
+        for (let page = 0; page < OWNER_LABEL_PAGES; page++) {
+          const v = await deps.owner.call("grants", { exposureId, ...(cursor ? { cursor } : {}) });
+          for (const g of v.grants) names.set(g.id, g.subject.kind === "person" ? `${g.subject.name} (${g.subject.login})` : g.subject.name);
+          if (!v.cursor) break;
+          cursor = v.cursor;
+        }
+        grantLists.set(exposureId, names);
+        return names;
+      };
+      for (const { request: r, operationId, label, exposureId } of ownerChanges(raw)) {
+        if (r.op === "grant" && r.input.subject.kind === "team") {
+          if (label === undefined) throw new HubOwnerRefusal("conflict", false);
+          const found = await deps.owner.call("search", { exposureId: r.input.exposureId, exposureRevision: r.input.exposureRevision, kind: "team", q: label });
+          const teamId = r.input.subject.teamId;
+          const team = found.ok && "teams" in found ? found.teams.find(t => t.id === teamId) : undefined;
+          if (!team) throw new HubOwnerRefusal("conflict", false);
+          out[operationId] = team.name;
+        } else if (r.op === "extend") {
+          if (exposureId === undefined) throw new HubOwnerRefusal("conflict", false);
+          const who = (await grantNames(exposureId)).get(r.input.grantId);
+          if (who === undefined) throw new HubOwnerRefusal("conflict", false);
+          out[operationId] = who;
+        }
+      }
+      return out;
     },
     async apply(raw, current = () => true) {
       const items: HubOwnerItemOutcome[] = [];

@@ -63,19 +63,8 @@ const grantInput = z.strictObject({ exposureId: uuid, exposureRevision: epoch, d
 export interface ExposureRow { id: string; fleet_id: string|null; owner: string; display_name: string; revision: number; state: HubExposure["state"]; data_view_id: string|null; allowed_tools: string|null; policy_digest: string|null; frozen_through: number; sharing_paused?: number; sharing_epoch?: number;source_kind?:"fleet"|"personal";personal_agent_id?:string|null;answer_only?:number }
 interface GrantRow { id: string; revision: number; owner: string; exposure_id: string; exposure_revision: number; approved_by: string; approved_at: number; subject: string; subject_kind?: "person" | "group" | "team"; subject_label?: string; include_nested?: number; permissions: string; starts_at: number; expires_at: number; state: HubGrant["state"] }
 
-/** Presentation only: AD group DNs normally start with CN. Never use this label as identity or rewrite it.
- * Decode RFC 4514 character/UTF-8 octet escapes in that leading value; preserve plain/unsupported labels.
- * This deliberately is not a DN validator or a BER hexstring decoder.
- */
-export function groupGrantName(label: string): string {
-  const first = /^cn=((?:\\(?:[0-9a-f]{2}|[ "#+,;<=>\\])|[^\\,+;"<>])*)(?:[,+]|$)/i.exec(label)?.[1];
-  if (!first || first.startsWith("#")) return label;
-  try {
-    const name = first.replace(/\\((?:[0-9a-f]{2})(?:\\[0-9a-f]{2})*)|\\([ "#+,;<=>\\])/gi, (_, hex: string | undefined, char: string) =>
-      hex ? new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(hex.replaceAll("\\", ""), "hex")) : char);
-    return name && !/[\u0000-\u001f\u007f]/.test(name) ? name : label;
-  } catch { return label; }
-}
+import { groupGrantName } from "./group-grant-name.js";
+export { groupGrantName };
 
 export function exposureOf(row: ExposureRow): HubExposure {
   const common={ id: row.id, owner: personFromString(row.owner), displayName: row.display_name, revision: row.revision,
