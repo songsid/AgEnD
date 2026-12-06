@@ -308,6 +308,19 @@ describe("S-329: after the restart, how the web Go back ended", () => {
     } finally { await f.stop(); }
   });
 
+  it("Prism #4897 r3: an attempt directory whose record isn't published yet is read again on the next poll, never cached as unknown", async () => {
+    const f = await fleet();
+    try {
+      const startedAt = Date.now() - 60_000;
+      updater(f.dir, startedAt);
+      clearUpdateMarker(f.dir);
+      mkdirSync(attemptDir(f.dir, WEB), { recursive: true });                                                    // opened, attempt.json not yet there
+      expect((await raw(f.port, "GET", "/ui/update", f.session("admin").read)).body.goBackResult).toMatchObject({ outcome: "unknown" });
+      attempt(f.dir, WEB, startedAt, "rolled-back");
+      expect((await raw(f.port, "GET", "/ui/update", f.session("admin").read)).body.goBackResult).toMatchObject({ startedAt, outcome: "rolled-back" });
+    } finally { await f.stop(); }
+  });
+
   it("a new start forgets the last one", async () => {
     const f = await fleet();
     try {

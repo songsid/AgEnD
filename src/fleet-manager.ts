@@ -36094,7 +36094,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   /** Prism #4896 P2-3: the offer as GET /ui/update shows it — its records only, read at most every 10 minutes. */
   private goBackOfferCache: { view: ReturnType<typeof webGoBackView>; at: number } | null = null;
-  /** S-329: an ended Go back's outcome is final; cached by its receipt so the poll reads the journal only until then. */
+  /** S-329: an ended Go back's outcome (went back or rolled back) is final; cached by its attempt so the poll reads the journal only until then. */
   private goBackResultCache: { startedAt: number; attemptId: string; result: import("./update-goback-outcome.js").GoBackResult } | null = null;
   private webGoBackResult(): import("./update-goback-outcome.js").GoBackResult | null {
     const record = readGoBackResultRecord(this.dataDir);
@@ -36103,7 +36103,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (c && c.startedAt === record.startedAt && c.attemptId === record.attemptId) return c.result;
     try {
       const result = goBackResultOf(this.dataDir, record);
-      if (result) this.goBackResultCache = { startedAt: record.startedAt, attemptId: record.attemptId, result };
+      // Prism #4897 r3: only a terminal outcome is final; "unknown" may be an attempt still being published, read again.
+      if (result && result.outcome !== "unknown") this.goBackResultCache = { startedAt: record.startedAt, attemptId: record.attemptId, result };
       return result;
     } catch { return null; }
   }
