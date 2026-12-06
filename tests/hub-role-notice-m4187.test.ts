@@ -72,8 +72,8 @@ it("it never shows to anyone but the first administrator",async()=>{
  const {p}=await mount("en",v=>{v.actor=alex;});expect(notice(p)).toBeNull();expect(p.root.querySelector(".hub-role-top")).toBeTruthy();
 });
 
-it("the count and its unit never part: no-break spaces in '8 Fleets' and 「8 台 Fleet」",()=>{
- const src=readFileSync("src/ui/hub-roles.js","utf8");expect(src).toContain("up to 8\u00a0Fleets");expect(src).toContain("最多 8\u00a0台\u00a0Fleet");
+it("the limit never parts at a line end: no-break spaces bind 'up to 8 Fleets' and 「最多 8 台 Fleet」",()=>{
+ const src=readFileSync("src/ui/hub-roles.js","utf8");expect(src).toContain("up\u00a0to\u00a08\u00a0Fleets");expect(src).toContain("（最多\u00a08\u00a0台\u00a0Fleet）");
 });
 it.each(["en","zh-TW"] as const)("People: each role's name is its own box, so a two-word name stays whole; the words read as before (%s)",async lang=>{
  const {p}=await mount(lang,v=>{v.policy.assignments.push({id:"a2",roleId:kind("admin"),subject:{kind:"person",person:alex},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:1});});

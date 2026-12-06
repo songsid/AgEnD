@@ -133,7 +133,11 @@ try{
     check(tag+" N1 the notice is the page's first thing, above the tabs",!!c.n1&&c.n1.first&&c.n1.beforeTabs);
     check(tag+" N1 heading, one sentence, the button, in the approved words",!!c.n1&&c.n1.title===N.title&&JSON.stringify(c.n1.text)===JSON.stringify([N.text])&&c.n1.button===N.button);
     check(tag+" N1 no lead sentence",!!c.n1&&!c.n1.lead);
-    check(tag+" N1 the count stays with its unit (no-break spaces: en 1, zh 2)",!!c.n1&&c.n1.nbsp[0]===(lang==="en"?1:2));
+    // Each line's text, read character by character from the sentence's text node: no line may end on 「（最多」 or "up to".
+    c.n1ends=await page.evaluate(()=>{const p=document.querySelector(".hub-role-root-notice p");const n=p?.firstChild;if(!n||n.nodeType!==3)return null;const t=n.textContent!,lines:string[]=[];let top:number|null=null,cur="";
+      for(let i=0;i<t.length;i++){const r=document.createRange();r.setStart(n,i);r.setEnd(n,i+1);const q=[...r.getClientRects()].filter(x=>x.width>0)[0];if(q){const y=Math.round(q.top);if(top!==null&&Math.abs(y-top)>3){lines.push(cur);cur="";}top=y;}cur+=t[i];}
+      lines.push(cur);return lines.map(l=>l.replace(/\u00a0/g," ").trimEnd());});
+    check(tag+" N1 the limit stays together: 'up to 8 Fleets' / 「最多 8 台 Fleet」 bound by no-break spaces (3 each), and no line ends on 「（最多」 or 'up to'",!!c.n1&&c.n1.nbsp[0]===3&&!!c.n1ends&&!c.n1ends.some((e:string)=>/（最多$|（$|up$|up to$|to$/.test(e)));
     c.n1lines=await page.evaluate(()=>{const p=document.querySelector(".hub-role-root-notice p")!;const r=document.createRange();r.selectNodeContents(p);const rows=new Map<number,number>();
       for(const q of [...r.getClientRects()].filter(x=>x.width>0)){const k=Math.round(q.top);rows.set(k,(rows.get(k)||0)+q.width);}return [...rows.values()].map(v=>Math.round(v));});
     check(tag+" N1 the button beside the words (desk, tablet) or under them at full width (phone), inside the note",!!c.n1&&(device==="phone"?c.n1.under:c.n1.beside)&&c.n1.inside);
