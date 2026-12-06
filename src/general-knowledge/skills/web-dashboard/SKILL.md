@@ -128,9 +128,8 @@ category (「誰能用」), before Permissions. It lists and edits the same two 
 - **Web guests:** everyone whose grant names this agent, each with their level, **Add a person**, **Chat | Trusted** and
   **Remove**. Each change writes that person's grant in `web.guests.grants`, the same data as Settings → Guests, under the
   same confirmations. Before any grant is saved, the list is read-only and offers **Start from today's guests**.
-- **Hub:** whether the agent is shared on the Hub and, when it is, **Choose who may ask on the Hub**. That button opens the
-  Hub's own page (people or AD groups, each until a chosen date), which only opens where the Hub can be reached (today, the
-  internal network). The Fleet itself never reads or changes who may ask.
+- **Hub:** whether the agent is shared on the Hub, and **Open Settings → Hub**, where a Fleet admin chooses who may ask
+  it (load the `hub` skill).
 
 Fleet admins can always use every agent. Who can talk to the bot in Discord or Telegram (`allowed_users`) is unchanged.
 
@@ -402,11 +401,6 @@ the item in place and explain what to do. **Try again** remains a separate actio
 **Notices** (#2910): on a fleet with no chat connection, what General would have posted (a version's new features, a
 restart, a sign-in) is listed on the **Notices** page in the sidebar ("What General would have said"; **New**, **Open
 chat**).
-
-Hub-page sharing changes also appear here, even on a Fleet with a chat connection. An administrator can use
-**Undo** on that notice for 24 hours, including after a restart. Undo reverses the unchanged rows of that one
-request; rows changed since then are skipped. Turning off **Let me share agents from the Hub page** in
-Settings → Hub stops new Hub-page changes and its agent list, while existing shares and notice Undo remain.
 
 ## Search
 
@@ -1201,7 +1195,7 @@ change waits for an admin's confirmation in General chat; a value in the "Set in
 fleet.yaml (Advanced, or the file) and `agend reload`.
 
 
-For the Hub's **My shared agents → Who may ask** person/name search, AD group grants, expiry and revoke controls, load the `hub` skill. Those controls use the Hub's company-account session, not this Fleet dashboard's guest grants.
+For **Settings → Hub → Shared agents** (who may ask, Extend, Remove, Pause sharing, Apply), load the `hub` skill. Those grants are Hub accounts, not this Fleet dashboard's guest grants.
 
 ## General contact-change proposals
 

@@ -68,7 +68,17 @@ export function consumeLapse(db: Database.Database, exposureId: string, fleetId:
   db.prepare("DELETE FROM hub_lapse_evidence WHERE exposure_id=? AND fleet_id=? AND from_revision=?").run(exposureId, fleetId, from);
 }
 /** The exposure as the Hub holds it belongs to this Fleet and owner (never a catalog's word for it). */
-export function ownedBy(db: Database.Database, exposureId: string, fleetId: string, owner: string): { revision: number; state: string } | null {
-  const row = db.prepare("SELECT fleet_id, owner, revision, state FROM hub_exposures WHERE id=?").get(exposureId) as { fleet_id: string; owner: string; revision: number; state: string } | undefined;
-  return row && row.fleet_id === fleetId && row.owner === owner ? { revision: row.revision, state: row.state } : null;
+/**
+ * M-4208 (Fable #4903): may a lapse carry this exposure's grants from `revision`? Only for the exposure the Hub holds as
+ * this Fleet's and owner's, and never past a freeze (owner or Hub administrator): a frozen revision's grants never answer
+ * again (design docs/design/hub-owner-management-in-fleet.md §3).
+ */
+export function lapseCarryAllowed(db: Database.Database, exposureId: string, fleetId: string, owner: string, revision: number): boolean {
+  const owned = ownedBy(db, exposureId, fleetId, owner);
+  return owned !== null && owned.frozenThrough < revision;
+}
+
+export function ownedBy(db: Database.Database, exposureId: string, fleetId: string, owner: string): { revision: number; state: string; frozenThrough: number } | null {
+  const row = db.prepare("SELECT fleet_id, owner, revision, state, frozen_through FROM hub_exposures WHERE id=?").get(exposureId) as { fleet_id: string; owner: string; revision: number; state: string; frozen_through: number } | undefined;
+  return row && row.fleet_id === fleetId && row.owner === owner ? { revision: row.revision, state: row.state, frozenThrough: row.frozen_through } : null;
 }

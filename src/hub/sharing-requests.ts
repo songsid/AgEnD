@@ -1,6 +1,6 @@
 import { settleSharingWithdrawal, type SharingSettlement } from "./sharing-withdrawal.js";
 /** Owner-browser admission and a bounded, durable Hub → member outbox. Snapshots remain publication truth. */
-import { carryLapsePermissions, HUB_LAPSE_CARRY, ownedBy } from "./lapse-carry.js";
+import { carryLapsePermissions, HUB_LAPSE_CARRY, lapseCarryAllowed } from "./lapse-carry.js";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import { HubAgentCatalogs } from "./agent-catalog.js";
@@ -140,8 +140,9 @@ export class HubSharingRequests {
           || plan.pointer && item.after.id !== plan.pointer.id || item.after.state !== (share ? "published" : "withdrawn"))) throw new HubProtocolError("invalid");
         // M-3543: a lapsed agent's Share again keeps the people who could ask it (active grants, original expiry).
         // The pointer came from the Fleet's catalog: carry only for an exposure the Hub holds as this Fleet's and owner's.
+        // M-4208 (Fable #4903): and never past a freeze — a frozen revision's grants never answer again (design §3).
         if (item.ok && share && plan.lapse && plan.pointer && this.carryOnLapse && !row.result
-          && ownedBy(db, plan.pointer.id, link.fleetId, row.owner) !== null)
+          && lapseCarryAllowed(db, plan.pointer.id, link.fleetId, row.owner, plan.pointer.revision))
           carryLapsePermissions(db, plan.pointer.id, plan.pointer.revision, item.after.revision, this.core.now());
         if (item.ok && !share && plan.stopped && plan.pointer) {
           keepCoalescedList(db, this.core, plan.target, result.noticeAt, plan.stopped);
