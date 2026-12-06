@@ -81,7 +81,7 @@ in the room) is the only way in: "Room content is not visible here."
 
 Adding someone else's agent sends an **Invitation**: the agent joins only
 after its owner agrees. The owner sees it in the "Invitations · 2" row and
-on their "My shared agents" page: "Example manager invited your agent
+on their "My agents" page: "Example manager invited your agent
 “project-helper” to the room “Weekly lead meeting”" and "The 3 people in
 the room can @ it there; everyone in the room sees its answers." — with
 **Agree** and **Decline**. Agreeing shows a join line in the room and adds

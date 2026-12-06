@@ -23,19 +23,25 @@ A person who is in several groups gets everything any of their groups allows, an
 
 Group permissions need the Hub's directory to be **Active Directory over LDAPS (port 636)**. With any other directory the editor is read-only and says *"This Hub's directory can't be used for group permissions. Group permissions need Active Directory over LDAPS (port 636)."*
 
-Only the Hub's directory administrator can open it. Either:
+Only the Hub administrator can open it. Either:
 
-- **On the Hub:** open the menu on your account in the sidebar (**Menu**), choose **Administration**, then, on the **Group permissions** card (tagged *Preview*), choose **Open group permissions**.
-- **From your fleet's dashboard** (the fleet that hosts the Hub): **Settings → Fleet → Hub**, then, on the **Group permissions** card, choose **Open on the Hub**. It opens the Hub's editor in a new tab.
+- **On the Hub:** in the sidebar, choose **Administration → Permissions → Allowed list**.
+- **From your fleet's dashboard** (the fleet that hosts the Hub): **Settings → Hub**, then, on the **Group permissions** card, choose **Open on the Hub**. It opens the Hub's editor in a new tab.
 
-Someone who is not the Hub administrator sees *"Only the Hub administrator can see this"* on the Administration page instead. If the Hub is too old to have the editor, the link says *"Group permissions aren't available on this Hub yet. Update the Hub, then try again."*
+The Administration page is for Hub administrators and people with designated roles. The allowed list requires a Hub administrator. If the Hub is too old to have the editor, the link says *"Group permissions aren't available on this Hub yet. Update the Hub, then try again."*
+
+### See who can do what
+
+In **Administration → Permissions**, the read-only **Who can do what** table shows which roles or lists grant each ability. Follow a source to where it can be edited.
+
+In **Administration → People and Fleets**, **Check a person with the directory** lets you look up someone who has used the Hub. **What this person can do** shows which permissions apply using the Hub's last directory result. That read-only view requires a Hub administrator and otherwise says *"Only a Hub administrator can see this."* If someone has left or been disabled, choose **Check with directory now** to confirm. If the directory says they are no longer eligible, the Hub signs them out.
 
 ### Add a group
 
 1. In **Group (distinguished name)**, type the group's distinguished name, for example `CN=Hub-Members,OU=Groups,DC=example,DC=test`.
 2. Choose **Add group**. The Hub looks the group up in your directory (*"Looking up the group…"*).
 
-The group must be a **security group** that exists in the directory. The editor says so plainly if it is not: *"No such group in the directory."*, *"That is not a security group."*, *"That is not a distinguished name."*, or *"That group is already listed."*
+The group must be a **security group** that exists in the directory. The editor says so plainly if it is not: *"No such group in the directory."*, *"That is not a security group."*, *"That is not a distinguished name."*, or *"That group, team or person is already listed."*
 
 A new group starts with **Chat with agents** only, and **Fleets** set to 1. Tick **Share agents** or **Connect a fleet** as needed. **Fleets** (how many fleets each member may connect, 0–8) can only be changed while **Connect a fleet** is ticked. **Remove** takes a group off the list.
 
@@ -53,7 +59,7 @@ As soon as your draft differs from what is saved, the editor checks who it affec
 | **Paused by this change** | Fleets, shared agents or chat access that the change pauses (see [Pause and resume](#4-turn-off-pause-and-resume)). |
 | **Held, unchanged: N people** | See below. |
 
-If no one loses anything, it says *"No one loses anything they can do now."* If the change would stop **you** from chatting with agents, it warns you first: *"After saving, you won't be able to chat with agents: you are not in a group that allows it."*
+If no one loses anything, it says *"No one loses anything they can do now."* If the change would stop **you** from chatting with agents, it warns you first: *"After saving, you won't be able to chat with agents: no entry applies to you."*
 
 **Held.** *"AD did not report group membership for these people. Nothing changes for them now: they gain nothing and nothing of theirs is paused. They are checked again at their next action."* Held people do not stop you from saving. The next time each of them does something on the Hub, the Hub asks the directory again and applies the policy then.
 
@@ -71,27 +77,23 @@ After signing in, a member's home page greets them (**Welcome, *name*** — *"Wh
 |---|---|
 | **Chat and Connect a fleet** | Both cards on. **Chat with an agent** has **Open chats**; **Connect your fleet** shows *"Your fleets: N of M"*, a fleet-name field and **Connect my fleet**. An older Hub or cached client keeps the administrator pairing-code guidance. |
 | **Chat only** | **Chat with an agent** is on; **Connect your fleet** is off, with the reason *"Connecting a fleet is not included in your access."* |
-| **Nothing allowed** | Both off: *"Your account can sign in, but no actions are allowed yet."* *"Contact your Hub admin."* |
-| **At their fleet limit** | *"You have connected as many fleets as you may. Manage them, or ask your Hub admin for more."* |
+| **Nothing allowed** | Both off: *"Your account can sign in, but no actions are allowed yet."* *"Contact your Hub administrator."* |
+| **At their fleet limit** | *"You have connected as many fleets as you may. Manage them, or ask your Hub administrator for more."* |
 | **Directory not answering** | *"The directory didn't answer, so this can't be checked right now."* with **Retry**. The Hub never falls back to an old answer. |
 | **Group permissions never turned on** | Chat works as before; **Connect your fleet** shows only the pairing-code note. |
-| **Group permissions switched off** | Both cards off with *"Paused by your Hub admin."*, and *"Your account can sign in, but no actions are allowed yet."* *"Contact your Hub admin."* |
+| **Group permissions switched off** | Both cards off with *"Paused by your Hub administrator."*, and *"Your account can sign in, but no actions are allowed yet."* *"Contact your Hub administrator."* |
 
-If no agent has been shared with them yet, the chat card says *"No agents have been shared with you yet. An agent's owner has to give you access."* A card that is off says why: *"Your Hub admin has excluded your account from this."*, *"Your directory account can't use this right now."*, or *"Paused by your Hub admin."*
+If no agent has been shared with them yet, the chat card says *"No agents have been shared with you yet. An agent's owner has to give you access."* A card that is off says why: *"Your Hub administrator has excluded your account from this."*, *"Your directory account can't use this right now."*, or *"Paused by your Hub administrator."*
 
 Their own fleets are listed with their state: **Active**, **Paused**, **Revoked**, or **Can't be checked right now**.
 
 ## 3. Quick pairing
 
-When **Connect a fleet** is allowed and there is a free slot:
+Use the Fleet dashboard to start. In **Settings → Hub**, enter the **Hub address**, then choose **Sign in with organization account**. If the Hub administrator sent a join code, enter it after the address in the same box, separated by a space. Sign in with your own account on the Hub. If the Fleet asks for confirmation first, choose **Go to the confirm card**. See [Connect your Fleet](../hub-join/#for-everyone-connect-your-fleet) for the complete path.
 
-1. On the Hub welcome page, type a **Fleet name** you and your Hub admin will recognise and choose **Connect my fleet**. The Hub shows its **Hub address**, a **One-time code** and when the code expires (ten minutes).
-2. In that fleet's web dashboard, open **Settings → Fleet → Hub**. If **Allow this fleet to connect to a Hub** (under **Hub membership**) is off, turn it on first. That change waits for its confirmation (*"Waiting for owner confirmation…"*): confirm it where its card says, in General or on this dashboard.
-3. As soon as it is on, the pairing fields appear below it, with no reload. Enter that address in **Hub address** and the code in **One-time pairing code**, then choose **Connect**. Complete the local Settings confirmation if one is offered.
-4. The fleet shows a **Waiting for approval** card with a pairing fingerprint, and the Hub shows its own. Compare them. On the fleet, choose **It matches the Hub's screen**; on the Hub, choose **They match**. If they differ, choose **They differ** and check the address before starting again. Neither screen's confirmation replaces the other.
-5. The Hub shows **Connected** only after the fleet has saved its pin and connected. Pairing does not share any agent. Sharing still needs its own permission and confirmation. **Connect another fleet** starts another pairing while capacity remains.
+The Hub administrator creates join codes in **Administration → People and Fleets → Let members connect Fleets**, under step 2, **Who can connect a Fleet**. Codes that have ended appear under **Ended codes (N)**, with **Created** and **Ended** timestamps. The code itself is cleared.
 
-You have at most one pending self-service offer. Starting again replaces its code and invalidates the old attempt. **Stop pairing** or expiry frees the pending slot. Retained fleets, including manually approved and paused fleets, count against later self-service pairing. If the directory cannot confirm access, pairing waits; it never uses an old permission to finish. Follow any uncertain-outcome warning on the fleet before trying again.
+A **pairing code** is the older manual method. Use **Other ways** in Fleet **Settings → Hub** if your administrator gives you a pairing code instead. Compare the pairing fingerprint on the Fleet and the Hub. Manual pairing needs the Hub administrator's approval. Connecting a Fleet does not share its agents.
 
 The Hub records a security notice for your other signed-in sessions, the Hub administrator and your other connected fleets. Offline delivery stays queued. Older fleet versions receive no new message until updated. Notices contain the fleet name and ID, not the code or credential. Expand **Earlier notices** and choose **Show older notices** to reach older retained records. A notice on your fleet offers **Review and revoke on the Hub**, where you sign in normally; that link grants no access. On the Hub, **Revoke this fleet** takes one click and affects only the named fleet.
 
