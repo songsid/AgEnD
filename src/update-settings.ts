@@ -26,6 +26,8 @@ export interface ResolvedUpdates {
 
 export const DEFAULT_MAX_IDLE_WAIT_HOURS = 24;
 const HOUR = /^([01]\d|2[0-3]):([0-5]\d)$/;
+/** `23:59` as a window's end: the last minute of the day, which stays inside the window. */
+const END_OF_DAY = 23 * 60 + 59;
 
 export function resolveUpdates(raw: UpdatesSettings | undefined): ResolvedUpdates {
   const wait = raw?.maxIdleWait;
@@ -47,6 +49,8 @@ function minutes(value: string): number | null {
 /**
  * True when `now` (the fleet machine's local clock) sits in a pause window.
  * `from === to` is empty. A window that passes midnight (`22:00`–`06:00`) wraps.
+ * `to` is exclusive, except `23:59`, which means the end of the day: HH:MM can't say 24:00, so an all-day
+ * `00:00`–`23:59` window holds 23:59 too (M-4193).
  */
 export function inUpdatePause(pause: readonly UpdatePauseWindow[], now: Date): boolean {
   const day = now.getDay();
@@ -54,8 +58,9 @@ export function inUpdatePause(pause: readonly UpdatePauseWindow[], now: Date): b
   for (const window of pause) {
     if (!window.days.includes(day)) continue;
     const from = minutes(window.from);
-    const to = minutes(window.to);
-    if (from === null || to === null || from === to) continue;
+    const end = minutes(window.to);
+    if (from === null || end === null || from === end) continue;
+    const to = end === END_OF_DAY ? 24 * 60 : end;
     if (from < to) { if (at >= from && at < to) return true; }
     else if (at >= from || at < to) return true;
   }
