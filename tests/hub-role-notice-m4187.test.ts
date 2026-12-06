@@ -108,7 +108,9 @@ const css=readFileSync("src/ui/shared/hub-roles.css","utf8").replace(/\/\*[\s\S]
 const owner=readFileSync("src/ui/shared/hub-owner.css","utf8");
 const PHONE="@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {";
 it("CSS: the bordered notice, under its words on a phone; whole role names; one fixed gap between scope rows",()=>{
- expect(css).toContain(".hub-role-root-notice { display:flex; align-items:center; gap:var(--s-4); margin:0 0 var(--s-4); padding:var(--s-3) var(--s-4); border:1px solid var(--border-strong); border-inline-start:3px solid var(--warn); border-radius:var(--r-md); background:var(--surface); }");
+ expect(css).toContain(".hub-role-root-notice { position:relative; display:flex; align-items:center; gap:var(--s-4); margin:0 0 var(--s-4); padding:var(--s-3) var(--s-4); padding-inline-start:calc(var(--s-4) + 2px); border:1px solid var(--border-strong); border-radius:var(--r-md); background:var(--surface); }");
+ expect(css).toContain(".hub-role-root-notice::before { content:\"\"; position:absolute; inset-inline-start:0; top:var(--s-2); bottom:var(--s-2); width:3px; background:var(--warn); pointer-events:none; }");
+ expect(css).not.toMatch(/\.hub-role-root-notice[^{]*\{[^}]*border-(left|inline-start)\s*:/);
  expect(css).toContain(".hub-role-root-notice p { margin:var(--s-1) 0 0; color:var(--text-2); font-size:var(--fs-sm); text-wrap:pretty; }");
  expect(css).toContain(".hub-role-root-notice h2 { margin:0; font-size:var(--fs-md); line-height:var(--lh-md); font-weight:var(--fw-semibold); }");
  expect(css).toContain(".hub-role-root-notice > .btn { flex:none; width:auto; }");

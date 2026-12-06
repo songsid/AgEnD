@@ -127,12 +127,14 @@ try{
       const b=n.querySelector(".btn")!.getBoundingClientRect(),tx=n.querySelector(".hub-role-root-text")!.getBoundingClientRect(),box=n.getBoundingClientRect(),cs=getComputedStyle(n);
       return {first:r.firstElementChild===n,beforeTabs:[...r.children].indexOf(n)<[...r.children].indexOf(r.querySelector(":scope > .hub-role-top")!),title:n.querySelector("h2")?.textContent,text:[...n.querySelectorAll("p")].map((p:any)=>p.textContent.replace(/\u00a0/g," ")),nbsp:[...n.querySelectorAll("p")].map((p:any)=>(p.textContent.match(/\u00a0/g)||[]).length),
        button:n.querySelector(".btn")?.textContent,btnH:Math.round(b.height),beside:b.left>=tx.right-1&&Math.abs((b.top+b.bottom)/2-(tx.top+tx.bottom)/2)<tx.height/2+1,under:b.top>=tx.bottom-1&&Math.abs(b.width-tx.width)<=1,
-       inside:b.right<=box.right-1&&b.left>=box.left+1,border:cs.borderTopStyle+" "+cs.borderInlineStartWidth,lead:!!r.querySelector(".hub-page-lead"),hidden:false};});
+       inside:b.right<=box.right-1&&b.left>=box.left+1,border:cs.borderTopStyle+" "+cs.borderInlineStartWidth,bar:(()=>{const q=getComputedStyle(n,"::before");return {pos:q.position,w:q.width,top:Math.round(parseFloat(q.top)),bottom:Math.round(parseFloat(q.bottom)),bg:q.backgroundColor,radius:q.borderTopLeftRadius,warn:(()=>{const e=document.createElement("i");e.style.color="var(--warn)";n.appendChild(e);const v=getComputedStyle(e).color;e.remove();return v;})()};})(),textInset:Math.round(tx.left-box.left),lead:!!r.querySelector(".hub-page-lead"),hidden:false};});
     // N1. Roles: the notice heads the page, above the tabs; heading, one sentence, the button; no lead sentence.
     c.n1=await noticeAt();
     check(tag+" N1 the notice is the page's first thing, above the tabs",!!c.n1&&c.n1.first&&c.n1.beforeTabs);
     check(tag+" N1 heading, one sentence, the button, in the approved words",!!c.n1&&c.n1.title===N.title&&JSON.stringify(c.n1.text)===JSON.stringify([N.text])&&c.n1.button===N.button);
     check(tag+" N1 no lead sentence",!!c.n1&&!c.n1.lead);
+    // #2330: the warning edge is the shared straight bar, never a coloured border-left on the rounded box; the words keep their place (1px border + 18px).
+    check(tag+" N1 the edge is the straight bar: 3px in --warn, square, short of both corners; a 1px border; the words 19px in",!!c.n1&&c.n1.border==="solid 1px"&&c.n1.bar.pos==="absolute"&&c.n1.bar.w==="3px"&&c.n1.bar.top===8&&c.n1.bar.bottom===8&&c.n1.bar.bg===c.n1.bar.warn&&c.n1.bar.radius==="0px"&&c.n1.textInset===19);
     // Each line's text, read character by character from the sentence's text node: no line may end on 「（最多」 or "up to".
     c.n1ends=await page.evaluate(()=>{const p=document.querySelector(".hub-role-root-notice p");const n=p?.firstChild;if(!n||n.nodeType!==3)return null;const t=n.textContent!,lines:string[]=[];let top:number|null=null,cur="";
       for(let i=0;i<t.length;i++){const r=document.createRange();r.setStart(n,i);r.setEnd(n,i+1);const q=[...r.getClientRects()].filter(x=>x.width>0)[0];if(q){const y=Math.round(q.top);if(top!==null&&Math.abs(y-top)>3){lines.push(cur);cur="";}top=y;}cur+=t[i];}

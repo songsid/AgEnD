@@ -60,8 +60,11 @@
 .hub-roles .hub-card-head > .btn,.hub-roles .s-actions > .btn,.hub-role-actions > .btn { width:auto; flex:none; }
 .hub-roles .hub-group-fleets input,.hub-role-panel .hub-group-fleets input { width:4.5em; min-height:var(--tap); }
 /* M-3883 §6: the first administrator's notice heads the page as a bordered note: a heading that says what is wrong, one
-   sentence, and the button beside them (under them on a phone). */
-.hub-role-root-notice { display:flex; align-items:center; gap:var(--s-4); margin:0 0 var(--s-4); padding:var(--s-3) var(--s-4); border:1px solid var(--border-strong); border-inline-start:3px solid var(--warn); border-radius:var(--r-md); background:var(--surface); }
+   sentence, and the button beside them (under them on a phone). Its warning edge is the shared straight bar (#2330, the
+   shape of .lbar in app.css, drawn here so it needs nothing from a retained app.css): a 3px border-left would curve into
+   the rounded corners. The 2px the bar adds over the 1px border go into the padding, so the words keep their place. */
+.hub-role-root-notice { position:relative; display:flex; align-items:center; gap:var(--s-4); margin:0 0 var(--s-4); padding:var(--s-3) var(--s-4); padding-inline-start:calc(var(--s-4) + 2px); border:1px solid var(--border-strong); border-radius:var(--r-md); background:var(--surface); }
+.hub-role-root-notice::before { content:""; position:absolute; inset-inline-start:0; top:var(--s-2); bottom:var(--s-2); width:3px; background:var(--warn); pointer-events:none; }
 .hub-role-root-text { flex:1; min-width:0; }
 .hub-role-root-notice h2 { margin:0; font-size:var(--fs-md); line-height:var(--lh-md); font-weight:var(--fw-semibold); }
 .hub-role-root-notice p { margin:var(--s-1) 0 0; color:var(--text-2); font-size:var(--fs-sm); text-wrap:pretty; }
