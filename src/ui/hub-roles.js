@@ -24,7 +24,7 @@ register("hubRoleMatrix",{
   nestedAsk:"This group includes nested groups. Ask a Hub administrator to remove it in the allowed list.",
   filterName:"Filter by name",show:"Show",youMark:" (You)",listSep:", ",
   rootTitle:"Give yourself chat, sharing and Fleets",
-  rootText:"Running this Hub as its first administrator doesn't give you chat, agent sharing or Fleets of your own. The button adds all three, up to 8 Fleets, and shows what changes before anything is saved."},
+  rootText:"Running this Hub as its first administrator doesn't give you chat, agent sharing or Fleets of your own. The button adds all three, up to 8 Fleets, and shows what changes before anything is saved."},
  "zh-TW":{corner:"各角色可以做什麼",yes:"可以",no:"不可以",held:"{0}／{1} 項權限",fleetLimit:"預設 Fleet 台數上限 {0}",adminFixed:"內建的 Hub 管理權限，包含開房間。",
   members:"指派對象",memberName:"名稱",memberType:"類型",typePerson:"人員",typeGroup:"AD 群組",
   selected:"已選取 {0} 項",removeFromRole:"從這個角色移除",clearSelection:"取消選取",selectRow:"選取 {0}，{1}",
@@ -32,7 +32,7 @@ register("hubRoleMatrix",{
   nestedAsk:"這個群組包含子群組，請 Hub 管理員到允許清單移除。",
   filterName:"以名稱篩選",show:"顯示",youMark:"（你）",listSep:"、",
   rootTitle:"為自己開啟聊天、分享和 Fleet",
-  rootText:"以第一位管理員身分管理這個 Hub，不包含自己聊天、分享 Agent 和連接 Fleet。按下按鈕即可一次取得（最多 8 台 Fleet），儲存前會先顯示有什麼改變。"}});
+  rootText:"以第一位管理員身分管理這個 Hub，不包含自己聊天、分享 Agent 和連接 Fleet。按下按鈕即可一次取得（最多 8 台 Fleet），儲存前會先顯示有什麼改變。"}});
 const hm=(key,...args)=>t(`hubRoleMatrix.${key}`,...args);
 /** What a role lets its holders do, as the server decides it: Hub administration (hub.admin) always includes creating rooms
  *  (roles/authority.ts adminCanCreate; Features → Rooms governs everyone else), though the stored role never lists it.

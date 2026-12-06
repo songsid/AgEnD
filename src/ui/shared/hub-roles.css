@@ -64,7 +64,7 @@
 .hub-role-root-notice { display:flex; align-items:center; gap:var(--s-4); margin:0 0 var(--s-4); padding:var(--s-3) var(--s-4); border:1px solid var(--border-strong); border-inline-start:3px solid var(--warn); border-radius:var(--r-md); background:var(--surface); }
 .hub-role-root-text { flex:1; min-width:0; }
 .hub-role-root-notice h2 { margin:0; font-size:var(--fs-md); line-height:var(--lh-md); font-weight:var(--fw-semibold); }
-.hub-role-root-notice p { margin:var(--s-1) 0 0; color:var(--text-2); font-size:var(--fs-sm); }
+.hub-role-root-notice p { margin:var(--s-1) 0 0; color:var(--text-2); font-size:var(--fs-sm); text-wrap:pretty; }
 .hub-role-root-notice > .btn { flex:none; width:auto; }
 .hub-role-stepper { list-style:none; display:flex; gap:var(--s-5); padding:0; margin:var(--s-4) 0; }
 .hub-role-stepper li { display:flex; align-items:center; gap:var(--s-2); color:var(--text-2); }

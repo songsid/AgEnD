@@ -37,7 +37,7 @@ const W={en:{title:"Give yourself chat, sharing and Fleets",
 it.each(["en","zh-TW"] as const)("the first administrator's notice heads the page: a heading, one sentence, the button; no lead sentence (%s)",async lang=>{
  const {p}=await mount(lang),w=W[lang],box=notice(p);
  expect(box,"notice").toBeTruthy();
- // First thing on the page, above the tabs.
+ // First thing on the page, above the tabs. (text() reads a no-break space as a space; the source pin below holds them.)
  expect(p.root.querySelector(".hub-roles")!.firstElementChild).toBe(box);
  const kids=[...p.root.querySelector(".hub-roles")!.children];expect(kids.indexOf(p.root.querySelector(".hub-roles > .hub-role-top")!)).toBeGreaterThan(0);
  expect(text(box.querySelector("h2"))).toBe(w.title);expect(box.getAttribute("aria-labelledby")).toBe(box.querySelector("h2").id);
@@ -72,6 +72,9 @@ it("it never shows to anyone but the first administrator",async()=>{
  const {p}=await mount("en",v=>{v.actor=alex;});expect(notice(p)).toBeNull();expect(p.root.querySelector(".hub-role-top")).toBeTruthy();
 });
 
+it("the count and its unit never part: no-break spaces in '8 Fleets' and 「8 台 Fleet」",()=>{
+ const src=readFileSync("src/ui/hub-roles.js","utf8");expect(src).toContain("up to 8\u00a0Fleets");expect(src).toContain("最多 8\u00a0台\u00a0Fleet");
+});
 it.each(["en","zh-TW"] as const)("People: each role's name is its own box, so a two-word name stays whole; the words read as before (%s)",async lang=>{
  const {p}=await mount(lang,v=>{v.policy.assignments.push({id:"a2",roleId:kind("admin"),subject:{kind:"person",person:alex},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:1});});
  await tab(p,W[lang].people);
@@ -88,6 +91,7 @@ const owner=readFileSync("src/ui/shared/hub-owner.css","utf8");
 const PHONE="@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {";
 it("CSS: the bordered notice, under its words on a phone; whole role names; one fixed gap between scope rows",()=>{
  expect(css).toContain(".hub-role-root-notice { display:flex; align-items:center; gap:var(--s-4); margin:0 0 var(--s-4); padding:var(--s-3) var(--s-4); border:1px solid var(--border-strong); border-inline-start:3px solid var(--warn); border-radius:var(--r-md); background:var(--surface); }");
+ expect(css).toContain(".hub-role-root-notice p { margin:var(--s-1) 0 0; color:var(--text-2); font-size:var(--fs-sm); text-wrap:pretty; }");
  expect(css).toContain(".hub-role-root-notice h2 { margin:0; font-size:var(--fs-md); line-height:var(--lh-md); font-weight:var(--fw-semibold); }");
  expect(css).toContain(".hub-role-root-notice > .btn { flex:none; width:auto; }");
  const phone=css.slice(css.lastIndexOf(PHONE));
