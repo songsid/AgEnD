@@ -393,8 +393,9 @@ describe("Settings → Hub: Remove, Pause, Resume, the Settings section, the int
     o.ownerGrants.mockImplementation(() => new Promise(r => { release = () => r({ ok: true, value: { grants: [{ ...later, revision: 6 }] } }); }));
     await until(() => !more()?.disabled && detail().querySelectorAll(".shared-agent-grant").length === 2);
     fire(more(), "click"); await until(() => o.ownerGrants.mock.calls.length > pages);
+    const reads = o.ownerDetail.mock.calls.length;
     const usage = detail().querySelector(".shared-agent-usage input"); usage.checked = true; fire(usage, "change");
-    await until(() => o.ownerQuota.mock.calls.length && !detail().querySelector(".shared-agent-usage input").disabled);
+    await until(() => o.ownerDetail.mock.calls.length > reads); await settle(20);   // the action's read has landed
     release(); await settle(20);
     expect(detail().querySelectorAll(".shared-agent-grant")).toHaveLength(2);
   });
