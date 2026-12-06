@@ -105,7 +105,7 @@ The administrator can still explicitly approve ordinary manual pairing when a me
 
 **Revoke your own fleet:** use **Revoke this fleet** in that fleet's security notice on the Hub's **Notices** page. This remains available after you lose self-service permission, while your directory account remains eligible. It ends only this fleet's current connection. Adding or revoking a person from the group editor remains a separate follow-up.
 
-**Leave from the fleet:** in the fleet's own **Settings → Hub**, choose **Remove this connection** (**Revoke connection** on the pairing card). The fleet stops its connection and every agent it shares stops answering. If the Hub can't confirm it at once, the fleet says so and the Hub is told when it can be reached. Until then the Hub may still list the fleet; **Revoke this fleet** on the Hub ends it there.
+**Leave from the fleet:** in the fleet's own **Settings → Hub**, choose **Remove this connection** (**Revoke connection** on the pairing card). The fleet stops its connection and every agent it shares stops answering. If the Hub can't be reached at that moment, the Hub may keep listing the fleet as offline; **Revoke this fleet** on the Hub removes it there.
 
 ## See also
 
