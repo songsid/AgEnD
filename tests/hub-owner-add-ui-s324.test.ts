@@ -80,9 +80,9 @@ describe("the pending change's sentences", () => {
   const x = (days: number) => ({ kind: "extend", days });
   it("one Allow line per duration, naming how many of each kind; then the extends (en and zh-TW)", () => {
     expect(owner.pendingLines([g("person", 7), g("person", 7), g("team", 7), g("group", 30), x(7)], "Atlas")).toEqual([
-      "Allow 2\u00a0people and 1\u00a0team to ask \"Atlas\" for 7\u00a0days", "Allow 1\u00a0AD group to ask \"Atlas\" for 30\u00a0days", "Extend 1\u00a0entry's access"]);
+      "Allow 2\u00a0people and 1\u00a0team to ask \"Atlas\" for 7\u00a0days", "Allow 1\u00a0AD group to ask \"Atlas\" for 30\u00a0days", "Extend access for 1\u00a0entry"]);
     expect(owner.pendingLines([g("person", 1), g("team", 1), g("group", 1), x(1), x(30)], "Atlas")).toEqual([
-      "Allow 1\u00a0person, 1\u00a0team and 1\u00a0AD group to ask \"Atlas\" for 1\u00a0day", "Extend 2\u00a0entries' access"]);
+      "Allow 1\u00a0person, 1\u00a0team and 1\u00a0AD group to ask \"Atlas\" for 1\u00a0day", "Extend access for 2\u00a0entries"]);
     i18n.setLang("zh-TW", { store: false });
     expect(owner.pendingLines([g("person", 7), g("person", 7), g("team", 7), g("group", 90), x(7)], "Atlas")).toEqual([
       "允許 2\u00a0位人員、1\u00a0個團隊向「Atlas」提問，為期 7\u00a0天", "允許 1\u00a0個 AD 群組向「Atlas」提問，為期 90\u00a0天", "延長 1\u00a0項提問權限"]);
@@ -234,12 +234,13 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     expect(linus.querySelector(".shared-agent-extend .note").textContent).toBe("This already ends more than 90\u00a0days from now, so it can't be extended.");
     expect(linus.querySelector(".shared-agent-extend .shared-agent-add")).toBeNull();
     fire(ada.querySelector(".shared-agent-extend-toggle"), "click"); await settle(5);
-    expect(ada.querySelector(".shared-agent-extend-toggle").getAttribute("aria-label")).toBe("Extend Ada Lovelace's access");
+    expect(ada.querySelector(".shared-agent-extend-toggle").getAttribute("aria-label")).toBe("Extend access for Ada Lovelace");
     expect([...ada.querySelectorAll(".shared-agent-extend .seg-item")].map((b: any) => [b.textContent, b.disabled, b.getAttribute("aria-pressed")]))
       .toEqual([["1\u00a0day", true, "false"], ["7\u00a0days", true, "false"], ["30\u00a0days", false, "true"], ["90\u00a0days", false, "false"]]);
-    expect(ada.querySelector(".shared-agent-extend .note").textContent).toMatch(/^Their chat stays open, and their access will end on \S.+\.$/);
+    expect(ada.querySelector(".shared-agent-extend .note").textContent).toMatch(/^Their chat stays open, and their access will end on [^ ]+\.$/);   // the date stays whole: no breaking space inside it (leader #4894)
+    expect(ada.querySelector(".shared-agent-when").textContent).toMatch(/^Valid until [^ ]+$/);
     fire(button("Add", ada.querySelector(".shared-agent-extend")), "click"); await settle(5);
-    expect(lines(detail())).toEqual(["Extend 1\u00a0entry's access"]);
+    expect(lines(detail())).toEqual(["Extend access for 1\u00a0entry"]);
     expect(detail().querySelector(".shared-agent-pending h6").textContent).toBe("Changes to apply");
     fire(button("Apply"), "click");
     await until(() => o.ownerApply.mock.calls.length);
@@ -514,6 +515,10 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     await until(() => o.ownerApply.mock.calls.length === 1);
     fire(atlas().querySelector(".shared-agent-toggle"), "click"); await settle(10);
     expect(atlas().querySelector(".shared-agent-row-pending").textContent).toBe("1\u00a0change waiting to apply");
+    // The marker and Details wrap together (leader #4894: in zh, Details dropped onto its own line alone).
+    const end = atlas().querySelector(".shared-agent-row-pending").parentElement;
+    expect(end.className).toBe("shared-agent-row-end");
+    expect(end.querySelector(".shared-agent-toggle")?.parentElement).toBe(end);
     fire(atlas().querySelector(".shared-agent-toggle"), "click");
     await until(() => atlas().querySelector(".shared-agent-confirm-place"));
     expect([...atlas().querySelectorAll("button")].find((b: any) => b.textContent === "Apply").disabled).toBe(true);

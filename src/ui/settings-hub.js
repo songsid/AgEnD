@@ -368,9 +368,9 @@ function HubExposures({ client, pairing }) {
         ? html`<small class="hub-exposure-why hub-provider-guidance">${hw(guidanceFor(row.reason))}</small>` : null}
       ${ownerView?.state === "ready" && row.state === "published" && !row.pending && (ownerRowLine(ownerView.summaries.get(row.exposureId)) || (ownerView.more && !ownerView.summaries.has(row.exposureId))) ? html`<div class="shared-agent-row">
         ${ownerRowLine(ownerView.summaries.get(row.exposureId)) ? html`<small class="shared-agent-summary">${ownerRowLine(ownerView.summaries.get(row.exposureId))}</small>` : null}
-        ${open !== row.agent ? html`<${OwnerRowPending} client=${client} exposureId=${row.exposureId} />` : null}
+        <span class="shared-agent-row-end">${open !== row.agent ? html`<${OwnerRowPending} client=${client} exposureId=${row.exposureId} />` : null}
         <button type="button" class="btn btn-sm shared-agent-toggle" aria-expanded=${open === row.agent ? "true" : "false"} aria-controls=${`hub-owner-${row.agent}`}
-          aria-label=${ow(open === row.agent ? "hideDetailsFor" : "detailsFor", row.display)} onClick=${() => setOpen(current => current === row.agent ? null : row.agent)}>${ow(open === row.agent ? "hideDetails" : "details")}</button>
+          aria-label=${ow(open === row.agent ? "hideDetailsFor" : "detailsFor", row.display)} onClick=${() => setOpen(current => current === row.agent ? null : row.agent)}>${ow(open === row.agent ? "hideDetails" : "details")}</button></span>
       </div>
       ${open === row.agent ? html`<div id=${`hub-owner-${row.agent}`}><${HubOwnerDetail} key=${`${row.exposureId}:${row.revision}`} client=${client} exposureId=${row.exposureId}
         canGrantGroups=${ownerView.canGrantGroups === true} groupRealm=${ownerView.groupRealm ?? null} onChanged=${loadOwner} /></div>` : null}` : null}

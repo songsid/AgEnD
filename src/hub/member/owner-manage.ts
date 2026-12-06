@@ -200,7 +200,7 @@ export function createHubMemberOwnerApi(deps: {
           case "extend": {
             const who = resolved(operationId);
             if (who === undefined || exposureId === undefined) throw new HubOwnerRefusal("conflict", false);
-            return summaryLine(`Extend ${who}'s access to "${name(exposureId)}" so it ends ${r.input.days} days from now`,
+            return summaryLine(`Extend access to "${name(exposureId)}" for ${who}, so it ends ${r.input.days} days from now`,
               summaryMessage("hub.owner.summary.extend", who, name(exposureId), r.input.days));
           }
           case "sharing": return summaryLine(`Resume sharing "${name(r.input.exposureId)}"`, summaryMessage("hub.owner.summary.resume", name(r.input.exposureId)));

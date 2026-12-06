@@ -64,7 +64,8 @@ const KIND = { person: { icon: "user", key: "kindPerson" }, team: { icon: "team"
 export function stageWord(stage) {
   return stage === "answered" ? ow("stageAnswered") : ["queued", "delivered", "consumed"].includes(stage) ? ow("stageWaiting") : ow("stageNot");
 }
-const dayText = (ms) => clockFormat({ year: "numeric", month: "short", day: "numeric" }).format(new Date(ms));
+// A date stays whole on a line (leader #4894): the formatted date's own spaces become no-break spaces; the templates are unchanged.
+const dayText = (ms) => clockFormat({ year: "numeric", month: "short", day: "numeric" }).format(new Date(ms)).replace(/ /g, "\u00a0");
 const readError = (error) => ow(error === "owner-ineligible" ? "ownerIneligible" : error === "hub_too_old" ? "hubTooOld" : "unreachable");
 
 /** S-324: the durations offered (as the Hub page's picker ships), 7 preselected. */

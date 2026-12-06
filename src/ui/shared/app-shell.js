@@ -742,7 +742,7 @@ register("pendingSummary", {
     "hub.owner.summary.grantGroupNested": "Allow the group {0} in {1} (including nested groups) to ask \"{2}\" for {3} days",
     "hub.owner.summary.grantGroupDirect": "Allow the group {0} in {1} (direct members only) to ask \"{2}\" for {3} days",
     "hub.owner.summary.grantTeam": "Allow the team \"{0}\" to ask \"{1}\" for {2} days",
-    "hub.owner.summary.extend": "Extend {0}'s access to \"{1}\" so it ends {2} days from now",
+    "hub.owner.summary.extend": "Extend access to \"{1}\" for {0}, so it ends {2} days from now",
     "hub.owner.summary.resume": "Resume sharing \"{0}\"",
     "hub.owner.summary.findable": "Let rooms find \"{0}\"",
     "hub.owner.summary.previous": "Add back the people who could ask \"{0}\" before sharing stopped",

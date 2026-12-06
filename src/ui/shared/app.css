@@ -5423,8 +5423,12 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .shared-agent-pending-line { margin: 0; overflow-wrap: anywhere; }
 .shared-agent-pending .err, .shared-agent-pending .note { margin: 0; }
 .shared-agent-pending-actions { gap: var(--s-2); }
+/* The shared off button's edge (--border) is the panel's own tone (--surface-2): a stronger edge keeps it a button (leader #4894). */
+.shared-agent-pending .btn:disabled { border-color: var(--border-strong); }
 .shared-agent-admin-only { margin: 0; }
-.shared-agent-row-pending { margin-left: auto; color: var(--accent); font-weight: 600; }
+/* The waiting marker and Details wrap as one (leader #4894: zh dropped Details alone onto its own line). */
+.shared-agent-row-end { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-2); margin-left: auto; }
+.shared-agent-row-pending { color: var(--accent); font-weight: 600; }
 .shared-agent-unconfirmed { display: block; color: var(--text-2); overflow-wrap: anywhere; }
 @media (max-width: 899px), (pointer: coarse) {
   .s-hub-connection :is(.shared-agent-toggle, .shared-agent-more, .shared-agent-allow, .shared-agent-done, .shared-agent-add, .shared-agent-extend-toggle, .shared-agent-pending-actions .btn, .shared-agent-search .btn, .seg-item) { min-height: var(--tap); }
