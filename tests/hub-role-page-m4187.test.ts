@@ -164,7 +164,7 @@ it("Remove from this role previews the policy without the ticked rows; Back keep
  expect(sent.assignments.map((a:any)=>a.id)).toEqual(["a3"]);expect(sent.roles).toHaveLength(view().policy.roles.length);
  expect(p.root.querySelector(".hub-mb-table")).toBeNull();
  // The vision pass: the review takes the page's place: no top tabs, and the class that sends Permissions' summary aside.
- expect(p.root.querySelector("section.hub-role-review h2")).toBeTruthy();expect(p.root.querySelector(".hub-role-top")).toBeNull();
+ expect(p.root.querySelector("section.hub-role-page-review h2")).toBeTruthy();expect(p.root.querySelector(".hub-role-top")).toBeNull();
  const back=[...p.root.querySelectorAll(".hub-role-actions button")].find((b:any)=>text(b)==="Back")!;fire(back,"click");await settle(10);
  expect(boxes(p).every(b=>b.checked)).toBe(true);expect(text(bar(p).querySelector(".hub-mb-count"))).toBe("2 selected");
  fire(bar(p).querySelector(".btn.danger")!,"click");await settle(10);
@@ -197,13 +197,16 @@ it("the selection's CSS: the tint, the drawn box with a dash, 44 px on touch, an
  const css=readFileSync(new URL("../src/ui/shared/hub-roles.css",import.meta.url),"utf8");
  expect(css).toContain(".hub-mb-table tbody tr.is-selected > * { background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }");
  expect(css).toContain(".hub-mb-hit input:indeterminate::after");
- expect(css).toContain("@media (pointer: coarse) { .hub-mb-table th .note a { display:inline-flex; align-items:center; min-height:var(--tap); } }");expect(css).toContain("@media (pointer: coarse) { .hub-mb-hit { min-width:var(--tap); min-height:var(--tap); } }");
+ expect(css).toContain(".hub-mb-table th .hub-mb-allowed { align-self:flex-start; font-size:var(--fs-sm); }");
+ expect(css).toContain(".hub-mb-hit input:disabled { background:var(--surface-2); border-color:var(--border); }");expect(css).toContain("@media (pointer: coarse) { .hub-mb-hit { min-width:var(--tap); min-height:var(--tap); } }");
  const phone=css.slice(css.indexOf("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {\n .hub-mb-table, .hub-mb-table tbody"));
  expect(phone).toContain(".hub-mb-table thead .hub-mb-hit { visibility:hidden; }");expect(phone).toContain(".hub-mb-all { display:block; }");
  // Two rows in both states, so the table does not move when a row is ticked.
  expect(phone).toContain(".hub-role-members-bar:has(.hub-mb-all) > :is(.btn,.hub-mb-clear) { grid-row:2; }");
  expect(css.slice(0,css.indexOf(phone))).toContain(".hub-mb-all { display:none; }");
- expect(css).toContain(".hub-perm-top:has(+ .hub-admin-col .hub-role-review) { display:none; }");
+ expect(css).toContain(".hub-perm-top:has(+ .hub-admin-col .hub-role-page-review) { display:none; }");
+ // Not the Review component's own root class: the wizard and the assignment panel show a Review too, and must keep the summary.
+ expect(css).not.toContain(":has(+ .hub-admin-col .hub-role-review)");
  // The vision pass: on a phone the ticked member is one tinted block, and the name keeps the box's 44 px line.
  expect(phone).toContain(".hub-mb-table tbody tr.is-selected { background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }");
  expect(phone).toContain(".hub-role-members-bar .hub-mb-all { grid-area:1 / 1; padding-inline-start:calc(var(--s-4) + 1px); }");
@@ -220,7 +223,9 @@ it.each(["en","zh-TW"] as const)("a nested AD group's row is the allowed list's:
  await open(p,l.manager);
  const rows=[...p.root.querySelectorAll(".hub-mb-table tbody tr")] as any[];expect(rows).toHaveLength(3);
  expect(rows.map(tr=>tr.querySelector("input[type=checkbox]").disabled)).toEqual([false,false,true]);
- const note=rows[2].querySelector("th small.note")!;expect(text(note)).toContain(r.nested);expect(note.querySelector("a")!.getAttribute("href")).toBe("/ui/hub/admin?view=allowed-list");
+ // The leader (#4877): the note, then the page's text link on its own line (not grey text inside the note).
+ const note=rows[2].querySelector("th small.note")!;expect(text(note)).toBe(r.nested);expect(note.querySelector("a")).toBeNull();
+ const link=rows[2].querySelector("th a.hub-role-row-open.hub-mb-allowed")!;expect(link.getAttribute("href")).toBe("/ui/hub/admin?view=allowed-list");expect(text(link)).toBe(lang==="en"?"Open the allowed list":"開啟允許清單");
  await tick(headBox(p),true);expect(rows.map(tr=>tr.querySelector("input[type=checkbox]").checked)).toEqual([true,true,false]);expect(headBox(p).checked).toBe(true);
  fire(bar(p).querySelector(".btn.danger")!,"click");await settle(10);
  expect(client.rolePreview.mock.calls[0]![0].assignments.map((a:any)=>a.id)).toEqual(["a3","legacy:group:5555"]);
@@ -236,8 +241,18 @@ it.each(["en","zh-TW"] as const)("two scopes of one group: each box names its sc
  await tick(boxes(p)[2]);fire(bar(p).querySelector(".btn.danger")!,"click");await settle(10);
  expect(client.rolePreview.mock.calls[0]![0].assignments.map((a:any)=>a.id)).toEqual(["a1","a2","a3"]);
  const change=p.root.querySelector(".hub-role-review .hub-role-change")!;
- // The group by its name (Lumen #4877: never the DN in the sentence that confirms a removal), its path under it, then the scope.
+ // The group by its name (Lumen #4877: never the DN in the sentence that confirms a removal). Support Team is one group, so no
+ // path; the two Sales North scopes share a name, so the scope carries its path, right under it (the leader #4877).
  expect(text(change.querySelector("h3"))).toBe(lang==="en"?"You are removing Manager from Support Team.":"你要移除 Support Team 的「主管」。");
- expect(text(change)).toContain("OU=Groups,DC=corp,DC=example");expect(text(change.querySelector("h3"))).not.toContain("CN=");
+ expect(change.querySelector("h3 .hub-mb-path")).toBeNull();expect(text(change)).not.toContain("CN=");
  expect(text(change.querySelector(".hub-role-gone-scope"))).toBe(lang==="en"?"Applies to: Sales, North OU=EMEA,DC=corp,DC=example":"適用範圍：Sales, North OU=EMEA,DC=corp,DC=example");
+ expect(text(change.querySelector(".hub-role-gone-name .hub-mb-path"))).toBe("OU=EMEA,DC=corp,DC=example");
+});
+// The leader (#4877): a review line for names nobody shares carries no path, and the scope reads at one weight either way.
+it.each(["en","zh-TW"] as const)("the review: no path where a name is unique; Whole Hub and a group scope at the same weight (%s)",async lang=>{
+ const {p}=await mountWriting(lang),l=L[lang];await open(p,l.manager);
+ await tick(headBox(p),true);fire(bar(p).querySelector(".btn.danger")!,"click");await settle(10);
+ const changes=[...p.root.querySelectorAll(".hub-role-review .hub-role-change")] as any[];expect(changes).toHaveLength(2);
+ expect(p.root.querySelectorAll(".hub-role-review .hub-mb-path")).toHaveLength(0);
+ expect(changes.map(c=>text(c.querySelector(".hub-role-gone-name strong")))).toEqual(lang==="en"?["Whole Hub","Sales, North"]:["整個 Hub","Sales, North"]);
 });

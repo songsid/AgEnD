@@ -137,9 +137,9 @@
 /* The leader (#4863): a role opened under "Who can do what" and its sub-tabs, halfway down the page, with four tab rows
    stacked. While a role's page is open, Permissions' summary steps aside (the back link brings it back). */
 .hub-perm-top:has(+ .hub-admin-col .hub-role-detail) { display:none; }
-.hub-perm-top:has(+ .hub-admin-col .hub-role-review) { display:none; }
-.hub-role-review { scroll-margin-top:var(--s-4); }
-.hub-role-review h2:focus { outline:none; }
+.hub-perm-top:has(+ .hub-admin-col .hub-role-page-review) { display:none; }
+.hub-role-page-review { scroll-margin-top:var(--s-4); }
+.hub-role-page-review h2:focus { outline:none; }
 .hub-role-back { margin-bottom:var(--s-2); }
 .hub-role-detail { scroll-margin-top:var(--s-4); }
 .hub-roles .hub-role-titlebar { margin:0 0 var(--s-2); align-items:flex-start; }
@@ -175,10 +175,11 @@
 .hub-mb-hit input:checked::after { content:""; width:4px; height:8px; margin-top:-2px; border:solid var(--on-accent); border-width:0 2px 2px 0; transform:rotate(45deg); }
 .hub-mb-hit input:indeterminate::after { content:""; width:8px; height:2px; background:var(--on-accent); }
 .hub-mb-hit input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-.hub-mb-hit input:disabled { opacity:.5; }
+/* The leader (#4877): a box nobody here can tick reads as disabled: a grey fill and a light border, not a dimmed live box. */
+.hub-mb-hit input:disabled { background:var(--surface-2); border-color:var(--border); }
 @media (pointer: coarse) { .hub-mb-hit { min-width:var(--tap); min-height:var(--tap); } }
-/* The nested group's way to the allowed list is a link inside its note: on touch it gets the full tap height too. */
-@media (pointer: coarse) { .hub-mb-table th .note a { display:inline-flex; align-items:center; min-height:var(--tap); } }
+/* The nested group's way to the allowed list: the page's text link (accent, a full tap height), on its own line under the note. */
+.hub-mb-table th .hub-mb-allowed { align-self:flex-start; font-size:var(--fs-sm); }
 /* The bar: Add while nothing is ticked; the selection's count and actions while anything is. Select all lives here on a phone only. */
 .hub-role-members-bar { align-items:center; flex-wrap:wrap; }
 .hub-mb-all { display:none; }
@@ -190,6 +191,9 @@
 .hub-mb-path { display:block; margin-top:var(--s-1); font-size:var(--fs-xs); overflow-wrap:anywhere; }
 /* The leader (#4870): in the panel a group's path belongs to its chip, tight under it, and is no larger than the chip's label. */
 .hub-role-panel .hub-mb-path { font-size:var(--fs-2xs); }
+/* The review (#4877): a shared name's path sits right under that name, the subject's inside the heading, the scope's under the scope. */
+.hub-role-change h3 .hub-mb-path { font-weight:normal; }
+.hub-role-gone-name { display:inline-block; vertical-align:top; }
 /* A phone: each member is one block, the name first, then each fact under its column's name. */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
  .hub-mb-table, .hub-mb-table tbody, .hub-mb-table tr, .hub-mb-table :is(th,td) { display:block; }
