@@ -230,7 +230,7 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     expect(group.querySelector(".shared-agent-admin-only").textContent).toBe("Only a Hub administrator can extend an AD group's access. You can remove it.");
     fire(linus.querySelector(".shared-agent-extend-toggle"), "click"); await settle(5);
     expect([...linus.querySelectorAll(".shared-agent-extend .seg-item")].map((b: any) => b.disabled)).toEqual([true, true, true, true]);
-    expect(linus.querySelector(".shared-agent-extend .note").textContent).toBe("This already lasts longer than 90 days.");
+    expect(linus.querySelector(".shared-agent-extend .note").textContent).toBe("This already ends more than 90 days from now, so it can't be extended.");
     expect(linus.querySelector(".shared-agent-extend .shared-agent-add")).toBeNull();
     fire(ada.querySelector(".shared-agent-extend-toggle"), "click"); await settle(5);
     expect(ada.querySelector(".shared-agent-extend-toggle").getAttribute("aria-label")).toBe("Extend Ada Lovelace's access");
@@ -357,7 +357,7 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     expect([...detail().querySelectorAll(".shared-agent-extend-toggle")].every((b: any) => b.disabled)).toBe(true);
   });
 
-  it("an answer lost on the way sends the exact same item again (operation id, revision); a change refused before it ran is built again (Prism #4894)", async () => {
+  it("an answer lost on the way sends the exact same item again (operation id, revision); a refused resend leaves it unconfirmed, never rebuilt (Prism #4894 r2)", async () => {
     let revision = 4;
     const answers: any[] = [{ ok: false, error: "uncertain" }, { ok: false, error: "conflict" }];
     const o = owner({ ownerDetail: vi.fn(async () => ({ ok: true, value: { exposure: summary(E1), intro: null, grants: [grant(G1, PERSON, { revision, expiresAt: Date.now() + 10 * DAY })] } })),
@@ -376,12 +376,102 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     const [first, second] = o.ownerApply.mock.calls.map((c: any) => c[0][0]);
     expect(second).toEqual(first);
     expect(first.input.revision).toBe(4);
-    // `conflict` is a refusal before anything was held: the next Apply is built from the list as it is now.
+    // The resend's `conflict` says nothing of the first send, which may have run (revision 5 may be its own extend): the
+    // item stays as sent, says it isn't confirmed, and the next Apply sends it exactly as before again.
+    expect(detail().querySelector(".shared-agent-picked .shared-agent-unconfirmed").textContent).toBe("Not confirmed yet. Apply sends it again exactly as before, so it can't run twice.");
     fire(button("Apply"), "click");
-    await until(() => o.ownerApply.mock.calls.length === 3);
-    const third = o.ownerApply.mock.calls[2]![0][0];
-    expect(third.operationId).not.toBe(first.operationId);
-    expect(third.input.revision).toBe(5);
+    await until(() => o.ownerApply.mock.calls.length === 3 && !detail().querySelector(".shared-agent-pending"));
+    expect(o.ownerApply.mock.calls[2]![0][0]).toEqual(first);
+  });
+
+  it("a first send refused before anything was held is built again; an unconfirmed item can't be replaced by a new pick (Prism #4894 r2)", async () => {
+    const answers: any[] = [{ ok: false, error: "conflict" }, { ok: false, error: "uncertain" }];
+    const o = owner({ ownerDetail: vi.fn(async () => ({ ok: true, value: { exposure: summary(E1), intro: null, grants: [grant(G1, PERSON, { revision: 4, expiresAt: Date.now() + 10 * DAY })] } })),
+      ownerApply: vi.fn(async () => answers.shift() ?? { ok: false, error: "uncertain" }) });
+    const { detail, button, until } = await rig(o);
+    const ada = () => detail().querySelector(".shared-agent-grant");
+    fire(ada().querySelector(".shared-agent-extend-toggle"), "click"); await settle(5);
+    fire(button("Add", ada().querySelector(".shared-agent-extend")), "click"); await settle(5);
+    fire(button("Apply"), "click");
+    await until(() => detail().querySelector(".shared-agent-pending .err")?.textContent.startsWith("This changed elsewhere") && !button("Apply").disabled);
+    expect(detail().querySelector(".shared-agent-unconfirmed")).toBeNull();
+    fire(button("Apply"), "click");
+    await until(() => detail().querySelector(".shared-agent-unconfirmed") && !button("Apply").disabled);
+    const [first, second] = o.ownerApply.mock.calls.map((c: any) => c[0][0]);
+    expect(second.operationId).not.toBe(first.operationId);
+    // Picking another duration for that grant doesn't replace the unconfirmed one.
+    if (!ada().querySelector(".shared-agent-extend")) { fire(ada().querySelector(".shared-agent-extend-toggle"), "click"); await settle(5); }
+    const chips = [...ada().querySelectorAll(".shared-agent-extend .seg-item")] as any[];
+    fire(chips.find(c => !c.disabled && c.getAttribute("aria-pressed") !== "true"), "click"); await settle(5);
+    expect(button("Add", ada().querySelector(".shared-agent-extend")).disabled).toBe(true);
+  });
+
+  it("past the Hub's replay window an unconfirmed item isn't sent again: it says to check the list, and Apply sends only the rest (Prism #4894 r2)", async () => {
+    const o = owner({ ownerApply: vi.fn(async (items: any[]) => o.ownerApply.mock.calls.length <= 2 ? { ok: false, error: "uncertain" }
+      : { ok: true, partial: false, items: items.map(i => ({ operationId: i.operationId, kind: i.kind, ok: true, value: {} })) }) });
+    const { detail, button, until, search } = await rig(o);
+    fire(button("Allow someone to ask…"), "click"); await settle(5);
+    await search(null, "lin");
+    fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
+    fire(button("Apply"), "click");
+    await until(() => detail().querySelector(".shared-agent-unconfirmed") && !button("Apply").disabled);
+    const owner2 = await import("/ui/js/settings-hub-owner.js") as any;
+    const now = Date.now(), spy = vi.spyOn(Date, "now").mockReturnValue(now + owner2.OWNER_RESEND_MS - 60 * 60_000);
+    try {
+      // A resend an hour inside the window goes, exactly as sent; the window still counts from the first send.
+      fire(button("Apply"), "click");
+      await until(() => o.ownerApply.mock.calls.length === 2 && detail().querySelector(".shared-agent-unconfirmed") && !button("Apply").disabled);
+      expect(o.ownerApply.mock.calls[1]![0]).toEqual(o.ownerApply.mock.calls[0]![0]);
+      spy.mockReturnValue(now + owner2.OWNER_RESEND_MS + 1000);
+      await search("Teams", "plat");
+      fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);   // redrawn under the later clock
+      expect(detail().querySelector(".shared-agent-unconfirmed").textContent).toMatch(/^Not confirmed, and too long ago to send again safely\./);
+      fire(button("Apply"), "click");
+      await until(() => o.ownerApply.mock.calls.length === 3);
+      expect(o.ownerApply.mock.calls[2]![0].map((i: any) => i.input.subject.kind)).toEqual(["team"]);
+      await until(() => [...detail().querySelectorAll(".shared-agent-picked .shared-agent-name")].length === 1 && button("Apply").disabled);
+    } finally { spy.mockRestore(); }
+  });
+
+  it("an Apply that broke on the way leaves what it sent unconfirmed (Prism #4894 r2)", async () => {
+    const o = owner({ ownerApply: vi.fn(async () => { throw new Error("gone"); }) });
+    const { detail, button, until, search } = await rig(o);
+    fire(button("Allow someone to ask…"), "click"); await settle(5);
+    await search(null, "lin");
+    fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
+    fire(button("Apply"), "click");
+    await until(() => detail().querySelector(".shared-agent-unconfirmed") && !button("Apply").disabled);
+    expect(detail().querySelector(".shared-agent-pending .err").textContent).toBe("Showing the Hub's latest state. Check that your change is in it.");
+    expect(detail().querySelector(".shared-agent-unconfirmed")).not.toBeNull();
+    fire(button("Apply"), "click");
+    await until(() => o.ownerApply.mock.calls.length === 2);
+    expect(o.ownerApply.mock.calls[1]![0]).toEqual(o.ownerApply.mock.calls[0]![0]);
+  });
+
+  it("an Apply in flight outlives a fold: the reopened row can't start a second one, shows where to confirm, and shows how it ended (Prism #4894 r2)", async () => {
+    let release: (v: any) => void = () => {}, settled = false;
+    const o = owner({ ownerDetail: vi.fn(async () => ({ ok: true, value: { exposure: summary(E1), intro: null, grants: settled ? [grant(G1, PERSON)] : [grant(G1, PERSON), grant(G2, GROUP)] } })),
+      ownerApply: vi.fn((items: any[], opts: any) => { opts.onPending("pc-1"); return new Promise(res => { release = () => res({ ok: true, partial: false, items: items.map(i => ({ operationId: i.operationId, kind: i.kind, ok: true, value: {} })) }); }); }) });
+    const { pg, detail, button, until, search } = await rig(o);
+    fire(button("Allow someone to ask…"), "click"); await settle(5);
+    await search(null, "lin");
+    fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
+    const atlas = () => [...pg.root.querySelectorAll(".hub-exposure")].find((li: any) => li.textContent.includes("Atlas")) as any;
+    fire(button("Apply"), "click");
+    await until(() => o.ownerApply.mock.calls.length === 1);
+    fire(atlas().querySelector(".shared-agent-toggle"), "click"); await settle(10);
+    expect(atlas().querySelector(".shared-agent-row-pending").textContent).toBe("1 change waiting to apply");
+    fire(atlas().querySelector(".shared-agent-toggle"), "click");
+    await until(() => atlas().querySelector(".shared-agent-confirm-place"));
+    expect([...atlas().querySelectorAll("button")].find((b: any) => b.textContent === "Apply").disabled).toBe(true);
+    fire([...atlas().querySelectorAll("button")].find((b: any) => b.textContent === "Apply"), "click"); await settle(5);
+    expect(o.ownerApply).toHaveBeenCalledTimes(1);
+    expect(atlas().querySelectorAll(".shared-agent-grant")).toHaveLength(2);
+    settled = true; release(null);
+    // The reopened row takes the settled Apply's own read of the list.
+    await until(() => !atlas().querySelector(".shared-agent-pending") && atlas().querySelectorAll(".shared-agent-grant").length === 1);
+    expect(atlas().querySelectorAll(".shared-agent-grant")).toHaveLength(1);
+    expect(atlas().querySelector(".shared-agent-row-pending")).toBeNull();
   });
 
   it("a confirmation that ended part-way keeps each item's outcome: applied ones leave, one not sent stays with a new id (Prism #4894)", async () => {

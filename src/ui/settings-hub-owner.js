@@ -114,10 +114,32 @@ function pickOf(kind, row, { groupRealm, nested }) {
 const searchLine = (r) => r?.ok !== true ? readError(r?.error) : r.value.ok === false ? ow(r.value.reason === "limited" ? "searchLimited" : "unreachable")
   : r.value.resolved === null ? ow("searchOff") : null;
 
-// F (Lumen #4894): the pending change outlives the open row while the page is open; one list per client and exposure.
+// F (Lumen #4894), Prism #4894 r2: the pending change, the Apply in flight and its outcome outlive the open row while the
+// page is open. One entry per client and exposure; every mount of that row (and its folded line) follows it.
 const kept = new WeakMap();
-const keptMap = (client) => { let m = kept.get(client); if (!m) kept.set(client, m = new Map()); return m; };
-const keptFor = (client, id) => keptMap(client).get(id) ?? [];
+function ownerEntry(client, id) {
+  let m = kept.get(client); if (!m) kept.set(client, m = new Map());
+  let e = m.get(id); if (!e) m.set(id, e = { items: [], applying: null, notice: null, snapshot: null, fresh: 0, subs: new Set() });
+  return e;
+}
+const setEntry = (e, patch) => { Object.assign(e, typeof patch === "function" ? patch(e) : patch); for (const f of [...e.subs]) f(); };
+function useOwnerEntry(client, id) {
+  const e = ownerEntry(client, id), [, tick] = useState(0);
+  useEffect(() => { const f = () => tick(n => n + 1); e.subs.add(f); return () => { e.subs.delete(f); }; }, [e]);
+  return e;
+}
+/** A folded row that still holds a pending change says so (Lumen #4894 F). */
+export function OwnerRowPending({ client, exposureId }) {
+  const n = useOwnerEntry(client, exposureId).items.length;
+  return n ? html`<small class="shared-agent-row-pending">${n === 1 ? ow("pendingWaitingOne") : ow("pendingWaiting", n)}</small>` : null;
+}
+// The Hub replays an operation id's recorded result for 24 hours from when it ran (OWNER_REPLAY_MS, owner-manage-model.ts),
+// never earlier than its first send from here. An exact resend is safe only well inside that: up to 23 hours after the
+// first send, which leaves the held change's confirmation (at most 5 minutes) and clock steps room. After that the item
+// is not sent again; the person checks the list and removes it (Prism #4894 r2).
+export const OWNER_RESEND_MS = 23 * 60 * 60_000;
+const resendable = (p, at = Date.now()) => !p.uncertain || at - p.sentAt < OWNER_RESEND_MS;
+const rebuilt = (p) => ({ ...p, sent: undefined, sentAt: undefined, uncertain: false, operationId: operationId() });
 
 /** Allow someone to ask: kind tabs, how long, a search (people also a pasted list), Add, and Done. */
 function OwnerAddForm({ client, exposure, canGrantGroups, groupRealm, pending, onAdd, onDone, disabled }) {
@@ -198,7 +220,7 @@ function OwnerExtend({ grant, canGrantGroups, pending, onAdd, disabled }) {
     <div class="seg-inline shared-agent-days">${OWNER_DAYS.map(d => html`<button type="button" class=${`seg-item${days === d ? " active" : ""}`} aria-pressed=${days === d ? "true" : "false"}
       disabled=${disabled || !choices.includes(d)} onClick=${() => setDays(d)}>${daysText(d)}</button>`)}</div>
     <p class="note" role="status">${ok ? ow("extendNote", dayText(Date.now() + days * DAY)) : ow("notLonger")}</p>
-    ${ok ? html`<button type="button" class="btn btn-sm shared-agent-add" disabled=${disabled || pending.some(p => p.key === key && p.days === days)} onClick=${() => onAdd(days)}>${ow("add")}</button>` : null}
+    ${ok ? html`<button type="button" class="btn btn-sm shared-agent-add" disabled=${disabled || pending.some(p => p.key === key && (p.days === days || p.uncertain))} onClick=${() => onAdd(days)}>${ow("add")}</button>` : null}
   </div>`;
 }
 
@@ -210,36 +232,112 @@ function confirmHere(id) {
 // A held change that ended with nothing run (turned down, withdrawn, expired before it ran, stale before it ran).
 const NOT_RUN = new Set(["rejected", "withdrawn", "expired", "settings_changed", "request_no_longer_current"]);
 
+/** One row's sections as the Hub has them now. */
+function readOwnerDetail(client, id) {
+  return Promise.all([client.ownerDetail(id), client.ownerActivity(id), client.ownerRooms(id)]).then(([detail, activity, rooms]) => {
+    if (!detail || detail.ok !== true) return { error: detail?.error || "unavailable" };
+    return { exposure: detail.value.exposure, grants: detail.value.grants, grantsCursor: detail.value.cursor ?? null, intro: detail.value.intro,
+      activity: activity?.ok === true ? activity.value.activity : null, activityError: activity?.ok === true ? null : activity?.error || "unavailable",
+      rooms: rooms?.ok === true ? rooms.value.rooms : null, roomsCursor: rooms?.ok === true ? rooms.value.cursor ?? null : null,
+      roomsError: rooms?.ok === true ? null : rooms?.error || "unavailable" };
+  }, () => ({ error: "unavailable" }));
+}
+
+// A group with nested members, or one replacing a grant that had them, carries the Hub's preview of who it changes
+// (catalog.ts), which binds every grant on the agent: one such group per Apply, first in it (Prism #4894).
+function previewedBy(grants) {
+  const nestedBefore = (p) => grants.some(g => g.subject.kind === "group" && g.subject.includeNested && !g.expired && g.subject.group.objectId === p.subject.group.objectId);
+  return (p) => p.kind === "grant" && p.subject.kind === "group" && (p.sent ? !!p.sent.input.previewDigest : !!p.subject.includeNested || nestedBefore(p));
+}
+
+/** Apply the row's pending change. It runs on the entry, not the mount: folding the row mid-way neither stops it nor
+ * lets a reopened row start a second one, and the reopened row shows how it ended (Prism #4894 r2). */
+async function applyOwner(client, id, { exposure, grants, onChanged }) {
+  const e = ownerEntry(client, id), at = Date.now();
+  if (e.applying || !exposure) return;
+  const previewed = previewedBy(grants), ready = e.items.filter(p => resendable(p, at));
+  if (!ready.length) return;
+  const batch = [...ready.filter(previewed).slice(0, 1), ...ready.filter(p => !previewed(p))];
+  const update = (fn) => setEntry(e, s => ({ items: fn(s.items) }));
+  setEntry(e, { applying: {}, notice: null });
+  let built = null;
+  try {
+    // Each item as sent. One sent before whose outcome is unknown goes again exactly as it was (its operation id, input
+    // and digest), so the Hub replays it instead of running it again (Prism #4894).
+    built = new Map();
+    for (const p of batch) {
+      if (p.sent) { built.set(p.key, p.sent); continue; }
+      if (p.kind === "extend") { built.set(p.key, { kind: "extend", operationId: p.operationId, input: { grantId: p.grantId, revision: p.revision, days: p.days }, exposureId: exposure.id }); continue; }
+      const input = { exposureId: exposure.id, exposureRevision: exposure.revision, subject: p.subject, days: p.days, ...(p.login ? { login: p.login } : {}) };
+      if (previewed(p)) {
+        const preview = await client.ownerGrantPreview(exposure.id, { exposureId: exposure.id, exposureRevision: exposure.revision, subject: p.subject, days: p.days });
+        if (preview?.ok !== true || typeof preview.value?.digest !== "string") { setEntry(e, { notice: { error: true, text: readError(preview?.error) } }); built = null; return; }
+        input.previewDigest = preview.value.digest;
+      }
+      built.set(p.key, { kind: "grant", operationId: p.operationId, input, ...(p.label ? { label: p.label } : {}) });
+    }
+    // Kept as sent before it goes, with when it first went (the resend bound).
+    update(list => list.map(p => built.has(p.key) ? { ...p, sent: built.get(p.key), sentAt: p.sentAt ?? at } : p));
+    const r = await client.ownerApply([...built.values()], { label: ow("apply"), onPending: (pid) => setEntry(e, { applying: { id: pid } }) });
+    // Each item by what is known of it. Applied leaves. The Hub's own answer for its operation id that it failed: built
+    // again with a new id. Nothing known of that id: sent for the first time and refused before anything was held, it is
+    // built again; otherwise it may have run, so it stays as sent, unconfirmed, until the Hub answers for that id or the
+    // person removes it. A later refusal of a resend says nothing of the first send (Prism #4894 r2).
+    const receipts = Array.isArray(r?.items) ? new Map(r.items.map(i => [i.operationId, i])) : null;
+    const notRun = !receipts && r?.ok !== true && r?.error !== "uncertain" && (r?.error !== "not-applied" || NOT_RUN.has(r?.reason) || r?.state === "rejected");
+    update(list => list.flatMap(p => {
+      const sent = built.get(p.key); if (!sent || p.sent !== sent) return [p];
+      const o = receipts ? receipts.get(sent.operationId) : undefined;
+      if (o?.ok) return [];
+      if (o !== undefined && o.error !== "uncertain") return [rebuilt(p)];
+      if (!p.uncertain && !receipts && notRun) return [rebuilt(p)];
+      return [{ ...p, uncertain: true }];
+    }));
+    const notice = receipts && (r.items.some(i => !i.ok) || r?.ok !== true) ? { error: true, text: ow("partial") }
+      : r?.ok === true ? null
+      : r?.error === "conflict" || r?.detail === "conflict" ? { error: true, text: ow("changedElsewhere") }
+      : r?.error === "uncertain" || (r?.error === "not-applied" && !notRun) ? { error: true, text: ow("notConfirmed") }
+      : r?.error === "not-applied" ? null   // turned down, withdrawn or expired: its card said so
+      : { error: true, text: readError(r?.detail ?? r?.error) };
+    setEntry(e, { notice });
+    // The Hub's list as it is now, for every mount of the row; an extend not yet sent takes its grant's fresh revision
+    // (a grant gone leaves it).
+    const fresh = await readOwnerDetail(client, id);
+    setEntry(e, s => ({ snapshot: fresh, fresh: s.fresh + 1, items: fresh.error ? s.items : s.items.flatMap(p => {
+      if (p.kind !== "extend" || p.sent) return [p];
+      const g = fresh.grants.find(x => x.id === p.grantId);
+      return !g ? (fresh.grantsCursor ? [p] : []) : g.revision === p.revision ? [p] : [{ ...p, revision: g.revision, operationId: operationId() }];
+    }) }));
+    onChanged?.();
+  } catch {
+    if (built) update(list => list.map(p => p.sent && built.get(p.key) === p.sent ? { ...p, uncertain: true } : p));
+    setEntry(e, { notice: { error: true, text: ow("notConfirmed") } });
+  } finally { setEntry(e, { applying: null }); }
+}
+
 /** One open row's sections, read when it opens. Keyed by the exposure and its revision: another row or a new revision of
  * the same exposure is another mount, whose unmount retires the old reads and Show more cursors (Prism #4871 r2). S-324:
  * the add form, Extend and the pending change; `onChanged` reads the owner view again after an Apply. */
 export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, groupRealm = null, onChanged }) {
   const [state, setState] = useState({ loading: true });
   const [more, setMore] = useState(null);
-  const [pending, setPendingView] = useState(() => keptFor(client, exposureId));
+  const e = useOwnerEntry(client, exposureId), pending = e.items, applying = e.applying, notice = e.notice;
   const [adding, setAdding] = useState(false), [extending, setExtending] = useState(null);
-  const [applying, setApplying] = useState(null), [notice, setNotice] = useState(null);
-  const live = useRef(true), loads = useRef(0), running = useRef(false);
+  const live = useRef(true), loads = useRef(0), seen = useRef(e.fresh);
   const writes = typeof client.ownerApply === "function" && typeof client.ownerSearch === "function";
-  // The kept list is the truth: an Apply that settles after the row folded still updates it (Prism #4894).
-  const update = (fn) => { const next = fn(keptFor(client, exposureId)); keptMap(client).set(exposureId, next); if (live.current) setPendingView(next); };
+  const update = (fn) => setEntry(e, s => ({ items: fn(s.items) }));
+  const setNotice = (n) => setEntry(e, { notice: n });
   const load = () => {
     const n = ++loads.current;
-    return Promise.all([client.ownerDetail(exposureId), client.ownerActivity(exposureId), client.ownerRooms(exposureId)]).then(([detail, activity, rooms]) => {
-      if (!live.current || n !== loads.current) return null;
-      if (!detail || detail.ok !== true) { setState({ error: detail?.error || "unavailable" }); return null; }
-      setState({ exposure: detail.value.exposure, grants: detail.value.grants, grantsCursor: detail.value.cursor ?? null, intro: detail.value.intro,
-        activity: activity?.ok === true ? activity.value.activity : null, activityError: activity?.ok === true ? null : activity?.error || "unavailable",
-        rooms: rooms?.ok === true ? rooms.value.rooms : null, roomsCursor: rooms?.ok === true ? rooms.value.cursor ?? null : null,
-        roomsError: rooms?.ok === true ? null : rooms?.error || "unavailable" });
-      return detail.value;
-    }, () => { if (live.current && n === loads.current) setState({ error: "unavailable" }); return null; });
+    return readOwnerDetail(client, exposureId).then(s => { if (live.current && n === loads.current) setState(s); });
   };
   useEffect(() => {
     live.current = true;
     load();
     return () => { live.current = false; };
   }, [exposureId]);
+  // An Apply settled, from this mount or an earlier one of the row: its read is the list now.
+  useEffect(() => { if (e.fresh !== seen.current && e.snapshot) { seen.current = e.fresh; loads.current++; setState(e.snapshot); } });
   // Show more: the next page below the rows already shown; one at a time per list.
   const next = async (list) => {
     if (more) return;
@@ -254,13 +352,15 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
   };
   // A pick joins the pending change (the same subject again takes the newer duration); an extend replaces that grant's.
   // The change holds at most OWNER_PENDING_MAX items (Prism #4894 P3): what doesn't fit is not added, and the page says so.
+  // An unconfirmed item is never replaced by a pick: the person removes it first (Prism #4894 r2).
   const join = (items) => {
     let refused = [];
     update(list => {
       let next = list;
       for (const item of items) {
-        const replacing = next.some(p => p.key === item.key);
-        if (!replacing && next.length >= OWNER_PENDING_MAX) { refused.push(item); continue; }
+        const before = next.find(p => p.key === item.key);
+        if (before?.uncertain) continue;
+        if (!before && next.length >= OWNER_PENDING_MAX) { refused.push(item); continue; }
         next = [...next.filter(p => p.key !== item.key), { ...item, operationId: operationId() }];
       }
       return next;
@@ -273,65 +373,9 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
     return refused.length ? { notAdded: refused.map(r => ({ id: r.key.slice(2), reason: ow("tooMany", OWNER_PENDING_MAX) })) } : {};
   };
   const addExtend = (g, days) => { setExtending(null); join([{ key: `x:${g.id}`, kind: "extend", grantId: g.id, revision: g.revision, name: g.subject.name, days }]); };
-  // A group with nested members, or one replacing a grant that had them, carries the Hub's preview of who it changes
-  // (catalog.ts), which binds every grant on the agent: one such group per Apply, first in it (Prism #4894).
-  const nestedBefore = (p) => (state.grants || []).some(g => g.subject.kind === "group" && g.subject.includeNested && !g.expired && g.subject.group.objectId === p.subject.group.objectId);
-  const previewed = (p) => p.kind === "grant" && p.subject.kind === "group" && (p.sent ? !!p.sent.input.previewDigest : !!p.subject.includeNested || nestedBefore(p));
-  const waiting = pending.filter(previewed).slice(1);
-  const apply = async () => {
-    // One Apply at a time, also for a second press before the page has redrawn its buttons as off.
-    if (running.current || applying || !pending.length || !state.exposure) return;
-    running.current = true;
-    const exposure = state.exposure;
-    const batch = [...pending.filter(previewed).slice(0, 1), ...pending.filter(p => !previewed(p))];
-    setApplying({}); setNotice(null);
-    let built = null;
-    try {
-      // Each item as sent. One sent before whose outcome is unknown goes again exactly as it was (its operation id, input
-      // and digest), so the Hub replays it instead of running it again (Prism #4894).
-      built = new Map();
-      for (const p of batch) {
-        if (p.sent) { built.set(p.key, p.sent); continue; }
-        if (p.kind === "extend") { built.set(p.key, { kind: "extend", operationId: p.operationId, input: { grantId: p.grantId, revision: p.revision, days: p.days }, exposureId: exposure.id }); continue; }
-        const input = { exposureId: exposure.id, exposureRevision: exposure.revision, subject: p.subject, days: p.days, ...(p.login ? { login: p.login } : {}) };
-        if (previewed(p)) {
-          const preview = await client.ownerGrantPreview(exposure.id, { exposureId: exposure.id, exposureRevision: exposure.revision, subject: p.subject, days: p.days });
-          if (preview?.ok !== true || typeof preview.value?.digest !== "string") { if (live.current) setNotice({ error: true, text: readError(preview?.error) }); built = null; return; }
-          input.previewDigest = preview.value.digest;
-        }
-        built.set(p.key, { kind: "grant", operationId: p.operationId, input, ...(p.label ? { label: p.label } : {}) });
-      }
-      // Kept as sent before it goes, so a row folded or a page reload mid-way still retries the same payload.
-      update(list => list.map(p => built.has(p.key) ? { ...p, sent: built.get(p.key) } : p));
-      const r = await client.ownerApply([...built.values()], { label: ow("apply"), onPending: (id) => { if (live.current) setApplying({ id }); } });
-      // Each item by what is known of it: applied leaves; unknown (lost answer) keeps its exact payload; not run gets a
-      // new operation id and is built again from the list as it is now.
-      const receipts = Array.isArray(r?.items) ? new Map(r.items.map(i => [i.operationId, i])) : null;
-      const notRun = !receipts && r?.ok !== true && r?.error !== "uncertain" && (r?.error !== "not-applied" || NOT_RUN.has(r?.reason) || r?.state === "rejected");
-      update(list => list.flatMap(p => {
-        const sent = built.get(p.key); if (!sent || p.sent !== sent) return [p];
-        const o = receipts ? receipts.get(sent.operationId) : undefined;
-        if (o?.ok) return [];
-        const again = receipts ? o !== undefined && o.error !== "uncertain" : notRun;
-        return again ? [{ ...p, sent: undefined, operationId: operationId() }] : [p];
-      }));
-      if (live.current) {
-        if (receipts && r.items.some(i => !i.ok)) setNotice({ error: true, text: ow("partial") });
-        else if (receipts && r?.ok !== true) setNotice({ error: true, text: ow("partial") });
-        else if (r?.ok === true) setNotice(null);
-        else if (r?.error === "conflict" || r?.detail === "conflict") setNotice({ error: true, text: ow("changedElsewhere") });
-        else if (r?.error === "uncertain" || (r?.error === "not-applied" && !notRun)) setNotice({ error: true, text: ow("notConfirmed") });
-        else if (r?.error === "not-applied") setNotice(null);   // turned down, withdrawn or expired: its card said so
-        else setNotice({ error: true, text: readError(r?.detail ?? r?.error) });
-      }
-      // The Hub's list as it is now; an extend not yet sent takes its grant's fresh revision (a grant gone leaves it).
-      const fresh = await load();
-      if (fresh) update(list => list.flatMap(p => { if (p.kind !== "extend" || p.sent) return [p]; const g = fresh.grants.find(x => x.id === p.grantId);
-        return !g ? (fresh.cursor ? [p] : []) : g.revision === p.revision ? [p] : [{ ...p, revision: g.revision, operationId: operationId() }]; }));
-      onChanged?.();
-    } catch { if (live.current) setNotice({ error: true, text: ow("notConfirmed") }); }
-    finally { running.current = false; if (live.current) setApplying(null); }
-  };
+  const previewed = previewedBy(state.grants || []), ready = pending.filter(p => resendable(p));
+  const waiting = ready.filter(previewed).slice(1);
+  const apply = () => applyOwner(client, exposureId, { exposure: state.exposure, grants: state.grants || [], onChanged });
   if (state.loading) return html`<div class="shared-agent-detail" aria-busy="true"><p class="note">${ow("loading")}</p></div>`;
   if (state.error) return html`<div class="shared-agent-detail"><p class="s-info shared-agent-unreachable" role="status">${readError(state.error)}</p></div>`;
   // G (Lumen #4894): one failure line per open row, the shared info block at its top; while it shows, nothing is changed.
@@ -360,7 +404,8 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
         ${pending.length ? html`<h6>${ow("picked")}</h6>
         <ul class="shared-agent-list shared-agent-picked">${pending.map(p => html`<li key=${p.key}>
           <span class="shared-agent-grant-text"><span class="shared-agent-name">${p.kind === "extend" ? ow("extendFor", p.name) : p.name}</span>
-            ${p.detail ? html`<small class="shared-agent-meta">${p.detail}</small>` : null}<small class="shared-agent-when">${daysText(p.days)}</small></span>
+            ${p.detail ? html`<small class="shared-agent-meta">${p.detail}</small>` : null}<small class="shared-agent-when">${daysText(p.days)}</small>
+            ${p.uncertain ? html`<small class="shared-agent-unconfirmed">${ow(resendable(p) ? "uncertainItem" : "uncertainOld")}</small>` : null}</span>
           <button type="button" class="chip-btn" disabled=${applying !== null} aria-label=${ow("unpick", p.name)} onClick=${() => update(list => list.filter(x => x.key !== p.key))}>×</button>
         </li>`)}</ul>
         ${state.exposure ? pendingLines(pending, state.exposure.displayName).map((line, i) => html`<p key=${i} class="shared-agent-pending-line">${line}</p>`) : null}
@@ -368,7 +413,7 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
         ${notice ? html`<p class=${notice.error ? "err" : "note"} role=${notice.error ? "alert" : "status"}>${notice.text}</p>` : null}
         ${applying?.id ? html`<p class="note shared-agent-confirm-place" role="status">${confirmHere(applying.id)}</p>` : null}
         ${pending.length ? html`<div class="field-row shared-agent-pending-actions">
-          <button type="button" class="btn btn-primary btn-sm" disabled=${busy || !editable} onClick=${apply}>${ow("apply")}</button>
+          <button type="button" class="btn btn-primary btn-sm" disabled=${busy || !editable || !ready.length} onClick=${apply}>${ow("apply")}</button>
           <button type="button" class="btn btn-sm" disabled=${applying !== null} onClick=${() => { update(() => []); setNotice(null); }}>${ow("discard")}</button>
         </div>` : null}
       </div>` : null}

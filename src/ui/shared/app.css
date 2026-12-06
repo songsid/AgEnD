@@ -5415,6 +5415,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .shared-agent-pending .err, .shared-agent-pending .note { margin: 0; }
 .shared-agent-pending-actions { gap: var(--s-2); }
 .shared-agent-admin-only { margin: 0; }
+.shared-agent-row-pending { margin-left: auto; color: var(--accent); font-weight: 600; }
+.shared-agent-unconfirmed { display: block; color: var(--text-2); overflow-wrap: anywhere; }
 @media (max-width: 899px), (pointer: coarse) {
   .s-hub-connection :is(.shared-agent-toggle, .shared-agent-more, .shared-agent-allow, .shared-agent-done, .shared-agent-add, .shared-agent-extend-toggle, .shared-agent-pending-actions .btn, .shared-agent-search .btn, .seg-item) { min-height: var(--tap); }
   .s-hub-connection .shared-agent-picked .chip-btn { min-width: var(--tap); min-height: var(--tap); }
