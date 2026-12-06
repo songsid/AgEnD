@@ -1,0 +1,460 @@
+// M-4183 S-323 (design docs/design/hub-owner-management-in-fleet.md §6 "Layout"): the owner's view of this Fleet's shared
+// agents in Settings → Hub, read over owner-manage-v1 through the slice-2 routes. This slice reads only: the heading's
+// made-as line, each shared row's summary or state, and one open row's Who may ask, Recent questions, Intro and Rooms,
+// each long list with Show more. S-324 (slice 3b): Allow someone to ask (people, teams and AD groups; search and a pasted
+// list; 1/7/30/90 days) and Extend gather into one pending change with one Apply: a held Settings change (G2) that the
+// owner confirms, then the list read again. Pause, remove and the rest come in slice 3c.
+import { html, useEffect, useRef, useState } from "/assets/app-html.js";
+import { appStore } from "/assets/app-store.js";
+import { Icon } from "/assets/ui-icons.js";
+import { clockFormat, dateTimeText } from "/assets/clock-text.js";
+import { ow } from "./settings-hub-owner-strings.js";
+import { confirmChat, pendingView } from "./hub-confirm-place.js";
+import { PeoplePaste, pasteText } from "./hub-people-paste.js";
+
+/** The view pages the list follows at most (64 agents each): a Fleet shares far fewer, and the walk stays bounded. */
+export const OWNER_VIEW_PAGES = 8;
+
+/**
+ * The owner's view for the heading and the rows: { state: "absent" } (an older client or host: today's section),
+ * { state: "hub-too-old" }, { state: "ready", ownerName, canGrantGroups, summaries: Map<exposureId, summary> }, or
+ * { state: "error", error } (the Hub unreachable, the owner no longer eligible…). Pages are followed up to the bound; a
+ * view with pages left says `more: true`, and a shared row it doesn't list still opens its own detail (Prism #4871 r1).
+ */
+export async function readOwnerView(client) {
+  if (!client || client.ownerManageV1 !== true || typeof client.ownerView !== "function") return { state: "absent" };
+  const summaries = new Map();
+  let cursor, first = null;
+  for (let page = 0; page < OWNER_VIEW_PAGES; page++) {
+    const r = await client.ownerView(cursor);
+    // The route answers an older Hub as `state: "hub-too-old"`, or, when the Hub changed between the check and the read,
+    // as the refusal `hub_too_old` (settings-api.ts hubMemberOwnerRoute): both say the Hub is too old.
+    if (!r || r.ok !== true) return r?.error === "absent" ? { state: "absent" } : r?.error === "hub_too_old" ? { state: "hub-too-old" } : { state: "error", error: r?.error || "unavailable" };
+    if (r.state !== "ready") return { state: r.state === "hub-too-old" ? "hub-too-old" : "error", error: "unavailable" };
+    first ??= { ...r.value, groupRealm: r.groupRealm };
+    for (const s of r.value.exposures) summaries.set(s.id, s);
+    cursor = r.value.cursor;
+    if (!cursor) break;
+  }
+  // S-324: the realm a group grant names (the paired owner's, from this Fleet's own route; the Hub's group rows carry none).
+  return { state: "ready", ownerName: first.ownerName, canGrantGroups: first.canGrantGroups === true, groupRealm: typeof first.groupRealm === "string" && first.groupRealm ? first.groupRealm : null,
+    summaries, more: !!cursor };
+}
+
+/** The heading line for the view's state (null: none). */
+export function ownerHeadingLine(view) {
+  if (!view) return null;
+  if (view.state === "ready") return ow("madeAs", view.ownerName);
+  if (view.state === "hub-too-old") return ow("hubTooOld");
+  if (view.state === "error") return ow(view.error === "owner-ineligible" ? "ownerIneligible" : "unreachable");
+  return null;
+}
+
+/** A shared row's collapsed line from its summary: a state, nobody yet, or how many may ask. */
+export function ownerRowLine(summary) {
+  if (!summary) return null;
+  if (summary.state === "paused") return ow("paused");
+  if (summary.state === "frozen") return ow("stoppedOnHub");
+  if (summary.state !== "published") return null;
+  return summary.grantCount === 0 ? ow("nobodyYet") : ow("summary", summary.grantCount);
+}
+
+const KIND = { person: { icon: "user", key: "kindPerson" }, team: { icon: "team", key: "kindTeam" }, group: { icon: "org", key: "kindGroup" } };
+/** The shipped stage words (Hub "Recent questions"): answered; on its way; anything else not answered. */
+export function stageWord(stage) {
+  return stage === "answered" ? ow("stageAnswered") : ["queued", "delivered", "consumed"].includes(stage) ? ow("stageWaiting") : ow("stageNot");
+}
+// A date stays whole on a line (leader #4894): the formatted date's own spaces become no-break spaces; the templates are unchanged.
+const dayText = (ms) => clockFormat({ year: "numeric", month: "short", day: "numeric" }).format(new Date(ms)).replace(/ /g, "\u00a0");
+const readError = (error) => ow(error === "owner-ineligible" ? "ownerIneligible" : error === "hub_too_old" ? "hubTooOld" : "unreachable");
+
+/** S-324: the durations offered (as the Hub page's picker ships), 7 preselected. */
+export const OWNER_DAYS = [1, 7, 30, 90];
+/** The held change's bound (owner-manage.ts OWNER_CHANGES_MAX): the picker never gathers more. */
+export const OWNER_PENDING_MAX = 50;
+const DAY = 86_400_000;
+const daysText = (n) => n === 1 ? ow("dayOne") : ow("days", n);
+let ids = 0;
+/** A fresh operation id (G10): a UUID even where crypto.randomUUID is missing (a plain-http page). */
+export function operationId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") { try { return crypto.randomUUID(); } catch { /* below */ } }
+  const b = new Uint8Array(16); crypto.getRandomValues(b); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  const x = [...b].map(v => v.toString(16).padStart(2, "0")).join("");
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
+}
+/** "2 people, 1 team and 1 AD group" (zh-TW: 、 throughout). */
+function whoText(grants) {
+  const n = (k) => grants.filter(p => p.subject.kind === k).length;
+  const parts = [["person", "whoPersonOne", "whoPeople"], ["team", "whoTeamOne", "whoTeams"], ["group", "whoGroupOne", "whoGroups"]]
+    .filter(([k]) => n(k)).map(([k, one, many]) => n(k) === 1 ? ow(one) : ow(many, n(k)));
+  return parts.length < 2 ? parts.join("") : parts.slice(0, -1).join(ow("whoJoin")) + ow("whoLast") + parts.at(-1);
+}
+/** The pending change's sentences: one "Allow …" per duration, then the extends. */
+export function pendingLines(pending, agentName) {
+  const grants = pending.filter(p => p.kind === "grant"), extendCount = pending.length - grants.length;
+  const lines = [...new Set(grants.map(p => p.days))].sort((a, b) => a - b)
+    .map(d => ow("pendingAllow", whoText(grants.filter(p => p.days === d)), agentName, daysText(d)));
+  if (extendCount) lines.push(extendCount === 1 ? ow("pendingExtendOne") : ow("pendingExtend", extendCount));
+  return lines;
+}
+/** The durations an extend may take: those that end later than the grant does now. */
+export function extendChoices(expiresAt, at = Date.now()) { return OWNER_DAYS.filter(d => at + d * DAY > expiresAt); }
+/** The team-name hint the backend takes (≤ 64 UTF-16 units, owner-manage.ts `hint`): the name's start, whole characters.
+ * The Hub's team search matches by prefix, so it still finds this team by its id; the card shows the Hub's full name. */
+export function teamHint(name) {
+  let out = "";
+  for (const ch of String(name)) { if ((out + ch).length > 64) break; out += ch; }
+  return out;
+}
+// An AD group's place, as the Hub's roles pages show it (hub-role-forms.js groupPath/pathText): the DN after its CN (the
+// name is the line above), with a break allowed after each comma so a long path wraps inside its row (Lumen #4894).
+const groupPath = (dn) => /^(?:\\.|[^,])+,(.*)$/.exec(dn || "")?.[1] ?? "";
+const pathText = (path) => (String(path || "").match(/(?:\\.|[^,])+,?/g) || []).flatMap((part, i, all) => i < all.length - 1 ? [part, html`<wbr />`] : [part]);
+/** A search row as a pending grant: its subject as the Hub's grant takes it, and what the page shows for it. */
+function pickOf(kind, row, { groupRealm, nested }) {
+  if (kind === "person") return { key: `p:${row.person.realm}/${row.person.objectId}`, subject: { kind: "person", person: { realm: row.person.realm, objectId: row.person.objectId } }, login: row.login, name: row.displayName || row.login };
+  if (kind === "team") return { key: `t:${row.id}`, subject: { kind: "team", teamId: row.id }, label: teamHint(row.name), name: row.name };
+  return { key: `g:${row.objectId}`, subject: { kind: "group", group: { realm: groupRealm, objectId: row.objectId }, dn: row.dn, ...(nested ? { includeNested: true } : {}) }, name: row.cn || row.dn, detail: row.dn };
+}
+const searchLine = (r) => r?.ok !== true ? readError(r?.error) : r.value.ok === false ? ow(r.value.reason === "limited" ? "searchLimited" : "unreachable")
+  : r.value.resolved === null ? ow("searchOff") : null;
+
+// F (Lumen #4894), Prism #4894 r2: the pending change, the Apply in flight and its outcome outlive the open row while the
+// page is open. One entry per client and exposure; every mount of that row (and its folded line) follows it.
+const kept = new WeakMap();
+function ownerEntry(client, id) {
+  let m = kept.get(client); if (!m) kept.set(client, m = new Map());
+  let e = m.get(id); if (!e) m.set(id, e = { items: [], applying: null, notice: null, snapshot: null, fresh: 0, subs: new Set() });
+  return e;
+}
+const setEntry = (e, patch) => { Object.assign(e, typeof patch === "function" ? patch(e) : patch); for (const f of [...e.subs]) f(); };
+function useOwnerEntry(client, id) {
+  const e = ownerEntry(client, id), [, tick] = useState(0);
+  useEffect(() => { const f = () => tick(n => n + 1); e.subs.add(f); return () => { e.subs.delete(f); }; }, [e]);
+  return e;
+}
+/** A folded row that still holds a pending change says so (Lumen #4894 F). */
+export function OwnerRowPending({ client, exposureId }) {
+  const n = useOwnerEntry(client, exposureId).items.length;
+  return n ? html`<small class="shared-agent-row-pending">${n === 1 ? ow("pendingWaitingOne") : ow("pendingWaiting", n)}</small>` : null;
+}
+// The Hub replays an operation id's recorded result for 24 hours from when it ran (OWNER_REPLAY_MS, owner-manage-model.ts),
+// never earlier than its first send from here. An exact resend is safe only well inside that: up to 23 hours after the
+// first send, which leaves the held change's confirmation (at most 5 minutes) room. After that the item is not sent
+// again; the person checks the list and removes it (Prism #4894 r2).
+// The time since the first send is read on the wall clock and on the page's monotonic clock, which the kept entry shares
+// (both live as long as the page). A wall clock set back keeps the wall reading short, and a suspended machine can keep
+// the monotonic one short; so the two must agree within OWNER_CLOCK_AGREE_MS, or the time can't be established and the
+// item is not sent again (Prism #4894 r3).
+export const OWNER_RESEND_MS = 23 * 60 * 60_000;
+export const OWNER_CLOCK_AGREE_MS = 5 * 60_000;
+const clocks = () => ({ wall: Date.now(), mono: typeof globalThis.performance?.now === "function" ? globalThis.performance.now() : NaN });
+const resendable = (p, at = clocks()) => {
+  if (!p.uncertain) return true;
+  const wall = at.wall - p.sentAt?.wall, mono = at.mono - p.sentAt?.mono;
+  return Number.isFinite(wall) && Number.isFinite(mono) && Math.abs(wall - mono) <= OWNER_CLOCK_AGREE_MS && Math.max(wall, mono) < OWNER_RESEND_MS;
+};
+const rebuilt = (p) => ({ ...p, sent: undefined, sentAt: undefined, uncertain: false, operationId: operationId() });
+
+/** Allow someone to ask: kind tabs, how long, a search (people also a pasted list), Add, and Done. */
+function OwnerAddForm({ client, exposure, canGrantGroups, groupRealm, pending, onAdd, onDone, disabled }) {
+  const [kind, setKind] = useState("person"), [q, setQ] = useState(""), [found, setFound] = useState(null), [busy, setBusy] = useState(false);
+  const [days, setDays] = useState(7), [nested, setNested] = useState(false), [left, setLeft] = useState(0);
+  const live = useRef(true), seq = useRef(0), id = useRef(`ownerAdd${++ids}`).current;
+  useEffect(() => () => { live.current = false; }, []);
+  const ask = async (body) => {
+    const n = ++seq.current; setBusy(true);
+    try { const r = await client.ownerSearch(exposure.id, { exposureId: exposure.id, exposureRevision: exposure.revision, ...body }); return live.current && n === seq.current ? r : undefined; }
+    catch { return live.current && n === seq.current ? { ok: false, error: "unavailable" } : undefined; }
+    finally { if (live.current && n === seq.current) setBusy(false); }
+  };
+  const search = async (event) => {
+    event?.preventDefault?.();
+    const text = q.trim(); if (!text || busy) return;
+    const r = await ask({ kind, q: text }); if (r === undefined) return;
+    setFound({ kind, r });
+  };
+  // C (Lumen #4894): the Hub's own Paste a list — matched people ticked, one "Add N people"; the rest stay to check.
+  const resolve = async (entries) => {
+    let r; try { r = await client.ownerSearch(exposure.id, { exposureId: exposure.id, exposureRevision: exposure.revision, kind: "person", entries }); } catch { r = null; }
+    if (live.current) setLeft(r?.ok === true && r.value?.remaining ? r.value.remaining : 0);
+    if (r?.ok !== true) return { ok: false };
+    if (r.value.ok === false) return { ok: false, reason: r.value.reason };
+    return r.value.resolved === null ? { resolved: null } : { resolved: r.value.resolved };
+  };
+  const switchKind = (k) => { seq.current++; setBusy(false); setKind(k); setFound(null); setQ(""); setNested(false); setLeft(0); };
+  const has = (key) => pending.some(p => p.key === key);
+  const groupsOff = kind === "group" && (!canGrantGroups || !groupRealm);
+  const addButton = (k, row, label) => { const key = pickOf(k, row, { groupRealm, nested }).key;
+    return html`<button type="button" class="btn btn-sm shared-agent-add" disabled=${disabled || has(key)} aria-label=${`${has(key) ? ow("added") : ow("add")}: ${label}`}
+      onClick=${() => onAdd([pickOf(k, row, { groupRealm, nested })], days)}>${has(key) ? ow("added") : ow("add")}</button>`; };
+  const rows = found && found.r?.ok === true && found.r.value.ok === true ? found.r.value.people ?? found.r.value.teams ?? found.r.value.groups ?? null : null;
+  return html`<section class="shared-agent-section shared-agent-add-form" aria-label=${ow("allow")}>
+    <div class="seg-inline shared-agent-kinds" role="group" aria-label=${ow("allow")}>
+      ${[["person", "kindPeople"], ["team", "kindTeams"], ["group", "kindGroups"]].map(([k, key]) => html`<button type="button" class=${`seg-item${kind === k ? " active" : ""}`} aria-pressed=${kind === k ? "true" : "false"} onClick=${() => switchKind(k)}>${ow(key)}</button>`)}
+    </div>
+    <div class="shared-agent-days-field">
+      <span id=${`${id}Days`} class="shared-agent-days-label">${ow("daysLabel")}</span>
+      <div class="seg-inline shared-agent-days" role="group" aria-labelledby=${`${id}Days`}>
+        ${OWNER_DAYS.map(d => html`<button type="button" class=${`seg-item${days === d ? " active" : ""}`} aria-pressed=${days === d ? "true" : "false"} disabled=${disabled} onClick=${() => setDays(d)}>${daysText(d)}</button>`)}
+      </div>
+    </div>
+    ${groupsOff ? html`<p class="note shared-agent-admin-only">${ow("groupsAdminOnly")}</p>` : html`
+      <form class="shared-agent-search" onSubmit=${search}>
+        <input type="search" autocomplete="off" spellcheck=${false} maxlength="64" aria-label=${ow(kind === "team" ? "searchTeams" : kind === "group" ? "searchGroups" : "searchPeople")}
+          placeholder=${ow(kind === "team" ? "searchTeams" : kind === "group" ? "searchGroups" : "searchPeople")} value=${q} disabled=${disabled} onInput=${e => setQ(e.target.value)} />
+        <button type="submit" class="btn btn-sm" disabled=${disabled || busy || !q.trim()}>${ow("search")}</button>
+      </form>
+      ${kind === "group" ? html`<label class="shared-agent-nested"><input type="checkbox" checked=${nested} disabled=${disabled} onChange=${e => setNested(e.target.checked)} /> ${ow("includeNested")}</label>` : null}
+      ${found && searchLine(found.r) ? html`<p class="note shared-agent-unreachable" role="status">${searchLine(found.r)}</p>` : null}
+      ${rows ? rows.length ? html`<ul class="shared-agent-list shared-agent-results">${rows.map(row => {
+          const label = found.kind === "person" ? row.displayName || row.login : found.kind === "team" ? row.name : row.cn || row.dn;
+          return html`<li key=${row.id || row.objectId || `${row.person?.realm}/${row.person?.objectId}`}>
+            <span class="shared-agent-grant-text"><span class="shared-agent-name">${label}</span>
+              <small class="shared-agent-meta">${found.kind === "person" ? row.login : found.kind === "team" ? (row.people === 1 ? ow("teamPeopleOne") : ow("teamPeople", row.people)) : pathText(groupPath(row.dn))}</small></span>
+            ${addButton(found.kind, row, label)}
+          </li>`; })}</ul>` : html`<p class="note">${ow("searchNone")}</p>` : null}
+      ${rows && found.r.value.truncated ? html`<p class="note">${ow("searchTruncated")}</p>` : null}
+      ${kind === "person" ? html`<${PeoplePaste} resolve=${resolve} disabled=${disabled}
+          view=${c => ({ id: `${c.person.realm}/${c.person.objectId}`, name: c.displayName || c.login, detail: c.login && c.login !== c.displayName ? c.login : "" })}
+          already=${c => has(`p:${c.person.realm}/${c.person.objectId}`) ? pasteText("alreadyListed") : null}
+          onAdd=${raws => onAdd(raws.map(c => pickOf("person", c, { groupRealm, nested: false })), days)} />
+        ${left ? html`<p class="note">${ow("pasteRemaining", left)}</p>` : null}` : null}`}
+    <button type="button" class="btn btn-sm shared-agent-done" onClick=${onDone}>${ow("done")}</button>
+  </section>`;
+}
+
+/** Extend one grant: only the durations that end later than it does now (the shortest preselected), the end it would
+ * have, and Add; a grant already past every choice says so (E, Lumen #4894). */
+function OwnerExtend({ grant, canGrantGroups, pending, onAdd, disabled }) {
+  const choices = extendChoices(grant.expiresAt);
+  const [days, setDays] = useState(choices[0] ?? null);
+  if (grant.subject.kind === "group" && !canGrantGroups) return html`<p class="note shared-agent-admin-only">${ow("groupExtendAdminOnly")}</p>`;
+  const key = `x:${grant.id}`, ok = days !== null && choices.includes(days);
+  return html`<div class="shared-agent-extend" role="group" aria-label=${ow("extendFor", grant.subject.name)}>
+    <div class="seg-inline shared-agent-days">${OWNER_DAYS.map(d => html`<button type="button" class=${`seg-item${days === d ? " active" : ""}`} aria-pressed=${days === d ? "true" : "false"}
+      disabled=${disabled || !choices.includes(d)} onClick=${() => setDays(d)}>${daysText(d)}</button>`)}</div>
+    <p class="note" role="status">${ok ? ow("extendNote", dayText(Date.now() + days * DAY)) : ow("notLonger")}</p>
+    ${ok ? html`<button type="button" class="btn btn-sm shared-agent-add" disabled=${disabled || pending.some(p => p.key === key && (p.days === days || p.uncertain))} onClick=${() => onAdd(days)}>${ow("add")}</button>` : null}
+  </div>`;
+}
+
+/** Where to confirm the held change (General's chat app, or the confirm card on this page). */
+function confirmHere(id) {
+  const chat = confirmChat(pendingView(appStore.get(), id));
+  return chat ? ow("confirmChat", chat) : ow("confirmCard");
+}
+// A held change that ended with nothing run (turned down, withdrawn, expired before it ran, stale before it ran).
+const NOT_RUN = new Set(["rejected", "withdrawn", "expired", "settings_changed", "request_no_longer_current"]);
+
+/** One row's sections as the Hub has them now. */
+function readOwnerDetail(client, id) {
+  return Promise.all([client.ownerDetail(id), client.ownerActivity(id), client.ownerRooms(id)]).then(([detail, activity, rooms]) => {
+    if (!detail || detail.ok !== true) return { error: detail?.error || "unavailable" };
+    return { exposure: detail.value.exposure, grants: detail.value.grants, grantsCursor: detail.value.cursor ?? null, intro: detail.value.intro,
+      activity: activity?.ok === true ? activity.value.activity : null, activityError: activity?.ok === true ? null : activity?.error || "unavailable",
+      rooms: rooms?.ok === true ? rooms.value.rooms : null, roomsCursor: rooms?.ok === true ? rooms.value.cursor ?? null : null,
+      roomsError: rooms?.ok === true ? null : rooms?.error || "unavailable" };
+  }, () => ({ error: "unavailable" }));
+}
+
+// A group with nested members, or one replacing a grant that had them, carries the Hub's preview of who it changes
+// (catalog.ts), which binds every grant on the agent: one such group per Apply, first in it (Prism #4894).
+function previewedBy(grants) {
+  const nestedBefore = (p) => grants.some(g => g.subject.kind === "group" && g.subject.includeNested && !g.expired && g.subject.group.objectId === p.subject.group.objectId);
+  return (p) => p.kind === "grant" && p.subject.kind === "group" && (p.sent ? !!p.sent.input.previewDigest : !!p.subject.includeNested || nestedBefore(p));
+}
+
+/** Apply the row's pending change. It runs on the entry, not the mount: folding the row mid-way neither stops it nor
+ * lets a reopened row start a second one, and the reopened row shows how it ended (Prism #4894 r2). */
+async function applyOwner(client, id, { exposure, grants, onChanged }) {
+  const e = ownerEntry(client, id), at = clocks();
+  if (e.applying || !exposure) return;
+  const previewed = previewedBy(grants), ready = e.items.filter(p => resendable(p, at));
+  if (!ready.length) return;
+  const batch = [...ready.filter(previewed).slice(0, 1), ...ready.filter(p => !previewed(p))];
+  const update = (fn) => setEntry(e, s => ({ items: fn(s.items) }));
+  setEntry(e, { applying: {}, notice: null });
+  let built = null;
+  try {
+    // Each item as sent. One sent before whose outcome is unknown goes again exactly as it was (its operation id, input
+    // and digest), so the Hub replays it instead of running it again (Prism #4894).
+    built = new Map();
+    for (const p of batch) {
+      if (p.sent) { built.set(p.key, p.sent); continue; }
+      if (p.kind === "extend") { built.set(p.key, { kind: "extend", operationId: p.operationId, input: { grantId: p.grantId, revision: p.revision, days: p.days }, exposureId: exposure.id }); continue; }
+      const input = { exposureId: exposure.id, exposureRevision: exposure.revision, subject: p.subject, days: p.days, ...(p.login ? { login: p.login } : {}) };
+      if (previewed(p)) {
+        const preview = await client.ownerGrantPreview(exposure.id, { exposureId: exposure.id, exposureRevision: exposure.revision, subject: p.subject, days: p.days });
+        if (preview?.ok !== true || typeof preview.value?.digest !== "string") { setEntry(e, { notice: { error: true, text: readError(preview?.error) } }); built = null; return; }
+        input.previewDigest = preview.value.digest;
+      }
+      built.set(p.key, { kind: "grant", operationId: p.operationId, input, ...(p.label ? { label: p.label } : {}) });
+    }
+    // Kept as sent before it goes, with when it first went (the resend bound).
+    update(list => list.map(p => built.has(p.key) ? { ...p, sent: built.get(p.key), sentAt: p.sentAt ?? at } : p));
+    const label = built.size === 1 ? ow("heldLabelOne", exposure.displayName) : ow("heldLabel", exposure.displayName, built.size);
+    const r = await client.ownerApply([...built.values()], { label, onPending: (pid) => setEntry(e, { applying: { id: pid } }) });
+    // Each item by what is known of it. Applied leaves. Sent for the first time and refused (its own error, or the whole
+    // change refused before anything was held): built again with a new id. Otherwise it may have run, so it stays as
+    // sent, unconfirmed, until an applied answer for its operation id or the person removes it. Any refusal of a resend,
+    // the whole change's or this item's (the Fleet's own `stale` before the Hub is asked, a Hub check ahead of its replay
+    // lookup), says nothing of the first send (Prism #4894 r2, r3).
+    const receipts = Array.isArray(r?.items) ? new Map(r.items.map(i => [i.operationId, i])) : null;
+    const notRun = !receipts && r?.ok !== true && r?.error !== "uncertain" && (r?.error !== "not-applied" || NOT_RUN.has(r?.reason) || r?.state === "rejected");
+    update(list => list.flatMap(p => {
+      const sent = built.get(p.key); if (!sent || p.sent !== sent) return [p];
+      const o = receipts ? receipts.get(sent.operationId) : undefined;
+      if (o?.ok) return [];
+      if (!p.uncertain && (o !== undefined ? o.error !== "uncertain" : !receipts && notRun)) return [rebuilt(p)];
+      return [{ ...p, uncertain: true }];
+    }));
+    const notice = receipts && (r.items.some(i => !i.ok) || r?.ok !== true) ? { error: true, text: ow("partial") }
+      : r?.ok === true ? null
+      : r?.error === "conflict" || r?.detail === "conflict" ? { error: true, text: ow("changedElsewhere") }
+      : r?.error === "uncertain" || (r?.error === "not-applied" && !notRun) ? { error: true, text: ow("notConfirmed") }
+      : r?.error === "not-applied" ? null   // turned down, withdrawn or expired: its card said so
+      : { error: true, text: readError(r?.detail ?? r?.error) };
+    setEntry(e, { notice });
+    // The Hub's list as it is now, for every mount of the row; an extend not yet sent takes its grant's fresh revision
+    // (a grant gone leaves it).
+    const fresh = await readOwnerDetail(client, id);
+    setEntry(e, s => ({ snapshot: fresh, fresh: s.fresh + 1, items: fresh.error ? s.items : s.items.flatMap(p => {
+      if (p.kind !== "extend" || p.sent) return [p];
+      const g = fresh.grants.find(x => x.id === p.grantId);
+      return !g ? (fresh.grantsCursor ? [p] : []) : g.revision === p.revision ? [p] : [{ ...p, revision: g.revision, operationId: operationId() }];
+    }) }));
+    onChanged?.();
+  } catch {
+    if (built) update(list => list.map(p => p.sent && built.get(p.key) === p.sent ? { ...p, uncertain: true } : p));
+    setEntry(e, { notice: { error: true, text: ow("notConfirmed") } });
+  } finally { setEntry(e, { applying: null }); }
+}
+
+/** One open row's sections, read when it opens. Keyed by the exposure and its revision: another row or a new revision of
+ * the same exposure is another mount, whose unmount retires the old reads and Show more cursors (Prism #4871 r2). S-324:
+ * the add form, Extend and the pending change; `onChanged` reads the owner view again after an Apply. */
+export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, groupRealm = null, onChanged }) {
+  const [state, setState] = useState({ loading: true });
+  const [more, setMore] = useState(null);
+  const e = useOwnerEntry(client, exposureId), pending = e.items, applying = e.applying, notice = e.notice;
+  const [adding, setAdding] = useState(false), [extending, setExtending] = useState(null);
+  const live = useRef(true), loads = useRef(0), seen = useRef(e.fresh);
+  const writes = typeof client.ownerApply === "function" && typeof client.ownerSearch === "function";
+  const update = (fn) => setEntry(e, s => ({ items: fn(s.items) }));
+  const setNotice = (n) => setEntry(e, { notice: n });
+  const load = () => {
+    const n = ++loads.current;
+    return readOwnerDetail(client, exposureId).then(s => { if (live.current && n === loads.current) setState(s); });
+  };
+  useEffect(() => {
+    live.current = true;
+    load();
+    return () => { live.current = false; };
+  }, [exposureId]);
+  // An Apply settled, from this mount or an earlier one of the row: its read is the list now.
+  useEffect(() => { if (e.fresh !== seen.current && e.snapshot) { seen.current = e.fresh; loads.current++; setState(e.snapshot); } });
+  // Show more: the next page below the rows already shown; one at a time per list.
+  const next = async (list) => {
+    if (more) return;
+    setMore(list);
+    try {
+      const r = list === "grants" ? await client.ownerGrants(exposureId, state.grantsCursor) : await client.ownerRooms(exposureId, state.roomsCursor);
+      if (!live.current) return;
+      if (r?.ok !== true) { setState(s => ({ ...s, [`${list}MoreError`]: r?.error || "unavailable" })); return; }
+      setState(s => list === "grants" ? { ...s, grants: [...s.grants, ...r.value.grants], grantsCursor: r.value.cursor ?? null, grantsMoreError: null }
+        : { ...s, rooms: [...s.rooms, ...r.value.rooms], roomsCursor: r.value.cursor ?? null, roomsMoreError: null });
+    } finally { if (live.current) setMore(null); }
+  };
+  // A pick joins the pending change (the same subject again takes the newer duration); an extend replaces that grant's.
+  // The change holds at most OWNER_PENDING_MAX items (Prism #4894 P3): what doesn't fit is not added, and the page says so.
+  // An unconfirmed item is never replaced by a pick: the person removes it first (Prism #4894 r2).
+  const join = (items) => {
+    let refused = [];
+    update(list => {
+      let next = list;
+      for (const item of items) {
+        const before = next.find(p => p.key === item.key);
+        if (before?.uncertain) continue;
+        if (!before && next.length >= OWNER_PENDING_MAX) { refused.push(item); continue; }
+        next = [...next.filter(p => p.key !== item.key), { ...item, operationId: operationId() }];
+      }
+      return next;
+    });
+    setNotice(refused.length ? { error: true, text: ow("tooMany", OWNER_PENDING_MAX) } : null);
+    return refused;
+  };
+  const addGrants = (picks, days) => {
+    const refused = join(picks.map(p => ({ ...p, kind: "grant", days })));
+    return refused.length ? { notAdded: refused.map(r => ({ id: r.key.slice(2), reason: ow("tooMany", OWNER_PENDING_MAX) })) } : {};
+  };
+  const addExtend = (g, days) => { setExtending(null); join([{ key: `x:${g.id}`, kind: "extend", grantId: g.id, revision: g.revision, name: g.subject.name, days }]); };
+  const previewed = previewedBy(state.grants || []), ready = pending.filter(p => resendable(p));
+  const waiting = ready.filter(previewed).slice(1);
+  const apply = () => applyOwner(client, exposureId, { exposure: state.exposure, grants: state.grants || [], onChanged });
+  if (state.loading) return html`<div class="shared-agent-detail" aria-busy="true"><p class="note">${ow("loading")}</p></div>`;
+  if (state.error) return html`<div class="shared-agent-detail"><p class="s-info shared-agent-unreachable" role="status">${readError(state.error)}</p></div>`;
+  // G (Lumen #4894): one failure line per open row, the shared info block at its top; while it shows, nothing is changed.
+  const failed = [state.grantsMoreError, state.activityError, state.roomsError, state.roomsMoreError].find(Boolean);
+  const showMore = (list, cursor) => cursor ? html`<button type="button" class="btn btn-sm shared-agent-more" disabled=${more !== null} onClick=${() => next(list)}>${ow("more")}</button>` : null;
+  const editable = writes && state.exposure?.state === "published", busy = applying !== null || !!failed;
+  return html`<div class="shared-agent-detail">
+    ${failed ? html`<p class="s-info shared-agent-unreachable" role="status">${readError(failed)}</p>` : null}
+    <section class="shared-agent-section shared-agent-grants">
+      <h5>${ow("whoMayAsk")}</h5>
+      ${state.grants.length ? html`<ul class="shared-agent-list">${state.grants.map(g => html`<li key=${g.id} class=${`shared-agent-grant${g.expired ? " is-expired" : ""}`}>
+        <span class="shared-agent-kind" aria-hidden="true"><${Icon} name=${KIND[g.subject.kind].icon} size=${14} /></span>
+        <span class="shared-agent-grant-text">
+          <span class="shared-agent-name">${g.subject.name}</span>
+          <small class="shared-agent-meta"><span class="shared-agent-kind-label">${ow(KIND[g.subject.kind].key)}</span> · <span class="shared-agent-when">${g.expired ? ow("expired") : ow("until", dayText(g.expiresAt))}</span></small>
+          ${extending === g.id ? html`<${OwnerExtend} grant=${g} canGrantGroups=${canGrantGroups} pending=${pending} disabled=${busy} onAdd=${(days) => addExtend(g, days)} />` : null}
+        </span>
+        ${editable && !g.expired ? html`<button type="button" class="btn btn-sm shared-agent-extend-toggle" aria-expanded=${extending === g.id ? "true" : "false"} aria-label=${ow("extendFor", g.subject.name)}
+          disabled=${busy} onClick=${() => setExtending(x => x === g.id ? null : g.id)}>${ow("extend")}</button>` : null}
+      </li>`)}</ul>` : html`<p class="note">${ow("nobodyList")}</p>`}
+      ${showMore("grants", state.grantsCursor)}
+      ${editable ? adding ? html`<${OwnerAddForm} client=${client} exposure=${state.exposure} canGrantGroups=${canGrantGroups} groupRealm=${groupRealm} pending=${pending} disabled=${busy}
+          onAdd=${addGrants} onDone=${() => setAdding(false)} />`
+        : html`<button type="button" class="btn btn-sm shared-agent-allow" disabled=${busy} onClick=${() => setAdding(true)}>${ow("allow")}</button>` : null}
+      ${pending.length || notice ? html`<div class="shared-agent-pending" role="region" aria-label=${ow("picked")}>
+        ${pending.length ? html`<h6>${ow("picked")}</h6>
+        <ul class="shared-agent-list shared-agent-picked">${pending.map(p => html`<li key=${p.key}>
+          <span class="shared-agent-grant-text"><span class="shared-agent-name">${p.kind === "extend" ? ow("extendFor", p.name) : p.name}</span>
+            ${p.detail ? html`<small class="shared-agent-meta">${pathText(groupPath(p.detail))}</small>` : null}<small class="shared-agent-when">${daysText(p.days)}</small>
+            ${p.uncertain ? html`<small class="shared-agent-unconfirmed">${ow("uncertainTag")}</small>` : null}</span>
+          <button type="button" class="chip-btn" disabled=${applying !== null} aria-label=${ow("unpick", p.name)} onClick=${() => update(list => list.filter(x => x.key !== p.key))}>×</button>
+        </li>`)}</ul>
+        ${pending.some(p => p.uncertain && resendable(p)) ? html`<p class="note shared-agent-unconfirmed-note">${ow("uncertainItem")}</p>` : null}
+        ${pending.some(p => p.uncertain && !resendable(p)) ? html`<p class="note shared-agent-unconfirmed-note">${ow("uncertainOld")}</p>` : null}
+        ${state.exposure ? pendingLines(pending, state.exposure.displayName).map((line, i) => html`<p key=${i} class="shared-agent-pending-line">${line}</p>`) : null}
+        ${waiting.length ? html`<p class="note shared-agent-split">${ow("previewSplit", waiting.length)}</p>` : null}` : null}
+        ${notice ? html`<p class=${notice.error ? "err" : "note"} role=${notice.error ? "alert" : "status"}>${notice.text}</p>` : null}
+        ${applying?.id ? html`<p class="note shared-agent-confirm-place" role="status">${confirmHere(applying.id)}</p>` : null}
+        ${pending.length ? html`<div class="field-row shared-agent-pending-actions">
+          <button type="button" class="btn btn-primary btn-sm" disabled=${busy || !editable || !ready.length} onClick=${apply}>${ow("apply")}</button>
+          <button type="button" class="btn btn-sm" disabled=${applying !== null} onClick=${() => { update(() => []); setNotice(null); }}>${ow("discard")}</button>
+        </div>` : null}
+      </div>` : null}
+    </section>
+    <section class="shared-agent-section shared-agent-recent">
+      <h5>${ow("recent")}</h5>
+      ${state.activityError ? null
+        : state.activity.length ? html`<ul class="shared-agent-list">${state.activity.map((a, i) => html`<li key=${i}>
+          <span class="shared-agent-name">${a.askerName}</span><small class="shared-agent-when">${dateTimeText(a.askedAt, { dateStyle: "medium", timeStyle: "short" })}</small>
+          <small class="shared-agent-stage">${stageWord(a.stage)}</small>
+        </li>`)}</ul>` : html`<p class="note">${ow("recentNone")}</p>`}
+    </section>
+    ${state.intro ? html`<section class="shared-agent-section shared-agent-intro">
+      <h5>${ow("intro")}</h5>
+      ${state.intro.by === "default" ? html`<p class="note">${ow("introDefault")}</p>` : null}
+      <p class="shared-agent-intro-text">${state.intro.text}</p>
+    </section>` : null}
+    <section class="shared-agent-section shared-agent-rooms">
+      <h5>${ow("rooms")}</h5>
+      ${state.roomsError ? null
+        : state.rooms.length ? html`<ul class="shared-agent-list">${state.rooms.map(r => html`<li key=${r.id}><span class="shared-agent-name">${r.name}</span></li>`)}</ul>`
+        : html`<p class="note">${ow("roomsNone")}</p>`}
+      ${state.rooms ? showMore("rooms", state.roomsCursor) : null}
+    </section>
+  </div>`;
+}

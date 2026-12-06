@@ -59,7 +59,19 @@
 .hub-role-actions { display:flex; flex-wrap:wrap; gap:var(--s-2); align-items:center; margin-top:var(--s-4); }
 .hub-roles .hub-card-head > .btn,.hub-roles .s-actions > .btn,.hub-role-actions > .btn { width:auto; flex:none; }
 .hub-roles .hub-group-fleets input,.hub-role-panel .hub-group-fleets input { width:4.5em; min-height:var(--tap); }
-.hub-role-root-notice { margin-top:var(--s-4); }
+/* M-3883 §6: the first administrator's notice heads the page as a bordered note: a heading that says what is wrong, one
+   sentence, and the button beside them (under them on a phone). Its warning edge is the shared straight bar (#2330, the
+   shape of .lbar in app.css, drawn here so it needs nothing from a retained app.css): a 3px border-left would curve into
+   the rounded corners. The 2px the bar adds over the 1px border go into the padding, so the words keep their place. */
+.hub-role-root-notice { position:relative; display:flex; align-items:center; gap:var(--s-4); margin:0 0 var(--s-4); padding:var(--s-3) var(--s-4); padding-inline-start:calc(var(--s-4) + 2px); border:1px solid var(--border-strong); border-radius:var(--r-md); background:var(--surface); }
+.hub-role-root-notice::before { content:""; position:absolute; inset-inline-start:0; top:var(--s-2); bottom:var(--s-2); width:3px; background:var(--warn); pointer-events:none; }
+.hub-role-root-text { flex:1; min-width:0; }
+.hub-role-root-notice h2 { margin:0; font-size:var(--fs-md); line-height:var(--lh-md); font-weight:var(--fw-semibold); }
+.hub-role-root-notice p { margin:var(--s-1) 0 0; color:var(--text-2); font-size:var(--fs-sm); text-wrap:pretty; }
+.hub-role-root-notice > .btn { flex:none; width:auto; }
+/* Off while group permissions are switched off (Lumen #4892): still the dashed off button, read as a button in light and dark
+   (the drawer's off Review, #4886). */
+.hub-role-root-notice > .btn:disabled { color:var(--text-3); border-color:var(--border-strong); }
 .hub-role-stepper { list-style:none; display:flex; gap:var(--s-5); padding:0; margin:var(--s-4) 0; }
 .hub-role-stepper li { display:flex; align-items:center; gap:var(--s-2); color:var(--text-2); }
 .hub-role-stepper li > span { display:flex; align-items:center; justify-content:center; width:var(--s-6); height:var(--s-6); border-radius:var(--r-full); background:var(--surface-2); }
@@ -84,9 +96,6 @@
 .hub-role-permission.is-readonly { cursor:default; }
 .hub-role-future { margin-top:var(--s-4); color:var(--text-2); }
 .hub-role-assignment { display:grid; gap:var(--s-4); }
-.hub-role-selected { flex-wrap:wrap; }
-.hub-role-selected > .tag { display:inline-flex; align-items:center; gap:var(--s-1); white-space:normal; }
-.hub-role-selected .icon-btn { min-width:var(--tap); min-height:var(--tap); }
 .hub-role-more > summary { cursor:pointer; min-height:var(--tap); }
 .hub-role-more .grid2 { margin:var(--s-3) 0; }
 .hub-role-change { border-bottom:1px solid var(--border); padding-bottom:var(--s-3); margin-bottom:var(--s-3); }
@@ -99,7 +108,6 @@
 .hub-role-audit-values ul { padding-inline-start:var(--s-4); }
 .hub-role-audit summary { cursor:pointer; }
 .hub-role-audit td:first-child { min-width:0; }
-.hub-role-filter { max-width:16rem; margin-bottom:var(--s-3); }
 .hub-roles :is(p,td,small,strong),.hub-role-panel :is(p,td,small,strong) { overflow-wrap:anywhere; }
 @media (max-width:899px),(pointer:coarse) {
  .hub-roles .btn,.hub-role-panel .btn,.hub-roles .field :is(input,select),.hub-role-panel .field :is(input,select) { min-height:var(--tap); }
@@ -137,6 +145,11 @@
 /* The leader (#4863): a role opened under "Who can do what" and its sub-tabs, halfway down the page, with four tab rows
    stacked. While a role's page is open, Permissions' summary steps aside (the back link brings it back). */
 .hub-perm-top:has(+ .hub-admin-col .hub-role-detail) { display:none; }
+.hub-perm-top:has(+ .hub-admin-col .hub-role-page-review) { display:none; }
+.hub-role-page-review { scroll-margin-top:var(--s-4); }
+/* The leader (#4877): the review card sat right under the page's intro line (the top tabs it used to follow are hidden). */
+.hub-roles > .hub-role-page-review { margin-top:var(--s-4); }
+.hub-role-page-review h2:focus { outline:none; }
 .hub-role-back { margin-bottom:var(--s-2); }
 .hub-role-detail { scroll-margin-top:var(--s-4); }
 .hub-roles .hub-role-titlebar { margin:0 0 var(--s-2); align-items:flex-start; }
@@ -153,10 +166,74 @@
 .hub-mb-table tbody tr:last-child > * { border-bottom:0; }
 /* The same column widths on every role's page, so Type and the rest do not move from role to role. */
 .hub-mb-table { table-layout:fixed; }
-.hub-mb-table thead th:nth-child(1) { width:34%; }
-.hub-mb-table thead th:nth-child(2) { width:16%; }
-.hub-mb-table thead th:nth-child(3) { width:26%; }
-.hub-mb-table thead th:nth-child(4) { width:24%; }
+/* The leader (#4870 captures): Applies to gets the room a scope's name needs. Name takes what is left (38 % without the
+   selection column). M-4187 R4 (Lumen #4877): 4 points each from Applies to and Ends, so the first administrator's "You" stays
+   beside a name like "Avery Chen · 陳管理員" on a 1440 desk (Name was 185 px of text room; the name and its tag need 197). */
+.hub-mb-table .hub-mb-c-type { width:14%; }
+.hub-mb-table .hub-mb-c-scope { width:28%; }
+.hub-mb-table .hub-mb-c-ends { width:20%; }
+.hub-mb-table:not(.is-selectable) .hub-mb-c-name { width:38%; }
+/* M-4187 R5 (design §5): People as a table, on the Members table's look; Applies to and Roles get the room their words need. */
+.hub-pp-table .hub-pp-c-name { width:34%; }
+.hub-pp-table .hub-pp-c-type { width:14%; }
+.hub-pp-table .hub-pp-c-roles { width:24%; }
+.hub-pp-table .hub-pp-c-scope { width:28%; }
+.hub-pp-scope { display:block; }
+/* A row's name, type and roles start at its top line, beside the first scope, when Roles or Applies to takes several lines. */
+.hub-pp-table :is(th,td) { vertical-align:top; }
+/* The name is a 44 px button with its text centred, so the other cells' first line drops to the name's line. */
+.hub-pp-table tbody td { padding-top:calc(var(--s-2) + (var(--tap) - 1lh) / 2); }
+/* The name's box is the button's height, without a line box around it, so its line meets the cells' (the R5 rig read 4–5 px on desk). */
+.hub-pp-table tbody th > .hub-mb-name { display:flex; flex-wrap:wrap; align-items:center; min-height:var(--tap); }
+/* A flex item drops its leading space, so " (You)" keeps it here (en); the zh 「（你）」 has none. */
+.hub-pp-you { white-space:pre; }
+/* A role's name stays whole: lines break at 「、」 or a space, not inside 管理員 (the R5 vision pass, zh on a phone). */
+.hub-pp-roles { word-break:keep-all; }
+/* The leader (#4886): a role's name stays whole (en "Support leads" broke inside); a name wider than its cell still wraps. */
+.hub-pp-role { display:inline-block; max-width:100%; overflow-wrap:anywhere; }
+/* Prism and Lumen (#4886): a row per scope a person holds roles in; Name and Type span them. Inside one person the pairs sit close,
+   without a rule between them, so the person still reads as one row; the spanning cells end the table without a second line. */
+.hub-pp-table tbody tr.has-more > td:nth-last-child(-n+2) { border-bottom:0; padding-bottom:0; }
+/* Lumen (#4886): one fixed gap between a person's scope rows, the same whether the roles above wrap or not. */
+.hub-pp-table tbody tr.is-more > td { padding-top:var(--s-3); }
+.hub-pp-table tbody .is-end { border-bottom:0; }
+.hub-pp-bar { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-3); margin-bottom:var(--s-3); }
+/* The filter is a shared field (.field input: the Hub's border, background and placeholder), as the drawer's search is (the leader, #4886). */
+.hub-pp-find { flex:0 1 20rem; min-width:0; margin:0; }
+.hub-pp-show { margin:0; }
+.hub-pp-show .s-seg-opt { flex:none; padding:0 var(--s-3); }
+.hub-pp-assign { margin-inline-start:auto; }
+@media (pointer: coarse) {
+ .hub-pp-show .s-seg-opt { min-height:var(--tap); }
+}
+/* M-4187 R3 (design §3): a checkbox per row, Select all in the head; a ticked row is tinted. */
+.hub-mb-table .hub-mb-check { width:3rem; padding-inline-end:0; }
+.hub-mb-table tbody tr.is-selected > * { background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }
+.hub-mb-hit { display:inline-flex; align-items:center; gap:var(--s-2); min-width:32px; min-height:32px; cursor:pointer; }
+.hub-mb-hit:has(input:disabled) { cursor:default; }
+/* The box draws its own 2 px outline, so the unticked box keeps 3:1 against the card in dark mode (as the paste list). */
+.hub-mb-hit input[type=checkbox],.hub-as-hit input[type=checkbox],.hub-as-radio input[type=radio] { appearance:none; -webkit-appearance:none; display:inline-grid; place-content:center; box-sizing:border-box;
+  flex:none; width:18px; height:18px; min-width:0; min-height:0; margin:0; padding:0; border:2px solid var(--text-2); border-radius:4px;
+  background:var(--surface); box-shadow:none; cursor:inherit; }
+.hub-as-radio input[type=radio] { border-radius:50%; }
+.hub-as-radio input:checked::after { content:""; width:8px; height:8px; border-radius:50%; background:var(--on-accent); }
+.hub-as-hit input:checked::after { content:""; width:4px; height:8px; margin-top:-2px; border:solid var(--on-accent); border-width:0 2px 2px 0; transform:rotate(45deg); }
+:is(.hub-as-hit,.hub-as-radio) input:checked { background:var(--accent-fill); border-color:var(--accent-fill); }
+:is(.hub-as-hit,.hub-as-radio) input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+:is(.hub-as-hit,.hub-as-radio) input:disabled { background:var(--surface-2); border-color:var(--border); }
+.hub-mb-hit input:is(:checked,:indeterminate) { background:var(--accent-fill); border-color:var(--accent-fill); }
+.hub-mb-hit input:checked::after { content:""; width:4px; height:8px; margin-top:-2px; border:solid var(--on-accent); border-width:0 2px 2px 0; transform:rotate(45deg); }
+.hub-mb-hit input:indeterminate::after { content:""; width:8px; height:2px; background:var(--on-accent); }
+.hub-mb-hit input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+/* The leader (#4877): a box nobody here can tick reads as disabled: a grey fill and a light border, not a dimmed live box. */
+.hub-mb-hit input:disabled { background:var(--surface-2); border-color:var(--border); }
+@media (pointer: coarse) { .hub-mb-hit { min-width:var(--tap); min-height:var(--tap); } }
+/* The nested group's way to the allowed list: the page's text link (accent, a full tap height), on its own line under the note. */
+.hub-mb-table th .hub-mb-allowed { align-self:flex-start; font-size:var(--fs-sm); }
+/* The bar: Add while nothing is ticked; the selection's count and actions while anything is. Select all lives here on a phone only. */
+.hub-role-members-bar { align-items:center; flex-wrap:wrap; }
+.hub-mb-all { display:none; }
+.hub-mb-count { font-weight:var(--fw-semibold); }
 .hub-mb-name { font-weight:var(--fw-semibold); }
 .hub-mb-table tbody th small { display:block; margin-top:var(--s-1); font-weight:normal; }
 .hub-mb-empty { color:var(--text-2); }
@@ -164,6 +241,14 @@
 .hub-mb-path { display:block; margin-top:var(--s-1); font-size:var(--fs-xs); overflow-wrap:anywhere; }
 /* The leader (#4870): in the panel a group's path belongs to its chip, tight under it, and is no larger than the chip's label. */
 .hub-role-panel .hub-mb-path { font-size:var(--fs-2xs); }
+/* The review (#4877): a shared name's path sits right under that name, the subject's inside the heading, the scope's under the scope. */
+.hub-role-change h3 .hub-mb-path { font-weight:normal; }
+/* The leader (#4877 phone frames): the label stays put and the scope name with its path wraps as one block beside it, so every
+   line stacks the same way; the label keeps its trailing space (en ": "). */
+.hub-role-gone-scope { display:flex; align-items:baseline; }
+.hub-role-gone-label { flex:none; white-space:pre; }
+.hub-role-gone-name { min-width:0; }
+.hub-role-gone-name .hub-mb-path { overflow-wrap:anywhere; }
 /* A phone: each member is one block, the name first, then each fact under its column's name. */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
  .hub-mb-table, .hub-mb-table tbody, .hub-mb-table tr, .hub-mb-table :is(th,td) { display:block; }
@@ -177,4 +262,87 @@
  /* The value may shrink, so a long AD path wraps inside the block (the leader saw it pass the card's edge). */
  .hub-mb-table tbody td > span { min-width:0; overflow-wrap:anywhere; }
  .hub-mb-table tbody td.hub-mb-empty::before { content:none; }
+ /* The header row is hidden, so Select all sits in the bar; each row's box is a column beside the member's block. */
+ .hub-mb-table thead .hub-mb-hit { visibility:hidden; }
+ .hub-mb-all { display:block; }
+ /* Two rows in both states, so ticking moves nothing: Select all (and the count) above, the actions below. */
+ .hub-role-members-bar:has(.hub-mb-all) { display:grid; grid-template-columns:minmax(0,1fr) auto auto; column-gap:var(--s-3); row-gap:var(--s-2); }
+ /* Select all's box stands in the rows' box column: the card's 1 px border plus the member block's padding. */
+ .hub-role-members-bar .hub-mb-all { grid-area:1 / 1; padding-inline-start:calc(var(--s-4) + 1px); }
+ .hub-role-members-bar .hub-mb-count { grid-area:1 / 2 / 2 / -1; justify-self:end; }
+ .hub-role-members-bar:has(.hub-mb-all) > :is(.btn,.hub-mb-clear) { grid-row:2; }
+ .hub-role-members-bar:has(.hub-mb-all) > .btn-primary { grid-column:1 / -1; justify-self:end; }
+ .hub-mb-table.is-selectable tbody tr:not(:has(.hub-mb-empty)) { display:grid; grid-template-columns:auto minmax(0,1fr); column-gap:var(--s-2); }
+ .hub-mb-table.is-selectable tbody tr > :not(.hub-mb-check) { grid-column:2; }
+ .hub-mb-table tbody td.hub-mb-check { grid-column:1; grid-row:1 / span 4; display:block; margin:0; }
+ /* The vision pass: the ticked member is one tinted block to the card's edge, not a tinted strip per fact. */
+ .hub-mb-table tbody tr.is-selected { background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }
+ .hub-mb-table tbody tr.is-selected > * { background:none; }
+ .hub-mb-table tbody tr:first-child { border-radius:var(--r-md) var(--r-md) 0 0; }
+ .hub-mb-table tbody tr:last-child { border-radius:0 0 var(--r-md) var(--r-md); }
+ .hub-mb-table tbody tr:only-child { border-radius:var(--r-md); }
+ /* The name keeps the box's 44 px line, so a note under it (the first administrator, you) does not pull the box off the name. */
+ .hub-mb-table.is-selectable tbody th { justify-content:flex-start; }
+ .hub-mb-table.is-selectable tbody th > .hub-mb-name { display:flex; flex-wrap:wrap; align-items:center; column-gap:var(--s-1); min-height:var(--tap); }
+}
+/* M-4187 R4 (the M-3883 design §4): the add drawer. Who: one search, each hit a checkbox row, the ticked ones listed below as
+   plain rows with Remove. Applies to: two radio rows (the group's search or choice inside the first). The foot (outside the
+   scrolling body) says what is still missing, then Cancel and Review. */
+.hub-as-step { display:grid; gap:var(--s-2); min-width:0; }
+.hub-as-step > h3 { margin:0; font-size:var(--fs-md); text-transform:none; letter-spacing:0; color:var(--text); }
+.hub-as-find, .hub-as-find .field { min-width:0; }
+.hub-as-find > .note { margin:var(--s-1) 0; }
+.hub-as-hits { list-style:none; margin:0; padding:0; border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); max-height:16rem; overflow:auto; }
+.hub-as-hits > li + li { border-top:1px solid var(--border); }
+.hub-as-hit { display:flex; align-items:flex-start; gap:var(--s-3); min-height:var(--tap); padding:var(--s-2) var(--s-3); cursor:pointer; }
+.hub-as-hit:has(input:disabled) { cursor:default; }
+/* The vision pass: the box and the radio level with their label's first line, whatever its line height. */
+.hub-as-hit > input[type=checkbox], .hub-as-radio > input[type=radio] { font:inherit; line-height:inherit; margin-top:3px; margin-top:max(0px, calc((1lh - 18px) / 2)); }
+.hub-as-name { flex:1; min-width:0; }
+.hub-as-name > :is(strong,small) { display:block; }
+.hub-as-name > small.note { margin:0; }
+.hub-as-picked { min-width:0; }
+.hub-as-count { margin:var(--s-2) 0 var(--s-1); font-size:var(--fs-sm); font-weight:var(--fw-semibold); color:var(--text-2); text-transform:none; letter-spacing:0; }
+.hub-as-picked > ul { list-style:none; margin:0; padding:0; border-top:1px solid var(--border); }
+.hub-as-picked > ul > li { display:flex; align-items:center; gap:var(--s-3); min-height:var(--tap); padding:var(--s-1) 0; border-bottom:1px solid var(--border); }
+.hub-as-remove { flex:none; }
+.hub-as-picked > .note { margin:var(--s-2) 0 0; }
+.hub-as-fixed { padding:var(--s-2) 0; }
+.hub-as-radios { border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); }
+.hub-as-radio { display:flex; align-items:flex-start; gap:var(--s-3); min-height:var(--tap); padding:var(--s-3); cursor:pointer; }
+.hub-as-radio:has(input:disabled) { cursor:default; }
+.hub-as-radio > span { min-width:0; }
+.hub-as-radio :is(strong,small), .hub-as-static :is(strong,small) { display:block; }
+.hub-as-radio small.note, .hub-as-static small.note { margin:var(--s-1) 0 0; }
+.hub-as-radios > * + .hub-as-radio { border-top:1px solid var(--border); }
+/* The group's choice (or its search) sits inside the first radio row, under its words; "Change" at the row's far edge (the leader, #4877). */
+.hub-as-scope { display:flex; align-items:center; gap:var(--s-3); padding:0 var(--s-3) var(--s-3) calc(var(--s-3) + 18px + var(--s-3)); }
+.hub-as-scope > .hub-group-search { flex:1; min-width:0; }
+.hub-as-scope > .btn { flex:none; margin-inline-start:auto; }
+.hub-as-static { margin:0; }
+/* A fact, not a second heading under "Applies to". */
+.hub-as-static > strong { font-weight:normal; }
+/* The leader (#4877): the Fleet limit read as a tiny empty square. It is a real field now, with the role's default as its hint. */
+.hub-role-panel .field.hub-as-limit { max-width:20rem; margin:var(--s-3) 0 0; }
+.hub-role-panel .field .hub-as-num { width:7em; min-height:var(--tap); }
+.hub-as-limit + .note { display:block; margin-top:var(--s-1); }
+.hub-as .dlg-actions { align-items:center; border-top:1px solid var(--border); }
+/* The leader (#4881): the shared off button (.btn:disabled) mixes its text into the page and nearly vanishes in dark; Review in
+   the drawer's foot keeps the dashed off look with plain muted text and the strong border, as an off pill. */
+.hub-as .dlg-actions .btn:disabled { color:var(--text-3); border-color:var(--border-strong); }
+.hub-as-more .grid2 { margin:var(--s-1) 0 var(--s-3); }
+.hub-as-summary { margin-inline-end:auto; min-width:0; color:var(--text-2); font-size:var(--fs-sm); }
+.hub-as-summary.is-missing { color:var(--text); }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+ .hub-as .dlg-actions { flex-wrap:wrap; }
+ .hub-pp-find { flex:1 1 100%; }
+ .hub-pp-table tbody td { padding-top:0; }
+ .hub-pp-table tbody tr.has-more { border-bottom:0; padding-bottom:0; }
+ .hub-pp-table tbody tr.is-more { padding-top:var(--s-3); }
+ .hub-role-root-notice { flex-direction:column; align-items:stretch; gap:var(--s-3); }
+ .hub-role-root-notice > .btn { width:100%; }
+ .hub-pp-table tbody tr.is-more > td { padding-top:0; }
+ .hub-pp-assign { margin-inline-start:0; }
+ .hub-as .dlg-actions > .hub-as-summary { flex:1 0 100%; margin:0 0 var(--s-1); }
+ .hub-as-scope { flex-wrap:wrap; }
 }

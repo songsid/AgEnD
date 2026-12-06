@@ -5,11 +5,14 @@ import { applyHubMigrations } from "../src/hub/db.js";
 import { HUB_HTTP_MIGRATIONS } from "../src/hub/http/schema.js";
 
 // Historical room shapes predate personal agents and the chat-list triggers on completed room posts.
-const prePersonal = HUB_HTTP_MIGRATIONS.filter(m => !["s3-personal-agents", "s3-personal-answer-only", "s3-hidden-direct-chats", "s3-email-notifications"].includes(m.component));
+const prePersonal = HUB_HTTP_MIGRATIONS.filter(m => !["s3-personal-agents", "s3-personal-answer-only", "s3-hidden-direct-chats", "s3-email-notifications", "s3-message-deletion", "s3-message-moderation"].includes(m.component));
 function upgradeToCurrent(db: Database.Database): void {
   applyHubMigrations(db, HUB_HTTP_MIGRATIONS); applyHubMigrations(db, HUB_HTTP_MIGRATIONS);
   expect(db.prepare("SELECT version FROM hub_schema WHERE component='s3-personal-agents'").get()).toEqual({ version: 1 });
   expect(db.prepare("SELECT enabled FROM hub_personal_settings").get()).toEqual({ enabled: 0 });
+  expect(db.prepare("PRAGMA table_info(hub_messages)").all()).toContainEqual(expect.objectContaining({ name: "deleted_at", notnull: 0 }));
+  expect(db.prepare("PRAGMA table_info(hub_room_posts)").all()).toContainEqual(expect.objectContaining({ name: "deleted_at", notnull: 0 }));
+  expect(db.prepare("PRAGMA table_info(hub_room_deliveries)").all()).toContainEqual(expect.objectContaining({ name: "payload_redacted", dflt_value: "0" }));
 }
 
 it("migrates once, preserves direct-room bytes and refuses an older migration registry", () => {
@@ -92,7 +95,7 @@ it("adds retry time without rewriting an issued delivery, and refuses the pre-re
       VALUES(?,?,?,?,?,3,?,?,?, ?,?,'retained-payload',?,'sent',7,123,999999)`).run(randomUUID(), room, parent, reply, randomUUID(), randomUUID(), person, person, randomUUID(), randomUUID(), "d".repeat(64));
     const before = db.prepare("SELECT * FROM hub_room_deliveries").get();
     upgradeToCurrent(db);
-    expect(db.prepare("SELECT * FROM hub_room_deliveries").get()).toEqual({ ...before as object, last_sent_at: 0, context_generation: null });
+    expect(db.prepare("SELECT * FROM hub_room_deliveries").get()).toEqual({ ...before as object, last_sent_at: 0, context_generation: null, payload_redacted: 0 });
     expect(() => applyHubMigrations(db, beforeRetry)).toThrow(/s3-room-retry/);
   } finally { db.close(); }
 });
@@ -114,8 +117,8 @@ it("adds unknown historical answer times and backfills only retained depth/rate 
       .run(randomUUID(), room, parent, reply, randomUUID(), randomUUID(), person, person, randomUUID(), randomUUID(), randomUUID());
     const before = db.prepare("SELECT * FROM hub_room_deliveries").get(), posts = db.prepare("SELECT * FROM hub_room_posts").all();
     upgradeToCurrent(db);
-    expect(db.prepare("SELECT * FROM hub_room_deliveries").get()).toEqual({ ...before as object, answered_at: null, context_generation: null });
-    expect(db.prepare("SELECT * FROM hub_room_posts").all()).toEqual(posts);
+    expect(db.prepare("SELECT * FROM hub_room_deliveries").get()).toEqual({ ...before as object, answered_at: null, context_generation: null, payload_redacted: 0 });
+    expect(db.prepare("SELECT * FROM hub_room_posts").all()).toEqual(posts.map(post => ({ ...post as object, deleted_at: null, deleted_by: null })));
     expect(db.prepare("SELECT * FROM hub_chain_stop_counts ORDER BY reason").all()).toEqual([
       { bucket: 60000, reason: "depth", count: 1 }, { bucket: 60000, reason: "rate", count: 1 },
     ]);

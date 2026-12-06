@@ -55,3 +55,18 @@ export function dateTimeText(v, o, enLocale) {
 const ZH_UNIT = { ms: "毫秒", s: "秒", m: "分鐘", min: "分鐘", h: "小時" };
 /** A number with its time unit: "2 h" / "5 min" / "3 s" in English, "2 小時" / "5 分鐘" / "3 秒" on a zh-TW page. */
 export function unitText(n, unit) { return `${n} ${zhClock() ? ZH_UNIT[unit] ?? unit : unit}`; }
+
+const WEEKDAY = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+/** M-4194: a moment's weekday (0 = Sunday) and minute of the day (24-hour) in an IANA zone — the updating machine's, whose
+ *  "Don't update during" windows are its local time — or null for an unknown zone. Read, never shown. */
+const ZONE_FORMATS = new Map();   // one formatter per zone: a walk across a DST change reads up to 8 days of minutes
+export function zoneWallClock(ms, timeZone) {
+  try {
+    let f = ZONE_FORMATS.get(timeZone);
+    if (!f) { f = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }); ZONE_FORMATS.set(timeZone, f); }
+    const parts = f.formatToParts(new Date(ms));
+    const get = (t) => parts.find((p) => p.type === t)?.value;
+    const day = WEEKDAY[get("weekday")], h = Number(get("hour")), m = Number(get("minute"));
+    return day === undefined || !Number.isFinite(h) || !Number.isFinite(m) ? null : { day, min: (h % 24) * 60 + m };
+  } catch { return null; }
+}

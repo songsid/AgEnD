@@ -22,8 +22,8 @@ import { readAttemptPreimage, restorePackage, restoreUnit, type Substeps } from 
 import { verifyRecoveryKit } from "./update-recovery/kit.js";
 import { restoreHome } from "./update-restore.js";
 import { cacheRetainedUnavailable, readRetained, type RetainedEntry } from "./update-retained.js";
-import { readManifest } from "./update-snapshot-manifest.js";
-import { walkScope } from "./update-snapshot.js";
+import { readManifest, SNAPSHOT_MANIFEST } from "./update-snapshot-manifest.js";
+import { SIDECARS, walkScope } from "./update-snapshot.js";
 import { hasHubServerState, isHubServerStatePath } from "./hub/server-state-paths.js";
 import { takeHubOwnerLease } from "./hub/owner-lease.js";
 import { runUpdate, type UpdateDeps, type UpdateResult } from "./update-forward.js";
@@ -71,8 +71,12 @@ function hubGoBackRefusal(home: string, snapshotDir: string): string | null {
     : "This Hub's data is newer than this version can safely open. Stay on the current version, or follow the documented restore procedure if you accept losing changes made since the snapshot.";
 }
 
-/** Why an entry isn't offered (null: it is). Reads only; nothing is written. */
-function unavailableReason(home: string, e: RetainedEntry, now: number, io: JournalIo): string | null {
+/**
+ * Why an entry isn't offered (null: it is). Reads only; nothing is written. `verify` false (Prism #4896 r2: Settings'
+ * status, read on the fleet's event loop): the records only — no snapshot manifest parsed, no package tree or recovery
+ * kit hashed. Starting Go back and the updater always verify.
+ */
+function unavailableReason(home: string, e: RetainedEntry, now: number, io: JournalIo, verify = true): string | null {
   if (e.used) return `Go back to ${e.from} was already used (${e.used.by})`;
   if (e.unavailable) return e.unavailable.reason;
   if (!(Date.parse(e.expiresAt) > now)) return `the Go back window to ${e.from} ended ${e.expiresAt}`;
@@ -81,6 +85,8 @@ function unavailableReason(home: string, e: RetainedEntry, now: number, io: Jour
   if (!record || record.stage !== "committed") return `the update to ${e.version} isn't recorded as committed`;
   const id = identityOf(record);
   if (!id) return "the update's recorded ownership is missing or malformed";
+  if (!verify) return existsSync(join(e.snapshotDir, SNAPSHOT_MANIFEST)) ? (e.unitPreimage !== null && !existsSync(e.unitPreimage) ? "the service definition from before the update is missing" : null)
+    : "the snapshot from before the update is missing or unreadable";
   if (!readManifest(e.snapshotDir)) return "the snapshot from before the update is missing or unreadable";
   const hubRefusal = hubGoBackRefusal(home, e.snapshotDir);
   if (hubRefusal) return hubRefusal;
@@ -96,7 +102,7 @@ function unavailableReason(home: string, e: RetainedEntry, now: number, io: Jour
  * §5.7: what Go back can return to now — for the Settings offer and for S-230's On confirmation, which binds this exact
  * set. Mutates nothing. An unreadable retained.json offers nothing (and says so).
  */
-export function readGoBackOffer(home: string, now: number = Date.now(), io: JournalIo = defaultJournalIo): GoBackOffer {
+export function readGoBackOffer(home: string, now: number = Date.now(), io: JournalIo = defaultJournalIo, opts: { verify?: boolean } = {}): GoBackOffer {
   const read = readRetained(home, io);
   if (!read.ok) return { eligible: [], latestDeadline: null, unavailable: [{ attemptId: "", reason: read.reason }] };
   const eligible: GoBackEligible[] = [], unavailable: GoBackOffer["unavailable"] = [];
@@ -113,7 +119,7 @@ export function readGoBackOffer(home: string, now: number = Date.now(), io: Jour
       : e !== candidate ? (e.used ? `Go back to ${e.from} was already used (${e.used.by})`
         : e.version === installed ? `a later update (${candidate!.attemptId}) made ${installed} current again: Go back only returns one step`
           : `AgEnD ${installed} is installed now, not ${e.version}: Go back only returns one step`)
-        : unavailableReason(home, e, now, io));
+        : unavailableReason(home, e, now, io, opts.verify ?? true));
     if (why) unavailable.push({ attemptId: e.attemptId, reason: why });
     else eligible.push({ attemptId: e.attemptId, committedAt: Date.parse(e.committedAt), expiresAt: Date.parse(e.expiresAt), from: e.from, version: e.version });
   }
@@ -129,8 +135,16 @@ export function readGoBackOffer(home: string, now: number = Date.now(), io: Jour
 export function privateSnapshotDb(home: string, snapshotDir: string): { ok: true; path: string | null; cleanup(): void } | { ok: false; reason: string } {
   const manifest = readManifest(snapshotDir);
   if (!manifest) return { ok: false, reason: "the snapshot's manifest can't be read" };
-  const files = manifest.entries.filter(e => e.type === "file" && (e.rel === OUTBOX_DB || e.rel.startsWith(`${OUTBOX_DB}-`)));
-  if (!files.some(e => e.rel === OUTBOX_DB)) return { ok: true, path: null, cleanup: () => {} };
+  // Sentinel (S-252): only a manifest with no outbox entry at all means "the snapshot has none" (null). An outbox entry
+  // that isn't a regular file, or sidecars with no DB beside them, is unverifiable — never read as absence.
+  // Exactly the DB and SQLite's own sidecars (Prism #4875): a neighbour such as delivery-outbox.db-backup/ is not the DB.
+  const files = manifest.entries.filter(e => e.rel === OUTBOX_DB || SIDECARS.some(x => e.rel === `${OUTBOX_DB}${x}`));
+  const odd = files.find(e => e.type !== "file");
+  if (odd) return { ok: false, reason: `the snapshot's ${odd.rel} is a ${odd.type}, not a file` };
+  if (!files.some(e => e.rel === OUTBOX_DB)) {
+    if (files.length) return { ok: false, reason: `the snapshot has ${files.map(e => e.rel).join(", ")} but no ${OUTBOX_DB}` };
+    return { ok: true, path: null, cleanup: () => {} };
+  }
   mkdirSync(journalDir(home), { recursive: true, mode: 0o700 });
   const dir = mkdtempSync(join(journalDir(home), "go-back-check-"));
   const cleanup = () => { rmSync(dir, { recursive: true, force: true }); };
@@ -184,7 +198,8 @@ export function goBackChanges(home: string, snapshotDir: string, cache: HashCach
   const now = new Map(live.entries.map(e => [e.rel, e]));
   for (const rel of new Set([...before.keys(), ...now.keys()])) {
     const b = before.get(rel), n = now.get(rel);
-    if (!b || !n || b.type !== n.type) { changed.add(top(rel)); continue; }
+    // Prism #4896 r2: a mode alone is a change too (the restore puts the saved mode back).
+    if (!b || !n || b.type !== n.type || b.mode !== n.mode) { changed.add(top(rel)); continue; }
     if (b.type === "link") { if (b.target !== n.target) changed.add(top(rel)); continue; }
     if (b.type !== "file") continue;
     if (b.size !== n.size) { changed.add(top(rel)); continue; }
@@ -193,10 +208,79 @@ export function goBackChanges(home: string, snapshotDir: string, cache: HashCach
     if (sha === undefined) { sha = createHash("sha256").update(readFileSync(join(home, rel))).digest("hex"); cache.set(key, sha); }
     if (sha !== b.sha256) changed.add(top(rel));
   }
-  return { ok: true, changed: [...changed].sort() };
+  // Prism #4896 r4: named as items at the source — a database's sidecar under its database — so the list the person
+  // confirms is the one every later check compares, whatever a checkpoint moves between the two files meanwhile.
+  return { ok: true, changed: asItems(changed, topLevelDatabases(snapshotDir), fileItemsOf(manifest.entries, live.entries)) };
 }
 
-export interface GoBackDeps extends Omit<UpdateDeps, "install" | "beforeInstall"> { guard: GoBackGuard; now?(): number }
+/**
+ * Prism #4896 r3: the top-level names that are a regular file on every side they exist on — the snapshot writer's own
+ * distinction. Only such a name can be a database's sidecar; a directory or link named `x.db-wal` stays its own item.
+ */
+function fileItemsOf(...sides: ReadonlyArray<ReadonlyArray<{ rel: string; type: string }>>): Set<string> {
+  const file = new Set<string>(), other = new Set<string>();
+  for (const side of sides) for (const e of side) if (!e.rel.includes("/")) (e.type === "file" ? file : other).add(e.rel);
+  return new Set([...file].filter(n => !other.has(n)));
+}
+
+/** The changed top-level names as set-aside items (sorted, each once). */
+function asItems(changed: Iterable<string>, databases: ReadonlySet<string>, fileItems: ReadonlySet<string>): string[] {
+  return [...new Set([...changed].map(x => setAsideItem(x, databases, fileItems)))].sort();
+}
+
+/**
+ * A database and SQLite's own sidecars are one item for the confirmed scope (a checkpoint moves changes between them) —
+ * only for a name the snapshots classify as a database (Prism #4896 r2: never an ordinary `notes-journal/`).
+ */
+export function setAsideItem(name: string, databases: ReadonlySet<string>, fileItems: ReadonlySet<string>): string {
+  const m = /^(.+)-(wal|shm|journal)$/.exec(name);
+  return m && databases.has(m[1]!) && fileItems.has(name) ? m[1]! : name;
+}
+
+/** The top-level databases the snapshots at `dirs` classify (their manifests' `databases`). */
+export function topLevelDatabases(...dirs: string[]): Set<string> {
+  const out = new Set<string>();
+  for (const d of dirs) for (const db of readManifest(d)?.databases ?? []) if (!db.rel.includes("/")) out.add(db.rel);
+  return out;
+}
+
+/**
+ * Prism #4896 P2-1: the items in `changed` the confirmation didn't show (empty: everything set aside was confirmed).
+ * Both are item lists (goBackChanges / snapshotChanges name them so): compared as they are, never re-derived (r4).
+ */
+export function beyondConfirmed(changed: readonly string[], confirmed: readonly string[]): string[] {
+  const ok = new Set(confirmed);
+  return [...new Set(changed)].filter(x => !ok.has(x)).sort();
+}
+
+/**
+ * Prism #4896 P2-1: what a restore from `beforeDir` would set aside of the home `afterDir` snapshotted — the same top-level
+ * items goBackChanges names, read from the two manifests (the final snapshot of now, taken with the fleet stopped).
+ */
+export function snapshotChanges(beforeDir: string, afterDir: string): { ok: true; changed: string[] } | { ok: false; reason: string } {
+  const before = readManifest(beforeDir), after = readManifest(afterDir);
+  if (!before) return { ok: false, reason: "the snapshot's manifest can't be read" };
+  if (!after) return { ok: false, reason: "the snapshot of now can't be read" };
+  const top = (rel: string) => rel.split("/")[0]!;
+  const b = new Map(before.entries.map(e => [e.rel, e])), a = new Map(after.entries.map(e => [e.rel, e]));
+  const changed = new Set<string>();
+  for (const rel of new Set([...b.keys(), ...a.keys()])) {
+    const x = b.get(rel), y = a.get(rel);
+    if (!x || !y || x.type !== y.type || x.mode !== y.mode) { changed.add(top(rel)); continue; }
+    if (x.type === "link" ? x.target !== y.target : x.type === "file" && (x.size !== y.size || x.sha256 !== y.sha256)) changed.add(top(rel));
+  }
+  return { ok: true, changed: asItems(changed, topLevelDatabases(beforeDir, afterDir), fileItemsOf(before.entries, after.entries)) };
+}
+
+export interface GoBackDeps extends Omit<UpdateDeps, "install" | "beforeInstall"> {
+  guard: GoBackGuard;
+  now?(): number;
+  /**
+   * Prism #4896 P2-1: what the person confirmed would be moved aside (the web's confirmation). Given, the restore is
+   * refused when the final snapshot of now would set aside anything beyond it (or can't be compared). Absent: the CLI's.
+   */
+  confirmedSetAside?: readonly string[];
+}
 
 /**
  * §5.7: Go back to the committed attempt `committedId`. The caller holds the three locks and the EXCLUSIVE state lease,
@@ -229,10 +313,26 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
   const steps: Substeps = { done: n => done.has(n), record: n => { done.add(n); } };
   return runUpdate(home, opened.attempt, { target: { name: init.from.name, version: kept.from, integrity: null }, command: ["agend-go-back", committedId] }, {
     ...d,
-    // Blocking 2 (Fable): the guard again, right before anything is restored, against the snapshot just taken of now.
+    // Blocking 2 (Fable): the guard again, right before anything is restored, under the locks and with the fleet stopped.
+    // First against the image the restore actually puts back (`kept.snapshotDir`): the check before the attempt opened
+    // ran while the fleet was still live, so On (or a Stop/Retire) may have landed since (Sentinel, S-252). Then against
+    // the snapshot just taken of now, which recovery would restore.
     beforeInstall: () => {
       const reason = hubGoBackRefusal(home, kept.snapshotDir);
-      return reason ? { ok: false, reason } : goBackAllowed(home, retained, attemptDir(home, goBackId), d.guard);
+      if (reason) return { ok: false, reason };
+      const target = goBackAllowed(home, retained, kept.snapshotDir, d.guard);
+      // Prism #4874: the guard's own false about the retained image is permanent, as before opening: cache it so the
+      // offer stops showing that image. A read or verification failure isn't (not cached; the offer stays).
+      if (!target.ok && target.definitive) cacheRetainedUnavailable(home, committedId, target.reason, io);
+      if (!target.ok) return target;
+      // Prism #4896 P2-1: under the locks, with the fleet stopped and now snapshotted: nothing beyond what was confirmed.
+      if (d.confirmedSetAside) {
+        const now = snapshotChanges(kept.snapshotDir, attemptDir(home, goBackId));
+        if (!now.ok) return { ok: false, reason: `what Go back would move aside can't be compared with what was confirmed: ${now.reason}` };
+        const beyond = beyondConfirmed(now.changed, d.confirmedSetAside);
+        if (beyond.length) return { ok: false, reason: `${beyond.join(", ")} changed after Go back was confirmed; nothing was moved aside` };
+      }
+      return goBackAllowed(home, retained, attemptDir(home, goBackId), d.guard);
     },
     install: () => {
       const work = join(attemptDir(home, goBackId), "go-back");

@@ -953,7 +953,7 @@ function handleAppIcon(req: IncomingMessage, res: ServerResponse, url: URL, ctx:
 
 /**
  * M-2738 (#3332): updating AgEnD from the web.
- *   GET  /ui/update        { admin, current, offer?, card?, checked_at?, check_failed?, progress?, now } — an admin session; a
+ *   GET  /ui/update        { admin, current, offer?, card?, checked_at?, check_failed?, progress?, schedule?, now } — an admin session; a
  *                          read-only session gets { admin: false, current } (its stale-tab reload line)
  *   POST /ui/update/check  look now (one a minute) → the GET's answer
  *   POST /ui/update/start  { confirm: "update-agend" } + Idempotency-Key → 202 { started } (the progress is the GET's)
@@ -961,15 +961,23 @@ function handleAppIcon(req: IncomingMessage, res: ServerResponse, url: URL, ctx:
  *   POST /ui/update/fixes    { fix: "linger" } + Idempotency-Key → 200 { preflight } (M-3770 1.6: a pre-flight fix button);
  *                            { fix: "service", confirm: "restart-as-service" } → 202 { restarting } (S-246), or 422 { reason }
  *   GET  /ui/update/log    { text, error } — the updater's own words, for the failure's "full log"
+ *   GET  /ui/update/go-back?attempt=<id>  { attemptId, from, committedAt, changed } — S-327: what Go back sets aside, for
+ *                          its confirmation (only the entry offered now; 409 { error } otherwise)
+ *   POST /ui/update/go-back { confirm: "go-back-agend", attemptId, setAside } + Idempotency-Key → 202 { started } (S-327;
+ *                          the progress is the GET's; 409 go_back_changed when more would be set aside than was shown). The GET /ui/update answer carries `goBack` (WebGoBackView) for an admin.
  * Signed-in sessions only (never the CLI's token or a guest; M-3278: the public link's sessions too, as locally); an
  * admin's for all but the version. Asked again once a body is in.
  */
+/** S-327: Go back's confirmation literal, and an update attempt's id (update-journal newAttemptId). */
+const GO_BACK_CONFIRM = "go-back-agend";
+const GO_BACK_ATTEMPT = /^\d{8}T\d{6}Z-[a-f0-9]{8}$/;
+
 function handleWebUpdate(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, path: string, method: string): boolean {
   const host = ctx.webUpdate;
   if (!host) { json(res, 404, { error: "not found" }); return true; }
-  const routes: Record<string, string> = { "/ui/update": "GET", "/ui/update/check": "POST", "/ui/update/start": "POST", "/ui/update/answer": "POST", "/ui/update/fixes": "POST", "/ui/update/log": "GET" };
-  if (!routes[path]) { json(res, 404, { error: "not found" }); return true; }
-  if (routes[path] !== method) { res.setHeader("Allow", routes[path]!); json(res, 405, { error: "method not allowed" }); return true; }
+  const routes: Record<string, string> = { "/ui/update": "GET", "/ui/update/check": "POST", "/ui/update/start": "POST", "/ui/update/answer": "POST", "/ui/update/fixes": "POST", "/ui/update/log": "GET", "/ui/update/go-back": "GET,POST" };
+  if (!Object.hasOwn(routes, path)) { json(res, 404, { error: "not found" }); return true; }
+  if (!routes[path]!.split(",").includes(method)) { res.setHeader("Allow", routes[path]!.replace(",", ", ")); json(res, 405, { error: "method not allowed" }); return true; }
   res.setHeader("Cache-Control", "no-store");
   const who = (): { admin: boolean; person: string; label: string } | { status: number; error: string } => {
     const verdict = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
@@ -982,16 +990,26 @@ function handleWebUpdate(req: IncomingMessage, res: ServerResponse, url: URL, ct
     const st = host.updateState();
     if (!admin) return { admin: false, current: st.current };
     const progress = host.updateProgress();
-    return { admin: true, current: st.current, offer: st.offer, hubRecommendation: st.hubRecommendation ?? null, checked_at: st.checkedAt, check_failed: st.checkFailed, preflight: st.preflight ?? null, progress, card: host.card?.() ?? null, now: Date.now() };
+    return { admin: true, current: st.current, offer: st.offer, hubRecommendation: st.hubRecommendation ?? null, checked_at: st.checkedAt, check_failed: st.checkFailed, preflight: st.preflight ?? null, progress, card: host.card?.() ?? null,
+      schedule: host.schedulePlan?.() ?? null, goBack: host.goBackOffer?.() ?? null, now: Date.now() };
   };
   const first = who();
   if ("status" in first) { json(res, first.status, { error: first.error }); return true; }
   if (path === "/ui/update") { json(res, 200, view(first.admin)); return true; }
   if (!first.admin) { json(res, 403, { error: "update_needs_an_admin_session" }); return true; }
   if (path === "/ui/update/log") { const l = host.updateLog(); json(res, 200, { text: l.text, error: l.error }); return true; }
+  // S-327: what Go back sets aside — read when its confirmation opens (an admin's, as everything but the version).
+  if (path === "/ui/update/go-back" && method === "GET") {
+    if (!host.goBackChanges) { json(res, 404, { error: "unavailable" }); return true; }
+    const attempt = url.searchParams.get("attempt") ?? "";
+    if (!GO_BACK_ATTEMPT.test(attempt)) { json(res, 400, { error: "attempt must be an update's id" }); return true; }
+    const c = host.goBackChanges(attempt);
+    json(res, c.ok ? 200 : c.status, c.ok ? { attemptId: c.attemptId, from: c.from, committedAt: c.committedAt, changed: c.changed } : { error: c.error });
+    return true;
+  }
   (async () => {
     let body: Record<string, unknown> = {};
-    try { body = await parseBody(req); } catch { if (path === "/ui/update/start" || path === "/ui/update/answer" || path === "/ui/update/fixes") { json(res, 400, { error: "Invalid JSON" }); return; } }
+    try { body = await parseBody(req); } catch { if (path === "/ui/update/start" || path === "/ui/update/answer" || path === "/ui/update/fixes" || path === "/ui/update/go-back") { json(res, 400, { error: "Invalid JSON" }); return; } }
     if (!permitWebContinuation(req, res, ctx) || res.destroyed) return;
     const now = who();
     if ("status" in now) { json(res, now.status, { error: now.error }); return; }
@@ -1024,6 +1042,26 @@ function handleWebUpdate(req: IncomingMessage, res: ServerResponse, url: URL, ct
       if (body.fix === "service" && body.confirm !== SERVICE_FIX_CONFIRM) { json(res, 400, { error: `confirm must be "${SERVICE_FIX_CONFIRM}"` }); return; }
       const fixed = await host.fixUpdate(key, now.person, body.fix, stillAllowed);
       json(res, fixed.status, fixed.body);
+      return;
+    }
+    if (path === "/ui/update/go-back") {
+      if (!host.startGoBack) { json(res, 404, { error: "unavailable" }); return; }
+      const header = req.headers["idempotency-key"];
+      const key = typeof header === "string" ? header : "";
+      if (!/^[A-Za-z0-9_.:-]{8,128}$/.test(key)) { json(res, 400, { error: "Idempotency-Key required (8-128 chars of [A-Za-z0-9_.:-])" }); return; }
+      // A literal, never a boolean (as Update's): a replayed `true` never means "go back".
+      if (body.confirm !== GO_BACK_CONFIRM) { json(res, 400, { error: `confirm must be the literal "${GO_BACK_CONFIRM}"` }); return; }
+      if (typeof body.attemptId !== "string" || !GO_BACK_ATTEMPT.test(body.attemptId)) { json(res, 400, { error: "attemptId must be an update's id" }); return; }
+      // Prism #4896 P2-1: the set-aside items the confirmation showed — the start refuses anything beyond them.
+      const setAside = body.setAside;
+      // Fable #4896 P3 (Prism r3: in UTF-8 bytes): bounded well under one environment string's limit (MAX_ARG_STRLEN, 128 KiB) — it reaches the updater there.
+      if (!Array.isArray(setAside) || setAside.length > 1000 || Buffer.byteLength(JSON.stringify(setAside), "utf8") > 65_536 || !setAside.every((x: unknown) => typeof x === "string" && x.length > 0 && x.length <= 255 && !x.includes("/"))) {
+        json(res, 400, { error: "setAside must list the items the confirmation showed" }); return;
+      }
+      const r = await host.startGoBack(key, now.person, stillAllowed, body.attemptId, setAside as string[]);
+      if (!r.ok) { json(res, r.status, { error: r.error }); return; }
+      ctx.logger.info({ person: now.person }, "web: go back started");
+      json(res, 202, { started: true });
       return;
     }
     const header = req.headers["idempotency-key"];

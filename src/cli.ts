@@ -271,6 +271,51 @@ async function transactionServiceOf(): Promise<{ kind: "systemd" | "launchd" | n
   return { kind: "systemd", system: !user, owned: { kind: "systemd", unit: basename(path), fragmentPath: path } };
 }
 
+/**
+ * S-327: `agend update --go-back <attempt>` — Go back through the update transaction (update-phase2.ts runGoBackUpdate),
+ * the web's Go back launches it detached. The same host wiring as Phase 2's updater, S-230's real guard, and the update
+ * marker (its receipt kept: a web Go back's progress is the web update's), tagged as the transaction's own (S-252).
+ */
+async function goBackFromCli(committedId: string): Promise<void> {
+  if (!/^\d{8}T\d{6}Z-[a-f0-9]{8}$/.test(committedId)) { console.error("  ✗ Not gone back: that isn't an update's id."); process.exitCode = 1; return; }
+  // Prism #4896 P2-1: a web Go back names what the person confirmed would be moved aside; unreadable, nothing runs.
+  // A launch bound to the fleet's receipt is the web's: it must carry the list (Prism #4896 r2); `agend update --go-back` typed
+  // by a person (no receipt) has none and keeps the CLI's path.
+  if (UPDATE_LAUNCH.setAside === "invalid" || (UPDATE_LAUNCH.receipt !== undefined && UPDATE_LAUNCH.setAside === undefined)) { console.error("  ✗ Not gone back: what was confirmed can't be read. Nothing was changed."); process.exitCode = 1; return; }
+  const service = await transactionServiceOf();
+  if (service.kind === "launchd") { console.error("  ✗ Not gone back: Go back on macOS comes with launchd's update transaction. Nothing was changed."); process.exitCode = 1; return; }
+  const { spawnSync } = await import("node:child_process");
+  const [{ runGoBackUpdate, goBackWords, claimGoBackProgress }, { realGoBackGuard }, { realHostEnv }, { realHands }, { randomBytes }, { createRequire }] = await Promise.all([
+    import("./update-phase2.js"), import("./update-goback-guard.js"), import("./update-host.js"), import("./update-recovery/recover.js"), import("node:crypto"), import("node:module")]);
+  const admission = createRequire(import.meta.url)("../launcher/install-admission.cjs") as { processStart(pid: number): string | null; startTicks(pid: number): string | null; bootId(): string | null; exists(pid: number): boolean };
+  const processStart = admission.processStart(process.pid);
+  if (!processStart) { console.error("  ✗ Not gone back: this process's own start time can't be read. Nothing was changed."); process.exitCode = 1; return; }
+  const ticks = admission.startTicks(process.pid), boot = admission.bootId();
+  const self = { pid: process.pid, start: { processStart, ...(ticks !== null && boot !== null ? { startTicks: ticks, bootId: boot } : {}) } };
+  const liveness = { processStart: admission.processStart, startTicks: admission.startTicks, bootId: admission.bootId, exists: admission.exists };
+  const hands = realHands(DATA_DIR);
+  // Prism #4876: an update is marked running only under the locks, once everything is proven, and only where no one
+  // else's record is touched (claimGoBackProgress). No stage is written after it: a web launch's record is the fleet's
+  // (S-327 PR B: recognised by the receipt the fleet named at spawn, never written here).
+  const { readFleetLockRecord } = await import("./fleet-lock.js");
+  const fleetPid = readFleetLockRecord(DATA_DIR)?.pid ?? null;
+  const launch = UPDATE_LAUNCH.receipt !== undefined && fleetPid !== null ? { receipt: UPDATE_LAUNCH.receipt, fleetPid } : undefined;
+  const confirmed = Array.isArray(UPDATE_LAUNCH.setAside) ? { confirmedSetAside: UPDATE_LAUNCH.setAside } : {};
+  const r = runGoBackUpdate({ home: DATA_DIR, committedId, service: service.owned, cliEntry: canonicalCliEntry(), ...confirmed }, {
+    host: realHostEnv(), liveness, self, hex8: () => randomBytes(4).toString("hex"), date: () => new Date(),
+    lockDeps: { ...liveness, pid: process.pid, newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) },
+    installEnv: { run: (command, args, o) => { const x = spawnSync(command, args, { stdio: "inherit", env: o.env, cwd: o.cwd }); return { status: x.status, signal: x.signal }; } },
+    proveWritersGone: () => hands.proveWritersGone({ updater: { pid: self.pid, start: self.start }, runner: null, helpers: [] }),
+    waitHandedBack: done => hands.waitHandedBack(done),
+    log: line => console.log(line),
+    guard: realGoBackGuard,
+    claimProgress: () => claimGoBackProgress(DATA_DIR, Date.now(), process.pid, launch),
+  });
+  const words = goBackWords(r);
+  for (const line of words.lines) (words.exitCode ? console.error : console.log)(line);
+  process.exitCode = words.exitCode;
+}
+
 /** M-3770 part 6 (design update-wiring-m3770.md §15): `agend update --resolve [--clear <value>]` and `--recover`. */
 async function resolveOrRecover(opts: { resolve?: boolean; clear?: string; recover?: boolean }): Promise<void> {
   if ((opts.clear !== undefined && !opts.resolve) || (opts.recover && opts.resolve)) {
@@ -1537,7 +1582,19 @@ program
   .addOption(new Option("--resolve", "Show an interrupted or stuck update and what to do next").hideHelp())
   .addOption(new Option("--clear <attempt-or-path>", "With --resolve: clear a manual-recovery attempt (its id) or an unreadable journal (its path), once put right").hideHelp())
   .addOption(new Option("--recover", "Recover an interrupted update whose updater is gone").hideHelp())
-  .action(async (opts: { version?: string; alpha?: boolean; beta?: boolean; stable?: boolean; force?: boolean; yes?: boolean; resolve?: boolean; clear?: string; recover?: boolean }) => {
+  .addOption(new Option("--go-back <attempt>", "Go back to the version before a committed update (Settings → Version offers it)").hideHelp())
+  .action(async (opts: { version?: string; alpha?: boolean; beta?: boolean; stable?: boolean; force?: boolean; yes?: boolean; resolve?: boolean; clear?: string; recover?: boolean; goBack?: string }) => {
+    // S-327: Go back acts on a committed attempt's retained artifacts only (no npm); it stops and restarts the fleet.
+    if (opts.goBack !== undefined) {
+      if (opts.version || opts.alpha || opts.beta || opts.stable || opts.force || opts.resolve || opts.recover || opts.clear !== undefined) {
+        console.error("  --go-back takes no other update option.");
+        process.exitCode = 1;
+        return;
+      }
+      if (!gateFleetControl(DATA_DIR, "update", { yes: opts.yes })) process.exit(1);
+      await goBackFromCli(opts.goBack);
+      return;
+    }
     // M-3770 part 6: --resolve / --recover act on the update journal only; nothing is installed.
     if (opts.resolve || opts.recover || opts.clear !== undefined) {
       // Clearing or recovering changes the journal and the service: from a fleet agent's session only with --yes.

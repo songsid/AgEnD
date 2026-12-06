@@ -1963,7 +1963,7 @@ export class ClaudePaneDetectors {
         blocksDelivery: true,
         inputBlocked: true,
         verifyAfterKeys: true,
-        postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked" },
+        postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked", retryAfterDismissal: true },
         autoResolutionKey: "claude-dangerous-command-yes",
         // M-4130: AgEnD answers it itself, so it is nobody's interaction while it does (#2844): no Needs-you item, badge or
         // notification for the second or two before the No lands. Still on screen after the grace, or its keys reported
@@ -1980,7 +1980,7 @@ export class ClaudePaneDetectors {
         blocksDelivery: true,
         inputBlocked: true,
         verifyAfterKeys: true,
-        postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked" },
+        postDismissNotice: { text: CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE, label: "dangerous-command-blocked", retryAfterDismissal: true },
         autoResolutionKey: "claude-dangerous-command-no",
         // M-4130: AgEnD answers it itself, so it is nobody's interaction while it does (#2844): no Needs-you item, badge or
         // notification for the second or two before the No lands. Still on screen after the grace, or its keys reported

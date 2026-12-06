@@ -193,11 +193,11 @@ export class TranscriptMonitor extends EventEmitter {
     }
   }
 
-  async pollIncrement(): Promise<void> {
+  async pollIncrement(): Promise<boolean> {
     // Reentry guard: setInterval keeps firing even when the previous poll is
     // still awaiting stat/read. Two concurrent runs would race on byteOffset
     // (both could read the same byte range and emit duplicate entries).
-    if (this.polling) return;
+    if (this.polling) return false;
     this.polling = true;
     try {
       if (this.source) {
@@ -205,6 +205,7 @@ export class TranscriptMonitor extends EventEmitter {
       } else {
         await this._doPoll();
       }
+      return true;
     } finally {
       this.polling = false;
     }

@@ -19,6 +19,7 @@ import { RailFrame } from "/assets/side-rail.js";
 import { Icon } from "/assets/ui-icons.js";
 import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { Dialog } from "/assets/ui-dialog.js";
+import { confirmDialog } from "/assets/ui-confirm.js";
 import { Menu } from "/assets/ui-menu.js";
 import { toast } from "/assets/ui-toast.js";
 import { register, t } from "/assets/app-i18n.js";
@@ -218,6 +219,7 @@ export const ANSWERS_SHOWN = 3, FOLD_FROM = 6;
 // M-4144: a quoted message of files alone (no words, or only spaces) reads [Photo] / [File] in the quote, never an empty
 // line: its words are cleared, so the thread draws the media label instead.
 const quoteWords = (quoted) => {
+  if (quoted?.removed) return { text: hroom(quoted.removed === "retention" ? "retentionShort" : "deletedQuote") };
   const text = quoted ? String(quoted.text || "") : "";
   if (quoted && !text.trim() && Array.isArray(quoted.files) && quoted.files.length)
     return { text: "", media: hubFileAttachment(quoted.files[0])?.kind === "photo" ? "photo" : "document" };
@@ -258,6 +260,15 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
       lastShown = at >= 0 && at === (folded ? ANSWERS_SHOWN - 1 : list.length - 1);
     }
     const id = num(m.id), mine = kind === "person" && !author.via && author.id === meId;
+    if (m.removed) {
+      if (m.removed === "with-question") continue;
+      const text = m.removed === "author" ? hroom(m.deletedQuestionAndAnswer ? "deletedQuestionAndAnswer" : "deletedBy", author.name || "")
+        : m.removed === "manager" ? hroom("managerRemoved")
+        : m.removed === "owner" ? hroom(m.answerTo || m.id.endsWith(":answer") ? "ownerDeletedAnswer" : "ownerDeletedPost", author.name || "")
+        : m.retentionDays ? hroom("retentionLine", String(m.retentionDays)) : hroom("retentionShort");
+      out.push({ boot: BOOT, id, role: "status", sender: "", ts: iso(m.at), text, bare: true, wrap: true });
+      continue;
+    }
     if (kind === "system") { out.push({ boot: BOOT, id, role: "status", sender: "", ...(m.system?.kind === "agent-mention-stopped" ? { wrap: true } : { ts: iso(m.at) }), text: systemText(m), bare: true }); continue; }
     // An answer is a reply to the message that asked for it (the Fleet's reply reference): replyTo, else answerTo.
     // The quote chip keeps a stable key even when that original is not in this page (scroll-up / findQuoted loads it).
@@ -278,7 +289,11 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     out.push({ boot: BOOT, id, role: kind === "person" && !author.via ? "user" : "agent", sender: authorLine(author, mine, direct), ts: iso(m.at), text: String(m.text || ""), mine, ...(busyNote ? { statusNote: busyNote } : {}),
       ...(sourceBadge ? { sourceBadge } : {}), ...(kind === "agent" && author.id ? { authorMember: String(author.id) } : {}),
       ...(kind === "person" && !mine && !author.via ? { person: true } : {}),   // Lumen (spec §3): someone else's words, a bubble on the left
-      roomMessage: m.id, ...(m.id.startsWith("local:") ? { pending: true } : {}), ...(direct && mine && directDelivery(m, messages) ? { delivery: directDelivery(m, messages) }
+      roomMessage: m.id, canModerate: kind !== "system" && (!m.stage || m.stage === "answered"),
+      canDeleteAsOwner: m.canDeleteAsOwner === true, isAnswer: !!m.answerTo,
+      ...(direct && kind === "agent" && m.id === `${quotedId}:answer`
+        && quoted?.removed === "author" && !quoted.deletedQuestionAndAnswer && !quoted.author?.via && quoted.author?.id === meId
+        ? { deleteQuestionId: quotedId } : {}), ...(m.id.startsWith("local:") ? { pending: true } : {}), ...(direct && mine && directDelivery(m, messages) ? { delivery: directDelivery(m, messages) }
         : mine && state?.delivery && !neutralNoReply && !deliveredLine ? { delivery: state.delivery } : {}),
       // M-3125: a post's files, as the 1:1 chat maps them (images inline through the Hub's own route; HTML gets its preview card).
       ...(() => { const files = Array.isArray(m.files) ? m.files.map(hubFileAttachment).filter(Boolean) : []; return files.length ? { attachments: files } : {}; })(),
@@ -332,7 +347,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     const i = st.messages.findIndex((x) => x.id === m.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey));
     // The server always sends the whole message: one without reactions has none left (M-3127), never the old ones.
     // M-3951: my message drawn at send (`local:`) is replaced whole: its optimistic stage never outlives the Hub's copy.
-    if (i >= 0 && st.messages[i].id.startsWith("local:")) st.messages[i] = m;
+    if (i >= 0 && (m.removed || st.messages[i].removed === "with-question" || st.messages[i].id.startsWith("local:"))) st.messages[i] = m;
     else if (i >= 0) { const next = { ...st.messages[i], ...m }; if (!("reactions" in m)) delete next.reactions; st.messages[i] = next; } else st.messages.push(m);
   };
   // M-4031: which rows the stream changed, and when (a counter, not a clock). A page read that started before a row's live
@@ -362,7 +377,13 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       } }));
   };
   const rowAt = new Map();
-  const live = (m) => { if (m && typeof m.id === "string") rowAt.set(m.id, ++liveTick); upsert(m); };
+  const live = (m) => {
+    if (m && typeof m.id === "string") {
+      rowAt.set(m.id, ++liveTick);
+      if (m.removed && st.pins) st.pins = st.pins.filter(pin => pin.messageId !== m.id);
+    }
+    upsert(m);
+  };
   // Prism #4670 (2, 4): a reply's event also moves its parent's `ask` (who answered so far) — and only that. It is stamped
   // apart from whole rows: a page read before it takes everything else of the parent from the page (a reaction made while
   // offline, say) and only `ask` from the stream; a page that brings the parent later (not loaded yet) takes it too.
@@ -377,7 +398,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
    *  whole newer copy; else the page row over it (as upsert merges), with the stream's newer `ask` laid on top. */
   const pageRow = (m, since, x) => {
     if (x && !x.id.startsWith("local:") && rowAt.get(x.id) > since) return x;
-    let next = !x || x.id.startsWith("local:") ? m : (() => { const n = { ...x, ...m }; if (!("reactions" in m)) delete n.reactions; return n; })();
+    let next = !x || m.removed || x.removed === "with-question" || x.id.startsWith("local:") ? m : (() => { const n = { ...x, ...m }; if (!("reactions" in m)) delete n.reactions; return n; })();
     if (askAt.get(m.id) > since) next = { ...next, ask: liveAsk.get(m.id) };
     return next;
   };
@@ -594,6 +615,28 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       const m = st.messages.find((x) => x.id === messageId);
       if (st.live && r?.ok && m && Array.isArray(r.reactions)) { if (r.reactions.length) m.reactions = r.reactions; else delete m.reactions; changed(); }
       return r;
+    },
+    async deleteMessage(messageId) {
+      const result = await client.deleteRoomMessage(roomId, messageId);
+      if (st.live && result?.ok) {
+        const original = st.messages.find(message => message.id === messageId);
+        if (original) live({ id: original.id, roomId, at: original.at, author: original.author, sequence: original.sequence, text: "", mentions: [], answerTo: original.answerTo, removed: result.removed || "author",
+          ...(result.clearedAnswer ? { deletedQuestionAndAnswer: true } : {}) });
+        if (st.detail?.room?.kind === "direct") {
+          const suppressed = [];
+          const answer = st.messages.find(row => row.id === `${messageId}:answer`);
+          // A running agent can reply before the delete response reaches this tab.
+          if (result.clearedAnswer || answer?.stage === "queued" || answer?.stage === "working") suppressed.push(`${messageId}:answer`);
+          if (result.related) suppressed.push(result.related, `${result.related}:answer`);
+          for (const id of suppressed) {
+            const message = st.messages.find(row => row.id === id);
+            if (message) live({ id, roomId, at: message.at, author: message.author, sequence: message.sequence, text: "", mentions: [], removed: "with-question" });
+          }
+        }
+        if (st.pins) st.pins = st.pins.filter(pin => pin.messageId !== messageId);
+        changed();
+      }
+      return result;
     },
     /** M-3340: my pins (newest first: { messageId, pinnedAt, message }); offered when this Hub keeps them for me. */
     pins: () => st.pins || [],
@@ -833,6 +876,13 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
   // The room's own mention labels, accented in every bubble as 「@Notes」 is (Lumen): @所有 Agent, the assistant, each member —
   // read when the thread draws (the thread keeps its options from its first render, before the room's members are known).
   const labels = () => [hroom("mentionAll"), hroom("mentionAssistant"), ...(store.detail()?.members || []).filter((m) => m.kind !== "assistant").map((m) => `@${m.name}`)];
+  const deleteLabel = (x) => {
+    const room = store.detail()?.room;
+    if (room?.kind === "direct" && !room.assistant) return hroom("deleteQuestion");
+    if (x.canDeleteAsOwner && x.isAnswer) return hroom("deleteAnswer");
+    if (!x.mine && !x.canDeleteAsOwner) return hroom("removeMessage");
+    return hroom("deleteMessage");
+  };
   const extra = {
     // M-3951: a message still being sent (no Hub id yet) cannot be replied to, reacted to or pinned.
     isUser: (x) => x.mine === true, canReply: (x) => !store.closed() && !x?.pending,
@@ -861,6 +911,19 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     pin: (x) => { void togglePin(x.roomMessage); },
     pinned: (x) => store.isPinned(x.roomMessage),
     canPin: (x) => store.pinsOffered() && !!x.roomMessage && !x.pending && x.role !== "status",
+    canDelete: (x) => {
+      const detail = store.detail();
+      return detail?.room?.canDeleteOwn === true && typeof client.deleteRoomMessage === "function" && !!x.roomMessage && !x.pending
+        && (x.mine && x.role === "user" || !!x.deleteQuestionId || x.canDeleteAsOwner === true
+          || (detail.room.kind === "group" && detail.me?.role === "manager" && x.canModerate === true));
+    },
+    deleteLabel,
+    deleteMessage: async (x) => {
+      const label = deleteLabel(x);
+      if (!await confirmDialog({ title: label, message: hroom("deleteConfirm"), confirmLabel: label, danger: true })) return;
+      const result = await store.deleteMessage(x.deleteQuestionId || x.roomMessage);
+      if (!result?.ok) toast(hroom("deleteFailed"), false);
+    },
   };
   // M-3340: pin or unpin a message for me; said in a toast either way (as the Fleet chat says it).
   async function togglePin(messageId) {

@@ -62,7 +62,7 @@ describe("S-299 who can do what: each ability's sources, as the server decides",
   it.each([
     ["en", ["No limits yet: everyone who can sign in (the agent’s owner must still allow them)"], ["No limits yet: everyone who can sign in, from their own Fleet"],
       ["A join code, an invitation or a Hub administrator’s approval", "Join codes: 2 live"]],
-    ["zh-TW", ["目前沒有限制：所有可以登入的人（仍要 Agent 擁有者允許）"], ["目前沒有限制：所有可以登入的人，分享自己 Fleet 的 Agent"], ["加入碼、邀請或 Hub 管理員核准", "加入碼：2 組有效"]],
+    ["zh-TW", ["目前沒有限制：所有可以登入的人，但仍要 Agent 擁有者允許"], ["目前沒有限制：所有可以登入的人，分享自己 Fleet 的 Agent"], ["加入碼、邀請或 Hub 管理員核准", "加入碼：2 組有效"]],
   ])("never turned on (legacy, %s): the short forms of the leader's sentence, and live join codes", (lang, chat, share, connect) => {
     const rows = rowsFor(lang, { roles: rolesView({ state: "never-enabled" }), list: list({ state: "never-enabled", groups: [], teams: [], people: [], denies: [] }), codes: CODES });
     expect(rows.map((r: any) => r.key)).toEqual(["chat", "share", "connect"]);
@@ -240,7 +240,8 @@ describe("S-299 one allowed-list editor", () => {
   it("the AD-group line is on the allowed list, a role assignment for a group, a join code's group and AI apps' named list", async () => {
     const p = await editorPage(fake());
     expect(p.root.querySelector(".hub-groups-list [data-ad-groups-note]").textContent).toBe("Members of an AD group are managed in your organization’s directory, not here.");
-    expect(src("hub-role-forms.js")).toContain('kind==="group"?html`<p class="s-info">${hr("groupCost")}</p><${AdGroupsNote}/>`');
+    // M-4187 R4: the drawer shows it once a ticked AD group is in the selection.
+    expect(src("hub-role-forms.js")).toContain('selected.some(s=>s.kind==="group")?html`<p class="note">${hr("groupCost")}</p><${AdGroupsNote}/>`');
     expect(src("hub-enrolment-code.js")).toContain('${scope === "group" ? html`<${AdGroupsNote} />` : null}');
     expect(src("hub-ai-apps.js")).toMatch(/<\$\{SubjectPicker\}[^]*?\/><\$\{AdGroupsNote\}\/>`:null\}/);
     expect(typeof note.AdGroupsNote).toBe("function");
@@ -292,7 +293,7 @@ describe("S-299 the Permissions tab", () => {
     const { p } = await admin({ view: "permissions", lang: "zh-TW", state: "never-enabled" });
     await until(() => p.root.querySelector("[data-perm-note]") && p.root.querySelector("[data-perm-subtabs]"));
     expect(p.root.querySelector("[data-perm-summary] h3").textContent).toBe("誰可以做什麼");
-    expect(p.root.querySelector('tr[data-ability="chat"] a').textContent).toBe("目前沒有限制：所有可以登入的人（仍要 Agent 擁有者允許）");
+    expect(p.root.querySelector('tr[data-ability="chat"] a').textContent).toBe("目前沒有限制：所有可以登入的人，但仍要 Agent 擁有者允許");
     expect(p.root.querySelector("[data-perm-note]").textContent).toBe("目前沒有限制：所有可以登入的人，都能和擁有者允許他使用的 Agent 聊天，也能分享自己 Fleet 的 Agent。連接 Fleet 仍需要加入碼、邀請或 Hub 管理員核准。新增第一個項目後就會開始限制。");
     expect([...p.root.querySelectorAll("[data-perm-subtabs] a")].map((a: any) => a.textContent)).toEqual(["角色與指派", "允許清單"]);
   });

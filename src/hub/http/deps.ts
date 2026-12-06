@@ -30,6 +30,9 @@ export interface HubContentStore {
   put(tx: HubTx, payload: { question?: string; answer?: string; buttons?: HubAnswerButtons; pollBallot?: HubPollBallot }): string;
   /** Stores with audit-bound ciphertext seal app content to its immutable message instead of exposing an audit pointer. */
   bindMessage?(tx: HubTx, ref: string, messageId: string): void;
+  removeContent?(tx: HubTx, refs: readonly string[]): void;
+  removeMessage?(tx: HubTx, messageId: string, refs: readonly string[]): void;
+  redactRoomContext?(tx: HubTx, ref: string, question: string): void;
   /** S3's own room projection only, after its audience check. Undefined: retention removed it (shown as expired). */
   get(ref: string): { question?: string; answer?: string; buttons?: HubAnswerButtons; pollBallot?: HubPollBallot } | undefined;
 }
@@ -38,6 +41,9 @@ export interface HubHttpDeps {
   roomStreamAuthority?(): import("./stream-authority.js").RoomStreamAuthority | undefined;
   /** Mount-owned key material for encrypting SMTP credentials and authenticating unsubscribe links. */
   emailKey?: Buffer;
+  /** Separate HMAC key for viewer-scoped grouping in the owner message list. */
+  ownerConversationKey?: Buffer;
+  contentRetentionDays?(): number;
   roleAdmin?: import("../roles/admin-types.js").RoleAdminControl;
   /** Mount-local personal execution adapter; absent leaves personal sources unusable. */
   personal?: import("../personal/types.js").HubPersonalPort;

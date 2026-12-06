@@ -1,4 +1,5 @@
 /** Native Claude boundaries only. Input matching and runtime authority remain with C. */
+import { isClaudeInterruptRecord } from "./transcript-records.js";
 import type { TranscriptTurnEvent } from "./transcript-turns.js";
 
 export interface ClaudeTurnBinding {
@@ -35,12 +36,7 @@ export class ClaudeTurnBoundaries {
     // leaving C open with an explicit unknown-end/Stop-this-work path.
     const at = typeof entry?.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
     if (!Number.isSafeInteger(at) || at < binding.startedAt || at > now) return events;
-    const interrupt = entry?.type === "user" && entry?.message?.role === "user"
-      && Array.isArray(entry.message.content) && entry.message.content.length === 1
-      && entry.message.content[0]?.type === "text"
-      && typeof entry.message.content[0].text === "string"
-      && /^\[Request interrupted by user(?: for tool use)?\]$/.test(entry.message.content[0].text);
-    if (interrupt && entry.isSidechain === false && (entry.isMeta === undefined || entry.isMeta === false)
+    if (isClaudeInterruptRecord(entry) && entry.isSidechain === false && (entry.isMeta === undefined || entry.isMeta === false)
       && !entry.agentId && !entry.agent_id && !entry.subagent_type && !entry.subagentType
       && (!entry.sessionId || entry.sessionId === binding.sessionId) && (!entry.session_id || entry.session_id === binding.sessionId)) {
       return [...events, ...this.reset("interrupt")];

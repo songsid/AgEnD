@@ -10,7 +10,7 @@ import { confirmDialog } from "./ui-confirm.js";
 import { Dialog } from "./ui-dialog.js";
 import { toast } from "./ui-toast.js";
 import { Icon } from "./ui-icons.js";
-import { dateTimeText } from "./clock-text.js";
+import { dateTimeText, zoneWallClock } from "./clock-text.js";
 
 register("updatecard", {
   en: {
@@ -28,6 +28,11 @@ register("updatecard", {
     nowBodyIdle: "AgEnD restarts for a few minutes; your agents pick up where they were.", nowGo: "Update now",
     pickTitle: "When should AgEnD update?", pickTonight: "Tonight", pickMorning: "Tomorrow morning", pickOther: "Another time", pickDay: "Day", pickAt: "Time",
     pickHint: "It still waits until your agents are idle at that time. Within the next 7 days.", pickGo: "Schedule", pickBad: "Pick a time in the next 7 days.",
+    pickPaused: "That time is in a \"Don't update during\" window, so the update can start at {0} at the earliest.",
+    pickPausedAsk: "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" ({0} hours). The window ends {1}. You'll be asked to choose a time again.",
+    pickPausedAskOne: "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" (1 hour). The window ends {1}. You'll be asked to choose a time again.",
+    pickPausedAskOpen: "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" ({0} hours). You'll be asked to choose a time again.",
+    pickPausedAskOpenOne: "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" (1 hour). You'll be asked to choose a time again.",
     changed: "The update changed while you were looking. Here it is again.", running: "An update is already running.",
     failedAnswer: "That didn't work: {0}",
     loginPathMissing: "Your login shell cannot find AgEnD. On this computer, run {0}.",
@@ -37,7 +42,7 @@ register("updatecard", {
     machine: "Updates on this machine", self: "AgEnD can update itself here.", adminOnly: "Updates here need you:",
     stop: "AgEnD can't update here until this is fixed.", notChecked: "not checked yet", checking: "Not checked yet: it's checked when AgEnD starts and once a day.",
     pauseTitle: "Don't update during", pauseHint: "Days and hours when AgEnD never updates (a waiting update waits for the window to end).",
-    pauseAdd: "Add a time", pauseRemove: "Remove", from: "From", to: "To", save: "Save", saved: "Saved.", saveFailed: "Couldn't save: {0}",
+    pauseAdd: "Add a time", pauseRemove: "Remove", from: "From", to: "To", endOfDay: "End of day", save: "Save", saved: "Saved.", saveFailed: "Couldn't save: {0}",
     noChange: "Nothing changed.", readFailed: "Couldn't read the update settings, so they can't be changed here right now.", readRetry: "Try again",
     settingsLabel: "When AgEnD updates", pending: "Waiting for confirmation: this lets updates go ahead sooner.", applied: "Confirmed and saved.",
     advanced: "Advanced", pin: "Pin to a version", pinHint: "No update is offered while a version is pinned. Leave empty for none.",
@@ -100,6 +105,11 @@ register("updatecard", {
     nowBodyIdle: "AgEnD 會重新啟動幾分鐘，Agent 之後從原處繼續。", nowGo: "立即更新",
     pickTitle: "要在什麼時候更新？", pickTonight: "今晚", pickMorning: "明天早上", pickOther: "其他時間", pickDay: "日期", pickAt: "時間",
     pickHint: "到了那個時間，仍會等 Agent 閒置才開始。可排定在未來 7 天內。", pickGo: "排定", pickBad: "請選擇未來 7 天內的時間。",
+    pickPaused: "這個時間在「這些時段不更新」內，所以最快 {0} 才會開始更新。",
+    pickPausedAsk: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（{0} 小時）還長，要到 {1} 才結束。到時會再請你選擇時間。",
+    pickPausedAskOne: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（1 小時）還長，要到 {1} 才結束。到時會再請你選擇時間。",
+    pickPausedAskOpen: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（{0} 小時）還長，到時會再請你選擇時間。",
+    pickPausedAskOpenOne: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（1 小時）還長，到時會再請你選擇時間。",
     changed: "這個更新剛剛有變動，以下是最新狀態。", running: "已經有一個更新在進行中。",
     failedAnswer: "沒有成功：{0}",
     loginPathMissing: "登入 shell 找不到 AgEnD。請在這台電腦執行 {0}。",
@@ -109,7 +119,7 @@ register("updatecard", {
     machine: "這台機器的更新", self: "AgEnD 可以在這裡自行更新。", adminOnly: "這裡的更新需要你來進行：",
     stop: "這個問題解決前，AgEnD 無法在這裡更新。", notChecked: "尚未檢查", checking: "尚未檢查：AgEnD 啟動時和每天會檢查一次。",
     pauseTitle: "這些時段不更新", pauseHint: "AgEnD 絕不會在這些日子和時段更新（等待中的更新會等時段結束）。",
-    pauseAdd: "新增時段", pauseRemove: "移除", from: "從", to: "到", save: "儲存", saved: "已儲存。", saveFailed: "無法儲存：{0}",
+    pauseAdd: "新增時段", pauseRemove: "移除", from: "從", to: "到", endOfDay: "一天結束", save: "儲存", saved: "已儲存。", saveFailed: "無法儲存：{0}",
     noChange: "沒有變更。", readFailed: "讀不到更新設定，所以現在無法在這裡修改。", readRetry: "再試一次",
     settingsLabel: "AgEnD 何時更新", pending: "等待確認中：這項變更會讓更新提早進行。", applied: "已確認並儲存。",
     advanced: "進階", pin: "固定在某個版本", pinHint: "固定版本時不會提供任何更新。留空表示不固定。",
@@ -382,9 +392,55 @@ export function nextAt(hour, now = new Date()) {
 /** hh:00 tomorrow (never a morning that has already begun or passed). */
 export function tomorrowAt(hour, now = new Date()) { const d = new Date(now); d.setDate(d.getDate() + 1); d.setHours(hour, 0, 0, 0); return d.getTime(); }
 const WEEK = 7 * 24 * 60 * 60_000;
-/** Pick a time: tonight, tomorrow morning, or another time in the next 7 days. Resolves to ms epoch or null. */
-let pickResolve = null;
-export function pickTimeDialog() { return new Promise((resolve) => { pickResolve = resolve; pickSignal.forEach((f) => f()); }); }
+/**
+ * M-4194 (Lumen #4880 note 2): when a picked time falls in a "Don't update during" window, when the update can really
+ * start. `plan` is the server's { pause, maxIdleWait, timeZone }: the windows are the updating machine's local time, read
+ * here in its zone, by update-settings.ts inUpdatePause's rules (`to` exclusive, 23:59 = end of day, a window past midnight
+ * also holds the early hours of a listed day, from === to is empty). null: not in a window, or nothing to go by (an older
+ * server, an unknown zone). { kind: "after", at }: the first minute out of every window, within the longest wait for idle.
+ * { kind: "ask", hours, ends }: the window outlasts that wait, so the card asks again (update-card.ts: the queue's wait runs
+ * out); `ends` is when the windows let go (Lumen #4889: so the person can pick right the first time), null when they never do
+ * within a week (every minute held).
+ */
+const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const hhmm = (v) => { const m = HHMM.exec(String(v)); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+/** A sentence with its time kept on one line (a phone wrapped 「12月7 / 日週一 07:00」 mid-date). */
+const atSlot = (text, when) => { const [before, after = ""] = String(text).split("\u0001"); return html`${before}<span class="uc-when">${when}</span>${after}`; };
+/** The ask-again line: with the window's end (kept on one line) when it has one, else the line without it. */
+const askLine = (held) => held.ends === null
+  ? (held.hours === 1 ? tc("pickPausedAskOpenOne") : tc("pickPausedAskOpen", held.hours))
+  : atSlot(held.hours === 1 ? tc("pickPausedAskOne", 1, "\u0001") : tc("pickPausedAsk", held.hours, "\u0001"), fmtTime(held.ends));
+export function pauseOutlook(at, plan) {
+  if (!plan || typeof plan.timeZone !== "string" || !plan.timeZone || !Array.isArray(plan.pause) || !plan.pause.length || !Number.isFinite(at)) return null;
+  const windows = plan.pause.map((w) => {
+    const from = hhmm(w && w.from), end = hhmm(w && w.to);
+    return from === null || end === null || from === end || !Array.isArray(w.days) ? null : { days: w.days, from, to: end === 23 * 60 + 59 ? 24 * 60 : end };
+  }).filter(Boolean);
+  const held = (day, min) => windows.some((w) => w.days.includes(day) && (w.from < w.to ? min >= w.from && min < w.to : min >= w.from || min < w.to));
+  const start = zoneWallClock(at, plan.timeZone);
+  if (!start || !held(start.day, start.min)) return null;
+  const hours = Number.isInteger(plan.maxIdleWait) && plan.maxIdleWait >= 1 && plan.maxIdleWait <= 168 ? plan.maxIdleWait : 24;
+  const base = at - (at % 60_000);
+  // Minutes are counted from `at` on the wall clock while the zone keeps one offset over the whole walk (8 days later is
+  // the same wall time: nearly always). Across a DST change (M-4198, Fable #4889: falling back held the start an hour
+  // longer, springing forward showed it an hour late) every real minute is read in the zone instead.
+  const SPAN = 8 * 24 * 60;
+  const later = zoneWallClock(base + SPAN * 60_000, plan.timeZone);
+  const steady = !!later && later.day === (start.day + 8) % 7 && later.min === start.min;
+  const free = steady
+    ? (k) => { const t = start.min + k; return !held((start.day + Math.floor(t / 1440)) % 7, t % 1440); }
+    : (k) => { const real = zoneWallClock(base + k * 60_000, plan.timeZone); return !real || !held(real.day, real.min); };
+  for (let k = 1; k < hours * 60; k++) if (free(k)) return { kind: "after", at: base + k * 60_000 };
+  for (let k = hours * 60; k <= SPAN; k++) if (free(k)) return { kind: "ask", hours, ends: base + k * 60_000 };
+  return { kind: "ask", hours, ends: null };
+}
+/** Pick a time: tonight, tomorrow morning, or another time in the next 7 days. Resolves to ms epoch or null.
+ *  `note` and `title` replace the dialog's own hint and title (the Hub card's words: the Hub, its agents, its pause
+ *  windows); left out, pickHint and pickTitle. */
+let pickResolve = null, pickNote = null, pickHead = null, pickPlan = null;
+const own = (v) => (typeof v === "string" && v ? v : null);
+/** `plan`: the server's schedule plan (M-4194), for the line that says when a time inside a pause window really starts. */
+export function pickTimeDialog({ note = null, title = null, plan = null } = {}) { return new Promise((resolve) => { pickResolve = resolve; pickNote = own(note); pickHead = own(title); pickPlan = plan && typeof plan === "object" ? plan : null; pickSignal.forEach((f) => f()); }); }
 const pickSignal = new Set();
 export function PickTimeHost() {
   const [open, setOpen] = useState(false);
@@ -394,7 +450,10 @@ export function PickTimeHost() {
   // M-4034: every instant the dialog offers is reckoned from the moment it opened, so what is shown is what is sent even
   // when the clock passes a cutoff (Tonight's 30 minutes, midnight) with the dialog open; one now past is refused (pickBad).
   const [opened, setOpened] = useState(0);
-  useEffect(() => { const f = () => { setChoice("tonight"); setDay(0); setTime("20:00"); setOpened(Date.now()); setOpen(true); }; pickSignal.add(f); return () => pickSignal.delete(f); }, []);
+  const [note, setNote] = useState(null);
+  const [head, setHead] = useState(null);
+  const [plan, setPlan] = useState(null);
+  useEffect(() => { const f = () => { setChoice("tonight"); setDay(0); setTime("20:00"); setNote(pickNote); setHead(pickHead); setPlan(pickPlan); setOpened(Date.now()); setOpen(true); }; pickSignal.add(f); return () => pickSignal.delete(f); }, []);
   if (!open) return null;
   const close = (v) => { setOpen(false); const r = pickResolve; pickResolve = null; if (r) r(v); };
   const base = new Date(opened || Date.now());
@@ -404,7 +463,8 @@ export function PickTimeHost() {
   const go = () => { const v = at(); if (!Number.isFinite(v) || v <= Date.now() || v > Date.now() + WEEK) { toast(tc("pickBad"), false); return; } close(v); };
   const radio = (id, label) => html`<label class="check uc-pick-row"><input type="radio" name="uc-pick" checked=${choice === id} onChange=${() => setChoice(id)} /><span>${label}</span></label>`;
   const days = Array.from({ length: 8 }, (_, i) => { const d = new Date(base); d.setDate(d.getDate() + i); return { i, label: fmtDay(d.getTime()) }; });
-  return html`<${Dialog} title=${tc("pickTitle")} onClose=${() => close(null)}
+  const held = pauseOutlook(at(), plan);
+  return html`<${Dialog} title=${head ?? tc("pickTitle")} onClose=${() => close(null)}
     actions=${html`<button type="button" class="btn" onClick=${() => close(null)}>${tc("cancel")}</button><button type="button" class="btn btn-primary" onClick=${go}>${tc("pickGo")}</button>`}>
     <div class="uc-pick">
       ${radio("tonight", `${tc("pickTonight")} · ${fmtTime(tonight)}`)}
@@ -416,13 +476,15 @@ export function PickTimeHost() {
         <label class="uc-pick-field"><span>${tc("pickAt")}</span><select class="input uc-pick-time" value=${time} onChange=${(e) => setTime(e.currentTarget.value)}>
           ${dayTimes(15).map((x) => html`<option value=${x}>${x}</option>`)}</select></label>
       </div>` : null}
-      <p class="muted uc-pick-hint">${tc("pickHint")}</p>
+      ${held ? html`<p class="uc-pick-paused" role="status">${held.kind === "after" ? atSlot(tc("pickPaused", "\u0001"), fmtTime(held.at)) : askLine(held)}</p>` : null}
+      <p class="muted uc-pick-hint">${note ?? tc("pickHint")}</p>
     </div>
   </${Dialog}>`;
 }
 export async function pickTime(deps) {
   if (deps && typeof deps.asking === "function") deps.asking(true);
-  const at = await pickTimeDialog();
+  const info = deps && typeof deps.getInfo === "function" ? deps.getInfo() : null;
+  const at = await pickTimeDialog({ plan: info && info.schedule });
   if (deps && typeof deps.asking === "function") deps.asking(false, !!at);
   if (!at) return { ok: false };
   return answerCard({ action: "pick-time", at }, deps);
@@ -544,6 +606,11 @@ const updateCurrentVersion = () => currentVersion;
 
 /** Half-hour choices, plus a saved value that isn't on the half hour (written by hand in fleet.yaml) so it is kept. */
 const timeChoices = (current) => { const all = dayTimes(30); return current && !all.includes(current) ? [...all, current].sort() : all; };
+/** M-4196: a window's end. HH:MM can't say 24:00, so the last choice is "End of day", saved as 23:59, which the updater
+ *  reads as the end of the day (#4884). A 23:59 written in fleet.yaml shows as that choice, never twice. */
+export const END_OF_DAY = "23:59";
+const endChoices = (current) => [...timeChoices(current === END_OF_DAY ? "" : current), END_OF_DAY];
+const endLabel = (x) => (x === END_OF_DAY ? tc("endOfDay") : x);
 
 /**
  * The controls: when not to update (pause windows) and, under Advanced, the pin and the longest wait. PUT /api/settings/fleet/updates.
@@ -627,7 +694,7 @@ export function UpdatesControls() {
       ${pause.map((w, i) => html`<div class="uc-pause-row" key=${i}>
         <div class="uc-days" role="group" aria-label=${tc("pauseTitle")}>${dayNames.map((n, d) => html`<label class="check uc-day"><input type="checkbox" checked=${w.days.includes(d)} onChange=${() => toggleDay(i, d)} /><span>${n}</span></label>`)}</div>
         <label class="uc-time">${tc("from")} <select class="input" value=${w.from} onChange=${(e) => setRow(i, { from: e.currentTarget.value })}>${timeChoices(w.from).map((x) => html`<option value=${x}>${x}</option>`)}</select></label>
-        <label class="uc-time">${tc("to")} <select class="input" value=${w.to} onChange=${(e) => setRow(i, { to: e.currentTarget.value })}>${timeChoices(w.to).map((x) => html`<option value=${x}>${x}</option>`)}</select></label>
+        <label class="uc-time">${tc("to")} <select class="input" value=${w.to} onChange=${(e) => setRow(i, { to: e.currentTarget.value })}>${endChoices(w.to).map((x) => html`<option value=${x}>${endLabel(x)}</option>`)}</select></label>
         <button type="button" class="btn btn-sm" onClick=${() => setPause((rows) => rows.filter((_, j) => j !== i))}>${tc("pauseRemove")}</button>
       </div>`)}
       <div class="uc-row-actions">

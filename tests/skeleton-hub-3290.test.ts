@@ -93,6 +93,23 @@ describe("#3290 Hub initial reads", () => {
     await until(() => p!.root.textContent.includes("You have no Fleet"));
   });
 
+  it("shows the owner's messages below the Fleet list while the Fleet is offline", async () => {
+    api({
+      "/hub/v1/session": () => [200, { ...signed, features: ["message-moderation-v1", "owner-message-preview-v1"] }],
+      "/hub/v1/me/fleets": () => [200, { fleets: [{ id: "fleet", label: "Office Fleet", connected: false, ownerManage: true }] }],
+      "/hub/v1/agent-messages": () => [200, { messages: [{
+        id: AGENT, agent: "Planning notes", kind: "answer", recipient: "Alex",
+        at: Date.now(), preview: { kind: "text", text: "Synthetic offline answer" },
+      }] }],
+    });
+    await mount("exposures");
+    await until(() => p!.root.querySelector(".hub-owned-messages")?.textContent?.includes("Synthetic offline answer"));
+    const cards = p!.root.querySelectorAll("[data-hub-owner-pointer] > .card");
+    expect(cards[0]?.textContent).toContain("Office Fleet");
+    expect(cards[0]?.textContent).toContain("Offline");
+    expect(cards[1]?.textContent).toContain("Messages from your agents");
+  });
+
   it("does not call unknown admin fleets zero, and a failure has a working Retry", async () => {
     const overview = held(); let first = true;
     api({ "/hub/v1/admin/overview": () => first ? overview.promise : [200, { fleets: [], pairings: [] }] }); await mount("admin");

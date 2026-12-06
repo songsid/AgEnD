@@ -25,7 +25,7 @@ For how *you* look on the dashboard (theme, identity card, colour, widgets and a
 | the red badge, prompts, failed deliveries, desktop notifications | [Needs you](#needs-you) |
 | "which agent did I ask about X", Ctrl+K, Ctrl+F in a chat, search results, filters | [Search](#search) |
 | Ctrl+Z / undo / redo in a text box, "undo did nothing", "undo changed another box" | [Undo and redo](#undo-and-redo) |
-| tasks, schedules, teams, org chart, live traffic lines, cache, Config tab | [Fleet](#fleet) |
+| tasks, schedules, teams, org chart, live traffic, cache, usage, authorizations, host health | [Fleet](#fleet) |
 | the sidebar list, filters, favorites, the row ⋯ menu, Chat / View / Log / Settings, an agent's Settings page, "back to chat" | [Finding an instance](#finding-an-instance) |
 | subscription meters, plan badges, profiles, keep-warm, prompt cache, output speed | [Usage and the cache report](#usage-and-the-cache-report) |
 | what an agent did step by step | [The Log tab](#the-log-tab) |
@@ -435,7 +435,7 @@ values reloaded after Save. Password fields keep the browser's behaviour.
 
 ## Fleet
 
-`/ui/fleet/<tab>`: **Tasks**, **Schedules**, **Teams**, **Org chart**, **Cache**, plus a **Docs** link
+`/ui/fleet/<tab>`: **Tasks**, **Schedules**, **Teams**, **Org chart**, **Cache**, **Usage**, **Authorizations**, **Host health**, plus a **Docs** link
 (`/ui/fleet/config` leads to Settings → Shared agent settings: each of its settings lives in Settings, #2347).
 On a phone (#4453) Fleet's header is two rows: ☰ and the page's name, then every Fleet tab (Tasks, Schedules, Teams,
 Org chart, Cache, Usage, Authorizations, Host health) as an icon across the width — tap one; its name is the icon's

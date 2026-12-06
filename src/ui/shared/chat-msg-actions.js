@@ -111,6 +111,8 @@ export function installMessageActions(list, deps) {
     // M-3311 (#4159 review): Copy link only for a message that has an address (linkOf → null: none, e.g. one still sending).
     const link = typeof deps.linkOf === "function" ? deps.linkOf(row) : null;
     if (link) items.push(["copyLink", deps.t("chat.copyLink"), async () => { const ok = await deps.copyText(link); deps.notice(deps.t(ok ? "chat.copied" : "chat.copyFailed"), ok); }]);
+    if (typeof deps.deleteMessage === "function" && deps.canDelete?.(row) === true)
+      items.push(["delete", deps.deleteLabel(row), () => deps.deleteMessage(row)]);
     menu = doc.createElement("div");
     menu.className = "msg-menu";
     menu.setAttribute("role", "menu");
@@ -119,6 +121,7 @@ export function installMessageActions(list, deps) {
     for (const [id, label, run] of items) {
       const b = doc.createElement("button");
       b.type = "button"; b.className = "menu-item"; b.setAttribute("role", "menuitem"); b.dataset.item = id; b.textContent = label;
+      if (id === "delete") b.classList.add("danger");
       b.addEventListener("click", () => { closeMenu(); void run(); });
       menu.append(b);
     }

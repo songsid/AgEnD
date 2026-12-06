@@ -75,6 +75,8 @@ export interface WebUpdateProgress {
   version?: string;
   /** Started from the web (else from chat `/update`). */
   web: boolean;
+  /** S-327: a Go back's progress (`version` is the one it returns to); absent for an update. */
+  kind?: "go-back";
 }
 
 /** How long a finished (failed / complete) marker is still shown. */
@@ -93,6 +95,7 @@ export function webProgressOf(marker: (UpdateMarker & { progress: UpdateProgress
     started_at: marker.startedAt,
     ...(p.version ? { version: p.version } : {}),
     web: isWebUpdateTarget(p.target),
+    ...(p.goBack === true ? { kind: "go-back" as const } : {}),
   };
 }
 
@@ -114,6 +117,29 @@ export function readLogTail(path: string, max = 32 * 1024): string | null {
 /** M-3140: the Hub recommendation a pinned Update was offered from — which advice, never what to install. */
 export interface WebUpdatePin { version: string; revision: number }
 
+/** M-4194: Pick a time's view of the rules a scheduled update waits for (updates.pause / maxIdleWait, in the host's zone). */
+export interface UpdateSchedulePlan {
+  pause: ReadonlyArray<{ days: readonly number[]; from: string; to: string }>;
+  maxIdleWait: number;
+  /** IANA name, e.g. "Asia/Taipei"; null when the runtime can't say (the page then says nothing about the windows). */
+  timeZone: string | null;
+}
+
+/** This process's IANA time zone, or null. */
+export function hostTimeZone(): string | null {
+  try { const z = Intl.DateTimeFormat().resolvedOptions().timeZone; return typeof z === "string" && z ? z : null; } catch { return null; }
+}
+
+/**
+ * S-327: Go back as Settings → Version shows it — readGoBackOffer's projection: the one step back that is offered, or
+ * why there is none (null: nothing was ever updated through the transaction here, so nothing to say).
+ */
+export interface WebGoBackView {
+  eligible: { attemptId: string; from: string; version: string; committedAt: number; expiresAt: number } | null;
+  unavailable: string | null;
+}
+export type WebGoBackChanges = { ok: true; attemptId: string; from: string; committedAt: number; changed: string[] } | { ok: false; status: number; error: string };
+
 /** What the fleet gives the web routes. */
 export interface WebUpdateHost {
   /** The running version, the last check's offer, and when it was checked (null: not yet). */
@@ -133,6 +159,9 @@ export interface WebUpdateHost {
   updateLog(): { text: string | null; error: string | null };
   /** The one update card. Null when nothing is offered (including a pin). */
   card?(): import("./update-card.js").UpdateCardView | null;
+  /** M-4194: what decides when a picked time really starts — the "Don't update during" windows, the longest wait for idle
+   *  (hours) and this machine's time zone (the windows are its local time) — so Pick a time can say so before Schedule. */
+  schedulePlan?(): UpdateSchedulePlan;
   /** POST /ui/update/answer. `by` is a display label, never an id. `stillAllowed` is the asking session, checked again at an immediate launch. */
   answerUpdate?(key: string, by: string, body: import("./update-card.js").UpdateAnswerBody, stillAllowed: () => boolean): Promise<import("./update-card.js").UpdateAnswerResult>;
   /**
@@ -141,4 +170,22 @@ export interface WebUpdateHost {
    * (+ `reason` for "service"); 202 { restarting: true } — "service" (S-246): this fleet is handing over to the service.
    */
   fixUpdate?(key: string, person: string, fix: import("./update-fix.js").UpdateFix, stillAllowed: () => boolean): Promise<{ status: number; body: Record<string, unknown> }>;
+  /** S-327: the Go back Settings → Version offers (admin only). */
+  goBackOffer?(): WebGoBackView | null;   // null: not read yet (Prism #4896 P2-3: read off the poll)
+  /** S-327: what Go back would set aside (top-level home entries changed since that update), for its confirmation. */
+  goBackChanges?(attemptId: string): WebGoBackChanges;
+  /** S-327: Go back from that committed update, for `person` (an admin's session); the same answer for the same `key`. */
+  startGoBack?(key: string, person: string, stillAllowed: () => boolean, attemptId: string, setAside: readonly string[]): Promise<{ ok: true } | { ok: false; status: number; error: string }>;
+}
+
+/**
+ * S-327: Settings → Version's Go back from `readGoBackOffer` (update-goback.ts). At most one entry is offered (one step
+ * back). With none, the reason that matters: an older entry's "only one step" is skipped for the latest entry's own.
+ */
+export function webGoBackView(offer: import("./update-goback.js").GoBackOffer): WebGoBackView {
+  const e = offer.eligible.at(-1);
+  if (e) return { eligible: { attemptId: e.attemptId, from: e.from, version: e.version, committedAt: e.committedAt, expiresAt: e.expiresAt }, unavailable: null };
+  const reasons = offer.unavailable.filter(u => u.attemptId !== "" || offer.unavailable.length === 1);
+  const own = reasons.filter(u => !/Go back only returns one step/.test(u.reason));
+  return { eligible: null, unavailable: (own.at(-1) ?? reasons.at(-1))?.reason ?? null };
 }

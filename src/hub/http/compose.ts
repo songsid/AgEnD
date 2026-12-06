@@ -100,7 +100,7 @@ export type { HubHttpDeps, HubTxDatabase };
 export const HUB_OFFICE_MODULES: readonly string[] = Object.freeze(SHARE_MODULES.filter(f => f !== "office-share-page.js"));
 export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-notify-keep.js", "hub-personal-agent-strings.js", "hub-client.js", "hub-strings.js", "hub-chat-store.js", "hub-chat-strings.js", "hub-quota.js", "hub-agent-intro.js", "hub-intro-notice.js", "hub-owner-strings.js", "hub-grant-strings.js", "hub-button-actions.js", "hub-preview.js", "hub-attachments.js",
   // #3298 S-89 (lazy; loaded only when the session says "group-policy-v1"): the welcome, Group permissions and their words.
-  "hub-welcome.js", "hub-group-policy.js", "hub-group-strings.js", "hub-read-strings.js", "hub-quick-pairing.js", "hub-quick-strings.js", "hub-company-join.js", "hub-company-join-strings.js", "hub-this-hub.js", "hub-directory-notices.js", "hub-directory-notice-strings.js", "hub-directory-editor.js", "hub-directory-editor-strings.js",
+  "hub-welcome.js", "hub-group-policy.js", "hub-group-strings.js", "hub-read-strings.js", "hub-quick-pairing.js", "hub-quick-strings.js", "hub-company-join.js", "hub-company-join-strings.js", "hub-this-hub.js", "hub-self-update.js", "hub-directory-notices.js", "hub-directory-notice-strings.js", "hub-directory-editor.js", "hub-directory-editor-strings.js",
   // Hub UX U2 (M-2932): the group-search picker (its own words inside), shared with B2's join-code scope.
   "hub-group-search.js", "hub-join-steps.js", "hub-subject-picker.js", "hub-policy-subjects.js",
   // B2: code management and the same-request Hub approval queue.
@@ -453,6 +453,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])];
     offered.push("mcp-apps-v1");
     if (deps.selfUpdate) offered.push(HUB_SELF_UPDATE_FEATURE);
+    if (deps.content.removeContent) offered.push("message-moderation-v1", "owner-message-preview-v1");
     if (deps.roomOffice) offered.push(HUB_ROOM_OFFICE_FEATURE);
     const features = offered.length ? { features: offered } : {};
     let r: RegExpExecArray | null;
@@ -634,6 +635,36 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if(method === "GET"){signedIn();return send(res,200,await guard(()=>introTool.notice(ctx)));}
       if(method === "DELETE"){csrf();return send(res,200,await guard(()=>introTool.acknowledge(ctx)));}
       throw new HttpError(405,"method");
+    }
+    if (path === "/hub/v1/agent-messages") {
+      if (method !== "GET") throw new HttpError(405, "method");
+      signedIn();
+      const at = query.get("at"), id = query.get("id");
+      if ((at === null) !== (id === null)) throw new HubProtocolError("invalid");
+      return send(res, 200, await guard(() => rooms.ownedMessages(ctx, at !== null && id !== null ? { at: int(at), id: uuid(id) } : null,
+        groupRooms.ownerMessagePreview.bind(groupRooms))));
+    }
+    if ((r = m(/^\/hub\/v1\/agent-messages\/([^/]+)$/))) {
+      if (method === "GET") {
+        signedIn();
+        const id = uuid(r[1]);
+        const page = await guard(() => rooms.ownedMessages(ctx, null, groupRooms.ownerMessagePreview.bind(groupRooms), id));
+        if (!page.messages[0]) throw new HttpError(404, "not-found");
+        return send(res, 200, { message: page.messages[0] });
+      }
+      if (method !== "DELETE") throw new HttpError(405, "method");
+      signedIn(); csrf();
+      const id = uuid(r[1]), group = groupRooms.roomOfPost(id);
+      if (group) {
+        await guard(() => groupRooms.deleteMessage(ctx, group, id, true));
+        return send(res, 200, { ok: true });
+      }
+      const result = await guard(() => rooms.deleteOwnedMessage(ctx, id));
+      const audiencePerson = result.asker, roomId = result.roomId;
+      for (const id of result.related ? [result.messageId, result.related, result.related + ":answer"] : [result.messageId])
+        groupRooms.publish({ type: "message.updated", roomId, data: { roomId, messageId: id }, audiencePerson });
+      groupRooms.publish({ type: "room.changed", roomId, data: { roomId }, audiencePerson });
+      return send(res, 200, { ok: true });
     }
     if (path === "/hub/v1/exposures") {
       if (method !== "GET") throw new HttpError(405, "method");
@@ -1133,6 +1164,21 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       csrf(); const roomId = uuid(r[1]);
       if (!groupRooms.has(roomId)) throw new HttpError(404, "not-found");
       return send(res, 200, await guard(() => groupRooms.pin(ctx, roomId, r![2], method === "PUT")));
+    }
+    if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/messages\/([^/]+)$/))) {
+      if (method !== "DELETE") throw new HttpError(405, "method");
+      const viewer = signedIn();
+      csrf();
+      const roomId = uuid(r[1]), messageId = uuid(r[2]);
+      if (groupRooms.has(roomId)) return send(res, 200, await guard(() => groupRooms.deleteMessage(ctx, roomId, messageId)));
+      const result = await guard(() => rooms.deleteOwnQuestion(ctx, roomId, messageId));
+      const audiencePerson = personKeyString(viewer.person);
+      for (const id of result.related ? [messageId, result.related] : [messageId]) {
+        groupRooms.publish({ type: "message.updated", roomId, data: { roomId, messageId: id }, audiencePerson });
+        groupRooms.publish({ type: "message.updated", roomId, data: { roomId, messageId: id + ":answer" }, audiencePerson });
+      }
+      groupRooms.publish({ type: "room.changed", roomId, data: { roomId }, audiencePerson });
+      return send(res, 200, result);
     }
     if ((r = m(/^\/hub\/v1\/rooms\/([^/]+)\/messages\/([^/]+)\/reactions$/))) {
       if (method !== "POST") throw new HttpError(405, "method");

@@ -27,7 +27,7 @@ export function nextDirectSequence(db: Database.Database, room: string): number 
   const reopened = db.prepare("SELECT MAX(sequence) AS n FROM hub_direct_reopens WHERE room_id=?").get(room) as { n: number | null };
   return Math.max(q,p,reopened.n ?? 0)+1;
 }
-export interface DirectPostRow {id:string;room_id:string;sequence:number;content_ref:string;created_at:number;exposure_id:string;owner:string;fleet_id:string;exposure_revision:number;operation_id:string;digest:string;duplicate_digest:string}
+export interface DirectPostRow {id:string;room_id:string;sequence:number;content_ref:string;created_at:number;deleted_at?:number|null;exposure_id:string;owner:string;fleet_id:string;exposure_revision:number;operation_id:string;digest:string;duplicate_digest:string}
 export class HubDirectPosts {
   constructor(private core:HubCore,private changed:(roomId:string,asker:string,id?:string)=>void) {}
   muted(room:string):boolean {return this.core.atomic(db=>directPostsAvailable(db)&&!!(db.prepare("SELECT muted FROM hub_direct_mutes WHERE room_id=?").get(room) as {muted:number}|undefined)?.muted);}
@@ -95,7 +95,7 @@ export class HubDirectPosts {
       if(previous&&previous.duplicate_digest===duplicate&&this.core.now()-previous.created_at<60_000)return refuse("conflict","This agent already sent the same text and files in this chat within a minute.");
       const id=randomUUID(),at=this.core.now(),ref=this.core.deps.content.put(tx,{answer:body.text});
       if(body.attachments?.length){if(!this.core.deps.attachments)throw new HubProtocolError("unavailable");this.core.deps.attachments.bindAnswer(db,body.attachments,id,room.id,link.fleetId);}
-      db.prepare("INSERT INTO hub_direct_posts VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run(id,room.id,nextDirectSequence(db,room.id),e.id,link.fleetId,e.owner,e.revision,body.idempotencyKey,digest,duplicate,ref,at);
+      db.prepare("INSERT INTO hub_direct_posts(id,room_id,sequence,exposure_id,fleet_id,owner,exposure_revision,operation_id,digest,duplicate_digest,content_ref,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").run(id,room.id,nextDirectSequence(db,room.id),e.id,link.fleetId,e.owner,e.revision,body.idempotencyKey,digest,duplicate,ref,at);
       this.core.audit(tx,{actor:{kind:"member",fleetId:link.fleetId},requestId:body.idempotencyKey,result:"completed",action:"direct-message.post",contentRef:ref,roomId:room.id,messageId:id,fleetId:link.fleetId});added=true;
       return {ok:true,roomId:room.id,messageId:id,at,message:`Delivered to ${personName}.`};
     },permit);

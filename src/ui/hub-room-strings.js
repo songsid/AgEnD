@@ -7,6 +7,19 @@ import { register, t } from "/assets/app-i18n.js";
 
 register("hubRoom", {
   en: {
+    deleteMessage: "Delete message", deleteQuestion: "Delete question and answer",
+    deleteConfirm: "Its text and files will be removed from the Hub. This can’t be undone. Copies that agents or notifications already received stay with them.",
+    removeMessage: "Remove message", deleteAnswer: "Delete answer", managerRemoved: "A room manager removed this message.",
+    ownerDeletedAnswer: "The owner of {0} deleted this answer.", ownerDeletedPost: "The owner of {0} deleted this message.",
+    agentMessages: "Messages from your agents", agentMessagesLead: "Manage answers and messages your agents sent in the Hub.",
+    agentDirectAnswer: "One-to-one answer", agentDirectPost: "One-to-one message", agentConversation: "Conversation {0}",
+    agentPreviewUnavailable: "You can’t read this conversation, so no preview is shown.",
+    agentPreviewAttachment: "No text (attachment only)", agentPreviewRemoved: "Message text was removed",
+    agentPreviewEmpty: "No text to preview", agentQuestionTime: "Answers a question asked at {0}",
+    agentRoomAnswer: "Answer in a room", agentRoomPost: "Message in a room", agentAnswerTo: "Answer to {0}", agentPostTo: "Message to {0}", agentRecipient: "Hub member", unknownAgent: "Agent", agentOlder: "Show more",
+    deleteFailed: "Couldn’t delete the message.", deletedBy: "{0} deleted this message.", deletedQuestionAndAnswer: "{0} deleted a question and its answer.", deletedQuote: "Deleted message", deletedSummary: "Message deleted",
+    retentionLine: "This Hub no longer keeps this message (older than {0} days).", retentionShort: "Message no longer kept",
+
     // §1 vocabulary (on-screen terms)
     chat: "Chat", room: "Room", members: "Members", roomManager: "Room manager",
     roomAssistant: "Room assistant", roomAssistantTag: "Assistant", hubAssistant: "Hub assistant",
@@ -178,6 +191,19 @@ register("hubRoom", {
     roomsCanAskIt: "People in its rooms can @ it there. See In these rooms.", invitationsTitle: "Invitations",
   },
   "zh-TW": {
+    deleteMessage: "刪除訊息", deleteQuestion: "刪除提問和回答",
+    deleteConfirm: "文字和檔案會從 Hub 移除，無法復原。Agent 或通知先前收到的副本仍會保留。",
+    removeMessage: "移除訊息", deleteAnswer: "刪除回答", managerRemoved: "房間管理員已移除這則訊息。",
+    ownerDeletedAnswer: "{0} 的回答已由擁有者刪除。", ownerDeletedPost: "{0} 的訊息已由擁有者刪除。",
+    agentMessages: "你的 Agent 傳出的訊息", agentMessagesLead: "管理你的 Agent 在 Hub 傳出的回答及訊息。",
+    agentDirectAnswer: "一對一回答", agentDirectPost: "一對一訊息", agentConversation: "對話 {0}",
+    agentPreviewUnavailable: "你沒有這個對話的閱讀權限，所以不顯示預覽。",
+    agentPreviewAttachment: "只有附件，沒有文字", agentPreviewRemoved: "訊息文字已移除",
+    agentPreviewEmpty: "沒有可預覽的文字", agentQuestionTime: "回答 {0} 的提問",
+    agentRoomAnswer: "房間裡的回答", agentRoomPost: "房間裡的訊息", agentAnswerTo: "給 {0} 的回答", agentPostTo: "給 {0} 的訊息", agentRecipient: "Hub 成員", unknownAgent: "Agent", agentOlder: "顯示更多",
+    deleteFailed: "無法刪除訊息。", deletedBy: "{0} 已刪除這則訊息。", deletedQuestionAndAnswer: "{0} 已刪除一則提問和回答。", deletedQuote: "已刪除的訊息", deletedSummary: "訊息已刪除",
+    retentionLine: "這個 Hub 已不再保存這則訊息（超過 {0} 天）。", retentionShort: "訊息已不再保存",
+
     chat: "聊天", room: "房間", members: "成員", roomManager: "房間管理員",
     roomAssistant: "房間助理", roomAssistantTag: "助理", hubAssistant: "Hub 助理",
     mentionAll: "@所有 Agent", invitation: "邀請", replyLater: "稍後回覆", team: "團隊",

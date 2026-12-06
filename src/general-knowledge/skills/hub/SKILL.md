@@ -616,6 +616,9 @@ after an upgrade. Do not offer an assistant when the Hub has no enabled assistan
 - Hub administrators can create rooms. They can also allow people or Teams to create rooms, and a role can grant
   **Create rooms** separately. Team-based permission follows the current roster. Losing creation permission prevents
   new rooms. Existing room managers keep their rooms.
+- Open your own message’s menu and choose **Delete message**. In a one-to-one with a shared agent, choose
+  **Delete question and answer**. The Hub keeps a line naming who deleted it, with its original time. Text and files
+  are removed from the Hub. An agent or notification that already received them may still have a copy.
 - People expanded from a Team when a room is created stay room members if the Team later changes or is deleted.
 - Only a Hub admin is offered **AD groups** when creating a room or adding people (others pick people or Teams; the Hub refuses a group from them).
   An AD group adds its currently eligible direct members, including people who have not signed in to the Hub yet;

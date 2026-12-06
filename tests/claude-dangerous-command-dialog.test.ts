@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ClaudeCodeBackend, CLAUDE_DANGEROUS_COMMAND_PROMPT, claudeDangerousCommandPromptState } from "../src/backend/claude-code.js";
 import { Daemon } from "../src/daemon.js";
+import { claudeTranscriptRecord } from "../src/transcript-records.js";
 
 const WARNING = "Dangerous rm operation on possibly-empty variable path: rewrite it as \"${TARGET:?}\"/* or use a literal path";
 const QUESTION = "Do you want to proceed?";
@@ -34,7 +35,7 @@ const DANGER_NONADJACENT_OPTIONS = [
   "   2. No",
   " Esc to cancel",
 ].join("\n");
-const READY = "───\n❯\n───\n  ok";
+const READY = "──────────\n❯\n──────────\n  ok";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -72,9 +73,20 @@ function makeDaemon(initialPane = DANGER_YES) {
     getLastSendSpecialKeyError: () => null,
   };
   daemon.tmux = tmux;
+  const submitSystemPaste = daemon.submitSystemPaste.bind(daemon);
   daemon.submitSystemPaste = vi.fn(async () => true);
   daemon.controlClient = { isIdle: () => true, waitUntilIdle: async () => true };
-  return { daemon, state, keys, tmux, logger };
+  return { daemon, state, keys, tmux, logger, submitSystemPaste };
+}
+
+function repaintAfterDenial() {
+  const rig = makeDaemon();
+  rig.tmux.capturePane.mockImplementation(async () => {
+    if (rig.tmux.capturePane.mock.calls.length === 3) rig.daemon.instanceStateLastOutputAt = Date.now();
+    return rig.state.pane;
+  });
+  rig.daemon.startErrorMonitor();
+  return rig;
 }
 
 describe("Claude dangerous-command prompt recognition", () => {
@@ -115,6 +127,115 @@ describe("runtime dangerous-command self-heal", () => {
     expect(daemon.submitSystemPaste.mock.calls[0][0]).toContain("[system:dangerous-command-blocked]");
     expect(daemon.submitSystemPaste.mock.calls[0][0]).not.toContain("rm -rf");
     daemon.freezeRuntimeMonitors();
+  });
+
+  it("delivers one notice on a later scan after a background repaint invalidated the denial capture", async () => {
+    vi.useFakeTimers();
+    const { daemon, keys, logger } = repaintAfterDenial();
+    try {
+      await vi.advanceTimersByTimeAsync(5_500);
+      expect(keys).toEqual(["Down", "Enter"]);
+      expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
+      expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ reason: "capture-watermark" }), expect.any(String));
+      claudeTranscriptRecord({
+        type: "user",
+        timestamp: new Date().toISOString(),
+        origin: { kind: "task-notification", producer: "session-task" },
+        message: { role: "user", content: "Background task completed" },
+      }, (...event) => { if (event[0] === "user_prompt") daemon.noteClaudePrompt(event[1]); });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(daemon.submitSystemPaste).toHaveBeenCalledTimes(1);
+      expect(keys).toEqual(["Down", "Enter"]);
+    } finally { daemon.freezeRuntimeMonitors(); }
+  });
+
+  it.each(["on the first scan", "after a repaint"])("delivers the notice %s despite Claude's interrupt record", async (path) => {
+    vi.useFakeTimers();
+    const immediate = path === "on the first scan";
+    const { daemon, keys } = immediate ? makeDaemon() : repaintAfterDenial();
+    daemon.transcriptMonitor = {
+      pollIncrement: vi.fn(async () => {
+        claudeTranscriptRecord({
+          type: "user",
+          isSidechain: false,
+          timestamp: new Date().toISOString(),
+          message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user for tool use]" }] },
+        }, (...event) => { if (event[0] === "user_prompt") daemon.noteClaudePrompt(event[1]); });
+        return true;
+      }),
+      stop: vi.fn(),
+    };
+    if (immediate) daemon.startErrorMonitor();
+    try {
+      await vi.advanceTimersByTimeAsync(5_500);
+      expect(keys).toEqual(["Down", "Enter"]);
+      if (!immediate) {
+        expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(5_000);
+      }
+      expect(daemon.transcriptMonitor.pollIncrement).toHaveBeenCalledOnce();
+      expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
+      expect(keys).toEqual(["Down", "Enter"]);
+    } finally { daemon.freezeRuntimeMonitors(); }
+  });
+
+  it.each(["transcript input", "managed input", "respawn"])("drops the notice after %s", async (event) => {
+    vi.useFakeTimers();
+    const { daemon, keys } = repaintAfterDenial();
+    try {
+      await vi.advanceTimersByTimeAsync(5_500);
+      if (event === "transcript input") {
+        claudeTranscriptRecord({
+          type: "user",
+          isSidechain: false,
+          timestamp: new Date().toISOString(),
+          message: { role: "user", content: [{ type: "text", text: "A newer request" }] },
+        }, (...record) => { if (record[0] === "user_prompt") daemon.noteClaudePrompt(record[1]); });
+      }
+      if (event === "managed input") daemon.rememberPaste("New request", daemon.spawnGeneration);
+      if (event === "respawn") daemon.spawnGeneration++;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
+      expect(keys).toEqual(["Down", "Enter"]);
+    } finally { daemon.freezeRuntimeMonitors(); }
+  });
+
+  it.each([true, false])("retries a failed paste only when the pane confirms it was not sent (%s)", async (notSent) => {
+    vi.useFakeTimers();
+    const { daemon, keys, logger, tmux, state, submitSystemPaste } = repaintAfterDenial();
+    let pasteCount = 0;
+    Object.assign(tmux, { lastInputWasNotSent: () => notSent && pasteCount === 1 });
+    tmux.pasteBuffer = vi.fn(async (text = "", opts?: { guard?: () => boolean }) => {
+      if (opts?.guard && !opts.guard()) return false;
+      if (++pasteCount === 1) return false;
+      state.pane = READY.replace("❯", `❯ ${text.replaceAll("\n", "\n  ")}`);
+      return true;
+    });
+    daemon.submitSystemPaste = submitSystemPaste;
+    daemon.confirmSubmitted = vi.fn(async () => "submitted");
+    try {
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ reason: "paste-failed", mayHavePasted: !notSent }), expect.any(String));
+      expect(pasteCount).toBe(notSent ? 2 : 1);
+      expect(keys).toEqual(notSent ? ["Down", "Enter", "Enter"] : ["Down", "Enter"]);
+    } finally { daemon.freezeRuntimeMonitors(); }
+  });
+
+  it("never submits a draft that replaced the notice between paste and Enter", async () => {
+    vi.useFakeTimers();
+    const { daemon, keys, tmux, state, submitSystemPaste } = repaintAfterDenial();
+    tmux.pasteBuffer.mockImplementation(async () => {
+      state.pane = READY.replace("❯", "❯ A newer draft");
+      return true;
+    });
+    daemon.submitSystemPaste = submitSystemPaste;
+    try {
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(tmux.pasteBuffer).toHaveBeenCalledOnce();
+      expect(keys).toEqual(["Down", "Enter"]);
+    } finally { daemon.freezeRuntimeMonitors(); }
   });
 
   it("confirms an already-selected No with Enter only", async () => {

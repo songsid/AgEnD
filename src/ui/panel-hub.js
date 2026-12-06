@@ -1255,6 +1255,7 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
       ...(typeof ex.linkOf === "function" ? { linkOf: (x) => ex.linkOf(x) } : {}),
       // M-3340: Pin / Unpin where the page keeps pins (a room of a Hub with room-pins-v1: extra.pin), mine only.
       ...(typeof ex.pin === "function" ? { pin: (x) => ex.pin(x), pinned: (x) => ex.pinned?.(x) === true, canPin: (x) => ex.canPin?.(x) !== false } : {}),
+      ...(typeof ex.deleteMessage === "function" ? { deleteMessage: ex.deleteMessage, canDelete: ex.canDelete, deleteLabel: ex.deleteLabel } : {}),
     });
     // M-3311 (2): the Fleet chat's 「引用」 — a passage selected in one message goes into this conversation's composer as a quote
     // at the caret (chat-quote.js; panel-chat.js's own install), through the box's typing path. `extra.quote.field()`: the box.
@@ -1330,6 +1331,119 @@ function HubRoomInfo({ room, closed = false, denied = false }) {
 
 // ── Shared-agent pointer and Administration (#3226 C): Settings' page layout (PageHead, .s-section-layout cards, .s-row
 // rows), a destructive step behind a row's menu and a confirmation ──
+function ownerMessageTime(ms) {
+  const date = new Date(ms), now = new Date();
+  return dateTimeText(ms, {
+    hour: "numeric", minute: "2-digit",
+    ...(date.toDateString() === now.toDateString() ? {} : {
+      month: "numeric", day: "numeric",
+      ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+    }),
+  });
+}
+function ownerMessageDetails(row) {
+  const answer = row.kind.endsWith("answer"), group = row.kind.startsWith("room-");
+  const kind = group ? hroom(answer ? "agentRoomAnswer" : "agentRoomPost") : hroom(answer ? "agentDirectAnswer" : "agentDirectPost");
+  const location = group ? "" : row.recipient || hroom("agentRecipient");
+  return [kind, location].filter(Boolean).join(" · ");
+}
+function ownerConversationLabel(row) {
+  return row.preview?.kind === "unavailable" && !row.roomTitle && row.conversationNumber
+    ? hroom("agentConversation", row.conversationNumber) : "";
+}
+function ownerMessageText(row) {
+  if (row.preview?.kind === "text") return row.preview.text;
+  return hroom({
+    attachment: "agentPreviewAttachment", removed: "agentPreviewRemoved", empty: "agentPreviewEmpty",
+  }[row.preview?.kind] || "agentPreviewUnavailable");
+}
+export function OwnerAgentMessages({ client, scope, showPreview }) {
+  const generation = useRef(0), acting = useRef(false), conversations = useRef(new Map());
+  const [page, setPage] = useState(null);
+  const [error, setError] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const work = async (run) => {
+    if (acting.current) return;
+    const version = generation.current, current = () => version === generation.current;
+    acting.current = true; setError(null); setBusy(true);
+    try { await run(current); }
+    finally { if (current()) { acting.current = false; setBusy(false); } }
+  };
+  const labelConversation = (row) => {
+    const key = row.conversationKey;
+    if (!key || row.roomTitle || row.preview?.kind !== "unavailable") return row;
+    if (!conversations.current.has(key)) conversations.current.set(key, conversations.current.size + 1);
+    return { ...row, conversationNumber: conversations.current.get(key) };
+  };
+  const load = (next = null) => work(async (current) => {
+    const result = await client.ownedMessages(next);
+    if (!current()) return;
+    if (!result.ok) { setError(errText(result)); return; }
+    const rows = result.messages.map(labelConversation);
+    setPage(old => {
+      const messages = next ? old?.messages || [] : [];
+      const seen = new Set(messages.map(row => row.id));
+      return { messages: [...messages, ...rows.filter(row => !seen.has(row.id))], next: result.next };
+    });
+  });
+  useEffect(() => {
+    generation.current++;
+    acting.current = false;
+    conversations.current.clear();
+    setPage(null);
+    void load();
+    return () => { generation.current++; };
+  }, [client, scope]);
+  const erase = (row) => work(async (current) => {
+    const label = hroom(row.kind.endsWith("answer") ? "deleteAnswer" : "deleteMessage");
+    let message = hroom("deleteConfirm");
+    if (showPreview) {
+      // Never build a confirmation from the list's preview. An intervening revocation must redact it.
+      const fresh = await client.ownedMessage(row.id);
+      if (!current()) return;
+      const { roomTitle, questionAt, preview, ...metadata } = row;
+      const target = labelConversation(fresh.ok && fresh.message
+        ? fresh.message
+        : { ...metadata, preview: { kind: "unavailable" } });
+      setPage(previous => previous && { ...previous, messages: previous.messages.map(msg => msg.id === row.id ? target : msg) });
+      const heading = [target.agent || hroom("unknownAgent"), ownerMessageDetails(target),
+        target.roomTitle || ownerConversationLabel(target)].filter(Boolean).join(" · ");
+      message = [heading, ownerMessageText(target),
+        target.questionAt == null ? "" : hroom("agentQuestionTime", ownerMessageTime(target.questionAt)),
+        ownerMessageTime(target.at), message].filter(Boolean).join("\n\n");
+    }
+    if (!await confirmDialog({ title: label, message, confirmLabel: label, danger: true }) || !current()) return;
+    const result = await client.deleteOwnedMessage(row.id);
+    if (!current()) return;
+    if (!result.ok) { setError(errText(result)); return; }
+    setPage(previous => previous && { ...previous, messages: previous.messages.filter(msg => msg.id !== row.id) });
+  });
+  const messages = page?.messages || [];
+  if (!messages.length && !error && !page?.next) return null;
+  return html`<section class="card hub-owned-messages"><h3>${hroom("agentMessages")}</h3><p class="note">${hroom("agentMessagesLead")}</p>
+    ${error ? html`<${ErrorState} message=${error} onRetry=${() => load()} />` : null}
+    <div class="hub-rows">${messages.map(row => {
+      const label = hroom(row.kind.endsWith("answer") ? "deleteAnswer" : "deleteMessage");
+      const agent = row.agent || hroom("unknownAgent"), details = ownerMessageDetails(row), conversation = ownerConversationLabel(row);
+      const location = row.roomTitle || conversation;
+      return html`<div class="s-row hub-row" key=${row.id}>${showPreview ? html`<span class="hub-row-text">
+        <strong class="hub-owned-message-heading" title=${[agent, details, location].filter(Boolean).join(" · ")}>
+          <span class="hub-owned-message-subject"><span class="hub-owned-message-agent">${agent}</span><span class="hub-owned-message-separator"> · </span>${details}</span>${location
+            ? html`<span class=${conversation ? "note hub-nowrap" : "hub-owned-message-location"}> · ${location}</span>` : null}
+        </strong>
+        <small class=${row.preview?.kind === "text" ? "hub-owned-message-preview" : "note"}>${ownerMessageText(row)}</small>
+        ${row.questionAt == null ? null : html`<small class="note">${hroom("agentQuestionTime", ownerMessageTime(row.questionAt).replace(/\s+/g, "\u00a0"))}</small>`}
+        <small class="note hub-nowrap hub-owned-message-time">${ownerMessageTime(row.at)}</small>
+      </span>` : html`<span class="hub-row-text"><strong>${row.agent || hroom("unknownAgent")}</strong>
+        <small class="note">${row.kind.startsWith("room-") ? hroom(row.kind === "room-answer" ? "agentRoomAnswer" : "agentRoomPost")
+          : hroom(row.kind === "answer" ? "agentAnswerTo" : "agentPostTo", row.recipient || hroom("agentRecipient"))} <span class="hub-nowrap">· ${when(row.at)}</span></small></span>`}
+        <${Menu} cls="agent-menu hub-owned-message-menu" fit=${true} topLayer=${true} label=${label} items=${[{ key: "delete", label, icon: "trash", danger: true, disabled: busy, onSelect: () => erase(row) }]} /></div>`;
+    })}</div>
+    ${page?.next ? html`<div class="field-row"><button type="button" class="btn btn-sm" disabled=${busy}
+      onClick=${() => load(page.next)}>${hroom("agentOlder")}</button></div>` : null}
+  </section>`;
+}
+
 function HubOwnerPointer({ retired = false }) {
   return html`<${PageHold} key=${retired ? "retired" : "pointer"}>${client => retired ? html`<div class="col hub-owner"><section class="card hub-personal-retired">
     <p>${pointer("personalRetired")}</p><a class="btn btn-primary" href=${AI_APPS_PATH}>${pointer("openAiApps")}</a>
@@ -1337,6 +1451,7 @@ function HubOwnerPointer({ retired = false }) {
 }
 
 function HubOwnerFleetList({ client }) {
+  const session = useSession();
   const [result, reload] = useRead(() => client.myFleets());
   return html`<div class="col hub-owner" data-hub-owner-pointer>
     <section class="card">
@@ -1351,6 +1466,8 @@ function HubOwnerFleetList({ client }) {
           </div>`)}</div>` : html`<p>${pointer("noFleet")}</p>`}
       ${result?.ok && result.fleets.length ? html`<p class="note">${pointer("away")}</p>` : null}
     </section>
+    ${session?.features?.includes("message-moderation-v1") && typeof client.ownedMessages === "function"
+      ? html`<${OwnerAgentMessages} client=${client} scope=${session.csrf} showPreview=${session.features.includes("owner-message-preview-v1") && typeof client.ownedMessage === "function"} />` : null}
     <${HubPendingPairings} client=${client} />
   </div>`;
 }
@@ -1465,7 +1582,9 @@ function HubAdmin({ admin }) {
   const selected = ADMIN_TAB_VIEWS[view];
   const current = view === "" ? tabs[0] : tabs.includes(selected) ? selected : tabs[0];
   const bar = html`<${AdminTabs} tabs=${tabs} current=${current} />`;
-  if (current === "overview") return html`${bar}<div class="col hub-owner hub-admin-col hub-admin-ov-col"><${LazyRoomPart} load=${() => import("./hub-admin-overview.js")} name="HubAdminOverview"
+  // M-3887 S2: AgEnD on this Hub — the Hub host's own update, at the top of Overview (a Hub that offers it, a client that can ask).
+  const selfUpdate = s?.features?.includes("hub-self-update-v1") && hubClient()?.hubSelfUpdateV1 === true;
+  if (current === "overview") return html`${bar}<div class="col hub-owner hub-admin-col hub-admin-ov-col">${selfUpdate ? html`<${LazyRoomPart} load=${() => import("./hub-self-update.js")} name="HubSelfUpdateCard" props=${{ client: hubClient() }} />` : null}<${LazyRoomPart} load=${() => import("./hub-admin-overview.js")} name="HubAdminOverview"
     props=${{ client: hubClient(), onOpen: openAdminTab, onGone: () => { setOverviewGone(true); openAdminTab("people"); } }} /></div>`;
   // This Hub: what the Hub is (with its AD connection page), how long a sign-in lasts, and email. ?view=email lands on its card.
   if (current === "this-hub") return html`${bar}${directory && view === "directory" ? html`<${LazyDirectory} session=${s} />` : html`<div class="col hub-owner hub-admin-col"><div class="s-section-layout">

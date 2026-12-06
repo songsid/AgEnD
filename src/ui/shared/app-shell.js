@@ -736,11 +736,11 @@ register("pendingSummary", {
     "hub.exposure.summary.classicRoom": "Share the agent of the ClassicBot room \"{0}\" with the Hub. People you allow on the Hub can ask it. Their questions and its answers are not posted in the room. It may use what people said in the room when it answers them. What it learns from Hub questions may also come up in the room.",
     "hub.exposure.summary.context": "Hub questions go to this agent's own conversation, with its folder and Settings tools",
     "hub.exposure.summary.revision": "Revision: {0}",
-    "hub.owner.summary.grant": "Allow {0} to ask \"{1}\" for {2} days",
-    "hub.owner.summary.grantGroupNested": "Allow the group {0} in {1} (including nested groups) to ask \"{2}\" for {3} days",
-    "hub.owner.summary.grantGroupDirect": "Allow the group {0} in {1} (direct members only) to ask \"{2}\" for {3} days",
-    "hub.owner.summary.grantTeam": "Allow a team ({0}) to ask \"{1}\" for {2} days",
-    "hub.owner.summary.extend": "Extend grant {0} to {1} days from now",
+    "hub.owner.summary.grant": "Allow {0} to ask \"{1}\" for {2}\u00a0days",
+    "hub.owner.summary.grantGroupNested": "Allow the group {0} in {1} (including nested groups) to ask \"{2}\" for {3}\u00a0days",
+    "hub.owner.summary.grantGroupDirect": "Allow the group {0} in {1} (direct members only) to ask \"{2}\" for {3}\u00a0days",
+    "hub.owner.summary.grantTeam": "Allow the team \"{0}\" to ask \"{1}\" for {2}\u00a0days",
+    "hub.owner.summary.extend": "Extend access to \"{1}\" for {0}, so it ends {2}\u00a0days from now",
     "hub.owner.summary.resume": "Resume sharing \"{0}\"",
     "hub.owner.summary.findable": "Let rooms find \"{0}\"",
     "hub.owner.summary.previous": "Add back the people who could ask \"{0}\" before sharing stopped",
@@ -791,11 +791,11 @@ register("pendingSummary", {
     "hub.exposure.summary.classicRoom": "將 ClassicBot 房間「{0}」的 Agent 分享給 Hub。你在 Hub 允許的人可以問它。他們的提問和它的回答不會貼到房間裡。它回答時，可能用到房間裡的人說過的內容。它從 Hub 提問中得知的內容，也可能在房間裡提到。",
     "hub.exposure.summary.context": "Hub 提問會送到這個 Agent 自己的對話，使用其資料夾與設定的工具",
     "hub.exposure.summary.revision": "修訂版本：{0}",
-    "hub.owner.summary.grant": "允許 {0} 向「{1}」提問，為期 {2} 天",
-    "hub.owner.summary.grantGroupNested": "允許 {1} 的群組 {0}（含巢狀群組）向「{2}」提問，為期 {3} 天",
-    "hub.owner.summary.grantGroupDirect": "允許 {1} 的群組 {0}（僅直接成員）向「{2}」提問，為期 {3} 天",
-    "hub.owner.summary.grantTeam": "允許團隊（{0}）在 {2} 天內詢問「{1}」",
-    "hub.owner.summary.extend": "將授權 {0} 延長為從現在起 {1} 天",
+    "hub.owner.summary.grant": "允許 {0} 向「{1}」提問，為期 {2}\u00a0天",
+    "hub.owner.summary.grantGroupNested": "允許 {1} 的群組 {0}（含巢狀群組）向「{2}」提問，為期 {3}\u00a0天",
+    "hub.owner.summary.grantGroupDirect": "允許 {1} 的群組 {0}（僅直接成員）向「{2}」提問，為期 {3}\u00a0天",
+    "hub.owner.summary.grantTeam": "允許團隊「{0}」向「{1}」提問，為期 {2}\u00a0天",
+    "hub.owner.summary.extend": "延長 {0} 向「{1}」提問的權限，到 {2}\u00a0天後結束",
     "hub.owner.summary.resume": "繼續分享「{0}」",
     "hub.owner.summary.findable": "讓房間可以找到「{0}」",
     "hub.owner.summary.previous": "把停止分享前可以向「{0}」提問的人加回來",
@@ -851,7 +851,7 @@ const pendingSummaryArguments = Object.fromEntries([
   ["hub.owner.summary.grantGroupNested", "sssn"],
   ["hub.owner.summary.grantGroupDirect", "sssn"],
   ["hub.owner.summary.grantTeam", "ssn"],
-  ["hub.owner.summary.extend", "sn"],
+  ["hub.owner.summary.extend", "ssn"],
   ["hub.owner.summary.resume", "s"],
   ["hub.owner.summary.findable", "s"],
   ["hub.owner.summary.previous", "s"],
@@ -1354,6 +1354,11 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // new reading has held for DOWN_HOLD_MS; one that comes and goes with a keystroke moves nothing. The keyboard coming up
     // (the view a keyboard shorter) and a turn (a new width) are followed at once.
     let raf = 0, followUntil = 0, fitH = 0, fitTop = 0, fitW = -1, moveSince = 0, moveTimer = 0;
+    // #4894: a touch tap's focus change, held until its click (focusChanged below). While one is held, no path (a resize,
+    // a pan, a follow frame) lays the shell out for the focus the tap moved: they would read the new activeElement and
+    // move the control before the click (Prism #4895). A focused text field is fitted at once regardless.
+    let tapAt = 0, tapTimer = 0, tapQueue = [];
+    const tapHeld = () => tapQueue.length > 0 && !isTextEntry(document.activeElement);
     // M-4054 (the user's iPhone recording, home-screen app, 注音): turned to landscape and back, the next keyboard covered the
     // composer for as long as it was up — while the header stayed put. iOS neither panned the page nor shrank the visual
     // viewport: in a home-screen app WebKit's view goes stale after a turn (WebKit bugs 218983 and 259902), and the shell,
@@ -1444,7 +1449,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); closingUntil = 0; };
     const fit = () => {
       const el = root.current;
-      if (!el?.style) return;
+      if (!el?.style || tapHeld()) return;
       // While typing (a text field focused on a touch screen) the shell keeps being the view, whatever the keyboard state
       // says for the moment: a reading that dips must not hand the height back to the stylesheet for one frame.
       const typingNow = coarse() && isTextEntry(document.activeElement);
@@ -1500,6 +1505,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       raf = frame(step);
     };
     const check = () => {
+      if (tapHeld()) return;
       if (composing && composing.isConnected !== false && document.activeElement === composing) { fit(); return; }
       composing = null;
       const typing = coarse() && isTextEntry(document.activeElement);
@@ -1536,8 +1542,36 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       if (up !== was) shellStore.set({ keyboard: up });
       fit();
     };
+    // #4894 (a phone's first tap on a tab, right after typing in a search, did nothing): a tap moves the focus at its
+    // mousedown, and the shell refitted there (the keyboard going down, the follow window) moved the control under the
+    // finger before its mouseup, so the click landed on the parent. A focus change that a touch-screen tap makes is taken
+    // after that tap's click (or TAP_MS at most, if no click comes); one with no tap (a key, a script) at once, as before.
+    // The focus reaching a text field (its keyboard coming up, or staying up from field to field) is never held: what was
+    // held is taken first, then it, at once.
+    // Only a touch (or pen) pointer arms it: a mouse on a touch-capable device doesn't. A cancelled touch (a scroll took it)
+    // or a key ends it, so a keyboard's focus that follows is taken at once (Prism #4895).
+    const TAP_MS = 350;
+    const tapped = (e) => { if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) tapAt = now(); };
+    const untapped = () => { tapAt = 0; if (tapQueue.length) flushTap(); };
+    const flushTap = () => {
+      if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
+      tapTimer = 0; tapAt = 0;
+      const queue = tapQueue; tapQueue = [];
+      for (const run of queue) run();
+    };
+    const clicked = () => { if (tapQueue.length && typeof setTimeout === "function") setTimeout(flushTap, 0); else tapAt = 0; };
     // M-3327: a focusout whose focus goes to another text field is not the keyboard going away (it stays up).
     const focusChanged = (e) => {
+      const toText = e?.type === "focusin" ? isTextEntry(e.target) : isTextEntry(e?.relatedTarget);
+      if (toText) { if (tapQueue.length) flushTap(); focusTaken(e); return; }
+      if (tapAt && now() - tapAt < TAP_MS && typeof setTimeout === "function") {
+        tapQueue.push(() => focusTaken(e));
+        if (!tapTimer) tapTimer = setTimeout(flushTap, TAP_MS);
+        return;
+      }
+      focusTaken(e);
+    };
+    const focusTaken = (e) => {
       leaving = e?.type === "focusout" && !isTextEntry(e.relatedTarget);
       // M-4054: when a text field took the focus — judged again STALE_MS later, as no reading of the view may come.
       if (e?.type === "focusin" && isTextEntry(e.target)) {
@@ -1555,10 +1589,19 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     vv.addEventListener("scroll", fit);
     document.addEventListener("focusin", focusChanged);
     document.addEventListener("focusout", focusChanged);
+    document.addEventListener("pointerdown", tapped, true);
+    document.addEventListener("pointerup", tapped, true);
+    document.addEventListener("pointercancel", untapped, true);
+    document.addEventListener("keydown", untapped, true);
+    document.addEventListener("click", clicked, true);
     document.addEventListener("compositionstart", start, true);
     document.addEventListener("compositionend", end, true);
     return () => {
       vv.removeEventListener("resize", check); vv.removeEventListener("scroll", fit); document.removeEventListener("focusin", focusChanged); document.removeEventListener("focusout", focusChanged);
+      document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true); document.removeEventListener("click", clicked, true);
+      document.removeEventListener("pointercancel", untapped, true); document.removeEventListener("keydown", untapped, true);
+      if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
+      tapQueue = [];
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       if (downTimer && typeof clearTimeout === "function") clearTimeout(downTimer);
       if (moveTimer && typeof clearTimeout === "function") clearTimeout(moveTimer);

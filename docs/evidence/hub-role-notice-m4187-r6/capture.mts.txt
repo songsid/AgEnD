@@ -1,0 +1,245 @@
+/** Separate real initialized Hub servers, production runtime/HTTPS/UI/SQLite; inert AD, no Fleet or vendor CLI. */
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { createServer } from "node:net";
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+const repo=process.env.REPO??process.cwd(),out=process.env.OUT!,mode=process.env.MODE??"after",current=mode!=="before";
+if(!out)throw Error("OUT is required");
+if(!readFileSync("/proc/version","utf8").toLowerCase().includes("microsoft"))throw Error("Run headless inside WSL only");
+mkdirSync(out,{recursive:true});mkdirSync(join(repo,".artifacts"),{recursive:true});
+const home=mkdtempSync(join(repo,".artifacts/roles-browser-"));process.env.AGEND_HOME=home;
+const load=(file:string)=>import(join(repo,file));
+const git=(...args:string[])=>execFileSync("git",["-C",repo,...args],{encoding:"utf8"}).trim();
+const hash=(value:string|Buffer)=>createHash("sha256").update(value).digest("hex");
+const receipt:any={mode,head:git("rev-parse","HEAD"),tree:git("rev-parse","HEAD^{tree}"),dirty:git("status","--porcelain","--untracked-files=no"),checks:[],screens:[],errors:[],scope:"Separate initialized production Hub runtime/HTTPS/SQLite and assets from REPO. Synthetic AD people/groups; no real credentials, Fleet or model process. Headless Chromium inside WSL."};
+// A failed check is recorded and the run goes on, so one run shows every failure (the leader, R5); the status is FAIL at the end.
+const check=(label:string,value:unknown)=>{receipt.checks.push({label,pass:!!value});if(!value)(receipt.failed??=[]).push(label);};
+const port=async()=>{const server=createServer();await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));const value=(server.address() as any).port;await new Promise<void>(resolve=>server.close(()=>resolve()));return value;};
+let runtime:any,browser:any,certs:any;
+try{
+ const [{createHubInitializer},{hubIdentityProvider},{makeTestCerts,ADMIN},{HubRuntime},{default:yaml}]=await Promise.all([load("src/hub/init/initializer.ts"),load("src/hub/init/identity.ts"),load("tests/support/hub-init-fixtures.ts"),load("src/hub/runtime.ts"),import("js-yaml")]);
+ certs=makeTestCerts();const webPort=await port();let memberPort=await port();while(memberPort===webPort)memberPort=await port();
+ const origin=`https://hub.example.test:${webPort}`;
+ const alex={key:{realm:"corp",objectId:"11111111-1111-4111-8111-111111111111"},login:"alex",displayName:"Alex Chen · 陳同仁",dn:"uid=alex,dc=example,dc=test",groups:[]};
+ const GROUPS=[{key:{realm:"corp",objectId:"22222222-2222-4222-8222-222222222222"},dn:"CN=Support Team,OU=Groups,DC=example,DC=test",name:"Support Team"},{key:{realm:"corp",objectId:"33333333-3333-4333-8333-333333333333"},dn:"CN=Sales North,OU=Groups,DC=example,DC=test",name:"Sales North"},{key:{realm:"corp",objectId:"55555555-5555-4555-8555-555555555555"},dn:"CN=Sales North,OU=EMEA Regional Offices,OU=Groups,DC=example,DC=test",name:"Sales North"}];
+ const NESTED={key:{realm:"corp",objectId:"66666666-6666-4666-8666-666666666666"},dn:"CN=Field Ops,OU=Groups,DC=example,DC=test",name:"Field Ops"};
+ // M-4187 R4: more synthetic people, so the one search finds several; each is eligible, none signs in.
+ const extra=[["55555555-aaaa-4aaa-8aaa-000000000001","jo","Jo Lin · 林佳"],["55555555-aaaa-4aaa-8aaa-000000000002","kim","Kim Park · 朴金"],["55555555-aaaa-4aaa-8aaa-000000000003","lee","Lee Wang · 王立"]].map(([id,login,displayName])=>({key:{realm:"corp",objectId:id},login,displayName,dn:`uid=${login},dc=example,dc=test`,groups:[]}));
+ const people=[{...ADMIN,displayName:"Avery Chen · 陳管理員",groups:[]},alex,...extra];
+ const starts=(q:string,...xs:string[])=>xs.some(x=>x.toLowerCase().startsWith(q.trim().toLowerCase()));
+ const plan={name:"Example company",webOrigin:origin,memberOrigin:`https://hub.example.test:${memberPort}`,webListen:{host:"127.0.0.1",port:webPort},memberListen:{host:"127.0.0.1",port:memberPort},webTls:{certFile:certs.cert,keyFile:certs.key},directory:{realm:"corp",url:"ldaps://directory.example.test",baseDn:"dc=example,dc=test",bindDn:"cn=reader,dc=example,dc=test",profile:"openldap"},bindPasswordRef:"file:hub/secrets/directory-bind",administrator:ADMIN.key,retention:{contentDays:30,eventDays:180},coexistence:"dedicated"};
+ const init=createHubInitializer({home,identity:hubIdentityProvider(),probe:{pidAlive:()=>false}}),confirmation=await init.prepareConfirmation(plan,{bindPassword:"Synthetic-bind-password-only"});await init.commit(plan,confirmation.reference);
+ const config=yaml.load(readFileSync(join(home,"fleet.yaml"),"utf8"));
+ runtime=new HubRuntime({home,readConfig:()=>config,log:(level:string,message:string,meta:any)=>{receipt.runtimeLog??=[];receipt.runtimeLog.push({level,message,meta});},createDirectory:()=>({realm:"corp",groupPolicy:"ad-direct-guid",close:async()=>{},signIn:async(login:string,password:string)=>{const p=people.find(p=>p.login===login);return p&&password==="Synthetic-browser-only"?{ok:true,person:p}:{ok:false,reason:"invalid-credentials"};},checkEligibility:async(key:any)=>{const p=people.find(p=>p.key.objectId===key.objectId&&p.key.realm===key.realm);return p?{eligible:true,person:p}:{eligible:false,reason:"disabled"};},searchGrantPeople:async(q:string)=>({ok:true,people:people.slice(1).filter(p=>starts(q,p.displayName,p.login)).map(p=>({person:p.key,displayName:p.displayName,login:p.login})),truncated:false}),searchPolicyGroups:async(q:string)=>({ok:true,groups:GROUPS.filter(g=>starts(q,g.name)).map(g=>({objectId:g.key.objectId,cn:g.name,dn:g.dn})),truncated:false}),resolvePolicyGroup:async(dn:string)=>{const g=GROUPS.find(g=>g.dn===dn);return g?{ok:true,group:{key:g.key,dn:g.dn}}:{ok:false,reason:"not-found"};},readPolicyGroups:async(key:any)=>({kind:"complete",person:key,groups:[],observedAt:Date.now()})})});
+ await runtime.apply(config);check("production Hub ready",runtime.serverHealth(config.hub)==="ready");
+ const pw=createRequire(process.env.PW_DIR+"/")("playwright-core");
+ browser=await pw.chromium.launch({headless:true,executablePath:process.env.CHROME,env:{...process.env,...(process.env.RIG_FONTCONFIG?{FONTCONFIG_FILE:process.env.RIG_FONTCONFIG}:{}),...(process.env.RIG_BROWSER_LANG?{LANGUAGE:process.env.RIG_BROWSER_LANG.replace("-","_"),LANG:process.env.RIG_BROWSER_LANG.replace("-","_")+".UTF-8"}:{})},args:["--no-sandbox","--host-resolver-rules=MAP hub.example.test 127.0.0.1",...(process.env.RIG_BROWSER_LANG?["--lang="+process.env.RIG_BROWSER_LANG]:[])]});receipt.browserLang=process.env.RIG_BROWSER_LANG||"default";receipt.browser=browser.version();
+ // Seed through the real checked preview/apply (as R2/R3): a custom role named in the capture's language, Alex as Manager, custom,
+ // Administrator and Member, and the AD group Support Team as Manager for Sales North (with an end) and for the other Sales North.
+ const LANGS=(process.env.LANGS??"en,zh-TW").split(","),THEMES=(process.env.THEMES??"light,dark").split(",");
+ const CUSTOM:any={en:{name:"Support leads",description:"Help a team with its agents"},"zh-TW":{name:"支援組長",description:"協助團隊使用 Agent"}};
+ const seedCtx=await browser.newContext({ignoreHTTPSErrors:true});const seed=await seedCtx.newPage();await seed.addInitScript("window.__name=fn=>fn;");
+ await seed.goto(origin+"/ui/hub/admin?view=roles");await seed.locator("#hubLogin").fill(ADMIN.login);await seed.locator("#hubPassword").fill("Synthetic-browser-only");await seed.locator("#hubPassword").press("Enter");await seed.locator(".hub-roles .hub-rm-table").first().waitFor();
+ {const ac=await browser.newContext({ignoreHTTPSErrors:true});const ap=await ac.newPage();await ap.addInitScript("window.__name=fn=>fn;");await ap.goto(origin+"/ui/hub/admin?view=roles");
+  await ap.locator("#hubLogin").fill(alex.login);await ap.locator("#hubPassword").fill("Synthetic-browser-only");await ap.locator("#hubPassword").press("Enter");
+  await ap.waitForFunction(()=>!document.querySelector("#hubLogin"),null,{timeout:15000});await ap.waitForTimeout(800);await ac.close();}
+ const write=(lang:string)=>seed.evaluate(async({alexKey,groups,custom}:any)=>{
+  const s=await(await fetch("/hub/v1/session")).json(),h={"Content-Type":"application/json","X-AgEnD-Hub-CSRF":s.csrf};
+  const v=(await(await fetch("/hub/v1/roles")).json()).view,policy=structuredClone(v.policy),had=policy.roles.find((r:any)=>r.id==="custom:support-leads");
+  if(had){had.name=custom.name;had.description=custom.description;}else{
+   policy.roles.push({id:"custom:support-leads",name:custom.name,kind:"custom",description:custom.description,permissions:["ask_agents","publish_agents","team.view","team.usage"],defaultMaxFleets:2});
+   const mgr=policy.roles.find((r:any)=>r.kind==="manager").id,admin=policy.roles.find((r:any)=>r.kind==="admin").id,base={maxFleets:null,startsAt:0,assignedBy:v.actor,assignedAt:0};
+   policy.assignments.push({...base,id:"seed-a",roleId:mgr,subject:{kind:"person",person:alexKey},scope:{kind:"group",group:groups[1].key,dn:groups[1].dn},expiresAt:null},{...base,id:"seed-b",roleId:"custom:support-leads",subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null},
+    {...base,id:"seed-c",roleId:mgr,subject:{kind:"group",group:groups[0].key,dn:groups[0].dn},scope:{kind:"group",group:groups[1].key,dn:groups[1].dn},expiresAt:Date.UTC(2027,2,31,10,0)},
+    {...base,id:"seed-d",roleId:admin,subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null},
+    {...base,id:"seed-e",roleId:mgr,subject:{kind:"group",group:groups[0].key,dn:groups[0].dn},scope:{kind:"group",group:groups[2].key,dn:groups[2].dn},expiresAt:null},
+    {...base,id:"seed-f",roleId:policy.roles.find((r:any)=>r.kind==="member").id,subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null});}
+  const pre=await(await fetch("/hub/v1/roles/preview",{method:"POST",headers:h,body:JSON.stringify({policy})})).json();
+  const app=await(await fetch("/hub/v1/roles/apply",{method:"POST",headers:h,body:JSON.stringify({policy,previewDigest:pre.previewDigest})})).json();
+  const after=(await(await fetch("/hub/v1/roles")).json()).view;return {preview:pre.ok??pre,apply:app.ok??app,roles:after.policy.roles.map((r:any)=>r.name),assignments:after.policy.assignments.length,labels:after.personLabels};
+ },{alexKey:alex.key,groups:GROUPS,custom:CUSTOM[lang]});
+ const count=()=>seed.evaluate(async()=>(await(await fetch("/hub/v1/roles")).json()).view.policy.assignments.length);
+ const W:any={en:{manager:"Manager",admin:"Administrator",assign:"Assign Manager",needWho:"Choose who receives the role.",needScope:"Choose the AD group this role applies to.",three:"3 selected",review:"Review",back:"Back",cancel:"Cancel",
+   edit:"Change Support Team in “Manager”",findPerson:"Find a person",removeConfirm:"Remove from this role",clear:"Clear selection",more:"More options",limitHint:"Leave it empty to use the role's default (2).",people:"People",assignPeople:"Assign people or AD groups",member:"Member",ppHead:["Name","Type","Roles","Applies to"],whole:"Whole Hub",none:"No people or AD groups match."},
+  "zh-TW":{manager:"主管",admin:"管理員",assign:"指派「主管」",needWho:"請選擇指派對象。",needScope:"請選擇這個角色適用的 AD 群組。",three:"已選取 3 項",review:"檢查變更",back:"返回",cancel:"取消",
+   edit:"變更 Support Team 在「主管」的設定",findPerson:"尋找人員",removeConfirm:"從這個角色移除",clear:"取消選取",more:"更多選項",limitHint:"留空就使用角色預設（2 台）。",people:"人員",assignPeople:"指派人員或 AD 群組",member:"成員",ppHead:["名稱","類型","角色","適用範圍"],whole:"整個 Hub",none:"找不到符合的人員或 AD 群組。"}};
+ const cases:[string,{width:number,height:number},boolean][]= [["desk",{width:1440,height:1000},false],["phone",{width:390,height:844},true],["tablet-touch",{width:1024,height:768},true]];
+ receipt.seed={};
+ for(const lang of LANGS){const w=W[lang];
+  receipt.seed[lang]=await write(lang);check(`seeded (${lang})`,receipt.seed[lang].apply===true&&receipt.seed[lang].assignments===6);
+  for(const [device,viewport,touch] of cases)for(const theme of THEMES){
+   if(device==="tablet-touch"&&theme!=="light")continue;
+   if(process.env.ONLY&&!process.env.ONLY.split(",").includes(device))continue;
+   const tag=`r6-${device}-${theme}-${lang}`,ctx=await browser.newContext({ignoreHTTPSErrors:true,viewport,isMobile:device==="phone",hasTouch:touch,locale:lang});
+   try{
+    await ctx.addInitScript("window.__name=fn=>fn;");await ctx.addInitScript(({theme,lang}:any)=>{localStorage.setItem("agend_theme",theme);localStorage.setItem("agend_lang",lang);localStorage.setItem("agend_tour_done","1");localStorage.setItem("agend_firstrun_dismissed","1");},{theme,lang});
+    const page=await ctx.newPage();page.on("pageerror",(e:any)=>receipt.errors.push({tag,error:e.message}));
+    await page.goto(origin+"/ui/hub/admin?view=roles");await page.locator("#hubLogin").fill(ADMIN.login);await page.locator("#hubPassword").fill("Synthetic-browser-only");await page.locator("#hubPassword").press("Enter");
+    await page.locator(".hub-roles .hub-rm").waitFor();await page.waitForTimeout(800);await page.evaluate(()=>document.fonts.ready);
+    const c:any=(receipt.cases??={})[tag]={},light=theme==="light";
+    const shot=async(name:string)=>{const file=`${tag}${name}.png`;await page.screenshot({path:join(out,file),fullPage:false});receipt.screens.push({tag:tag+name,file,sha256:hash(readFileSync(join(out,file)))});};
+    // The drawer is a modal at the viewport's height: its body scrolls between the head and the foot. A tall frame grows the viewport
+    // to the body's whole content (so every part is in one picture); the plain frame keeps the real viewport (the foot in view).
+    const tall=async(name:string)=>{const need=await page.evaluate(()=>{const d=document.querySelector(".hub-role-panel .dlg-box")!,b=d.querySelector(".dlg-body")!;return Math.ceil(d.getBoundingClientRect().height+(b.scrollHeight-b.clientHeight)+8);});
+     if(need>viewport.height){await page.setViewportSize({width:viewport.width,height:need});await page.waitForTimeout(400);}await shot(name);await page.setViewportSize(viewport);await page.waitForTimeout(300);};
+    const press=async(loc:any)=>{if(touch){await loc.scrollIntoViewIfNeeded();await page.waitForTimeout(250);await loc.tap();}else await loc.click();await page.waitForTimeout(600);};
+    const type=async(sel:string,text:string)=>{const el=page.locator(sel);if(touch){await el.scrollIntoViewIfNeeded();await el.tap();}await el.fill(text);await page.waitForTimeout(900);};
+    const panelText=()=>page.locator(".hub-role-panel").evaluate((el:any)=>el.textContent.replace(/\s+/g," "));
+    // In the drawer: the foot (its line, Cancel, Review) inside the viewport; every touch control at least 44 px; no word broken mid-word.
+    const footIn=()=>page.evaluate(()=>{const a=document.querySelector(".hub-role-panel .dlg-actions")!.getBoundingClientRect();return a.top>=0&&a.bottom<=innerHeight+0.5;});
+    const small=()=>page.evaluate(()=>[...document.querySelectorAll(".hub-role-panel :is(button,a,summary,input,select)")].filter((b:any)=>{const r=b.getBoundingClientRect();return r.width>0&&r.height>0&&b.checkVisibility({visibilityProperty:true});})
+      .map((b:any)=>{const t=b.closest(".hub-as-hit,.hub-as-radio")||b;return {t:(b.textContent||b.getAttribute("aria-label")||b.type||"").trim().slice(0,30),h:Math.round(t.getBoundingClientRect().height)};}).filter((b:any)=>b.h<44));
+    const broken=(sel:string)=>page.evaluate((sel:string)=>{const out:string[]=[];for(const el of document.querySelectorAll(sel+" *")){
+      for(const n of [...el.childNodes].filter((x:any)=>x.nodeType===3&&x.textContent.trim())){const r=document.createRange();r.selectNodeContents(n);const rects=[...r.getClientRects()].filter(q=>q.width>0);if(!rects.length)continue;const tops=new Set(rects.map(q=>Math.round(q.top)));
+       const words=n.textContent!.trim().split(/\s+/).length;if(!/[㐀-鿿]/.test(n.textContent!)&&tops.size>words)out.push(n.textContent!.trim());}}return out;},sel);
+    const overflow=()=>page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
+    const panelOver=()=>page.evaluate(()=>{const b=document.querySelector(".hub-role-panel .dlg-body")!;return b.scrollWidth-b.clientWidth;});
+    const sane=async(step:string)=>{c[step]={foot:await footIn(),small:touch?await small():[],broken:await broken(".hub-role-panel"),over:await overflow(),panelOver:await panelOver()};
+     check(`${tag} ${step}: the foot in view`,c[step].foot);if(touch)check(`${tag} ${step}: touch targets ≥ 44 px`,c[step].small.length===0);check(`${tag} ${step}: no word broken mid-word`,c[step].broken.length===0);check(`${tag} ${step}: no sideways overflow`,c[step].over<=1&&c[step].panelOver<=1);};
+    const openRole=async(i:number|"last")=>{const loc=page.locator(device==="phone"?".hub-rm-narrow .hub-rm-row":".hub-rm-table .hub-rm-role");await press(i==="last"?loc.last():loc.nth(i));await page.locator(".hub-mb-table").waitFor();await page.waitForTimeout(400);};
+    const before=await count();
+    // The page scrolls inside the app's own scroller, so a full-page shot is only the viewport (the R5 vision pass): grow the viewport
+    // by what that scroller holds below the fold, so the whole tab is in one picture, then put it back.
+    const pageShot=async(name:string)=>{const need=await page.evaluate(()=>{let el=document.querySelector(".hub-roles")?.parentElement as any;
+      while(el&&el!==document.body){const cs=getComputedStyle(el);if(/(auto|scroll)/.test(cs.overflowY)&&el.scrollHeight>el.clientHeight+1)return Math.ceil(innerHeight+el.scrollHeight-el.clientHeight+8);el=el.parentElement;}
+      return Math.ceil(document.documentElement.scrollHeight);});
+     c.tall??={};c.tall[name]=need;if(need>viewport.height){await page.setViewportSize({width:viewport.width,height:need});await page.waitForTimeout(500);}await shot(name);await page.setViewportSize(viewport);await page.waitForTimeout(300);};
+    // On desk the drawer is small in a sheet: a close-up of the drawer's box alone.
+    const boxShot=async(name:string)=>{if(device!=="desk")return;const file=`${tag}${name}.png`;await page.locator(".hub-role-panel .dlg-box").screenshot({path:join(out,file)});receipt.screens.push({tag:tag+name,file,sha256:hash(readFileSync(join(out,file)))});};
+    // On the People tab: no sideways overflow, no word broken inside, touch targets ≥ 44 px (the switch's options are its labels).
+    const peopleSmall=()=>page.evaluate(()=>[...document.querySelectorAll(".hub-role-people :is(button,input[type=search]),.hub-role-people .s-seg-opt")].filter((b:any)=>b.getBoundingClientRect().height>0)
+      .map((b:any)=>({t:(b.textContent||b.getAttribute("aria-label")||"").trim().slice(0,30),h:Math.round(b.getBoundingClientRect().height)})).filter((b:any)=>b.h<44));
+    const pageSane=async(step:string)=>{c[step]={small:touch?await peopleSmall():[],broken:await broken(".hub-role-people"),over:await overflow()};
+     if(touch)check(`${tag} ${step}: touch targets ≥ 44 px`,c[step].small.length===0);check(`${tag} ${step}: no word broken mid-word`,c[step].broken.length===0);check(`${tag} ${step}: no sideways overflow`,c[step].over<=1);};
+    // A person or group's first row carries its name; the rows after it (.is-more) carry another scope and its roles.
+    const rows=()=>page.evaluate(()=>[...document.querySelectorAll(".hub-pp-table tbody tr:not(.is-more)")].map((tr:any)=>[...tr.children].map((x:any)=>x.textContent.replace(/\s+/g," ").trim())));
+    const pairs=(name:string)=>page.evaluate((name:string)=>{const trs=[...document.querySelectorAll(".hub-pp-table tbody tr")] as any[];const at=trs.findIndex(tr=>!tr.classList.contains("is-more")&&tr.children[0].querySelector("button")?.textContent===name);if(at<0)return [];
+      const out:any[]=[];for(let i=at;i<trs.length&&(i===at||trs[i].classList.contains("is-more"));i++){const tds=[...trs[i].children].slice(-2) as any[];out.push({roles:tds[0].textContent.trim(),scope:tds[1].querySelector(".hub-pp-scope")?.firstChild?.textContent?.trim(),path:tds[1].querySelector(".hub-mb-path")?.textContent||""});}return out;},name);
+    // ---- M-4187 R6 ----
+    const N:any={en:{title:"Give yourself chat, sharing and Fleets",text:"Running this Hub as its first administrator doesn't give you chat, agent sharing or Fleets of your own. The button adds all three, up to 8 Fleets, and shows what changes before anything is saved.",
+      button:"Apply new defaults for myself",legacy:"No limits yet: everyone who can sign in (the agent’s owner must still allow them)",newRole:"Create new role"},
+     "zh-TW":{title:"為自己開啟聊天、分享和 Fleet",text:"以第一位管理員身分管理這個 Hub，不包含自己聊天、分享 Agent 和連接 Fleet。按下按鈕即可一次取得（最多 8 台 Fleet），儲存前會先顯示有什麼改變。",
+      button:"為自己套用新的預設",legacy:"目前沒有限制：所有可以登入的人，但仍要 Agent 擁有者允許",newRole:"新增角色"}}[lang];
+    const tabTop=()=>page.evaluate(()=>{const r=document.querySelector(".hub-roles")!,t=r.querySelector(":scope > .hub-role-top");return t?Math.round(t.getBoundingClientRect().top-r.getBoundingClientRect().top):null;});
+    const noticeAt=()=>page.evaluate(()=>{const r=document.querySelector(".hub-roles")!,n=r.querySelector(":scope > .hub-role-root-notice") as any;if(!n)return null;
+      const b=n.querySelector(".btn")!.getBoundingClientRect(),tx=n.querySelector(".hub-role-root-text")!.getBoundingClientRect(),box=n.getBoundingClientRect(),cs=getComputedStyle(n);
+      return {first:r.firstElementChild===n,beforeTabs:[...r.children].indexOf(n)<[...r.children].indexOf(r.querySelector(":scope > .hub-role-top")!),title:n.querySelector("h2")?.textContent,text:[...n.querySelectorAll("p")].map((p:any)=>p.textContent.replace(/\u00a0/g," ")),nbsp:[...n.querySelectorAll("p")].map((p:any)=>(p.textContent.match(/\u00a0/g)||[]).length),
+       button:n.querySelector(".btn")?.textContent,btnH:Math.round(b.height),beside:b.left>=tx.right-1&&Math.abs((b.top+b.bottom)/2-(tx.top+tx.bottom)/2)<tx.height/2+1,under:b.top>=tx.bottom-1&&Math.abs(b.width-tx.width)<=1,
+       inside:b.right<=box.right-1&&b.left>=box.left+1,border:cs.borderTopStyle+" "+cs.borderInlineStartWidth,bar:(()=>{const q=getComputedStyle(n,"::before");return {pos:q.position,w:q.width,top:Math.round(parseFloat(q.top)),bottom:Math.round(parseFloat(q.bottom)),bg:q.backgroundColor,radius:q.borderTopLeftRadius,warn:(()=>{const e=document.createElement("i");e.style.color="var(--warn)";n.appendChild(e);const v=getComputedStyle(e).color;e.remove();return v;})()};})(),textInset:Math.round(tx.left-box.left),lead:!!r.querySelector(".hub-page-lead"),hidden:false};});
+    // N1. Roles: the notice heads the page, above the tabs; heading, one sentence, the button; no lead sentence.
+    c.n1=await noticeAt();
+    check(tag+" N1 the notice is the page's first thing, above the tabs",!!c.n1&&c.n1.first&&c.n1.beforeTabs);
+    check(tag+" N1 heading, one sentence, the button, in the approved words",!!c.n1&&c.n1.title===N.title&&JSON.stringify(c.n1.text)===JSON.stringify([N.text])&&c.n1.button===N.button);
+    check(tag+" N1 no lead sentence",!!c.n1&&!c.n1.lead);
+    // #2330: the warning edge is the shared straight bar, never a coloured border-left on the rounded box; the words keep their place (1px border + 18px).
+    check(tag+" N1 the edge is the straight bar: 3px in --warn, square, short of both corners; a 1px border; the words 19px in",!!c.n1&&c.n1.border==="solid 1px"&&c.n1.bar.pos==="absolute"&&c.n1.bar.w==="3px"&&c.n1.bar.top===8&&c.n1.bar.bottom===8&&c.n1.bar.bg===c.n1.bar.warn&&c.n1.bar.radius==="0px"&&c.n1.textInset===19);
+    // Each line's text, read character by character from the sentence's text node: no line may end on 「（最多」 or "up to".
+    c.n1ends=await page.evaluate(()=>{const p=document.querySelector(".hub-role-root-notice p");const n=p?.firstChild;if(!n||n.nodeType!==3)return null;const t=n.textContent!,lines:string[]=[];let top:number|null=null,cur="";
+      for(let i=0;i<t.length;i++){const r=document.createRange();r.setStart(n,i);r.setEnd(n,i+1);const q=[...r.getClientRects()].filter(x=>x.width>0)[0];if(q){const y=Math.round(q.top);if(top!==null&&Math.abs(y-top)>3){lines.push(cur);cur="";}top=y;}cur+=t[i];}
+      lines.push(cur);return lines.map(l=>l.replace(/\u00a0/g," ").trimEnd());});
+    check(tag+" N1 the limit stays together: 'up to 8 Fleets' / 「最多 8 台 Fleet」 bound by no-break spaces (3 each), and no line ends on 「（最多」 or 'up to'",!!c.n1&&c.n1.nbsp[0]===3&&!!c.n1ends&&!c.n1ends.some((e:string)=>/（最多$|（$|up$|up to$|to$/.test(e)));
+    c.n1lines=await page.evaluate(()=>{const p=document.querySelector(".hub-role-root-notice p")!;const r=document.createRange();r.selectNodeContents(p);const rows=new Map<number,number>();
+      for(const q of [...r.getClientRects()].filter(x=>x.width>0)){const k=Math.round(q.top);rows.set(k,(rows.get(k)||0)+q.width);}return [...rows.values()].map(v=>Math.round(v));});
+    check(tag+" N1 the button beside the words (desk, tablet) or under them at full width (phone), inside the note",!!c.n1&&(device==="phone"?c.n1.under:c.n1.beside)&&c.n1.inside);
+    if(touch)check(tag+" N1 the button is at least 44 px tall",!!c.n1&&c.n1.btnH>=44);
+    c.n1b=await broken(".hub-role-root-notice");check(tag+" N1 no word broken mid-word in the notice",c.n1b.length===0);check(tag+" N1 no sideways overflow",(await overflow())<=1);
+    await pageShot("-n1-roles");if(device==="desk")await (async()=>{const file=`${tag}-n1-notice.png`;await page.locator(".hub-role-root-notice").screenshot({path:join(out,file)});receipt.screens.push({tag:tag+"-n1-notice",file,sha256:hash(readFileSync(join(out,file)))});})();
+    // N2. People and Audit log: the notice stays; the tab strip does not move.
+    c.tops={roles:await tabTop()};
+    await press(page.locator('.hub-role-top [role="tab"]').nth(1));await page.locator(".hub-pp-table").waitFor();await page.waitForTimeout(500);c.tops.people=await tabTop();c.n2people=!!(await noticeAt());
+    // People: each role's name is one box on one line; one fixed gap between a person's scope rows.
+    c.roleBoxes=await page.evaluate(()=>[...document.querySelectorAll(".hub-pp-role")].map((el:any)=>{const r=document.createRange();r.selectNodeContents(el);return {t:el.textContent,lines:new Set([...r.getClientRects()].filter(q=>q.width>0).map(q=>Math.round(q.top))).size};}).filter((x:any)=>x.lines!==1));
+    check(tag+" N2 every role name on one line (en 'Support leads' whole)",c.roleBoxes.length===0);
+    // The gap is between line boxes: the previous row's content box ends at its tallest cell's last line, the next row's starts at
+    // its first line. (The en run at 82326387 measured an inline span's bottom against a block's top, which counts the half-leading
+    // under a wrapped roles line on one side only: 15 vs 12 px for a layout that is 12 px both ways. Those readings stay as inkGaps.)
+    c.gaps=await page.evaluate(()=>{const trs=[...document.querySelectorAll(".hub-pp-table tbody tr")] as any[];const out:number[]=[];
+      const box=(td:any)=>{const r=td.getBoundingClientRect(),cs=getComputedStyle(td);return {top:r.top+parseFloat(cs.borderTopWidth)+parseFloat(cs.paddingTop),bottom:r.bottom-parseFloat(cs.borderBottomWidth)-parseFloat(cs.paddingBottom)};};
+      const cells=(tr:any)=>[...tr.querySelectorAll(":scope > td:not([rowspan])")] as any[];
+      trs.forEach((tr,i)=>{if(tr.classList.contains("is-more"))out.push(Math.round(Math.min(...cells(tr).map((td:any)=>box(td).top))-Math.max(...cells(trs[i-1]).map((td:any)=>box(td).bottom))));});return out;});
+    c.inkGaps=await page.evaluate(()=>{const trs=[...document.querySelectorAll(".hub-pp-table tbody tr")] as any[];const out:number[]=[];
+      const ink=(tr:any,edge:"top"|"bottom")=>{const els=[...tr.querySelectorAll(".hub-pp-roles,.hub-pp-scope")] as any[];const v=els.map(e=>e.getBoundingClientRect()[edge]);return edge==="top"?Math.min(...v):Math.max(...v);};
+      trs.forEach((tr,i)=>{if(tr.classList.contains("is-more"))out.push(Math.round(ink(tr,"top")-ink(trs[i-1],"bottom")));});return out;});
+    if(device!=="phone")check(tag+" N2 one gap between a person's scope rows, wrapping or not (line box to line box, all 12 px)",c.gaps.length>0&&c.gaps.every((g:number)=>Math.abs(g-12)<=1));
+    await pageSane("N2");await pageShot("-n2-people");
+    await press(page.locator('.hub-role-top [role="tab"]').nth(2));await page.waitForTimeout(900);c.tops.audit=await tabTop();c.n2audit=!!(await noticeAt());
+    check(tag+" N2 the notice on People and Audit log too",c.n2people&&c.n2audit);
+    check(tag+" N2 the tab strip stays put across the three tabs (≤ 1 px)",c.tops.roles!==null&&Math.abs(c.tops.people-c.tops.roles)<=1&&Math.abs(c.tops.audit-c.tops.roles)<=1);
+    if(device==="desk"&&light)await pageShot("-n2-audit");
+    await press(page.locator('.hub-role-top [role="tab"]').nth(0));await page.locator(".hub-rm").waitFor();await page.waitForTimeout(500);
+    // N3. Hidden on a role's page, a person's page and the wizard.
+    await openRole(0);c.n3role=!!(await noticeAt());await press(page.locator(".hub-role-detail .hub-role-back").first());await page.locator(".hub-rm").waitFor();await page.waitForTimeout(400);
+    await press(page.locator('.hub-role-top [role="tab"]').nth(1));await page.locator(".hub-pp-table").waitFor();await press(page.locator(".hub-pp-table tbody button.hub-role-row-open").filter({hasText:/^Alex/}).first());await page.waitForTimeout(600);c.n3person=!!(await noticeAt());
+    await press(page.locator(".hub-role-person > .btn").first());await page.waitForTimeout(500);await press(page.locator('.hub-role-top [role="tab"]').nth(0));await page.locator(".hub-rm").waitFor();await page.waitForTimeout(400);
+    await press(page.locator("button").filter({hasText:new RegExp("^"+N.newRole+"$")}).first());await page.waitForTimeout(700);c.n3wizard=!!(await noticeAt());
+    await press(page.locator("button").filter({hasText:new RegExp("^"+w.cancel+"$")}).first());await page.locator(".hub-rm").waitFor();await page.waitForTimeout(400);
+    check(tag+" N3 hidden on a role's page, a person's page and the wizard",!c.n3role&&!c.n3person&&!c.n3wizard);
+    // N4. The button opens the review (the notice hides); Back brings it back; nothing is saved.
+    await press(page.locator(".hub-role-root-notice .btn"));await page.locator("[data-role-review]").waitFor();await page.waitForTimeout(500);c.n4=!!(await noticeAt());
+    check(tag+" N4 the button opens the review; the notice hides",!c.n4);if(device!=="tablet-touch")await pageShot("-n4-review");
+    await press(page.locator(".hub-role-actions .btn").filter({hasText:new RegExp("^"+w.back+"$")}));await page.waitForTimeout(500);c.n4back=!!(await noticeAt());check(tag+" N4 after Back the notice is back",c.n4back);
+    // N5. Permissions → Who can do what: the chat line's "No limits yet" link (zh ends on a word, not 「）」).
+    c.n5=await page.evaluate(()=>{const a=document.querySelector('.hub-perm-summary tr[data-ability="chat"] a') as any;if(!a)return null;const r=document.createRange();r.selectNodeContents(a);const q=[...r.getClientRects()].filter(x=>x.width>0);
+      return {text:a.textContent,deco:getComputedStyle(a).textDecorationLine,lastRight:q.length?Math.round(q[q.length-1].right):null};});
+    check(tag+" N5 the chat line's link reads the approved words",!!c.n5&&c.n5.text===N.legacy);
+    if(device==="desk"){const file=`${tag}-n5-perm.png`;await page.locator(".hub-perm-summary").screenshot({path:join(out,file)});receipt.screens.push({tag:tag+"-n5-perm",file,sha256:hash(readFileSync(join(out,file)))});}
+    c.rootUsed=await seed.evaluate(async()=>(await(await fetch("/hub/v1/roles")).json()).view.rootSelfUsed);
+    c.after=await count();check(tag+" nothing was saved (assignments unchanged, the first administrator's defaults unused)",c.after===before&&c.rootUsed===false);
+   }catch(e:any){(receipt.caseErrors??=[]).push({tag,error:String(e?.message||e).slice(0,600)});(receipt.failed??=[]).push(tag+" threw (see caseErrors)");}finally{await ctx.close();}
+  }
+ }
+ // ---- M-4187 R6, Prism #4892: group permissions switched off ("suspended"). Runs last, on this run's own throwaway Hub. ----
+ // The Hub starts never-enabled and the server never lets a policy return there once enabled (src/hub/roles/change.ts:43), so it
+ // goes never-enabled → enabled → suspended through the real roles preview and apply, is captured, and is switched back on.
+ const setState=(state:string)=>seed.evaluate(async(state:string)=>{const s=await(await fetch("/hub/v1/session")).json(),h={"Content-Type":"application/json","X-AgEnD-Hub-CSRF":s.csrf};
+   const v=(await(await fetch("/hub/v1/roles")).json()).view,policy=structuredClone(v.policy);policy.state=state;if(state!=="never-enabled")policy.everEnabled=true;
+   const pre=await(await fetch("/hub/v1/roles/preview",{method:"POST",headers:h,body:JSON.stringify({policy})})).json();
+   const app=pre.ok?await(await fetch("/hub/v1/roles/apply",{method:"POST",headers:h,body:JSON.stringify({policy,previewDigest:pre.previewDigest})})).json():null;
+   const after=(await(await fetch("/hub/v1/roles")).json()).view;return {preview:pre.ok??pre,apply:app?.ok??app,state:after.policy.state,rolesActive:after.policy.rolesActive,assignments:after.policy.assignments.map((a:any)=>a.id).sort(),rootSelfUsed:after.rootSelfUsed};},state);
+ const P:any={en:{off:"Group permissions are switched off. Switch them back on to apply these."},"zh-TW":{off:"群組權限目前已關閉。重新開啟後才能套用。"}};
+ const sus:any=receipt.suspended={};
+ try{
+  sus.start=await seed.evaluate(async()=>{const v=(await(await fetch("/hub/v1/roles")).json()).view;return {state:v.policy.state,rolesActive:v.policy.rolesActive,assignments:v.policy.assignments.map((a:any)=>a.id).sort(),rootSelfUsed:v.rootSelfUsed};});
+  sus.enabled=await setState("enabled");check("S0 group permissions switched on (real preview and apply)",sus.enabled.apply===true&&sus.enabled.state==="enabled");
+  sus.off=await setState("suspended");check("S0 group permissions switched off: state suspended",sus.off.apply===true&&sus.off.state==="suspended");
+  for(const lang of LANGS){const pw2=P[lang];
+   for(const [device,viewport,touch,theme] of [...cases.filter(([d])=>d==="desk").flatMap(([d,v,t])=>[[d,v,t,"light"],[d,v,t,"dark"]]),...cases.filter(([d])=>d==="phone"&&lang==="zh-TW").map(([d,v,t])=>[d,v,t,"light"])] as [string,{width:number,height:number},boolean,string][]){
+    const tag=`r6-${device}-${theme}-${lang}-off`,ctx=await browser.newContext({ignoreHTTPSErrors:true,viewport,isMobile:device==="phone",hasTouch:touch,locale:lang});
+    try{
+     await ctx.addInitScript("window.__name=fn=>fn;");await ctx.addInitScript(({lang,theme}:any)=>{localStorage.setItem("agend_theme",theme);localStorage.setItem("agend_lang",lang);localStorage.setItem("agend_tour_done","1");localStorage.setItem("agend_firstrun_dismissed","1");},{lang,theme});
+     const page=await ctx.newPage();page.on("pageerror",(e:any)=>receipt.errors.push({tag,error:e.message}));
+     await page.goto(origin+"/ui/hub/admin?view=roles");await page.locator("#hubLogin").fill(ADMIN.login);await page.locator("#hubPassword").fill("Synthetic-browser-only");await page.locator("#hubPassword").press("Enter");
+     await page.locator(".hub-roles .hub-rm").waitFor();await page.waitForTimeout(800);await page.evaluate(()=>document.fonts.ready);
+     const c:any=sus[tag]={};
+     const snap=async(name:string,loc?:any)=>{const file=`${tag}${name}.png`;if(loc)await loc.screenshot({path:join(out,file)});else{
+       const need=await page.evaluate(()=>{let el=document.querySelector(".hub-roles")?.parentElement as any;while(el&&el!==document.body){const cs=getComputedStyle(el);if(/(auto|scroll)/.test(cs.overflowY)&&el.scrollHeight>el.clientHeight+1)return Math.ceil(innerHeight+el.scrollHeight-el.clientHeight+8);el=el.parentElement;}return Math.ceil(document.documentElement.scrollHeight);});
+       if(need>viewport.height){await page.setViewportSize({width:viewport.width,height:need});await page.waitForTimeout(500);}await page.screenshot({path:join(out,file)});await page.setViewportSize(viewport);await page.waitForTimeout(300);}
+      receipt.screens.push({tag:tag+name,file,sha256:hash(readFileSync(join(out,file)))});};
+     // The notice stays; its button is off (the real disabled attribute), described by the off line; the off button still reads.
+     c.notice=await page.evaluate(()=>{const n=document.querySelector(".hub-roles > .hub-role-root-notice") as any;if(!n)return null;const b=n.querySelector(".btn") as any,off=n.querySelector("[data-root-off]") as any;
+       const rgb=(v:string)=>{const m=v.match(/[\d.]+/g)!.map(Number);return m.slice(0,3);},lum=(c:number[])=>{const f=(x:number)=>{x/=255;return x<=0.03928?x/12.92:Math.pow((x+0.055)/1.055,2.4);};return 0.2126*f(c[0])+0.7152*f(c[1])+0.0722*f(c[2]);};
+       let el=n as any,bg="rgba(0, 0, 0, 0)";while(el&&/rgba\(0, 0, 0, 0\)|transparent/.test(bg)){bg=getComputedStyle(el).backgroundColor;el=el.parentElement;}
+       const cs=getComputedStyle(b),a=lum(rgb(cs.color)),z=lum(rgb(bg)),ratio=Math.round(((Math.max(a,z)+0.05)/(Math.min(a,z)+0.05))*100)/100;
+       return {ps:[...n.querySelectorAll("p")].map((p:any)=>p.textContent.replace(/\u00a0/g," ")),disabledAttr:b.hasAttribute("disabled"),describedBy:b.getAttribute("aria-describedby"),offId:off?.id??null,border:cs.borderTopStyle,ratio,btnH:Math.round(b.getBoundingClientRect().height)};});
+     check(`${tag} S1 the notice adds the switched-off line; its button carries the real disabled attribute and is described by that line`,!!c.notice&&c.notice.ps.length===2&&c.notice.ps[1]===pw2.off&&c.notice.disabledAttr&&!!c.notice.offId&&c.notice.describedBy===c.notice.offId);
+     check(`${tag} S1 the off button still reads as a button: dashed, its text at least 4.5:1`,!!c.notice&&c.notice.border==="dashed"&&c.notice.ratio>=4.5);
+     await page.locator(".hub-role-root-notice .btn").click({force:true,timeout:3000}).catch(()=>{});await page.waitForTimeout(600);
+     c.noReview=await page.evaluate(()=>!document.querySelector("[data-role-review]")&&!!document.querySelector(".hub-roles > .hub-role-root-notice"));
+     check(`${tag} S1 pressing the off button opens nothing`,c.noReview);
+     await snap("-s1-notice",device==="desk"?page.locator(".hub-role-root-notice"):undefined);if(device==="desk"&&theme==="light")await snap("-s1-page");
+    }catch(e:any){(receipt.caseErrors??=[]).push({tag,error:String(e?.message||e).slice(0,600)});(receipt.failed??=[]).push(tag+" threw (see caseErrors)");}finally{await ctx.close();}
+   }
+  }
+ }finally{
+  sus.back=await setState("enabled");
+  check("S3 switched back on through the real preview and apply",sus.back.apply===true&&sus.back.state==="enabled");
+  check("S3 end state matches the start but for never-enabled → enabled (a policy never returns to never-enabled): the same assignments, rolesActive unchanged, rootSelfUsed false",
+   JSON.stringify(sus.back.assignments)===JSON.stringify(sus.start.assignments)&&JSON.stringify(sus.back.assignments)===JSON.stringify(sus.enabled.assignments)&&sus.back.rolesActive===sus.start.rolesActive&&sus.back.rootSelfUsed===false&&JSON.stringify(sus.back.assignments)===JSON.stringify(sus.off.assignments));
+ }
+ check("no browser errors",receipt.errors.length===0);receipt.status=receipt.failed?.length?"FAIL":"PASS";
+}catch(error:any){receipt.status="FAIL";receipt.error=error.stack;throw error;}
+finally{await browser?.close();await runtime?.close();rmSync(home,{recursive:true,force:true});if(certs)rmSync(certs.dir,{recursive:true,force:true});receipt.cleaned=true;writeFileSync(join(out,"receipt.json"),JSON.stringify({...receipt,runtimeLog:undefined},null,2));}
+console.log(JSON.stringify({status:receipt.status,checks:receipt.checks.length,failed:receipt.failed??[],caseErrors:(receipt.caseErrors??[]).map((x:any)=>x.tag+": "+x.error.split("\n")[0]),screens:receipt.screens.length,out}));
+process.exit(0);
