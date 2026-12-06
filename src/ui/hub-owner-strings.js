@@ -56,7 +56,7 @@ register("hubPointer", {
     noFleet: "You have no Fleet connected to this Hub. Share an agent by connecting a Fleet from its Settings → Hub.",
     away: "Away from your Fleet? A verified Fleet admin can open its Settings → Hub through the Fleet's public link. Otherwise, a Hub administrator can stop an agent from answering.",
     personalTitle: "Personal agents", openAiApps: "Open My AI apps",
-    personalRetired: "Personal agents are replaced by My AI apps: connect your own Claude Code or Codex there.",
+    personalRetired: "Personal agents on the Hub no longer answer. Connect your own Claude Code or Codex in My agents → My AI apps.",
   },
   "zh-TW": {
     title: "分享的 Agent",
@@ -66,7 +66,7 @@ register("hubPointer", {
     noFleet: "你目前沒有連接到這個 Hub 的 Fleet。請在 Fleet 的「設定 → Hub」連接後再分享 Agent。",
     away: "不在 Fleet 那台電腦前？已驗證的 Fleet 管理員可以透過 Fleet 的公開連結開啟「設定 → Hub」。否則，可以請 Hub 管理員讓 Agent 停止回答。",
     personalTitle: "個人 Agent", openAiApps: "開啟「我的 AI App」",
-    personalRetired: "個人 Agent 已由「我的 AI App」取代。你可以連接自己的 Claude Code 或 Codex。",
+    personalRetired: "Hub 上的個人 Agent 不再回答。請到「我的 Agent → 我的 AI App」連接自己的 Claude Code 或 Codex。",
   },
 });
 

@@ -12,6 +12,10 @@
 .hub-rows { display: flex; flex-direction: column; gap: var(--s-2); margin-top: var(--s-2); }
 .hub-rows .s-row.hub-row { display: flex; align-items: center; gap: var(--s-3); flex-wrap: nowrap; background: var(--surface-2); }
 .hub-owner-fleet-list .s-row.hub-row { background: transparent; }
+[data-hub-owner-pointer].s-section-layout { gap: var(--s-3); }
+.hub-my-ai-apps { display: flex; flex-direction: column; gap: var(--s-3); min-width: 0; }
+.hub-my-ai-apps > h2 { margin: 0; font-size: var(--fs-lg); }
+.hub-my-ai-apps > .s-section-layout { gap: var(--s-3); }
 @media (min-width: 600px) { .hub-personal-retired > .btn { width: fit-content; align-self: flex-start; } }
 .hub-pairings { display: flex; flex-direction: column; gap: var(--s-3); }
 .hub-pairings > h3 { margin: 0; font-size: var(--fs-sm); color: var(--text-2); }

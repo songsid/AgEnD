@@ -39,7 +39,10 @@ it("keeps the pointer shell and New chat endpoint and removes browser owner oper
   const owner = await w.r.signIn("owner");
   const reader = await w.r.signIn("reader");
   expect(await w.grant()).toHaveProperty("grantId");
-  for (const path of ["/ui/hub/exposures", "/ui/hub/exposures?agent=old&grant=1", "/ui/hub/personal-agent"]) {
+  const legacyApps = await fetch(`${w.r.base}/ui/hub?view=ai-apps`, { redirect: "manual" });
+  expect(legacyApps.status).toBe(302);
+  expect(legacyApps.headers.get("location")).toBe("/ui/hub/exposures?section=ai-apps");
+  for (const path of ["/ui/hub/exposures", "/ui/hub/exposures?agent=old&grant=1", "/ui/hub/exposures?section=ai-apps", "/ui/hub/personal-agent"]) {
     expect((await w.r.call(owner, "GET", path)).status).toBe(200);
   }
   expect((await w.r.call(reader, "GET", "/hub/v1/exposures")).json.askable).toEqual([

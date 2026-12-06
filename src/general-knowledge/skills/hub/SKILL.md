@@ -59,7 +59,7 @@ Active Directory account they use at work).
   person or an AD security group.
 - The Hub administrator manages who may connect and sees connected Fleets, not chats ("You cannot read anyone's chats
   here."). What was asked stays in the owner's Fleet chat.
-- The Hub's pages are at `https://<hub address>/ui/hub`: **Chats**, **My AI apps** (where available),
+- The Hub's pages are at `https://<hub address>/ui/hub`: **Chats**, **My agents** (including **My AI apps** where available),
   **Administration** (administrator only) and **Notices**. Manage shared agents in Fleet **Settings → Hub**.
 
 ## Setting up a Hub
@@ -202,8 +202,8 @@ skipped because the directory has no email address.
 
 ## Connecting your own AI app
 
-When the Hub offers **My AI apps** (我的 AI App), open it from its sidebar row (on a phone, in the
-☰ drawer). **Connect your app** shows the
+Open **My agents** (我的 Agent) from the Hub sidebar (the ☰ drawer on a phone). When available,
+**My AI apps** (我的 AI App) is at the top of that page. **Connect your app** shows the
 **Hub MCP address** with **Copy address** as the main action. For Claude Code or Codex, choose the app, use **Copy setup prompt** and
 paste it into that app. For another MCP app, add the address as a remote MCP server directly; no
 prompt button is offered. **Set it up by hand** opens the manual configuration. The member adds only the Hub's
@@ -908,8 +908,8 @@ Say plainly that these are not in the product yet:
 
 ## Personal agents
 
-Personal agents on the Hub no longer answer. Use **My AI apps** to connect your own Claude Code or Codex. The old
-Personal agents page points to **My AI apps**.
+Personal agents on the Hub no longer answer. In **My agents → My AI apps**, connect your own Claude Code or Codex.
+The old Personal agents page points to that section.
 
 ## Troubleshooting
 

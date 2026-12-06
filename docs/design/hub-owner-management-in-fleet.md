@@ -10,7 +10,7 @@ The Hub keeps the record of who may ask and enforces it on every question. It no
 
 Nothing is copied or converted. Grants, pauses, expiries, stopped lists and GUID-bound group grants stay in the Hub tables they live in today. The Fleet page reads and changes them through new owner calls on the member link it already holds. The Hub stays the system of record, so there is no second copy that could drift.
 
-"My AI apps" (#4855, M-4181) is a separate person-level Hub row and stays as it is. Letting an AI app answer questions is a separate card and out of scope here.
+The 2026-12-06 user decision moves **My AI apps** to the top of **My agents**, followed by **Shared agents** and **Messages from your agents**. The old My AI apps link opens the new section. The Hub administrator’s AI apps policy stays in Administration. Letting an AI app answer questions is a separate card.
 
 ## 1. Inventory and new homes
 

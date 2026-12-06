@@ -116,19 +116,19 @@ describe("the Hub's sidebar is the dashboard's (cid-hub-shell-parity)", () => {
   });
   it("the rows, as the dashboard draws them: Administration for the administrator only; New conversation a side-new row heading the conversation list (M-3190), never a pill", async () => {
     const person = await hub();
-    expect(rows(person)).toEqual(["Chats", "Search"]);
+    expect(rows(person)).toEqual(["Chats", "My agents", "Search"]);
     const newChat = person.root.querySelector("#sidebar .hub-side-rooms .side-new")!;
     expect([person.root.querySelector("#sidebar .hub-new"), person.root.querySelector(".side-nav .side-new"), newChat.tagName, newChat.textContent.trim()]).toEqual([null, null, "BUTTON", "New chat"]);
     fire(newChat, "click"); await settle(20);
     expect([person.window.location.search, person.root.querySelector(".hub-launch-title")?.textContent]).toEqual(["?view=new", "Who do you want to talk to today?"]);
     await person.unmount(); mounted.splice(0); person.restore();
     const admin = await hub({ admin: true });
-    expect(rows(admin)).toEqual(["Chats", "Administration", "Search"]);
+    expect(rows(admin)).toEqual(["Chats", "My agents", "Administration", "Search"]);
     expect(admin.root.querySelector(".side-nav a.side-row.active .grow")!.textContent).toBe("Chats");
   });
   it("Notices only where the Hub offers its security notices — with no count (the Hub exposes no read state); it opens their own page", async () => {
     const pg = await hub({ features: ["quick-pairing-v1"] });
-    expect(rows(pg)).toEqual(["Chats", "Notices", "Search"]);
+    expect(rows(pg)).toEqual(["Chats", "My agents", "Notices", "Search"]);
     const notices = [...pg.root.querySelectorAll(".side-nav a.side-row")].find((a: any) => a.textContent.includes("Notices")) as any;
     expect([notices.getAttribute("href"), notices.querySelector(".nav-count")]).toEqual(["/ui/hub?view=notices", null]);
     notices.click(); await settle(20);
@@ -219,7 +219,7 @@ describe("Argon's review of the Hub shell (cid-hub-ux-fixes)", () => {
     } finally { g.confirm = was; }
   });
   it("#7/#17: each page is named once — the panel header and the tab say the same name; no second title under it", async () => {
-    const cases: Array<[string, string]> = [["/ui/hub", "Chats"], ["/ui/hub/exposures", "Shared agents"], ["/ui/hub/admin", "Administration"], ["/ui/hub?view=notices", "Notices"]];
+    const cases: Array<[string, string]> = [["/ui/hub", "Chats"], ["/ui/hub/exposures", "My agents"], ["/ui/hub/admin", "Administration"], ["/ui/hub?view=notices", "Notices"]];
     for (const [path, name] of cases) {
       const pg = await hub({ admin: true, features: qp, path });
       await until(() => pg.root.querySelector(".p-hub header.panel-head h1"));

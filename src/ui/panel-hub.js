@@ -283,9 +283,11 @@ export function HubPanel({ route }) {
     return stop;
   }, [s && s.login]);
   // Join takes precedence over other query views. Rooms and Group permissions otherwise name their own pages.
-  const appsPage = aiAppsPage(s, tab, view);
+  const legacyApps = !companyPage && tab === "ask" && view === "ai-apps";
+  useEffect(() => { if (legacyApps) navigate(AI_APPS_PATH, { replace: true }); }, [legacyApps]);
+  const consentPage = appConsentPage(s, tab, view);
   const retired = tab === "personal-retired" || (tab !== "ask" && sectionParam() === "personal-agents");
-  const pageName = retired ? pointer("personalTitle") : companyPage ? hj("title") : appsPage && view === "ai-apps" ? hApps("title") : appsPage ? hApps("consentHeading") : tab === "exposures" ? pointer("title") : tab === "admin" ? hc("admin") : view === "email" && emailOffered(s) ? he("personal") : view === "notices" ? hc("noticesTitle")
+  const pageName = retired ? pointer("personalTitle") : companyPage ? hj("title") : consentPage ? hApps("consentHeading") : tab === "exposures" || legacyApps ? hc("mine") : tab === "admin" ? hc("admin") : view === "email" && emailOffered(s) ? he("personal") : view === "notices" ? hc("noticesTitle")
     : view === "invitations" ? hroom("invitationsTitle") : view === "teams" ? ht("mine") : hc("chats");
   useEffect(() => { if (companyPage || !(tab === "ask" && roomParam())) setTitle(pageName); }, [tab, view, pageName, roomParam(), companyPage]);
   let body = tab === "ask" ? roomParam() ? html`<${HubRoomLoading} />`
@@ -295,14 +297,15 @@ export function HubPanel({ route }) {
   if (companyInfoRequest()) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-info"><${PanelHeader} title=${hj("title")} /><div data-trust="panel-content" class="panel-body hub-page-body"><${CompanyJoinInfoPage} /></div></div>`;
   if (s === null) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-signin"><${HubSignIn} /></div>`;
   if (s) {
-    body = retired ? html`<${HubOwnerPointer} retired />` : tab === "ask" ? html`<${HubChats} />`
+    body = retired ? html`<${HubOwnerPointer} retired />` : tab === "ask" && !legacyApps ? html`<${HubChats} />`
+      : legacyApps ? html`<${Skeleton} variant="rows" lines=${4} />`
       : tab === "exposures" ? html`<${HubOwnerPointer} />` : html`<${HubAdmin} admin=${!!s.admin} />`;
   }
   if (s && tab === "ask" && joinRequest()) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-join">
     <${PanelHeader} title=${hj("title")} /><div data-trust="panel-content" class="panel-body hub-page-body"><${HubCompanyJoinPage} session=${s} /></div></div>`;
-  if (appsPage) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-ai-apps">
+  if (consentPage) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-ai-apps">
     <${PanelHeader} title=${pageName}/><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
-      <${LazyRoomPart} load=${()=>import("./hub-ai-apps.js")} name=${view==="app-consent"?"AppConsentPage":"MyAiAppsPage"}
+      <${LazyRoomPart} load=${()=>import("./hub-ai-apps.js")} name="AppConsentPage"
         props=${{client:hubClient(),person:s.displayName,request:new URLSearchParams(location.search).get("request")||""}}/></div></div></div>`;
   if (s && tab === "ask" && view === "email" && emailOffered(s)) return html`<div data-effect-panel="hub" class="panel p-hub">
     <${PanelHeader} title=${he("personal")} /><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
@@ -324,7 +327,7 @@ export function HubPanel({ route }) {
       <${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsPage" props=${{ client: hubClient(), mode: "lead", person: s.person }} /></div></div></div>`;
   // The chats draw their own header (the room's); the other pages keep the panel's.
   // M-4170: keyed — another page is a new panel, not this one's body moved under (or out from under) a header.
-  if (s !== null && tab === "ask") return html`<div key="hub-chats" data-effect-panel="hub" class="panel p-hub p-hub-ask"><div data-trust="panel-content" class="panel-body hub-chat-body">${body}</div></div>`;
+  if (s !== null && tab === "ask" && !legacyApps) return html`<div key="hub-chats" data-effect-panel="hub" class="panel p-hub p-hub-ask"><div data-trust="panel-content" class="panel-body hub-chat-body">${body}</div></div>`;
   // #3226 C: Shared-agent pointer and Administration are Settings-like pages. The panel's header names the page once, its scope
   // beside it ("Yours" / "This Hub"); the page itself opens with its lead — no second title repeating the first (Argon #7).
   const scope = s && tab === "admin" && s.admin && view !== "groups" ? ho("scopeHub") : null;
@@ -343,7 +346,6 @@ export function HubSessionMenu() {
   const out = async () => { setBusy(true); await hubClient().signOut(); setBusy(false); setSession(null); };
   // #3226 B: Shared-agent pointer and Administration are secondary — in this menu, not the main surface.
   const items = [
-    ...(s.features?.includes("mcp-apps-v1") ? [{ key:"ai-apps",label:hApps("title"),icon:"globe",onSelect:()=>navigate("/ui/hub?view=ai-apps") }] : []),
     { key: "admin", label: hc("admin"), icon: "key", onSelect: () => navigate("/ui/hub/admin") },
     { key: "out", label: hw("signOut"), icon: "user", onSelect: out, disabled: busy },
   ];
@@ -715,11 +717,9 @@ export function HubSide({ onPick } = {}) {
   if (!s) return null;
   const tab = route && route.panel === "hub" ? route.tab : "ask";
   const view = viewParam();
-  // M-4181: My AI apps (and an app's consent page, which it opens) is a view of the Ask tab, as Notices is — the page the panel shows
-  // (aiAppsPage): a saved address on a Hub without AI apps shows Chats, and Chats is the row lit.
-  const aiApps = aiAppsPage(s, tab, view);
-  const here = (key) => key === "ai-apps" ? aiApps : ["notices", "invitations", "teams"].includes(key) ? tab === "ask" && view === key
-    : key === "ask" ? tab === "ask" && !aiApps && view !== "notices" && view !== "invitations" && view !== "teams" : tab === key;
+  const consent = appConsentPage(s, tab, view);
+  const here = (key) => ["notices", "invitations", "teams"].includes(key) ? tab === "ask" && view === key
+    : key === "ask" ? tab === "ask" && !consent && view !== "notices" && view !== "invitations" && view !== "teams" : tab === key;
   const go = (e, href) => { if (onPick) onPick(); if (e && (e.metaKey || e.ctrlKey)) return; e && e.preventDefault(); navigate(href); };
   const row = (key, href, icon, label) => html`<a class=${`side-row${here(key) ? " active" : ""}`} href=${href} aria-current=${here(key) ? "page" : undefined}
     onClick=${(e) => go(e, href)}><${Icon} name=${icon} /><span class="grow">${label}</span></a>`;
@@ -727,9 +727,7 @@ export function HubSide({ onPick } = {}) {
   const home = tab === "ask" && view !== "notices" && !roomParam();
   return html`<nav data-trust="navigation" class="side-nav" aria-label=${t("app.menu")}>
       ${row("ask", "/ui/hub", "chat", hc("chats"))}
-      ${/* M-4181: My AI apps lost its only entry when this sidebar replaced the session menu (HubSessionMenu): a row of its own,
-          wherever the Hub offers AI apps — the phone's drawer is this sidebar too. */ ""}
-      ${s.features?.includes("mcp-apps-v1") ? row("ai-apps", AI_APPS_PATH, "plug", hApps("title")) : null}
+      ${row("exposures", MY_AGENTS_PATH, "globe", hc("mine"))}
       ${teamsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubMyTeamsEntry" props=${{ client: hubClient(), person: s.person, active: here("teams"), onPick }} />` : null}
       ${roomsLive() && (rs.invitations > 0 || hubClient().ownerRequestsLive?.() === true) ? html`<a class=${`side-row${here("invitations") ? " active" : ""}`} href=${INVITATIONS_PATH} aria-current=${here("invitations") ? "page" : undefined}
         onClick=${(e) => go(e, INVITATIONS_PATH)}><${Icon} name="inbox" /><span class="grow">${hroom("invitationsTitle")}</span>${rs.invitations > 0 ? html`<span class="nav-count" title=${hroom("invitationsN", String(rs.invitations))}>${rs.invitations}</span>` : null}</a>` : null}
@@ -823,11 +821,9 @@ export function HubFoot() {
 /** The viewer's own id in a listed room: a group room's (and the assistant chat's) row says it; a direct chat's is its asker. */
 const ownMemberId = (r) => typeof r?.memberId === "string" && r.memberId ? r.memberId
   : r?.kind === "direct" && typeof r.asker?.realm === "string" && typeof r.asker?.objectId === "string" ? `${r.asker.realm}/${r.asker.objectId}` : "";
-/** M-4181: My AI apps' address — a view of the Ask tab. */
-export const AI_APPS_PATH = "/ui/hub?view=ai-apps";
-/** M-4181 (Prism): whether the Hub panel shows My AI apps or an app's consent page — the Ask tab on that view, where the Hub offers AI
- *  apps (else the same address shows Chats). The panel, its title and the sidebar's active row all ask this. */
-export const aiAppsPage = (s, tab, view) => !!s && tab === "ask" && (view === "ai-apps" || view === "app-consent") && !!s.features?.includes("mcp-apps-v1");
+const MY_AGENTS_PATH = "/ui/hub/exposures";
+export const AI_APPS_PATH = `${MY_AGENTS_PATH}?section=ai-apps`;
+const appConsentPage = (s, tab, view) => tab === "ask" && view === "app-consent" && s?.features?.includes("mcp-apps-v1") === true;
 /** M-3190: 新聊天 is the launcher's own address (the sidebar's and the phone list's 新聊天 open it). */
 const NEW_CHAT_PATH = "/ui/hub?view=new";
 /**
@@ -1453,8 +1449,13 @@ function HubOwnerPointer({ retired = false }) {
 function HubOwnerFleetList({ client }) {
   const session = useSession();
   const [result, reload] = useRead(() => client.myFleets());
-  return html`<div class="col hub-owner" data-hub-owner-pointer>
+  return html`<div class="col hub-owner s-section-layout" data-hub-owner-pointer>
+    ${session?.features?.includes("mcp-apps-v1") ? html`<section id="my-ai-apps" class="hub-my-ai-apps" aria-labelledby="my-ai-apps-title">
+      <h2 id="my-ai-apps-title">${hApps("title")}</h2>
+      <${LazyRoomPart} key=${session.csrf} load=${() => import("./hub-ai-apps.js")} name="MyAiAppsPage" props=${{ client }} />
+    </section>` : null}
     <section class="card">
+      <h3>${pointer("title")}</h3>
       <p>${pointer("moved")}</p>
       ${!result ? html`<${Skeleton} variant="rows" lines=${2} />` : !result.ok
         ? html`<${ErrorState} message=${result.error || hw("errFailed")} onRetry=${reload} />`

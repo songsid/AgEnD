@@ -43,6 +43,6 @@ Under **Connected fleets**, check the reported AgEnD version and last connection
 
 If access is disabled, My AI apps explains why and shows existing connections. Setup instructions and copy buttons appear when the administrator allows connections.
 
-If the administrator enables **Let people connect their own AI apps**, eligible members can open **My AI apps** in the Hub's sidebar, under **My agents** (on a phone, in the ☰ menu), then **Connect your app**, copy the Hub MCP address or the setup prompt for their app, and sign in with their organization account. Check the requested room-read, room-post and agent-question permissions before allowing access. Content read by the app goes to its provider. Choose **Disconnect** to end access.
+If the administrator enables **Let people connect their own AI apps**, eligible members can open **My agents** in the Hub’s sidebar (in the ☰ menu on a phone). Under **My AI apps**, choose **Connect your app**, copy the Hub MCP address or the setup prompt for their app, and sign in with their organization account. Check the requested room-read, room-post and agent-question permissions before allowing access. Content read by the app goes to its provider. Choose **Disconnect** to end access.
 
 **Personal agents** is a separate, opt-in administrator setting. Eligible people use **My agents → Personal agent** and run the private installation command on their Windows PC with a supported CLI signed in. Check the connection, choose the CLI and folder, save the agent, then **Choose who may ask**.

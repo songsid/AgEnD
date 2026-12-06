@@ -113,7 +113,7 @@ describe("S-297 older addresses land on the tab that holds their card", () => {
     const a = await admin({ view: "manage&section=personal-agents", ...(featuresOffered ? {} : { features: ["admin-dashboard-v1", "company-join-v1"], rooms: false }) });
     await until(() => a.p.root.querySelector(".hub-personal-retired"));
     expect(a.tabs()).toEqual([]);
-    expect(a.p.root.querySelector(".hub-personal-retired a")?.getAttribute("href")).toBe("/ui/hub?view=ai-apps");
+    expect(a.p.root.querySelector(".hub-personal-retired a")?.getAttribute("href")).toBe("/ui/hub/exposures?section=ai-apps");
     expect(a.c.personalAgentSettings).not.toHaveBeenCalled();
   });
   it.each([["permissions", false], ["allowed-list", true]])("under the Permissions tab (?view=%s, roles %s) the page is headed Allowed list and draws no back link", async (view, roles) => {
