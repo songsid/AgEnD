@@ -454,7 +454,7 @@ import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.j
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
 import { resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
 import { failureCause, hostTimeZone, isWebUpdateTarget, readLogTail, RUNNING_AGEND_VERSION, updateOffer, webGoBackView, webProgressOf, webUpdateTarget, type UpdateOffer, type WebGoBackChanges, type WebUpdateHost, type WebUpdatePin, type WebUpdateProgress } from "./web-update.js";
-import { beyondConfirmed, goBackChanges, readGoBackOffer, topLevelDatabases } from "./update-goback.js";
+import { beyondConfirmed, goBackChanges, readGoBackOffer } from "./update-goback.js";
 import { admitProfileLogin, LoginController, LOGIN_TOKEN_RESEND_PREFIX, POST_LOGIN_RECOVERY_DEADLINE_MS, type PostLoginRecovery, type LoginChat, type LoginStartOptions } from "./login-controller.js";
 import { WebBackendLogins, dashboardSignInSupported, type SignInTarget } from "./web-backend-login.js";
 import { CLAUDE_NPM_PACKAGE, claudeInstallKind, displayHostPath, type ClaudeInstall } from "./claude-install-kind.js";
@@ -36133,7 +36133,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // under the locks against the final snapshot of now (runGoBack's confirmedSetAside).
     const now = goBackChanges(this.dataDir, updateAttemptDir(this.dataDir, attemptId));
     if (!now.ok) return { ok: false, status: 409, error: "go_back_unreadable" };
-    if (beyondConfirmed(now.changed, setAside, topLevelDatabases(updateAttemptDir(this.dataDir, attemptId)), new Set(now.fileItems)).length) return { ok: false, status: 409, error: "go_back_changed" };
+    if (beyondConfirmed(now.changed, setAside).length) return { ok: false, status: 409, error: "go_back_changed" };
     const startedAt = Date.now();
     const claim = { startedAt };
     this.webUpdateOwned = claim;

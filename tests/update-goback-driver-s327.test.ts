@@ -373,15 +373,35 @@ describe("Prism #4896: the confirmed list and the receipt's own writes", () => {
     expect("setAside" in takeUpdateLaunch({})).toBe(false);
   });
 
-  it("P2-1 (r2): only a snapshot-classified database and its sidecars are one item; only items beyond the confirmed ones are named", async () => {
+  it("P2-1 (r4): the lists are items at the source; compared as they are", async () => {
     const { beyondConfirmed } = await import("../src/update-goback.js");
-    const dbs = new Set(["task-board.db", "schedules.db"]), files = new Set(["task-board.db-wal", "schedules.db-shm", "config-wal"]);
-    expect(beyondConfirmed(["task-board.db", "fleet.yaml"], ["task-board.db-wal", "fleet.yaml", "instances"], dbs, files)).toEqual([]);
-    expect(beyondConfirmed(["schedules.db-shm", "new.json", "fleet.yaml"], ["fleet.yaml"], dbs, files)).toEqual(["new.json", "schedules.db"]);
-    // Not a database: an ordinary name with a SQLite-like suffix is its own item (Prism r2: notes / notes-journal/).
-    expect(beyondConfirmed(["notes-journal", "config-wal"], ["notes", "config"], dbs, files)).toEqual(["config-wal", "notes-journal"]);
-    // Prism r3: a database's name, but a directory (or link) with a sidecar's suffix: not its sidecar, its own item.
-    expect(beyondConfirmed(["task-board.db-journal"], ["task-board.db"], dbs, files)).toEqual(["task-board.db-journal"]);
+    expect(beyondConfirmed(["task-board.db", "fleet.yaml"], ["task-board.db", "fleet.yaml", "instances"])).toEqual([]);
+    expect(beyondConfirmed(["new.json", "fleet.yaml", "new.json"], ["fleet.yaml"])).toEqual(["new.json"]);
+  });
+
+  it("Prism r4: a WAL-only change previews as its database; the settled snapshot (checkpointed, no WAL) compares equal", async () => {
+    const { goBackChanges, snapshotChanges, beyondConfirmed } = await import("../src/update-goback.js");
+    const { SNAPSHOT_MANIFEST } = await import("../src/update-snapshot-manifest.js");
+    const home = scratchHome(), before = scratchHome(), after = scratchHome();
+    const sha = (t: string) => createHash("sha256").update(t).digest("hex");
+    writeFileSync(join(home, "task-board.db"), "db0"); chmodSync(join(home, "task-board.db"), 0o600);
+    writeFileSync(join(home, "task-board.db-wal"), "wal"); chmodSync(join(home, "task-board.db-wal"), 0o600);
+    mkdirSync(join(home, "notes-journal"), { mode: 0o700 }); chmodSync(join(home, "notes-journal"), 0o700);
+    const m = (entries: unknown[]) => JSON.stringify({ schema: 1, home, databases: [{ rel: "task-board.db", userVersion: 1, schemaSha256: "x" }], entries });
+    writeFileSync(join(before, SNAPSHOT_MANIFEST), m([{ rel: "task-board.db", type: "file", mode: 0o600, size: 3, sha256: sha("db0") }]));
+    const preview = goBackChanges(home, before);
+    // The WAL is named as its database; an ordinary directory with a SQLite-like suffix stays its own item.
+    expect(preview).toEqual({ ok: true, changed: ["notes-journal", "task-board.db"] });
+    // Stopped and settled: the WAL checkpointed into the database, no WAL file left.
+    writeFileSync(join(after, SNAPSHOT_MANIFEST), m([{ rel: "task-board.db", type: "file", mode: 0o600, size: 3, sha256: sha("db1") },
+      { rel: "notes-journal", type: "dir", mode: 0o700 }]));
+    const final = snapshotChanges(before, after);
+    expect(final).toEqual({ ok: true, changed: ["notes-journal", "task-board.db"] });
+    expect(beyondConfirmed(final.ok ? final.changed : [], preview.ok ? preview.changed : [])).toEqual([]);
+    // A directory or link named like a sidecar of a classified database is never folded into it.
+    writeFileSync(join(after, SNAPSHOT_MANIFEST), m([{ rel: "task-board.db", type: "file", mode: 0o600, size: 3, sha256: sha("db0") },
+      { rel: "task-board.db-journal", type: "dir", mode: 0o700 }, { rel: "task-board.db-shm", type: "link", mode: 0o777, target: "x" }]));
+    expect(snapshotChanges(before, after)).toEqual({ ok: true, changed: ["task-board.db-journal", "task-board.db-shm"] });
   });
 
   it("P2-1 (r2): a mode-only change is a change, in the preview and in the stopped snapshot's comparison", async () => {
@@ -392,21 +412,11 @@ describe("Prism #4896: the confirmed list and the receipt's own writes", () => {
     const sha = createHash("sha256").update("x").digest("hex");
     const manifest = (mode: number) => JSON.stringify({ schema: 1, home, databases: [], entries: [{ rel: "fleet.yaml", type: "file", mode, size: 1, sha256: sha }] });
     writeFileSync(join(before, SNAPSHOT_MANIFEST), manifest(0o644)); writeFileSync(join(after, SNAPSHOT_MANIFEST), manifest(0o600));
-    expect(goBackChanges(home, before)).toEqual({ ok: true, changed: ["fleet.yaml"], fileItems: ["fleet.yaml"] });
-    expect(snapshotChanges(before, after)).toEqual({ ok: true, changed: ["fleet.yaml"], fileItems: ["fleet.yaml"] });
-    expect(snapshotChanges(after, after)).toEqual({ ok: true, changed: [], fileItems: ["fleet.yaml"] });
+    expect(goBackChanges(home, before)).toEqual({ ok: true, changed: ["fleet.yaml"] });
+    expect(snapshotChanges(before, after)).toEqual({ ok: true, changed: ["fleet.yaml"] });
+    expect(snapshotChanges(after, after)).toEqual({ ok: true, changed: [] });
   });
 
-  it("Prism r3: the file-type distinction comes from the entries themselves — a directory named like a sidecar is not a file item", async () => {
-    const { snapshotChanges } = await import("../src/update-goback.js");
-    const { SNAPSHOT_MANIFEST } = await import("../src/update-snapshot-manifest.js");
-    const before = scratchHome(), after = scratchHome();
-    const m = (entries: unknown[]) => JSON.stringify({ schema: 1, home: "/h", databases: [{ rel: "task-board.db", userVersion: 1, schemaSha256: "x" }], entries });
-    writeFileSync(join(before, SNAPSHOT_MANIFEST), m([{ rel: "task-board.db", type: "file", mode: 0o600, size: 1, sha256: "a" }]));
-    writeFileSync(join(after, SNAPSHOT_MANIFEST), m([{ rel: "task-board.db", type: "file", mode: 0o600, size: 1, sha256: "a" },
-      { rel: "task-board.db-journal", type: "dir", mode: 0o700 }, { rel: "task-board.db-wal", type: "file", mode: 0o600, size: 0, sha256: "e" }]));
-    expect(snapshotChanges(before, after)).toEqual({ ok: true, changed: ["task-board.db-journal", "task-board.db-wal"], fileItems: ["task-board.db", "task-board.db-wal"] });
-  });
 
   it("P2-1: the CLI refuses an unreadable confirmed list before anything; a readable one goes to the driver", () => {
     const src = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");

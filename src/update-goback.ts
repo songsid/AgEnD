@@ -187,7 +187,7 @@ export type HashCache = Map<string, string>;
  * card). Size first; only a same-size file is hashed, cached by (path, size, mtime). The confirmation words them (labels)
  * and says "everything since <committedAt>".
  */
-export function goBackChanges(home: string, snapshotDir: string, cache: HashCache = new Map()): { ok: true; changed: string[]; fileItems: string[] } | { ok: false; reason: string } {
+export function goBackChanges(home: string, snapshotDir: string, cache: HashCache = new Map()): { ok: true; changed: string[] } | { ok: false; reason: string } {
   const manifest = readManifest(snapshotDir);
   if (!manifest) return { ok: false, reason: "the snapshot's manifest can't be read" };
   let live;
@@ -208,17 +208,24 @@ export function goBackChanges(home: string, snapshotDir: string, cache: HashCach
     if (sha === undefined) { sha = createHash("sha256").update(readFileSync(join(home, rel))).digest("hex"); cache.set(key, sha); }
     if (sha !== b.sha256) changed.add(top(rel));
   }
-  return { ok: true, changed: [...changed].sort(), fileItems: fileItemsOf(manifest.entries, live.entries) };
+  // Prism #4896 r4: named as items at the source — a database's sidecar under its database — so the list the person
+  // confirms is the one every later check compares, whatever a checkpoint moves between the two files meanwhile.
+  return { ok: true, changed: asItems(changed, topLevelDatabases(snapshotDir), fileItemsOf(manifest.entries, live.entries)) };
 }
 
 /**
  * Prism #4896 r3: the top-level names that are a regular file on every side they exist on — the snapshot writer's own
  * distinction. Only such a name can be a database's sidecar; a directory or link named `x.db-wal` stays its own item.
  */
-function fileItemsOf(...sides: ReadonlyArray<ReadonlyArray<{ rel: string; type: string }>>): string[] {
+function fileItemsOf(...sides: ReadonlyArray<ReadonlyArray<{ rel: string; type: string }>>): Set<string> {
   const file = new Set<string>(), other = new Set<string>();
   for (const side of sides) for (const e of side) if (!e.rel.includes("/")) (e.type === "file" ? file : other).add(e.rel);
-  return [...file].filter(n => !other.has(n)).sort();
+  return new Set([...file].filter(n => !other.has(n)));
+}
+
+/** The changed top-level names as set-aside items (sorted, each once). */
+function asItems(changed: Iterable<string>, databases: ReadonlySet<string>, fileItems: ReadonlySet<string>): string[] {
+  return [...new Set([...changed].map(x => setAsideItem(x, databases, fileItems)))].sort();
 }
 
 /**
@@ -237,17 +244,20 @@ export function topLevelDatabases(...dirs: string[]): Set<string> {
   return out;
 }
 
-/** Prism #4896 P2-1: the confirmed items that don't cover `changed` (empty: everything set aside was confirmed). */
-export function beyondConfirmed(changed: readonly string[], confirmed: readonly string[], databases: ReadonlySet<string>, fileItems: ReadonlySet<string>): string[] {
-  const ok = new Set(confirmed.map(x => setAsideItem(x, databases, fileItems)));
-  return [...new Set(changed.map(x => setAsideItem(x, databases, fileItems)))].filter(x => !ok.has(x)).sort();
+/**
+ * Prism #4896 P2-1: the items in `changed` the confirmation didn't show (empty: everything set aside was confirmed).
+ * Both are item lists (goBackChanges / snapshotChanges name them so): compared as they are, never re-derived (r4).
+ */
+export function beyondConfirmed(changed: readonly string[], confirmed: readonly string[]): string[] {
+  const ok = new Set(confirmed);
+  return [...new Set(changed)].filter(x => !ok.has(x)).sort();
 }
 
 /**
  * Prism #4896 P2-1: what a restore from `beforeDir` would set aside of the home `afterDir` snapshotted — the same top-level
  * items goBackChanges names, read from the two manifests (the final snapshot of now, taken with the fleet stopped).
  */
-export function snapshotChanges(beforeDir: string, afterDir: string): { ok: true; changed: string[]; fileItems: string[] } | { ok: false; reason: string } {
+export function snapshotChanges(beforeDir: string, afterDir: string): { ok: true; changed: string[] } | { ok: false; reason: string } {
   const before = readManifest(beforeDir), after = readManifest(afterDir);
   if (!before) return { ok: false, reason: "the snapshot's manifest can't be read" };
   if (!after) return { ok: false, reason: "the snapshot of now can't be read" };
@@ -259,7 +269,7 @@ export function snapshotChanges(beforeDir: string, afterDir: string): { ok: true
     if (!x || !y || x.type !== y.type || x.mode !== y.mode) { changed.add(top(rel)); continue; }
     if (x.type === "link" ? x.target !== y.target : x.type === "file" && (x.size !== y.size || x.sha256 !== y.sha256)) changed.add(top(rel));
   }
-  return { ok: true, changed: [...changed].sort(), fileItems: fileItemsOf(before.entries, after.entries) };
+  return { ok: true, changed: asItems(changed, topLevelDatabases(beforeDir, afterDir), fileItemsOf(before.entries, after.entries)) };
 }
 
 export interface GoBackDeps extends Omit<UpdateDeps, "install" | "beforeInstall"> {
@@ -319,7 +329,7 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
       if (d.confirmedSetAside) {
         const now = snapshotChanges(kept.snapshotDir, attemptDir(home, goBackId));
         if (!now.ok) return { ok: false, reason: `what Go back would move aside can't be compared with what was confirmed: ${now.reason}` };
-        const beyond = beyondConfirmed(now.changed, d.confirmedSetAside, topLevelDatabases(kept.snapshotDir, attemptDir(home, goBackId)), new Set(now.fileItems));
+        const beyond = beyondConfirmed(now.changed, d.confirmedSetAside);
         if (beyond.length) return { ok: false, reason: `${beyond.join(", ")} changed after Go back was confirmed; nothing was moved aside` };
       }
       return goBackAllowed(home, retained, attemptDir(home, goBackId), d.guard);
