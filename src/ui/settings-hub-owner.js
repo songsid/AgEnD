@@ -488,7 +488,8 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
     const refused = join(picks.map(p => ({ ...p, kind: "grant", days })));
     return refused.length ? { notAdded: refused.map(r => ({ id: r.key.slice(2), reason: ow("tooMany", OWNER_PENDING_MAX) })) } : {};
   };
-  const addExtend = (g, days) => { setExtending(null); join([{ key: `x:${g.id}`, kind: "extend", grantId: g.id, revision: g.revision, name: g.subject.name, days }]); };
+  const addExtend = (g, days) => { setExtending(null); join([{ key: `x:${g.id}`, kind: "extend", grantId: g.id, revision: g.revision, name: g.subject.name,
+    ...(g.subject.kind === "person" && g.subject.login ? { login: g.subject.login } : {}), days }]); };
   const previewed = previewedBy(state.grants || []), ready = pending.filter(p => resendable(p));
   const waiting = ready.filter(previewed).slice(1);
   const apply = () => applyOwner(client, exposureId, { exposure: state.exposure, grants: state.grants || [], onChanged });
@@ -547,7 +548,8 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
         ${pending.length ? html`<h6>${ow("picked")}</h6>
         <ul class="shared-agent-list shared-agent-picked">${pending.map(p => html`<li key=${p.key}>
           <span class="shared-agent-grant-text"><span class="shared-agent-name">${pickName(p)}</span>
-            ${p.detail ? html`<small class="shared-agent-meta">${pathText(groupPath(p.detail))}</small>` : null}${p.days ? html`<small class="shared-agent-when">${daysText(p.days)}</small>` : null}
+            ${p.detail ? html`<small class="shared-agent-meta">${pathText(groupPath(p.detail))}</small>` : null}
+            ${!p.detail && p.login && p.login !== p.name ? html`<small class="shared-agent-meta">${p.login}</small>` : null}${p.days ? html`<small class="shared-agent-when">${daysText(p.days)}</small>` : null}
             ${p.uncertain ? html`<small class="shared-agent-unconfirmed">${ow("uncertainTag")}</small>` : null}</span>
           <button type="button" class="chip-btn" disabled=${applying !== null} aria-label=${ow("unpick", pickName(p))} onClick=${() => update(list => list.filter(x => x.key !== p.key))}>×</button>
         </li>`)}</ul>

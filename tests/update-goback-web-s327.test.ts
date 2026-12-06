@@ -256,3 +256,83 @@ describe("S-327: Go back on the dashboard's routes", () => {
     } finally { await f.stop(); }
   });
 });
+
+const { attemptDir } = await import("../src/update-journal.js");
+const { GO_BACK_RESULT_FILE, keepGoBackResult } = await import("../src/update-goback-outcome.js");
+const { updateMarkerIdentity, clearUpdateMarker } = await import("../src/update-marker.js");
+const { existsSync, mkdirSync } = await import("node:fs");
+describe("S-329: after the restart, how the web Go back ended", () => {
+  const art = (version: string) => ({ name: "@songsid/agend", version, integrity: null });
+  const WEB = "20261202T100005Z-1a2b3c4d";
+  /** A go-back attempt's journal record, ended with `stage` (or still open). */
+  const attempt = (dir: string, id: string, startedAt: number, stage: "committed" | "rolled-back" | "installing") => {
+    const at = new Date(startedAt + 5_000).toISOString();
+    mkdirSync(attemptDir(dir, id), { recursive: true });
+    writeFileSync(join(attemptDir(dir, id), "attempt.json"), JSON.stringify({ schema: 1, id, kind: "go-back", createdAt: at, goBackOf: ID,
+      updater: { pid: 4242, start: { processStart: "1" } }, from: art("2.3.5-beta.2"), to: art("2.3.5-beta.1"), stage,
+      history: [{ stage: "opened", at }, { stage, at }], ...(stage === "installing" ? {} : { outcome: { kind: stage, at } }) }));
+  };
+  /** What the updater does for a web Go back (update-phase2.ts runGoBackUpdate), and the boot that settles the receipt. */
+  const updater = (dir: string, startedAt: number) => {
+    beginUpdateProgress(dir, webUpdateTarget(startedAt), startedAt, { version: "2.3.5-beta.1" });
+    expect(keepGoBackResult(dir, { startedAt, goBackOf: ID, attemptId: WEB, version: "2.3.5-beta.1" })).toBe(true);
+  };
+  const boot = (f: { fm: any; dir: string }) => f.fm.clearSettledUpdateMarker(updateMarkerIdentity(f.dir));
+
+  it("went back: the record outlives the boot that clears the receipt; an admin reads both versions, everyone reads went back", async () => {
+    const f = await fleet();
+    try {
+      const startedAt = Date.now() - 60_000;
+      updater(f.dir, startedAt);
+      attempt(f.dir, WEB, startedAt, "committed");
+      boot(f);
+      expect(readUpdateProgress(f.dir)).toBeNull();
+      expect(existsSync(join(f.dir, GO_BACK_RESULT_FILE))).toBe(true);
+      expect((await raw(f.port, "GET", "/ui/update", f.session("admin").read)).body.goBackResult).toEqual({ startedAt, outcome: "went-back", version: "2.3.5-beta.1", installed: "2.3.5-beta.2" });
+      expect((await raw(f.port, "GET", "/ui/update", f.session("read").read)).body.goBackResult).toEqual({ startedAt, outcome: "went-back", version: "2.3.5-beta.1" });
+    } finally { await f.stop(); }
+  });
+
+  it("Prism #4897 P2-1: a later terminal Go back of the same update is never this receipt's; an open attempt is read again on the next poll", async () => {
+    const f = await fleet();
+    try {
+      const startedAt = Date.now() - 60_000;
+      updater(f.dir, startedAt);
+      attempt(f.dir, WEB, startedAt, "installing");
+      expect((await raw(f.port, "GET", "/ui/update", f.session("admin").read)).body.goBackResult).toBeNull();      // still open: no line yet
+      attempt(f.dir, WEB, startedAt, "rolled-back");
+      attempt(f.dir, "20261202T101500Z-0000aaaa", startedAt + 600_000, "committed");                             // a terminal retry went back
+      clearUpdateMarker(f.dir);
+      expect((await raw(f.port, "GET", "/ui/update", f.session("admin").read)).body.goBackResult).toMatchObject({ startedAt, outcome: "rolled-back" });
+      expect((await raw(f.port, "GET", "/ui/update", f.session("read").read)).body.goBackResult).toBeUndefined();
+    } finally { await f.stop(); }
+  });
+
+  it("Prism #4897 r3: an attempt directory whose record isn't published yet is read again on the next poll, never cached as unknown", async () => {
+    const f = await fleet();
+    try {
+      const startedAt = Date.now() - 60_000;
+      updater(f.dir, startedAt);
+      clearUpdateMarker(f.dir);
+      mkdirSync(attemptDir(f.dir, WEB), { recursive: true });                                                    // opened, attempt.json not yet there
+      expect((await raw(f.port, "GET", "/ui/update", f.session("admin").read)).body.goBackResult).toMatchObject({ outcome: "unknown" });
+      attempt(f.dir, WEB, startedAt, "rolled-back");
+      expect((await raw(f.port, "GET", "/ui/update", f.session("admin").read)).body.goBackResult).toMatchObject({ startedAt, outcome: "rolled-back" });
+    } finally { await f.stop(); }
+  });
+
+  it("a new start forgets the last one", async () => {
+    const f = await fleet();
+    try {
+      const startedAt = Date.now() - 60_000;
+      updater(f.dir, startedAt);
+      attempt(f.dir, WEB, startedAt, "rolled-back");
+      boot(f);
+      expect((await raw(f.port, "GET", "/ui/update", f.session("admin").read)).body.goBackResult).toMatchObject({ outcome: "rolled-back" });
+      beginUpdateProgress(f.dir, webUpdateTarget(startedAt + 1), startedAt + 1);
+      expect(existsSync(join(f.dir, GO_BACK_RESULT_FILE))).toBe(false);
+      clearUpdateMarker(f.dir);
+      expect((await raw(f.port, "GET", "/ui/update", f.session("admin").read)).body.goBackResult).toBeNull();
+    } finally { await f.stop(); }
+  });
+});

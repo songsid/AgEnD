@@ -16,6 +16,7 @@
 import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
+import { forgetGoBackResult } from "./update-goback-outcome.js";
 
 /**
  * How long a marker is believed. Long enough for a slow npm install plus a
@@ -215,6 +216,7 @@ function writeMarker(dataDir: string, marker: UpdateMarker): boolean {
 
 /** Persist the channel message that `/update` will edit across process restart. False: it could not be written. */
 export function beginUpdateProgress(dataDir: string, target: UpdateProgressTarget, now = Date.now(), goBack?: { version: string }): boolean {
+  forgetGoBackResult(dataDir);   // S-329: a new update or Go back makes the last Go back's line stale
   return writeMarker(dataDir, {
     startedAt: now,
     pid: process.pid,
@@ -296,6 +298,7 @@ export function setOwnUpdateProgressStage(dataDir: string, startedAt: number, st
 /** Called by `agend update` before it touches anything. */
 export function markUpdateInProgress(dataDir: string, now = Date.now(), pid = process.pid, opts: { writerBound?: true } = {}): void {
   const existing = readMarker(dataDir);
+  if (!existing) forgetGoBackResult(dataDir);   // S-329: a terminal `agend update` of its own also makes the last Go back's line stale
   writeMarker(dataDir, {
     startedAt: existing?.startedAt ?? now,
     pid,
@@ -311,6 +314,7 @@ export function markUpdateInProgress(dataDir: string, now = Date.now(), pid = pr
 export function createWriterBoundMarker(dataDir: string, now: number, pid: number): "created" | "exists" | "failed" {
   try {
     writeFileSync(markerPath(dataDir), JSON.stringify({ startedAt: now, pid, writerBound: true }), { flag: "wx", mode: 0o600 });
+    forgetGoBackResult(dataDir);   // S-329: a terminal update or Go back of its own makes the last web Go back's line stale
     return "created";
   } catch (err) {
     return (err as NodeJS.ErrnoException)?.code === "EEXIST" ? "exists" : "failed";

@@ -97,7 +97,7 @@ describe("M-2738: the update line", () => {
     expect(line()?.className).toContain("bad");
     expect(line()?.getAttribute("role")).toBe("alert");
     expect(line()?.textContent).toContain("Update failed: the update source could not be reached.");
-    expect(line()?.textContent).toContain("AgEnD is still v2.3.5-beta.2; nothing was changed.");
+    expect(line()?.textContent).toContain("AgEnD is still on v2.3.5-beta.2. Nothing was changed.");
     expect(line()?.textContent).not.toMatch(/npm|ENOTFOUND|registry/);
     expect(!!button("Try again")).toBe(true);
     await press("See the full log");

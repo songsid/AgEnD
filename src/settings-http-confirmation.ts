@@ -54,7 +54,7 @@ export class SettingsHttpConfirmation {
      * M-4183 S-324: a held change to this Fleet's shared agents names its team grants and extends by what the Hub
      * confirms now (never a short id or the page's text). Resolved before the summary is built; a refusal refuses the proposal.
      */
-    hubOwnerLabels?(body: unknown): Promise<Readonly<Record<string, string>>>;
+    hubOwnerLabels?(body: unknown): Promise<Readonly<Record<string, string | { name: string; login: string }>>>;
     snapshot(): unknown;
     job?(id: string): Promise<boolean>;
     applied?(path: string, result: unknown, execution: SettingsExecution): void | Promise<void>;
@@ -188,7 +188,7 @@ export class SettingsHttpConfirmation {
     let baseline = await this.options.baseline();
     if (res.destroyed || req.aborted) return;
     if (method === "POST" && url.pathname === "/api/hub/member/agents/changes" && this.options.hubOwnerLabels && baseline.hubOwnerChanges) {
-      let labels: Readonly<Record<string, string>>;
+      let labels: Readonly<Record<string, string | { name: string; login: string }>>;
       try { labels = await this.options.hubOwnerLabels(body); } catch (err) {
         const code = String((err as { code?: string }).code ?? "conflict");
         throw new SettingsConfirmationError(code === "hub_member_unavailable" ? 404 : code === "invalid" ? 400 : 409, code === "hub-too-old" ? "hub_too_old" : code);
