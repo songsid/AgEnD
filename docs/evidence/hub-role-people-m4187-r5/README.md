@@ -41,5 +41,6 @@ DOM readings from the run:
 - **Hits:** a tick keeps them open, so several hits of one search can be ticked. A press outside the search closes them, but a press on a hit does not.
 - **Behind the Review:** no top tabs, and the role's heading stays in place, before and after Back.
 
-Not pictured:
-- The never-enabled banner, which now shows only on a change that grants something. The rig's Hub has roles enabled, so the banner can't appear in a run. Unit tests cover it.
+The never-enabled banner ("Chat, sharing and Fleet permissions use the existing rules until enabled in the allowed list.") now shows only on a change that grants something:
+- **Pictured:** the rig's Hub has never enabled roles, so the banner shows on sheet 6's grant.
+- **Not pictured:** a removal-only confirm without it. Unit tests cover that case.
