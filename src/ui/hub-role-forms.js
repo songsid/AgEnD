@@ -24,7 +24,8 @@ register("hubRoleAssign", {
     wholeHubAdminOnly: "Only a Hub administrator can choose the whole Hub.",
     noTeamScope: "This role has no team permissions, so it applies to the whole Hub.", adminScope: "This role manages the Hub, so it applies to the whole Hub.",
     limitHint: "Leave it empty to use the role's default ({0}).", editNamed: "Change {0} in “{1}”",
-    nobodyElse: "Nobody else loses access." },
+    noLoss: "No one loses anything they can do now.", nobodyChecked: "No one who could be checked loses anything they can do now.",
+    changingRole: "You are changing {0} for {1}." },
   "zh-TW": { adminPeopleOnly: "管理員角色只能指派給人員，不能指派給 AD 群組。", rolePeopleOnly: "這個角色可以管理 Hub，只能指派給人員，不能指派給 AD 群組。",
     find: "搜尋人員和 AD 群組", findHint: "輸入姓名、帳號或群組名稱：至少 2 個英文字母，或 1 個中文字。",
     none: "找不到符合的人員或 AD 群組。", more: "只顯示前 {0} 筆，請多輸入幾個字縮小範圍。", results: "搜尋結果",
@@ -35,7 +36,8 @@ register("hubRoleAssign", {
     wholeHubAdminOnly: "只有 Hub 管理員可以選擇整個 Hub。",
     noTeamScope: "這個角色沒有團隊權限，所以適用整個 Hub。", adminScope: "這個角色可以管理 Hub，所以適用整個 Hub。",
     limitHint: "留空就使用角色預設（{0} 台）。", editNamed: "變更 {0} 在「{1}」的設定",
-    nobodyElse: "其他人都不會失去權限。" },
+    noLoss: "沒有人會失去目前能做的事。", nobodyChecked: "可以確認的人都不會失去目前能做的事。",
+    changingRole: "你要變更 {1} 的「{0}」角色。" },
 });
 const ra=(key,...args)=>t(`hubRoleAssign.${key}`,...args);
 /** An AD group by its name (the first part of its path), never the whole path (M-4187 R2). */
@@ -102,23 +104,26 @@ const scopeText=(view,scope)=>{const dn=scopeDn(scope);return html`<strong>${dn?
 /** One fact of a change: "Applies to: Sales North", with the label in its own box so a long value wraps beside it. */
 const fact=(label,value)=>html`<p class="hub-role-gone-scope"><span class="hub-role-gone-label">${label}${colon()}</span><span class="hub-role-gone-name">${value}</span></p>`;
 const goneDetail=(view,a)=>fact(hr("appliesTo"),scopeText(view,a.scope));
-const giveText=(view,next,a)=>html`${hr("givingRole",roleName(next.roles.find(r=>r.id===a.roleId),view),memberText(view,a.subject))}${a.subject.kind==="group"?pathNote(view,a.subject.dn):null}`;
+// The leader (#4881): "giving" is for a new assignment only; a changed one says it changes.
+const giveText=(view,next,a,changed)=>html`${changed?ra("changingRole",roleName(next.roles.find(r=>r.id===a.roleId),view),memberText(view,a.subject)):hr("givingRole",roleName(next.roles.find(r=>r.id===a.roleId),view),memberText(view,a.subject))}${a.subject.kind==="group"?pathNote(view,a.subject.dn):null}`;
 /** M-4187 R4 (the M-3883 design §4): the Review lists only what changes, and names a group by its name. A new assignment shows
  *  its scope and whatever else was set; a changed one shows each field that differs, before → after. */
 const when=at=>at?endText(at):null;
 function assignmentFacts(view,before,after){
- const rows=[],limit=v=>v==null?null:String(v);
- const add=(label,old,now,show)=>{if(!before){if(now!==null)rows.push(fact(label,show(now)));}else if(JSON.stringify(old)!==JSON.stringify(now))rows.push(fact(label,html`${old===null?"–":show(old)} → ${now===null?"–":show(now)}`));};
+ const rows=[];
+ // Prism (#4881): compare the stored values themselves, never their text (two times in one minute read alike).
+ const add=(label,old,now,show)=>{if(!before){if(now!==null)rows.push(fact(label,show(now)));}else if(old!==now)rows.push(fact(label,html`${old===null?"–":show(old)} → ${now===null?"–":show(now)}`));};
  if(!before)rows.push(fact(hr("appliesTo"),scopeText(view,after.scope)));else if(JSON.stringify(before.scope)!==JSON.stringify(after.scope))rows.push(fact(hr("appliesTo"),html`${scopeText(view,before.scope)} → ${scopeText(view,after.scope)}`));
- add(hr("start"),when(before?.startsAt),when(after.startsAt),v=>v);
+ add(hr("start"),before?.startsAt||null,after.startsAt||null,when);
  if(!before){if(after.expiresAt)rows.push(fact(hr("ends"),when(after.expiresAt)));}else if((before.expiresAt||null)!==(after.expiresAt||null))rows.push(fact(hr("ends"),`${before.expiresAt?when(before.expiresAt):hr("noEnd")} → ${after.expiresAt?when(after.expiresAt):hr("noEnd")}`));
- add(hr("limitPeople"),limit(before?.maxFleets),limit(after.maxFleets),v=>v);
+ add(hr("limitPeople"),before?.maxFleets??null,after.maxFleets??null,v=>String(v));
  return rows;
 }
 export function Review({view,checked}){
- // Names shared across the current policy and the proposal (a new scope can share a name with an old one) carry their paths.
+ // Names shared across the current policy and the proposal carry their paths: a new scope beside an old one, and an edited
+ // assignment moved between two same-named groups (Prism #4881), so both versions of an edited row are counted.
  // Only the names: the change lines, removals and impact read the current policy as before.
- const named=checked.policy?{...view,policy:{...view.policy,assignments:[...view.policy.assignments,...checked.policy.assignments.filter(a=>!view.policy.assignments.some(b=>b.id===a.id))]}}:view;
+ const named=checked.policy?{...view,policy:{...view.policy,assignments:[...view.policy.assignments,...checked.policy.assignments]}}:view;
  // Prism (#4877): the removed assignments come from the two policies here, not from changeLines(): a tab may hold the release's
  // hub-role-view.js (Permissions' summary loads it). changeLines() lists removals last, one per removed assignment, in the
  // current policy's order, on the release and now; those lines get their assignment so the Review can name its scope.
@@ -128,7 +133,7 @@ export function Review({view,checked}){
  const assignmentPermissions=(checked.policy?.assignments||[]).filter(a=>JSON.stringify(a)!==JSON.stringify(view.policy.assignments.find(old=>old.id===a.id))).flatMap(a=>checked.policy.roles.find(r=>r.id===a.roleId)?.permissions||[]);
  const warnings=[...new Set([...(checked.policy?.roles||[]).flatMap(role=>role.permissions.filter(p=>!view.policy.roles.find(r=>r.id===role.id)?.permissions.includes(p))),...assignmentPermissions].filter(p=>management.includes(p)))];
  return html`<div class="hub-role-review" data-role-review>${view.policy.state==="never-enabled"?html`<p class="s-info">${hr("selfLegacy")}</p>`:null}
-  ${lines.map((line,i)=>html`<section key=${i} class="hub-role-change"><h3>${line.gone?goneText(named,line.gone):line.after?.subject?giveText(named,checked.policy,line.after):line.text}</h3>
+  ${lines.map((line,i)=>html`<section key=${i} class="hub-role-change"><h3>${line.gone?goneText(named,line.gone):line.after?.subject?giveText(named,checked.policy,line.after,!!line.before):line.text}</h3>
    ${line.gone?goneDetail(named,line.gone):null}
    ${line.added?.length?html`<p><strong>${hr("added")}: </strong>${line.added.map(p=>hr(p)).join(" · ")}</p>`:null}
    ${line.removed?.length?html`<p><strong>${hr("removed")}: </strong>${line.removed.map(p=>hr(p)).join(" · ")}</p>`:null}
@@ -139,8 +144,8 @@ export function Review({view,checked}){
    ${line.after?.subject?assignmentFacts(named,line.before,line.after):null}
    ${line.deleted?html`<p class="note">${hr("deleteAssignments",line.removedAssignments)}</p>`:null}</section>`)}
   ${!lines.length?html`<p>${hr("nothingChanged")}</p>`:null}
-  <section><h3>${hr("whatHappens")}</h3>${!impact.lost.length&&!impact.resources.length&&!impact.unknown.length?html`<p class="s-info">${hr("nobodyLoses")}</p>`:html`
-   ${!impact.lost.length&&!impact.resources.length?html`<p class="s-info" data-nobody-else>${ra("nobodyElse")}</p>`:null}
+  <section><h3>${hr("whatHappens")}</h3>${!impact.lost.length&&!impact.resources.length&&!impact.unknown.length?html`<p class="s-info" data-no-loss>${ra("noLoss")}</p>`:html`
+   ${!impact.lost.length&&!impact.resources.length?html`<p class="s-info" data-nobody-checked>${ra("nobodyChecked")}</p>`:null}
    ${impact.lost.length?html`<details open><summary>${hr(impact.lost.length===1?"losingPeopleOne":"losingPeople",impact.lost.length)} · ${hr("showWho")}</summary><ul>${impact.lost.map((row,i)=>html`<li key=${i}><strong>${row.name}</strong><small class="note">${row.permissions.map(p=>hr(p)).join(" · ")}</small></li>`)}</ul></details>`:null}
    ${impact.resources.length?html`<details><summary>${hr(impact.resources.length===1?"pausingResourcesOne":"pausingResources",impact.resources.length)} · ${hr("showWhich")}</summary><ul>${impact.resources.map((row,i)=>html`<li key=${i}>${row.label||row.name||hr("unknownRole")}</li>`)}</ul></details>`:null}
    ${impact.unknown.length?html`<details><summary>${hr(impact.unknown.length===1?"unverifiedPeopleOne":"unverifiedPeople",impact.unknown.length)} · ${hr("showWho")}</summary><ul>${impact.unknown.map((row,i)=>html`<li key=${i}>${row.name}</li>`)}</ul></details>`:null}`}</section>
@@ -196,7 +201,9 @@ export function AssignPanel({view,client,roleId:initialRole,assignment,checked,b
  const [roleId,setRoleId]=useState(assignment?.roleId||initialRole||(view.policy.roles.find(r=>r.kind==="member")||adminLast(view.policy.roles)[0])?.id);
  const [selected,setSelected]=useState(()=>assignment?[{kind:assignment.subject.kind,key:subjectKey,name:assignment.subject.kind==="person"?personName(view,assignment.subject.person):groupName(assignment.subject.dn),dn:assignment.subject.dn}]:[]);
  const [whole,setWhole]=useState(assignment?.scope.kind==="hub"),[scope,setScope]=useState(assignment?.scope.kind==="group"?{key:assignment.scope.group,dn:assignment.scope.dn,name:groupName(assignment.scope.dn)}:null),[start,setStart]=useState(dateValue(assignment?.startsAt)),[end,setEnd]=useState(dateValue(assignment?.expiresAt)),[limit,setLimit]=useState(assignment?.maxFleets==null?"":String(assignment.maxFleets));
- const role=view.policy.roles.find(r=>r.id===roleId),adminRole=role.permissions.some(p=>management.includes(p)),teamRole=role.permissions.some(p=>p.startsWith("team.")),startsAt=start?new Date(start).getTime():0,expiresAt=end?new Date(end).getTime():null;
+ // Prism (#4881): the fields show the stored times to the minute; a field left as it opened keeps the stored value, so changing
+ // only the Fleet limit never moves the start or the end.
+ const role=view.policy.roles.find(r=>r.id===roleId),adminRole=role.permissions.some(p=>management.includes(p)),teamRole=role.permissions.some(p=>p.startsWith("team.")),startsAt=start===dateValue(assignment?.startsAt)?assignment?.startsAt??0:start?new Date(start).getTime():0,expiresAt=end===dateValue(assignment?.expiresAt)?assignment?.expiresAt??null:end?new Date(end).getTime():null;
  const canWhole=view.management.includes("hub.admin"),scoped=teamRole&&!adminRole;
  const datesOk=Number.isFinite(startsAt)&&(expiresAt===null||Number.isFinite(expiresAt)&&expiresAt>startsAt),limitOk=limit===""||Number.isInteger(Number(limit))&&Number(limit)>=0&&Number(limit)<=8;
  // The foot says what is still missing, first thing first; with nothing missing it counts the selection.

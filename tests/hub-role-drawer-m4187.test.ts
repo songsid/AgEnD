@@ -1,7 +1,7 @@
 // M-4187 R4 (the M-3883 design §4): one add drawer. One search finds people and AD groups together; hits are ticked across
 // searches and listed below; Applies to is two radio rows; the foot says what is missing. The Review lists only what changes
-// and names a group by its name. Also the carries: a removal-only confirm says what it does, "Nobody else loses access." above
-// an unverified fold, comma breaks in paths, and the Fleet limit as a real field.
+// and names a group by its name. Also the carries: a removal-only confirm says what it does, "No one who could be checked loses
+// anything they can do now." above an unverified fold, comma breaks in paths, and the Fleet limit as a real field.
 import {readFileSync} from "node:fs";
 import {afterEach,beforeAll,expect,it,vi} from "vitest";
 import {page,h,settle,type AppPage} from "./helpers/app-harness.js";
@@ -119,6 +119,8 @@ it.each(["en","zh-TW"] as const)("opening an assignment changes that assignment 
  // The end to the minute, as the table shows it (no seconds).
  expect(facts[0]).not.toMatch(/\d:\d\d:\d\d/);
  expect(text(panel.querySelector("[data-role-review] h3"))).not.toContain("CN=");
+ // The leader (#4881): a changed assignment says it changes; "giving" reads as a new grant.
+ expect(text(panel.querySelector("[data-role-review] .hub-role-change h3"))).toBe(lang==="en"?"You are changing Manager for Support Team.":"你要變更 Support Team 的「主管」角色。");
 });
 it("the Fleet limit is a field with the role's default as its placeholder, only for a role that can connect a Fleet",async()=>{
  const {p,client}=await mount("en"),panel=await drawer(p,"Member");fire(panel.querySelector(".hub-as-more summary")!,"click");
@@ -143,16 +145,19 @@ it("a name the proposal shares with an existing group carries its path in the Re
  await vi.waitFor(()=>expect(panel.querySelector(".hub-as-scope .hub-group-hits button")).toBeTruthy());fire(panel.querySelector(".hub-as-scope .hub-group-hits button")!,"click");await settle(5);await click(panel,"Review");
  const fact=panel.querySelector("[data-role-review] .hub-role-change .hub-role-gone-scope")!;expect(text(fact)).toBe("Applies to: Sales, NorthOU=EMEA,DC=corp,DC=example".replace("NorthOU","North OU"));
 });
-it.each(["en","zh-TW"] as const)("Review: \"Nobody else loses access.\" above a fold of people who could not be checked (%s)",async lang=>{
+// Prism (#4881): the server skips the comparison for people it could not check (review.ts), so the line speaks only for the
+// people it could check, never as a guarantee for everyone.
+it.each(["en","zh-TW"] as const)("Review: \"No one who could be checked loses anything they can do now.\" above a fold of people who could not be checked (%s)",async lang=>{
  const {p}=await mount(lang,{client:{rolePreview:vi.fn(async()=>({ok:true,previewDigest:"d",impact:{losingActions:[],suspendedOnSave:[],held:[{personId:"corp/x",name:"Kim Park"}]}}))}}),l=L[lang],panel=await drawer(p,l.member);
  await search(panel,"Al");await tick(panel,"Alex Chen");await click(panel,l.review);
  const happens=[...panel.querySelectorAll("[data-role-review] > section")].at(-1)!;
- expect(text(happens.querySelector("[data-nobody-else]"))).toBe(lang==="en"?"Nobody else loses access.":"其他人都不會失去權限。");
- const kids=[...happens.children] as any[],at=kids.findIndex(k=>k.hasAttribute("data-nobody-else"));expect(kids[at+1].tagName).toBe("DETAILS");
+ expect(text(happens.querySelector("[data-nobody-checked]"))).toBe(lang==="en"?"No one who could be checked loses anything they can do now.":"可以確認的人都不會失去目前能做的事。");
+ expect(text(happens)).not.toMatch(/Nobody else|Nobody loses|No one loses|其他人都不會|沒有人會失去/);
+ const kids=[...happens.children] as any[],at=kids.findIndex(k=>k.hasAttribute("data-nobody-checked"));expect(kids[at+1].tagName).toBe("DETAILS");
 });
-it("a known loss keeps its own lines and no \"Nobody else\"",async()=>{
+it("a known loss keeps its own lines and no \"No one who could be checked\" line",async()=>{
  const {p}=await mount("en",{client:{rolePreview:vi.fn(async()=>({ok:true,previewDigest:"d",impact:{losingActions:[{personId:"corp/y",name:"Lee",capabilities:["ask_agents"]}],suspendedOnSave:[],held:[{personId:"corp/x",name:"Kim Park"}]}}))}}),panel=await drawer(p,"Member");
- await search(panel,"Al");await tick(panel,"Alex Chen");await click(panel,"Review");expect(panel.querySelector("[data-nobody-else]")).toBeNull();
+ await search(panel,"Al");await tick(panel,"Alex Chen");await click(panel,"Review");expect(panel.querySelector("[data-nobody-checked]")).toBeNull();
 });
 it.each(["en","zh-TW"] as const)("a removal-only check confirms with what it does, in red (%s)",async lang=>{
  const {p,client}=await mount(lang,{tweak:v=>{v.personLabels.push({id:`${alex.realm}/${alex.objectId}`,name:"Alex Chen"});v.policy.assignments.push({id:"a1",roleId:manager(),subject:{kind:"person",person:alex},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:1});}}),l=L[lang];
@@ -160,6 +165,10 @@ it.each(["en","zh-TW"] as const)("a removal-only check confirms with what it doe
  fire(p.root.querySelector(".hub-role-members-bar .btn.danger")!,"click");await settle(15);
  const confirm=[...p.root.querySelectorAll(".hub-role-page-review .hub-role-actions .btn")].at(-1) as any;
  expect(text(confirm)).toBe(lang==="en"?"Remove from this role":"從這個角色移除");expect(confirm.classList.contains("danger")).toBe(true);
+ // The leader (#4881): with every role counted, nobody loses anything they can do now; the line says that, never "Nobody loses
+ // access" beside "You are removing Manager".
+ expect(text(p.root.querySelector(".hub-role-page-review [data-no-loss]"))).toBe(lang==="en"?"No one loses anything they can do now.":"沒有人會失去目前能做的事。");
+ expect(text(p.root.querySelector(".hub-role-page-review"))).not.toMatch(/Nobody loses access|沒有人會失去權限/);
  fire(confirm,"click");await settle(15);expect(client.roleApply).toHaveBeenCalledTimes(1);
 });
 it("from a person's roles a removal says Remove; any other page check keeps Save changes",async()=>{
@@ -191,3 +200,28 @@ it("the drawer's CSS: the foot's line on its own row on a phone, drawn boxes and
  expect(css).toContain(".hub-as-static > strong { font-weight:normal; }");
 });
 const click=async(root:any,label:string)=>{const el=button(root,label);expect(el,`button ${label}`).toBeTruthy();fire(el,"click");await settle(15);};
+it.each(["en","zh-TW"] as const)("an edited assignment moved between two same-named groups shows both paths in its Review (Prism #4881) (%s)",async lang=>{
+ const emea={realm:"corp",objectId:"99999999-9999-4999-8999-999999999999"},emeaDn="CN=Sales\\, North,OU=EMEA,DC=corp,DC=example";
+ const {p,client}=await mount(lang,{client:{roleSearch:vi.fn(async(kind:string)=>({ok:true,candidates:kind==="group"?[{kind:"group",key:emea,name:"Sales, North",dn:emeaDn}]:[]}))}}),l=L[lang];
+ await open(p,l.manager);fire([...p.root.querySelectorAll(".hub-mb-table tbody button.hub-mb-name")].find((b:any)=>text(b)==="Support Team")!,"click");await settle(10);
+ const panel=p.root.querySelector(".hub-role-panel")!;await click(panel,lang==="en"?"Change":"更換");const scope=panel.querySelector("#hubRoleScope") as any;scope.value="Sa";fire(scope,"input");
+ await vi.waitFor(()=>expect(panel.querySelector(".hub-as-scope .hub-group-hits button")).toBeTruthy());fire(panel.querySelector(".hub-as-scope .hub-group-hits button")!,"click");await settle(5);await click(panel,l.review);
+ expect(client.rolePreview.mock.calls[0][0].assignments[0]).toMatchObject({id:"a2",scope:{kind:"group",group:emea,dn:emeaDn}});
+ const facts=[...panel.querySelectorAll("[data-role-review] .hub-role-change .hub-role-gone-scope")].map(text);
+ expect(facts).toEqual([`${l.applies.trim()} Sales, North OU=Groups,DC=corp,DC=example → Sales, North OU=EMEA,DC=corp,DC=example`.replace("： ","：")]);
+});
+it("changing only the Fleet limit keeps the stored start and end, to the millisecond, and the Review lists only the limit (Prism #4881)",async()=>{
+ const start=Date.UTC(2026,10,2,3,4,5,678),end=Date.UTC(2027,0,15,9,0,30,250);
+ const {p,client}=await mount("en",{tweak:v=>{Object.assign(v.policy.assignments[0],{startsAt:start,expiresAt:end});}});
+ await open(p,"Manager");fire([...p.root.querySelectorAll(".hub-mb-table tbody button.hub-mb-name")].find((b:any)=>text(b)==="Support Team")!,"click");await settle(10);
+ const panel=p.root.querySelector(".hub-role-panel")!,limit=panel.querySelector(".hub-as-num") as any;limit.value="4";fire(limit,"input");await settle(5);await click(panel,"Review");
+ expect(client.rolePreview.mock.calls[0][0].assignments[0]).toMatchObject({id:"a2",startsAt:start,expiresAt:end,maxFleets:4});
+ expect([...panel.querySelectorAll("[data-role-review] .hub-role-change .hub-role-gone-scope")].map(text)).toEqual(["Fleet limit for these people: – → 4"]);
+});
+it("a date field the admin changes is read from the field",async()=>{
+ const end=Date.UTC(2027,0,15,9,0,30,250);
+ const {p,client}=await mount("en",{tweak:v=>{v.policy.assignments[0].expiresAt=end;}});
+ await open(p,"Manager");fire([...p.root.querySelectorAll(".hub-mb-table tbody button.hub-mb-name")].find((b:any)=>text(b)==="Support Team")!,"click");await settle(10);
+ const panel=p.root.querySelector(".hub-role-panel")!,ends=panel.querySelectorAll('input[type="datetime-local"]')[1] as any;ends.value="2027-02-01T10:00";fire(ends,"input");await settle(5);await click(panel,"Review");
+ expect(client.rolePreview.mock.calls[0][0].assignments[0].expiresAt).toBe(new Date("2027-02-01T10:00").getTime());
+});
