@@ -1399,11 +1399,11 @@ function ownerMessageTime(ms) {
     }),
   });
 }
-function ownerMessageHeading(row) {
+function ownerMessageDetails(row) {
   const answer = row.kind.endsWith("answer"), group = row.kind.startsWith("room-");
   const kind = group ? hroom(answer ? "agentRoomAnswer" : "agentRoomPost") : hroom(answer ? "agentDirectAnswer" : "agentDirectPost");
   const location = group ? "" : row.recipient || hroom("agentRecipient");
-  return [row.agent || hroom("unknownAgent"), kind, location].filter(Boolean).join(" · ");
+  return [kind, location].filter(Boolean).join(" · ");
 }
 function ownerConversationLabel(row) {
   return row.preview?.kind === "unavailable" && !row.roomTitle && row.conversationNumber
@@ -1463,7 +1463,9 @@ function OwnerAgentMessages({ client, scope, showPreview }) {
       const target = labelConversation(fresh.ok && fresh.message
         ? fresh.message
         : { ...metadata, preview: { kind: "unavailable" } });
-      const heading = [ownerMessageHeading(target), target.roomTitle || ownerConversationLabel(target)].filter(Boolean).join(" · ");
+      setPage(previous => previous && { ...previous, messages: previous.messages.map(msg => msg.id === row.id ? target : msg) });
+      const heading = [target.agent || hroom("unknownAgent"), ownerMessageDetails(target),
+        target.roomTitle || ownerConversationLabel(target)].filter(Boolean).join(" · ");
       message = [heading, ownerMessageText(target),
         target.questionAt == null ? "" : hroom("agentQuestionTime", ownerMessageTime(target.questionAt)),
         ownerMessageTime(target.at), message].filter(Boolean).join("\n\n");
@@ -1480,11 +1482,11 @@ function OwnerAgentMessages({ client, scope, showPreview }) {
     ${error ? html`<${ErrorState} message=${error} onRetry=${() => load()} />` : null}
     <div class="hub-rows">${messages.map(row => {
       const label = hroom(row.kind.endsWith("answer") ? "deleteAnswer" : "deleteMessage");
-      const heading = ownerMessageHeading(row), conversation = ownerConversationLabel(row);
+      const agent = row.agent || hroom("unknownAgent"), details = ownerMessageDetails(row), conversation = ownerConversationLabel(row);
       const location = row.roomTitle || conversation;
       return html`<div class="s-row hub-row" key=${row.id}>${showPreview ? html`<span class="hub-row-text">
-        <strong class="hub-owned-message-heading" title=${[heading, location].filter(Boolean).join(" · ")}>
-          <span class="hub-owned-message-subject">${heading}</span>${location
+        <strong class="hub-owned-message-heading" title=${[agent, details, location].filter(Boolean).join(" · ")}>
+          <span class="hub-owned-message-subject"><span class="hub-owned-message-agent">${agent}</span><span class="hub-owned-message-separator"> · </span>${details}</span>${location
             ? html`<span class=${conversation ? "note hub-nowrap" : "hub-owned-message-location"}> · ${location}</span>` : null}
         </strong>
         <small class=${row.preview?.kind === "text" ? "hub-owned-message-preview" : "note"}>${ownerMessageText(row)}</small>
