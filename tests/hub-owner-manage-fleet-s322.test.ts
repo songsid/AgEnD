@@ -8,7 +8,7 @@ import { hubListenerPorts } from "./helpers/hub-listener-ports.js";
 import { hubLinkCapabilities } from "../src/hub/compose/server.js";
 import { HUB_FLEET_UPDATE_CAPABILITY, HUB_OPTIONAL_CAPABILITIES } from "../src/hub/protocol.js";
 import { HUB_OWNER_MANAGE_CAPABILITY, OWNER_REQUEST_TIMEOUT_MS, type HubOwnerRequest, type HubOwnerResult } from "../src/hub/owner-manage-model.js";
-import { createHubMemberOwnerApi, HubMemberOwnerManage, HubOwnerRefusal, OWNER_CHANGES_MAX, type HubMemberOwnerApi, type HubOwnerLabels } from "../src/hub/member/owner-manage.js";
+import { createHubMemberOwnerApi, HubMemberOwnerManage, HubOwnerRefusal, OWNER_CHANGES_MAX, OWNER_PERSON_LABEL_MS, OWNER_PERSON_LABEL_READS, type HubMemberOwnerApi, type HubOwnerLabels } from "../src/hub/member/owner-manage.js";
 import type { HubMemberLink } from "../src/hub/client.js";
 import { handleSettingsRequest } from "../src/settings-api.js";
 import { cacheSettingsBody, createSettingsReplay } from "../src/settings-request-capability.js";
@@ -235,7 +235,7 @@ describe("the held change", () => {
     // answer), so that line keeps the login alone and adds no label.
     expect(labels).toEqual({ [team.operationId]: "Platform", [ext.operationId]: { name: "Ada Lovelace", login: "ada" } });
     expect(calls.map(c => [c.op, c.operationId])).toEqual([["search", undefined], ["grants", undefined], ["grants", undefined], ["search", undefined]]);
-    expect(calls[3]!.input).toEqual({ exposureId: E, exposureRevision: 1, kind: "person", q: "ada" });
+    expect(calls[3]!.input).toEqual({ exposureId: E, exposureRevision: 1, kind: "person", entries: ["ada"] });
     expect(calls[0]!.input).toEqual({ exposureId: E, exposureRevision: 1, kind: "team", q: "Platform" });
     expect(calls[2]!.input).toEqual({ exposureId: E, cursor });
     expect(a.preview(batch(team, ext), labels).summary.slice(0, 2)).toEqual([`Allow the team "Platform" to ask "Atlas" for 7\u00a0days`, `Extend access to "Atlas" for Ada Lovelace (ada), so it ends 3\u00a0days from now`]);
@@ -243,18 +243,22 @@ describe("the held change", () => {
 
   it("names a person grant as the Hub's people search names this person and login (S-333); not found or failing, the login alone", async () => {
     const hit = { person: P, login: "ADA", displayName: "Ada Lovelace" };
+    const resolved = (...candidates: unknown[]) => ({ ok: true, resolved: [{ entry: "ada", match: candidates.length === 1 ? "exact" : "choose", candidates }] });
     const run = async (answer: (op: string, input: any) => unknown) => {
-      const { api: a } = api(answer), g = item("grant", grantInput);
+      const { api: a, calls } = api(answer), g = item("grant", grantInput);
       const labels = await a.labels(batch(g));
-      return { labels, out: a.preview(batch(g), labels), id: g.operationId };
+      return { labels, out: a.preview(batch(g), labels), id: g.operationId, calls };
     };
-    const found = await run(op => op === "search" ? { ok: true, people: [{ person: { realm: "corp", objectId: randomUUID() }, login: "ada", displayName: "Someone else" }, hit], truncated: false } : {});
+    const found = await run(op => op === "search" ? resolved({ person: { realm: "corp", objectId: randomUUID() }, login: "ada", displayName: "Someone else" }, hit) : {});
+    // One pasted-list read (Prism #4898 P2: 10 logins a unit), not one search per person.
+    expect(found.calls.map(c => [c.op, c.input])).toEqual([["search", { exposureId: E, exposureRevision: 1, kind: "person", entries: ["ada"] }]]);
     expect(found.labels).toEqual({ [found.id]: { name: "Ada Lovelace", login: "ADA" } });
     expect(found.out.summary[0]).toBe(`Allow Ada Lovelace (ADA) to ask "Atlas" for 7\u00a0days`);
     expect(found.out.summary_i18n![0]).toMatchObject({ parts: [{ key: "hub.owner.summary.grantPerson", args: ["Ada Lovelace", "ADA", "Atlas", 7] }] });
     for (const answer of [
-      (op: string) => op === "search" ? { ok: true, people: [{ ...hit, person: { realm: "other", objectId: P.objectId } }], truncated: false } : {},   // same GUID, another realm
-      (op: string) => op === "search" ? { ok: true, people: [{ ...hit, login: "adb" }], truncated: false } : {},                                     // another login
+      (op: string) => op === "search" ? resolved({ ...hit, person: { realm: "other", objectId: P.objectId } }) : {},   // same GUID, another realm
+      (op: string) => op === "search" ? resolved({ ...hit, login: "adb" }) : {},                                      // another login
+      (op: string) => op === "search" ? { ok: true, resolved: null, reason: "people-search-off" } : {},
       (op: string) => op === "search" ? { ok: false, reason: "limited" } : {},
       (op: string) => { if (op === "search") throw new HubOwnerRefusal("unavailable", true); return {}; },
     ]) {
@@ -266,6 +270,57 @@ describe("the held change", () => {
     // A label for another login never renames the line.
     const { api: a } = api(), g = item("grant", grantInput);
     expect(a.preview(batch(g), { [g.operationId]: { name: "Mallory", login: "mallory" } }).summary[0]).toBe(`Allow ada to ask "Atlas" for 7\u00a0days`);
+  });
+
+  it("people's names never spend the search budget the required checks need (Prism #4898 P2): teams and groups first, then one bounded read", async () => {
+    // The Hub's search bucket (grant-search.ts): 30 units a minute per owner session; a search is 1, a pasted list 1 per 10.
+    const bucket = (spent: number) => {
+      let used = spent;
+      return (op: string, input: any) => {
+        if (op !== "search") return {};
+        const units = input.entries ? Math.max(1, Math.ceil(input.entries.length / 10)) : 1;
+        if (used + units > 30) return { ok: false, reason: "limited" };
+        used += units;
+        if (input.kind === "team") return { ok: true, teams: [{ id: G, name: "Platform", people: 5 }], truncated: false };
+        if (input.kind === "group") return { ok: true, groups: [{ objectId: GR, cn: "Ops", dn: "CN=Ops,DC=corp" }], truncated: false };
+        return { ok: true, resolved: input.entries.map((e: string) => ({ entry: e, match: "exact", candidates: [{ person: peopleOf.get(e)!, login: e, displayName: `Name ${e}` }] })) };
+      };
+    };
+    const GR = randomUUID(), peopleOf = new Map<string, { realm: string; objectId: string }>();
+    const persons = Array.from({ length: 40 }, (_, i) => { const who = { realm: "corp", objectId: randomUUID() }; peopleOf.set(`p${i}`, who);
+      return item("grant", { exposureId: E, exposureRevision: 1, subject: { kind: "person", person: who }, login: `p${i}`, days: 7 }); });
+    const team = { ...item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: G } }), label: "Platform" };
+    const grp = item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "group", group: { realm: "corp", objectId: GR }, dn: "CN=Ops,DC=corp" } });
+    // 25 of 30 already spent: the team and the group still confirm; the 40 names (4 units) don't fit, so the logins stay.
+    const tight = api(bucket(25), () => "corp");
+    const labels = await tight.api.labels(batch(...persons, team, grp));
+    expect(labels).toEqual({ [team.operationId]: "Platform", [grp.operationId]: "CN=Ops,DC=corp" });
+    expect(tight.calls.map(c => c.input.kind)).toEqual(["team", "group", "person"]);
+    // With room, the same proposal names all 40 in that one read.
+    const roomy = api(bucket(10), () => "corp");
+    const named = await roomy.api.labels(batch(...persons, team, grp));
+    expect(Object.keys(named)).toHaveLength(42);
+    expect(named[persons[39]!.operationId]).toEqual({ name: "Name p39", login: "p39" });
+    expect(roomy.calls.filter(c => c.input.kind === "person")).toHaveLength(1);
+  });
+
+  it("people's names: at most two reads (one per agent), and no longer than the budget in all; a slow read leaves the logins", async () => {
+    const agents = [E, randomUUID(), randomUUID()];
+    const grants = agents.map((exposureId, i) => item("grant", { exposureId, exposureRevision: 1, subject: { kind: "person", person: { realm: "corp", objectId: randomUUID() } }, login: `u${i}`, days: 7 }));
+    const capped = api(op => op === "search" ? { ok: true, resolved: [], remaining: undefined } : {});
+    expect(await capped.api.labels(batch(...grants))).toEqual({});
+    expect(capped.calls).toHaveLength(OWNER_PERSON_LABEL_READS);
+    vi.useFakeTimers();
+    try {
+      const slow = api(op => op === "search" ? new Promise(() => {}) : {});
+      let done: unknown;
+      const pending = slow.api.labels(batch(grants[0]!)).then(v => { done = v; });
+      await vi.advanceTimersByTimeAsync(OWNER_PERSON_LABEL_MS - 1);
+      expect(done).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      await pending;
+      expect(done).toEqual({});
+    } finally { vi.useRealTimers(); }
   });
 
   it("confirms a group before its card (Prism #4894 security): the paired owner's realm, then the Hub's group search returns this GUID under this DN", async () => {

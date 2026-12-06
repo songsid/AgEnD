@@ -18,7 +18,7 @@ const dn = "CN=Ops\\, East,OU=Release managers,OU=Groups,DC=example,DC=com";
 async function held() {
   const owner = new HubMemberOwnerManage({ current: () => true });
   vi.spyOn(owner, "state").mockReturnValue("ready");
-  vi.spyOn(owner, "call").mockImplementation(async (op: string) => (op === "search" ? { ok: true, people: [{ person: P, login: "ada", displayName: "林雅婷" }], truncated: false } : {}) as never);
+  vi.spyOn(owner, "call").mockImplementation(async (op: string) => (op === "search" ? { ok: true, resolved: [{ entry: "ada", match: "exact", candidates: [{ person: P, login: "ada", displayName: "林雅婷" }] }] } : {}) as never);
   const a = createHubMemberOwnerApi({ owner, exposureName: id => id === E ? "Atlas" : undefined });
   const grant = item("grant", { exposureId: E, exposureRevision: 1, subject: { kind: "person", person: P }, login: "ada", days: 7 });
   const ext = item("extend", { grantId: randomUUID(), revision: 1, days: 30 }, { exposureId: E });
@@ -69,15 +69,24 @@ it("a group's DN breaks only before each RDN: never after the escaped comma, and
   for (const li of items.slice(0, 2)) expect(li.querySelector("wbr")).toBeNull();
 });
 
-it("a number with a comma never gets a break, nor an escaped comma that looks like an RDN", async () => {
+it("breaks only inside a DN argument (Prism #4898 P3): never in a plain line, a name or an agent; escape pairs read whole", async () => {
   const p = page(); pages.push(p);
-  const odd = "CN=R\\,D=1,OU=G";   // a CN holding the text ",D=1": only the real boundary before OU= breaks
-  app.appStore.set({ pendingChanges: [{ id: "e".repeat(32), state: "pending", summary: ["Raise the limit to 12,345 messages", odd], deadline: Date.now() + 60000, confirmation: { kind: "web", code: "same-operation" }, applyNow: () => {} }] });
+  const d = (text: string, key: string, args: unknown[]) => ({ text, i18n: { v: 1, fallback: text, parts: [{ key, args }] } });
+  const pair = "CN=a\\\\,OU=G,DC=corp";        // a literal backslash (\\) then a real comma: that comma ends the RDN
+  const odd = "CN=R\\,D=1,OU=G";               // an escaped comma that looks like an RDN: only the real boundary breaks
+  const lines = [
+    { text: "Raise the limit to 12,345 messages, OU=x,DC=y", i18n: null },                                              // plain: no breaks at all
+    d(`Allow Smith,OU=Fake (s,DC=x) to ask "A,OU=b" for 7\u00a0days`, "hub.owner.summary.grantPerson", ["Smith,OU=Fake", "s,DC=x", "A,OU=b", 7]),
+    d(`Allow the group a (${pair}) in corp (direct members only) to ask "A,OU=b" for 7\u00a0days`, "hub.owner.summary.grantGroupDirectDn", ["a", pair, "corp", "A,OU=b", 7]),
+    d(`Allow the group R,D=1 (${odd}) in corp (direct members only) to ask "Atlas" for 7\u00a0days`, "hub.owner.summary.grantGroupDirectDn", ["R,D=1", odd, "corp", "Atlas", 7]),
+  ];
+  app.appStore.set({ pendingChanges: [{ id: "e".repeat(32), state: "pending", summary: lines.map(l => l.text), summary_i18n: lines.map(l => l.i18n), deadline: Date.now() + 60000, confirmation: { kind: "web", code: "same-operation" }, applyNow: () => {} }] });
   await p.mount(h(shell.PendingChanges, { inline: true })); await settle();
-  const [li, dnLine] = [...p.root.querySelectorAll(".pending-summary li")] as HTMLElement[];
-  expect(li!.textContent).toBe("Raise the limit to 12,345 messages");
-  expect(li!.querySelector("wbr")).toBeNull();
-  expect(dnLine!.textContent).toBe(odd);
-  expect(dnLine!.querySelectorAll("wbr")).toHaveLength(1);
-  expect(dnLine!.querySelector("wbr")!.nextSibling?.textContent).toBe("OU=G");
+  const items = [...p.root.querySelectorAll(".pending-summary li")] as HTMLElement[];
+  expect(items.map(li => li.querySelectorAll("wbr").length)).toEqual([0, 0, 2, 1]);
+  expect([...items[2]!.querySelectorAll("wbr")].map(b => b.nextSibling?.textContent)).toEqual(["OU=G,", "DC=corp"]);
+  expect(items[3]!.querySelector("wbr")!.nextSibling?.textContent).toBe("OU=G");
+  // The agent's "A,OU=b" sits outside the DN: no break there; and every line's text is its plain line, the card's unescape applied.
+  expect(items[2]!.textContent).toBe(lines[2]!.text.replace(/\\([\\`*_~[\]()<>|])/g, "$1"));
+  expect(items[3]!.textContent).toBe(lines[3]!.text);
 });

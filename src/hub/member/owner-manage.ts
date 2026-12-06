@@ -22,6 +22,7 @@ import {
 import { settingsSummary, summaryLine, summaryMessage } from "../../settings-summary.js";
 import { groupGrantName } from "../group-grant-name.js";
 import { validPeopleQuery } from "../people-query.js";
+import { GRANT_RESOLVE_MAX } from "../directory/types.js";
 import type { SettingsSummaryPresentation } from "../../settings-summary.js";
 
 export type HubOwnerState = "unavailable" | "hub-too-old" | "ready";
@@ -78,6 +79,8 @@ const epoch = z.number().int().min(0);
 export const OWNER_CHANGES_MAX = 50;
 /** S-324: grant-list pages read to name one agent's extends (100 grants a page). */
 const OWNER_LABEL_PAGES = 10;
+/** S-333 (Prism #4898 P2): the optional people-name reads at proposal — how many (one per agent) and how long in all. */
+export const OWNER_PERSON_LABEL_READS = 2, OWNER_PERSON_LABEL_MS = 3_000;
 // S-324: two advisory hints, never authority. A team grant's `label` is the name the owner picked, which the Hub's own
 // team search must confirm for that team id; an extend's `exposureId` says whose grant list names its subject. Both
 // only feed the confirmation summary (`labels`), and a name the Hub does not confirm refuses the proposal.
@@ -223,6 +226,31 @@ export function createHubMemberOwnerApi(deps: {
       return settingsSummary([...lines, summaryLine("These changes are made as this Fleet's Hub owner.", summaryMessage("hub.owner.summary.madeAs"))]);
     },
     async labels(raw) {
+      const personLabels = async (people: { operationId: string; exposureId: string; exposureRevision: number; person: { realm: string; objectId: string }; login: string }[],
+        out: Record<string, string | HubOwnerPersonLabel>) => {
+        const byAgent = new Map<string, typeof people>();
+        for (const p of people) {
+          if (!validPeopleQuery(p.login.slice(0, 64).trim())) continue;
+          const key = `${p.exposureId}:${p.exposureRevision}`;
+          byAgent.set(key, [...byAgent.get(key) ?? [], p]);
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<"late">(resolve => { timer = setTimeout(() => resolve("late"), OWNER_PERSON_LABEL_MS); timer.unref?.(); });
+        try {
+          for (const group of [...byAgent.values()].slice(0, OWNER_PERSON_LABEL_READS)) {
+            const entries = [...new Map(group.map(p => [p.login.toLowerCase(), p.login.slice(0, 64).trim()])).values()].slice(0, GRANT_RESOLVE_MAX);
+            const read = deps.owner.call("search", { exposureId: group[0]!.exposureId, exposureRevision: group[0]!.exposureRevision, kind: "person", entries });
+            read.catch(() => {});
+            const found = await Promise.race([read, late]).catch(() => null);
+            if (found === "late") return;
+            const rows = found && found.ok && "resolved" in found && found.resolved ? found.resolved.flatMap(r => r.candidates) : [];
+            for (const p of group) {
+              const row = rows.find(c => c.person.realm === p.person.realm && c.person.objectId === p.person.objectId && c.login.toLowerCase() === p.login.toLowerCase());
+              if (row) out[p.operationId] = { name: row.displayName, login: row.login };
+            }
+          }
+        } finally { clearTimeout(timer); }
+      };
       const out: Record<string, string | HubOwnerPersonLabel> = {};
       const grantLists = new Map<string, Map<string, string | HubOwnerPersonLabel>>();
       // An extend's subject, from its agent's grant list (paged, bounded): the name the Hub stores, never the page's.
@@ -240,6 +268,7 @@ export function createHubMemberOwnerApi(deps: {
         grantLists.set(exposureId, names);
         return names;
       };
+      const people: { operationId: string; exposureId: string; exposureRevision: number; person: { realm: string; objectId: string }; login: string }[] = [];
       for (const { request: r, operationId, label, exposureId } of ownerChanges(raw)) {
         if (r.op === "grant" && r.input.subject.kind === "team") {
           if (label === undefined) throw new HubOwnerRefusal("conflict", false);
@@ -260,16 +289,7 @@ export function createHubMemberOwnerApi(deps: {
           if (!row) throw new HubOwnerRefusal("conflict", false);
           out[operationId] = row.dn;
         } else if (r.op === "grant" && r.input.subject.kind === "person") {
-          // S-333: the person's name as the Hub's own people search returns it for this person and login. Presentation
-          // only, and never a new way to refuse: not found (or the search failing), the line names the login alone.
-          const s = r.input.subject, login = r.input.login ?? "", q = login.slice(0, 64).trim();
-          if (!validPeopleQuery(q)) continue;
-          try {
-            const found = await deps.owner.call("search", { exposureId: r.input.exposureId, exposureRevision: r.input.exposureRevision, kind: "person", q });
-            const row = found.ok && "people" in found ? found.people.find(p => p.person.realm === s.person.realm && p.person.objectId === s.person.objectId
-              && p.login.toLowerCase() === login.toLowerCase()) : undefined;
-            if (row) out[operationId] = { name: row.displayName, login: row.login };
-          } catch { /* the login alone */ }
+          people.push({ operationId, exposureId: r.input.exposureId, exposureRevision: r.input.exposureRevision, person: r.input.subject.person, login: r.input.login ?? "" });
         } else if (r.op === "extend") {
           if (exposureId === undefined) throw new HubOwnerRefusal("conflict", false);
           const who = (await grantNames(exposureId)).get(r.input.grantId);
@@ -277,6 +297,11 @@ export function createHubMemberOwnerApi(deps: {
           out[operationId] = who;
         }
       }
+      // S-333: the people's names, after every required check above (Prism #4898 P2: optional reads never spend the search
+      // budget those need). Presentation only, never a new refusal: one pasted-list read per agent (10 logins a unit),
+      // at most OWNER_PERSON_LABEL_READS of them within OWNER_PERSON_LABEL_MS in all; a row counts only for this person and
+      // login. Anything else — not found, refused, slow — leaves the login alone on its line.
+      await personLabels(people, out);
       return out;
     },
     async apply(raw, current = () => true) {

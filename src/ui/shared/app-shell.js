@@ -887,7 +887,10 @@ function legacyPendingSummaryLine(line) {
   const known = /^(?:Connect this Fleet to Hub (.+) using your (?:organization|company) account\. Agent sharing stays separate\.|以(?:組織|公司)帳號將這個 Fleet 連接到 Hub (.+)。分享 Agent 需另外選擇。)$/.exec(line);   // M-4040: the old wording too (an older server)
   return known ? t("pendingHub.connect", known[1] ?? known[2]) : line;
 }
-function pendingSummaryLine(line, descriptor) {
+/** S-333 (Prism #4898 P3): the argument of these keys that is a group's DN — the only text the card gives DN break points. */
+const PENDING_SUMMARY_DN_ARG = { "hub.owner.summary.grantGroupNestedDn": 1, "hub.owner.summary.grantGroupDirectDn": 1 };
+/** `dns`, when given, collects each DN argument and marks its place in the line (\u0000index\u0000) for pendingSummaryNodes. */
+function pendingSummaryLine(line, descriptor, dns) {
   if (typeof line !== "string") return line;
   if (descriptor != null) {
     if (descriptor.v !== 1 || descriptor.fallback !== line || !Array.isArray(descriptor.parts) || !descriptor.parts.length || descriptor.parts.length > 64) return legacyPendingSummaryLine(line);
@@ -900,7 +903,9 @@ function pendingSummaryLine(line, descriptor) {
         const shape = pendingSummaryArguments[part.key];
         if (part.args.length !== shape.length || !part.args.every((arg, i) => shape[i] === "s" ? typeof arg === "string" : typeof arg === "number" && Number.isFinite(arg))) return legacyPendingSummaryLine(line);
         units += part.args.reduce((sum, arg) => sum + String(arg).length, 0);
-        rendered.push(t(`pendingSummary.${part.key}`, ...part.args));
+        const dnAt = dns && Object.prototype.hasOwnProperty.call(PENDING_SUMMARY_DN_ARG, part.key) ? PENDING_SUMMARY_DN_ARG[part.key] : -1;
+        const args = dnAt < 0 ? part.args : part.args.map((arg, i) => i === dnAt ? `\u0000${dns.push(arg) - 1}\u0000` : arg);
+        rendered.push(t(`pendingSummary.${part.key}`, ...args));
       }
       if (units > 8192) return legacyPendingSummaryLine(line);
     }
@@ -908,18 +913,26 @@ function pendingSummaryLine(line, descriptor) {
   }
   return legacyPendingSummaryLine(line);
 }
+const unescapeSummary = text => text.replace(/\\([\\`*_~[\]()<>|])/g, "$1");
 /**
- * S-333: a summary line in the card, with a break opportunity (<wbr>) after each unescaped comma that starts the next RDN
- * ("…,OU=…") — a DN's boundaries — so a long DN wraps there, not inside a word (nor inside "12,345"). Presentation only:
- * the text (and chat's) is unchanged.
+ * S-333 (Prism #4898 P3): a group's DN with a break opportunity (<wbr>) after each comma that ends an RDN — not one
+ * escaped (`\,`, read in escape pairs so `\\,` still ends one) — so a long DN wraps there, not inside a word.
  */
-function commaBreaks(text) {
+function dnBreaks(dn) {
   const out = [];
   let from = 0;
-  for (const m of text.matchAll(/(?<!\\),(?=[A-Za-z][A-Za-z0-9-]*=)/g)) { out.push(text.slice(from, m.index + 1), html`<wbr />`); from = m.index + 1; }
-  if (!out.length) return text;
-  out.push(text.slice(from));
+  for (let i = 0; i < dn.length; i++) {
+    if (dn[i] === "\\") { i++; continue; }
+    if (dn[i] === "," && /^[A-Za-z][A-Za-z0-9-]*=/.test(dn.slice(i + 1))) { out.push(unescapeSummary(dn.slice(from, i + 1)), html`<wbr />`); from = i + 1; }
+  }
+  out.push(unescapeSummary(dn.slice(from)));
   return out;
+}
+/** A summary line for the card: its text, with break points only inside the DN arguments (presentation only; chat's text is unchanged). */
+function pendingSummaryNodes(line, descriptor) {
+  const dns = [], text = String(pendingSummaryLine(line, descriptor, dns));
+  if (!dns.length) return unescapeSummary(text);
+  return text.split(/\u0000(\d+)\u0000/).map((piece, i) => i % 2 === 0 ? unescapeSummary(piece) : Number(piece) < dns.length ? dnBreaks(dns[Number(piece)]) : piece);
 }
 /** Presentation only: the server's canonical On summary identifies this irreversible consequence. */
 function pendingRequestContextEnable(p) {
@@ -953,7 +966,7 @@ export function PendingChanges({ inline = false } = {}) {
       ${p.dismiss ? html`<button type="button" class="icon-btn" aria-label=${t("app.close")} title=${t("app.close")} onClick=${p.dismiss}><${Icon} name="close" size=${14} /></button>` : null}</div>
     ${p.label ? html`<div class="pending-label">${p.label}</div>` : null}
     ${pendingRequestContextEnable(p) ? html`<p class="notice warn">${t("pendingHost.requestContextFloor")}</p>` : null}
-    ${Array.isArray(p.summary) && p.summary.length ? html`<details class="pending-details" open=${Array.isArray(p.summary_i18n)&&p.summary_i18n.some(line=>line?.v===1&&Array.isArray(line.parts)&&line.parts.some(part=>part&&typeof part==="object"&&part.key==="hub.exposure.summary.classicRoom"))}><summary>${t("pendingHost.details")}</summary><ul class="pending-summary">${p.summary.map((line, i) => html`<li key=${i}>${commaBreaks(String(pendingSummaryLine(line, Array.isArray(p.summary_i18n) && p.summary_i18n.length === p.summary.length ? p.summary_i18n[i] : null)).replace(/\\([\\`*_~[\]()<>|])/g, "$1"))}</li>`)}</ul></details>` : null}
+    ${Array.isArray(p.summary) && p.summary.length ? html`<details class="pending-details" open=${Array.isArray(p.summary_i18n)&&p.summary_i18n.some(line=>line?.v===1&&Array.isArray(line.parts)&&line.parts.some(part=>part&&typeof part==="object"&&part.key==="hub.exposure.summary.classicRoom"))}><summary>${t("pendingHost.details")}</summary><ul class="pending-summary">${p.summary.map((line, i) => html`<li key=${i}>${pendingSummaryNodes(line, Array.isArray(p.summary_i18n) && p.summary_i18n.length === p.summary.length ? p.summary_i18n[i] : null)}</li>`)}</ul></details>` : null}
     ${p.state === "pending" ? html`<${PendingHow} p=${p} />` : null}
     ${(p.state === "applying" || p.state === "applied") && p.confirmation && p.confirmation.kind === "web" ? html`<p class="note">${t("app.pendingWeb")}</p>` : null}
     ${p.state !== "pending" && p.state !== "applying" && p.state !== "applied" ? html`<${PendingEnded} p=${p} />` : null}
