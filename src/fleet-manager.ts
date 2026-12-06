@@ -453,6 +453,7 @@ import { inUpdatePause, resolveUpdates } from "./update-settings.js";
 import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.js";
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
 import { resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
+import { keepGoBackResult, readGoBackResultRecord, goBackResultOf } from "./update-goback-outcome.js";
 import { failureCause, hostTimeZone, isWebUpdateTarget, readLogTail, RUNNING_AGEND_VERSION, updateOffer, webGoBackView, webProgressOf, webUpdateTarget, type UpdateOffer, type WebGoBackChanges, type WebUpdateHost, type WebUpdatePin, type WebUpdateProgress } from "./web-update.js";
 import { beyondConfirmed, goBackChanges, readGoBackOffer } from "./update-goback.js";
 import { admitProfileLogin, LoginController, LOGIN_TOKEN_RESEND_PREFIX, POST_LOGIN_RECOVERY_DEADLINE_MS, type PostLoginRecovery, type LoginChat, type LoginStartOptions } from "./login-controller.js";
@@ -10504,8 +10505,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (this.updateCleanupWatch) return;
     const current = updateMarkerIdentity(this.dataDir);
     if (current && !sameUpdateMarker(current, bootUpdateMarker)) return;
-    const leftover = readUpdateProgress(this.dataDir)?.progress;
+    const marker = readUpdateProgress(this.dataDir), leftover = marker?.progress;
     if (leftover?.cleanup === "pending" && !isWebUpdateTarget(leftover.target) && leftover.stage !== "failed" && leftover.stage !== "complete") return;
+    // S-329: a web Go back's receipt names the update it returned from; kept (best effort) so the page can still read its
+    // outcome from the journal once the receipt is gone.
+    if (marker && leftover?.goBack && leftover.goBackOf && leftover.version && isWebUpdateTarget(leftover.target)) {
+      keepGoBackResult(this.dataDir, { startedAt: marker.startedAt, goBackOf: leftover.goBackOf, version: leftover.version });
+    }
     clearUpdateMarker(this.dataDir);
   }
 
@@ -10955,7 +10961,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     const installed = await resolveInstalledAgend();
     if (!installed.ok) {
-      fail(`${t("update.failure.shell")} ${t("update.failure.installed", installed.reason)}`);
+      fail(`${t(goBack ? "update.failure.goBackShell" : "update.failure.shell")} ${t("update.failure.installed", installed.reason)}`);
       return null;
     }
     recordInternalRequest(this.dataDir, "update", origin);
@@ -10963,7 +10969,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // S-327: `goBack` — the installed agend's `update --go-back <id>` instead, launched the same way.
     const launch = await resolveUpdateLaunch(installed.agend, undefined, installed.npmDir, pin, goBack?.attemptId);
     if (!launch.ok) {
-      fail(`${t("update.failure.shell")} ${t("update.failure.independent", launch.reason)}`);
+      fail(`${t(goBack ? "update.failure.goBackShell" : "update.failure.shell")} ${t("update.failure.independent", launch.reason)}`);
       return null;
     }
     // M-3887 S3: a Hub served from this process tells its members it restarts for an update, before it goes down.
@@ -10999,7 +11005,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     });
     } catch (err) { if (logFd) closeSync(logFd.fd); throw err; }
     if (logFd) closeSync(logFd.fd); // parent closes its copy; the child's fd stays open
-    watchUpdateLaunch(child, message => fail(message), logFd ? logPath : undefined, logFd?.offset, installed.agend);
+    watchUpdateLaunch(child, message => fail(message), logFd ? logPath : undefined, logFd?.offset, installed.agend, !!goBack);
     child.unref();
     return child;
   }
@@ -36085,6 +36091,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       answerUpdate: (key, by, body, stillAllowed) => this.ensureUpdateCard().answer(key, by, body, stillAllowed),
       fixUpdate: (key, person, fix, stillAllowed) => this.fixUpdateOnce(key, person, fix, stillAllowed),
       goBackOffer: () => this.cachedGoBackView(),
+      goBackResult: () => this.webGoBackResult(),
       goBackChanges: attemptId => this.webGoBackChanges(attemptId),
       startGoBack: (key, person, stillAllowed, attemptId, setAside) => this.startWebGoBackOnce(key, person, stillAllowed, attemptId, setAside),
     };
@@ -36092,6 +36099,18 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   /** Prism #4896 P2-3: the offer as GET /ui/update shows it — its records only, read at most every 10 minutes. */
   private goBackOfferCache: { view: ReturnType<typeof webGoBackView>; at: number } | null = null;
+  /** S-329: an ended Go back's outcome is final; cached by its receipt so the poll reads the journal only until then. */
+  private goBackResultCache: { startedAt: number; result: import("./update-goback-outcome.js").GoBackResult } | null = null;
+  private webGoBackResult(): import("./update-goback-outcome.js").GoBackResult | null {
+    const record = readGoBackResultRecord(this.dataDir);
+    if (!record) return null;
+    if (this.goBackResultCache?.startedAt === record.startedAt) return this.goBackResultCache.result;
+    try {
+      const result = goBackResultOf(this.dataDir, record);
+      if (result) this.goBackResultCache = { startedAt: record.startedAt, result };
+      return result;
+    } catch { return null; }
+  }
 
   /**
    * Prism #4896 P2-3 (r2): GET /ui/update's Go back offer from the records only (readGoBackOffer verify:false: no
@@ -36146,7 +36165,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.goBackOfferCache = null;
     const release = () => { if (this.webUpdateOwned === claim) this.webUpdateOwned = null; };
     // Prism #4896 P2-2: the receipt whole in one write.
-    if (!persistUpdateProgress(this.dataDir, webUpdateTarget(startedAt), startedAt, { version: entry.from })) {
+    if (!persistUpdateProgress(this.dataDir, webUpdateTarget(startedAt), startedAt, { version: entry.from, of: attemptId })) {
       release();
       this.logger.error("Web Go back refused: its progress marker could not be written");
       return { ok: false, status: 503, error: "progress_not_recorded" };

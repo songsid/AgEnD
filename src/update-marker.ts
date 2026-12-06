@@ -16,6 +16,7 @@
 import { existsSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
+import { forgetGoBackResult } from "./update-goback-outcome.js";
 
 /**
  * How long a marker is believed. Long enough for a slow npm install plus a
@@ -67,6 +68,8 @@ export interface UpdateProgressState {
   cleanup?: "pending" | "done";
   /** S-327: this record is a Go back's (`version` is the one it returns to), not an update's. */
   goBack?: true;
+  /** S-329: the committed update this Go back returns from (its journal attempt's `goBackOf`): how the boot finds its outcome. */
+  goBackOf?: string;
 }
 
 /** Which update receipt a cleanup outcome belongs to (owner fence, #1660). */
@@ -214,12 +217,13 @@ function writeMarker(dataDir: string, marker: UpdateMarker): boolean {
 }
 
 /** Persist the channel message that `/update` will edit across process restart. False: it could not be written. */
-export function beginUpdateProgress(dataDir: string, target: UpdateProgressTarget, now = Date.now(), goBack?: { version: string }): boolean {
+export function beginUpdateProgress(dataDir: string, target: UpdateProgressTarget, now = Date.now(), goBack?: { version: string; of: string }): boolean {
+  forgetGoBackResult(dataDir);   // S-329: a new update or Go back makes the last Go back's line stale
   return writeMarker(dataDir, {
     startedAt: now,
     pid: process.pid,
     // Prism #4896 P2-2: a Go back's receipt is whole in its one write (no second write that could land on a successor).
-    progress: { operation: "update", stage: "preparing", target, ...(goBack ? { version: goBack.version, goBack: true as const } : {}) },
+    progress: { operation: "update", stage: "preparing", target, ...(goBack ? { version: goBack.version, goBack: true as const, goBackOf: goBack.of } : {}) },
   });
 }
 
@@ -296,6 +300,7 @@ export function setOwnUpdateProgressStage(dataDir: string, startedAt: number, st
 /** Called by `agend update` before it touches anything. */
 export function markUpdateInProgress(dataDir: string, now = Date.now(), pid = process.pid, opts: { writerBound?: true } = {}): void {
   const existing = readMarker(dataDir);
+  if (!existing) forgetGoBackResult(dataDir);   // S-329: a terminal `agend update` of its own also makes the last Go back's line stale
   writeMarker(dataDir, {
     startedAt: existing?.startedAt ?? now,
     pid,

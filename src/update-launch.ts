@@ -247,6 +247,9 @@ export function watchUpdateLaunch(
   logOffset?: number,
   /** The `agend` the updater runs: there at launch and gone after a failure → reinstalling is the fix (#1829). */
   agendPath?: string,
+  /** S-329: a Go back's updater. Its failure reported here is a refusal before anything was restored (this fleet is
+   *  still running: the restore needs it stopped), so it never says "try the update again". */
+  goBack = false,
 ): void {
   let reported = false;
   const agendAtLaunch = agendPath !== undefined && existsSync(agendPath);
@@ -261,9 +264,9 @@ export function watchUpdateLaunch(
     // M-2797: the network is what failed: say that plainly (the old version still runs), not "could not finish".
     const offline = !fix && cause !== null && failureCause(cause) === "network";
     fail([
-      fix ? t("update.failure.fix", fix) : offline ? t("update.failure.network") : t("update.failure.shell"),
+      goBack ? t("update.failure.goBackShell") : fix ? t("update.failure.fix", fix) : offline ? t("update.failure.network") : t("update.failure.shell"),
       ...(logPath ? [t("update.failure.log", logPath)] : []),
-      t("update.failure.summary", reason),
+      t(goBack ? "update.failure.goBackSummary" : "update.failure.summary", reason),
       ...(cause ? [t("update.failure.cause", cause)] : []),
     ].join(" "));
   };
