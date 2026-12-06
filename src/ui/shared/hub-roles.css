@@ -136,6 +136,8 @@
 .hub-perm-top:has(+ .hub-admin-col .hub-role-detail) { display:none; }
 .hub-perm-top:has(+ .hub-admin-col .hub-role-page-review) { display:none; }
 .hub-role-page-review { scroll-margin-top:var(--s-4); }
+/* The leader (#4877): the review card sat right under the page's intro line (the top tabs it used to follow are hidden). */
+.hub-roles > .hub-role-page-review { margin-top:var(--s-4); }
 .hub-role-page-review h2:focus { outline:none; }
 .hub-role-back { margin-bottom:var(--s-2); }
 .hub-role-detail { scroll-margin-top:var(--s-4); }
@@ -153,12 +155,13 @@
 .hub-mb-table tbody tr:last-child > * { border-bottom:0; }
 /* The same column widths on every role's page, so Type and the rest do not move from role to role. */
 .hub-mb-table { table-layout:fixed; }
-/* The leader (#4870 captures): Applies to gets the room a scope's name needs. Name takes what is left (30 % without the
-   selection column). */
+/* The leader (#4870 captures): Applies to gets the room a scope's name needs. Name takes what is left (38 % without the
+   selection column). M-4187 R4 (Lumen #4877): 4 points each from Applies to and Ends, so the first administrator's "You" stays
+   beside a name like "Avery Chen · 陳管理員" on a 1440 desk (Name was 185 px of text room; the name and its tag need 197). */
 .hub-mb-table .hub-mb-c-type { width:14%; }
-.hub-mb-table .hub-mb-c-scope { width:32%; }
-.hub-mb-table .hub-mb-c-ends { width:24%; }
-.hub-mb-table:not(.is-selectable) .hub-mb-c-name { width:30%; }
+.hub-mb-table .hub-mb-c-scope { width:28%; }
+.hub-mb-table .hub-mb-c-ends { width:20%; }
+.hub-mb-table:not(.is-selectable) .hub-mb-c-name { width:38%; }
 /* M-4187 R3 (design §3): a checkbox per row, Select all in the head; a ticked row is tinted. */
 .hub-mb-table .hub-mb-check { width:3rem; padding-inline-end:0; }
 .hub-mb-table tbody tr.is-selected > * { background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }
@@ -237,8 +240,6 @@
  /* The name keeps the box's 44 px line, so a note under it (the first administrator, you) does not pull the box off the name. */
  .hub-mb-table.is-selectable tbody th { justify-content:flex-start; }
  .hub-mb-table.is-selectable tbody th > .hub-mb-name { display:flex; flex-wrap:wrap; align-items:center; column-gap:var(--s-1); min-height:var(--tap); }
- /* The leader (#4877): the review card sat close under the page's intro line on a phone. */
- .hub-roles > .hub-role-page-review { margin-top:var(--s-4); }
 }
 /* M-4187 R4 (the M-3883 design §4): the add drawer. Who: one search, each hit a checkbox row, the ticked ones listed below as
    plain rows with Remove. Applies to: two radio rows (the group's search or choice inside the first). The foot (outside the

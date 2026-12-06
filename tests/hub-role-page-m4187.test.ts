@@ -215,7 +215,7 @@ it("the selection's CSS: the tint, the drawn box with a dash, 44 px on touch, an
  expect(phone).toContain(".hub-role-members-bar .hub-mb-all { grid-area:1 / 1; padding-inline-start:calc(var(--s-4) + 1px); }");
  expect(phone).toContain(".hub-mb-table.is-selectable tbody th > .hub-mb-name { display:flex; flex-wrap:wrap; align-items:center; column-gap:var(--s-1); min-height:var(--tap); }");
  // The leader (#4870): Applies to wider, Type narrower.
- expect(css).toContain(".hub-mb-table .hub-mb-c-scope { width:32%; }");expect(css).toContain(".hub-mb-table .hub-mb-c-type { width:14%; }");
+ expect(css).toContain(".hub-mb-table .hub-mb-c-scope { width:28%; }");expect(css).toContain(".hub-mb-table .hub-mb-c-ends { width:20%; }");expect(css).toContain(".hub-mb-table:not(.is-selectable) .hub-mb-c-name { width:38%; }");expect(css).toContain(".hub-mb-table .hub-mb-c-type { width:14%; }");
 });
 // Prism (#4877) P2: an AD group carried over with nested groups belongs to the allowed list (the Roles route refuses its
 // removal), so its box is disabled with the way there, and neither Select all nor the proposal takes it.
