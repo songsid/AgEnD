@@ -1,5 +1,5 @@
-// M-4205: the writers' proof recognises the updater (and the runner and their helpers) by install-lock's identity rule:
-// start ticks and boot when recorded, else the lstart text within its tolerance. `ps -o lstart` is derived from the boot
+// M-4205: the writers' proof recognises the updater (and the runner and their helpers) by its start ticks and boot when
+// recorded (install-lock's rule), else by the exact lstart text (no tolerance: Prism #4900). `ps -o lstart` is derived from the boot
 // time, which moves when the wall clock steps (a WSL or VM resync moved it ~9 s on the #4897 systemd rig), so an exact
 // lstart compare read a Go back's own updater, its cwd in the home (the fleet unit's WorkingDirectory), as a foreign
 // writer at the restore's verify step: the go-back install (which restores the home) and the rollback both stopped.
@@ -30,12 +30,13 @@ describe("sameStart: install-lock's identity, not the lstart text alone", () => 
     expect(sameStart(live({ boot: null }))(1662, REC)).toBe(false);
     expect(sameStart(live({ exists: false }))(1662, REC)).toBe(false);
   });
-  it("without ticks (macOS, an older record): the lstart text within install-lock's 2 s tolerance; unreadable is not the same", () => {
+  it("without ticks (macOS, an older record): the exact lstart text only; 1 s off, unreadable or gone is not the same", () => {
     const text = { processStart: REC.processStart };
     expect(sameStart(live({ text: REC.processStart }))(1662, text)).toBe(true);
-    expect(sameStart(live({ text: "Sun Dec  6 14:38:28 2026" }))(1662, text)).toBe(true);
+    expect(sameStart(live({ text: "Sun Dec  6 14:38:28 2026" }))(1662, text)).toBe(false);   // a replacement pid a second apart
     expect(sameStart(live({ text: "Sun Dec  6 14:38:30 2026" }))(1662, text)).toBe(false);
     expect(sameStart(live({ text: null }))(1662, text)).toBe(false);
+    expect(sameStart(live({ exists: false }))(1662, text)).toBe(false);
   });
 });
 
@@ -76,9 +77,10 @@ describe.runIf(process.platform === "linux")("the real hands' writers' proof (re
     expect(r).toMatchObject({ ok: false, reason: expect.stringContaining(`pid ${pid}: its working directory is under the home`) });
   }, 30_000);
 
-  it("without ticks: 1 s off is the same process; 9 s off is not (install-lock's tolerance)", async () => {
+  it("without ticks: the exact text is exempt; 1 s or 9 s off is a writer (no tolerance for a text-only record)", async () => {
     const { home, pid } = await inHome();
-    expect(proof(home, pid, recorded(pid, 1, false))).toEqual({ ok: true });
+    expect(proof(home, pid, recorded(pid, 0, false))).toEqual({ ok: true });
+    expect(proof(home, pid, recorded(pid, 1, false))).toMatchObject({ ok: false, reason: expect.stringContaining(`pid ${pid}: its working directory is under the home`) });
     expect(proof(home, pid, recorded(pid, 9, false))).toMatchObject({ ok: false, reason: expect.stringContaining(`pid ${pid}:`) });
   }, 30_000);
 });

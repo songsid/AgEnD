@@ -40,15 +40,17 @@ export interface RecoverDeps {
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /**
- * M-4205: is `pid` still the process `start` names? install-lock's own identity rule (`holderState` "live"): by its start
- * ticks and boot when recorded (fixed for the life of the process), else the `ps -o lstart` text within its tolerance.
- * The writers' proof exempts the updater, the runner and their helpers by this; an exact lstart compare missed the
- * updater itself once the wall clock stepped (lstart is derived from the boot time, and a WSL or VM clock resync moved
- * it by seconds), so a Go back's restore counted its own updater as a foreign writer (#4897 systemd rig). Unreadable or
- * gone is never the same process.
+ * M-4205: is `pid` still the process `start` names? With start ticks recorded, by install-lock's rule (`holderState`
+ * "live"): the same ticks in the same boot, which stay fixed for the life of the process. An exact lstart compare missed
+ * the updater itself once the wall clock stepped (lstart is derived from the boot time, and a WSL or VM clock resync
+ * moved it by seconds), so a Go back's restore counted its own updater as a foreign writer (#4897 systemd rig). Without
+ * ticks (macOS, an older record), the exact lstart text: no tolerance here, so a replacement pid that started a second
+ * apart stays a writer (Prism #4900). Unreadable or gone is never the same process.
  */
 export const sameStart = (liveness: LivenessDeps) => (pid: number, start: ProcessStartRecord): boolean =>
-  holderState({ pid, processStart: start.processStart, ...(start.startTicks !== undefined ? { startTicks: start.startTicks, bootId: start.bootId } : {}) }, liveness) === "live";
+  start.startTicks !== undefined
+    ? holderState({ pid, processStart: start.processStart, startTicks: start.startTicks, bootId: start.bootId }, liveness) === "live"
+    : liveness.exists?.(pid) !== false && liveness.processStart(pid) === start.processStart;
 
 /** The runner's real hands for `home`: systemctl/launchctl, a polled takeover (up to `takeoverMs`), the /proc writers' proof. */
 export function realHands(home: string, takeoverMs = 60_000): RecoveryHands {
