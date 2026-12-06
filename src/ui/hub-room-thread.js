@@ -263,6 +263,8 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     if (m.removed) {
       if (m.removed === "with-question") continue;
       const text = m.removed === "author" ? hroom(m.deletedQuestionAndAnswer ? "deletedQuestionAndAnswer" : "deletedBy", author.name || "")
+        : m.removed === "manager" ? hroom("managerRemoved")
+        : m.removed === "owner" ? hroom(m.answerTo || m.id.endsWith(":answer") ? "ownerDeletedAnswer" : "ownerDeletedPost", author.name || "")
         : m.retentionDays ? hroom("retentionLine", String(m.retentionDays)) : hroom("retentionShort");
       out.push({ boot: BOOT, id, role: "status", sender: "", ts: iso(m.at), text, bare: true, wrap: true });
       continue;
@@ -287,7 +289,9 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     out.push({ boot: BOOT, id, role: kind === "person" && !author.via ? "user" : "agent", sender: authorLine(author, mine, direct), ts: iso(m.at), text: String(m.text || ""), mine, ...(busyNote ? { statusNote: busyNote } : {}),
       ...(sourceBadge ? { sourceBadge } : {}), ...(kind === "agent" && author.id ? { authorMember: String(author.id) } : {}),
       ...(kind === "person" && !mine && !author.via ? { person: true } : {}),   // Lumen (spec §3): someone else's words, a bubble on the left
-      roomMessage: m.id, ...(direct && kind === "agent" && m.id === `${quotedId}:answer`
+      roomMessage: m.id, canModerate: kind !== "system" && (!m.stage || m.stage === "answered"),
+      canDeleteAsOwner: m.canDeleteAsOwner === true, isAnswer: !!m.answerTo,
+      ...(direct && kind === "agent" && m.id === `${quotedId}:answer`
         && quoted?.removed === "author" && !quoted.deletedQuestionAndAnswer && !quoted.author?.via && quoted.author?.id === meId
         ? { deleteQuestionId: quotedId } : {}), ...(m.id.startsWith("local:") ? { pending: true } : {}), ...(direct && mine && directDelivery(m, messages) ? { delivery: directDelivery(m, messages) }
         : mine && state?.delivery && !neutralNoReply && !deliveredLine ? { delivery: state.delivery } : {}),
@@ -616,7 +620,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       const result = await client.deleteRoomMessage(roomId, messageId);
       if (st.live && result?.ok) {
         const original = st.messages.find(message => message.id === messageId);
-        if (original) live({ id: original.id, roomId, at: original.at, author: original.author, sequence: original.sequence, text: "", mentions: [], removed: "author",
+        if (original) live({ id: original.id, roomId, at: original.at, author: original.author, sequence: original.sequence, text: "", mentions: [], answerTo: original.answerTo, removed: result.removed || "author",
           ...(result.clearedAnswer ? { deletedQuestionAndAnswer: true } : {}) });
         if (st.detail?.room?.kind === "direct") {
           const suppressed = [];
@@ -872,6 +876,13 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
   // The room's own mention labels, accented in every bubble as 「@Notes」 is (Lumen): @所有 Agent, the assistant, each member —
   // read when the thread draws (the thread keeps its options from its first render, before the room's members are known).
   const labels = () => [hroom("mentionAll"), hroom("mentionAssistant"), ...(store.detail()?.members || []).filter((m) => m.kind !== "assistant").map((m) => `@${m.name}`)];
+  const deleteLabel = (x) => {
+    const room = store.detail()?.room;
+    if (room?.kind === "direct" && !room.assistant) return hroom("deleteQuestion");
+    if (x.canDeleteAsOwner && x.isAnswer) return hroom("deleteAnswer");
+    if (!x.mine && !x.canDeleteAsOwner) return hroom("removeMessage");
+    return hroom("deleteMessage");
+  };
   const extra = {
     // M-3951: a message still being sent (no Hub id yet) cannot be replied to, reacted to or pinned.
     isUser: (x) => x.mine === true, canReply: (x) => !store.closed() && !x?.pending,
@@ -900,10 +911,15 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     pin: (x) => { void togglePin(x.roomMessage); },
     pinned: (x) => store.isPinned(x.roomMessage),
     canPin: (x) => store.pinsOffered() && !!x.roomMessage && !x.pending && x.role !== "status",
-    canDelete: (x) => store.detail()?.room?.canDeleteOwn === true && typeof client.deleteRoomMessage === "function" && (!!x.deleteQuestionId || x.mine && !!x.roomMessage && !x.pending && x.role === "user"),
-    deleteLabel: () => hroom(store.detail()?.room?.kind === "direct" && !store.detail()?.room?.assistant ? "deleteQuestion" : "deleteMessage"),
+    canDelete: (x) => {
+      const detail = store.detail();
+      return detail?.room?.canDeleteOwn === true && typeof client.deleteRoomMessage === "function" && !!x.roomMessage && !x.pending
+        && (x.mine && x.role === "user" || !!x.deleteQuestionId || x.canDeleteAsOwner === true
+          || (detail.room.kind === "group" && detail.me?.role === "manager" && x.canModerate === true));
+    },
+    deleteLabel,
     deleteMessage: async (x) => {
-      const label = hroom(store.detail()?.room?.kind === "direct" && !store.detail()?.room?.assistant ? "deleteQuestion" : "deleteMessage");
+      const label = deleteLabel(x);
       if (!await confirmDialog({ title: label, message: hroom("deleteConfirm"), confirmLabel: label, danger: true })) return;
       const result = await store.deleteMessage(x.deleteQuestionId || x.roomMessage);
       if (!result?.ok) toast(hroom("deleteFailed"), false);

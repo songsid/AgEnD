@@ -203,10 +203,10 @@ export class HubAttachmentStore {
   }
 
   /** Removes the message's bindings and only blobs with no remaining reference. */
-  removeMessage(db: Database.Database, roomId: string, messageId: string): void {
+  removeMessage(db: Database.Database, roomId: string, messageId: string, direction: "answer" | "question" | null = null): void {
     if (!db.inTransaction) throw new HubProtocolError("unavailable");
-    const removed = db.prepare("DELETE FROM hub_attachments WHERE state='bound' AND room_id=? AND message_id=?")
-      .run(roomId, messageId);
+    const removed = db.prepare("DELETE FROM hub_attachments WHERE state='bound' AND room_id=? AND message_id=? AND (? IS NULL OR direction=?)")
+      .run(roomId, messageId, direction, direction);
     if (removed.changes) this.dropOrphans(db);
   }
 

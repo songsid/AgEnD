@@ -12,7 +12,8 @@ export interface RoomMessage {
   /** Structured viewer-localized system sentence; text remains a cached-client fallback. */
   system?: RoomSystemEvent;
   proactive?: true;
-  removed?: "author" | "retention" | "with-question";
+  removed?: "author" | "manager" | "owner" | "retention" | "with-question";
+  canDeleteAsOwner?: true;
   deletedQuestionAndAnswer?: true;
   retentionDays?: number;
   text: string; mentions: string[]; replyTo?: string; idempotencyKey?: string;

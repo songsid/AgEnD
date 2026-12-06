@@ -548,6 +548,11 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     /** M-3533 R1: a group room's office, as a share link's /state reads (409 office-off while a manager has it off). */
     roomOfficeState(roomId) { return call("GET", `/hub/v1/rooms/${id(roomId)}/office/state`); },
     /** M-3340: pin (`on`) or unpin a group-room message for me only → { pins }. Past 50: the Hub refuses (pins-full). */
+    ownedMessages(before = null) {
+      const query = before ? `?at=${encodeURIComponent(before.at)}&id=${id(before.id)}` : "";
+      return call("GET", `/hub/v1/agent-messages${query}`);
+    },
+    deleteOwnedMessage(messageId) { return call("DELETE", `/hub/v1/agent-messages/${id(messageId)}`); },
     deleteRoomMessage(roomId, messageId) { return call("DELETE", `/hub/v1/rooms/${id(roomId)}/messages/${id(messageId)}`); },
     pinRoomMessage(roomId, messageId, on) { return call(on ? "PUT" : "DELETE", `/hub/v1/rooms/${id(roomId)}/pins/${id(messageId)}`); },
     /** Read through `upTo` (an open room's newest message); without it (M-4116: Mark as read), the whole room. */

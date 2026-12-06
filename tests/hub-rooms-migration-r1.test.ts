@@ -5,7 +5,7 @@ import { applyHubMigrations } from "../src/hub/db.js";
 import { HUB_HTTP_MIGRATIONS } from "../src/hub/http/schema.js";
 
 // Historical room shapes predate personal agents and the chat-list triggers on completed room posts.
-const prePersonal = HUB_HTTP_MIGRATIONS.filter(m => !["s3-personal-agents", "s3-personal-answer-only", "s3-hidden-direct-chats", "s3-email-notifications", "s3-message-deletion"].includes(m.component));
+const prePersonal = HUB_HTTP_MIGRATIONS.filter(m => !["s3-personal-agents", "s3-personal-answer-only", "s3-hidden-direct-chats", "s3-email-notifications", "s3-message-deletion", "s3-message-moderation"].includes(m.component));
 function upgradeToCurrent(db: Database.Database): void {
   applyHubMigrations(db, HUB_HTTP_MIGRATIONS); applyHubMigrations(db, HUB_HTTP_MIGRATIONS);
   expect(db.prepare("SELECT version FROM hub_schema WHERE component='s3-personal-agents'").get()).toEqual({ version: 1 });
@@ -118,7 +118,7 @@ it("adds unknown historical answer times and backfills only retained depth/rate 
     const before = db.prepare("SELECT * FROM hub_room_deliveries").get(), posts = db.prepare("SELECT * FROM hub_room_posts").all();
     upgradeToCurrent(db);
     expect(db.prepare("SELECT * FROM hub_room_deliveries").get()).toEqual({ ...before as object, answered_at: null, context_generation: null, payload_redacted: 0 });
-    expect(db.prepare("SELECT * FROM hub_room_posts").all()).toEqual(posts.map(post => ({ ...post as object, deleted_at: null })));
+    expect(db.prepare("SELECT * FROM hub_room_posts").all()).toEqual(posts.map(post => ({ ...post as object, deleted_at: null, deleted_by: null })));
     expect(db.prepare("SELECT * FROM hub_chain_stop_counts ORDER BY reason").all()).toEqual([
       { bucket: 60000, reason: "depth", count: 1 }, { bucket: 60000, reason: "rate", count: 1 },
     ]);

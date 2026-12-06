@@ -151,6 +151,7 @@ export interface HubContentStore {
   bindMessage(tx: HubTx, ref: string, messageId: string): void;
   /** Erase payloads for a message, while keeping the audit metadata. */
   removeMessage(tx: HubTx, messageId: string, refs: readonly string[]): void;
+  removeContent(tx: HubTx, refs: readonly string[]): void;
   redactRoomContext(tx: HubTx, ref: string, question: string): void;
   /** For S3's own room projection after its audience check. undefined once retention removed it. */
   get(ref: string): HubContentPayload | undefined;
@@ -300,6 +301,11 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
       db.prepare(`DELETE FROM hub_audit_content WHERE record_id=? OR ref IN (
         SELECT content_ref FROM hub_audit WHERE message_id=? AND content_ref IS NOT NULL
       )`).run(`message:${messageId}`, messageId);
+    },
+    removeContent(tx, refs) {
+      sameDb(tx);
+      const remove = db.prepare("DELETE FROM hub_audit_content WHERE ref=?");
+      for (const ref of new Set(refs)) remove.run(ref);
     },
     redactRoomContext(tx, ref, question) {
       sameDb(tx);

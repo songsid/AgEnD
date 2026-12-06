@@ -194,3 +194,98 @@ it("acknowledges a delayed member receipt without reviving a withdrawn question"
   expect(rig.db.prepare("SELECT stage,reason_code FROM hub_messages WHERE id=?").get(id))
     .toEqual({ stage: "cancelled", reason_code: "author-deleted" });
 });
+
+it("erases only the owner's direct answer, and keeps the ask and its file", async () => {
+  const w = await world(true), rig = r!;
+  const path = `/hub/v1/rooms/${w.roomId}`;
+  const upload = await fetch(rig.base + path + "/files", { method: "POST", body: "question file", headers: {
+    Origin: "https://hub.example.test", Cookie: w.a.cookie, "X-AgEnD-Hub-CSRF": w.a.csrf, "X-File-Name": "question.txt",
+  } });
+  expect(upload.status).toBe(200);
+  const { file: questionFile } = await upload.json() as { file: { id: string } };
+  const asked = await rig.call(w.a, "POST", path + "/messages", { text: "Question remains", files: [questionFile.id], idempotencyKey: randomUUID() });
+  expect(asked.status).toBe(200);
+  const id = asked.json.id, bytes = Buffer.from("erased answer file"), sha256 = createHash("sha256").update(bytes).digest("hex");
+  const file = { id: randomUUID(), name: "answer.txt", size: bytes.length, mime: "text/plain", sha256 };
+  await rig.http.receive(rig.frame("attachment.put", { id: file.id, offset: 0, total: bytes.length, sha256, data: bytes.toString("base64") }, w.link) as never, w.link);
+  const buttons: HubAnswerButtons = {
+    id: randomUUID().replaceAll("-", ""), labels: ["Yes", "No"],
+    poll: { seconds: 60, multi: true, reveal: "close", showVoters: true, question: "Pick" },
+  };
+  await w.answer(id, "Answer to erase", buttons, [file]);
+  for (const options of [[0], [1]]) {
+    expect((await rig.call(w.a, "POST", path + "/buttons", {
+      setId: buttons.id, options, idempotencyKey: randomUUID(),
+    })).status).toBe(200);
+  }
+  const refs = rig.db.prepare("SELECT question_ref, answer_ref FROM hub_messages WHERE id=?")
+    .get(id) as { question_ref: string; answer_ref: string };
+  const ballots = rig.db.prepare("SELECT content_ref FROM hub_audit WHERE message_id=? AND action='poll.voted' ORDER BY rowid")
+    .all(id) as { content_ref: string }[];
+  expect(ballots).toHaveLength(2);
+  expect(ballots[0]!.content_ref).not.toBe(ballots[1]!.content_ref);
+  const erasedRefs = [refs.answer_ref, ...ballots.map(row => row.content_ref)];
+  const stored = rig.db.prepare("SELECT ref FROM hub_audit_content WHERE ref=?");
+  for (const ref of [refs.question_ref, ...erasedRefs]) expect(stored.get(ref)).toEqual({ ref });
+  const target = `/hub/v1/agent-messages/${id}`;
+  const withoutCsrf = await fetch(rig.base + target, {
+    method: "DELETE", headers: { Origin: "https://hub.example.test", Cookie: w.o.cookie },
+  });
+  expect(withoutCsrf.status).toBe(403);
+  expect(await withoutCsrf.json()).toMatchObject({ code: "csrf" });
+  expect((await rig.call(w.other, "GET", "/hub/v1/agent-messages")).json.messages).toEqual([]);
+  expect((await rig.call(w.other, "DELETE", target)).status).toBe(404);
+  expect((await rig.call(w.o, "GET", path + "/messages")).status).toBe(404);
+  const list = (await rig.call(w.o, "GET", "/hub/v1/agent-messages")).json;
+  expect(list.messages).toContainEqual(expect.objectContaining({ id, kind: "answer", recipient: "Alex" }));
+  expect(JSON.stringify(list)).not.toMatch(/Question remains|Answer to erase/);
+  expect((await rig.call(w.o, "DELETE", target)).status).toBe(200);
+  expect((await rig.call(w.o, "DELETE", target)).status).toBe(200);
+  for (const ref of erasedRefs) expect(stored.get(ref)).toBeUndefined();
+  expect(stored.get(refs.question_ref)).toEqual({ ref: refs.question_ref });
+  const history = (await rig.call(w.a, "GET", path + "/messages")).json;
+  expect(history.messages).toContainEqual(expect.objectContaining({ id, text: "Question remains", files: [expect.objectContaining({ id: questionFile.id })] }));
+  expect(history.messages).toContainEqual(expect.objectContaining({ id: id + ":answer", text: "", removed: "owner" }));
+  expect(JSON.stringify(history)).not.toContain("Answer to erase");
+  expect(rig.db.prepare("SELECT id FROM hub_attachments ORDER BY id").all()).toEqual([{ id: questionFile.id }]);
+  expect(rig.db.prepare("SELECT reason_code,content_ref FROM hub_audit WHERE action='answer.deleted'").all()).toEqual([{ reason_code: "owner", content_ref: null }]);
+});
+
+it("refuses an app and rolls back direct owner deletion if the session ends at commit", async () => {
+  const w = await world(true), rig = r!;
+  const id = await w.ask("Question remains");
+  await w.answer(id, "Still stored");
+  const owner = w.context(w.o.cookie);
+  const app = { ...owner, application: { id: randomUUID(), name: "Fixture app" } };
+  await expect(w.service.ownedMessages(app, null)).rejects.toMatchObject({ code: "denied" });
+  await expect(w.service.deleteOwnedMessage(app, id)).rejects.toMatchObject({ code: "denied" });
+  let checks = 0;
+  await expect(w.service.deleteOwnedMessage({ ...owner, isCurrent: () => ++checks === 1 }, id))
+    .rejects.toMatchObject({ code: "revoked" });
+  const before = rig.db.prepare("SELECT answer_ref, answer_deleted_at FROM hub_messages WHERE id=?").get(id) as
+    { answer_ref: string; answer_deleted_at: number | null };
+  expect(before.answer_deleted_at).toBeNull();
+  expect(rig.auditStore!.content.get(before.answer_ref)).toMatchObject({ answer: "Still stored" });
+  expect(rig.db.prepare("SELECT 1 FROM hub_audit WHERE message_id=? AND action='answer.deleted'").get(id)).toBeUndefined();
+  expect((await rig.call(w.o, "DELETE", `/hub/v1/agent-messages/${id}`)).status).toBe(200);
+});
+
+it("allows the owner at delivery and the current owner to delete their agent's direct posts", async () => {
+  const w = await world(true), rig = r!;
+  async function post(text: string) {
+    const result = await rig.http.receive(rig.frame("room.post", { exposureId: w.grant.exposureId, room: w.roomId,
+      text, direct: true, idempotencyKey: randomUUID() }, w.link) as never, w.link) as any;
+    expect(result.payload.ok).toBe(true);
+    return (rig.db.prepare("SELECT id FROM hub_direct_posts ORDER BY sequence DESC LIMIT 1").get() as { id: string }).id;
+  }
+  await w.ask("Open the conversation");
+  const former = await post("First private text"), current = await post("Second private text");
+  const newOwner = rig.addPerson("new-owner", "New owner"), browser = await rig.signIn("new-owner");
+  rig.db.prepare("UPDATE hub_exposures SET owner=? WHERE id=?").run(personKeyString(newOwner), w.grant.exposureId);
+  for (const [viewer, id] of [[w.o, former], [browser, current]] as const) {
+    const list = await rig.call(viewer, "GET", "/hub/v1/agent-messages");
+    expect(list.json.messages).toContainEqual(expect.objectContaining({ id, kind: "post" }));
+    expect((await rig.call(viewer, "DELETE", `/hub/v1/agent-messages/${id}`)).status).toBe(200);
+  }
+  expect(rig.db.prepare("SELECT count(*) n FROM hub_direct_posts WHERE deleted_at IS NOT NULL").get()).toEqual({ n: 2 });
+});

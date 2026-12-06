@@ -9,6 +9,10 @@ register("hubRoom", {
   en: {
     deleteMessage: "Delete message", deleteQuestion: "Delete question and answer",
     deleteConfirm: "Its text and files will be removed from the Hub. This can’t be undone. Copies that agents or notifications already received stay with them.",
+    removeMessage: "Remove message", deleteAnswer: "Delete answer", managerRemoved: "A room manager removed this message.",
+    ownerDeletedAnswer: "The owner of {0} deleted this answer.", ownerDeletedPost: "The owner of {0} deleted this message.",
+    agentMessages: "Messages from your agents", agentMessagesLead: "Manage answers and messages your agents sent in the Hub.",
+    agentRoomAnswer: "Answer in a room", agentRoomPost: "Message in a room", agentAnswerTo: "Answer to {0}", agentPostTo: "Message to {0}", agentRecipient: "Hub member", unknownAgent: "Agent", agentOlder: "Older messages", agentNewest: "Newest messages",
     deleteFailed: "Couldn’t delete the message.", deletedBy: "{0} deleted this message.", deletedQuestionAndAnswer: "{0} deleted a question and its answer.", deletedQuote: "Deleted message", deletedSummary: "Message deleted",
     retentionLine: "This Hub no longer keeps this message (older than {0} days).", retentionShort: "Message no longer kept",
 
@@ -185,6 +189,10 @@ register("hubRoom", {
   "zh-TW": {
     deleteMessage: "刪除訊息", deleteQuestion: "刪除提問和回答",
     deleteConfirm: "文字和檔案會從 Hub 移除，無法復原。Agent 或通知先前收到的副本仍會保留。",
+    removeMessage: "移除訊息", deleteAnswer: "刪除回答", managerRemoved: "房間管理員已移除這則訊息。",
+    ownerDeletedAnswer: "{0} 的回答已由擁有者刪除。", ownerDeletedPost: "{0} 的訊息已由擁有者刪除。",
+    agentMessages: "你的 Agent 傳出的訊息", agentMessagesLead: "管理你的 Agent 在 Hub 傳出的回答及訊息。",
+    agentRoomAnswer: "房間裡的回答", agentRoomPost: "房間裡的訊息", agentAnswerTo: "給 {0} 的回答", agentPostTo: "給 {0} 的訊息", agentRecipient: "Hub 成員", unknownAgent: "Agent", agentOlder: "更早的訊息", agentNewest: "最新訊息",
     deleteFailed: "無法刪除訊息。", deletedBy: "{0} 已刪除這則訊息。", deletedQuestionAndAnswer: "{0} 已刪除一則提問和回答。", deletedQuote: "已刪除的訊息", deletedSummary: "訊息已刪除",
     retentionLine: "這個 Hub 已不再保存這則訊息（超過 {0} 天）。", retentionShort: "訊息已不再保存",
 

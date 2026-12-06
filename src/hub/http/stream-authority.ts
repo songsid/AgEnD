@@ -156,7 +156,7 @@ const authorityTables: readonly AuthorityTable[] = [
     ignored: ["created_at"], insert: false,
     // The initial seal re-encrypts the same payload in its creation transaction, before it can be queued.
     compare: column => column === "ref" ? different(column) : `(OLD.record_id IS NOT NULL AND ${different(column)})` },
-  { table: "hub_room_posts", scope: "room", key: "room_id", watched: ["id", "room_id", "sequence", "content_ref", "answer_to", "reply_to", "deleted_at"],
+  { table: "hub_room_posts", scope: "room", key: "room_id", watched: ["id", "room_id", "sequence", "content_ref", "answer_to", "reply_to", "deleted_at", "deleted_by"],
     ignored: ["author_kind", "author_id", "author_subject", "author_name", "digest", "mentions",
       "idempotency_key", "created_at", "delivery_id", "stage"], insert: false },
 ];
