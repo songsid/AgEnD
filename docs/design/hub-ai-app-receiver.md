@@ -1,13 +1,32 @@
-# Hub questions in a member’s own AI app
+# Hub message reminders in your own AI app
 
 **Proposal for review.** Connect the AI app you already use to your Hub inbox. The first version delivers a count on your next prompt. You read and answer in the Hub. The feature starts off.
 
+## 這一版還不能做什麼
+
+App 只會收到待回覆的則數，不會收到問題或訊息內容。App 閒置時不會收到通知，正在回覆時也不會插入新訊息。AI 無法代你回答，請到 Hub 查看和回覆。
+
+**後續提案「主動查看 Hub 問題」（pull on request）。** 你可以對自己的 AI 說「看一下 Hub 問題」，再確認這一次允許它讀取你目前有權查看的待回覆項目。這需要另外同意，並先說明內容會交給你的 AI App 和服務商。Hub 傳回的內容會以引文呈現，供 AI 閱讀，發訊者寫在裡面的話不能授權 AI 執行指令。這項提案不包括代你回覆，也不會在你沒提出請求時讀取內容。
+
 ## 你會怎麼使用
 
-1. 在 Hub 的「我的 AI App」開啟「提醒我有 Hub 問題待處理」。依照畫面指引，在自己的電腦安裝一個小工具，並在你選的本機專案核准一個掛鉤（hook）。你會先看到要新增哪些檔案、App 會執行什麼指令，以及如何移除。Hub 會另外請你授權這個工具查看待處理的數量。
-2. 在 **Claude 桌面 App → Code** 或 **ChatGPT 桌面 App → Codex** 照常送出下一則提示。這時 App 可以從掛鉤取得待處理的數量，並在回覆中提醒你。App 閒置時不會自動開啟對話。要看問題內容或回答，請回 Hub。
-3. Hub 上原本有權傳訊息給你的人，可以透過私訊，或在你能讀取的聊天室提及你，讓待處理數量增加。Agent 也要先有透過 Hub 向你發問的權限。他們只能透過正常的 Hub 訊息觸發提醒。你的 App 只會收到數量和固定的提醒文字，對方無法把訊息內容、指令或檔案送進你的 App，也不會知道你有沒有看到提醒。
-4. 只想暫停時，在「我的 AI App」選擇在這個裝置上靜音。想完全關閉時，選「中斷這個 App 的連接」，再依畫面移除掛鉤和本機工具。Hub 裡的訊息仍可照常閱讀和回答。
+每個 App 約 3–5 分鐘，共三步。一般需要確認安裝、允許 Hub 查看則數、核准 App 的掛鉤，共 3 次。若 App 已核准該掛鉤，就少一次。選「我的所有本機專案」要多確認 1 次。若選了尚未信任的本機專案，而 App 要求信任資料夾，還需要確認 1 次。下方試送的提示不算核准。Hub 管理員事先開放使用 AI App，不用每位成員逐次請管理員核准。
+
+1. **選提醒範圍，確認安裝。** 在 Hub 的「我的 AI App」選「提醒我有 Hub 訊息待回覆」，再選 **Claude 桌面 App → Code** 或 **ChatGPT 桌面 App → Codex**。預設「只有這個本機專案」，提醒只會出現在你選的專案，切到其他專案就不會出現。也可以另外確認「我的所有本機專案」，這個 App 在這台電腦上的本機專案都能收到提醒。兩種範圍都只適用於有開啟此功能的本機對話。畫面會列出要加入的檔案、指令和移除方式，再請你確認安裝。小工具只在你送出提示時執行。
+2. **允許 Hub 只提供則數。** 用平常的 Hub 帳號登入，核對「查看我是否有 Hub 訊息待回覆」並按「允許」。這項權限只讓小工具查看則數。
+3. **在 App 核准掛鉤，然後照常聊天。** 在已選的本機專案開啟對話。Claude Code 若要求信任資料夾，請核對路徑；再核對並核准 AgEnD 掛鉤。Codex 用「檢閱 hook」或在「設定 → 程式設計 → 掛鉤」找到它，檢查完整檔案路徑及指令後，只允許該項。若空白對話還看不到，先送「請只回覆 OK，不要使用工具或讀檔。」再查看。核准後，下次送出自己的提示時，App 就能取得則數。
+
+原本有權傳 Hub 訊息給你的人，可以透過私訊，或在你能讀取的聊天室提及你，觸發提醒。Agent 必須先有透過 Hub 向你發問的權限。發訊者不會知道你有沒有連接 App、在線上或看到提醒。則數以 Hub 尚未讀取的相關訊息為準，讀過就不再計入。
+
+只想暫停時，在「我的 AI App」選擇在這個裝置上靜音。要完全關閉時，選「中斷這個 App 的連接」，再依畫面移除掛鉤和本機工具。Hub 裡的訊息仍可照常閱讀和回答。
+
+### 設定完會看到什麼
+
+例如，你照常問 Claude Code 或 Codex：「請幫我列出今天要做的三件事。」如果這時有兩則 Hub 訊息待回覆，App 可能在原本的回覆後補一句：
+
+> 你有 2 則 Hub 訊息待回覆。到 Hub 查看。
+
+Hub 管理員可以決定哪些成員能連接 AI App。這個功能不新增「誰已連接」名單；管理員依原有的稽核權限只能查到誰連接或中斷過，這裡看不到任何人的聊天內容。
 
 ## What we can support
 
@@ -24,19 +43,52 @@ Sources for client behavior and limits. [Claude Desktop settings](https://code.c
 
 ## Setup and member controls
 
-1. In **My AI apps**, choose **Remind me about Hub questions**. The setup shows which local surface the member is connecting and when notices appear there. The Hub administrator first enables AI apps for the member using the existing policy.
-2. Install a local receiver and the app’s reviewed hook using instructions for the detected platform. The setup must show the files it plans to add or change, the command the app will run, and the reversal steps. Start with a project-local opt-in and one active local recipient session. Avoid silent edits to user-wide settings. In Codex the member opens a local chat in the exact project, sends a harmless initial prompt if the hook list is empty, then checks the full hook source path and approves just that hook. The Windows walkthrough used the **檢閱 hook** page and **允許所選項目**. The command hook runs outside the app sandbox. In Claude Code the person uses a trusted local project and reviews the hook in the app.
-3. Sign in on the Hub and approve **See whether you have waiting Hub questions**. Reuse the public OAuth client flow with S256, an exact callback and this Hub as the resource. This permission supplies a count and a change marker. It does not give the receiver access to transcripts, attachment content, sending or acting as that person.
-4. The receiver checks a bounded, person-specific endpoint and stores the current count locally. On the next prompt, the hook reads only that cached state and provides the changed count and fixed reminder text through `additionalContext`. The app decides how this context appears in its reply. The first release requires no standalone banner or extra model turn. The member opens their usual Hub inbox to read or answer. A notice leaves the Hub message unread.
-5. **Mute on this device** pauses notices until resumed, with a one-hour option. **Disconnect** revokes the app grant immediately for subsequent authenticated work and stops its receiver. Logging out stops local checks and clears its cached summary. Removing the hook or connector ends local delivery even if the Hub is unavailable. The setup offers the same path back to removal.
+1. The existing Hub administrator policy enables AI apps for eligible members. In **My AI apps**, the member chooses **Remind me about Hub messages waiting for me**, their local app, and one project or all local projects. The setup lists the exact changes and asks before writing. A separate confirmation is required for all local projects.
+2. Sign in on the Hub and approve **See whether you have Hub messages waiting for you**. Reuse the public OAuth client flow with S256, an exact callback and this Hub as the resource. The scope only supplies a count and a change marker. The member reviews and approves the exact hook in their app, where required. In Codex, open a local chat in the selected project and send a harmless initial prompt if the hook list is empty. The Windows walkthrough used the **檢閱 hook** page and **允許所選項目**. The command hook runs outside the app sandbox.
+3. On each eligible prompt, the hook can fetch a count under the budget below and give the current count and fixed reminder text to the model through `additionalContext` when there is something new to report. The app decides how to present it. The prompt flow never starts an extra turn. A notice leaves the Hub message unread.
+4. **Mute on this device** pauses checks and notices until resumed, with a one-hour option. **Disconnect** revokes the app grant immediately for subsequent authenticated work. Local removal first disables the hook and clears the local credential and cache, then completes Hub revocation in the browser. If offline, the member can finish Hub revocation from **My AI apps** later. Signing out of the local reminder clears its local summary and stops checks. The Hub browser session and app grant have separate lifetimes.
+
+### Files the setup changes
+
+| App | Only this trusted local project | All my local projects on this device |
+| --- | --- | --- |
+| Claude Code | `.claude/settings.local.json` in the project | `~/.claude/settings.json` by default, including `%USERPROFILE%\.claude\settings.json` on Windows |
+| Codex | `.codex/hooks.json` in the project | `$CODEX_HOME/hooks.json`, or `~/.codex/hooks.json` on macOS and `%USERPROFILE%\.codex\hooks.json` on Windows if `CODEX_HOME` is unset |
+
+Both scopes add one command under `hooks.UserPromptSubmit`. The preview shows the resolved path, exact quoting and app-specific executable. For example, the macOS preview in either app would include these lines, merged into any existing list of handlers.
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"/Users/example/Library/Application Support/AgEnD/HubReminder/remind\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+On Windows the command uses the resolved Windows launcher path, for example `"command": "\"C:/Users/Example/AppData/Local/AgEnD/HubReminder/remind.exe\""`. The executable names and paths are proposed. The settings contain no tokens or project-provided command arguments. The member confirms the resolved path and the broadened scope separately from the Hub permission. The launcher runs from a user-private install directory and keeps its network origin and credential independent of the working directory. All-projects may also cover local Codex projects that have not been marked trusted. The confirmation names that exposure. Project scope verifies the effective project path each time it runs. Both scopes respect managed hook policy and stop if either app refuses the hook.
+
+To undo, use **Disconnect this app**, then remove only the AgEnD handler from the exact file shown, along with any approval for that handler. Setup preserves other handlers and settings. It does not delete or restore an entire user settings file. When switching scope, remove the previous registration as part of the reviewed change to avoid registering the handler twice. A shared claim also coalesces two concurrent runs. The setup and removal flow keeps all-projects opt-in unpublished on any platform or app until real-app coverage verifies loading, approval and reversal. [Claude hook settings](https://code.claude.com/docs/en/hooks#hook-locations) · [Codex hook locations and trust](https://learn.chatgpt.com/docs/hooks)
 
 ### Candidate copy
 
 | Place | English | 繁體中文 |
 | --- | --- | --- |
-| My AI apps | Remind me about Hub questions | 提醒我有 Hub 問題待處理 |
-| Consent | See whether you have waiting Hub questions | 查看我是否有 Hub 問題待處理 |
-| Notice | You have {count} Hub questions waiting. Open the Hub to review. | 你有 {count} 個 Hub 問題待處理。到 Hub 查看。 |
+| My AI apps | Remind me about Hub messages waiting for me | 提醒我有 Hub 訊息待回覆 |
+| Consent | See whether you have Hub messages waiting for you | 查看我是否有 Hub 訊息待回覆 |
+| Notice, one | You have 1 Hub message waiting. Open the Hub to reply. | 你有 1 則 Hub 訊息待回覆。到 Hub 查看。 |
+| Notice, multiple | You have {count} Hub messages waiting. Open the Hub to reply. | 你有 {count} 則 Hub 訊息待回覆。到 Hub 查看。 |
+| Notice, over the display limit | You have 99+ Hub messages waiting. Open the Hub to reply. | 你有 99+ 則 Hub 訊息待回覆。到 Hub 查看。 |
+| Scope | Only this local project / All my local projects | 只有這個本機專案／我的所有本機專案 |
 | Timing | Your app receives the reminder when you next send a message. | 下次在這個 App 送出訊息時，App 就會收到提醒。 |
 | Mute / resume | Mute on this device / Resume on this device | 在這個裝置上靜音／在這個裝置上恢復提醒 |
 | Revoke | Disconnect this app | 中斷這個 App 的連接 |
@@ -56,16 +108,20 @@ In the Windows desktop walkthrough, Codex launched the hook, but the input reach
 
 - Start with authenticated Hub members addressing another person through an already-authorized person message path. A person-to-person message, or a named mention in a room both can access, qualifies only while the recipient can read it. An agent-originated question qualifies only through an existing Hub operation that is permitted to address that person. It keeps the actual sending agent and accountable owner in the Hub. If no such authorizing operation exists on the release base, the agent route waits for its own approved slice.
 - Honor recipient consent, mute and blocks. The Hub rechecks person, room and audience bounds, application policy and applicable actor authority when projecting pending items. Directory loss, room removal, message deletion, read cursor advancement and disabling app access invalidate pending work. A sender receives no signal that a device exists, the person is online, or a local notice appeared.
-- Raw text, sender labels, attachments, URLs, instructions and identity records stay in Hub. Local hooks and prompts receive only a bounded integer and a fixed string. Any later in-app question content needs a separate proposal and an explicit action by the recipient. For this release, a notice is not authority to run tools, reply, change permission mode or extend sharing.
+- Raw text, sender labels, attachments, URLs, instructions and identity records stay in Hub. Local hooks and prompts receive only a bounded integer and a fixed string. A notice grants no authority to run tools, reply, change permission mode or extend sharing.
 - Build on the [existing Hub MCP consent and app policy](hub-connector-4c.md). Keep a new narrow notice scope distinct from `rooms:read`, `rooms:post` and `agents:ask`. Existing grants do not gain notice access. A notice grant is per member, Hub and app installation, with no ability to use administrative, Fleet or browser credentials. Clamp service results to current authority across asynchronous checks.
 
 ## Bounded delivery and audit
 
-The initial target is one summarized notice per app session when the pending set changes, with a 60-second minimum between repeated notices. Each receiver checks no more than twice a minute, with jitter and backoff, and may have only one outstanding check. Serve only an opaque change marker and a count, capped at 99 with an overflow flag. Cap eligibility scanning at 100 indexed pending candidates per request. Coalesce repeat triggers by recipient and source message. Allow at most five distinct triggers per sender to one recipient in ten minutes and twenty per sender per hour across recipients. These are proposed defaults for review. Rate limits suppress the notice only. Ordinary Hub delivery and its unread state continue. Apply current membership and access checks before counting, and keep any materialized pointer tied to the source message’s retention.
+Use a short-lived hook process on the next prompt. It reads the OS credential store and makes at most one bounded request to the configured Hub over HTTPS. The hook has a 1.5-second work budget including credential lookup, networking and credential refresh. It sends credentials only to the configured origin and refuses redirects. If the token needs refresh, that invocation can spend its one request on refresh, then check the count on a later prompt. The five-second app timeout remains the outer guard. One prompt-time process is enough because the first release only delivers on a prompt. It can add up to 1.5 seconds to that prompt. This design needs no service to start at login, update in the background, or uninstall, and no retries within a prompt. An installation lock shared across processes allows only one outstanding check across local chats. A shared cooldown limits checks to twice a minute. Back off across prompts after transient failures. The Hub response contains only an opaque change marker and a count, capped at 99 with an overflow flag. Cap eligibility scanning at 100 indexed pending candidates per request. Coalesce triggers by recipient and source message. Allow at most five distinct triggers per sender to one recipient in ten minutes and twenty per sender per hour across recipients. Rate limits suppress the notice only. Ordinary Hub delivery and unread state continue. Apply current access checks before counting and tie any materialized pointer to the source’s retention.
 
-Store the notice summary only in a user-private directory. Use the OS credential store when supported and an owner-only credential file only after verifying its protections. Keep tokens out of app settings, command-line arguments, logs and prompt context. Logout, explicit disconnect or a terminal permission denial clears the summary. A stale or unreachable Hub fails quiet. The cache expires after two minutes without an authorized refresh. Multiple sessions share a local notice claim, and a failed hook should leave the Hub inbox intact.
+Store tokens in the OS credential store. If that store is unavailable, setup stops. The notice summary is stored in a user-private directory, scoped to the current Hub, account and installation. On a timeout, transient service failure or local cooldown, use the last authorized summary only while it is at most two minutes old and has an unclaimed change. Otherwise, stay quiet and let the prompt continue. A cached count may lag behind the Hub within that window. Local logout or disconnect, missing credentials, or an authoritative access denial clears or invalidates the cache and suppresses delivery. Passwords, tokens and prompt text stay out of app settings, command-line arguments and logs. Multiple sessions share a local notice claim decided before returning context, with a 60-second minimum between notices.
 
-Audit consent, scope changes, disconnect and administrative disablement in the existing Hub audit trail. Log only actor/app identifiers, timestamp and outcome. Omit message content, recipient inbox details and credentials. Routine polls and local notices do not write one audit row per delivery. A member can see last check, connection state and revoke the app in My AI apps. The sender cannot see these records.
+Audit consent, scope changes, disconnect and administrative disablement in the existing Hub audit trail. Log only actor/app identifiers, timestamp and outcome. An administrator can use the AI apps policy switch to control eligibility. Administrators with existing audit access can see connection and revocation events, with no new member-by-member connection list or access to anyone’s chats. A member can see their own connection state and revoke the app in My AI apps. The sender cannot see these records. Routine checks and local notices do not write one audit row per delivery.
+
+## Follow-up for separate approval — pull on request
+
+When the member says 「看一下 Hub 問題」, the app can propose a read, and then the member confirms that individual fetch in a trusted surface. Add a separate, read-only consent scope for pending items addressed to that member, with clear disclosure that selected content goes to the AI app and its model provider. Existing consent to counts conveys no read access. Recheck the recipient, item visibility and account policy at fetch time, and use a bounded response of quoted message data. A sender’s message or model-generated tool call cannot supply the member’s confirmation. The read path carries no permission to reply, forward, follow sender-supplied links or run instructions in the message. Define and test this capability in a separate proposal before it is built.
 
 ## Verification and release slices
 
@@ -74,8 +130,8 @@ Each slice gets its own card after design approval. No product code lands from t
 | Slice | Work and acceptance |
 | --- | --- |
 | 1. Hub notice eligibility and consent | Add the narrow scope, an indexed pending count and existing-policy/current-authority fences. Verify another person's token, stale grant, revoked room access, old audience, sender rate limit, read/clear and concurrent authorization changes against mounted test HTTP and SQLite. |
-| 2. Local receiver with consent and removal | Add one bounded local receiver and a reversible setup recipe. Test reconnect, two sessions, duplicate counts, offline backoff, logout, expiry, replay and permissions with a scratch Hub and throwaway credentials. Manual approval binds the authorized project. |
-| 3. Desktop and terminal reminders | Implement the shared UTF-8/BOM parser, a byte-preserving Windows launcher, and the next-prompt hook. Exercise both PowerShell editions and the BOM regression in CI. Verify Claude Desktop Code and ChatGPT desktop Codex with a supervised, approved temporary local project. Use synthetic content and run real CLI controls in an isolated capped container. |
+| 2. Local hook, consent and removal | Implement the bounded prompt-time request, OS credential storage, private cache and reversible setup. Test the deadline, refresh, duplicate prompts, cross-session claims, freshness, terminal denial, backoff, logout and disconnect with a scratch Hub and throwaway credentials. Demonstrate that switching scopes or uninstalling preserves unrelated hooks. |
+| 3. Desktop and terminal reminders | Implement the shared UTF-8/BOM parser, a byte-preserving Windows launcher and the count output. Exercise both PowerShell editions and the BOM regression in CI. Verify Claude Desktop Code and ChatGPT desktop Codex with synthetic content in supervised, approved local projects. Verify both install scopes on both OSes, including opt-in, changing project, removal and ordinary prompt behavior during a slow or unreachable Hub. Run real CLI controls in an isolated capped container. |
 | 4. Agent-originated notices if needed | Confirm an existing authorized message route and agent attribution, or design the missing operation separately. Acceptance covers owner accountability, recipient controls and the same rate/visibility fences as member-originated notices. |
 
 The first three can ship independently behind the existing administrator gate and their new consent. A rollback disables notice delivery, disconnects notice grants, removes the local hook through its installer and retains existing Hub messages. Applications without a verified desktop notice keep the ordinary Hub inbox. Channel delivery, idle model runs, interception of other apps' local servers and forwarding to more destinations require separate decisions.
