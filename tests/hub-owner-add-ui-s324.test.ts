@@ -80,9 +80,9 @@ describe("the pending change's sentences", () => {
   const x = (days: number) => ({ kind: "extend", days });
   it("one Allow line per duration, naming how many of each kind; then the extends (en and zh-TW)", () => {
     expect(owner.pendingLines([g("person", 7), g("person", 7), g("team", 7), g("group", 30), x(7)], "Atlas")).toEqual([
-      "Allow 2 people and 1 team to ask \"Atlas\" for 7 days", "Allow 1 AD group to ask \"Atlas\" for 30 days", "Extend 1 entry's access"]);
+      "Allow 2\u00a0people and 1\u00a0team to ask \"Atlas\" for 7\u00a0days", "Allow 1\u00a0AD group to ask \"Atlas\" for 30\u00a0days", "Extend 1\u00a0entry's access"]);
     expect(owner.pendingLines([g("person", 1), g("team", 1), g("group", 1), x(1), x(30)], "Atlas")).toEqual([
-      "Allow 1 person, 1 team and 1 AD group to ask \"Atlas\" for 1 day", "Extend 2 entries' access"]);
+      "Allow 1\u00a0person, 1\u00a0team and 1\u00a0AD group to ask \"Atlas\" for 1\u00a0day", "Extend 2\u00a0entries' access"]);
     i18n.setLang("zh-TW", { store: false });
     expect(owner.pendingLines([g("person", 7), g("person", 7), g("team", 7), g("group", 90), x(7)], "Atlas")).toEqual([
       "允許 2\u00a0位人員、1\u00a0個團隊向「Atlas」提問，為期 7\u00a0天", "允許 1\u00a0個 AD 群組向「Atlas」提問，為期 90\u00a0天", "延長 1\u00a0項提問權限"]);
@@ -152,18 +152,18 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     fire(button("Allow someone to ask…"), "click"); await settle(5);
     expect([...detail().querySelectorAll(".shared-agent-kinds button")].map((b: any) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual([["People", "true"], ["Teams", "false"], ["AD groups", "false"]]);
     expect([...detail().querySelectorAll(".shared-agent-add-form .shared-agent-days button")].map((b: any) => [b.textContent, b.getAttribute("aria-pressed")]))
-      .toEqual([["1 day", "false"], ["7 days", "true"], ["30 days", "false"], ["90 days", "false"]]);
+      .toEqual([["1\u00a0day", "false"], ["7\u00a0days", "true"], ["30\u00a0days", "false"], ["90\u00a0days", "false"]]);
     await search(null, "lin");
     expect(o.ownerSearch).toHaveBeenLastCalledWith(E1, { exposureId: E1, exposureRevision: 3, kind: "person", q: "lin" });
     expect(detail().querySelector(".shared-agent-results").textContent).toContain("linus");
     fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
     expect(detail().querySelector(".shared-agent-results .shared-agent-add").textContent).toBe("Added");
     await search("Teams", "plat");
-    expect(detail().querySelector(".shared-agent-results").textContent).toContain("4 people");
-    fire(button("30 days", detail().querySelector(".shared-agent-add-form")), "click"); await settle(3);
+    expect(detail().querySelector(".shared-agent-results").textContent).toContain("4\u00a0people");
+    fire(button("30\u00a0days", detail().querySelector(".shared-agent-add-form")), "click"); await settle(3);
     fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
-    expect([...detail().querySelectorAll(".shared-agent-picked li")].map((li: any) => li.textContent.replace("×", "").trim())).toEqual(["Linus7 days", "Platform30 days"]);
-    expect(lines(detail())).toEqual(["Allow 1 person to ask \"Atlas\" for 7 days", "Allow 1 team to ask \"Atlas\" for 30 days"]);
+    expect([...detail().querySelectorAll(".shared-agent-picked li")].map((li: any) => li.textContent.replace("×", "").trim())).toEqual(["Linus7\u00a0days", "Platform30\u00a0days"]);
+    expect(lines(detail())).toEqual(["Allow 1\u00a0person to ask \"Atlas\" for 7\u00a0days", "Allow 1\u00a0team to ask \"Atlas\" for 30\u00a0days"]);
     fire(button("Apply"), "click");
     await until(() => !detail().querySelector(".shared-agent-pending"));
     expect(o.ownerApply).toHaveBeenCalledTimes(1);
@@ -173,7 +173,7 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
       { kind: "grant", input: { exposureId: E1, exposureRevision: 3, subject: { kind: "person", person: P2 }, days: 7, login: "linus" } },
       { kind: "grant", input: { exposureId: E1, exposureRevision: 3, subject: { kind: "team", teamId: T1 }, days: 30 }, label: "Platform" }]);
     // The held change says what it is, on the confirm card and in General (Lumen #4894).
-    expect(opts.label).toBe(`Hub: who may ask "Atlas" (2 changes)`);
+    expect(opts.label).toBe(`Hub: who may ask "Atlas" (2\u00a0changes)`);
     expect(o.ownerGrantPreview).not.toHaveBeenCalled();
     // The Hub's list read again, and the owner view (the row's count) with it.
     expect(o.ownerDetail).toHaveBeenCalledTimes(2);
@@ -199,7 +199,7 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     expect(detail().querySelector(".shared-agent-add-form").textContent).toContain("Showing the first 20.");
     const nested = detail().querySelector(".shared-agent-nested input"); nested.checked = true; fire(nested, "change"); await settle(3);
     fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
-    expect(lines(detail())).toEqual(["Allow 1 person and 1 AD group to ask \"Atlas\" for 7 days"]);
+    expect(lines(detail())).toEqual(["Allow 1\u00a0person and 1\u00a0AD group to ask \"Atlas\" for 7\u00a0days"]);
     fire(button("Apply"), "click");
     await until(() => o.ownerApply.mock.calls.length);
     const group = { kind: "group", group: { realm: "corp", objectId: GR }, dn: "CN=Release managers,OU=Groups,DC=corp", includeNested: true };
@@ -231,15 +231,15 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     expect(group.querySelector(".shared-agent-admin-only").textContent).toBe("Only a Hub administrator can extend an AD group's access. You can remove it.");
     fire(linus.querySelector(".shared-agent-extend-toggle"), "click"); await settle(5);
     expect([...linus.querySelectorAll(".shared-agent-extend .seg-item")].map((b: any) => b.disabled)).toEqual([true, true, true, true]);
-    expect(linus.querySelector(".shared-agent-extend .note").textContent).toBe("This already ends more than 90 days from now, so it can't be extended.");
+    expect(linus.querySelector(".shared-agent-extend .note").textContent).toBe("This already ends more than 90\u00a0days from now, so it can't be extended.");
     expect(linus.querySelector(".shared-agent-extend .shared-agent-add")).toBeNull();
     fire(ada.querySelector(".shared-agent-extend-toggle"), "click"); await settle(5);
     expect(ada.querySelector(".shared-agent-extend-toggle").getAttribute("aria-label")).toBe("Extend Ada Lovelace's access");
     expect([...ada.querySelectorAll(".shared-agent-extend .seg-item")].map((b: any) => [b.textContent, b.disabled, b.getAttribute("aria-pressed")]))
-      .toEqual([["1 day", true, "false"], ["7 days", true, "false"], ["30 days", false, "true"], ["90 days", false, "false"]]);
+      .toEqual([["1\u00a0day", true, "false"], ["7\u00a0days", true, "false"], ["30\u00a0days", false, "true"], ["90\u00a0days", false, "false"]]);
     expect(ada.querySelector(".shared-agent-extend .note").textContent).toMatch(/^Their chat stays open, and their access will end on \S.+\.$/);
     fire(button("Add", ada.querySelector(".shared-agent-extend")), "click"); await settle(5);
-    expect(lines(detail())).toEqual(["Extend 1 entry's access"]);
+    expect(lines(detail())).toEqual(["Extend 1\u00a0entry's access"]);
     expect(detail().querySelector(".shared-agent-pending h6").textContent).toBe("Changes to apply");
     fire(button("Apply"), "click");
     await until(() => o.ownerApply.mock.calls.length);
@@ -260,7 +260,7 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     expect(detail().querySelector(".hub-paste-not-found, .hub-paste-none")).not.toBeNull();
     fire(button("Add 1 person"), "click");
     await until(() => detail().querySelector(".shared-agent-pending"));
-    expect(lines(detail())).toEqual(["Allow 1 person to ask \"Atlas\" for 7 days"]);
+    expect(lines(detail())).toEqual(["Allow 1\u00a0person to ask \"Atlas\" for 7\u00a0days"]);
     expect([...detail().querySelectorAll(".shared-agent-picked .shared-agent-name")].map((n: any) => n.textContent)).toEqual(["Ada Lovelace"]);
   });
 
@@ -332,7 +332,7 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     fire(button("Done"), "click"); await settle(5);
     expect(detail().querySelector(".shared-agent-add-form")).toBeNull();
     expect(button("Allow someone to ask…")).toBeDefined();
-    expect(lines(detail())).toEqual(["Allow 1 AD group to ask \"Atlas\" for 7 days"]);
+    expect(lines(detail())).toEqual(["Allow 1\u00a0AD group to ask \"Atlas\" for 7\u00a0days"]);
   });
 
   it("the pending change outlives the open row while the page is open (Lumen #4894 F)", async () => {
@@ -346,7 +346,7 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     expect(atlas().querySelector(".shared-agent-detail")).toBeNull();
     fire(atlas().querySelector(".shared-agent-toggle"), "click");
     await until(() => atlas().querySelector(".shared-agent-pending"));
-    expect(lines(atlas())).toEqual(["Allow 1 person to ask \"Atlas\" for 7 days"]);
+    expect(lines(atlas())).toEqual(["Allow 1\u00a0person to ask \"Atlas\" for 7\u00a0days"]);
   });
 
   it("a read the Hub didn't answer: the info block heads the row, and Allow, Extend and Apply are off (Lumen #4894 G)", async () => {
@@ -513,7 +513,7 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     fire(button("Apply"), "click");
     await until(() => o.ownerApply.mock.calls.length === 1);
     fire(atlas().querySelector(".shared-agent-toggle"), "click"); await settle(10);
-    expect(atlas().querySelector(".shared-agent-row-pending").textContent).toBe("1 change waiting to apply");
+    expect(atlas().querySelector(".shared-agent-row-pending").textContent).toBe("1\u00a0change waiting to apply");
     fire(atlas().querySelector(".shared-agent-toggle"), "click");
     await until(() => atlas().querySelector(".shared-agent-confirm-place"));
     expect([...atlas().querySelectorAll("button")].find((b: any) => b.textContent === "Apply").disabled).toBe(true);
@@ -579,7 +579,7 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     await search(null, "lin"); await until(() => detail().querySelector(".shared-agent-results"));
     fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
     expect(detail().querySelectorAll(".shared-agent-picked li")).toHaveLength(50);
-    expect(detail().querySelector(".shared-agent-pending .err").textContent).toBe("One change holds up to 50 entries. Apply these first, then add more.");
+    expect(detail().querySelector(".shared-agent-pending .err").textContent).toBe("One change holds up to 50\u00a0entries. Apply these first, then add more.");
   });
 
   it("a nested group whose answer was lost goes again with the digest it was sent with, never a new preview (Prism #4894)", async () => {
