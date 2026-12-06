@@ -106,11 +106,12 @@ describe("Settings → Hub: Remove, Pause, Resume, the Settings section, the int
     // The real Hub refuses a group's preview while the agent is paused (grant-change-preview.ts).
     ownerGrantPreview: vi.fn(async () => hub.exposure.state === "paused" ? { ok: false, error: "denied" } : { ok: true, value: { digest: "d".repeat(64), gainedCount: 3, lostCount: 0, gained: [], lost: [] } }),
     ownerApply: vi.fn(async (items: any[]) => {
-      if (items.some(i => i.kind === "resume")) hub.exposure = { ...hub.exposure, state: "published", sharingEpoch: hub.exposure.sharingEpoch + 1 };
+      if (items.some(i => i.kind === "resume")) hub.exposure = { ...hub.exposure, state: "published", sharingEpoch: hub.exposure.sharingEpoch + 1, findable: { ...hub.exposure.findable, available: true, revision: hub.exposure.findable.revision + 1 } };
       return { ok: true, partial: false, items: items.map(i => ({ operationId: i.operationId, kind: i.kind, ok: true, value: {} })) };
     }),
     ownerRevoke: vi.fn(async (_e: string, id: string) => { hub.grants = hub.grants.filter(g => g.id !== id); return ok(); }),
-    ownerPause: vi.fn(async () => { hub.exposure = { ...hub.exposure, state: "paused", sharingEpoch: hub.exposure.sharingEpoch + 1 }; return ok(); }),
+    // As the Hub projects it: paused, findable isn't offered (its stored value stays).
+    ownerPause: vi.fn(async () => { hub.exposure = { ...hub.exposure, state: "paused", sharingEpoch: hub.exposure.sharingEpoch + 1, findable: { ...hub.exposure.findable, available: false } }; return ok(); }),
     ownerIntro: vi.fn(async (_e: string, _r: number, text: string) => { hub.intro = { text, by: "owner" }; return ok(); }),
     ownerQuota: vi.fn(async (_e: string, _r: number, visible: boolean) => { hub.exposure = { ...hub.exposure, quotaVisible: visible }; return ok(); }),
     ownerFindableOff: vi.fn(async () => { hub.exposure = { ...hub.exposure, findable: { ...hub.exposure.findable, on: false, revision: hub.exposure.findable.revision + 1 } }; return ok(); }),
@@ -398,6 +399,43 @@ describe("Settings → Hub: Remove, Pause, Resume, the Settings section, the int
     await until(() => o.ownerDetail.mock.calls.length > reads); await settle(20);   // the action's read has landed
     release(); await settle(20);
     expect(detail().querySelectorAll(".shared-agent-grant")).toHaveLength(2);
+  });
+
+  it("a findable pick survives a Pause (not offered while paused), waits out the Resume, then applies on the fresh revision (Prism #4899 r2)", async () => {
+    const hub = hubOf(), o = owner(hub);
+    const { atlas, detail, until } = await rig(o);
+    const sw = () => detail().querySelector(".shared-agent-findable input");
+    const lines = () => [...detail().querySelectorAll(".shared-agent-pending-line")].map((p: any) => p.textContent);
+    sw().checked = true; fire(sw(), "change"); await settle(5);
+    fire(atlas().querySelector(".shared-agent-pause"), "click");
+    await until(() => atlas().querySelector(".shared-agent-resume")); await settle(10);
+    expect(lines()).toEqual(["Let people add \"Atlas\" to rooms"]);
+    fire(atlas().querySelector(".shared-agent-resume"), "click");
+    await until(() => lines().length === 2);
+    fire([...detail().querySelectorAll("button")].find((b: any) => b.textContent === "Apply"), "click");
+    await until(() => o.ownerApply.mock.calls.length === 1 && lines().length === 1); await settle(10);
+    expect(o.ownerApply.mock.calls[0]![0].map((i: any) => i.kind)).toEqual(["resume"]);
+    expect(lines()).toEqual(["Let people add \"Atlas\" to rooms"]);
+    fire([...detail().querySelectorAll("button")].find((b: any) => b.textContent === "Apply"), "click");
+    await until(() => o.ownerApply.mock.calls.length === 2);
+    const [{ operationId, ...item }] = o.ownerApply.mock.calls[1]![0];
+    expect(item).toEqual({ kind: "findable", input: { exposureId: E1, exposureRevision: 3, ifRevision: 1 } });
+  });
+
+  it("the last page of grants drops a staged extend whose grant is gone; an earlier page keeps it (Prism #4899 r2)", async () => {
+    const later = grant(G3, { ...PERSON, person: { realm: "corp", objectId: "12121212-9999-4aaa-8bbb-cccccccccccc" }, name: "Lin", login: "lin" });
+    const hub = hubOf({ cursor: "c1", more: [later] }), o = owner(hub);
+    const { atlas, detail, until } = await rig(o);
+    fire(detail().querySelector(".shared-agent-more"), "click"); await until(() => detail().querySelectorAll(".shared-agent-grant").length === 3);
+    const lin = detail().querySelectorAll(".shared-agent-grant")[2];
+    fire(lin.querySelector(".shared-agent-extend-toggle"), "click"); await settle(5);
+    fire([...lin.querySelectorAll(".shared-agent-extend button")].find((b: any) => b.textContent === "Add"), "click"); await settle(5);
+    fire(atlas().querySelector(".shared-agent-toggle"), "click"); await settle(5);
+    hub.more = [];                                                                         // removed elsewhere
+    fire(atlas().querySelector(".shared-agent-toggle"), "click"); await until(() => detail()?.querySelector(".shared-agent-more"));
+    expect(detail().querySelector(".shared-agent-pending-line").textContent).toBe("Extend access for 1\u00a0entry");   // page 1 doesn't settle it
+    fire(detail().querySelector(".shared-agent-more"), "click"); await until(() => !detail().querySelector(".shared-agent-more")); await settle(5);
+    expect(detail().querySelector(".shared-agent-pending")).toBeNull();
   });
 
   it("findable stored on but not offered (paused): shown on, and disabled both ways (Prism #4899)", async () => {

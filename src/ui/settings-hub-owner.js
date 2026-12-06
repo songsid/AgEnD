@@ -191,17 +191,21 @@ function rebased(items, fresh) {
     }
     if (p.kind === "resume") return x.state !== "paused" ? [] : x.revision === p.revision && x.sharingEpoch === p.sharingEpoch ? [p]
       : [{ ...p, revision: x.revision, sharingEpoch: x.sharingEpoch, operationId: operationId() }];
-    if (p.kind === "findable") return x.findable.on || !x.findable.available ? [] : x.revision === p.exposureRevision && x.findable.revision === p.ifRevision ? [p]
+    // Findable on: gone once rooms find it, or where the owner's own opt-out keeps it off; kept as it is through a Pause
+    // (the Hub offers it again once sharing runs, and the read after the Resume rebases it: Prism #4899 r2).
+    if (p.kind === "findable") return x.findable.on ? [] : !x.findable.available ? (x.state === "paused" ? [p] : [])
+      : x.revision === p.exposureRevision && x.findable.revision === p.ifRevision ? [p]
       : [{ ...p, exposureRevision: x.revision, ifRevision: x.findable.revision, operationId: operationId() }];
     return [p];
   });
 }
-/** Prism #4899: the unsent extends a page of grants names take that page's revisions; the rest stay (a page is partial). */
-function rebasedExtends(items, grants) {
-  return items.map(p => {
-    if (p.kind !== "extend" || p.sent) return p;
-    const g = grants.find(y => y.id === p.grantId);
-    return !g || g.revision === p.revision ? p : { ...p, revision: g.revision, operationId: operationId() };
+/** Prism #4899: the unsent extends a page of grants names take that page's revisions. While pages remain, one it doesn't
+ * name stays (it may be on a later page); once `all` is the whole list, one whose grant is gone leaves (r2). */
+function rebasedExtends(items, all, complete) {
+  return items.flatMap(p => {
+    if (p.kind !== "extend" || p.sent) return [p];
+    const g = all.find(y => y.id === p.grantId);
+    return !g ? (complete ? [] : [p]) : g.revision === p.revision ? [p] : [{ ...p, revision: g.revision, operationId: operationId() }];
   });
 }
 // S-325: what an at-once action's refusal says. Changed or gone on the Hub: changedElsewhere. No answer, or the link
@@ -490,7 +494,7 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
       if (r?.ok !== true) { setState(s => ({ ...s, [`${list}MoreError`]: r?.error || "unavailable" })); return; }
       setState(s => list === "grants" ? { ...s, grants: [...s.grants, ...r.value.grants], grantsCursor: r.value.cursor ?? null, grantsMoreError: null }
         : { ...s, rooms: [...s.rooms, ...r.value.rooms], roomsCursor: r.value.cursor ?? null, roomsMoreError: null });
-      if (list === "grants") setEntry(e, v => ({ items: rebasedExtends(v.items, r.value.grants) }));
+      if (list === "grants") setEntry(e, v => ({ items: rebasedExtends(v.items, [...state.grants, ...r.value.grants], !r.value.cursor) }));
     } finally { if (live.current) setMore(null); }
   };
   // A pick joins the pending change (joinItems); what doesn't fit is not added, and the page says so.
