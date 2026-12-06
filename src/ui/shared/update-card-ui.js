@@ -421,16 +421,17 @@ export function pauseOutlook(at, plan) {
   if (!start || !held(start.day, start.min)) return null;
   const hours = Number.isInteger(plan.maxIdleWait) && plan.maxIdleWait >= 1 && plan.maxIdleWait <= 168 ? plan.maxIdleWait : 24;
   const base = at - (at % 60_000);
-  // Minutes are counted from `at` on the wall clock; a minute found free is read again in the zone (Fable #4889: a DST
-  // change inside the window moves the wall clock by an hour), and the walk goes on if that real minute is still held.
-  const free = (k) => {
-    const t = start.min + k;
-    if (held((start.day + Math.floor(t / 1440)) % 7, t % 1440)) return false;
-    const real = zoneWallClock(base + k * 60_000, plan.timeZone);
-    return !real || !held(real.day, real.min);
-  };
+  // Minutes are counted from `at` on the wall clock while the zone keeps one offset over the whole walk (8 days later is
+  // the same wall time: nearly always). Across a DST change (M-4198, Fable #4889: falling back held the start an hour
+  // longer, springing forward showed it an hour late) every real minute is read in the zone instead.
+  const SPAN = 8 * 24 * 60;
+  const later = zoneWallClock(base + SPAN * 60_000, plan.timeZone);
+  const steady = !!later && later.day === (start.day + 8) % 7 && later.min === start.min;
+  const free = steady
+    ? (k) => { const t = start.min + k; return !held((start.day + Math.floor(t / 1440)) % 7, t % 1440); }
+    : (k) => { const real = zoneWallClock(base + k * 60_000, plan.timeZone); return !real || !held(real.day, real.min); };
   for (let k = 1; k < hours * 60; k++) if (free(k)) return { kind: "after", at: base + k * 60_000 };
-  for (let k = hours * 60; k <= 8 * 24 * 60; k++) if (free(k)) return { kind: "ask", hours, ends: base + k * 60_000 };
+  for (let k = hours * 60; k <= SPAN; k++) if (free(k)) return { kind: "ask", hours, ends: base + k * 60_000 };
   return { kind: "ask", hours, ends: null };
 }
 /** Pick a time: tonight, tomorrow morning, or another time in the next 7 days. Resolves to ms epoch or null.

@@ -731,6 +731,31 @@ describe("M-4194: Pick a time says when a time inside a \"Don't update during\" 
     expect(uc.pauseOutlook(at, { pause: [{ days: [0], from: "00:00", to: "02:00" }], maxIdleWait: 24, timeZone: "America/New_York" })).toEqual({ kind: "after", at: Date.UTC(2026, 10, 1, 7, 0) });
   });
 
+  it("springing forward inside the window: the start is the real first free minute, not an hour late (M-4198, Fable #4889)", () => {
+    // New York springs forward on Sun 2027-03-14 at 02:00 EST → 03:00 EDT (07:00 UTC). A 01:00–03:00 window entered at
+    // 01:30 EST (06:30 UTC) lets go at 03:00 EDT (07:00 UTC); counting wall minutes gave 04:00 EDT (08:00 UTC).
+    const ny = { pause: [{ days: [0], from: "01:00", to: "03:00" }], maxIdleWait: 24, timeZone: "America/New_York" };
+    expect(uc.pauseOutlook(Date.UTC(2027, 2, 14, 6, 30), ny)).toEqual({ kind: "after", at: Date.UTC(2027, 2, 14, 7, 0) });
+    // …and the ask-again end across the change: a 6-hour window outlasting a 1-hour wait ends at real 07:00 EDT (11:00 UTC).
+    expect(uc.pauseOutlook(Date.UTC(2027, 2, 14, 6, 30), { ...ny, pause: [{ days: [0], from: "01:00", to: "07:00" }], maxIdleWait: 1 }))
+      .toEqual({ kind: "ask", hours: 1, ends: Date.UTC(2027, 2, 14, 11, 0) });
+  });
+
+  it("a whole week of real minutes across a DST change matches inUpdatePause read in that zone", async () => {
+    const { inUpdatePause } = await import("../src/update-settings.js");
+    const zone = "America/New_York", windows = [{ days: [0], from: "00:00", to: "04:00" }, { days: [6, 0], from: "22:00", to: "01:30" }];
+    // inUpdatePause reads the process's local clock; give it New York's wall clock as a local Date.
+    const local = (ms: number) => { const p = new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date(ms));
+      const g = (t: string) => Number(p.find((x) => x.type === t)!.value); return new Date(g("year"), g("month") - 1, g("day"), g("hour"), g("minute")); };
+    for (const startUtc of [Date.UTC(2027, 2, 13, 20, 0), Date.UTC(2026, 9, 31, 20, 0)]) {                 // the evenings before both changes
+      for (let k = 0; k < 12 * 60; k += 5) {
+        const at = startUtc + k * 60_000, o = uc.pauseOutlook(at, { pause: windows, maxIdleWait: 168, timeZone: zone });
+        expect(o !== null, new Date(at).toISOString()).toBe(inUpdatePause(windows as any, local(at)));
+        if (o && o.kind === "after") { expect(inUpdatePause(windows as any, local(o.at))).toBe(false); expect(inUpdatePause(windows as any, local(o.at - 60_000))).toBe(true); }
+      }
+    }
+  });
+
   it("a window longer than the longest wait for idle asks again; nothing to go by says nothing", () => {
     const at = Date.UTC(2026, 11, 7, 14, 0);                                            // 22:00 in Taipei: 8 hours of window
     const ends = Date.UTC(2026, 11, 7, 22, 0);                                          // 06:00 in Taipei
