@@ -345,13 +345,13 @@ function HubExposures({ client, pairing }) {
     ${rows && rows.length ? html`<ul class="hub-exposure-list">${rows.map((row) => html`<li key=${row.agent} class=${`hub-exposure${row.state === "published" ? " is-shared" : ""}`}>
       <label class="hub-exposure-main">
         <input class="s-ui-toggle" type="checkbox" role="switch" checked=${row.state === "published" && row.reason !== "hub_refused"} aria-label=${hw("share", row.display)}
-          disabled=${busy !== null || !!row.pending || row.state === "frozen" || row.reason === "hub_refused" || (row.state !== "published" && !row.enforceable)}
+          disabled=${busy !== null || !!row.pending || row.reason === "hub_refused" || (row.state !== "published" && !row.enforceable)}
           onChange=${(e) => toggle(row, e.target.checked)} />
         <span class="hub-exposure-name">${row.display}${row.kind==="classic-room"?html` <span class="tag">${hw("classicRoomTag")}</span>`:null}${row.display !== row.agent ? html` <small><code>${row.agent}</code></small>` : null}</span>
       </label>
       <label class="check hub-contact-limit">
         <input type="checkbox" checked=${contactChoices[row.agent] ?? (row.contactLimit !== false)}
-          disabled=${busy !== null || !!row.pending || row.state === "frozen" || row.reason === "hub_refused"}
+          disabled=${busy !== null || !!row.pending || row.reason === "hub_refused"}
           onChange=${e => {
             const on = e.target.checked;
             if (row.state === "published") toggle(row, true, on);
@@ -374,11 +374,16 @@ function HubExposures({ client, pairing }) {
       ${ownerDetail(row) ? html`<div class="shared-agent-row">
         ${ownerRowLine(ownerView.summaries.get(row.exposureId)) ? html`<small class="shared-agent-summary">${ownerRowLine(ownerView.summaries.get(row.exposureId))}</small>` : null}
         <span class="shared-agent-row-end">${open !== row.agent ? html`<${OwnerRowPending} client=${client} exposureId=${row.exposureId} />` : null}
+        ${/* M-4208 (design §3): a share stopped on the Hub comes back with a new revision, which lifts the stop on the Hub
+           (catalog.ts); it widens access again, so it is the ordinary confirmed republish, as Share again is elsewhere. */ ""}
+        ${ownerView.summaries.get(row.exposureId)?.state === "frozen" ? html`<button type="button" class="btn btn-sm shared-agent-share-again" disabled=${busy !== null}
+          aria-label=${ow("shareAgainFor", row.display)} onClick=${() => toggle(row, true)}>${hw("shareAgain")}</button>` : null}
         <${OwnerRowSharing} client=${client} exposureId=${row.exposureId} summary=${ownerView.summaries.get(row.exposureId)} open=${open === row.agent}
           onOpen=${() => setOpen(row.agent)} onChanged=${loadOwner} />
         <button type="button" class="btn btn-sm shared-agent-toggle" aria-expanded=${open === row.agent ? "true" : "false"} aria-controls=${`hub-owner-${row.agent}`}
           aria-label=${ow(open === row.agent ? "hideDetailsFor" : "detailsFor", row.display)} onClick=${() => setOpen(current => current === row.agent ? null : row.agent)}>${ow(open === row.agent ? "hideDetails" : "details")}</button></span>
       </div>
+      ${ownerView.summaries.get(row.exposureId)?.state === "frozen" ? html`<small class="note shared-agent-stopped-note">${ow("stoppedNote")}</small>` : null}
       ${open === row.agent ? html`<div id=${`hub-owner-${row.agent}`}><${HubOwnerDetail} key=${`${row.exposureId}:${row.revision}`} client=${client} exposureId=${row.exposureId}
         canGrantGroups=${ownerView.canGrantGroups === true} groupRealm=${ownerView.groupRealm ?? null} onChanged=${loadOwner} /></div>` : null}` : null}
       ${/* One way to allow someone per row (Lumen #4894): the Hub page link only where this page can't add people itself. */ ""}
