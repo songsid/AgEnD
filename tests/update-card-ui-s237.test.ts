@@ -726,10 +726,14 @@ describe("M-4194: Pick a time says when a time inside a \"Don't update during\" 
 
   it("a window longer than the longest wait for idle asks again; nothing to go by says nothing", () => {
     const at = Date.UTC(2026, 11, 7, 14, 0);                                            // 22:00 in Taipei: 8 hours of window
-    expect(uc.pauseOutlook(at, { pause: NIGHTS, maxIdleWait: 6, timeZone: "Asia/Taipei" })).toEqual({ kind: "ask", hours: 6 });
-    expect(uc.pauseOutlook(at, { pause: NIGHTS, maxIdleWait: 8, timeZone: "Asia/Taipei" })).toEqual({ kind: "ask", hours: 8 });   // ends as the wait runs out
+    const ends = Date.UTC(2026, 11, 7, 22, 0);                                          // 06:00 in Taipei
+    expect(uc.pauseOutlook(at, { pause: NIGHTS, maxIdleWait: 6, timeZone: "Asia/Taipei" })).toEqual({ kind: "ask", hours: 6, ends });
+    expect(uc.pauseOutlook(at, { pause: NIGHTS, maxIdleWait: 8, timeZone: "Asia/Taipei" })).toEqual({ kind: "ask", hours: 8, ends });   // ends as the wait runs out
     expect(uc.pauseOutlook(at, { pause: NIGHTS, maxIdleWait: 9, timeZone: "Asia/Taipei" })).toEqual({ kind: "after", at: Date.UTC(2026, 11, 7, 22, 0) });
-    expect(uc.pauseOutlook(at, { pause: [{ days: [0, 1, 2, 3, 4, 5, 6], from: "00:00", to: "23:59" }], maxIdleWait: 24, timeZone: "Asia/Taipei" })).toEqual({ kind: "ask", hours: 24 });
+    expect(uc.pauseOutlook(at, { pause: [{ days: [0, 1, 2, 3, 4, 5, 6], from: "00:00", to: "23:59" }], maxIdleWait: 24, timeZone: "Asia/Taipei" })).toEqual({ kind: "ask", hours: 24, ends: null });   // never lets go
+    // A weekend-long window outlasting a 24 h wait ends on Monday 00:00 (Taipei): 2026-12-05 Sat 10:00 → 12-07 Mon 00:00.
+    expect(uc.pauseOutlook(Date.UTC(2026, 11, 5, 2, 0), { pause: [{ days: [6, 0], from: "00:00", to: "23:59" }], maxIdleWait: 24, timeZone: "Asia/Taipei" }))
+      .toEqual({ kind: "ask", hours: 24, ends: Date.UTC(2026, 11, 6, 16, 0) });
     expect(uc.pauseOutlook(at, { pause: NIGHTS, maxIdleWait: 24, timeZone: null })).toBeNull();
     expect(uc.pauseOutlook(at, { pause: NIGHTS, maxIdleWait: 24, timeZone: "Not/AZone" })).toBeNull();
     expect(uc.pauseOutlook(at, { pause: [], maxIdleWait: 24, timeZone: "Asia/Taipei" })).toBeNull();
@@ -757,15 +761,29 @@ describe("M-4194: Pick a time says when a time inside a \"Don't update during\" 
   });
 
   it.each([
-    ["en", 6, "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" (6 hours). You'll be asked to choose a time again."],
-    ["zh-TW", 6, "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（6 小時）還長，到時會再請你選擇時間。"],
-    ["en", 1, "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" (1 hour). You'll be asked to choose a time again."],
-    ["zh-TW", 1, "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（1 小時）還長，到時會再請你選擇時間。"],
-  ])("%s: a window that outlasts a %i-hour wait says they'll be asked again", async (language, wait, line) => {
+    ["en", 6, /^That time is in a "Don't update during" window longer than the "Longest wait for idle" \(6 hours\)\. The window ends .*06:00\. You'll be asked to choose a time again\.$/],
+    ["zh-TW", 6, /^這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（6 小時）還長，要到 .*06:00 才結束。到時會再請你選擇時間。$/],
+    ["en", 1, /^That time is in a "Don't update during" window longer than the "Longest wait for idle" \(1 hour\)\. The window ends .*06:00\. You'll be asked to choose a time again\.$/],
+    ["zh-TW", 1, /^這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（1 小時）還長，要到 .*06:00 才結束。到時會再請你選擇時間。$/],
+  ])("%s: a window that outlasts a %i-hour wait says when it ends and that they'll be asked again (Lumen #4889)", async (language, wait, line) => {
     try {
       i18n.setLang(language, { store: false });
       await pickWith({ pause: NIGHTS, maxIdleWait: wait, timeZone: ZONE });
+      expect(paused()).toMatch(line);
+      const when = p.document.querySelector("dialog .uc-pick-paused .uc-when")?.textContent ?? "";   // the end stays on one line
+      expect(when).toMatch(/06:00$/); expect(paused()).toContain(when);
+    } finally { i18n.setLang("en", { store: false }); }
+  });
+
+  it.each([
+    ["en", 6, "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" (6 hours). You'll be asked to choose a time again."],
+    ["zh-TW", 1, "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（1 小時）還長，到時會再請你選擇時間。"],
+  ])("%s: a window that never lets go (every minute held) leaves out the end", async (language, wait, line) => {
+    try {
+      i18n.setLang(language, { store: false });
+      await pickWith({ pause: [{ days: [0, 1, 2, 3, 4, 5, 6], from: "00:00", to: "23:59" }], maxIdleWait: wait, timeZone: ZONE });
       expect(paused()).toBe(line);
+      expect(p.document.querySelector("dialog .uc-pick-paused .uc-when")).toBeNull();
     } finally { i18n.setLang("en", { store: false }); }
   });
 

@@ -29,8 +29,10 @@ register("updatecard", {
     pickTitle: "When should AgEnD update?", pickTonight: "Tonight", pickMorning: "Tomorrow morning", pickOther: "Another time", pickDay: "Day", pickAt: "Time",
     pickHint: "It still waits until your agents are idle at that time. Within the next 7 days.", pickGo: "Schedule", pickBad: "Pick a time in the next 7 days.",
     pickPaused: "That time is in a \"Don't update during\" window, so the update can start at {0} at the earliest.",
-    pickPausedAsk: "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" ({0} hours). You'll be asked to choose a time again.",
-    pickPausedAskOne: "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" (1 hour). You'll be asked to choose a time again.",
+    pickPausedAsk: "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" ({0} hours). The window ends {1}. You'll be asked to choose a time again.",
+    pickPausedAskOne: "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" (1 hour). The window ends {1}. You'll be asked to choose a time again.",
+    pickPausedAskOpen: "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" ({0} hours). You'll be asked to choose a time again.",
+    pickPausedAskOpenOne: "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" (1 hour). You'll be asked to choose a time again.",
     changed: "The update changed while you were looking. Here it is again.", running: "An update is already running.",
     failedAnswer: "That didn't work: {0}",
     loginPathMissing: "Your login shell cannot find AgEnD. On this computer, run {0}.",
@@ -104,8 +106,10 @@ register("updatecard", {
     pickTitle: "要在什麼時候更新？", pickTonight: "今晚", pickMorning: "明天早上", pickOther: "其他時間", pickDay: "日期", pickAt: "時間",
     pickHint: "到了那個時間，仍會等 Agent 閒置才開始。可排定在未來 7 天內。", pickGo: "排定", pickBad: "請選擇未來 7 天內的時間。",
     pickPaused: "這個時間在「這些時段不更新」內，所以最快 {0} 才會開始更新。",
-    pickPausedAsk: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（{0} 小時）還長，到時會再請你選擇時間。",
-    pickPausedAskOne: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（1 小時）還長，到時會再請你選擇時間。",
+    pickPausedAsk: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（{0} 小時）還長，要到 {1} 才結束。到時會再請你選擇時間。",
+    pickPausedAskOne: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（1 小時）還長，要到 {1} 才結束。到時會再請你選擇時間。",
+    pickPausedAskOpen: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（{0} 小時）還長，到時會再請你選擇時間。",
+    pickPausedAskOpenOne: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（1 小時）還長，到時會再請你選擇時間。",
     changed: "這個更新剛剛有變動，以下是最新狀態。", running: "已經有一個更新在進行中。",
     failedAnswer: "沒有成功：{0}",
     loginPathMissing: "登入 shell 找不到 AgEnD。請在這台電腦執行 {0}。",
@@ -394,7 +398,9 @@ const WEEK = 7 * 24 * 60 * 60_000;
  * here in its zone, by update-settings.ts inUpdatePause's rules (`to` exclusive, 23:59 = end of day, a window past midnight
  * also holds the early hours of a listed day, from === to is empty). null: not in a window, or nothing to go by (an older
  * server, an unknown zone). { kind: "after", at }: the first minute out of every window, within the longest wait for idle.
- * { kind: "ask", hours }: the window outlasts that wait, so the card asks again (update-card.ts: the queue's wait runs out).
+ * { kind: "ask", hours, ends }: the window outlasts that wait, so the card asks again (update-card.ts: the queue's wait runs
+ * out); `ends` is when the windows let go (Lumen #4889: so the person can pick right the first time), null when they never do
+ * within a week (every minute held).
  */
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const hhmm = (v) => { const m = HHMM.exec(String(v)); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
@@ -409,6 +415,10 @@ function wallClock(ms, timeZone) {
 }
 /** A sentence with its time kept on one line (a phone wrapped 「12月7 / 日週一 07:00」 mid-date). */
 const atSlot = (text, when) => { const [before, after = ""] = String(text).split("\u0001"); return html`${before}<span class="uc-when">${when}</span>${after}`; };
+/** The ask-again line: with the window's end (kept on one line) when it has one, else the line without it. */
+const askLine = (held) => held.ends === null
+  ? (held.hours === 1 ? tc("pickPausedAskOpenOne") : tc("pickPausedAskOpen", held.hours))
+  : atSlot(held.hours === 1 ? tc("pickPausedAskOne", 1, "\u0001") : tc("pickPausedAsk", held.hours, "\u0001"), fmtTime(held.ends));
 export function pauseOutlook(at, plan) {
   if (!plan || typeof plan.timeZone !== "string" || !plan.timeZone || !Array.isArray(plan.pause) || !plan.pause.length || !Number.isFinite(at)) return null;
   const windows = plan.pause.map((w) => {
@@ -424,7 +434,11 @@ export function pauseOutlook(at, plan) {
     const t = start.min + k;
     if (!held((start.day + Math.floor(t / 1440)) % 7, t % 1440)) return { kind: "after", at: base + k * 60_000 };
   }
-  return { kind: "ask", hours };
+  for (let k = hours * 60; k <= 8 * 24 * 60; k++) {
+    const t = start.min + k;
+    if (!held((start.day + Math.floor(t / 1440)) % 7, t % 1440)) return { kind: "ask", hours, ends: base + k * 60_000 };
+  }
+  return { kind: "ask", hours, ends: null };
 }
 /** Pick a time: tonight, tomorrow morning, or another time in the next 7 days. Resolves to ms epoch or null.
  *  `note` and `title` replace the dialog's own hint and title (the Hub card's words: the Hub, its agents, its pause
@@ -468,7 +482,7 @@ export function PickTimeHost() {
         <label class="uc-pick-field"><span>${tc("pickAt")}</span><select class="input uc-pick-time" value=${time} onChange=${(e) => setTime(e.currentTarget.value)}>
           ${dayTimes(15).map((x) => html`<option value=${x}>${x}</option>`)}</select></label>
       </div>` : null}
-      ${held ? html`<p class="uc-pick-paused" role="status">${held.kind === "after" ? atSlot(tc("pickPaused", "\u0001"), fmtTime(held.at)) : (held.hours === 1 ? tc("pickPausedAskOne") : tc("pickPausedAsk", held.hours))}</p>` : null}
+      ${held ? html`<p class="uc-pick-paused" role="status">${held.kind === "after" ? atSlot(tc("pickPaused", "\u0001"), fmtTime(held.at)) : askLine(held)}</p>` : null}
       <p class="muted uc-pick-hint">${note ?? tc("pickHint")}</p>
     </div>
   </${Dialog}>`;
