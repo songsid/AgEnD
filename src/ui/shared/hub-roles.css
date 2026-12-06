@@ -59,7 +59,13 @@
 .hub-role-actions { display:flex; flex-wrap:wrap; gap:var(--s-2); align-items:center; margin-top:var(--s-4); }
 .hub-roles .hub-card-head > .btn,.hub-roles .s-actions > .btn,.hub-role-actions > .btn { width:auto; flex:none; }
 .hub-roles .hub-group-fleets input,.hub-role-panel .hub-group-fleets input { width:4.5em; min-height:var(--tap); }
-.hub-role-root-notice { margin-top:var(--s-4); }
+/* M-3883 §6: the first administrator's notice heads the page as a bordered note: a heading that says what is wrong, one
+   sentence, and the button beside them (under them on a phone). */
+.hub-role-root-notice { display:flex; align-items:center; gap:var(--s-4); margin:0 0 var(--s-4); padding:var(--s-3) var(--s-4); border:1px solid var(--border-strong); border-inline-start:3px solid var(--warn); border-radius:var(--r-md); background:var(--surface); }
+.hub-role-root-text { flex:1; min-width:0; }
+.hub-role-root-notice h2 { margin:0; font-size:var(--fs-md); line-height:var(--lh-md); font-weight:var(--fw-semibold); }
+.hub-role-root-notice p { margin:var(--s-1) 0 0; color:var(--text-2); font-size:var(--fs-sm); }
+.hub-role-root-notice > .btn { flex:none; width:auto; }
 .hub-role-stepper { list-style:none; display:flex; gap:var(--s-5); padding:0; margin:var(--s-4) 0; }
 .hub-role-stepper li { display:flex; align-items:center; gap:var(--s-2); color:var(--text-2); }
 .hub-role-stepper li > span { display:flex; align-items:center; justify-content:center; width:var(--s-6); height:var(--s-6); border-radius:var(--r-full); background:var(--surface-2); }
@@ -177,10 +183,13 @@
 .hub-pp-you { white-space:pre; }
 /* A role's name stays whole: lines break at 「、」 or a space, not inside 管理員 (the R5 vision pass, zh on a phone). */
 .hub-pp-roles { word-break:keep-all; }
+/* The leader (#4886): a role's name stays whole (en "Support leads" broke inside); a name wider than its cell still wraps. */
+.hub-pp-role { display:inline-block; max-width:100%; overflow-wrap:anywhere; }
 /* Prism and Lumen (#4886): a row per scope a person holds roles in; Name and Type span them. Inside one person the pairs sit close,
    without a rule between them, so the person still reads as one row; the spanning cells end the table without a second line. */
 .hub-pp-table tbody tr.has-more > td:nth-last-child(-n+2) { border-bottom:0; padding-bottom:0; }
-.hub-pp-table tbody tr.is-more > td { padding-top:var(--s-2); }
+/* Lumen (#4886): one fixed gap between a person's scope rows, the same whether the roles above wrap or not. */
+.hub-pp-table tbody tr.is-more > td { padding-top:var(--s-3); }
 .hub-pp-table tbody .is-end { border-bottom:0; }
 .hub-pp-bar { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-3); margin-bottom:var(--s-3); }
 /* The filter is a shared field (.field input: the Hub's border, background and placeholder), as the drawer's search is (the leader, #4886). */
@@ -323,7 +332,9 @@
  .hub-pp-find { flex:1 1 100%; }
  .hub-pp-table tbody td { padding-top:0; }
  .hub-pp-table tbody tr.has-more { border-bottom:0; padding-bottom:0; }
- .hub-pp-table tbody tr.is-more { padding-top:var(--s-2); }
+ .hub-pp-table tbody tr.is-more { padding-top:var(--s-3); }
+ .hub-role-root-notice { flex-direction:column; align-items:stretch; gap:var(--s-3); }
+ .hub-role-root-notice > .btn { width:100%; }
  .hub-pp-table tbody tr.is-more > td { padding-top:0; }
  .hub-pp-assign { margin-inline-start:0; }
  .hub-as .dlg-actions > .hub-as-summary { flex:1 0 100%; margin:0 0 var(--s-1); }
