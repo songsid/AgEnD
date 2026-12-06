@@ -149,12 +149,51 @@ describe("runtime dangerous-command self-heal", () => {
     } finally { daemon.freezeRuntimeMonitors(); }
   });
 
+  it.each(["on the first scan", "after a repaint"])("delivers the notice %s despite Claude's interrupt record", async (path) => {
+    vi.useFakeTimers();
+    const immediate = path === "on the first scan";
+    const { daemon, keys } = immediate ? makeDaemon() : repaintAfterDenial();
+    daemon.transcriptMonitor = {
+      pollIncrement: vi.fn(async () => {
+        claudeTranscriptRecord({
+          type: "user",
+          isSidechain: false,
+          timestamp: new Date().toISOString(),
+          message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user for tool use]" }] },
+        }, (...event) => { if (event[0] === "user_prompt") daemon.noteClaudePrompt(event[1]); });
+        return true;
+      }),
+      stop: vi.fn(),
+    };
+    if (immediate) daemon.startErrorMonitor();
+    try {
+      await vi.advanceTimersByTimeAsync(5_500);
+      expect(keys).toEqual(["Down", "Enter"]);
+      if (!immediate) {
+        expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(5_000);
+      }
+      expect(daemon.transcriptMonitor.pollIncrement).toHaveBeenCalledOnce();
+      expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
+      expect(keys).toEqual(["Down", "Enter"]);
+    } finally { daemon.freezeRuntimeMonitors(); }
+  });
+
   it.each(["transcript input", "managed input", "respawn"])("drops the notice after %s", async (event) => {
     vi.useFakeTimers();
     const { daemon, keys } = repaintAfterDenial();
     try {
       await vi.advanceTimersByTimeAsync(5_500);
-      if (event === "transcript input") daemon.noteClaudePrompt({ fromNewInput: true, at: Date.now() });
+      if (event === "transcript input") {
+        claudeTranscriptRecord({
+          type: "user",
+          isSidechain: false,
+          timestamp: new Date().toISOString(),
+          message: { role: "user", content: [{ type: "text", text: "A newer request" }] },
+        }, (...record) => { if (record[0] === "user_prompt") daemon.noteClaudePrompt(record[1]); });
+      }
       if (event === "managed input") daemon.rememberPaste("New request", daemon.spawnGeneration);
       if (event === "respawn") daemon.spawnGeneration++;
       await vi.advanceTimersByTimeAsync(10_000);

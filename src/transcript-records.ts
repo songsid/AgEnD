@@ -97,6 +97,16 @@ export function codexLongHead(head: string, events: TranscriptEvents): void {
   } else if (type) events.toolResults.push({ name: "unknown" });
 }
 
+/** Claude writes this stub into the main conversation when it rejects a tool use or is interrupted. */
+export function isClaudeInterruptRecord(entry: any): boolean {
+  const message = entry?.message;
+  return entry?.type === "user" && message?.role === "user"
+    && Array.isArray(message.content) && message.content.length === 1
+    && message.content[0]?.type === "text"
+    && typeof message.content[0].text === "string"
+    && /^\[Request interrupted by user(?: for tool use)?\]$/.test(message.content[0].text);
+}
+
 export function claudeTranscriptRecord(entry: any, emit: (...event: TranscriptRecordEvent) => void): void {
     for (const observation of claudeFollowRecords(entry)) emit("workspace_follow", observation);
     // #2834: Claude's own status notes (e.g. its usage-limit auto-continue) — a system record, not model output.
@@ -136,7 +146,7 @@ export function claudeTranscriptRecord(entry: any, emit: (...event: TranscriptRe
       const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
       emit("user_prompt", {
         at: Number.isFinite(at) ? at : null,
-        fromNewInput: isClaudeMainRecord(entry)
+        fromNewInput: isClaudeMainRecord(entry) && !isClaudeInterruptRecord(entry)
           && !(entry.origin?.kind === "task-notification" && entry.origin?.producer === "session-task"),
       });
     }
