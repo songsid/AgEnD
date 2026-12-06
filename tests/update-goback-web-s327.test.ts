@@ -1,0 +1,179 @@
+/**
+ * S-327: Go back from the web — GET /ui/update's offer, GET /ui/update/go-back (what it sets aside), POST
+ * /ui/update/go-back (an admin's session, a key, the literal) on a real FleetManager's listener; the launch is
+ * `agend update --go-back <id>` (spawn stubbed, its argv and environment kept) with the fleet's receipt named.
+ */
+import { EventEmitter } from "node:events";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const spawned = vi.hoisted(() => [] as Array<{ cmd: string; args: string[]; env?: Record<string, string | undefined>; child: any }>);
+// M-3770: the launch's pre-flight (#4480 §4) is proven on a real install; here the machine is one that may update itself
+// (`preflight.checks` set: what the probes find instead; `preflight.calls`: what each run was asked).
+// `network`: the P7/P10 rows a full (not localOnly) run adds; `hold`: a run waits for it before answering.
+const preflight = vi.hoisted(() => ({ checks: null as null | Array<Record<string, unknown>>, network: null as null | Array<Record<string, unknown>>,
+  hold: null as null | Promise<void>, calls: [] as unknown[] }));
+vi.mock("../src/update-readiness.js", async importOriginal => {
+  const real = await importOriginal<typeof import("../src/update-readiness.js")>();
+  return { ...real, runUpdatePreflight: vi.fn(async (opts: { target?: string | null; localOnly?: boolean } = {}) => {
+    preflight.calls.push(opts);
+    if (preflight.hold) await preflight.hold;
+    const local = preflight.checks ?? [{ id: "P1", ok: true }, { id: "P2", ok: true }, { id: "P3", ok: true }, { id: "P4", ok: true }, { id: "P8", ok: true }, { id: "P9", ok: true }];
+    const network = !opts.localOnly && preflight.network ? preflight.network : [];
+    return real.summarize([...local, ...network] as never, Date.now(), { target: network.some(c => c.id === "P10") ? opts.target ?? null : null, install: "/home/u/.npm-global/bin/agend" });
+  }) };
+});
+vi.mock("node:child_process", async importOriginal => {
+  const real = await importOriginal<typeof import("node:child_process")>();
+  return { ...real, spawn: ((cmd: string, args: string[], o?: { env?: Record<string, string | undefined> }) => {
+    const child = Object.assign(new EventEmitter(), { unref: () => {}, pid: 0 }); spawned.push({ cmd, args, env: o?.env, child }); return child;
+  }) as never };
+});
+const AGEND = "/home/u/.npm-global/bin/agend";
+const installed = vi.hoisted(() => ({ ok: true as boolean, gate: null as Promise<void> | null }));
+vi.mock("../src/update-dispatch.js", async importOriginal => {
+  const real = await importOriginal<typeof import("../src/update-dispatch.js")>();
+  return { ...real, resolveInstalledAgend: vi.fn(async () => { if (installed.gate) await installed.gate; return installed.ok ? { ok: true, agend: AGEND, version: "2.3.5-beta.2" } : { ok: false, reason: "npm could not say where AgEnD is installed" }; }) };
+});
+vi.mock("../src/update-launch.js", async importOriginal => {
+  const real = await importOriginal<typeof import("../src/update-launch.js")>();
+  return { ...real, resolveUpdateLaunch: (agend: string, _deps: unknown, npmDir?: string, pin?: string, goBack?: string) => real.resolveUpdateLaunch(agend, {
+    ...real.defaultUpdateLaunchDeps, platform: "linux", uid: () => 1000, nonce: () => "b".repeat(32), version: async () => "systemd 255 (255.4-1)", cgroup: async () => "0::/\n",
+  }, npmDir, pin, goBack) };
+});
+
+// S-327: the retained update's offer and what Go back would set aside (the real ones read a committed attempt on disk).
+const ID = "20261127T180000Z-a1b2c3d4", COMMITTED = Date.parse("2026-11-27T18:00:00Z");
+const goBack = vi.hoisted(() => ({ eligible: true, changes: { ok: true, changed: ["fleet.yaml", "instances"] } as { ok: true; changed: string[] } | { ok: false; reason: string } }));
+vi.mock("../src/update-goback.js", async importOriginal => {
+  const real = await importOriginal<typeof import("../src/update-goback.js")>();
+  return { ...real,
+    readGoBackOffer: () => goBack.eligible
+      ? { eligible: [{ attemptId: ID, from: "2.3.5-beta.1", version: "2.3.5-beta.2", committedAt: COMMITTED, expiresAt: Date.now() + 86_400_000 }], latestDeadline: Date.now() + 86_400_000, unavailable: [] }
+      : { eligible: [], latestDeadline: null, unavailable: [{ attemptId: ID, reason: "the update's Go back window has ended" }] },
+    goBackChanges: () => goBack.changes };
+});
+
+const { FleetManager } = await import("../src/fleet-manager.js");
+const { csrfTokenFor, tokenEpoch } = await import("../src/web-session.js");
+const { isPublicWebRoute } = await import("../src/public-web-gateway.js");
+const { DELAYED_GO_BACK_SCRIPT } = await import("../src/update-dispatch.js");
+const { readUpdateProgress } = await import("../src/update-marker.js");
+const { WEB_UPDATE_ADAPTER } = await import("../src/web-update.js");
+const { UPDATE_LAUNCH_RECEIPT_ENV } = await import("../src/update-selection-preflight.js");
+
+const dirs: string[] = [];
+afterEach(() => { spawned.length = 0; preflight.checks = null; preflight.network = null; preflight.hold = null; preflight.calls.length = 0; installed.ok = true; installed.gate = null; goBack.eligible = true; goBack.changes = { ok: true, changed: ["fleet.yaml", "instances"] }; vi.useRealTimers(); vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+
+function raw(port: number, method: string, path: string, headers: Record<string, string> = {}, body?: string): Promise<{ status: number; body: any }> {
+  return new Promise((resolve, reject) => {
+    const r = request({ host: "127.0.0.1", port, method, path, headers }, res => {
+      const chunks: Buffer[] = []; res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("end", () => { const text = Buffer.concat(chunks).toString("utf8"); let b: any = text; try { b = JSON.parse(text); } catch { /* text */ } resolve({ status: res.statusCode ?? 0, body: b }); });
+    });
+    r.on("error", reject); if (body !== undefined) r.write(body); r.end();
+  });
+}
+
+async function fleet() {
+  const dir = mkdtempSync(join(tmpdir(), "agend-web-goback-")); dirs.push(dir);
+  const fm = new FleetManager(dir) as any;
+  const quiet = () => {};
+  fm.logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: quiet, fatal: quiet, child: () => fm.logger };
+  fm.fleetConfig = { instances: { alpha: { working_directory: "/tmp" } }, defaults: {} };
+  vi.spyOn(fm, "runningAgendVersion").mockReturnValue("2.3.5-beta.2");
+  fm.refreshUpdateOffer = async () => {};   // M-3964: Update now looks again first; never the real npm here
+  fm.initializeWebAuthTokens(); fm.startHealthServer(0);
+  await vi.waitFor(() => expect(fm.getDashboardAccess().ready).toBe(true));
+  const port = ((fm.healthServer as Server).address() as { port: number }).port, origin = `http://127.0.0.1:${port}`;
+  const session = (tier: "admin" | "read" | "guest" = "admin") => {
+    const { sessionId } = fm.webSessions.create({ tier, surface: "local", label: "t", tokenEpoch: tokenEpoch(fm.webToken),
+      owner: { adapterId: "discord", userId: tier === "guest" ? "7" : "1" } });
+    const cookie = `agend_session=${sessionId}`;
+    return { id: sessionId, read: { cookie }, write: (key?: string) => ({ cookie, origin, "x-agend-csrf": csrfTokenFor(sessionId), "content-type": "application/json", ...(key ? { "idempotency-key": key } : {}) }) };
+  };
+  const offer = async (target: string, fromChannel = true) => {
+    fm.lookUpUpdateTarget = vi.fn(async () => ({ target, fromChannel }));
+    await fm.checkForUpdates();
+  };
+  const stop = async () => { try { fm.updateCard?.close(); } catch { /* already closed */ } fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); await new Promise<void>(r => (fm.healthServer as Server).close(() => r())); };
+  return { fm, dir, port, session, offer, stop };
+}
+const GO = (attemptId = ID) => JSON.stringify({ confirm: "go-back-agend", attemptId });
+const settle = () => new Promise(r => setTimeout(r, 30));
+
+describe("S-327: Go back on the dashboard's routes", () => {
+  it("on the public link's route list; anonymous 401; a read session gets no offer and can neither look nor start", async () => {
+    for (const [m, p] of [["GET", "/ui/update/go-back"], ["POST", "/ui/update/go-back"]] as const) expect(isPublicWebRoute(m, p), `${m} ${p}`).toBe(true);
+    const f = await fleet();
+    try {
+      expect((await raw(f.port, "GET", `/ui/update/go-back?attempt=${ID}`)).status).toBe(401);
+      const read = f.session("read");
+      expect((await raw(f.port, "GET", "/ui/update", read.read)).body.goBack).toBeUndefined();
+      expect((await raw(f.port, "GET", `/ui/update/go-back?attempt=${ID}`, read.read)).status).toBe(403);
+      expect((await raw(f.port, "POST", "/ui/update/go-back", read.write("k-gb-read-1"), GO())).status).toBe(403);
+      expect(spawned).toEqual([]);
+    } finally { await f.stop(); }
+  });
+
+  it("an admin's GET /ui/update carries the one step back; with none, why", async () => {
+    const f = await fleet();
+    try {
+      const admin = f.session("admin");
+      expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: { attemptId: ID, from: "2.3.5-beta.1", version: "2.3.5-beta.2", committedAt: COMMITTED, expiresAt: expect.any(Number) }, unavailable: null });
+      goBack.eligible = false;
+      expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: null, unavailable: "the update's Go back window has ended" });
+    } finally { await f.stop(); }
+  });
+
+  it("GET /ui/update/go-back: what Go back sets aside, for the offered update only; a bad id 400; unreadable 409", async () => {
+    const f = await fleet();
+    try {
+      const admin = f.session("admin");
+      expect(await raw(f.port, "GET", `/ui/update/go-back?attempt=${ID}`, admin.read)).toEqual({ status: 200, body: { attemptId: ID, from: "2.3.5-beta.1", committedAt: COMMITTED, changed: ["fleet.yaml", "instances"] } });
+      expect((await raw(f.port, "GET", "/ui/update/go-back?attempt=../x", admin.read)).status).toBe(400);
+      expect(await raw(f.port, "GET", "/ui/update/go-back?attempt=20261128T180000Z-a1b2c3d4", admin.read)).toEqual({ status: 409, body: { error: "go_back_unavailable" } });
+      goBack.changes = { ok: false, reason: "the snapshot's manifest can't be read" };
+      expect(await raw(f.port, "GET", `/ui/update/go-back?attempt=${ID}`, admin.read)).toEqual({ status: 409, body: { error: "go_back_unreadable" } });
+      expect(spawned).toEqual([]);
+    } finally { await f.stop(); }
+  });
+
+  it("POST: a key, the literal and an update's id, or nothing; then the go-back launch with the fleet's receipt, once per key", async () => {
+    const f = await fleet();
+    try {
+      const admin = f.session("admin");
+      expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write(), GO())).status).toBe(400);                            // no key
+      expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0001"), JSON.stringify({ confirm: "update-agend", attemptId: ID }))).status).toBe(400);
+      expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0001"), JSON.stringify({ confirm: "go-back-agend", attemptId: "x" }))).status).toBe(400);
+      expect(spawned).toEqual([]);
+      expect(await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0001"), GO())).toEqual({ status: 202, body: { started: true } });
+      await vi.waitFor(() => expect(spawned).toHaveLength(1));
+      expect(spawned[0]).toMatchObject({ args: expect.arrayContaining([DELAYED_GO_BACK_SCRIPT, AGEND, ID]) });
+      const marker = readUpdateProgress(f.dir)!;
+      expect(marker.progress).toMatchObject({ operation: "update", stage: "preparing", version: "2.3.5-beta.1", goBack: true, target: { adapterId: WEB_UPDATE_ADAPTER } });
+      // Every admin tab's line says it is a Go back (the leader's Q2).
+      expect((await raw(f.port, "GET", "/ui/update", f.session("admin").read)).body.progress).toMatchObject({ stage: "preparing", version: "2.3.5-beta.1", web: true, kind: "go-back" });
+      expect(spawned[0]!.env?.[UPDATE_LAUNCH_RECEIPT_ENV]).toBe(String(marker.startedAt));
+      // The same request again: the same answer, nothing launched twice. Another: refused while it runs.
+      expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0001"), GO())).status).toBe(202);
+      expect(await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0002"), GO())).toEqual({ status: 409, body: { error: "update_running" } });
+      expect(await raw(f.port, "POST", "/ui/update/start", admin.write("k-gb-0003"), JSON.stringify({ confirm: "update-agend" }))).toMatchObject({ status: 409 });
+      expect(spawned).toHaveLength(1);
+    } finally { await f.stop(); }
+  });
+
+  it("POST for an update no longer offered: 409, no record, nothing launched", async () => {
+    const f = await fleet();
+    try {
+      goBack.eligible = false;
+      expect(await raw(f.port, "POST", "/ui/update/go-back", f.session("admin").write("k-gb-gone-1"), GO())).toEqual({ status: 409, body: { error: "go_back_unavailable" } });
+      await settle();
+      expect(readUpdateProgress(f.dir)).toBeNull();
+      expect(spawned).toEqual([]);
+    } finally { await f.stop(); }
+  });
+});

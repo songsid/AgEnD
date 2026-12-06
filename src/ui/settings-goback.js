@@ -1,0 +1,106 @@
+// S-327: Settings → Advanced → "Version and update" — Go back, one step, to the version before the latest update
+// (update-transaction-m3770.md §5.7). A module of its own (the module-skew rule): settings-update.js imports it and passes
+// what it needs from app-update.js (`deps`), so a tab still holding an older app-update.js keeps working.
+// The server's GET /ui/update names the offer (`goBack`); the confirmation reads what Go back sets aside
+// (GET /ui/update/go-back?attempt=) and names it — AgEnD's data returns to the update's date (#4480: "names what is lost").
+// POST /ui/update/go-back starts it, like Update now: the progress is GET /ui/update's.
+import { html } from "/assets/app-html.js";
+import { register, t, lang } from "/assets/app-i18n.js";
+import { confirmDialog } from "/assets/ui-confirm.js";
+import { toast } from "/assets/ui-toast.js";
+import { dateTimeText } from "/assets/clock-text.js";
+
+register("goback", {
+  en: {
+    row: "Go back", until: "You can go back to v{0} until {1}.", button: "Go back to v{0}",
+    confirmTitle: "Go back to v{0}?", confirmGo: "Go back and restart",
+    confirmBody: "AgEnD returns to v{0}, and its data returns to how it was on {1}, just before v{2} was installed. Changes made since then are moved aside, and AgEnD stops using them.",
+    confirmNone: "Nothing has changed in AgEnD's data since then.",
+    confirmRestart: "AgEnD restarts; every Agent stops briefly and comes back on its own.",
+    setAside: "Moved aside ({0})",
+    started: "Going back to v{0} started.", unavailable: "Go back isn't available any more.", failed: "Going back could not be started: {0}",
+    why_stopping: "AgEnD is stopping.", why_unreadable: "what it would move aside can't be read.", why_unrecorded: "its progress couldn't be recorded.",
+    why_admin: "only a Fleet admin can go back.", why_network: "AgEnD couldn't be reached.", why_other: "AgEnD didn't finish the request.",
+    running: "An update is already running.",
+  },
+  "zh-TW": {
+    row: "退回", until: "{1} 前可以退回 v{0}。", button: "退回 v{0}",
+    confirmTitle: "退回 v{0}？", confirmGo: "退回並重新啟動",
+    confirmBody: "AgEnD 會回到 v{0}，資料也會回到 {1} 安裝 v{2} 之前的樣子。之後的變更會移到一旁，AgEnD 不再使用。",
+    confirmNone: "那之後 AgEnD 的資料沒有變更。",
+    confirmRestart: "AgEnD 會重新啟動，所有 Agent 會短暫停下，之後自動回來。",
+    setAside: "移到一旁的項目（{0}）",
+    started: "已開始退回 v{0}。", unavailable: "已經不能退回了。", failed: "無法開始退回：{0}",
+    why_stopping: "AgEnD 正在停止。", why_unreadable: "讀不到會移到一旁的項目。", why_unrecorded: "無法記錄進度。",
+    why_admin: "只有 Fleet 管理員可以退回。", why_network: "連不上 AgEnD。", why_other: "AgEnD 沒有完成這個要求。",
+    running: "已經有一個更新在進行中。",
+  },
+});
+
+function when(ms) {
+  try { return dateTimeText(ms, { dateStyle: "medium", timeStyle: "short" }, lang() === "zh-TW" ? "zh-TW" : "en-US"); } catch { return ""; }
+}
+
+/** The offered step back from GET /ui/update's `goBack` (null: none offered, or an older server). */
+export function goBackEntry(info) {
+  const e = info && info.admin && info.goBack && info.goBack.eligible;
+  return e && typeof e.attemptId === "string" && typeof e.from === "string" ? e : null;
+}
+
+/** The card's row: what Go back returns to and until when, and its button. `deps`: { busy, refresh, setStarting }. */
+export function GoBackRow({ info, deps }) {
+  const e = goBackEntry(info);
+  if (!e) return null;
+  return html`<dl class="s-goback">
+      <dt>${t("goback.row")}</dt><dd>${t("goback.until", e.from, when(e.expiresAt))}</dd>
+    </dl>
+    <div class="s-update-row">
+      <button type="button" class="btn" disabled=${deps.busy} onClick=${() => { void goBack(e, deps); }}>${t("goback.button", e.from)}</button>
+    </div>`;
+}
+
+/** Why a request was refused, in words (never a code): the leader's copy rule. */
+function why(res, body) {
+  const code = body && body.error;
+  if (!res) return t("goback.why_network");
+  if (code === "stopping") return t("goback.why_stopping");
+  if (code === "go_back_unreadable") return t("goback.why_unreadable");
+  if (code === "progress_not_recorded") return t("goback.why_unrecorded");
+  if (res.status === 401 || res.status === 403) return t("goback.why_admin");
+  return t("goback.why_other");
+}
+
+/** The one confirmation, naming what is set aside, then the start. */
+export async function goBack(e, deps) {
+  let changes = null, res = null;
+  try {
+    res = await fetch(`/ui/update/go-back?attempt=${encodeURIComponent(e.attemptId)}`, { cache: "no-store" });
+    changes = await res.json().catch(() => null);
+  } catch { changes = null; }
+  if (!res || !res.ok || !changes || !Array.isArray(changes.changed) || changes.attemptId !== e.attemptId) {
+    toast(res && res.status === 409 && !(changes && changes.error === "go_back_unreadable") ? t("goback.unavailable") : t("goback.failed", why(res, changes)), false);
+    await deps.refresh();
+    return { ok: false };
+  }
+  const changed = changes.changed.map(String);
+  const yes = await confirmDialog({ title: t("goback.confirmTitle", changes.from), confirmLabel: t("goback.confirmGo", changes.from), danger: true,
+    message: [t("goback.confirmBody", changes.from, when(changes.committedAt), e.version), changed.length ? null : t("goback.confirmNone"), t("goback.confirmRestart")].filter(Boolean).join("\n\n"),
+    more: changed.length ? { label: t("goback.setAside", changed.length), lines: changed } : null });
+  if (!yes) return { ok: false };
+  deps.setStarting(true);
+  const key = `go-back-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  let body = null;
+  res = null;
+  try {
+    res = await fetch("/ui/update/go-back", { method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": key },
+      body: JSON.stringify({ confirm: "go-back-agend", attemptId: e.attemptId }) });
+    try { body = await res.json(); } catch { body = null; }
+  } catch { res = null; }
+  deps.setStarting(false);
+  if (res && res.status === 202) toast(t("goback.started", e.from));
+  else if (body && body.error === "update_running") toast(t("goback.running"), false);
+  else if (body && body.error === "go_back_unavailable") toast(t("goback.unavailable"), false);
+  else toast(t("goback.failed", why(res, body)), false);
+  await deps.refresh();
+  return { ok: !!res && res.status === 202 };
+}

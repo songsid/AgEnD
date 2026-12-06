@@ -291,7 +291,11 @@ async function goBackFromCli(committedId: string): Promise<void> {
   const liveness = { processStart: admission.processStart, startTicks: admission.startTicks, bootId: admission.bootId, exists: admission.exists };
   const hands = realHands(DATA_DIR);
   // Prism #4876: an update is marked running only under the locks, once everything is proven, and only where no one
-  // else's record is touched (claimGoBackProgress). No stage is written after it (the web's progress comes with PR B).
+  // else's record is touched (claimGoBackProgress). No stage is written after it: a web launch's record is the fleet's
+  // (S-327 PR B: recognised by the receipt the fleet named at spawn, never written here).
+  const { readFleetLockRecord } = await import("./fleet-lock.js");
+  const fleetPid = readFleetLockRecord(DATA_DIR)?.pid ?? null;
+  const launch = UPDATE_LAUNCH.receipt !== undefined && fleetPid !== null ? { receipt: UPDATE_LAUNCH.receipt, fleetPid } : undefined;
   const r = runGoBackUpdate({ home: DATA_DIR, committedId, service: service.owned, cliEntry: canonicalCliEntry() }, {
     host: realHostEnv(), liveness, self, hex8: () => randomBytes(4).toString("hex"), date: () => new Date(),
     lockDeps: { ...liveness, pid: process.pid, newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) },
@@ -300,7 +304,7 @@ async function goBackFromCli(committedId: string): Promise<void> {
     waitHandedBack: done => hands.waitHandedBack(done),
     log: line => console.log(line),
     guard: realGoBackGuard,
-    claimProgress: () => claimGoBackProgress(DATA_DIR),
+    claimProgress: () => claimGoBackProgress(DATA_DIR, Date.now(), process.pid, launch),
   });
   const words = goBackWords(r);
   for (const line of words.lines) (words.exitCode ? console.error : console.log)(line);

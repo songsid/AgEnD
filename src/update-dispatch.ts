@@ -269,6 +269,16 @@ export const DELAYED_UPDATE_SCRIPT_NPM = 'sleep 2 && PATH="$2:${1%/*}:$PATH" && 
  */
 export const DELAYED_UPDATE_SCRIPT_PIN = 'sleep 2 && PATH="${1%/*}:$PATH" && export PATH && exec "$1" update --version "$2"';
 export const DELAYED_UPDATE_SCRIPT_NPM_PIN = 'sleep 2 && PATH="$2:${1%/*}:$PATH" && export PATH && exec "$1" update --version "$3"';
+/**
+ * S-327: `<installed agend> update --go-back <attempt>`, the same way (2 s from now, detached `sh`, the agend's own bin
+ * first on PATH). Go back runs no npm, so no npm directory. The attempt id is a positional argument — data, never spliced
+ * into the script — and must be an update's id, or nothing is built.
+ */
+export const DELAYED_GO_BACK_SCRIPT = 'sleep 2 && PATH="${1%/*}:$PATH" && export PATH && exec "$1" update --go-back "$2"';
+export function goBackCommand(agend: string, attemptId: string): { command: string; args: string[] } {
+  if (!/^\d{8}T\d{6}Z-[a-f0-9]{8}$/.test(attemptId)) throw new Error("not an update's id");
+  return { command: "sh", args: ["-c", DELAYED_GO_BACK_SCRIPT, "sh", agend, attemptId] };
+}
 export function updateCommand(agend: string, npmDir?: string, version?: string): { command: string; args: string[] } {
   if (version !== undefined) {
     if (!isExactVersion(version)) throw new Error("not an exact version");

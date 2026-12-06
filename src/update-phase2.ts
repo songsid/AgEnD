@@ -23,7 +23,8 @@ import { barrierHand, commitHands, installHand, proveHand, refreshServiceDefinit
 import { drainHand, kitSources, liveHand, updaterManager, waitTakeover, type HostEnv } from "./update-host.js";
 import { handedBack } from "./update-recovery/runner.js";
 import { readGoBackOffer, runGoBack, type GoBackGuard } from "./update-goback.js";
-import { createWriterBoundMarker, isUpdateInProgress, updateMarkerState } from "./update-marker.js";
+import { createWriterBoundMarker, isUpdateInProgress, readUpdateProgress, updateMarkerState } from "./update-marker.js";
+import { isOwnLaunchMarker, launchMarkerOf } from "./update-selection-preflight.js";
 
 export interface Phase2Input {
   home: string;
@@ -283,8 +284,12 @@ export function goBackWords(r: GoBackRunResult): { lines: string[]; exitCode: nu
  * A record that can't be written refuses ("can't be recorded"). Nothing writes a stage after this: the web's progress —
  * adopting the fleet's receipt for a launch and its stages — comes with the web trigger (S-327 PR B).
  */
-export function claimGoBackProgress(home: string, now = Date.now(), pid = process.pid): string | null {
+export function claimGoBackProgress(home: string, now = Date.now(), pid = process.pid, launch?: { receipt: number; fleetPid: number }): string | null {
   const busy = "another update's progress is on record";
+  // S-327 PR B: the fleet's own record for THIS web launch (its receipt, still "preparing", by the running fleet): the
+  // fleet writes its stages; this updater only proceeds under it, writing nothing.
+  const marker = launch ? readUpdateProgress(home) : null;
+  if (marker && launch && isOwnLaunchMarker(launchMarkerOf(marker), launch.receipt, launch.fleetPid)) return null;
   if (isUpdateInProgress(home)) return busy;
   const created = createWriterBoundMarker(home, now, pid);
   if (created === "failed") return "the update's progress can't be recorded";

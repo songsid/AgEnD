@@ -35,6 +35,7 @@ register("update", {
     hubAvailable: "{0} recommends AgEnD v{1} (current v{2})", hubSub: "Some Hub features need it. Only admins see this.",
     hubLine: "the version {0} recommends", recChanged: "The Hub's recommended version changed. Look at the banner again.",
     hubAsked: "the version {0} ({1}) asked for", requestGone: "This update request is no longer waiting.",
+    goingBack: "Going back to {0}…", goBackFailed: "Going back did not finish.",
   },
   "zh-TW": {
     available: "AgEnD v{0} 已推出（目前 v{1}）", availableSub: "{0} · 只有管理員看得到", now: "立即更新", later: "稍後",
@@ -56,6 +57,7 @@ register("update", {
     hubAvailable: "{0} 建議更新到 AgEnD v{1}（目前 v{2}）", hubSub: "部分 Hub 功能需要這個版本。只有管理員看得到。",
     hubLine: "{0} 建議的版本", recChanged: "Hub 建議的版本已變更，請再看一次橫幅。",
     hubAsked: "{0}（{1}）要求的版本", requestGone: "這個更新要求已經不在等待中。",
+    goingBack: "正在退回 {0}…", goBackFailed: "退回沒有完成。",
   },
 });
 
@@ -320,12 +322,13 @@ export function UpdateLine() {
     const v = p.version ? `v${p.version}` : t("update.theNewVersion");
     const key = p.stage === "stopping" ? "installed" : p.stage;
     const elapsed = Math.max(0, Math.floor((Date.now() - s.skew - p.started_at) / 1000));
-    line = html`<${Line} spinner title=${t(`update.stage_${key}`, v)} progress=${STEP[p.stage]}
+    // S-327: a Go back's progress says so (its version is the one it returns to); an update's stage strings are unchanged.
+    line = html`<${Line} spinner title=${p.kind === "go-back" ? t("update.goingBack", v) : t(`update.stage_${key}`, v)} progress=${STEP[p.stage]}
       sub=${[t("update.step", STEP[p.stage], elapsed), t("update.stepHint"), t("update.closeOk")]} />`;
   } else if (p && p.stage === "failed" && s.dismissed !== String(p.started_at)) {
     const early = !p.failed_stage || p.failed_stage === "preparing" || p.failed_stage === "downloading";
-    const retry = info.offer && info.offer.installable;
-    line = html`<${Line} tone="bad" icon="alert" title=${t(`update.failed_${p.cause || "other"}`)}
+    const goBack = p.kind === "go-back", retry = !goBack && info.offer && info.offer.installable;
+    line = html`<${Line} tone="bad" icon="alert" title=${goBack ? t("update.goBackFailed") : t(`update.failed_${p.cause || "other"}`)}
       sub=${[early ? t("update.unchanged", info.current) : t("update.afterInstall")]}>
       ${retry ? html`<button type="button" class="btn btn-sm btn-primary" onClick=${openUpdateDialog}>${t("update.retry")}</button>` : null}
       <button type="button" class="btn btn-sm" onClick=${openLog}>${t("update.fullLog")}</button>

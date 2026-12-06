@@ -65,6 +65,8 @@ export interface UpdateProgressState {
   cleanupCommand?: string;
   /** #1660: the retire outcome is still owed (set before restart) or recorded. */
   cleanup?: "pending" | "done";
+  /** S-327: this record is a Go back's (`version` is the one it returns to), not an update's. */
+  goBack?: true;
 }
 
 /** Which update receipt a cleanup outcome belongs to (owner fence, #1660). */
@@ -232,7 +234,7 @@ export function readUpdateProgress(dataDir: string): (UpdateMarker & { progress:
 export function setUpdateProgressStage(
   dataDir: string,
   stage: UpdateProgressStage,
-  details: { version?: string; error?: string; warning?: string; cleanupCommand?: string; cleanup?: "pending" | "done" } = {},
+  details: { version?: string; error?: string; warning?: string; cleanupCommand?: string; cleanup?: "pending" | "done"; goBack?: true } = {},
 ): boolean {
   const marker = readMarker(dataDir);
   if (!marker?.progress) return false;
@@ -246,6 +248,7 @@ export function setUpdateProgressStage(
     ...(details.warning !== undefined ? { warning: details.warning.replace(/\s+/g, " ").trim().slice(0, 300) } : {}),
     ...(details.cleanupCommand !== undefined ? { cleanupCommand: details.cleanupCommand } : {}),
     ...(details.cleanup !== undefined ? { cleanup: details.cleanup } : {}),
+    ...(details.goBack ? { goBack: true as const } : {}),
     // M-2738 (rig): a second failure (the CLI's, then the launch watcher's) keeps the stage the update failed in.
     ...(stage === "failed" ? { failedStage: previousStage === "failed" ? marker.progress.failedStage ?? previousStage : previousStage } : {}),
   };

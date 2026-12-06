@@ -121,12 +121,20 @@ export const UPDATE_LAUNCH_KEY_ENV = "AGEND_UPDATE_LAUNCH_KEY";
 /** Set by the fleet on a chat /update's updater (slash, typed, the Hub notice): it keeps today's updater (S-315). */
 export const UPDATE_CHAT_LAUNCH_ENV = "AGEND_UPDATE_CHAT_LAUNCH";
 
-/** Take the launch key and the chat mark out of `env` (Prism #4854 r2: no npm or other subprocess inherits them). */
-export function takeUpdateLaunch(env: NodeJS.ProcessEnv = process.env): { key: string | undefined; chat: boolean } {
-  const key = env[UPDATE_LAUNCH_KEY_ENV], chat = env[UPDATE_CHAT_LAUNCH_ENV] === "1";
+/**
+ * S-327 PR B: set by the fleet on a web Go back's updater — the `startedAt` of the progress record the fleet wrote for that
+ * launch. `agend update --go-back` recognises that record as its own launch's (it writes nothing to it: the fleet does).
+ */
+export const UPDATE_LAUNCH_RECEIPT_ENV = "AGEND_UPDATE_LAUNCH_RECEIPT";
+
+/** Take the launch key, the chat mark and the Go back receipt out of `env` (Prism #4854 r2: no npm or other subprocess inherits them). */
+export function takeUpdateLaunch(env: NodeJS.ProcessEnv = process.env): { key: string | undefined; chat: boolean; receipt?: number } {
+  const key = env[UPDATE_LAUNCH_KEY_ENV], chat = env[UPDATE_CHAT_LAUNCH_ENV] === "1", raw = env[UPDATE_LAUNCH_RECEIPT_ENV];
   delete env[UPDATE_LAUNCH_KEY_ENV];
   delete env[UPDATE_CHAT_LAUNCH_ENV];
-  return { key: key || undefined, chat };
+  delete env[UPDATE_LAUNCH_RECEIPT_ENV];
+  const receipt = raw !== undefined && /^\d{1,16}$/.test(raw) ? Number(raw) : null;
+  return { key: key || undefined, chat, ...(receipt !== null && Number.isSafeInteger(receipt) ? { receipt } : {}) };
 }
 
 /**

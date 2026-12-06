@@ -225,9 +225,10 @@ describe("S-327: cli.ts wires --go-back", () => {
     expect(fn).toMatch(/import\("\.\/update-goback-guard\.js"\)/);
     expect(fn).toMatch(/guard: realGoBackGuard,/);
     expect(fn).not.toMatch(/markUpdateInProgress|clearUpdateMarker/);
-    // Prism #4876 r3: the CLI writes no stage at all (the web's progress comes with PR B), and never reads a launch receipt.
-    expect(fn).not.toMatch(/setUpdateProgressStage\(|setClaimedProgressStage|adoptUpdateMarker|UPDATE_LAUNCH\.receipt|progress: stage/);
-    expect(fn).toMatch(/claimProgress: \(\) => claimGoBackProgress\(DATA_DIR\),/);
+    // Prism #4876 r3: the CLI writes no stage at all; a web launch's record is the fleet's, recognised by its receipt (PR B).
+    expect(fn).not.toMatch(/setUpdateProgressStage\(|setClaimedProgressStage|adoptUpdateMarker|markUpdateInProgress|progress: stage/);
+    expect(fn).toMatch(/UPDATE_LAUNCH\.receipt !== undefined && fleetPid !== null \? \{ receipt: UPDATE_LAUNCH\.receipt, fleetPid \} : undefined/);
+    expect(fn).toMatch(/claimProgress: \(\) => claimGoBackProgress\(DATA_DIR, Date\.now\(\), process\.pid, launch\),/);
     expect(fn).toMatch(/if \(service\.kind === "launchd"\) \{/);
     expect(fn).toMatch(/\^\\d\{8\}T\\d\{6\}Z-\[a-f0-9\]\{8\}\$/);
   });
@@ -314,6 +315,21 @@ describe("Prism #4876 r1–r3: claimGoBackProgress — an exclusive create only;
     finally { markerReads = null; }
   });
 
+  it("PR B: this web launch's own record (the fleet's preparing receipt at the named startedAt, by the running fleet): proceeds, writing nothing", () => {
+    const h = scratchHome();
+    const own = webReceipt("preparing");
+    writeFileSync(path(h), own);
+    expect(claimGoBackProgress(h, 1_000, 4_200_043, { receipt: STARTED, fleetPid: FLEET })).toBeNull();
+    expect(recordOf(h)).toBe(own);
+    // Another startedAt, another fleet, or no longer preparing: busy, untouched.
+    expect(claimGoBackProgress(h, 1_000, 4_200_043, { receipt: STARTED + 1, fleetPid: FLEET })).toBe(BUSY);
+    expect(claimGoBackProgress(h, 1_000, 4_200_043, { receipt: STARTED, fleetPid: FLEET + 1 })).toBe(BUSY);
+    const moved = webReceipt("downloading");
+    writeFileSync(path(h), moved);
+    expect(claimGoBackProgress(h, 1_000, 4_200_043, { receipt: STARTED, fleetPid: FLEET })).toBe(BUSY);
+    expect(recordOf(h)).toBe(moved);
+  });
+
   it("updateMarkerState: absent, active, inactive, unverifiable", () => {
     const h = scratchHome();
     expect(updateMarkerState(h)).toBe("absent");
@@ -329,5 +345,16 @@ describe("Prism #4876 r1–r3: claimGoBackProgress — an exclusive create only;
     chmodSync(h, 0o500); undo.push(() => chmodSync(h, 0o700));
     expect(claimGoBackProgress(h, 1_000, 4_200_043)).toBe("the update's progress can't be recorded");
     expect(existsSync(path(h))).toBe(false);
+  });
+});
+
+describe("S-327 PR B: the web launch names its receipt — read once, removed from the environment", () => {
+  it("takeUpdateLaunch: the receipt's startedAt (digits only), taken out like the key", async () => {
+    const { takeUpdateLaunch, UPDATE_LAUNCH_RECEIPT_ENV } = await import("../src/update-selection-preflight.js");
+    const env: NodeJS.ProcessEnv = { [UPDATE_LAUNCH_RECEIPT_ENV]: "1796000000123" };
+    expect(takeUpdateLaunch(env)).toEqual({ key: undefined, chat: false, receipt: 1796000000123 });
+    expect(env).toEqual({});
+    expect(takeUpdateLaunch({ [UPDATE_LAUNCH_RECEIPT_ENV]: "12x" })).toEqual({ key: undefined, chat: false });
+    expect(takeUpdateLaunch({ [UPDATE_LAUNCH_RECEIPT_ENV]: "99999999999999999" })).toEqual({ key: undefined, chat: false });
   });
 });
