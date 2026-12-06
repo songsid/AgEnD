@@ -170,6 +170,8 @@ describe("S-327: Go back on the dashboard's routes", () => {
       expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0001"), JSON.stringify({ confirm: "update-agend", attemptId: ID }))).status).toBe(400);
       expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0001"), JSON.stringify({ confirm: "go-back-agend", attemptId: "x" }))).status).toBe(400);
       expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0001"), JSON.stringify({ confirm: "go-back-agend", attemptId: ID }))).status).toBe(400);   // no setAside
+      // Prism r3: the cap is in UTF-8 bytes — 120 names of 200 CJK characters are 72 KB of JSON in bytes, 24 K code units.
+      expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0001"), GO(ID, Array.from({ length: 120 }, (_, i) => `${i}` + "界".repeat(200))))).status).toBe(400);
       for (const bad of ["fleet.yaml", [1], ["a/b"], [""]]) expect((await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0001"), GO(ID, bad))).status, JSON.stringify(bad)).toBe(400);
       expect(spawned).toEqual([]);
       expect(await raw(f.port, "POST", "/ui/update/go-back", admin.write("k-gb-0001"), GO())).toEqual({ status: 202, body: { started: true } });

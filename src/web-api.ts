@@ -1054,8 +1054,8 @@ function handleWebUpdate(req: IncomingMessage, res: ServerResponse, url: URL, ct
       if (typeof body.attemptId !== "string" || !GO_BACK_ATTEMPT.test(body.attemptId)) { json(res, 400, { error: "attemptId must be an update's id" }); return; }
       // Prism #4896 P2-1: the set-aside items the confirmation showed — the start refuses anything beyond them.
       const setAside = body.setAside;
-      // Fable #4896 P3: bounded well under one environment string's limit (MAX_ARG_STRLEN, 128 KiB) — it reaches the updater there.
-      if (!Array.isArray(setAside) || setAside.length > 1000 || JSON.stringify(setAside).length > 65_536 || !setAside.every((x: unknown) => typeof x === "string" && x.length > 0 && x.length <= 255 && !x.includes("/"))) {
+      // Fable #4896 P3 (Prism r3: in UTF-8 bytes): bounded well under one environment string's limit (MAX_ARG_STRLEN, 128 KiB) — it reaches the updater there.
+      if (!Array.isArray(setAside) || setAside.length > 1000 || Buffer.byteLength(JSON.stringify(setAside), "utf8") > 65_536 || !setAside.every((x: unknown) => typeof x === "string" && x.length > 0 && x.length <= 255 && !x.includes("/"))) {
         json(res, 400, { error: "setAside must list the items the confirmation showed" }); return;
       }
       const r = await host.startGoBack(key, now.person, stillAllowed, body.attemptId, setAside as string[]);

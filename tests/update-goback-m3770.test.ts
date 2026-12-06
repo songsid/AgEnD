@@ -437,17 +437,17 @@ describe("M-3770 2.5: what Go back sets aside", () => {
     const snapshotDir = attemptDir(w.home, ID);
     const cache = new Map<string, string>();
     const first = goBackChanges(w.home, snapshotDir, cache);
-    expect(first).toEqual({ ok: true, changed: ["after-commit.json", "fleet.yaml", "new-state.json"] });
+    expect(first).toMatchObject({ ok: true, changed: ["after-commit.json", "fleet.yaml", "new-state.json"] });
     const hashed = cache.size;
     expect(hashed).toBeGreaterThan(0);                                                              // the same-size ones (the outbox DB)
     // The cache is read, not recomputed: a poisoned entry is believed (so nothing was hashed again).
     for (const k of cache.keys()) cache.set(k, "poisoned");
-    expect(goBackChanges(w.home, snapshotDir, cache)).toEqual({ ok: true, changed: ["after-commit.json", "delivery-outbox.db", "fleet.yaml", "new-state.json"] });
+    expect(goBackChanges(w.home, snapshotDir, cache)).toMatchObject({ ok: true, changed: ["after-commit.json", "delivery-outbox.db", "fleet.yaml", "new-state.json"] });
     expect(cache.size).toBe(hashed);
     // A same-size edit is found by its hash.
     const db = join(w.home, "delivery-outbox.db"), bytes = readFileSync(db);
     bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 0xff; writeFileSync(db, bytes);
-    expect(goBackChanges(w.home, snapshotDir, new Map())).toEqual({ ok: true, changed: ["after-commit.json", "delivery-outbox.db", "fleet.yaml", "new-state.json"] });
+    expect(goBackChanges(w.home, snapshotDir, new Map())).toMatchObject({ ok: true, changed: ["after-commit.json", "delivery-outbox.db", "fleet.yaml", "new-state.json"] });
   });
 });
 

@@ -36133,7 +36133,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // under the locks against the final snapshot of now (runGoBack's confirmedSetAside).
     const now = goBackChanges(this.dataDir, updateAttemptDir(this.dataDir, attemptId));
     if (!now.ok) return { ok: false, status: 409, error: "go_back_unreadable" };
-    if (beyondConfirmed(now.changed, setAside, topLevelDatabases(updateAttemptDir(this.dataDir, attemptId))).length) return { ok: false, status: 409, error: "go_back_changed" };
+    if (beyondConfirmed(now.changed, setAside, topLevelDatabases(updateAttemptDir(this.dataDir, attemptId)), new Set(now.fileItems)).length) return { ok: false, status: 409, error: "go_back_changed" };
     const startedAt = Date.now();
     const claim = { startedAt };
     this.webUpdateOwned = claim;
