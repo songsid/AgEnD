@@ -41,6 +41,8 @@ it("zh-TW: name（login）with full-width brackets and no stray space, on the gr
   expect(items[0]!.textContent).toBe("允許 林雅婷（ada）向「Atlas」提問，為期 7 天");
   expect(items[1]!.textContent).toBe("延長 林雅婷（ada）向「Atlas」提問的權限，到 30 天後結束");
   for (const li of items.slice(0, 2)) expect(li.textContent).not.toMatch(/ \(|\) /);
+  // The group's DN too: full-width brackets, no space before them (leader S-333).
+  expect(items[2]!.textContent).toBe(`允許 corp 的群組 Ops, East（${dn}）（僅直接成員）向「Atlas」提問，為期 7\u00a0天`);
 });
 
 it("en: Name (login) on both lines; the chat text matches what the page shows", async () => {

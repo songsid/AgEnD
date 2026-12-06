@@ -164,8 +164,11 @@ function grantLine(r: GrantRequest, agent: string, label?: string | HubOwnerPers
     if (confirmed === undefined || confirmed.toLowerCase() !== s.dn.toLowerCase()) throw new HubOwnerRefusal("conflict", false);
     const key = s.includeNested ? "hub.owner.summary.grantGroupNested" : "hub.owner.summary.grantGroupDirect";
     const scope = s.includeNested ? "including nested groups" : "direct members only";
-    const cn = groupGrantName(confirmed), group = cn === confirmed ? confirmed : `${cn} (${confirmed})`;
-    return summaryLine(`Allow the group ${group} in ${s.group.realm} (${scope}) to ask "${agent}" for ${r.days}\u00a0days`, summaryMessage(key, group, s.group.realm, agent, r.days));
+    const cn = groupGrantName(confirmed);
+    if (cn === confirmed) return summaryLine(`Allow the group ${confirmed} in ${s.group.realm} (${scope}) to ask "${agent}" for ${r.days}\u00a0days`, summaryMessage(key, confirmed, s.group.realm, agent, r.days));
+    // S-333: the CN and its DN as separate arguments, so each language brackets the DN its own way (zh: full-width).
+    return summaryLine(`Allow the group ${cn} (${confirmed}) in ${s.group.realm} (${scope}) to ask "${agent}" for ${r.days}\u00a0days`,
+      summaryMessage(`${key}Dn`, cn, confirmed, s.group.realm, agent, r.days));
   }
   if (s.kind === "team") {
     const team = confirmed;

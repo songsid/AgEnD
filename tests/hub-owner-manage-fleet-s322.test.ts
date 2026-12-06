@@ -198,9 +198,10 @@ describe("the held change", () => {
     const out = a.preview(batch(...groups, team), { [team.operationId]: "Platform", ...confirmed(...groups) });
     expect(new Set(out.summary.slice(0, 3)).size).toBe(3);
     expect(out.summary[2]).toContain("including nested groups");
-    expect(out.summary_i18n!.slice(0, 4).map(l => (l as any).parts[0].key)).toEqual(["hub.owner.summary.grantGroupDirect", "hub.owner.summary.grantGroupDirect",
-      "hub.owner.summary.grantGroupNested", "hub.owner.summary.grantTeam"]);
-    expect((out.summary_i18n![1] as any).parts[0].args).toEqual(["Ops (CN=Ops,OU=West,DC=corp)", "corp", "Atlas", 7]);
+    expect(out.summary_i18n!.slice(0, 4).map(l => (l as any).parts[0].key)).toEqual(["hub.owner.summary.grantGroupDirectDn", "hub.owner.summary.grantGroupDirectDn",
+      "hub.owner.summary.grantGroupNestedDn", "hub.owner.summary.grantTeam"]);
+    // S-333: the CN and the DN apart, so zh brackets the DN full-width.
+    expect((out.summary_i18n![1] as any).parts[0].args).toEqual(["Ops", "CN=Ops,OU=West,DC=corp", "corp", "Atlas", 7]);
     expect(out.summary[3]).toBe(`Allow the team "Platform" to ask "Atlas" for 7\u00a0days`);
     // One group alone still shows its full DN (the confirmer can't tell OU=East from OU=West by the CN); a DN with no CN shows as it is.
     const one = (dn: string) => { const g = group(dn); return a.preview(batch(g), confirmed(g)).summary[0]; };
