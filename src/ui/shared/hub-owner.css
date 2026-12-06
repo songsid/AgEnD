@@ -16,6 +16,9 @@
 .hub-row-link:hover { background: var(--surface-2); }
 .hub-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .hub-row-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Anchor the popup above or below all of the row's text, including a wrapped timestamp. */
+.hub-owned-message-menu { display: flex; align-self: stretch; }
+.hub-owned-message-menu > .icon-btn { height: auto; }
 /* M-4069: a group that never wraps inside (an expiry's 「（還有 7 天）」). */
 .hub-nowrap { white-space: nowrap; }
 /* M-3137 (versions spec §2.2): Connected fleets' summary line and its filter, and each row's version facts. */
