@@ -23,6 +23,7 @@ try{
  const origin=`https://hub.example.test:${webPort}`;
  const alex={key:{realm:"corp",objectId:"11111111-1111-4111-8111-111111111111"},login:"alex",displayName:"Alex Chen · 陳同仁",dn:"uid=alex,dc=example,dc=test",groups:[]};
  const GROUPS=[{key:{realm:"corp",objectId:"22222222-2222-4222-8222-222222222222"},dn:"CN=Support Team,OU=Groups,DC=example,DC=test",name:"Support Team"},{key:{realm:"corp",objectId:"33333333-3333-4333-8333-333333333333"},dn:"CN=Sales North,OU=Groups,DC=example,DC=test",name:"Sales North"},{key:{realm:"corp",objectId:"55555555-5555-4555-8555-555555555555"},dn:"CN=Sales North,OU=EMEA Regional Offices,OU=Groups,DC=example,DC=test",name:"Sales North"}];
+ const NESTED={key:{realm:"corp",objectId:"66666666-6666-4666-8666-666666666666"},dn:"CN=Field Ops,OU=Groups,DC=example,DC=test",name:"Field Ops"};
  const people=[{...ADMIN,displayName:"Avery Chen · 陳管理員",groups:[]},alex];
  const plan={name:"Example company",webOrigin:origin,memberOrigin:`https://hub.example.test:${memberPort}`,webListen:{host:"127.0.0.1",port:webPort},memberListen:{host:"127.0.0.1",port:memberPort},webTls:{certFile:certs.cert,keyFile:certs.key},directory:{realm:"corp",url:"ldaps://directory.example.test",baseDn:"dc=example,dc=test",bindDn:"cn=reader,dc=example,dc=test",profile:"openldap"},bindPasswordRef:"file:hub/secrets/directory-bind",administrator:ADMIN.key,retention:{contentDays:30,eventDays:180},coexistence:"dedicated"};
  const init=createHubInitializer({home,identity:hubIdentityProvider(),probe:{pidAlive:()=>false}}),confirmation=await init.prepareConfirmation(plan,{bindPassword:"Synthetic-bind-password-only"});await init.commit(plan,confirmation.reference);
@@ -51,7 +52,8 @@ try{
    const mgr=policy.roles.find((r:any)=>r.kind==="manager").id,admin=policy.roles.find((r:any)=>r.kind==="admin").id,base={maxFleets:null,startsAt:0,assignedBy:v.actor,assignedAt:0};
    policy.assignments.push({...base,id:"seed-a",roleId:mgr,subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null},{...base,id:"seed-b",roleId:"custom:support-leads",subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null},
     {...base,id:"seed-c",roleId:mgr,subject:{kind:"group",group:groups[0].key,dn:groups[0].dn},scope:{kind:"group",group:groups[1].key,dn:groups[1].dn},expiresAt:Date.UTC(2027,2,31,10,0)},
-    {...base,id:"seed-d",roleId:admin,subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null});}
+    {...base,id:"seed-d",roleId:admin,subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null},
+    {...base,id:"seed-f",roleId:policy.roles.find((r:any)=>r.kind==="member").id,subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null});}
   const pre=await(await fetch("/hub/v1/roles/preview",{method:"POST",headers:h,body:JSON.stringify({policy})})).json();
   const app=await(await fetch("/hub/v1/roles/apply",{method:"POST",headers:h,body:JSON.stringify({policy,previewDigest:pre.previewDigest})})).json();
   const after=(await(await fetch("/hub/v1/roles")).json()).view.policy;const labels=(await(await fetch("/hub/v1/roles")).json()).view.personLabels;return {preview:pre.ok??pre,apply:app.ok??app,roles:after.roles.map((r:any)=>r.name),assignments:after.assignments.length,labels};
@@ -59,7 +61,15 @@ try{
  const cases:[string,{width:number,height:number},boolean][]= [["desk",{width:1440,height:1000},false],["phone",{width:390,height:844},true],["tablet-touch",{width:1024,height:768},true]];
  receipt.seed={};
  for(const lang of LANGS){
-  receipt.seed[lang]=await write(lang);check(`seeded (${lang})`,receipt.seed[lang].apply===true&&receipt.seed[lang].assignments>=4&&receipt.seed[lang].roles.includes(CUSTOM[lang].name));check(`every assigned person has a name (${lang})`,receipt.seed[lang].labels.every((l:any)=>l.name));
+  receipt.seed[lang]=await write(lang);
+  // The leader (#4877): a legacy AD group carried over with nested groups is a real stored state the Roles route refuses to
+  // create, so it is written into the scratch Hub's store directly (the UI is unpatched), on Member as a conversion leaves it.
+  if(lang===LANGS[0]){const Database=createRequire(join(repo,"package.json"))("better-sqlite3"),db=new Database(join(home,"hub/hub.sqlite"));
+   try{const row=db.prepare("SELECT body FROM hub_group_policy WHERE singleton=1").get() as any,pol=JSON.parse(row.body),member=pol.roles.find((r:any)=>r.kind==="member").id;
+    pol.assignments.push({id:`legacy:group:${NESTED.key.objectId}`,roleId:member,subject:{kind:"group",group:NESTED.key,dn:NESTED.dn,includeNested:true},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:ADMIN.key,assignedAt:Date.now()});
+    receipt.seed.nested=db.prepare("UPDATE hub_group_policy SET body=? WHERE singleton=1 AND body=?").run(JSON.stringify(pol),row.body).changes;}finally{db.close();}
+   receipt.seed.nestedView=await seed.evaluate(async()=>(await(await fetch("/hub/v1/roles")).json()).view.policy.assignments.filter((a:any)=>a.subject?.includeNested).map((a:any)=>a.id));
+   check("seeded a stored nested AD group on Member",receipt.seed.nested===1&&receipt.seed.nestedView.length===1);}check(`seeded (${lang})`,receipt.seed[lang].apply===true&&receipt.seed[lang].assignments>=4&&receipt.seed[lang].roles.includes(CUSTOM[lang].name));check(`every assigned person has a name (${lang})`,receipt.seed[lang].labels.every((l:any)=>l.name));
   for(const [device,viewport,touch] of cases)for(const theme of THEMES){
    if(device==="tablet-touch"&&theme!=="light")continue;
    if(process.env.ONLY&&!process.env.ONLY.split(",").includes(device))continue;
@@ -143,7 +153,7 @@ try{
       check(tag+" R3 Select all ticks every row",allOn.boxes.every((b:boolean)=>b)&&allOn.bar.includes(lang==="en"?"2 selected":"已選取 2 項"));
       await press(page.locator(".hub-role-members-bar .btn.danger"));await page.locator(".hub-role-actions").waitFor();await page.waitForTimeout(500);
       c.review=await page.evaluate(()=>({text:document.querySelector(".hub-roles")!.textContent!.replace(/\s+/g," ").trim().slice(0,600),table:!!document.querySelector(".hub-mb-table"),buttons:[...document.querySelectorAll(".hub-role-actions button")].map((b:any)=>b.textContent.trim())}));
-      c.reviewAt=await page.evaluate(()=>({summary:[...document.querySelectorAll(".hub-perm-top")].some((el:any)=>el.getBoundingClientRect().height>0),tabs:!!document.querySelector(".hub-role-top"),h2Top:Math.round(document.querySelector(".hub-role-review h2")!.getBoundingClientRect().top),vh:innerHeight}));c.reviewAt.header=await headerBottom();
+      c.reviewAt=await page.evaluate(()=>({summary:[...document.querySelectorAll(".hub-perm-top")].some((el:any)=>el.getBoundingClientRect().height>0),tabs:!!document.querySelector(".hub-role-top"),h2Top:Math.round(document.querySelector(".hub-role-page-review h2")!.getBoundingClientRect().top),vh:innerHeight}));c.reviewAt.header=await headerBottom();
       check(tag+" R3 Remove opens the checked review in place of the page",!c.review.table&&c.review.buttons.length===2);
       check(tag+" R3 the review opens at the top: no summary, no top tabs, its heading in view below any sticky bar",!c.reviewAt.summary&&!c.reviewAt.tabs&&c.reviewAt.h2Top>=c.reviewAt.header&&c.reviewAt.h2Top<=Math.min(320,c.reviewAt.vh*0.45));
       if(touch){c.reviewSmall=await small();check(tag+" touch targets 44px tall (review)",c.reviewSmall.length===0);}
@@ -181,6 +191,23 @@ try{
      await press(page.locator(".hub-mb-table button.hub-mb-name").filter({hasText:"Support Team"}));await page.locator(".hub-role-panel").waitFor();await page.waitForTimeout(500);
      c.panel=await page.locator(".hub-role-panel").textContent();check(tag+" the name opens its assignment; limit with the language's colon",c.panel.includes(lang==="en"?"Default Fleet limit: 2":"預設 Fleet 台數上限：2"));
      await shot("-edit",false);}
+    // 5. The leader (#4877): Member's nested AD group row, disabled with its note and the allowed-list link (desk en, phone zh).
+    if(theme==="light"&&((device==="desk"&&lang==="en")||(device==="phone"&&lang==="zh-TW"))){
+     await page.goto(origin+"/ui/hub/admin?view=roles");await page.locator(".hub-roles .hub-rm").waitFor();await page.waitForTimeout(600);
+     const mname=lang==="en"?"Member":"成員";
+     await press(device==="phone"?page.locator(".hub-rm-narrow .hub-rm-row").filter({has:page.locator("strong",{hasText:new RegExp("^"+mname+"$")})}):page.locator(".hub-rm-table .hub-rm-role").filter({has:page.locator(".hub-rm-name",{hasText:new RegExp("^"+mname+"$")})}));
+     await page.locator(".hub-mb-table").waitFor();await page.waitForTimeout(400);
+     c.nested=await page.evaluate(()=>{const rows=[...document.querySelectorAll(".hub-mb-table tbody tr")] as any[],tr=rows.find(r=>r.textContent.includes("Field Ops"));if(!tr)return null;const note=tr.querySelector("th small.note"),a=tr.querySelector("th a.hub-mb-allowed"),box=tr.querySelector("input"),live=rows.find(r=>r!==tr)?.querySelector("input");
+      const r=a?.getBoundingClientRect(),nb=note?.getBoundingClientRect();
+      return {disabled:box?.disabled,boxBg:getComputedStyle(box).backgroundColor,liveBg:live?getComputedStyle(live).backgroundColor:null,liveDisabled:live?.disabled,note:note?.textContent.replace(/\s+/g," ").trim(),noteHasLink:!!note?.querySelector("a"),href:a?.getAttribute("href"),
+       linkColor:a?getComputedStyle(a).color:null,noteColor:note?getComputedStyle(note).color:null,linkH:r?Math.round(r.height):0,linkCss:a?(()=>{const k=getComputedStyle(a);return {minHeight:k.minHeight,display:k.display,height:k.height,tap:getComputedStyle(document.documentElement).getPropertyValue("--tap")};})():null,nameH:(()=>{const b=rows.find(x=>x!==tr)?.querySelector("th button.hub-mb-name, th .hub-mb-name");return b?Math.round(b.getBoundingClientRect().height):0;})(),linkBelowNote:r&&nb?Math.round(r.top-nb.bottom):null,rows:rows.length};});
+     check(tag+" R3 the nested AD group's box is disabled, with its note and the allowed-list link",c.nested?.disabled===true&&c.nested.note===(lang==="en"?"This group includes nested groups. Remove it in the allowed list.":"這個群組包含子群組，請到允許清單移除。")&&c.nested.href==="/ui/hub/admin?view=allowed-list");
+     check(tag+" R3 the nested row sits next to an enabled row; the disabled box is filled grey, the live one is not",c.nested.rows===2&&c.nested.liveDisabled===false&&c.nested.boxBg!==c.nested.liveBg);
+     // Touch: a 44 px target. Desk: the app's desk tap height, the same as the member name links beside it (--tap is 36 px there).
+     check(tag+" R3 the allowed-list link is the page's link (its own colour), on its own line under the note, at the tap height",!c.nested.noteHasLink&&c.nested.linkColor!==c.nested.noteColor&&c.nested.linkBelowNote>=0&&(touch?c.nested.linkH>=44:c.nested.linkH>=c.nested.nameH&&c.nested.linkH>=32));
+     if(touch){c.nestedSmall=await small();check(tag+" touch targets 44px tall (nested row)",c.nestedSmall.length===0);}
+     c.nestedBroken=await broken();check(tag+" no word broken mid-word (nested row)",c.nestedBroken.length===0);c.nestedOverflow=await overflow();check(tag+" no page overflow (nested row)",c.nestedOverflow<=1);
+     await grow(".hub-role-detail");await shot("-nested");await reset();}
    }finally{await ctx.close();}
   }
  }
@@ -226,6 +253,19 @@ try{
    check(tag+" every path inside its cell and the table",c.pathEdges.length===2&&c.pathEdges.every((e:any)=>e.right<=e.cell+0.5&&e.right<=e.table+0.5));check(tag+" no page overflow",c.overflow<=1);
    const need=await page.evaluate(()=>{const el=document.querySelector(".hub-role-detail")!;let sp:any=el.parentElement;while(sp&&!(sp.scrollHeight>sp.clientHeight+1&&/(auto|scroll)/.test(getComputedStyle(sp).overflowY)))sp=sp.parentElement;return Math.ceil(el.getBoundingClientRect().bottom+(sp?sp.scrollTop:scrollY)+32);});
    await page.setViewportSize({width:viewport.width,height:Math.max(viewport.height,need)});await page.waitForTimeout(400);await save(page,tag+"-same-name.png",true);});
+  // The leader (#4877, Prism P2-2's own case): Support Team holds Manager in two scopes; tick both, Remove, and the review says
+  // which scope leaves on each line (EN desk, zh phone).
+  for(const [lang,device,viewport,touch] of [["en","desk",desk,false],["zh-TW","phone",phone,true]] as const){receipt.seed["x3-"+lang]=await write(lang);await visit(lang,device,viewport,touch,async(page,tag,c)=>{
+   await press(page,page.locator(device==="phone"?".hub-rm-narrow .hub-rm-row":".hub-rm-table .hub-rm-role").nth(0),touch);await page.locator(".hub-mb-table").waitFor();await page.waitForTimeout(400);
+   const team=page.locator(".hub-mb-table tbody tr").filter({hasText:"Support Team"});check(tag+" two Support Team rows",await team.count()===2);
+   for(const i of [0,1])await press(page,team.nth(i).locator(".hub-mb-hit"),touch);
+   await press(page,page.locator(".hub-role-members-bar .btn.danger"),touch);await page.locator(".hub-role-actions").waitFor();await page.waitForTimeout(500);
+   c.two=await page.evaluate(()=>[...document.querySelectorAll(".hub-role-page-review .hub-role-change")].map((ch:any)=>({h3:ch.querySelector("h3").textContent.replace(/\s+/g," ").trim(),h3path:!!ch.querySelector("h3 .hub-mb-path"),scope:ch.querySelector(".hub-role-gone-name strong")?.textContent,path:ch.querySelector(".hub-role-gone-name .hub-mb-path")?.textContent,text:ch.textContent})));
+   check(tag+" R3 two removal lines, both Support Team by name, no subject path",c.two.length===2&&c.two.every((x:any)=>x.h3.includes("Support Team")&&!x.h3path));
+   check(tag+" R3 each line names its scope with its own path under it, no CN=",c.two.every((x:any)=>x.scope==="Sales North"&&/^OU=/.test(x.path||"")&&!x.text.includes("CN="))&&new Set(c.two.map((x:any)=>x.path)).size===2);
+   c.twoOverflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);check(tag+" no page overflow (two scopes)",c.twoOverflow<=1);
+   const need=await page.evaluate(()=>{const el=document.querySelector(".hub-role-page-review")!;let sp:any=el.parentElement;while(sp&&!(sp.scrollHeight>sp.clientHeight+1&&/(auto|scroll)/.test(getComputedStyle(sp).overflowY)))sp=sp.parentElement;return Math.ceil(el.getBoundingClientRect().bottom+(sp?sp.scrollTop:scrollY)+32);});
+   await page.setViewportSize({width:viewport.width,height:Math.max(viewport.height,need)});await page.waitForTimeout(400);await save(page,tag+"-two-scopes.png",true);});}
  }
  check("no browser errors",receipt.errors.length===0);receipt.status="PASS";
 }catch(error:any){receipt.status="FAIL";receipt.error=error.stack;throw error;}
