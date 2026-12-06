@@ -59,8 +59,8 @@ Active Directory account they use at work).
   person or an AD security group.
 - The Hub administrator manages who may connect and sees connected Fleets, not chats ("You cannot read anyone's chats
   here."). What was asked stays in the owner's Fleet chat.
-- The Hub's pages are at `https://<hub address>/ui/hub`: **Chats**, **My agents** (who may ask them, until
-  when), **Administration** (administrator only) and **Notices**.
+- The Hub's pages are at `https://<hub address>/ui/hub`: **Chats**, **My agents** (「我的 Agent」, who may ask them and until when),
+  **Administration** (administrator only) and **Notices**.
 
 ## Setting up a Hub
 
