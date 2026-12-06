@@ -100,8 +100,8 @@ describe("A. the Hub takes an agent's reaction (room.react)", () => {
     expect(directPost).toMatchObject({ payload: { ok: true } });
     const owningList = (await rig.call(w.admin, "GET", "/hub/v1/agent-messages")).json.messages;
     expect(owningList).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: first, kind: "room-answer" }),
-      expect.objectContaining({ kind: "post" }),
+      expect.objectContaining({ id: first, kind: "room-answer", roomTitle: "Weekly", preview: { kind: "text", text: "Former owner's answer" } }),
+      expect.objectContaining({ kind: "post", preview: { kind: "unavailable" } }),
     ]));
     rig.addPerson("outsider", "Outsider");
     const outsider = await rig.signIn("outsider");
@@ -126,8 +126,18 @@ describe("A. the Hub takes an agent's reaction (room.react)", () => {
     rig.db.prepare("UPDATE hub_exposures SET owner=? WHERE id=?").run(personKeyString(nextOwner), w.e.id);
     expect((await rig.call(w.admin, "DELETE", `${messages}/${first}`)).json.removed).toBe("owner");
     const owned = await rig.call(next, "GET", "/hub/v1/agent-messages");
-    expect(owned.json.messages).toContainEqual(expect.objectContaining({ id: second, kind: "room-answer", recipient: null }));
-    expect(JSON.stringify(owned.json)).not.toContain("Successor's answer");
+    expect(owned.json.messages).toContainEqual(expect.objectContaining({
+      id: second, kind: "room-answer", recipient: null, preview: { kind: "unavailable" },
+    }));
+    expect(JSON.stringify(owned.json)).not.toMatch(/Successor's answer|Weekly|roomId|questionAt/);
+
+    // A new owner can delete the old answer. Joining since the answer conveys the title,
+    // but the existing history floor still withholds both the answer and its parent time.
+    expect((await rig.call(w.admin, "POST", room + "/members", { kind: "person", id: personKeyString(nextOwner) })).status).toBe(200);
+    const current = await rig.call(next, "GET", `/hub/v1/agent-messages/${second}`);
+    expect(current.json.message).toMatchObject({ preview: { kind: "unavailable" }, roomTitle: "Weekly" });
+    expect(current.json.message).not.toHaveProperty("questionAt");
+    expect(JSON.stringify(current.json)).not.toContain("Successor's answer");
     expect((await rig.call(next, "DELETE", `/hub/v1/agent-messages/${second}`)).status).toBe(200);
     const history = (await rig.call(receiver, "GET", messages)).json.messages;
     for (const id of [first, second]) expect(history).toContainEqual(expect.objectContaining({ id, text: "", removed: "owner" }));

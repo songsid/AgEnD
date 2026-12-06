@@ -39,7 +39,7 @@ import { HUB_WEB_INIT_AUDIT_MIGRATION, importHubWebInitAudit } from "../init/web
  * key (first creation only), audit + unit of work, S1's transport store and pairing, S2's directory, S3's HTTP entry,
  * S1's member listener and the Hub web listener. Either the whole service comes back or nothing stays open.
  */
-import { createPrivateKey, randomBytes } from "node:crypto";
+import { createHmac, createPrivateKey, randomBytes } from "node:crypto";
 import { createServer as createHttpsServer, type Server } from "node:https";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type Database from "better-sqlite3";
@@ -666,6 +666,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
       };
       const http = httpEntry.createHubHttp({
         emailKey: contentKey,
+        ownerConversationKey: createHmac("sha256", contentKey).update("agend.hub.owner-conversation.v1").digest(),
         contentRetentionDays: () => retention.read().contentDays,
         roomStreamAuthority,
         // M-3533 R1: rooms' offices (the room page draws them; room-office-v1).
