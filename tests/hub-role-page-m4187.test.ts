@@ -65,8 +65,9 @@ it.each(["en","zh-TW"] as const)("Members is a table: Name, Type, Applies to, En
  expect(text(p.root.querySelector(".hub-role-members-bar .btn-primary"))).toBe(l.assign);
  fire([...table.querySelectorAll("tbody tr")][1]!.querySelector("button.hub-mb-name")!,"click");await settle(10);
  const panel=p.root.querySelector(".hub-role-panel")!;expect(panel).toBeTruthy();expect(text(panel)).toContain("Support Team");
- // The panel names the limit with the language's own colon (the leader: 「上限：8」, not 「上限: 8」).
- expect(text(panel)).toContain(lang==="en"?"Default Fleet limit: 2":"預設 Fleet 台數上限：2");expect(text(panel)).not.toContain("上限: ");
+ // M-4187 R4 (the leader, #4877 frames): the Fleet limit is a real field: the role's default as its placeholder and in a hint under it.
+ const limit=panel.querySelector(".hub-as-num")!;expect(limit.getAttribute("placeholder")).toBe("2");expect(limit.value).toBe("");
+ expect(text(panel)).toContain(lang==="en"?"Leave it empty to use the role's default (2).":"留空就使用角色預設（2 台）。");expect(text(panel)).not.toContain("上限: ");
  expect(client.rolePreview).not.toHaveBeenCalled();expect(client.roleApply).not.toHaveBeenCalled();
 });
 it.each(["en","zh-TW"] as const)("Administrator's members: the first administrator's fixed row first, and your own rows are not links (%s)",async lang=>{
@@ -119,7 +120,8 @@ it.each(["en","zh-TW"] as const)("same-named AD groups carry their path; unique 
  // The editor shows the full identity of the subject and the scope before Review.
  fire(rows[2]!.querySelector("button.hub-mb-name")!,"click");await settle(10);
  // Lumen (#4870): one form in both places, the name and under it the path without the name.
- const panel=text(p.root.querySelector(".hub-role-panel")!);expect(panel).toContain("Support Team×OU=Groups,DC=corp,DC=example");expect(panel).toContain("Sales, North OU=EMEA,DC=corp,DC=example");expect(panel).not.toContain("CN=");
+ // M-4187 R4: the drawer lists the subject as its search does (name, "AD group", path) and the chosen scope the same way.
+ const panel=text(p.root.querySelector(".hub-role-panel")!);expect(panel).toContain(`Support Team${lang==="en"?"AD group":"AD 群組"}OU=Groups,DC=corp,DC=example`);expect(panel).toContain("Sales, NorthOU=EMEA,DC=corp,DC=example");expect(panel).not.toContain("CN=");
 });
 // Prism (#4870) P3: back from a role's page, focus returns to that role's button.
 it("back from a role's page focuses that role's column head",async()=>{
@@ -213,7 +215,7 @@ it("the selection's CSS: the tint, the drawn box with a dash, 44 px on touch, an
  expect(phone).toContain(".hub-role-members-bar .hub-mb-all { grid-area:1 / 1; padding-inline-start:calc(var(--s-4) + 1px); }");
  expect(phone).toContain(".hub-mb-table.is-selectable tbody th > .hub-mb-name { display:flex; flex-wrap:wrap; align-items:center; column-gap:var(--s-1); min-height:var(--tap); }");
  // The leader (#4870): Applies to wider, Type narrower.
- expect(css).toContain(".hub-mb-table .hub-mb-c-scope { width:32%; }");expect(css).toContain(".hub-mb-table .hub-mb-c-type { width:14%; }");
+ expect(css).toContain(".hub-mb-table .hub-mb-c-scope { width:28%; }");expect(css).toContain(".hub-mb-table .hub-mb-c-ends { width:20%; }");expect(css).toContain(".hub-mb-table:not(.is-selectable) .hub-mb-c-name { width:38%; }");expect(css).toContain(".hub-mb-table .hub-mb-c-type { width:14%; }");
 });
 // Prism (#4877) P2: an AD group carried over with nested groups belongs to the allowed list (the Roles route refuses its
 // removal), so its box is disabled with the way there, and neither Select all nor the proposal takes it.

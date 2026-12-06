@@ -3,7 +3,7 @@ import {html,useEffect,useRef,useState} from "/assets/app-html.js";
 import {register,t} from "/assets/app-i18n.js";
 import {Dialog} from "/assets/ui-dialog.js";
 import {hr,linkRoleCss} from "./hub-roles-strings.js";
-import {RoleWizard,AssignPanel,PermissionSections,Review,groupName,groupPath,endText,sameNamed} from "./hub-role-forms.js";
+import {RoleWizard,AssignPanel,PermissionSections,Review,groupName,groupPath,pathText,endText,sameNamed} from "./hub-role-forms.js";
 import {RoleAudit} from "./hub-role-audit.js";
 import {personKey,personName,roleName,roleDescription,assignedSubjects,assignmentCount,subjectId,scopeName,roleError,permissionGroups} from "./hub-role-view.js";
 import { dateTimeText } from "/assets/clock-text.js";
@@ -79,7 +79,7 @@ function Members({view,role,busy,canAssign,picked,onPick,onAssign,onEdit,onRemov
  const rows=view.policy.assignments.filter(a=>a.roleId===role.id),fixed=role.id==="builtin:admin";
  const mine=s=>s.kind==="person"&&personKey(s.person)===personKey(view.actor),you=s=>mine(s)?html` <span class="tag">${hr("you")}</span>`:null;
  const head=[hm("memberName"),hm("memberType"),hr("appliesTo"),hr("ends")],clash=sameNamed(view),cols=["hub-mb-c-name","hub-mb-c-type","hub-mb-c-scope","hub-mb-c-ends"];
- const path=dn=>dn&&clash.has(groupName(dn).toLowerCase())?html` <small class="note hub-mb-path">${groupPath(dn)}</small>`:null;
+ const path=dn=>dn&&clash.has(groupName(dn).toLowerCase())?html` <small class="note hub-mb-path">${pathText(groupPath(dn))}</small>`:null;
  // The box's name says which scope it ticks, with the path when another group on the page shares the name (Prism #4877).
  const scopeLabel=scope=>{const dn=scope?.kind==="group"?scope.dn??scope.name:null;return dn?(clash.has(groupName(dn).toLowerCase())?`${groupName(dn)} (${groupPath(dn)})`:groupName(dn)):hr("wholeHub");};
  // M-4187 R3 (the M-3883 design §3): rows you may change carry a checkbox; your own rows and the first administrator's are
@@ -151,6 +151,13 @@ export function HubRoles({client}){
  // M-4187 R3: a role page's check-then-save (Remove from this role, Delete role) stays in the page's place: no top tabs, and
  // Permissions' summary steps aside as it does for the page (.hub-role-page-review in hub-roles.css; not .hub-role-review, the Review component's own root, which panels show too). It opens at its heading.
  const roleFlow=!!(view&&selectedRole&&!wizard&&(!checked||checked.origin==="page"));
+ // M-4187 R4 (Lumen #4877): a check that only removes assignments confirms with what it does: "Remove from this role" on a role's
+ // page (the button that started it), "Remove" from a person's roles. Anything else keeps Save changes; deleting a role, Delete role.
+ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+ const removalOnly=!!(checked?.policy&&!checked.rootSelf&&view&&same(checked.policy.roles,view.policy.roles)&&checked.policy.rolesActive===view.policy.rolesActive
+  &&checked.policy.assignments.length<view.policy.assignments.length&&checked.policy.assignments.every(a=>same(a,view.policy.assignments.find(b=>b.id===a.id))));
+ const deleting=!!(checked?.policy&&view&&checked.policy.roles.length<view.policy.roles.length);
+ const confirm=busy?hr("saving"):deleting?hr("delete"):removalOnly?(roleFlow?hm("removeFromRole"):hr("remove")):hr("apply");
  useEffect(()=>{if(!roleFlow||!checked)return;const h=globalThis.document?.querySelector?.(".hub-role-page-review h2");h?.scrollIntoView?.({block:"start"});h?.focus?.({preventScroll:true});},[roleFlow,checked]);
  if(styled!==true)return html`<section class="card"><p role="status">${hr(styled===false?"styleFailed":"styleLoading")}</p>${styled===false?html`<button type="button" class="btn" onClick=${()=>{setStyled(null);setStyleRetry(n=>n+1);}}>${hr("retry")}</button>`:null}</section>`;
  return html`<div class="hub-roles"><p class="s-page-lead hub-page-lead">${hr("lead")}</p>
@@ -158,7 +165,7 @@ export function HubRoles({client}){
   ${roleFlow?null:view?html`<div class="hub-role-top"><${Tabs} label=${hr("title")} items=${[...(view.policy?[{key:"roles",label:hr("roles")},{key:"people",label:hr("people")}]:[]),...(view.management.includes("audit.view")?[{key:"audit",label:hr("audit")}]:[])]} value=${tab} disabled=${busy} onChange=${key=>{setTab(key);setPage(null);setWizard(null);setChecked(null);setFailure(null);}}/>
    ${canEdit?html`<details class="hub-role-menu"><summary aria-label=${hr("rolesSettings")}>⋯</summary><button type="button" class="btn" disabled=${busy} onClick=${()=>{setSettings(true);setChecked(null);setFailure(null);}}>${hr("rolesSettings")}</button></details>`:null}</div>`:null}
    ${view?html`
-   ${checked?.origin==="page"?html`<section class=${`card${roleFlow?" hub-role-page-review":""}`}><h2 tabindex="-1">${hr("review")}</h2><${Review} view=${view} checked=${checked}/><div class="hub-role-actions"><button type="button" class="btn" disabled=${busy} onClick=${()=>setChecked(null)}>${hr("back")}</button><button type="button" class=${`btn ${checked.policy?.roles.length<view.policy.roles.length?"danger":"btn-primary"}`} disabled=${busy} onClick=${apply}>${hr(busy?"saving":checked.policy?.roles.length<view.policy.roles.length?"delete":"apply")}</button></div></section>`:
+   ${checked?.origin==="page"?html`<section class=${`card${roleFlow?" hub-role-page-review":""}`}><h2 tabindex="-1">${hr("review")}</h2><${Review} view=${view} checked=${checked}/><div class="hub-role-actions"><button type="button" class="btn" disabled=${busy} onClick=${()=>setChecked(null)}>${hr("back")}</button><button type="button" class=${`btn ${deleting||removalOnly?"danger":"btn-primary"}`} disabled=${busy} onClick=${apply}>${confirm}</button></div></section>`:
     wizard?html`<${RoleWizard} key=${wizard.id} view=${view} role=${wizard} checked=${checked?.origin==="wizard"?checked:null} busy=${busy} onCheck=${policy=>preview(policy,"wizard")} onApply=${apply} onBack=${()=>setChecked(null)} onCancel=${close}/>`:
     tab==="audit"?html`<${RoleAudit} key=${reload} client=${client}/>`:
     page?.kind==="person"?html`<${PersonRoles} view=${view} subject=${page.subject} busy=${busy} onBack=${()=>setPage(null)} onEdit=${a=>openAssign(a.roleId,a)} onRemove=${remove}/>`:
