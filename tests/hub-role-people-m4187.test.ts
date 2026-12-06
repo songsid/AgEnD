@@ -165,6 +165,15 @@ it("the never-enabled banner still shows on a change that grants",async()=>{
   await vi.waitFor(()=>expect(panel.querySelector(".hub-as-scope .hub-group-hits button")).toBeTruthy());fire(panel.querySelector(".hub-as-scope .hub-group-hits button")!,"click");await settle(5);
   fire(button(panel,"Review"),"click");await settle(15);expect(text(panel.querySelector("[data-self-legacy]"))).toBe("Chat, sharing and Fleet permissions use the existing rules until enabled in the allowed list.");}
 });
+it("narrowing an assignment from the whole Hub to one AD group shows no never-enabled banner",async()=>{
+ const {p}=await mount("en",{tweak:v=>{v.policy.state="never-enabled";v.policy.assignments[0].scope={kind:"hub"};}});await open(p,"Manager");
+ fire([...p.root.querySelectorAll(".hub-mb-table tbody button.hub-mb-name")].find((b:any)=>text(b)==="Support Team")!,"click");await settle(10);
+ const panel=p.root.querySelector(".hub-role-panel")!;fire(panel.querySelectorAll('input[name="hubRoleScopeKind"]')[0],"change");await settle(5);
+ const scope=panel.querySelector("#hubRoleScope") as any;scope.value="Sa";fire(scope,"input");
+ await vi.waitFor(()=>expect(panel.querySelector(".hub-as-scope .hub-group-hits button")).toBeTruthy());fire(panel.querySelector(".hub-as-scope .hub-group-hits button")!,"click");await settle(5);
+ fire(button(panel,"Review"),"click");await settle(15);
+ expect(text(panel.querySelector("[data-role-review]"))).toContain("Sales, North");expect(panel.querySelector("[data-self-legacy]")).toBeNull();
+});
 it("CSS: the People columns, the bar on a phone, touch targets, and Review's off state in the drawer's foot",()=>{
  const css=readFileSync("src/ui/shared/hub-roles.css","utf8").replace(/\/\*[\s\S]*?\*\//g,"");
  expect(css).toMatch(/\.hub-pp-table \.hub-pp-c-name \{ width:34%; \}/);expect(css).toMatch(/\.hub-pp-table \.hub-pp-c-roles \{ width:24%; \}/);expect(css).toMatch(/\.hub-pp-table \.hub-pp-c-scope \{ width:28%; \}/);

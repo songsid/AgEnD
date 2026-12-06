@@ -51,7 +51,7 @@ try{
   if(had){had.name=custom.name;had.description=custom.description;}else{
    policy.roles.push({id:"custom:support-leads",name:custom.name,kind:"custom",description:custom.description,permissions:["ask_agents","publish_agents","team.view","team.usage"],defaultMaxFleets:2});
    const mgr=policy.roles.find((r:any)=>r.kind==="manager").id,admin=policy.roles.find((r:any)=>r.kind==="admin").id,base={maxFleets:null,startsAt:0,assignedBy:v.actor,assignedAt:0};
-   policy.assignments.push({...base,id:"seed-a",roleId:mgr,subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null},{...base,id:"seed-b",roleId:"custom:support-leads",subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null},
+   policy.assignments.push({...base,id:"seed-a",roleId:mgr,subject:{kind:"person",person:alexKey},scope:{kind:"group",group:groups[1].key,dn:groups[1].dn},expiresAt:null},{...base,id:"seed-b",roleId:"custom:support-leads",subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null},
     {...base,id:"seed-c",roleId:mgr,subject:{kind:"group",group:groups[0].key,dn:groups[0].dn},scope:{kind:"group",group:groups[1].key,dn:groups[1].dn},expiresAt:Date.UTC(2027,2,31,10,0)},
     {...base,id:"seed-d",roleId:admin,subject:{kind:"person",person:alexKey},scope:{kind:"hub"},expiresAt:null},
     {...base,id:"seed-e",roleId:mgr,subject:{kind:"group",group:groups[0].key,dn:groups[0].dn},scope:{kind:"group",group:groups[2].key,dn:groups[2].dn},expiresAt:null},
@@ -62,9 +62,9 @@ try{
  },{alexKey:alex.key,groups:GROUPS,custom:CUSTOM[lang]});
  const count=()=>seed.evaluate(async()=>(await(await fetch("/hub/v1/roles")).json()).view.policy.assignments.length);
  const W:any={en:{manager:"Manager",admin:"Administrator",assign:"Assign Manager",needWho:"Choose who receives the role.",needScope:"Choose the AD group this role applies to.",three:"3 selected",review:"Review",back:"Back",cancel:"Cancel",
-   edit:"Change Support Team in “Manager”",findPerson:"Find a person",removeConfirm:"Remove from this role",clear:"Clear selection",more:"More options",limitHint:"Leave it empty to use the role's default (2).",people:"People",assignPeople:"Assign people or AD groups",member:"Member",ppHead:["Name","Type","Roles","Applies to"],none:"No people or AD groups match."},
+   edit:"Change Support Team in “Manager”",findPerson:"Find a person",removeConfirm:"Remove from this role",clear:"Clear selection",more:"More options",limitHint:"Leave it empty to use the role's default (2).",people:"People",assignPeople:"Assign people or AD groups",member:"Member",ppHead:["Name","Type","Roles","Applies to"],whole:"Whole Hub",none:"No people or AD groups match."},
   "zh-TW":{manager:"主管",admin:"管理員",assign:"指派「主管」",needWho:"請選擇指派對象。",needScope:"請選擇這個角色適用的 AD 群組。",three:"已選取 3 項",review:"檢查變更",back:"返回",cancel:"取消",
-   edit:"變更 Support Team 在「主管」的設定",findPerson:"尋找人員",removeConfirm:"從這個角色移除",clear:"取消選取",more:"更多選項",limitHint:"留空就使用角色預設（2 台）。",people:"人員",assignPeople:"指派人員或 AD 群組",member:"成員",ppHead:["名稱","類型","角色","適用範圍"],none:"找不到符合的人員或 AD 群組。"}};
+   edit:"變更 Support Team 在「主管」的設定",findPerson:"尋找人員",removeConfirm:"從這個角色移除",clear:"取消選取",more:"更多選項",limitHint:"留空就使用角色預設（2 台）。",people:"人員",assignPeople:"指派人員或 AD 群組",member:"成員",ppHead:["名稱","類型","角色","適用範圍"],whole:"整個 Hub",none:"找不到符合的人員或 AD 群組。"}};
  const cases:[string,{width:number,height:number},boolean][]= [["desk",{width:1440,height:1000},false],["phone",{width:390,height:844},true],["tablet-touch",{width:1024,height:768},true]];
  receipt.seed={};
  for(const lang of LANGS){const w=W[lang];
@@ -113,7 +113,10 @@ try{
       .map((b:any)=>({t:(b.textContent||b.getAttribute("aria-label")||"").trim().slice(0,30),h:Math.round(b.getBoundingClientRect().height)})).filter((b:any)=>b.h<44));
     const pageSane=async(step:string)=>{c[step]={small:touch?await peopleSmall():[],broken:await broken(".hub-role-people"),over:await overflow()};
      if(touch)check(`${tag} ${step}: touch targets ≥ 44 px`,c[step].small.length===0);check(`${tag} ${step}: no word broken mid-word`,c[step].broken.length===0);check(`${tag} ${step}: no sideways overflow`,c[step].over<=1);};
-    const rows=()=>page.evaluate(()=>[...document.querySelectorAll(".hub-pp-table tbody tr")].map((tr:any)=>[...tr.children].map((x:any)=>x.textContent.replace(/\s+/g," ").trim())));
+    // A person or group's first row carries its name; the rows after it (.is-more) carry another scope and its roles.
+    const rows=()=>page.evaluate(()=>[...document.querySelectorAll(".hub-pp-table tbody tr:not(.is-more)")].map((tr:any)=>[...tr.children].map((x:any)=>x.textContent.replace(/\s+/g," ").trim())));
+    const pairs=(name:string)=>page.evaluate((name:string)=>{const trs=[...document.querySelectorAll(".hub-pp-table tbody tr")] as any[];const at=trs.findIndex(tr=>!tr.classList.contains("is-more")&&tr.children[0].querySelector("button")?.textContent===name);if(at<0)return [];
+      const out:any[]=[];for(let i=at;i<trs.length&&(i===at||trs[i].classList.contains("is-more"));i++){const tds=[...trs[i].children].slice(-2) as any[];out.push({roles:tds[0].textContent.trim(),scope:tds[1].querySelector(".hub-pp-scope")?.firstChild?.textContent?.trim(),path:tds[1].querySelector(".hub-mb-path")?.textContent||""});}return out;},name);
     // P1. The People tab: Name, Type, Roles, Applies to; roles as words with Administrator last; "(You)" as text; no tags, no boxes.
     await press(page.locator('.hub-role-top [role="tab"]').nth(1));await page.locator(".hub-pp-table").waitFor();await page.waitForTimeout(500);
     c.pp=await page.evaluate(()=>{const s=document.querySelector(".hub-role-people")!,me=[...s.querySelectorAll("tbody th")].find((th:any)=>/\(You\)|（你）/.test(th.textContent)) as any;
@@ -123,10 +126,11 @@ try{
     c.ppRows=await rows();
     check(tag+" P1 the head: Name, Type, Roles, Applies to",JSON.stringify(c.pp.head)===JSON.stringify(w.ppHead));
     check(tag+" P1 three rows; no tags, no boxes, no CN=",c.ppRows.length===3&&c.pp.tags===0&&c.pp.boxes===0&&!c.pp.cn);
-    check(tag+" P1 Alex's roles are words with Administrator last",(c.ppRows.find((r:any)=>r[0].startsWith("Alex"))||[])[2]?.endsWith(w.admin)&&!(c.ppRows.find((r:any)=>r[0].startsWith("Alex"))||[])[2]?.includes("·"));
+    c.alexPairs=await pairs(c.ppRows.find((r:any)=>r[0].startsWith("Alex"))?.[0]?.replace(/\s*(\(You\)|（你）)$/,"")||"");
+    check(tag+" P1 Alex: one row per scope, each role beside its scope (the whole Hub first, Administrator last; Manager for Sales North)",c.alexPairs.length===2&&c.alexPairs[0].scope===w.whole&&c.alexPairs[0].roles.endsWith(w.admin)&&!c.alexPairs[0].roles.includes(w.manager)&&c.alexPairs[1].roles===w.manager&&c.alexPairs[1].scope==="Sales North"&&/^OU=/.test(c.alexPairs[1].path));
     check(tag+" P1 (You) follows the name, outside its button",!!c.pp.meButton&&!/You|你/.test(c.pp.meButton));
-    c.ppScopes=await page.evaluate(()=>{const tr=[...document.querySelectorAll(".hub-pp-table tbody tr")].find((x:any)=>x.children[0].textContent.trim()==="Support Team") as any;return tr?[...tr.querySelectorAll(".hub-pp-scope")].map((x:any)=>({name:x.firstChild?.textContent,path:x.querySelector(".hub-mb-path")?.textContent||""})):[];});
-    check(tag+" P1 Support Team's two scopes, each on its own line, each with its path",c.ppScopes.length===2&&c.ppScopes.every((x:any)=>/^OU=/.test(x.path))&&c.ppScopes[0].path!==c.ppScopes[1].path);
+    c.ppScopes=await pairs("Support Team");
+    check(tag+" P1 Support Team: a row per scope, Manager beside each Sales North with its own path",c.ppScopes.length===2&&c.ppScopes.every((x:any)=>x.roles===w.manager&&/^OU=/.test(x.path))&&c.ppScopes[0].path!==c.ppScopes[1].path);
     check(tag+" P1 the filter and the switch: one row on desk, the switch below on a phone",device==="phone"?c.pp.bar.below:c.pp.bar.sameRow);
     c.level=await page.evaluate(()=>{const tr=[...document.querySelectorAll(".hub-pp-table tbody tr")].find((x:any)=>x.querySelector("th")?.textContent.includes("Alex")) as any;if(!tr)return null;
       const first=(el:any)=>{const r=document.createRange();r.selectNodeContents(el);const q=[...r.getClientRects()].filter(x=>x.width>0&&x.height>0);return q.length?Math.round(q[0].top+q[0].height/2):null;};
