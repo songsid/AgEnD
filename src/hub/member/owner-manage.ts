@@ -21,6 +21,7 @@ import {
 } from "../owner-manage-model.js";
 import { settingsSummary, summaryLine, summaryMessage } from "../../settings-summary.js";
 import { groupGrantName } from "../group-grant-name.js";
+import { validPeopleQuery } from "../people-query.js";
 import type { SettingsSummaryPresentation } from "../../settings-summary.js";
 
 export type HubOwnerState = "unavailable" | "hub-too-old" | "ready";
@@ -132,7 +133,8 @@ export interface HubMemberOwnerApi {
   preview(raw: unknown, labels?: HubOwnerLabels): { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
   /**
    * S-324: resolve those names from the Hub when the change is proposed. A team's name only when the Hub's team search
-   * returns that very team id under it; an extend's subject from that agent's grant list (a person as "name (login)").
+   * returns that very team id under it; an extend's subject from that agent's grant list (a person as "name (login)"); a
+   * group's DN only in the paired owner's realm and when the Hub's group search returns that GUID under that DN.
    * Anything the Hub does not confirm refuses with `conflict`, and the page reloads.
    */
   labels(raw: unknown): Promise<HubOwnerLabels>;
@@ -148,19 +150,22 @@ export interface HubMemberOwnerApi {
 type GrantRequest = Extract<HubOwnerRequest, { op: "grant" }>["input"];
 /**
  * A grant's summary line from what the Hub itself checks again, never a free-text name: a person's login; a group's CN
- * from the DN the Hub resolves again (the DN itself only when it has no CN, S-324), its realm and whether members of
- * nested groups are included; a team's name as the Hub's team search confirmed it (`labels`).
+ * followed by its full DN as the Hub's group search returned it for that GUID (Prism #4894: the confirmer sees the card
+ * without the search, and two groups may share a CN in different OUs), its realm (the paired owner's, checked in
+ * `labels`) and whether members of nested groups are included; a team's name as the Hub's team search confirmed it.
+ * `confirmed` is that name (`labels`): without it the summary refuses.
  */
-function grantLine(r: GrantRequest, agent: string, team?: string, sameName?: (cn: string) => boolean) {
+function grantLine(r: GrantRequest, agent: string, confirmed?: string) {
   const s = r.subject;
   if (s.kind === "group") {
+    if (confirmed === undefined || confirmed.toLowerCase() !== s.dn.toLowerCase()) throw new HubOwnerRefusal("conflict", false);
     const key = s.includeNested ? "hub.owner.summary.grantGroupNested" : "hub.owner.summary.grantGroupDirect";
     const scope = s.includeNested ? "including nested groups" : "direct members only";
-    // Two groups in one change with the same CN are told apart by their full DN.
-    const cn = groupGrantName(s.dn), group = sameName?.(cn) ? s.dn : cn;
+    const cn = groupGrantName(confirmed), group = cn === confirmed ? confirmed : `${cn} (${confirmed})`;
     return summaryLine(`Allow the group ${group} in ${s.group.realm} (${scope}) to ask "${agent}" for ${r.days} days`, summaryMessage(key, group, s.group.realm, agent, r.days));
   }
   if (s.kind === "team") {
+    const team = confirmed;
     if (team === undefined) throw new HubOwnerRefusal("conflict", false);
     return summaryLine(`Allow the team "${team}" to ask "${agent}" for ${r.days} days`, summaryMessage("hub.owner.summary.grantTeam", team, agent, r.days));
   }
@@ -188,14 +193,10 @@ export function createHubMemberOwnerApi(deps: {
     },
     preview(raw, labels = {}) {
       const resolved = (id: string) => Object.prototype.hasOwnProperty.call(labels, id) ? labels[id] : undefined;
-      const planned = ownerChanges(raw), cns = new Map<string, Set<string>>();
-      for (const { request: r } of planned) if (r.op === "grant" && r.input.subject.kind === "group") {
-        const cn = groupGrantName(r.input.subject.dn); cns.set(cn, (cns.get(cn) ?? new Set()).add(r.input.subject.dn.toLowerCase()));
-      }
-      const sameName = (cn: string) => (cns.get(cn)?.size ?? 0) > 1;
+      const planned = ownerChanges(raw);
       const lines = planned.map(({ request: r, operationId, exposureId }) => {
         switch (r.op) {
-          case "grant": return grantLine(r.input, name(r.input.exposureId), resolved(operationId), sameName);
+          case "grant": return grantLine(r.input, name(r.input.exposureId), resolved(operationId));
           case "extend": {
             const who = resolved(operationId);
             if (who === undefined || exposureId === undefined) throw new HubOwnerRefusal("conflict", false);
@@ -236,6 +237,17 @@ export function createHubMemberOwnerApi(deps: {
           const team = found.ok && "teams" in found ? found.teams.find(t => t.id === teamId) : undefined;
           if (!team) throw new HubOwnerRefusal("conflict", false);
           out[operationId] = team.name;
+        } else if (r.op === "grant" && r.input.subject.kind === "group") {
+          // Prism #4894 (security): a group's realm must be the paired owner's, and the Hub's own group search must return
+          // this GUID under this DN, before a card shows them as fact. The Hub checks all of it again when it writes.
+          const s = r.input.subject, realm = deps.ownerRealm?.();
+          if (!realm || s.group.realm !== realm) throw new HubOwnerRefusal("conflict", false);
+          const q = groupGrantName(s.dn).slice(0, 64).trim();
+          if (!validPeopleQuery(q)) throw new HubOwnerRefusal("conflict", false);
+          const found = await deps.owner.call("search", { exposureId: r.input.exposureId, exposureRevision: r.input.exposureRevision, kind: "group", q });
+          const row = found.ok && "groups" in found ? found.groups.find(g => g.objectId === s.group.objectId && g.dn.toLowerCase() === s.dn.toLowerCase()) : undefined;
+          if (!row) throw new HubOwnerRefusal("conflict", false);
+          out[operationId] = row.dn;
         } else if (r.op === "extend") {
           if (exposureId === undefined) throw new HubOwnerRefusal("conflict", false);
           const who = (await grantNames(exposureId)).get(r.input.grantId);

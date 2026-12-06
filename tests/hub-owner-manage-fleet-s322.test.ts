@@ -177,31 +177,40 @@ describe("the held change", () => {
     expect(calls).toEqual([]);
   });
 
-  it("summarizes from what the Hub checks again: the login, the group's CN from its DN, the resolved extend name, this Fleet's agent name", () => {
+  it("summarizes from what the Hub checks again: the login, the group's CN and full DN, the resolved extend name, this Fleet's agent name", () => {
     const { api: a } = api(), ext = { ...item("extend", { grantId: G, revision: 1, days: 3 }), exposureId: E };
-    const out = a.preview(batch(item("grant", grantInput),
-      item("grant", { exposureId: E, exposureRevision: 1, subject: { kind: "group", group: { realm: "corp", objectId: randomUUID() }, dn: "CN=Ops\\, East,OU=G,DC=corp" }, days: 30 }),
-      ext, item("resume", { exposureId: randomUUID(), revision: 2, sharingEpoch: 4 })), { [ext.operationId]: "Ada Lovelace (ada)" });
-    expect(out.summary).toEqual([`Allow ada to ask "Atlas" for 7 days`, `Allow the group Ops, East in corp (direct members only) to ask "Atlas" for 30 days`,
+    const grp = item("grant", { exposureId: E, exposureRevision: 1, subject: { kind: "group", group: { realm: "corp", objectId: randomUUID() }, dn: "CN=Ops\\, East,OU=G,DC=corp" }, days: 30 });
+    const out = a.preview(batch(item("grant", grantInput), grp,
+      ext, item("resume", { exposureId: randomUUID(), revision: 2, sharingEpoch: 4 })), { [ext.operationId]: "Ada Lovelace (ada)", [grp.operationId]: "CN=Ops\\, East,OU=G,DC=corp" });
+    expect(out.summary).toEqual([`Allow ada to ask "Atlas" for 7 days`, `Allow the group Ops, East (CN=Ops\\, East,OU=G,DC=corp) in corp (direct members only) to ask "Atlas" for 30 days`,
       `Extend Ada Lovelace (ada)'s access to "Atlas" so it ends 3 days from now`, expect.stringMatching(/^Resume sharing "[0-9a-f]{8}"$/), "These changes are made as this Fleet's Hub owner."]);
     expect(out.summary_i18n![2]).toMatchObject({ parts: [{ key: "hub.owner.summary.extend", args: ["Ada Lovelace (ada)", "Atlas", 3] }] });
     expect(out.summary_i18n![0]).toMatchObject({ parts: [{ key: "hub.owner.summary.grant", args: ["ada", "Atlas", 7] }] });
   });
 
-  it("tells same-named groups apart by their DN, and says whether nested groups are included", () => {
+  it("names every group by its CN and full DN (Prism #4894: one of two same-named groups is told apart), and says whether nested groups are included", () => {
     const { api: a } = api(), group = (dn: string, nested?: true) => item("grant", { exposureId: E, exposureRevision: 1, days: 7,
       subject: { kind: "group", group: { realm: "corp", objectId: randomUUID() }, dn, ...(nested ? { includeNested: true } : {}) } });
     const team = item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: G } });
-    const out = a.preview(batch(group("CN=Ops,OU=East,DC=corp"), group("CN=Ops,OU=West,DC=corp"), group("CN=Ops,OU=West,DC=corp", true), team), { [team.operationId]: "Platform" });
+    // `labels` confirmed each group's DN with the Hub (a group without it refuses, below).
+    const confirmed = (...items: any[]) => Object.fromEntries(items.filter(i => i.input.subject.kind === "group").map(i => [i.operationId, i.input.subject.dn]));
+    const groups = [group("CN=Ops,OU=East,DC=corp"), group("CN=Ops,OU=West,DC=corp"), group("CN=Ops,OU=West,DC=corp", true)];
+    const out = a.preview(batch(...groups, team), { [team.operationId]: "Platform", ...confirmed(...groups) });
     expect(new Set(out.summary.slice(0, 3)).size).toBe(3);
     expect(out.summary[2]).toContain("including nested groups");
     expect(out.summary_i18n!.slice(0, 4).map(l => (l as any).parts[0].key)).toEqual(["hub.owner.summary.grantGroupDirect", "hub.owner.summary.grantGroupDirect",
       "hub.owner.summary.grantGroupNested", "hub.owner.summary.grantTeam"]);
-    expect((out.summary_i18n![1] as any).parts[0].args).toEqual(["CN=Ops,OU=West,DC=corp", "corp", "Atlas", 7]);
+    expect((out.summary_i18n![1] as any).parts[0].args).toEqual(["Ops (CN=Ops,OU=West,DC=corp)", "corp", "Atlas", 7]);
     expect(out.summary[3]).toBe(`Allow the team "Platform" to ask "Atlas" for 7 days`);
-    // One group alone shows its CN; a DN with no CN shows as it is.
-    expect(a.preview(batch(group("CN=Ops,OU=East,DC=corp"))).summary[0]).toBe(`Allow the group Ops in corp (direct members only) to ask "Atlas" for 7 days`);
-    expect(a.preview(batch(group("OU=Ops,DC=corp"))).summary[0]).toContain("the group OU=Ops,DC=corp in corp");
+    // One group alone still shows its full DN (the confirmer can't tell OU=East from OU=West by the CN); a DN with no CN shows as it is.
+    const one = (dn: string) => { const g = group(dn); return a.preview(batch(g), confirmed(g)).summary[0]; };
+    expect(one("CN=Ops,OU=East,DC=corp")).toBe(`Allow the group Ops (CN=Ops,OU=East,DC=corp) in corp (direct members only) to ask "Atlas" for 7 days`);
+    expect(one("CN=Ops,OU=West,DC=corp")).not.toBe(one("CN=Ops,OU=East,DC=corp"));
+    expect(one("OU=Ops,DC=corp")).toContain("the group OU=Ops,DC=corp in corp");
+    // Prism #4894: a group whose DN the Hub didn't confirm (no label, or another DN) never reaches a card.
+    const lone = group("CN=Ops,OU=East,DC=corp");
+    expect(() => a.preview(batch(lone))).toThrow(HubOwnerRefusal);
+    expect(() => a.preview(batch(lone), { [lone.operationId]: "CN=Ops,OU=West,DC=corp" })).toThrow(HubOwnerRefusal);
   });
 
   it("never shows a short id: a team grant or an extend without its resolved name refuses the summary", () => {
@@ -226,6 +235,26 @@ describe("the held change", () => {
     expect(calls[0]!.input).toEqual({ exposureId: E, exposureRevision: 1, kind: "team", q: "Platform" });
     expect(calls[2]!.input).toEqual({ exposureId: E, cursor });
     expect(a.preview(batch(team, ext), labels).summary.slice(0, 2)).toEqual([`Allow the team "Platform" to ask "Atlas" for 7 days`, `Extend Ada Lovelace (ada)'s access to "Atlas" so it ends 3 days from now`]);
+  });
+
+  it("confirms a group before its card (Prism #4894 security): the paired owner's realm, then the Hub's group search returns this GUID under this DN", async () => {
+    const GR = randomUUID(), dn = "CN=Release managers,OU=East,DC=corp";
+    const rows = [{ objectId: randomUUID(), cn: "Release managers", dn: "CN=Release managers,OU=West,DC=corp" }, { objectId: GR, cn: "Release managers", dn: dn.toUpperCase() }];
+    const { api: a, calls } = api(op => op === "search" ? { ok: true, groups: rows, truncated: false } : {}, () => "corp");
+    const grp = (over: Record<string, unknown> = {}) => item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "group", group: { realm: "corp", objectId: GR }, dn, ...over } });
+    const ok = grp();
+    expect(await a.labels(batch(ok))).toEqual({ [ok.operationId]: dn.toUpperCase() });
+    expect(calls[0]).toEqual({ op: "search", input: { exposureId: E, exposureRevision: 1, kind: "group", q: "Release managers" } });
+    // The Hub's spelling of the DN is the one shown.
+    expect(a.preview(batch(ok), await a.labels(batch(ok))).summary[0]).toBe(`Allow the group RELEASE MANAGERS (${dn.toUpperCase()}) in corp (direct members only) to ask "Atlas" for 7 days`);
+    // Another realm refuses before any Hub call; another DN for this GUID, or this DN under another GUID, refuses.
+    calls.length = 0;
+    await expect(a.labels(batch(item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "group", group: { realm: "elsewhere", objectId: GR }, dn } })))).rejects.toMatchObject({ code: "conflict" });
+    expect(calls).toEqual([]);
+    await expect(a.labels(batch(grp({ dn: "CN=Release managers,OU=West,DC=corp" })))).rejects.toMatchObject({ code: "conflict" });
+    await expect(a.labels(batch(item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "group", group: { realm: "corp", objectId: randomUUID() }, dn } })))).rejects.toMatchObject({ code: "conflict" });
+    // No paired realm: nothing to compare with, so no group card.
+    await expect(api(op => op === "search" ? { ok: true, groups: rows, truncated: false } : {}).api.labels(batch(grp()))).rejects.toMatchObject({ code: "conflict" });
   });
 
   it("refuses the proposal when the Hub does not confirm a name: an unknown team id, no label, a grant not on the list", async () => {
@@ -397,12 +426,12 @@ describe("the confirmation layer, before the route", () => {
     const store = new SettingsConfirmationStore({ audit: vi.fn() });
     try {
       const { api: a } = api();
-      const answer: { labels: () => Promise<Record<string, string>> } = { labels: async () => ({}) };
+      const answer: { labels: (body: unknown) => Promise<Record<string, string>> } = { labels: async () => ({}) };
       const gate = new SettingsHttpConfirmation(store, {
         principal: () => ({ id: "session-1", label: "Firefox", source: "web_session", current: () => true, localAdmin: () => true, requester: { handle: "h1", label: "Firefox" } }),
         baseline: async () => ({ config: { instances: {} }, classic: {}, fingerprint: settingsFingerprint({ instances: {} }),
           hubOwnerChanges: (raw: unknown, labels?: Record<string, string>) => a.preview(raw, labels) } as never),
-        hubOwnerLabels: () => answer.labels(),
+        hubOwnerLabels: (body: unknown) => answer.labels(body),
         snapshot: () => ({ instances: {} }),
       });
       const propose = (body: unknown) => new Promise<{ status: number; body: any }>((resolve) => {
@@ -419,6 +448,13 @@ describe("the confirmation layer, before the route", () => {
       answer.labels = async () => ({ [team.operationId]: "Platform" });
       expect(await propose(batch(team))).toMatchObject({ status: 202, body: { result: "pending_confirmation" } });
       expect(store.list("session-1")[0]!.summary).toEqual([`Allow the team "Platform" to ask "Atlas" for 7 days`, "These changes are made as this Fleet's Hub owner."]);
+      // Prism #4894 (security): a group in a realm other than the paired owner's creates no pending change, and asks the Hub nothing.
+      const paired = api(() => { throw new Error("no Hub call"); }, () => "corp").api;
+      answer.labels = (body) => paired.labels(body);
+      const before = store.list("session-1").length;
+      const foreign = item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "group", group: { realm: "elsewhere", objectId: G }, dn: "CN=Ops,DC=elsewhere" } });
+      expect(await propose(batch(foreign))).toEqual({ status: 409, body: expect.objectContaining({ error: "conflict" }) });
+      expect(store.list("session-1")).toHaveLength(before);
     } finally { store.close(); }
   });
 
