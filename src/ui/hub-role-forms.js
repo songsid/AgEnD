@@ -160,7 +160,7 @@ export function Review({view,checked}){
    ${line.after?.defaultMaxFleets!==undefined?html`<p>${hr("quota")}${colon()}${line.before?.defaultMaxFleets??"–"} → ${line.after.defaultMaxFleets}</p>`:null}
    ${line.after?.subject?assignmentFacts(named,line.before,line.after):null}
    ${line.deleted?html`<p class="note">${hr("deleteAssignments",line.removedAssignments)}</p>`:null}</section>`;
- return html`<div class="hub-role-review" data-role-review>${view.policy.state==="never-enabled"&&lines.some(grants)?html`<p class="s-info" data-self-legacy>${hr("selfLegacy")}</p>`:null}
+ return html`<div class="hub-role-review" data-role-review>${view.policy.state==="never-enabled"&&lines.some(grants)?html`<p class="s-info" data-self-legacy>${hr("selfLegacy")}</p>`:view.policy.state==="suspended"&&lines.some(grants)?html`<p class="s-info" data-self-paused>${hr("selfPaused")}</p>`:null}
   ${blocks.map((block,i)=>block.group?html`<section key=${i} class="hub-role-change" data-shared-facts>${block.group.map((line,j)=>html`<h3 key=${j}>${giveText(named,checked.policy,line.after,false)}</h3>`)}${assignmentFacts(named,null,block.group[0].after)}</section>`:change(block.line,i))}
   ${!lines.length?html`<p>${hr("nothingChanged")}</p>`:null}
   <section><h3>${hr("whatHappens")}</h3>${!impact.lost.length&&!impact.resources.length&&!impact.unknown.length?html`<p class="s-info" data-no-loss>${ra("noLoss")}</p>`:html`

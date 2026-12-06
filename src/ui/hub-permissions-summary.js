@@ -31,7 +31,7 @@ register("hubPermSummary", {
   "zh-TW": {
     title: "誰可以做什麼", lead: "每一種能力列出所有給它的地方。任何一個來源允許，就算允許。", ability: "能力", sources: "從哪裡來", sep: "、",
     chat: "和 Agent 聊天", share: "分享 Agent", connect: "連接 Fleet", rooms: "開房間", apps: "用自己的 AI App", personal: "個人 Agent",
-    legacyChat: "目前沒有限制：所有可以登入的人（仍要 Agent 擁有者允許）", legacyShare: "目前沒有限制：所有可以登入的人，分享自己 Fleet 的 Agent",
+    legacyChat: "目前沒有限制：所有可以登入的人，但仍要 Agent 擁有者允許", legacyShare: "目前沒有限制：所有可以登入的人，分享自己 Fleet 的 Agent",
     legacyConnect: "加入碼、邀請或 Hub 管理員核准",
     legacyNote: "目前沒有限制：所有可以登入的人，都能和擁有者允許他使用的 Agent 聊天，也能分享自己 Fleet 的 Agent。連接 Fleet 仍需要加入碼、邀請或 Hub 管理員核准。新增第一個項目後就會開始限制。",
     paused: "沒有人：允許清單已暫停", pausedConnect: "只能靠加入碼、邀請或 Hub 管理員核准：允許清單已暫停",

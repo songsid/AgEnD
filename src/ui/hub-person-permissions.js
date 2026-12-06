@@ -36,7 +36,7 @@ register("hubPersonPerms", {
     listGroup: "允許清單：AD 群組 {0}", listTeam: "允許清單：團隊 {0}", listPerson: "允許清單：他自己的項目",
     excluded: "在允許清單上被排除", paused: "允許清單已暫停，清單目前不給任何人這項權限",
     pausedConnect: "只能靠加入碼、邀請或 Hub 管理員核准：允許清單已暫停",
-    legacyChat: "目前沒有限制：所有可以登入的人（仍要 Agent 擁有者允許）", legacyShare: "目前沒有限制：所有可以登入的人，分享自己 Fleet 的 Agent",
+    legacyChat: "目前沒有限制：所有可以登入的人，但仍要 Agent 擁有者允許", legacyShare: "目前沒有限制：所有可以登入的人，分享自己 Fleet 的 Agent",
     legacyConnect: "目前沒有限制；連接仍需要加入碼、邀請或 Hub 管理員核准",
     ineligible: "組織目錄表示這個人已不能使用 Hub",
     administrator: "第一位管理員", namedPerson: "名單：他自己的項目", namedTeam: "名單：團隊 {0}", namedGroup: "名單：AD 群組 {0}",
