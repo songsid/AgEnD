@@ -399,7 +399,8 @@ async function applyOwner(client, id, { exposure, grants, onChanged }) {
 /** A pending item's name in the list: the subject, "Extend access for …", or what Resume and findable on do. */
 const pickName = (p) => p.kind === "extend" ? ow("extendFor", p.name) : p.kind === "resume" ? ow("resume") : p.kind === "findable" ? ow("findable") : p.name;
 const graphemes = (text) => typeof Intl !== "undefined" && Intl.Segmenter ? [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(String(text))].length : [...String(text)].length;
-/** The intro, as the Hub shows it, and (S-325) Edit: one line, up to 50 characters (the Hub's own bound), Save at once. */
+/** The intro, as the Hub shows it, and (S-325) Edit: one line, up to 50 characters (the Hub's own bound), Save at once.
+ * A saved intro closes the field; a refused one keeps what was typed, under the row's notice. */
 function OwnerIntro({ intro, editable, busy, onSave }) {
   const [text, setText] = useState(null), live = useRef(true);
   useEffect(() => () => { live.current = false; }, []);
@@ -518,8 +519,7 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
     if (findableItem && !x.findable.on) { update(list => list.filter(p => p.key !== "f")); return; }
     act(key => client.ownerFindableOff(exposureId, { exposureRevision: x.revision, ifRevision: x.findable.revision }, key));
   };
-  // A switch is drawn again from each read (a refused change shows the Hub's value, not the click).
-  const drawn = `${x?.revision}:${e.fresh}:${pending.length}`;
+
   return html`<div class="shared-agent-detail">
     ${failed ? html`<p class="s-info shared-agent-unreachable" role="status">${readError(failed)}</p>` : null}
     ${e.actionNotice ? html`<p class="err shared-agent-action-notice" role="alert">${e.actionNotice.text}</p>` : null}
@@ -571,13 +571,13 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
           <small class="shared-agent-stage">${stageWord(a.stage)}</small>
         </li>`)}</ul>` : html`<p class="note">${ow("recentNone")}</p>`}
     </section>
-    ${state.intro ? html`<${OwnerIntro} key=${`${x?.revision}:${e.fresh}`} intro=${state.intro} editable=${narrows} busy=${busy}
+    ${state.intro ? html`<${OwnerIntro} key=${x?.revision} intro=${state.intro} editable=${narrows} busy=${busy}
       onSave=${(text) => act(key => client.ownerIntro(exposureId, x.revision, text, key))} />` : null}
     ${x ? html`<section class="shared-agent-section shared-agent-settings">
       <h5>${ow("settings")}</h5>
-      <label class="check shared-agent-setting shared-agent-usage"><input key=${`u:${drawn}`} class="s-ui-toggle" type="checkbox" role="switch" checked=${x.quotaVisible === true}
+      <label class="check shared-agent-setting shared-agent-usage"><input class="s-ui-toggle" type="checkbox" role="switch" checked=${x.quotaVisible === true}
         disabled=${busy || !narrows} onChange=${ev => act(key => client.ownerQuota(exposureId, x.revision, ev.target.checked, key))} /> <span>${ow("showUsage")}</span></label>
-      <label class="check shared-agent-setting shared-agent-findable"><input key=${`f:${drawn}`} class="s-ui-toggle" type="checkbox" role="switch" checked=${x.findable.on || !!findableItem}
+      <label class="check shared-agent-setting shared-agent-findable"><input class="s-ui-toggle" type="checkbox" role="switch" checked=${x.findable.on || !!findableItem}
         disabled=${busy || !narrows || (!x.findable.on && (!x.findable.available || !manageable)) || !!findableItem?.uncertain} onChange=${ev => setFindable(ev.target.checked)} /> <span>${ow("findable")}</span></label>
       ${!x.findable.available ? html`<small class="note shared-agent-findable-why">${ow(x.state === "paused" ? "findablePaused" : "findableOptOut")}</small>` : null}
     </section>` : null}

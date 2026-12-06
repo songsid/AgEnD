@@ -290,6 +290,47 @@ describe("Settings → Hub: Remove, Pause, Resume, the Settings section, the int
     expect(r2.detail().querySelector(".shared-agent-pending")).toBeNull();
   });
 
+  it("a Resume goes first in the change, before what was picked while the agent was shared (an extend)", async () => {
+    const hub = hubOf(), o = owner(hub);
+    const { atlas, detail, until } = await rig(o);
+    const ada = detail().querySelector(".shared-agent-grant");
+    fire(ada.querySelector(".shared-agent-extend-toggle"), "click"); await settle(5);
+    fire([...ada.querySelectorAll(".shared-agent-extend button")].find((b: any) => b.textContent === "Add"), "click"); await settle(5);
+    fire(atlas().querySelector(".shared-agent-pause"), "click");
+    await until(() => atlas().querySelector(".shared-agent-resume"));
+    fire(atlas().querySelector(".shared-agent-resume"), "click");
+    await until(() => detail().querySelectorAll(".shared-agent-pending-line").length === 2);
+    fire([...detail().querySelectorAll("button")].find((b: any) => b.textContent === "Apply"), "click");
+    await until(() => o.ownerApply.mock.calls.length);
+    expect(o.ownerApply.mock.calls[0]![0].map((i: any) => [i.kind, i.input.sharingEpoch ?? null])).toEqual([["resume", 2], ["extend", null]]);
+  });
+
+  it("findable on picked, then turned on elsewhere: the next read of the row drops the pick", async () => {
+    const hub = hubOf(), o = owner(hub);
+    const { detail, until } = await rig(o);
+    const sw = () => detail().querySelector(".shared-agent-findable input");
+    sw().checked = true; fire(sw(), "change"); await settle(5);
+    expect(detail().querySelector(".shared-agent-pending")).not.toBeNull();
+    hub.exposure = { ...hub.exposure, findable: { on: true, available: true, revision: 1 } };
+    const usage = detail().querySelector(".shared-agent-usage input");
+    usage.checked = true; fire(usage, "change");
+    await until(() => o.ownerDetail.mock.calls.length >= 2); await settle(10);
+    expect(detail().querySelector(".shared-agent-pending")).toBeNull();
+    expect(sw().checked).toBe(true);
+  });
+
+  it("a refused intro keeps the field and what was typed, under the row's notice", async () => {
+    const o = owner(hubOf(), { ownerIntro: vi.fn(async () => ({ ok: false, error: "denied" })) });
+    const { detail, until } = await rig(o);
+    const intro = () => detail().querySelector(".shared-agent-intro");
+    fire(intro().querySelector(".shared-agent-intro-edit"), "click"); await settle(3);
+    intro().querySelector("input").value = "New line"; fire(intro().querySelector("input"), "input"); await settle(3);
+    fire(intro().querySelector("form"), "submit");
+    await until(() => detail().querySelector(".shared-agent-action-notice")); await settle(10);
+    expect(detail().querySelector(".shared-agent-action-notice").textContent).toBe("That change wasn't made. Showing the Hub's latest state.");
+    expect(intro().querySelector("input").value).toBe("New line");
+  });
+
   it("Settings: the usage line runs at once both ways; a refused change shows the Hub's value again", async () => {
     const hub = hubOf(), o = owner(hub);
     const { detail, until } = await rig(o);
