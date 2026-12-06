@@ -885,8 +885,9 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
     /**
      * { ok: true, partial, items } once applied (each item's own outcome); { ok: false, error } otherwise: the route's
      * refusal before anything was held (`conflict` when the Hub no longer confirms a name), "absent" (an older host),
-     * "not-applied" with the decided `state` (turned down, expired, withdrawn, failed: `detail` says why) or "uncertain"
-     * (the answer was lost: the page reads the Hub again). `onPending(id)` names the held request while it waits.
+     * "not-applied" with the decided `state` and its `reason` (turned down, expired, withdrawn, failed: `detail` says why;
+     * a confirmation that ended part-way keeps the items' own outcomes in `items`, Prism #4894), or "uncertain" (the answer
+     * was lost: the page reads the Hub again). `onPending(id)` names the held request while it waits.
      */
     async ownerApply(items, { label, onPending } = {}) {
       let r;
@@ -896,11 +897,12 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
       try { onPending?.(r.body.pending_change.id); } catch { /* the page's own failure */ }
       let view;
       try { view = await confirm.track(r.body.pending_change, label); } catch { return { ok: false, error: "uncertain" }; }
+      const result = view?.outcome?.result, receipts = result && result.ok === true && Array.isArray(result.items) ? result.items : null;
       if (view?.state !== "applied") {
         const detail = typeof view?.outcome?.detail === "string" ? /^apply_rejected: ([a-z_-]{1,64})$/.exec(view.outcome.detail)?.[1] : undefined;
-        return { ok: false, error: "not-applied", state: view?.state ?? "unknown", ...(detail ? { detail } : {}) };
+        const reason = typeof view?.outcome?.reason_code === "string" ? view.outcome.reason_code : undefined;
+        return { ok: false, error: "not-applied", state: view?.state ?? "unknown", ...(reason ? { reason } : {}), ...(detail ? { detail } : {}), ...(receipts ? { items: receipts } : {}) };
       }
-      const result = view.outcome?.result;
       return result && result.ok === true && Array.isArray(result.items) ? { ok: true, partial: result.partial === true, items: result.items } : { ok: false, error: "uncertain" };
     },
     async acknowledgeSharingPolicyNotice() {

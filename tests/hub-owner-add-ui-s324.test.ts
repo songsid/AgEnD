@@ -8,7 +8,8 @@ import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
 const E1 = "11111111-2222-4333-8444-555555555555", E2 = "22222222-3333-4444-8555-666666666666";
-const G1 = "33333333-4444-4555-8666-777777777777", G2 = "44444444-5555-4666-8777-888888888888";
+const G1 = "33333333-4444-4555-8666-777777777777", G2 = "44444444-5555-4666-8777-888888888888", G3 = "55555555-6666-4777-8888-999999999999";
+const GR2 = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
 const T1 = "99999999-aaaa-4bbb-8ccc-dddddddddddd", GR = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const P1 = { realm: "corp", objectId: "88888888-9999-4aaa-8bbb-cccccccccccc" }, P2 = { realm: "corp", objectId: "77777777-9999-4aaa-8bbb-cccccccccccc" };
 const DAY = 86_400_000;
@@ -55,7 +56,11 @@ describe("the member client's owner writes", () => {
     const held = () => ({ ok: true, status: 202, body: { pending_change: { id: "pc-2" } } });
     expect(await rig(() => ({ ok: false, status: 409, body: { error: "conflict" } })).c.ownerApply([])).toEqual({ ok: false, error: "conflict" });
     expect(await rig(() => ({ ok: false, status: 404, body: { error: "not_found" } })).c.ownerApply([])).toEqual({ ok: false, error: "absent" });
-    expect(await rig(held, () => ({ state: "rejected", outcome: { reason_code: "rejected" } })).c.ownerApply([])).toEqual({ ok: false, error: "not-applied", state: "rejected" });
+    expect(await rig(held, () => ({ state: "rejected", outcome: { reason_code: "rejected" } })).c.ownerApply([])).toEqual({ ok: false, error: "not-applied", state: "rejected", reason: "rejected" });
+    // Prism #4894: a confirmation that ended part-way keeps each item's own outcome.
+    const receipts = [{ operationId: "o1", kind: "extend", ok: true, value: {} }, { operationId: "o2", kind: "grant", ok: false, error: "stale", retryable: false }];
+    expect(await rig(held, () => ({ state: "expired", outcome: { reason_code: "partially_applied", result: { ok: true, partial: true, items: receipts } } })).c.ownerApply([]))
+      .toEqual({ ok: false, error: "not-applied", state: "expired", reason: "partially_applied", items: receipts });
     expect(await rig(held, () => ({ state: "failed", outcome: { detail: "apply_rejected: owner-ineligible" } })).c.ownerApply([])).toEqual({ ok: false, error: "not-applied", state: "failed", detail: "owner-ineligible" });
     expect(await rig(held, () => ({ state: "applied", outcome: {} })).c.ownerApply([])).toEqual({ ok: false, error: "uncertain" });
     expect(await rig(held, () => { throw new Error("gone"); }).c.ownerApply([])).toEqual({ ok: false, error: "uncertain" });
@@ -216,42 +221,46 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     expect(detail().querySelectorAll(".shared-agent-picked li")).toHaveLength(1);
   });
 
-  it("Extend: the end it would have, not shorter than today's; it carries its exposure; a group's is a Hub admin's", async () => {
-    const o = owner();
+  it("Extend: only durations that end later, the shortest preselected; past every choice it says so; it carries its exposure; a group's is a Hub administrator's", async () => {
+    const o = owner({ ownerDetail: vi.fn(async () => ({ ok: true, value: { exposure: summary(E1), intro: null, grants: [
+      grant(G1, PERSON, { expiresAt: Date.now() + 10 * DAY }), grant(G2, GROUP), grant(G3, { ...PERSON, person: P2, name: "Linus", login: "linus" }, { expiresAt: Date.now() + 100 * DAY })] } })) });
     const { detail, button, until } = await rig(o);
-    const [ada, group] = [...detail().querySelectorAll(".shared-agent-grant")] as any[];
+    const [ada, group, linus] = [...detail().querySelectorAll(".shared-agent-grant")] as any[];
     fire(group.querySelector(".shared-agent-extend-toggle"), "click"); await settle(5);
     expect(group.querySelector(".shared-agent-admin-only").textContent).toBe("Only a Hub administrator can extend an AD group's access. You can remove it.");
+    fire(linus.querySelector(".shared-agent-extend-toggle"), "click"); await settle(5);
+    expect([...linus.querySelectorAll(".shared-agent-extend .seg-item")].map((b: any) => b.disabled)).toEqual([true, true, true, true]);
+    expect(linus.querySelector(".shared-agent-extend .note").textContent).toBe("This already lasts longer than 90 days.");
+    expect(linus.querySelector(".shared-agent-extend .shared-agent-add")).toBeNull();
     fire(ada.querySelector(".shared-agent-extend-toggle"), "click"); await settle(5);
     expect(ada.querySelector(".shared-agent-extend-toggle").getAttribute("aria-label")).toBe("Extend Ada Lovelace's access");
-    fire(button("1 day", ada.querySelector(".shared-agent-extend")), "click"); await settle(3);
-    expect(ada.querySelector(".shared-agent-extend .note").textContent).toBe("That isn't later than the current end date. Choose a longer time.");
-    expect(button("Add", ada.querySelector(".shared-agent-extend")).disabled).toBe(true);
-    fire(button("30 days", ada.querySelector(".shared-agent-extend")), "click"); await settle(3);
+    expect([...ada.querySelectorAll(".shared-agent-extend .seg-item")].map((b: any) => [b.textContent, b.disabled, b.getAttribute("aria-pressed")]))
+      .toEqual([["1 day", true, "false"], ["7 days", true, "false"], ["30 days", false, "true"], ["90 days", false, "false"]]);
     expect(ada.querySelector(".shared-agent-extend .note").textContent).toMatch(/^Their chat stays open, and their access will end on \S.+\.$/);
     fire(button("Add", ada.querySelector(".shared-agent-extend")), "click"); await settle(5);
     expect(lines(detail())).toEqual(["Extend 1 entry's access"]);
+    expect(detail().querySelector(".shared-agent-pending h6").textContent).toBe("Changes to apply");
     fire(button("Apply"), "click");
     await until(() => o.ownerApply.mock.calls.length);
     const [{ operationId, ...item }] = o.ownerApply.mock.calls[0]![0];
     expect(item).toEqual({ kind: "extend", input: { grantId: G1, revision: 4, days: 30 }, exposureId: E1 });
   });
 
-  it("a pasted list: each entry found, to choose, or not found; how many weren't checked", async () => {
+  it("a pasted list is the Hub's own: matched people ticked and one Add N people; the rest stay; how many the Hub didn't check", async () => {
     const o = owner();
     const { detail, button, until } = await rig(o);
     fire(button("Allow someone to ask…"), "click"); await settle(5);
     fire(button("Paste a list"), "click"); await settle(5);
-    const area = detail().querySelector(".shared-agent-paste textarea"); area.value = "ada\n\n lin \nzed"; fire(area, "input"); await settle(3);
+    const area = detail().querySelector(".hub-paste-text"); area.value = "ada\nlin\nzed"; fire(area, "input"); await settle(3);
     fire(button("Find these people"), "click");
-    await until(() => detail().querySelector(".shared-agent-resolved"));
+    await until(() => detail().querySelector(".hub-paste-rows"));
     expect(o.ownerSearch).toHaveBeenLastCalledWith(E1, { exposureId: E1, exposureRevision: 3, kind: "person", entries: ["ada", "lin", "zed"] });
-    const text = detail().querySelector(".shared-agent-paste").textContent;
-    expect(text).toContain("Choose who \"lin\" is");
-    expect(text).toContain("No one found for \"zed\"");
-    expect(text).toContain("2 more weren't checked. Find them again.");
-    fire(detail().querySelector(".shared-agent-resolved .shared-agent-add"), "click"); await settle(5);
+    expect(detail().querySelector(".shared-agent-add-form").textContent).toContain("2 more weren't checked. Find them again.");
+    expect(detail().querySelector(".hub-paste-not-found, .hub-paste-none")).not.toBeNull();
+    fire(button("Add 1 person"), "click");
+    await until(() => detail().querySelector(".shared-agent-pending"));
     expect(lines(detail())).toEqual(["Allow 1 person to ask \"Atlas\" for 7 days"]);
+    expect([...detail().querySelectorAll(".shared-agent-picked .shared-agent-name")].map((n: any) => n.textContent)).toEqual(["Ada Lovelace"]);
   });
 
   it("partly applied: the applied items leave, a failed one stays (its id kept when a replay is safe) and says so; Discard clears", async () => {
@@ -302,5 +311,148 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); }
     const paused = await rig(owner({ ownerDetail: vi.fn(async () => ({ ok: true, value: { exposure: summary(E1, { state: "paused" }), intro: null, grants: [grant(G1, PERSON)] } })) }));
     expect(paused.button("Allow someone to ask…")).toBeUndefined();
+  });
+
+  it("how long comes first, labelled, under the kinds; nested sits above the group results; Done folds the form and keeps the change (Lumen #4894 A, B)", async () => {
+    const o = owner({}, { canGrantGroups: true });
+    const { detail, button, search } = await rig(o);
+    fire(button("Allow someone to ask…"), "click"); await settle(5);
+    const form = detail().querySelector(".shared-agent-add-form");
+    const order = [...form.children].map((c: any) => c.className.split(" ").find((k: string) => k.startsWith("shared-agent-")) || c.tagName.toLowerCase());
+    expect(order.slice(0, 3)).toEqual(["shared-agent-kinds", "shared-agent-days-field", "shared-agent-search"]);
+    const label = form.querySelector(".shared-agent-days-label");
+    expect(label.textContent).toBe("Access lasts");
+    expect(form.querySelector(".shared-agent-days").getAttribute("aria-labelledby")).toBe(label.getAttribute("id"));
+    await search("AD groups", "rel");
+    const kids = [...detail().querySelector(".shared-agent-add-form").children] as any[];
+    expect(kids.findIndex(c => c.classList.contains("shared-agent-nested"))).toBeLessThan(kids.findIndex(c => c.classList.contains("shared-agent-results")));
+    fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
+    fire(button("Done"), "click"); await settle(5);
+    expect(detail().querySelector(".shared-agent-add-form")).toBeNull();
+    expect(button("Allow someone to ask…")).toBeDefined();
+    expect(lines(detail())).toEqual(["Allow 1 AD group to ask \"Atlas\" for 7 days"]);
+  });
+
+  it("the pending change outlives the open row while the page is open (Lumen #4894 F)", async () => {
+    const o = owner();
+    const { pg, detail, button, until, search } = await rig(o);
+    fire(button("Allow someone to ask…"), "click"); await settle(5);
+    await search(null, "lin");
+    fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
+    const atlas = () => [...pg.root.querySelectorAll(".hub-exposure")].find((li: any) => li.textContent.includes("Atlas")) as any;
+    fire(atlas().querySelector(".shared-agent-toggle"), "click"); await settle(10);
+    expect(atlas().querySelector(".shared-agent-detail")).toBeNull();
+    fire(atlas().querySelector(".shared-agent-toggle"), "click");
+    await until(() => atlas().querySelector(".shared-agent-pending"));
+    expect(lines(atlas())).toEqual(["Allow 1 person to ask \"Atlas\" for 7 days"]);
+  });
+
+  it("a read the Hub didn't answer: the info block heads the row, and Allow, Extend and Apply are off (Lumen #4894 G)", async () => {
+    const o = owner({ ownerActivity: vi.fn(async () => ({ ok: false, error: "unavailable" })) });
+    const { detail, button } = await rig(o);
+    const first = detail().children[0];
+    expect(first.classList.contains("s-info")).toBe(true);
+    expect(first.textContent).toMatch(/^Can't reach the Hub right now\./);
+    expect(button("Allow someone to ask…").disabled).toBe(true);
+    expect([...detail().querySelectorAll(".shared-agent-extend-toggle")].every((b: any) => b.disabled)).toBe(true);
+  });
+
+  it("an answer lost on the way sends the exact same item again (operation id, revision); a change refused before it ran is built again (Prism #4894)", async () => {
+    let revision = 4;
+    const answers: any[] = [{ ok: false, error: "uncertain" }, { ok: false, error: "conflict" }];
+    const o = owner({ ownerDetail: vi.fn(async () => ({ ok: true, value: { exposure: summary(E1), intro: null, grants: [grant(G1, PERSON, { revision, expiresAt: Date.now() + 10 * DAY })] } })),
+      ownerApply: vi.fn(async (items: any[]) => answers.shift() ?? { ok: true, partial: false, items: items.map(i => ({ operationId: i.operationId, kind: i.kind, ok: true, value: {} })) }) });
+    const { detail, button, until } = await rig(o);
+    const ada = detail().querySelector(".shared-agent-grant");
+    fire(ada.querySelector(".shared-agent-extend-toggle"), "click"); await settle(5);
+    fire(button("Add", ada.querySelector(".shared-agent-extend")), "click"); await settle(5);
+    revision = 5;   // the reload after the lost answer shows the extend's new revision
+    fire(button("Apply"), "click");
+    await until(() => detail().querySelector(".shared-agent-pending .err"));
+    expect(detail().querySelector(".shared-agent-pending .err").textContent).toBe("Showing the Hub's latest state. Check that your change is in it.");
+    await until(() => !button("Apply").disabled);
+    fire(button("Apply"), "click");
+    await until(() => o.ownerApply.mock.calls.length === 2 && detail().querySelector(".shared-agent-pending .err")?.textContent.startsWith("This changed elsewhere") && !button("Apply").disabled);
+    const [first, second] = o.ownerApply.mock.calls.map((c: any) => c[0][0]);
+    expect(second).toEqual(first);
+    expect(first.input.revision).toBe(4);
+    // `conflict` is a refusal before anything was held: the next Apply is built from the list as it is now.
+    fire(button("Apply"), "click");
+    await until(() => o.ownerApply.mock.calls.length === 3);
+    const third = o.ownerApply.mock.calls[2]![0][0];
+    expect(third.operationId).not.toBe(first.operationId);
+    expect(third.input.revision).toBe(5);
+  });
+
+  it("a confirmation that ended part-way keeps each item's outcome: applied ones leave, one not sent stays with a new id (Prism #4894)", async () => {
+    const o = owner({ ownerApply: vi.fn(async (items: any[]) => ({ ok: false, error: "not-applied", state: "expired", reason: "partially_applied", items: [
+      { operationId: items[0].operationId, kind: "grant", ok: true, value: {} }, { operationId: items[1].operationId, kind: "grant", ok: false, error: "stale", retryable: false }] })) });
+    const { detail, button, until, search } = await rig(o);
+    fire(button("Allow someone to ask…"), "click"); await settle(5);
+    await search(null, "lin");
+    fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
+    await search("Teams", "plat");
+    fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
+    fire(button("Apply"), "click");
+    await until(() => detail().querySelector(".shared-agent-pending .err"));
+    expect(detail().querySelector(".shared-agent-pending .err").textContent).toMatch(/^Only part of this change was applied\./);
+    expect([...detail().querySelectorAll(".shared-agent-picked .shared-agent-name")].map((n: any) => n.textContent)).toEqual(["Platform"]);
+    await until(() => !button("Apply").disabled);
+    fire(button("Apply"), "click");
+    await until(() => o.ownerApply.mock.calls.length === 2);
+    expect(o.ownerApply.mock.calls[1]![0][0].operationId).not.toBe(o.ownerApply.mock.calls[0]![0][1].operationId);
+  });
+
+  it("one AD group with nested members per Apply: the second waits, and the panel says so before Apply (Prism #4894)", async () => {
+    const groups = { ok: true, value: { ok: true, groups: [{ objectId: GR, cn: "Release managers", dn: "CN=Release managers,OU=Groups,DC=corp" }, { objectId: GR2, cn: "Ops", dn: "CN=Ops,OU=Groups,DC=corp" }], truncated: false } };
+    const o = owner({ ownerSearch: vi.fn(async () => groups) }, { canGrantGroups: true });
+    const { detail, button, until, search } = await rig(o);
+    fire(button("Allow someone to ask…"), "click"); await settle(5);
+    await search("AD groups", "rel");
+    const nested = detail().querySelector(".shared-agent-nested input"); nested.checked = true; fire(nested, "change"); await settle(3);
+    for (const b of [...detail().querySelectorAll(".shared-agent-results .shared-agent-add")] as any[]) { fire(b, "click"); await settle(5); }
+    expect(detail().querySelector(".shared-agent-split").textContent).toBe("Only one AD group that includes nested groups can be applied at a time. 1 more will stay here for the next Apply.");
+    fire(button("Apply"), "click");
+    await until(() => o.ownerApply.mock.calls.length);
+    expect(o.ownerApply.mock.calls[0]![0].map((i: any) => i.input.subject.group.objectId)).toEqual([GR]);
+    expect(o.ownerGrantPreview).toHaveBeenCalledTimes(1);
+    await until(() => !detail().querySelector(".shared-agent-split") && detail().querySelectorAll(".shared-agent-picked li").length === 1);
+    expect(detail().querySelector(".shared-agent-picked .shared-agent-name").textContent).toBe("Ops");
+  });
+
+  it("the change holds at most 50 entries: the rest aren't added, and the page says why (Prism #4894 P3)", async () => {
+    const people = Array.from({ length: 50 }, (_, i) => ({ person: { realm: "corp", objectId: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}` }, login: `u${i}`, displayName: `User ${i}` }));
+    const o = owner({ ownerSearch: vi.fn(async (_id: string, body: any) => body.entries
+      ? { ok: true, value: { ok: true, resolved: body.entries.map((e: string, i: number) => ({ entry: e, match: "exact", candidates: [people[i]] })) } }
+      : { ok: true, value: { ok: true, people: [{ person: P2, login: "linus", displayName: "Linus" }], truncated: false } }) });
+    const { detail, button, until, search } = await rig(o);
+    fire(button("Allow someone to ask…"), "click"); await settle(5);
+    fire(button("Paste a list"), "click"); await settle(5);
+    const area = detail().querySelector(".hub-paste-text"); area.value = people.map(p => p.login).join("\n"); fire(area, "input"); await settle(3);
+    fire(button("Find these people"), "click");
+    await until(() => detail().querySelector(".hub-paste-rows"));
+    fire(button("Add 50 people"), "click");
+    await until(() => detail().querySelectorAll(".shared-agent-picked li").length === 50);
+    await search(null, "lin"); await until(() => detail().querySelector(".shared-agent-results"));
+    fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
+    expect(detail().querySelectorAll(".shared-agent-picked li")).toHaveLength(50);
+    expect(detail().querySelector(".shared-agent-pending .err").textContent).toBe("One change holds up to 50 entries. Apply these first, then add more.");
+  });
+
+  it("a nested group whose answer was lost goes again with the digest it was sent with, never a new preview (Prism #4894)", async () => {
+    let n = 0;
+    const o = owner({ ownerGrantPreview: vi.fn(async () => ({ ok: true, value: { digest: String(++n).repeat(64), gainedCount: 1, lostCount: 0, gained: [], lost: [] } })),
+      ownerApply: vi.fn(async () => ({ ok: false, error: "uncertain" })) }, { canGrantGroups: true });
+    const { detail, button, until, search } = await rig(o);
+    fire(button("Allow someone to ask…"), "click"); await settle(5);
+    await search("AD groups", "rel");
+    fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
+    fire(button("Apply"), "click");
+    await until(() => detail().querySelector(".shared-agent-pending .err") && !button("Apply").disabled);
+    fire(button("Apply"), "click");
+    await until(() => o.ownerApply.mock.calls.length === 2);
+    expect(o.ownerGrantPreview).toHaveBeenCalledTimes(1);
+    expect(o.ownerApply.mock.calls[1]![0]).toEqual(o.ownerApply.mock.calls[0]![0]);
+    expect(o.ownerApply.mock.calls[0]![0][0].input.previewDigest).toBe("1".repeat(64));
   });
 });
