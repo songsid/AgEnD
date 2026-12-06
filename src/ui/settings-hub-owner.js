@@ -105,6 +105,10 @@ export function teamHint(name) {
   for (const ch of String(name)) { if ((out + ch).length > 64) break; out += ch; }
   return out;
 }
+// An AD group's place, as the Hub's roles pages show it (hub-role-forms.js groupPath/pathText): the DN after its CN (the
+// name is the line above), with a break allowed after each comma so a long path wraps inside its row (Lumen #4894).
+const groupPath = (dn) => /^(?:\\.|[^,])+,(.*)$/.exec(dn || "")?.[1] ?? "";
+const pathText = (path) => (String(path || "").match(/(?:\\.|[^,])+,?/g) || []).flatMap((part, i, all) => i < all.length - 1 ? [part, html`<wbr />`] : [part]);
 /** A search row as a pending grant: its subject as the Hub's grant takes it, and what the page shows for it. */
 function pickOf(kind, row, { groupRealm, nested }) {
   if (kind === "person") return { key: `p:${row.person.realm}/${row.person.objectId}`, subject: { kind: "person", person: { realm: row.person.realm, objectId: row.person.objectId } }, login: row.login, name: row.displayName || row.login };
@@ -206,7 +210,7 @@ function OwnerAddForm({ client, exposure, canGrantGroups, groupRealm, pending, o
           const label = found.kind === "person" ? row.displayName || row.login : found.kind === "team" ? row.name : row.cn || row.dn;
           return html`<li key=${row.id || row.objectId || `${row.person?.realm}/${row.person?.objectId}`}>
             <span class="shared-agent-grant-text"><span class="shared-agent-name">${label}</span>
-              <small class="shared-agent-meta">${found.kind === "person" ? row.login : found.kind === "team" ? (row.people === 1 ? ow("teamPeopleOne") : ow("teamPeople", row.people)) : row.dn}</small></span>
+              <small class="shared-agent-meta">${found.kind === "person" ? row.login : found.kind === "team" ? (row.people === 1 ? ow("teamPeopleOne") : ow("teamPeople", row.people)) : pathText(groupPath(row.dn))}</small></span>
             ${addButton(found.kind, row, label)}
           </li>`; })}</ul>` : html`<p class="note">${ow("searchNone")}</p>` : null}
       ${rows && found.r.value.truncated ? html`<p class="note">${ow("searchTruncated")}</p>` : null}
@@ -288,7 +292,8 @@ async function applyOwner(client, id, { exposure, grants, onChanged }) {
     }
     // Kept as sent before it goes, with when it first went (the resend bound).
     update(list => list.map(p => built.has(p.key) ? { ...p, sent: built.get(p.key), sentAt: p.sentAt ?? at } : p));
-    const r = await client.ownerApply([...built.values()], { label: ow("apply"), onPending: (pid) => setEntry(e, { applying: { id: pid } }) });
+    const label = built.size === 1 ? ow("heldLabelOne", exposure.displayName) : ow("heldLabel", exposure.displayName, built.size);
+    const r = await client.ownerApply([...built.values()], { label, onPending: (pid) => setEntry(e, { applying: { id: pid } }) });
     // Each item by what is known of it. Applied leaves. Sent for the first time and refused (its own error, or the whole
     // change refused before anything was held): built again with a new id. Otherwise it may have run, so it stays as
     // sent, unconfirmed, until an applied answer for its operation id or the person removes it. Any refusal of a resend,
@@ -414,10 +419,12 @@ export function HubOwnerDetail({ client, exposureId, canGrantGroups = false, gro
         ${pending.length ? html`<h6>${ow("picked")}</h6>
         <ul class="shared-agent-list shared-agent-picked">${pending.map(p => html`<li key=${p.key}>
           <span class="shared-agent-grant-text"><span class="shared-agent-name">${p.kind === "extend" ? ow("extendFor", p.name) : p.name}</span>
-            ${p.detail ? html`<small class="shared-agent-meta">${p.detail}</small>` : null}<small class="shared-agent-when">${daysText(p.days)}</small>
-            ${p.uncertain ? html`<small class="shared-agent-unconfirmed">${ow(resendable(p) ? "uncertainItem" : "uncertainOld")}</small>` : null}</span>
+            ${p.detail ? html`<small class="shared-agent-meta">${pathText(groupPath(p.detail))}</small>` : null}<small class="shared-agent-when">${daysText(p.days)}</small>
+            ${p.uncertain ? html`<small class="shared-agent-unconfirmed">${ow("uncertainTag")}</small>` : null}</span>
           <button type="button" class="chip-btn" disabled=${applying !== null} aria-label=${ow("unpick", p.name)} onClick=${() => update(list => list.filter(x => x.key !== p.key))}>×</button>
         </li>`)}</ul>
+        ${pending.some(p => p.uncertain && resendable(p)) ? html`<p class="note shared-agent-unconfirmed-note">${ow("uncertainItem")}</p>` : null}
+        ${pending.some(p => p.uncertain && !resendable(p)) ? html`<p class="note shared-agent-unconfirmed-note">${ow("uncertainOld")}</p>` : null}
         ${state.exposure ? pendingLines(pending, state.exposure.displayName).map((line, i) => html`<p key=${i} class="shared-agent-pending-line">${line}</p>`) : null}
         ${waiting.length ? html`<p class="note shared-agent-split">${ow("previewSplit", waiting.length)}</p>` : null}` : null}
         ${notice ? html`<p class=${notice.error ? "err" : "note"} role=${notice.error ? "alert" : "status"}>${notice.text}</p>` : null}

@@ -85,7 +85,7 @@ describe("the pending change's sentences", () => {
       "Allow 1 person, 1 team and 1 AD group to ask \"Atlas\" for 1 day", "Extend 2 entries' access"]);
     i18n.setLang("zh-TW", { store: false });
     expect(owner.pendingLines([g("person", 7), g("person", 7), g("team", 7), g("group", 90), x(7)], "Atlas")).toEqual([
-      "允許 2 位人員、1 個團隊向「Atlas」提問，為期 7 天", "允許 1 個 AD 群組向「Atlas」提問，為期 90 天", "延長 1 項提問權限"]);
+      "允許 2\u00a0位人員、1\u00a0個團隊向「Atlas」提問，為期 7\u00a0天", "允許 1\u00a0個 AD 群組向「Atlas」提問，為期 90\u00a0天", "延長 1\u00a0項提問權限"]);
   });
   it("operation ids are UUIDs, also where crypto.randomUUID is missing", () => {
     expect(owner.operationId()).toMatch(UUID);
@@ -172,7 +172,8 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     expect(items.map(({ operationId, ...i }: any) => i)).toEqual([
       { kind: "grant", input: { exposureId: E1, exposureRevision: 3, subject: { kind: "person", person: P2 }, days: 7, login: "linus" } },
       { kind: "grant", input: { exposureId: E1, exposureRevision: 3, subject: { kind: "team", teamId: T1 }, days: 30 }, label: "Platform" }]);
-    expect(opts.label).toBe("Apply");
+    // The held change says what it is, on the confirm card and in General (Lumen #4894).
+    expect(opts.label).toBe(`Hub: who may ask "Atlas" (2 changes)`);
     expect(o.ownerGrantPreview).not.toHaveBeenCalled();
     // The Hub's list read again, and the owner view (the row's count) with it.
     expect(o.ownerDetail).toHaveBeenCalledTimes(2);
@@ -291,7 +292,8 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     fire(button("允許他人提問…"), "click"); await settle(5);
     await search("團隊", "plat");
     fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
-    expect(lines(detail())).toEqual(["允許 1 個團隊向「Atlas」提問，為期 7 天"]);
+    // A number stays with its unit on a narrow screen (a no-break space, as in 「8 台 Fleet」; leader #4894).
+    expect(lines(detail())).toEqual(["允許 1\u00a0個團隊向「Atlas」提問，為期 7\u00a0天"]);
     fire(button("套用"), "click");
     await until(() => detail().querySelector(".shared-agent-pending [role=status]"));
     expect(detail().querySelector(".shared-agent-pending [role=status]").textContent).toBe("已送出確認：請在上方的確認卡完成，才會套用。");
@@ -378,7 +380,9 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     expect(first.input.revision).toBe(4);
     // The resend's `conflict` says nothing of the first send, which may have run (revision 5 may be its own extend): the
     // item stays as sent, says it isn't confirmed, and the next Apply sends it exactly as before again.
-    expect(detail().querySelector(".shared-agent-picked .shared-agent-unconfirmed").textContent).toBe("Not confirmed yet. Apply sends it again exactly as before, so it can't run twice.");
+    expect(detail().querySelector(".shared-agent-picked .shared-agent-unconfirmed").textContent).toBe("Not confirmed");
+    // Said once under the list (Lumen #4894), not on each row.
+    expect([...detail().querySelectorAll(".shared-agent-unconfirmed-note")].map((n: any) => n.textContent)).toEqual(["Not confirmed yet. Apply sends it again exactly as before, so it can't run twice."]);
     fire(button("Apply"), "click");
     await until(() => o.ownerApply.mock.calls.length === 3 && !detail().querySelector(".shared-agent-pending"));
     expect(o.ownerApply.mock.calls[2]![0][0]).toEqual(first);
@@ -427,7 +431,7 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
       spy.mockReturnValue(now + owner2.OWNER_RESEND_MS + 1000);
       await search("Teams", "plat");
       fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);   // redrawn under the later clock
-      expect(detail().querySelector(".shared-agent-unconfirmed").textContent).toMatch(/^Not confirmed, and too long ago to send again safely\./);
+      expect(detail().querySelector(".shared-agent-unconfirmed-note").textContent).toMatch(/^Not confirmed, and too long ago to send again safely\./);
       fire(button("Apply"), "click");
       await until(() => o.ownerApply.mock.calls.length === 3);
       expect(o.ownerApply.mock.calls[2]![0].map((i: any) => i.input.subject.kind)).toEqual(["team"]);
@@ -451,7 +455,7 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     try {
       await search("Teams", "plat");
       fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
-      expect(detail().querySelector(".shared-agent-unconfirmed").textContent).toMatch(/^Not confirmed, and too long ago to send again safely\. Check Who may ask above\. If/);
+      expect(detail().querySelector(".shared-agent-unconfirmed-note").textContent).toMatch(/^Not confirmed, and too long ago to send again safely\. Check Who may ask above\. If/);
       fire(button("Apply"), "click");
       await until(() => o.ownerApply.mock.calls.length === 2);
       expect(o.ownerApply.mock.calls[1]![0].map((i: any) => i.input.subject.kind)).toEqual(["team"]);
@@ -593,6 +597,20 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     expect(o.ownerGrantPreview).toHaveBeenCalledTimes(1);
     expect(o.ownerApply.mock.calls[1]![0]).toEqual(o.ownerApply.mock.calls[0]![0]);
     expect(o.ownerApply.mock.calls[0]![0][0].input.previewDigest).toBe("1".repeat(64));
+  });
+
+  it("one way to allow someone per row: no Hub page link where this page adds people itself; an AD group shows its path, wrapping after commas, without its CN (Lumen #4894)", async () => {
+    const o = owner({}, { canGrantGroups: true });
+    const { pg, detail, button, search } = await rig(o);
+    expect([...pg.root.querySelectorAll("a")].some((a: any) => /grant=1/.test(a.getAttribute("href") || ""))).toBe(false);
+    expect([...pg.root.querySelectorAll("button")].filter((b: any) => b.textContent === "Allow someone to ask…")).toHaveLength(1);
+    fire(button("Allow someone to ask…"), "click"); await settle(5);
+    await search("AD groups", "rel");
+    const meta = detail().querySelector(".shared-agent-results .shared-agent-meta");
+    expect(meta.textContent).toBe("OU=Groups,DC=corp");
+    expect(meta.querySelectorAll("wbr")).toHaveLength(1);
+    fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
+    expect(detail().querySelector(".shared-agent-picked .shared-agent-meta").textContent).toBe("OU=Groups,DC=corp");
   });
 
   it("a team named longer than the hint takes the name's start: the change stays valid and the Hub's search still finds it (capture rig find)", async () => {

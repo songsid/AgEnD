@@ -5404,6 +5404,15 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .shared-agent-search input { flex: 1 1 auto; min-width: 0; }
 .shared-agent-results > li, .shared-agent-picked > li { align-items: center; flex-wrap: nowrap; }
 .shared-agent-results .shared-agent-add, .shared-agent-picked .chip-btn { margin-left: auto; flex: none; }
+.shared-agent-results .shared-agent-grant-text, .shared-agent-picked .shared-agent-grant-text { flex: 1 1 auto; min-width: 0; }
+.shared-agent-results .shared-agent-meta, .shared-agent-picked .shared-agent-meta { overflow-wrap: anywhere; }
+.shared-agent-picked .chip-btn { font-size: var(--fs-md); line-height: 1; min-width: 30px; min-height: 30px; }
+.shared-agent-add-form > .hub-paste-open, .shared-agent-add-form > .hub-paste { justify-self: start; }
+.shared-agent-unconfirmed-note { margin: 0; }
+/* Leader #4894: Apply and Discard stay one pair on a phone (the card's full-width primary rule is for its own actions). */
+.s-hub-connection .shared-agent-pending-actions > .btn-primary { width: auto; }
+/* Leader #4894: a tap shows the control's own state, never the browser's square tap highlight; keys keep the focus ring. */
+.s-hub-connection .shared-agent-detail :is(button, a, label, input) { -webkit-tap-highlight-color: transparent; }
 .shared-agent-nested { display: inline-flex; gap: var(--s-1); align-items: center; }
 .shared-agent-list > li.shared-agent-grant > .shared-agent-extend-toggle { flex: none; }
 .shared-agent-extend { flex-basis: 100%; display: grid; gap: var(--s-1); margin-top: var(--s-1); }
