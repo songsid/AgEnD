@@ -750,6 +750,8 @@ describe("M-4194: Pick a time says when a time inside a \"Don't update during\" 
       i18n.setLang(language, { store: false });
       await pickWith({ pause: NIGHTS, maxIdleWait: 24, timeZone: ZONE });
       expect(paused()).toMatch(line);
+      const when = p.document.querySelector("dialog .uc-pick-paused .uc-when")?.textContent ?? "";   // the time stays on one line
+      expect(when).toMatch(/06:00$/); expect(paused()).toContain(when);
       await choose(1); expect(paused()).toBeNull();
     } finally { i18n.setLang("en", { store: false }); }
   });

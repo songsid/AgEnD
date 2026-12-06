@@ -407,6 +407,8 @@ function wallClock(ms, timeZone) {
     return day === undefined || !Number.isFinite(h) || !Number.isFinite(m) ? null : { day, min: (h % 24) * 60 + m };
   } catch { return null; }
 }
+/** A sentence with its time kept on one line (a phone wrapped 「12月7 / 日週一 07:00」 mid-date). */
+const atSlot = (text, when) => { const [before, after = ""] = String(text).split("\u0001"); return html`${before}<span class="uc-when">${when}</span>${after}`; };
 export function pauseOutlook(at, plan) {
   if (!plan || typeof plan.timeZone !== "string" || !plan.timeZone || !Array.isArray(plan.pause) || !plan.pause.length || !Number.isFinite(at)) return null;
   const windows = plan.pause.map((w) => {
@@ -466,7 +468,7 @@ export function PickTimeHost() {
         <label class="uc-pick-field"><span>${tc("pickAt")}</span><select class="input uc-pick-time" value=${time} onChange=${(e) => setTime(e.currentTarget.value)}>
           ${dayTimes(15).map((x) => html`<option value=${x}>${x}</option>`)}</select></label>
       </div>` : null}
-      ${held ? html`<p class="uc-pick-paused" role="status">${held.kind === "after" ? tc("pickPaused", fmtTime(held.at)) : (held.hours === 1 ? tc("pickPausedAskOne") : tc("pickPausedAsk", held.hours))}</p>` : null}
+      ${held ? html`<p class="uc-pick-paused" role="status">${held.kind === "after" ? atSlot(tc("pickPaused", "\u0001"), fmtTime(held.at)) : (held.hours === 1 ? tc("pickPausedAskOne") : tc("pickPausedAsk", held.hours))}</p>` : null}
       <p class="muted uc-pick-hint">${note ?? tc("pickHint")}</p>
     </div>
   </${Dialog}>`;
