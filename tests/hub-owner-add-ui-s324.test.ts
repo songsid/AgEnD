@@ -455,4 +455,21 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     expect(o.ownerApply.mock.calls[1]![0]).toEqual(o.ownerApply.mock.calls[0]![0]);
     expect(o.ownerApply.mock.calls[0]![0][0].input.previewDigest).toBe("1".repeat(64));
   });
+
+  it("a team named longer than the hint takes the name's start: the change stays valid and the Hub's search still finds it (capture rig find)", async () => {
+    const long = "Product and Platform Infrastructure, Developer Experience and Tooling Working Group (EMEA + APAC)";
+    const o = owner({ ownerSearch: vi.fn(async () => ({ ok: true, value: { ok: true, teams: [{ id: T1, name: long, people: 42 }], truncated: false } })) });
+    const { detail, button, until, search } = await rig(o);
+    fire(button("Allow someone to ask…"), "click"); await settle(5);
+    await search("Teams", "prod");
+    fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
+    expect(detail().querySelector(".shared-agent-picked .shared-agent-name").textContent).toBe(long);
+    fire(button("Apply"), "click");
+    await until(() => o.ownerApply.mock.calls.length);
+    const label = o.ownerApply.mock.calls[0]![0][0].label;
+    expect(label).toBe(long.slice(0, 64));
+    const owner2 = await import("/ui/js/settings-hub-owner.js") as any;
+    expect(owner2.teamHint("團".repeat(70))).toHaveLength(64);
+    expect(owner2.teamHint("a" + "😀".repeat(40))).toHaveLength(63);
+  });
 });

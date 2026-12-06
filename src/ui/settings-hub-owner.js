@@ -98,10 +98,17 @@ export function pendingLines(pending, agentName) {
 }
 /** The durations an extend may take: those that end later than the grant does now. */
 export function extendChoices(expiresAt, at = Date.now()) { return OWNER_DAYS.filter(d => at + d * DAY > expiresAt); }
+/** The team-name hint the backend takes (≤ 64 UTF-16 units, owner-manage.ts `hint`): the name's start, whole characters.
+ * The Hub's team search matches by prefix, so it still finds this team by its id; the card shows the Hub's full name. */
+export function teamHint(name) {
+  let out = "";
+  for (const ch of String(name)) { if ((out + ch).length > 64) break; out += ch; }
+  return out;
+}
 /** A search row as a pending grant: its subject as the Hub's grant takes it, and what the page shows for it. */
 function pickOf(kind, row, { groupRealm, nested }) {
   if (kind === "person") return { key: `p:${row.person.realm}/${row.person.objectId}`, subject: { kind: "person", person: { realm: row.person.realm, objectId: row.person.objectId } }, login: row.login, name: row.displayName || row.login };
-  if (kind === "team") return { key: `t:${row.id}`, subject: { kind: "team", teamId: row.id }, label: row.name, name: row.name };
+  if (kind === "team") return { key: `t:${row.id}`, subject: { kind: "team", teamId: row.id }, label: teamHint(row.name), name: row.name };
   return { key: `g:${row.objectId}`, subject: { kind: "group", group: { realm: groupRealm, objectId: row.objectId }, dn: row.dn, ...(nested ? { includeNested: true } : {}) }, name: row.cn || row.dn, detail: row.dn };
 }
 const searchLine = (r) => r?.ok !== true ? readError(r?.error) : r.value.ok === false ? ow(r.value.reason === "limited" ? "searchLimited" : "unreachable")

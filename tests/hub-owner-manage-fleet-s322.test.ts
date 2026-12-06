@@ -257,6 +257,15 @@ describe("the held change", () => {
     await expect(api(op => op === "search" ? { ok: true, groups: rows, truncated: false } : {}).api.labels(batch(grp()))).rejects.toMatchObject({ code: "conflict" });
   });
 
+  it("a long team name's 64-character start is a valid hint; the card shows the Hub's full name for that id", async () => {
+    const T = randomUUID(), long = "Product and Platform Infrastructure, Developer Experience and Tooling Working Group (EMEA + APAC)";
+    const { api: a, calls } = api(op => op === "search" ? { ok: true, teams: [{ id: T, name: long, people: 42 }], truncated: false } : {});
+    const team = { ...item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: T } }), label: long.slice(0, 64) };
+    const labels = await a.labels(batch(team));
+    expect(calls[0]!.input.q).toBe(long.slice(0, 64).trim());
+    expect(a.preview(batch(team), labels).summary[0]).toBe(`Allow the team "${long}" to ask "Atlas" for 7 days`);
+  });
+
   it("refuses the proposal when the Hub does not confirm a name: an unknown team id, no label, a grant not on the list", async () => {
     const T = randomUUID();
     const { api: a } = api(op => op === "search" ? { ok: true, teams: [{ id: randomUUID(), name: "Platform", people: 3 }], truncated: false } : op === "grants" ? { grants: [] } : {});
