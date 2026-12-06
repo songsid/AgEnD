@@ -60,12 +60,18 @@ export function PermissionSections({permissions,onChange,disabled=false,readOnly
   <summary><span class="hub-role-disclosure" aria-hidden="true">›</span><strong>${hr(group.key)}</strong>${count(group)}</summary>${list(group)}</details>`)}
   <details class="hub-role-future"><summary>${hr("notAvailable")}</summary><p class="note">${hr("team.approve_join")} · ${hr("team.approve_ask")}</p></details></div>`;
 }
+// M-4187 R3 (Prism #4877): a removal names the group as the table does, with its path, and says which scope leaves, so two
+// assignments of one subject to one role are told apart before Save. An older hub-role-view.js gives no gone: the plain line stays.
+const goneText=(view,a)=>hr("removingRole",roleName(view.policy.roles.find(r=>r.id===a.roleId),view),a.subject.kind==="group"?groupName(a.subject.dn):personName(view,a.subject.person));
+const goneDetail=a=>html`${a.subject.kind==="group"?html`<p class="note hub-mb-path">${groupPath(a.subject.dn)}</p>`:null}
+ <p class="hub-role-gone-scope">${hr("appliesTo")}${colon()}${a.scope?.kind==="group"?html`<strong>${groupName(a.scope.dn??a.scope.name)}</strong> <small class="note hub-mb-path">${groupPath(a.scope.dn??a.scope.name)}</small>`:hr("wholeHub")}</p>`;
 export function Review({view,checked}){
  const lines=changeLines(view,checked.policy,checked.rootSelf),impact=reviewImpact(checked,view);
  const assignmentPermissions=(checked.policy?.assignments||[]).filter(a=>JSON.stringify(a)!==JSON.stringify(view.policy.assignments.find(old=>old.id===a.id))).flatMap(a=>checked.policy.roles.find(r=>r.id===a.roleId)?.permissions||[]);
  const warnings=[...new Set([...(checked.policy?.roles||[]).flatMap(role=>role.permissions.filter(p=>!view.policy.roles.find(r=>r.id===role.id)?.permissions.includes(p))),...assignmentPermissions].filter(p=>management.includes(p)))];
  return html`<div class="hub-role-review" data-role-review>${view.policy.state==="never-enabled"?html`<p class="s-info">${hr("selfLegacy")}</p>`:null}
-  ${lines.map((line,i)=>html`<section key=${i} class="hub-role-change"><h3>${line.text}</h3>
+  ${lines.map((line,i)=>html`<section key=${i} class="hub-role-change"><h3>${line.gone?goneText(view,line.gone):line.text}</h3>
+   ${line.gone?goneDetail(line.gone):null}
    ${line.added?.length?html`<p><strong>${hr("added")}: </strong>${line.added.map(p=>hr(p)).join(" · ")}</p>`:null}
    ${line.removed?.length?html`<p><strong>${hr("removed")}: </strong>${line.removed.map(p=>hr(p)).join(" · ")}</p>`:null}
    ${line.added&&!line.added.length&&!line.removed.length?html`<p class="note">${hr("noPermissionChanges")}</p>`:null}

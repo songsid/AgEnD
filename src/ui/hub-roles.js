@@ -19,10 +19,12 @@ function Tabs({items,value,onChange,disabled=false,label}){
 register("hubRoleMatrix",{
  en:{corner:"What each role can do",yes:"Allowed",no:"Not allowed",held:"{0} of {1} permissions",fleetLimit:"Default Fleet limit {0}",adminFixed:"Built-in Hub administration permissions, including creating rooms.",
   members:"Members",memberName:"Name",memberType:"Type",typePerson:"Person",typeGroup:"AD group",
-  selected:"{0} selected",removeFromRole:"Remove from this role",clearSelection:"Clear selection",selectRow:"Select {0}"},
+  selected:"{0} selected",removeFromRole:"Remove from this role",clearSelection:"Clear selection",selectRow:"Select {0}, {1}",
+  nestedHelp:"This group includes nested groups. Remove it in the allowed list."},
  "zh-TW":{corner:"各角色可以做什麼",yes:"可以",no:"不可以",held:"{0}／{1} 項權限",fleetLimit:"預設 Fleet 台數上限 {0}",adminFixed:"內建的 Hub 管理權限，包含開房間。",
   members:"指派對象",memberName:"名稱",memberType:"類型",typePerson:"人員",typeGroup:"AD 群組",
-  selected:"已選取 {0} 項",removeFromRole:"從這個角色移除",clearSelection:"取消選取",selectRow:"選取 {0}"}});
+  selected:"已選取 {0} 項",removeFromRole:"從這個角色移除",clearSelection:"取消選取",selectRow:"選取 {0}，{1}",
+  nestedHelp:"這個群組包含子群組，請到允許清單移除。"}});
 const hm=(key,...args)=>t(`hubRoleMatrix.${key}`,...args);
 /** What a role lets its holders do, as the server decides it: Hub administration (hub.admin) always includes creating rooms
  *  (roles/authority.ts adminCanCreate; Features → Rooms governs everyone else), though the stored role never lists it.
@@ -78,9 +80,14 @@ function Members({view,role,busy,canAssign,picked,onPick,onAssign,onEdit,onRemov
  const mine=s=>s.kind==="person"&&personKey(s.person)===personKey(view.actor),you=s=>mine(s)?html` <span class="tag">${hr("you")}</span>`:null;
  const head=[hm("memberName"),hm("memberType"),hr("appliesTo"),hr("ends")],clash=sameNamed(view),cols=["hub-mb-c-name","hub-mb-c-type","hub-mb-c-scope","hub-mb-c-ends"];
  const path=dn=>dn&&clash.has(groupName(dn).toLowerCase())?html` <small class="note hub-mb-path">${groupPath(dn)}</small>`:null;
+ // The box's name says which scope it ticks, with the path when another group on the page shares the name (Prism #4877).
+ const scopeLabel=scope=>{const dn=scope?.kind==="group"?scope.dn??scope.name:null;return dn?(clash.has(groupName(dn).toLowerCase())?`${groupName(dn)} (${groupPath(dn)})`:groupName(dn)):hr("wholeHub");};
  // M-4187 R3 (the M-3883 design §3): rows you may change carry a checkbox; your own rows and the first administrator's are
  // disabled, their reason already under the name. Ticking swaps the bar for the selection's actions; nothing else moves.
- const pickable=canAssign?rows.filter(a=>!mine(a.subject)).map(a=>a.id):[],sel=pickable.filter(id=>picked.has(id));
+ // Prism (#4877): an AD group carried over with nested groups is the allowed list's (the Roles route refuses its removal), so it
+ // is not ticked here either; its note points there.
+ const nested=a=>a.subject.kind==="group"&&a.subject.includeNested===true,locked=a=>mine(a.subject)||nested(a);
+ const pickable=canAssign?rows.filter(a=>!locked(a)).map(a=>a.id):[],sel=pickable.filter(id=>picked.has(id));
  const all=pickable.length>0&&sel.length===pickable.length,some=sel.length>0&&!all,setAll=on=>onPick(new Set(on?pickable:[]));
  const toggle=id=>{const next=new Set(sel);if(next.has(id))next.delete(id);else next.add(id);onPick(next);};
  // The label is the tap target (44 px on touch); the box itself is drawn small, as in the paste list.
@@ -90,9 +97,9 @@ function Members({view,role,busy,canAssign,picked,onPick,onAssign,onEdit,onRemov
    ${sel.length?html`<span class="hub-mb-count" role="status">${hm("selected",sel.length)}</span><button type="button" class="btn danger" disabled=${busy} onClick=${()=>onRemove(sel)}>${hm("removeFromRole")}</button><button type="button" class="hub-role-row-open hub-mb-clear" disabled=${busy} onClick=${()=>onPick(new Set())}>${hm("clearSelection")}</button>`
     :html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${onAssign}>${hr("assignPeople")}</button>`}</div>`:null}
   <table class=${`hub-mb-table${canAssign?" is-selectable":""}`}><thead><tr>${canAssign?html`<th scope="col" class="hub-mb-check">${box(hr("selectAll"),all,busy||!pickable.length,e=>setAll(e.target.checked),{indeterminate:some})}</th>`:null}${head.map((h,i)=>html`<th scope="col" class=${cols[i]} key=${h}>${h}</th>`)}</tr></thead><tbody>
-   ${fixed?html`<tr class="is-fixed">${canAssign?html`<td class="hub-mb-check">${box(hm("selectRow",personName(view,view.root)),false,true,()=>{})}</td>`:null}<th scope="row" data-label=${head[0]}><span class="hub-mb-name">${personName(view,view.root)}${you({kind:"person",person:view.root})}</span><small class="note">${hr("firstAdminHelp")}</small></th>
+   ${fixed?html`<tr class="is-fixed">${canAssign?html`<td class="hub-mb-check">${box(hm("selectRow",personName(view,view.root),hr("wholeHub")),false,true,()=>{})}</td>`:null}<th scope="row" data-label=${head[0]}><span class="hub-mb-name">${personName(view,view.root)}${you({kind:"person",person:view.root})}</span><small class="note">${hr("firstAdminHelp")}</small></th>
     <td data-label=${head[1]}>${hm("typePerson")}</td><td data-label=${head[2]}>${hr("wholeHub")}</td><td data-label=${head[3]}>${hr("noEnd")}</td></tr>`:null}
-   ${rows.map(a=>html`<tr key=${a.id} class=${sel.includes(a.id)?"is-selected":""}>${canAssign?html`<td class="hub-mb-check">${box(hm("selectRow",memberName(view,a.subject)),sel.includes(a.id),busy||mine(a.subject),()=>toggle(a.id))}</td>`:null}<th scope="row" data-label=${head[0]}>${canAssign&&!mine(a.subject)?html`<button type="button" class="hub-role-row-open hub-mb-name" disabled=${busy} onClick=${()=>onEdit(a)}>${memberName(view,a.subject)}</button>`:html`<span class="hub-mb-name">${memberName(view,a.subject)}${you(a.subject)}</span>`}${a.subject.kind==="group"?path(a.subject.dn):null}${mine(a.subject)&&canAssign?html`<small class="note">${hr("selfHelp")}</small>`:null}</th>
+   ${rows.map(a=>html`<tr key=${a.id} class=${sel.includes(a.id)?"is-selected":""}>${canAssign?html`<td class="hub-mb-check">${box(hm("selectRow",memberName(view,a.subject),scopeLabel(a.scope)),sel.includes(a.id),busy||locked(a),()=>toggle(a.id))}</td>`:null}<th scope="row" data-label=${head[0]}>${canAssign&&!mine(a.subject)?html`<button type="button" class="hub-role-row-open hub-mb-name" disabled=${busy} onClick=${()=>onEdit(a)}>${memberName(view,a.subject)}</button>`:html`<span class="hub-mb-name">${memberName(view,a.subject)}${you(a.subject)}</span>`}${a.subject.kind==="group"?path(a.subject.dn):null}${mine(a.subject)&&canAssign?html`<small class="note">${hr("selfHelp")}</small>`:null}${nested(a)&&canAssign&&!mine(a.subject)?html`<small class="note">${hm("nestedHelp")} <a href="/ui/hub/admin?view=allowed-list">${hr("openAllowedList")}</a></small>`:null}</th>
     <td data-label=${head[1]}>${hm(a.subject.kind==="person"?"typePerson":"typeGroup")}</td><td data-label=${head[2]}><span>${appliesTo(a.scope)}${a.scope?.kind==="group"?path(a.scope.dn??a.scope.name):null}</span></td><td data-label=${head[3]}>${a.expiresAt?endText(a.expiresAt):hr("noEnd")}</td></tr>`)}
    ${!rows.length&&!fixed?html`<tr><td colspan=${canAssign?5:4} class="hub-mb-empty">${hr("nobodyAssigned")}</td></tr>`:null}</tbody></table></section>`;
 }

@@ -129,8 +129,8 @@ it("back from a role's page focuses that role's column head",async()=>{
 });
 // M-4187 R3 (the M-3883 design §3): tick rows, then remove them from the role through the same check-then-save step.
 const R3={
- en:{selected:(n:number)=>`${n} selected`,remove:"Remove from this role",clear:"Clear selection",all:"Select all",row:"Select Alex Chen"},
- "zh-TW":{selected:(n:number)=>`已選取 ${n} 項`,remove:"從這個角色移除",clear:"取消選取",all:"全選",row:"選取 Alex Chen"},
+ en:{selected:(n:number)=>`${n} selected`,remove:"Remove from this role",clear:"Clear selection",all:"Select all",row:"Select Alex Chen, Whole Hub",group:"Select Support Team, Sales, North",nested:"This group includes nested groups. Remove it in the allowed list."},
+ "zh-TW":{selected:(n:number)=>`已選取 ${n} 項`,remove:"從這個角色移除",clear:"取消選取",all:"全選",row:"選取 Alex Chen，整個 Hub",group:"選取 Support Team，Sales, North",nested:"這個群組包含子群組，請到允許清單移除。"},
 } as const;
 const boxes=(p:AppPage)=>[...p.root.querySelectorAll(".hub-mb-table tbody input[type=checkbox]")] as any[];
 const headBox=(p:AppPage)=>p.root.querySelector(".hub-mb-table thead input[type=checkbox]") as any;
@@ -142,7 +142,7 @@ const previewing={rolePreview:async()=>({ok:true,previewDigest:"aaaaaaaa-aaaa-4a
 async function mountWriting(lang:string,tweak?:(v:any)=>void){const m=await mount(lang,tweak);m.client.rolePreview.mockImplementation(previewing.rolePreview);m.client.roleApply.mockImplementation(previewing.roleApply);return m;}
 it.each(["en","zh-TW"] as const)("ticking rows: the row tints, the bar swaps Add for the count and actions, the head box shows a dash (%s)",async lang=>{
  const {p}=await mount(lang),l=L[lang],r=R3[lang];await open(p,l.manager);
- expect(boxes(p)).toHaveLength(2);expect(boxes(p)[0]!.getAttribute("aria-label")).toBe(r.row);expect(headBox(p).getAttribute("aria-label")).toBe(r.all);
+ expect(boxes(p)).toHaveLength(2);expect(boxes(p)[0]!.getAttribute("aria-label")).toBe(r.row);expect(boxes(p)[1]!.getAttribute("aria-label")).toBe(r.group);expect(headBox(p).getAttribute("aria-label")).toBe(r.all);
  // Select all for the phone sits in the bar, with its words visible (the header row is hidden there).
  expect(text(bar(p).querySelector(".hub-mb-all"))).toBe(r.all);expect(text(bar(p).querySelector(".btn-primary"))).toBe(l.assign);
  await tick(boxes(p)[1]);
@@ -209,4 +209,34 @@ it("the selection's CSS: the tint, the drawn box with a dash, 44 px on touch, an
  expect(phone).toContain(".hub-mb-table.is-selectable tbody th > .hub-mb-name { display:flex; flex-wrap:wrap; align-items:center; column-gap:var(--s-1); min-height:var(--tap); }");
  // The leader (#4870): Applies to wider, Type narrower.
  expect(css).toContain(".hub-mb-table .hub-mb-c-scope { width:32%; }");expect(css).toContain(".hub-mb-table .hub-mb-c-type { width:14%; }");
+});
+// Prism (#4877) P2: an AD group carried over with nested groups belongs to the allowed list (the Roles route refuses its
+// removal), so its box is disabled with the way there, and neither Select all nor the proposal takes it.
+it.each(["en","zh-TW"] as const)("a nested AD group's row is the allowed list's: disabled, pointed there, never in the proposal (%s)",async lang=>{
+ const nestedGroup={realm:"corp",objectId:"55555555-5555-4555-8555-555555555555"};
+ const {p,client}=await mountWriting(lang,v=>{const manager=v.policy.roles.find((r:any)=>r.kind==="manager")!.id;
+  v.policy.assignments.push({id:"legacy:group:5555",roleId:manager,subject:{kind:"group",group:nestedGroup,dn:"CN=Field Ops,OU=Groups,DC=corp,DC=example",includeNested:true},scope:{kind:"hub"},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:0});}),l=L[lang],r=R3[lang];
+ await open(p,l.manager);
+ const rows=[...p.root.querySelectorAll(".hub-mb-table tbody tr")] as any[];expect(rows).toHaveLength(3);
+ expect(rows.map(tr=>tr.querySelector("input[type=checkbox]").disabled)).toEqual([false,false,true]);
+ const note=rows[2].querySelector("th small.note")!;expect(text(note)).toContain(r.nested);expect(note.querySelector("a")!.getAttribute("href")).toBe("/ui/hub/admin?view=allowed-list");
+ await tick(headBox(p),true);expect(rows.map(tr=>tr.querySelector("input[type=checkbox]").checked)).toEqual([true,true,false]);expect(headBox(p).checked).toBe(true);
+ fire(bar(p).querySelector(".btn.danger")!,"click");await settle(10);
+ expect(client.rolePreview.mock.calls[0]![0].assignments.map((a:any)=>a.id)).toEqual(["a3","legacy:group:5555"]);
+});
+// Prism (#4877) P2: one group holding a role in two scopes. The box names the scope it ticks, and the review says which leaves.
+it.each(["en","zh-TW"] as const)("two scopes of one group: each box names its scope, and the review says which scope leaves (%s)",async lang=>{
+ const other={realm:"corp",objectId:"44444444-4444-4444-8444-444444444444"},emea="CN=Sales\\, North,OU=EMEA,DC=corp,DC=example";
+ const {p,client}=await mountWriting(lang,v=>{const manager=v.policy.roles.find((r:any)=>r.kind==="manager")!.id;
+  v.policy.assignments.push({id:"a4",roleId:manager,subject:{kind:"group",group:team,dn:teamDn},scope:{kind:"group",group:other,dn:emea},maxFleets:null,startsAt:0,expiresAt:null,assignedBy:actor,assignedAt:1});}),l=L[lang];
+ await open(p,l.manager);
+ const labels=boxes(p).map(b=>b.getAttribute("aria-label"));
+ expect(labels.slice(1)).toEqual(lang==="en"?["Select Support Team, Sales, North (OU=Groups,DC=corp,DC=example)","Select Support Team, Sales, North (OU=EMEA,DC=corp,DC=example)"]:["選取 Support Team，Sales, North (OU=Groups,DC=corp,DC=example)","選取 Support Team，Sales, North (OU=EMEA,DC=corp,DC=example)"]);
+ await tick(boxes(p)[2]);fire(bar(p).querySelector(".btn.danger")!,"click");await settle(10);
+ expect(client.rolePreview.mock.calls[0]![0].assignments.map((a:any)=>a.id)).toEqual(["a1","a2","a3"]);
+ const change=p.root.querySelector(".hub-role-review .hub-role-change")!;
+ // The group by its name (Lumen #4877: never the DN in the sentence that confirms a removal), its path under it, then the scope.
+ expect(text(change.querySelector("h3"))).toBe(lang==="en"?"You are removing Manager from Support Team.":"你要移除 Support Team 的「主管」。");
+ expect(text(change)).toContain("OU=Groups,DC=corp,DC=example");expect(text(change.querySelector("h3"))).not.toContain("CN=");
+ expect(text(change.querySelector(".hub-role-gone-scope"))).toBe(lang==="en"?"Applies to: Sales, North OU=EMEA,DC=corp,DC=example":"適用範圍：Sales, North OU=EMEA,DC=corp,DC=example");
 });
