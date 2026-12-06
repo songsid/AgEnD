@@ -13,6 +13,10 @@ import { join } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { personKeyString } from "../src/hub/identity.js";
+import { HubCore } from "../src/hub/http/core.js";
+import { HubGroupRooms } from "../src/hub/rooms/service.js";
+import { HubSessions } from "../src/hub/sessions.js";
+import type { IncomingMessage } from "node:http";
 import type { HubExposure, HubRoomAsk } from "../src/hub/types.js";
 import { formatRoomAskPrompt, HubRoomAskAdapter, migrateRoomAsks, type RoomAsk, type RoomAskLink } from "../src/hub/member/room-ask.js";
 import type { HubRepresentativeDelivery } from "../src/hub/representative.js";
@@ -41,7 +45,7 @@ describe("A. the Hub takes an agent's reaction (room.react)", () => {
     return { a, admin, e, id, q, react, reactVia, question, agentMember, fleetId, alex, link };
   }
   it("lets the owner at the time and the current owner erase agent replies in a room", async () => {
-    const w = await world();
+    const w = await world([...CAPS, "room-post-v1", "direct-posts-v1"]);
     const rig = r!;
     const receiver = await rig.signIn("alex");
     const input = rig.sent.find(s => s.frame.type === "room.ask")!.frame.payload as HubRoomAsk;
@@ -52,8 +56,63 @@ describe("A. the Hub takes an agent's reaction (room.react)", () => {
       expect(response).toMatchObject({ type: "room.answer-ack" });
       return (await rig.call(receiver, "GET", messages)).json.messages.find((message: { text: string }) => message.text === text).id as string;
     };
-    const first = await respond(input, "Former owner's answer");
+    const signal = new AbortController(), deadline = setTimeout(() => signal.abort(), 5000);
+    let first: string;
+    try {
+      const stream = await fetch(rig.base + "/hub/v1/rooms/events?postUnread=1", {
+        headers: { Cookie: w.admin.cookie }, signal: signal.signal,
+      });
+      expect(stream.status).toBe(200);
+      const reader = stream.body!.getReader(), decoder = new TextDecoder();
+      first = await respond(input, "Former owner's answer");
+      let wire = "";
+      while (!wire.includes("Former owner's answer")) {
+        const chunk = await reader.read();
+        if (chunk.done) throw Error("Owner stream closed before the answer");
+        wire += decoder.decode(chunk.value, { stream: true });
+      }
+      const frame = wire.split("\n").find(line => line.startsWith("data: ") && line.includes("Former owner's answer"));
+      expect(JSON.parse(frame!.slice(6))).toMatchObject({ message: { id: first, canDeleteAsOwner: true } });
+    } finally { clearTimeout(deadline); signal.abort(); }
     expect((await rig.call(receiver, "DELETE", `${messages}/${first}`)).status).toBe(403);
+    const core = new HubCore(rig.httpDeps, rig.sql), groups = new HubGroupRooms(core);
+    try {
+      const owner = new HubSessions(core).context({ headers: { cookie: w.admin.cookie } } as IncomingMessage);
+      await expect(groups.deleteMessage({ ...owner, application: { id: randomUUID(), name: "Fixture app" } }, w.id, first, true))
+        .rejects.toMatchObject({ code: "denied" });
+    } finally { await groups.close(); }
+    const ownerHistory = (await rig.call(w.admin, "GET", messages)).json.messages;
+    expect(ownerHistory).toContainEqual(expect.objectContaining({ id: first, canDeleteAsOwner: true }));
+
+    const grant = await rig.call(w.admin, "POST", "/hub/v1/grants", {
+      exposureId: w.e.id, exposureRevision: 1, login: "alex", days: 7,
+    });
+    expect(grant.status).toBe(200);
+    const direct = await rig.call(receiver, "POST", "/hub/v1/rooms", { exposureId: w.e.id, grantId: grant.json.grant.id });
+    expect(direct.status).toBe(200);
+    const directRoomId = direct.json.room.id as string;
+    expect((await rig.call(receiver, "POST", `/hub/v1/rooms/${directRoomId}/messages`, {
+      text: "Open the conversation", idempotencyKey: randomUUID(),
+    })).status).toBe(200);
+    const directPost = await rig.http.receive(rig.frame("room.post", {
+      room: directRoomId, exposureId: w.e.id, direct: true, text: "Private direct message", idempotencyKey: randomUUID(),
+    }, w.link) as never, w.link);
+    expect(directPost).toMatchObject({ payload: { ok: true } });
+    const owningList = (await rig.call(w.admin, "GET", "/hub/v1/agent-messages")).json.messages;
+    expect(owningList).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: first, kind: "room-answer" }),
+      expect.objectContaining({ kind: "post" }),
+    ]));
+    rig.addPerson("outsider", "Outsider");
+    const outsider = await rig.signIn("outsider");
+    const unrelatedList = await rig.call(outsider, "GET", "/hub/v1/agent-messages");
+    expect(unrelatedList.status).toBe(200);
+    expect(unrelatedList.json.messages).toEqual([]);
+
+    const roomDetail = (await rig.call(w.admin, "GET", room)).json;
+    const managerId = roomDetail.members.find((member: { name: string }) => member.name === "Alex").id;
+    expect((await rig.call(w.admin, "PATCH", `${room}/members/${managerId}`, { role: "manager" })).status).toBe(200);
+    expect((await rig.call(receiver, "DELETE", `/hub/v1/agent-messages/${first}`)).status).toBe(404);
     const secondPost = await rig.call(receiver, "POST", messages, { text: "Next?", mentions: [w.e.id], idempotencyKey: randomUUID() });
     expect(secondPost.status).toBe(200);
     let secondAsk!: HubRoomAsk;
@@ -75,6 +134,29 @@ describe("A. the Hub takes an agent's reaction (room.react)", () => {
     expect(rig.db.prepare("SELECT count(*) n FROM hub_room_buttons").get()).toEqual({ n: 0 });
     expect(rig.db.prepare("SELECT reason_code,content_ref FROM hub_audit WHERE action='room.message-deleted'").all())
       .toEqual([{ reason_code: "owner", content_ref: null }, { reason_code: "owner", content_ref: null }]);
+  });
+
+  it("refuses a manager and an owner deleting a pending reply after its delivery was sent", async () => {
+    const w = await world(), rig = r!;
+    const ask = rig.sent.find(({ frame }) => frame.type === "room.ask")!.frame.payload as HubRoomAsk;
+    const room = `/hub/v1/rooms/${w.id}`;
+    const detail = (await rig.call(w.admin, "GET", room)).json;
+    const managerId = detail.members.find((member: { name: string }) => member.name === "Alex").id;
+    expect((await rig.call(w.admin, "PATCH", `${room}/members/${managerId}`, { role: "manager" })).status).toBe(200);
+    expect((await rig.call(w.a, "PATCH", `${room}/members/${detail.me.id}`, { role: "member" })).status).toBe(200);
+
+    const readDelivery = rig.db.prepare("SELECT * FROM hub_room_deliveries WHERE id=?");
+    const delivery = readDelivery.get(ask.messageId) as { reply_id: string; state: string };
+    expect(delivery.state).toBe("sent");
+    const readReply = rig.db.prepare("SELECT * FROM hub_room_posts WHERE id=?");
+    const reply = readReply.get(delivery.reply_id);
+    expect(reply).toMatchObject({ stage: "working", deleted_at: null });
+    expect((await rig.call(w.a, "DELETE", `${room}/messages/${delivery.reply_id}`)).status).toBe(403);
+    expect((await rig.call(w.admin, "DELETE", `/hub/v1/agent-messages/${delivery.reply_id}`)).status).toBe(403);
+    expect(readReply.get(delivery.reply_id)).toEqual(reply);
+    expect(readDelivery.get(ask.messageId)).toEqual(delivery);
+    expect(rig.db.prepare("SELECT 1 FROM hub_audit WHERE message_id=? AND action='room.message-deleted'").get(delivery.reply_id))
+      .toBeUndefined();
   });
 
   it("shows under the question as the agent's; a later one replaces it; \"\" takes it back", async () => {
