@@ -8,7 +8,7 @@ import { hubListenerPorts } from "./helpers/hub-listener-ports.js";
 import { hubLinkCapabilities } from "../src/hub/compose/server.js";
 import { HUB_FLEET_UPDATE_CAPABILITY, HUB_OPTIONAL_CAPABILITIES } from "../src/hub/protocol.js";
 import { HUB_OWNER_MANAGE_CAPABILITY, OWNER_REQUEST_TIMEOUT_MS, type HubOwnerRequest, type HubOwnerResult } from "../src/hub/owner-manage-model.js";
-import { createHubMemberOwnerApi, HubMemberOwnerManage, HubOwnerRefusal, OWNER_CHANGES_MAX, type HubMemberOwnerApi } from "../src/hub/member/owner-manage.js";
+import { createHubMemberOwnerApi, HubMemberOwnerManage, HubOwnerRefusal, OWNER_CHANGES_MAX, type HubMemberOwnerApi, type HubOwnerLabels } from "../src/hub/member/owner-manage.js";
 import type { HubMemberLink } from "../src/hub/client.js";
 import { handleSettingsRequest } from "../src/settings-api.js";
 import { cacheSettingsBody, createSettingsReplay } from "../src/settings-request-capability.js";
@@ -181,10 +181,10 @@ describe("the held change", () => {
     const { api: a } = api(), ext = { ...item("extend", { grantId: G, revision: 1, days: 3 }), exposureId: E };
     const grp = item("grant", { exposureId: E, exposureRevision: 1, subject: { kind: "group", group: { realm: "corp", objectId: randomUUID() }, dn: "CN=Ops\\, East,OU=G,DC=corp" }, days: 30 });
     const out = a.preview(batch(item("grant", grantInput), grp,
-      ext, item("resume", { exposureId: randomUUID(), revision: 2, sharingEpoch: 4 })), { [ext.operationId]: "Ada Lovelace (ada)", [grp.operationId]: "CN=Ops\\, East,OU=G,DC=corp" });
+      ext, item("resume", { exposureId: randomUUID(), revision: 2, sharingEpoch: 4 })), { [ext.operationId]: { name: "Ada Lovelace", login: "ada" }, [grp.operationId]: "CN=Ops\\, East,OU=G,DC=corp" });
     expect(out.summary).toEqual([`Allow ada to ask "Atlas" for 7\u00a0days`, `Allow the group Ops, East (CN=Ops\\, East,OU=G,DC=corp) in corp (direct members only) to ask "Atlas" for 30\u00a0days`,
       `Extend access to "Atlas" for Ada Lovelace (ada), so it ends 3\u00a0days from now`, expect.stringMatching(/^Resume sharing "[0-9a-f]{8}"$/), "These changes are made as this Fleet's Hub owner."]);
-    expect(out.summary_i18n![2]).toMatchObject({ parts: [{ key: "hub.owner.summary.extend", args: ["Ada Lovelace (ada)", "Atlas", 3] }] });
+    expect(out.summary_i18n![2]).toMatchObject({ parts: [{ key: "hub.owner.summary.extendPerson", args: ["Ada Lovelace", "ada", "Atlas", 3] }] });
     expect(out.summary_i18n![0]).toMatchObject({ parts: [{ key: "hub.owner.summary.grant", args: ["ada", "Atlas", 7] }] });
   });
 
@@ -230,11 +230,41 @@ describe("the held change", () => {
     const team = { ...item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: T } }), label: "Platform" };
     const ext = { ...item("extend", { grantId: G, revision: 1, days: 3 }), exposureId: E };
     const labels = await a.labels(batch(team, ext, item("grant", grantInput)));
-    expect(labels).toEqual({ [team.operationId]: "Platform", [ext.operationId]: "Ada Lovelace (ada)" });
-    expect(calls.map(c => [c.op, c.operationId])).toEqual([["search", undefined], ["grants", undefined], ["grants", undefined]]);
+    // S-333: a person is kept as name and login; the person grant's own people search finds no one here (a team
+    // answer), so that line keeps the login alone and adds no label.
+    expect(labels).toEqual({ [team.operationId]: "Platform", [ext.operationId]: { name: "Ada Lovelace", login: "ada" } });
+    expect(calls.map(c => [c.op, c.operationId])).toEqual([["search", undefined], ["grants", undefined], ["grants", undefined], ["search", undefined]]);
+    expect(calls[3]!.input).toEqual({ exposureId: E, exposureRevision: 1, kind: "person", q: "ada" });
     expect(calls[0]!.input).toEqual({ exposureId: E, exposureRevision: 1, kind: "team", q: "Platform" });
     expect(calls[2]!.input).toEqual({ exposureId: E, cursor });
     expect(a.preview(batch(team, ext), labels).summary.slice(0, 2)).toEqual([`Allow the team "Platform" to ask "Atlas" for 7\u00a0days`, `Extend access to "Atlas" for Ada Lovelace (ada), so it ends 3\u00a0days from now`]);
+  });
+
+  it("names a person grant as the Hub's people search names this person and login (S-333); not found or failing, the login alone", async () => {
+    const hit = { person: P, login: "ADA", displayName: "Ada Lovelace" };
+    const run = async (answer: (op: string, input: any) => unknown) => {
+      const { api: a } = api(answer), g = item("grant", grantInput);
+      const labels = await a.labels(batch(g));
+      return { labels, out: a.preview(batch(g), labels), id: g.operationId };
+    };
+    const found = await run(op => op === "search" ? { ok: true, people: [{ person: { realm: "corp", objectId: randomUUID() }, login: "ada", displayName: "Someone else" }, hit], truncated: false } : {});
+    expect(found.labels).toEqual({ [found.id]: { name: "Ada Lovelace", login: "ADA" } });
+    expect(found.out.summary[0]).toBe(`Allow Ada Lovelace (ADA) to ask "Atlas" for 7\u00a0days`);
+    expect(found.out.summary_i18n![0]).toMatchObject({ parts: [{ key: "hub.owner.summary.grantPerson", args: ["Ada Lovelace", "ADA", "Atlas", 7] }] });
+    for (const answer of [
+      (op: string) => op === "search" ? { ok: true, people: [{ ...hit, person: { realm: "other", objectId: P.objectId } }], truncated: false } : {},   // same GUID, another realm
+      (op: string) => op === "search" ? { ok: true, people: [{ ...hit, login: "adb" }], truncated: false } : {},                                     // another login
+      (op: string) => op === "search" ? { ok: false, reason: "limited" } : {},
+      (op: string) => { if (op === "search") throw new HubOwnerRefusal("unavailable", true); return {}; },
+    ]) {
+      const r = await run(answer);
+      expect(r.labels).toEqual({});
+      expect(r.out.summary[0]).toBe(`Allow ada to ask "Atlas" for 7\u00a0days`);
+      expect(r.out.summary_i18n![0]).toMatchObject({ parts: [{ key: "hub.owner.summary.grant", args: ["ada", "Atlas", 7] }] });
+    }
+    // A label for another login never renames the line.
+    const { api: a } = api(), g = item("grant", grantInput);
+    expect(a.preview(batch(g), { [g.operationId]: { name: "Mallory", login: "mallory" } }).summary[0]).toBe(`Allow ada to ask "Atlas" for 7\u00a0days`);
   });
 
   it("confirms a group before its card (Prism #4894 security): the paired owner's realm, then the Hub's group search returns this GUID under this DN", async () => {
@@ -435,11 +465,11 @@ describe("the confirmation layer, before the route", () => {
     const store = new SettingsConfirmationStore({ audit: vi.fn() });
     try {
       const { api: a } = api();
-      const answer: { labels: (body: unknown) => Promise<Record<string, string>> } = { labels: async () => ({}) };
+      const answer: { labels: (body: unknown) => Promise<HubOwnerLabels> } = { labels: async () => ({}) };
       const gate = new SettingsHttpConfirmation(store, {
         principal: () => ({ id: "session-1", label: "Firefox", source: "web_session", current: () => true, localAdmin: () => true, requester: { handle: "h1", label: "Firefox" } }),
         baseline: async () => ({ config: { instances: {} }, classic: {}, fingerprint: settingsFingerprint({ instances: {} }),
-          hubOwnerChanges: (raw: unknown, labels?: Record<string, string>) => a.preview(raw, labels) } as never),
+          hubOwnerChanges: (raw: unknown, labels?: HubOwnerLabels) => a.preview(raw, labels) } as never),
         hubOwnerLabels: (body: unknown) => answer.labels(body),
         snapshot: () => ({ instances: {} }),
       });
@@ -476,7 +506,7 @@ describe("the confirmation layer, before the route", () => {
       const gate = new SettingsHttpConfirmation(store, {
         principal: () => ({ id: "session-1", label: "Firefox", source: "web_session", current: () => true, localAdmin: () => true, requester: { handle: "h1", label: "Firefox" } }),
         baseline: async () => ({ config: { instances: {} }, classic: {}, fingerprint: settingsFingerprint({ instances: {} }),
-          hubOwnerChanges: (raw: unknown, labels?: Record<string, string>) => a.preview(raw, labels) } as never),
+          hubOwnerChanges: (raw: unknown, labels?: HubOwnerLabels) => a.preview(raw, labels) } as never),
         hubOwnerLabels: async (raw: unknown) => ({ [(raw as typeof body).items[1]!.operationId]: "Ada Lovelace (ada)" }),
         snapshot: () => ({ instances: {} }),
       });

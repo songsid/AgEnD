@@ -743,6 +743,8 @@ register("pendingSummary", {
     "hub.owner.summary.grantGroupDirect": "Allow the group {0} in {1} (direct members only) to ask \"{2}\" for {3}\u00a0days",
     "hub.owner.summary.grantTeam": "Allow the team \"{0}\" to ask \"{1}\" for {2}\u00a0days",
     "hub.owner.summary.extend": "Extend access to \"{1}\" for {0}, so it ends {2}\u00a0days from now",
+    "hub.owner.summary.grantPerson": "Allow {0} ({1}) to ask \"{2}\" for {3}\u00a0days",
+    "hub.owner.summary.extendPerson": "Extend access to \"{2}\" for {0} ({1}), so it ends {3}\u00a0days from now",
     "hub.owner.summary.resume": "Resume sharing \"{0}\"",
     "hub.owner.summary.findable": "Let rooms find \"{0}\"",
     "hub.owner.summary.previous": "Add back the people who could ask \"{0}\" before sharing stopped",
@@ -800,6 +802,8 @@ register("pendingSummary", {
     "hub.owner.summary.grantGroupDirect": "允許 {1} 的群組 {0}（僅直接成員）向「{2}」提問，為期 {3}\u00a0天",
     "hub.owner.summary.grantTeam": "允許團隊「{0}」向「{1}」提問，為期 {2}\u00a0天",
     "hub.owner.summary.extend": "延長 {0} 向「{1}」提問的權限，到 {2}\u00a0天後結束",
+    "hub.owner.summary.grantPerson": "允許 {0}（{1}）向「{2}」提問，為期 {3}\u00a0天",
+    "hub.owner.summary.extendPerson": "延長 {0}（{1}）向「{2}」提問的權限，到 {3}\u00a0天後結束",
     "hub.owner.summary.resume": "繼續分享「{0}」",
     "hub.owner.summary.findable": "讓房間可以找到「{0}」",
     "hub.owner.summary.previous": "把停止分享前可以向「{0}」提問的人加回來",
@@ -858,6 +862,8 @@ const pendingSummaryArguments = Object.fromEntries([
   ["hub.owner.summary.grantGroupDirect", "sssn"],
   ["hub.owner.summary.grantTeam", "ssn"],
   ["hub.owner.summary.extend", "ssn"],
+  ["hub.owner.summary.grantPerson", "sssn"],
+  ["hub.owner.summary.extendPerson", "sssn"],
   ["hub.owner.summary.resume", "s"],
   ["hub.owner.summary.findable", "s"],
   ["hub.owner.summary.previous", "s"],
@@ -896,6 +902,19 @@ function pendingSummaryLine(line, descriptor) {
   }
   return legacyPendingSummaryLine(line);
 }
+/**
+ * S-333: a summary line in the card, with a break opportunity (<wbr>) after each unescaped comma that starts the next RDN
+ * ("…,OU=…") — a DN's boundaries — so a long DN wraps there, not inside a word (nor inside "12,345"). Presentation only:
+ * the text (and chat's) is unchanged.
+ */
+function commaBreaks(text) {
+  const out = [];
+  let from = 0;
+  for (const m of text.matchAll(/(?<!\\),(?=[A-Za-z][A-Za-z0-9-]*=)/g)) { out.push(text.slice(from, m.index + 1), html`<wbr />`); from = m.index + 1; }
+  if (!out.length) return text;
+  out.push(text.slice(from));
+  return out;
+}
 /** Presentation only: the server's canonical On summary identifies this irreversible consequence. */
 function pendingRequestContextEnable(p) {
   if (p.section !== "access" || !Array.isArray(p.summary) || !Array.isArray(p.summary_i18n) || p.summary.length !== p.summary_i18n.length) return false;
@@ -928,7 +947,7 @@ export function PendingChanges({ inline = false } = {}) {
       ${p.dismiss ? html`<button type="button" class="icon-btn" aria-label=${t("app.close")} title=${t("app.close")} onClick=${p.dismiss}><${Icon} name="close" size=${14} /></button>` : null}</div>
     ${p.label ? html`<div class="pending-label">${p.label}</div>` : null}
     ${pendingRequestContextEnable(p) ? html`<p class="notice warn">${t("pendingHost.requestContextFloor")}</p>` : null}
-    ${Array.isArray(p.summary) && p.summary.length ? html`<details class="pending-details" open=${Array.isArray(p.summary_i18n)&&p.summary_i18n.some(line=>line?.v===1&&Array.isArray(line.parts)&&line.parts.some(part=>part&&typeof part==="object"&&part.key==="hub.exposure.summary.classicRoom"))}><summary>${t("pendingHost.details")}</summary><ul class="pending-summary">${p.summary.map((line, i) => html`<li key=${i}>${String(pendingSummaryLine(line, Array.isArray(p.summary_i18n) && p.summary_i18n.length === p.summary.length ? p.summary_i18n[i] : null)).replace(/\\([\\`*_~[\]()<>|])/g, "$1")}</li>`)}</ul></details>` : null}
+    ${Array.isArray(p.summary) && p.summary.length ? html`<details class="pending-details" open=${Array.isArray(p.summary_i18n)&&p.summary_i18n.some(line=>line?.v===1&&Array.isArray(line.parts)&&line.parts.some(part=>part&&typeof part==="object"&&part.key==="hub.exposure.summary.classicRoom"))}><summary>${t("pendingHost.details")}</summary><ul class="pending-summary">${p.summary.map((line, i) => html`<li key=${i}>${commaBreaks(String(pendingSummaryLine(line, Array.isArray(p.summary_i18n) && p.summary_i18n.length === p.summary.length ? p.summary_i18n[i] : null)).replace(/\\([\\`*_~[\]()<>|])/g, "$1"))}</li>`)}</ul></details>` : null}
     ${p.state === "pending" ? html`<${PendingHow} p=${p} />` : null}
     ${(p.state === "applying" || p.state === "applied") && p.confirmation && p.confirmation.kind === "web" ? html`<p class="note">${t("app.pendingWeb")}</p>` : null}
     ${p.state !== "pending" && p.state !== "applying" && p.state !== "applied" ? html`<${PendingEnded} p=${p} />` : null}

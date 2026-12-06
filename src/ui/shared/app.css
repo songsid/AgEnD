@@ -5407,6 +5407,8 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .shared-agent-results .shared-agent-grant-text, .shared-agent-picked .shared-agent-grant-text { flex: 1 1 auto; min-width: 0; }
 .shared-agent-results .shared-agent-meta, .shared-agent-picked .shared-agent-meta { overflow-wrap: anywhere; }
 .shared-agent-picked .chip-btn { font-size: var(--fs-md); line-height: 1; min-width: 30px; min-height: 30px; }
+/* S-333: while a change is held, × is off like Apply and Discard (the shared off text colour; no hover, no fill). */
+.shared-agent-picked .chip-btn:disabled { cursor: default; color: color-mix(in srgb, var(--text-3) 75%, var(--bg)); background: transparent; }
 .shared-agent-add-form > .hub-paste-open, .shared-agent-add-form > .hub-paste { justify-self: start; }
 .shared-agent-unconfirmed-note { margin: 0; }
 /* Leader #4894: Apply and Discard stay one pair on a phone (the card's full-width primary rule is for its own actions). */

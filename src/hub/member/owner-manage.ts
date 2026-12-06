@@ -93,8 +93,10 @@ const changesSchema = z.strictObject({ items: z.array(changeItem).min(1).max(OWN
   .refine(v => new Set(v.items.map(i => i.operationId)).size === v.items.length);
 export type HubOwnerChangeKind = z.infer<typeof changeItem>["kind"];
 type Planned = { kind: HubOwnerChangeKind; operationId: string; request: Extract<HubOwnerRequest, { operationId: string }>; label?: string; exposureId?: string };
-/** S-324: the names the Hub confirmed for a held change's summary, by operation id (team grants and extends). */
-export type HubOwnerLabels = Readonly<Record<string, string>>;
+/** S-333: a person as the Hub names them — its display name and login, kept apart so each language brackets them its own way. */
+export interface HubOwnerPersonLabel { name: string; login: string }
+/** S-324: the names the Hub confirmed for a held change's summary, by operation id (team grants and extends; S-333: people). */
+export type HubOwnerLabels = Readonly<Record<string, string | HubOwnerPersonLabel>>;
 
 /** Each item as the owner call it becomes, checked against the protocol schema; anything else refuses the whole change. */
 export function ownerChanges(raw: unknown): Planned[] {
@@ -155,8 +157,9 @@ type GrantRequest = Extract<HubOwnerRequest, { op: "grant" }>["input"];
  * `labels`) and whether members of nested groups are included; a team's name as the Hub's team search confirmed it.
  * `confirmed` is that name (`labels`): without it the summary refuses.
  */
-function grantLine(r: GrantRequest, agent: string, confirmed?: string) {
+function grantLine(r: GrantRequest, agent: string, label?: string | HubOwnerPersonLabel) {
   const s = r.subject;
+  const confirmed = typeof label === "string" ? label : undefined;
   if (s.kind === "group") {
     if (confirmed === undefined || confirmed.toLowerCase() !== s.dn.toLowerCase()) throw new HubOwnerRefusal("conflict", false);
     const key = s.includeNested ? "hub.owner.summary.grantGroupNested" : "hub.owner.summary.grantGroupDirect";
@@ -170,6 +173,9 @@ function grantLine(r: GrantRequest, agent: string, confirmed?: string) {
     return summaryLine(`Allow the team "${team}" to ask "${agent}" for ${r.days}\u00a0days`, summaryMessage("hub.owner.summary.grantTeam", team, agent, r.days));
   }
   const login = r.login ?? "";
+  // S-333: the Hub's own name for this person and login, as every other line names a person; without it, the login alone.
+  if (typeof label === "object" && label.login.toLowerCase() === login.toLowerCase())
+    return summaryLine(`Allow ${label.name} (${label.login}) to ask "${agent}" for ${r.days}\u00a0days`, summaryMessage("hub.owner.summary.grantPerson", label.name, label.login, agent, r.days));
   return summaryLine(`Allow ${login} to ask "${agent}" for ${r.days}\u00a0days`, summaryMessage("hub.owner.summary.grant", login, agent, r.days));
 }
 
@@ -200,6 +206,8 @@ export function createHubMemberOwnerApi(deps: {
           case "extend": {
             const who = resolved(operationId);
             if (who === undefined || exposureId === undefined) throw new HubOwnerRefusal("conflict", false);
+            if (typeof who === "object") return summaryLine(`Extend access to "${name(exposureId)}" for ${who.name} (${who.login}), so it ends ${r.input.days}\u00a0days from now`,
+              summaryMessage("hub.owner.summary.extendPerson", who.name, who.login, name(exposureId), r.input.days));
             return summaryLine(`Extend access to "${name(exposureId)}" for ${who}, so it ends ${r.input.days}\u00a0days from now`,
               summaryMessage("hub.owner.summary.extend", who, name(exposureId), r.input.days));
           }
@@ -212,8 +220,8 @@ export function createHubMemberOwnerApi(deps: {
       return settingsSummary([...lines, summaryLine("These changes are made as this Fleet's Hub owner.", summaryMessage("hub.owner.summary.madeAs"))]);
     },
     async labels(raw) {
-      const out: Record<string, string> = {};
-      const grantLists = new Map<string, Map<string, string>>();
+      const out: Record<string, string | HubOwnerPersonLabel> = {};
+      const grantLists = new Map<string, Map<string, string | HubOwnerPersonLabel>>();
       // An extend's subject, from its agent's grant list (paged, bounded): the name the Hub stores, never the page's.
       const grantNames = async (exposureId: string) => {
         let names = grantLists.get(exposureId);
@@ -222,7 +230,7 @@ export function createHubMemberOwnerApi(deps: {
         let cursor: string | undefined;
         for (let page = 0; page < OWNER_LABEL_PAGES; page++) {
           const v = await deps.owner.call("grants", { exposureId, ...(cursor ? { cursor } : {}) });
-          for (const g of v.grants) names.set(g.id, g.subject.kind === "person" ? `${g.subject.name} (${g.subject.login})` : g.subject.name);
+          for (const g of v.grants) names.set(g.id, g.subject.kind === "person" ? { name: g.subject.name, login: g.subject.login } : g.subject.name);
           if (!v.cursor) break;
           cursor = v.cursor;
         }
@@ -248,6 +256,17 @@ export function createHubMemberOwnerApi(deps: {
           const row = found.ok && "groups" in found ? found.groups.find(g => g.objectId === s.group.objectId && g.dn.toLowerCase() === s.dn.toLowerCase()) : undefined;
           if (!row) throw new HubOwnerRefusal("conflict", false);
           out[operationId] = row.dn;
+        } else if (r.op === "grant" && r.input.subject.kind === "person") {
+          // S-333: the person's name as the Hub's own people search returns it for this person and login. Presentation
+          // only, and never a new way to refuse: not found (or the search failing), the line names the login alone.
+          const s = r.input.subject, login = r.input.login ?? "", q = login.slice(0, 64).trim();
+          if (!validPeopleQuery(q)) continue;
+          try {
+            const found = await deps.owner.call("search", { exposureId: r.input.exposureId, exposureRevision: r.input.exposureRevision, kind: "person", q });
+            const row = found.ok && "people" in found ? found.people.find(p => p.person.realm === s.person.realm && p.person.objectId === s.person.objectId
+              && p.login.toLowerCase() === login.toLowerCase()) : undefined;
+            if (row) out[operationId] = { name: row.displayName, login: row.login };
+          } catch { /* the login alone */ }
         } else if (r.op === "extend") {
           if (exposureId === undefined) throw new HubOwnerRefusal("conflict", false);
           const who = (await grantNames(exposureId)).get(r.input.grantId);

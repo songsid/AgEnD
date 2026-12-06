@@ -6448,7 +6448,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         return api.preview(input);
       },
       // M-4183 S-322: a held change to the shared agents on the Hub — its summary from the request alone.
-      hubOwnerChanges: (input: unknown, labels?: Readonly<Record<string, string>>) => {
+      hubOwnerChanges: (input: unknown, labels?: Readonly<Record<string, string | { name: string; login: string }>>) => {
         const api = this.hubMemberOwnerApi ?? null;
         if (!api) throw Object.assign(new Error("hub_member_unavailable"), { code: "hub_member_unavailable" });
         return api.preview(input, labels);

@@ -6,6 +6,8 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
+import { readFileSync } from "node:fs";
+const css = readFileSync(new URL("../src/ui/shared/app.css", import.meta.url), "utf8");
 
 const E1 = "11111111-2222-4333-8444-555555555555", E2 = "22222222-3333-4444-8555-666666666666";
 const G1 = "33333333-4444-4555-8666-777777777777", G2 = "44444444-5555-4666-8777-888888888888", G3 = "55555555-6666-4777-8888-999999999999";
@@ -162,7 +164,11 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     expect(detail().querySelector(".shared-agent-results").textContent).toContain("4\u00a0people");
     fire(button("30\u00a0days", detail().querySelector(".shared-agent-add-form")), "click"); await settle(3);
     fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
-    expect([...detail().querySelectorAll(".shared-agent-picked li")].map((li: any) => li.textContent.replace("×", "").trim())).toEqual(["Linus7\u00a0days", "Platform30\u00a0days"]);
+    expect([...detail().querySelectorAll(".shared-agent-picked li .shared-agent-name")].map((n: any) => n.textContent)).toEqual(["Linus", "Platform"]);
+    // S-333: a person by name and login, as the confirm card names them; a team has no login.
+    expect([...detail().querySelectorAll(".shared-agent-picked li")].map((li: any) => [...li.querySelectorAll(".shared-agent-meta")].map((m: any) => m.textContent)))
+      .toEqual([["linus"], []]);
+    expect([...detail().querySelectorAll(".shared-agent-picked li .shared-agent-when")].map((n: any) => n.textContent)).toEqual(["7\u00a0days", "30\u00a0days"]);
     expect(lines(detail())).toEqual(["Allow 1\u00a0person to ask \"Atlas\" for 7\u00a0days", "Allow 1\u00a0team to ask \"Atlas\" for 30\u00a0days"]);
     fire(button("Apply"), "click");
     await until(() => !detail().querySelector(".shared-agent-pending"));
@@ -241,6 +247,8 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     expect(ada.querySelector(".shared-agent-when").textContent).toMatch(/^Valid until [^ ]+$/);
     fire(button("Add", ada.querySelector(".shared-agent-extend")), "click"); await settle(5);
     expect(lines(detail())).toEqual(["Extend access for 1\u00a0entry"]);
+    // S-333: the picked extend names the person by name and login too; the change still carries only the grant.
+    expect([...detail().querySelectorAll(".shared-agent-picked li .shared-agent-meta")].map((m: any) => m.textContent)).toEqual([PERSON.login]);
     expect(detail().querySelector(".shared-agent-pending h6").textContent).toBe("Changes to apply");
     fire(button("Apply"), "click");
     await until(() => o.ownerApply.mock.calls.length);
@@ -299,6 +307,9 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     await until(() => detail().querySelector(".shared-agent-pending [role=status]"));
     expect(detail().querySelector(".shared-agent-pending [role=status]").textContent).toBe("已送出確認：請在上方的確認卡完成，才會套用。");
     expect(button("套用").disabled).toBe(true);
+    // S-333: while held, each row's × is off like Apply and Discard, and looks it (app.css dims a disabled ×).
+    expect([...detail().querySelectorAll(".shared-agent-picked .chip-btn")].map((b: any) => b.disabled)).toEqual([true]);
+    expect(css).toMatch(/\.shared-agent-picked \.chip-btn:disabled\s*\{[^}]*cursor:\s*default;[^}]*color:[^}]*var\(--text-3\)/);
     release({ ok: false, error: "conflict" });
     await until(() => detail().querySelector(".shared-agent-pending .err"));
     expect(detail().querySelector(".shared-agent-pending .err").textContent).toBe("這項設定已在其他地方變更，目前顯示最新狀態。");
