@@ -2473,7 +2473,11 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
   .uc-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); width: 100%; }   /* the week on one row */
   .uc-day { justify-content: center; gap: 2px; }
 }
+/* S-327: the card is one grid whose label column every <dl> in it shares (subgrid), so Go back's values line up with the rows above */
+.s-update { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: var(--s-4); row-gap: var(--s-3); }
+.s-update > * { grid-column: 1 / -1; min-width: 0; }
 .s-update dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px var(--s-4); margin: 0 0 var(--s-3); font-size: var(--fs-sm); }
+.s-update > dl { grid-template-columns: subgrid; }   /* only the card's own lists: a nested one keeps its own columns */
 .s-update dt { color: var(--text-2); }
 .s-update dd { margin: 0; }
 .s-update dd.new { color: var(--accent); font-weight: 600; }

@@ -78,7 +78,7 @@ describe("S-327: Go back in Settings → Version and update", () => {
     await vi.waitFor(() => expect(posts()).toHaveLength(1)); await settle(10);
     expect(posts()[0]!.body).toEqual({ confirm: "go-back-agend", attemptId: ID, setAside: ["fleet.yaml", "instances"] });
     expect(posts()[0]!.key).toMatch(/^go-back-/);
-    expect(toasts()).toContain("Going back to v2.4.0 started.");
+    expect(toasts()).toContain("Started going back to v2.4.0.");
   });
 
   it("Prism #4896 P2-1: more set aside than shown (go_back_changed): says so and asks again with the fresh list", async () => {
@@ -94,7 +94,7 @@ describe("S-327: Go back in Settings → Version and update", () => {
     (dialog().querySelector("[data-confirm=yes]") as any).click();
     await vi.waitFor(() => expect(posts()).toHaveLength(2));
     expect(posts()[1]!.body.setAside).toEqual(["fleet.yaml", "new-thing"]);
-    await vi.waitFor(() => expect(toasts()).toContain("Going back to v2.4.0 started."));
+    await vi.waitFor(() => expect(toasts()).toContain("Started going back to v2.4.0."));
   });
 
   it("Cancel: nothing is started", async () => {

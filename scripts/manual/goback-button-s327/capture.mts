@@ -105,6 +105,9 @@ async function walk(c: any) {
     const b = await page.evaluate(`[...document.querySelectorAll("#settings-update button")].filter((x) => x.innerText.trim() === ${JSON.stringify(BTN)}).map((x) => ({ h: Math.round(x.getBoundingClientRect().height), disabled: x.disabled }))`) as any[];
     check(`${tag} 1: one button, ${BTN}, pressable`, b.length === 1 && !b[0].disabled, b);
     if (phone) check(`${tag} 1: the button is 44 px`, b.every((x) => x.h >= 44), b);
+    const cols = await page.evaluate(`(() => { const x = (q) => { const e = document.querySelector(q); return e ? Math.round(e.getBoundingClientRect().left) : null; };
+      return { card: x("#settings-update > dl dd"), goBack: x("#settings-update .s-goback dd") }; })()`) as { card: number | null; goBack: number | null };
+    check(`${tag} 1: Go back's value lines up with the card's values (one label column)`, cols.card !== null && cols.card === cols.goBack, cols);
     let sc = await scroll(page);
     check(`${tag} 1: no sideways scroll`, sc.s <= sc.w, sc);
     await shot(page, `${tag}-1-row`);
@@ -115,7 +118,7 @@ async function walk(c: any) {
     check(`${tag} 2: the title, the body naming both versions, the restart, the fold`, !!d && d.text.includes(W(zh, `Go back to v${FROM}?`, `退回 v${FROM}？`))
       && d.text.includes(W(zh, `AgEnD returns to v${FROM}, and its data returns to how it was on `, `AgEnD 會回到 v${FROM}，資料也會回到 `))
       && d.text.includes(W(zh, `just before v${current} was installed. Changes made since then are moved aside, and AgEnD stops using them.`, `安裝 v${current} 之前的樣子。之後的變更會移到一旁，AgEnD 不再使用。`))
-      && d.text.includes(W(zh, "AgEnD restarts; every Agent stops briefly and comes back on its own.", "AgEnD 會重新啟動，所有 Agent 會短暫停下，之後自動回來。"))
+      && d.text.includes(W(zh, "AgEnD restarts. Every Agent stops briefly and comes back on its own.", "AgEnD 會重新啟動，所有 Agent 會短暫停下，之後自動回來。"))
       && d.text.includes(W(zh, `Moved aside (${CHANGED.length})`, `移到一旁的項目（${CHANGED.length}）`)) && !d.text.includes(W(zh, "Nothing has changed", "沒有變更")), d);
     check(`${tag} 2: the fold is open and lists every item`, !!d && d.open && JSON.stringify(d.items) === JSON.stringify(CHANGED), d);
     check(`${tag} 2: Go back and restart, and Cancel`, !!d && [GO, CANCEL].every((t) => d.buttons.some((x: any) => x.t === t)), d);
@@ -130,7 +133,7 @@ async function walk(c: any) {
     changed = [];
     await press();
     d = await dialog(page);
-    check(`${tag} 3: says nothing has changed, and no fold, and no "moved aside" sentence`, !!d && d.text.includes(W(zh, "Nothing has changed in AgEnD's data since then.", "那之後 AgEnD 的資料沒有變更。")) && d.items.length === 0
+    check(`${tag} 3: says nothing has changed, and no fold, and no "moved aside" sentence`, !!d && d.text.includes(W(zh, "Nothing has changed in AgEnD's data since then.", "在那之後，AgEnD 的資料都沒有變更。")) && d.items.length === 0
       && !d.text.includes(W(zh, "moved aside, and", "之後的變更會移到一旁"))
       && !d.text.includes(W(zh, "Moved aside (", "移到一旁的項目（")), d);
     if (phone) check(`${tag} 3: a bottom sheet with 44 px buttons`, !!d && d.bottom <= 1 && d.buttons.every((x: any) => x.h >= 44), d);
