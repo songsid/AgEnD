@@ -341,7 +341,7 @@ describe("Settings → Hub: the shared rows and one open row", () => {
     expect(pg.root.querySelector(".shared-agent-heading")!.textContent).toBe("在這裡的變更會以這個 Fleet 的 Hub 擁有者 Grace 的名義進行。");
     expect(rowEl("atlas").querySelector(".shared-agent-summary").textContent).toBe("已分享 · 可以提問的對象：2");
     await toggle("atlas");
-    expect([...rowEl("atlas").querySelectorAll(".shared-agent-section > h5")].map((x: any) => x.textContent)).toEqual(["誰可以提問", "最近的提問", "簡介", "房間"]);
+    expect([...rowEl("atlas").querySelectorAll(".shared-agent-section > h5")].map((x: any) => x.textContent)).toEqual(["誰可以提問", "最近的提問", "簡介", "設定", "房間"]);
     expect(rowEl("atlas").querySelector(".shared-agent-toggle").textContent).toBe("隱藏詳細資料");
     expect([rowEl("atlas"), rowEl("bolt")].map(r => r.querySelector(".shared-agent-toggle").getAttribute("aria-label"))).toEqual(["隱藏 Atlas 的詳細資料", "Bolt 的詳細資料"]);
   });

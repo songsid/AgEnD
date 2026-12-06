@@ -756,6 +756,16 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
       return { ok: false, error: r.status === 404 ? "absent" : r.body && typeof r.body.error === "string" ? r.body.error : "unavailable" };
     } catch { return { ok: false, error: "unavailable" }; }
   };
+  const ownerPath = (exposureId) => `/api/hub/member/agents/${encodeURIComponent(exposureId)}`;
+  // S-325: an at-once owner write. A refusal keeps its code (`conflict`, `denied`…); 404 is an older host ("absent").
+  const ownerWrite = async (method, path, body, key) => {
+    let r;
+    try { r = await confirm.api(path, { method, headers: { "Idempotency-Key": key }, body: JSON.stringify(body) }); }
+    catch { return { ok: false, error: "uncertain" }; }
+    if (r && r.ok && r.body && r.body.ok === true) return r.body;
+    if (r && r.status === 404) return { ok: false, error: "absent" };
+    return { ok: false, error: r && r.body && typeof r.body.error === "string" ? r.body.error : "uncertain" };
+  };
   // Pairing (S3c PR B): GET the projection; connect / confirm / disconnect go through the Settings confirmation (a 202:
   // "sent for confirmation", followed in the background; the poll shows the result); cancel at once.
   const pairingNow = async () => {
@@ -872,6 +882,16 @@ export function createMemberClient({ confirm, pollMs = 5000, doc = typeof docume
       }
       return result && result.ok === true && Array.isArray(result.items) ? { ok: true, partial: result.partial === true, items: result.items } : { ok: false, error: "uncertain" };
     },
+    // M-4183 S-325: the writes that run at once (narrowing, and the owner's own intro and usage line: G2). Each carries the
+    // page's operation id as its Idempotency-Key (G10), so a resend with the same key replays on the Hub. A lost answer
+    // (no response, a 5xx, a body without a code) is "uncertain": the page reads the Hub again and says so.
+    ownerRevoke(exposureId, grantId, revision, key) { return ownerWrite("DELETE", `${ownerPath(exposureId)}/grants/${encodeURIComponent(grantId)}`, { revision }, key); },
+    ownerPause(exposureId, { revision, sharingEpoch }, key) { return ownerWrite("POST", `${ownerPath(exposureId)}/pause`, { revision, sharingEpoch }, key); },
+    ownerIntro(exposureId, revision, text, key) { return ownerWrite("PUT", `${ownerPath(exposureId)}/intro`, { revision, text }, key); },
+    ownerQuota(exposureId, revision, visible, key) { return ownerWrite("PUT", `${ownerPath(exposureId)}/quota`, { revision, visible: visible === true }, key); },
+    /** Off only: findable on widens who can reach the agent and goes through the held change (`kind: "findable"`). */
+    ownerFindableOff(exposureId, { exposureRevision, ifRevision }, key) { return ownerWrite("PUT", `${ownerPath(exposureId)}/room-discovery`, { exposureRevision, ifRevision, findable: false }, key); },
+    ownerRoomRemove(exposureId, roomId, key) { return ownerWrite("DELETE", `${ownerPath(exposureId)}/rooms/${encodeURIComponent(roomId)}`, {}, key); },
     async acknowledgeSharingPolicyNotice() {
       const r = await confirm.api("/api/hub/member/sharing-policy-notice", { method: "POST", body: "{}" });
       return r.ok && r.body?.ok === true;

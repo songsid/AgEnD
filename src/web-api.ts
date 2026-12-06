@@ -988,10 +988,12 @@ function handleWebUpdate(req: IncomingMessage, res: ServerResponse, url: URL, ct
   };
   const view = (admin: boolean) => {
     const st = host.updateState();
-    if (!admin) return { admin: false, current: st.current };
+    // S-329: everyone's reload line says "went back", not "updated", after a Go back; only admins see how one failed.
+    const gb = host.goBackResult?.() ?? null;
+    if (!admin) return { admin: false, current: st.current, ...(gb?.outcome === "went-back" ? { goBackResult: { outcome: gb.outcome, version: gb.version, startedAt: gb.startedAt } } : {}) };
     const progress = host.updateProgress();
     return { admin: true, current: st.current, offer: st.offer, hubRecommendation: st.hubRecommendation ?? null, checked_at: st.checkedAt, check_failed: st.checkFailed, preflight: st.preflight ?? null, progress, card: host.card?.() ?? null,
-      schedule: host.schedulePlan?.() ?? null, goBack: host.goBackOffer?.() ?? null, now: Date.now() };
+      schedule: host.schedulePlan?.() ?? null, goBack: host.goBackOffer?.() ?? null, goBackResult: gb, now: Date.now() };
   };
   const first = who();
   if ("status" in first) { json(res, first.status, { error: first.error }); return true; }

@@ -16,7 +16,8 @@ import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { processStart, startTicks, bootId, exists } from "../../launcher/install-admission.cjs";
-import { defaultJournalIo, isAttemptId, ownerState, readCurrent, type JournalIo, type LivenessDeps } from "../update-journal.js";
+import { defaultJournalIo, isAttemptId, ownerState, readCurrent, type JournalIo, type LivenessDeps, type ProcessStartRecord } from "../update-journal.js";
+import { holderState } from "../install-lock.js";
 import { applyHandoffEnv, preStartDecision } from "./pre-start.js";
 import { launchRunner, runRecovery, type LaunchDeps, type RecoveryHands, type RunnerDeps } from "./runner.js";
 import { serviceManager } from "./service-manager.js";
@@ -37,6 +38,19 @@ export interface RecoverDeps {
 }
 
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/**
+ * M-4205: is `pid` still the process `start` names? With start ticks recorded, by install-lock's rule (`holderState`
+ * "live"): the same ticks in the same boot, which stay fixed for the life of the process. An exact lstart compare missed
+ * the updater itself once the wall clock stepped (lstart is derived from the boot time, and a WSL or VM clock resync
+ * moved it by seconds), so a Go back's restore counted its own updater as a foreign writer (#4897 systemd rig). Without
+ * ticks (macOS, an older record), the exact lstart text: no tolerance here, so a replacement pid that started a second
+ * apart stays a writer (Prism #4900). Unreadable or gone is never the same process.
+ */
+export const sameStart = (liveness: LivenessDeps) => (pid: number, start: ProcessStartRecord): boolean =>
+  start.startTicks !== undefined
+    ? holderState({ pid, processStart: start.processStart, startTicks: start.startTicks, bootId: start.bootId }, liveness) === "live"
+    : liveness.exists?.(pid) !== false && liveness.processStart(pid) === start.processStart;
 
 /** The runner's real hands for `home`: systemctl/launchctl, a polled takeover (up to `takeoverMs`), the /proc writers' proof. */
 export function realHands(home: string, takeoverMs = 60_000): RecoveryHands {
@@ -62,7 +76,7 @@ export function realHands(home: string, takeoverMs = 60_000): RecoveryHands {
       }
     },
     proveWritersGone: exempt => {
-      const res = proveWritersGone(home, exempt, procWritersDeps((pid, s) => processStart(pid) === s.processStart, pid => processStart(pid)));
+      const res = proveWritersGone(home, exempt, procWritersDeps(sameStart({ processStart, startTicks, bootId, exists }), pid => processStart(pid)));
       return res.ok ? { ok: true } : { ok: false, reason: res.reason };
     },
   };
