@@ -25,7 +25,8 @@ const shot = async (page: any, name: string) => {
   const leaks = await page.evaluate(`(() => { const t = document.body.innerText; const y = [...document.querySelectorAll(".s-yaml")].map((e) => e.innerText).join("\\n"); return [...t.matchAll(/\\/tmp\\/[^\\s]*/g)].map((m) => m[0]).filter((x) => !y.includes(x)); })()`) as string[];
   check(`${name}: no host path outside the masked fleet.yaml`, leaks.length === 0, leaks);
   // The fleet.yaml preview shows the fixture's temporary folder: hidden in every frame (a mask would paint over a dialog).
-  await page.addStyleTag({ content: ".s-yaml { visibility: hidden !important; }" });
+  // (CSSOM, not a <style> tag: the page's CSP refuses inline style elements.)
+  await page.evaluate(`document.querySelectorAll(".s-yaml").forEach((e) => e.style.setProperty("visibility", "hidden", "important"))`);
   await page.screenshot({ path: join(OUT, path) });
   receipt.pictures.push({ path, sha256: createHash("sha256").update(readFileSync(join(OUT, path))).digest("hex") });
 };
@@ -138,7 +139,7 @@ async function walk(c: any) {
     await page.locator("dialog.dlg[open] button", { hasText: GO }).click();
     const said = await waitFor(page, `[...document.querySelectorAll(".update-line .update-text")].some((e) => e.innerText.includes(${JSON.stringify(W(zh, `Going back to v${FROM}…`, `正在退回 v${FROM}…`))}))`, 15000);
     const mine = posts.filter((p) => p.tag === tag);
-    check(`${tag} 4: one POST: the literal, the attempt, a key`, mine.length === 1 && JSON.stringify(mine[0].body) === JSON.stringify({ confirm: "go-back-agend", attemptId: ID }) && /^go-back-/.test(mine[0].key ?? ""), mine);
+    check(`${tag} 4: one POST: the literal, the attempt, the list shown (none), a key`, mine.length === 1 && JSON.stringify(mine[0].body) === JSON.stringify({ confirm: "go-back-agend", attemptId: ID, setAside: [] }) && /^go-back-/.test(mine[0].key ?? ""), mine);
     const line = await page.evaluate(`(document.querySelector(".update-line") || {}).innerText || ""`) as string;
     check(`${tag} 4: the update line says Going back, not an update's stage`, said && !line.includes(W(zh, "Preparing the update", "正在準備更新")), line);
     sc = await scroll(page);

@@ -3,9 +3,10 @@
 // the install proven; the opening identity (the current install as `from`, the running fleet as generation old); the
 // update's hands minus the install (no npm) and S-230's guard passed through; no refresh. Go back itself is stubbed here
 // (its own end-to-end test is update-goback-m3770): this pins what the driver gives it and what it says.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const offer = { eligible: [] as unknown[], latestDeadline: null, unavailable: [] as { attemptId: string; reason: string }[] };
@@ -372,19 +373,64 @@ describe("Prism #4896: the confirmed list and the receipt's own writes", () => {
     expect("setAside" in takeUpdateLaunch({})).toBe(false);
   });
 
-  it("P2-1: a database and its sidecars are one item; only items beyond the confirmed ones are named", async () => {
+  it("P2-1 (r2): only a snapshot-classified database and its sidecars are one item; only items beyond the confirmed ones are named", async () => {
     const { beyondConfirmed } = await import("../src/update-goback.js");
-    expect(beyondConfirmed(["task-board.db", "fleet.yaml"], ["task-board.db-wal", "fleet.yaml", "instances"])).toEqual([]);
-    expect(beyondConfirmed(["schedules.db-shm", "new.json", "fleet.yaml"], ["fleet.yaml"])).toEqual(["new.json", "schedules.db"]);
+    const dbs = new Set(["task-board.db", "schedules.db"]);
+    expect(beyondConfirmed(["task-board.db", "fleet.yaml"], ["task-board.db-wal", "fleet.yaml", "instances"], dbs)).toEqual([]);
+    expect(beyondConfirmed(["schedules.db-shm", "new.json", "fleet.yaml"], ["fleet.yaml"], dbs)).toEqual(["new.json", "schedules.db"]);
+    // Not a database: an ordinary name with a SQLite-like suffix is its own item (Prism r2: notes / notes-journal/).
+    expect(beyondConfirmed(["notes-journal", "config-wal"], ["notes", "config"], dbs)).toEqual(["config-wal", "notes-journal"]);
+  });
+
+  it("P2-1 (r2): a mode-only change is a change, in the preview and in the stopped snapshot's comparison", async () => {
+    const { goBackChanges, snapshotChanges } = await import("../src/update-goback.js");
+    const { SNAPSHOT_MANIFEST } = await import("../src/update-snapshot-manifest.js");
+    const home = scratchHome(), before = scratchHome(), after = scratchHome();
+    writeFileSync(join(home, "fleet.yaml"), "x"); chmodSync(join(home, "fleet.yaml"), 0o600);
+    const sha = createHash("sha256").update("x").digest("hex");
+    const manifest = (mode: number) => JSON.stringify({ schema: 1, home, databases: [], entries: [{ rel: "fleet.yaml", type: "file", mode, size: 1, sha256: sha }] });
+    writeFileSync(join(before, SNAPSHOT_MANIFEST), manifest(0o644)); writeFileSync(join(after, SNAPSHOT_MANIFEST), manifest(0o600));
+    expect(goBackChanges(home, before)).toEqual({ ok: true, changed: ["fleet.yaml"] });
+    expect(snapshotChanges(before, after)).toEqual({ ok: true, changed: ["fleet.yaml"] });
+    expect(snapshotChanges(after, after)).toEqual({ ok: true, changed: [] });
   });
 
   it("P2-1: the CLI refuses an unreadable confirmed list before anything; a readable one goes to the driver", () => {
     const src = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");
     const fn = src.slice(src.indexOf("async function goBackFromCli("), src.indexOf("async function resolveOrRecover("));
     expect(fn.indexOf('UPDATE_LAUNCH.setAside === "invalid"')).toBeGreaterThan(-1);
+    // Prism r2: a receipt-bound (web) launch without the list refuses; a person's `agend update --go-back` has neither.
+    expect(fn).toContain('(UPDATE_LAUNCH.receipt !== undefined && UPDATE_LAUNCH.setAside === undefined)');
     expect(fn.indexOf('UPDATE_LAUNCH.setAside === "invalid"')).toBeLessThan(fn.indexOf("transactionServiceOf()"));
     expect(fn).toMatch(/Array\.isArray\(UPDATE_LAUNCH\.setAside\) \? \{ confirmedSetAside: UPDATE_LAUNCH\.setAside \} : \{\}/);
     expect(readFileSync(join(process.cwd(), "src", "update-phase2.ts"), "utf8")).toMatch(/\.\.\.\(i\.confirmedSetAside \? \{ confirmedSetAside: i\.confirmedSetAside \} : \{\}\),/);
+  });
+
+  it("P2-2 (r2): a receipt's failure lives under its own name: a successor published meanwhile is never rewritten, nor shown failed", async () => {
+    const { beginUpdateProgress, setOwnUpdateProgressStage, readUpdateProgress, clearUpdateMarker, isUpdateInProgress } = await import("../src/update-marker.js");
+    const { webUpdateTarget } = await import("../src/web-update.js");
+    const h = scratchHome(), A = Date.now() - 2_000, B = A + 1_000;
+    beginUpdateProgress(h, webUpdateTarget(A), A, { version: "2.4.0" });
+    // A successor replaces the receipt between the failure's check and its write: simulate by failing after it landed.
+    beginUpdateProgress(h, webUpdateTarget(B), B);
+    const successor = readFileSync(path(h), "utf8");
+    expect(setOwnUpdateProgressStage(h, A, "failed", { error: "x" })).toBe(false);
+    expect(readFileSync(path(h), "utf8")).toBe(successor);
+    expect(readUpdateProgress(h)!.progress.stage).toBe("preparing");
+    // The failure written for the first receipt (as if it raced in): stays under that receipt's name, never the successor's.
+    beginUpdateProgress(h, webUpdateTarget(A), A, { version: "2.4.0" });
+    expect(setOwnUpdateProgressStage(h, A, "failed", { error: "x" })).toBe(true);
+    beginUpdateProgress(h, webUpdateTarget(B), B);
+    expect(readUpdateProgress(h)!.progress.stage).toBe("preparing");                 // the successor, as published
+    expect(isUpdateInProgress(h)).toBe(true);
+    // Prism's race exactly: the failure's one read sees its own receipt, the successor is on disk by the write.
+    const own = JSON.stringify({ startedAt: A, pid: process.pid, progress: { operation: "update", stage: "preparing", target: webUpdateTarget(A), version: "2.4.0", goBack: true } });
+    markerReads = [own];
+    try { expect(setOwnUpdateProgressStage(h, A, "failed", { error: "late" })).toBe(true); } finally { markerReads = null; }
+    expect(readFileSync(path(h), "utf8")).toBe(successor);
+    expect(readUpdateProgress(h)!.progress.stage).toBe("preparing");
+    clearUpdateMarker(h);
+    expect(readdirSync(h).filter(n => n.startsWith("update-in-progress"))).toEqual([]);
   });
 
   it("P2-2: setOwnUpdateProgressStage writes only on its own receipt (startedAt and this process)", async () => {
@@ -397,7 +443,8 @@ describe("Prism #4896: the confirmed list and the receipt's own writes", () => {
     expect(setOwnUpdateProgressStage(h, 999, "failed", { error: "x" })).toBe(false);
     expect(readFileSync(path(h), "utf8")).toBe(mine);
     expect(setOwnUpdateProgressStage(h, 1_000, "failed", { error: "x" })).toBe(true);
-    expect(readUpdateProgress(h)!.progress).toMatchObject({ stage: "failed", error: "x" });
+    expect(readFileSync(path(h), "utf8")).toBe(mine);                                  // the shared record itself untouched
+    expect(readUpdateProgress(h)!.progress).toMatchObject({ stage: "failed", error: "x", failedStage: "preparing", goBack: true });   // projected
   });
 
   it("P2-2: the web Go back writes its receipt once (no stage write after it) and fails only its own", () => {

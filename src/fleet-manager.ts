@@ -454,7 +454,7 @@ import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.j
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
 import { resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
 import { failureCause, hostTimeZone, isWebUpdateTarget, readLogTail, RUNNING_AGEND_VERSION, updateOffer, webGoBackView, webProgressOf, webUpdateTarget, type UpdateOffer, type WebGoBackChanges, type WebUpdateHost, type WebUpdatePin, type WebUpdateProgress } from "./web-update.js";
-import { beyondConfirmed, goBackChanges, readGoBackOffer } from "./update-goback.js";
+import { beyondConfirmed, goBackChanges, readGoBackOffer, topLevelDatabases } from "./update-goback.js";
 import { admitProfileLogin, LoginController, LOGIN_TOKEN_RESEND_PREFIX, POST_LOGIN_RECOVERY_DEADLINE_MS, type PostLoginRecovery, type LoginChat, type LoginStartOptions } from "./login-controller.js";
 import { WebBackendLogins, dashboardSignInSupported, type SignInTarget } from "./web-backend-login.js";
 import { CLAUDE_NPM_PACKAGE, claudeInstallKind, displayHostPath, type ClaudeInstall } from "./claude-install-kind.js";
@@ -10480,8 +10480,6 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     else this.clearSettledUpdateMarker(bootUpdateMarker);
     if (this.reloadPending) this.scheduleReconcile();
     void this.sweepOrphanedCancelButtons();
-    // Prism #4896 P2-3: Go back's offer read once off the boot path, so Settings has it before the first poll.
-    try { this.cachedGoBackView(); } catch (err) { this.logger.warn({ err }, "Go back offer read not scheduled"); }
     void this.parkedNotices.sweep().catch(err => this.logger.warn({ err }, "Parked-dialog notice sweep failed"));
   }
 
@@ -10984,12 +10982,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       fail(t("update.failure.launch"));
       return null;
     }
-    const child = spawn(launch.command, launch.args, {
+    let child: import("node:child_process").ChildProcess;
+    // Fable #4896 P3: a spawn that throws (E2BIG, …) still closes this run's log copy; the caller's handler fails the receipt.
+    try {
+    child = spawn(launch.command, launch.args, {
       detached: true, stdio: ["ignore", logFd ? logFd.fd : "ignore", logFd ? logFd.fd : "ignore"],
       env: { ...withOrigin(origin), ...(own ? { [UPDATE_LAUNCH_KEY_ENV]: own.key } : {}), ...(claim ? {} : { [UPDATE_CHAT_LAUNCH_ENV]: "1" }),
         // S-327 PR B: a Go back's updater recognises the receipt this launch wrote (named here, proven bound above) and never writes it.
         ...(goBack && own ? { [UPDATE_LAUNCH_RECEIPT_ENV]: String(own.markerStartedAt), [GO_BACK_SET_ASIDE_ENV]: JSON.stringify(goBack.setAside) } : {}) },
     });
+    } catch (err) { if (logFd) closeSync(logFd.fd); throw err; }
     if (logFd) closeSync(logFd.fd); // parent closes its copy; the child's fd stays open
     watchUpdateLaunch(child, message => fail(message), logFd ? logPath : undefined, logFd?.offset, installed.agend);
     child.unref();
@@ -36082,34 +36084,32 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     };
   }
 
-  /** Prism #4896 P2-3: the offer as GET /ui/update shows it — read in the background at most every 10 minutes, never on the poll. */
+  /** Prism #4896 P2-3: the offer as GET /ui/update shows it — its records only, read at most every 10 minutes. */
   private goBackOfferCache: { view: ReturnType<typeof webGoBackView>; at: number } | null = null;
-  private goBackOfferReading = false;
 
   /**
-   * Prism #4896 P2-3: GET /ui/update's Go back offer without verifying the retained package on every poll (readGoBackOffer
-   * walks and hashes it). The last read, with an offer past its deadline dropped by the clock; a fresh read is scheduled
-   * off the request when it is older than 10 minutes, and never while an update runs. Starting Go back (and the updater,
-   * under its locks) still reads it whole.
+   * Prism #4896 P2-3 (r2): GET /ui/update's Go back offer from the records only (readGoBackOffer verify:false: no
+   * snapshot manifest parsed, no package tree or recovery kit hashed), read inline at most every 10 minutes and never
+   * while an update runs (the last read, or nothing, meanwhile); an offer past its deadline is dropped by the clock.
+   * The confirmation's read (webGoBackChanges), the start and the updater verify in full; the confirmation's read also
+   * replaces this one, so an offer that doesn't verify leaves the card.
    */
   private cachedGoBackView(): ReturnType<typeof webGoBackView> | null {
-    const cached = this.goBackOfferCache, now = Date.now();
-    if ((!cached || now - cached.at > 600_000) && !this.goBackOfferReading && !this.webUpdateOwned && !isUpdateInProgress(this.dataDir)) {
-      this.goBackOfferReading = true;
-      setImmediate(() => {
-        try { this.goBackOfferCache = { view: webGoBackView(readGoBackOffer(this.dataDir)), at: Date.now() }; }
-        catch (err) { this.logger.warn({ err }, "Go back offer read failed"); }
-        finally { this.goBackOfferReading = false; }
-      });
+    const now = Date.now();
+    if ((!this.goBackOfferCache || now - this.goBackOfferCache.at > 600_000) && !this.webUpdateOwned && !isUpdateInProgress(this.dataDir)) {
+      try { this.goBackOfferCache = { view: webGoBackView(readGoBackOffer(this.dataDir, now, undefined, { verify: false })), at: now }; }
+      catch (err) { this.logger.warn({ err }, "Go back offer read failed"); }
     }
-    const view = cached?.view ?? null;
+    const view = this.goBackOfferCache?.view ?? null;
     if (view?.eligible && !(view.eligible.expiresAt > now)) return { eligible: null, unavailable: view.unavailable };
     return view;
   }
 
   /** S-327: what Go back from `attemptId` sets aside, for its confirmation — only for the entry offered now. */
   private webGoBackChanges(attemptId: string): WebGoBackChanges {
-    const entry = readGoBackOffer(this.dataDir).eligible.find(e => e.attemptId === attemptId);
+    const offer = readGoBackOffer(this.dataDir);
+    this.goBackOfferCache = { view: webGoBackView(offer), at: Date.now() };       // the verified read replaces the records-only one
+    const entry = offer.eligible.find(e => e.attemptId === attemptId);
     if (!entry) return { ok: false, status: 409, error: "go_back_unavailable" };
     const changed = goBackChanges(this.dataDir, updateAttemptDir(this.dataDir, attemptId));
     if (!changed.ok) return { ok: false, status: 409, error: "go_back_unreadable" };
@@ -36133,7 +36133,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // under the locks against the final snapshot of now (runGoBack's confirmedSetAside).
     const now = goBackChanges(this.dataDir, updateAttemptDir(this.dataDir, attemptId));
     if (!now.ok) return { ok: false, status: 409, error: "go_back_unreadable" };
-    if (beyondConfirmed(now.changed, setAside).length) return { ok: false, status: 409, error: "go_back_changed" };
+    if (beyondConfirmed(now.changed, setAside, topLevelDatabases(updateAttemptDir(this.dataDir, attemptId))).length) return { ok: false, status: 409, error: "go_back_changed" };
     const startedAt = Date.now();
     const claim = { startedAt };
     this.webUpdateOwned = claim;

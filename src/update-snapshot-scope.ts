@@ -33,6 +33,8 @@ const base = (rel: string) => rel.slice(rel.lastIndexOf("/") + 1);
 export const EXCLUDED: readonly Rule[] = [
   { rule: ".update-journal/", kind: "journal", match: under(".update-journal") },
   { rule: "update-in-progress.json", kind: "journal", match: exactly("update-in-progress.json") },
+  // Prism #4896 r2: a receipt's own outcome beside the marker (update-marker.ts setOwnUpdateProgressStage).
+  { rule: "update-in-progress.<startedAt>-<pid>.outcome.json", kind: "journal", match: rel => /^update-in-progress\.\d+-\d+\.outcome\.json$/.test(rel) },
   { rule: "workspaces/", kind: "user-state", match: under("workspaces") },
   { rule: "credential-profiles/", kind: "user-state", match: under("credential-profiles") },
   { rule: "cx/", kind: "user-state", match: under("cx") },
@@ -100,6 +102,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("update.log", "pre-commit", "agend update"),
   home("service-install.log", "pre-commit", "web Install as a service (the fleet, whenever an admin presses it; S-246)"),
   home("update-in-progress.json", "pre-commit", "agend update (marker)"),
+  home("update-in-progress.<startedAt>-<pid>.outcome.json", "post-commit", "the fleet: a web Go back's own failure (update-marker.ts, via outcomePath)"),
   home("events.db", "pre-commit", "event log (opened at start)"),
   home("scheduler.db", "pre-commit", "scheduler (opened at start; CLI under the state lease)"),
   home("delivery-outbox.db", "pre-commit", "delivery outbox (opened at start)"),

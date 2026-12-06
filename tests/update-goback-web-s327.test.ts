@@ -47,11 +47,11 @@ vi.mock("../src/update-launch.js", async importOriginal => {
 
 // S-327: the retained update's offer and what Go back would set aside (the real ones read a committed attempt on disk).
 const ID = "20261127T180000Z-a1b2c3d4", COMMITTED = Date.parse("2026-11-27T18:00:00Z");
-const goBack = vi.hoisted(() => ({ eligible: true, reads: 0, changes: { ok: true, changed: ["fleet.yaml", "instances"] } as { ok: true; changed: string[] } | { ok: false; reason: string } }));
+const goBack = vi.hoisted(() => ({ eligible: true, reads: 0, verify: [] as boolean[], changes: { ok: true, changed: ["fleet.yaml", "instances"] } as { ok: true; changed: string[] } | { ok: false; reason: string } }));
 vi.mock("../src/update-goback.js", async importOriginal => {
   const real = await importOriginal<typeof import("../src/update-goback.js")>();
   return { ...real,
-    readGoBackOffer: () => (goBack.reads++, goBack.eligible)
+    readGoBackOffer: (_h: string, _n?: number, _io?: unknown, o: { verify?: boolean } = {}) => (goBack.reads++, goBack.verify.push(o.verify ?? true), goBack.eligible)
       ? { eligible: [{ attemptId: ID, from: "2.3.5-beta.1", version: "2.3.5-beta.2", committedAt: COMMITTED, expiresAt: Date.now() + 86_400_000 }], latestDeadline: Date.now() + 86_400_000, unavailable: [] }
       : { eligible: [], latestDeadline: null, unavailable: [{ attemptId: ID, reason: "the update's Go back window has ended" }] },
     goBackChanges: () => goBack.changes };
@@ -67,7 +67,7 @@ const { UPDATE_LAUNCH_RECEIPT_ENV, GO_BACK_SET_ASIDE_ENV } = await import("../sr
 const { beginUpdateProgress } = await import("../src/update-marker.js");
 
 const dirs: string[] = [];
-afterEach(() => { spawned.length = 0; preflight.checks = null; preflight.network = null; preflight.hold = null; preflight.calls.length = 0; installed.ok = true; installed.gate = null; goBack.eligible = true; goBack.reads = 0; goBack.changes = { ok: true, changed: ["fleet.yaml", "instances"] }; vi.useRealTimers(); vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { spawned.length = 0; preflight.checks = null; preflight.network = null; preflight.hold = null; preflight.calls.length = 0; installed.ok = true; installed.gate = null; goBack.eligible = true; goBack.reads = 0; goBack.verify = []; goBack.changes = { ok: true, changed: ["fleet.yaml", "instances"] }; vi.useRealTimers(); vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 function raw(port: number, method: string, path: string, headers: Record<string, string> = {}, body?: string): Promise<{ status: number; body: any }> {
   return new Promise((resolve, reject) => {
@@ -121,28 +121,23 @@ describe("S-327: Go back on the dashboard's routes", () => {
     } finally { await f.stop(); }
   });
 
-  it("an admin's GET /ui/update carries the one step back, read off the poll (Prism #4896 P2-3); with none, why", async () => {
+  it("an admin's GET /ui/update carries the one step back from the records only, read once per 10 minutes (Prism #4896 P2-3); with none, why", async () => {
     const f = await fleet();
     try {
       const admin = f.session("admin");
-      // Not read yet: nothing said; the read runs after the answer, once, and later polls answer from it.
-      expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toBeNull();
-      await vi.waitFor(() => expect(goBack.reads).toBe(1));
       for (let i = 0; i < 5; i++) expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: { attemptId: ID, from: "2.3.5-beta.1", version: "2.3.5-beta.2", committedAt: COMMITTED, expiresAt: expect.any(Number) }, unavailable: null });
       expect(goBack.reads).toBe(1);
+      expect(goBack.verify).toEqual([false]);                                        // records only: nothing hashed on the poll
       // Past its deadline by the clock: not offered, without another read.
       f.fm.goBackOfferCache.view.eligible.expiresAt = Date.now() - 1;
       expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack.eligible).toBeNull();
       expect(goBack.reads).toBe(1);
-    } finally { await f.stop(); }
-    const g = await fleet();
-    try {
+      // The confirmation's read verifies in full, and it replaces the records-only one.
       goBack.eligible = false;
-      const admin = g.session("admin");
-      await raw(g.port, "GET", "/ui/update", admin.read);
-      await vi.waitFor(() => expect(goBack.reads).toBeGreaterThan(1));
-      expect((await raw(g.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: null, unavailable: "the update's Go back window has ended" });
-    } finally { await g.stop(); }
+      expect((await raw(f.port, "GET", `/ui/update/go-back?attempt=${ID}`, admin.read)).status).toBe(409);
+      expect(goBack.verify).toEqual([false, true]);
+      expect((await raw(f.port, "GET", "/ui/update", admin.read)).body.goBack).toEqual({ eligible: null, unavailable: "the update's Go back window has ended" });
+    } finally { await f.stop(); }
   });
 
   it("the offer is not read while an update runs (Prism #4896 P2-3)", async () => {

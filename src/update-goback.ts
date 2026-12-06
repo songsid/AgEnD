@@ -22,7 +22,7 @@ import { readAttemptPreimage, restorePackage, restoreUnit, type Substeps } from 
 import { verifyRecoveryKit } from "./update-recovery/kit.js";
 import { restoreHome } from "./update-restore.js";
 import { cacheRetainedUnavailable, readRetained, type RetainedEntry } from "./update-retained.js";
-import { readManifest } from "./update-snapshot-manifest.js";
+import { readManifest, SNAPSHOT_MANIFEST } from "./update-snapshot-manifest.js";
 import { SIDECARS, walkScope } from "./update-snapshot.js";
 import { hasHubServerState, isHubServerStatePath } from "./hub/server-state-paths.js";
 import { takeHubOwnerLease } from "./hub/owner-lease.js";
@@ -71,8 +71,12 @@ function hubGoBackRefusal(home: string, snapshotDir: string): string | null {
     : "This Hub's data is newer than this version can safely open. Stay on the current version, or follow the documented restore procedure if you accept losing changes made since the snapshot.";
 }
 
-/** Why an entry isn't offered (null: it is). Reads only; nothing is written. */
-function unavailableReason(home: string, e: RetainedEntry, now: number, io: JournalIo): string | null {
+/**
+ * Why an entry isn't offered (null: it is). Reads only; nothing is written. `verify` false (Prism #4896 r2: Settings'
+ * status, read on the fleet's event loop): the records only — no snapshot manifest parsed, no package tree or recovery
+ * kit hashed. Starting Go back and the updater always verify.
+ */
+function unavailableReason(home: string, e: RetainedEntry, now: number, io: JournalIo, verify = true): string | null {
   if (e.used) return `Go back to ${e.from} was already used (${e.used.by})`;
   if (e.unavailable) return e.unavailable.reason;
   if (!(Date.parse(e.expiresAt) > now)) return `the Go back window to ${e.from} ended ${e.expiresAt}`;
@@ -81,6 +85,8 @@ function unavailableReason(home: string, e: RetainedEntry, now: number, io: Jour
   if (!record || record.stage !== "committed") return `the update to ${e.version} isn't recorded as committed`;
   const id = identityOf(record);
   if (!id) return "the update's recorded ownership is missing or malformed";
+  if (!verify) return existsSync(join(e.snapshotDir, SNAPSHOT_MANIFEST)) ? (e.unitPreimage !== null && !existsSync(e.unitPreimage) ? "the service definition from before the update is missing" : null)
+    : "the snapshot from before the update is missing or unreadable";
   if (!readManifest(e.snapshotDir)) return "the snapshot from before the update is missing or unreadable";
   const hubRefusal = hubGoBackRefusal(home, e.snapshotDir);
   if (hubRefusal) return hubRefusal;
@@ -96,7 +102,7 @@ function unavailableReason(home: string, e: RetainedEntry, now: number, io: Jour
  * §5.7: what Go back can return to now — for the Settings offer and for S-230's On confirmation, which binds this exact
  * set. Mutates nothing. An unreadable retained.json offers nothing (and says so).
  */
-export function readGoBackOffer(home: string, now: number = Date.now(), io: JournalIo = defaultJournalIo): GoBackOffer {
+export function readGoBackOffer(home: string, now: number = Date.now(), io: JournalIo = defaultJournalIo, opts: { verify?: boolean } = {}): GoBackOffer {
   const read = readRetained(home, io);
   if (!read.ok) return { eligible: [], latestDeadline: null, unavailable: [{ attemptId: "", reason: read.reason }] };
   const eligible: GoBackEligible[] = [], unavailable: GoBackOffer["unavailable"] = [];
@@ -113,7 +119,7 @@ export function readGoBackOffer(home: string, now: number = Date.now(), io: Jour
       : e !== candidate ? (e.used ? `Go back to ${e.from} was already used (${e.used.by})`
         : e.version === installed ? `a later update (${candidate!.attemptId}) made ${installed} current again: Go back only returns one step`
           : `AgEnD ${installed} is installed now, not ${e.version}: Go back only returns one step`)
-        : unavailableReason(home, e, now, io));
+        : unavailableReason(home, e, now, io, opts.verify ?? true));
     if (why) unavailable.push({ attemptId: e.attemptId, reason: why });
     else eligible.push({ attemptId: e.attemptId, committedAt: Date.parse(e.committedAt), expiresAt: Date.parse(e.expiresAt), from: e.from, version: e.version });
   }
@@ -192,7 +198,8 @@ export function goBackChanges(home: string, snapshotDir: string, cache: HashCach
   const now = new Map(live.entries.map(e => [e.rel, e]));
   for (const rel of new Set([...before.keys(), ...now.keys()])) {
     const b = before.get(rel), n = now.get(rel);
-    if (!b || !n || b.type !== n.type) { changed.add(top(rel)); continue; }
+    // Prism #4896 r2: a mode alone is a change too (the restore puts the saved mode back).
+    if (!b || !n || b.type !== n.type || b.mode !== n.mode) { changed.add(top(rel)); continue; }
     if (b.type === "link") { if (b.target !== n.target) changed.add(top(rel)); continue; }
     if (b.type !== "file") continue;
     if (b.size !== n.size) { changed.add(top(rel)); continue; }
@@ -204,15 +211,26 @@ export function goBackChanges(home: string, snapshotDir: string, cache: HashCach
   return { ok: true, changed: [...changed].sort() };
 }
 
-/** A database and SQLite's own sidecars are one item for the confirmed scope (a checkpoint moves changes between them). */
-export function setAsideItem(name: string): string {
-  return name.replace(/-(wal|shm|journal)$/, "");
+/**
+ * A database and SQLite's own sidecars are one item for the confirmed scope (a checkpoint moves changes between them) —
+ * only for a name the snapshots classify as a database (Prism #4896 r2: never an ordinary `notes-journal/`).
+ */
+export function setAsideItem(name: string, databases: ReadonlySet<string>): string {
+  const m = /^(.+)-(wal|shm|journal)$/.exec(name);
+  return m && databases.has(m[1]!) ? m[1]! : name;
+}
+
+/** The top-level databases the snapshots at `dirs` classify (their manifests' `databases`). */
+export function topLevelDatabases(...dirs: string[]): Set<string> {
+  const out = new Set<string>();
+  for (const d of dirs) for (const db of readManifest(d)?.databases ?? []) if (!db.rel.includes("/")) out.add(db.rel);
+  return out;
 }
 
 /** Prism #4896 P2-1: the confirmed items that don't cover `changed` (empty: everything set aside was confirmed). */
-export function beyondConfirmed(changed: readonly string[], confirmed: readonly string[]): string[] {
-  const ok = new Set(confirmed.map(setAsideItem));
-  return [...new Set(changed.map(setAsideItem))].filter(x => !ok.has(x)).sort();
+export function beyondConfirmed(changed: readonly string[], confirmed: readonly string[], databases: ReadonlySet<string>): string[] {
+  const ok = new Set(confirmed.map(x => setAsideItem(x, databases)));
+  return [...new Set(changed.map(x => setAsideItem(x, databases)))].filter(x => !ok.has(x)).sort();
 }
 
 /**
@@ -228,7 +246,7 @@ export function snapshotChanges(beforeDir: string, afterDir: string): { ok: true
   const changed = new Set<string>();
   for (const rel of new Set([...b.keys(), ...a.keys()])) {
     const x = b.get(rel), y = a.get(rel);
-    if (!x || !y || x.type !== y.type) { changed.add(top(rel)); continue; }
+    if (!x || !y || x.type !== y.type || x.mode !== y.mode) { changed.add(top(rel)); continue; }
     if (x.type === "link" ? x.target !== y.target : x.type === "file" && (x.size !== y.size || x.sha256 !== y.sha256)) changed.add(top(rel));
   }
   return { ok: true, changed: [...changed].sort() };
@@ -291,7 +309,7 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
       if (d.confirmedSetAside) {
         const now = snapshotChanges(kept.snapshotDir, attemptDir(home, goBackId));
         if (!now.ok) return { ok: false, reason: `what Go back would move aside can't be compared with what was confirmed: ${now.reason}` };
-        const beyond = beyondConfirmed(now.changed, d.confirmedSetAside);
+        const beyond = beyondConfirmed(now.changed, d.confirmedSetAside, topLevelDatabases(kept.snapshotDir, attemptDir(home, goBackId)));
         if (beyond.length) return { ok: false, reason: `${beyond.join(", ")} changed after Go back was confirmed; nothing was moved aside` };
       }
       return goBackAllowed(home, retained, attemptDir(home, goBackId), d.guard);
