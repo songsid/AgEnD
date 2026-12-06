@@ -70,7 +70,7 @@ const shared=(view,dn)=>!!dn&&sameNamed(view).has(groupName(dn).toLowerCase());
 const goneText=(view,a)=>{const dn=a.subject.kind==="group"?a.subject.dn:null;
  return html`${hr("removingRole",roleName(view.policy.roles.find(r=>r.id===a.roleId),view),dn?groupName(dn):personName(view,a.subject.person))}${shared(view,dn)?html` <small class="note hub-mb-path">${groupPath(dn)}</small>`:null}`;};
 const goneDetail=(view,a)=>{const dn=a.scope?.kind==="group"?a.scope.dn??a.scope.name:null;
- return html`<p class="hub-role-gone-scope">${hr("appliesTo")}${colon()}<span class="hub-role-gone-name"><strong>${dn?groupName(dn):hr("wholeHub")}</strong>${shared(view,dn)?html` <small class="note hub-mb-path">${groupPath(dn)}</small>`:null}</span></p>`;};
+ return html`<p class="hub-role-gone-scope"><span class="hub-role-gone-label">${hr("appliesTo")}${colon()}</span><span class="hub-role-gone-name"><strong>${dn?groupName(dn):hr("wholeHub")}</strong>${shared(view,dn)?html` <small class="note hub-mb-path">${groupPath(dn)}</small>`:null}</span></p>`;};
 export function Review({view,checked}){
  const lines=changeLines(view,checked.policy,checked.rootSelf),impact=reviewImpact(checked,view);
  const assignmentPermissions=(checked.policy?.assignments||[]).filter(a=>JSON.stringify(a)!==JSON.stringify(view.policy.assignments.find(old=>old.id===a.id))).flatMap(a=>checked.policy.roles.find(r=>r.id===a.roleId)?.permissions||[]);

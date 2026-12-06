@@ -193,7 +193,12 @@
 .hub-role-panel .hub-mb-path { font-size:var(--fs-2xs); }
 /* The review (#4877): a shared name's path sits right under that name, the subject's inside the heading, the scope's under the scope. */
 .hub-role-change h3 .hub-mb-path { font-weight:normal; }
-.hub-role-gone-name { display:inline-block; vertical-align:top; }
+/* The leader (#4877 phone frames): the label stays put and the scope name with its path wraps as one block beside it, so every
+   line stacks the same way; the label keeps its trailing space (en ": "). */
+.hub-role-gone-scope { display:flex; align-items:baseline; }
+.hub-role-gone-label { flex:none; white-space:pre; }
+.hub-role-gone-name { min-width:0; }
+.hub-role-gone-name .hub-mb-path { overflow-wrap:anywhere; }
 /* A phone: each member is one block, the name first, then each fact under its column's name. */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
  .hub-mb-table, .hub-mb-table tbody, .hub-mb-table tr, .hub-mb-table :is(th,td) { display:block; }

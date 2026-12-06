@@ -198,7 +198,8 @@ it("the selection's CSS: the tint, the drawn box with a dash, 44 px on touch, an
  expect(css).toContain(".hub-mb-table tbody tr.is-selected > * { background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }");
  expect(css).toContain(".hub-mb-hit input:indeterminate::after");
  expect(css).toContain(".hub-mb-table th .hub-mb-allowed { align-self:flex-start; font-size:var(--fs-sm); }");
- expect(css).toContain(".hub-mb-hit input:disabled { background:var(--surface-2); border-color:var(--border); }");expect(css).toContain("@media (pointer: coarse) { .hub-mb-hit { min-width:var(--tap); min-height:var(--tap); } }");
+ expect(css).toContain(".hub-mb-hit input:disabled { background:var(--surface-2); border-color:var(--border); }");
+ expect(css).toContain(".hub-role-gone-scope { display:flex; align-items:baseline; }");expect(css).toContain(".hub-role-gone-label { flex:none; white-space:pre; }");expect(css).toContain("@media (pointer: coarse) { .hub-mb-hit { min-width:var(--tap); min-height:var(--tap); } }");
  const phone=css.slice(css.indexOf("@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {\n .hub-mb-table, .hub-mb-table tbody"));
  expect(phone).toContain(".hub-mb-table thead .hub-mb-hit { visibility:hidden; }");expect(phone).toContain(".hub-mb-all { display:block; }");
  // Two rows in both states, so the table does not move when a row is ticked.
@@ -247,6 +248,8 @@ it.each(["en","zh-TW"] as const)("two scopes of one group: each box names its sc
  expect(change.querySelector("h3 .hub-mb-path")).toBeNull();expect(text(change)).not.toContain("CN=");
  expect(text(change.querySelector(".hub-role-gone-scope"))).toBe(lang==="en"?"Applies to: Sales, North OU=EMEA,DC=corp,DC=example":"適用範圍：Sales, North OU=EMEA,DC=corp,DC=example");
  expect(text(change.querySelector(".hub-role-gone-name .hub-mb-path"))).toBe("OU=EMEA,DC=corp,DC=example");
+ // The label is its own box; the scope and its path wrap together beside it (the leader, #4877 phone frames).
+ expect(text(change.querySelector(".hub-role-gone-scope > .hub-role-gone-label"))).toBe(lang==="en"?"Applies to:":"適用範圍：");
 });
 // The leader (#4877): a review line for names nobody shares carries no path, and the scope reads at one weight either way.
 it.each(["en","zh-TW"] as const)("the review: no path where a name is unique; Whole Hub and a group scope at the same weight (%s)",async lang=>{
