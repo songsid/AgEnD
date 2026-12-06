@@ -1,8 +1,8 @@
 // M-4208 item 3 (design docs/design/hub-owner-management-in-fleet.md §3, "Freeze and Withdraw"): a share stopped on the
-// Hub (an owner freeze from before sharing moved to the Fleet) comes back from Settings → Hub. A published row whose
-// owner summary is frozen offers Share again, which is the ordinary confirmed republish (setExposed with the row's
-// revision: a new revision, which lifts the stop on the Hub, catalog.ts); a row the Fleet itself holds as frozen keeps
-// its Share switch usable. Neither path skips the share confirmation: setExposed answers pending, and the page says so.
+// Hub (an owner or Hub-administrator freeze) comes back from Settings → Hub with its one control, the Share switch: a
+// published row whose owner summary is frozen is drawn stopped (switch off, "Sharing stopped on the Hub" and a note), and
+// turning it on is the ordinary confirmed publish at the row's revision (a new revision, which lifts the stop on the Hub,
+// catalog.ts). A row the Fleet itself holds as frozen does the same. Neither skips the share confirmation.
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
@@ -42,22 +42,26 @@ describe("Settings → Hub: a share stopped on the Hub can be shared again (M-42
     return { pg, c, setExposed, rowEl };
   }
 
-  it("a row stopped on the Hub says so, offers Share again with a note, and no Pause or Resume", async () => {
+  it("a row stopped on the Hub: the switch off with the stopped line and its note under it; no Pause, second button or Hub-page link", async () => {
     const { rowEl } = await rig([row("atlas", E1), row("bolt", E2)], [summary(E1, { state: "frozen" }), summary(E2, { displayName: "Bolt" })]);
-    const atlas = rowEl("atlas");
-    expect(atlas.querySelector(".shared-agent-summary").textContent).toBe("Sharing stopped on the Hub");
-    const again = atlas.querySelector(".shared-agent-share-again");
-    expect([again.textContent, again.getAttribute("aria-label")]).toEqual(["Share again", "Share Atlas again"]);
-    expect(atlas.querySelector(".shared-agent-stopped-note").textContent).toBe("To let people ask it again, share it again, then choose who may ask.");
-    expect(atlas.querySelector(".shared-agent-pause, .shared-agent-resume")).toBeNull();
-    // A share that runs is untouched: Pause, no Share again, no note.
-    expect(rowEl("bolt").querySelector(".shared-agent-share-again, .shared-agent-stopped-note")).toBeNull();
-    expect(rowEl("bolt").querySelector(".shared-agent-pause")).not.toBeNull();
+    const atlas = rowEl("atlas"), sw = atlas.querySelector("input[role=switch]");
+    expect([sw.checked, sw.disabled]).toEqual([false, false]);
+    expect(atlas.querySelector(".hub-exposure-stopped").textContent).toBe("Sharing stopped on the Hub To let people ask it again, share it again, then choose who may ask.");
+    expect(atlas.querySelector(".shared-agent-summary, .shared-agent-pause, .shared-agent-resume")).toBeNull();
+    // The one button left is Details, which stays read-only (S-325).
+    expect([...atlas.querySelectorAll("button, a")].map((b: any) => b.className)).toEqual(["btn btn-sm shared-agent-toggle"]);
+    expect(atlas.className).not.toContain("is-shared");
+    // A share that runs is untouched: switch on, Pause and Details, no stopped line.
+    const bolt = rowEl("bolt");
+    expect(bolt.querySelector("input[role=switch]").checked).toBe(true);
+    expect(bolt.querySelector(".shared-agent-pause")).not.toBeNull();
+    expect(bolt.querySelector(".hub-exposure-stopped")).toBeNull();
   });
 
-  it("Share again is the confirmed republish at the row's revision, and the page says it waits for confirmation", async () => {
+  it("turning the switch on is the confirmed publish at the row's revision, and the page says it waits for confirmation", async () => {
     const { pg, setExposed, rowEl } = await rig([row("atlas", E1)], [summary(E1, { state: "frozen" })]);
-    fire(rowEl("atlas").querySelector(".shared-agent-share-again"), "click");
+    const sw = rowEl("atlas").querySelector("input[role=switch]");
+    sw.checked = true; fire(sw, "change");
     for (let i = 0; i < 100 && !setExposed.mock.calls.length; i++) await settle(5);
     expect(setExposed).toHaveBeenCalledTimes(1);
     const [agent, on, revision, choice] = setExposed.mock.calls[0] as any[];
@@ -66,11 +70,20 @@ describe("Settings → Hub: a share stopped on the Hub can be shared again (M-42
     expect(pg.root.textContent).toMatch(/confirm/i);
   });
 
-  it("zh-TW: 重新分享 and its note", async () => {
+  it("on a stopped row, \"ask only when needed\" waits for the publish: it sends nothing, and turning the switch on carries it", async () => {
+    const { setExposed, rowEl } = await rig([row("atlas", E1, { contactLimit: true })], [summary(E1, { state: "frozen" })]);
+    const box = rowEl("atlas").querySelector(".hub-contact-limit input");
+    box.checked = false; fire(box, "change"); await settle(20);
+    expect(setExposed).not.toHaveBeenCalled();
+    const sw = rowEl("atlas").querySelector("input[role=switch]");
+    sw.checked = true; fire(sw, "change");
+    for (let i = 0; i < 100 && !setExposed.mock.calls.length; i++) await settle(5);
+    expect((setExposed.mock.calls[0] as any[])[3].contactLimit).toBe(false);
+  });
+
+  it("zh-TW: the stopped line and its note", async () => {
     const { rowEl } = await rig([row("atlas", E1)], [summary(E1, { state: "frozen" })], "zh-TW");
-    expect(rowEl("atlas").querySelector(".shared-agent-share-again").textContent).toBe("重新分享");
-    expect(rowEl("atlas").querySelector(".shared-agent-share-again").getAttribute("aria-label")).toBe("重新分享 Atlas");
-    expect(rowEl("atlas").querySelector(".shared-agent-stopped-note").textContent).toBe("要再讓人提問，請重新分享，再選擇誰可以提問。");
+    expect(rowEl("atlas").querySelector(".hub-exposure-stopped").textContent).toBe("已在 Hub 停止分享 要再讓人提問，請重新分享，再選擇誰可以提問。");
   });
 
   it("a row the Fleet holds as frozen keeps its Share switch usable: turning it on asks for the share confirmation", async () => {

@@ -9,7 +9,7 @@ import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { agentCatalogSchema, HUB_AGENT_CATALOG_LAPSE_CAPABILITY, HUB_EXPOSURE_REQUEST_CAPABILITY, type HubAgentCatalog } from "../src/hub/agent-catalog-model.js";
 import { hubLinkCapabilities } from "../src/hub/compose/server.js";
 import { hubWelcomeCapabilities } from "../src/hub/server.js";
-import { carryLapsePermissions, consumeLapse, hasLapse, HUB_LAPSE_CARRY, rememberLapse } from "../src/hub/lapse-carry.js";
+import { carryLapsePermissions, consumeLapse, hasLapse, HUB_LAPSE_CARRY, lapseCarryAllowed, rememberLapse } from "../src/hub/lapse-carry.js";
 import { memberAgentCatalog } from "../src/hub/member/agent-catalog.js";
 import type { HubFleetExposure } from "../src/hub/types.js";
 import { personKeyString } from "../src/hub/identity.js";
@@ -115,6 +115,39 @@ describe("#4361 review: Share again from the Fleet's Settings, and a stop of a l
     const jump = await world(), g3 = jump.grant("active", jump.now() + 86_400_000);
     await jump.catalog(true); await jump.snapshot(3);
     expect(jump.read(g3).exposure_revision).toBe(1);
+  });
+});
+
+describe("M-4208 (Fable #4903): a lapse never carries grants past a freeze", () => {
+  // freeze()'s own SQL (catalog.ts): state stays published and the grants stay active; only frozen_through rises.
+  const freeze = (w: Awaited<ReturnType<typeof world>>) => w.r.db.prepare("UPDATE hub_exposures SET frozen_through=MAX(frozen_through,revision) WHERE id=?").run(w.exposureId);
+  it("frozen at revision 1, reported lapsed, republished as 2: the grant stays on the frozen revision 1", async () => {
+    const w = await world(), live = w.grant("active", w.now() + 86_400_000);
+    freeze(w);
+    await w.catalog(true);
+    await w.snapshot(2);
+    expect(w.read(live).exposure_revision).toBe(1);
+    expect((w.r.db.prepare("SELECT revision, frozen_through FROM hub_exposures WHERE id=?").get(w.exposureId) as any)).toEqual({ revision: 2, frozen_through: 1 });
+  });
+  it("the catalog-first order too: lapsed, then the republish in the catalog, then its snapshot", async () => {
+    const w = await world(), live = w.grant("active", w.now() + 86_400_000);
+    freeze(w);
+    await w.catalog(true); await w.catalog(false, 2); await w.snapshot(2);
+    expect(w.read(live).exposure_revision).toBe(1);
+  });
+  it("control: the same steps without the freeze still carry (M-3543 unchanged)", async () => {
+    const w = await world(), live = w.grant("active", w.now() + 86_400_000);
+    await w.catalog(true); await w.snapshot(2);
+    expect(w.read(live)).toMatchObject({ exposure_revision: 2, state: "active" });
+  });
+  it("the Hub-page request path's guard: only this Fleet's and owner's exposure, and never at or below frozen_through", async () => {
+    const w = await world(), owner = personKeyString(w.owner);
+    expect(lapseCarryAllowed(w.r.db, w.exposureId, w.fleetId, owner, 1)).toBe(true);
+    expect(lapseCarryAllowed(w.r.db, w.exposureId, randomUUID(), owner, 1)).toBe(false);
+    expect(lapseCarryAllowed(w.r.db, w.exposureId, w.fleetId, personKeyString(w.reader), 1)).toBe(false);
+    freeze(w);
+    expect(lapseCarryAllowed(w.r.db, w.exposureId, w.fleetId, owner, 1)).toBe(false);
+    expect(lapseCarryAllowed(w.r.db, w.exposureId, w.fleetId, owner, 2)).toBe(true);
   });
 });
 

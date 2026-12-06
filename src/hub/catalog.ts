@@ -271,8 +271,10 @@ export class HubCatalogService {
           // the old revision, its grants follow — the same switchable carry as a Hub-page Share again; never otherwise.
           // The exposure row is bound to this link's Fleet and owner (validateBindings refused anything else above).
           const before = readExposure(db, e.id);
+          // M-4208 (Fable #4903): a frozen revision's grants never answer again (design §3), so a lapse never carries
+          // them past a freeze, the owner's or a Hub administrator's.
           const eligible = HUB_LAPSE_CARRY && !!before && before.fleet_id === link.fleetId && before.owner === owner && before.state === "published"
-            && e.state === "published" && e.revision === before.revision + 1;
+            && before.frozen_through < before.revision && e.state === "published" && e.revision === before.revision + 1;
           if (eligible && (catalogLapse(db, link.fleetId, e.id) === before!.revision || hasLapse(db, e.id, link.fleetId, before!.revision))) {
             carryLapsePermissions(db, e.id, before!.revision, e.revision, now);
             consumeLapse(db, e.id, link.fleetId, before!.revision);   // same transaction: a rollback keeps the record
