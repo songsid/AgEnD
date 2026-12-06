@@ -19,6 +19,9 @@
 /* Anchor the popup above or below all of the row's text, including a wrapped timestamp. */
 .hub-owned-message-menu { display: flex; align-self: stretch; }
 .hub-owned-message-menu > .icon-btn { height: auto; }
+.hub-owned-message-heading { display: flex; gap: var(--s-1); }
+.hub-owned-message-heading .hub-nowrap { flex-shrink: 0; }
+.hub-owned-message-subject, .hub-owned-message-location { overflow: hidden; text-overflow: ellipsis; }
 .hub-owned-message-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hub-owned-message-time { align-self: flex-end; }
 /* M-4069: a group that never wraps inside (an expiry's 「（還有 7 天）」). */
