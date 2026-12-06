@@ -1360,6 +1360,11 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // new reading has held for DOWN_HOLD_MS; one that comes and goes with a keystroke moves nothing. The keyboard coming up
     // (the view a keyboard shorter) and a turn (a new width) are followed at once.
     let raf = 0, followUntil = 0, fitH = 0, fitTop = 0, fitW = -1, moveSince = 0, moveTimer = 0;
+    // #4894: a touch tap's focus change, held until its click (focusChanged below). While one is held, no path (a resize,
+    // a pan, a follow frame) lays the shell out for the focus the tap moved: they would read the new activeElement and
+    // move the control before the click (Prism #4895). A focused text field is fitted at once regardless.
+    let tapAt = 0, tapTimer = 0, tapQueue = [];
+    const tapHeld = () => tapQueue.length > 0 && !isTextEntry(document.activeElement);
     // M-4054 (the user's iPhone recording, home-screen app, 注音): turned to landscape and back, the next keyboard covered the
     // composer for as long as it was up — while the header stayed put. iOS neither panned the page nor shrank the visual
     // viewport: in a home-screen app WebKit's view goes stale after a turn (WebKit bugs 218983 and 259902), and the shell,
@@ -1450,7 +1455,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     const unfit = (el) => { if (el?.style) { el.style.removeProperty("height"); el.style.removeProperty("transform"); el.style.removeProperty("--view-h"); } closing(el, false); closingUntil = 0; };
     const fit = () => {
       const el = root.current;
-      if (!el?.style) return;
+      if (!el?.style || tapHeld()) return;
       // While typing (a text field focused on a touch screen) the shell keeps being the view, whatever the keyboard state
       // says for the moment: a reading that dips must not hand the height back to the stylesheet for one frame.
       const typingNow = coarse() && isTextEntry(document.activeElement);
@@ -1506,6 +1511,7 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
       raf = frame(step);
     };
     const check = () => {
+      if (tapHeld()) return;
       if (composing && composing.isConnected !== false && document.activeElement === composing) { fit(); return; }
       composing = null;
       const typing = coarse() && isTextEntry(document.activeElement);
@@ -1548,9 +1554,11 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     // after that tap's click (or TAP_MS at most, if no click comes); one with no tap (a key, a script) at once, as before.
     // The focus reaching a text field (its keyboard coming up, or staying up from field to field) is never held: what was
     // held is taken first, then it, at once.
+    // Only a touch (or pen) pointer arms it: a mouse on a touch-capable device doesn't. A cancelled touch (a scroll took it)
+    // or a key ends it, so a keyboard's focus that follows is taken at once (Prism #4895).
     const TAP_MS = 350;
-    let tapAt = 0, tapTimer = 0, tapQueue = [];
-    const tapped = () => { if (coarse()) tapAt = now(); };
+    const tapped = (e) => { if (coarse() && (e?.pointerType === "touch" || e?.pointerType === "pen")) tapAt = now(); };
+    const untapped = () => { tapAt = 0; if (tapQueue.length) flushTap(); };
     const flushTap = () => {
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
       tapTimer = 0; tapAt = 0;
@@ -1589,12 +1597,15 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
     document.addEventListener("focusout", focusChanged);
     document.addEventListener("pointerdown", tapped, true);
     document.addEventListener("pointerup", tapped, true);
+    document.addEventListener("pointercancel", untapped, true);
+    document.addEventListener("keydown", untapped, true);
     document.addEventListener("click", clicked, true);
     document.addEventListener("compositionstart", start, true);
     document.addEventListener("compositionend", end, true);
     return () => {
       vv.removeEventListener("resize", check); vv.removeEventListener("scroll", fit); document.removeEventListener("focusin", focusChanged); document.removeEventListener("focusout", focusChanged);
       document.removeEventListener("pointerdown", tapped, true); document.removeEventListener("pointerup", tapped, true); document.removeEventListener("click", clicked, true);
+      document.removeEventListener("pointercancel", untapped, true); document.removeEventListener("keydown", untapped, true);
       if (tapTimer && typeof clearTimeout === "function") clearTimeout(tapTimer);
       tapQueue = [];
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);

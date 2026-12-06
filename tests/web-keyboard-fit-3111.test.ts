@@ -27,7 +27,8 @@ function fakeViewport(width: number, height: number) {
   };
 }
 const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
-const Stub = (name: string) => ({ Component: () => h("div", { class: `stub-${name}` }, h("textarea", { id: "box" }), h("input", { id: "box2" }), h("button", { id: "tab", type: "button" }, "Teams")) });
+const Stub = (name: string) => ({ Component: () => h("div", { class: `stub-${name}` }, h("textarea", { id: "box" }), h("input", { id: "box2" }), h("button", { id: "tab", type: "button" }, "Teams"),
+  h("button", { id: "send", type: "button", onMouseDown: (e: any) => e.preventDefault() }, "Send")) });
 const PANELS = new Map([["chat", Stub("chat")], ["view", Stub("view")], ["fleet", Stub("fleet")], ["settings", Stub("settings")], ["needs", Stub("needs")]]);
 
 async function phone(o: { pointer?: "coarse" | "fine"; standalone?: boolean; ua?: string } = {}) {
@@ -59,6 +60,7 @@ async function phone(o: { pointer?: "coarse" | "fine"; standalone?: boolean; ua?
   return { pg, vv, vars, kb, focus, blur, frames, scrolls, closing };
 }
 
+const T = { pointerType: "touch" };
 describe("M-3111: with the keyboard up the shell is the visible view", () => {
   // M-3327 (the user's iPhone recording, beta.11): following the pan with translateY(offsetTop) dropped the header to
   // mid-screen over a black band and pushed the box under the keyboard. The shell is the view's height at the top; a pan is
@@ -208,7 +210,7 @@ describe("M-3111: with the keyboard up the shell is the visible view", () => {
     vv.height = 480; vv.emit("resize"); await settle();
     await new Promise((r) => setTimeout(r, 900));                         // typing, settled
     const box = pg.root.querySelector("#box") as any, tab = pg.root.querySelector("#tab") as any;
-    fire(tab, "pointerdown"); fire(tab, "pointerup");                      // touchstart/touchend, then the compat mousedown:
+    fire(tab, "pointerdown", T); fire(tab, "pointerup", T);                      // touchstart/touchend, then the compat mousedown:
     box.blur(); fire(box, "focusout", { relatedTarget: tab }); tab.focus(); fire(tab, "focusin");
     await frames();
     expect([kb(), ...vars(), closing()], "the shell is as it was until the click").toEqual([true, "480px", null, false]);
@@ -221,7 +223,7 @@ describe("M-3111: with the keyboard up the shell is the visible view", () => {
     vv.height = 480; vv.emit("resize"); await settle();
     await new Promise((r) => setTimeout(r, 900));
     const box = pg.root.querySelector("#box") as any, tab = pg.root.querySelector("#tab") as any;
-    fire(tab, "pointerdown"); fire(tab, "pointerup");
+    fire(tab, "pointerdown", T); fire(tab, "pointerup", T);
     box.blur(); fire(box, "focusout", { relatedTarget: tab }); tab.focus(); fire(tab, "focusin");
     await frames();
     expect(kb()).toBe(true);
@@ -234,15 +236,56 @@ describe("M-3111: with the keyboard up the shell is the visible view", () => {
     box.blur(); fire(box, "focusout", { relatedTarget: tab }); tab.focus(); fire(tab, "focusin"); await settle();
     expect(kb()).toBe(false);
   });
+  // Prism #4895: a resize, a pan or a follow frame while the tap is held would lay the shell out for the focus the tap
+  // moved (they read activeElement): held too, through the click's own release, then taken.
+  it("#4894: a resize and a pan during the held tap move nothing until the click; then the view is taken", async () => {
+    const { pg, vv, vars, kb, focus, frames } = await phone();
+    await focus();
+    vv.height = 480; vv.emit("resize"); await settle();
+    await new Promise((r) => setTimeout(r, 900));
+    const box = pg.root.querySelector("#box") as any, tab = pg.root.querySelector("#tab") as any;
+    fire(tab, "pointerdown", T); fire(tab, "pointerup", T);
+    box.blur(); fire(box, "focusout", { relatedTarget: tab }); tab.focus(); fire(tab, "focusin");
+    vv.height = 844; vv.emit("resize"); vv.offsetTop = 20; vv.emit("scroll"); await frames();
+    expect([kb(), ...vars()], "held: the shell as it was").toEqual([true, "480px", null]);
+    fire(tab, "click");
+    expect([kb(), ...vars()], "the click's own release: still as it was").toEqual([true, "480px", null]);
+    await frames();
+    expect(kb()).toBe(false);
+  });
+  it("#4894: a cancelled touch, a mouse on a touch screen, or a key after the tap: the focus change is taken at once (Prism #4895)", async () => {
+    const { pg, vv, kb, focus } = await phone();
+    const box = pg.root.querySelector("#box") as any, tab = pg.root.querySelector("#tab") as any;
+    const typed = async () => { await focus(); vv.height = 480; vv.emit("resize"); await settle(); await new Promise((r) => setTimeout(r, 900)); expect(kb()).toBe(true); };
+    const leave = async () => { box.blur(); fire(box, "focusout", { relatedTarget: tab }); tab.focus(); fire(tab, "focusin"); await settle(); };
+    await typed(); fire(tab, "pointerdown", T); fire(tab, "pointercancel", T); await leave();
+    expect(kb(), "cancelled touch").toBe(false);
+    await typed(); fire(tab, "pointerdown", { pointerType: "mouse" }); fire(tab, "pointerup", { pointerType: "mouse" }); await leave();
+    expect(kb(), "a mouse").toBe(false);
+    await typed(); fire(tab, "pointerdown", T); fire(tab, "pointerup", T); fire(box, "keydown", { key: "Tab" }); await leave();
+    expect(kb(), "a key").toBe(false);
+  });
+  it("#4894 (Lumen): Send after typing keeps the focus in the box, so the keyboard stays up; a focus change after its click isn't held", async () => {
+    const { pg, vv, vars, kb, focus, frames } = await phone();
+    await focus();
+    vv.height = 480; vv.emit("resize"); await settle();
+    await new Promise((r) => setTimeout(r, 900));
+    const box = pg.root.querySelector("#box") as any, send = pg.root.querySelector("#send") as any, tab = pg.root.querySelector("#tab") as any;
+    fire(send, "pointerdown", T); fire(send, "pointerup", T); fire(send, "mousedown"); fire(send, "click"); await frames();
+    expect([kb(), ...vars()], "Send's mousedown keeps the focus: no focus event, the keyboard stays").toEqual([true, "480px", null]);
+    // The tap is over at its click: a focus change right after it (a script, within the 350 ms) is taken at once.
+    box.blur(); fire(box, "focusout", { relatedTarget: tab }); tab.focus(); fire(tab, "focusin"); await settle();
+    expect(kb()).toBe(false);
+  });
   it("#4894: a tap into a text field is never held: its keyboard coming up is fitted before any click", async () => {
     const { pg, vv, vars, kb, frames } = await phone();
     const box = pg.root.querySelector("#box") as any;
-    fire(box, "pointerdown"); fire(box, "pointerup"); box.focus(); fire(box, "focusin");
+    fire(box, "pointerdown", T); fire(box, "pointerup", T); box.focus(); fire(box, "focusin");
     vv.height = 480; await frames();                                       // the keyboard rising, no resize event: followed
     expect([kb(), ...vars()]).toEqual([true, "480px", null]);
     // From that field to another by a tap: the keyboard stays, at once (no click yet).
     const other = pg.root.querySelector("#box2") as any;
-    fire(other, "pointerdown"); fire(other, "pointerup");
+    fire(other, "pointerdown", T); fire(other, "pointerup", T);
     box.blur(); fire(box, "focusout", { relatedTarget: other }); other.focus(); fire(other, "focusin"); await frames();
     expect([kb(), ...vars()]).toEqual([true, "480px", null]);
   });
