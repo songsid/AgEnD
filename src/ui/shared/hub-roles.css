@@ -253,7 +253,7 @@
 .hub-as-hit { display:flex; align-items:flex-start; gap:var(--s-3); min-height:var(--tap); padding:var(--s-2) var(--s-3); cursor:pointer; }
 .hub-as-hit:has(input:disabled) { cursor:default; }
 /* The vision pass: the box and the radio level with their label's first line, whatever its line height. */
-.hub-as-hit > input, .hub-as-radio > input { margin-top:3px; margin-top:max(0px, calc((1lh - 18px) / 2)); }
+.hub-as-hit > input[type=checkbox], .hub-as-radio > input[type=radio] { font:inherit; line-height:inherit; margin-top:3px; margin-top:max(0px, calc((1lh - 18px) / 2)); }
 .hub-as-name { flex:1; min-width:0; }
 .hub-as-name > :is(strong,small) { display:block; }
 .hub-as-name > small.note { margin:0; }

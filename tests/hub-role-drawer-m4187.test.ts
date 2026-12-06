@@ -187,7 +187,7 @@ it("the drawer's CSS: the foot's line on its own row on a phone, drawn boxes and
  expect(phone).toContain(".hub-as .dlg-actions > .hub-as-summary { flex:1 0 100%;");
  expect(css).toContain(".hub-roles > .hub-role-page-review { margin-top:var(--s-4); }");
  expect(css).toContain(".hub-as .dlg-actions { align-items:center; border-top:1px solid var(--border); }");
- expect(css).toContain(".hub-as-hit > input, .hub-as-radio > input { margin-top:3px; margin-top:max(0px, calc((1lh - 18px) / 2)); }");
+ expect(css).toContain(".hub-as-hit > input[type=checkbox], .hub-as-radio > input[type=radio] { font:inherit; line-height:inherit; margin-top:3px; margin-top:max(0px, calc((1lh - 18px) / 2)); }");
  expect(css).toContain(".hub-as-static > strong { font-weight:normal; }");
 });
 const click=async(root:any,label:string)=>{const el=button(root,label);expect(el,`button ${label}`).toBeTruthy();fire(el,"click");await settle(15);};
