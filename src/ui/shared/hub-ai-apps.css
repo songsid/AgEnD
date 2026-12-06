@@ -10,3 +10,8 @@
 .hub-ai-apps .s-disclosure-body { padding: var(--s-3); }
 .hub-ai-apps .hub-app-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
 .hub-ai-apps .hub-app-disconnect { justify-self: end; }
+
+@media (max-width: 600px) {
+  .hub-ai-apps .hub-app-entry { grid-template-columns: minmax(0, 1fr); gap: var(--s-2); }
+  .hub-ai-apps .hub-app-disconnect { justify-self: start; }
+}
