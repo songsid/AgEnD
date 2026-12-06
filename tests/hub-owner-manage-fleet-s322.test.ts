@@ -133,7 +133,7 @@ describe("the owner call", () => {
 });
 
 /** The API over a recorded owner: each call's op, input and operation id, answered by `answer`. */
-function api(answer: (op: string, input: any) => unknown = () => ({})) {
+function api(answer: (op: string, input: any) => unknown = () => ({}), ownerRealm?: () => string | undefined) {
   const calls: { op: string; input: any; operationId?: string }[] = [];
   const owner = new HubMemberOwnerManage({ current: () => true });
   vi.spyOn(owner, "call").mockImplementation(async (op: string, input: unknown, operationId?: string) => {
@@ -141,9 +141,9 @@ function api(answer: (op: string, input: any) => unknown = () => ({})) {
     const out = answer(op, input); if (out instanceof HubOwnerRefusal) throw out; return out as never;
   });
   vi.spyOn(owner, "state").mockReturnValue("ready");
-  return { calls, owner, api: createHubMemberOwnerApi({ owner, exposureName: id => id === E ? "Atlas" : undefined }) };
+  return { calls, owner, api: createHubMemberOwnerApi({ owner, exposureName: id => id === E ? "Atlas" : undefined, ...(ownerRealm ? { ownerRealm } : {}) }) };
 }
-const batch = <T,>(...items: T[]) => ({ items });
+const batch = (...items: any[]) => ({ items });
 const item = (kind: string, input: unknown, operationId = randomUUID()) => ({ kind, operationId, input });
 
 describe("the held change", () => {
@@ -177,26 +177,107 @@ describe("the held change", () => {
     expect(calls).toEqual([]);
   });
 
-  it("summarizes from what the Hub checks again: the login, the group's DN, this Fleet's agent name", () => {
-    const { api: a } = api();
-    const out = a.preview(batch(item("grant", grantInput),
-      item("grant", { exposureId: E, exposureRevision: 1, subject: { kind: "group", group: { realm: "corp", objectId: randomUUID() }, dn: "CN=Ops\\, East,OU=G,DC=corp" }, days: 30 }),
-      item("extend", { grantId: G, revision: 1, days: 3 }), item("resume", { exposureId: randomUUID(), revision: 2, sharingEpoch: 4 })));
-    expect(out.summary).toEqual([`Allow ada to ask "Atlas" for 7 days`, `Allow the group CN=Ops\\, East,OU=G,DC=corp in corp (direct members only) to ask "Atlas" for 30 days`,
-      `Extend grant ${G.slice(0, 8)} to 3 days from now`, expect.stringMatching(/^Resume sharing "[0-9a-f]{8}"$/), "These changes are made as this Fleet's Hub owner."]);
+  it("summarizes from what the Hub checks again: the login, the group's CN and full DN, the resolved extend name, this Fleet's agent name", () => {
+    const { api: a } = api(), ext = { ...item("extend", { grantId: G, revision: 1, days: 3 }), exposureId: E };
+    const grp = item("grant", { exposureId: E, exposureRevision: 1, subject: { kind: "group", group: { realm: "corp", objectId: randomUUID() }, dn: "CN=Ops\\, East,OU=G,DC=corp" }, days: 30 });
+    const out = a.preview(batch(item("grant", grantInput), grp,
+      ext, item("resume", { exposureId: randomUUID(), revision: 2, sharingEpoch: 4 })), { [ext.operationId]: "Ada Lovelace (ada)", [grp.operationId]: "CN=Ops\\, East,OU=G,DC=corp" });
+    expect(out.summary).toEqual([`Allow ada to ask "Atlas" for 7\u00a0days`, `Allow the group Ops, East (CN=Ops\\, East,OU=G,DC=corp) in corp (direct members only) to ask "Atlas" for 30\u00a0days`,
+      `Extend access to "Atlas" for Ada Lovelace (ada), so it ends 3\u00a0days from now`, expect.stringMatching(/^Resume sharing "[0-9a-f]{8}"$/), "These changes are made as this Fleet's Hub owner."]);
+    expect(out.summary_i18n![2]).toMatchObject({ parts: [{ key: "hub.owner.summary.extend", args: ["Ada Lovelace (ada)", "Atlas", 3] }] });
     expect(out.summary_i18n![0]).toMatchObject({ parts: [{ key: "hub.owner.summary.grant", args: ["ada", "Atlas", 7] }] });
   });
 
-  it("tells same-named groups apart by their DN, and says whether nested groups are included", () => {
+  it("names every group by its CN and full DN (Prism #4894: one of two same-named groups is told apart), and says whether nested groups are included", () => {
     const { api: a } = api(), group = (dn: string, nested?: true) => item("grant", { exposureId: E, exposureRevision: 1, days: 7,
       subject: { kind: "group", group: { realm: "corp", objectId: randomUUID() }, dn, ...(nested ? { includeNested: true } : {}) } });
-    const out = a.preview(batch(group("CN=Ops,OU=East,DC=corp"), group("CN=Ops,OU=West,DC=corp"), group("CN=Ops,OU=West,DC=corp", true),
-      item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: G } })));
+    const team = item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: G } });
+    // `labels` confirmed each group's DN with the Hub (a group without it refuses, below).
+    const confirmed = (...items: any[]) => Object.fromEntries(items.filter(i => i.input.subject.kind === "group").map(i => [i.operationId, i.input.subject.dn]));
+    const groups = [group("CN=Ops,OU=East,DC=corp"), group("CN=Ops,OU=West,DC=corp"), group("CN=Ops,OU=West,DC=corp", true)];
+    const out = a.preview(batch(...groups, team), { [team.operationId]: "Platform", ...confirmed(...groups) });
     expect(new Set(out.summary.slice(0, 3)).size).toBe(3);
     expect(out.summary[2]).toContain("including nested groups");
     expect(out.summary_i18n!.slice(0, 4).map(l => (l as any).parts[0].key)).toEqual(["hub.owner.summary.grantGroupDirect", "hub.owner.summary.grantGroupDirect",
       "hub.owner.summary.grantGroupNested", "hub.owner.summary.grantTeam"]);
-    expect((out.summary_i18n![1] as any).parts[0].args).toEqual(["CN=Ops,OU=West,DC=corp", "corp", "Atlas", 7]);
+    expect((out.summary_i18n![1] as any).parts[0].args).toEqual(["Ops (CN=Ops,OU=West,DC=corp)", "corp", "Atlas", 7]);
+    expect(out.summary[3]).toBe(`Allow the team "Platform" to ask "Atlas" for 7\u00a0days`);
+    // One group alone still shows its full DN (the confirmer can't tell OU=East from OU=West by the CN); a DN with no CN shows as it is.
+    const one = (dn: string) => { const g = group(dn); return a.preview(batch(g), confirmed(g)).summary[0]; };
+    expect(one("CN=Ops,OU=East,DC=corp")).toBe(`Allow the group Ops (CN=Ops,OU=East,DC=corp) in corp (direct members only) to ask "Atlas" for 7\u00a0days`);
+    expect(one("CN=Ops,OU=West,DC=corp")).not.toBe(one("CN=Ops,OU=East,DC=corp"));
+    expect(one("OU=Ops,DC=corp")).toContain("the group OU=Ops,DC=corp in corp");
+    // Prism #4894: a group whose DN the Hub didn't confirm (no label, or another DN) never reaches a card.
+    const lone = group("CN=Ops,OU=East,DC=corp");
+    expect(() => a.preview(batch(lone))).toThrow(HubOwnerRefusal);
+    expect(() => a.preview(batch(lone), { [lone.operationId]: "CN=Ops,OU=West,DC=corp" })).toThrow(HubOwnerRefusal);
+  });
+
+  it("never shows a short id: a team grant or an extend without its resolved name refuses the summary", () => {
+    const { api: a } = api(), team = item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: G } });
+    const ext = item("extend", { grantId: G, revision: 1, days: 3 });
+    expect(() => a.preview(batch(team))).toThrow(expect.objectContaining({ code: "conflict" }));
+    expect(() => a.preview(batch(ext), { [ext.operationId]: "Ada (ada)" })).toThrow(expect.objectContaining({ code: "conflict" }));   // no exposureId: no agent name
+    expect(() => a.preview(batch({ ...ext, exposureId: E }))).toThrow(expect.objectContaining({ code: "conflict" }));
+  });
+
+  it("resolves the names from the Hub when proposed: a team only under the id the Hub's team search returns, an extend from its agent's grant list", async () => {
+    const T = randomUUID(), other = randomUUID(), cursor = "c".repeat(20);
+    const grantRow = (id: string, subject: unknown) => ({ id, revision: 1, expiresAt: 1, expired: false, approvedAt: 1, subject });
+    const { api: a, calls } = api((op, input) => op === "search" ? { ok: true, teams: [{ id: other, name: "Platform", people: 3 }, { id: T, name: "Platform", people: 5 }], truncated: false }
+      : op === "grants" && !input.cursor ? { grants: [grantRow(randomUUID(), { kind: "team", teamId: other, name: "Other" })], cursor }
+      : op === "grants" ? { grants: [grantRow(G, { kind: "person", person: P, name: "Ada Lovelace", login: "ada" })] } : {});
+    const team = { ...item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: T } }), label: "Platform" };
+    const ext = { ...item("extend", { grantId: G, revision: 1, days: 3 }), exposureId: E };
+    const labels = await a.labels(batch(team, ext, item("grant", grantInput)));
+    expect(labels).toEqual({ [team.operationId]: "Platform", [ext.operationId]: "Ada Lovelace (ada)" });
+    expect(calls.map(c => [c.op, c.operationId])).toEqual([["search", undefined], ["grants", undefined], ["grants", undefined]]);
+    expect(calls[0]!.input).toEqual({ exposureId: E, exposureRevision: 1, kind: "team", q: "Platform" });
+    expect(calls[2]!.input).toEqual({ exposureId: E, cursor });
+    expect(a.preview(batch(team, ext), labels).summary.slice(0, 2)).toEqual([`Allow the team "Platform" to ask "Atlas" for 7\u00a0days`, `Extend access to "Atlas" for Ada Lovelace (ada), so it ends 3\u00a0days from now`]);
+  });
+
+  it("confirms a group before its card (Prism #4894 security): the paired owner's realm, then the Hub's group search returns this GUID under this DN", async () => {
+    const GR = randomUUID(), dn = "CN=Release managers,OU=East,DC=corp";
+    const rows = [{ objectId: randomUUID(), cn: "Release managers", dn: "CN=Release managers,OU=West,DC=corp" }, { objectId: GR, cn: "Release managers", dn: dn.toUpperCase() }];
+    const { api: a, calls } = api(op => op === "search" ? { ok: true, groups: rows, truncated: false } : {}, () => "corp");
+    const grp = (over: Record<string, unknown> = {}) => item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "group", group: { realm: "corp", objectId: GR }, dn, ...over } });
+    const ok = grp();
+    expect(await a.labels(batch(ok))).toEqual({ [ok.operationId]: dn.toUpperCase() });
+    expect(calls[0]).toEqual({ op: "search", input: { exposureId: E, exposureRevision: 1, kind: "group", q: "Release managers" } });
+    // The Hub's spelling of the DN is the one shown.
+    expect(a.preview(batch(ok), await a.labels(batch(ok))).summary[0]).toBe(`Allow the group RELEASE MANAGERS (${dn.toUpperCase()}) in corp (direct members only) to ask "Atlas" for 7\u00a0days`);
+    // Another realm refuses before any Hub call; another DN for this GUID, or this DN under another GUID, refuses.
+    calls.length = 0;
+    await expect(a.labels(batch(item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "group", group: { realm: "elsewhere", objectId: GR }, dn } })))).rejects.toMatchObject({ code: "conflict" });
+    expect(calls).toEqual([]);
+    await expect(a.labels(batch(grp({ dn: "CN=Release managers,OU=West,DC=corp" })))).rejects.toMatchObject({ code: "conflict" });
+    await expect(a.labels(batch(item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "group", group: { realm: "corp", objectId: randomUUID() }, dn } })))).rejects.toMatchObject({ code: "conflict" });
+    // No paired realm: nothing to compare with, so no group card.
+    await expect(api(op => op === "search" ? { ok: true, groups: rows, truncated: false } : {}).api.labels(batch(grp()))).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("a long team name's 64-character start is a valid hint; the card shows the Hub's full name for that id", async () => {
+    const T = randomUUID(), long = "Product and Platform Infrastructure, Developer Experience and Tooling Working Group (EMEA + APAC)";
+    const { api: a, calls } = api(op => op === "search" ? { ok: true, teams: [{ id: T, name: long, people: 42 }], truncated: false } : {});
+    const team = { ...item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: T } }), label: long.slice(0, 64) };
+    const labels = await a.labels(batch(team));
+    expect(calls[0]!.input.q).toBe(long.slice(0, 64).trim());
+    expect(a.preview(batch(team), labels).summary[0]).toBe(`Allow the team "${long}" to ask "Atlas" for 7\u00a0days`);
+  });
+
+  it("refuses the proposal when the Hub does not confirm a name: an unknown team id, no label, a grant not on the list", async () => {
+    const T = randomUUID();
+    const { api: a } = api(op => op === "search" ? { ok: true, teams: [{ id: randomUUID(), name: "Platform", people: 3 }], truncated: false } : op === "grants" ? { grants: [] } : {});
+    const team = item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: T } });
+    await expect(a.labels(batch({ ...team, label: "Platform" }))).rejects.toMatchObject({ code: "conflict" });
+    await expect(a.labels(batch(team))).rejects.toMatchObject({ code: "conflict" });
+    await expect(a.labels(batch({ ...item("extend", { grantId: G, revision: 1, days: 3 }), exposureId: E }))).rejects.toMatchObject({ code: "conflict" });
+    await expect(a.labels(batch(item("extend", { grantId: G, revision: 1, days: 3 })))).rejects.toMatchObject({ code: "conflict" });
+    const { api: limited } = api(op => op === "search" ? { ok: false, reason: "limited" } : {});
+    await expect(limited.labels(batch({ ...team, label: "Platform" }))).rejects.toMatchObject({ code: "conflict" });
+    // A label is a hint the Hub's search takes, so it must be one: bounded, trimmed.
+    await expect(a.labels(batch({ ...team, label: "x".repeat(65) }))).rejects.toMatchObject({ code: "invalid" });
   });
 
   it("sends nothing more once the change's own authority ends: answered items keep their outcome, the rest are not sent", async () => {
@@ -260,7 +341,10 @@ describe("the Settings routes", () => {
 
   it("reads and narrows for an admin (G1), says hubTooOld without asking an older Hub, and maps the Idempotency-Key onto the operation id", async () => {
     const { api: a, calls, owner } = api(op => op === "view" ? { exposures: [], canGrantGroups: true, ownerName: "Owner" } : {});
-    expect(await call({ method: "GET", path: "/api/hub/member/agents", api: a })).toEqual({ status: 200, body: { ok: true, state: "ready", value: { exposures: [], canGrantGroups: true, ownerName: "Owner" } } });
+    expect(await call({ method: "GET", path: "/api/hub/member/agents", api: a })).toEqual({ status: 200, body: { ok: true, state: "ready", value: { exposures: [], canGrantGroups: true, ownerName: "Owner" }, groupRealm: null } });
+    // S-324: the view names the realm a group grant from this page takes: the paired owner's (the Hub's group rows carry none).
+    const realm = api(op => op === "view" ? { exposures: [], canGrantGroups: true, ownerName: "Owner" } : {}, () => "corp").api;
+    expect(await call({ method: "GET", path: "/api/hub/member/agents", api: realm })).toMatchObject({ status: 200, body: { ok: true, groupRealm: "corp" } });
     expect((await call({ method: "GET", path: "/api/hub/member/agents", api: a, admin: false })).status).toBe(403);
     expect(await call({ method: "GET", path: "/api/hub/member/agents", api: a, gateway: true, admin: false })).toEqual({ status: 403, body: { error: "hub_member_not_over_public_link" } });
     expect((await call({ method: "GET", path: "/api/hub/member/agents", api: null })).status).toBe(404);
@@ -310,7 +394,7 @@ describe("the Settings routes", () => {
     expect([isSettingsMutation("POST", CHANGES), isSettingsMutation("GET", "/api/hub/member/agents"), isSettingsMutation("DELETE", `/api/hub/member/agents/${E}/grants/${G}`)]).toEqual([true, false, false]);
     const { api: a } = api(), body = batch(item("grant", grantInput));
     const e = prepareSettingsEffect("POST", CHANGES, body, { config: { instances: {} } as never, classic: {}, hubOwnerChanges: raw => a.preview(raw) });
-    expect(e.diff).toMatchObject({ summary: [`Allow ada to ask "Atlas" for 7 days`, "These changes are made as this Fleet's Hub owner."], affectedConnections: [] });
+    expect(e.diff).toMatchObject({ summary: [`Allow ada to ask "Atlas" for 7\u00a0days`, "These changes are made as this Fleet's Hub owner."], affectedConnections: [] });
     const e2 = prepareSettingsEffect("POST", CHANGES, batch(item("grant", grantInput)), { config: { instances: {} } as never, classic: {}, hubOwnerChanges: raw => a.preview(raw) });
     expect(e2.diff!.fingerprint).not.toBe(e.diff!.fingerprint);
     expect(() => prepareSettingsEffect("POST", CHANGES, body, { config: { instances: {} } as never, classic: {} })).toThrow(expect.objectContaining({ status: 404 }));
@@ -347,6 +431,42 @@ describe("the confirmation layer, before the route", () => {
     } finally { store.close(); }
   });
 
+  it("names team grants and extends on the pending summary as the Hub confirms them, and refuses a proposal it can't confirm (S-324)", async () => {
+    const store = new SettingsConfirmationStore({ audit: vi.fn() });
+    try {
+      const { api: a } = api();
+      const answer: { labels: (body: unknown) => Promise<Record<string, string>> } = { labels: async () => ({}) };
+      const gate = new SettingsHttpConfirmation(store, {
+        principal: () => ({ id: "session-1", label: "Firefox", source: "web_session", current: () => true, localAdmin: () => true, requester: { handle: "h1", label: "Firefox" } }),
+        baseline: async () => ({ config: { instances: {} }, classic: {}, fingerprint: settingsFingerprint({ instances: {} }),
+          hubOwnerChanges: (raw: unknown, labels?: Record<string, string>) => a.preview(raw, labels) } as never),
+        hubOwnerLabels: (body: unknown) => answer.labels(body),
+        snapshot: () => ({ instances: {} }),
+      });
+      const propose = (body: unknown) => new Promise<{ status: number; body: any }>((resolve) => {
+        const req: any = Object.assign(new EventEmitter(), { method: "POST", url: "/api/hub/member/agents/changes", headers: { "idempotency-key": randomUUID(), "content-type": "application/json" }, destroy: () => {} });
+        let status = 0;
+        const res: any = { destroyed: false, headersSent: false, once: () => {}, setHeader: () => {}, writeHead(code: number) { status = code; }, end(v: string) { resolve({ status, body: JSON.parse(v) }); } };
+        expect(gate.handle(req, res, new URL(req.url, "http://localhost"), () => { throw new Error("the route must not run"); })).toBe(true);
+        queueMicrotask(() => { req.emit("data", Buffer.from(JSON.stringify(body))); req.emit("end"); });
+      });
+      const team = { ...item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "team", teamId: G } }), label: "Platform" };
+      answer.labels = async () => { throw new HubOwnerRefusal("conflict", false); };
+      expect(await propose(batch(team))).toEqual({ status: 409, body: expect.objectContaining({ error: "conflict" }) });
+      expect(store.list("session-1")).toEqual([]);
+      answer.labels = async () => ({ [team.operationId]: "Platform" });
+      expect(await propose(batch(team))).toMatchObject({ status: 202, body: { result: "pending_confirmation" } });
+      expect(store.list("session-1")[0]!.summary).toEqual([`Allow the team "Platform" to ask "Atlas" for 7\u00a0days`, "These changes are made as this Fleet's Hub owner."]);
+      // Prism #4894 (security): a group in a realm other than the paired owner's creates no pending change, and asks the Hub nothing.
+      const paired = api(() => { throw new Error("no Hub call"); }, () => "corp").api;
+      answer.labels = (body) => paired.labels(body);
+      const before = store.list("session-1").length;
+      const foreign = item("grant", { exposureId: E, exposureRevision: 1, days: 7, subject: { kind: "group", group: { realm: "elsewhere", objectId: G }, dn: "CN=Ops,DC=elsewhere" } });
+      expect(await propose(batch(foreign))).toEqual({ status: 409, body: expect.objectContaining({ error: "conflict" }) });
+      expect(store.list("session-1")).toHaveLength(before);
+    } finally { store.close(); }
+  });
+
   it("keeps the answered items on the pending record when the confirmation goes stale mid-way: the next item is not sent", async () => {
     const store = new SettingsConfirmationStore({ audit: vi.fn() });
     try {
@@ -355,10 +475,12 @@ describe("the confirmation layer, before the route", () => {
       const ctx = { webToken: "tok", webSessions: null, fleetConfig: { instances: {} }, logger: { warn: vi.fn() }, hubMemberOwner: () => a };
       const gate = new SettingsHttpConfirmation(store, {
         principal: () => ({ id: "session-1", label: "Firefox", source: "web_session", current: () => true, localAdmin: () => true, requester: { handle: "h1", label: "Firefox" } }),
-        baseline: async () => ({ config: { instances: {} }, classic: {}, fingerprint: settingsFingerprint({ instances: {} }), hubOwnerChanges: (raw: unknown) => a.preview(raw) } as never),
+        baseline: async () => ({ config: { instances: {} }, classic: {}, fingerprint: settingsFingerprint({ instances: {} }),
+          hubOwnerChanges: (raw: unknown, labels?: Record<string, string>) => a.preview(raw, labels) } as never),
+        hubOwnerLabels: async (raw: unknown) => ({ [(raw as typeof body).items[1]!.operationId]: "Ada Lovelace (ada)" }),
         snapshot: () => ({ instances: {} }),
       });
-      const body = batch(item("grant", grantInput), item("extend", { grantId: G, revision: 1, days: 3 }));
+      const body = batch(item("grant", grantInput), { ...item("extend", { grantId: G, revision: 1, days: 3 }), exposureId: E });
       const proposed = await new Promise<{ status: number; body: any }>((resolve) => {
         const req: any = Object.assign(new EventEmitter(), { method: "POST", url: "/api/hub/member/agents/changes", headers: { "idempotency-key": randomUUID(), "content-type": "application/json" }, destroy: () => {} });
         let status = 0;

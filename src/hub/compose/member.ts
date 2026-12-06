@@ -930,7 +930,8 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         } });
       // M-4183 S-322: owner-manage-v1 calls for Settings; the shared agents' names only label a held change's summary.
       const owner = new HubMemberOwnerManage({ current: live });
-      const ownerApi = createHubMemberOwnerApi({ owner, exposureName: id => exposures.list().find(row => row.committed?.exposure.id === id)?.committed?.exposure.displayName });
+      const ownerApi = createHubMemberOwnerApi({ owner, exposureName: id => exposures.list().find(row => row.committed?.exposure.id === id)?.committed?.exposure.displayName,
+        ownerRealm: () => profile.owner.realm });
       teardown.add("Hub owner management", () => { owner.close(); options.attachOwnerManage?.(null); });
       const intro = new HubMemberAgentIntro({current:roomCurrent,lapsed:shareLapsed,exposures:()=>exposures.list().flatMap(row=>{const e=row.committed?.exposure;const agent=(options.catalogAgents?.()??[]).find(a=>a.instance===row.agent);const consent=row.committed&&db.prepare("SELECT agent,token FROM hub_representative_consents WHERE consent_id=?").get(row.committed.consentId) as {agent:string;token:string}|undefined;return e&&e.state==="published"&&agent&&consent?.agent===row.agent&&options.representative.agentToken(row.agent)===consent.token?[{agent:row.agent,id:e.id,revision:e.revision,description:agent.description}]:[];})});
       options.attachAgentIntro?.(intro);

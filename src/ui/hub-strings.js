@@ -71,7 +71,7 @@ register("hub", {
     hold_rejected: "The Hub cannot resume this Fleet’s saved connection. It may have been restored to an older state or no longer recognize this Fleet. Reconnect it.",
     hold_refused: "The Hub refused the connection.", hold_revoked: "The Hub revoked this Fleet's connection.", hold_other: "The connection is on hold.",
     contactLimit: "While it answers a Hub question, this agent may not contact other agents",
-    contactLimitHint: "People on the Hub can ask this agent, but can't reach your other agents through it. Ends when its answer is accepted, or after 30 minutes.",
+    contactLimitHint: "People on the Hub can ask this agent, but can't reach your other agents through it. Ends when its answer is accepted, or after 30\u00a0minutes.",
     sharingPolicyNotice: "You can now set a sharing policy for each agent. Your existing shares will keep accepting questions.",
     contactLimitNotice: "Contact limits are now on for existing shares. To allow agent-to-agent help during Hub answers, turn off ‘While it answers a Hub question, this agent may not contact other agents’ under Settings → Hub → Shared agents.",
     contactNoticeDone: "Got it",

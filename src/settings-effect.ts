@@ -66,7 +66,8 @@ export interface SettingsEffectContext {
   hubPilotTrust?(): { enabled: boolean };
   hubExposure?(input: unknown): { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
   /** M-4183 S-322: a held change to this Fleet's shared agents on the Hub (grants, extends, resume, findable on, previous list). */
-  hubOwnerChanges?(input: unknown): { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
+  /** S-324: `labels` are the names the Hub confirmed when the change was proposed (the confirmation gate resolves them). */
+  hubOwnerChanges?(input: unknown, labels?: Readonly<Record<string, string>>): { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
   /** S3c PR B: a Hub pairing step's summary (connect, confirm the fingerprint, disconnect). Throws on a refused input. */
   hubPairing?(action: "connect" | "confirm" | "disconnect", input: unknown): { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
   /** M-3734: each guest's derived agents now (#1920's access while no grants are saved), for Start from today's guests. */

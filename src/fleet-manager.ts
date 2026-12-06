@@ -6448,10 +6448,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         return api.preview(input);
       },
       // M-4183 S-322: a held change to the shared agents on the Hub — its summary from the request alone.
-      hubOwnerChanges: (input: unknown) => {
+      hubOwnerChanges: (input: unknown, labels?: Readonly<Record<string, string>>) => {
         const api = this.hubMemberOwnerApi ?? null;
         if (!api) throw Object.assign(new Error("hub_member_unavailable"), { code: "hub_member_unavailable" });
-        return api.preview(input);
+        return api.preview(input, labels);
       },
       hubPairing: (action: "connect" | "confirm" | "disconnect", input: unknown) => {
         const api = this.hubMemberPairingApi;
@@ -6497,6 +6497,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           current: () => current() && sessions === this.webSessions && !!this.webToken
             && sessions!.isCurrent(record, tokenEpoch(this.webToken!)) && (!exposure || exposure.isCurrent()) };
       }, baseline: () => baselines.read(), snapshot: () => baselines.snapshot(),
+      // M-4183 S-324: the names a held owner change's summary shows, resolved from the Hub when it is proposed.
+      hubOwnerLabels: (body: unknown) => {
+        const api = this.hubMemberOwnerApi ?? null;
+        if (!api) return Promise.reject(Object.assign(new Error("hub_member_unavailable"), { code: "hub_member_unavailable" }));
+        return api.labels(body);
+      },
       requestContextControl: () => this.requestContextControl,
       selfConfirm: (req, id) => this.settingsSelfConfirmation(store, req, id),
       totp: { state: (req, id) => this.settingsTotpState(store, req, id), confirm: (req, id, code, digest) => this.settingsTotpConfirm(store, req, id, code, digest) },

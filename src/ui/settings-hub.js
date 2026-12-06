@@ -24,7 +24,7 @@ import { hpf, pairingCodeState, pairingFailure } from "./hub-pairing-form-string
 import { HubPageSharingSettings } from "./settings-hub-page-sharing.js";
 import { HubUpdateConsent } from "./settings-hub-updates.js";
 import { timeText } from "/assets/clock-text.js";
-import { HubOwnerDetail, ownerHeadingLine, ownerRowLine, readOwnerView } from "./settings-hub-owner.js";
+import { HubOwnerDetail, OwnerRowPending, ownerHeadingLine, ownerRowLine, readOwnerView } from "./settings-hub-owner.js";
 import { ow } from "./settings-hub-owner-strings.js";
 
 register("hubSharingFleet", {
@@ -319,6 +319,11 @@ function HubExposures({ client, pairing }) {
     if (row && !row.pending && row.revision > msg.pending.revision && (row.state === "published") === msg.pending.on)
       setMsg(current => current === msg ? null : current);
   }, [rows, msg]);
+  // S-324 (Prism #4894 r4): whether THIS row renders the owner's Details (the owner view and the share list load apart and
+  // can disagree, first load included): only such a row has the local add path, so only it drops the Hub page link.
+  const ownerDetail = (row) => ownerView?.state === "ready" && row.state === "published" && !row.pending
+    && !!(ownerRowLine(ownerView.summaries.get(row.exposureId)) || (ownerView.more && !ownerView.summaries.has(row.exposureId)));
+  const addsHere = (row) => ownerDetail(row) && typeof client.ownerApply === "function" && typeof client.ownerSearch === "function";
   return html`<div class="hub-exposures">
     <h4>${hw("sharedTitle")}</h4>
     ${pairing?.link === "online" ? html`<${HubPageSharingSettings} />` : null}
@@ -366,13 +371,17 @@ function HubExposures({ client, pairing }) {
         : row.policy ? html`<small class="hub-exposure-why">${hw("policy", row.policy.dataView, row.policy.tools.join(", ") || "—")}</small>` : null}
       ${!row.enforceable && row.state !== "frozen" && guidanceFor(row.reason)
         ? html`<small class="hub-exposure-why hub-provider-guidance">${hw(guidanceFor(row.reason))}</small>` : null}
-      ${ownerView?.state === "ready" && row.state === "published" && !row.pending && (ownerRowLine(ownerView.summaries.get(row.exposureId)) || (ownerView.more && !ownerView.summaries.has(row.exposureId))) ? html`<div class="shared-agent-row">
+      ${ownerDetail(row) ? html`<div class="shared-agent-row">
         ${ownerRowLine(ownerView.summaries.get(row.exposureId)) ? html`<small class="shared-agent-summary">${ownerRowLine(ownerView.summaries.get(row.exposureId))}</small>` : null}
+        <span class="shared-agent-row-end">${open !== row.agent ? html`<${OwnerRowPending} client=${client} exposureId=${row.exposureId} />` : null}
         <button type="button" class="btn btn-sm shared-agent-toggle" aria-expanded=${open === row.agent ? "true" : "false"} aria-controls=${`hub-owner-${row.agent}`}
-          aria-label=${ow(open === row.agent ? "hideDetailsFor" : "detailsFor", row.display)} onClick=${() => setOpen(current => current === row.agent ? null : row.agent)}>${ow(open === row.agent ? "hideDetails" : "details")}</button>
+          aria-label=${ow(open === row.agent ? "hideDetailsFor" : "detailsFor", row.display)} onClick=${() => setOpen(current => current === row.agent ? null : row.agent)}>${ow(open === row.agent ? "hideDetails" : "details")}</button></span>
       </div>
-      ${open === row.agent ? html`<div id=${`hub-owner-${row.agent}`}><${HubOwnerDetail} key=${`${row.exposureId}:${row.revision}`} client=${client} exposureId=${row.exposureId} /></div>` : null}` : null}
+      ${open === row.agent ? html`<div id=${`hub-owner-${row.agent}`}><${HubOwnerDetail} key=${`${row.exposureId}:${row.revision}`} client=${client} exposureId=${row.exposureId}
+        canGrantGroups=${ownerView.canGrantGroups === true} groupRealm=${ownerView.groupRealm ?? null} onChanged=${loadOwner} /></div>` : null}` : null}
+      ${/* One way to allow someone per row (Lumen #4894): the Hub page link only where this page can't add people itself. */ ""}
       ${row.state === "published" && row.reason !== "hub_refused" && !row.pending && /^[a-f0-9-]{36}$/.test(row.exposureId || "") && safeWebOrigin(pairing)
+        && !addsHere(row)
         ? html`<div class="field-row"><a class="btn btn-sm" href=${`${safeWebOrigin(pairing)}/ui/hub/exposures?agent=${encodeURIComponent(row.exposureId)}&grant=1`} target="_blank" rel="noopener noreferrer">${allowOnHubLabel()}</a></div>` : null}
     </li>`)}</ul>` : null}
     ${msg ? html`<p class=${msg.error ? "err" : "note"} role=${msg.error ? "alert" : "status"}>${msg.pending ? confirmPlace("share", pendingView(store, msg.pending.id)) : msg.text}</p>` : null}

@@ -2328,7 +2328,7 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
 .pending-head strong { flex: 1; }
 .pending-left { font-variant-numeric: tabular-nums; color: var(--text-3); font-size: var(--fs-xs); }
 .pending-label { color: var(--text-2); }
-.pending-summary { list-style: disc; padding-left: var(--s-5); color: var(--text-2); font-size: var(--fs-xs); }
+.pending-summary { list-style: disc; padding-left: var(--s-5); color: var(--text-2); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .pending-actions { display: flex; justify-content: flex-end; }
 .pending-self { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2); }
 .pending-self > .note { flex: 1 1 16rem; min-width: 0; }
@@ -5392,8 +5392,47 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 .shared-agent-meta, .shared-agent-when, .shared-agent-stage { color: var(--text-2); }
 .shared-agent-intro-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .shared-agent-more { justify-self: start; }
+/* S-324: Allow someone to ask, Extend and the pending change. */
+.shared-agent-allow { justify-self: start; }
+.shared-agent-add-form { padding: var(--s-2); border: 1px solid var(--border); border-radius: var(--r-md); gap: var(--s-2); }
+.shared-agent-kinds, .shared-agent-days { flex-wrap: wrap; }
+.shared-agent-days-field { display: grid; gap: var(--s-1); }
+.shared-agent-days-label { font-size: var(--fs-sm); color: var(--text-2); }
+.shared-agent-done { justify-self: start; }
+.shared-agent-detail > .shared-agent-unreachable { margin: 0; }
+.shared-agent-search { display: flex; gap: var(--s-2); min-width: 0; }
+.shared-agent-search input { flex: 1 1 auto; min-width: 0; }
+.shared-agent-results > li, .shared-agent-picked > li { align-items: center; flex-wrap: nowrap; }
+.shared-agent-results .shared-agent-add, .shared-agent-picked .chip-btn { margin-left: auto; flex: none; }
+.shared-agent-results .shared-agent-grant-text, .shared-agent-picked .shared-agent-grant-text { flex: 1 1 auto; min-width: 0; }
+.shared-agent-results .shared-agent-meta, .shared-agent-picked .shared-agent-meta { overflow-wrap: anywhere; }
+.shared-agent-picked .chip-btn { font-size: var(--fs-md); line-height: 1; min-width: 30px; min-height: 30px; }
+.shared-agent-add-form > .hub-paste-open, .shared-agent-add-form > .hub-paste { justify-self: start; }
+.shared-agent-unconfirmed-note { margin: 0; }
+/* Leader #4894: Apply and Discard stay one pair on a phone (the card's full-width primary rule is for its own actions). */
+.s-hub-connection .shared-agent-pending-actions > .btn-primary { width: auto; }
+/* Leader #4894: a tap shows the control's own state, never the browser's square tap highlight; keys keep the focus ring. */
+.s-hub-connection .shared-agent-detail :is(button, a, label, input) { -webkit-tap-highlight-color: transparent; }
+.shared-agent-nested { display: inline-flex; gap: var(--s-1); align-items: center; }
+.shared-agent-list > li.shared-agent-grant > .shared-agent-extend-toggle { flex: none; }
+.shared-agent-extend { flex-basis: 100%; display: grid; gap: var(--s-1); margin-top: var(--s-1); }
+.shared-agent-extend > .btn { justify-self: start; }
+.shared-agent-extend .note, .shared-agent-add-form .note { margin: 0; }
+.shared-agent-pending { display: grid; gap: var(--s-1); padding: var(--s-2); border-radius: var(--r-md); background: var(--surface-2); min-width: 0; }
+.shared-agent-pending > h6 { margin: 0; font-size: var(--fs-sm); }
+.shared-agent-pending-line { margin: 0; overflow-wrap: anywhere; }
+.shared-agent-pending .err, .shared-agent-pending .note { margin: 0; }
+.shared-agent-pending-actions { gap: var(--s-2); }
+/* The shared off button's edge (--border) is the panel's own tone (--surface-2): a stronger edge keeps it a button (leader #4894). */
+.shared-agent-pending .btn:disabled { border-color: var(--border-strong); }
+.shared-agent-admin-only { margin: 0; }
+/* The waiting marker and Details wrap as one (leader #4894: zh dropped Details alone onto its own line). */
+.shared-agent-row-end { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-2); margin-left: auto; }
+.shared-agent-row-pending { color: var(--accent); font-weight: 600; }
+.shared-agent-unconfirmed { display: block; color: var(--text-2); overflow-wrap: anywhere; }
 @media (max-width: 899px), (pointer: coarse) {
-  .s-hub-connection :is(.shared-agent-toggle, .shared-agent-more) { min-height: var(--tap); }
+  .s-hub-connection :is(.shared-agent-toggle, .shared-agent-more, .shared-agent-allow, .shared-agent-done, .shared-agent-add, .shared-agent-extend-toggle, .shared-agent-pending-actions .btn, .shared-agent-search .btn, .seg-item) { min-height: var(--tap); }
+  .s-hub-connection .shared-agent-picked .chip-btn { min-width: var(--tap); min-height: var(--tap); }
 }
 
 /* Agent page: the menu of Settings and of an agent's Details & settings page (both are `.p-settings` with a `.s-nav`):

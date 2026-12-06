@@ -186,7 +186,10 @@ describe("Settings → Hub: the shared rows and one open row", () => {
     expect(detail.querySelector(".shared-agent-grants").textContent).toContain("Nobody may ask yet.");
     expect(detail.querySelector(".shared-agent-recent").textContent).toContain("No questions yet.");
     expect(detail.querySelector(".shared-agent-intro")).toBeNull();
-    expect(detail.querySelector(".shared-agent-rooms .shared-agent-unreachable").textContent).toMatch(/^Can't reach the Hub right now\./);
+    // S-324 (Lumen #4894 G): the line is the info block at the top of the open row, not inside a section.
+    const top = [...detail.children].find((x: any) => x.classList.contains("shared-agent-unreachable")) as any;
+    expect(top.textContent).toMatch(/^Can't reach the Hub right now\./);
+    expect(detail.querySelector(".shared-agent-rooms .shared-agent-unreachable")).toBeNull();
     owner.ownerDetail.mockImplementation(async () => ({ ok: false, error: "owner-ineligible" }) as any);
     await toggle("atlas"); await toggle("atlas");
     expect(rowEl("atlas").querySelector(".shared-agent-detail").textContent).toContain("The Hub no longer lets this Fleet's Hub owner manage sharing.");
@@ -219,26 +222,25 @@ describe("Settings → Hub: the shared rows and one open row", () => {
     expect(rowEl("bolt").querySelector(".shared-agent-summary").textContent).toBe("Shared · Who may ask: 1");
   });
 
-  it("an open row says the Hub can't be reached once, at the first failed read, however many reads failed", async () => {
+  it("an open row says the Hub can't be reached once, at its top, however many reads failed (S-324: Lumen #4894 G)", async () => {
     const owner = reads({ ownerActivity: vi.fn(async () => ({ ok: false, error: "unavailable" })), ownerRooms: vi.fn(async () => ({ ok: false, error: "unavailable" })),
       ownerGrants: vi.fn(async () => ({ ok: false, error: "unavailable" })) });
     const { rowEl, toggle } = await rig(owner);
     await toggle("atlas");
     const detail = rowEl("atlas").querySelector(".shared-agent-detail");
-    expect([...detail.querySelectorAll(".shared-agent-unreachable")].map((x: any) => x.closest(".shared-agent-section").classList.contains("shared-agent-recent"))).toEqual([true]);
+    const atTop = () => [...rowEl("atlas").querySelectorAll(".shared-agent-unreachable")].map((x: any) => x.parentElement.classList.contains("shared-agent-detail"));
+    expect(atTop()).toEqual([true]);
     fire(detail.querySelector(".shared-agent-grants .shared-agent-more"), "click"); await settle(30);
-    const lines = [...rowEl("atlas").querySelectorAll(".shared-agent-unreachable")];
-    expect(lines).toHaveLength(1);
-    expect((lines[0] as any).closest(".shared-agent-section").classList.contains("shared-agent-grants")).toBe(true);
+    expect(atTop()).toEqual([true]);
   });
 
-  it("a Rooms Show more the Hub didn't answer says so in Rooms", async () => {
+  it("a Rooms Show more the Hub didn't answer says so once, at the row's top", async () => {
     const owner = reads({ ownerRooms: vi.fn(async (_id: string, cursor?: string) => cursor ? { ok: false, error: "unavailable" } : { ok: true, value: { rooms: [{ id: R1, name: "Release room", people: 5 }], cursor: "r2" } }) });
     const { rowEl, toggle } = await rig(owner);
     await toggle("atlas");
     fire(rowEl("atlas").querySelector(".shared-agent-rooms .shared-agent-more"), "click"); await settle(30);
     const lines = [...rowEl("atlas").querySelectorAll(".shared-agent-unreachable")];
-    expect(lines.map((x: any) => x.closest(".shared-agent-section").classList.contains("shared-agent-rooms"))).toEqual([true]);
+    expect(lines.map((x: any) => x.parentElement.classList.contains("shared-agent-detail"))).toEqual([true]);
   });
 
   it("a view with pages left: a shared row it doesn't list still has Details and opens its own detail", async () => {
