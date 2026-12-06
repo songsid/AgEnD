@@ -6,8 +6,8 @@
  *   the grant as saved right then (read again first: an edit made meanwhile in Settings → Guests is kept). The server's
  *   confirmation still applies (a 202 says "sent for confirmation"; a refused grant says why). Before grants exist, the
  *   list is read-only and "Start from today's guests" saves everyone's current reach. Not an admin: 403, said so.
- * - Hub: whether this agent is shared, and the Hub page that chooses who may ask (the Hub's own address: only where the
- *   Hub can be reached — said so). No Hub, not paired, offline, not shared, waiting, lapsed: each said plainly.
+ * - Hub: whether this agent is shared, and Settings → Hub at its row, where who may ask is chosen (M-4208). No Hub, not
+ *   paired, offline, not shared, waiting, lapsed, stopped: each said plainly.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
@@ -239,9 +239,10 @@ describe("Web guests: the people whose grant names this agent (M-3734)", () => {
   });
 });
 
-describe("Hub: this agent's share, and the Hub page that chooses who may ask (M-3734)", () => {
+describe("Hub: this agent's share, and the way to its row in Settings → Hub (M-3734, M-4208)", () => {
   const PAIRED = { state: "paired", link: "online", binding: "b", hub: { hubId: "h", name: "Example Hub", webOrigin: "https://hub.example.test" } };
   const ID = "0f0e0d0c-0b0a-4009-8807-060504030201";
+  const AT = "/settings/hub#hub-agent-alpha";
   const row = (over: any = {}) => ({ agent: "alpha", display: "alpha", exposureId: ID, revision: 3, state: "published", policy: null, enforceable: true, ...over });
   async function hub(pairing: any, rows: any[] | null, member = true) {
     if (member) p.document.body.setAttribute("data-hub", "member");
@@ -249,44 +250,49 @@ describe("Hub: this agent's share, and the Hub page that chooses who may ask (M-
     (await import("/ui/js/hub-client.js") as any).setHubClient({
       async pairing() { calls.push("pairing"); return pairing; }, async exposures() { calls.push("exposures"); return rows; } });
     const w = await open();
-    return { ...w, calls, state: () => w.$("#who-hub").getAttribute("data-hub-state"), text: () => w.$("#who-hub").textContent, link: () => w.$("#whoHubChoose") };
+    const card = () => w.$("#who-hub");
+    return { ...w, calls, state: () => card().getAttribute("data-hub-state"), text: () => card().textContent,
+      link: () => w.$("#whoHubSettings"), href: () => w.$("#whoHubSettings")?.getAttribute("href") ?? null,
+      hrefs: () => card().querySelectorAll("a").map((a: any) => a.getAttribute("href")) };
   }
-  it("shared: the Hub's page that chooses who may ask, in a new tab — and it says that page only opens where the Hub is reachable", async () => {
+  it("shared: who may ask is set in Settings → Hub, and the one button opens it at this agent's row, in this tab", async () => {
     const w = await hub(PAIRED, [row()]);
     expect(w.state()).toBe("shared");
-    expect(w.link().getAttribute("href")).toBe(`https://hub.example.test/ui/hub/exposures?agent=${ID}&grant=1`);
-    expect(w.link().getAttribute("target")).toBe("_blank");
-    expect(w.text()).toContain("“Choose who may ask on the Hub” opens the Hub's own page. That page opens only on the internal network: it won't open outside the internal network (for example, at home).");
-    expect(w.text()).toContain("people or directory groups, each until a date you choose");
+    expect(w.href()).toBe(AT);
+    expect(w.link().getAttribute("target")).toBeNull();
+    expect(w.link().className).toContain("btn-primary");
+    expect(w.text()).toContain("people, teams or AD groups, each until a date you choose) is set in Settings → Hub.");
+    // M-4208: nothing points at the Hub's removed sharing page any more.
+    expect(w.hrefs()).toEqual([AT]);
+    expect(w.text()).not.toContain("Hub's own page");
   });
   it("no Hub: says so and reads nothing (never the stub client's made-up answers)", async () => {
     const w = await hub(PAIRED, [row()], false);
-    expect([w.state(), w.calls, w.link()]).toEqual(["none", [], null]);
+    expect([w.state(), w.calls, w.href()]).toEqual(["none", [], "/settings/hub"]);
     expect(w.text()).toContain("This Fleet isn't connected to a Hub.");
   });
   it.each([
-    ["not paired", { state: "held", hold: "disconnected" }, [row()], "notPaired", false],
-    ["not shared", PAIRED, [row({ state: "withdrawn" })], "notShared", false],
-    ["no row", PAIRED, [], "notShared", false],
-    ["waiting", PAIRED, [row({ pending: { expiresAt: 1 } })], "pending", false],
-    ["lapsed", PAIRED, [row({ reason: "share_lapsed" })], "lapsed", true],
-    ["refused", PAIRED, [row({ reason: "hub_refused" })], "refused", false],
-    ["frozen", PAIRED, [row({ state: "frozen" })], "frozen", false],
-  ])("%s: said plainly; the Hub link only for a share", async (_l, pairing, rows, kind, linked) => {
+    ["not paired", { state: "held", hold: "disconnected" }, [row()], "notPaired", "/settings/hub"],
+    ["not shared", PAIRED, [row({ state: "withdrawn" })], "notShared", AT],
+    ["no row", PAIRED, [], "notShared", "/settings/hub"],
+    ["waiting", PAIRED, [row({ pending: { expiresAt: 1 } })], "pending", AT],
+    ["lapsed", PAIRED, [row({ reason: "share_lapsed" })], "lapsed", AT],
+    ["refused", PAIRED, [row({ reason: "hub_refused" })], "refused", AT],
+    ["frozen", PAIRED, [row({ state: "frozen" })], "frozen", AT],
+  ])("%s: said plainly; Settings → Hub at the agent's row when it has one", async (_l, pairing, rows, kind, href) => {
     const w = await hub(pairing, rows);
     expect(w.state()).toBe(kind);
-    expect(!!w.link()).toBe(linked);
-    expect(w.$("#who-hub a[href='/settings/hub']"), "Settings → Hub always").toBeTruthy();
+    expect(w.href()).toBe(href);
   });
-  it("offline: still offers the Hub page (it may open where the Hub is reachable), and says the Fleet can't reach it now", async () => {
+  it("frozen says sharing was stopped on the Hub, not paused", async () => {
+    const w = await hub(PAIRED, [row({ state: "frozen" })]);
+    expect(w.text()).toContain("Sharing this agent was stopped on the Hub.");
+  });
+  it("offline: says the Fleet can't reach the Hub and sharing stays as it is; still opens the row", async () => {
     const w = await hub({ ...PAIRED, link: "offline" }, [row()]);
     expect(w.state()).toBe("shared");
-    expect(w.text()).toContain("This Fleet can't reach its Hub right now.");
-    expect(w.link()).toBeTruthy();
-  });
-  it("an address that isn't plain https never becomes a link", async () => {
-    const w = await hub({ ...PAIRED, hub: { ...PAIRED.hub, webOrigin: "http://hub.example.test" } }, [row()]);
-    expect([w.state(), w.link()]).toEqual(["shared", null]);
+    expect(w.text()).toContain("This Fleet can't reach its Hub right now. Sharing stays as it is, and you can make changes when the Hub is back.");
+    expect(w.href()).toBe(AT);
   });
 });
 

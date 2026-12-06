@@ -62,23 +62,23 @@ Then choose **Save**, or **Turn on and save** the first time. *"Saved."* confirm
 
 ## 2. What a member sees after signing in
 
-After signing in, **Chats** opens the member's most recent room or chat. With nothing to open yet (and on **New chat**), it shows one list, *"Who do you want to talk to today?"*. That list has one row for each agent they can talk to: those shared with them, the Hub assistant, and the agents in their rooms. When nobody has shared an agent with them directly, one small card says what to do next, with **New room** and **Share my agent**. On a wide screen a line under the list shows their fleets, for example *"2 fleets connected (Han, My fleet)"*, and links to **My agents**.
+After signing in, **Chats** opens the member's most recent room or chat. With nothing to open yet (and on **New chat**), it shows one list, *"Who do you want to talk to today?"*. That list has one row for each agent they can talk to: those shared with them, the Hub assistant, and the agents in their rooms. When nobody has shared an agent with them directly, one small card says *"No agent has been shared with you directly yet"* and asks them to have the agent's owner allow them, in that owner's Fleet Settings → Hub. When they may connect a fleet, a line under the list on a wide screen shows their fleets, for example *"2 fleets connected (Han, My fleet)"*, and says *"Want to share agents from your own AgEnD? Use Fleet Settings → Hub."*
 
-Their fleets are listed in **My agents** → **My fleets**. Each fleet is a row with its state. When they may revoke it, **Revoke this fleet** is in the row's **⋯** menu and asks first. While they have no fleet, the steps to connect one are shown. Once they have one, the steps sit behind **+ Connect another fleet**: the address to paste in AgEnD's **Settings → Hub**, with **Copy**. What they see depends on what their groups allow:
+A fleet is connected from its own AgEnD: **Settings → Hub**, with the Hub's address, then the organization sign-in. Their connected fleets are also listed under **My agents → Shared agents**, each **Online** or **Offline**. What they see depends on what their groups allow:
 
 | Their access | What they see |
 |---|---|
-| **Chat and Connect a fleet** | The list in **Chats**. **My fleets** shows *"N of M"*, their fleets and the steps to connect one. An older Hub or cached client keeps the administrator pairing-code guidance. |
-| **Chat only** | The list in **Chats**. **My fleets** says *"Connecting a fleet is not included in your access."* |
+| **Chat and Connect a fleet** | The list in **Chats**, and under it the line with their fleets. |
+| **Chat only** | The list in **Chats**, without the fleet line. Connecting a fleet from its Settings → Hub is refused: *"Your organization account does not have permission to connect this Fleet. Ask your Hub administrator."* |
 | **Nothing allowed** | **Chats** says *"Your account can sign in, but no actions are allowed yet."* *"Contact your Hub administrator."* |
-| **At their fleet limit** | **My fleets** says *"You have connected as many fleets as you may. Manage them, or ask your Hub administrator for more."* |
+| **At their fleet limit** | Connecting another fleet is refused: *"Your Fleet limit is reached. Disconnect an existing Fleet or ask your Hub administrator."* |
 | **Directory not answering** | *"The directory didn't answer, so this can't be checked right now."* with **Retry**. The Hub never falls back to an old answer. |
-| **Group permissions never turned on** | Chat works as before. **My fleets** isn't shown. |
+| **Group permissions never turned on** | Chat works as before. |
 | **Group permissions switched off** | **Chats** says *"Paused by your Hub administrator."*, and *"Your account can sign in, but no actions are allowed yet."* *"Contact your Hub administrator."* |
 
-When chatting isn't available to them now, **Chats** says why in one line: *"Your Hub administrator has excluded your account from this."*, *"Your directory account can't use this right now."*, or *"Paused by your Hub administrator."* Each of their fleets shows its state: **Active**, **Paused**, **Revoked**, or **Can't be checked right now**.
+When chatting isn't available to them now, **Chats** says why in one line: *"Your Hub administrator has excluded your account from this."*, *"Your directory account can't use this right now."*, or *"Paused by your Hub administrator."*
 
-An administrator gets the same **Chats**. On a Hub with no fleet connected yet, they also get one line that can be dismissed: *"Your Hub is ready: create a pairing code to invite members, or set up the room assistant → Open Administration"*.
+An administrator gets the same **Chats**. On a Hub with no fleet connected yet, they also get one line that can be dismissed: *"Your Hub is ready: create a join code to invite members →"* with **Open Administration**.
 
 ## 3. Quick pairing
 
@@ -105,7 +105,7 @@ The administrator can still explicitly approve ordinary manual pairing when a me
 - **Resume something paused:** the editor's **Paused** section lists what was previously allowed by the list and is paused now: fleets, shared agents and chat access (*"Allowed by the list before, paused now. Resume one after checking it is still wanted."*). Choose **Resume** on each one you still want (*"Resumed."*). Turning group permissions back on never resumes anything by itself: you decide, item by item.
 - **Exclude a person:** **People excluded** is shown in the editor; adding someone to it from the editor is not available in this release.
 
-**Revoke your own fleet:** use **Revoke this fleet** beside that fleet on your Hub welcome page or in its security notice. This remains available after you lose self-service permission, while your directory account remains eligible. It revokes the exact current fleet generation. Adding or revoking a person from the group editor remains a separate follow-up.
+**Revoke your own fleet:** use **Revoke this fleet** in that fleet's security notice on the Hub's **Notices** page, or choose **Disconnect** in the fleet's own Settings → Hub. This remains available after you lose self-service permission, while your directory account remains eligible. It revokes the exact current fleet generation. Adding or revoking a person from the group editor remains a separate follow-up.
 
 ## See also
 

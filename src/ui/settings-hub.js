@@ -4,7 +4,6 @@
 // Hub key's fingerprint), the key changed (both keys, labelled; only pair again or disconnect), on hold (why) — then
 // this fleet's own agents with a Share switch each, against the revision shown (a stale tab gets a conflict, never a
 // silent widening). Everything goes through hubClient(); until slice 1 that is a stub, and the card says so.
-import { register, t } from "/assets/app-i18n.js";
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { Skeleton, ErrorState } from "/assets/ui-states.js";
 import { Icon } from "/assets/ui-icons.js";
@@ -26,10 +25,6 @@ import { timeText } from "/assets/clock-text.js";
 import { HubOwnerDetail, OwnerRowPending, OwnerRowSharing, ownerHeadingLine, ownerRowLine, readOwnerView } from "./settings-hub-owner.js";
 import { ow } from "./settings-hub-owner-strings.js";
 
-register("hubSharingFleet", {
-  en: { hint: "To pause and resume without clearing the allow list, open this agent under My agents on the Hub. Turning Share off stops sharing." },
-  "zh-TW": { hint: "要保留允許名單並暫停或繼續分享，請在 Hub「我的 Agent」開啟這個 Agent。關閉「分享」會停止分享。" },
-});
 const CONNECT_ERRORS = { address: "errAddress", code: "errCode", busy: "errBusy", unreachable: "errUnreachable", refused: "errRefused" };
 const HOLDS = new Set(["unknown_outcome", "expired", "unsaved", "refused", "revoked", "disconnected", "rejected"]);
 const PUBLISH_ERRORS = { conflict: "errConflict", unsaved: "errUnsaved", not_paired: "errNotPaired", not_enforceable: "agentNotShareable",
@@ -273,6 +268,19 @@ function HubExposures({ client, pairing }) {
       () => { if (live.current && n === seq.current && !background) setReadError(true); });
   };
   useEffect(() => { live.current = true; load(); return () => { live.current = false; }; }, []);
+  // M-4208: the agent page's Hub card links here at its row (#hub-agent-<name>). Once the rows are drawn, that row is
+  // brought into view and, when it is shared, its Details open (they show once the owner view is read).
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (arrived.current || !rows) return;
+    arrived.current = true;
+    let agent = "";
+    try { agent = typeof location !== "undefined" && location.hash.startsWith("#hub-agent-") ? decodeURIComponent(location.hash.slice(11)) : ""; } catch { agent = ""; }
+    const row = agent ? rows.find(r => r && r.agent === agent) : null;
+    if (!row) return;
+    if (row.state === "published") setOpen(row.agent);
+    setTimeout(() => { if (live.current) document.getElementById(`hub-agent-${row.agent}`)?.scrollIntoView?.({ block: "start" }); }, 0);
+  }, [rows]);
   // The owner view follows the shared rows: a newly shared agent or a new revision reads it again (Prism #4871 r1); a poll
   // that changes nothing reads nothing, and the first rows don't (the mount read covers them).
   const sharedKey = rows ? rows.filter(r => r.state === "published" && !r.pending).map(r => `${r.exposureId}:${r.revision}`).sort().join(",") : null;
@@ -327,7 +335,6 @@ function HubExposures({ client, pairing }) {
     <h4>${hw("sharedTitle")}</h4>
     <p class="note">${hw("agentLead")}</p>
     <p class="note">${hw("classicRoomLead")}</p>
-    <p class="note hub-sharing-hint">${t("hubSharingFleet.hint")}</p>
     ${owned && ownerHeadingLine(ownerView) ? html`<p class=${`note shared-agent-heading${ownerView.state === "error" ? " shared-agent-unreachable" : ""}`} role=${ownerView.state === "error" ? "status" : null}>${ownerHeadingLine(ownerView)}</p>` : null}
     ${/* S-325: what Pause keeps, once under the heading (design §6), where the rows offer it. */ ""}
     ${ownerView?.state === "ready" && typeof client.ownerPause === "function" ? html`<p class="note shared-agent-pause-note">${ow("pauseNote")}</p>` : null}
@@ -342,7 +349,7 @@ function HubExposures({ client, pairing }) {
       }}>${hw("contactNoticeDone")}</button>
     </div>` : null)}
     ${rows && !rows.length ? html`<p class="note">${hw("noAgents")}</p>` : null}
-    ${rows && rows.length ? html`<ul class="hub-exposure-list">${rows.map((row) => html`<li key=${row.agent} class=${`hub-exposure${row.state === "published" ? " is-shared" : ""}`}>
+    ${rows && rows.length ? html`<ul class="hub-exposure-list">${rows.map((row) => html`<li key=${row.agent} id=${`hub-agent-${row.agent}`} class=${`hub-exposure${row.state === "published" ? " is-shared" : ""}`}>
       <label class="hub-exposure-main">
         <input class="s-ui-toggle" type="checkbox" role="switch" checked=${row.state === "published" && row.reason !== "hub_refused"} aria-label=${hw("share", row.display)}
           disabled=${busy !== null || !!row.pending || row.state === "frozen" || row.reason === "hub_refused" || (row.state !== "published" && !row.enforceable)}
