@@ -1,12 +1,13 @@
 # The first administrator's notice at the top, and the #4886 carries (M-4187 R6)
 
-Every sheet comes from two real-app runs at source `525460eb1`, with a clean tree, no page errors, and the rig committed at that head (`capture.mts.txt`):
+Every sheet comes from two real-app runs at source `dd4639d71`, with a clean tree, no page errors, and the rig committed at that head (`capture.mts.txt`):
 - **en:** 97 checks, 19 frames. PASS.
 - **zh-TW**, in a browser started with `--lang=zh-TW`: 97 checks, 19 frames. PASS.
 
-Two earlier runs at `823263870` led to this head:
-- **The vision pass over them** found the zh notice breaking 「8」 from 「台 Fleet」 at a line end, the en sentence ending on "is saved." alone, and the phone review frames showing only the top of the page. `525460eb1` joins the count to its unit with no-break spaces (the leader's words are unchanged) and sets the sentence with `text-wrap: pretty`. The rig now takes the phone review as a whole-page frame.
-- **The en run there** failed one check, the gap between a person's scope rows. That was the rig's measure: an inline span's bottom, which leaves out the half-leading under a wrapped line, read against a block's top. The rig now measures line box to line box, and keeps the old reading as `inkGaps`. That reading is 15 px where the roles wrap and 12 px elsewhere, while the line-box gap is 12 px everywhere on desk and the tablet.
+Earlier runs led to this head:
+- **At `823263870`, the vision pass** found the zh notice breaking 「8」 from 「台 Fleet」 at a line end, the en sentence ending on "is saved." alone, and the phone review frames showing only the top of the page. `525460eb1` joined the count to its unit with no-break spaces and set the sentence with `text-wrap: pretty`. The rig then took the phone review as a whole-page frame.
+- **The en run at `823263870`** failed one check, the gap between a person's scope rows. That was the rig's measure: an inline span's bottom, which leaves out the half-leading under a wrapped line, read against a block's top. The rig now measures line box to line box, and keeps the old reading as `inkGaps`. That reading is 15 px where the roles wrap and 12 px elsewhere, while the line-box gap is 12 px everywhere on desk and the tablet.
+- **At `525460eb1`** both runs passed, but the leader's capture review found the zh desk line ending 「…一次取得（最多」. `dd4639d71` binds the whole limit with no-break spaces, "up to 8 Fleets" and 「（最多 8 台 Fleet）」, three each. The approved words are unchanged.
 
 **Setup:** as R5's, in `../hub-role-people-m4187-r5/`:
 - a separately initialized production Hub runtime (HTTPS, SQLite) on 127.0.0.1, with synthetic AD people and groups, and no Fleet;
@@ -29,7 +30,7 @@ DOM readings from the runs:
   - It is the first child of the Roles and permissions part, before its tabs, with the approved words.
   - It has a solid border and a 3 px start edge.
   - Its button is beside the words on desk and the tablet, and under them at full width on the phone. It is 44 px tall on touch and 36 px on desk.
-  - "8 Fleets" holds one no-break space, and 「8 台 Fleet」 holds two.
+  - "up to 8 Fleets" and 「最多 8 台 Fleet」 each hold three no-break spaces. Read line by line, no line ends on 「（最多」, 「（」, "up" or "up to". On zh desk, line 2 starts 「（最多 8 台 Fleet），儲存前…」.
   - No word is broken inside it, and the page has no sideways overflow.
 - **The tab strip:** on Roles, People and Audit log it sits at the same offset (desk and tablet: 150 px in en and 126 px in zh; phone: 254 px and 230 px).
 - **Hidden:** on a role's page, a person's page, the new-role wizard and the review. After Back from the review, it is shown again.
