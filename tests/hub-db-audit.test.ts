@@ -56,6 +56,36 @@ function openAudited(h = home()) {
   return { h, db, audit, uow, key };
 }
 
+it("removes message and audit payloads transactionally while preserving audit metadata", () => {
+  const { db, audit, uow } = openAudited();
+  try {
+    const messageId = randomUUID();
+    const refs = uow.atomic(tx => {
+      const original = audit.content.put(tx, { question: "message text" });
+      audit.content.bindMessage(tx, original, messageId);
+      const filename = audit.content.put(tx, { answer: "private-file.txt" });
+      audit.append(tx, record({ action: "file.transfer", messageId, contentRef: filename }));
+      const unrelated = audit.content.put(tx, { question: "other message" });
+      audit.content.bindMessage(tx, unrelated, randomUUID());
+      return { original, filename, unrelated };
+    });
+    expect(() => uow.atomic(tx => {
+      audit.content.removeMessage(tx, messageId, [refs.original]);
+      throw Error("abort deletion");
+    })).toThrow("abort deletion");
+    expect(audit.content.get(refs.original)).toEqual({ question: "message text" });
+    expect(audit.content.get(refs.filename)).toEqual({ answer: "private-file.txt" });
+    uow.atomic(tx => audit.content.removeMessage(tx, messageId, [refs.original]));
+    expect(audit.content.get(refs.original)).toBeUndefined();
+    expect(audit.content.get(refs.filename)).toBeUndefined();
+    expect(audit.content.get(refs.unrelated)).toEqual({ question: "other message" });
+    expect(db.prepare("SELECT action FROM hub_audit WHERE message_id=?").all(messageId))
+      .toEqual([{ action: "file.transfer" }]);
+  } finally {
+    db.close();
+  }
+});
+
 describe("private Hub database", () => {
   it("creates the file, its directory and WAL/SHM privately, and never overwrites an existing database", () => {
     const h = home();

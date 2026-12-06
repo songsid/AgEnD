@@ -26,6 +26,29 @@ async function world(r: Rig, names = ["Sales"]) {
   return { owner, fleetId, link, es, o, a, rooms, grants, upload };
 }
 
+it("deletes only the asker's own question, including its bound file, and withdraws queued delivery", async () => {
+  rig = await s3bRig({ attachments: true, realAudit: true });
+  const w = await world(rig), room = w.rooms[0]!, path = `/hub/v1/rooms/${room}/messages`;
+  rig.setTransport(false);
+  const upload = await w.upload(room, "statement.txt", "private text file");
+  expect(upload.status).toBe(200);
+  const asked = await rig.call(w.a, "POST", path, { idempotencyKey: randomUUID(), text: "private question", files: [upload.json.file.id] });
+  expect(asked.status).toBe(200);
+  const target = `${path}/${asked.json.id}`;
+  expect((await rig.call(w.o, "DELETE", target)).status).toBe(404);
+  expect((await rig.call(w.a, "DELETE", target)).status).toBe(200);
+  expect((await rig.call(w.a, "DELETE", target)).status).toBe(200);
+  expect(rig.db.prepare("SELECT stage, reason_code FROM hub_messages WHERE id=?").get(asked.json.id))
+    .toEqual({ stage: "cancelled", reason_code: "author-deleted" });
+  const last = await rig.call(w.a, "GET", path);
+  expect(last.json.messages[0]).toMatchObject({ id: asked.json.id, removed: "author", text: "" });
+  expect(last.json.messages[0]).not.toHaveProperty("files");
+  expect(JSON.stringify(last.json)).not.toContain("private question");
+  expect(rig.db.prepare("SELECT 1 FROM hub_attachments WHERE id=?").get(upload.json.file.id)).toBeUndefined();
+  expect(rig.db.prepare("SELECT reason_code,content_ref FROM hub_audit WHERE action='question.deleted' AND message_id=?").all(asked.json.id))
+    .toEqual([{ reason_code: "author", content_ref: null }]);
+});
+
 it("a link that loses attachments-v1: a new question with files is refused, and a queued one fails visibly instead of being sent without them", async () => {
   rig = await s3bRig({ attachments: true }); const w = await world(rig);
   rig.setTransport(false);

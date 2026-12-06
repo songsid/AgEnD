@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { personKeyString } from "../src/hub/identity.js";
 import { HUB_ROOM_CONTEXT_CAPABILITY } from "../src/hub/room-context-model.js";
+import { HubCore } from "../src/hub/http/core.js";
+import { HubGroupRooms } from "../src/hub/rooms/service.js";
 import { roomAskSchema } from "../src/hub/protocol.js";
 import type { HubExposure, HubRoomAsk } from "../src/hub/types.js";
 let r:Awaited<ReturnType<typeof s3bRig>>|undefined;
@@ -74,4 +76,67 @@ it.each(["fleet","owner"] as const)("context input refuses a foreign %s before a
   expect(await w.input(first,w.generation,foreign)).toMatchObject({type:"room.context-input-result",payload:{ok:false,code:"stale"}});
   expect(r!.db.prepare("SELECT * FROM hub_room_context_positions").all()).toEqual(before);
   expect(await w.input(first)).toMatchObject({payload:{ok:true}});
+});
+
+it("redacts deleted context in a saved delivery and refuses a receipt for the deleted parent", async () => {
+  const w = await world();
+  const rig = r!;
+  const author = await rig.signIn("alex");
+  const messages = `/hub/v1/rooms/${w.roomId}/messages`;
+  await w.state();
+  const old = await w.post("Private quote to delete");
+  const ask = await w.ask("Question to keep", old.id);
+  expect(ask.context).toContainEqual(expect.objectContaining({ text: "Private quote to delete", repliedTo: true }));
+  expect((await rig.call(author, "DELETE", `${messages}/${old.id}`)).status).toBe(200);
+  const delivery = rig.db.prepare("SELECT parent_id,payload_ref,payload_redacted FROM hub_room_deliveries WHERE id=?")
+    .get(ask.messageId) as { parent_id: string; payload_ref: string; payload_redacted: number };
+  expect(delivery.payload_redacted).toBe(1);
+  expect(rig.auditStore?.content.get(delivery.payload_ref)?.question).not.toContain("Private quote to delete");
+  expect(rig.auditStore?.content.get(delivery.payload_ref)?.question).toContain("Question to keep");
+  expect((await rig.call(author, "DELETE", `${messages}/${delivery.parent_id}`)).status).toBe(200);
+  expect(await w.input(ask)).toMatchObject({ payload: { ok: false, code: "stale" } });
+});
+
+it.each([false, true])("skips a redacted sent delivery before eligibility reads (context capability %s)", async modern => {
+  const w = await world(false);
+  const rig = r!;
+  const author = await rig.signIn("alex");
+  const messages = `/hub/v1/rooms/${w.roomId}/messages`;
+  const old = await w.post("Previous text");
+  const ask = await w.ask("Still waiting", old.id);
+  expect((await rig.call(author, "DELETE", `${messages}/${old.id}`)).status).toBe(200);
+  w.link.alive = false;
+  const core = new HubCore(rig.httpDeps, rig.sql);
+  const rooms = new HubGroupRooms(core);
+  const eligible = vi.spyOn(core, "eligible");
+  const next = rig.link(w.fleetId, rig.admin, 2, modern ? [...w.caps, HUB_ROOM_CONTEXT_CAPABILITY] : w.caps);
+  try {
+    rooms.agents.noteLink(next);
+    expect(await rooms.agents.flush(w.fleetId)).toBe(true);
+    expect(eligible).not.toHaveBeenCalled();
+    expect(rig.sent.filter(s => s.frame.type === "room.ask" && s.frame.payload.messageId === ask.messageId)).toHaveLength(1);
+  } finally { await rooms.close(); }
+});
+
+it("rechecks redaction if a sent delivery changes during its reconnect eligibility read", async () => {
+  const w = await world(false);
+  const rig = r!;
+  const author = await rig.signIn("alex");
+  const old = await w.post("Previous text");
+  const ask = await w.ask("Still waiting", old.id);
+  w.link.alive = false;
+  const core = new HubCore(rig.httpDeps, rig.sql);
+  const rooms = new HubGroupRooms(core);
+  const next = rig.link(w.fleetId, rig.admin, 2, w.caps);
+  const eligible = core.eligible.bind(core);
+  const probe = vi.spyOn(core, "eligible").mockImplementationOnce(async person => {
+    expect((await rig.call(author, "DELETE", `/hub/v1/rooms/${w.roomId}/messages/${old.id}`)).status).toBe(200);
+    return eligible(person);
+  });
+  try {
+    rooms.agents.noteLink(next);
+    expect(await rooms.agents.flush(w.fleetId)).toBe(true);
+    expect(probe).toHaveBeenCalled();
+    expect(rig.sent.filter(s => s.frame.type === "room.ask" && s.frame.payload.messageId === ask.messageId)).toHaveLength(1);
+  } finally { await rooms.close(); }
 });
