@@ -277,6 +277,28 @@ it("previews only readable direct text and refreshes the preview after the grant
   expect((await rig.call(w.o, "DELETE", target)).status).toBe(200);
 });
 
+it("returns the exact older owned message preview even when a newer answer is available", async () => {
+  const w = await world(true, true), rig = r!;
+  const older = await w.ask("Earlier question");
+  await w.answer(older, "Earlier answer text");
+  const newer = await w.ask("Later question");
+  const newerText = "Later answer text";
+  await w.answer(newer, newerText);
+
+  const newerAt = rig.db.prepare("SELECT answered_at FROM hub_messages WHERE id=?").pluck().get(newer) as number;
+  const olderAt = newerAt - 1000;
+  rig.db.prepare("UPDATE hub_messages SET answered_at=? WHERE id=?").run(olderAt, older);
+  const list = await rig.call(w.o, "GET", "/hub/v1/agent-messages");
+  expect(list.json.messages.map((row: { id: string }) => row.id)).toEqual([newer, older]);
+
+  const latest = await rig.call(w.o, "GET", `/hub/v1/agent-messages/${older}`);
+  expect(latest.status).toBe(200);
+  expect(latest.json.message).toMatchObject({
+    id: older, at: olderAt, preview: { kind: "text", text: "Earlier answer text" },
+  });
+  expect(JSON.stringify(latest.json)).not.toContain(newerText);
+});
+
 it("does not disclose direct content when the read grant is revoked during preview preparation", async () => {
   const w = await world(true, true), rig = r!;
   const id = await w.ask("Question");
