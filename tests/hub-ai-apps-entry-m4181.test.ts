@@ -102,7 +102,7 @@ describe("S-326: My AI apps on My agents", () => {
       expect(pg.root.querySelector("main h1")?.textContent).toBe(title);
       expect(pg.root.querySelector("#my-ai-apps h2")?.textContent).toBe(apps);
       expect([...pg.root.querySelectorAll("#my-ai-apps .card h3")].map(node => node.textContent)).toEqual([connect, list]);
-      expect([...pg.root.querySelectorAll("[data-hub-owner-pointer] > *")].slice(0, 2).map(node => node.querySelector("h2, h3")?.textContent))
+      expect([...pg.root.querySelectorAll("[data-hub-owner-pointer] > section > h2")].slice(0, 2).map(node => node.textContent))
         .toEqual([apps, shared]);
     }
   });

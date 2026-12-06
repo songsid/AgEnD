@@ -104,10 +104,11 @@ describe("#3290 Hub initial reads", () => {
     });
     await mount("exposures");
     await until(() => p!.root.querySelector(".hub-owned-messages")?.textContent?.includes("Synthetic offline answer"));
-    const cards = p!.root.querySelectorAll("[data-hub-owner-pointer] > .card");
-    expect(cards[0]?.textContent).toContain("Office Fleet");
-    expect(cards[0]?.textContent).toContain("Offline");
-    expect(cards[1]?.textContent).toContain("Messages from your agents");
+    const sections = p!.root.querySelectorAll("[data-hub-owner-pointer] > section");
+    expect(sections[0]?.querySelector("h2")?.textContent).toBe("Shared agents");
+    expect(sections[0]?.textContent).toContain("Office Fleet");
+    expect(sections[0]?.textContent).toContain("Offline");
+    expect(sections[1]?.querySelector("h2")?.textContent).toBe("Messages from your agents");
   });
 
   it("does not call unknown admin fleets zero, and a failure has a working Retry", async () => {

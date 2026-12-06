@@ -1416,27 +1416,30 @@ export function OwnerAgentMessages({ client, scope, showPreview }) {
   });
   const messages = page?.messages || [];
   if (!messages.length && !error && !page?.next) return null;
-  return html`<section class="card hub-owned-messages"><h3>${hroom("agentMessages")}</h3><p class="note">${hroom("agentMessagesLead")}</p>
-    ${error ? html`<${ErrorState} message=${error} onRetry=${() => load()} />` : null}
-    <div class="hub-rows">${messages.map(row => {
-      const label = hroom(row.kind.endsWith("answer") ? "deleteAnswer" : "deleteMessage");
-      const agent = row.agent || hroom("unknownAgent"), details = ownerMessageDetails(row), conversation = ownerConversationLabel(row);
-      const location = row.roomTitle || conversation;
-      return html`<div class="s-row hub-row" key=${row.id}>${showPreview ? html`<span class="hub-row-text">
-        <strong class="hub-owned-message-heading" title=${[agent, details, location].filter(Boolean).join(" · ")}>
-          <span class="hub-owned-message-subject"><span class="hub-owned-message-agent">${agent}</span><span class="hub-owned-message-separator"> · </span>${details}</span>${location
-            ? html`<span class=${conversation ? "note hub-nowrap" : "hub-owned-message-location"}> · ${location}</span>` : null}
-        </strong>
-        <small class=${row.preview?.kind === "text" ? "hub-owned-message-preview" : "note"}>${ownerMessageText(row)}</small>
-        ${row.questionAt == null ? null : html`<small class="note">${hroom("agentQuestionTime", ownerMessageTime(row.questionAt).replace(/\s+/g, "\u00a0"))}</small>`}
-        <small class="note hub-nowrap hub-owned-message-time">${ownerMessageTime(row.at)}</small>
-      </span>` : html`<span class="hub-row-text"><strong>${row.agent || hroom("unknownAgent")}</strong>
-        <small class="note">${row.kind.startsWith("room-") ? hroom(row.kind === "room-answer" ? "agentRoomAnswer" : "agentRoomPost")
-          : hroom(row.kind === "answer" ? "agentAnswerTo" : "agentPostTo", row.recipient || hroom("agentRecipient"))} <span class="hub-nowrap">· ${when(row.at)}</span></small></span>`}
-        <${Menu} cls="agent-menu hub-owned-message-menu" fit=${true} topLayer=${true} label=${label} items=${[{ key: "delete", label, icon: "trash", danger: true, disabled: busy, onSelect: () => erase(row) }]} /></div>`;
-    })}</div>
-    ${page?.next ? html`<div class="field-row"><button type="button" class="btn btn-sm" disabled=${busy}
-      onClick=${() => load(page.next)}>${hroom("agentOlder")}</button></div>` : null}
+  return html`<section class="hub-agent-section" aria-labelledby="hub-owned-messages-title">
+    <h2 id="hub-owned-messages-title">${hroom("agentMessages")}</h2>
+    <div class="card hub-owned-messages"><p class="note">${hroom("agentMessagesLead")}</p>
+      ${error ? html`<${ErrorState} message=${error} onRetry=${() => load()} />` : null}
+      <div class="hub-rows">${messages.map(row => {
+        const label = hroom(row.kind.endsWith("answer") ? "deleteAnswer" : "deleteMessage");
+        const agent = row.agent || hroom("unknownAgent"), details = ownerMessageDetails(row), conversation = ownerConversationLabel(row);
+        const location = row.roomTitle || conversation;
+        return html`<div class="s-row hub-row" key=${row.id}>${showPreview ? html`<span class="hub-row-text">
+          <strong class="hub-owned-message-heading" title=${[agent, details, location].filter(Boolean).join(" · ")}>
+            <span class="hub-owned-message-subject"><span class="hub-owned-message-agent">${agent}</span><span class="hub-owned-message-separator"> · </span>${details}</span>${location
+              ? html`<span class=${conversation ? "note hub-nowrap" : "hub-owned-message-location"}> · ${location}</span>` : null}
+          </strong>
+          <small class=${row.preview?.kind === "text" ? "hub-owned-message-preview" : "note"}>${ownerMessageText(row)}</small>
+          ${row.questionAt == null ? null : html`<small class="note">${hroom("agentQuestionTime", ownerMessageTime(row.questionAt).replace(/\s+/g, "\u00a0"))}</small>`}
+          <small class="note hub-nowrap hub-owned-message-time">${ownerMessageTime(row.at)}</small>
+        </span>` : html`<span class="hub-row-text"><strong>${row.agent || hroom("unknownAgent")}</strong>
+          <small class="note">${row.kind.startsWith("room-") ? hroom(row.kind === "room-answer" ? "agentRoomAnswer" : "agentRoomPost")
+            : hroom(row.kind === "answer" ? "agentAnswerTo" : "agentPostTo", row.recipient || hroom("agentRecipient"))} <span class="hub-nowrap">· ${when(row.at)}</span></small></span>`}
+          <${Menu} cls="agent-menu hub-owned-message-menu" fit=${true} topLayer=${true} label=${label} items=${[{ key: "delete", label, icon: "trash", danger: true, disabled: busy, onSelect: () => erase(row) }]} /></div>`;
+      })}</div>
+      ${page?.next ? html`<div class="field-row"><button type="button" class="btn btn-sm" disabled=${busy}
+        onClick=${() => load(page.next)}>${hroom("agentOlder")}</button></div>` : null}
+    </div>
   </section>`;
 }
 
@@ -1450,22 +1453,24 @@ function HubOwnerFleetList({ client }) {
   const session = useSession();
   const [result, reload] = useRead(() => client.myFleets());
   return html`<div class="col hub-owner s-section-layout" data-hub-owner-pointer>
-    ${session?.features?.includes("mcp-apps-v1") ? html`<section id="my-ai-apps" class="hub-my-ai-apps" aria-labelledby="my-ai-apps-title">
+    ${session?.features?.includes("mcp-apps-v1") ? html`<section id="my-ai-apps" class="hub-agent-section" aria-labelledby="my-ai-apps-title">
       <h2 id="my-ai-apps-title">${hApps("title")}</h2>
       <${LazyRoomPart} key=${session.csrf} load=${() => import("./hub-ai-apps.js")} name="MyAiAppsPage" props=${{ client }} />
     </section>` : null}
-    <section class="card">
-      <h3>${pointer("title")}</h3>
-      <p>${pointer("moved")}</p>
-      ${!result ? html`<${Skeleton} variant="rows" lines=${2} />` : !result.ok
-        ? html`<${ErrorState} message=${result.error || hw("errFailed")} onRetry=${reload} />`
-        : result.fleets.length ? html`<div class="hub-rows hub-owner-fleet-list">${result.fleets.map(fleet => html`
-          <div class="s-row hub-row" key=${fleet.id}>
-            <span class="hub-row-text"><strong>${fleet.label || fleet.id}</strong>
-              ${fleet.ownerManage === false ? html`<small class="note">${pointer("updateFleet")}</small>` : null}</span>
-            <span class="status"><span class=${`dot ${fleet.connected ? "ok" : "off"}`} aria-hidden="true"></span>${pointer(fleet.connected ? "online" : "offline")}</span>
-          </div>`)}</div>` : html`<p>${pointer("noFleet")}</p>`}
-      ${result?.ok && result.fleets.length ? html`<p class="note">${pointer("away")}</p>` : null}
+    <section class="hub-agent-section" aria-labelledby="hub-shared-agents-title">
+      <h2 id="hub-shared-agents-title">${pointer("title")}</h2>
+      <div class="card">
+        <p>${pointer("moved")}</p>
+        ${!result ? html`<${Skeleton} variant="rows" lines=${2} />` : !result.ok
+          ? html`<${ErrorState} message=${result.error || hw("errFailed")} onRetry=${reload} />`
+          : result.fleets.length ? html`<div class="hub-rows hub-owner-fleet-list">${result.fleets.map(fleet => html`
+            <div class="s-row hub-row" key=${fleet.id}>
+              <span class="hub-row-text"><strong>${fleet.label || fleet.id}</strong>
+                ${fleet.ownerManage === false ? html`<small class="note">${pointer("updateFleet")}</small>` : null}</span>
+              <span class="status"><span class=${`dot ${fleet.connected ? "ok" : "off"}`} aria-hidden="true"></span>${pointer(fleet.connected ? "online" : "offline")}</span>
+            </div>`)}</div>` : html`<p>${pointer("noFleet")}</p>`}
+        ${result?.ok && result.fleets.length ? html`<p class="note">${pointer("away")}</p>` : null}
+      </div>
     </section>
     ${session?.features?.includes("message-moderation-v1") && typeof client.ownedMessages === "function"
       ? html`<${OwnerAgentMessages} client=${client} scope=${session.csrf} showPreview=${session.features.includes("owner-message-preview-v1") && typeof client.ownedMessage === "function"} />` : null}
