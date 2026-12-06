@@ -621,6 +621,17 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     expect(detail().querySelector(".shared-agent-picked .shared-agent-meta").textContent).toBe("OU=Groups,DC=corp");
   });
 
+  it("the Hub page link goes only from a row that adds people here: a published row the owner view doesn't cover keeps it (Prism #4894 r4)", async () => {
+    // The owner view and the share list load apart and can disagree: here the view covers Atlas only.
+    const { pg } = await rig(owner({}, { exposures: [summary(E1)] }));
+    const li = (name: string) => [...pg.root.querySelectorAll(".hub-exposure")].find((x: any) => x.textContent.includes(name)) as any;
+    const hubLink = (x: any) => [...x.querySelectorAll("a")].some((a: any) => /grant=1/.test(a.getAttribute("href") || ""));
+    expect(li("Atlas").querySelector(".shared-agent-toggle")).not.toBeNull();
+    expect(hubLink(li("Atlas"))).toBe(false);
+    expect(li("Bolt").querySelector(".shared-agent-toggle")).toBeNull();
+    expect(hubLink(li("Bolt"))).toBe(true);
+  });
+
   it("a team named longer than the hint takes the name's start: the change stays valid and the Hub's search still finds it (capture rig find)", async () => {
     const long = "Product and Platform Infrastructure, Developer Experience and Tooling Working Group (EMEA + APAC)";
     const o = owner({ ownerSearch: vi.fn(async () => ({ ok: true, value: { ok: true, teams: [{ id: T1, name: long, people: 42 }], truncated: false } })) });
