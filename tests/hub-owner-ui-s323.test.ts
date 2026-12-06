@@ -4,7 +4,7 @@
 // more; the older-Hub, unreachable and no-longer-eligible lines; an older client or host keeps today's section.
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
-import { fire } from "./helpers/mini-dom.js";
+import { fire, MiniElement } from "./helpers/mini-dom.js";
 
 const E1 = "11111111-2222-4333-8444-555555555555", E2 = "22222222-3333-4444-8555-666666666666";
 const G1 = "33333333-4444-4555-8666-777777777777", G2 = "44444444-5555-4666-8777-888888888888", G3 = "55555555-6666-4777-8888-999999999999";
@@ -172,6 +172,18 @@ describe("Settings → Hub: the shared rows and one open row", () => {
     await pg.unmount(); pg.restore(); mounted.splice(mounted.indexOf(pg), 1);
     const other = await rig(reads(), undefined, "en", "#hub-agent-nobody");
     expect(other.pg.root.querySelectorAll(".shared-agent-detail")).toHaveLength(0);
+  });
+
+  it("a row with no Details (not shared) is still brought into view at #hub-agent-<name>, its Details closed (Prism #4902 r1)", async () => {
+    const scrolled: string[] = [];
+    const spy = vi.spyOn(MiniElement.prototype, "scrollIntoView").mockImplementation(function (this: any) { scrolled.push(this.getAttribute("id") ?? ""); });
+    try {
+      const { pg } = await rig(reads(), [row("atlas", E1), row("bolt", E2, { state: "withdrawn", policy: null })], "en", "#hub-agent-bolt");
+      for (let i = 0; i < 50 && !scrolled.includes("hub-agent-bolt"); i++) await settle(5);
+      expect(scrolled).toContain("hub-agent-bolt");
+      expect(scrolled).not.toContain("hub-agent-atlas");
+      expect(pg.root.querySelectorAll(".shared-agent-detail")).toHaveLength(0);
+    } finally { spy.mockRestore(); }
   });
 
   it("no always-on hint points to the Hub's removed sharing page (M-4208)", async () => {
