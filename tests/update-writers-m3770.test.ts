@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { capsExceed, procWritersDeps, proveWritersGone, type Exempt, type WritersDeps } from "../src/update-writers.js";
+import { sameStart } from "../src/update-recovery/recover.js";
 
 const dirs: string[] = [];
 const kids: ChildProcess[] = [];
@@ -156,7 +157,8 @@ describe.runIf(process.platform === "linux")("M-3770 §4.4: the real /proc scann
    * The real /proc readers, over this test's own processes only: the whole host's process list varies by machine (a CI
    * runner's own processes can't all be read), and what is under test is how real processes are read and classified.
    */
-  const real = () => procWritersDeps((pid, start) => admission.processStart(pid) === start.processStart, pid => admission.processStart(pid));
+  // M-4205: the real hands' identity rule (install-lock's: ticks + boot, else the lstart text within its tolerance).
+  const real = () => procWritersDeps(sameStart(require(join(process.cwd(), "launcher", "install-admission.cjs"))), pid => admission.processStart(pid));
   const deps = (pids: number[]) => ({ ...real(), listPids: () => [process.pid, ...pids] });
   const self = (): Exempt => ({ updater: { pid: process.pid, start: { processStart: admission.processStart(process.pid)! } }, runner: null, helpers: [] });
   /** A child that holds until its stdin closes; `ready` resolves once it has set itself up. */
