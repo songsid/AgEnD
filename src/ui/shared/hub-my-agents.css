@@ -1,6 +1,5 @@
 /* Lazy linked: retained shells receive the grouped owner page and its phone action bar together. */
-.hub-my-agents { display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; }
-.hub-my-agents:has(> .hub-share-bar) { padding-bottom: calc(var(--s-6) * 3); }
+.hub-my-agents { display: flex; flex-direction: column; gap: var(--s-4); min-width: 0; padding-bottom: calc(var(--s-6) * 3); }
 .hub-my-agents > .field-row { justify-content: flex-end; }
 .hub-agent-fleet > summary { display: list-item; cursor: pointer; padding: var(--s-2); }
 .hub-agent-fleet > summary strong { margin-right: var(--s-3); }
