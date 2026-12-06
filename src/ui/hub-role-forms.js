@@ -180,7 +180,9 @@ function WhoSearch({client,peopleOnly,disabled,full,has,onToggle,id="hubRoleSubj
  const [q,setQ]=useState(""),[answer,setAnswer]=useState(null),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0),seq=useRef(0);
  // Lumen (#4881): the hits close once the admin leaves the search (a press or focus outside it), so a ticked hit is not shown
  // twice, above and in the selected list; they come back on the field. Not on a tick: several hits of one search may be ticked.
- // A press, not blur: a tapped checkbox takes no focus on iOS, so a blur would close the list before the tap lands.
+ // A press, not blur: a tapped checkbox takes no focus on iOS, so a blur would close the list before the tap lands. Focus leaving
+ // for an element around the search is a press inside it too: a press on a hit's label moves focus to the drawer's box
+ // (.dlg-box, tabindex -1) before the click lands (the R5 rig), so only focus that goes to an element beside the search (Tab) counts.
  const [shown,setShown]=useState(true),box=useRef(null),outside=node=>!!node&&!!box.current&&!box.current.contains(node);
  useEffect(()=>{const doc=globalThis.document;if(!doc?.addEventListener)return undefined;const press=e=>{if(outside(e.target))setShown(false);};
   doc.addEventListener("pointerdown",press,true);return()=>doc.removeEventListener("pointerdown",press,true);},[]);
@@ -197,7 +199,7 @@ function WhoSearch({client,peopleOnly,disabled,full,has,onToggle,id="hubRoleSubj
  const note=busy?subjectText("searching"):!answer?(peopleOnly?subjectText("peopleHint"):ra("findHint")):limited?subjectText("limited")
   :failed.length===2||failed.length&&peopleOnly?subjectText("failed"):!answer.people?.ok?ra("peopleFailed"):!answer.groups?.ok?ra("groupsFailed")
   :!hits.length?(peopleOnly?subjectText("none"):ra("none")):part(answer.people).length>=20||part(answer.groups).length>=20?ra("more",hits.length):"";
- return html`<div class="hub-as-find" ref=${box} onFocusIn=${()=>setShown(true)} onFocusOut=${e=>{if(outside(e.relatedTarget))setShown(false);}}>
+ return html`<div class="hub-as-find" ref=${box} onFocusIn=${()=>setShown(true)} onFocusOut=${e=>{const to=e.relatedTarget;if(outside(to)&&!to.contains?.(box.current))setShown(false);}}>
   <label class="field" for=${id}><span>${peopleOnly?subjectText("findPerson"):ra("find")}</span><input id=${id} type="search" class="hub-as-search" autocomplete="off" spellcheck=${false}
    disabled=${disabled} value=${q} placeholder=${subjectText("query")} aria-describedby=${`${id}Note`} onInput=${e=>{setShown(true);setQ(e.target.value);}}/></label>
   <p id=${`${id}Note`} class="note" role="status">${note}</p>

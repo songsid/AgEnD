@@ -121,6 +121,11 @@ it("Lumen (#4881): the hits close when the admin presses outside the search, and
  fire(panel.querySelector(".hub-as-picked")!,"pointerdown");await settle(5);expect(panel.querySelector(".hub-as-hits")).toBeNull();
  expect(text(panel.querySelector(".hub-as-picked"))).toContain("Alex Chen");
  fire(panel.querySelector("#hubRoleSubject")!,"focusin");await settle(5);expect(panel.querySelector(".hub-as-hits")).toBeTruthy();
+ // A press on a hit's label moves focus to the drawer's box (.dlg-box, tabindex -1), around the search: the hits stay so the
+ // click lands (the R5 rig caught this). Tab to the scope field, beside the search, closes them.
+ const input=panel.querySelector("#hubRoleSubject")!;
+ fire(input,"focusout",{relatedTarget:p.root.querySelector(".dlg-box")});await settle(5);expect(panel.querySelector(".hub-as-hits")).toBeTruthy();
+ fire(input,"focusout",{relatedTarget:panel.querySelector("#hubRoleScope")});await settle(5);expect(panel.querySelector(".hub-as-hits")).toBeNull();
 });
 it.each(["en","zh-TW"] as const)("Lumen (#4881): new assignments that share every fact are one review card, the facts once (%s)",async lang=>{
  const {p}=await mount(lang),l=L[lang],panel=await drawer(p,l.manager);
