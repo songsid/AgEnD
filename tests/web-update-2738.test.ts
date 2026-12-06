@@ -136,6 +136,11 @@ describe("M-2738: /ui/update on the dashboard", () => {
       expect(r.status).toBe(200);
       expect(r.body).toMatchObject({ admin: true, current: "2.3.5-beta.2", offer: { version: "2.3.5-beta.3", channel: "beta", installable: true }, check_failed: false, progress: null });
       expect(typeof r.body.checked_at).toBe("number");
+      // M-4194: what Pick a time needs to say when a time inside a pause window starts (the read answer above has none).
+      expect(r.body.schedule).toEqual({ pause: [], maxIdleWait: 24, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      f.fm.fleetConfig.updates = { pause: [{ days: [6, 0], from: "22:00", to: "06:00" }], maxIdleWait: 6 };
+      expect((await raw(f.port, "GET", "/ui/update", f.session("admin").read)).body.schedule).toMatchObject({ pause: [{ days: [6, 0], from: "22:00", to: "06:00" }], maxIdleWait: 6 });
+      delete f.fm.fleetConfig.updates;
       // A read session can neither start nor look.
       const read = f.session("read");
       expect((await raw(f.port, "POST", "/ui/update/start", read.write("k-read-0001"), START)).status).toBe(403);

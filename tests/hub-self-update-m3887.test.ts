@@ -36,10 +36,11 @@ function realCard() {
   const answers: Array<{ key: string; by: string; body: unknown; still: boolean }> = [];
   let externalBusy = false;
   let pause: Array<{ days: number[]; from: string; to: string }> | undefined;
+  let plan: { maxIdleWait?: number; timeZone?: string | null } = {};
   let checks = 0, checkResult: { ok: true } | { ok: false; status: number; error: string } = { ok: true };
   const host: HubSelfUpdateHost = {
     state: () => ({ current: "2.4.0-beta.26", offer: card.view() ? { version: "2.4.0-beta.27", channel: "beta" } : null, checkedAt: 1, checkFailed: false,
-      preflight: null, progress: null, card: card.view(), hubOnly: true, ...(pause ? { pause } : {}) }),
+      preflight: null, progress: null, card: card.view(), hubOnly: true, ...(pause ? { pause } : {}), ...plan }),
     check: async () => { checks++; return checkResult; },
     answer: async (key, by, body, still) => { answers.push({ key, by, body, still: still() }); return card.answer(key, by, body as never, still) as never; },
   };
@@ -48,7 +49,7 @@ function realCard() {
     pin: (on: boolean) => { settings = on ? { pin: "2.4.0-beta.26" } as UpdatesSettings : {}; },
     block: (b: { preflight: unknown } | null) => { blocked = b; },
     failCheck: (r: typeof checkResult) => { checkResult = r; },
-    setIdle: (v: boolean) => { agentsIdle = v; }, setPause: (p: typeof pause) => { pause = p; }, setBusy: (v: boolean) => { externalBusy = v; } };
+    setIdle: (v: boolean) => { agentsIdle = v; }, setPause: (p: typeof pause) => { pause = p; }, setPlan: (p: typeof plan) => { plan = p; }, setBusy: (v: boolean) => { externalBusy = v; } };
 }
 
 let duringAuthority: (() => Promise<void>) | undefined, rolesCard: ReturnType<typeof realCard>;
@@ -99,6 +100,13 @@ describe("AgEnD on this Hub: who sees it", () => {
       expect((await rig.call(admin, "GET", "/hub/v1/admin/hub-update")).json.pause).toEqual([{ days: [1, 3], from: "09:00", to: "18:00" }]);
       expect((await rig.call(bo, "GET", "/hub/v1/admin/hub-update")).status).toBe(403);
     } finally { h.setPause(undefined); }
+  });
+  it("M-4194: the read carries the host's longest wait for idle and time zone (Pick a time's hint); none is null", async () => {
+    expect((await rig.call(admin, "GET", "/hub/v1/admin/hub-update")).json).toMatchObject({ maxIdleWait: null, timeZone: null });
+    h.setPlan({ maxIdleWait: 6, timeZone: "Asia/Taipei" });
+    try {
+      expect((await rig.call(admin, "GET", "/hub/v1/admin/hub-update")).json).toMatchObject({ maxIdleWait: 6, timeZone: "Asia/Taipei" });
+    } finally { h.setPlan({}); }
   });
   it("someone with no Hub admin right is refused; signed out is 401", async () => {
     expect((await rig.call(bo, "GET", "/hub/v1/admin/hub-update")).status).toBe(403);
@@ -236,6 +244,9 @@ describe("AgEnD on this Hub: a press is the card's own answer", () => {
     const host = fm.hubSelfUpdateHost();
     expect(host.state().pause).toEqual([{ days: [1, 3], from: "09:00", to: "18:00" }]);
     expect(host.state().hubOnly).toBe(true);
+    expect([host.state().maxIdleWait, typeof host.state().timeZone]).toEqual([24, "string"]);   // M-4194: Pick a time's hint
+    fm.fleetConfig = { instances: {}, updates: { maxIdleWait: 6 } };
+    expect(host.state().maxIdleWait).toBe(6);
     fm.fleetConfig = { instances: { a: {} } };
     expect(host.state().pause).toEqual([]);
   });

@@ -10,7 +10,7 @@ import { confirmDialog } from "./ui-confirm.js";
 import { Dialog } from "./ui-dialog.js";
 import { toast } from "./ui-toast.js";
 import { Icon } from "./ui-icons.js";
-import { dateTimeText } from "./clock-text.js";
+import { dateTimeText, zoneWallClock } from "./clock-text.js";
 
 register("updatecard", {
   en: {
@@ -28,6 +28,11 @@ register("updatecard", {
     nowBodyIdle: "AgEnD restarts for a few minutes; your agents pick up where they were.", nowGo: "Update now",
     pickTitle: "When should AgEnD update?", pickTonight: "Tonight", pickMorning: "Tomorrow morning", pickOther: "Another time", pickDay: "Day", pickAt: "Time",
     pickHint: "It still waits until your agents are idle at that time. Within the next 7 days.", pickGo: "Schedule", pickBad: "Pick a time in the next 7 days.",
+    pickPaused: "That time is in a \"Don't update during\" window, so the update can start at {0} at the earliest.",
+    pickPausedAsk: "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" ({0} hours). The window ends {1}. You'll be asked to choose a time again.",
+    pickPausedAskOne: "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" (1 hour). The window ends {1}. You'll be asked to choose a time again.",
+    pickPausedAskOpen: "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" ({0} hours). You'll be asked to choose a time again.",
+    pickPausedAskOpenOne: "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" (1 hour). You'll be asked to choose a time again.",
     changed: "The update changed while you were looking. Here it is again.", running: "An update is already running.",
     failedAnswer: "That didn't work: {0}",
     loginPathMissing: "Your login shell cannot find AgEnD. On this computer, run {0}.",
@@ -100,6 +105,11 @@ register("updatecard", {
     nowBodyIdle: "AgEnD 會重新啟動幾分鐘，Agent 之後從原處繼續。", nowGo: "立即更新",
     pickTitle: "要在什麼時候更新？", pickTonight: "今晚", pickMorning: "明天早上", pickOther: "其他時間", pickDay: "日期", pickAt: "時間",
     pickHint: "到了那個時間，仍會等 Agent 閒置才開始。可排定在未來 7 天內。", pickGo: "排定", pickBad: "請選擇未來 7 天內的時間。",
+    pickPaused: "這個時間在「這些時段不更新」內，所以最快 {0} 才會開始更新。",
+    pickPausedAsk: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（{0} 小時）還長，要到 {1} 才結束。到時會再請你選擇時間。",
+    pickPausedAskOne: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（1 小時）還長，要到 {1} 才結束。到時會再請你選擇時間。",
+    pickPausedAskOpen: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（{0} 小時）還長，到時會再請你選擇時間。",
+    pickPausedAskOpenOne: "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（1 小時）還長，到時會再請你選擇時間。",
     changed: "這個更新剛剛有變動，以下是最新狀態。", running: "已經有一個更新在進行中。",
     failedAnswer: "沒有成功：{0}",
     loginPathMissing: "登入 shell 找不到 AgEnD。請在這台電腦執行 {0}。",
@@ -382,12 +392,54 @@ export function nextAt(hour, now = new Date()) {
 /** hh:00 tomorrow (never a morning that has already begun or passed). */
 export function tomorrowAt(hour, now = new Date()) { const d = new Date(now); d.setDate(d.getDate() + 1); d.setHours(hour, 0, 0, 0); return d.getTime(); }
 const WEEK = 7 * 24 * 60 * 60_000;
+/**
+ * M-4194 (Lumen #4880 note 2): when a picked time falls in a "Don't update during" window, when the update can really
+ * start. `plan` is the server's { pause, maxIdleWait, timeZone }: the windows are the updating machine's local time, read
+ * here in its zone, by update-settings.ts inUpdatePause's rules (`to` exclusive, 23:59 = end of day, a window past midnight
+ * also holds the early hours of a listed day, from === to is empty). null: not in a window, or nothing to go by (an older
+ * server, an unknown zone). { kind: "after", at }: the first minute out of every window, within the longest wait for idle.
+ * { kind: "ask", hours, ends }: the window outlasts that wait, so the card asks again (update-card.ts: the queue's wait runs
+ * out); `ends` is when the windows let go (Lumen #4889: so the person can pick right the first time), null when they never do
+ * within a week (every minute held).
+ */
+const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const hhmm = (v) => { const m = HHMM.exec(String(v)); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+/** A sentence with its time kept on one line (a phone wrapped 「12月7 / 日週一 07:00」 mid-date). */
+const atSlot = (text, when) => { const [before, after = ""] = String(text).split("\u0001"); return html`${before}<span class="uc-when">${when}</span>${after}`; };
+/** The ask-again line: with the window's end (kept on one line) when it has one, else the line without it. */
+const askLine = (held) => held.ends === null
+  ? (held.hours === 1 ? tc("pickPausedAskOpenOne") : tc("pickPausedAskOpen", held.hours))
+  : atSlot(held.hours === 1 ? tc("pickPausedAskOne", 1, "\u0001") : tc("pickPausedAsk", held.hours, "\u0001"), fmtTime(held.ends));
+export function pauseOutlook(at, plan) {
+  if (!plan || typeof plan.timeZone !== "string" || !plan.timeZone || !Array.isArray(plan.pause) || !plan.pause.length || !Number.isFinite(at)) return null;
+  const windows = plan.pause.map((w) => {
+    const from = hhmm(w && w.from), end = hhmm(w && w.to);
+    return from === null || end === null || from === end || !Array.isArray(w.days) ? null : { days: w.days, from, to: end === 23 * 60 + 59 ? 24 * 60 : end };
+  }).filter(Boolean);
+  const held = (day, min) => windows.some((w) => w.days.includes(day) && (w.from < w.to ? min >= w.from && min < w.to : min >= w.from || min < w.to));
+  const start = zoneWallClock(at, plan.timeZone);
+  if (!start || !held(start.day, start.min)) return null;
+  const hours = Number.isInteger(plan.maxIdleWait) && plan.maxIdleWait >= 1 && plan.maxIdleWait <= 168 ? plan.maxIdleWait : 24;
+  const base = at - (at % 60_000);
+  // Minutes are counted from `at` on the wall clock; a minute found free is read again in the zone (Fable #4889: a DST
+  // change inside the window moves the wall clock by an hour), and the walk goes on if that real minute is still held.
+  const free = (k) => {
+    const t = start.min + k;
+    if (held((start.day + Math.floor(t / 1440)) % 7, t % 1440)) return false;
+    const real = zoneWallClock(base + k * 60_000, plan.timeZone);
+    return !real || !held(real.day, real.min);
+  };
+  for (let k = 1; k < hours * 60; k++) if (free(k)) return { kind: "after", at: base + k * 60_000 };
+  for (let k = hours * 60; k <= 8 * 24 * 60; k++) if (free(k)) return { kind: "ask", hours, ends: base + k * 60_000 };
+  return { kind: "ask", hours, ends: null };
+}
 /** Pick a time: tonight, tomorrow morning, or another time in the next 7 days. Resolves to ms epoch or null.
  *  `note` and `title` replace the dialog's own hint and title (the Hub card's words: the Hub, its agents, its pause
  *  windows); left out, pickHint and pickTitle. */
-let pickResolve = null, pickNote = null, pickHead = null;
+let pickResolve = null, pickNote = null, pickHead = null, pickPlan = null;
 const own = (v) => (typeof v === "string" && v ? v : null);
-export function pickTimeDialog({ note = null, title = null } = {}) { return new Promise((resolve) => { pickResolve = resolve; pickNote = own(note); pickHead = own(title); pickSignal.forEach((f) => f()); }); }
+/** `plan`: the server's schedule plan (M-4194), for the line that says when a time inside a pause window really starts. */
+export function pickTimeDialog({ note = null, title = null, plan = null } = {}) { return new Promise((resolve) => { pickResolve = resolve; pickNote = own(note); pickHead = own(title); pickPlan = plan && typeof plan === "object" ? plan : null; pickSignal.forEach((f) => f()); }); }
 const pickSignal = new Set();
 export function PickTimeHost() {
   const [open, setOpen] = useState(false);
@@ -399,7 +451,8 @@ export function PickTimeHost() {
   const [opened, setOpened] = useState(0);
   const [note, setNote] = useState(null);
   const [head, setHead] = useState(null);
-  useEffect(() => { const f = () => { setChoice("tonight"); setDay(0); setTime("20:00"); setNote(pickNote); setHead(pickHead); setOpened(Date.now()); setOpen(true); }; pickSignal.add(f); return () => pickSignal.delete(f); }, []);
+  const [plan, setPlan] = useState(null);
+  useEffect(() => { const f = () => { setChoice("tonight"); setDay(0); setTime("20:00"); setNote(pickNote); setHead(pickHead); setPlan(pickPlan); setOpened(Date.now()); setOpen(true); }; pickSignal.add(f); return () => pickSignal.delete(f); }, []);
   if (!open) return null;
   const close = (v) => { setOpen(false); const r = pickResolve; pickResolve = null; if (r) r(v); };
   const base = new Date(opened || Date.now());
@@ -409,6 +462,7 @@ export function PickTimeHost() {
   const go = () => { const v = at(); if (!Number.isFinite(v) || v <= Date.now() || v > Date.now() + WEEK) { toast(tc("pickBad"), false); return; } close(v); };
   const radio = (id, label) => html`<label class="check uc-pick-row"><input type="radio" name="uc-pick" checked=${choice === id} onChange=${() => setChoice(id)} /><span>${label}</span></label>`;
   const days = Array.from({ length: 8 }, (_, i) => { const d = new Date(base); d.setDate(d.getDate() + i); return { i, label: fmtDay(d.getTime()) }; });
+  const held = pauseOutlook(at(), plan);
   return html`<${Dialog} title=${head ?? tc("pickTitle")} onClose=${() => close(null)}
     actions=${html`<button type="button" class="btn" onClick=${() => close(null)}>${tc("cancel")}</button><button type="button" class="btn btn-primary" onClick=${go}>${tc("pickGo")}</button>`}>
     <div class="uc-pick">
@@ -421,13 +475,15 @@ export function PickTimeHost() {
         <label class="uc-pick-field"><span>${tc("pickAt")}</span><select class="input uc-pick-time" value=${time} onChange=${(e) => setTime(e.currentTarget.value)}>
           ${dayTimes(15).map((x) => html`<option value=${x}>${x}</option>`)}</select></label>
       </div>` : null}
+      ${held ? html`<p class="uc-pick-paused" role="status">${held.kind === "after" ? atSlot(tc("pickPaused", "\u0001"), fmtTime(held.at)) : askLine(held)}</p>` : null}
       <p class="muted uc-pick-hint">${note ?? tc("pickHint")}</p>
     </div>
   </${Dialog}>`;
 }
 export async function pickTime(deps) {
   if (deps && typeof deps.asking === "function") deps.asking(true);
-  const at = await pickTimeDialog();
+  const info = deps && typeof deps.getInfo === "function" ? deps.getInfo() : null;
+  const at = await pickTimeDialog({ plan: info && info.schedule });
   if (deps && typeof deps.asking === "function") deps.asking(false, !!at);
   if (!at) return { ok: false };
   return answerCard({ action: "pick-time", at }, deps);

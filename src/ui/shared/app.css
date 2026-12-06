@@ -2454,6 +2454,9 @@ textarea.s-yaml { white-space: pre; overflow-x: auto; }
 .uc-pick-frame { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); }
 .uc-pick-field { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); color: var(--text-2); }
 .uc-pick-field .input { width: auto; min-width: 7em; }
+/* M-4194: a picked time inside a "Don't update during" window says when it really starts (a warn-toned note, not an error). */
+.uc-pick-paused { margin: 0; padding: var(--s-1) var(--s-2); font-size: var(--fs-sm); color: var(--text); background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: var(--r-sm); }
+.uc-pick-paused .uc-when { white-space: nowrap; }
 .uc-how { margin-top: 2px; font-size: var(--fs-md); }
 .uc-how summary { cursor: pointer; color: var(--accent); }
 .uc-how p { margin: var(--s-1) 0 0; color: var(--text); overflow-wrap: anywhere; }

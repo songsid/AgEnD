@@ -692,3 +692,111 @@ describe("M-4196: the To list ends with End of day (saved as 23:59, the #4884 en
     expect(saves()[0]!.body).toEqual({ pause: [{ days: [1, 2, 3, 4, 5], from: "09:00", to: "23:59" }] });
   });
 });
+
+describe("M-4194: Pick a time says when a time inside a \"Don't update during\" window really starts (Lumen #4880 note 2)", () => {
+  const ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const NIGHTS = [{ days: [0, 1, 2, 3, 4, 5, 6], from: "22:00", to: "06:00" }];
+
+  it("matches the updater's own inUpdatePause minute by minute (every rule: exclusive end, 23:59, past midnight, empty)", async () => {
+    const { inUpdatePause } = await import("../src/update-settings.js");
+    const windows = [
+      { days: [6], from: "00:00", to: "23:59" }, { days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00" }, { days: [5, 6], from: "22:00", to: "06:00" },
+      { days: [3], from: "12:00", to: "12:00" }, { days: [0], from: "23:30", to: "00:15" }, { days: [2], from: "bad", to: "10:00" },
+    ];
+    const start = new Date(2026, 11, 6, 0, 0).getTime();               // Sunday, local time (the zone the plan names)
+    let held = 0;
+    for (let k = 0; k < 7 * 24 * 60; k += 7) {
+      const at = start + k * 60_000;
+      const outlook = uc.pauseOutlook(at, { pause: windows, maxIdleWait: 168, timeZone: ZONE });
+      expect(outlook !== null, new Date(at).toString()).toBe(inUpdatePause(windows as any, new Date(at)));
+      if (outlook) {
+        held++;
+        expect(inUpdatePause(windows as any, new Date(outlook.at))).toBe(false);          // the start is out of every window…
+        expect(inUpdatePause(windows as any, new Date(outlook.at - 60_000))).toBe(true);  // …and the first such minute
+      }
+    }
+    expect(held).toBeGreaterThan(100);
+  });
+
+  it("reads the windows in the updating machine's zone, not the page's", () => {
+    const at = Date.UTC(2026, 11, 7, 15, 0);                                            // 23:00 in Taipei (UTC+8)
+    expect(uc.pauseOutlook(at, { pause: NIGHTS, maxIdleWait: 24, timeZone: "Asia/Taipei" })).toEqual({ kind: "after", at: Date.UTC(2026, 11, 7, 22, 0) });
+    expect(uc.pauseOutlook(at, { pause: NIGHTS, maxIdleWait: 24, timeZone: "Europe/London" })).toBeNull();   // 15:00 there
+  });
+
+  it("a DST change inside the window: the start is the real first free minute (Fable #4889)", () => {
+    // New York leaves DST on Sun 2026-11-01 at 02:00 EDT → 01:00 EST. A 00:00–02:00 window entered at 00:30 EDT (04:30 UTC)
+    // lets go at 02:00 EST (07:00 UTC), not at the first wall-clock count of 02:00 (06:00 UTC, which is 01:00 EST: still held).
+    const at = Date.UTC(2026, 10, 1, 4, 30);
+    expect(uc.pauseOutlook(at, { pause: [{ days: [0], from: "00:00", to: "02:00" }], maxIdleWait: 24, timeZone: "America/New_York" })).toEqual({ kind: "after", at: Date.UTC(2026, 10, 1, 7, 0) });
+  });
+
+  it("a window longer than the longest wait for idle asks again; nothing to go by says nothing", () => {
+    const at = Date.UTC(2026, 11, 7, 14, 0);                                            // 22:00 in Taipei: 8 hours of window
+    const ends = Date.UTC(2026, 11, 7, 22, 0);                                          // 06:00 in Taipei
+    expect(uc.pauseOutlook(at, { pause: NIGHTS, maxIdleWait: 6, timeZone: "Asia/Taipei" })).toEqual({ kind: "ask", hours: 6, ends });
+    expect(uc.pauseOutlook(at, { pause: NIGHTS, maxIdleWait: 8, timeZone: "Asia/Taipei" })).toEqual({ kind: "ask", hours: 8, ends });   // ends as the wait runs out
+    expect(uc.pauseOutlook(at, { pause: NIGHTS, maxIdleWait: 9, timeZone: "Asia/Taipei" })).toEqual({ kind: "after", at: Date.UTC(2026, 11, 7, 22, 0) });
+    expect(uc.pauseOutlook(at, { pause: [{ days: [0, 1, 2, 3, 4, 5, 6], from: "00:00", to: "23:59" }], maxIdleWait: 24, timeZone: "Asia/Taipei" })).toEqual({ kind: "ask", hours: 24, ends: null });   // never lets go
+    // A weekend-long window outlasting a 24 h wait ends on Monday 00:00 (Taipei): 2026-12-05 Sat 10:00 → 12-07 Mon 00:00.
+    expect(uc.pauseOutlook(Date.UTC(2026, 11, 5, 2, 0), { pause: [{ days: [6, 0], from: "00:00", to: "23:59" }], maxIdleWait: 24, timeZone: "Asia/Taipei" }))
+      .toEqual({ kind: "ask", hours: 24, ends: Date.UTC(2026, 11, 6, 16, 0) });
+    expect(uc.pauseOutlook(at, { pause: NIGHTS, maxIdleWait: 24, timeZone: null })).toBeNull();
+    expect(uc.pauseOutlook(at, { pause: NIGHTS, maxIdleWait: 24, timeZone: "Not/AZone" })).toBeNull();
+    expect(uc.pauseOutlook(at, { pause: [], maxIdleWait: 24, timeZone: "Asia/Taipei" })).toBeNull();
+    expect(uc.pauseOutlook(at, null)).toBeNull();
+  });
+
+  const pickWith = async (schedule: unknown) => {
+    answer = r => (r.url === "/ui/update" ? { body: ADMIN({ schedule }) } : undefined);
+    await mountShell();
+    await press(i18n.lang() === "zh-TW" ? "選個時間" : "Pick a time");
+  };
+  const paused = () => p.document.querySelector("dialog .uc-pick-paused")?.textContent ?? null;
+  const choose = async (i: number) => { const r = ([...p.document.querySelectorAll('dialog input[type="radio"]')] as any[])[i]; r.checked = true; r.dispatchEvent(new Event("change")); await settle(4); };
+
+  it.each([["en", /^That time is in a "Don't update during" window, so the update can start at .*06:00 at the earliest\.$/], ["zh-TW", /^這個時間在「這些時段不更新」內，所以最快 .*06:00 才會開始更新。$/]])
+  ("%s: Tonight 22:00 in a 22:00–06:00 window says it can start at 06:00 at the earliest; Tomorrow morning 08:00 says nothing", async (language, line) => {
+    try {
+      i18n.setLang(language, { store: false });
+      await pickWith({ pause: NIGHTS, maxIdleWait: 24, timeZone: ZONE });
+      expect(paused()).toMatch(line);
+      const when = p.document.querySelector("dialog .uc-pick-paused .uc-when")?.textContent ?? "";   // the time stays on one line
+      expect(when).toMatch(/06:00$/); expect(paused()).toContain(when);
+      await choose(1); expect(paused()).toBeNull();
+    } finally { i18n.setLang("en", { store: false }); }
+  });
+
+  it.each([
+    ["en", 6, /^That time is in a "Don't update during" window longer than the "Longest wait for idle" \(6 hours\)\. The window ends .*06:00\. You'll be asked to choose a time again\.$/],
+    ["zh-TW", 6, /^這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（6 小時）還長，要到 .*06:00 才結束。到時會再請你選擇時間。$/],
+    ["en", 1, /^That time is in a "Don't update during" window longer than the "Longest wait for idle" \(1 hour\)\. The window ends .*06:00\. You'll be asked to choose a time again\.$/],
+    ["zh-TW", 1, /^這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（1 小時）還長，要到 .*06:00 才結束。到時會再請你選擇時間。$/],
+  ])("%s: a window that outlasts a %i-hour wait says when it ends and that they'll be asked again (Lumen #4889)", async (language, wait, line) => {
+    try {
+      i18n.setLang(language, { store: false });
+      await pickWith({ pause: NIGHTS, maxIdleWait: wait, timeZone: ZONE });
+      expect(paused()).toMatch(line);
+      const when = p.document.querySelector("dialog .uc-pick-paused .uc-when")?.textContent ?? "";   // the end stays on one line
+      expect(when).toMatch(/06:00$/); expect(paused()).toContain(when);
+    } finally { i18n.setLang("en", { store: false }); }
+  });
+
+  it.each([
+    ["en", 6, "That time is in a \"Don't update during\" window longer than the \"Longest wait for idle\" (6 hours). You'll be asked to choose a time again."],
+    ["zh-TW", 1, "這個時間所在的「這些時段不更新」比「等 Agent 閒下來的上限」（1 小時）還長，到時會再請你選擇時間。"],
+  ])("%s: a window that never lets go (every minute held) leaves out the end", async (language, wait, line) => {
+    try {
+      i18n.setLang(language, { store: false });
+      await pickWith({ pause: [{ days: [0, 1, 2, 3, 4, 5, 6], from: "00:00", to: "23:59" }], maxIdleWait: wait, timeZone: ZONE });
+      expect(paused()).toBe(line);
+      expect(p.document.querySelector("dialog .uc-pick-paused .uc-when")).toBeNull();
+    } finally { i18n.setLang("en", { store: false }); }
+  });
+
+  it("an older server (no schedule) shows no such line", async () => {
+    await pickWith(undefined);
+    expect(p.document.querySelector("dialog .uc-pick-hint")).not.toBeNull();
+    expect(paused()).toBeNull();
+  });
+});
