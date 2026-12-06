@@ -24,7 +24,7 @@ register("hubRoleAssign", {
     wholeHubAdminOnly: "Only a Hub administrator can choose the whole Hub.",
     noTeamScope: "This role has no team permissions, so it applies to the whole Hub.", adminScope: "This role manages the Hub, so it applies to the whole Hub.",
     limitHint: "Leave it empty to use the role's default ({0}).", editNamed: "Change {0} in “{1}”",
-    noLoss: "No one loses anything they can do now.", nobodyChecked: "No one who could be checked loses anything they can do now.",
+    noLoss: "No one loses anything they can do now.", nobodyChecked: "Of the people who could be checked, no one loses anything they can do now.",
     changingRole: "You are changing {0} for {1}." },
   "zh-TW": { adminPeopleOnly: "管理員角色只能指派給人員，不能指派給 AD 群組。", rolePeopleOnly: "這個角色可以管理 Hub，只能指派給人員，不能指派給 AD 群組。",
     find: "搜尋人員和 AD 群組", findHint: "輸入姓名、帳號或群組名稱：至少 2 個英文字母，或 1 個中文字。",

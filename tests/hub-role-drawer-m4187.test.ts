@@ -1,7 +1,7 @@
 // M-4187 R4 (the M-3883 design §4): one add drawer. One search finds people and AD groups together; hits are ticked across
 // searches and listed below; Applies to is two radio rows; the foot says what is missing. The Review lists only what changes
-// and names a group by its name. Also the carries: a removal-only confirm says what it does, "No one who could be checked loses
-// anything they can do now." above an unverified fold, comma breaks in paths, and the Fleet limit as a real field.
+// and names a group by its name. Also the carries: a removal-only confirm says what it does, "Of the people who could be checked, no
+// one loses anything they can do now." above an unverified fold, comma breaks in paths, and the Fleet limit as a real field.
 import {readFileSync} from "node:fs";
 import {afterEach,beforeAll,expect,it,vi} from "vitest";
 import {page,h,settle,type AppPage} from "./helpers/app-harness.js";
@@ -147,15 +147,15 @@ it("a name the proposal shares with an existing group carries its path in the Re
 });
 // Prism (#4881): the server skips the comparison for people it could not check (review.ts), so the line speaks only for the
 // people it could check, never as a guarantee for everyone.
-it.each(["en","zh-TW"] as const)("Review: \"No one who could be checked loses anything they can do now.\" above a fold of people who could not be checked (%s)",async lang=>{
+it.each(["en","zh-TW"] as const)("Review: \"Of the people who could be checked, no one loses anything they can do now.\" above a fold of people who could not be checked (%s)",async lang=>{
  const {p}=await mount(lang,{client:{rolePreview:vi.fn(async()=>({ok:true,previewDigest:"d",impact:{losingActions:[],suspendedOnSave:[],held:[{personId:"corp/x",name:"Kim Park"}]}}))}}),l=L[lang],panel=await drawer(p,l.member);
  await search(panel,"Al");await tick(panel,"Alex Chen");await click(panel,l.review);
  const happens=[...panel.querySelectorAll("[data-role-review] > section")].at(-1)!;
- expect(text(happens.querySelector("[data-nobody-checked]"))).toBe(lang==="en"?"No one who could be checked loses anything they can do now.":"可以確認的人都不會失去目前能做的事。");
+ expect(text(happens.querySelector("[data-nobody-checked]"))).toBe(lang==="en"?"Of the people who could be checked, no one loses anything they can do now.":"可以確認的人都不會失去目前能做的事。");
  expect(text(happens)).not.toMatch(/Nobody else|Nobody loses|No one loses|其他人都不會|沒有人會失去/);
  const kids=[...happens.children] as any[],at=kids.findIndex(k=>k.hasAttribute("data-nobody-checked"));expect(kids[at+1].tagName).toBe("DETAILS");
 });
-it("a known loss keeps its own lines and no \"No one who could be checked\" line",async()=>{
+it("a known loss keeps its own lines and no \"Of the people who could be checked\" line",async()=>{
  const {p}=await mount("en",{client:{rolePreview:vi.fn(async()=>({ok:true,previewDigest:"d",impact:{losingActions:[{personId:"corp/y",name:"Lee",capabilities:["ask_agents"]}],suspendedOnSave:[],held:[{personId:"corp/x",name:"Kim Park"}]}}))}}),panel=await drawer(p,"Member");
  await search(panel,"Al");await tick(panel,"Alex Chen");await click(panel,"Review");expect(panel.querySelector("[data-nobody-checked]")).toBeNull();
 });
