@@ -56,6 +56,7 @@ import { mcpServerState } from "./mcp-liveness.js";
 import { clearPausedMarker, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
 import { writeBackgroundWorkEndedMarker } from "./background-work-ended.js";
 import { resolveTmuxLogicalSize, TmuxManager } from "./tmux-manager.js";
+import type { ClaudePromptObservation } from "./transcript-records.js";
 import { TranscriptMonitor } from "./transcript-monitor.js";
 import { FollowLog } from "./workspace-follow.js";
 import { createTranscriptSource, type TranscriptSource } from "./transcript-sources.js";
@@ -1771,6 +1772,14 @@ export class Daemon extends EventEmitter {
   /** Since when (monotonic) the `answeredByAgend` dialog now on screen has been withheld from the interaction state. */
   private agendAnswerGrace: { key: string; since: number } | null = null;
   private acceptedInstanceSnapshot: InstanceStateSnapshot | null = null;
+  private lastClaudeInput?: ClaudePromptObservation;
+  private pendingDialogNotice: {
+    text: string;
+    label: string;
+    dialog: string;
+    answeredAt: number;
+    current: () => boolean;
+  } | null = null;
   /** Generation/signature fence for safety dialogs while their screen is still visible. */
   private autoResolvedDialogKey: string | null = null;
   private autoResolvedDialogGeneration = 0;
@@ -2506,8 +2515,13 @@ export class Daemon extends EventEmitter {
   }
 
   /** #2822: a prompt reached Claude (recorded in its transcript). */
-  private noteClaudePrompt(): void {
+  private noteClaudePrompt(prompt?: ClaudePromptObservation): void {
     ++this.transcriptEventSeq;
+    if (prompt?.fromNewInput) this.lastClaudeInput = prompt;
+    const pending = this.pendingDialogNotice;
+    if (pending && prompt?.fromNewInput && (prompt.at === null || prompt.at >= pending.answeredAt)) {
+      this.pendingDialogNotice = null;
+    }
   }
 
   /**
@@ -4077,7 +4091,7 @@ export class Daemon extends EventEmitter {
       this.transcriptMonitor.on("api_error", (text: string, status: number | null, _at: number | null, errorKind: string | null) =>
         this.noteClaudeApiError(text, status, errorKind));
       this.transcriptMonitor.on("system_informational", (text: string, at: number | null) => this.noteClaudeInformational(text, at));
-      this.transcriptMonitor.on("user_prompt", () => this.noteClaudePrompt());
+      this.transcriptMonitor.on("user_prompt", (prompt?: ClaudePromptObservation) => this.noteClaudePrompt(prompt));
       this.transcriptMonitor.on("assistant_text", (text: string) => {
         this.noteClaudeOutput();
         this.logger.debug({ text: text.slice(0, 200) }, "Claude response");
@@ -5306,6 +5320,8 @@ export class Daemon extends EventEmitter {
           // (not queue) when the pane is busy: this poller runs every 5s, and the
           // dialog will still be on screen next tick.
           let resolved = false;
+          let answered = false;
+          let followUpFailure = "capture-failed";
           endScan();
           const dismissed = await this.paneWriteLock.tryRun(async () => {
             // Re-read under the lock: the first capture may have gone stale
@@ -5345,6 +5361,8 @@ export class Daemon extends EventEmitter {
               if (stale()) return;
               const keyScreen = this.nativePaneLifecycle ? await pollTmux.capturePane() : currentPane;
               if (stale() || !Daemon.dialogMatches(dialog, keyScreen)) return;
+              const answeredAt = Date.now();
+              const previousInput = this.lastClaudeInput;
               let sent = false;
               if (SPECIAL_KEYS.has(key)) {
                 sent = await (this.nativePaneLifecycle ? pollTmux.sendSpecialKey(key as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left", undefined, { kind: "dialog", screen: keyScreen }) : pollTmux.sendSpecialKey(key as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left"));
@@ -5357,6 +5375,15 @@ export class Daemon extends EventEmitter {
               // wait, so a freeze or a stale poll cannot leave it authorized, whatever the screen does next.
               if (sent && keyIndex === dialog.keys.length - 1) { try { dialog.onAnswered?.(); } catch { /* bookkeeping never breaks the poller */ } }
               if (stale()) return;
+              if (sent && keyIndex === dialog.keys.length - 1) {
+                answered = true;
+                const notice = dialog.postDismissNotice;
+                const input = this.lastClaudeInput;
+                if (notice?.retryAfterDismissal
+                  && (input === previousInput || (input?.at != null && input.at < answeredAt))) {
+                  this.pendingDialogNotice = { ...notice, dialog: dialog.description, answeredAt, current: () => !stale() };
+                }
+              }
               if (!sent) {
                 if (dialog.verifyAfterKeys && autoKey && !dialog.oncePerLaunch) {
                   this.autoResolvedDialogGeneration = 0;
@@ -5372,22 +5399,32 @@ export class Daemon extends EventEmitter {
               const afterKeysAt = Date.now();
               const afterKeysMono = performance.now();
               const afterKeysOrder = ++this.interactionCaptureSerial;
-              const afterKeysPane = await pollTmux.capturePane();
+              let afterKeysPane: string;
+              try { afterKeysPane = await pollTmux.capturePane(); } catch {
+                if (!stale()) this.unverifyInteraction(afterKeysMono, afterKeysOrder);
+                return;
+              }
               if (stale()) return;
               const dialogStillActive = dialog.inputBlocked
                 ? dialogs.some(candidate => candidate.inputBlocked && Daemon.dialogMatches(candidate, afterKeysPane))
                 : Daemon.dialogMatches(dialog, afterKeysPane);
               if (dialogStillActive) {
-                this.logger.warn({ dialog: dialog.description }, "Runtime dialog remained after its safety choice");
+                followUpFailure = "dialog-still-present";
                 return;
               }
               if (this.instanceStateLastOutputAt >= afterKeysAt && this.instanceStateLastOutputAt > 0) {
                 this.unverifyInteraction(afterKeysMono, afterKeysOrder);
+                followUpFailure = "capture-watermark";
                 return;
               }
+              followUpFailure = "observer-rejected";
               if (!this.observeInteractionPane(afterKeysPane, afterKeysAt, afterKeysMono, dialogs, afterKeysOrder)) return;
               this.updateInputBlockedState(afterKeysPane, dialogs);
-              if (dialog.postDismissNotice) {
+              followUpFailure = "paste-failed";
+              if (dialog.postDismissNotice?.retryAfterDismissal) {
+                await this.deliverPendingDialogNotice();
+                resolved = true; // The pending notice owns and logs its own delivery result.
+              } else if (dialog.postDismissNotice) {
                 resolved = await this.submitSystemPaste(dialog.postDismissNotice.text, dialog.postDismissNotice.label);
               } else {
                 resolved = true;
@@ -5412,8 +5449,8 @@ export class Daemon extends EventEmitter {
           if (!dismissed) {
             this.breakAnswerStreak(dialog);
             this.logger.info({ dialog: dialog.description }, "Dialog dismissal deferred — pane write in flight");
-          } else if (dialog.verifyAfterKeys && !resolved) {
-            this.logger.warn({ dialog: dialog.description }, "Safety dialog choice was sent but follow-up verification or notice submission failed");
+          } else if (dialog.verifyAfterKeys && answered && !resolved) {
+            this.logger.warn({ dialog: dialog.description, reason: followUpFailure }, "Safety dialog choice was sent but follow-up failed");
           }
           this.trackDialogParked(blockingSeen, pane);
           return; // Dialog handled (or deliberately deferred): skip error checks this cycle
@@ -5424,6 +5461,11 @@ export class Daemon extends EventEmitter {
         if (!answersBackedOff && this.dialogAnswers) { this.dialogAnswers = null; this.retireParkedNotice("answer"); }
         this.trackDialogParked(blockingSeen, pane);
         this.trackRemoteCard(blockingSeen, pane, captureMono);
+        if (!blockingSeen && this.pendingDialogNotice) {
+          endScan();
+          await this.paneWriteLock.tryRun(() => this.deliverPendingDialogNotice());
+          if (stale()) return;
+        }
         if (blockingSeen || dialogsOnly) return; // held dialog: skip error checks this cycle (a lightweight instance: always)
 
         this.evaluateErrorPatterns(pane, patterns, readyPattern, Date.now(), busyPattern);
@@ -5434,6 +5476,62 @@ export class Daemon extends EventEmitter {
         endScan();
       }
     }, 5_000); // Check every 5 seconds (runtime dialogs need fast response)
+  }
+
+  /** Called under the pane write lock. A possibly delivered paste spends the notice even if submission is uncertain. */
+  private async deliverPendingDialogNotice(): Promise<void> {
+    const notice = this.pendingDialogNotice;
+    if (!notice) return;
+    const retire = () => {
+      if (this.pendingDialogNotice === notice) this.pendingDialogNotice = null;
+    };
+    if (!notice.current()) { retire(); return; }
+    const current = () => this.pendingDialogNotice === notice && notice.current();
+    try {
+      if (await this.transcriptMonitor?.pollIncrement() === false) return;
+    } catch {
+      if (current()) this.logger.warn({ dialog: notice.dialog, reason: "transcript-read-failed" }, "Safety dialog notice follow-up failed");
+      return;
+    }
+    if (!current()) return;
+
+    const captureAt = Date.now();
+    const captureMono = performance.now();
+    const order = ++this.interactionCaptureSerial;
+    let reason = "capture-failed";
+    let mayHavePasted = false;
+    let submitted = false;
+    const fresh = () => {
+      if (!this.instanceStateLastOutputAt || this.instanceStateLastOutputAt < captureAt) return true;
+      reason = "capture-watermark";
+      return false;
+    };
+    const accept = (pane: string): boolean => {
+      if (!fresh()) return false;
+      const dialogs = this.runtimeDialogs();
+      if (dialogs.some(d => (d.blocksDelivery || d.inputBlocked || d.holdOnly) && Daemon.dialogMatches(d, pane))) {
+        reason = "dialog-still-present";
+        return false;
+      }
+      reason = "observer-rejected";
+      if (!this.observeInteractionPane(pane, captureAt, captureMono, dialogs, order)) return false;
+      const input = this.inputRegion(pane);
+      reason = "composer-unreadable";
+      if (!input) return false;
+      if (input.text.trim() || input.collapsedPastes || input.queued) { retire(); return false; }
+      reason = "paste-failed";
+      return true;
+    };
+    try {
+      submitted = await this.submitSystemPaste(notice.text, notice.label, { current, accept, beforePaste: fresh }, undefined, outcome => {
+        mayHavePasted = outcome === "possibly-sent";
+      });
+    } finally {
+      if (current() && !submitted) {
+        this.logger.warn({ dialog: notice.dialog, reason, mayHavePasted }, "Safety dialog notice follow-up failed");
+      }
+      if (submitted || mayHavePasted) retire();
+    }
   }
 
   /** Evaluate one pane snapshot. Kept synchronous so state-machine edges are unit-testable. */
@@ -8990,6 +9088,7 @@ export class Daemon extends EventEmitter {
   private freezeRuntimeMonitors(): void {
     this.cancelCapacityNudge("the instance was stopped, paused or respawned");
     this.runtimeMonitorsFrozen = true;
+    this.pendingDialogNotice = null;
     this.launchFenceEpoch++;
     this.hubContactAdmissions?.clear();
     this.requestContextAdmission?.changed();
@@ -11471,7 +11570,8 @@ export class Daemon extends EventEmitter {
    * to — fixed by the caller BEFORE its paste await, so a write that lands
    * while the CLI is replaced is never credited to the replacement.
    */
-  private rememberPaste(text: string, generation: number): void {
+  private rememberPaste(text: string, generation: number, supersedesDialogNotice = true): void {
+    if (supersedesDialogNotice && generation === this.spawnGeneration) this.pendingDialogNotice = null;
     this.recentPastes.push({ generation, text });
     if (this.recentPastes.length > RECENT_PASTES_KEPT) this.recentPastes.splice(0, this.recentPastes.length - RECENT_PASTES_KEPT);
   }
@@ -11912,9 +12012,10 @@ export class Daemon extends EventEmitter {
     stillCurrent?: () => boolean,
     durableAttempt?: DurableDeliveryAttempt,
     onInputHeld?: (why: EnterHeldReason) => void,
+    acceptsDraft?: (pane: string) => boolean,
   ): Promise<boolean> {
     if (!(await this.waitForInputTransientToClear(phase))) return false;
-    return this.sendDeliveryEnterAfterAvailability(phase, stillCurrent, durableAttempt, onInputHeld);
+    return this.sendDeliveryEnterAfterAvailability(phase, stillCurrent, durableAttempt, onInputHeld, acceptsDraft);
   }
 
   /**
@@ -11949,6 +12050,7 @@ export class Daemon extends EventEmitter {
     stillCurrent?: () => boolean,
     durableAttempt?: DurableDeliveryAttempt,
     onInputHeld?: (why: EnterHeldReason) => void,
+    acceptsDraft?: (pane: string) => boolean,
   ): Promise<boolean> {
     // A recovery Enter may have waited for a transient while cancel or spawn replaced the delivery: check here, and
     // again after every wait below, at the last point before the tmux write.
@@ -12028,7 +12130,7 @@ export class Daemon extends EventEmitter {
       // Enter (the caller keeps the delivery uncertain → Needs-you; the dialog scanner parks it for a person). Nothing
       // else is judged — an unknown or unreadable screen sends: #2958's composer proof (decision f57474aa) is NOT back.
       // Only a caller that can hold asks (onInputHeld); a native pane read its own screen above, every round.
-      if (!native && onInputHeld && !linuxDialogRead) {
+      if (!native && (onInputHeld || acceptsDraft) && !linuxDialogRead) {
         linuxDialogRead = true;
         let finalPane: string | null = null;
         try { finalPane = await tmux!.capturePane(); } catch { finalPane = null; }
@@ -12036,11 +12138,13 @@ export class Daemon extends EventEmitter {
         let dialog: string | undefined;
         try { dialog = finalPane === null ? undefined : (this.backend?.getRuntimeDialogs?.() ?? []).find(d => Daemon.dialogMatches(d, finalPane!))?.description; } catch { dialog = undefined; }
         if (dialog !== undefined) {
-          onInputHeld("dialog");
+          onInputHeld?.("dialog");
           this.logger.warn({ phase, dialog }, "A dialog is on the pane; the delivery's Enter is withheld (it would answer it)");
           return false;
         }
+        pane = finalPane ?? undefined;
       }
+      if (acceptsDraft && (pane === undefined || !acceptsDraft(pane))) return hold("check_failed");
       if (positiveRefusals && performance.now() >= positiveRetryDeadline) return hold("output_changed");
       // W1: persist the "Enter may have happened" boundary before tmux receives
       // the key. A crash after this commit is never auto-replayed without a
@@ -13364,7 +13468,7 @@ export class Daemon extends EventEmitter {
    * is asked again after every await that precedes a write, so a cancelled paste adds no further paste and no key
    * (the retries included). Without a guard it is exactly the old unconditional path.
    */
-  private async submitSystemPaste(text: string, label: string, guard?: { current: () => boolean; accept: (pane: string) => boolean }, admission?: () => void): Promise<boolean> {
+  private async submitSystemPaste(text: string, label: string, guard?: { current: () => boolean; accept: (pane: string) => boolean; beforePaste?: () => boolean }, admission?: () => void, pasteOutcome?: (outcome: "possibly-sent" | "not-sent") => void): Promise<boolean> {
     // Alpha (S-36, Prism #2989 P2): a NATIVE pane's system paste keeps the pane owner from before its first await
     // (#2958's fence, reverted on main for tmux panes) — a pane replaced while the paste awaits never takes its Enter.
     const native = !!this.nativePaneLifecycle;
@@ -13391,15 +13495,25 @@ export class Daemon extends EventEmitter {
     }
     if (current && !current()) return false;
     const pasteGeneration = this.spawnGeneration;
-    const pasted = current ? await this.tmux.pasteBuffer(text, { guard: current }) : await this.tmux.pasteBuffer(text);
+    const pastePane = this.tmux;
+    pasteOutcome?.("possibly-sent");
+    const pasted = current
+      ? await pastePane.pasteBuffer(text, { guard: () => current() && (guard?.beforePaste?.() ?? true) })
+      : await pastePane.pasteBuffer(text);
     if (!pasted) {
+      if (pastePane.lastInputWasNotSent?.()) pasteOutcome?.("not-sent");
       this.logger.warn({ label }, "System paste failed to reach the pane");
       return false;
     }
     if (current && !current()) return false;
-    this.rememberPaste(text, pasteGeneration);
+    this.rememberPaste(text, pasteGeneration, !pasteOutcome);
+    const acceptsDraft = pasteOutcome ? (pane: string) => {
+      const input = this.inputRegion(pane);
+      return !!input && !input.queued && !input.collapsedPastes
+        && input.text.replace(/\s+/g, "") === text.replace(/\s+/g, "");
+    } : undefined;
     await new Promise(r => setTimeout(r, NORMAL_ENTER_SETTLE_MS));
-    if (!(await this.sendDeliveryEnter(label, current))) return false;
+    if (!(await this.sendDeliveryEnter(label, current, undefined, undefined, acceptsDraft))) return false;
     this.commitPreInputQuotaHistory(baseline);
 
     let proof = await this.confirmSubmitted(signature, baseline);
@@ -13452,7 +13566,7 @@ export class Daemon extends EventEmitter {
         }
         // No further availability wait may invalidate this proof. The write
         // half retains the same stopping/admission fence immediately before IPC.
-        if (!(await this.sendDeliveryEnterAfterAvailability(retryPhase, current))) return false;
+        if (!(await this.sendDeliveryEnterAfterAvailability(retryPhase, current, undefined, undefined, acceptsDraft))) return false;
       } else {
         // Row-only backends retain their ordinary availability wait and retry.
         if (!(await this.sendDeliveryEnter(retryPhase, current))) return false;

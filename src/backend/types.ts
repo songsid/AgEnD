@@ -549,7 +549,7 @@ export interface RuntimeDialog {
    * Send the notice only after {@link verifyAfterKeys} observes this dialog
    * gone.  The text is code-owned and must never include command arguments.
    */
-  postDismissNotice?: { text: string; label: string };
+  postDismissNotice?: { text: string; label: string; retryAfterDismissal?: boolean };
   /**
    * A key used only for the daemon's generation fence.  Implementations must
    * return a stable, non-secret value; never include pane contents or tokens.

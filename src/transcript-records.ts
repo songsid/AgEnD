@@ -3,10 +3,12 @@ import type { TranscriptEvents } from "./transcript-sources.js";
 import type { TranscriptTurnEvent } from "./transcript-turns.js";
 import { claudeFollowRecords, type FollowObservation } from "./workspace-follow-records.js";
 import { isClaudeMainRecord, type ClaudeModelRecord } from "./claude-model-observation.js";
+export interface ClaudePromptObservation { at: number | null; fromNewInput: boolean }
+
 export type TranscriptRecordEvent =
   | ["tool_use", string, unknown] | ["tool_result", string, unknown]
   | ["assistant_text", string] | ["system_informational", string, number | null]
-  | ["api_error", string, number | null, number | null, string | null] | ["user_prompt"]
+  | ["api_error", string, number | null, number | null, string | null] | ["user_prompt", ClaudePromptObservation?]
   | ["codex_model_status", "unavailable" | "available", string | undefined]
   | ["claude_session_refused", string, number]
   | ["workspace_follow", FollowObservation]
@@ -131,7 +133,12 @@ export function claudeTranscriptRecord(entry: any, emit: (...event: TranscriptRe
     if (entry.type === "user" && entry.isMeta !== true && (typeof msg.content === "string"
       ? msg.content.trim() !== ""
       : Array.isArray(msg.content) && msg.content.length > 0 && msg.content.every((b: any) => b?.type === "text" || b?.type === "image"))) {
-      emit("user_prompt");
+      const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
+      emit("user_prompt", {
+        at: Number.isFinite(at) ? at : null,
+        fromNewInput: isClaudeMainRecord(entry)
+          && !(entry.origin?.kind === "task-notification" && entry.origin?.producer === "session-task"),
+      });
     }
     const contents = Array.isArray(msg.content) ? msg.content : [{ type: "text", text: msg.content }];
 
