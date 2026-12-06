@@ -433,7 +433,7 @@ describe("Prism #4896: the confirmed list and the receipt's own writes", () => {
     const { beginUpdateProgress, setOwnUpdateProgressStage, readUpdateProgress, clearUpdateMarker, isUpdateInProgress } = await import("../src/update-marker.js");
     const { webUpdateTarget } = await import("../src/web-update.js");
     const h = scratchHome(), A = Date.now() - 2_000, B = A + 1_000;
-    beginUpdateProgress(h, webUpdateTarget(A), A, { version: "2.4.0", of: "20261201T000000Z-0a0b0c0d" });
+    beginUpdateProgress(h, webUpdateTarget(A), A, { version: "2.4.0" });
     // A successor replaces the receipt between the failure's check and its write: simulate by failing after it landed.
     beginUpdateProgress(h, webUpdateTarget(B), B);
     const successor = readFileSync(path(h), "utf8");
@@ -441,7 +441,7 @@ describe("Prism #4896: the confirmed list and the receipt's own writes", () => {
     expect(readFileSync(path(h), "utf8")).toBe(successor);
     expect(readUpdateProgress(h)!.progress.stage).toBe("preparing");
     // The failure written for the first receipt (as if it raced in): stays under that receipt's name, never the successor's.
-    beginUpdateProgress(h, webUpdateTarget(A), A, { version: "2.4.0", of: "20261201T000000Z-0a0b0c0d" });
+    beginUpdateProgress(h, webUpdateTarget(A), A, { version: "2.4.0" });
     expect(setOwnUpdateProgressStage(h, A, "failed", { error: "x" })).toBe(true);
     beginUpdateProgress(h, webUpdateTarget(B), B);
     expect(readUpdateProgress(h)!.progress.stage).toBe("preparing");                 // the successor, as published
@@ -460,7 +460,7 @@ describe("Prism #4896: the confirmed list and the receipt's own writes", () => {
     const { beginUpdateProgress, setOwnUpdateProgressStage, readUpdateProgress } = await import("../src/update-marker.js");
     const h = scratchHome();
     const { webUpdateTarget } = await import("../src/web-update.js");
-    expect(beginUpdateProgress(h, webUpdateTarget(1_000), 1_000, { version: "2.4.0", of: "20261201T000000Z-0a0b0c0d" })).toBe(true);
+    expect(beginUpdateProgress(h, webUpdateTarget(1_000), 1_000, { version: "2.4.0" })).toBe(true);
     expect(readUpdateProgress(h)!.progress).toMatchObject({ stage: "preparing", version: "2.4.0", goBack: true });   // whole in one write
     const mine = readFileSync(path(h), "utf8");
     expect(setOwnUpdateProgressStage(h, 999, "failed", { error: "x" })).toBe(false);
@@ -473,7 +473,7 @@ describe("Prism #4896: the confirmed list and the receipt's own writes", () => {
   it("P2-2: the web Go back writes its receipt once (no stage write after it) and fails only its own", () => {
     const src = readFileSync(join(process.cwd(), "src", "fleet-manager.ts"), "utf8");
     const fn = src.slice(src.indexOf("private async startWebGoBack("), src.indexOf("private startWebGoBackOnce("));
-    expect(fn).toMatch(/persistUpdateProgress\(this\.dataDir, webUpdateTarget\(startedAt\), startedAt, \{ version: entry\.from, of: attemptId \}\)/);
+    expect(fn).toMatch(/persistUpdateProgress\(this\.dataDir, webUpdateTarget\(startedAt\), startedAt, \{ version: entry\.from \}\)/);
     expect(fn).not.toMatch(/setUpdateProgressStage\(|failUpdateProgress\(/);
     expect(fn).toMatch(/setOwnUpdateProgressStage\(this\.dataDir, startedAt, "failed"/);
   });

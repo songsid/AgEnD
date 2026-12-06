@@ -98,3 +98,31 @@ describe("S-329: Go back did not finish", () => {
     expect(line()?.textContent).toContain("Downloading and installing v2.5.2…");
   });
 });
+
+describe("S-329: Prism #4897 P2-2 — a fleet back on an older version that kept no record (a 2.4.3-beta.2 boot clears the receipt)", () => {
+  it("the reload line says went back, never 'updated', for admins and everyone else", async () => {
+    for (const admin of [true, false]) {
+      await p.unmount();
+      upd.updateStore.set({ info: null, loadedVersion: null, reloadDismissed: null });
+      await mount(view(admin, "2.4.3-beta.2", null), "2.4.3-beta.3");
+      const text = line()?.textContent ?? "";
+      expect(text, String(admin)).toContain("AgEnD went back to v2.4.3-beta.2.");
+      expect(text).toContain("Reload this tab to use v2.4.3-beta.2.");
+      expect(text).not.toMatch(/updated/i);
+      expect(buttons()).toEqual(["Reload", "Dismiss"]);
+    }
+  });
+
+  it("a newer fleet still says updated", async () => {
+    await mount(view(true, "2.4.3-beta.3", null), "2.4.3-beta.2");
+    expect(line()?.textContent).toContain("updated");
+    expect(line()?.textContent).not.toContain("went back");
+  });
+
+  it("isOlderVersion orders releases and prereleases as semver does", () => {
+    const older: [string, string][] = [["2.4.3-beta.2", "2.4.3-beta.3"], ["2.4.3-beta.9", "2.4.3-beta.10"], ["2.4.3-beta.3", "2.4.3"], ["2.4.2", "2.4.3-beta.1"],
+      ["2.3.9", "2.4.0"], ["1.9.9", "2.0.0"], ["2.4.3-alpha.1", "2.4.3-beta.1"], ["2.4.3-beta", "2.4.3-beta.1"], ["2.4.3-1", "2.4.3-beta"]];
+    for (const [a, b] of older) { expect(upd.isOlderVersion(a, b), `${a} < ${b}`).toBe(true); expect(upd.isOlderVersion(b, a), `${b} !< ${a}`).toBe(false); }
+    for (const [a, b] of [["2.4.3", "2.4.3"], ["2.4.3-beta.2", "2.4.3-beta.2"], ["", "2.4.3"], ["x", "2.4.3"], ["2.4.3", null]]) expect(upd.isOlderVersion(a, b), `${a} ${b}`).toBe(false);
+  });
+});

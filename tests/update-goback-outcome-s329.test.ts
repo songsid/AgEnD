@@ -1,17 +1,17 @@
 /**
- * S-329: what a web Go back came to after the restart — the boot keeps which attempt, the journal says how (went back,
- * rolled back, or no outcome); needs a person has no line (the start refusal names the command); a refusal before the
+ * S-329: what a web Go back came to after the restart — its updater records which attempt, the journal says how (went
+ * back, rolled back, or the fallback); needs a person has no line (the start refusal names the command); a refusal before the
  * restore never says "try the update again".
  */
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { forgetGoBackResult, goBackResultOf, keepGoBackResult, readGoBackResultRecord, GO_BACK_RESULT_FILE } from "../src/update-goback-outcome.js";
 import { attemptDir, finish, fleetStartGate, openAttempt, readCurrent } from "../src/update-journal.js";
-import { beginUpdateProgress, clearUpdateMarker, markUpdateInProgress } from "../src/update-marker.js";
-import { classify, WRITER_INVENTORY } from "../src/update-snapshot-scope.js";
+import { beginUpdateProgress, clearUpdateMarker, createWriterBoundMarker, markUpdateInProgress } from "../src/update-marker.js";
+import { classify, rollbackEligible, WRITER_INVENTORY } from "../src/update-snapshot-scope.js";
 import { updateLogPath, watchUpdateLaunch } from "../src/update-launch.js";
 import { webUpdateTarget } from "../src/web-update.js";
 
@@ -29,62 +29,85 @@ function goBackAttempt(h: string, id: string, createdAt: string, stage: "committ
     updater: { pid: 4242, start: { processStart: "1" } }, from: art("2.5.1"), to: art("2.5.0"), stage,
     history: [{ stage: "opened", at: createdAt }, { stage, at: createdAt }], ...(terminal ? { outcome: { kind: stage, at: createdAt } } : {}), ...over }));
 }
-const RECORD = { startedAt: STARTED, goBackOf: OF, version: "2.5.0" };
+const WEB = "20261202T100005Z-1a2b3c4d";
+const RECORD = { startedAt: STARTED, goBackOf: OF, attemptId: WEB, version: "2.5.0" };
 
-describe("S-329: the outcome, from the journal", () => {
+describe("S-329: the outcome of exactly the recorded attempt", () => {
   it("committed is went back (the version it returned to and the one it left); rolled back and abandoned are rolled back", () => {
     for (const [stage, outcome] of [["committed", "went-back"], ["rolled-back", "rolled-back"], ["abandoned", "rolled-back"]] as const) {
       const h = home();
-      goBackAttempt(h, "20261202T100005Z-1a2b3c4d", "2026-12-02T10:00:05Z", stage);
+      goBackAttempt(h, WEB, "2026-12-02T10:00:05Z", stage);
       expect(goBackResultOf(h, RECORD), stage).toEqual({ startedAt: STARTED, outcome, version: "2.5.0", installed: "2.5.1" });
     }
   });
 
-  it("needs a person and a still-open attempt have no line; no attempt of this receipt is the fallback", () => {
-    const manual = home(); goBackAttempt(manual, "20261202T100005Z-1a2b3c4d", "2026-12-02T10:00:05Z", "manual-recovery");
-    expect(goBackResultOf(manual, RECORD)).toBeNull();
-    const open = home(); goBackAttempt(open, "20261202T100005Z-1a2b3c4d", "2026-12-02T10:00:05Z", "installing");
+  it("not opened yet, still open, or needing a person: no line; there but unreadable, or another update's: the fallback", () => {
+    expect(goBackResultOf(home(), RECORD)).toBeNull();
+    const open = home(); goBackAttempt(open, WEB, "2026-12-02T10:00:05Z", "installing");
     expect(goBackResultOf(open, RECORD)).toBeNull();
-    const none = home();
-    expect(goBackResultOf(none, RECORD)).toEqual({ startedAt: STARTED, outcome: "unknown", version: "2.5.0", installed: null });
+    const manual = home(); goBackAttempt(manual, WEB, "2026-12-02T10:00:05Z", "manual-recovery");
+    expect(goBackResultOf(manual, RECORD)).toBeNull();
+    const torn = home(); mkdirSync(attemptDir(torn, WEB), { recursive: true }); writeFileSync(join(attemptDir(torn, WEB), "attempt.json"), "{not json");
+    expect(goBackResultOf(torn, RECORD)).toEqual({ startedAt: STARTED, outcome: "unknown", version: "2.5.0", installed: null });
+    const other = home(); goBackAttempt(other, WEB, "2026-12-02T10:00:05Z", "committed", { goBackOf: "20261130T100000Z-ffffffff" });
+    expect(goBackResultOf(other, RECORD)?.outcome).toBe("unknown");
   });
 
-  it("only this receipt's attempt: an earlier Go back of the same update, another update's, and an unreadable record don't count", () => {
+  it("Prism #4897 P2-1: two Go backs of the same update, only the first the web's: the page reads the first, whatever came after", () => {
     const h = home();
-    goBackAttempt(h, "20261202T095900Z-00000001", "2026-12-02T09:59:00Z", "committed");                          // before this receipt
-    goBackAttempt(h, "20261202T100003Z-00000002", "2026-12-02T10:00:03Z", "committed", { goBackOf: "20261130T100000Z-ffffffff" });
-    mkdirSync(attemptDir(h, "20261202T100004Z-00000003"), { recursive: true });
-    writeFileSync(join(attemptDir(h, "20261202T100004Z-00000003"), "attempt.json"), "{not json");
-    expect(goBackResultOf(h, RECORD)?.outcome).toBe("unknown");
-    goBackAttempt(h, "20261202T100006Z-00000004", "2026-12-02T10:00:06Z", "rolled-back");
-    goBackAttempt(h, "20261202T100009Z-00000005", "2026-12-02T10:00:09Z", "committed");                          // the newest wins
-    expect(goBackResultOf(h, RECORD)?.outcome).toBe("went-back");
+    goBackAttempt(h, WEB, "2026-12-02T10:00:05Z", "rolled-back");                               // the web's: rolled back
+    goBackAttempt(h, "20261202T101500Z-0000aaaa", "2026-12-02T10:15:00Z", "committed");          // then a terminal retry went back
+    expect(goBackResultOf(h, RECORD)).toEqual({ startedAt: STARTED, outcome: "rolled-back", version: "2.5.0", installed: "2.5.1" });
   });
 });
 
-describe("S-329: the record the boot keeps", () => {
-  it("round-trips, 0600; malformed is nothing; a new update or Go back forgets it", () => {
+describe("S-329: the record the updater keeps", () => {
+  it("round-trips, 0600; malformed, oversized or not a regular file is nothing; a new update or Go back forgets it", () => {
     const h = home();
     expect(readGoBackResultRecord(h)).toBeNull();
     expect(keepGoBackResult(h, RECORD)).toBe(true);
     expect(readGoBackResultRecord(h)).toEqual(RECORD);
-    expect(readFileSync(join(h, GO_BACK_RESULT_FILE)).length).toBeGreaterThan(0);
     if (process.platform !== "win32") expect((statSync(join(h, GO_BACK_RESULT_FILE)).mode & 0o777)).toBe(0o600);
-    expect(keepGoBackResult(h, { ...RECORD, goBackOf: "../x" })).toBe(false);
+    for (const bad of [{ goBackOf: "../x" }, { attemptId: "x" }, { version: "2.5.0 <b>" }, { version: "9".repeat(65) }, { startedAt: 0 }]) expect(keepGoBackResult(h, { ...RECORD, ...bad } as never), JSON.stringify(bad)).toBe(false);
     writeFileSync(join(h, GO_BACK_RESULT_FILE), JSON.stringify({ ...RECORD, startedAt: "soon" }));
     expect(readGoBackResultRecord(h)).toBeNull();
+    writeFileSync(join(h, GO_BACK_RESULT_FILE), JSON.stringify({ ...RECORD, pad: "x".repeat(5000) }));
+    expect(readGoBackResultRecord(h)).toBeNull();                                                  // over 4 KiB
+    if (process.platform !== "win32") {
+      rmSync(join(h, GO_BACK_RESULT_FILE)); writeFileSync(join(h, "elsewhere.json"), JSON.stringify(RECORD));
+      symlinkSync(join(h, "elsewhere.json"), join(h, GO_BACK_RESULT_FILE));
+      expect(readGoBackResultRecord(h)).toBeNull();                                                // a link is never followed
+      rmSync(join(h, GO_BACK_RESULT_FILE));
+    }
     keepGoBackResult(h, RECORD);
-    beginUpdateProgress(h, webUpdateTarget(STARTED + 1), STARTED + 1);
+    beginUpdateProgress(h, webUpdateTarget(STARTED + 1), STARTED + 1);                              // the fleet starts a new one
     expect(existsSync(join(h, GO_BACK_RESULT_FILE))).toBe(false);
     clearUpdateMarker(h); keepGoBackResult(h, RECORD);
-    markUpdateInProgress(h, STARTED + 2);                                        // a terminal `agend update` of its own
+    markUpdateInProgress(h, STARTED + 2);                                                          // a terminal `agend update`
     expect(existsSync(join(h, GO_BACK_RESULT_FILE))).toBe(false);
-    forgetGoBackResult(h);                                                       // absent is fine
+    clearUpdateMarker(h); keepGoBackResult(h, RECORD);
+    expect(createWriterBoundMarker(h, STARTED + 3, process.pid)).toBe("created");                   // a terminal transaction's own record
+    expect(existsSync(join(h, GO_BACK_RESULT_FILE))).toBe(false);
+    clearUpdateMarker(h); keepGoBackResult(h, RECORD);
+    clearUpdateMarker(h);                                                                          // a boot settling the receipt keeps it
+    expect(readGoBackResultRecord(h)).toEqual(RECORD);
+    forgetGoBackResult(h); forgetGoBackResult(h);                                                  // absent is fine
   });
 
   it("is journal state outside the snapshot, and its writer is in the inventory", () => {
     expect(classify(GO_BACK_RESULT_FILE)).toMatchObject({ included: false, kind: "journal" });
-    expect(WRITER_INVENTORY.some(w => w.path === GO_BACK_RESULT_FILE && w.phase === "post-commit")).toBe(true);
+    expect(WRITER_INVENTORY.some(w => w.path === GO_BACK_RESULT_FILE && w.phase === "pre-commit")).toBe(true);
+    expect(rollbackEligible()).toEqual({ ok: true });
+  });
+
+  it("the updater writes it for a web Go back, under the locks before the attempt opens, and a terminal one forgets it (source pin)", () => {
+    const src = readFileSync(join(process.cwd(), "src", "update-phase2.ts"), "utf8");
+    const fn = src.slice(src.indexOf("export function runGoBackUpdate("), src.indexOf("/** What `agend update --go-back` prints"));
+    const claim = fn.indexOf("x.claimProgress?.()"), keep = fn.indexOf("keepGoBackResult(i.home, { startedAt: i.webReceipt, goBackOf: i.committedId, attemptId: id, version: entry.from })"),
+      forget = fn.indexOf("else forgetGoBackResult(i.home);"), run = fn.indexOf("runGoBack(i.home, i.committedId");
+    expect([claim > 0, keep > claim, forget > keep, run > forget]).toEqual([true, true, true, true]);
+    const cli = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");
+    expect(cli).toMatch(/\.\.\.\(launch \? \{ webReceipt: launch\.receipt \} : \{\}\)/);
   });
 });
 

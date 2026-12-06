@@ -304,6 +304,25 @@ function usePhoneWidth() {
   }, []);
   return on;
 }
+/** Is version `a` older than `b`? x.y.z numerically, then a prerelease before its release, then the prerelease's parts. */
+export function isOlderVersion(a, b) {
+  const parse = (v) => { const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/.exec(String(v || "")); return m ? { n: [+m[1], +m[2], +m[3]], pre: m[4] ? m[4].split(".") : [] } : null; };
+  const x = parse(a), y = parse(b);
+  if (!x || !y) return false;
+  for (let i = 0; i < 3; i++) if (x.n[i] !== y.n[i]) return x.n[i] < y.n[i];
+  if (!x.pre.length || !y.pre.length) return x.pre.length > 0 && y.pre.length === 0;
+  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i++) {
+    const p = x.pre[i], q = y.pre[i];
+    if (p === undefined) return true;
+    if (q === undefined) return false;
+    if (p === q) continue;
+    const pn = /^\d+$/.test(p), qn = /^\d+$/.test(q);
+    if (pn && qn) return +p < +q;
+    if (pn !== qn) return pn;
+    return p < q;
+  }
+  return false;
+}
 export function UpdateLine() {
   usePolling();
   const s = useStore(updateStore);
@@ -333,7 +352,10 @@ export function UpdateLine() {
       <button type="button" class="btn btn-sm" onClick=${openLog}>${t("update.fullLog")}</button>
       <${Dismiss} onClick=${dismissGoBack} /></${Line}>`;
   } else if (s.loadedVersion && info.current !== s.loadedVersion && s.reloadDismissed !== info.current) {
-    line = html`<${Line} tone="ok" icon="check" title=${t("update.updated", info.current)} sub=${[t("update.reloadSub")]}>
+    // Prism #4897 P2-2: a fleet now on an OLDER version than this tab loaded went back (a Go back to a version without
+    // S-329 says nothing of it): never "updated".
+    const back = isOlderVersion(info.current, s.loadedVersion);
+    line = html`<${Line} tone="ok" icon="check" title=${t(back ? "update.wentBack" : "update.updated", info.current)} sub=${[back ? t("update.wentBackReload", info.current) : t("update.reloadSub")]}>
       <button type="button" class="btn btn-sm btn-primary" onClick=${() => location.reload()}>${t("update.reload")}</button>
       <${Dismiss} onClick=${() => updateStore.set({ reloadDismissed: info.current })} /></${Line}>`;
   } else if (!info.admin) {

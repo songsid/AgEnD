@@ -68,8 +68,6 @@ export interface UpdateProgressState {
   cleanup?: "pending" | "done";
   /** S-327: this record is a Go back's (`version` is the one it returns to), not an update's. */
   goBack?: true;
-  /** S-329: the committed update this Go back returns from (its journal attempt's `goBackOf`): how the boot finds its outcome. */
-  goBackOf?: string;
 }
 
 /** Which update receipt a cleanup outcome belongs to (owner fence, #1660). */
@@ -217,13 +215,13 @@ function writeMarker(dataDir: string, marker: UpdateMarker): boolean {
 }
 
 /** Persist the channel message that `/update` will edit across process restart. False: it could not be written. */
-export function beginUpdateProgress(dataDir: string, target: UpdateProgressTarget, now = Date.now(), goBack?: { version: string; of: string }): boolean {
+export function beginUpdateProgress(dataDir: string, target: UpdateProgressTarget, now = Date.now(), goBack?: { version: string }): boolean {
   forgetGoBackResult(dataDir);   // S-329: a new update or Go back makes the last Go back's line stale
   return writeMarker(dataDir, {
     startedAt: now,
     pid: process.pid,
     // Prism #4896 P2-2: a Go back's receipt is whole in its one write (no second write that could land on a successor).
-    progress: { operation: "update", stage: "preparing", target, ...(goBack ? { version: goBack.version, goBack: true as const, goBackOf: goBack.of } : {}) },
+    progress: { operation: "update", stage: "preparing", target, ...(goBack ? { version: goBack.version, goBack: true as const } : {}) },
   });
 }
 
@@ -316,6 +314,7 @@ export function markUpdateInProgress(dataDir: string, now = Date.now(), pid = pr
 export function createWriterBoundMarker(dataDir: string, now: number, pid: number): "created" | "exists" | "failed" {
   try {
     writeFileSync(markerPath(dataDir), JSON.stringify({ startedAt: now, pid, writerBound: true }), { flag: "wx", mode: 0o600 });
+    forgetGoBackResult(dataDir);   // S-329: a terminal update or Go back of its own makes the last web Go back's line stale
     return "created";
   } catch (err) {
     return (err as NodeJS.ErrnoException)?.code === "EEXIST" ? "exists" : "failed";
