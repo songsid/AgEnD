@@ -10,7 +10,7 @@ register("hubRoom", {
     deleteMessage: "Delete message", deleteQuestion: "Delete question and answer",
     deleteConfirm: "Its text and files will be removed from the Hub. This can’t be undone. Copies that agents or notifications already received stay with them.",
     removeMessage: "Remove message", deleteAnswer: "Delete answer", managerRemoved: "A room manager removed this message.",
-    ownerDeletedAnswer: "{0}’s answer was deleted by its owner.", ownerDeletedPost: "{0}’s message was deleted by its owner.",
+    ownerDeletedAnswer: "The owner of {0} deleted this answer.", ownerDeletedPost: "The owner of {0} deleted this message.",
     agentMessages: "Messages from your agents", agentMessagesLead: "Manage answers and messages your agents sent in the Hub.",
     agentRoomAnswer: "Answer in a room", agentRoomPost: "Message in a room", agentAnswerTo: "Answer to {0}", agentPostTo: "Message to {0}", agentRecipient: "Hub member", unknownAgent: "Agent", agentOlder: "Older messages", agentNewest: "Newest messages",
     deleteFailed: "Couldn’t delete the message.", deletedBy: "{0} deleted this message.", deletedQuestionAndAnswer: "{0} deleted a question and its answer.", deletedQuote: "Deleted message", deletedSummary: "Message deleted",

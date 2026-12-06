@@ -1414,7 +1414,7 @@ function OwnerAgentMessages({ client }) {
       const label = hroom(row.kind.endsWith("answer") ? "deleteAnswer" : "deleteMessage");
       return html`<div class="s-row hub-row" key=${row.id}><span class="hub-row-text"><strong>${row.agent || hroom("unknownAgent")}</strong>
         <small class="note">${row.kind.startsWith("room-") ? hroom(row.kind === "room-answer" ? "agentRoomAnswer" : "agentRoomPost")
-          : hroom(row.kind === "answer" ? "agentAnswerTo" : "agentPostTo", row.recipient || hroom("agentRecipient"))} · ${when(row.at)}</small></span>
+          : hroom(row.kind === "answer" ? "agentAnswerTo" : "agentPostTo", row.recipient || hroom("agentRecipient"))} · <span class="hub-nowrap">${when(row.at)}</span></small></span>
         <${Menu} cls="agent-menu" fit=${true} topLayer=${true} label=${label} items=${[{ key: "delete", label, icon: "trash", danger: true, disabled: busy, onSelect: () => erase(row) }]} /></div>`;
     })}</div>
     ${cursor.current || page?.next ? html`<div class="field-row">
