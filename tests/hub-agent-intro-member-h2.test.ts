@@ -22,6 +22,15 @@ it("shortens an English default at a word boundary", () => {
   expect(defaultAgentIntro(first + " lists for the whole team.")).toBe(first + "…");
   expect(defaultAgentIntro("x".repeat(60))).toBe("x".repeat(49) + "…");
 });
+it("keeps useful text when the last whole word ends too early", () => {
+  expect(defaultAgentIntro("a " + "x".repeat(60))).toBe("a " + "x".repeat(47) + "…");
+  expect(defaultAgentIntro("Runs nightly_backup_and_restore_verification_for_all_production_databases"))
+    .toBe("Runs nightly_backup_and_restore_verification_for_…");
+});
+it("cuts a Chinese sentence at the grapheme even inside an ICU word", () => {
+  const first = "我也會整理會議記錄、安排每週行程，並協助團隊追蹤待辦事項與各項工作進度。也能彙整大家的提案，提醒即";
+  expect(defaultAgentIntro(first + "將到期的任務。")).toBe(first + "…");
+});
 it("leaves a short first line and an exact-limit line intact", () => {
   expect(defaultAgentIntro("  Notes   and plans.\nPrivate instructions.")).toBe("Notes and plans.");
   expect(defaultAgentIntro("界".repeat(50))).toBe("界".repeat(50));

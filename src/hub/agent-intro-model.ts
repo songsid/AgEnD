@@ -20,7 +20,11 @@ export function defaultAgentIntro(description:string):string {
  if (graphemes.length <= defaultIntroLimit) return text;
  const cutoff = graphemes[defaultIntroLimit - 1]!.index;
  const word = introWords.segment(text).containing(cutoff);
- // CJK and a single overlong word use the grapheme boundary. Reserve one slot for the ellipsis.
- const end = word?.isWordLike && word.index > 0 && word.index < cutoff && !cjk.test(word.segment) ? word.index : cutoff;
- return text.slice(0, end).trimEnd() + "…";
+ // Keep complete words only if they preserve at least half the limit. CJK uses the grapheme boundary.
+ const minimum = graphemes[Math.ceil(defaultIntroLimit / 2)]!.index;
+ if (word?.isWordLike && word.index >= minimum && word.index < cutoff && !cjk.test(word.segment)) {
+   const wholeWords = text.slice(0, word.index).trimEnd();
+   if (wholeWords.length >= minimum) return wholeWords + "…";
+ }
+ return text.slice(0, cutoff).trimEnd() + "…";
 }
