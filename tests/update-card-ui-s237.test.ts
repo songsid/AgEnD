@@ -280,14 +280,18 @@ describe("M-3770 1.4: the leader's copy pass", () => {
     await mountShell();
     await press("Pick a time");
     const hint = () => p.document.querySelector("dialog .uc-pick-hint")?.textContent;
+    const title = () => p.document.querySelector("dialog .dlg-title")?.textContent;
     expect(hint()).toBe("It still waits until your agents are idle at that time. Within the next 7 days.");
+    expect(title()).toBe("When should AgEnD update?");
     (p.document.querySelector("dialog .btn:not(.btn-primary)") as any).click(); await settle(4);
-    const asked = uc.pickTimeDialog({ note: "The Hub's own words." }); await settle(4);
+    const asked = uc.pickTimeDialog({ note: "The Hub's own words.", title: "The Hub's own title?" }); await settle(4);
     expect(hint()).toBe("The Hub's own words.");
+    expect(title()).toBe("The Hub's own title?");
     (p.document.querySelector("dialog .btn:not(.btn-primary)") as any).click(); await settle(4);
     expect(await asked).toBeNull();
     void uc.pickTimeDialog(); await settle(4);
     expect(hint()).toBe("It still waits until your agents are idle at that time. Within the next 7 days.");
+    expect(title()).toBe("When should AgEnD update?");
     (p.document.querySelector("dialog .btn:not(.btn-primary)") as any).click(); await settle(4);
   });
   it("Tomorrow morning is always tomorrow's 08:00, never a morning that has begun", () => {

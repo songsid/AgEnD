@@ -245,11 +245,12 @@ it.each([
 });
 
 it.each([
-  ["en", "Pick a time", "The Hub updates at that time once the agents on its computer are idle. Choose a time within the next 7 days. If that time is in a \"Don't update during\" window, it waits until the window ends."],
-  ["zh-TW", "選擇時間", "Hub 會在那個時間、等這台電腦上的 Agent 都閒置後更新。請選擇 7 天內的時間。如果那個時間在「這些時段不更新」內，會等時段結束再更新。"],
-])("%s: Pick a time on the Hub says the Hub's own words, its pause windows included (M-3887 follow-up, Lumen #4867 note 3)", async (language, label, note) => {
+  ["en", "Pick a time", "When should the Hub update?", "The Hub updates at that time once the agents on its computer are idle. Choose a time within the next 7 days. If that time is in a \"Don't update during\" window, it waits for the window to end, for up to the Hub computer's \"Longest wait for idle\" (24 hours unless changed). After that, it asks again."],
+  ["zh-TW", "選擇時間", "Hub 要什麼時候更新？", "Hub 會在那個時間、等這台電腦上的 Agent 都閒置後更新。請選擇 7 天內的時間。如果那個時間在「這些時段不更新」內，會等時段結束，但最多等到 Hub 這台電腦設定的「等 Agent 閒下來的上限」（預設 24 小時），之後會再詢問。"],
+])("%s: Pick a time on the Hub says the Hub's own words, its pause windows included (M-3887 follow-up, Lumen #4867 note 3)", async (language, label, title, note) => {
   const { p } = await mount(language);
   await press(p, label);
   const hint = p.root.querySelector(".uc-pick-hint") ?? p.document.querySelector(".uc-pick-hint");
   expect(hint?.textContent).toBe(note);
+  expect((p.root.querySelector("dialog .dlg-title") ?? p.document.querySelector("dialog .dlg-title"))?.textContent).toBe(title);
 });

@@ -383,9 +383,11 @@ export function nextAt(hour, now = new Date()) {
 export function tomorrowAt(hour, now = new Date()) { const d = new Date(now); d.setDate(d.getDate() + 1); d.setHours(hour, 0, 0, 0); return d.getTime(); }
 const WEEK = 7 * 24 * 60 * 60_000;
 /** Pick a time: tonight, tomorrow morning, or another time in the next 7 days. Resolves to ms epoch or null.
- *  `note` replaces the dialog's own hint (the Hub card's words: its agents, its pause windows); left out, pickHint. */
-let pickResolve = null, pickNote = null;
-export function pickTimeDialog({ note = null } = {}) { return new Promise((resolve) => { pickResolve = resolve; pickNote = typeof note === "string" && note ? note : null; pickSignal.forEach((f) => f()); }); }
+ *  `note` and `title` replace the dialog's own hint and title (the Hub card's words: the Hub, its agents, its pause
+ *  windows); left out, pickHint and pickTitle. */
+let pickResolve = null, pickNote = null, pickHead = null;
+const own = (v) => (typeof v === "string" && v ? v : null);
+export function pickTimeDialog({ note = null, title = null } = {}) { return new Promise((resolve) => { pickResolve = resolve; pickNote = own(note); pickHead = own(title); pickSignal.forEach((f) => f()); }); }
 const pickSignal = new Set();
 export function PickTimeHost() {
   const [open, setOpen] = useState(false);
@@ -396,7 +398,8 @@ export function PickTimeHost() {
   // when the clock passes a cutoff (Tonight's 30 minutes, midnight) with the dialog open; one now past is refused (pickBad).
   const [opened, setOpened] = useState(0);
   const [note, setNote] = useState(null);
-  useEffect(() => { const f = () => { setChoice("tonight"); setDay(0); setTime("20:00"); setNote(pickNote); setOpened(Date.now()); setOpen(true); }; pickSignal.add(f); return () => pickSignal.delete(f); }, []);
+  const [head, setHead] = useState(null);
+  useEffect(() => { const f = () => { setChoice("tonight"); setDay(0); setTime("20:00"); setNote(pickNote); setHead(pickHead); setOpened(Date.now()); setOpen(true); }; pickSignal.add(f); return () => pickSignal.delete(f); }, []);
   if (!open) return null;
   const close = (v) => { setOpen(false); const r = pickResolve; pickResolve = null; if (r) r(v); };
   const base = new Date(opened || Date.now());
@@ -406,7 +409,7 @@ export function PickTimeHost() {
   const go = () => { const v = at(); if (!Number.isFinite(v) || v <= Date.now() || v > Date.now() + WEEK) { toast(tc("pickBad"), false); return; } close(v); };
   const radio = (id, label) => html`<label class="check uc-pick-row"><input type="radio" name="uc-pick" checked=${choice === id} onChange=${() => setChoice(id)} /><span>${label}</span></label>`;
   const days = Array.from({ length: 8 }, (_, i) => { const d = new Date(base); d.setDate(d.getDate() + i); return { i, label: fmtDay(d.getTime()) }; });
-  return html`<${Dialog} title=${tc("pickTitle")} onClose=${() => close(null)}
+  return html`<${Dialog} title=${head ?? tc("pickTitle")} onClose=${() => close(null)}
     actions=${html`<button type="button" class="btn" onClick=${() => close(null)}>${tc("cancel")}</button><button type="button" class="btn btn-primary" onClick=${go}>${tc("pickGo")}</button>`}>
     <div class="uc-pick">
       ${radio("tonight", `${tc("pickTonight")} · ${fmtTime(tonight)}`)}
