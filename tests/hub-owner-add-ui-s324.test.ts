@@ -416,7 +416,9 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
     fire(button("Apply"), "click");
     await until(() => detail().querySelector(".shared-agent-unconfirmed") && !button("Apply").disabled);
     const owner2 = await import("/ui/js/settings-hub-owner.js") as any;
-    const now = Date.now(), spy = vi.spyOn(Date, "now").mockReturnValue(now + owner2.OWNER_RESEND_MS - 60 * 60_000);
+    const now = Date.now(), mono = performance.now(), wallSpy = vi.spyOn(Date, "now"), monoSpy = vi.spyOn(performance, "now");
+    const spy = { mockReturnValue: (t: number) => { wallSpy.mockReturnValue(t); monoSpy.mockReturnValue(mono + (t - now)); }, mockRestore: () => { wallSpy.mockRestore(); monoSpy.mockRestore(); } };
+    spy.mockReturnValue(now + owner2.OWNER_RESEND_MS - 60 * 60_000);
     try {
       // A resend an hour inside the window goes, exactly as sent; the window still counts from the first send.
       fire(button("Apply"), "click");
@@ -431,6 +433,53 @@ describe("Settings → Hub: Allow someone to ask, Extend and Apply", () => {
       expect(o.ownerApply.mock.calls[2]![0].map((i: any) => i.input.subject.kind)).toEqual(["team"]);
       await until(() => [...detail().querySelectorAll(".shared-agent-picked .shared-agent-name")].length === 1 && button("Apply").disabled);
     } finally { spy.mockRestore(); }
+  });
+
+  for (const [what, wallAfter, monoAfter] of [
+    ["a wall clock set back across the Hub's window (25 h passed, the wall reads 22 h)", 22, 25],
+    ["clocks that disagree (the wall reads 22 h, the page's clock 1 h)", 22, 1],
+  ] as const) it(`${what}: the time since the first send can't be trusted, so the item isn't sent again (Prism #4894 r3)`, async () => {
+    const o = owner({ ownerApply: vi.fn(async () => ({ ok: false, error: "uncertain" })) });
+    const { detail, button, until, search } = await rig(o);
+    fire(button("Allow someone to ask…"), "click"); await settle(5);
+    await search(null, "lin");
+    fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
+    fire(button("Apply"), "click");
+    await until(() => detail().querySelector(".shared-agent-unconfirmed") && !button("Apply").disabled);
+    const H = 60 * 60_000, now = Date.now(), mono = performance.now();
+    const wallSpy = vi.spyOn(Date, "now").mockReturnValue(now + wallAfter * H), monoSpy = vi.spyOn(performance, "now").mockReturnValue(mono + monoAfter * H);
+    try {
+      await search("Teams", "plat");
+      fire(detail().querySelector(".shared-agent-results .shared-agent-add"), "click"); await settle(5);
+      expect(detail().querySelector(".shared-agent-unconfirmed").textContent).toMatch(/^Not confirmed, and too long ago to send again safely\. Check Who may ask above\. If/);
+      fire(button("Apply"), "click");
+      await until(() => o.ownerApply.mock.calls.length === 2);
+      expect(o.ownerApply.mock.calls[1]![0].map((i: any) => i.input.subject.kind)).toEqual(["team"]);
+    } finally { wallSpy.mockRestore(); monoSpy.mockRestore(); }
+  });
+
+  it("a resend refused for that item alone (the Fleet's stale before the Hub is asked) leaves it unconfirmed, sent exactly again (Prism #4894 r3)", async () => {
+    let revision = 4;
+    const answers: any[] = [{ ok: false, error: "uncertain" }];
+    const o = owner({ ownerDetail: vi.fn(async () => ({ ok: true, value: { exposure: summary(E1), intro: null, grants: [grant(G1, PERSON, { revision, expiresAt: Date.now() + 10 * DAY })] } })),
+      ownerApply: vi.fn(async (items: any[]) => answers.shift() ?? { ok: false, error: "not-applied", state: "failed", reason: "partially_applied",
+        items: items.map(i => ({ operationId: i.operationId, kind: i.kind, ok: false, error: "stale", retryable: false })) }) });
+    const { detail, button, until } = await rig(o);
+    const ada = detail().querySelector(".shared-agent-grant");
+    fire(ada.querySelector(".shared-agent-extend-toggle"), "click"); await settle(5);
+    fire(button("Add", ada.querySelector(".shared-agent-extend")), "click"); await settle(5);
+    revision = 5;
+    fire(button("Apply"), "click");
+    await until(() => detail().querySelector(".shared-agent-unconfirmed") && !button("Apply").disabled);
+    fire(button("Apply"), "click");
+    await until(() => detail().querySelector(".shared-agent-pending .err")?.textContent.startsWith("Only part of this change") && !button("Apply").disabled);
+    expect(o.ownerApply).toHaveBeenCalledTimes(2);
+    expect(detail().querySelector(".shared-agent-unconfirmed")).not.toBeNull();
+    fire(button("Apply"), "click");
+    await until(() => o.ownerApply.mock.calls.length === 3);
+    const [first, , third] = o.ownerApply.mock.calls.map((c: any) => c[0][0]);
+    expect(third).toEqual(first);
+    expect(third.input.revision).toBe(4);
   });
 
   it("an Apply that broke on the way leaves what it sent unconfirmed (Prism #4894 r2)", async () => {

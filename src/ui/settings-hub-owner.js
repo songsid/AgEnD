@@ -135,10 +135,20 @@ export function OwnerRowPending({ client, exposureId }) {
 }
 // The Hub replays an operation id's recorded result for 24 hours from when it ran (OWNER_REPLAY_MS, owner-manage-model.ts),
 // never earlier than its first send from here. An exact resend is safe only well inside that: up to 23 hours after the
-// first send, which leaves the held change's confirmation (at most 5 minutes) and clock steps room. After that the item
-// is not sent again; the person checks the list and removes it (Prism #4894 r2).
+// first send, which leaves the held change's confirmation (at most 5 minutes) room. After that the item is not sent
+// again; the person checks the list and removes it (Prism #4894 r2).
+// The time since the first send is read on the wall clock and on the page's monotonic clock, which the kept entry shares
+// (both live as long as the page). A wall clock set back keeps the wall reading short, and a suspended machine can keep
+// the monotonic one short; so the two must agree within OWNER_CLOCK_AGREE_MS, or the time can't be established and the
+// item is not sent again (Prism #4894 r3).
 export const OWNER_RESEND_MS = 23 * 60 * 60_000;
-const resendable = (p, at = Date.now()) => !p.uncertain || at - p.sentAt < OWNER_RESEND_MS;
+export const OWNER_CLOCK_AGREE_MS = 5 * 60_000;
+const clocks = () => ({ wall: Date.now(), mono: typeof globalThis.performance?.now === "function" ? globalThis.performance.now() : NaN });
+const resendable = (p, at = clocks()) => {
+  if (!p.uncertain) return true;
+  const wall = at.wall - p.sentAt?.wall, mono = at.mono - p.sentAt?.mono;
+  return Number.isFinite(wall) && Number.isFinite(mono) && Math.abs(wall - mono) <= OWNER_CLOCK_AGREE_MS && Math.max(wall, mono) < OWNER_RESEND_MS;
+};
 const rebuilt = (p) => ({ ...p, sent: undefined, sentAt: undefined, uncertain: false, operationId: operationId() });
 
 /** Allow someone to ask: kind tabs, how long, a search (people also a pasted list), Add, and Done. */
@@ -253,7 +263,7 @@ function previewedBy(grants) {
 /** Apply the row's pending change. It runs on the entry, not the mount: folding the row mid-way neither stops it nor
  * lets a reopened row start a second one, and the reopened row shows how it ended (Prism #4894 r2). */
 async function applyOwner(client, id, { exposure, grants, onChanged }) {
-  const e = ownerEntry(client, id), at = Date.now();
+  const e = ownerEntry(client, id), at = clocks();
   if (e.applying || !exposure) return;
   const previewed = previewedBy(grants), ready = e.items.filter(p => resendable(p, at));
   if (!ready.length) return;
@@ -279,18 +289,18 @@ async function applyOwner(client, id, { exposure, grants, onChanged }) {
     // Kept as sent before it goes, with when it first went (the resend bound).
     update(list => list.map(p => built.has(p.key) ? { ...p, sent: built.get(p.key), sentAt: p.sentAt ?? at } : p));
     const r = await client.ownerApply([...built.values()], { label: ow("apply"), onPending: (pid) => setEntry(e, { applying: { id: pid } }) });
-    // Each item by what is known of it. Applied leaves. The Hub's own answer for its operation id that it failed: built
-    // again with a new id. Nothing known of that id: sent for the first time and refused before anything was held, it is
-    // built again; otherwise it may have run, so it stays as sent, unconfirmed, until the Hub answers for that id or the
-    // person removes it. A later refusal of a resend says nothing of the first send (Prism #4894 r2).
+    // Each item by what is known of it. Applied leaves. Sent for the first time and refused (its own error, or the whole
+    // change refused before anything was held): built again with a new id. Otherwise it may have run, so it stays as
+    // sent, unconfirmed, until an applied answer for its operation id or the person removes it. Any refusal of a resend,
+    // the whole change's or this item's (the Fleet's own `stale` before the Hub is asked, a Hub check ahead of its replay
+    // lookup), says nothing of the first send (Prism #4894 r2, r3).
     const receipts = Array.isArray(r?.items) ? new Map(r.items.map(i => [i.operationId, i])) : null;
     const notRun = !receipts && r?.ok !== true && r?.error !== "uncertain" && (r?.error !== "not-applied" || NOT_RUN.has(r?.reason) || r?.state === "rejected");
     update(list => list.flatMap(p => {
       const sent = built.get(p.key); if (!sent || p.sent !== sent) return [p];
       const o = receipts ? receipts.get(sent.operationId) : undefined;
       if (o?.ok) return [];
-      if (o !== undefined && o.error !== "uncertain") return [rebuilt(p)];
-      if (!p.uncertain && !receipts && notRun) return [rebuilt(p)];
+      if (!p.uncertain && (o !== undefined ? o.error !== "uncertain" : !receipts && notRun)) return [rebuilt(p)];
       return [{ ...p, uncertain: true }];
     }));
     const notice = receipts && (r.items.some(i => !i.ok) || r?.ok !== true) ? { error: true, text: ow("partial") }
