@@ -96,7 +96,6 @@
 .hub-role-audit-values ul { padding-inline-start:var(--s-4); }
 .hub-role-audit summary { cursor:pointer; }
 .hub-role-audit td:first-child { min-width:0; }
-.hub-role-filter { max-width:16rem; margin-bottom:var(--s-3); }
 .hub-roles :is(p,td,small,strong),.hub-role-panel :is(p,td,small,strong) { overflow-wrap:anywhere; }
 @media (max-width:899px),(pointer:coarse) {
  .hub-roles .btn,.hub-role-panel .btn,.hub-roles .field :is(input,select),.hub-role-panel .field :is(input,select) { min-height:var(--tap); }
@@ -162,6 +161,20 @@
 .hub-mb-table .hub-mb-c-scope { width:28%; }
 .hub-mb-table .hub-mb-c-ends { width:20%; }
 .hub-mb-table:not(.is-selectable) .hub-mb-c-name { width:38%; }
+/* M-4187 R5 (design §5): People as a table, on the Members table's look; Applies to and Roles get the room their words need. */
+.hub-pp-table .hub-pp-c-name { width:34%; }
+.hub-pp-table .hub-pp-c-type { width:14%; }
+.hub-pp-table .hub-pp-c-roles { width:24%; }
+.hub-pp-table .hub-pp-c-scope { width:28%; }
+.hub-pp-scope { display:block; }
+.hub-pp-bar { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-3); margin-bottom:var(--s-3); }
+.hub-pp-filter { flex:0 1 20rem; min-width:0; min-height:36px; }
+.hub-pp-show { margin:0; }
+.hub-pp-show .s-seg-opt { flex:none; padding:0 var(--s-3); }
+.hub-pp-assign { margin-inline-start:auto; }
+@media (pointer: coarse) {
+ .hub-pp-filter, .hub-pp-show .s-seg-opt { min-height:var(--tap); }
+}
 /* M-4187 R3 (design §3): a checkbox per row, Select all in the head; a ticked row is tinted. */
 .hub-mb-table .hub-mb-check { width:3rem; padding-inline-end:0; }
 .hub-mb-table tbody tr.is-selected > * { background:color-mix(in srgb, var(--accent) 9%, var(--surface)); }
@@ -283,11 +296,16 @@
 .hub-role-panel .field .hub-as-num { width:7em; min-height:var(--tap); }
 .hub-as-limit + .note { display:block; margin-top:var(--s-1); }
 .hub-as .dlg-actions { align-items:center; border-top:1px solid var(--border); }
+/* The leader (#4881): the shared off button (.btn:disabled) mixes its text into the page and nearly vanishes in dark; Review in
+   the drawer's foot keeps the dashed off look with plain muted text and the strong border, as an off pill. */
+.hub-as .dlg-actions .btn:disabled { color:var(--text-3); border-color:var(--border-strong); }
 .hub-as-more .grid2 { margin:var(--s-1) 0 var(--s-3); }
 .hub-as-summary { margin-inline-end:auto; min-width:0; color:var(--text-2); font-size:var(--fs-sm); }
 .hub-as-summary.is-missing { color:var(--text); }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
  .hub-as .dlg-actions { flex-wrap:wrap; }
+ .hub-pp-filter { flex:1 1 100%; }
+ .hub-pp-assign { margin-inline-start:0; }
  .hub-as .dlg-actions > .hub-as-summary { flex:1 0 100%; margin:0 0 var(--s-1); }
  .hub-as-scope { flex-wrap:wrap; }
 }

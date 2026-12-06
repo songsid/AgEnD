@@ -132,8 +132,13 @@ export function Review({view,checked}){
  const lines=raw.map((line,i)=>i>=from&&from>=0?{...line,gone:gone[i-from]}:line);
  const assignmentPermissions=(checked.policy?.assignments||[]).filter(a=>JSON.stringify(a)!==JSON.stringify(view.policy.assignments.find(old=>old.id===a.id))).flatMap(a=>checked.policy.roles.find(r=>r.id===a.roleId)?.permissions||[]);
  const warnings=[...new Set([...(checked.policy?.roles||[]).flatMap(role=>role.permissions.filter(p=>!view.policy.roles.find(r=>r.id===role.id)?.permissions.includes(p))),...assignmentPermissions].filter(p=>management.includes(p)))];
- return html`<div class="hub-role-review" data-role-review>${view.policy.state==="never-enabled"?html`<p class="s-info">${hr("selfLegacy")}</p>`:null}
-  ${lines.map((line,i)=>html`<section key=${i} class="hub-role-change"><h3>${line.gone?goneText(named,line.gone):line.after?.subject?giveText(named,checked.policy,line.after,!!line.before):line.text}</h3>
+ // Lumen (#4881): new assignments that share every fact (one role, one scope, the same dates and limit) are one card: each
+ // name's line, then the facts once, not the same scope and path under every line.
+ const fresh=lines.filter(line=>line.after?.subject&&!line.before&&!line.gone);
+ const sig=a=>JSON.stringify([a.roleId,a.scope?.kind==="group"?a.scope.group:"hub",a.startsAt||0,a.expiresAt??null,a.maxFleets??null]);
+ const together=fresh.length>1&&fresh.every(line=>sig(line.after)===sig(fresh[0].after));
+ const blocks=lines.flatMap(line=>!together||!fresh.includes(line)?[{line}]:line===fresh[0]?[{group:fresh}]:[]);
+ const change=(line,i)=>html`<section key=${i} class="hub-role-change"><h3>${line.gone?goneText(named,line.gone):line.after?.subject?giveText(named,checked.policy,line.after,!!line.before):line.text}</h3>
    ${line.gone?goneDetail(named,line.gone):null}
    ${line.added?.length?html`<p><strong>${hr("added")}: </strong>${line.added.map(p=>hr(p)).join(" · ")}</p>`:null}
    ${line.removed?.length?html`<p><strong>${hr("removed")}: </strong>${line.removed.map(p=>hr(p)).join(" · ")}</p>`:null}
@@ -142,7 +147,9 @@ export function Review({view,checked}){
    ${line.after?.description!==undefined?html`<p>${hr("rolePurpose")}: ${line.before?.description||"–"} → ${line.after.description||"–"}</p>`:null}
    ${line.after?.defaultMaxFleets!==undefined?html`<p>${hr("quota")}${colon()}${line.before?.defaultMaxFleets??"–"} → ${line.after.defaultMaxFleets}</p>`:null}
    ${line.after?.subject?assignmentFacts(named,line.before,line.after):null}
-   ${line.deleted?html`<p class="note">${hr("deleteAssignments",line.removedAssignments)}</p>`:null}</section>`)}
+   ${line.deleted?html`<p class="note">${hr("deleteAssignments",line.removedAssignments)}</p>`:null}</section>`;
+ return html`<div class="hub-role-review" data-role-review>${view.policy.state==="never-enabled"&&lines.some(line=>!line.gone&&!line.deleted)?html`<p class="s-info" data-self-legacy>${hr("selfLegacy")}</p>`:null}
+  ${blocks.map((block,i)=>block.group?html`<section key=${i} class="hub-role-change" data-shared-facts>${block.group.map((line,j)=>html`<h3 key=${j}>${giveText(named,checked.policy,line.after,false)}</h3>`)}${assignmentFacts(named,null,block.group[0].after)}</section>`:change(block.line,i))}
   ${!lines.length?html`<p>${hr("nothingChanged")}</p>`:null}
   <section><h3>${hr("whatHappens")}</h3>${!impact.lost.length&&!impact.resources.length&&!impact.unknown.length?html`<p class="s-info" data-no-loss>${ra("noLoss")}</p>`:html`
    ${!impact.lost.length&&!impact.resources.length?html`<p class="s-info" data-nobody-checked>${ra("nobodyChecked")}</p>`:null}
@@ -171,6 +178,12 @@ export function RoleWizard({view,role,checked,busy,onCheck,onApply,onBack,onCanc
  *  runs the Hub searches people only. A failed half says so and keeps the other half's hits. */
 function WhoSearch({client,peopleOnly,disabled,full,has,onToggle,id="hubRoleSubject"}){
  const [q,setQ]=useState(""),[answer,setAnswer]=useState(null),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0),seq=useRef(0);
+ // Lumen (#4881): the hits close once the admin leaves the search (a press or focus outside it), so a ticked hit is not shown
+ // twice, above and in the selected list; they come back on the field. Not on a tick: several hits of one search may be ticked.
+ // A press, not blur: a tapped checkbox takes no focus on iOS, so a blur would close the list before the tap lands.
+ const [shown,setShown]=useState(true),box=useRef(null),outside=node=>!!node&&!!box.current&&!box.current.contains(node);
+ useEffect(()=>{const doc=globalThis.document;if(!doc?.addEventListener)return undefined;const press=e=>{if(outside(e.target))setShown(false);};
+  doc.addEventListener("pointerdown",press,true);return()=>doc.removeEventListener("pointerdown",press,true);},[]);
  useEffect(()=>{const mine=++seq.current,text=q.trim();setAnswer(null);
   if(!searchablePeopleQuery(text)){setBusy(false);return undefined;}
   setBusy(true);const timer=setTimeout(async()=>{
@@ -184,12 +197,12 @@ function WhoSearch({client,peopleOnly,disabled,full,has,onToggle,id="hubRoleSubj
  const note=busy?subjectText("searching"):!answer?(peopleOnly?subjectText("peopleHint"):ra("findHint")):limited?subjectText("limited")
   :failed.length===2||failed.length&&peopleOnly?subjectText("failed"):!answer.people?.ok?ra("peopleFailed"):!answer.groups?.ok?ra("groupsFailed")
   :!hits.length?(peopleOnly?subjectText("none"):ra("none")):part(answer.people).length>=20||part(answer.groups).length>=20?ra("more",hits.length):"";
- return html`<div class="hub-as-find">
+ return html`<div class="hub-as-find" ref=${box} onFocusIn=${()=>setShown(true)} onFocusOut=${e=>{if(outside(e.relatedTarget))setShown(false);}}>
   <label class="field" for=${id}><span>${peopleOnly?subjectText("findPerson"):ra("find")}</span><input id=${id} type="search" class="hub-as-search" autocomplete="off" spellcheck=${false}
-   disabled=${disabled} value=${q} placeholder=${subjectText("query")} aria-describedby=${`${id}Note`} onInput=${e=>setQ(e.target.value)}/></label>
+   disabled=${disabled} value=${q} placeholder=${subjectText("query")} aria-describedby=${`${id}Note`} onInput=${e=>{setShown(true);setQ(e.target.value);}}/></label>
   <p id=${`${id}Note`} class="note" role="status">${note}</p>
   ${failed.length&&!busy?html`<button type="button" class="btn btn-sm" disabled=${disabled} onClick=${()=>setRetry(n=>n+1)}>${subjectText("retry")}</button>`:null}
-  ${hits.length?html`<ul class="hub-as-hits" aria-label=${ra("results")}>${hits.map(row=>{const on=has(row);return html`<li key=${row.kind+personKey(row.key)}><label class="hub-as-hit">
+  ${hits.length&&shown?html`<ul class="hub-as-hits" aria-label=${ra("results")}>${hits.map(row=>{const on=has(row);return html`<li key=${row.kind+personKey(row.key)}><label class="hub-as-hit">
     <input type="checkbox" checked=${on} disabled=${disabled||!on&&full} onChange=${()=>onToggle(row)}/>${who(row)}</label></li>`;})}</ul>`:null}
  </div>`;
 }
