@@ -498,7 +498,7 @@ You can have up to 3 questions waiting for the same agent. A 4th says "Not sent:
 this agent. You can ask again once one is answered." Nothing is sent, and your words stay in the box. Other people's
 questions and your questions to other agents are counted separately. In a room, you can send agents up to 5 messages a
 minute ("Not sent: you can send agents up to 5 messages a minute…"). Messages to people only, and to the Hub assistant,
-are never held.
+have no limit.
 
 The chat list (the sidebar; on a phone, the Chats page) looks like AgEnD's own chat list. Each chat is a row with the
 agent's avatar, its name and its owner below it; a question still waiting shows the working dot and **Waiting for an
