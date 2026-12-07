@@ -7,6 +7,7 @@ import { CANONICAL_EFFORT, EFFORT_CAPABILITIES, agyEffortLevels, readAgyCliEnv }
 import { flagEffort, readHelpText, resolveAgyLaunch } from "./launch-effort.js";
 import { dirname, join } from "node:path";
 import { ensureInstanceDir } from "../private-dir.js";
+import { LAUNCH_TOKEN_ENV, LAUNCH_TOKEN_FILE_ENV, writeLaunchTokenFile } from "../channel/launch-token.js";
 import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import {
@@ -266,6 +267,8 @@ export class AntigravityBackend implements CliBackend {
   readonly binaryName = "agy";
   private binaryPath: string;
   private readonly mcpWrapperPath: string;
+  /** M-4232: the connector's launch token, 0600; agy's environment only names this file. */
+  private readonly launchTokenPath: string;
   /** Recorded by writeConfig, handed to the operator after the launch is built (consumeLaunchWarning). */
   private pendingLaunchWarning: string | null = null;
 
@@ -276,6 +279,7 @@ export class AntigravityBackend implements CliBackend {
   ) {
     this.binaryPath = resolveBinary("agy");
     this.mcpWrapperPath = join(instanceDir, "agy-mcp-env.sh");
+    this.launchTokenPath = join(instanceDir, "agy-launch-token");
   }
 
   /** #1811: what the last launch left out and why — the Log tab and daemon.log, never a channel. */
@@ -360,6 +364,7 @@ export class AntigravityBackend implements CliBackend {
       // An instance explicitly switched to CLI mode must not retain secrets from
       // an earlier MCP-mode launch.
       try { unlinkSync(this.mcpWrapperPath); } catch { /* absent */ }
+      writeLaunchTokenFile(this.launchTokenPath, undefined);
     }
 
     this.enableStatusLine(this.accountFolder(config));
@@ -390,7 +395,11 @@ export class AntigravityBackend implements CliBackend {
     const entry = Object.values(config.mcpServers)[0];
     if (!entry) return;
     ensureInstanceDir(this.instanceDir);
-    const exports = Object.entries({ ...entry.env, AGEND_INSTANCE_NAME: config.instanceName })
+    // M-4232: agy hands this environment to every child (the person's MCP servers, shell commands), so the launch
+    // token stays out of it: a 0600 file in the instance directory holds it and the connector reads it from there.
+    const { [LAUNCH_TOKEN_ENV]: token, ...env } = entry.env ?? {};
+    writeLaunchTokenFile(this.launchTokenPath, token);
+    const exports = Object.entries({ ...env, AGEND_INSTANCE_NAME: config.instanceName, ...(token ? { [LAUNCH_TOKEN_FILE_ENV]: this.launchTokenPath } : {}) })
       .map(([key, value]) => `export ${key}=${shellQuote(String(value))}`)
       .join("\n");
     writeFileSync(
@@ -545,6 +554,7 @@ exec ${shellQuote(process.execPath)} -e ${shellQuote(js)}
       } catch { /* best effort */ }
     }
     try { unlinkSync(this.mcpWrapperPath); } catch { /* absent */ }
+    try { writeLaunchTokenFile(this.launchTokenPath, undefined); } catch { /* best effort */ }
   }
 
   getReadyPattern(): RegExp {
