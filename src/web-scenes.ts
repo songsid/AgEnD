@@ -245,6 +245,6 @@ export type SceneStore = ReturnType<typeof createSceneStore>;
 function persisted(meta: SceneMeta, raw: unknown): Record<string, unknown> {
   const keep = new Set(meta.manifest.state.filter(f => f.persist === true).map(f => f.key));
   if (!keep.size) return {};
-  const all = checkedState(meta.manifest, raw, true, meta.stateBytes, meta.features?.arrayParams === true);
+  const all = checkedState(meta.manifest, raw, true, meta.stateBytes, meta.features);
   return Object.fromEntries(Object.entries(all).filter(([k]) => keep.has(k)));
 }

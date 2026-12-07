@@ -369,6 +369,7 @@ describe("opt-in scene action requests", () => {
     expect(f.room.receiveActionReply(f.alice, f.sid, command.request, { kind: "state", data: {} })).toBe(false);
     expect(f.room.receiveActionReply(f.alice, f.sid, command.request, { kind: "action", ok: false })).toBe(true);
     expect(await pending).toMatchObject({ error: "scene_refused" });
+    expect(f.audit).toEqual([expect.objectContaining({ action: "follow", agent: "mina", ok: false, error: "scene_refused", args: {} })]);
     expect(f.room.host.activityOf("mina", f.sid)).toBeNull();
     const next = f.invoke("scene_act", { action: "follow" });
     const second = (await f.poll(initial!.next))?.events[0];
@@ -386,6 +387,7 @@ describe("opt-in scene action requests", () => {
       const pending = f.invoke("scene_act", { action: "follow" });
       await vi.advanceTimersByTimeAsync(2_000);
       expect(await pending).toMatchObject({ error: "scene_timeout" });
+      expect(f.audit).toEqual([expect.objectContaining({ action: "follow", agent: "mina", ok: false, error: "scene_timeout", args: {} })]);
       expect((await f.poll())!.events).toEqual([]);
       let current = true;
       const latest = f.invoke("scene_act", { action: "follow" }, () => current);
@@ -445,6 +447,32 @@ describe("opt-in action declarations and scene events", () => {
     expect(f.call("mina", "scene_actions").actions).toEqual([declarations.actions[1]]);
     expect(f.call("mina", "scene_act", { action: "wait", args: { seconds: 121 } }).ok).not.toBe(true);
     expect(f.call("mina", "scene_act", { action: "wait", args: { seconds: 39 } })).toMatchObject({ ok: true, activity: { remaining_s: 39 } });
+  });
+
+  it("allows an initial upload but exposes expanded enums only with owner opt-in", () => {
+    const f = setup();
+    const values = Array.from({ length: 67 }, (_, i) => `place-${i}`);
+    const field = { enum: values, expanded: true };
+    const action = { id: "move", label: "Move", parameters: { place: field } };
+    const manifest = { actions: [action], state: { place: field } };
+    const id = f.upload(f.alice, { manifest, features: { expandedEnums: true } });
+    const sid = f.open(f.alice, id);
+    f.say(f.alice, sid, "mina", "expanded-enums");
+    f.room.reportState(f.alice, sid, { place: "place-66" });
+    const disabled = f.call("mina", "scene_actions");
+    expect(disabled.actions).toEqual([]);
+    expect(JSON.parse(String(disabled.state)).data).toEqual({});
+    expect(f.call("mina", "scene_act", { action: "move", args: { place: "place-66" } })).toMatchObject({ error: "unknown_action" });
+    expect(f.store.setSettings(f.alice.person, id, { features: { expandedEnums: true } }).ok).toBe(true);
+    f.clock.wall += 600;
+    f.room.reportState(f.alice, sid, { place: "place-66" });
+    expect(f.call("mina", "scene_actions").actions).toEqual([action]);
+    expect(f.call("mina", "scene_act", { action: "move", args: { place: "place-66" } })).toMatchObject({ ok: true });
+    expect(f.store.setSettings(f.alice.person, id, { features: { expandedEnums: false } }).ok).toBe(true);
+    const view = f.call("mina", "scene_actions");
+    expect(view.actions).toEqual([]);
+    expect(JSON.parse(String(view.state)).data).toEqual({});
+    expect(f.call("mina", "scene_act", { action: "move", args: { place: "place-66" } })).toMatchObject({ error: "unknown_action" });
   });
 
   it("sizes state in UTF-8 and rechecks persisted values after lowering the limit", () => {

@@ -26,7 +26,7 @@ it("the first time Notify goes on in a browser tab: install the app and leave it
     await expect(notify.setHubNotify(true)).resolves.toBe("on"); await settle(2);
     expect(asked).toHaveLength(1);
     expect(asked[0]).toContain("closing every Hub tab stops them");
-    expect(asked[0]).toContain("install the Hub as an app (the button beside the bell) and leave it running");
+    expect(asked[0]).toContain("install the Hub as an app (Settings → Look → Install as an app) and leave it running");
     expect(asked[0]).toContain("Start app when you sign in");
     await notify.setHubNotify(false); await notify.setHubNotify(true); await settle(2);
     expect(asked).toHaveLength(1);
@@ -61,7 +61,7 @@ it("a Hub this browser can't install (an untrusted certificate): keep a tab open
     expect(asked).toHaveLength(1);
     expect(asked[0]).toContain("Keep a Hub tab open");
     expect(asked[0]).toContain("can't be installed as an app yet");
-    expect(asked[0]).not.toContain("install the Hub as an app (the button beside the bell) and leave it running");
+    expect(asked[0]).not.toContain("install the Hub as an app (Settings → Look → Install as an app) and leave it running");
   } finally { (globalThis as any).confirm = undefined; }
 });
 it.each(["en", "zh-TW"] as const)("%s: the words are this module's own (a tab holding an older room dictionary still reads them), never raw keys", async (locale) => {

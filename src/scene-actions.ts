@@ -221,13 +221,14 @@ export function valueFits(field: StateField | Param, v: unknown, textMax: number
  * The scene's reported state, kept: declared keys whose values fit, text only when `textAllowed` (a scene the reading
  * person uploaded), in declaration order, within 2 KiB serialized. Everything else is dropped, never passed on.
  */
-export function checkedState(manifest: SceneManifest, raw: unknown, textAllowed: boolean, maxBytes: number = SCENE_ACTION_LIMITS.stateBytes, arrays = false): Record<string, unknown> {
+export function checkedState(manifest: SceneManifest, raw: unknown, textAllowed: boolean, maxBytes: number = SCENE_ACTION_LIMITS.stateBytes, options?: SceneDeclarationFeatures): Record<string, unknown> {
   const source = isRecord(raw) ? raw : {};
   const data: Record<string, unknown> = {};
   for (const field of manifest.state) {
     if (!Object.hasOwn(source, field.key)) continue;
     const v = source[field.key];
-    if (field.type === "array" && !arrays) continue;
+    if (field.type === "array" && options?.arrayParams !== true) continue;
+    if (usesExpandedEnum(field) && options?.expandedEnums !== true) continue;
     if ((field.type === "text" || (field.type === "array" && field.items.type === "text")) && !textAllowed) continue;
     if (!valueFits(field, v, SCENE_ACTION_LIMITS.stateTextMax)) continue;
     if (Buffer.byteLength(JSON.stringify({ ...data, [field.key]: v })) <= maxBytes) data[field.key] = v;
@@ -240,15 +241,23 @@ export function stateEnvelopeText(sha256: string, data: Record<string, unknown>)
   return JSON.stringify({ source: "scene", untrusted: true, scene_sha256: sha256, data });
 }
 
-/** One turn as the host proved it: `root` is the turn's root, `parent` what it was handed on from (null for a root turn). */
-export function actionAvailable(action: DeclaredAction, options?: { arrayParams?: boolean; durationParam?: boolean }): boolean {
-  return (!action.durationParameter || options?.durationParam === true) &&
-    (!action.params.some(field => field.type === "array") || options?.arrayParams === true);
+type SceneDeclarationFeatures = { arrayParams?: boolean; durationParam?: boolean; expandedEnums?: boolean };
+
+function usesExpandedEnum(field: StateField): boolean {
+  const scalar = field.type === "array" ? field.items : field;
+  return scalar.type === "enum" && scalar.expanded === true;
 }
 
+export function actionAvailable(action: DeclaredAction, options?: SceneDeclarationFeatures): boolean {
+  return (!action.durationParameter || options?.durationParam === true) &&
+    (!action.params.some(field => field.type === "array") || options?.arrayParams === true) &&
+    (!action.params.some(usesExpandedEnum) || options?.expandedEnums === true);
+}
+
+/** One turn as the host proved it: `root` is the turn's root, `parent` what it was handed on from (null for a root turn). */
 export interface TurnContext { root: string; parent: string | null; person: string; session: string; agent: string }
 /** A scene session as the host holds it: the scene's digest, who uploaded it, its manifest, and whether it is still open. */
-export interface SceneDoc { id: string; session: string; sha256: string; owner: string; manifest: SceneManifest; features?: { arrayParams?: boolean; durationParam?: boolean }; current(): boolean }
+export interface SceneDoc { id: string; session: string; sha256: string; owner: string; manifest: SceneManifest; features?: SceneDeclarationFeatures; current(): boolean }
 export type AuditEntry = { scene: string; sha256: string; agent: string; action: string; args: Record<string, unknown>; ok: boolean; error?: string };
 export interface Activity { person: string; agent: string; session: string; action: string; label: string; startedAt: number; deadline: number }
 
@@ -360,6 +369,11 @@ export class SceneActionHost {
     if (used >= SCENE_ACTION_LIMITS.perTurn) return fail(refuse("turn_limit", `At most ${SCENE_ACTION_LIMITS.perTurn} scene actions a turn.`));
     this.accepted.set(ctx.root, used + 1);
     return { ok: true, action, args };
+  }
+
+  /** Record the outcome of a prepared action without changing its lease, budget, or activity. */
+  auditPreparedRefusal(ctx: TurnContext, scene: SceneDoc, prepared: PreparedAction, error: string): void {
+    this.audit({ scene: scene.id, sha256: scene.sha256, agent: ctx.agent, action: prepared.action.id, args: {}, ok: false, error });
   }
 
   /** After acknowledgment, update the activity only if the original lease is still current. */

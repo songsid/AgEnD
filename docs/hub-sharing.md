@@ -36,7 +36,7 @@ In **Administration → Let members connect Fleets → Edit the allowed list**, 
 
 Use **Administration → Roles and permissions** to review roles, assign people and inspect the **Audit log**. Review who loses permissions and which resources will pause before saving a change. The log records actions and can export filtered entries to CSV. Chat contents stay private. In the team editor, check the members and team leads before granting access to the team: leads can change its membership.
 
-Under **Connected fleets**, check the reported AgEnD version and last connection. A recommended version helps owners identify Fleets to update on their own computers. Use **Notices** to inspect newly connected Fleets. Revoke an unrecognized connection after checking its owner.
+Under **Connected fleets**, check the reported AgEnD version and last connection. A recommended version helps owners identify Fleets to update on their own computers. Use **Settings → Notifications** to inspect newly connected Fleets. Revoke an unrecognized connection after checking its owner.
 
 ![People picker for the allowed list, with the candidate matches shown before anyone is added.](../website/public/assets/hub-sharing/allowed.en.png)
 

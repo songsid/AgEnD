@@ -246,7 +246,9 @@ describe("extended manifest declarations", () => {
     expect(parseSceneManifest(manifest(false)).ok).toBe(false);
     const parsed = parseSceneManifest(manifest(true));
     expect(parsed.ok).toBe(true);
-    if (parsed.ok) expect(checkedState(parsed.manifest, { place: "place-66" }, true)).toEqual({ place: "place-66" });
+    if (!parsed.ok) throw new Error(parsed.detail);
+    expect(checkedState(parsed.manifest, { place: "place-66" }, true)).toEqual({});
+    expect(checkedState(parsed.manifest, { place: "place-66" }, true, undefined, { expandedEnums: true })).toEqual({ place: "place-66" });
   });
 
   it("rejects nested arrays, invalid durations and repeated event ids", () => {

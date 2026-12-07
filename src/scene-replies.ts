@@ -21,8 +21,10 @@ export class SceneReplies {
     let count = 0;
     for (const item of this.pending.values()) {
       if (item.session !== session) continue;
-      if (++count >= this.maxPerSession || (item.agent === agent && item.kind === kind)) return null;
+      if (item.agent === agent && item.kind === kind) return null;
+      count++;
     }
+    if (count >= this.maxPerSession) return null;
     const request = randomUUID();
     const result = new Promise<SceneReply | null>(resolve => {
       const timer = setTimeout(() => finish(null), this.timeoutMs);

@@ -76,6 +76,7 @@ import { HubOwnerManage } from "../owner-manage.js";
 import { HubCore, pairingOwnerByLogin, personFromRow, personFromString } from "./core.js";
 import { createHubEligibilityRefresh } from "../eligibility-refresh.js";
 import { HubSharingPaused, HubSharingService } from "../sharing.js";
+import { HubOpenQuestionsLimit } from "../fairness.js";
 import { HUB_HTTP_MIGRATIONS } from "./schema.js";
 import type { HubHttpDeps, HubTxDatabase } from "./deps.js";
 import { handleWebIconRequest } from "../../web-icons.js";
@@ -1452,6 +1453,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     if (e instanceof SignedOut) return send(res, 401, { code: "signed-out" });
     if (e instanceof HttpError) return send(res, e.status, { code: e.code });
     if (e instanceof HubSharingPaused) return send(res, 409, { code: "sharing-paused" });
+    if (e instanceof HubOpenQuestionsLimit) return send(res, 429, { code: "open-questions", limit: e.limit });
     if (e instanceof HubMemberAddressError) return send(res, STATUS[e.code] ?? 503, { code: e.code });
     if (e instanceof HubAttachmentRefused) return send(res, 415, { code: e.refusal });
     if (e instanceof HubProtocolError) {
