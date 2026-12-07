@@ -1,0 +1,20 @@
+// Scene settings are chosen by the owner. A scene cannot opt into a feature in its upload or over the port.
+export const SCENE_FEATURE_KEYS = Object.freeze([
+  "startupContext", "startupSave", "memberUpdates", "visibilityUpdates",
+  "talkOpenId", "assetBytes", "actionMessage",
+]);
+
+/** Return a checked partial update. Omitted keys leave the other settings alone. */
+export function parseSceneFeaturePatch(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const entries = Object.entries(value);
+  if (entries.some(([key, flag]) => !SCENE_FEATURE_KEYS.includes(key) || typeof flag !== "boolean")) return null;
+  return Object.fromEntries(entries);
+}
+
+/** Persist only enabled features; old records and absent flags both mean off. */
+export function enabledSceneFeatures(previous, patch = {}) {
+  return Object.fromEntries(SCENE_FEATURE_KEYS
+    .filter(key => (Object.hasOwn(patch, key) ? patch[key] : previous?.[key]) === true)
+    .map(key => [key, true]));
+}

@@ -25,6 +25,8 @@ register("testroom", {
     del: "Delete scene", delConfirm: "Delete the scene “{0}”? Its saved state goes with it.", sha: "Version {0}",
     actions: "Scene actions", actionsHint: "Off: the agents cannot act in this scene.", packSet: "Skin pack set", packNone: "None (automatic)",
     signals: "Agent signals", signalsHint: "On: the scene hears when the agents in the room message each other, and when one is talked to or answers. Times only, never what was said.",
+    sceneFeatures: "Scene compatibility", sceneFeaturesHint: "Changes apply the next time you run this scene.",
+    err_scene_features: "Choose supported scene switches.",
     upload: "Upload a scene", sceneName: "Name", sceneFile: "Scene file (.html)", manifestFile: "Manifest (.json)", uploadBtn: "Upload", uploading: "Uploading…",
     noAgents: "No agent can join yet. Turn on the agent’s Test Room switch in its settings (dashboard).",
     who: "Who is in the room", inRoom: "{0} in the room", startFirst: "Run the scene to talk to them here.",
@@ -56,6 +58,8 @@ register("testroom", {
     del: "刪除場景", delConfirm: "刪除場景「{0}」？它儲存的狀態也會一起刪除。", sha: "版本 {0}",
     actions: "場景行動", actionsHint: "關閉時，Agent 不能在這個場景裡行動。", packSet: "外觀包組合", packNone: "不指定（自動）",
     signals: "Agent 動態", signalsHint: "開啟時，場景會知道房間裡的 Agent 何時互相傳訊息、何時被搭話或回覆。只有時間，不含說了什麼。",
+    sceneFeatures: "場景相容功能", sceneFeaturesHint: "下次執行此場景時套用。",
+    err_scene_features: "請選擇支援的場景開關。",
     upload: "上傳場景", sceneName: "名稱", sceneFile: "場景檔（.html）", manifestFile: "清單檔（.json）", uploadBtn: "上傳", uploading: "上傳中…",
     noAgents: "還沒有 Agent 可以加入。請到該 Agent 的設定（儀表板）打開「測試間」開關。",
     who: "誰在房間裡", inRoom: "房間裡有 {0} 位", startFirst: "開始場景後，就能在這裡跟他們說話。",
@@ -555,7 +559,10 @@ function SceneRow({ sc, on, pick }) {
   </button></li>`;
 }
 
-function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, onDelete }) {
+// List a switch here once its behavior is implemented.
+const sceneFeatureControls = [];
+
+function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, onFeature, onDelete }) {
   return html`<div class="tr-settings">
     <label class="check"><input type="checkbox" checked=${sc.actions === true} disabled=${busy} onChange=${(e) => onActions(e.target.checked)} /> ${tr("actions")}</label>
     <p class="tr-hint">${tr("actionsHint")}</p>
@@ -566,6 +573,13 @@ function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, on
         <option value="">${tr("packNone")}</option>
         ${packSets.map((p) => html`<option key=${p.id} value=${p.id}>${p.name}</option>`)}
       </select></label>
+    ${sceneFeatureControls.length ? html`<fieldset><legend>${tr("sceneFeatures")}</legend>
+      ${sceneFeatureControls.map(key => html`<label class="check" key=${key}>
+        <input type="checkbox" checked=${sc.features?.[key] === true} disabled=${busy}
+          onChange=${e => onFeature(key, e.target.checked)} /> ${tr(key)}
+      </label>`)}
+      <p class="tr-hint">${tr("sceneFeaturesHint")}</p>
+    </fieldset>` : null}
     <button type="button" class="btn btn-danger btn-sm" disabled=${busy} onClick=${onDelete}>${tr("del")}</button>
   </div>`;
 }
@@ -853,7 +867,8 @@ export function TestRoomView({ org, app }) {
         ${agents.length ? null : html`<p class="tr-hint">${tr("noAgents")}</p>`}
         ${sc ? html`<${SceneSettings} sc=${sc} packSets=${packSets} busy=${busy} onActions=${(v) => sceneSettings({ actions: v })}
           onSignals=${(v) => sceneSettings({ signals: v })}
-          onPackSet=${(v) => sceneSettings({ packSet: v })} onDelete=${remove} />` : null}
+          onPackSet=${(v) => sceneSettings({ packSet: v })}
+          onFeature=${(key, enabled) => sceneSettings({ features: { [key]: enabled } })} onDelete=${remove} />` : null}
         <${UploadForm} busy=${busy} onUpload=${upload} />
       </section>
       <div class="tr-main">

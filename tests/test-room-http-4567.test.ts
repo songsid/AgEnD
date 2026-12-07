@@ -84,6 +84,32 @@ describe("the Test Room routes: the caller's own scenes and sessions only", () =
     } finally { await f.stop(); }
   }, 30_000);
 
+  it("keeps independent compatibility switches only in the owner's scene settings", async () => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" });
+      const bob = f.session("admin", { adapterId: "dc", userId: "2" });
+      const scene = { name: "Room", html: "<p>Example</p>", manifest: MANIFEST };
+      const upload = (extra: Record<string, unknown>) => raw(f.port, "POST", "/ui/scenes", alice.write,
+        JSON.stringify({ ...scene, ...extra }));
+      const r = body(await upload({ features: { startupContext: true } }));
+      const path = `/ui/scenes/${r.id}`;
+      const set = (features: unknown, who = alice) => raw(f.port, "PUT", path + "/settings", who.write, JSON.stringify({ features }));
+      expect(r).not.toHaveProperty("features");
+      expect((await set({ startupContext: true }, bob)).status).toBe(404);
+      expect(body(await set({ startupContext: true }))).toHaveProperty("features", { startupContext: true });
+      expect(body(await set({ assetBytes: true }))).toHaveProperty("features", { startupContext: true, assetBytes: true });
+      for (const bad of [null, [], { assetBytes: 0 }, { all: true }, JSON.parse('{"__proto__":true}')]) {
+        expect(await set(bad)).toMatchObject({ status: 400 });
+      }
+      expect(body(await upload({ id: r.id, features: { actionMessage: true } }))).toHaveProperty(
+        "features", { startupContext: true, assetBytes: true });
+      expect(body(await set({ startupContext: false }))).toHaveProperty("features", { assetBytes: true });
+      expect(body(await set({ assetBytes: false }))).not.toHaveProperty("features");
+      expect(body(await raw(f.port, "GET", path, alice.read))).not.toHaveProperty("features");
+    } finally { await f.stop(); }
+  }, 30_000);
+
   it("the list names only agents whose scene switch is on; a read-only session and an anonymous request are refused", async () => {
     const f = await fleet();
     try {

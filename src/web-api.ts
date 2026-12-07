@@ -1379,7 +1379,7 @@ function handlePackSets(req: IncomingMessage, res: ServerResponse, url: URL, ctx
  * in the preview listener's sandboxed /scene frame.
  *   GET /ui/scenes → { scenes, limits, packSets, agents, preview }
  *   GET /ui/scenes/<id> → scene & { html }; POST /ui/scenes { id?, name, html, manifest }; DELETE /ui/scenes/<id>
- *   PUT /ui/scenes/<id>/settings { actions?, signals?, packSet? }; POST /ui/scenes/<id>/reset; GET /ui/scenes/<id>/asset?name=
+ *   PUT /ui/scenes/<id>/settings { actions?, signals?, packSet?, features? }; POST /ui/scenes/<id>/reset; GET /ui/scenes/<id>/asset?name=
  *   POST /ui/scene-sessions { scene, boot, members? } → { session, scene, saved } (members: the agents in the room, each
  *     one the person may bring in — the only agents the scene's signals, when on, are about)
  *   GET /ui/scene-sessions/<sid>/events?after=n → { events, next } | 410
@@ -1462,7 +1462,7 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
     }
     if (settings) {
       if (body.packSet !== undefined && body.packSet !== null && !ctx.packSets?.get(String(body.packSet))) { json(res, 400, { error: "pack_set_unknown" }); return; }
-      const r = store.setSettings(now.person, settings[1]!, { actions: body.actions, signals: body.signals, packSet: body.packSet });
+      const r = store.setSettings(now.person, settings[1]!, { actions: body.actions, signals: body.signals, packSet: body.packSet, features: body.features });
       if (!r.ok) { json(res, r.status, { error: r.error }); return; }
       room.settingsChanged(now.person, r.value.id, r.value.actions);
       json(res, 200, sceneView(r.value)); return;
