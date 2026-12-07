@@ -27,6 +27,10 @@ register("testroom", {
     signals: "Agent signals", signalsHint: "On: the scene hears when the agents in the room message each other, and when one is talked to or answers. Times only, never what was said.",
     sceneFeatures: "Scene compatibility", sceneFeaturesHint: "Changes apply the next time you run this scene.",
     err_scene_features: "Choose supported scene switches.",
+    startupContext: "Extended startup information",
+    startupSave: "Saved state under the save field",
+    memberUpdates: "Live room member and state updates",
+    visibilityUpdates: "Live scene visibility updates",
     upload: "Upload a scene", sceneName: "Name", sceneFile: "Scene file (.html)", manifestFile: "Manifest (.json)", uploadBtn: "Upload", uploading: "Uploading…",
     noAgents: "No agent can join yet. Turn on the agent’s Test Room switch in its settings (dashboard).",
     who: "Who is in the room", inRoom: "{0} in the room", startFirst: "Run the scene to talk to them here.",
@@ -60,6 +64,10 @@ register("testroom", {
     signals: "Agent 動態", signalsHint: "開啟時，場景會知道房間裡的 Agent 何時互相傳訊息、何時被搭話或回覆。只有時間，不含說了什麼。",
     sceneFeatures: "場景相容功能", sceneFeaturesHint: "下次執行此場景時套用。",
     err_scene_features: "請選擇支援的場景開關。",
+    startupContext: "延伸開場資料",
+    startupSave: "以 save 欄位提供已存狀態",
+    memberUpdates: "即時成員和狀態更新",
+    visibilityUpdates: "即時場景可見性更新",
     upload: "上傳場景", sceneName: "名稱", sceneFile: "場景檔（.html）", manifestFile: "清單檔（.json）", uploadBtn: "上傳", uploading: "上傳中…",
     noAgents: "還沒有 Agent 可以加入。請到該 Agent 的設定（儀表板）打開「測試間」開關。",
     who: "誰在房間裡", inRoom: "房間裡有 {0} 位", startFirst: "開始場景後，就能在這裡跟他們說話。",
@@ -94,7 +102,7 @@ const STATE_MAX_BYTES = 4096;
 const NAME_MAX = 128;
 const ID_RE = /^[a-z0-9_-]{1,40}$/;
 const SESSION_RE = /^[A-Za-z0-9_-]{8,80}$/;
-const ERROR_CODES = ["scene_manifest", "scene_name", "scene_empty", "test_room_person_only", "boot", "gesture", "rate_limited", "unavailable", "network", "scene_session", "forbidden", "interaction", "session_ended", "confirm"];
+const ERROR_CODES = ["scene_features", "scene_manifest", "scene_name", "scene_empty", "test_room_person_only", "boot", "gesture", "rate_limited", "unavailable", "network", "scene_session", "forbidden", "interaction", "session_ended", "confirm"];
 
 // ── Pure helpers (exported for tests) ──
 
@@ -284,6 +292,13 @@ async function api(path, init = {}) {
 
 // ── The run: one scene session, from the frame's "ready" to the close ──
 
+function compatibilityCapabilities(features) {
+  return [
+    ...(features.memberUpdates === true ? ["members", "state"] : []),
+    ...(features.visibilityUpdates === true ? ["env"] : []),
+  ];
+}
+
 /**
  * Runs one scene. deps: { scene (id, name, html, manifest, persists), members ([{id, name, state}]), preview (AgendPreview:
  * mountScene, availability), fetch, mount(frame) (puts the frame on the page), emit(event), gate }. The session is opened
@@ -293,6 +308,11 @@ async function api(path, init = {}) {
  */
 export function createRun({ scene, members, preview, fetch: f, mount, emit, gate, now = () => Date.now() }) {
   const roomIds = new Set(members.map((m) => m.id));
+  const features = scene.features ?? {};
+  const sceneMembers = list => list.map(({ id, name, state }) => ({ id, name, state }));
+  let currentMembers = sceneMembers(members);
+  const isVisible = () => globalThis.document?.visibilityState !== "hidden";
+  const onVisibility = () => post({ type: "env", visible: isVisible() });
   const interactionIds = new Set((scene.manifest?.interactions || []).map((x) => x.id));
   const frame = preview.mountScene(globalThis.document);
   const abort = new AbortController();
@@ -317,6 +337,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     sendState.close();
     globalThis.removeEventListener?.("message", onWin);
     globalThis.removeEventListener?.("pagehide", onHide);
+    if (features.visibilityUpdates === true) globalThis.document?.removeEventListener("visibilitychange", onVisibility);
     try { port?.close(); } catch { /* closed */ }
     port = null;
     abort.abort();
@@ -349,23 +370,52 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     } catch { if (!stopped) finish("failed", tr("err_network")); return; }
     if (stopped) return;
     if (!r.ok || !isPlainObject(d) || typeof d.session !== "string" || !SESSION_RE.test(d.session)) { finish("failed", errorTextOf(d, r.status)); return; }
+    if (Array.isArray(d.members) && (features.startupContext === true || features.memberUpdates === true)) {
+      const admitted = new Set(d.members);
+      for (const id of roomIds) if (!admitted.has(id)) roomIds.delete(id);
+      currentMembers = currentMembers.filter(m => roomIds.has(m.id));
+    }
     session = d.session;
     emit({ type: "session", session });
-    handOff(d.saved);
+    handOff(d.saved, d.pack);
     void poll();
   }
 
   /** The scene gets its html and one port; the first thing on the port is init. */
-  function handOff(saved) {
+  function handOff(saved, pack) {
     const chan = new MessageChannel();
     port = chan.port1;
     port.onmessage = (e) => onScene(e.data);
     frame.contentWindow.postMessage({ v: 1, type: "scene", ch: randomHex(16), html: scene.html }, "*", [chan.port2]);
     post({
       type: "init", scene: { id: scene.id, name: scene.name },
-      members: members.map((m) => ({ id: m.id, name: m.name, state: m.state })), manifest: scene.manifest, saved: saved ?? null,
+      members: currentMembers, manifest: scene.manifest, saved: saved ?? null,
+      ...(features.startupContext === true ? {
+        mode: "live", visible: isVisible(), pack: pack ?? null, caps: compatibilityCapabilities(features),
+      } : {}),
+      ...(features.startupSave === true ? { save: saved ?? null } : {}),
     });
+    if (features.visibilityUpdates === true) {
+      globalThis.document?.addEventListener("visibilitychange", onVisibility);
+      if (features.startupContext !== true) onVisibility();
+    }
     emit({ type: "status", status: "running", note: "" });
+  }
+
+  function updateMembers(list) {
+    if (stopped || features.memberUpdates !== true) return;
+    // A roster refresh cannot admit an agent the server did not accept when it opened the run.
+    const incoming = new Map(sceneMembers(list).filter(m => roomIds.has(m.id)).map(m => [m.id, m]));
+    const next = [...roomIds].flatMap(id => incoming.has(id) ? [incoming.get(id)] : []);
+    if (next.length !== currentMembers.length || next.some((m, i) =>
+      m.id !== currentMembers[i].id || m.name !== currentMembers[i].name)) {
+      post({ type: "members", members: next });
+    } else {
+      for (const [i, m] of next.entries()) {
+        if (m.state !== currentMembers[i].state) post({ type: "state", id: m.id, state: m.state });
+      }
+    }
+    currentMembers = next;
   }
 
   async function poll() {
@@ -507,6 +557,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     /** The host's own Cancel on an activity chip. */
     cancel: (agent) => { if (session && roomIds.has(agent)) void sessionPost("activity", { agent, end: "cancel" }).catch(() => {}); },
     session: () => session,
+    updateMembers,
   };
 }
 
@@ -560,7 +611,7 @@ function SceneRow({ sc, on, pick }) {
 }
 
 // List a switch here once its behavior is implemented.
-const sceneFeatureControls = [];
+const sceneFeatureControls = ["startupContext", "startupSave", "memberUpdates", "visibilityUpdates"];
 
 function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, onFeature, onDelete }) {
   return html`<div class="tr-settings">
@@ -736,6 +787,8 @@ export function TestRoomView({ org, app }) {
   const running = status.kind === "running";
   const members = room.map((name) => ({ id: name, name: agents.find((a) => a.name === name)?.display || name, state: stateOf(name) }));
   const liveRoom = room.filter((name) => agents.some((a) => a.name === name));
+  const liveMembers = members.filter(m => liveRoom.includes(m.id));
+  useEffect(() => { runRef.current?.updateMembers(liveMembers); }, [liveMembers, running]);
 
   const onEvent = (ev) => {
     switch (ev.type) {
@@ -769,8 +822,8 @@ export function TestRoomView({ org, app }) {
     const full = await api(`/ui/scenes/${encodeURIComponent(sc.id)}`);
     if (!full.ok || !isPlainObject(full.data)) { setStatus({ kind: "failed", note: errorTextOf(full.data, full.status) }); return; }
     runRef.current = createRun({
-      scene: { id: sc.id, name: sc.name, html: full.data.html, manifest: full.data.manifest, persists: full.data.persists === true },
-      members: liveRoom.map((name) => ({ id: name, name: agents.find((a) => a.name === name)?.display || name, state: stateOf(name) })),
+      scene: { id: sc.id, name: sc.name, html: full.data.html, manifest: full.data.manifest, persists: full.data.persists === true, features: full.data.features },
+      members: liveMembers,
       preview: P, fetch: (u, o) => fetch(u, o), mount: (frame) => holder.current?.appendChild(frame),
       emit: onEvent, gate: gestureGate({ navigator: globalThis.navigator, document: globalThis.document }),
     });

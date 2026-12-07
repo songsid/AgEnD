@@ -1470,7 +1470,15 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
     if (reset) { if (room.resetSaved(now, reset[1]!)) json(res, 200, { ok: true }); else json(res, 404, { error: "scene_unknown" }); return; }
     if (open) {
       const r = room.open(now, body.scene, body.boot, body.members);
-      if (!r.ok) json(res, r.status, { error: r.error }); else json(res, 200, { session: r.session, scene: r.scene, saved: r.saved });
+      if (!r.ok) json(res, r.status, { error: r.error });
+      else {
+        const extra = r.scene.features?.startupContext === true
+          ? { pack: r.scene.packSet ? ctx.packSets?.sceneAssets(r.scene.packSet) ?? null : null }
+          : {};
+        json(res, 200, { session: r.session, scene: r.scene, saved: r.saved, ...extra,
+          ...(r.scene.features?.startupContext === true || r.scene.features?.memberUpdates === true
+            ? { members: r.members } : {}) });
+      }
       return;
     }
     const [, sid, what] = sessionWrite!;

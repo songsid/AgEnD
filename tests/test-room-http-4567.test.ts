@@ -253,6 +253,25 @@ describe("Use the current versions over HTTP (#4567)", () => {
     f.fm.packSetsInstance = new PackSetStore({ dir, records: () => ({ packs: [...packs.values()] as never, readable: true }), picture: () => null });
     return { ...f, packs, rec };
   }
+  it("offers only admitted members and pinned pack names with extended startup enabled", async () => {
+    const f = await withSets();
+    try {
+      const admin = f.session("admin", { adapterId: "dc", userId: "1" });
+      const post = (path: string, data: object) => raw(f.port, "POST", path, admin.write, JSON.stringify(data));
+      await post("/ui/office-pack-sets", { id: "example", name: "Example",
+        members: [{ pack: "shared", sha: "s1" }, { pack: "mina", sha: "m1" }] });
+      const id = body(await post("/ui/scenes", { name: "Room", html: "<p>Example</p>", manifest: MANIFEST })).id;
+      const legacy = body(await post("/ui/scene-sessions", { scene: id, boot: BOOT, members: ["alpha"] }));
+      expect(legacy).not.toHaveProperty("pack");
+      expect(legacy).not.toHaveProperty("members");
+      const settings = await raw(f.port, "PUT", `/ui/scenes/${id}/settings`, admin.write,
+        JSON.stringify({ packSet: "example", features: { startupContext: true } }));
+      expect(settings.status).toBe(200);
+      f.packs.set("mina", f.rec("mina", "m2", ["changed.webp"]));
+      const current = body(await post("/ui/scene-sessions", { scene: id, boot: BOOT, members: ["alpha", "unknown"] }));
+      expect(current).toMatchObject({ pack: { id: "shared", files: ["bg.png"] }, members: ["alpha"] });
+    } finally { await f.stop(); }
+  }, 30_000);
   it("GET names the changed and deleted members; POST needs the exact confirmation (409), then re-pins; deleted stays; a read session cannot", async () => {
     const f = await withSets();
     try {

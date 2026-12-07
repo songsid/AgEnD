@@ -407,7 +407,9 @@ describe("a run, end to end over the protocol (fake frame, fake server, real Mes
       expect(calls.find((c) => c.url.endsWith("/activity"))?.body).toEqual({ agent: "atlas", end: "done" });
       expect(calls.filter((c) => c.method === "POST")).toHaveLength(3);
       // host → scene: init first (the members and the saved state), then the act; never the label or the activity
-      expect(fromHost[0]).toMatchObject({ v: 1, type: "init", saved: { mood: "happy" }, members: [{ id: "atlas", name: "Atlas", state: "idle" }] });
+      expect(fromHost[0]).toEqual({ v: 1, type: "init", scene: { id: "scene-1", name: "Demo" },
+        manifest: { interactions: [{ id: "pat", label: "Pat" }] }, saved: { mood: "happy" },
+        members: [{ id: "atlas", name: "Atlas", state: "idle" }] });
       expect(fromHost.find((m) => m.type === "act")).toEqual({ v: 1, type: "act", agent: "atlas", action: "follow", args: {} });
       // agent signals: the room's agent only, names and the time (the stray text and the stranger's go nowhere)
       expect(fromHost.filter((m) => m.type === "heard" || m.type === "traffic")).toEqual([{ v: 1, type: "heard", agent: "atlas", at: 1000 }]);
@@ -419,6 +421,59 @@ describe("a run, end to end over the protocol (fake frame, fake server, real Mes
     } finally {
       run.stop();
       g.addEventListener = saved.add; g.removeEventListener = saved.remove; g.fetch = saved.fetch;
+    }
+  });
+});
+
+describe("optional startup and live changes", () => {
+  it("sends startup fields, only admitted members, membership changes and visibility changes", async () => {
+    const g = globalThis as any;
+    const restore = { addEventListener: g.addEventListener, removeEventListener: g.removeEventListener, document: g.document };
+    const win = new EventTarget(), doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    g.addEventListener = win.addEventListener.bind(win);
+    g.removeEventListener = win.removeEventListener.bind(win);
+    g.document = doc;
+    const fromHost: any[] = [];
+    let port: MessagePort | undefined;
+    const contentWindow = { postMessage(_msg: unknown, _origin: string, [scenePort]: MessagePort[]) {
+      port = scenePort;
+      port!.onmessage = ({ data }) => fromHost.push(data);
+    } };
+    const agent = { id: "atlas", name: "Atlas", state: "idle" };
+    const stranger = { id: "other", name: "Other", state: "idle" };
+    const pack = { id: "shared", files: ["one.webp"] };
+    const run = R.createRun({
+      scene: { id: "scene-1", name: "Demo", html: "<p>Demo</p>", manifest: {},
+        features: { startupContext: true, startupSave: true, memberUpdates: true, visibilityUpdates: true } },
+      members: [agent, stranger],
+      preview: { mountScene: () => ({ contentWindow, remove() {} }) },
+      fetch: async (url: string) => {
+        if (url.startsWith("/ui/scene-sessions/") && url.includes("/events?")) return new Promise(() => {});
+        return { ok: true, json: async () => ({ session: "sess-abcdefgh", members: ["atlas"], saved: { mood: "calm" }, pack }) };
+      },
+      mount() {}, emit() {}, gate: { offer: () => true, poll() {} },
+    });
+    try {
+      win.dispatchEvent(Object.assign(new Event("message"), { source: contentWindow, origin: "null",
+        data: { v: 1, type: "ready", ch: null, boot: "boot-1" } }));
+      await expect.poll(() => fromHost[0]).toMatchObject({
+        type: "init", mode: "live", visible: true, pack, caps: ["members", "state", "env"],
+        save: { mood: "calm" }, saved: { mood: "calm" }, members: [agent],
+      });
+      run.updateMembers([{ ...agent, state: "working" }, stranger]);
+      run.updateMembers([{ ...agent, state: "working" }, stranger]);
+      run.updateMembers([stranger]);
+      doc.visibilityState = "hidden";
+      doc.dispatchEvent(new Event("visibilitychange"));
+      await expect.poll(() => fromHost.slice(1)).toEqual([
+        { v: 1, type: "state", id: "atlas", state: "working" },
+        { v: 1, type: "members", members: [] },
+        { v: 1, type: "env", visible: false },
+      ]);
+    } finally {
+      run.stop();
+      port?.close();
+      Object.assign(g, restore);
     }
   });
 });

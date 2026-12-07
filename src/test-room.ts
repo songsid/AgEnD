@@ -128,7 +128,7 @@ export class TestRoom {
    * Open a scene in a tab. A session of the same scene in the same web session (a reload) is replaced. `members`: the
    * agents the page put in the room — only names the person may bring into a Test Room are kept.
    */
-  open(caller: RoomCaller, sceneId: unknown, boot: unknown, members?: unknown): { ok: true; session: string; scene: ReturnType<typeof sceneView>; saved: Record<string, unknown> } | { ok: false; status: number; error: string } {
+  open(caller: RoomCaller, sceneId: unknown, boot: unknown, members?: unknown): { ok: true; session: string; scene: ReturnType<typeof sceneView>; saved: Record<string, unknown>; members: string[] } | { ok: false; status: number; error: string } {
     const live = this.deps.previewBoot();
     if (!live) return { ok: false, status: 503, error: "preview_off" };
     if (typeof boot !== "string" || boot !== live) return { ok: false, status: 409, error: "boot" };
@@ -141,7 +141,7 @@ export class TestRoom {
     const room = new Set((Array.isArray(members) ? members : []).filter((n): n is string => typeof n === "string" && n.length > 0 && n.length <= 128 && this.deps.agentAllowed(n)).slice(0, TEST_ROOM_LIMITS.members));
     this.sessions.set(id, { id, person: caller.person, handle: caller.handle, scene: meta.id, sha256: meta.sha256, boot: live, members: room, lastPoll: this.now(), ended: false, next: 1, events: [], waiters: new Set(), state: {} });
     this.arm();
-    return { ok: true, session: id, scene: sceneView(meta), saved: this.deps.store.readSaved(caller.person, meta.id) };
+    return { ok: true, session: id, scene: sceneView(meta), saved: this.deps.store.readSaved(caller.person, meta.id), members: [...room] };
   }
 
   /** The caller's own current session, or null. Every route goes through this: nobody reaches another person's session. */
