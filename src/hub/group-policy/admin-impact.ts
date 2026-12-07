@@ -85,7 +85,10 @@ function buildImpact(input: ImpactInput<ImpactPolicy>, decide: Decide) {
       else if (after.outcome === "deny") {
         const grantOrAdmin = p.hasAskGrant || groupGrant === true || id === personKeyString(administrator);
         const legacyAction = current.outcome === "legacy" && (cap === "ask_agents" ? grantOrAdmin : cap === "publish_agents" && owners.has(id));
-        if (current.outcome === "allow" || legacyAction || (cap === "ask_agents" && grantOrAdmin)) losing.push(cap);
+        // M-4201: a loss is something the person can do now. Chat is lost by a grant holder or the administrator who chats
+        // now (allow, or the legacy open Hub) or may (an unknown answer, said as a loss rather than hidden); one already
+        // denied before (no role, or group permissions switched off: evaluate.ts "suspended") loses nothing.
+        if (current.outcome === "allow" || legacyAction || (cap === "ask_agents" && grantOrAdmin && current.outcome === "unknown")) losing.push(cap);
       }
       if (cap === "ask_agents" && groupGrant === undefined && !uncertain.includes(cap)) uncertain.push(cap);
     }
@@ -103,13 +106,18 @@ function buildImpact(input: ImpactInput<ImpactPolicy>, decide: Decide) {
     const after = decide(next, r.owner, capability(r), input.facts.get(personKeyString(r.owner)) ?? { kind: "unknown" });
     const narrowing = row.lifecycle?.source === "code"
       ? next.denies.some(d => personKeyString(d.person) === personKeyString(r.owner) && d.deny.includes(capability(r)))
-      : manual ? denied(next, r.owner, capability(r)) : row.lifecycle?.source === "group" && after.outcome === "deny" && after.authoritative;
+      : manual ? denied(next, r.owner, capability(r))
+      // M-4227: switching group permissions off suspends no one's record; switching back on restores exactly what they had.
+      : row.lifecycle?.source === "group" && after.outcome === "deny" && after.authoritative && after.reason !== "suspended";
     if (active && narrowing) { suspend.push(r); suspendedOnSave.push(row.display); }
     else if (active && manual) grandfathered.push(row.display);
   }
-  const adminAfter = decide(next, administrator, "ask_agents", input.facts.get(personKeyString(administrator)) ?? { kind: "unknown" });
+  const adminFacts = input.facts.get(personKeyString(administrator)) ?? { kind: "unknown" as const };
+  const adminNow = decide(before, administrator, "ask_agents", adminFacts), adminAfter = decide(next, administrator, "ask_agents", adminFacts);
+  // M-4201: the administrator loses Chat only if they have it now (or may: unknown), as for everyone above.
+  const adminLosesChat = adminAfter.outcome === "deny" && adminNow.outcome !== "deny";
   const impact: GroupImpact & { readonly held: readonly HubGroupHeldImpact[] } = {
-    losingActions, losingPublication, grandfathered, suspendedOnSave, adminLosesChat: adminAfter.outcome === "deny", held,
+    losingActions, losingPublication, grandfathered, suspendedOnSave, adminLosesChat, held,
     ...(input.teamMembers !== undefined ? { teamMembers: input.teamMembers } : {}),
   };
   return { impact, capture, suspend };

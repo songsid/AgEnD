@@ -98,7 +98,7 @@ export type GroupApplyResponse =
 /**
  * POST /hub/v1/admin/group-policy/resources/resume — one exact paused resource and the revisions the admin was shown: the
  * resource's own (in `resource`), the policy's, and its suspension record's (lifecycle), which change independently. The owner is
- * derived from the persisted resource, never from the request. Rejoining a group or switching policy on never resumes anything.
+ * derived from the persisted resource, never from the request. Rejoining a group never resumes anything; switching policy off suspends nothing (M-4227).
  */
 export const resumeRequest = z.strictObject({ resource: z.strictObject({ kind: z.enum(["fleet", "exposure", "asker"]), id: identifier, revision }),
   expectedPolicyRevision: revision, expectedLifecycleRevision: revision });

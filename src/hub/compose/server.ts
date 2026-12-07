@@ -556,6 +556,11 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
             ...(resource.kind === "fleet" ? { fleetId: resource.id } : resource.kind === "exposure" ? { exposureId: resource.id } : {}) }, state => { state.revocationVersion++; });
         }, refreshAuthorization: () => memberServer?.refreshAuthorization() });
       teardown.add("group authorization", () => groups.close());
+      // M-4227: records the group-permissions switch-off suspended before this fix are restored once, before members connect.
+      try {
+        const repaired = groups.repairSwitchedOff();
+        if (repaired > 0) options.log("info", "Hub group permissions: restored records the switch-off had paused", { count: repaired });
+      } catch (error) { options.log("warn", "Hub group permissions: switch-off repair skipped", { error: error instanceof Error ? error.message : String(error) }); }
       const retention = createHubRetentionControl({ db, hubId: settings.hubId, audit, current: live, now });
       const pairingNotices = new HubPairingNotices({ db, store, administrator: settings.administrator, directory, audit,
         current: live, now, transport: () => memberServer, directoryReads });

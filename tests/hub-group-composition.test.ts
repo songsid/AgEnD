@@ -517,6 +517,25 @@ describe("S-300 one person's permissions on the actual Hub HTTPS factory", () =>
     expect([held.status, held.json?.code]).toEqual([503, "unavailable"]);
   }, 60_000);
 
+  // M-4227: the switch-off refuses everyone through the policy and suspends no one's record; switching back on restores
+  // exactly the access people had, with nothing under Paused and no administrator resume.
+  it("M-4227 switching off and on again over HTTP leaves every record active and chat works again with no resume", async () => {
+    const r = await rig();
+    await r.save(await r.proposal());
+    expect((await r.call(r.admin, "GET", "/hub/v1/rooms")).status).toBe(200);
+    const records = () => r.db!.prepare("SELECT source,state,revision FROM hub_group_resources ORDER BY resource_key").all();
+    const before = records(); expect(before).toEqual([{ source: "group", state: "active", revision: 1 }]);
+    const off = await r.save({ ...await r.readPolicy(), state: "suspended" });
+    expect(off.impact.suspendedOnSave).toEqual([]);
+    expect(await r.call(r.admin, "GET", "/hub/v1/rooms")).toMatchObject({ status: 403, json: { code: "denied" } });
+    expect(records()).toEqual(before);
+    expect((await r.call(r.admin, "GET", r.path)).json.paused).toEqual([]);
+    await r.save({ ...await r.readPolicy(), state: "enabled" });
+    expect((await r.call(r.admin, "GET", "/hub/v1/rooms")).status).toBe(200);
+    expect(records()).toEqual(before);
+    expect(r.deps.groups!.repairSwitchedOff()).toBe(0);
+  }, 60_000);
+
   // M-4226 (Fable F1): "Use previous access" prepares a publication enrollment; switched off it is refused as denied, never
   // unavailable, and nothing is registered or restored. The real composed authorizer decides; the core is never reached.
   it("M-4226 switched off refuses previous-use as denied and registers nothing", async () => {

@@ -59,11 +59,11 @@ describe("group-policy confirmation impact", () => {
     expect(result.impact.losingPublication).toEqual([{ personId: personKeyString(w.owner), name: "Morgan Owner", login: "morgan" }]);
     expect(result.impact.held.find(p => p.personId === personKeyString(w.owner))?.capabilities).toEqual(["ask_agents", "pair_fleet"]);
   });
-  it("switching off suspends group rows, keeps manual rows and does not infer a directory outage", () => {
+  it("M-4227 switching off suspends no row, keeps manual rows and does not infer a directory outage", () => {
     const w = fixture(); w.before = { ...w.next }; w.next = { ...w.next, state: "suspended" };
     w.resources = [w.resource("fleet", "group"), w.resource("exposure", "manual")]; w.facts.clear();
     const result = buildHubGroupImpact(w);
-    expect(result.suspend).toEqual([w.resources[0]!.resource]); expect(result.impact.grandfathered).toEqual([w.resources[1]!.display]);
+    expect(result.suspend).toEqual([]); expect(result.impact.suspendedOnSave).toEqual([]); expect(result.impact.grandfathered).toEqual([w.resources[1]!.display]);
     expect(result.impact.held).toEqual([]);
   });
   it("rejoining or switching on never plans a suspended row's resumption", () => {
