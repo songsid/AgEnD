@@ -16,7 +16,7 @@ register("hubRoom", {
     agentPreviewUnavailable: "You can’t read this conversation, so no preview is shown.",
     agentPreviewAttachment: "No text (attachment only)", agentPreviewRemoved: "Message text was removed",
     agentPreviewEmpty: "No text to preview", agentQuestionTime: "Answers a question asked at {0}",
-    agentRoomAnswer: "Answer in a room", agentRoomPost: "Message in a room", agentAnswerTo: "Answer to {0}", agentPostTo: "Message to {0}", agentRecipient: "Hub member", unknownAgent: "Agent", agentOlder: "Show more",
+    agentRoomAnswer: "Answer in a room", agentRoomPost: "Message in a room", agentRecipient: "Hub member", unknownAgent: "Agent", agentOlder: "Show more",
     deleteFailed: "Couldn’t delete the message.", deletedBy: "{0} deleted this message.", deletedQuestionAndAnswer: "{0} deleted a question and its answer.", deletedQuote: "Deleted message", deletedSummary: "Message deleted",
     retentionLine: "This Hub no longer keeps this message (older than {0} days).", retentionShort: "Message no longer kept",
 
@@ -200,7 +200,7 @@ register("hubRoom", {
     agentPreviewUnavailable: "你沒有這個對話的閱讀權限，所以不顯示預覽。",
     agentPreviewAttachment: "只有附件，沒有文字", agentPreviewRemoved: "訊息文字已移除",
     agentPreviewEmpty: "沒有可預覽的文字", agentQuestionTime: "回答 {0} 的提問",
-    agentRoomAnswer: "房間裡的回答", agentRoomPost: "房間裡的訊息", agentAnswerTo: "給 {0} 的回答", agentPostTo: "給 {0} 的訊息", agentRecipient: "Hub 成員", unknownAgent: "Agent", agentOlder: "顯示更多",
+    agentRoomAnswer: "房間裡的回答", agentRoomPost: "房間裡的訊息", agentRecipient: "Hub 成員", unknownAgent: "Agent", agentOlder: "顯示更多",
     deleteFailed: "無法刪除訊息。", deletedBy: "{0} 已刪除這則訊息。", deletedQuestionAndAnswer: "{0} 已刪除一則提問和回答。", deletedQuote: "已刪除的訊息", deletedSummary: "訊息已刪除",
     retentionLine: "這個 Hub 已不再保存這則訊息（超過 {0} 天）。", retentionShort: "訊息已不再保存",
 

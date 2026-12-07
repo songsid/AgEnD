@@ -28,20 +28,21 @@
 .hub-row-link:hover { background: var(--surface-2); }
 .hub-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .hub-row-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Anchor the popup above or below all of the row's text, including a wrapped timestamp. */
-.hub-owned-message-menu { display: flex; align-self: stretch; }
-.hub-owned-message-menu > .icon-btn { height: auto; }
-.hub-owned-message-heading { display: flex; gap: var(--s-1); }
-.hub-owned-message-heading .hub-nowrap { flex-shrink: 0; }
-.hub-owned-message-subject, .hub-owned-message-location { overflow: hidden; text-overflow: ellipsis; }
-.hub-owned-message-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hub-owned-message-time { align-self: flex-end; }
-@media (max-width: 600px) {
-  .hub-row-text .hub-owned-message-heading { display: block; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
-  .hub-owned-message-subject, .hub-owned-message-location { overflow: visible; text-overflow: clip; }
-  .hub-owned-message-agent { display: block; }
-  .hub-owned-message-separator { display: none; }
-}
+/* M-4224: Messages from your agents is a log — a head line (time · agent · kind · room or person) and at most one preview
+   line, each clipped with an ellipsis at any width, the delete menu on the right. */
+.hub-owned-log { gap: var(--s-1); }
+.hub-rows .s-row.hub-row.hub-owned-message { padding-block: var(--s-1); }
+.hub-owned-message-head, .hub-owned-message-preview { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The head line is a row of parts (#4921 capture). The short time and its separator never shrink. In the body the agent name
+   comes first and the kind and the place follow when at least 4em of them fits; otherwise they wrap to a second line the
+   head hides, so no "·…" stub is left. A name wider than the line ends in its own ellipsis. */
+.hub-owned-message-head { display: flex; align-items: baseline; }
+.hub-owned-message-time, .hub-owned-message-sep { flex: none; white-space: pre; }
+.hub-owned-message-body { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; height: 1lh; overflow: hidden; }
+.hub-owned-message-agent, .hub-owned-message-rest { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hub-owned-message-agent { flex: 0 1 auto; max-width: 100%; font-weight: 600; }
+.hub-owned-message-rest { flex: 1 1 4em; max-width: max-content; }
+.hub-owned-message-menu { display: flex; align-self: center; }
 /* M-4069: a group that never wraps inside (an expiry's 「（還有 7 天）」). */
 .hub-nowrap { white-space: nowrap; }
 /* M-3137 (versions spec §2.2): Connected fleets' summary line and its filter, and each row's version facts. */
