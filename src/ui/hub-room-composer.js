@@ -10,7 +10,7 @@ import {hp} from "./hub-personal-agent-strings.js";
 // - `/` is plain text here (no slash commands); a refusal is worded where the Fleet chat words "Not sent: …".
 import { html, useEffect, useState, useRef } from "/assets/app-html.js";
 import { ComposerInput, touchScreen } from "/assets/chat-composer.js";
-import { t } from "/assets/app-i18n.js";
+import { register, t } from "/assets/app-i18n.js";
 import { Icon } from "/assets/ui-icons.js";
 import { hroom } from "./hub-room-strings.js";
 import { presenceDot } from "./hub-room-presence.js";
@@ -158,6 +158,11 @@ export function allBar(detail) {
 }
 
 const REFUSALS = { "all-mention-off": "errAllMention", "not-member": "errNotMember", archived: "errArchived" };
+// M-4217: a person's messages to agents go at 5 a minute (the box keeps the words; send again in a moment).
+register("hubRoomPace", {
+  en: { agentsPaced: "Not sent: you can send agents up to 5 messages a minute. Wait a moment and send it again." },
+  "zh-TW": { agentsPaced: "沒有送出：每分鐘最多傳 5 則訊息給 Agent。請稍等一下再傳送。" },
+});
 /**
  * A refusal in words (spec §4); the network's own failure as the Fleet chat says it. M-3604: only a send that never got an
  * answer says "check the connection"; a Hub refusal says why (before, every refusal read as a network problem).
@@ -165,6 +170,7 @@ const REFUSALS = { "all-mention-off": "errAllMention", "not-member": "errNotMemb
 export function refusalText(r) {
   if (!r || r.ok) return "";
   if (REFUSALS[r.code]) return hroom(REFUSALS[r.code]);
+  if (r.code === "agents-paced") return t("hubRoomPace.agentsPaced");
   const status = Number(r.status) || 0, code = typeof r.code === "string" ? r.code : "";
   const why = !status || code === "unreachable" ? "sendNoConnection"
     : status === 401 ? "sendSignedOut"
@@ -184,7 +190,7 @@ export function newPostKey() {
 }
 /** M-3604: 「重試傳送」 only where sending the same thing again can work (no answer, busy, unavailable). */
 export function retryable(r) {
-  if (!r || r.ok || REFUSALS[r.code]) return false;
+  if (!r || r.ok || REFUSALS[r.code] || r.code === "agents-paced") return false;
   const status = Number(r.status) || 0;
   return !status || r.code === "unreachable" || status === 429 || r.code === "backpressure" || status >= 500;
 }
