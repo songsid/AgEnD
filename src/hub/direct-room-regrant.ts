@@ -1,3 +1,4 @@
+import { exposurePublishedSql } from "./exposure-state.js";
 import { randomUUID } from "node:crypto";
 import { nextDirectSequence } from "./direct-posts.js";
 import type Database from "better-sqlite3";
@@ -9,7 +10,7 @@ export function reopenDirectRoom(db: Database.Database, grantId: string, now: nu
     JOIN hub_rooms r ON r.exposure_id=e.id AND r.owner_at_creation=e.owner AND r.asker=fresh.subject
     JOIN hub_grants old ON old.id=r.grant_id
     WHERE fresh.id=? AND fresh.subject_kind='person' AND fresh.state='active' AND fresh.starts_at<=? AND fresh.expires_at>?
-      AND e.state='published' AND e.frozen_through<e.revision AND e.sharing_paused=0
+      AND ${exposurePublishedSql("e")}
       AND NOT EXISTS (SELECT 1 FROM hub_rooms current WHERE current.asker=fresh.subject AND current.exposure_id=e.id AND current.grant_id=fresh.id)
       AND r.state IN ('active','closed') AND (old.state='revoked' OR old.expires_at<=?)
     ORDER BY r.created_at DESC,r.id DESC LIMIT 1`).get(grantId, now, now, now) as { id: string } | undefined;

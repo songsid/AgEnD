@@ -1,4 +1,5 @@
 /** Inert stopped ask lists. Only an exact, journaled Undo may copy them into fresh grants. */
+import { exposureShared } from "./exposure-state.js";
 import { reopenDirectRoom } from "./direct-room-regrant.js";
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
@@ -66,8 +67,8 @@ export function restoreStoppedList(db: Database.Database, core: HubCore, tx: Hub
   if (proof.stopped.id !== proof.id || proof.restored.id !== proof.id || proof.original.id !== proof.id
     || proof.stopped.revision !== proof.original.revision + 1 || proof.restored.revision !== proof.stopped.revision + 1
     || proof.stopped.state !== "withdrawn" || proof.restored.state !== "published"
-    || current.revision !== proof.restored.revision || current.state !== "published" || current.frozen_through >= current.revision
-    || before.frozen_through >= before.revision || current.frozen_through !== before.frozen_through
+    || current.revision !== proof.restored.revision || !exposureShared(current)
+    || !exposureShared(before) || current.frozen_through !== before.frozen_through
     || (current.sharing_epoch ?? 0) !== (before.sharing_epoch ?? 0) || (current.sharing_paused ?? 0) !== (before.sharing_paused ?? 0)) return "skipped";
   const all = grants(db, proof.id);
   const revoked = previous.map(grant => grant.state === "active" ? { ...grant, state: "revoked", revision: grant.revision + 1 } : grant);

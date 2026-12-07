@@ -1,4 +1,5 @@
 /** Standalone agent messages use room-post authority, never a question's spent answer lease. */
+import { effectiveExposureState, exposureShared } from "./exposure-state.js";
 import { createHash, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { HubHttpMigration } from "./http/schema.js";
@@ -48,7 +49,7 @@ export class HubDirectPosts {
       const permit=await this.core.exposureGrant(exposureId,r.grant_id,personFromString(r.asker),{requestId:r.id,current:()=>link.current()&&this.core.live()});
       const name=this.core.atomic(db=>{
         const e=readExposure(db,exposureId),g=readDirectAccess(db,r.grant_id);
-        if(!e||e.state!=="published"||e.sharing_paused||e.frozen_through>=e.revision||!g||!grantApplies(grantOf(g),exposureOf(e),personFromString(r.asker),this.core.now(),permit.grant))return null;
+        if(!e||effectiveExposureState(e)!=="published"||!g||!grantApplies(grantOf(g),exposureOf(e),personFromString(r.asker),this.core.now(),permit.grant))return null;
         return (db.prepare("SELECT display_name FROM hub_people WHERE person=? UNION ALL SELECT display_name FROM hub_room_people WHERE person=? LIMIT 1").get(r.asker,r.asker) as {display_name:string}|undefined)?.display_name??r.asker;
       },permit);if(name!==null)out.push({id:r.id,name,kind:"direct"});
     }catch(error){if(!(error instanceof HubProtocolError))throw error;}}
@@ -64,8 +65,8 @@ export class HubDirectPosts {
     const owned=()=>this.core.atomic(db=>{const e=readExposure(db,body.exposureId);if(!e||e.fleet_id!==link.fleetId||e.owner!==personKeyString(link.owner)||e.owner!==room.owner_at_creation)throw new HubProtocolError("denied");return e;});
     if(!current())return refuse("stale","The sending agent connection is no longer current.");
     const source=owned();
-    if(source.state!=="published"||source.frozen_through>=source.revision)return refuse("revoked","This agent is no longer shared; its owner needs to share it again.");
-    if(source.sharing_paused)return refuse("denied","The owner paused this agent's sharing.");
+    if(!exposureShared(source))return refuse("revoked","This agent is no longer shared; its owner needs to share it again.");
+    if(effectiveExposureState(source)==="paused")return refuse("denied","The owner paused this agent's sharing.");
     if(!await this.core.eligible(link.owner)||!await this.core.eligible(personFromString(room.asker)))return refuse("revoked","The person or agent owner is no longer active on this Hub.");
     const permit=await this.core.exposureGrant(source.id,room.grant_id,personFromString(room.asker),{requestId:body.idempotencyKey,current});
     const personName=this.core.atomic(db=>(db.prepare("SELECT display_name FROM hub_people WHERE person=?").get(room.asker) as {display_name:string}|undefined)?.display_name??room.asker);
@@ -75,8 +76,8 @@ export class HubDirectPosts {
     const result=this.core.atomic((db,tx):HubRoomPostResult=>{
       permit.assertCurrent();if(!current())throw new HubProtocolError("stale");
       const e=owned(),r=db.prepare("SELECT state,grant_id FROM hub_direct_room_access WHERE id=?").get(room.id) as {state:string;grant_id:string};
-      if(e.revision!==source.revision||e.state!=="published"||e.frozen_through>=e.revision)return refuse("revoked","This agent's sharing changed; its owner needs to share it again.");
-      if(e.sharing_paused)return refuse("denied","The owner paused this agent's sharing.");
+      if(e.revision!==source.revision||!exposureShared(e))return refuse("revoked","This agent's sharing changed; its owner needs to share it again.");
+      if(effectiveExposureState(e)==="paused")return refuse("denied","The owner paused this agent's sharing.");
       if(r.state!=="active"||r.grant_id!==room.grant_id)return refuse("revoked","This one-to-one chat is closed.");
       const g=readDirectAccess(db,room.grant_id);
       if(!g||!grantApplies(grantOf(g),exposureOf(e),personFromString(room.asker),this.core.now(),permit.grant))return refuse("revoked","The person is no longer allowed to ask this agent, or their permission expired.");

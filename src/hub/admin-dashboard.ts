@@ -1,4 +1,5 @@
 /** Administration aggregates only. Never reads content refs, audit content, or returns person/room identities. */
+import { exposureShared } from "./exposure-state.js";
 import type Database from "better-sqlite3";
 import type { HubHttpMigration } from "./http/schema.js";
 import type { HubCore } from "./http/core.js";
@@ -124,7 +125,7 @@ export class HubAdminDashboard {
         questions: { asked: selected.length, perDay, answerTime: typical(times), waiting: waiting.n, longestWaitMs: waiting.oldest === null ? null : now - waiting.oldest,
           notAnswered: { total: Object.values(reasons).reduce((a, b) => a + b, 0), reasons } }, topAgents,
         sharedAgents: exposures.filter(e => {
-          if(e.state!=="published"||e.frozen_through>=e.revision)return false;
+          if(!exposureShared(e))return false;
           if(e.fleet_id!==null)return fleets.some(f=>f.id===e.fleet_id&&personKeyString(f.owner)===e.owner);
           const row=readExposure(db,e.id),personal=row&&exposureOf(row);
           if(!personal||personal.kind!=="personal"||!this.core.deps.personal)return false;

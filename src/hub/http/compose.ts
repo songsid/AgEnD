@@ -7,7 +7,6 @@ import { roomDiscoverySupported } from "../room-agent-discovery-model.js";
 import {HUB_ROOM_ANSWER_STATUS_CAPABILITY} from "../room-answer-status-model.js";
 import {HUB_ROOM_MEMBERS_CAPABILITY} from "../room-members-model.js";
 import {HUB_ROOM_BRIEF_CAPABILITY} from "../room-brief-model.js";
-import {defaultAgentIntro,HUB_AGENT_INTRO_CAPABILITY} from "../agent-intro-model.js";
 import { HubAgentIntroTool } from "../agent-intro-tool.js";
 import { HubPreviousAccess } from "../sharing-previous-access.js";
 import { HubAgentIntros } from "../agent-intro.js";
@@ -161,12 +160,10 @@ export interface HubHttp {
   memberConnected?(link: HubLinkContext): void;
   memberReady?(link: HubLinkContext): void;
   readonly agentIntroV1?: true;
-  readonly agentCatalogV1?: true;
   /** M-3533 R2b: this Hub takes shared agents' pictures (agent-pictures-v1); the room page draws them. */
   readonly agentPicturesV1?: true;
   /** M-3533 R2c: the agents' own characters ride the pictures report (agent-characters-v1). */
   readonly agentCharactersV1?: true;
-  readonly exposureRequestsV1?: true;
   readonly roomAskerIdentityV1?: true;
   /** M-4183 S-317: a Fleet's owner-manage-v1 call, answered as its paired owner (HubOwnerManage). */
   owner(request: HubOwnerRequest, link: HubLinkContext): Promise<HubOwnerOutcome>;
@@ -266,11 +263,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   };
   const sessions = new HubSessions(core), catalog = new HubCatalogService(core, publishSharingSettlement), policy = new HubPolicyService(core, deps.log);
   const grantSearch = new HubGrantSearch(core);
-  const ownerIntro=(e:{id:string;fleetId:string|null},batchDb?:Parameters<typeof agentCatalogs.reportOf>[1],state?:Parameters<typeof agentCatalogs.reportOf>[2])=>{
-    const value=intros.projection(e.id,batchDb),report=e.fleetId?agentCatalogs.reportOf(e.fleetId,batchDb,state):null;
-    const row=report?.link?.features.has(HUB_AGENT_INTRO_CAPABILITY)?report.catalog.agents.find(a=>a.exposure?.id===e.id):undefined;
-    return {...value,...(!value.introBy&&row?{introDefault:defaultAgentIntro(row.description)}:{})};
-  };
+  // S-345: the intro comes from hub_agent_intros only (agent-intro-v1); the agent catalog is never reported.
+  const ownerIntro=(e:{id:string;fleetId:string|null},batchDb?:Parameters<typeof intros.projection>[1],_state?:unknown)=>intros.projection(e.id,batchDb);
 
   const rooms = new HubRoomsService(core, policy);
   const groupRooms = new HubGroupRooms(core, deps.roomOffice === true);
@@ -1614,11 +1608,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     switch (frame.type) {
       case "agent.intro": return {...reply,type:"agent.intro-result",payload:introTool.receive(frame.payload,link,frame.requestId)};
       case "fleet.recommendation-ack": recommendations.acknowledge(frame.payload, link); return;
-      case "agent.catalog":
-        agentCatalogs.report(frame.payload, link);
-        rooms.shareLapsesChanged(link.fleetId);
-        groupRooms.agents.publicationChanged(link.fleetId);
-        return;
+      case "agent.catalog": throw new HubProtocolError("incompatible");   // S-345: refused by the link (server.ts) before this
       case "agent.pictures": return { ...reply, type: "agent.pictures-result", payload: pictureCall(() => agentPictures.report(frame.payload, link)) };
       case "agent.picture": return { ...reply, type: "agent.picture-result", payload: pictureCall(() => agentPictures.chunk(frame.payload, link)) };
       case "fleet.info": fleetVersions.report(frame.payload, link); fleetUpdates.report(frame.payload, link); return;

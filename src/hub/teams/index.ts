@@ -1,4 +1,5 @@
 /** Hub virtual teams: selected rosters, live subjects and snapshot expansion. No routes mount on import. */
+import { exposureSharedSql } from "../exposure-state.js";
 import { mapResolved, pasteUnits, resolveEntries, type HubResolved } from "../people-resolve.js";
 import type { GrantPersonResolve } from "../directory/types.js";
 import { validPeopleQuery } from "../people-query.js";
@@ -201,7 +202,7 @@ class Teams implements HubTeams {
       members: canSee ? members.map(member => member.person) : [], canManage: actor.admin || isLead, isLead, leadEligible,
       ...(details && canSee ? { memberInfo: members.map(member => ({ id: member.person, name: member.display_name, login: member.login_label,
         department: member.department, signedIn: !!db.prepare("SELECT 1 FROM hub_people WHERE person=?").get(member.person),
-        agents: db.prepare("SELECT id,display_name AS name FROM hub_exposures WHERE owner=? AND state='published' ORDER BY display_name,id")
+        agents: db.prepare(`SELECT id,display_name AS name FROM hub_exposures WHERE owner=? AND ${exposureSharedSql()} ORDER BY display_name,id`)
           .all(member.person) as { id: string; name: string }[] })),
       impact: { grants: db.prepare("SELECT g.id,g.exposure_id AS exposureId,e.display_name AS name,g.expires_at AS expiresAt FROM hub_grants g JOIN hub_exposures e ON e.id=g.exposure_id WHERE g.subject_kind='team' AND g.subject=? AND g.state='active' AND g.expires_at>? ORDER BY g.id")
         .all(row.id, this.core.now()) as { id: string; exposureId: string; name: string; expiresAt: number }[],
