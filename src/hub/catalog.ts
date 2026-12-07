@@ -560,13 +560,21 @@ export class HubCatalogService {
       if (e.state === "withdrawn" || e.revision !== g.exposure_revision) throw new HubProtocolError("conflict");
       return g;
     };
-    const selected = this.core.atomic(read);
-    const admin = selected.subject_kind === "group" ? await hubAdminForGroups(this.core, ctx) : null;
+    // G6 (Prism #4922): keeping a whole AD group needs the GUID group profile as it is now, checked before the admin check
+    // and again at the write, for every caller (owner-manage-v1 and the Hub's own page alike).
+    const groupProfile = () => {
+      const directory = this.core.deps.directory;
+      if (directory.groupPolicy !== "ad-direct-guid" || !directory.resolvePolicyGroup) throw new HubProtocolError("incompatible");
+    };
+    const selected = this.core.atomic(read), group = selected.subject_kind === "group";
+    if (group) groupProfile();
+    const admin = group ? await hubAdminForGroups(this.core, ctx) : null;
     await ctx.current();
-    const permit = { assertCurrent: () => { admin?.(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } };
+    const permit = { assertCurrent: () => { admin?.(); if (group) groupProfile(); if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } };
     return this.core.atomic((db, tx) => {
       const g = read(db);
       if (JSON.stringify(g) !== JSON.stringify(selected)) throw new HubProtocolError("conflict");
+      if (group) groupProfile();
       const now = this.core.now(), expiresAt = now + input.days * 86_400_000;
       if (expiresAt <= g.expires_at) throw new HubGrantNotLonger();
       db.prepare("UPDATE hub_grants SET expires_at=?, revision=revision+1 WHERE id=? AND revision=?").run(expiresAt, g.id, g.revision);

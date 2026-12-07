@@ -45,12 +45,18 @@ describe("the owner's recent questions (#3226 C)", () => {
     expect(Object.keys(rows[0]!).sort()).toEqual(["askedAt", "askerName", "stage"]);
     expect(JSON.stringify(result)).not.toMatch(/Q3|Q4|sales/i);
   });
-  it("refuses another Fleet and removes the old browser read", async () => {
+  it("refuses another Fleet and person; the owner's Hub page reads the same rows (M-4225)", async () => {
     const result = await activity(unbound);
     expect(result).toMatchObject({ ok: false, code: "not-found" });
     expect(JSON.stringify(result)).not.toContain("Alex Lin");
     expect(await activity(link, randomUUID())).toMatchObject({ ok: false, code: "not-found" });
-    expect((await rig.call(olivia, "GET", `/hub/v1/exposures/${exposureId}/activity`)).status).toBe(404);
+    const fleetSide = await activity(link);
+    if (!fleetSide.ok || fleetSide.op !== "activity") throw Error("missing activity");
+    expect(await rig.call(olivia, "GET", `/hub/v1/exposures/${exposureId}/activity`)).toMatchObject({ status: 200, json: { activity: fleetSide.value.activity } });
+    const alex = await rig.signIn("alex");
+    const refused = await rig.call(alex, "GET", `/hub/v1/exposures/${exposureId}/activity`);
+    expect(refused).toMatchObject({ status: 404, json: { code: "not-found" } });
+    expect(JSON.stringify(refused.json)).not.toContain("Alex Lin");
   });
   it("the read is audited as a metadata read by the owner", async () => {
     const reads = rig.audits.filter((a: any) => a.action === "exposure.activity-read");
