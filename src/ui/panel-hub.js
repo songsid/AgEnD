@@ -634,13 +634,16 @@ export function refreshRooms() {
   // M-3092: the rooms list (docs/design/hub-rooms-split.md seam 1). A Hub without rooms yet answers today's chats in the
   // same shape (kind "direct", `limited`, the old item under `legacy`: hub-client.js legacyRoom()).
   return roomsReading ??= readRoomList(hubClient()).then(async (r) => {
+    // roomsStore.set merges into the last state (app-store.js): each answer resets the flags that don't apply to it.
+    // M-4200: with group permissions switched off the Hub refuses the list: 503 "unavailable" on a Hub before M-4226, 403 "denied"
+    // after it. The welcome tells that apart: "suspended" is the administrator's choice, said quietly ("chats are paused").
+    const refused = !r.ok && (r.code === "denied" || r.code === "revoked"), groupsOn = groupPolicyOn(session, hubClient());
+    if ((refused || (!r.ok && r.code === "unavailable")) && groupsOn && await chatsPaused()) { roomsStore.set({ loaded: true, rooms: [], error: null, paused: true, denied: false, me: null, invitations: 0, hasRemovedChat: false }); return; }
     // With group permissions on, a person whose groups don't include chatting is refused the list: that is their access, shown
     // by the welcome, not a failure (Cairn #3372) — the list stays empty and quiet. Every chat action still asks the server.
-    if (!r.ok && (r.code === "denied" || r.code === "revoked") && groupPolicyOn(session, hubClient())) { roomsStore.set({ loaded: true, rooms: [], error: null, denied: true }); return; }
-    // M-4200: with group permissions switched off the Hub answers the list 503 "unavailable", as it does a real outage. The
-    // welcome tells them apart: "suspended" is the administrator's choice, said quietly. A real outage fails the welcome too.
-    if (!r.ok && r.code === "unavailable" && groupPolicyOn(session, hubClient()) && await chatsPaused()) { roomsStore.set({ loaded: true, rooms: [], error: null, paused: true }); return; }
-    roomsStore.set(r.ok ? { loaded: true, rooms: keepNewer(r.rooms || [], since), hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null } : { ...roomsStore.get(), loaded: true, error: errText(r), paused: false });
+    // A real outage ("unavailable" with any other mode, or a welcome that can't be read) stays an error.
+    if (refused && groupsOn) { roomsStore.set({ loaded: true, rooms: [], error: null, denied: true, paused: false }); return; }
+    roomsStore.set(r.ok ? { loaded: true, rooms: keepNewer(r.rooms || [], since), hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null, denied: false, paused: false } : { ...roomsStore.get(), loaded: true, error: errText(r), paused: false });
   }, () => roomsStore.set({ ...roomsStore.get(), loaded: true, error: hw("errFailed"), paused: false })).finally(() => { roomsReading = null; });
 }
 /** M-4200: the Hub administrator has switched group permissions off (the welcome's mode). Any failure reads as "no". */
@@ -1120,7 +1123,7 @@ function ChatLauncher() {
     ? html`<div class="hub-launch-actions">${roomActions}</div>` : null;
   const children = html`${list}${emptyState}`;
   return html`<div class="hub-launch">${groupPolicyOn(s, hubClient())
-    ? html`<${LazyGroups} pick=${(m) => m.ChatLauncherFrame || (({ children }) => children)} props=${{ admin: s.admin === true, features: s.features, children, rows: list, emptyState, roomActions: removedEmpty ? emptyState : standaloneRoomActions, pollMs: ROOMS_MS }} />` : children}</div>`;
+    ? html`<${LazyGroups} pick=${(m) => m.ChatLauncherFrame || (({ children }) => children)} props=${{ admin: s.admin === true, features: s.features, children, rows: list, emptyState, roomActions: removedEmpty ? emptyState : standaloneRoomActions, pollMs: ROOMS_MS, pausedLine: t("hubRoomsPaused.line") }} />` : children}</div>`;
 }
 
 const RAIL_KEY = "agend_hub_context";

@@ -76,7 +76,7 @@ const dismissedReady = () => { try { return globalThis.localStorage?.getItem(DIS
  * (only while no Fleet is connected to this Hub; dismissible) and a note when chatting isn't available now; below them, the Fleet
  * status line (desktop only: hub-chat.css). The rows are the caller's (`children`).
  */
-export function ChatLauncherFrame({ admin = false, features = [], children = null, rows = children, emptyState = null, roomActions = null, pollMs = 0 }) {
+export function ChatLauncherFrame({ admin = false, features = [], children = null, rows = children, emptyState = null, roomActions = null, pollMs = 0, pausedLine = "" }) {
   const c = hubClient(), { w, error, load } = useWelcome(pollMs);
   const companyJoin = Array.isArray(features) && features.includes("company-join-v1");
   const [fresh, setFresh] = useState(false), [dismissed, setDismissed] = useState(dismissedReady);
@@ -88,6 +88,10 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
   }, [admin, companyJoin]);
   const dismiss = () => { setDismissed(true); try { globalThis.localStorage?.setItem(DISMISS_KEY, "1"); } catch { /* this tab only */ } };
   const legacy = w?.mode === "legacy", chat = w?.chat || {}, connect = w?.connect || {};
+  // M-4200: the Hub administrator switched group permissions off. Chats are paused for everyone: one quiet line, and no agent
+  // list (nobody can ask one now, and the Hub refuses that read too).
+  // The words are the room list's (panel-hub.js registers them), passed in: this module may load on its own.
+  const paused = !!pausedLine && w?.mode === "suspended" && chat.state === "deny" && chat.reason === "suspended";
   const noActions = !!w && !legacy && chat.state !== "allow" && connect.state !== "allow" && chat.state !== "unknown" && connect.state !== "unknown";
   const fleets = Array.isArray(connect.fleets) ? connect.fleets.filter((f) => f.status !== "revoked") : [];
   const [shareLead, shareEnd] = t("hubWelcome.shareHow", "\u0000").split("\u0000");
@@ -97,10 +101,11 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
       <button type="button" class="icon-btn" aria-label=${hg("readyDismiss")} title=${hg("readyDismiss")} onClick=${dismiss}><${Icon} name="close" size=${16} /></button></div>` : null}
     ${error === "busy" ? html`<p class="note" role="status" data-welcome="busy">${hr("busy")}</p>` : null}
     ${error === "unknown" || chat.state === "unknown" ? html`<p class="note" role="status" data-welcome="unknown">${hg("unknown")} <button type="button" class="btn btn-sm" onClick=${load}>${hg("retry")}</button></p>` : null}
-    ${chat.state === "deny" && chat.reason === "no-group" ? html`<p class="note" role="status" data-welcome="chat-off">${t("hubChatAccess.missing")}<span class="hub-chat-access-contact">${hg("contactAdmin")}</span></p>`
+    ${paused ? html`<p class="note" role="status" data-welcome="paused">${pausedLine}</p>`
+      : chat.state === "deny" && chat.reason === "no-group" ? html`<p class="note" role="status" data-welcome="chat-off">${t("hubChatAccess.missing")}<span class="hub-chat-access-contact">${hg("contactAdmin")}</span></p>`
       : noActions ? html`<p class="note" role="status" data-welcome="no-actions">${hg("noActions")} ${hg("contactAdmin")}</p>`
       : w && !legacy && chat.state !== "allow" && chat.state !== "unknown" ? html`<p class="note" role="status" data-welcome="chat-off">${reasonText(chat, "contactAdmin")}</p>` : null}
-    ${rows}
+    ${paused ? null : rows}
     ${w && (legacy || chat.state === "allow") ? emptyState : roomActions}
     ${w && !legacy && connect.state === "allow" ? html`<p class="hub-launch-foot" data-welcome="fleets">${fleets.length
       ? html`<span class="hub-launch-ok" aria-hidden="true">●</span> ${hg("footFleets", fleets.length, fleets.map((f) => f.label || f.id).join(hg("listSep")))} · ${shareHint}`
