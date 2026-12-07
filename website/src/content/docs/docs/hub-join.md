@@ -80,11 +80,11 @@ Stable releases default to ordinary certificate trust. For a pilot, a Fleet admi
 
 ### Other ways
 
-Under **Other ways** there is the older **pairing code** method, separate from the join code above, for a Hub that cannot use organization sign-in. If you paste a pairing code into the Hub address box, the page opens **Other ways** for you with it filled in. Its switch, **Allow this fleet to connect to a Hub**, applies as soon as you change it (there is no Save).
+Under **Other ways** there is the older **pairing code** method, separate from the join code above, for a Hub that cannot use organization sign-in. If you paste a pairing code into the Hub address box, the page opens **Other ways** for you with it filled in. Its switch, **Allow this Fleet to use a Hub**, is sent as soon as you change it (there is no Save). If a confirmation is asked for, complete it.
 
 ## For the Hub administrator: let members connect Fleets
 
-On the Hub, open **Administration → People and Fleets** to find **Let members connect Fleets**. While no Fleet is connected yet, the same card is also on your welcome page. It has three steps. Steps 1 and 2 are marked **Done** from what the Hub has saved.
+On the Hub, open **Administration → People and Fleets** to find **Let members connect Fleets**. While no Fleet is connected yet, your welcome page says *"Your Hub is ready: create a join code to invite members →"*, and **Open Administration** opens this tab. It has three steps. Steps 1 and 2 are marked **Done** from what the Hub has saved.
 
 1. **Let members connect Fleets with their organization account.** Turn on **Allow organization-account Fleet connections**.
 2. **Who can connect a Fleet.** The allowed list and roles decide this; the step counts the allowed-list entries that let people connect a Fleet (for example "1 of 3 allowed-list entries lets people connect a Fleet.") and shows **Edit the allowed list**, which opens **Permissions → Allowed list**, the one place the list is edited. Create join codes in this step. A live join code also completes it. More about the list: [Hub group permissions](../hub-group-permissions/).
