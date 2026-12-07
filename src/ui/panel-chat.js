@@ -490,9 +490,16 @@ function downloadHtml(code, name) {
 /** Re-render when the store changes for `name` (or for everyone). `kind` "msgs" is the thread's alone. */
 function useChatTick(name, kinds) {
   const [, tick] = useState(0);
-  useEffect(() => store.subscribe((instance, kind) => {
-    if ((instance === null || instance === name) && (!kinds || kinds.includes(kind || "state"))) tick(n => n + 1);
-  }), [name]);
+  // #4936 review: the store's revision this view was drawn at. It subscribes in an effect, after the paint: a change in
+  // between (a catch-up's prompts, under load) reaches no listener, so the subscription draws it if the store moved.
+  const drawnAt = useRef(0); drawnAt.current = store.rev ? store.rev() : 0;
+  useEffect(() => {
+    const off = store.subscribe((instance, kind) => {
+      if ((instance === null || instance === name) && (!kinds || kinds.includes(kind || "state"))) tick(n => n + 1);
+    });
+    if (store.rev && store.rev() !== drawnAt.current) tick(n => n + 1);
+    return off;
+  }, [name]);
 }
 
 // ── The panel ──
