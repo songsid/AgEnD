@@ -12,7 +12,7 @@ AgEnD Hub is experimental and off by default. Connect your Fleet to the Hub with
 4. Your choices wait in a bar that says what will happen. Choose **Apply** and confirm as in step 1. Each Apply takes at most one AD group that includes nested groups; the others stay in the bar for the next Apply. If only part of a change applies, the list shows what's in place now; apply the rest again.
 5. **Details** shows who may ask and until when, with **Extend** and **Remove**. It also shows **Recent questions** (who asked, when, and whether it was answered), the agent's **Intro** and the **Rooms** it's in.
 
-Changes are made in the name of the Fleet's Hub owner, named above the list. Any admin of the Fleet can make them, including through the Fleet's public link. If the Hub runs an older AgEnD, ask its administrator to update it; until then, **Allow someone to ask…** opens the Hub's own page.
+Changes are made in the name of the Fleet's Hub owner, named above the list. Any admin of the Fleet can make them, including through the Fleet's public link. If the Hub runs an older AgEnD, ask its administrator to update it. Until then, **Allow someone to ask…** opens the Hub's own page.
 
 ## Change who may ask on the Hub
 

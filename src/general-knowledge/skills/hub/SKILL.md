@@ -62,7 +62,7 @@ Active Directory account they use at work).
 - The Hub administrator manages who may connect and sees connected Fleets, not chats ("You cannot read anyone's chats
   here."). What was asked stays in the owner's Fleet chat.
 - The Hub's pages are at `https://<hub address>/ui/hub`: **Chats**, **My agents** (including **My AI apps** where available),
-  **Administration** (administrator only) and **Settings** (設定). Share agents in Fleet **Settings → Hub**; who may ask
+  **Administration** (administrator only) and **Settings** (設定). Share agents in Fleet **Settings → Hub**. Who may ask
   a shared agent can be changed there or on the Hub under **My agents → Shared agents**.
 
 ## Setting up a Hub
@@ -414,7 +414,7 @@ On your Fleet, **Settings → Hub**, under **Shared agents** (分享的 Agent), 
   Telegram. Then the row reads "Shared: Hub questions go to this agent's own conversation."
 - Turning the switch off stops sharing: nobody can ask it any more, questions still waiting are closed as not answered,
   and its Who may ask list is cleared. Turned on again, it is shared with nobody allowed yet.
-- Sharing is managed here, on the Fleet that runs it; the Hub has no sharing page. Who may ask, Pause/Resume and
+- Sharing is managed here, on the Fleet that runs it. The Hub has no sharing page. Who may ask, Pause/Resume and
   Recent questions can also be changed on the Hub ([Who may ask](#who-may-ask), "Who may ask on the Hub"). Fleet
   admins see it; read-only and guest sessions don't. Over the Fleet's public link, a verified admin can do it away from
   the computer. Above the list: "Changes here are made as *name*, this Fleet's Hub owner." (在這裡的變更會以這個 Fleet
@@ -424,7 +424,7 @@ On your Fleet, **Settings → Hub**, under **Shared agents** (分享的 Agent), 
   **Recent questions**, **Intro** (**Edit intro**, one line of up to 50 characters that askers see), **Rooms** (each
   with **Remove from room**, which asks first) and **Settings**: **Show usage level to askers** and **People can add it
   to rooms** (see [Agents in a Hub room](#agents-in-a-hub-room)).
-- Old Hub links to an agent's page (`/ui/hub/exposures?agent=…`) open that agent's page on the Hub again; a link that
+- Old Hub links to an agent's page (`/ui/hub/exposures?agent=…`) open that agent's page on the Hub again. A link that
   also asked to allow someone opens **Allow…**, and nothing is granted until the owner presses Allow. Existing
   allowances, pauses and end dates are unchanged.
 - When the Hub runs an older AgEnD, the page reads "To manage who may ask here, ask your Hub administrator to update the
@@ -500,13 +500,12 @@ opening its own page. Under it: "To share another agent or stop sharing one, ope
 Hub."
 
 - **Who may ask** (可以提問的人) with **Allow…** (允許提問…): people, Teams or (Hub admins) AD groups, for 1, 7, 30 or 90
-  days. Each entry's menu has **Extend…** (延長…; only lengths that end later than now) and **Revoke…** (撤銷…, asks
+  days. Each entry's menu has **Extend…** (延長…, only lengths that end later than now) and **Revoke…** (撤銷…, asks
   first). An owner who isn't a Hub administrator sees no Extend on an AD group.
 - **Pause sharing** / **Resume sharing** apply at once. **Recent questions** and the agent's rooms are shown too.
 - Changes on the Hub apply at once in the owner's own name, with no Apply bar or confirm card. The Hub keeps one list:
   Fleet Settings shows a Hub change on its next load, and the Hub shows a Fleet change the same way. A page showing an
-  older state is refused ("This changed meanwhile. It has been reloaded; check it and try again.") rather than
-  overwriting.
+  older state is refused and reloaded, never overwriting.
 - The Hub has no Share, Share again or Stop sharing, and no intro, usage or room-finding settings: those stay in the
   Fleet.
 
