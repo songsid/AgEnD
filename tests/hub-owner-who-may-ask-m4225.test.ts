@@ -77,7 +77,14 @@ it("refuses everyone but the owner, a stale revision and a request without the s
   expect(await w.r.call(forged, "POST", `/hub/v1/exposures/${w.e1}/sharing`, { revision: 1, sharingEpoch: 0, paused: true })).toMatchObject({ status: 403, json: { code: "csrf" } });
   expect(await w.r.call(null, "GET", `/hub/v1/exposures/${w.e1}/activity`)).toMatchObject({ status: 401 });
   expect(w.r.db.prepare("SELECT * FROM hub_grants ORDER BY id").all()).toEqual(before);
+  // Strict inputs (Prism #4922): an unknown body key or query parameter, or a repeated revision, is refused, not dropped.
   expect((await w.r.call(owner, "POST", `/hub/v1/grants/${grant.id}/extend`, { revision: grant.revision, days: 30, owner: "x" })).json).toEqual({ code: "invalid" });
+  expect(await w.r.call(owner, "POST", "/hub/v1/grants", { exposureId: w.e1, exposureRevision: 1, login: "reader", days: 7, approvedBy: "x" })).toMatchObject({ status: 400, json: { code: "invalid" } });
+  for (const query of [`revision=${grant.revision}&force=1`, `revision=${grant.revision}&revision=${grant.revision}`, ""]) {
+    expect(await w.r.call(owner, "DELETE", `/hub/v1/grants/${grant.id}${query ? `?${query}` : ""}`), query).toMatchObject({ status: 400, json: { code: "invalid" } });
+  }
+  expect((await w.r.call(owner, "POST", `/hub/v1/exposures/${w.e1}/sharing?x=1`, { revision: 1, sharingEpoch: 0, paused: true })).status).toBe(400);
+  expect(w.r.db.prepare("SELECT * FROM hub_grants ORDER BY id").all()).toEqual(before);
 });
 
 it("leaves a whole AD group's access to a Hub administrator", async () => {
@@ -90,6 +97,34 @@ it("leaves a whole AD group's access to a Hub administrator", async () => {
   expect(w.r.db.prepare("SELECT expires_at FROM hub_grants WHERE id=?").get(grant.id)).toEqual({ expires_at: w.now() + 7 * DAY });
   // Revoking narrows access, so the owner may still remove it.
   expect((await w.r.call(owner, "DELETE", `/hub/v1/grants/${grant.id}?revision=${grant.revision}`)).status).toBe(200);
+});
+
+it("keeps a whole AD group's Extend to the GUID group profile on both paths, including a profile change during the admin check", async () => {
+  const w = await world({ ownerAdmin: true });
+  const owner = await w.r.signIn("owner");
+  groupProfile(w);
+  const grant = (await w.r.call(owner, "POST", "/hub/v1/grants", { exposureId: w.e1, exposureRevision: 1, login: "reader", days: 7 })).json.grant;
+  asGroup(w, grant.id);
+  const row = () => w.r.db.prepare("SELECT expires_at, revision FROM hub_grants WHERE id=?").get(grant.id);
+  const before = row();
+  const browser = () => w.r.call(owner, "POST", `/hub/v1/grants/${grant.id}/extend`, { revision: grant.revision, days: 30 });
+  const fleet = () => w.call(w.link, "extend", { grantId: grant.id, revision: grant.revision, days: 30 }, randomUUID());
+  groupProfile(w, false);
+  expect(await browser()).toMatchObject({ status: 400, json: { code: "incompatible" } });
+  expect(await fleet()).toEqual(expect.objectContaining({ ok: false, code: "unsupported" }));
+  expect(row()).toEqual(before);
+  // The profile holds for the checks before the admin check (one read on the Hub path, two over the link), then goes.
+  for (const [call, held, refusal] of [[browser, 1, { status: 400, json: { code: "incompatible" } }], [fleet, 2, { ok: false, code: "unsupported" }]] as const) {
+    groupProfile(w);
+    let reads = 0;
+    Object.defineProperty(w.r.directory, "groupPolicy", { configurable: true, get: () => (reads++ < held ? "ad-direct-guid" : undefined) });
+    expect(await call()).toMatchObject(refusal);
+    expect(reads).toBeGreaterThan(held);
+    Object.defineProperty(w.r.directory, "groupPolicy", { configurable: true, writable: true, value: "ad-direct-guid" });
+    expect(row()).toEqual(before);
+  }
+  // With the profile in place, a Hub administrator's Extend goes through from the Hub.
+  expect(await browser()).toMatchObject({ status: 200, json: { grant: { id: grant.id, expiresAt: w.now() + 30 * DAY } } });
 });
 
 it("pauses and resumes from the Hub, keeping who may ask and their expiry dates, as the Fleet then reads", async () => {
