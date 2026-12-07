@@ -58,7 +58,6 @@ export const zoomOffice = (v, k, cx, cy, lo = OK_MIN) => zoomTo(v, clampO(k, lo)
 export const pinchOffice = (v, from, to, raw, lo = OK_MIN) => pinchTo(v, from, to, clampO(raw, lo));
 
 /** The fit modes: "contain" (the whole scene shows) and "cover" (the panel is filled, the overflow cropped). */
-export const FIT_MODES = ["contain", "cover"];
 export const fitModeOk = (m) => (m === "cover" ? "cover" : "contain");
 /** The scale at which a `w`×`h` scene fits a `size` viewport: contain (the whole scene) or cover (the whole panel). */
 export function fitK(w, h, size, mode = "contain", margin = 0) {

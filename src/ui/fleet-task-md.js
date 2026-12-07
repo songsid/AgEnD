@@ -95,4 +95,3 @@ export function MdBody({ body, cls = "tl-body md", onActivate = null, title = un
 }
 
 /** Plain text as Markdown for a card's field: the same object `dangerouslySetInnerHTML` takes, or null when the renderer is not there. */
-export const mdOf = commentHtml;

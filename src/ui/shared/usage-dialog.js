@@ -255,7 +255,6 @@ function readGroupModes() {
   catch { return {}; }
 }
 export const usageGroupStore = createStore({ modes: readGroupModes() });
-export const groupMode = (base) => usageGroupStore.get().modes[base] || "expanded";
 export function setGroupMode(base, mode) {
   const modes = { ...usageGroupStore.get().modes };
   if (mode === "expanded") delete modes[base]; else modes[base] = mode;

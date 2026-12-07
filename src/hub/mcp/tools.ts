@@ -165,10 +165,11 @@ export class HubMcpTools {
       const owned = view.mine.filter(exposure => exposure.canAskAsOwner && !granted.has(exposure.id));
       const choices = [...view.askable, ...owned.map(exposure => ({ exposure, ownerName: "You", grant: undefined }))];
       if (name === "hub_agent_list") {
-        return resultData({ agents: choices.map(({ exposure, ownerName, grant }) => ({
-          id: exposure.id, name: exposure.displayName, ...this.core.atomic(db => agentIntro(db, exposure.id)),
+        // S-346 F10: every agent's intro in one transaction.
+        return resultData({ agents: this.core.atomic(db => choices.map(({ exposure, ownerName, grant }) => ({
+          id: exposure.id, name: exposure.displayName, ...agentIntro(db, exposure.id),
           owner: ownerName, state: exposure.state, ...(grant ? { expiresAt: grant.expiresAt } : {}),
-        })) });
+        }))) });
       }
       const selected = choices.find(item => item.exposure.id === body.agent);
       if (!selected) throw new HubProtocolError("denied");

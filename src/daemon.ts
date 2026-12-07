@@ -80,6 +80,7 @@ import { ContextGuardian } from "./context-guardian.js";
 import { IpcServer } from "./channel/ipc-bridge.js";
 import { daemonBudgetMs } from "./channel/ipc-timeouts.js";
 import { connectorsOnlyStatus, writeConnectorsOnlyStatus, type ConnectorsOnlyStatus } from "./agend-connectors-only.js";
+import { CONNECTOR_CALL_TOOL, CONNECTOR_HUB_REFUSAL } from "./connector-tools.js";
 import { MessageBus } from "./channel/message-bus.js";
 import type { RequestContextLocalTurns, RequestContextRuntimeOwner, RequestContextTurnSnapshot } from "./request-context-turns.js";
 import { captureRequestContextCall, type RequestContextLocalCall } from "./request-context-call.js";
@@ -177,7 +178,7 @@ const WEB_THEME_IPC: Readonly<Record<string, string>> = Object.freeze({
 });
 /** The largest picture any slot may take (a card slot's ceiling; the fleet checks the limit in force): read no more. */
 const WEB_THEME_ASSET_MAX_BYTES = ASSET_UPLOAD_MAX_BYTES;
-const CROSS_INSTANCE_TOOLS = new Set(["hub_policy", "hub_offer_policy", "hub_set_intro", "hub_room_status", "hub_room_list", "hub_room_post", "hub_room_history", "hub_room_members", "hub_people_search", "send_to_instance", "broadcast", "list_instances", "start_instance", "restart_instance", "create_instance", "delete_instance", "replace_instance", "request_information", "delegate_task", "report_result", "delivery_status", "describe_instance"]);
+const CROSS_INSTANCE_TOOLS = new Set(["hub_policy", "hub_offer_policy", "hub_set_intro", "hub_room_status", "hub_room_list", "hub_room_post", "hub_room_history", "hub_room_members", "hub_people_search", "send_to_instance", "broadcast", "list_instances", "start_instance", "restart_instance", "create_instance", "delete_instance", "replace_instance", "request_information", "delegate_task", "report_result", "delivery_status", "describe_instance", CONNECTOR_CALL_TOOL]);
 const SCHEDULE_TOOLS = new Set(["create_schedule", "list_schedules", "update_schedule", "delete_schedule"]);
 const DECISION_TOOLS = new Set(["post_decision", "list_decisions", "update_decision"]);
 const TASK_TOOL = "task";
@@ -4328,11 +4329,14 @@ export class Daemon extends EventEmitter {
    * force-restarted: see that constant for why staying mute costs more.
    */
   private armMcpRestartWhenIdle(): void {
-    if (this.mcpRestartPending) return;
+    // S-352 F9: a frozen daemon (paused, stopped, respawning) drops a revival request, as freezeRuntimeMonitors does:
+    // the respawn brings a fresh MCP server. A request kept pending while frozen blocked every later arm after wake.
+    if (this.mcpRestartPending || this.runtimeMonitorsFrozen) return;
     this.mcpRestartPending = true;
     this.mcpRestartStaleTimer = setTimeout(() => {
       this.mcpRestartStaleTimer = null;
-      if (!this.mcpRestartPending || this.runtimeMonitorsFrozen) return;
+      if (this.runtimeMonitorsFrozen) { this.clearMcpRestartRequest(); return; }
+      if (!this.mcpRestartPending) return;
       this.fireMcpRestartRequest("stale_timeout");
     }, Daemon.MCP_RESTART_MAX_WAIT_MS);
     this.mcpRestartStaleTimer.unref?.();
@@ -4397,7 +4401,8 @@ export class Daemon extends EventEmitter {
       this.mcpRestartGraceTimer = null;
       const committed = this.mcpRestartGraceTrigger ?? trigger;
       this.mcpRestartGraceTrigger = null;
-      if (!this.mcpRestartPending || this.runtimeMonitorsFrozen) return;
+      if (this.runtimeMonitorsFrozen) { this.clearMcpRestartRequest(); return; }   // S-352 F9
+      if (!this.mcpRestartPending) return;
       if (this.mcpRestartCancelledByRecovery(committed)) return;
       if (this.mcpServerAlive().alive) {
         this.logger.info({ trigger: committed }, "MCP revival restart stood down — replacement came up during the grace window");
@@ -13867,7 +13872,11 @@ export class Daemon extends EventEmitter {
       try { assertSharingPolicyAnswer(sharingTurn.correlationId, tool, args); }
       catch (error) { respond(null, (error as Error).message); return; }
     }
-    try{if(this.requestContextPolicy)requireRequestContextPolicy(this,this.name,tool,args,originatingCall?.admission,originatingCall?.replyRoute);}catch(error){respond(null,(error as Error).message);return;}
+    // S-339, C7: the administrator's MCP servers are off while this agent answers a Hub question, unless its owner allowed them.
+    if (tool === CONNECTOR_CALL_TOOL && sharingTurn && this.config.mcp_servers_in_hub_answers !== true) {
+      respond(null, CONNECTOR_HUB_REFUSAL); return;
+    }
+    try{if(this.requestContextPolicy)requireRequestContextPolicy(this,this.name,tool,args,originatingCall?.admission,originatingCall?.replyRoute,tool===CONNECTOR_CALL_TOOL&&this.config.mcp_servers_in_hub_answers===true);}catch(error){respond(null,(error as Error).message);return;}
     if (this.requestContextLifecycle && !peer && !originatingCall || originatingCall && !originatingCall.current()) {
       respond(null, "Originating request context is unavailable"); return;
     }

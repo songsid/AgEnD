@@ -25,8 +25,6 @@ import { HUB_ELIGIBILITY_STALE_MS, type HubCore } from "./http/core.js";
 import { HUB_SESSION_DEFAULT_LIMITS, hubSessionLimits, withinHubSessionLimits } from "./session-limits.js";
 
 /** Absolute and idle lifetimes of a Hub session by default; the administrator's own are in hub_session_limits (M-3592). */
-export const HUB_SESSION_TTL = HUB_SESSION_DEFAULT_LIMITS.absoluteMs;
-export const HUB_SESSION_IDLE = HUB_SESSION_DEFAULT_LIMITS.idleMs;
 /** Sign-in attempts: per login label in a window, and in flight in all. */
 const SIGNIN_WINDOW = 5 * 60_000, SIGNIN_PER_LOGIN = 5, SIGNIN_INFLIGHT = 8;
 const LOGIN_MAX = 256, PASSWORD_MAX = 1024;
@@ -165,7 +163,8 @@ export class HubSessions {
 
   /** The current session of this token, or null (ended, expired, idle, or the server fenced). Refreshes "seen". */
   session(token: string | null): (HubSessionView & { token: string }) | null {
-    if (!token || !this.core.live()) return null;
+    // S-346 F7: core.atomic fences liveness inside the transaction; a fenced Hub refuses "unavailable" (null below).
+    if (!token) return null;
     const now = this.core.now();
     try { return this.core.atomic((db) => {
       const row = db.prepare(`SELECT s.id, s.person, s.created_at, s.seen_at, s.expires_at, s.state, s.directory_epoch, p.realm, p.object_id, p.display_name, p.login_label

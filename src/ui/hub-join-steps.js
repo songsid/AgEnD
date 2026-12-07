@@ -27,7 +27,6 @@ register("hubJoinSteps", {
     codesReload: "Reload this page to create join codes.",
     step3: "Tell members how to connect", sentence: "In AgEnD, open Settings → Hub, enter {0}, then sign in with the organization account.",
     // M-3190: 我分享的 Agent → My fleets — the same step, its address in a copyable chip under this line.
-    pasteLead: "In AgEnD, open Settings → Hub, paste this address, then sign in with the organization account:",
     copy: "Copy these instructions", copied: "Copied", copyFailed: "Copy failed. Select the sentence and copy it.",
     step3Off: "Finish steps 1 and 2 first.", reading: "Checking the saved Hub settings…", readFailed: "Could not refresh the Hub settings. Try again.", retry: "Try again",
     title: "Let members connect Fleets", lead: "Three steps. Each one is checked against what the Hub has saved.", done: "Done",
@@ -37,7 +36,7 @@ register("hubJoinSteps", {
     step2Either: "Use the allowed list or a join code; either is enough.", step2CodeOnly: "Create a join code below; a live code completes this step.", step3CodeOnly: "Members who join with a join code need the code itself: send its own instructions from step 2 (its Copy button).", step2ByCode: "Done because a join code is live: anyone it covers can connect.",
     unsupported: "This directory can't list groups for permissions: that needs Active Directory over LDAPS. Check it under This Hub → Edit AD connection, or send individual invitations instead.", unsupportedNoEditor: "This directory can't list groups for permissions: that needs Active Directory over LDAPS. Send individual invitations instead.", repair: "The saved permissions need repair on the Group permissions page.",
     groupsPage: "Edit the allowed list", advanced: "Link with key fingerprint (Advanced)", advancedHint: "Only for a member who must check the key fingerprint by hand.",
-    exceptions: "Individual invitations", otherWays: "Other ways",
+    exceptions: "Individual invitations",
     // S-305 (S-304 points 1–2): steps 2–3 while step 1 is off; step 3 names only the step still missing; turning step 1 off.
     paused: "Paused while step 1 is off: no one can connect a Fleet with an organization account, and join codes don't work.", step3Need2: "Finish step 2 first.",
     offConfirm: "Turn this off? Connection requests still in progress end, and join codes stop working until you turn it back on.", offYes: "Turn off", offNo: "Keep on",
@@ -46,7 +45,6 @@ register("hubJoinSteps", {
   "zh-TW": {
     codesReload: "重新整理這個頁面後才能建立加入碼。",
     step3: "告訴成員怎麼連接", sentence: "在 AgEnD 的「設定 → Hub」輸入 {0}，再用組織帳號登入。",
-    pasteLead: "在 AgEnD 的「設定 → Hub」貼上這個位址，再用組織帳號登入：",
     copy: "複製這段說明", copied: "已複製", copyFailed: "複製失敗。請選取這段說明再複製。",
     step3Off: "請先完成步驟 1 和 2。", reading: "正在確認 Hub 已儲存的設定…", readFailed: "目前無法更新 Hub 設定，請再試一次。", retry: "再試一次",
     title: "讓成員連接 Fleet", lead: "三個步驟，每一步都依 Hub 已儲存的設定判斷是否完成。", done: "已完成",
@@ -56,7 +54,7 @@ register("hubJoinSteps", {
     step2Either: "用允許清單或加入碼，兩種都可以。", step2CodeOnly: "在下方建立加入碼；有一組有效的加入碼，這一步就算完成。", step3CodeOnly: "用加入碼連接的成員需要那組碼：請傳步驟 2 那組碼的說明（按那組碼的「複製」）。", step2ByCode: "這一步已完成，因為有一組有效的加入碼：加入碼涵蓋的人都可以連接。",
     unsupported: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請到「這個 Hub」分頁的「編輯 AD 連線」檢查，或改用個別邀請。", unsupportedNoEditor: "這個目錄無法列出群組來設定權限：需要 Active Directory 並使用 LDAPS。請改用個別邀請。", repair: "已儲存的權限需要在「群組權限」頁修復。",
     groupsPage: "編輯允許清單", advanced: "含金鑰指紋的連結（進階）", advancedHint: "只給需要自己核對金鑰指紋的成員。",
-    exceptions: "個別邀請", otherWays: "其他方式",
+    exceptions: "個別邀請",
     paused: "步驟 1 關閉時暫停：沒有人能用組織帳號連接 Fleet，加入碼也不能用。", step3Need2: "請先完成步驟 2。",
     offConfirm: "要關閉嗎？還在進行的連接要求會結束，加入碼也會失效，直到你重新開啟。", offYes: "關閉", offNo: "保持開啟",
     savedOn: "已儲存：成員可以連接 Fleet。", savedOff: "已儲存：已關閉。重新開啟之前，加入碼都不能用。",
@@ -75,10 +73,6 @@ export const directoryEditorOffered = (features, client) => Array.isArray(featur
 export function displayHost(webOrigin) {
   try { const u = new URL(String(webOrigin || "")); return u.protocol === "https:" ? u.host.replace(/:443$/, "") : ""; } catch { return ""; }
 }
-/** The one sentence colleagues need (step 3's), for this Hub. */
-export const joinSentence = (webOrigin) => { const host = displayHost(webOrigin); return host ? sw("sentence", host) : ""; };
-export const otherWaysLabel = () => sw("otherWays");
-export const pasteLeadLabel = () => sw("pasteLead");
 /** B2's join-code component in its slot, or nothing (see the contract above). */
 // B2 ships the module; until then (and on a Hub that does not serve it) the import fails and the slot stays empty.
 const CODE_MODULE = "./hub-enrolment-code.js";

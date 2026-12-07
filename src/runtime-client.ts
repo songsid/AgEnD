@@ -539,10 +539,15 @@ export class RuntimeClient {
   private update(task: WindowsCliTask): void {
     if (this.closed) return;
     const serialized = JSON.stringify(task);
-    if (this.snapshots.get(task.id) === serialized) return;
+    // S-352 F4: the last committed image per live task only. A finished task leaves the map once committed; a later
+    // repeat (a cancel of a finished run) compares against the store's own copy instead. The output is a sliding
+    // window mutated in place, so no cheaper key (length, reference) proves the task unchanged.
+    const previous = this.snapshots.get(task.id) ?? (this.active.has(task.id) ? undefined : this.committedImage(task.id));
+    if (previous === serialized) return;
     try {
-      const job = this.options.store.update(task); this.snapshots.set(task.id, serialized); this.publish(job);
-      if (task.finishedAt) { this.active.delete(task.id); this.activeProfiles.delete(task.id); this.defaultRuns.delete(task.id); this.closeMcp(task.id); }
+      const job = this.options.store.update(task); this.publish(job);
+      if (task.finishedAt) { this.snapshots.delete(task.id); this.active.delete(task.id); this.activeProfiles.delete(task.id); this.defaultRuns.delete(task.id); this.closeMcp(task.id); }
+      else this.snapshots.set(task.id, serialized);
     } catch {
       // A process whose state could not be committed must not continue accepting commands.
       this.report("Runtime execution state could not be saved. Stop and inspect the private runtime profile.");
@@ -550,6 +555,11 @@ export class RuntimeClient {
       this.socket?.close(1011, "Runtime storage failed");
     }
   }
+  private committedImage(id: string): string | undefined {
+    try { const task = this.options.store.get(id)?.task; return task ? JSON.stringify(task) : undefined; } catch { return undefined; }
+  }
+  /** S-352 F4: tasks with a retained comparison image (tests). */
+  snapshotCountForTests(): number { return this.snapshots.size; }
   private poll(): void { for (const id of this.active) { const task = this.bridge.get(id); if (task) this.update(task); } }
   /** Which profile a run uses: the one the agent named, else this pairing's default (Claude Code only), else none (the Runtime's own environment). */
   private credentialProfileFor(cli: string, named: string | undefined): string | undefined {

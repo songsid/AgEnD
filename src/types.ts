@@ -199,6 +199,11 @@ export interface InstanceConfig {
    */
   only_agend_connectors?: boolean;
   /**
+   * S-339, C7 (docs/design/agend-connector.md §11): whether this agent may use its MCP servers while it answers a Hub
+   * question for someone it is shared with. Unset or false: off (the administrator's token is not usable by a Hub asker).
+   */
+  mcp_servers_in_hub_answers?: boolean;
+  /**
    * Tool-progress detail shown in the channel processing bubble.
    * "standard" shows semantic labels with no shell arguments;
    * "verbose" adds truncated command previews; "off" disables the list.

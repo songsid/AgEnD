@@ -45,12 +45,33 @@ function toolsPath(dataDir: string, id: string): string {
   return join(connectorToolsDir(dataDir), `${id}.json`);
 }
 
+/** S-339: the connector's IPC tool for a call to a server's tool (never listed; the Fleet checks it). */
+export const CONNECTOR_CALL_TOOL = "connector_call";
+/** C7: what a call is told while its agent answers a Hub question and its owner has not allowed the servers there. */
+export const CONNECTOR_HUB_REFUSAL = "Not available: MCP servers are off while this agent answers a Hub question. Its owner can allow them for this agent.";
+
 /** How a server's tool is listed to an agent. */
 export function connectorToolName(id: string, tool: string): string { return `${id}_${tool}`; }
 
-/** The names the connector lists for every agent: core tools and composites. */
+/**
+ * The connector's own IPC tools that it never lists (M-3183 keeps hub_room_status off the menu, and agents and tests
+ * still call it). They keep their IPC path, and no server tool may take their names.
+ */
+export const UNLISTED_CONNECTOR_IPC_TOOLS: readonly string[] = Object.freeze(["hub_room_status"]);
+
+/** The names no server tool may take: core tools, composites and the unlisted IPC tools. */
 export function coreToolNames(): Set<string> {
-  return new Set([...TOOLS.map(t => t.name), ...COMPOSITE_TOOLS.map(t => t.name)]);
+  return new Set([...TOOLS.map(t => t.name), ...COMPOSITE_TOOLS.map(t => t.name), ...UNLISTED_CONNECTOR_IPC_TOOLS]);
+}
+
+/**
+ * S-339: whether a called name goes to a server (connector_call). Only a name the agent's menu lists, or one under the
+ * `<id>_` prefix of a server the agent uses (a CLI's cached list after a change: the Fleet refuses it), and never a
+ * reserved name. Every other name keeps the connector's IPC path.
+ */
+export function isConnectorToolCall(name: string, menu: { tools: ReadonlyArray<{ name: string }>; ids: readonly string[] } | null, reserved: ReadonlySet<string>): boolean {
+  if (!menu || reserved.has(name)) return false;
+  return menu.tools.some(t => t.name === name) || menu.ids.some(id => name.startsWith(`${id}_`) && name.length > id.length + 1);
 }
 
 /**
