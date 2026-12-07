@@ -5,6 +5,7 @@ import { HubAgentCatalogs } from "./agent-catalog.js";
 import { readExposure } from "./catalog.js";
 import { canonicalArguments, personKeyString, sha256 } from "./identity.js";
 import { HubGroupAuthorizationError } from "./group-policy/authorization.js";
+import { HubGroupEnrollmentRefusal } from "./group-policy/resources.js";
 import { HubProtocolError, hash, uuid, validated } from "./validation.js";
 import type { HubCore } from "./http/core.js";
 import type { HubRequestContext } from "./types.js";
@@ -70,7 +71,8 @@ export class HubPreviousAccess {
     if (groups) try {
       permit = await groups.prepareEnrollment({ kind: "exposure", id, revision: input.revision, owner: browser.person },
         { requestId: ctx.requestId, current: () => { try { browser.assertCurrent(); return true; } catch { return false; } } });
-    } catch (error) { throw new HubProtocolError(error instanceof HubGroupAuthorizationError && error.reason === "denied" ? "denied" : "unavailable"); }
+    } catch (error) { throw new HubProtocolError(error instanceof HubGroupAuthorizationError && error.reason === "denied"
+      || error instanceof HubGroupEnrollmentRefusal && error.outcome === "denied" ? "denied" : "unavailable"); }
     return this.core.atomic((db, tx) => {
       browser.assertCurrent(); permit?.assertCurrent(); if (mode.groups === "all") mode.admin?.();
       if (this.core.deps.groups !== groups) throw new HubProtocolError("unavailable");
