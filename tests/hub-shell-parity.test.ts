@@ -99,9 +99,12 @@ describe("the Hub's sidebar is the dashboard's (cid-hub-shell-parity)", () => {
 
   it("keeps the room-request preference on Invitations (M-4221: Settings → Invitations)", async () => {
     const pg = await hub({ path: "/ui/hub?view=settings&section=invitations", features: ["rooms-v1", "room-owner-requests-v1"] });
-    await until(() => pg.root.querySelector(".hub-owner-request-setting"), 600);
-    expect(pg.root.querySelector(".hub-owner-request-setting")).toBeTruthy();
+    // M-4222: the card is drawn at once with its box disabled; its read goes out from an effect, which Preact runs after the
+    // next frame (rAF, or 35 ms). Wait for what the read brings — the box enabled with the Hub's answer — not for the card.
+    const box = () => pg.root.querySelector(".hub-owner-request-setting input[type=checkbox]") as any;
+    await until(() => box() && !box().disabled, 600);
     expect(calls).toContain("GET /hub/v1/me/agent-request-settings");
+    expect([box().disabled, box().checked]).toEqual([false, false]);   // accepting: true → "Don't let room managers ask me" unticked
   });
 
   it("M-3190 (Argon): the brand, AgEnD Hub, with the Hub's name on a small line under it — and plain AgEnD Hub when the Hub has no name (#3426)", async () => {

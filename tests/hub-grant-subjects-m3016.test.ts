@@ -302,7 +302,7 @@ describe("M-3016 owner person/group grants", () => {
   it("bounds feedback per real session and rejects malformed/CSRF/frozen reads before directory work", async () => {
     const w = await world(), lookup = vi.mocked(w.r.directory.searchGrantPeople!);
     for (const q of ["a", "a".repeat(65), " a", "a\u0000b"]) expect((await w.search("person", w.browser, { q })).status).toBe(400);
-    expect((await w.r.call(w.browser, "POST", `/hub/v1/exposures/${w.exposureId}/grant-subjects/search`, { exposureRevision: 1, kind: "person", q: "Al" })).status).toBe(404);
+    expect((await w.r.call(w.browser,"POST",`/hub/v1/exposures/${w.exposureId}/grant-subjects/search`,{exposureRevision:1,kind:"person",q:"Al"},{"X-AgEnD-Hub-CSRF":"wrong"})).status).toBe(403);   // M-4225: the browser route is back
     expect(lookup).not.toHaveBeenCalled();
     for (let i=0;i<30;i++) expect((await w.search("person")).json.ok).toBe(true);
     const limited = await w.search("person"); expect(limited.status).toBe(429); expect(limited.json).toEqual({ ok:false, reason:"limited" }); expect(lookup).toHaveBeenCalledTimes(30);
