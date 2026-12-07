@@ -17,25 +17,38 @@ gives you tools such as `browser_navigate`, `browser_snapshot`, `browser_click`,
 
 Check first: if tools named `browser_*` are already in your tool list, it is on. Skip to "Use it".
 
-You need Node.js (`npx`) on the machine where the server runs. Add the server under the name `playwright`, then ask to
-be restarted (`restart_instance` with your own name, or ask General): new MCP servers load when the CLI starts.
+You need Node.js 20 or later (`npx`) on the machine where the server runs. Add the server under the name `playwright`,
+then ask to be restarted (`restart_instance` with your own name, or ask General): new MCP servers load when the CLI
+starts.
 
-**Claude, on Linux or WSL** (scoped to your own folder):
+**Version:** these commands pin `@playwright/mcp@0.0.86` (Playwright 1.66.0-alpha-2026-11-18), checked on 2026-12-07,
+headless on Linux. The server and the Chromium install must use the same version: to update, change the number in both
+and install Chromium again.
+
+**Claude, on Linux or WSL:**
 
 ```
-claude mcp add -s local playwright -- npx -y @playwright/mcp@latest --headless --isolated --browser chromium
+claude mcp add -s local playwright -- npx -y @playwright/mcp@0.0.86 --headless --isolated --browser chromium
 ```
 
-**Codex, on Linux or WSL** (written to the Codex profile's `config.toml`, so every agent on that profile gets it. Ask the user first):
+`-s local` adds it for your current folder in your Claude account. Other agents on the same account and the same folder
+get it too.
+
+**Codex, on Linux or WSL:** AgEnD gives each Codex agent its own Codex home and rebuilds its `config.toml` at every
+start from the Fleet's shared Codex config (`$CODEX_HOME/config.toml`, by default `~/.codex/config.toml`). A plain
+`codex mcp add` writes to your own copy, which the next start replaces. Add it to the shared config instead, which gives
+it to every Codex agent in the Fleet. Ask the user first:
 
 ```
-codex mcp add playwright -- npx -y @playwright/mcp@latest --headless --isolated --browser chromium
+CODEX_HOME="$HOME/.codex" codex mcp add playwright -- npx -y @playwright/mcp@0.0.86 --headless --isolated --browser chromium
 ```
+
+Use the Fleet's own `CODEX_HOME` in place of `$HOME/.codex` if it runs with one.
 
 On Linux, install the matching Chromium once, with the Playwright that comes inside the same package:
 
 ```
-npx -y -p @playwright/mcp@latest playwright install chromium
+npx -y -p @playwright/mcp@0.0.86 playwright install chromium
 ```
 
 Without `--browser chromium` the server looks for Google Chrome (`/opt/google/chrome/chrome`) and every browser tool
@@ -45,12 +58,8 @@ answers "Chromium distribution 'chrome' is not found".
 finds `npx.cmd`:
 
 ```
-claude mcp add -s local playwright -- cmd /c npx -y @playwright/mcp@latest --headless --isolated
+claude mcp add -s local playwright -- cmd /c npx -y @playwright/mcp@0.0.86 --headless --isolated
 ```
-
-**Version:** this guide was checked on 2026-12-07 with `@playwright/mcp` 0.0.86 (Playwright 1.66.0-alpha-2026-11-18),
-headless on Linux. If a newer release breaks, use `@playwright/mcp@0.0.86` in both the server command and the
-Chromium install, so the browser matches.
 
 ## Headless or headed
 
@@ -58,28 +67,34 @@ Chromium install, so the browser matches.
 - **Headed** (leave out `--headless`): a visible browser window opens on the screen of the machine running the server.
   Only with the user's OK, since it opens on their desktop. In WSL, a headed browser needs WSLg.
 - **Clean session** (`--isolated`): each session starts with an empty, in-memory profile, like an incognito window, and
-  nothing is kept. Keep it unless the task needs a saved profile. A saved profile (`--user-data-dir <folder>`) must be a
-  dedicated folder for the agent, never the user's everyday Chrome profile, and only one browser can use it at a time.
+  nothing is kept. Keep it unless the task needs a saved profile. Without `--isolated` the server keeps a profile of its
+  own. A saved profile must be a dedicated folder chosen for the agent (`--user-data-dir <folder>`), never the user's
+  everyday Chrome profile, and only one browser can use it at a time.
 
-### The user's own Chrome on Windows, from an agent in WSL
+### A visible browser on Windows, from an agent in WSL
 
-The user may run Playwright MCP on Windows from PowerShell, headed, so they can watch:
+The user may run Playwright MCP on Windows from PowerShell, headed, so they can watch. It opens a new Chrome window of
+its own, separate from the user's everyday Chrome:
 
 ```
-npx -y @playwright/mcp@latest --browser chrome --port 8931 --host localhost
+npx -y @playwright/mcp@0.0.86 --browser chrome --isolated --port 8931 --host localhost
 ```
 
-That serves `http://localhost:8931/mcp` on Windows. Use `localhost` in the address: `127.0.0.1` is refused by the
-server's host check. An agent in WSL reaches it only when WSL uses mirrored networking (`wslinfo --networking-mode`
-says `mirrored`). Then add it as an HTTP server:
+That serves `http://localhost:8931/mcp` on Windows. The listener does not check who calls it, so keep it on
+`localhost`. Closing the browser leaves the server running: stop it separately (Ctrl+C in its PowerShell window) when
+the work is done.
+
+In the setup surveyed for this guide, the `localhost` address worked where `127.0.0.1` was refused, so use the address
+the server prints. An agent in WSL reaches it directly when WSL uses mirrored networking (`wslinfo --networking-mode`
+says `mirrored`). Then add it as an HTTP server (for Codex, in the shared config as above, after asking the user):
 
 ```
 claude mcp add -s local --transport http playwright http://localhost:8931/mcp
-codex mcp add playwright --url http://localhost:8931/mcp
+CODEX_HOME="$HOME/.codex" codex mcp add playwright --url http://localhost:8931/mcp
 ```
 
-With `nat` (the usual WSL setting), Windows `localhost` is out of reach from WSL. Agents here have used a bridge
-instead of a registered server:
+With `nat` (the usual WSL setting), Windows `localhost` is out of reach from WSL. Use a bridge only if the user already
+set one up and approved it for you. The one in use here works like this:
 
 1. The server runs on Windows as above (one port per profile, for example 8931 for a clean session and 8932 for a
    saved one). It lives as long as the PowerShell session that started it: after a restart, check the port first.
@@ -90,10 +105,10 @@ instead of a registered server:
 3. The browser tools then come from that script, through your shell, not from your tool list. Each call starts a new
    PowerShell and Node process, so batch steps where you can.
 
-Bridge traps: write the client as a Node `.mjs` script (Windows refuses unsigned `.ps1` scripts from a WSL path, and
-the execution policy stays as the user set it). A browser executable must be on a Windows drive, not a
-`\\wsl.localhost` path. Changing the networking mode, the firewall or port forwarding is the user's call. Without a
-bridge, use the headless Linux server above.
+Observed with that bridge: the client is a Node `.mjs` script, because that machine's execution policy refused an
+unsigned `.ps1` from a WSL path (the policy stays as the user set it). A browser executable must be on a Windows drive,
+not a `\\wsl.localhost` path. Changing the networking mode, the firewall or port forwarding is the user's call. With no
+approved bridge, use the headless Linux server above.
 
 ## Use it
 
