@@ -20207,7 +20207,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // #2692: the skin packs (OFFICE_PACK_IPC), answered as web theme tools.
       || type === "fleet_office_pack_check" || type === "fleet_office_pack_upload" || type === "fleet_office_pack_delete"
       || type === "fleet_office_pack_restore" || type === "fleet_office_pack_list" || type === "fleet_office_set_style") {
-      void this.handleWebTheme(name, msg); return;
+      this.handleWebTheme(name, msg); return;
     }
   }
 
@@ -20216,7 +20216,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * IPC connection belongs to — never anything the message says. A refusal is a result the agent reads (its `error`
    * and what to do), not a transport error.
    */
-  private async handleWebTheme(instanceName: string, msg: Record<string, unknown>): Promise<void> {
+  private handleWebTheme(instanceName: string, msg: Record<string, unknown>): void {
     const fleetRequestId = msg.fleetRequestId as string;
     const ipc = this.instanceIpcClients.get(instanceName);
     if (!ipc) return;
@@ -20230,7 +20230,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         : tool === "scene_actions" || tool === "scene_act" ? this.sceneTool(instanceName, tool, args, this.requestContextCallOf(msg)?.admission)
         : OFFICE_PACK_IPC.has(`fleet_${tool}`) ? this.officePackTools.handle(instanceName, tool, args)
         : this.webAppearance.handleTool(instanceName, tool, args);
-      ipc.send({ type: "fleet_web_theme_response", fleetRequestId, result: await result });
+      if (result instanceof Promise) {
+        void result.then(
+          result => ipc.send({ type: "fleet_web_theme_response", fleetRequestId, result }),
+          (err: unknown) => ipc.send({ type: "fleet_web_theme_response", fleetRequestId, error: (err as Error).message }),
+        );
+        return;
+      }
+      ipc.send({ type: "fleet_web_theme_response", fleetRequestId, result });
     } catch (err) {
       ipc.send({ type: "fleet_web_theme_response", fleetRequestId, error: (err as Error).message });
     }
