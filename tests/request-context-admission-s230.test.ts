@@ -193,7 +193,7 @@ it("both actual pump owners leave work unclaimed while held; eligibility polling
   const ctx: any = { requestContextAdmission: p.admission, deliveryPumpRunning: false, activeDurableTargets: new Set(),
     queueWorkers: new Map(), deliveryWorkerMode: () => "on", reconcileQueueWorkers: vi.fn(),
     isInstanceRestarting: () => false, deliveryBootId: () => "boot", logger,
-    deliveryOutbox: { isOpen: true, listPending: () => [], expireStale: vi.fn(), claimNext, nextRetryAt: () => null, nextExpiryAt: () => null } };
+    deliveryOutbox: { isOpen: true, listPending: () => [], pendingTargets: () => new Set<string>(), expireStale: vi.fn(), claimNext, nextRetryAt: () => null, nextExpiryAt: () => null } };
   const worker = (FleetManager.prototype as any).createQueueWorker.call(ctx, "worker"); ctx.queueWorkers.set("worker", worker);
   (FleetManager.prototype as any).runDeliveryOutboxPump.call(ctx); await worker.drain();
   expect(claimNext).not.toHaveBeenCalled(); expect(fence.current()).toBe(true);
