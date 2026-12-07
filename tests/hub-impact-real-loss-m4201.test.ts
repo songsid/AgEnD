@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 import { BUILTIN_ROLE_IDS, builtinRoles, type HubRolePolicy } from "../src/hub/roles/model.js";
 import { buildHubGroupImpact, buildHubRoleImpact } from "../src/hub/group-policy/admin-impact.js";
 import { initialGroupPolicy, type HubGroupPolicy, type GroupPersonFacts } from "../src/hub/group-policy/model.js";
+import type { GroupImpact } from "../src/hub/group-policy/admin-dto.js";
 
 const root = { realm: "corp", objectId: "00000000-0000-4000-8000-000000000000" };
 const user = { ...root, objectId: "11111111-1111-4111-8111-111111111111" };
@@ -24,8 +25,8 @@ const policy = (state: HubRolePolicy["state"], members: (typeof root)[] = []): H
 });
 const roles = (before: HubRolePolicy, next: HubRolePolicy, facts = known) =>
   buildHubRoleImpact({ before, next, resources: [], people, facts, administrator: root, at: 200 }).impact;
-const chatLosers = (impact: { losingActions: readonly { personId: string; capabilities: readonly string[] }[] }) =>
-  impact.losingActions.filter((p) => p.capabilities.includes("ask_agents")).map((p) => p.personId).sort();
+const chatLosers = (impact: Pick<GroupImpact, "losingActions">) =>
+  impact.losingActions.filter((p) => p.capabilities?.includes("ask_agents")).map((p) => p.personId).sort();
 
 it("a change while group permissions are switched off: nobody loses Chat, the administrator included", () => {
   const before = policy("suspended", [user, root]), next = structuredClone(before);
