@@ -555,3 +555,31 @@ describe("scene split assets and private catalog", () => {
     } finally { await f.stop(); }
   }, 30_000);
 });
+
+describe("scene dialogue admission", () => {
+  it("requires the current signed-in room, the exact agent, and its enabled mode", async () => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" });
+      const bob = f.session("admin", { adapterId: "dc", userId: "2" });
+      const invoke = (path: string, data: unknown, who = alice, method = "POST") =>
+        raw(f.port, method, path, who.write, JSON.stringify(data));
+      const uploaded = body(await invoke("/ui/scenes", { name: "Dialog", html: "<p>Dialog</p>", manifest: MANIFEST }));
+      const settings = `/ui/scenes/${uploaded.id}/settings`;
+      await invoke(settings, { features: { talkPhone: true } }, alice, "PUT");
+      const opened = body(await invoke("/ui/scene-sessions", { scene: uploaded.id, boot: BOOT, members: ["alpha", "beta"] }));
+      expect(opened.members).toEqual(["alpha"]);
+      expect(opened.roster.map((member: { id: string }) => member.id)).toEqual(["alpha"]);
+      const path = `/ui/scene-sessions/${opened.session}/dialogue`;
+      expect((await invoke(path, { agent:"alpha", mode:"phone" })).status).toBe(200);
+      for (const mode of ["face", "unknown"]) expect((await invoke(path, { agent:"alpha", mode })).status).toBe(403);
+      expect((await invoke(path, { agent:"beta", mode:"phone" })).status).toBe(403);
+      expect((await invoke(path, { agent:"alpha", mode:"phone" }, bob)).status).toBe(403);
+      await invoke(settings, { features: { talkPhone: false, talkDock: true } }, alice, "PUT");
+      expect((await invoke(path, { agent:"alpha", mode:"phone" })).status).toBe(403);
+      expect((await invoke(path, { agent:"alpha", mode:"face" })).status).toBe(200);
+      f.fm.fleetConfig.instances.alpha.scene_access = false;
+      expect((await invoke(path, { agent:"alpha", mode:"face" })).status).toBe(403);
+    } finally { await f.stop(); }
+  }, 30_000);
+});

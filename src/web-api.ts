@@ -29,7 +29,7 @@ import type { SettingsExecution } from "./settings-transaction.js";
 import type { PaneContextSource } from "./pane-context-cache.js";
 import { settingsRequestExecution, settingsRequestLocalAdmin, settingsRequestRequester, settingsWrite, isSettingsReplay } from "./settings-request-capability.js";
 import { readBoundedWebBody } from "./web-body.js";
-import { MAX_SCENE_SAVE_BYTES } from "./ui/test-room-features.js";
+import { hasEnhancedDialogue, MAX_SCENE_SAVE_BYTES } from "./ui/test-room-features.js";
 import type { OwnerCssStore } from "./web-owner-css-store.js";
 import { APP_ICON_MAX_BYTES, type AppIconStore } from "./web-app-icon.js";
 import { withAppIconLinks } from "./web-icons.js";
@@ -1539,7 +1539,7 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
   }
   const settings = method === "PUT" ? m(`/ui/scenes/${SCENE}/settings`) : null;
   const reset = method === "POST" ? m(`/ui/scenes/${SCENE}/reset`) : null;
-  const sessionWrite = method === "POST" ? m(`/ui/scene-sessions/${SID}/(state|activity|close|save|reply|event)`) : null;
+  const sessionWrite = method === "POST" ? m(`/ui/scene-sessions/${SID}/(state|activity|close|save|reply|event|dialogue)`) : null;
   const upload = method === "POST" && path === "/ui/scenes";
   const open = method === "POST" && path === "/ui/scene-sessions";
   if (!settings && !reset && !sessionWrite && !upload && !open) { json(res, 404, { error: "not found" }); return true; }
@@ -1587,7 +1587,7 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
           ...(r.roster ? { roster: r.roster } : {}),
           ...(r.save !== undefined ? { save: r.save } : {}),
           ...(r.scene.features?.startupContext === true || r.scene.features?.memberUpdates === true ||
-            r.scene.features?.talkOpenId === true || r.scene.features?.actionMessage === true
+            r.scene.features?.talkOpenId === true || r.scene.features?.actionMessage === true || hasEnhancedDialogue(r.scene.features)
             ? { members: r.members } : {}) });
       }
       return;
@@ -1603,6 +1603,11 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
     if (what === "reply") {
       const ok = room.receiveActionReply(now, sid, body.request, body.reply);
       json(res, ok ? 200 : 409, { ok });
+      return;
+    }
+    if (what === "dialogue") {
+      const ok = room.canOpenDialogue(now, sid, body.agent, body.mode);
+      json(res, ok ? 200 : 403, { ok });
       return;
     }
     if (what === "event") {

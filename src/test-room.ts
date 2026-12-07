@@ -22,6 +22,7 @@
  *   reach: it gets no new request it can make, only these events.
  */
 import { randomBytes } from "node:crypto";
+import { hasEnhancedDialogue } from "./ui/test-room-features.js";
 import { actionAvailable, actionJson, checkedState, SceneActionHost, SCENE_ACTION_LIMITS, stateEnvelopeText, type Activity, type AuditEntry, type DeclaredAction, type Refusal, type SceneDoc, type TurnContext } from "./scene-actions.js";
 import type { ScenePersonTurn } from "./scene-turns.js";
 import { SceneReplies, type SceneReply } from "./scene-replies.js";
@@ -159,7 +160,7 @@ export class TestRoom {
     this.arm();
     return { ok: true, session: id, scene: sceneView(meta), saved: this.deps.store.readSaved(caller.person, meta.id), members: [...room],
       ...(meta.saveBytes ? { save: this.deps.store.readSave(caller.person, meta.id) } : {}),
-      ...(meta.features?.memberUpdates === true ? { roster: this.roster(session) } : {}) };
+      ...(meta.features?.memberUpdates === true || hasEnhancedDialogue(meta.features) ? { roster: this.roster(session) } : {}) };
   }
 
   /** The caller's own current session, or null. Every route goes through this: nobody reaches another person's session. */
@@ -248,16 +249,19 @@ export class TestRoom {
     if (!s) return null;
     s.lastPoll = this.now();
     const ready = () => s.events.filter(e => e.n > after);
-    const liveMembers = this.metaOf(s)?.features?.memberUpdates === true;
+    const features = this.metaOf(s)?.features;
+    const liveMembers = features?.memberUpdates === true;
+    const needsRoster = liveMembers || hasEnhancedDialogue(features);
+    const fastRoster = liveMembers || features?.talkDock === true || features?.talkPhone === true;
     if (!ready().length && waitMs > 0) {
       await new Promise<void>(resolve => {
         const done = () => { clearTimeout(t); s.waiters.delete(done); resolve(); };
-        const t = setTimeout(done, Math.min(waitMs, liveMembers ? 1_000 : TEST_ROOM_LIMITS.pollMs));
+        const t = setTimeout(done, Math.min(waitMs, fastRoster ? 1_000 : TEST_ROOM_LIMITS.pollMs));
         (t as { unref?: () => void }).unref?.();
         s.waiters.add(done);
       });
     }
-    if (s.ended || (liveMembers && !this.current(s))) return null;
+    if (s.ended || (needsRoster && !this.current(s))) return null;
     s.lastPoll = this.now();
     const next = s.next - 1;
     const meta = this.metaOf(s);
@@ -269,7 +273,7 @@ export class TestRoom {
         default: return true;
       }
     });
-    if (!liveMembers) return { events, next };
+    if (!needsRoster) return { events, next };
     const roster = this.roster(s);
     const allowed = new Set(roster.map(({ id }) => id));
     return { roster, next, events: events.filter(event => {
@@ -277,6 +281,16 @@ export class TestRoom {
       // A completion may clear an activity displayed before revocation.
       return !("agent" in event) || event.type === "activity.end" || allowed.has(event.agent);
     }) };
+  }
+
+  /** Authorize a dashboard dialogue opening against the current scene session before loading its history. */
+  canOpenDialogue(caller: RoomCaller, sid: unknown, agent: unknown, mode: unknown): boolean {
+    const session = this.mine(caller, sid);
+    const features = session && this.metaOf(session)?.features;
+    if (!session || typeof agent !== "string" || !session.members.has(agent) || !this.deps.agentAllowed(agent)) return false;
+    if (mode === "face") return features?.talkDock === true;
+    if (mode === "phone") return features?.talkPhone === true;
+    return mode === "plain" && hasEnhancedDialogue(features);
   }
 
   /** The scene reported its state: kept checked (declared keys only); the `persist` fields are saved for the next visit. */
