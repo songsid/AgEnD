@@ -87,10 +87,20 @@ describe("the fleet's status reads statusline.json once per instance", () => {
     const perFile = new Map<string, number>();
     for (const p of reads.filter((r) => r.endsWith("statusline.json"))) perFile.set(p, (perFile.get(p) ?? 0) + 1);
     expect([...perFile.values()].every((n) => n === 1)).toBe(true);
-    expect(perFile.size).toBe(names.length);                                              // every instance's, once (missing ones too)
+    // Every instance's that exists, once. S-351 (S-342 F2): a missing one is a stat, never a read.
+    expect([...perFile.keys()].map((p) => p.split("/").at(-2)).sort()).toEqual(["c1", "c2"]);
     const c1 = st.instances.find((i) => i.name === "c1")!, c2 = st.instances.find((i) => i.name === "c2")!;
     expect([c1.cost, c1.context_pct, c1.model, c1.model_source]).toEqual([2.5, 41, "Opus 5.5 (claude-opus-5-5)", "live"]);
     expect([c2.cost, c2.model_source === "live"]).toEqual([0, false]);
     expect(st.instances.find((i) => i.name === "x1")!.cost).toBe(0);
+    // S-351: the next build reads no unchanged file again; a file that changed is read once more, and its new values shown.
+    reads.length = 0;
+    fm.getUiStatus();
+    expect(reads.filter((r) => r.endsWith("statusline.json"))).toEqual([]);
+    writeFileSync(join(fm.getInstanceDir("c1"), "statusline.json"), JSON.stringify({ model: { id: "claude-opus-5-5", display_name: "Opus 5.5" }, cost: { total_cost_usd: 3.75 }, context_window: { used_percentage: 52 } }));
+    const next = fm.getUiStatus() as typeof st;
+    expect(reads.filter((r) => r.endsWith("statusline.json")).map((p) => p.split("/").at(-2))).toEqual(["c1"]);
+    const c1Next = next.instances.find((i) => i.name === "c1")!;
+    expect([c1Next.cost, c1Next.context_pct]).toEqual([3.75, 52]);
   });
 });

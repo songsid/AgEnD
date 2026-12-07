@@ -274,7 +274,8 @@ describe("the fleet applies a saved change without a restart", () => {
     const hub = { close: vi.fn() }; fm.runtimeHub = hub;
     const bridgeClose = vi.spyOn(windowsBridgeFor(fm), "close");
     const init = vi.spyOn(fm, "initializeNativeInstances").mockImplementation(() => {});
-    const status = vi.spyOn(fm, "emitSseEvent").mockImplementation(() => {});
+    vi.spyOn(fm, "emitSseEvent").mockImplementation(() => {});
+    const status = vi.spyOn(fm, "markStatusDirty").mockImplementation(() => {});   // S-351: a status change is announced, the frame built once per tick
     return { ...h, hub, bridgeClose, init, status };
   }
   const save = (fm: any, runtimes: Record<string, unknown>) => {
@@ -286,7 +287,7 @@ describe("the fleet applies a saved change without a restart", () => {
     const s = started({ runtimes: { windows_cli: true, remote_runtime: true } });
     save(s.fm, { remote_runtime: false }); await tick();
     expect([s.hub.close.mock.calls.length, s.fm.runtimeHub, s.bridgeClose.mock.calls.length, s.init.mock.calls.length]).toEqual([1, null, 0, 0]);
-    expect(s.status).toHaveBeenCalledWith("status", expect.anything());
+    expect(s.status).toHaveBeenCalled();
   });
   it("this PC off: its Windows process closes (a turn in progress is cancelled) — paired PCs stay connected", async () => {
     const s = started({ runtimes: { windows_cli: true, remote_runtime: true } });

@@ -55,14 +55,15 @@ describe("#1712 memory protection without chat broadcasts", () => {
   });
 
   it.each(["linux", "darwin"])("%s: dashboard and health retain pressure and its recovery", async platform => {
-    const { fm, f, set } = make(platform); const status = vi.spyOn(fm, "emitSseEvent");
+    const { fm, f, set } = make(platform); const announced: unknown[] = []; const status = vi.spyOn(fm, "markStatusDirty").mockImplementation(() => { announced.push(fm.getUiStatus()); });
     fm.memoryPressure.start(); set("elevated"); fm.memoryPressure.sample();
     expect(f.getUiStatusSync().host_memory).toBe("elevated");
     expect(fm.getFleetHealth().problems).toContain("host memory pressure is elevated");
     set("critical"); fm.memoryPressure.sample();
     expect(f.getUiStatusSync().host_memory).toBe("critical");
     expect(fm.getFleetHealth().problems).toContain("host memory pressure is critical");
-    expect(status).toHaveBeenCalledWith("status", expect.objectContaining({ host_memory: "critical" }));
+    expect(status).toHaveBeenCalled();
+    expect(announced).toContainEqual(expect.objectContaining({ host_memory: "critical" }));
     set("normal"); await vi.advanceTimersByTimeAsync(65_000);
     expect(f.getUiStatusSync().host_memory).toBeNull();
   });

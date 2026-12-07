@@ -68,11 +68,11 @@ describe("get_web_settings: the page in plain words", () => {
 
 describe("set_web_settings: as the page changes it", () => {
   it("host settings: stored as the page stores them (its default as unset), announced; the page's check refuses a bad value", () => {
-    const status = vi.spyOn(fm, "emitSseEvent");
+    const status = vi.spyOn(fm, "markStatusDirty");   // S-351: a status change is announced, the frame built once per tick
     expect(set({ what: "host", set: { themes_shown: false, card_size: "l", colours_off: true, colour_places: ["ring"] } })).toMatchObject({ ok: true });
     expect(host()).toMatchObject({ "fx.show": false, "card.size": "l", "color.off": true, "color.show": ["ring"] });
     expect(fm.webSettings.read().summary.slice(0, 2)).toEqual(["Agents' themes, widgets: hidden (every chat looks the same).", "Identity colours: turned off on this host."]);
-    expect(status).toHaveBeenCalledWith("status", expect.anything());
+    expect(status).toHaveBeenCalled();
     expect(set({ what: "host", set: { themes_shown: true, card_size: "m", colours_off: false, colour_places: [...DEFAULT_PLACEMENTS].reverse() } })).toMatchObject({ ok: true });
     expect(["fx.show", "card.size", "color.off", "color.show"].map((k) => Object.hasOwn(host(), k))).toEqual([false, false, false, false]);
     // The same check as POST /ui/prefs: the page's own error.

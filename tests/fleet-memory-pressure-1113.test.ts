@@ -118,7 +118,8 @@ describe("fleet host memory wiring", () => {
     const { fm, attach, set } = make(kernel(1));
     darwin(fm); attach();
     const frames: unknown[] = [];
-    vi.spyOn(fm, "emitSseEvent").mockImplementation((event: string, data: unknown) => { if (event === "status") frames.push((data as any).host_memory); });
+    // S-351: a status change is announced (markStatusDirty); the frame then carries what the status shows at that moment.
+    vi.spyOn(fm, "markStatusDirty").mockImplementation(() => { frames.push((fm.getUiStatus() as any).host_memory); });
     fm.memoryPressure.start();
     await holdFor(2 * 60_000, () => kernel(1), set);
     expect(frames).toEqual([]);

@@ -259,7 +259,7 @@ import { escapeTelegramHtml, scheduleClock, scheduleRetryLabel } from "./schedul
 import { DEFAULT_SCHEDULER_CONFIG } from "./scheduler/index.js";
 import type { Task } from "./scheduler/types.js";
 import type { FleetContext } from "./fleet-context.js";
-import { TopicCommands, saveCommandForBackend, parseSaveFilename, parsePauseWakeCommand, parseCompactCommand, SAVE_FILENAME_RE, resolveInstanceContext, forgetInstanceContext, readStatuslineJson, statuslineModel } from "./topic-commands.js";
+import { TopicCommands, saveCommandForBackend, parseSaveFilename, parsePauseWakeCommand, parseCompactCommand, SAVE_FILENAME_RE, resolveInstanceContext, forgetInstanceContext, readStatuslineJson, readStatuslineJsonCached, statuslineModel } from "./topic-commands.js";
 import type { HangDetector } from "./hang-detector.js";
 import { DailySummary } from "./daily-summary.js";
 import { WebhookEmitter } from "./webhook-emitter.js";
@@ -3030,7 +3030,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           try {
             this.fleetWindowsRuntime?.importHistory();
             for(const snapshot of this.runtimeHub?.tasks() ?? [])this.reconcileRemoteDelivery(snapshot.machineId,snapshot.task);
-            this.emitSseEvent("status",this.getUiStatus());this.scheduleDeliveryOutboxPump();
+            this.markStatusDirty();this.scheduleDeliveryOutboxPump();
           }
           catch(error){this.logger.warn({err:error},"Runtime status reconciliation failed");}
         });
@@ -3098,7 +3098,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         }
       },
       emit:(event,data)=>{
-        this.emitSseEvent(event,event === "status" ? this.getUiStatus() : data);
+        if (event === "status") this.markStatusDirty(); else this.emitSseEvent(event, data);
         if (event === "activity") this.scheduleDeliveryOutboxPump();
       },
     },{bridge:this.runtimeWindowsExecutor()});
@@ -3181,7 +3181,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         try{this.saveFleetConfig();}catch(error){fleet.instances[name]=before;throw error;}
         // A move deliberately leaves the replacement stopped; its next explicit Start opens the fresh CLI.
       },
-      changed:name=>{this.instanceStateCache.delete(name);this.instanceProcessStatus.delete(name);this.emitSseEvent("status",this.getUiStatus());},
+      changed:name=>{this.instanceStateCache.delete(name);this.instanceProcessStatus.delete(name);this.markStatusDirty();},
     });
   }
   /** Explicit dashboard opt-in, with the same General confirmation and ordinary topic/Daemon routing. */
@@ -4404,7 +4404,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
               isWindowsInstance(expected) ? this.runtimeHub?.machine(expected.machine_id!)?.name ?? t("general_location.windows") : t("general_location.host"));
             this.eventLog?.insert(name, "general_location", { phase: kind, message });
             if (err) this.logger.warn({ name, phase: kind, err }, message); else this.logger.info({ name, phase: kind }, message);
-            this.needsYou?.poke(); this.emitSseEvent("status", this.getUiStatus());
+            this.needsYou?.poke(); this.markStatusDirty();
             this.notifyInstanceTopic(name, message);
           },
         }, input, execution);
@@ -4471,7 +4471,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       this.instanceProcessStatus.set(name,"stopped");
       this.eventLog?.insert(name,"native_pane_recovered",{launchId,confirmedStopped:true});
       this.logger.info({name,launchId},"Windows saved pane recovered by an administrator; waiting for Start");
-      this.emitSseEvent("status",this.getUiStatus());
+      this.markStatusDirty();
     });
   }
   holdNativePaneRecovery(name:string,error:unknown):boolean{
@@ -4480,7 +4480,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.logger.warn({name,recovery:error.recovery},error.message);
     this.eventLog?.insert(name,"native_pane_recovery_needed",{...error.recovery});
     this.needsYou?.poke();
-    this.emitSseEvent("status",this.getUiStatus());return true;
+    this.markStatusDirty();return true;
   }
   async startFreshNativePane(name:string,launchId:string,sessionId:string|null,authorized:()=>boolean):Promise<void>{
     const config=this.fleetConfig?.instances[name];if(!isNativePaneInstance(config))throw Error("Persistent Windows pane is not configured");
@@ -4493,10 +4493,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       this.cancelStartupRetry(name);this.lifecycle.cancelNativeRecovery(name);
       await this.lifecycle.stop(name,transition);current();
       try{await (await this.nativePanes()).startFresh(name,config,launchId,sessionId,current);current();}
-      catch(error){current();this.needsYou?.poke();this.emitSseEvent("status",this.getUiStatus());throw error;}
+      catch(error){current();this.needsYou?.poke();this.markStatusDirty();throw error;}
       this.eventLog?.insert(name,"native_pane_new_conversation",{launchId,sessionId});
       await this.startInstance(name,config,true,"fleet-topic",true,transition);current();
-      this.needsYou?.poke();this.emitSseEvent("status",this.getUiStatus());
+      this.needsYou?.poke();this.markStatusDirty();
     });
   }
   nativePanePinnedSession(name:string):string|null{
@@ -4547,7 +4547,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     void run.finally(()=>{
       if(remote){if(this.remotePaneDrain===run)this.remotePaneDrain=null;}else if(this.localPaneDrain===run)this.localPaneDrain=null;
       if(!this.shuttingDown&&(remote?remoteRuntimeEnabled():localWindowsCliEnabled())){this.initializeNativeInstances();this.initializeNativeInstances(true);}
-      try{this.emitSseEvent("status",this.getUiStatus());}catch{}
+      try{this.markStatusDirty();}catch{}
     }).catch(error=>this.logger.warn({err:error},"Windows runtime cleanup failed; retained ownership requires reconciliation"));
     return run;
   }
@@ -5355,7 +5355,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (!was.windows_cli && !was.remote_runtime && !this.localPaneDrain && !this.remotePaneDrain) { this.initializeNativeInstances(); this.initializeNativeInstances(true); }
       this.logger.info({ windows_cli: now.windows_cli, remote_runtime: now.remote_runtime }, "Windows runtime switches applied");
     } catch (error) { this.logger.warn({ err: error }, "Windows runtime switches could not be applied in full"); }
-    try { this.emitSseEvent("status", this.getUiStatus()); } catch { /* the next status frame carries it */ }
+    try { this.markStatusDirty(); } catch { /* the next status frame carries it */ }
   }
   /** An unavailable opt-in runtime must not prevent the Linux fleet from starting or restoring its own history. */
   private initializeNativeInstances(history = false): void {
@@ -5568,6 +5568,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private instanceStateCache = new Map<string, InstanceStateSnapshot & { receivedAt: number }>();
   /** CLI pane status overrides; daemon.pid alone only proves FleetManager lives. */
   private instanceProcessStatus = new Map<string, "crashed" | "stopped">();
+  /** S-351 (S-342 F3): the daemon spawn (boot id + spawn generation) whose crash marker a status read already cleared. */
+  private crashMarkerClearedFor = new Map<string, string>();
   /** #3647: supervision gave up on these (crash loop, supervision ended) — cleared when the process runs again. */
   private readonly livenessGone = new Map<string, { kind: "crash_loop" | "supervision_ended"; reason: string; at: number }>();
   /** #3647: when each instance last showed working (after the startup grace): activity for "quiet". */
@@ -6294,7 +6296,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** #1629: the theme tools, a person's reset and lock, and the one appearance rate limiter (shared with effects). */
   get webAppearance(): WebAppearance {
     return (this.webAppearanceService ??= new WebAppearance(this.themeStore, () => this.fleetConfig?.web ?? null,
-      () => { try { this.emitSseEvent("status", this.getUiStatus()); } catch { /* the next frame carries the rev */ } }));
+      () => { try { this.markStatusDirty(); } catch { /* the next frame carries the rev */ } }));
   }
 
   private appearanceToolsService?: AppearanceTools;
@@ -6317,7 +6319,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   /** #1958: a profile, card or colour write (view-api.ts) landed: every open page gets a fresh status frame. */
   identityChanged(): void {
-    try { this.emitSseEvent("status", this.getUiStatus()); } catch { /* the next frame carries it */ }
+    try { this.markStatusDirty(); } catch { /* the next frame carries it */ }
   }
 
   /** A fleet.yaml instance (own key) or a ClassicBot room, now (#1629: a person's reset/lock names one). */
@@ -6371,7 +6373,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       setBannerFocus: (name, focus) => { const w = setPersonBannerFocus(this.dataDir, name, focus); if (w.ok) this.identityChanged(); return w; },
       ambient: (name) => Object.fromEntries(Object.entries(this.themeStore.get(name).placements.ambient).flatMap(([k, a]) => a ? [[k, { spec: a.spec, by: a.by }]] : [])),
       setAmbient: (name, spec, which) => this.webAppearance.humanSetAmbient(name, spec, which),
-      announce: () => { try { this.emitSseEvent("status", this.getUiStatus()); } catch { /* the next status frame carries it */ } },
+      announce: () => { try { this.markStatusDirty(); } catch { /* the next status frame carries it */ } },
     }));
   }
 
@@ -6487,7 +6489,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         broadcastSseEvent(this.sseClients, "agent_proposals", {}, err => this.logger.debug({ err }, "agent_proposals event failed"));
         // …and a status frame with the new revision: a tab from before the upgrade (its stream knows no `agent_proposals`)
         // applies status frames, and a polling page reads the same frame at its next /ui/poll.
-        this.emitSseEvent("status", this.getUiStatus());
+        this.markStatusDirty();
       },
     });
     const gate = new SettingsHttpConfirmation(store, {
@@ -10254,7 +10256,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const changed = snapshot.level !== this.memoryLogLevel;
     // #1685: the dashboard's indicator (the status frame's host_memory) is re-sent when it changes.
     const indicator = this.hostMemoryIndicator();
-    if (indicator !== this.memoryIndicatorShown) { this.memoryIndicatorShown = indicator; this.emitSseEvent("status", this.getUiStatus()); }
+    if (indicator !== this.memoryIndicatorShown) { this.memoryIndicatorShown = indicator; this.markStatusDirty(); }
     if (this.memoryPressure.advisoryOnly()) {
       // The sampler logs the unknown kernel value once per lifecycle; no warning/cooldown here.
       this.memoryLogLevel = snapshot.level;
@@ -10265,7 +10267,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         this.logger.info({ hostMemory: snapshot }, "Host memory recovered");
       }
       this.memoryLogLevel = snapshot.level;
-      if (this.memoryTop) { this.memoryTop = null; this.memoryTopScan.loggedAt = null; this.emitSseEvent("status", this.getUiStatus()); }
+      if (this.memoryTop) { this.memoryTop = null; this.memoryTopScan.loggedAt = null; this.markStatusDirty(); }
       return;
     }
     if (snapshot.level === "elevated" || snapshot.level === "critical") this.refreshMemoryTop(snapshot);
@@ -10306,7 +10308,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         scan.loggedAt = performance.now();
         this.logger.warn({ hostMemory: snapshot, topProcesses: processes }, "Host memory pressure — largest processes in the fleet");
       }
-      if (JSON.stringify(processes) !== before) this.emitSseEvent("status", this.getUiStatus());
+      if (JSON.stringify(processes) !== before) this.markStatusDirty();
     })().catch(err => this.logger.debug({ err }, "Largest-process scan failed"))
       .finally(() => { scan.inFlight = false; });
   }
@@ -11348,7 +11350,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // A recovered in-process daemon is also the authority for clearing a
       // marker left by a crash-loop/reconnect race.  This keeps standalone
       // `agend ls` from seeing the old marker after the next API outage.
-      try { unlinkSync(join(this.getInstanceDir(name), "crash-state.json")); } catch { /* absent */ }
+      // S-351 (S-342 F3): once per spawn that reports running (a respawn is a new generation), so the status every
+      // frame reads does no file IO while the instance stays up.
+      const spawn = daemon as unknown as { bootId?: string; spawnGeneration?: number };
+      const key = `${spawn.bootId ?? ""}:${spawn.spawnGeneration ?? ""}`;
+      if (this.crashMarkerClearedFor.get(name) !== key) {
+        this.crashMarkerClearedFor.set(name, key);
+        try { unlinkSync(join(this.getInstanceDir(name), "crash-state.json")); } catch { /* absent */ }
+      }
       return "running";
     }
     if (processStatus) return processStatus;
@@ -11530,7 +11539,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       paneFollow: (name) => {
         try { return this.lifecycle.daemons.get(name)?.compactPaneUi() != null; } catch { return false; }
       },
-      changed: () => this.emitSseEvent("status", this.getUiStatus()),
+      changed: () => this.markStatusDirty(),
     });
   }
 
@@ -13807,7 +13816,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   private publishStartupStatus(): void {
-    try { this.emitSseEvent("status", this.getUiStatus()); }
+    try { this.markStatusDirty(); }
     catch (err) { this.logger.debug({ err }, "Startup status unavailable; the next status frame retries"); }
   }
 
@@ -29624,6 +29633,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   /** Push an SSE event to all connected Web UI clients. */
   emitSseEvent(event: string, data: unknown): void {
+    // S-351: a status event is a change notice: the frame itself is built once per burst (markStatusDirty).
+    if (event === "status") { this.markStatusDirty(); return; }
+    // #4945 review: any other live event may move what the status shows (an instance's working state, its last reply, an
+    // open prompt): the next poll or newly opened stream builds it again rather than share one from before the event.
+    this.statusShared = null;
     // #1386: a prompt opened or closed, or an instance's state moved — "Needs you" may have changed.
     if (event === "prompt" || event === "prompt_resolved" || event === "activity" || event === "delivery") this.needsYou?.poke();
     const onError = (err: unknown) => this.logger.debug({ err }, "SSE client write failed; evicting");
@@ -36937,7 +36951,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
               held = true; res.writeHead(202, { "Content-Type": "application/json" });
               res.end(JSON.stringify({ held: true, message, instance: name }));
             }, () => this.startInstance(name, config, topicMode ?? false, "fleet-topic", true));
-            this.emitSseEvent("status", this.getUiStatus());
+            this.markStatusDirty();
             if (held) return;
             res.writeHead(200);
             res.end(JSON.stringify({ ok: true }));
@@ -36965,7 +36979,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
               res.end(JSON.stringify({ held: true, message, instance: name }));
             }, () => this.restartSingleInstance(name, { explicit: true }));
             this.logger.info({ name }, "Instance restarted");
-            this.emitSseEvent("status", this.getUiStatus());
+            this.markStatusDirty();
             if (held) return;
             res.writeHead(200);
             res.end(JSON.stringify({ restarted: name }));
@@ -36991,7 +37005,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
             // fleet's own pid — and kill the whole fleet.)
             await this.stopInstance(name);
             this.logger.info({ name }, "Instance stopped");
-            this.emitSseEvent("status", this.getUiStatus());
+            this.markStatusDirty();
             res.writeHead(200);
             res.end(JSON.stringify({ stopped: name }));
           } catch (err) {
@@ -37264,6 +37278,36 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   getUiStatus(): unknown {
     return measureSyncWork("fleet.uiStatus", () => this.getUiStatusSync());
   }
+  /** S-351 (S-342 F2): a burst of status changes is one build and one frame, this long after the first. */
+  static readonly STATUS_COALESCE_MS = 150;
+  /** S-354 (S-344 F4): how long one build serves the readers that only need a recent one (/ui/poll, the 10 s tick, a new stream). */
+  static readonly STATUS_SHARE_MS = 2_000;
+  private statusShared: { at: number; value: unknown } | null = null;
+  private statusFrameTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * S-351: the fleet status changed. Every open stream gets ONE frame, built once, STATUS_COALESCE_MS after the first
+   * change of a burst — not one full build per event. What reads the status meanwhile builds it afresh.
+   */
+  markStatusDirty(): void {
+    this.statusShared = null;
+    if (this.statusFrameTimer) return;
+    this.statusFrameTimer = setTimeout(() => {
+      this.statusFrameTimer = null;
+      let status: unknown;
+      try { status = this.sharedUiStatus(); }
+      catch (err) { this.logger.debug({ err }, "status frame build failed"); return; }
+      broadcastSseEvent(this.sseClients, "status", status, (err) => this.logger.debug({ err }, "SSE client write failed; evicting"));
+    }, FleetManager.STATUS_COALESCE_MS);
+    this.statusFrameTimer.unref?.();
+  }
+  /** S-354: the newest build when it is at most STATUS_SHARE_MS old and nothing changed since (markStatusDirty, or any live event through emitSseEvent), else a new one. */
+  sharedUiStatus(): unknown {
+    const now = performance.now();
+    if (this.statusShared && now - this.statusShared.at < FleetManager.STATUS_SHARE_MS) return this.statusShared.value;
+    const value = this.getUiStatus();
+    this.statusShared = { at: now, value };
+    return value;
+  }
   private getUiStatusSync(): unknown {
     const fleetNames = Object.keys(this.fleetConfig?.instances ?? {});
     // Classic rooms live only in classicBot.yaml — /api/profiles merges them into
@@ -37309,7 +37353,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
             : agent.blocked ? {runtime_error:"Windows process outcome is unknown; verify it stopped before recovery"} : {})};
       }
       // #1956: read once for this instance; its cost, context and model come from it.
-      const statusline = isNativePaneInstance(nativeConfig) ? undefined : readStatuslineJson(this.dataDir, name) as { cost?: { total_cost_usd?: unknown } } | undefined;
+      const statusline = isNativePaneInstance(nativeConfig) ? undefined : readStatuslineJsonCached(this.dataDir, name) as { cost?: { total_cost_usd?: unknown } } | undefined;
       const cost = isNativePaneInstance(nativeConfig) ? null : (statusline?.cost?.total_cost_usd as number | undefined) ?? 0;
       // Align with /ctx: statusline for claude-code, pane scrape for kiro/grok/codex.
       const classic = classicOnly.includes(name);
