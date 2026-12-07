@@ -26,7 +26,7 @@ be restarted (`restart_instance` with your own name, or ask General): new MCP se
 claude mcp add -s local playwright -- npx -y @playwright/mcp@latest --headless --isolated --browser chromium
 ```
 
-**Codex, on Linux or WSL** (written to the Codex profile's `config.toml`, so every agent on that profile gets it):
+**Codex, on Linux or WSL** (written to the Codex profile's `config.toml`, so every agent on that profile gets it. Ask the user first):
 
 ```
 codex mcp add playwright -- npx -y @playwright/mcp@latest --headless --isolated --browser chromium
