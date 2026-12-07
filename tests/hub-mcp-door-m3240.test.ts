@@ -394,3 +394,15 @@ it("M-4215: caps open waits at sixteen per Hub",async()=>{
   expect((await post(w,"Release all")).status).toBe(200);
   for(const r of await Promise.all(open))expect(r.data.messages).toHaveLength(1);
 },30_000);
+it("M-4215: a post committed while the first read is still running is returned at once, not at the timeout",async()=>{
+  const w=await world(),a=await w.app(),since=await anchor(w,a),original=HubGroupRooms.prototype.messages;let raced=false;
+  // The post lands after the first read took its page but before the wait subscribes (Fable's probe on #4908).
+  vi.spyOn(HubGroupRooms.prototype,"messages").mockImplementation(async function(this:HubGroupRooms,...args:Parameters<HubGroupRooms["messages"]>){
+    const page=await original.apply(this,args);
+    if(!raced){raced=true;expect((await post(w,"Raced")).status).toBe(200);}
+    return page;
+  });
+  const started=performance.now(),result=await a.call("hub_room_read",{room:w.roomId,since,wait:4});
+  expect(result.data.messages.map((m:{text:string})=>m.text)).toEqual(["Raced"]);
+  expect(performance.now()-started).toBeLessThan(2_000);
+},20_000);

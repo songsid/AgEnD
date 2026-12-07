@@ -75,14 +75,15 @@ export class HubMcpTools {
   private async waitForPost<T extends {messages:readonly unknown[]}>(ctx:HubRequestContext,person:string,roomId:string,ms:number,read:()=>Promise<T>):Promise<T> {
     if(this.waitsOpen>=HUB_ROOM_WAITS_PER_HUB||(this.waits.get(person)??0)>=HUB_ROOM_WAITS_PER_PERSON)
       throw new HubMcpLimitError("wait",this.core.now()+5_000);
+    // Read once more after subscribing: a post committed while the first read awaited (a directory check) had no listener.
+    let posted=true,wake:(()=>void)|undefined,timer:ReturnType<typeof setTimeout>|undefined,off:(()=>void)|undefined;
     this.waitsOpen++;this.waits.set(person,(this.waits.get(person)??0)+1);
-    let posted=false,wake:(()=>void)|undefined,timer:ReturnType<typeof setTimeout>|undefined;
-    const off=this.services.groups.subscribe(person,event=>{
-      // An added post, or one that changed (an agent's answer arriving), may now be visible: read again to see.
-      if(event.roomId!==roomId||event.type!=="message.added"&&event.type!=="message.updated")return;
-      posted=true;wake?.();
-    });
     try {
+      off=this.services.groups.subscribe(person,event=>{
+        // An added post, or one that changed (an agent's answer arriving), may now be visible: read again to see.
+        if(event.roomId!==roomId||event.type!=="message.added"&&event.type!=="message.updated")return;
+        posted=true;wake?.();
+      });
       const end=performance.now()+ms;
       for(;;) {
         const left=end-performance.now();
@@ -96,7 +97,7 @@ export class HubMcpTools {
         if(page.messages.length)return page;
       }
     } finally {
-      off();clearTimeout(timer);this.waitsOpen--;
+      off?.();clearTimeout(timer);this.waitsOpen--;
       const left=(this.waits.get(person)??1)-1;
       if(left)this.waits.set(person,left);else this.waits.delete(person);
     }
