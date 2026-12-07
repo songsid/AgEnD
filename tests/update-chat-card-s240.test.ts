@@ -533,6 +533,61 @@ describe("M-3967: the chat card's Update now, the wait's buttons, and /update sh
     } finally { await f.stop(); }
   });
 
+  it("M-4211: Update now's press says the update started before the launch ends; a second press, by anyone, is told so and starts nothing", async () => {
+    setLocale("en");
+    const f = await fleet();
+    try {
+      const g = await general(f);
+      vi.spyOn(f.fm, "updateBusyNames").mockReturnValue([]);
+      let release!: (v: { ok: true }) => void;
+      const web = vi.spyOn(f.fm, "startWebUpdate").mockImplementation(() => new Promise(r => { release = r as never; }));
+      offer(f); await vi.waitFor(() => expect(g.alerts).toHaveLength(1));
+      expect(await press(f, g, "now").run).toBe(true);
+      await vi.waitFor(() => expect(g.alerts).toHaveLength(2));
+      const goId = g.alerts[1].choices.find((c: any) => c.id.endsWith(":go")).id as string;
+      const click = (userId: string) => {
+        const ack = vi.fn();
+        const run = f.fm.dispatchAdapterCallback({ callbackData: goId, userId, username: userId === "1" ? "Example owner" : "someone", chatId: "-100", threadId: "7", messageId: "m2", ack }, "tg", g.adapter);
+        return { ack, run };
+      };
+      const first = click("1");
+      // The launch is still running: the buttons are gone and the message says the update is starting.
+      await vi.waitFor(() => expect(web).toHaveBeenCalledTimes(1));
+      expect(first.ack).toHaveBeenCalled();
+      expect(g.retired.at(-1)).toBe("Updating to 2.3.5-beta.3… · answered by Example owner");
+      const before = g.retired.length;
+      for (const userId of ["1", "9"]) {
+        const again = click(userId);
+        expect(await again.run).toBe(true);
+        expect(again.ack).toHaveBeenCalledWith("Updating to 2.3.5-beta.3…");
+      }
+      expect(g.retired).toHaveLength(before);                                              // the message is not edited (never "expired")
+      expect(web).toHaveBeenCalledTimes(1);                                                // nothing else started
+      release({ ok: true });
+      expect(await first.run).toBe(true);
+      expect(g.retired.slice(before)).toEqual([]);                                         // the outcome says the same: no second edit
+      // After it is answered, a late press is the ordinary expired one.
+      const late = click("1");
+      expect(await late.run).toBe(true);
+      expect(late.ack).toHaveBeenCalledWith(expect.stringMatching(/expired/));
+    } finally { await f.stop(); }
+  });
+
+  it("M-4211: a launch that fails after the early line edits the message with why", async () => {
+    setLocale("en");
+    const f = await fleet();
+    try {
+      const g = await general(f);
+      vi.spyOn(f.fm, "updateBusyNames").mockReturnValue([]);
+      vi.spyOn(f.fm, "startWebUpdate").mockRejectedValue(new Error("disk full"));
+      offer(f); await vi.waitFor(() => expect(g.alerts).toHaveLength(1));
+      expect(await press(f, g, "now").run).toBe(true);
+      await vi.waitFor(() => expect(g.alerts).toHaveLength(2));
+      expect(await nowPress(f, g, "go").run).toBe(true);
+      expect(g.retired.slice(-2)).toEqual(["Updating to 2.3.5-beta.3… · answered by Example owner", "That didn't work: disk full"]);
+    } finally { await f.stop(); }
+  });
+
   it("with nobody at work it says so; a newer version since the question answers nothing", async () => {
     setLocale("en");
     const f = await fleet();
