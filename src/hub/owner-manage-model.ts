@@ -137,4 +137,3 @@ export const ownerResultSchema = z.union([
 ]);
 export type HubOwnerResult = z.infer<typeof ownerResultSchema>;
 export type OwnerValue<O extends OwnerOp> = z.infer<(typeof values)[O]>;
-export const ownerValueSchema = <O extends OwnerOp>(op: O) => values[op];

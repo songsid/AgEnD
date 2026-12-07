@@ -25,8 +25,6 @@ import { HUB_ELIGIBILITY_STALE_MS, type HubCore } from "./http/core.js";
 import { HUB_SESSION_DEFAULT_LIMITS, hubSessionLimits, withinHubSessionLimits } from "./session-limits.js";
 
 /** Absolute and idle lifetimes of a Hub session by default; the administrator's own are in hub_session_limits (M-3592). */
-export const HUB_SESSION_TTL = HUB_SESSION_DEFAULT_LIMITS.absoluteMs;
-export const HUB_SESSION_IDLE = HUB_SESSION_DEFAULT_LIMITS.idleMs;
 /** Sign-in attempts: per login label in a window, and in flight in all. */
 const SIGNIN_WINDOW = 5 * 60_000, SIGNIN_PER_LOGIN = 5, SIGNIN_INFLIGHT = 8;
 const LOGIN_MAX = 256, PASSWORD_MAX = 1024;
