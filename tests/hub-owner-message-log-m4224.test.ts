@@ -9,7 +9,7 @@ import { expect, it, vi } from "vitest";
 import { h, page } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
-const at = new Date(2026, 11, 7, 9, 5).getTime();
+const at = new Date(new Date().setHours(12, 5, 0, 0)).getTime();     // today, whatever day the suite runs
 type Row = { id: string; kind: string; agent: string; at: number; recipient?: string; roomTitle?: string; conversationKey?: string; preview: { kind: string; text?: string } };
 const rows: Row[] = [
   { id: "a", kind: "answer", agent: "Planning notes", recipient: "Pat Wang", at, preview: { kind: "text", text: "The meeting moved to Friday at 2 pm.\nBring the draft." } },
@@ -50,10 +50,13 @@ it("each row: a head line, at most one preview line, then the delete menu", asyn
     expect(head(0)).toMatch(/^\S.* · Planning notes · One-to-one answer · Pat Wang$/);
     expect(row(0).querySelector(".hub-owned-message-head strong")!.textContent).toBe("Planning notes");
     // The head's parts, in order: the agent is its own part, so the CSS below can keep it from clipping.
-    expect([...row(0).querySelector(".hub-owned-message-head")!.children].map((c) => c.className.replace(/^note /, "")))
-      .toEqual(["hub-owned-message-time", "hub-owned-message-sep", "hub-owned-message-agent", "hub-owned-message-rest"]);
+    const headOf = row(0).querySelector(".hub-owned-message-head")!;
+    expect([...headOf.children].map((c) => c.className.replace(/^note /, ""))).toEqual(["hub-owned-message-time", "hub-owned-message-sep", "hub-owned-message-body"]);
+    expect([...headOf.querySelector(".hub-owned-message-body")!.children].map((c) => c.className)).toEqual(["hub-owned-message-agent", "hub-owned-message-rest"]);
     expect(text(row(0).querySelector(".hub-owned-message-rest"))).toBe("· One-to-one answer · Pat Wang");
-    expect(row(0).querySelector(".hub-owned-message-head")!.getAttribute("title")).toBe(head(0));
+    // Today's row: the time of day on the line, and the title (full date and time) reads like the line.
+    expect(text(row(0).querySelector(".hub-owned-message-time"))).not.toMatch(/\//);
+    expect(row(0).querySelector(".hub-owned-message-head")!.getAttribute("title")).toMatch(/ · Planning notes · One-to-one answer · Pat Wang$/);
     expect(head(1)).toMatch(/ · Release bot · Message in a room · Weekly lead meeting$/);
     expect(text(row(0).querySelector(".hub-owned-message-preview"))).toBe("The meeting moved to Friday at 2 pm. Bring the draft.");
     expect(text(row(1).querySelector(".hub-owned-message-preview"))).toBe("No text (attachment only)");
@@ -88,6 +91,20 @@ it("Show more still pages, in the same row shape", async () => {
   } finally { await done(); }
 });
 
+it("#4921 capture: the log's time is short — today's time of day, an older day's date, an older year's full date", async () => {
+  const day = 86_400_000, lastYear = new Date(new Date().getFullYear() - 1, 5, 3, 8, 0).getTime();
+  const list: Row[] = [at, at - 2 * day, lastYear].map((t, i) => ({ id: `t${i}`, kind: "post", agent: "Planning notes", recipient: "Pat Wang", at: t, preview: { kind: "empty" } }));
+  const { row, done } = await mount("zh-TW", list);
+  try {
+    const time = (i: number) => text(row(i).querySelector(".hub-owned-message-time"));
+    expect(time(0)).toBe("12:05");
+    expect(time(1)).toMatch(/^\d{1,2}\/\d{1,2}$/);        // 2 days ago: month/day (zh-TW), no time of day
+    expect(time(2)).toBe(`${new Date(lastYear).getFullYear()}/6/3`);
+    // The title keeps the full date and time.
+    expect(row(1).querySelector(".hub-owned-message-head")!.getAttribute("title")).toMatch(/\d:\d\d · Planning notes/);
+  } finally { await done(); }
+});
+
 it("#4921 review: without showPreview a row shows no preview and no room title, even when the list sends them", async () => {
   const list: Row[] = [
     { id: "a", kind: "answer", agent: "Planning notes", recipient: "Pat Wang", at, preview: { kind: "text", text: "The meeting moved to Friday." } },
@@ -116,17 +133,16 @@ it("#4921 review: without showPreview a row shows no preview and no room title, 
   }
 });
 
-it("on a phone the agent name keeps its width: the kind and the place clip first, then the time and its separator", () => {
+it("on a phone the agent name keeps its width: the time stays whole, the kind and the place drop to a hidden line", () => {
   const css = readFileSync("src/ui/shared/hub-owner.css", "utf8");
   const decls = (sel: string) => { const i = css.indexOf(`\n${sel} {`); return i < 0 ? "" : css.slice(i, css.indexOf("}", i)); };
   expect(decls(".hub-owned-message-head")).toContain("display: flex");
-  expect(decls(".hub-owned-message-agent")).toMatch(/flex: none;.*max-width: 100%/);
-  // The time and the separator after it give way together: a name wider than the line keeps the whole width for its ellipsis.
-  expect(decls(".hub-owned-message-time, .hub-owned-message-sep")).toContain("flex: 0 1 auto");
-  expect(decls(".hub-owned-message-rest")).toContain("flex: 0 1000 auto");
-  expect(decls(".hub-owned-message-sep")).toContain("white-space: pre");
-  expect(css).not.toMatch(/\.hub-owned-message-sep \{[^}]*flex: none/);
-  expect(decls(".hub-owned-message-head > *")).toMatch(/min-width: 0;.*overflow: hidden;.*text-overflow: ellipsis/);
+  expect(decls(".hub-owned-message-time, .hub-owned-message-sep")).toMatch(/flex: none;.*white-space: pre/);
+  // The body wraps what doesn't fit onto a second line and hides it: one line high.
+  expect(decls(".hub-owned-message-body")).toMatch(/min-width: 0;.*flex-wrap: wrap;.*height: 1lh;.*overflow: hidden/);
+  expect(decls(".hub-owned-message-agent, .hub-owned-message-rest")).toMatch(/min-width: 0;.*overflow: hidden;.*text-overflow: ellipsis/);
+  expect(decls(".hub-owned-message-agent")).toMatch(/max-width: 100%/);
+  expect(decls(".hub-owned-message-rest")).toMatch(/flex: 1 1 4em;.*max-width: max-content/);
 });
 
 it("a phone gets no overflow: the head line and the preview clip with an ellipsis at every width", () => {

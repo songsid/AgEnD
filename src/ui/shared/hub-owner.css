@@ -33,14 +33,15 @@
 .hub-owned-log { gap: var(--s-1); }
 .hub-rows .s-row.hub-row.hub-owned-message { padding-block: var(--s-1); }
 .hub-owned-message-head, .hub-owned-message-preview { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The head line is a row of parts. The agent name keeps its width: the kind and the place give way first, then the time
-   with its separator, so a name wider than the line still ends in its own ellipsis (#4921 review). */
-.hub-owned-message-head { display: flex; }
-.hub-owned-message-head > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.hub-owned-message-time, .hub-owned-message-sep { flex: 0 1 auto; }
-.hub-owned-message-sep { white-space: pre; }
-.hub-owned-message-agent { flex: none; max-width: 100%; font-weight: 600; }
-.hub-owned-message-rest { flex: 0 1000 auto; }
+/* The head line is a row of parts (#4921 capture). The short time and its separator never shrink. In the body the agent name
+   comes first and the kind and the place follow when at least 4em of them fits; otherwise they wrap to a second line the
+   head hides, so no "·…" stub is left. A name wider than the line ends in its own ellipsis. */
+.hub-owned-message-head { display: flex; align-items: baseline; }
+.hub-owned-message-time, .hub-owned-message-sep { flex: none; white-space: pre; }
+.hub-owned-message-body { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; height: 1lh; overflow: hidden; }
+.hub-owned-message-agent, .hub-owned-message-rest { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hub-owned-message-agent { flex: 0 1 auto; max-width: 100%; font-weight: 600; }
+.hub-owned-message-rest { flex: 1 1 4em; max-width: max-content; }
 .hub-owned-message-menu { display: flex; align-self: center; }
 /* M-4069: a group that never wraps inside (an expiry's 「（還有 7 天）」). */
 .hub-nowrap { white-space: nowrap; }

@@ -1424,6 +1424,13 @@ function ownerMessageTime(ms) {
     }),
   });
 }
+/** M-4224 (#4921 capture): the log's time is short and never clipped — today's time of day, an older day's date, an older
+ *  year's full date (the email-list habit). The full date and time stay in the head's title and the delete confirmation. */
+function ownerLogTime(ms) {
+  const date = new Date(ms), now = new Date();
+  if (date.toDateString() === now.toDateString()) return dateTimeText(ms, { hour: "numeric", minute: "2-digit" });
+  return dateTimeText(ms, { month: "numeric", day: "numeric", ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+}
 function ownerMessageDetails(row) {
   const answer = row.kind.endsWith("answer"), group = row.kind.startsWith("room-");
   const kind = group ? hroom(answer ? "agentRoomAnswer" : "agentRoomPost") : hroom(answer ? "agentDirectAnswer" : "agentDirectPost");
@@ -1450,7 +1457,7 @@ function ownerMessageHead(row, showPreview) {
   const group = row.kind.startsWith("room-"), answer = row.kind.endsWith("answer");
   const kind = hroom(group ? (answer ? "agentRoomAnswer" : "agentRoomPost") : (answer ? "agentDirectAnswer" : "agentDirectPost"));
   const where = group ? (showPreview && row.roomTitle) || "" : row.recipient || hroom("agentRecipient");
-  return [ownerMessageTime(row.at), row.agent || hroom("unknownAgent"), kind, where].filter(Boolean);
+  return [ownerLogTime(row.at), row.agent || hroom("unknownAgent"), kind, where].filter(Boolean);
 }
 function ownerMessagePreview(row, showPreview) {
   const kind = row.preview?.kind;
@@ -1526,10 +1533,11 @@ export function OwnerAgentMessages({ client, scope, showPreview }) {
       <div class="hub-rows hub-owned-log">${messages.map(row => {
         const label = hroom(row.kind.endsWith("answer") ? "deleteAnswer" : "deleteMessage");
         const head = ownerMessageHead(row, showPreview), preview = ownerMessagePreview(row, showPreview);
-        // The agent name is what people scan for: on a narrow screen the kind and the place clip first, then the time (CSS).
+        // The agent name is what people scan for. On a narrow screen the time stays whole, the kind and the place clip and then
+        // drop to a hidden second line, and only then does the name clip, with its own ellipsis (CSS).
         return html`<div class="s-row hub-row hub-owned-message" key=${row.id}><span class="hub-row-text">
-            <span class="hub-owned-message-head" title=${head.join(" · ")}><span class="note hub-owned-message-time">${head[0]}</span><span class="hub-owned-message-sep"> · </span><strong class="hub-owned-message-agent">${head[1]}</strong>${head.length > 2
-              ? html`<span class="hub-owned-message-rest"><span class="hub-owned-message-sep"> · </span>${head.slice(2).join(" · ")}</span>` : null}</span>
+            <span class="hub-owned-message-head" title=${[ownerMessageTime(row.at), ...head.slice(1)].join(" · ")}><span class="note hub-owned-message-time">${head[0]}</span><span class="hub-owned-message-sep"> · </span><span class="hub-owned-message-body"><strong class="hub-owned-message-agent">${head[1]}</strong>${head.length > 2
+              ? html`<span class="hub-owned-message-rest"><span class="hub-owned-message-sep"> · </span>${head.slice(2).join(" · ")}</span>` : null}</span></span>
             ${preview ? html`<small class=${row.preview?.kind === "text" ? "hub-owned-message-preview" : "note hub-owned-message-preview"}>${preview}</small>` : null}
           </span>
           <${Menu} cls="agent-menu hub-owned-message-menu" fit=${true} topLayer=${true} label=${label} items=${[{ key: "delete", label, icon: "trash", danger: true, disabled: busy, onSelect: () => erase(row) }]} /></div>`;
