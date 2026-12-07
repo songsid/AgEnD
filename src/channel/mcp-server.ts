@@ -28,6 +28,7 @@ import { encodeOperationError, encodeOperationSuccess } from "./mcp-operation-re
 import { buildMcpCoreInstructions } from "../instructions.js";
 import { reconnectDelayMs } from "./reconnect-backoff.js";
 import { mcpTimeoutMs } from "./ipc-timeouts.js";
+import { takeLaunchToken } from "./launch-token.js";
 import { loadRawFleetConfig } from "../config.js";
 import { getAgendHome } from "../paths.js";
 import { detectLocale, setLocale } from "../locale.js";
@@ -42,8 +43,9 @@ try {
 // Configuration
 // ---------------------------------------------------------------------------
 
-// Captured once: a reconnect must never adopt a later launch.
-const LAUNCH_TOKEN=process.env.AGEND_LAUNCH_TOKEN;
+// Captured once: a reconnect must never adopt a later launch. M-4232: also read from the 0600 file a backend names
+// instead (Antigravity), and dropped from this process's environment so nothing the connector starts inherits it.
+const LAUNCH_TOKEN=takeLaunchToken();
 const SOCKET_PATH = process.env.AGEND_SOCKET_PATH ?? "";
 /** The session name announced in mcp_ready; echoed in pong so the daemon can attribute the answer. */
 let announcedSessionName: string | undefined;

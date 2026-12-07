@@ -1,8 +1,11 @@
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { execFile } from "../child-process.js";
 import { promisify } from "node:util";
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { atomicWriteFileSync } from "../atomic-write.js";
+import { ensureInstanceDir } from "../private-dir.js";
+import { LAUNCH_TOKEN_ENV } from "../channel/launch-token.js";
 import { type CliBackend, type CliBackendConfig, type ErrorPattern, type StartupDialog, type RuntimeDialog, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
 import {
   cachedOpencodeAutoSupport,
@@ -12,6 +15,41 @@ import {
   opencodePermissionRequest,
   probeOpencodeAutoSupport,
 } from "./opencode-permission.js";
+
+/** M-4232: this instance's connector wrapper (0700, in its own directory), as Kiro, Grok and Muse use. */
+export const opencodeWrapperPath = (instanceDir: string, server: string): string => join(instanceDir, `mcp-wrapper-${server}.sh`);
+function writeOpencodeMcpWrapper(config: CliBackendConfig, name: string, entry: CliBackendConfig["mcpServers"][string]): string {
+  if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new Error("OpenCode MCP: invalid managed server name");
+  ensureInstanceDir(config.instanceDir);
+  const env = { ...entry.env, AGEND_INSTANCE_NAME: config.instanceName };
+  const exports = Object.entries(env).map(([key, value]) => {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new Error("OpenCode MCP: invalid server environment");
+    return `export ${key}=${shellQuote(String(value))}`;
+  }).join("\n");
+  const path = opencodeWrapperPath(config.instanceDir, name);
+  // Wait for the IPC socket (up to 10 s), as the other wrappers do: a server started first would find no Fleet.
+  atomicWriteFileSync(path, `#!/bin/sh\n${exports}\nfor i in $(seq 1 20); do [ -S "$AGEND_SOCKET_PATH" ] && break; sleep 0.5; done\n`
+    + `exec ${[entry.command, ...entry.args].map(arg => shellQuote(arg)).join(" ")}\n`, { mode: 0o700 });
+  chmodSync(path, 0o700);
+  return path;
+}
+/**
+ * M-4232 upgrade: entries an older AgEnD wrote kept the connector's environment, launch token included, in the
+ * workspace file. Drop the token from every such entry whose socket lives under this Fleet's instances (ownership
+ * evidence, not the key's shape); another Fleet's entry, or a person's own server, is left alone.
+ */
+function scrubLaunchTokens(mcp: Record<string, unknown>, instanceDir: string): void {
+  const instances = resolve(dirname(instanceDir));
+  for (const value of Object.values(mcp)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const env = (value as Record<string, unknown>).environment;
+    if (!env || typeof env !== "object" || Array.isArray(env)) continue;
+    const vars = env as Record<string, unknown>, socket = vars.AGEND_SOCKET_PATH;
+    if (typeof socket !== "string" || !(LAUNCH_TOKEN_ENV in vars)) continue;
+    if (resolve(dirname(dirname(resolve(socket)))) !== instances) continue;
+    delete vars[LAUNCH_TOKEN_ENV];
+  }
+}
 
 export class OpenCodeBackend implements CliBackend {
   readonly binaryName = "opencode";
@@ -103,12 +141,11 @@ export class OpenCodeBackend implements CliBackend {
       // Remove old non-sanitized key if present
       const oldKey = `${name}-${config.instanceName}`;
       if (oldKey !== instanceKey) delete mcp[oldKey];
-      mcp[instanceKey] = {
-        type: "local",
-        command: [entry.command, ...entry.args],
-        environment: { ...entry.env, AGEND_INSTANCE_NAME: config.instanceName },
-      };
+      // M-4232: the workspace file only names a 0700 wrapper in this instance's directory; the connector's
+      // environment (its launch token included) lives in the wrapper, never in the workspace.
+      mcp[instanceKey] = { type: "local", command: [writeOpencodeMcpWrapper(config, name, entry)] };
     }
+    scrubLaunchTokens(mcp, config.instanceDir);
     // Clean up old non-namespaced key if present
     delete mcp["agend"];
     oc.mcp = mcp;
@@ -341,6 +378,9 @@ export class OpenCodeBackend implements CliBackend {
         writeFileSync(configPath, JSON.stringify(oc, null, 2));
       }
     } catch { /* best effort */ }
+    for (const name of Object.keys(config.mcpServers)) {
+      if (/^[A-Za-z0-9_-]+$/.test(name)) rmSync(opencodeWrapperPath(config.instanceDir, name), { force: true });
+    }
 
     // Remove fleet instructions file
     try {

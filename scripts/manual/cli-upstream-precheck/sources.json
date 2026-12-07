@@ -60,7 +60,7 @@
     ],
     "opencode": [
       { "file": "src/backend/opencode.ts",
-        "exclude": ["helpAdvertisesAutoFlag", "looksLikeOpencodeHelp", "listModels", "listSessions", "buildCommand", "writeConfig", "probeCLIEnv"],
+        "exclude": ["helpAdvertisesAutoFlag", "looksLikeOpencodeHelp", "listModels", "listSessions", "buildCommand", "writeConfig", "probeCLIEnv", "writeOpencodeMcpWrapper"],
         "surfaces": { "getReadyPattern": "idle-busy", "getRuntimeDialogs": "approval" } },
       { "file": "src/backend/opencode-permission.ts", "surfaces": { "COMPOSER": "idle-busy" } },
       { "file": "src/daemon.ts", "symbols": ["dismissDialogsUntilReady", "LEGACY_NO_CONVERSATION"],
