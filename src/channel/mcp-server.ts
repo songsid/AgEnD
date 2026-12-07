@@ -25,7 +25,7 @@ import { TOOLS, withComposites, expandCompositeCall } from "./mcp-tools.js";
 import { CANVAS_WORKER_EXPERIMENTAL_MESSAGE, isCanvasWorkerTool } from "../web-experimental.js";
 import { readDashboardOff, watchDashboardOff } from "../dashboard-live.js";
 import { readConnectorMenu, watchConnectorMenu, type ConnectorMenu } from "../connector-menu.js";
-import { CONNECTOR_CALL_TOOL, coreToolNames } from "../connector-tools.js";
+import { CONNECTOR_CALL_TOOL, coreToolNames, isConnectorToolCall } from "../connector-tools.js";
 import { encodeOperationError, encodeOperationSuccess } from "./mcp-operation-response.js";
 import { buildMcpCoreInstructions } from "../instructions.js";
 import { reconnectDelayMs } from "./reconnect-backoff.js";
@@ -353,8 +353,9 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
     return { content: [{ type: "text", text: CANVAS_WORKER_EXPERIMENTAL_MESSAGE }], isError: true };
   }
   const args = (req.params.arguments ?? {}) as Record<string, unknown>;
-  // S-339: any other name is a tool of one of the agent's MCP servers; the Fleet checks that this agent still uses it.
-  if (!reservedToolNames.has(req.params.name) && !classicAllowedTools) {
+  // S-339: a tool of one of the agent's MCP servers (its menu, or a server's prefix); the Fleet checks that this agent
+  // still uses it. Every other name keeps the IPC path below.
+  if (!classicAllowedTools && isConnectorToolCall(req.params.name, connectorMenu, reservedToolNames)) {
     try {
       return connectorCallResult(await ipcRequest(CONNECTOR_CALL_TOOL, { tool: req.params.name, arguments: args }));
     } catch (err) {

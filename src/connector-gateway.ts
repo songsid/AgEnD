@@ -140,13 +140,16 @@ export class ConnectorGateway {
   /** The server and its own tool name for a listed name, among the servers `instance` uses now. */
   resolve(instance: string, listed: string): { id: string; def: ConnectorServerConfig; tool: string; recorded: RecordedConnectorTools } {
     const { servers, ids } = this.deps.selection(instance);
+    // A recorded match under any prefix wins: server `a` unrecorded never hides server `a_b`'s `a_b_tool`.
+    let unrecorded: string | undefined;
     for (const id of ids) {
       if (!listed.startsWith(`${id}_`)) continue;
       const recorded = readConnectorTools(this.deps.dataDir, id);
       const tool = listed.slice(id.length + 1);
       if (recorded?.tools.some(t => t.name === tool)) return { id, def: servers[id]!, tool, recorded };
-      if (!recorded) throw new ConnectorCallError(`Not available: MCP server ${id} has no recorded tool list. An administrator tests it in Settings first.`);
+      if (!recorded) unrecorded ??= id;
     }
+    if (unrecorded) throw new ConnectorCallError(`Not available: MCP server ${unrecorded} has no recorded tool list. An administrator tests it in Settings first.`);
     const other = Object.keys(servers).find(id => listed.startsWith(`${id}_`));
     if (other && !ids.includes(other)) throw new ConnectorCallError(`Not available: this agent does not use MCP server ${other}.`);
     throw new ConnectorCallError(`No such tool: ${listed.slice(0, 128)}.`);

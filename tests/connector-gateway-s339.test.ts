@@ -18,7 +18,7 @@ import { connectorSelectionFromRaw, type ConnectorServerConfig } from "../src/co
 import { ConnectorSecrets } from "../src/connector-secrets.js";
 import { CONNECTOR_CALL_TOOL, CONNECTOR_HUB_REFUSAL, recordConnectorTools } from "../src/connector-tools.js";
 import { readConnectorMenu, watchConnectorMenu } from "../src/connector-menu.js";
-import { coreToolNames } from "../src/connector-tools.js";
+import { coreToolNames, isConnectorToolCall } from "../src/connector-tools.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { mcpTimeoutMs } from "../src/channel/ipc-timeouts.js";
 
@@ -98,6 +98,21 @@ describe("S-339 listing: from disk only, announced when it changes", () => {
     expect(readConnectorMenu(h.root, "dev", new Set(["wiki_env"]))!.tools.map(t => t.name)).toEqual(["wiki_echo", "wiki_slow"]);
   });
 
+  it("routes to a server only a listed name or one under a used server's prefix, never a reserved name", () => {
+    const core = coreToolNames();
+    expect(core.has("hub_room_status")).toBe(true);   // no server tool may take an unlisted IPC tool's name
+    const menu = { tools: [{ name: "wiki_echo" }, { name: "odd" }], ids: ["wiki"] };
+    expect(isConnectorToolCall("wiki_echo", menu, core)).toBe(true);
+    expect(isConnectorToolCall("odd", menu, core)).toBe(true);
+    expect(isConnectorToolCall("wiki_new", menu, core)).toBe(true);
+    expect(isConnectorToolCall("wiki_", menu, core)).toBe(false);
+    expect(isConnectorToolCall("hub_room_status", menu, core)).toBe(false);
+    expect(isConnectorToolCall("hub_room_status", { tools: [], ids: ["hub"] }, core)).toBe(false);
+    expect(isConnectorToolCall("reply", { tools: [{ name: "reply" }], ids: [] }, core)).toBe(false);
+    expect(isConnectorToolCall("other_echo", menu, core)).toBe(false);
+    expect(isConnectorToolCall("wiki_echo", null, core)).toBe(false);
+  });
+
   it("announces a changed selection or a re-recorded list; an unreadable fleet.yaml changes nothing", async () => {
     const h = home();
     recordConnectorTools(h.root, "wiki", TOOLS, []);
@@ -160,6 +175,18 @@ describe("S-339 gateway: one process per server, started by a call", () => {
     await expect(g.call("dev", "wiki_missing", {})).rejects.toThrow("No such tool: wiki_missing.");
     await expect(g.call("none", "wiki_echo", {})).rejects.toThrow(/does not use MCP server wiki/);
     expect(h.startCount()).toBe(0);
+  });
+
+  it("a recorded tool under a longer server id is found although a shorter id's list is unrecorded", async () => {
+    const h = home();
+    writeFileSync(join(h.root, "fleet.yaml"), yaml.dump({ ...h.fleet, mcp_servers: { wiki: h.wiki, wiki_b: h.other }, instances: { dev: { mcp_servers: ["wiki", "wiki_b"] } } }));
+    recordConnectorTools(h.root, "wiki_b", TOOLS, []);
+    const g = gateway(h);
+    expect(g.resolve("dev", "wiki_b_echo")).toMatchObject({ id: "wiki_b", tool: "echo" });
+    expect(() => g.resolve("dev", "wiki_x_echo")).toThrow(/MCP server wiki has no recorded tool list/);
+    recordConnectorTools(h.root, "wiki", TOOLS, []);
+    expect(g.resolve("dev", "wiki_echo")).toMatchObject({ id: "wiki", tool: "echo" });
+    expect(() => g.resolve("dev", "wiki_b_missing")).toThrow("No such tool: wiki_b_missing.");
   });
 
   it("C15: tools that differ from the recording stop the server, and its tools answer Not available until it is recorded again", async () => {
@@ -303,6 +330,16 @@ describe("S-339 the agent's connector: lists from disk, forwards a server tool t
     const result: any = await client.callTool({ name: "wiki_echo", arguments: { text: "hi" } });
     expect(result).toMatchObject({ content: [{ type: "text", text: "from the server" }], structuredContent: { ok: 1 } });
     expect(calls).toEqual([{ tool: CONNECTOR_CALL_TOOL, args: { tool: "wiki_echo", arguments: { text: "hi" } } }]);
+    // Only a listed name, or one under a server's prefix (a CLI's cached list), goes to a server. hub_room_status
+    // (an IPC tool M-3183 keeps off the menu) and any other name keep their own IPC path.
+    await client.callTool({ name: "wiki_gone", arguments: {} });
+    await client.callTool({ name: "hub_room_status", arguments: {} });
+    await client.callTool({ name: "not_a_tool", arguments: {} });
+    expect(calls.slice(1)).toEqual([
+      { tool: CONNECTOR_CALL_TOOL, args: { tool: "wiki_gone", arguments: {} } },
+      { tool: "hub_room_status", args: {} },
+      { tool: "not_a_tool", args: {} },
+    ]);
     expect(existsSync(join(h.root, "connectors", "connector-secrets.json"))).toBe(true);
   });
 

@@ -12,6 +12,8 @@ import { connectorToolName, readConnectorTools } from "./connector-tools.js";
 export interface ConnectorMenuTool { name: string; description: string; inputSchema: Record<string, unknown> }
 export interface ConnectorMenu {
   tools: ConnectorMenuTool[];
+  /** The ids of the servers the agent uses (a call under one of their prefixes goes to the Fleet). */
+  ids: string[];
   /** What the list is made of (servers and recorded hashes): a different key is a changed list. */
   key: string;
 }
@@ -40,7 +42,7 @@ export function readConnectorMenu(dataDir: string, instance: string, reserved: R
       });
     }
   }
-  return { tools, key: parts.join(",") };
+  return { tools, ids: [...ids], key: parts.join(",") };
 }
 
 /** Polls the menu; `changed` runs when its servers or recorded lists change (the connector announces the new list). */
