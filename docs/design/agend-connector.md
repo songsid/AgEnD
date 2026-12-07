@@ -49,8 +49,8 @@ Names used here: **AgEnD connector** / 「AgEnD 連接器」, **module** / 「�
 description on every request. Since then most CLIs have shipped their own on-demand loading for MCP tools. Section 5
 has the refreshed table with sources. In short: Claude Code, Grok and Antigravity load MCP tool descriptions on
 demand by default; Codex does when the effective model's catalog entry says it supports tool search; Kiro does on
-its V3 engine, while V2 needs it switched on. Muse, Codex with a model that lacks that entry, and Kiro V2 without
-the setting may still send everything. Re-measuring bytes per request is still card 1e.
+its V3 engine unless saved settings switch it off, while V2 needs it switched on and a threshold met. Muse, Codex with a model that lacks that entry, and Kiro where tool search
+is not in effect may still send everything. Re-measuring bytes per request is still card 1e.
 
 ### 1.1 There are four ways in today, not one
 
@@ -382,9 +382,10 @@ row that shows its servers and links to the tab.
 
 **Adding a server.** The administrator gives a name, then either a command with arguments (stdio) or a web address
 (Streamable HTTP). Settings that are not secret are plain environment variables or headers. Secrets are separate
-write-only fields: a variable, header, argument or query parameter, and a value that is sent once and never shown
-again. **Test and read
-its tools** starts the server once, reads its tool list, and records the names, descriptions, input schemas and
+write-only fields: an environment variable or a header, and a value that is sent once and never shown again.
+A secret in a command argument or a query parameter is not offered in the first slice (see "Secret handling
+rules"). A web address that carries any secret must be `https://`. **Test and read its tools**
+starts the server once, reads its tool list, and records the names, descriptions, input schemas and
 a hash. The administrator sees the tools found, then chooses agents.
 
 **Bringing in what exists.** **Bring in from an AI tool's settings** lists, by name and kind only, the servers
@@ -392,12 +393,14 @@ found in the CLI files AgEnD already knows: Claude Code's user and local scope, 
 `mcp.json` and Muse's `settings.json`. A server the administrator picks is copied into AgEnD, with credentials
 handled by where they sit:
 
-| Where the credential sits in the CLI's definition | On import |
+| Where the value sits in the CLI's definition | On import |
 |---|---|
-| An environment value or a header | Moved into a secret field. Every one is, because AgEnD cannot tell which are secret; the administrator can move one to plain settings afterwards (C25) |
-| A command argument | Imported as a plain argument and shown before saving, each with **Make secret**. A secret argument is stored like any secret and put back only when that server is started |
+| Every environment value, header, command argument and query value | **Opaque by default.** Read on the Fleet computer and kept there; the import preview shows only names and positions ("argument 3", "header Authorization"), never values, and nothing is written to `fleet.yaml` yet. The administrator marks a value **Plain** only when they know it is not secret; only then is it shown and saved as a plain setting |
+| An opaque environment value or header | Saved as a secret field |
+| An opaque query value | **Not supported in the first slice.** The import stops with "This address carries a value in its query. Mark it Plain if it is not secret, or use a header for the key." |
+| An opaque command argument | **Not supported in the first slice.** The import stops with "This server takes a value in its command line. Mark it Plain if it is not secret, or set the server up to read the key from an environment variable." |
 | User and password in a web address (`https://user:pass@…`) | **Refused.** The administrator re-enters the address and puts the credential in a header field |
-| A query parameter in a web address | Each parameter value is shown with **Make secret**; a secret one is added back only on that server's own requests |
+| A web address that is not `https://` and carries any opaque value | **Refused**, except a loopback address (below) |
 
 AgEnD does not edit or delete the CLI's own files, so **an imported credential stays wherever the person had
 put it**, and the person's own use of that CLI outside AgEnD keeps working. Settings says so after an import:
@@ -416,14 +419,21 @@ is about the paths AgEnD controls: AgEnD writes a gateway credential into no CLI
 **Secret handling rules.**
 
 - **Resolved at the last step, for one server only.** A secret is read from the gateway file when its own server is
-  started (into that child's environment or arguments only) or when a request to its own address is sent (into
-  that request's header or query only). It is never put into the Fleet process's environment, another server's
+  started (into that child's environment only) or when a request to its own address is sent (into that request's
+  headers only). It is never put into the Fleet process's environment, another server's
   start, a CLI or helper launch, or a tmux server.
+- **Never on a command line or in a query.** A process's arguments can be read by other processes of the computer
+  (a process listing), whatever AgEnD's own logs do, and a query string is often logged by the receiving side. The
+  first slice therefore has no secret arguments and no secret query parameters; a server that only takes its key
+  that way stays in the CLI's own configuration until a later card adds a safe way in.
+- **Only over HTTPS.** A web-address server that has any secret must use `https://`. The one exception is a
+  loopback address (`127.0.0.1`, `::1`, `localhost`) on the AgEnD computer itself, where `http://` is accepted and
+  Settings says the key travels unencrypted on this computer.
 - **Bound to its destination.** A web-address server's credentials are bound to the address's origin (scheme,
   host, port) saved with them. A redirect to another origin is not followed with the credential; the call fails
   with the reason. Changing the address clears the saved credentials, and the administrator enters them again.
-- **What a server sends back.** The gateway removes every saved secret value of that server (as written, and
-  URL-encoded) from what Test shows, the recorded tool list, error messages, Settings responses and logs. A tool
+- **What a server sends back.** The gateway removes every secret value of that server (as written, and
+  URL-encoded) from what Test shows, including values typed or imported in the form and not yet saved, and from the recorded tool list, error messages, Settings responses and logs. A tool
   list that contained a secret value is recorded with the value removed and marked, and Settings says the server
   echoed one of its keys. Tool call results to the agent get the same removal.
 - **What this does not protect.** Section 2.10 still holds: the gateway file, like every file of the Fleet, is
@@ -433,6 +443,9 @@ is about the paths AgEnD controls: AgEnD writes a gateway credential into no CLI
   absent from every unassigned CLI and helper environment, the tmux server's environment, the Fleet's
   `process.env`, other servers' processes, logs and Settings responses; a redirect to another origin carries no
   credential; an address change clears them; an echoed value is removed from Test, the recorded list and errors.
+  Import and test-before-save cases too: an import preview's response holds no imported value, an unmarked value
+  never reaches `fleet.yaml`, an opaque argument or query value stops the import, a plain `http://` address with a secret is
+  refused (loopback aside), and a server that echoes a typed-but-unsaved value during Test has it removed.
 
 **How a call runs.**
 
@@ -459,7 +472,7 @@ loads. How each backend does it:
 | Backend | How | What still loads, or stops the launch | First slice |
 |---|---|---|---|
 | Claude Code | `--strict-mcp-config`, already used by the Classic guard (`claude-code.ts:2197`). It leaves out user, local and project servers, plugin servers and claude.ai connectors | A readable enterprise `managed-mcp.json` makes Claude refuse to start with `--strict-mcp-config` ([managed MCP](https://code.claude.com/docs/en/managed-mcp#servers-passed-with-mcp-config-or-strict-mcp-config)). AgEnD checks for that file at launch and, if present, does not apply the switch and says why | Yes, except under a managed `managed-mcp.json` |
-| Codex | The private `config.toml` keeps no `[mcp_servers.*]` table of the person's (today it keeps all but AgEnD's, `codex.ts:106-118`) | Trusted project layers (`.codex/config.toml` in the workspace and its parents) and plugin-provided servers still load ([config layers](https://developers.openai.com/codex/config-basic), [plugins](https://developers.openai.com/plugins/build/plugins)). Active only when AgEnD finds neither for the agent's workspace and enabled plugins; otherwise "partly", naming what still loads | Yes, with that check |
+| Codex | The private `config.toml` keeps no `[mcp_servers.*]` table of the person's (today it keeps all but AgEnD's, `codex.ts:106-118`) | Codex merges several layers: system, user, profile, trusted project layers (`.codex/config.toml` in the workspace and its parents), cloud-managed requirements, and plugin-provided servers ([configuration precedence](https://developers.openai.com/codex/config-basic), [plugins](https://developers.openai.com/plugins/build/plugins)). A server in any one of them survives the private file. **Active** only when AgEnD has established the effective server set across every layer for that launch and it holds AgEnD's connector alone. **Partly**, naming what still loads, when a layer adds a server. **Not verified** when a layer cannot be read by AgEnD (cloud-managed config, for one) | Yes, with that check; otherwise "Partly" or "Not verified" |
 | Muse | The private `settings.json` keeps no `mcpServers` entry of the person's (`muse.ts:898-911`) | Not checked: whether Muse reads project or plugin servers too. Card S4 starts by finding out | Yes, once that is known |
 | Kiro | The agent file sets `includeMcpJson: false` (`kiro-agent.ts:133`) | Legacy and resume-transition launches write the shared `mcp.json` instead (`kiro.ts:1883-1899`), so the switch cannot apply there | Agent-file mode only |
 | Grok | No per-agent switch verified for 1.0.70. The current guide documents managed MCP filtering ([Grok MCP](https://raw.githubusercontent.com/xai-org/grok-build/main/crates/codegen/xai-grok-pager/docs/user-guide/07-mcp-servers.md)); whether it can serve per agent is to be checked | Everything | No: Settings shows the hint |
@@ -515,7 +528,7 @@ description only when it searches for or opens it.
 | Codex (0.169.0) | **Yes, when the effective model's catalog entry allows it** | No setting. The 0.169.0 planner defers MCP tools behind a built-in `tool_search` when the effective model's metadata says `supports_search_tool` and the tools are exposed for search; on by default since 0.142.2. A model missing from the catalog falls back to `false`. The predicate is the model entry, not the provider: a custom provider can use a catalog model, and an explicit model catalog in the config replaces the bundled one | [0.142.2 release](https://github.com/openai/codex/releases/tag/rust-v0.142.2), [0.169.0 planner](https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/core/src/tools/spec_plan.rs), [0.169.0 config](https://github.com/openai/codex/blob/rust-v0.169.0/codex-rs/core/src/config/mod.rs), [tool search guide](https://developers.openai.com/api/docs/guides/tools-tool-search) |
 | Grok (1.0.70) | **Yes, always** | Built-in `search_tool` and `use_tool`, keyed `server__tool` (one `__`, at most 256 characters). No switch or threshold; a server can only be `enabled` or not | [Grok user guide: MCP servers](https://raw.githubusercontent.com/xai-org/grok-build/main/crates/codegen/xai-grok-pager/docs/user-guide/07-mcp-servers.md); the binary's `search_tool` text |
 | Muse (1.4.25) | **Unclear** | The binary carries a tool-search record and `defer_loading`, but no switch, threshold or documentation was found. Claude's `alwaysLoad` is dropped when Muse imports a Claude config. The 2026-10-31 capture sent everything | No public documentation; binary strings only |
-| Kiro (binary 3.3.0) | **Depends on the engine**: V3 on by default (2.31 and later); V2 off unless switched on | V2: `toolSearch.enabled` (default false), thresholds `toolSearch.minPct` (default 5) and `toolSearch.minTokens` (default 50,000). AgEnD pins the engine per launch (`kiro.ts:1104-1116`), so the binary version alone does not say which an agent gets: V3 agents defer, V2 agents defer only with the setting saved. Tools are keyed `server::tool` | [Kiro: tool search](https://kiro.dev/docs/mcp/tool-search/) |
+| Kiro (binary 3.3.0) | **Depends on the engine and saved settings**: V3 on by default (2.31 and later) unless settings switch it off; V2 off unless switched on and a threshold is met | V2: `toolSearch.enabled` (default false), thresholds `toolSearch.minPct` (default 5) and `toolSearch.minTokens` (default 50,000). AgEnD pins the engine per launch (`kiro.ts:1104-1116`), so the binary version alone does not say which an agent gets: V3 agents defer, V2 agents defer only when `toolSearch.enabled` is saved **and** at least one threshold is met (both at 0 means whenever MCP tools exist). V3's default can be overridden by saved settings. Tools are keyed `server::tool` | [Kiro: tool search](https://kiro.dev/docs/mcp/tool-search/) |
 | Antigravity (not determined) | **Yes, by default**, by files | Each tool's schema is written to a file the model reads before calling the built-in `call_mcp_tool`. `"eager": true` per tool loads it up front. Falls back to everything if the files cannot be written | [Antigravity: MCP](https://antigravity.google/docs/mcp); the binary's `call_mcp_tool` text |
 | OpenCode | Not checked | Not installed on the surveyed computer | |
 
@@ -530,8 +543,8 @@ Proposed rule (unchanged in shape, narrower in reach):
 
 | Backend | Default |
 |---|---|
-| Claude Code (Anthropic API, a supporting model), Codex whose effective model entry has `supports_search_tool`, Grok, Kiro on V3 (or V2 with `toolSearch.enabled`), Antigravity | All listed |
-| Muse, Codex whose effective model lacks that entry, Kiro V2 without the setting, OpenCode, and any backend not yet measured | Find on demand |
+| Claude Code (Anthropic API, a supporting model), Codex whose effective model entry has `supports_search_tool`, Grok, Kiro where its engine and saved settings put tool search in effect (V3 not switched off; V2 enabled with a threshold met), Antigravity | All listed |
+| Muse, Codex whose effective model lacks that entry, Kiro where tool search is not in effect, OpenCode, and any backend not yet measured | Find on demand |
 | Any agent on a Windows computer whose list would pass the pane limits | Find on demand |
 
 AgEnD must not switch the CLI's own on-demand loading off for ordinary agents. Today it does so only for the
@@ -628,9 +641,11 @@ Hub" to "the Hub door of the AgEnD connector". Its tools become the Hub module's
 Fleet-agent room tools are the same module's agent-facing tools. Its step 2 (the inbox) stays on hold, as P6 in
 `hub-personal-agent.md` recommends.
 
-**The second row is new**, and is the cheaper one to build first: a person's desktop app on the AgEnD computer can
-use a local command, which needs no certificate and no network sign-in. It gives the owner's stated goal for
-managers ("ask the agents they are authorized to ask") a desktop form without waiting for the Hub's certificate.
+**The second row has two halves.** On the AgEnD computer it **exists**: a person's desktop app uses `agend
+connect` (#4041, card 4a), a local command that needs no certificate and no network sign-in. It gives the owner's
+stated goal for managers ("ask the agents they are authorized to ask") a desktop form without waiting for the
+Hub's certificate. **From another computer it is proposed** (card 4b): the Fleet's web address with the web
+sign-in.
 Today the Fleet connector has no HTTP door: agents reach it over their own socket (Cairn), and a person's app
 on the AgEnD computer reaches it through `agend connect` (#4041). The Hub's `/mcp` door, with app OAuth and
 consent, is the Hub's, not the Fleet's. A door for a person from another computer needs its own binding: the signed-in session decides which agents the caller owns or may ask; a name sent by the
@@ -704,7 +719,7 @@ what that ask needs:
 | 0 | Keep the launch token out of shared places: OpenCode writes it into the workspace `opencode.json`; Antigravity exports it into agy's whole process tree. Independent of the gateway; worth doing first | S | |
 | S1 | Server registry: `mcp_servers.<id>` in `fleet.yaml`; secrets in the gateway's own secret file through the write-only path, never the Fleet's `.env`; the recorded tool list with its hash and echoed secrets removed; the name rule and clash check; `instances.<name>.mcp_servers` and `defaults.mcp_servers`. Includes the restart-path proof with synthetic values listed under "Secret handling rules" in section 4.1 | M | |
 | S2 | Gateway calls: the connector lists recorded tools for the agent's servers from disk and announces changes; the Fleet process starts one process per server on first call, stops it after 10 idle minutes, applies the 60-second limit, refuses with the reason when it cannot start or its tools changed; secrets resolved only into that server's start or request, credentials bound to the saved origin with no cross-origin redirect | L | S1 |
-| S3 | Settings: the MCP servers tab (add, secrets, test and read tools, choose agents, Fleet default, review a change), the row in Tools & modes, and bringing servers in from Claude Code, Codex, Kiro and Muse files with the credential rules of section 4.1 (userinfo refused, arguments and query values offered as secrets) | M | S1, S2 |
+| S3 | Settings: the MCP servers tab (add, secrets, test and read tools, choose agents, Fleet default, review a change), the row in Tools & modes, and bringing servers in from Claude Code, Codex, Kiro and Muse files with the credential rules of section 4.1 (every imported value opaque until marked Plain, no secret arguments or query values, HTTPS for any secret, userinfo refused) | M | S1, S2 |
 | S4 | **Only AgEnD's MCP servers**: the per-agent switch for Claude Code (not under a managed `managed-mcp.json`), Codex (with the project-layer and plugin check), Muse (once its other sources are known) and Kiro (agent-file mode), shown as active only after the effective server set is checked at launch; the hint for the rest | M | S2 |
 
 S1 to S4 replace, for every server an administrator moves into AgEnD:
@@ -732,7 +747,7 @@ draft 3 recommendation and wait for the card that needs them.
 | C2 | Amend | The first "module" is any server an administrator moves in, such as the documentation wiki server already set up by hand. SharePoint stays the first module AgEnD writes |
 | C3 | Keep | Listed and refusing with the reason |
 | C7 | **Open** | Gateway servers while a shared agent answers a Hub question: **off by default**, the owner can allow it per agent. The administrator's token must not be usable by a Hub asker |
-| C8 | Narrowed | Not needed for the slice: most agents' CLIs now load on demand themselves, where the conditions in section 5 hold. Muse, Codex models without tool search and Kiro V2 stay on card 1e |
+| C8 | Narrowed | Not needed for the slice: most agents' CLIs now load on demand themselves, where the conditions in section 5 hold. Muse, Codex models without tool search and Kiro where tool search is not in effect stay on card 1e |
 | C11 | **Open** | Name in Settings: **"MCP servers"** / 「MCP 伺服器」 for this tab, because administrators bring a thing they know by that name. "Modules" stays the word for what AgEnD ships |
 | C14 | Narrowed | One process per Fleet only. Per-agent processes wait for a module that keeps state per agent |
 | C15 | Keep | A server whose tools changed is refused until an administrator reviews the change |
@@ -741,7 +756,7 @@ draft 3 recommendation and wait for the card that needs them.
 | C18 | Keep | Idle stop after 10 minutes |
 | C23 (new) | **Open** | Default of **Only AgEnD's MCP servers**: on for new agents, off for existing agents until an administrator switches it on |
 | C24 (new) | **Open** | Servers that depend on the agent's working directory (filesystem, git): stay in the CLI's own configuration for now, rather than starting one process per working directory |
-| C25 (new) | **Open** | Imported environment values and headers: all stored as secrets, because AgEnD cannot tell which are secret. The administrator can move one to plain settings afterwards |
+| C25 (new) | **Open** | Imported values (environment, headers, arguments, query): opaque by default, because AgEnD cannot tell which are secret; never shown or written to `fleet.yaml` until the administrator marks one Plain. An opaque argument or query value stops the import in the first slice |
 
 Not needed for the slice: C4–C6 (approvals), C9 (desktop apps), C10 (tool sets), C12 (computer use), C13 (decided),
 C19 and C20 (Windows), C21 (per-agent accounts), C22 (catalog versions).
