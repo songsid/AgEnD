@@ -653,7 +653,7 @@ export function refreshRooms() {
     // With group permissions on, a person whose groups don't include chatting is refused the list: that is their access, shown
     // by the welcome, not a failure (Cairn #3372) — the list stays empty and quiet. Every chat action still asks the server.
     // A real outage ("unavailable" with any other mode, or a welcome that can't be read) stays an error.
-    if (refused && groupsOn) { roomsStore.set({ loaded: true, rooms: [], error: null, denied: true, paused: false }); return; }
+    if (refused && groupsOn) { roomsStore.set({ ...ROOMS_EMPTY, loaded: true, denied: true }); return; }
     roomsStore.set(r.ok ? { loaded: true, rooms: keepNewer(r.rooms || [], since), hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null, denied: false, paused: false } : { ...roomsStore.get(), loaded: true, error: errText(r), paused: false });
   }, () => { if (current()) roomsStore.set({ ...roomsStore.get(), loaded: true, error: hw("errFailed"), paused: false }); })
     .finally(() => { if (roomsReading === read) roomsReading = null; });
@@ -1203,6 +1203,8 @@ function HubRoomView({ room: given }) {
   const [rail, setRail] = useState(railOpen);
   const [sheet, setSheet] = useState(false);
   const [draft, setDraft] = useState("");
+  // S-353: the box as it is now, for a refusal that lands after the person typed something new (see send).
+  const draftRef = useRef(""); draftRef.current = draft;
   const [sending, setSending] = useState(false);
   const [msg, setMsg] = useState(null);
   // #3226 D: files chosen for the next question (uploaded at once; Send names the uploaded ids).
@@ -1257,13 +1259,16 @@ function HubRoomView({ room: given }) {
     const chosen = filesRef.current.filter((f) => f.state === "ready");
     if (chosen.length && !takesFiles) { setMsg(hf("held")); return; }
     setSending(true); setMsg(null);
+    // S-353 (as the Fleet chat, chat-store.js, and a room's composer, M-3951): the box empties at once, so what is typed while
+    // the question is on its way stays; a refusal puts the question back unless something new was typed meanwhile.
+    const was = draft; setDraft(""); draftRef.current = "";
     // Prism (#4811): `shown` keeps the sent files on the question's own row until the history read brings it back.
     const r = await store.send(q, chosen.length ? { files: chosen.map((f) => f.id), shown: chosen.map(({ id, name, size, mime, url }) => ({ id, name, size, mime, url })) } : {});
     setSending(false);
-    if (!r.ok) { setMsg(r.code === "sharing-paused" ? null : errText(r)); return; }
+    if (!r.ok) { if (!draftRef.current) setDraft(was); setMsg(r.code === "sharing-paused" ? null : errText(r)); return; }
     // Only the files this question carried; ones chosen while it was on its way stay for the next.
     const sent = new Set(chosen.map((f) => f.key));
-    setDraft(""); setFiles(filesRef.current.filter((f) => !sent.has(f.key))); refreshRooms();
+    setFiles(filesRef.current.filter((f) => !sent.has(f.key))); refreshRooms();
   };
   // M-3311: a paste (#4151 review: this composer's was empty) and a drop attach as the Fleet chat's — `left` and `notice` for them.
   const attach = takesFiles ? { title: hf("attach"), left: () => MAX_FILES - filesRef.current.length, notice: (text) => { if (alive.current) toast(text); },
