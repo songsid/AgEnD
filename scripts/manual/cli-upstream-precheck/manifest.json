@@ -1150,6 +1150,14 @@
      "symbol": "ClaudeCodeBackend.getErrorPatterns"
     },
     {
+     "text": "managed_mcp",
+     "kind": "string",
+     "surface": "other",
+     "file": "src/backend/claude-code.ts",
+     "line": 2312,
+     "symbol": "ClaudeCodeBackend.checkOnlyAgendConnectors.code"
+    },
+    {
      "text": "this computer has a managed MCP setup (managed-mcp.json), and under it Claude Code can't start with only AgEnD's servers.",
      "kind": "string",
      "surface": "other",
@@ -4366,6 +4374,22 @@
      "line": 1389,
      "symbol": "KIRO_AMBIGUOUS_RESUME_SCREEN",
      "embeddedIn": "tui.js + engine tar"
+    },
+    {
+     "text": "kiro_resume",
+     "kind": "string",
+     "surface": "other",
+     "file": "src/backend/kiro.ts",
+     "line": 1942,
+     "symbol": "KiroBackend.checkOnlyAgendConnectors.code"
+    },
+    {
+     "text": "kiro_shared",
+     "kind": "string",
+     "surface": "other",
+     "file": "src/backend/kiro.ts",
+     "line": 1942,
+     "symbol": "KiroBackend.checkOnlyAgendConnectors.code"
     },
     {
      "text": "this kiro-cli launch uses the shared MCP file, so its own servers load too.",
