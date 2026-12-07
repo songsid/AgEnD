@@ -29659,7 +29659,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (recalled?.length) waker.recalled(recalled);
       waker.note(this.withWriterOrigins(wakes));
       // A main task that waits for the person's confirmation: they are told (Notices, or General on a chat fleet). S-308: one that
-      // finished by itself is not said (the Tasks page's unread `finished` keeps it).
+      // finished by itself is not said, nor unread on the Tasks page (M-4220).
       if (news.length) this.tellPersonTaskNews(news);
       // step 3: cards waiting for the person are Needs you items; #2355 review: a project's lead routes them too.
       if (ids.length || projects) this.needsYou?.poke();
@@ -29668,7 +29668,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   /**
    * What the person is told of a main task (docs/design/task-board.md, "The person is told"): it went to review for them. S-308 (user,
-   * 12/5): a main task that finished by itself (`done`) is not posted or kept as a Notice; the Tasks page's unread `finished` shows it. On a web-only fleet that is a Notice (`task`, with the card to open); on a chat fleet it
+   * 12/5): a main task that finished by itself (`done`) is not posted or kept as a Notice (nor unread on the Tasks page, M-4220). On a web-only fleet that is a Notice (`task`, with the card to open); on a chat fleet it
    * is said in General, as the daily summary is. A card that waits for them is left to Needs you wherever the fleet asked for it there
    * (needs_you.task_board, web-only or chat: the web Needs you page lists it as well), which lists it with its buttons: it is not said
    * twice. Not throttled (postFleetNews): each notice is its own card's, and a main task is one per many sub tasks, so many finishing

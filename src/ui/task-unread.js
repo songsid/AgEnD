@@ -14,9 +14,31 @@ const DEBOUNCE_MS = 400, POLL_MS = 60_000;
 /** The page's unread (what the store holds), or the empty one. */
 export const unreadState = () => appStore.get().taskUnread || { loaded: false, enabled: false, total: 0, cards: {} };
 
+/**
+ * An older server's `finished` (#4626; gone with M-4220): a tab kept open across Go back still asks a release that sends it. It counted
+ * once on its card and had no comment, so it comes off the card's number and reasons, and a card with nothing else leaves the answer — the
+ * strip, the dots and the sidebar's number then agree, and nothing is drawn for a reason this page has no words for. A card that keeps
+ * other reasons is `bare`: its who and when may be the finish's, so the strip says only what is new (Answered), with no name and no time.
+ */
+function withoutFinished(cards) {
+  const out = {};
+  let dropped = 0;
+  for (const [code, u] of Object.entries(cards)) {
+    const reasons = u && Array.isArray(u.reasons) ? u.reasons : null;
+    if (!reasons || !reasons.includes("finished")) { out[code] = u; continue; }
+    const rest = reasons.filter((r) => r !== "finished");
+    const n = (Number.isSafeInteger(u.n) ? u.n : 1) - 1;
+    if (!rest.length || n <= 0) { dropped++; continue; }
+    // Its `by` and `at` were the newest of all: the finish's, maybe. Nobody is named and no time is said for it (`bare`); `at` still sorts.
+    out[code] = { ...u, n, reasons: rest, by: "", bare: true };
+  }
+  return { cards: out, dropped };
+}
+
 function keep(d) {
-  const cards = d && d.cards && typeof d.cards === "object" ? d.cards : {};
-  appStore.set({ taskUnread: { loaded: true, enabled: !!(d && d.enabled), total: Number.isSafeInteger(d && d.total) ? d.total : Object.keys(cards).length, cards } });
+  const { cards, dropped } = withoutFinished(d && d.cards && typeof d.cards === "object" ? d.cards : {});
+  const total = Number.isSafeInteger(d && d.total) ? Math.max(0, d.total - dropped) : Object.keys(cards).length;
+  appStore.set({ taskUnread: { loaded: true, enabled: !!(d && d.enabled), total, cards } });
 }
 
 /** Read it again (one read at a time; a change meanwhile reads once more). Resolves true when it was read. */

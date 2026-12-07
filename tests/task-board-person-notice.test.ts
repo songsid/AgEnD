@@ -5,8 +5,8 @@
  *   1. The board names what to tell with each committed write (`BoardChange.news`): a main task that finished by itself because
  *      nobody had to confirm it (`done`), or that waits for the person (`review`: one they handed out). Not a sub task, not a main task moved by hand to done, not what waits for an agent, not what the person did.
  *   2. A web-only fleet keeps it as a Notice (`task`: the card to open, its owner) and pushes it to the dashboard, in plain words
- *      (S-308): "is ready for your confirmation", in English and 繁體中文. A main task that finished by itself is not told (the Tasks
- *      page's unread `finished` keeps it), and what a card still lacks is the owner's to hear, on the board.
+ *      (S-308): "is ready for your confirmation", in English and 繁體中文. A main task that finished by itself is not told (nor unread
+ *      on the Tasks page, M-4220), and what a card still lacks is the owner's to hear, on the board.
  *   3. A chat fleet says it in General; a card that waits for the person is left to Needs you when the fleet asked for it there.
  *   4. The store keeps the card with the notice, and does not believe a card that is not a card number.
  *   5. `defaults.task_board.person_news: false` (#4626 review) sends none of it, on either kind of fleet; on by default.
@@ -186,7 +186,7 @@ function fleet(config: Record<string, unknown> = {}) {
 const CHAT = { channel: { type: "telegram", mode: "topic", bot_token_env: "T", group_id: "-100", access: { mode: "locked", allowed_users: ["1"] } } };
 
 describe("2. a web-only fleet: a Notice about the card", () => {
-  it("S-308: a main task that finished by itself: no Notice and nothing pushed (the Tasks page's unread `finished` keeps it)", () => {
+  it("S-308: a main task that finished by itself: no Notice and nothing pushed (nor unread on the Tasks page, M-4220)", () => {
     const f = fleet();
     const p = plan(f.board);
     finishBoth(f.board, p);

@@ -121,12 +121,12 @@ describe("3. on, where Needs you lists the board (needs_you.task_board)", () => 
 });
 
 describe("4. off (the default)", () => {
-  it("the main task finishes by itself: no notice (S-308), and Finished on the Tasks page", () => {
+  it("the main task finishes by itself: no notice (S-308), and nothing new on the Tasks page (M-4220)", () => {
     const f = fleet({});
     const main = run(f);
     expect(f.board.getCard(main.code).status).toBe("done");
     expect(f.board.waitingForPerson()).toEqual([]);
     expect(f.notices()).toEqual([]);
-    expect(f.board.unreadFor("Ann").cards.map((u) => [u.id, u.reasons])).toEqual([[main.code, ["finished"]]]);
+    expect(f.board.unreadFor("Ann").total).toBe(0);
   });
 });
