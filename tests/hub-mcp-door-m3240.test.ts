@@ -160,14 +160,18 @@ it("Prism #4909: two identical app asks at once: the capped one can't retire the
   for(let i=0;i<3;i++)expect(await a.call("hub_ask",{agent:e.id,text:`Question ${i}`})).toMatchObject({ok:true});
   const real=HubRoomsService.prototype.ask;let calls=0,releaseSecond!:()=>void;const firstSettled=new Promise<void>(r=>{releaseSecond=r;});
   vi.spyOn(HubRoomsService.prototype,"ask").mockImplementation(async function(this:HubRoomsService,...args:Parameters<HubRoomsService["ask"]>){
-    if(++calls===1){const out=real.apply(this,args);out.catch(()=>{}).finally(()=>releaseSecond());return out;}
+    if(++calls===1){await new Promise(r=>setTimeout(r,100));const out=real.apply(this,args);out.catch(()=>{}).finally(()=>releaseSecond());return out;}
     // The second identical call: only after the first was refused, and after a slot frees.
     await firstSettled;await new Promise(r=>setTimeout(r,20));
     rig!.db.prepare("UPDATE hub_messages SET stage='cancelled' WHERE id=(SELECT id FROM hub_messages WHERE exposure_id=? AND stage<>'cancelled' ORDER BY created_at LIMIT 1)").run(e.id);
     return real.apply(this,args);
   });
+  // The same app on a second connection (one session's calls may be handled one after another).
+  const other=new Client({name:"Owned connector rig 2",version:"1"});clients.push(other);
+  await other.connect(new StreamableHTTPClientTransport(new URL(rig!.base+"/mcp"),{requestInit:{headers:{Authorization:`Bearer ${a.credentials.access_token}`}}}));
+  const call2=async(name:string,args:Record<string,unknown>)=>JSON.parse(((await other.callTool({name,arguments:args})).content as {type:string;text:string}[])[0]!.text);
   const operationId=randomUUID(),input={agent:e.id,text:"Same",operationId};
-  const [first,second]=await Promise.all([a.call("hub_ask",input),a.call("hub_ask",input)]);
+  const [first,second]=await Promise.all([a.call("hub_ask",input),new Promise(r=>setTimeout(r,20)).then(()=>call2("hub_ask",input))]);
   expect(first).toMatchObject({ok:false,code:"backpressure"});
   expect(second).toMatchObject({ok:true,status:"still-working"});
   expect(await a.call("hub_ask_result",{id:operationId})).toMatchObject({ok:true,status:"still-working"});
