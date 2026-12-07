@@ -14,7 +14,6 @@ export const INSTRUCTIONS_MAX_CHARS = 24000;
  * Codex reads at most 32 KiB of AGENTS.md in total (backend/codex.ts) and AgEnD's own guidance already takes about 12 KiB
  * of it, so past this many bytes of instructions the end — they come last — may be cut.
  */
-export const CODEX_AGENTS_MD_BYTES = 32 * 1024;
 export const CODEX_NOTE_BYTES = 16 * 1024;
 
 const utf8Bytes = (text) => (typeof TextEncoder === "function" ? new TextEncoder().encode(text).length : text.length);

@@ -787,7 +787,6 @@ const roomPath = (id) => `/ui/hub?room=${encodeURIComponent(id)}`;
 /** M-3533 R1: a group room's Chat or Office tab (design §2.1). */
 const roomViewPath = (id, view) => (view === "office" ? `${roomPath(id)}&view=office` : roomPath(id));
 const viewParam = () => { try { return new URLSearchParams(location.search).get("view"); } catch { return null; } };
-export const MY_TEAMS_PATH = "/ui/hub?view=teams";
 const pairingNoticesOffered = (s) => !!s && Array.isArray(s.features) && s.features.includes("quick-pairing-v1") && !!hubClient().quickPairingV1;
 const noticesOffered = s => introNoticeOffered(s,hubClient()) || pairingNoticesOffered(s) || directoryNoticesOffered(s, hubClient()) || roleNoticesOffered(s, hubClient()) || !!s?.admin && emailOffered(s);
 const initial = (name) => (String(name || "?").trim()[0] || "?").toUpperCase();

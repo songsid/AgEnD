@@ -23,14 +23,14 @@ register("taskfiles", {
     large: "This file is large ({0}). Preview anyway?", anyway: "Preview anyway", over: "This file is too large to show here. Download it.",
     gone: "This file is no longer available.", failed: "The file could not be read.", allow: "Allow previews on this device",
     optin: "Previews are off on this device. Allow them to run this file here, or download it.", lines: "Show all {0} lines", plain: "Shown as plain text.",
-    by: "{0} · {1}", openImage: "Open the picture", fileOf: "File {0}, {1}",
+    by: "{0} · {1}", openImage: "Open the picture",
   },
   "zh-TW": {
     title: "檔案", count: "{0}", download: "下載", show: "顯示", hide: "收合", preview: "預覽", stop: "停止預覽", live: "這是預覽", loading: "讀取中…",
     large: "這個檔案很大（{0}）。還是要預覽嗎？", anyway: "仍要預覽", over: "這個檔案太大，無法在這裡顯示，請下載。",
     gone: "這個檔案已經不存在。", failed: "無法讀取這個檔案。", allow: "在這台裝置允許預覽",
     optin: "這台裝置沒有開啟預覽。允許後可以直接在這裡執行這個檔案，或直接下載。", lines: "顯示全部 {0} 行", plain: "以純文字顯示。",
-    by: "{0} · {1}", openImage: "開啟圖片", fileOf: "檔案 {0}，{1}",
+    by: "{0} · {1}", openImage: "開啟圖片",
   },
 });
 
