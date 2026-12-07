@@ -176,9 +176,17 @@ function payloadRequiresReply(payload: unknown): boolean {
   return !!meta && typeof meta === "object" && (meta as Record<string, unknown>).requires_reply === "true";
 }
 
+/** S-349: every parse of a row's payload goes through here, so a test can count what one pump parses. */
+let payloadParses = 0;
+export function deliveryPayloadParseCount(): number { return payloadParses; }
+function parsePayload(json: string): Record<string, unknown> {
+  payloadParses++;
+  return JSON.parse(json) as Record<string, unknown>;
+}
+
 /** Whether a row's payload asks for a reply (an unreadable payload: no). */
 function rowRequiresReply(row: OutboxRow): boolean {
-  try { return payloadRequiresReply(JSON.parse(row.payload_json)); } catch { return false; }
+  try { return payloadRequiresReply(parsePayload(row.payload_json)); } catch { return false; }
 }
 
 function payloadMessageId(payload: unknown): string | null {
@@ -419,6 +427,12 @@ export interface ClaimedOutboxDelivery extends OutboxDelivery {
 }
 
 function mapRow(row: OutboxRow): OutboxDelivery {
+  const out = mapRowColumns(row);
+  out.payload = parsePayload(row.payload_json);
+  return out;
+}
+/** Every column, with `payload` in its place still to be set (an assignment keeps the key's position). */
+function mapRowColumns(row: OutboxRow): OutboxDelivery {
   return {
     deliveryId: row.delivery_id,
     operationId: row.operation_id,
@@ -430,7 +444,7 @@ function mapRow(row: OutboxRow): OutboxDelivery {
     targetDaemonBootId: row.target_daemon_boot_id,
     kind: row.kind,
     correlationId: row.correlation_id,
-    payload: JSON.parse(row.payload_json) as Record<string, unknown>,
+    payload: undefined as unknown as Record<string, unknown>,
     state: row.state === "submission_started" && row.reconciliation_pending === 1
       ? "reconciliation_pending"
       : row.state,
@@ -443,6 +457,22 @@ function mapRow(row: OutboxRow): OutboxDelivery {
     lastError: row.last_error,
     reconciliationPending: row.reconciliation_pending === 1,
   };
+}
+
+/**
+ * S-349: mapRow with the payload parsed on first read, for list callers that mostly read the row's own columns (the
+ * wake coordinator, Fleet traffic, the pump's target sets). It reads and spreads like the eager row; a payload that
+ * cannot be parsed throws where it is read instead of failing the whole list.
+ */
+function mapRowLazyPayload(row: OutboxRow): OutboxDelivery {
+  const out = mapRowColumns(row);
+  let parsed: Record<string, unknown> | undefined;
+  Object.defineProperty(out, "payload", {
+    enumerable: true, configurable: true,
+    get: () => (parsed ??= parsePayload(row.payload_json)),
+    set: (value: Record<string, unknown>) => { parsed = value; },
+  });
+  return out;
 }
 
 function safeErrorSummary(error: string | null, state?: OutboxState): string | null {
@@ -1062,6 +1092,10 @@ export class DeliveryOutbox extends EventEmitter {
     this.ensureColumn("deliveries", "acknowledged_by", "TEXT");
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_delivery_attention ON deliveries(finished_at)
       WHERE state IN ('uncertain','failed') AND acknowledged_at IS NULL`);
+    // S-349, additive: expireStale filters waiting rows by created_at; the pump finds each target's lane from the index
+    // alone (state, target, seq covers its GROUP BY), so neither reads a row of the waiting queue.
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_delivery_state_created ON deliveries(state, created_at)");
+    this.db.exec("CREATE INDEX IF NOT EXISTS idx_delivery_state_target_seq ON deliveries(state, target_instance, created_seq)");
     this.db.pragma("user_version = 5");
   }
 
@@ -1785,7 +1819,17 @@ export class DeliveryOutbox extends EventEmitter {
       WHERE state IN ('queued','delivering','submission_started','retry_wait')
       ORDER BY created_seq
     `).all() as OutboxRow[];
-    return rows.map(mapRow);
+    // S-349: its callers mostly read the rows' own columns; a payload is parsed only when one is read.
+    return rows.map(mapRowLazyPayload);
+  }
+
+  /** S-349: the targets listPending() would name, from the index alone (the pump runs this on every pass). */
+  pendingTargets(): Set<string> {
+    const rows = this.db.prepare(`
+      SELECT DISTINCT target_instance FROM deliveries
+      WHERE state IN ('queued','delivering','submission_started','retry_wait')
+    `).all() as Array<{ target_instance: string }>;
+    return new Set(rows.map(row => row.target_instance));
   }
 
   /** Rows addressed to `target` in any of `states` (indexed: target_instance, state). */
@@ -1881,12 +1925,29 @@ export class DeliveryOutbox extends EventEmitter {
       return undefined;
     }
     const now = new Date().toISOString();
-    const pending = this.db.prepare(`
-      SELECT * FROM deliveries WHERE state IN ('queued','retry_wait')
-      ORDER BY created_seq
-    `).all() as OutboxRow[];
-    const superseded = this.supersedeThreadRows(pending, now);
-    const rows = superseded.size ? pending.filter(row => !superseded.has(row.delivery_id)) : pending;
+    // S-349: only each target lane's head is read (and only a head is ever parsed): the oldest waiting row per target,
+    // through idx_delivery_target_state_seq, one row per state. A head that a newer row of its own thread replaces is
+    // cancelled first and the lane's next row becomes its head, so lanes are ordered by the heads that remain — the
+    // order the whole-queue scan gave. A non-head row of an overtaken thread waits until it reaches the head.
+    const lanes = this.db.prepare(`
+      SELECT DISTINCT target_instance FROM deliveries INDEXED BY idx_delivery_state_target_seq
+      WHERE state IN ('queued','retry_wait')
+    `).all() as Array<{ target_instance: string }>;
+    const headIn = this.db.prepare(`
+      SELECT * FROM deliveries INDEXED BY idx_delivery_target_state_seq WHERE target_instance=? AND state=? ORDER BY created_seq LIMIT 1
+    `);
+    const headOf = (target: string): OutboxRow | undefined => {
+      const queued = headIn.get(target, "queued") as OutboxRow | undefined;
+      const waiting = headIn.get(target, "retry_wait") as OutboxRow | undefined;
+      return !queued ? waiting : !waiting ? queued : queued.created_seq < waiting.created_seq ? queued : waiting;
+    };
+    const rows: OutboxRow[] = [];
+    for (const { target_instance: target } of lanes) {
+      let head = headOf(target);
+      while (head && this.supersedeHead(head, now)) head = headOf(target);
+      if (head) rows.push(head);
+    }
+    rows.sort((a, b) => a.created_seq - b.created_seq);
     // The oldest pending row owns its target lane even while it is in retry
     // backoff or the target is temporarily unavailable. Later rows must not
     // pass it merely because they happen to be eligible first.
@@ -1950,33 +2011,43 @@ export class DeliveryOutbox extends EventEmitter {
    * (`schedule:<id>:<run>`), so ticks queued while the target was stuck were all pasted back to back once it was free;
    * now a newer tick of the same schedule replaces the older ones that never began, by the same rule.
    */
-  private supersedeThreadRows(pending: readonly OutboxRow[], now: string): Set<string> {
-    const newest = new Map<string, OutboxRow>();
-    const keyOf = (row: OutboxRow) => {
-      if (!row.correlation_id) return null;
-      if (row.kind === "fleet_inbound" || row.kind === "steer") return `${row.source_instance}\u0000${row.target_instance}\u0000${row.correlation_id}`;
-      const schedule = row.kind === "raw_paste" ? /^schedule:([^:]+):/.exec(row.correlation_id)?.[1] : undefined;
-      return schedule ? `schedule\u0000${row.source_instance}\u0000${row.target_instance}\u0000${schedule}` : null;
+  private supersedeHead(row: OutboxRow, now: string): boolean {
+    const keyOf = (item: OutboxRow) => {
+      if (!item.correlation_id) return null;
+      if (item.kind === "fleet_inbound" || item.kind === "steer") return `${item.source_instance}\u0000${item.target_instance}\u0000${item.correlation_id}`;
+      const schedule = item.kind === "raw_paste" ? /^schedule:([^:]+):/.exec(item.correlation_id)?.[1] : undefined;
+      return schedule ? `schedule\u0000${item.source_instance}\u0000${item.target_instance}\u0000${schedule}` : null;
     };
-    for (const row of pending) { const key = keyOf(row); if (key) newest.set(key, row); }   // ascending: the last wins
-    const candidates = pending.filter(row => { const key = keyOf(row); return key !== null && newest.get(key)!.delivery_id !== row.delivery_id; });
-    if (!candidates.length) return new Set();
+    const key = keyOf(row);
+    if (!key) return false;
+    // S-349: the newest waiting row of this one thread (a thread lives in one target lane), read through the
+    // correlation index: the same correlation id, or one schedule's `schedule:<id>:` range.
+    const schedule = row.kind === "raw_paste" ? /^schedule:([^:]+):/.exec(row.correlation_id!)?.[1] : undefined;
+    const thread = (schedule === undefined
+      ? this.db.prepare(`SELECT * FROM deliveries WHERE correlation_id=? AND target_instance=? AND state IN ('queued','retry_wait')
+          ORDER BY created_seq DESC`).all(row.correlation_id, row.target_instance)
+      : this.db.prepare(`SELECT * FROM deliveries WHERE correlation_id>=? AND correlation_id<? AND target_instance=? AND state IN ('queued','retry_wait')
+          ORDER BY created_seq DESC`).all(`schedule:${schedule}:`, `schedule:${schedule};`, row.target_instance)) as OutboxRow[];
+    const members = thread.filter(item => keyOf(item) === key);
+    const newest = members[0];
+    if (!newest || newest.delivery_id === row.delivery_id) return false;
+    // The whole thread is settled in one pass, as the whole-queue scan did: a long overtaken thread (a stuck schedule's
+    // ticks) is read once, not once per head.
     const begun = this.db.prepare("SELECT 1 FROM delivery_attempts WHERE delivery_id=? AND state<>'aborted' LIMIT 1");
     const cancel = this.db.prepare(`UPDATE deliveries SET state='cancelled',finished_at=?,updated_at=?,last_error=?,next_attempt_at=NULL
       WHERE delivery_id=? AND state IN ('queued','retry_wait')`);
+    const newestRequiresReply = rowRequiresReply(newest);
     const done = this.db.transaction(() => {
       const out: string[] = [];
-      for (const row of candidates) {
-        if (begun.get(row.delivery_id)) continue;
-        const newer = newest.get(keyOf(row)!)!;
-        if (rowRequiresReply(row) && !rowRequiresReply(newer)) continue;
-        const by = newer.delivery_id;
-        if (cancel.run(now, now, `superseded by ${by}`, row.delivery_id).changes === 1) out.push(row.delivery_id);
+      for (const item of members.slice(1).reverse()) {   // oldest first, as before
+        if (begun.get(item.delivery_id)) continue;
+        if (!newestRequiresReply && rowRequiresReply(item)) continue;
+        if (cancel.run(now, now, `superseded by ${newest.delivery_id}`, item.delivery_id).changes === 1) out.push(item.delivery_id);
       }
       return out;
     })();
     for (const deliveryId of done) this.emit("state", { deliveryId, state: "cancelled" });
-    return new Set(done);
+    return done.includes(row.delivery_id);
   }
 
   /** Idempotent begin permit, committed immediately before the pane side effect. */
