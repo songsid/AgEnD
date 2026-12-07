@@ -98,3 +98,8 @@ a.hub-switch-item:focus-visible { outline: 2px solid var(--focus); outline-offse
 .hub-contact-limit { display: flex; align-items: flex-start; gap: var(--s-2); min-height: var(--tap); padding-top: var(--s-2); }
 .hub-contact-limit input { flex: 0 0 auto; margin-top: 3px; }
 .hub-contact-limit span, .hub-contact-notice { min-width: 0; overflow-wrap: anywhere; }
+/* M-4221: the Settings page (the Fleet Settings page's own layout). Notices sit in the Notifications section as cards of
+   their own; the invitations count follows its section's name; buttons keep the tap size on a touch screen. */
+.p-hub-settings .hub-notices-col { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.p-hub-settings .s-nav .seg-item .nav-count { margin-left: auto; }
+@media (max-width: 899px), (pointer: coarse) { .p-hub-settings .n-notify .btn { min-height: var(--tap); } }

@@ -60,6 +60,7 @@ register("testroom", {
     sceneLibraryBusy: "An asset upload is already in progress.",
     sceneLibraryQuota: "The asset library has reached its limit.",
     arrayParams: "Allow array action parameters and state fields",
+    expandedEnums: "Allow expanded lists of values in scene actions and state",
     durationParam: "Allow action durations from parameters",
     sceneEvents: "Accept declared scene events",
     stateLimit: "Scene state limit (bytes)",
@@ -129,6 +130,7 @@ register("testroom", {
     sceneLibraryBusy: "已有素材包正在匯入。",
     sceneLibraryQuota: "素材庫已達容量上限。",
     arrayParams: "允許陣列動作參數與狀態欄位",
+    expandedEnums: "允許場景動作與狀態使用較長的選項清單",
     durationParam: "允許由參數指定動作時長",
     sceneEvents: "接受已宣告的場景事件",
     stateLimit: "場景狀態上限（位元組）",
@@ -940,7 +942,7 @@ function SceneRow({ sc, on, pick }) {
 // List a switch here once its behavior is implemented.
 const sceneFeatureControls = [
   "startupContext", "startupSave", "memberUpdates", "visibilityUpdates", "talkOpenId", "assetBytes", "actionMessage",
-  "actionReceipt", "liveActionState", "actionCancel", "arrayParams", "durationParam", "sceneEvents", "multiPack", "assetCatalog",
+  "actionReceipt", "liveActionState", "actionCancel", "arrayParams", "expandedEnums", "durationParam", "sceneEvents", "multiPack", "assetCatalog",
   "talkDock", "talkPhone", "talkAnchor", "talkClose", "dialoguePhases", "talkResult", "talkPhoneActions",
 ];
 

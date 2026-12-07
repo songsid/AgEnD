@@ -124,13 +124,17 @@ describe("the sidebar, drawn as the Fleet roster", () => {
       expect([pg.root.querySelector("#sidebar .side-nav .hub-new-room"), pg.root.querySelector("#sidebar .hub-side-rooms .hub-new-room")!.textContent]).toEqual([null, "新房間"]);   // M-3190: it heads the list
     } finally { restore(); }
   });
-  it("invitations are an ordinary sidebar row with their count, like Needs you (Lumen's walk)", async () => {
+  it("M-4221: invitations are Settings → Invitations; their count is on the sidebar's Settings row and on the section's name", async () => {
     const fx = createHubRoomsFixture();
     const { pg, restore } = await hubApp((url: string, init?: any) => fx.fetch(url, init), "zh-TW");
     try {
       await until(() => rows(pg).length === 6);
-      const row = [...pg.root.querySelectorAll("#sidebar .side-nav a.side-row")].find((a: any) => a.getAttribute("href") === "/ui/hub?view=invitations") as any;
-      expect([row.querySelector(".grow").textContent, row.querySelector(".nav-count").textContent]).toEqual(["邀請", "1"]);
+      expect([...pg.root.querySelectorAll("#sidebar .side-nav a.side-row")].some((a: any) => (a.getAttribute("href") || "").includes("invitations"))).toBe(false);
+      const row = pg.root.querySelector("#sidebar .side-foot a.hub-settings-row") as any;
+      expect([row.querySelector(".grow").textContent, row.querySelector(".nav-count").textContent]).toEqual(["設定", "1"]);
+      row.click(); await settle(10);   // the panel is a stub here: the page itself is hub-shell-parity's
+      const again = pg.root.querySelector("#sidebar .side-foot a.hub-settings-row") as any;
+      expect([pg.window.location.search, again.className.includes("active"), again.getAttribute("aria-current")]).toEqual(["?view=settings", true, "page"]);
     } finally { restore(); }
   });
   it("no 「新房間」 on today's Hub (no rooms)", async () => {

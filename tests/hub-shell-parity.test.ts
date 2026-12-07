@@ -2,12 +2,11 @@
  * cid-hub-shell-parity (the user: 「agend 排得很好看, agend hub 醜到不行」; the approved mockup): the Hub's sidebar is the
  * fleet dashboard's own (style guide rule 1), in a mini DOM:
  * - the brand is one line, "AgEnD Hub" — the Hub's name its tooltip, absent when the Hub has none (#3426);
- * - the dashboard's rows: Chats, Administration (the administrator only), Notices (only where the
- *   Hub offers its security notices — and no count: the Hub exposes no read state), Search (Ctrl K: the conversation
+ * - the dashboard's rows: Chats, Administration (the administrator only), Search (Ctrl K: the conversation
  *   filter), New conversation (the side-new row, never a bordered pill);
  * - the conversation list under its section label, its empty state one line (no paragraph); the main page's too;
- * - the foot: Settings (this device's theme and language) and the session row ("Signed in"; its menu names the person);
- * - Notices is a page of its own (/ui/hub?view=notices).
+ * - the foot: Settings (M-4221: the Settings page) and the session row ("Signed in"; its menu names the person);
+ * - Notices is the Settings page's Notifications section (/ui/hub?view=settings&section=notifications; the old ?view=notices leads there).
  */
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
@@ -98,9 +97,9 @@ describe("the Hub's sidebar is the dashboard's (cid-hub-shell-parity)", () => {
     expect(pg.root.querySelector(".hub-roles")).toBeNull();
   });
 
-  it("keeps the room-request preference on Invitations", async () => {
-    const pg = await hub({ path: "/ui/hub?view=invitations", features: ["rooms-v1", "room-owner-requests-v1"] });
-    await until(() => pg.root.querySelector(".hub-owner-request-setting"));
+  it("keeps the room-request preference on Invitations (M-4221: Settings → Invitations)", async () => {
+    const pg = await hub({ path: "/ui/hub?view=settings&section=invitations", features: ["rooms-v1", "room-owner-requests-v1"] });
+    await until(() => pg.root.querySelector(".hub-owner-request-setting"), 600);
     expect(pg.root.querySelector(".hub-owner-request-setting")).toBeTruthy();
     expect(calls).toContain("GET /hub/v1/me/agent-request-settings");
   });
@@ -126,19 +125,19 @@ describe("the Hub's sidebar is the dashboard's (cid-hub-shell-parity)", () => {
     expect(rows(admin)).toEqual(["Chats", "My agents", "Administration", "Search"]);
     expect(admin.root.querySelector(".side-nav a.side-row.active .grow")!.textContent).toBe("Chats");
   });
-  it("Notices only where the Hub offers its security notices — with no count (the Hub exposes no read state); it opens their own page", async () => {
+  it("M-4221: Notices are no sidebar row — they are Settings → Notifications; the old address leads there, keeping the rest of it", async () => {
     const pg = await hub({ features: ["quick-pairing-v1"] });
-    expect(rows(pg)).toEqual(["Chats", "My agents", "Notices", "Search"]);
-    const notices = [...pg.root.querySelectorAll(".side-nav a.side-row")].find((a: any) => a.textContent.includes("Notices")) as any;
-    expect([notices.getAttribute("href"), notices.querySelector(".nav-count")]).toEqual(["/ui/hub?view=notices", null]);
-    notices.click(); await settle(20);
-    expect([pg.window.location.search, pg.root.querySelector(".p-hub-notices h1")?.textContent, pg.root.querySelector(".side-nav a.side-row.active .grow")!.textContent])
-      .toEqual(["?view=notices", "Notices", "Notices"]);
+    expect(rows(pg)).toEqual(["Chats", "My agents", "Search"]);
+    await pg.unmount(); mounted.splice(0); pg.restore();
+    const old = await hub({ features: ["quick-pairing-v1"], path: "/ui/hub?view=notices&securityNotice=n1" });
+    await until(() => old.window.location.search.includes("view=settings"));
+    expect([old.window.location.search, old.root.querySelector(".p-hub-settings h1")?.textContent, old.root.querySelector(".p-hub-settings .s-page-head h2")?.textContent,
+      old.root.querySelector(".p-hub-settings .s-nav .seg-item.active")?.textContent]).toEqual(["?view=settings&securityNotice=n1&section=notifications", "Settings", "Notifications", "Notifications"]);
   });
-  it("the Notices page with no notice says so in one line (the card is drawn only with a notice)", async () => {
-    const pg = await hub({ features: ["quick-pairing-v1"], path: "/ui/hub?view=notices" });
-    await until(() => pg.root.querySelector(".p-hub-notices .empty-title"));
-    expect([pg.root.querySelector(".p-hub-notices .hub-notices-col .empty-title")?.textContent, pg.root.querySelector(".p-hub-notices .empty-hint"),
+  it("Settings → Notifications with no notice says so in one line (the card is drawn only with a notice)", async () => {
+    const pg = await hub({ features: ["quick-pairing-v1"], path: "/ui/hub?view=settings&section=notifications" });
+    await until(() => pg.root.querySelector(".p-hub-settings .empty-title"));
+    expect([pg.root.querySelector(".p-hub-settings .hub-notices-col .empty-title")?.textContent, pg.root.querySelector(".p-hub-settings .empty-hint"),
       pg.root.querySelector(".hub-security-notices")]).toEqual(["No security notices", null, null]);
   });
   it("Search and Ctrl K open the conversation filter (the Hub's own — no fleet search here); Escape closes it", async () => {
@@ -173,12 +172,13 @@ describe("the Hub's sidebar is the dashboard's (cid-hub-shell-parity)", () => {
     await until(() => other.root.querySelector("#sidebar .side-empty"));
     expect(other.root.querySelector("#sidebar .side-empty")!.textContent).toBe("還沒有聊天");
   });
-  it("the foot: Settings (this device's theme and language) and the session row — Signed in, its menu naming the person first", async () => {
+  it("the foot: Settings (M-4221: the Settings page, no popup) and the session row — Signed in, its menu naming the person first", async () => {
     const pg = await hub({ admin: true });
     await until(() => pg.root.querySelector(".side-foot .hub-session-row button"));
-    expect([pg.root.querySelector(".side-foot .hub-prefs summary .grow")!.textContent, pg.root.querySelector(".side-foot .hub-session-row button .grow")!.textContent])
-      .toEqual(["Settings", "Signed in"]);
-    expect([...pg.root.querySelectorAll(".side-foot .hub-prefs select")].length).toBe(2);   // theme and language — no fleet-only field
+    const settings = pg.root.querySelector(".side-foot a.hub-settings-row") as any;
+    expect([settings.querySelector(".grow")!.textContent, settings.getAttribute("href"), pg.root.querySelector(".side-foot .hub-session-row button .grow")!.textContent])
+      .toEqual(["Settings", "/ui/hub?view=settings", "Signed in"]);
+    expect([pg.root.querySelector(".side-foot .hub-prefs"), pg.root.querySelectorAll(".side-foot select").length]).toEqual([null, 0]);   // no popup: theme and language are on the page
     (pg.root.querySelector(".side-foot .hub-session-row button") as any).click(); await settle(5);
     // The person (name and sign-in name), then Sign out — the nav's own rows aren't repeated here (Argon #10).
     expect([...pg.root.querySelectorAll(".side-foot [role=menuitem]")].map((b: any) => b.textContent.trim())).toEqual(["Alex (alex)", "Sign out"]);
@@ -187,7 +187,7 @@ describe("the Hub's sidebar is the dashboard's (cid-hub-shell-parity)", () => {
 
 describe("Argon's review of the Hub shell (cid-hub-ux-fixes)", () => {
   const qp = ["quick-pairing-v1"];
-  it("#1/#5: the security notices show on the Notices page only — under its header, never pinned above Chats, the sharing pointer or Administration", async () => {
+  it("#1/#5 (M-4221: Settings → Notifications): the security notices show there only — under its header, never pinned above Chats, the sharing pointer or Administration", async () => {
     for (const path of ["/ui/hub", "/ui/hub/exposures", "/ui/hub/admin"]) {
       const pg = await hub({ admin: true, features: qp, notices: [NOTICE], path });
       await until(() => pg.root.querySelector(".p-hub .panel-body"));
@@ -195,16 +195,16 @@ describe("Argon's review of the Hub shell (cid-hub-ux-fixes)", () => {
       expect(pg.root.querySelector(".hub-security-notices"), path).toBe(null);
       await pg.unmount(); mounted.splice(0); pg.restore();
     }
-    const pg = await hub({ admin: true, features: qp, notices: [NOTICE], path: "/ui/hub?view=notices" });
-    await until(() => pg.root.querySelector(".p-hub-notices .hub-security-notices"));
+    const pg = await hub({ admin: true, features: qp, notices: [NOTICE], path: "/ui/hub?view=settings&section=notifications" });
+    await until(() => pg.root.querySelector(".p-hub-settings .hub-security-notices"));
     const card = pg.root.querySelector(".hub-security-notices")!;
-    expect([!!card.closest(".panel-body"), pg.root.querySelector(".p-hub-notices > header.panel-head h1")!.textContent, !!pg.root.querySelector(".p-hub-notices .hub-page-lead")])
-      .toEqual([true, "Notices", true]);
+    expect([!!card.closest(".panel-body"), pg.root.querySelector(".p-hub-settings > header.panel-head h1")!.textContent, !!pg.root.querySelector(".p-hub-settings .hub-page-lead")])
+      .toEqual([true, "Settings", true]);
   });
   it("#4: revoking a fleet from its notice asks first; No revokes nothing, Yes revokes", async () => {
     const asked: string[] = [];
     const answer = { yes: false };
-    const pg = await hub({ admin: true, features: qp, notices: [NOTICE], path: "/ui/hub?view=notices" });
+    const pg = await hub({ admin: true, features: qp, notices: [NOTICE], path: "/ui/hub?view=settings&section=notifications" });
     // The harness answers confirmDialog through the page's confirm (tests/helpers/app-harness.ts): stand in for the person.
     const was = g.confirm; g.confirm = (m: string) => { asked.push(m); return answer.yes; };
     try {
@@ -219,7 +219,7 @@ describe("Argon's review of the Hub shell (cid-hub-ux-fixes)", () => {
     } finally { g.confirm = was; }
   });
   it("#7/#17: each page is named once — the panel header and the tab say the same name; no second title under it", async () => {
-    const cases: Array<[string, string]> = [["/ui/hub", "Chats"], ["/ui/hub/exposures", "My agents"], ["/ui/hub/admin", "Administration"], ["/ui/hub?view=notices", "Notices"]];
+    const cases: Array<[string, string]> = [["/ui/hub", "Chats"], ["/ui/hub/exposures", "My agents"], ["/ui/hub/admin", "Administration"], ["/ui/hub?view=settings&section=notifications", "Settings"]];
     for (const [path, name] of cases) {
       const pg = await hub({ admin: true, features: qp, path });
       await until(() => pg.root.querySelector(".p-hub header.panel-head h1"));
@@ -234,10 +234,11 @@ describe("Argon's review of the Hub shell (cid-hub-ux-fixes)", () => {
 
 
 describe("directory notices in the current Hub shell", () => {
-  it("a recipient with no group/admin role gets the Notices entry and history, without adding a stream", async () => {
-    const pg = await hub({ features: ["directory-security-notices-v1"], path: "/ui/hub?view=notices" });
-    expect(rows(pg)).toContain("Notices"); expect(rows(pg)).not.toContain("Administration");
-    expect(pg.root.querySelector(".p-hub-notices .hub-directory-notices")).toBeTruthy();
+  it("a recipient with no group/admin role gets the Notices (Settings → Notifications) and history, without adding a stream", async () => {
+    const pg = await hub({ features: ["directory-security-notices-v1"], path: "/ui/hub?view=settings&section=notifications" });
+    expect(rows(pg)).not.toContain("Administration");
+    await until(() => pg.root.querySelector(".p-hub-settings .hub-directory-notices"));
+    expect(pg.root.querySelector(".p-hub-settings .hub-directory-notices")).toBeTruthy();
     expect(calls.filter(path => path === "GET /hub/v1/security-notices/directory")).toHaveLength(1);
     expect(calls.some(path => path.includes("/notices/events") || path === "GET /hub/v1/notices")).toBe(false);
   });
@@ -248,6 +249,68 @@ describe("directory notices in the current Hub shell", () => {
 });
 
 it("offers role notices only on the existing Notices destination, without a false pairing-empty message",async()=>{
- const pg=await hub({admin:true,features:["role-settings-v1","quick-pairing-v1"],path:"/ui/hub?view=notices"});await settle(15);
- expect(rows(pg)).toContain("Notices");expect(calls).toContain("GET /hub/v1/roles/notices");expect(pg.root.textContent).toContain("Administrator notices");expect(pg.root.textContent).not.toContain("No security notices");
+ const pg=await hub({admin:true,features:["role-settings-v1","quick-pairing-v1"],path:"/ui/hub?view=settings&section=notifications"});await settle(15);
+ expect(pg.root.querySelector('.p-hub-settings [data-hub-settings="notifications"].active')).toBeTruthy();expect(calls).toContain("GET /hub/v1/roles/notices");expect(pg.root.textContent).toContain("Administrator notices");expect(pg.root.textContent).not.toContain("No security notices");
+});
+
+// M-4221 (user 12-07): one Settings page, drawn as the Fleet's (p-settings: the section list, each section's head and cards).
+describe("the Hub's Settings page (M-4221)", () => {
+  const S = "/ui/hub?view=settings";
+  const items = (pg: AppPage) => [...pg.root.querySelectorAll(".p-hub-settings .s-nav .seg-item")].map((a: any) => [a.getAttribute("data-hub-settings"), a.textContent]);
+  it("a member: Look and Notifications; theme, language and text size are on Look, and nothing of Administration", async () => {
+    const pg = await hub({ path: S });
+    await until(() => pg.root.querySelector(".p-hub-settings #pref-theme"));
+    expect(items(pg)).toEqual([["look", "Look"], ["notifications", "Notifications"]]);
+    const root = pg.root.querySelector(".p-hub-settings")!;
+    expect([root.className, root.getAttribute("data-view"), pg.root.querySelector(".p-hub-settings .s-nav-head")!.textContent, pg.root.querySelector(".p-hub-settings .s-page-head h2")!.textContent,
+      pg.root.querySelector(".p-hub-settings .s-section-layout")!.getAttribute("data-section"), pg.document.title])
+      .toEqual(["panel p-hub p-settings p-hub-settings", "index", "You", "Look", "look", "Settings · AgEnD"]);
+    expect([!!pg.root.querySelector(".p-hub-settings #pref-theme"), !!pg.root.querySelector(".p-hub-settings #pref-lang"), pg.root.querySelectorAll(".p-hub-settings #pref-names").length]).toEqual([true, true, 0]);
+    const size = pg.root.querySelector("#hub-pref-text-size") as any;
+    expect([...size.querySelectorAll("option")].map((o: any) => o.value)).toEqual(["s", "m", "l"]);
+    size.value = "l"; fire(size, "change"); await settle(5);
+    const tools = await import("/assets/header-tools.js");
+    expect([tools.textSizeStore.get().size, (pg.root.querySelector("#hub-pref-text-size") as any).value]).toEqual(["l", "l"]);
+    tools.setTextSize("m");
+    // The sidebar keeps navigation only; Settings is its foot's row, shown as the page that is open.
+    expect(rows(pg)).toEqual(["Chats", "My agents", "Search"]);
+    expect(pg.root.querySelector(".side-foot a.hub-settings-row")!.getAttribute("aria-current")).toBe("page");
+    expect(pg.root.querySelector(".p-hub-settings")!.textContent).not.toContain("Administration");
+  });
+  it("an administrator sees the same sections — Administration stays in the sidebar, never a Settings section", async () => {
+    const pg = await hub({ admin: true, features: ["quick-pairing-v1"], path: S });
+    await until(() => pg.root.querySelector(".p-hub-settings .s-nav .seg-item"));
+    expect(items(pg)).toEqual([["look", "Look"], ["notifications", "Notifications"]]);
+    expect(rows(pg)).toEqual(["Chats", "My agents", "Administration", "Search"]);
+  });
+  it("rooms and email add Invitations and Email; a section opens on its own (a phone shows it with ← back to the list); zh-TW", async () => {
+    const pg = await hub({ lang: "zh-TW", features: ["rooms-v1", "email-notifications-v1"], path: S });
+    await until(() => pg.root.querySelectorAll(".p-hub-settings .s-nav .seg-item").length === 4);
+    expect(items(pg)).toEqual([["look", "外觀"], ["notifications", "通知"], ["invitations", "邀請"], ["email", "電子郵件"]]);
+    expect(pg.root.querySelector(".p-hub-settings .s-nav-head")!.textContent).toBe("你自己");
+    (pg.root.querySelector('.p-hub-settings [data-hub-settings="email"]') as any).click();
+    await until(() => pg.root.querySelector('.p-hub-settings .s-section-layout[data-section="email"]'));
+    expect([pg.window.location.search, pg.root.querySelector(".p-hub-settings")!.getAttribute("data-view"), pg.root.querySelector(".p-hub-settings .s-page-head h2")!.textContent,
+      pg.root.querySelector(".p-hub-settings .s-page-lead")!.textContent, pg.root.querySelector(".p-hub-settings .seg-item.active")!.getAttribute("aria-current")])
+      .toEqual(["?view=settings&section=email", "section", "電子郵件", "選擇這個 Hub 要寄給你哪些電子郵件。", "page"]);
+    await until(() => calls.includes("GET /hub/v1/me/email"));
+    expect(calls).toContain("GET /hub/v1/me/email");
+  });
+  it("the old addresses lead to their sections; a section this Hub does not offer shows Look", async () => {
+    for (const [old, section] of [["/ui/hub?view=email", "email"], ["/ui/hub?view=invitations", "invitations"]] as const) {
+      const pg = await hub({ features: ["rooms-v1", "email-notifications-v1"], path: old });
+      await until(() => pg.root.querySelector(`.p-hub-settings .s-section-layout[data-section="${section}"]`), 600);
+      expect(pg.window.location.search, old).toBe(`?view=settings&section=${section}`);
+      await pg.unmount(); mounted.splice(0); pg.restore();
+    }
+    const pg = await hub({ path: `${S}&section=email` });
+    await until(() => pg.root.querySelector(".p-hub-settings .s-section-layout"));
+    expect([pg.root.querySelector(".p-hub-settings .s-section-layout")!.getAttribute("data-section"), pg.root.querySelector(".p-hub-settings")!.getAttribute("data-view")]).toEqual(["look", "section"]);
+  });
+  it("the session menu holds the person and Sign out only: Email notifications moved to Settings", async () => {
+    const pg = await hub({ features: ["email-notifications-v1"] });
+    await until(() => pg.root.querySelector(".side-foot .hub-session-row button"));
+    (pg.root.querySelector(".side-foot .hub-session-row button") as any).click(); await settle(5);
+    expect([...pg.root.querySelectorAll(".side-foot [role=menuitem]")].map((b: any) => b.textContent.trim())).toEqual(["Alex (alex)", "Sign out"]);
+  });
 });
