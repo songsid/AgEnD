@@ -21,14 +21,6 @@ const entryKey = (e: Entry) => `${e.owner}/${e.scene}/${e.id}/${e.sha}`;
 
 function missingFile(error: unknown) { return (error as NodeJS.ErrnoException)?.code === "ENOENT"; }
 
-function directoryNames(path: string, pattern: RegExp): string[] {
-  try {
-    return readdirSync(path, { withFileTypes: true })
-      .filter(entry => entry.isDirectory() && pattern.test(entry.name))
-      .map(entry => entry.name);
-  } catch (error) { if (missingFile(error)) return []; throw error; }
-}
-
 /** Immutable skin packs scoped to a person's uploaded scene. The index is the publication boundary. */
 export class SceneAssetLibrary {
   private readonly root: string;
@@ -36,6 +28,7 @@ export class SceneAssetLibrary {
   private cache?: { fingerprint: string; entries: ReadonlyMap<string, Entry> };
   private uploading = false;
   private recovered = false;
+  private indexExpected = false;
 
   constructor(dataDir: string) {
     this.root = join(dataDir, "web-scene-assets");
@@ -49,9 +42,10 @@ export class SceneAssetLibrary {
     return () => { this.uploading = false; };
   }
 
-  private entries(): ReadonlyMap<string, Entry> {
+  private entries(): ReadonlyMap<string, Entry> | undefined {
     try {
       const stat = statSync(this.indexPath, { bigint: true });
+      this.indexExpected = true;
       if (stat.size > indexBytes) throw new Error("Scene asset index is too large.");
       const fingerprint = `${stat.ino}:${stat.mtimeNs}:${stat.size}`;
       if (this.cache?.fingerprint === fingerprint) return this.cache.entries;
@@ -70,42 +64,69 @@ export class SceneAssetLibrary {
       this.cache = { fingerprint, entries };
       return entries;
     } catch (error) {
-      if (missingFile(error)) return new Map();
+      if (missingFile(error)) return undefined;
       throw error;
     }
   }
 
   private lookup(person: string, scene: string, id: string, sha: string): Entry | undefined {
     if (!SCENE.test(scene) || !PACK_ID.test(id) || !PACK_DIGEST.test(sha)) return;
-    return this.entries().get(entryKey({ owner: ownerKey(person), scene, id, sha, bytes: 0 }));
+    return this.entries()?.get(entryKey({ owner: ownerKey(person), scene, id, sha, bytes: 0 }));
   }
 
   private path(e: Entry): string { return join(this.root, e.owner, e.scene, e.id, e.sha); }
 
-  private recoverUnpublished(entries: ReadonlyMap<string, Entry>): void {
+  private recoverUnpublished(entries: ReadonlyMap<string, Entry> | undefined): void {
     if (this.recovered) return;
-    // Only the fleet coordinator writes this store. Recover before its first valid
-    // upload, when it has no in-flight filesystem transaction and the index is known.
-    if (lstatSync(this.root, { throwIfNoEntry: false })?.isDirectory()) {
-      for (const owner of directoryNames(this.root, OWNER)) {
-        const ownerDir = join(this.root, owner);
-        for (const scene of directoryNames(ownerDir, SCENE)) {
-          const sceneDir = join(ownerDir, scene);
-          for (const id of directoryNames(sceneDir, PACK_ID)) {
-            const packDir = join(sceneDir, id);
-            for (const sha of directoryNames(packDir, PACK_DIGEST)) {
-              if (!entries.has(entryKey({ owner, scene, id, sha, bytes: 0 }))) {
-                rmSync(join(packDir, sha), { recursive: true, force: true });
-              }
-            }
-            for (const stage of directoryNames(packDir, STAGING)) {
-              rmSync(join(packDir, stage), { recursive: true, force: true });
+    this.recovered = true;
+    // Run only once per coordinator and never turn a cleanup failure into an upload failure.
+    const warn = (operation: string, error: unknown) =>
+      console.warn(`[scene assets] Offline cleanup could not ${operation} (${(error as NodeJS.ErrnoException)?.code ?? "unknown error"}).`);
+    const directoryNames = (path: string, pattern: RegExp): string[] => {
+      try {
+        return readdirSync(path, { withFileTypes: true })
+          .filter(entry => entry.isDirectory() && pattern.test(entry.name))
+          .map(entry => entry.name);
+      } catch (error) {
+        if (!missingFile(error)) {
+          if (!entries) this.indexExpected = true;
+          warn("read a library folder", error);
+        }
+        return [];
+      }
+    };
+    const remove = (path: string) => {
+      try { rmSync(path, { recursive: true, force: true }); }
+      catch (error) { warn("remove an unpublished folder", error); }
+    };
+    try {
+      const root = lstatSync(this.root, { throwIfNoEntry: false });
+      if (!root) return;
+      if (!root.isDirectory()) {
+        if (!entries) this.indexExpected = true;
+        return;
+      }
+    } catch (error) {
+      if (!entries) this.indexExpected = true;
+      warn("inspect the library root", error);
+      return;
+    }
+    for (const owner of directoryNames(this.root, OWNER)) {
+      const ownerDir = join(this.root, owner);
+      for (const scene of directoryNames(ownerDir, SCENE)) {
+        const sceneDir = join(ownerDir, scene);
+        for (const id of directoryNames(sceneDir, PACK_ID)) {
+          const packDir = join(sceneDir, id);
+          for (const sha of directoryNames(packDir, PACK_DIGEST)) {
+            if (!entries) this.indexExpected = true;
+            else if (!entries.has(entryKey({ owner, scene, id, sha, bytes: 0 }))) {
+              remove(join(packDir, sha));
             }
           }
+          for (const stage of directoryNames(packDir, STAGING)) remove(join(packDir, stage));
         }
       }
     }
-    this.recovered = true;
   }
 
   private kept(entry: Entry): StoredPack | null {
@@ -144,7 +165,7 @@ export class SceneAssetLibrary {
 
   list(person: string, scene: string) {
     const owner = ownerKey(person);
-    return [...this.entries().values()].filter(e => e.owner === owner && e.scene === scene)
+    return [...(this.entries()?.values() ?? [])].filter(e => e.owner === owner && e.scene === scene)
       .map(({ id, sha, bytes }) => ({ id, sha, bytes }));
   }
 
@@ -159,8 +180,14 @@ export class SceneAssetLibrary {
     const entry = { owner: ownerKey(person), scene: scene.id, id: record.id, sha: record.sha,
       bytes: [...pictures.values()].reduce((sum, bytes) => sum + bytes.length, Buffer.byteLength(manifest)) };
     const key = entryKey(entry);
-    const entries = this.entries();
-    this.recoverUnpublished(entries);
+    const index = this.entries();
+    this.recoverUnpublished(index);
+    // A new empty index would make previously published versions look like orphans on the next start.
+    if (!index && this.indexExpected) return {
+      ok: false as const, status: 409, error: "scene_library_index_missing",
+      detail: "Existing asset versions are still on disk. Restore the library index before uploading.",
+    };
+    const entries = index ?? new Map<string, Entry>();
     const existing = entries.get(key);
     if (existing) return { ok: true as const, id: entry.id, sha: entry.sha, bytes: existing.bytes };
     const kept = new Set(this.list(person, scene.id).map(p => p.id));
@@ -182,6 +209,7 @@ export class SceneAssetLibrary {
       renameSync(staging, destination);
       created = true;
       atomicWriteFileSync(this.indexPath, JSON.stringify({ version: 1, entries: [...entries.values(), entry] }), { mode: 0o600 });
+      this.indexExpected = true;
       return { ok: true as const, id: entry.id, sha: entry.sha, bytes: entry.bytes };
     } catch (error) {
       if (created) rmSync(destination, { recursive: true, force: true });
@@ -205,7 +233,7 @@ export class SceneAssetLibrary {
   }
 
   private removeEntries(matches: (entry: Entry) => boolean): void {
-    const entries = [...this.entries().values()];
+    const entries = [...(this.entries()?.values() ?? [])];
     const removed = entries.filter(matches);
     if (!removed.length) return;
     atomicWriteFileSync(this.indexPath, JSON.stringify({ version: 1, entries: entries.filter(e => !matches(e)) }), { mode: 0o600 });

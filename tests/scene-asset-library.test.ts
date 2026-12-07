@@ -2,11 +2,16 @@ import { existsSync, mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync }
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { sceneAssetSuite, sceneLibraryPackLimit, SCENE_LIBRARY_PACKS } from "../src/scene-asset-suite.js";
 import { SceneAssetLibrary, SCENE_LIBRARY_LIMITS } from "../src/web-scene-asset-library.js";
 import { officeSkinPackLimit } from "../src/web-office-skins.js";
 import { createSceneStore } from "../src/web-scenes.js";
+
+vi.mock("node:fs", async load => {
+  const fs = await load<typeof import("node:fs")>();
+  return { ...fs, rmSync: vi.fn(fs.rmSync) };
+});
 
 const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO9ZeLkAAAAASUVORK5CYII=";
 const name = "ui/atlas.png", versionTag = "meta/build-0123456789abcdef.png";
@@ -141,5 +146,63 @@ describe("private immutable scene asset library", () => {
     writeFileSync(join(root, "index.json"), JSON.stringify({ version: 1, entries: [{}] }));
     expect(() => new SceneAssetLibrary(dir).put("alice", scene, assetPack())).toThrow("Invalid scene asset entry");
     expect(existsSync(candidate)).toBe(true);
+  });
+
+  it("only clears staging when versions exist but the index is missing", () => {
+    const { library, dir, add } = setup();
+    const scene = add("alice");
+    const first = library.put("alice", scene, assetPack());
+    if (!first.ok) throw new Error("could not store the published fixture");
+    const root = join(dir, "web-scene-assets");
+    const parent = join(root, ownerDir("alice"), scene.id, first.id);
+    const version = join(parent, first.sha, "pack.json");
+    const staged = mkdtempSync(join(parent, ".stage-"));
+    const index = join(root, "index.json");
+    const backup = join(root, "original-index.json");
+    renameSync(index, backup);
+
+    const reloaded = new SceneAssetLibrary(dir);
+    expect(reloaded.put("alice", scene, assetPack())).toMatchObject({ ok: false, error: "scene_library_index_missing" });
+    expect(reloaded.put("alice", scene, assetPack("another-pack"))).toMatchObject({ ok: false, error: "scene_library_index_missing" });
+    expect(existsSync(staged)).toBe(false);
+    expect(existsSync(version)).toBe(true);
+    expect(existsSync(index)).toBe(false);
+    renameSync(backup, index);
+    expect(reloaded.put("alice", scene, assetPack())).toEqual(first);
+  });
+
+  it("continues past an inaccessible orphan and does not attempt recovery again", () => {
+    const { library, dir, add } = setup();
+    const scene = add("alice");
+    const first = library.put("alice", scene, assetPack());
+    if (!first.ok) throw new Error("could not store the published fixture");
+    const parent = join(dir, "web-scene-assets", ownerDir("alice"), scene.id, first.id);
+    const blocked = join(parent, "d".repeat(32));
+    mkdirSync(blocked);
+    const staged = mkdtempSync(join(parent, ".stage-"));
+    const originalRemove = vi.mocked(rmSync).getMockImplementation()!;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let attempts = 0;
+    vi.mocked(rmSync).mockImplementation((path, options) => {
+      if (path === blocked) {
+        attempts++;
+        throw Object.assign(new Error("read only"), { code: "EACCES" });
+      }
+      originalRemove(path, options);
+    });
+    try {
+      const reloaded = new SceneAssetLibrary(dir);
+      expect(reloaded.put("alice", scene, assetPack("second-pack"))).toMatchObject({ ok: true });
+      expect(reloaded.put("alice", scene, assetPack("third-pack"))).toMatchObject({ ok: true });
+      expect(reloaded.list("alice", scene.id)).toHaveLength(3);
+      expect(existsSync(blocked)).toBe(true);
+      expect(existsSync(staged)).toBe(false);
+      expect(attempts).toBe(1);
+      expect(warn).toHaveBeenCalledOnce();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("EACCES"));
+    } finally {
+      vi.mocked(rmSync).mockImplementation(originalRemove);
+      warn.mockRestore();
+    }
   });
 });
