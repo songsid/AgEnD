@@ -408,10 +408,16 @@ export class ConnectorSettings {
     const choice = input.agents === undefined && input.fleet_default === undefined ? null : this.agentsChoice(cfg, input);
     if ((input.agents !== undefined || input.fleet_default !== undefined) && !choice) throw new ConnectorSettingsError(400, "invalid_agents");
     const secretNames = [...secretRefs.map(s => s.name), ...fromImport.map(s => s.name)];
+    // Every key name the server uses, the kept ones too (#4946 review F1).
+    const keyNames = [...new Map([...(def.type === "stdio" ? def.secret_env ?? [] : def.secret_headers ?? []), ...secretNames]
+      .map(n => [def.type === "stdio" ? n : n.toLowerCase(), n] as const)).values()];
     const summary = [
       translatedSummary(exists ? "connectors.change" : "connectors.add", settingsDisplay(def.display_name ?? id)),
       def.type === "stdio" ? translatedSummary("connectors.command", settingsDisplay(commandLine(def))) : translatedSummary("connectors.address", settingsDisplay(def.url)),
-      ...(secretNames.length ? [translatedSummary("connectors.secrets", secretNames.map(settingsDisplay).join(", "))] : []),
+      // #4946 review F1: everything else that decides what runs or what is sent is on the card too. An environment
+      // variable (PYTHONPATH, NODE_PATH …) can change what the same command runs; no reserved list can cover them all.
+      ...plainLines(def),
+      ...(keyNames.length ? [translatedSummary("connectors.secrets", keyNames.map(settingsDisplay).join(", "))] : []),
       ...(choice ? this.agentLines(choice) : []),
       translatedSummary("connectors.restart"),
     ];
@@ -438,6 +444,15 @@ export class ConnectorSettings {
       },
     };
   }
+}
+
+/** The plain environment or headers as NAME=value for the confirmation; nothing when there are none. */
+function plainLines(def: ConnectorServerConfig): SettingsSummaryLine[] {
+  const plain = Object.entries((def.type === "stdio" ? def.env : def.headers) ?? {});
+  if (!plain.length) return [];
+  const sep = def.type === "stdio" ? "=" : ": ";
+  return [translatedSummary(def.type === "stdio" ? "connectors.env" : "connectors.headers",
+    plain.map(([name, value]) => settingsDisplay(`${name}${sep}${value}`)).join(", "))];
 }
 
 /** A definition from the add form: known keys only. Secret values never come this way, only their names. */

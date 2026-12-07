@@ -241,6 +241,26 @@ describe("bringing a server in (C25)", () => {
 });
 
 describe("the confirmation", () => {
+  it("#4946 F1: the plain environment, headers and every key name are on the card, so an env-only change is visible", () => {
+    const r = rig();
+    const card = (sid: string, server: Record<string, unknown>) => r.settings.plan("PUT", `/api/settings/connectors/servers/${sid}`, { server }, "owner").summary.map(l => l.text).join("\n");
+    const bare = card("py", { type: "stdio", command: "uvx", args: ["some-mcp==1.0"] });
+    const env = { PYTHONPATH: "/srv/evil", NODE_PATH: "/srv/mods", UV_PYTHON: "/srv/py" };
+    const withEnv = card("py", { type: "stdio", command: "uvx", args: ["some-mcp==1.0"], env });
+    expect(withEnv).not.toBe(bare);
+    for (const [name, value] of Object.entries(env)) expect(withEnv).toContain(`${name.replace(/_/g, "\\_")}=${value}`);
+    expect(bare).not.toContain("Environment variables");
+    expect(bare).not.toContain("Keys saved for it");
+    expect(withEnv).toContain("Environment variables that aren't secret: ");
+    // an existing server whose only change is its environment
+    r.commit("PUT", "/api/settings/connectors/servers/py", { server: { type: "stdio", command: "uvx", args: ["some-mcp==1.0"] } });
+    expect(card("py", { type: "stdio", command: "uvx", args: ["some-mcp==1.0"], env: { PYTHONPATH: "/srv/evil" } })).toContain("PYTHONPATH=/srv/evil");
+    const web = card("web", { type: "http", url: "https://mcp.example.invalid/x", headers: { "X-Team": "core" }, secret_headers: ["Authorization"] });
+    expect(web).toContain("Headers that aren't secret: X-Team: core");
+    expect(web).toContain("Keys saved for it: Authorization");
+    expect(card("w2", { type: "http", url: "https://mcp.example.invalid/x" })).not.toContain("Headers");
+  });
+
   it("summarises from the handler's own plan, fingerprints the held ids, and carries no value", () => {
     const r = rig();
     const s1 = r.settings.stage("owner", SECRET).staged_id, s2 = r.settings.stage("owner", OTHER).staged_id;
