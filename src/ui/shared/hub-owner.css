@@ -402,7 +402,7 @@ ol.hub-steps { list-style: none; margin: var(--s-2) 0 0; padding: 0; display: fl
 .hub-perm-table thead th { padding-top: 0; color: var(--text-2); font-size: var(--fs-sm); font-weight: var(--fw-medium); }
 .hub-perm-table tbody th { width: 11rem; padding-inline-end: var(--s-4); font-weight: var(--fw-semibold); }
 .hub-perm-table tbody tr:last-child > * { border-bottom: 0; }
-.hub-perm-sources { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); }
+.hub-perm-sources { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-1); word-break: keep-all; }   /* M-4199: 「允許清單」 whole on a phone */
 .hub-perm-sources a { color: var(--text); text-decoration: underline; text-decoration-color: var(--border-strong, var(--border)); text-underline-offset: 3px; }
 .hub-perm-sources a:hover { text-decoration-color: currentColor; }
 .hub-perm-summary > .note + .note { margin-top: var(--s-2); }

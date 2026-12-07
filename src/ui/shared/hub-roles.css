@@ -109,6 +109,9 @@
 .hub-role-audit summary { cursor:pointer; }
 .hub-role-audit td:first-child { min-width:0; }
 .hub-roles :is(p,td,small,strong),.hub-role-panel :is(p,td,small,strong) { overflow-wrap:anywhere; }
+/* M-4199: the Audit log's headers, Who names and Result tags break only between words ("Result", 「陳管理員」 stay whole), in
+   place of the anywhere rules above and in hub-owner.css; a column widens for them, and a name longer than the row still wraps. */
+.hub-roles .hub-role-audit :is(th,td.hub-role-audit-who,.tag) { word-break:keep-all; overflow-wrap:break-word; }
 @media (max-width:899px),(pointer:coarse) {
  .hub-roles .btn,.hub-role-panel .btn,.hub-roles .field :is(input,select),.hub-role-panel .field :is(input,select) { min-height:var(--tap); }
  .hub-roles .field :is(input,select),.hub-role-panel .field :is(input,select) { min-width:0; font-size:var(--fs-md); }
