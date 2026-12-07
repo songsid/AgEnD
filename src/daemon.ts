@@ -4327,11 +4327,14 @@ export class Daemon extends EventEmitter {
    * force-restarted: see that constant for why staying mute costs more.
    */
   private armMcpRestartWhenIdle(): void {
-    if (this.mcpRestartPending) return;
+    // S-352 F9: a frozen daemon (paused, stopped, respawning) drops a revival request, as freezeRuntimeMonitors does:
+    // the respawn brings a fresh MCP server. A request kept pending while frozen blocked every later arm after wake.
+    if (this.mcpRestartPending || this.runtimeMonitorsFrozen) return;
     this.mcpRestartPending = true;
     this.mcpRestartStaleTimer = setTimeout(() => {
       this.mcpRestartStaleTimer = null;
-      if (!this.mcpRestartPending || this.runtimeMonitorsFrozen) return;
+      if (this.runtimeMonitorsFrozen) { this.clearMcpRestartRequest(); return; }
+      if (!this.mcpRestartPending) return;
       this.fireMcpRestartRequest("stale_timeout");
     }, Daemon.MCP_RESTART_MAX_WAIT_MS);
     this.mcpRestartStaleTimer.unref?.();
@@ -4396,7 +4399,8 @@ export class Daemon extends EventEmitter {
       this.mcpRestartGraceTimer = null;
       const committed = this.mcpRestartGraceTrigger ?? trigger;
       this.mcpRestartGraceTrigger = null;
-      if (!this.mcpRestartPending || this.runtimeMonitorsFrozen) return;
+      if (this.runtimeMonitorsFrozen) { this.clearMcpRestartRequest(); return; }   // S-352 F9
+      if (!this.mcpRestartPending) return;
       if (this.mcpRestartCancelledByRecovery(committed)) return;
       if (this.mcpServerAlive().alive) {
         this.logger.info({ trigger: committed }, "MCP revival restart stood down — replacement came up during the grace window");

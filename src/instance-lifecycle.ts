@@ -613,6 +613,9 @@ export async function verifyClaudeQuotaStatus(
   }
 }
 
+/** S-352 F8: the wake refusal for an instance that is not paused but whose CLI is not running (leader copy PASS, S-352). */
+export const WAKE_UNSUPERVISED_ERROR = "The agent's CLI has stopped and won't restart by itself. Restart the agent instead.";
+
 export class InstanceLifecycle {
   /** Active daemon processes: instanceName → Daemon */
   readonly daemons = new Map<string, Daemon>();
@@ -2429,6 +2432,9 @@ export class InstanceLifecycle {
       daemon = undefined;
     }
     if (daemon) {
+      // S-352 F8: daemon.wake() returns at once for an active daemon, so an instance whose supervision ended (its CLI
+      // exited and is not being restarted) would be reported woken while it stays down. Say so instead.
+      if (!daemon.isPaused && daemon.errorStateCause === "unsupervised") throw new Error(WAKE_UNSUPERVISED_ERROR);
       await daemon.wake(timeoutMs, wakeReason);
       // A stop/restart requested while the resident CLI was respawning is
       // queued behind this wake and will tear it down next: do not open a

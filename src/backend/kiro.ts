@@ -1654,12 +1654,21 @@ export class KiroBackend implements CliBackend {
     return /^\s*(?:\[[^\]]*\]\s*)?\d+%\s*(?:[^\s\d%!❯>]{1,2}\s+)?(?:!\s?[❯>]|❯)/;
   }
 
-  buildCommand(config: CliBackendConfig): string {
-    this.assertLaunchSupported(config);
-    // Fail closed before a launch, including refused/failed command builds.
-    // V3 has a different engine and no verified completion signal yet (#1144).
+  /** S-352 F7: a refused or failed build must not leave the previous launch's plan for agentSwitch, transcriptLaunch,
+   *  sessionProof or the carry check to read. */
+  private clearLaunchState(): void {
     this.replyGuardOptedIn = false;
     this.builtLaunch = null;
+    this.activePlan = null;
+    this.activeSpec = null;
+    this.activeInstance = null;
+  }
+
+  buildCommand(config: CliBackendConfig): string {
+    // Fail closed before a launch, including refused/failed command builds.
+    // V3 has a different engine and no verified completion signal yet (#1144).
+    this.clearLaunchState();
+    this.assertLaunchSupported(config);
     this.assertCarryPrepared(config);
     const ui = config.kiroUi ?? "legacy";
     // #2598 B3: never back onto an older engine than this instance has run on — that resumes the frozen copy and loses

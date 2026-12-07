@@ -2897,7 +2897,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   runtimeInstaller(): RuntimeInstallService { return this.runtimeInstall ??= new RuntimeInstallService(); }
   private runtimeExecutor: RuntimeWindowsBridge | null = null;
   private runtimeStatusScheduled = false;
+  /** A fast-path memo only: the outbox's state checks and the fixed native-result operation id keep a re-run idempotent,
+   *  so S-352 F13 caps it (oldest first) instead of letting it grow for the life of the fleet. */
   private readonly reconciledRemoteResults = new Set<string>();
+  private static readonly RECONCILED_REMOTE_RESULTS_CAP = 4096;
+  private rememberReconciledRemoteResult(key: string): void {
+    this.reconciledRemoteResults.add(key);
+    while (this.reconciledRemoteResults.size > FleetManager.RECONCILED_REMOTE_RESULTS_CAP) {
+      this.reconciledRemoteResults.delete(this.reconciledRemoteResults.values().next().value!);
+    }
+  }
   private requestContextNativeGraph?:RequestContextNativeGraph;
   private requestContextNativeGraphLease?:{current():boolean};
   private requestContextNativeFactoryOwners?:WeakMap<object,RequestContextNativeGraph>;
@@ -5774,6 +5783,19 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private connectionBindingJobs = new Map<string, SecretApplyJob>();
   private connectionBindingJobSession = new Map<string, string>();
   private connectionBindingInFlight = new Map<string, string>();
+  /** S-352 F13: a finished secret or binding job is kept this long for the page to read its outcome, then dropped. */
+  private static readonly SETTINGS_JOB_TTL_MS = 60 * 60_000;
+  private pruneSettingsJobs(now = Date.now()): void {
+    const sweep = (jobs: Map<string, { status: string; finishedAt?: number }>, sessions: Map<string, string>) => {
+      for (const [id, job] of jobs) {
+        if (job.status !== "done" || job.finishedAt === undefined || now - job.finishedAt < FleetManager.SETTINGS_JOB_TTL_MS) continue;
+        jobs.delete(id); sessions.delete(id); this.settingsJobSettlements?.delete(id);
+      }
+    };
+    sweep(this.providerSecretJobs, this.providerSecretJobSession);
+    sweep(this.connectionSecretJobs, this.connectionSecretJobSession);
+    sweep(this.connectionBindingJobs, this.connectionBindingJobSession);
+  }
   private collabInstances = new Set<string>();
 
   // Health endpoint
@@ -8895,7 +8917,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   // One negotiation per agent. A new consent/version starts its own retry budget.
-  private readonly hubPolicyAttempts = new Map<string, { key: string; failures: number; posting: boolean }>();
+  private readonly hubPolicyAttempts = new Map<string, { key: string; failures: number }>();
+  /** S-352 F6: agents with a policy offer being posted, independent of the attempt key (a key change mid-post keeps it). */
+  private readonly hubPolicyPosting = new Set<string>();
   private readonly hubPolicyCards = new Map<string, string>();
 
   hubPolicyOfferFor(agent: string) {
@@ -8965,12 +8989,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const hold = api.sharingPolicyHold(agent);
     const expiresAt = Math.min(Date.now() + 24 * 60 * 60_000, hold?.expiresAt ?? Infinity);
     const key = JSON.stringify([view.exposureId, view.consentId, version, hold?.holdId]);
+    // S-352 F6: one offer post in flight per agent, whatever its key; a refusal changes no attempt state.
+    if (this.hubPolicyPosting.has(agent)) throw Error("A sharing policy offer is being posted");
     let attempt = this.hubPolicyAttempts.get(agent);
     if (attempt?.key !== key) {
-      attempt = { key, failures: 0, posting: false };
+      attempt = { key, failures: 0 };
       this.hubPolicyAttempts.set(agent, attempt);
     }
-    if (attempt.posting) throw Error("A sharing policy offer is being posted");
     const locale = getLocale();
     let offer, fallback = false;
     try { offer = prepareHubPolicyOffer(args, locale); }
@@ -8991,7 +9016,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (!live || this.shuttingDown || Date.now() >= expiresAt || (hold && api.sharingPolicyHold?.(agent)?.holdId !== hold.holdId) || live.exposureId !== view.exposureId || live.consentId !== view.consentId
         || (live.policy?.version ?? 0) !== version) throw Error("The Hub share or its policy changed");
     };
-    attempt.posting = true;
+    this.hubPolicyPosting.add(agent);
     let nonce: string | undefined;
     try {
       assertShare();
@@ -9032,7 +9057,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     } catch (error) {
       if (nonce) this.retireHubPolicyOffer(nonce, expire);
       throw error;
-    } finally { attempt.posting = false; }
+    } finally { this.hubPolicyPosting.delete(agent); }
   }
 
   private retireHubPolicyOffer(nonce: string, text: string): void {
@@ -10144,7 +10169,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       }else if(!["delivered","uncertain"].includes(row.state))return;
       if(outbox.markConsumed(row.deliveryId,row.targetDaemonBootId,row.attemptNo,"turn","Owned native input proof recovered")==="ignored")return;
       admitRequestContextNativeResult(outbox,this.requestContextRelay,{deliveryId:row.deliveryId,task,...completion});
-      this.reconciledRemoteResults.add(key);this.scheduleDeliveryOutboxPump();return;
+      this.rememberReconciledRemoteResult(key);this.scheduleDeliveryOutboxPump();return;
     }
     if(row.state==="submission_started" || row.state==="reconciliation_pending") {
       if(!outbox.complete(row.deliveryId,row.targetDaemonBootId,row.attemptNo,task.status==="completed"?"delivered":"failed",task.error || "Runtime completion recovered after reconnect"))return;
@@ -10152,15 +10177,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if(outbox.markConsumed(row.deliveryId,row.targetDaemonBootId,row.attemptNo,"turn","Paired runtime journal confirmed this exact execution completed")==="ignored")return;
     } else if(row.state!=="delivered" && row.state!=="failed")return;
     const meta=row.payload.meta && typeof row.payload.meta==="object" ? row.payload.meta as Record<string,unknown> : {};
-    if(meta.requires_reply!=="true" || !row.correlationId || !this.fleetConfig?.instances[row.sourceInstance]){this.reconciledRemoteResults.add(key);return;}
+    if(meta.requires_reply!=="true" || !row.correlationId || !this.fleetConfig?.instances[row.sourceInstance]){this.rememberReconciledRemoteResult(key);return;}
     const reports=outbox.queryStatusForInstance(row.targetInstance,{correlationId:row.correlationId,limit:100}).items;
     if(reports.some(report=>report.source_instance===row.targetInstance && report.target_instance===row.sourceInstance
-      && report.kind==="report" && !["failed","cancelled"].includes(report.state))){this.reconciledRemoteResults.add(key);return;}
+      && report.kind==="report" && !["failed","cancelled"].includes(report.state))){this.rememberReconciledRemoteResult(key);return;}
     const text=(task.status==="completed"?task.output:`Windows task ${task.status}: ${task.error || task.output}`).slice(0,8000);
     outbox.admit({sourceKey:`native-result:${row.deliveryId}`,operationId:`native-result:${row.deliveryId}`,sourceInstance:row.targetInstance,sourceDaemonBootId:this.managerBootId,
       targetInstance:row.sourceInstance,kind:"fleet_inbound",correlationId:row.correlationId,
       payload:{type:"fleet_inbound",content:text || "Windows task completed without text output",meta:{from_instance:row.targetInstance,correlation_id:row.correlationId,requires_reply:"false",source:"native_runtime"}}});
-    this.reconciledRemoteResults.add(key);
+    this.rememberReconciledRemoteResult(key);
   }
 
   private async waitForDurableLaneRelease(claimed: ClaimedOutboxDelivery): Promise<void> {
@@ -33524,6 +33549,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.missingBinaryNotices?.clear();
     for (const pending of this.startupRetryNotices.values()) clearTimeout(pending.timer);
     this.startupRetryNotices.clear();
+    // S-352 F12: the other two notice batches and both update timers, so nothing posts or polls after shutdown.
+    for (const pending of this.unsupportedCliNotices?.values() ?? []) clearTimeout(pending.timer);
+    this.unsupportedCliNotices?.clear();
+    for (const pending of this.kiroIncompatNotices?.values() ?? []) clearTimeout(pending.timer);
+    this.kiroIncompatNotices?.clear();
+    if (this.updateHandbackTimer) { clearTimeout(this.updateHandbackTimer); this.updateHandbackTimer = null; }
+    if (this.updateControlTimer) { clearInterval(this.updateControlTimer); this.updateControlTimer = null; }
     if (this.stormOpenNotifyTimer) {
       clearTimeout(this.stormOpenNotifyTimer);
       this.stormOpenNotifyTimer = null;
@@ -34576,6 +34608,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     idempotencyKey: string;
     execution?: SettingsExecution;
   }): { job: ProviderSecretApplyJob; reused: boolean } | { busy: ProviderSecretApplyJob | null } | { error: string } {
+    this.pruneSettingsJobs();
     for (const [jobId, job] of this.providerSecretJobs) {
       if (job.specId === input.specId && job.idempotencyKey === input.idempotencyKey
         && this.providerSecretJobSession.get(jobId) === input.sessionBinding) return { job, reused: true };
@@ -34809,6 +34842,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     idempotencyKey: string;
     execution?: SettingsExecution;
   }): { job: SecretApplyJob; reused: boolean } | { busy: SecretApplyJob | null } | { error: string } {
+    this.pruneSettingsJobs();
     for (const [jobId, job] of this.connectionBindingJobs) {
       if (job.connectionId === input.connectionId && job.idempotencyKey === input.idempotencyKey
         && this.connectionBindingJobSession.get(jobId) === input.sessionBinding) return { job, reused: true };
@@ -35053,6 +35087,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     idempotencyKey: string;
     execution?: SettingsExecution;
   }): { job: SecretApplyJob; reused: boolean } | { busy: SecretApplyJob | null } | { error: string } {
+    this.pruneSettingsJobs();
     for (const [jobId, job] of this.connectionSecretJobs) {
       if (job.connectionId === input.connectionId
         && job.idempotencyKey === input.idempotencyKey
