@@ -1,0 +1,119 @@
+/**
+ * S-340: Settings → AgEnD connectors and the Tools & modes row, as rendered. A typed key is handed over once
+ * (…/stage) and the change names it by its id; the key never shows again ("Saved · Replace"); the command shows with
+ * the pinned-version hint (C17); an import shows positions until a value is marked Plain (C25).
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+
+// Synthetic values, built at run time so no literal in the source looks like a credential (secret scanners).
+const SECRET = ["syn", "ui", "SECRET", "0123456789"].join("-");
+const mounted: AppPage[] = [];
+afterEach(async () => { for (const pg of mounted.splice(0)) { await pg.unmount(); pg.restore(); } });
+const until = async (test: () => unknown) => { for (let i = 0; i < 120 && !test(); i++) await settle(3); };
+const VIEW = { servers: [{ id: "wiki", type: "stdio", display_name: "Wiki", command: "npx", args: ["wiki-mcp@1.2.3"], secret_env: ["WIKI_TOKEN"],
+  secrets: [{ name: "WIKI_TOKEN", saved: true }], tools: { names: ["search", "read"], recorded_at: "2026-12-08T00:00:00Z", echoed_secret: false },
+  tools_changed: false, fleet_default: false, agents: ["alpha"], loopback_http: false }],
+  agents: [{ name: "alpha", servers: ["wiki"], in_hub_answers: false }, { name: "beta", servers: [], in_hub_answers: false }] };
+
+async function fixture(language: string, respond: (path: string, options: any) => { status?: number; body: unknown } | undefined = () => undefined) {
+  const pg = page({ url: "http://127.0.0.1:19280/settings/connectors", storage: { agend_tour_done: "1" } }); mounted.push(pg);
+  const calls: Array<{ path: string; options: any }> = [];
+  (globalThis as any).fetch = async (path: string, options: any = {}) => {
+    calls.push({ path, options });
+    const r = respond(path, options) ?? { body: path === "/api/settings/connectors" ? VIEW : { ok: true } };
+    return { ok: (r.status ?? 200) < 300, status: r.status ?? 200, headers: { get: () => "application/json" }, json: async () => r.body };
+  };
+  await import("/ui/js/settings-strings.js");
+  const i18n = await import("/assets/app-i18n.js"); i18n.setLang(language, { store: false });
+  const module = await import("/ui/js/settings-agend-connectors.js");
+  await pg.mount(h(module.AgendConnectorsSection, {})); await until(() => pg.root.querySelector(".agend-connector"));
+  return { pg, calls };
+}
+const button = (pg: AppPage, text: string) => Array.from(pg.root.querySelectorAll("button")).find((b: any) => b.textContent.trim() === text) as any;
+
+describe("Settings → AgEnD connectors", () => {
+  it.each(["en", "zh-TW"])("says each one is an MCP server and shows the command with the pin hint, keys by name only (%s)", async (language) => {
+    const { pg } = await fixture(language);
+    const text = pg.root.textContent;
+    expect(text).toContain(language === "en" ? "Each connector is an MCP server." : "每個連接器都是一個 MCP 伺服器。");
+    expect(text).toContain("npx wiki-mcp@1.2.3");
+    expect(text).toContain(language === "en" ? "Pin a version in the command" : "建議在指令中固定版本");
+    expect(text).toContain(language === "en" ? "Tools found: 2." : "找到的工具：2 個。");
+    expect(text).not.toContain("agendConnectors.");
+    if (language === "zh-TW") { expect(text).not.toContain("您"); expect(text).not.toContain("；"); }
+  });
+
+  it("hands a typed key over once and names it by its id in the change", async () => {
+    const { pg, calls } = await fixture("en", (path) => path === "/api/settings/connectors/stage" ? { body: { ok: true, staged_id: "cs_abc", expires_at: 1 } } : undefined);
+    fire(button(pg, "Change"), "click"); await until(() => pg.root.querySelector("input[type=password]"));
+    const key = pg.root.querySelector("input[type=password]") as any;
+    expect(key.value).toBe("");
+    expect(key.getAttribute("placeholder")).toBe("Saved · Replace");
+    key.value = SECRET; fire(key, "input"); await settle();
+    fire(pg.root.querySelector("form")!, "submit");
+    await until(() => calls.some(c => c.options.method === "PUT"));
+    const stage = calls.find(c => c.path === "/api/settings/connectors/stage")!;
+    expect(JSON.parse(stage.options.body)).toEqual({ value: SECRET });
+    const put = calls.find(c => c.options.method === "PUT")!;
+    expect(put.path).toBe("/api/settings/connectors/servers/wiki");
+    expect(put.options.body).not.toContain(SECRET);
+    expect(JSON.parse(put.options.body)).toMatchObject({ server: { type: "stdio", command: "npx", args: ["wiki-mcp@1.2.3"], secret_env: ["WIKI_TOKEN"] }, secrets: { WIKI_TOKEN: "cs_abc" } });
+    expect((pg.root.querySelector("input[type=password]") as any)?.value ?? "").not.toBe(SECRET);
+  });
+
+  it("an import shows positions, and a value only once it is marked Plain", async () => {
+    const { pg, calls } = await fixture("en", (path) => {
+      if (path === "/api/settings/connectors/import") return { body: { servers: [{ key: "claude:user:wiki", source: "claude", scope: "user", name: "wiki", kind: "stdio", suggested_id: "wiki2" }] } };
+      if (path === "/api/settings/connectors/import/preview") return { body: { ok: true, import_id: "cs_imp", source: "claude", kind: "stdio", command: "npx", suggested_id: "wiki2", names_path: false,
+        positions: [{ key: "arg:1", where: "arg", name: "1" }, { key: "env:WIKI_TOKEN", where: "env", name: "WIKI_TOKEN" }] } };
+      if (path === "/api/settings/connectors/import/reveal") return { body: { ok: true, value: "wiki-mcp@1.2.3" } };
+      if (path.startsWith("/api/settings/connectors/servers/")) return { status: 409, body: { ok: false, error: "import_arg_opaque", problems: ["arg:1"] } };
+      return undefined;
+    });
+    fire(button(pg, "Bring in from an AI tool's settings"), "click"); await until(() => button(pg, "Bring in"));
+    expect(pg.root.textContent).toContain("Claude Code");
+    fire(button(pg, "Bring in"), "click"); await until(() => pg.root.textContent.includes("argument 1"));
+    expect(pg.root.textContent).toContain("environment variable WIKI_TOKEN");
+    const importCard = () => (pg.root.querySelector(".agend-connector-import") as any).textContent as string;
+    expect(importCard()).not.toContain("wiki-mcp@1.2.3");
+    fire(button(pg, "Bring in"), "click");
+    await until(() => pg.root.textContent.includes("command line"));
+    expect(pg.root.textContent).toContain("This server takes a value in its command line. Mark it Plain if it is not secret");
+    const plain = pg.root.querySelector(".agend-connector-positions input[type=checkbox]") as any;
+    plain.checked = true; fire(plain, "change"); await until(() => importCard().includes("wiki-mcp@1.2.3"));
+    expect(importCard()).toContain("wiki-mcp@1.2.3");
+    expect(calls.find(c => c.path === "/api/settings/connectors/import/reveal")!.options.body).toBe(JSON.stringify({ import_id: "cs_imp", position: "arg:1" }));
+  });
+
+  it("a server that changed its tools offers a review, and the accepted hash is what is sent", async () => {
+    const changed = { ok: true, tools: [], recorded: false, changed: { hash: "a".repeat(64), added: ["delete_page"], removed: [], altered: [] } };
+    const { pg, calls } = await fixture("en", (path) => path.endsWith("/test") ? { body: changed } : undefined);
+    fire(button(pg, "Test and read its tools"), "click"); await until(() => pg.root.textContent.includes("Added: delete_page"));
+    expect(pg.root.textContent).toContain("Its tools changed");
+    fire(button(pg, "Accept the new tools"), "click"); await until(() => calls.some(c => c.path.endsWith("/review")));
+    expect(JSON.parse(calls.find(c => c.path.endsWith("/review"))!.options.body)).toEqual({ hash: "a".repeat(64) });
+  });
+});
+
+describe("the Tools & modes row", () => {
+  it("lists the agent's connectors (its own, else the Fleet default's), links to the tab, and holds the C7 setting", async () => {
+    const pg = page({ url: "http://127.0.0.1:19280/settings/agents", storage: { agend_tour_done: "1" } }); mounted.push(pg);
+    const i18n = await import("/assets/app-i18n.js"); i18n.setLang("en", { store: false });
+    const row = await import("/ui/js/agent-connectors-row.js");
+    const fleet = { defaults: { mcp_servers: ["wiki"] }, mcp_servers: { wiki: { type: "stdio", display_name: "Wiki", command: "x" }, jira: { type: "stdio", command: "y" } } };
+    expect(row.agentConnectorIds(fleet, {})).toEqual(["wiki"]);
+    expect(row.agentConnectorIds(fleet, { mcp_servers: ["jira", "gone"] })).toEqual(["jira"]);
+    const sets: unknown[] = [];
+    await pg.mount(h(row.AgentConnectorsRow, { fleet, inst: {}, f: { mcp_servers_in_hub_answers: false }, set: () => (v: unknown) => sets.push(v) }));
+    expect(pg.root.textContent).toContain("AgEnD connectors");
+    expect(pg.root.textContent).toContain("Wiki");
+    expect((pg.root.querySelector("a") as any).getAttribute("href")).toBe("/settings/connectors");
+    expect(pg.root.querySelector("[data-slot=only-agend-connectors]")).not.toBeNull();
+    const box = pg.root.querySelector("input[type=checkbox]") as any;
+    box.checked = true; fire(box, "change"); await settle();
+    expect(sets).toEqual([true]);
+    expect(row.ONLY_HINT()).toContain("not even one tied to its working folder");
+  });
+});

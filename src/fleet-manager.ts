@@ -680,6 +680,8 @@ import { ratesFor } from "./cache-prices.js";
 import { ownTranscript } from "./log-transcript-paths.js";
 import { ConnectorCallError, ConnectorGateway } from "./connector-gateway.js";
 import { connectorServersFor, type ConnectorServerConfig } from "./connector-registry.js";
+import { ConnectorSettings } from "./connector-settings.js";
+import { findImportableConnectors } from "./connector-import.js";
 import { CONNECTOR_CALL_TOOL, CONNECTOR_HUB_REFUSAL } from "./connector-tools.js";
 
 /** Classic rooms receive role-eligible skills; restricted rooms omit appearance mutations. */
@@ -6448,6 +6450,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         const control = this.hubBrowserCertificate();
         if (!control) throw Error("unavailable");
         return control.preview(input, binding);
+      },
+      connectorChange: (method, path, body, binding) => {
+        const connectors = this.connectors();
+        if (!connectors) throw Object.assign(new Error("connectors_unavailable"), { status: 503, code: "connectors_unavailable" });
+        return connectors.plan(method, path, body, binding);
       },
       hubExposure: (input: unknown) => {
         const api = this.hubMemberExposureApi;
@@ -19402,6 +19409,31 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   /** S-339: the gateway to the administrator's MCP servers (connector-gateway.ts), made at the first call. */
   private connectorGateway: ConnectorGateway | null = null;
+  private connectorGatewayNow(): ConnectorGateway {
+    return this.connectorGateway ??= new ConnectorGateway({
+      dataDir: this.dataDir,
+      selection: (instance) => {
+        const servers = this.fleetConfig?.mcp_servers ?? Object.create(null) as Record<string, ConnectorServerConfig>;
+        return { servers, ids: this.fleetConfig ? connectorServersFor(this.fleetConfig, instance) : [] };
+      },
+      logger: this.logger,
+    });
+  }
+  private connectorSettings: ConnectorSettings | null = null;
+  /** S-340: Settings → AgEnD connectors (settings-api.ts reads it from this context). */
+  connectors(): ConnectorSettings | null {
+    if (!this.fleetConfig) return null;
+    return this.connectorSettings ??= new ConnectorSettings({
+      dataDir: this.dataDir,
+      config: () => this.fleetConfig,
+      raw: () => this.getRawFleetConfig(),
+      toolsChanged: id => this.connectorGateway?.toolsChanged(id) === true,
+      imports: () => findImportableConnectors({
+        home: homedir(), env: process.env, instancesRoot: join(this.dataDir, "instances"),
+        workspaces: Object.values(this.fleetConfig?.instances ?? {}).map(inst => inst.working_directory).filter((dir): dir is string => typeof dir === "string" && !!dir),
+      }),
+    });
+  }
   /**
    * S-339, C7: while the agent answers a Hub question (as its daemon says, or within that question's contact window)
    * its MCP servers are off unless its owner allowed them. The daemon refuses the same on its side.
@@ -19417,16 +19449,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private async connectorCall(instanceName: string, args: Record<string, unknown>, respond: (result: unknown, error?: string) => void): Promise<void> {
     const listed = typeof args.tool === "string" ? args.tool : "";
     const input = args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments) ? args.arguments as Record<string, unknown> : {};
-    this.connectorGateway ??= new ConnectorGateway({
-      dataDir: this.dataDir,
-      selection: (instance) => {
-        const servers = this.fleetConfig?.mcp_servers ?? Object.create(null) as Record<string, ConnectorServerConfig>;
-        return { servers, ids: this.fleetConfig ? connectorServersFor(this.fleetConfig, instance) : [] };
-      },
-      logger: this.logger,
-    });
     try {
-      const result = await this.connectorGateway.call(instanceName, listed, input);
+      const result = await this.connectorGatewayNow().call(instanceName, listed, input);
       this.eventLog?.logActivity("tool_call", instanceName, `MCP server tool ${listed.slice(0, 128)}${result.isError ? " (error)" : ""}`);
       respond(result);
     } catch (err) {

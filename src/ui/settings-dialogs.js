@@ -19,6 +19,7 @@ import { goToTarget } from "./settings-registry.js";
 import { sectionPath } from "/assets/app-route.js";
 import { backendLabel } from "/assets/instance-nav.js";
 import {AgentRuntimeSettings} from "./agent-runtime-settings.js";
+import { AgentConnectorsRow } from "./agent-connectors-row.js";
 import "./settings-strings.js";
 import "./settings-default-model-strings.js";   // its words, wherever a picker of this file is used (#2072: Fleet's create dialog too)
 import "./settings-shared-strings.js";
@@ -494,7 +495,7 @@ export function AgentFields({ m, cat, onDelete, idPrefix = "" }) {
         <${Override} inherit=${f.inherit.lightweight} onInherit=${setInherit("lightweight")} inherited=${inh("lightweight", defaults.lightweight ?? false, null)}>
           <label class="check"><input aria-label=${tn("lightweight")} type="checkbox" disabled=${f.inherit.lightweight} checked=${shown("lightweight", f.lightweight, defaults.lightweight ?? false)}
             onChange=${(e) => set("lightweight")(e.target.checked)} /><span>${pt("checkEnable")}</span></label></${Override}></div>
-    </div></${Card}></div>`;
+    </div>${windows ? null : html`<${AgentConnectorsRow} fleet=${ctx.fleet} inst=${inst} f=${f} set=${set} idPrefix=${idPrefix} />`}</${Card}></div>`;
   if (cat === "channel") {
     const channel = f.channel_id || ids[0] || null;
     return html`<div class="ap-grid">

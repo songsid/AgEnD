@@ -60,6 +60,8 @@ const FAMILIES: ReadonlyArray<{ why: string; files: Readonly<Record<string, numb
     "src/signin-keepalive.ts": 1, "src/ui/accounts-keepalive.js": 1,
   } },
   { why: "web-api.ts: the backend names in a request schema, and which CLIs have a workspace follow", files: { "src/web-api.ts": 4 } },
+  // S-340: bringing MCP servers in from the config files of the CLIs whose format AgEnD reads (design §4.1), not which CLIs run.
+  { why: "AgEnD connectors import: the CLI config files whose MCP server format the importer reads, and their names on the page", files: { "src/connector-import.ts": 2, "src/ui/settings-agend-connectors.js": 1 } },
 ];
 const ALLOWED: Record<string, number> = Object.assign({}, ...FAMILIES.map(f => f.files));
 

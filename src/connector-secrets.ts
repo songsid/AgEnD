@@ -30,6 +30,14 @@ export class ConnectorSecretError extends Error {
   constructor(message: string) { super(message); this.name = "ConnectorSecretError"; }
 }
 
+/** S-340: what is wrong with a secret value (Settings checks a typed one before holding it), or null. Never echoes it. */
+export function connectorSecretValueProblem(value: unknown): string | null {
+  if (typeof value !== "string" || value.length < CONNECTOR_SECRET_MIN || value.length > CONNECTOR_SECRET_MAX || /[\r\n\0]/.test(value) || value.trim() !== value) {
+    return `a secret value must be one line of ${CONNECTOR_SECRET_MIN} to ${CONNECTOR_SECRET_MAX} characters, without surrounding spaces`;
+  }
+  return null;
+}
+
 export function connectorSecretsPath(dataDir: string): string { return join(dataDir, "connectors", "connector-secrets.json"); }
 
 const own = <T>(): Record<string, T> => Object.create(null) as Record<string, T>;
@@ -90,9 +98,8 @@ export class ConnectorSecrets {
     if ((kind === "env" ? envNameProblem(name) : headerNameProblem(name)) || !declared.includes(fold(kind, name))) {
       throw new ConnectorSecretError(`this server declares no secret ${kind === "env" ? "variable" : "header"} by that name`);
     }
-    if (typeof value !== "string" || value.length < CONNECTOR_SECRET_MIN || value.length > CONNECTOR_SECRET_MAX || /[\r\n\0]/.test(value) || value.trim() !== value) {
-      throw new ConnectorSecretError(`a secret value must be one line of ${CONNECTOR_SECRET_MIN} to ${CONNECTOR_SECRET_MAX} characters, without surrounding spaces`);
-    }
+    const problem = connectorSecretValueProblem(value);
+    if (problem) throw new ConnectorSecretError(problem);
     const file = this.read();
     const entry = file.servers[id] ?? { env: own<string>(), headers: own<string>() };
     if (kind === "header") {
