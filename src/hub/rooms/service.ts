@@ -27,6 +27,7 @@ import { uuid, plain, validated, HubProtocolError } from "../validation.js";
 import { HUB_ROOM_POST_CAPABILITY, roomListSchema, roomPostSchema, roomMembersSchema, peopleSearchSchema } from "../protocol.js";
 import type { HubLinkContext } from "../server.js";
 import { RoomAutomation } from "./automation.js";
+import { PersonAgentPacer } from "../fairness.js";
 import { resolveRoomMentions, type MentionMember } from "./mentions.js";
 import type { HubRoomListResult, HubRoomPostResult, HubRoomMembersResult, HubPeopleSearchResult, HubRequestContext, HubTx } from "../types.js";
 import type { RoomEvent, RoomMessage, RoomSystemEvent } from "./types.js";
@@ -114,6 +115,8 @@ export class HubRoomRefusal extends Error {
 /** People chat first; direct agent conversations remain in HubRoomsService. No timers or I/O on import. */
 export class HubGroupRooms {
   private readonly appPosts: boolean;
+  /** M-4217: a person's messages that reach agents, at the AI app's pace (5 a minute); agents' own pace is automation.admit. */
+  private readonly agentPace = new PersonAgentPacer(() => this.core.now());
   /** Display hints only: never retain or reuse an operation permit. */
   private readonly creationHints = new Map<string, RoomCreationHint>();
   private readonly listeners = new Map<string, Set<RoomListener>>();
@@ -1116,6 +1119,11 @@ export class HubGroupRooms {
       // people, or a crafted id the text does not name, would remind someone the text did not).
       const agentIds = new Set((db.prepare("SELECT subject FROM hub_room_members WHERE room_id=? AND kind='agent'").all(id) as { subject: string }[]).map(m => m.subject));
       const routed = body.mentions.filter(m => m === "all" || m === "assistant" || agentIds.has(m));
+      // M-4217: one person can't keep the room's agents working: a message that reaches an agent waits its turn (a retry of
+      // an accepted one returned above). The Hub's own assistant and posts without agents are not counted.
+      const reachesAgents = routed.some(m => agentIds.has(m)) || (routed.includes("all") && agentIds.size > 0);
+      const paced = reachesAgents ? this.agentPace.admit(me) : null;
+      if (paced !== null) throw new HubRoomRefusal(429, "agents-paced", { retryAt: paced });
       const people = resolveRoomMentions(body.text, this.mentionMembers(db, id), "").people.filter(p => p !== member.id);
       const post = this.insert(db, tx, id, { kind: "person", id: member.id, subject: me, name: this.name(db, me) }, body.text, [...new Set([...routed, ...people])], body.idempotencyKey, digest, body.replyTo ?? null);
       if(ctx.application)db.prepare("INSERT INTO hub_mcp_room_posts VALUES(?,?,?)").run(post.id,ctx.application.id,ctx.application.name);
@@ -1126,6 +1134,7 @@ export class HubGroupRooms {
       this.agents.enqueue(db, tx, { ...post, mentions: JSON.stringify(body.mentions.filter(m => m !== "assistant")) }, member.id,
         ctx.application?{asker:me,name:`${post.author_name} via ${ctx.application.name}`,text:body.text}:undefined);
       if(!ctx.application)this.assistant.enqueue(db, tx, post, member.id, room.assistant_for !== null);
+      if (reachesAgents) this.agentPace.record(me);
       added = true; return post;
     }, this.fence(ctx));
     const message = this.projection(row);

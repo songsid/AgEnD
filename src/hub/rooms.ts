@@ -35,6 +35,7 @@ import { LEASE_MS, POSITIVE, QUESTION_LIFETIME_MS, TERMINAL, messageFacts, readM
 import { personFromString, type HubCore, type HubOperationPermit } from "./http/core.js";
 import { RoomReadPacer, ROOM_READ_BURST } from "./room-read-pacer.js";
 import { HubSharingPaused } from "./sharing.js";
+import { HubOpenQuestionsLimit, OPEN_QUESTIONS_PER_AGENT } from "./fairness.js";
 import type { PersonalQuestionAdapter } from "./personal/types.js";
 
 /** The normal client poll interval; the shared session allowance replenishes over this interval. */
@@ -414,14 +415,14 @@ export class HubRoomsService {
     const permit = await this.core.exposureGrant(room.exposure_id, room.grant_id, asker, this.core.groupContext(ctx));
     const out = this.core.atomic((db, tx) => this.insertQuestion(db, tx, {
       roomId, asker, idempotencyKey, text, requestId: ctx.requestId, actor: { kind: "person", person: asker }, grantProof: permit.grant,
-    }, fileIds,ctx.application), permit);
+    }, fileIds,ctx.application,true), permit);
     if (out.fleet) void this.flush(out.fleet);
     this.core.deps.personal?.wake();
     return out.receipt;
   }
 
   /** One queue/receipt/audit path for typed asks, button clicks and authorized automatic poll results. */
-  private insertQuestion(db: Database.Database, tx: HubTx, input: HubButtonQuestion, fileIds: readonly string[] = [],application?:{readonly id:string;readonly name:string}): { receipt: HubReceipt; fleet: string | null } {
+  private insertQuestion(db: Database.Database, tx: HubTx, input: HubButtonQuestion, fileIds: readonly string[] = [],application?:{readonly id:string;readonly name:string},typed=false): { receipt: HubReceipt; fleet: string | null } {
     const { roomId, asker, idempotencyKey, text } = input, now = this.core.now(), me = personKeyString(asker), store = this.core.deps.attachments;
     // M-4144: words, or files (a typed ask with an image alone); a button click or a poll result never comes without words.
     if ((!text.trim() && !fileIds.length) || Buffer.byteLength(text, "utf8") > HUB_LIMITS.question || !scalarString(text) || !/^[a-f0-9-]{36}$/.test(idempotencyKey)) throw new HubProtocolError("invalid");
@@ -434,6 +435,11 @@ export class HubRoomsService {
       if (dup.content_digest !== messageContentDigest("question", text, { attachments: bound }) || bound.map(f => f.id).join() !== fileIds.join()) throw new HubProtocolError("conflict");
       return { receipt: receiptOf(dup), fleet: null };
     }
+    // M-4217: a typed question (the page's or an AI app's) waits behind the person's own open ones: at most 3 per shared
+    // agent. A button click or a poll result answers the agent's own question, so it is never held. A retry of an
+    // accepted question returned above, so it is never refused here.
+    if (typed && (db.prepare(`SELECT COUNT(*) AS n FROM hub_messages WHERE exposure_id=? AND asker=? AND answer_id IS NULL
+      AND stage IN ('queued','delivered','consumed') AND expires_at>?`).get(exposure.id, me, now) as { n: number }).n >= OPEN_QUESTIONS_PER_AGENT) throw new HubOpenQuestionsLimit();
     const files = fileIds.length ? (this.requireFiles(exposure.fleetId), store!.pending(db, roomId, me, fileIds)) : [];
     const digest = messageContentDigest("question", text, { attachments: files });
     const sequence = nextDirectSequence(db,roomId);

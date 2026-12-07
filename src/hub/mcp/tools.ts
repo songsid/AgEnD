@@ -6,7 +6,7 @@ import type Database from "better-sqlite3";
 import { personKeyString } from "../identity.js";
 import type { HubCore } from "../http/core.js";
 import type { HubCatalogService } from "../catalog.js";
-import type { HubGroupRooms } from "../rooms/service.js";
+import { HubRoomRefusal, type HubGroupRooms } from "../rooms/service.js";
 import type { HubRoomsService } from "../rooms.js";
 import type { HubRequestContext } from "../types.js";
 import type { PersonKey } from "../types.js";
@@ -93,7 +93,13 @@ export class HubMcpTools {
       const operationId=(body.operationId as string|undefined)??randomUUID();
       try{this.reserve(p,ctx,personKey,"post",operationId,post,room.id);}
       catch(error){if(error instanceof HubMcpLimitError)await this.services.groups.appRateLimited(ctx,room.id).catch(()=>{});throw error;}
-      const message=await this.services.groups.post(ctx,room.id,{text:post.text,mentions:post.mentions,replyTo:post.replyTo,idempotencyKey:operationKey(p.appId,operationId)});
+      let message:Awaited<ReturnType<HubGroupRooms["post"]>>;
+      try{message=await this.services.groups.post(ctx,room.id,{text:post.text,mentions:post.mentions,replyTo:post.replyTo,idempotencyKey:operationKey(p.appId,operationId)});}
+      catch(error){
+        // M-4217: the person's agent pace (shared with their own posts on the page) says why, as the app's own limit does.
+        if(error instanceof HubRoomRefusal&&error.code==="agents-paced")return {ok:false,code:"agents-paced",retryAt:error.details.retryAt,message:"Not posted: messages to agents are limited to 5 a minute for each person. Wait and try again."};
+        throw error;
+      }
       this.core.atomic(db=>db.prepare("UPDATE hub_mcp_calls SET message_id=? WHERE app_id=? AND operation_id=?").run(message.id,p.appId,operationId));
       return {ok:true,operationId,messageId:message.id,roomId:room.id,at:message.at};
     }

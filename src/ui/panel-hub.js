@@ -234,7 +234,12 @@ function useSession() {
 const when = (ms) => dateTimeText(ms, { dateStyle: "medium", timeStyle: "short" });
 // M-2988: words added after a release; a tab holding the older hub-strings dictionary falls back to the older sentence.
 const newer = (key, args, older) => { const s = hw(key, ...args); return s === `hub.${key}` ? older() : s; };
-const errText = (r) => hw(r.code === "conflict" || r.code === "stale" ? "errConflictHub" : r.code === "not-found" ? "errNotFound"
+// M-4217: the 4th open question to one shared agent (the Hub holds it; nothing was sent).
+register("hubAskFairness", {
+  en: { openQuestions: "Not sent: you already have {0} questions waiting for this agent. You can ask again once one is answered." },
+  "zh-TW": { openQuestions: "沒有送出：你已經有 {0} 個問題在等這個 Agent 回答。其中一個回答後就可以再問。" },
+});
+export const errText = (r) => r.code === "open-questions" ? t("hubAskFairness.openQuestions", String(Number(r.limit) || 3)) : hw(r.code === "conflict" || r.code === "stale" ? "errConflictHub" : r.code === "not-found" ? "errNotFound"
   : r.code === "backpressure" ? "errBusyHub" : r.code === "revoked" || r.code === "denied" ? "errDenied" : r.code === "unreachable" ? "errUnreachableHub" : "errFailed");
 
 /** The entry mounts no workspace chrome until the shared session read settles. */

@@ -137,6 +137,20 @@ it("retains actual person attribution when an app mentions a room agent",async()
   const frame=rig!.sent.find(s=>s.frame.type==="room.ask")!.frame;
   expect(frame.payload).toMatchObject({asker:{name:"Example Person via Example AI"},text:"Status?",exposureId:e.id});
 });
+it("M-4217: the 4th open question to one agent says why and sends nothing; no retry time (an answer frees it)",async()=>{
+  const w=await world(),{e}=await w.exposure(),a=await w.app();
+  for(let i=0;i<3;i++)expect(await a.call("hub_ask",{agent:e.id,text:`Question ${i}`})).toMatchObject({ok:true});
+  const over=await a.call("hub_ask",{agent:e.id,text:"Question 3"});
+  expect(over).toMatchObject({ok:false,code:"backpressure",message:"Not asked: you already have 3 questions waiting for this agent. Ask again when one is answered."});
+  expect(over).not.toHaveProperty("retryAt");expect(over.next).toMatch(/Nothing was sent/);
+  expect(rig!.db.prepare("SELECT COUNT(*) AS n FROM hub_messages WHERE exposure_id=?").get(e.id)).toEqual({n:3});
+});
+it("M-4217: an app's post to agents shares the person's agent pace with their own page posts",async()=>{
+  const w=await world(),{e}=await w.exposure(),a=await w.app();
+  for(let i=0;i<5;i++)expect((await rig!.call(w.browser,"POST",`/hub/v1/rooms/${w.roomId}/messages`,{text:`@Project helper ${i}`,mentions:[e.id],idempotencyKey:randomUUID()})).status).toBe(200);
+  expect(await a.call("hub_room_post",{room:w.roomId,text:"Status?",mentions:[e.id]})).toMatchObject({ok:false,code:"agents-paced",retryAt:expect.any(Number),message:expect.stringContaining("5 a minute")});
+  expect(await a.call("hub_room_post",{room:w.roomId,text:"No agents here"})).toMatchObject({ok:true});
+});
 it("uses only current grants for direct asks and keeps ask-result IDs private to the app",async()=>{
   const w=await world(),{e,grant}=await w.exposure(),a=await w.app(),b=await w.app();
   expect(await a.call("hub_agent_list")).toMatchObject({data:{agents:[{id:e.id}]}});
@@ -234,8 +248,10 @@ it("caps new direct asks at thirty an hour without charging an exact duplicate",
   const w=await world(),{e}=await w.exposure(),a=await w.app(),operationId=randomUUID();
   const first={agent:e.id,text:"Question 0",operationId};expect(await a.call("hub_ask",first)).toMatchObject({ok:true});
   expect(await a.call("hub_ask",first)).toMatchObject({ok:true});
-  for(let i=1;i<30;i++)expect(await a.call("hub_ask",{agent:e.id,text:`Question ${i}`})).toMatchObject({ok:true});
-  expect(await a.call("hub_ask",{agent:e.id,text:"Over limit"})).toMatchObject({ok:false,code:"backpressure",message:"Not asked: 30 questions an hour is the limit."});
+  // M-4217: earlier questions are settled as they go, so the 3-open cap per agent never stands in for the hourly one.
+  const settle=()=>rig!.db.prepare("UPDATE hub_messages SET stage='cancelled'").run();
+  for(let i=1;i<30;i++){settle();expect(await a.call("hub_ask",{agent:e.id,text:`Question ${i}`})).toMatchObject({ok:true});}
+  settle();expect(await a.call("hub_ask",{agent:e.id,text:"Over limit"})).toMatchObject({ok:false,code:"backpressure",message:"Not asked: 30 questions an hour is the limit."});
   expect(rig!.db.prepare("SELECT COUNT(*) AS n FROM hub_messages").get()).toEqual({n:30});
 });
 it("returns the actual leased answer to this app without another browser question's text",async()=>{

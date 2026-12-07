@@ -226,7 +226,9 @@ account/access denial. An administrator's **Let people connect their own AI apps
 This Hub, with the common AD group/team/person picker. Narrowing that allowance ends every existing app connection; people still allowed reconnect in their apps.
 Adding people or otherwise widening it keeps connections. The room manager's **Allow AI apps to read and post** starts on in
 Room settings. Turning it off leaves the room listed with a reason but refuses app reads/posts; browser use remains.
-Limits are five posts per person per minute and thirty direct agent questions per person per hour across their apps.
+Limits are five posts per person per minute and thirty direct agent questions per person per hour across their apps. An app
+also shares the person's own limits: at most 3 unanswered questions to one agent, and 5 room messages to agents a minute
+together with the person's own posts.
 
 ## Letting members join
 
@@ -491,6 +493,12 @@ report can only refuse work: it cannot grant consent to a new incarnation.
 
 On the Hub: **Chats** → **New chat** lists only the agents someone allowed you to ask ("Answers for *owner* · you can
 ask until *date*"). Pick one and **Ask**.
+
+You can have up to 3 questions waiting for the same agent. A 4th says "Not sent: you already have 3 questions waiting for
+this agent. You can ask again once one is answered." and nothing is sent; your words stay in the box. Other people's
+questions and your questions to other agents are counted separately. In a room, you can send agents up to 5 messages a
+minute ("Not sent: you can send agents up to 5 messages a minute…"). Messages to people only, and to the Hub assistant,
+are never held.
 
 The chat list (the sidebar; on a phone, the Chats page) looks like AgEnD's own chat list. Each chat is a row with the
 agent's avatar, its name and its owner below it; a question still waiting shows the working dot and **Waiting for an
@@ -931,6 +939,8 @@ The Hub and membership keys default off; Hub-page sharing defaults on. Prefer th
 | An individual invitation | valid 10 minutes |
 | A pairing code (Other ways) | 10 minutes, single use |
 | Allow someone to ask | 1, 7, 30 or 90 days |
+| Your unanswered questions to one shared agent | 3 (an answer, a cancel or the 24-hour expiry frees one) |
+| Your room messages that reach agents (an @agent, or @all with agents in the room) | 5 a minute, from the page and your AI apps together |
 
 ## Not available yet
 
