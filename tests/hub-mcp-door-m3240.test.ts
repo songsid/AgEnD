@@ -144,6 +144,16 @@ it("M-4217: the 4th open question to one agent says why and sends nothing; no re
   expect(over).toMatchObject({ok:false,code:"backpressure",message:"Not asked: you already have 3 questions waiting for this agent. Ask again when one is answered."});
   expect(over).not.toHaveProperty("retryAt");expect(over.next).toMatch(/Nothing was sent/);
   expect(rig!.db.prepare("SELECT COUNT(*) AS n FROM hub_messages WHERE exposure_id=?").get(e.id)).toEqual({n:3});
+  // Prism #4909: a known refusal is no reservation: polling it says not-found (never still-working), the hour's budget is not
+  // spent, and the identical operation goes once a slot frees.
+  const operationId=randomUUID(),refused=await a.call("hub_ask",{agent:e.id,text:"Later",operationId});
+  expect(refused).toMatchObject({ok:false,code:"backpressure"});
+  expect(await a.call("hub_ask_result",{id:operationId})).toMatchObject({ok:false,code:"not-found"});
+  expect((rig!.db.prepare("SELECT SUM(used) AS n FROM hub_mcp_budgets WHERE kind='ask'").get() as {n:number}).n).toBe(3);
+  rig!.db.prepare("UPDATE hub_messages SET stage='cancelled' WHERE id=(SELECT id FROM hub_messages WHERE exposure_id=? ORDER BY created_at LIMIT 1)").run(e.id);
+  expect(await a.call("hub_ask",{agent:e.id,text:"Later",operationId})).toMatchObject({ok:true,status:"still-working"});
+  expect(await a.call("hub_ask",{agent:e.id,text:"Later",operationId})).toMatchObject({ok:true});        // an exact resend of the accepted one
+  expect(rig!.db.prepare("SELECT COUNT(*) AS n FROM hub_messages WHERE exposure_id=?").get(e.id)).toEqual({n:4});
 });
 it("M-4217: an app's post to agents shares the person's agent pace with their own page posts",async()=>{
   const w=await world(),{e}=await w.exposure(),a=await w.app();

@@ -74,6 +74,19 @@ describe("M-4217: at most 3 open questions per person per shared agent", () => {
     expect((await me.ask("After cancel")).status).toBe(200);
   });
 
+  it("Prism #4909: the count reads the person's rooms with the agent, then their messages, by index (no scan of all history)", async () => {
+    const w = await world(), me = await w.open("reader", w.a.id);
+    const original = r!.db.prepare.bind(r!.db), seen: string[] = [];
+    const prepare = vi.spyOn(r!.db, "prepare").mockImplementation(((sql: string) => { seen.push(sql); return original(sql); }) as never);
+    try { expect((await me.ask("Question")).status).toBe(200); } finally { prepare.mockRestore(); }
+    const sql = seen.find(q => q.includes("JOIN hub_messages m ON m.room_id=r.id"));
+    expect(sql).toBeDefined();
+    const plan = (r!.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all("p", "e", 0) as { detail: string }[]).map(x => x.detail);
+    expect(plan.some(d => /^SEARCH r USING/.test(d))).toBe(true);
+    expect(plan.some(d => /^SEARCH m USING/.test(d))).toBe(true);
+    expect(plan.some(d => /^SCAN (m|hub_messages)\b/.test(d))).toBe(false);
+  });
+
   it("counts per person and per agent: another person, or my question to another agent, still goes", async () => {
     const w = await world(), me = await w.open("reader", w.a.id);
     for (let i = 0; i < 3; i++) expect((await me.ask(`Question ${i}`)).status).toBe(200);
@@ -123,6 +136,23 @@ describe("M-4217: a person's messages to room agents go at 5 a minute", () => {
     expect((await w.post({ text: "@Notes later", mentions: [w.a.id] })).status).toBe(200);
   });
 
+  it("Prism #4909: a post whose commit fails spends no pace slot", async () => {
+    const w = await world();
+    const uow = r!.httpDeps.uow as { atomic: <T>(work: (tx: unknown) => T) => T };
+    const real = uow.atomic.bind(uow); let failPost = true;
+    const spy = vi.spyOn(uow, "atomic").mockImplementation(<T>(work: (tx: unknown) => T): T => real((tx: unknown) => {
+      const count = () => (r!.db.prepare("SELECT COUNT(*) AS n FROM hub_room_posts WHERE author_kind='person'").get() as { n: number }).n;
+      const before = count(), out = work(tx);
+      if (failPost && count() > before) { failPost = false; throw new Error("commit failed"); }
+      return out;
+    }));
+    try {
+      expect((await w.post({ text: "@Notes lost", mentions: [w.a.id] })).status).toBe(500);
+      for (let i = 0; i < 5; i++) expect((await w.post({ text: `@Notes ${i}`, mentions: [w.a.id] })).status).toBe(200);
+      expect((await w.post({ text: "@Notes over", mentions: [w.a.id] })).status).toBe(429);
+    } finally { spy.mockRestore(); }
+  });
+
   it("agents' own posts keep their own pace (5 per agent a minute), not the person's", async () => {
     const w = await world();
     for (let i = 0; i < 5; i++) expect((await w.post({ text: `@Notes ${i}`, mentions: [w.a.id] })).status).toBe(200);
@@ -140,6 +170,15 @@ describe("M-4217: PersonAgentPacer", () => {
     expect(pace.admit("q")).toBeNull();
     t = 1_000_000 + 60_001;
     expect(pace.admit("p")).toBeNull();
+  });
+  it("Prism #4909: people whose last message is out of the window are forgotten, at most once a window", () => {
+    let t = 1_000_000; const pace = new PersonAgentPacer(() => t);
+    for (const who of ["a", "b", "c"]) { pace.admit(who); pace.record(who); }
+    expect(pace.size).toBe(3);
+    t += 30_000; pace.admit("d"); pace.record("d");
+    expect(pace.size).toBe(4);                                                               // nobody is out of the window yet
+    t += 31_000; pace.admit("d");
+    expect(pace.size).toBe(1);                                                               // a, b and c went in the sweep; d stays
   });
 });
 

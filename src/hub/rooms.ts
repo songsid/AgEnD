@@ -438,8 +438,11 @@ export class HubRoomsService {
     // M-4217: a typed question (the page's or an AI app's) waits behind the person's own open ones: at most 3 per shared
     // agent. A button click or a poll result answers the agent's own question, so it is never held. A retry of an
     // accepted question returned above, so it is never refused here.
-    if (typed && (db.prepare(`SELECT COUNT(*) AS n FROM hub_messages WHERE exposure_id=? AND asker=? AND answer_id IS NULL
-      AND stage IN ('queued','delivered','consumed') AND expires_at>?`).get(exposure.id, me, now) as { n: number }).n >= OPEN_QUESTIONS_PER_AGENT) throw new HubOpenQuestionsLimit();
+    // Prism #4909: from the person's rooms with this agent (hub_rooms(asker,exposure_id,…)), then their messages by room
+    // (hub_messages(room_id,…)): never a scan of all direct history inside the write.
+    if (typed && (db.prepare(`SELECT COUNT(*) AS n FROM hub_rooms r JOIN hub_messages m ON m.room_id=r.id
+      WHERE r.asker=? AND r.exposure_id=? AND m.answer_id IS NULL AND m.stage IN ('queued','delivered','consumed') AND m.expires_at>?`)
+      .get(me, exposure.id, now) as { n: number }).n >= OPEN_QUESTIONS_PER_AGENT) throw new HubOpenQuestionsLimit();
     const files = fileIds.length ? (this.requireFiles(exposure.fleetId), store!.pending(db, roomId, me, fileIds)) : [];
     const digest = messageContentDigest("question", text, { attachments: files });
     const sequence = nextDirectSequence(db,roomId);

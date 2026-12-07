@@ -19,16 +19,26 @@ export class HubOpenQuestionsLimit extends HubProtocolError {
 
 /**
  * Per person, in memory (a restart forgets a minute's count, which is fine for a pace). `admit` → null, or when the next
- * one may go; `record` counts one accepted message. Only the person's own entry is pruned on each call.
+ * one may go; `record` counts one committed message. The person's own entry is pruned on each call, and everyone's
+ * expired entries once a window.
  */
 export class PersonAgentPacer {
   private readonly sent = new Map<string, number[]>();
+  private sweptAt = 0;
   constructor(private readonly now: () => number, private readonly limit = AGENT_MENTIONS_PER_MINUTE, private readonly windowMs = 60_000) {}
   admit(person: string): number | null {
-    const now = this.now(), kept = (this.sent.get(person) ?? []).filter(at => at > now - this.windowMs);
+    const now = this.now();
+    // Prism #4909: at most once a window, people whose last message is out of it are forgotten (one-off posters don't pile up).
+    if (now - this.sweptAt >= this.windowMs) {
+      this.sweptAt = now;
+      for (const [who, list] of this.sent) if ((list[list.length - 1] ?? 0) <= now - this.windowMs) this.sent.delete(who);
+    }
+    const kept = (this.sent.get(person) ?? []).filter(at => at > now - this.windowMs);
     if (kept.length) this.sent.set(person, kept); else this.sent.delete(person);
     return kept.length >= this.limit ? kept[kept.length - this.limit]! + this.windowMs : null;
   }
+  /** How many people are remembered (tests). */
+  get size(): number { return this.sent.size; }
   record(person: string): void {
     const list = this.sent.get(person) ?? [];
     list.push(this.now()); this.sent.set(person, list);

@@ -1101,7 +1101,7 @@ export class HubGroupRooms {
     const files = body.files ?? [];
     const digest = createHash("sha256").update(JSON.stringify(files.length ? { text: body.text, mentions: body.mentions, replyTo: body.replyTo ?? null, files }
       : { text: body.text, mentions: body.mentions, replyTo: body.replyTo ?? null })).digest("hex");
-    let added = false;
+    let added = false, counted = false;
     const row = this.core.atomic((db, tx) => {
       const member = this.member(db, id, me), room = this.room(db, id);
       if (room.archived) throw new HubRoomRefusal(409, "archived");
@@ -1134,9 +1134,11 @@ export class HubGroupRooms {
       this.agents.enqueue(db, tx, { ...post, mentions: JSON.stringify(body.mentions.filter(m => m !== "assistant")) }, member.id,
         ctx.application?{asker:me,name:`${post.author_name} via ${ctx.application.name}`,text:body.text}:undefined);
       if(!ctx.application)this.assistant.enqueue(db, tx, post, member.id, room.assistant_for !== null);
-      if (reachesAgents) this.agentPace.record(me);
+      counted = reachesAgents;
       added = true; return post;
     }, this.fence(ctx));
+    // Prism #4909: counted only once it is committed (a failed fence or commit spends nothing), before any await.
+    if (added && counted) this.agentPace.record(me);
     const message = this.projection(row);
     if (added) { this.emit({ type: "message.added", roomId: id, data: { roomId: id, message }, sequence: row.sequence, includeUnread: true }); }
     if (added) { this.agents.publishQueued(row.id); this.assistant.publishQueued(row.id); }
