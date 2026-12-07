@@ -9860,7 +9860,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     try {
       // Native workers have no resident daemon to wake. Pending durable work resumes their logical instance;
       // the Windows bridge still owns the single physical execution slot.
-      for (const target of new Set(outbox.listPending().map(row=>row.targetInstance))) {
+      for (const target of outbox.pendingTargets()) {
         if (isNativeExecInstance(this.fleetConfig?.instances[target])) {
           const runtime=this.nativeInstanceRuntime(), agent=runtime.get(target);
           if (agent?.paused && !agent.blocked) runtime.setPaused(target,false);
@@ -9917,7 +9917,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * takes a lane mid-drain.
    */
   private reconcileQueueWorkers(outbox: DeliveryOutbox): void {
-    const pendingTargets = new Set(outbox.listPending().map(row => row.targetInstance));
+    const pendingTargets = outbox.pendingTargets();
     for (const [target, worker] of this.queueWorkers) {
       const keep = this.deliveryWorkerMode(target) === "on" && pendingTargets.has(target);
       if (!keep && !worker.busy && !worker.inFlight) this.queueWorkers.delete(target);
