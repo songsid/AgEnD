@@ -187,6 +187,11 @@ export interface InstanceConfig {
    */
   tool_set?: string;
   /**
+   * AgEnD connectors (docs/design/agend-connector.md §4.1): ids from the fleet's `mcp_servers` this agent uses through
+   * AgEnD. Unset: the fleet default's (`defaults.mcp_servers`); `[]` uses none. Read at launch (an agent restart).
+   */
+  mcp_servers?: string[];
+  /**
    * Tool-progress detail shown in the channel processing bubble.
    * "standard" shows semantic labels with no shell arguments;
    * "verbose" adds truncated command previews; "off" disables the list.
@@ -712,6 +717,12 @@ export interface FleetConfig {
    * `pause` days are 0 (Sunday) through 6. `pin` set means nothing is offered. `maxIdleWait` is hours (default 24).
    */
   updates?: import("./update-settings.js").UpdatesSettings;
+  /**
+   * AgEnD connectors (S-338, docs/design/agend-connector.md §4.1): MCP servers an administrator set up once, keyed by
+   * id. Definitions and the names of their secrets only; secret values live in the gateway's own secret file
+   * (connector-secrets.ts), never here.
+   */
+  mcp_servers?: Record<string, import("./connector-registry.js").ConnectorServerConfig>;
 }
 
 /**
