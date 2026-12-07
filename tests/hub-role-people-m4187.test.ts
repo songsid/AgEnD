@@ -129,12 +129,23 @@ it("Lumen (#4881): the hits close when the admin presses outside the search, and
  fire(panel.querySelector(".hub-as-hit input")!,"pointerdown");await settle(5);expect(panel.querySelector(".hub-as-hits")).toBeTruthy();
  fire(panel.querySelector(".hub-as-picked")!,"pointerdown");await settle(5);expect(panel.querySelector(".hub-as-hits")).toBeNull();
  expect(text(panel.querySelector(".hub-as-picked"))).toContain("Alex Chen");
- fire(panel.querySelector("#hubRoleSubject")!,"focusin");await settle(5);expect(panel.querySelector(".hub-as-hits")).toBeTruthy();
+ // M-4202 (Lumen #4881 note 4): closing the hits clears the search box; back on the field it is ready for the next search.
+ expect((panel.querySelector("#hubRoleSubject") as any).value).toBe("");
+ fire(panel.querySelector("#hubRoleSubject")!,"focusin");await settle(5);expect(panel.querySelector(".hub-as-hits")).toBeNull();
+ expect(text(panel.querySelector("#hubRoleSubjectNote"))).toBe("Type a name, login or group name: 2 letters or more, or 1 Chinese character.");
+ await search(panel,"Al");expect(panel.querySelector(".hub-as-hits")).toBeTruthy();
  // A press on a hit's label moves focus to the drawer's box (.dlg-box, tabindex -1), around the search: the hits stay so the
  // click lands (the R5 rig caught this). Tab to the scope field, beside the search, closes them.
  const input=panel.querySelector("#hubRoleSubject")!;
  fire(input,"focusout",{relatedTarget:p.root.querySelector(".dlg-box")});await settle(5);expect(panel.querySelector(".hub-as-hits")).toBeTruthy();
  fire(input,"focusout",{relatedTarget:panel.querySelector("#hubRoleScope")});await settle(5);expect(panel.querySelector(".hub-as-hits")).toBeNull();
+ expect((input as any).value).toBe("");expect(text(panel.querySelector(".hub-as-picked"))).toContain("Alex Chen");
+});
+it("M-4202: a search with no hits keeps its text when the admin leaves it, to be corrected",async()=>{
+ const {p}=await mount("en"),panel=await drawer(p,"Manager");await search(panel,"Zzq",/No people or AD groups match/);
+ expect(panel.querySelector(".hub-as-hits")).toBeNull();
+ fire(p.root.querySelector(".dlg-title")!,"pointerdown");await settle(5);
+ expect((panel.querySelector("#hubRoleSubject") as any).value).toBe("Zzq");
 });
 it.each(["en","zh-TW"] as const)("Lumen (#4881): new assignments that share every fact are one review card, the facts once (%s)",async lang=>{
  const {p}=await mount(lang),l=L[lang],panel=await drawer(p,l.manager);

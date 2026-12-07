@@ -195,8 +195,11 @@ function WhoSearch({client,peopleOnly,disabled,full,has,onToggle,id="hubRoleSubj
  // A press, not blur: a tapped checkbox takes no focus on iOS, so a blur would close the list before the tap lands. Focus leaving
  // for an element around the search is a press inside it too: a press on a hit's label moves focus to the drawer's box
  // (.dlg-box, tabindex -1) before the click lands (the R5 rig), so only focus that goes to an element beside the search (Tab) counts.
- const [shown,setShown]=useState(true),box=useRef(null),outside=node=>!!node&&!!box.current&&!box.current.contains(node);
- useEffect(()=>{const doc=globalThis.document;if(!doc?.addEventListener)return undefined;const press=e=>{if(outside(e.target))setShown(false);};
+ // Lumen (#4881 note 4): closing the hits also clears the search box, so the field is ready for the next search and the closed
+ // hits don't come back on it; ticked ones stay in the selected list. A search with no hits keeps its text to be corrected.
+ const [shown,setShown]=useState(true),box=useRef(null),open=useRef(false),outside=node=>!!node&&!!box.current&&!box.current.contains(node);
+ const close=()=>{if(open.current)setQ("");setShown(false);};
+ useEffect(()=>{const doc=globalThis.document;if(!doc?.addEventListener)return undefined;const press=e=>{if(outside(e.target))close();};
   doc.addEventListener("pointerdown",press,true);return()=>doc.removeEventListener("pointerdown",press,true);},[]);
  useEffect(()=>{const mine=++seq.current,text=q.trim();setAnswer(null);
   if(!searchablePeopleQuery(text)){setBusy(false);return undefined;}
@@ -211,7 +214,8 @@ function WhoSearch({client,peopleOnly,disabled,full,has,onToggle,id="hubRoleSubj
  const note=busy?subjectText("searching"):!answer?(peopleOnly?subjectText("peopleHint"):ra("findHint")):limited?subjectText("limited")
   :failed.length===2||failed.length&&peopleOnly?subjectText("failed"):!answer.people?.ok?ra("peopleFailed"):!answer.groups?.ok?ra("groupsFailed")
   :!hits.length?(peopleOnly?subjectText("none"):ra("none")):part(answer.people).length>=20||part(answer.groups).length>=20?ra("more",hits.length):"";
- return html`<div class="hub-as-find" ref=${box} onFocusIn=${()=>setShown(true)} onFocusOut=${e=>{const to=e.relatedTarget;if(outside(to)&&!to.contains?.(box.current))setShown(false);}}>
+ open.current=hits.length>0&&shown;
+ return html`<div class="hub-as-find" ref=${box} onFocusIn=${()=>setShown(true)} onFocusOut=${e=>{const to=e.relatedTarget;if(outside(to)&&!to.contains?.(box.current))close();}}>
   <label class="field" for=${id}><span>${peopleOnly?subjectText("findPerson"):ra("find")}</span><input id=${id} type="search" class="hub-as-search" autocomplete="off" spellcheck=${false}
    disabled=${disabled} value=${q} placeholder=${subjectText("query")} aria-describedby=${`${id}Note`} onInput=${e=>{setShown(true);setQ(e.target.value);}}/></label>
   <p id=${`${id}Note`} class="note" role="status">${note}</p>
