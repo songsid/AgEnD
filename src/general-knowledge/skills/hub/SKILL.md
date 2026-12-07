@@ -30,6 +30,7 @@ For signing in to a person's *own* dashboard (`/web`, codes, the authenticator a
 | needs attention, Recover this connection, queue, timed out, cancel | [Held, refused and queued connections](#held-refused-and-queued-connections) |
 | Shared agents, Share, Not shared, Details, Pause sharing, Resume sharing, Sharing stopped on the Hub, ClassicBot rooms | [Sharing agents](#sharing-agents) |
 | Allow someone to ask, AD group, name search, how long, Extend, Remove, Apply, Recent questions | [Who may ask](#who-may-ask) |
+| Hub **My agents → Shared agents**, Allow…, Extend…, Revoke…, Pause on the Hub | [Who may ask](#who-may-ask), "Who may ask on the Hub" |
 | New chat, asking someone's agent, Waiting / Answered, favorites (最愛) | [Asking an agent](#asking-an-agent) |
 | @agent, @all, room answers, Idle, Paused, Stopped | [Agents in a Hub room](#agents-in-a-hub-room) |
 | room creators, room administration, Hub assistant | [Rooms and the Hub assistant](#rooms-and-the-hub-assistant) |
@@ -61,7 +62,8 @@ Active Directory account they use at work).
 - The Hub administrator manages who may connect and sees connected Fleets, not chats ("You cannot read anyone's chats
   here."). What was asked stays in the owner's Fleet chat.
 - The Hub's pages are at `https://<hub address>/ui/hub`: **Chats**, **My agents** (including **My AI apps** where available),
-  **Administration** (administrator only) and **Settings** (設定). Manage shared agents in Fleet **Settings → Hub**.
+  **Administration** (administrator only) and **Settings** (設定). Share agents in Fleet **Settings → Hub**; who may ask
+  a shared agent can be changed there or on the Hub under **My agents → Shared agents**.
 
 ## Setting up a Hub
 
@@ -412,7 +414,8 @@ On your Fleet, **Settings → Hub**, under **Shared agents** (分享的 Agent), 
   Telegram. Then the row reads "Shared: Hub questions go to this agent's own conversation."
 - Turning the switch off stops sharing: nobody can ask it any more, questions still waiting are closed as not answered,
   and its Who may ask list is cleared. Turned on again, it is shared with nobody allowed yet.
-- Everything about a shared agent is managed here, on the Fleet that runs it; the Hub has no sharing page. Fleet
+- Sharing is managed here, on the Fleet that runs it; the Hub has no sharing page. Who may ask, Pause/Resume and
+  Recent questions can also be changed on the Hub ([Who may ask](#who-may-ask), "Who may ask on the Hub"). Fleet
   admins see it; read-only and guest sessions don't. Over the Fleet's public link, a verified admin can do it away from
   the computer. Above the list: "Changes here are made as *name*, this Fleet's Hub owner." (在這裡的變更會以這個 Fleet
   的 Hub 擁有者 *name* 的名義進行。) Every change is made in that person's name, whoever presses the button.
@@ -421,11 +424,9 @@ On your Fleet, **Settings → Hub**, under **Shared agents** (分享的 Agent), 
   **Recent questions**, **Intro** (**Edit intro**, one line of up to 50 characters that askers see), **Rooms** (each
   with **Remove from room**, which asks first) and **Settings**: **Show usage level to askers** and **People can add it
   to rooms** (see [Agents in a Hub room](#agents-in-a-hub-room)).
-- Old Hub links to the sharing page now open **My agents → Shared agents**, which says "Shared agents are managed in
-  the Fleet that runs them: open that Fleet's Settings → Hub." and lists your connected Fleets, online or offline. A
-  Fleet on an older AgEnD reads "Update AgEnD on that Fleet to manage who may ask."; until it updates, its agents stay
-  shared and every allowance keeps applying, but who may ask can't change. Existing allowances, pauses and end dates
-  carried over when sharing moved to the Fleet.
+- Old Hub links to an agent's page (`/ui/hub/exposures?agent=…`) open that agent's page on the Hub again; a link that
+  also asked to allow someone opens **Allow…**, and nothing is granted until the owner presses Allow. Existing
+  allowances, pauses and end dates are unchanged.
 - When the Hub runs an older AgEnD, the page reads "To manage who may ask here, ask your Hub administrator to update the
   Hub." and each shared row keeps **Allow someone to ask…**, which opens the Hub's own page. When the Hub can't be
   reached: "Can't reach the Hub right now. Sharing stays as it is, and you can make changes when the Hub is back."
@@ -490,6 +491,24 @@ Sharing lets nobody ask yet. The owner allows a person, or a Team when Teams is 
 - A person covered by several grants sees one agent entry, preferring an existing still-authorized conversation. History is never transferred to a different grant.
 - **Recent questions** (最近的提問) shows who asked, when, and **Answered**, **Waiting** or **Not answered**. What they asked goes only to the
   shared agent's own conversation. Exact usage stays in the Fleet.
+
+### Who may ask on the Hub
+
+The owner can change who may ask an agent already shared from their Fleet on the Hub too, away from the Fleet: **My
+agents** → **Shared agents** (分享的 Agent) lists those agents ("Choose an agent to change who may ask it."), each
+opening its own page. Under it: "To share another agent or stop sharing one, open the Fleet that runs it: Settings →
+Hub."
+
+- **Who may ask** (可以提問的人) with **Allow…** (允許提問…): people, Teams or (Hub admins) AD groups, for 1, 7, 30 or 90
+  days. Each entry's menu has **Extend…** (延長…; only lengths that end later than now) and **Revoke…** (撤銷…, asks
+  first). An owner who isn't a Hub administrator sees no Extend on an AD group.
+- **Pause sharing** / **Resume sharing** apply at once. **Recent questions** and the agent's rooms are shown too.
+- Changes on the Hub apply at once in the owner's own name, with no Apply bar or confirm card. The Hub keeps one list:
+  Fleet Settings shows a Hub change on its next load, and the Hub shows a Fleet change the same way. A page showing an
+  older state is refused ("This changed meanwhile. It has been reloaded; check it and try again.") rather than
+  overwriting.
+- The Hub has no Share, Share again or Stop sharing, and no intro, usage or room-finding settings: those stay in the
+  Fleet.
 
 ## Asking an agent
 

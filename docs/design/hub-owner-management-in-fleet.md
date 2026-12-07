@@ -12,6 +12,8 @@ Nothing is copied or converted. Grants, pauses, expiries, stopped lists and GUID
 
 The 2026-12-06 user decision moves **My AI apps** to the top of **My agents**, followed by **Shared agents** and **Messages from your agents**. The old My AI apps link opens the new section. The Hub administrator’s AI apps policy stays in Administration. Letting an AI app answer questions is a separate card.
 
+**Amendment, 2026-12-07 (M-4225).** The user amended f2d263d6: the owner also manages who may ask an agent already shared from their Fleet on the Hub, under **My agents → Shared agents**. That covers allowing people, teams and (for Hub admins) AD groups, the length, Extend, Revoke, Pause and Resume, and Recent questions. The Hub page calls the same catalog, sharing and rooms services as owner-manage-v1, with the signed-in person as the owner; each service refuses anything that person does not own. Sharing an agent, Share again, Stop sharing, the intro, usage visibility and room finding stay Fleet-only. Fleet Settings keeps its full management. Both sides read the one Hub record, so a change on either side shows on the other's next read, and a stale revision or sharing epoch is refused.
+
 ## 1. Inventory and new homes
 
 Every owner action on today's Hub owner pages, with where it lives after this change. File and line references are to `release/2.3.5-alpha` at 15936cee1.

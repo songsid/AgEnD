@@ -60,7 +60,7 @@ import type { HubDirectoryBrowserSessions } from "../settings-directory-runtime.
 import type { Eligibility } from "../directory/types.js";
 import type { PolicyGroupFacts } from "../directory/groups.js";
 import { HubSessions, hubClearCookie, hubSetCookie, hubCookieName } from "../sessions.js";
-import { HubCatalogService } from "../catalog.js";
+import { HubCatalogService, HubGrantNotLonger } from "../catalog.js";
 import { HubGrantSearch } from "../grant-search.js";
 import { HubPolicyService } from "../policy.js";
 import { HubRoomsService } from "../rooms.js";
@@ -103,7 +103,7 @@ export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-notify-keep.js
   // #3298 S-89 (lazy; loaded only when the session says "group-policy-v1"): the welcome, Group permissions and their words.
   "hub-welcome.js", "hub-group-policy.js", "hub-group-strings.js", "hub-read-strings.js", "hub-quick-pairing.js", "hub-quick-strings.js", "hub-company-join.js", "hub-company-join-strings.js", "hub-this-hub.js", "hub-self-update.js", "hub-directory-notices.js", "hub-directory-notice-strings.js", "hub-directory-editor.js", "hub-directory-editor-strings.js",
   // Hub UX U2 (M-2932): the group-search picker (its own words inside), shared with B2's join-code scope.
-  "hub-group-search.js", "hub-join-steps.js", "hub-subject-picker.js", "hub-policy-subjects.js",
+  "hub-group-search.js", "hub-join-steps.js", "hub-grant-picker.js", "hub-subject-picker.js", "hub-policy-subjects.js",
   // B2: code management and the same-request Hub approval queue.
   "hub-enrolment-code.js", "hub-enrolment-code-strings.js", "hub-join-queue.js", "hub-join-approval.js", "hub-joincode-flow-strings.js", "hub-direct-regrant-strings.js", "hub-closed-chat-strings.js",
   // Hub rooms (hub-rooms-ux.md §§2,5): the rooms words (#3850) then the presence helper (pure, no DOM).
@@ -320,6 +320,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   const dashboard = new HubAdminDashboard(core, fleetVersions, recommendations);
   const uiDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "ui");
   const live = () => !closed && core.live();
+  /** M-4225: the person/team search and pasted lists in Allow someone (needs the grant directory on the AD GUID profile). */
+  const grantSubjectsOffered = () => !!deps.grantDirectory && deps.directory.groupPolicy === "ad-direct-guid"
+    && typeof deps.directory.searchPolicyGroups === "function" && typeof deps.directory.searchGrantPeople === "function"
+    && typeof deps.directory.resolvePolicyGroup === "function" && typeof deps.directory.readPolicyGroups === "function";
   /** Upload bodies being read now, per session and in all (each up to the file limit in memory). */
   const uploading = new Map<string, number>(); let uploadingTotal = 0;
   const streams = new Set<() => void>();
@@ -449,7 +453,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         send(res, 200, { fleets });
       });
     }
-    const offered = ["agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "rooms-v1", "room-purpose-v1", "room-pins-v1", "person-prefs-v1", "person-directory-check-v1", "person-permissions-v1", ...(email ? ["email-notifications-v1"] : []), ...(deps.peopleIndex ? ["people-index-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []),
+    const offered = ["agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "rooms-v1", "room-purpose-v1", "room-pins-v1", "person-prefs-v1", "person-directory-check-v1", "person-permissions-v1", ...(email ? ["email-notifications-v1"] : []), ...(deps.peopleIndex ? ["people-index-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []), "owner-who-may-ask-v1", ...(grantSubjectsOffered() ? ["grant-subjects-v1"] : []),
       ...(deps.companyJoin ? ["company-join-v1", "enrolment-code-v1"] : []), ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []),
       ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])];
     offered.push("mcp-apps-v1");
@@ -665,6 +669,68 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       for (const id of result.related ? [result.messageId, result.related, result.related + ":answer"] : [result.messageId])
         groupRooms.publish({ type: "message.updated", roomId, data: { roomId, messageId: id }, audiencePerson });
       groupRooms.publish({ type: "room.changed", roomId, data: { roomId }, audiencePerson });
+      return send(res, 200, { ok: true });
+    }
+    // M-4225 (f2d263d6 amended 12-07): the owner manages who may ask an agent already shared from their Fleet — the same
+    // services owner-manage-v1 calls, with the signed-in session as the person. Each service refuses an exposure or grant
+    // the person doesn't own (not-found) and a stale revision (conflict); a whole AD group stays a Hub admin's (M-4147).
+    // Sharing an agent, Share again and Stop sharing stay in Fleet Settings: no route here publishes or withdraws.
+    if (path === "/hub/v1/grants") {
+      if (method !== "POST") throw new HttpError(405, "method");
+      if (query.size) throw new HubProtocolError("invalid");
+      csrf(); const b = await body();
+      const input = { exposureId: uuid(b.exposureId), exposureRevision: int(b.exposureRevision),
+        ...(b.login !== undefined ? { login: str(b.login) } : {}), ...(b.subject !== undefined ? { subject: b.subject } : {}), days: int(b.days),
+        ...(b.previewDigest !== undefined ? { previewDigest: str(b.previewDigest) } : {}) };
+      const g = await guard(() => catalog.grant(ctx, input));
+      outcome("Hub grant created", { grantId: g.id, exposureId: g.exposureId, subject: g.subject.kind,
+        ...(g.subject.kind === "person" ? { asker: personTag(g.subject.person) } : {}), expiresAt: new Date(g.expiresAt).toISOString() }, req);
+      return send(res, 200, { grant: g });
+    }
+    if (path === "/hub/v1/grants/preview") {
+      if (method !== "POST") throw new HttpError(405, "method");
+      if (query.size) throw new HubProtocolError("invalid");
+      csrf(); const input = await body();
+      return send(res, 200, await guard(() => catalog.previewGrant(ctx, input)));
+    }
+    if ((r = m(/^\/hub\/v1\/grants\/([^/]+)\/extend$/))) {
+      if (method !== "POST") throw new HttpError(405, "method");
+      if (query.size) throw new HubProtocolError("invalid");
+      csrf(); const b = await body();
+      if (Object.keys(b).some(k => !["revision", "days"].includes(k))) throw new HubProtocolError("invalid");
+      const g = await guard(() => catalog.extendGrant(ctx, { grantId: uuid(r![1]), revision: int(b.revision), days: int(b.days) }));
+      outcome("Hub grant extended", { grantId: g.id, exposureId: g.exposureId, expiresAt: new Date(g.expiresAt).toISOString() }, req);
+      return send(res, 200, { grant: g });
+    }
+    if ((r = m(/^\/hub\/v1\/grants\/([^/]+)$/))) {
+      if (method !== "DELETE") throw new HttpError(405, "method");
+      csrf(); await guard(() => catalog.revokeGrant(ctx, uuid(r![1]), int(query.get("revision"))));
+      outcome("Hub grant revoked", { grantId: r![1] }, req); return send(res, 200, { ok: true });
+    }
+    if ((r = m(/^\/hub\/v1\/exposures\/([^/]+)\/grant-subjects\/search$/))) {
+      if (method !== "POST") throw new HttpError(405, "method");
+      if (query.size) throw new HubProtocolError("invalid");
+      csrf(); const input = await body(), response = await guard(() => grantSearch.search(ctx, uuid(r![1]), input));
+      const limited = (response as { reason?: string })?.reason === "limited";
+      return send(res, limited ? 429 : 200, response, limited ? { "Retry-After": "60" } : {});
+    }
+    if ((r = m(/^\/hub\/v1\/exposures\/([^/]+)\/activity$/))) {
+      if (method !== "GET") throw new HttpError(405, "method");
+      if (query.size) throw new HubProtocolError("invalid");
+      signedIn(); return send(res, 200, { activity: await guard(() => rooms.activity(ctx, uuid(r![1]))) });
+    }
+    if ((r = m(/^\/hub\/v1\/exposures\/([^/]+)\/rooms$/))) {
+      if (method !== "GET") throw new HttpError(405, "method");
+      if (query.size) throw new HubProtocolError("invalid");
+      signedIn(); return send(res, 200, { rooms: await guard(() => groupRooms.roomsForExposure(ctx, uuid(r![1]))) });
+    }
+    if ((r = m(/^\/hub\/v1\/exposures\/([^/]+)\/sharing$/))) {
+      if (method !== "POST") throw new HttpError(405, "method");
+      if (query.size) throw new HubProtocolError("invalid");
+      csrf(); const b = await body(), exposureId = uuid(r![1]);
+      await guard(() => sharing.change(ctx, exposureId, b));
+      try { groupRooms.agents.publicationChanged(undefined, exposureId); } catch { /* the room agents re-read on their own sweep */ }
+      outcome(b.paused === true ? "Hub sharing paused" : "Hub sharing resumed", { exposureId, role: "owner" }, req);
       return send(res, 200, { ok: true });
     }
     if (path === "/hub/v1/exposures") {
@@ -1453,6 +1519,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     if (e instanceof SignedOut) return send(res, 401, { code: "signed-out" });
     if (e instanceof HttpError) return send(res, e.status, { code: e.code });
     if (e instanceof HubSharingPaused) return send(res, 409, { code: "sharing-paused" });
+    // M-4225: Extend never shortens; a length that ends no later than the grant does now is this answer, as on owner-manage-v1.
+    if (e instanceof HubGrantNotLonger) return send(res, 409, { code: "not-longer" });
     if (e instanceof HubOpenQuestionsLimit) return send(res, 429, { code: "open-questions", limit: e.limit });
     if (e instanceof HubMemberAddressError) return send(res, STATUS[e.code] ?? 503, { code: e.code });
     if (e instanceof HubAttachmentRefused) return send(res, 415, { code: e.refusal });
