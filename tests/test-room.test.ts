@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SceneTurnTracker } from "../src/scene-turns.js";
 import { TestRoom, type RoomCallContext } from "../src/test-room.js";
 import { createSceneStore } from "../src/web-scenes.js";
@@ -339,5 +339,84 @@ describe("agent access to private scene saves", () => {
     f.allowed.delete("mina");
     expect(read()).toMatchObject({ error: "no_lease" });
     expect(read()).not.toHaveProperty("save");
+  });
+});
+
+describe("opt-in scene action requests", () => {
+  function available(features: Record<string, boolean>) {
+    const f = setup();
+    const sceneId = f.upload(f.alice);
+    expect(f.store.setSettings(f.alice.person, sceneId, { features }).ok).toBe(true);
+    const open = f.room.open(f.alice, sceneId, f.boot.id, ["mina"]);
+    if (!open.ok) throw new Error(open.error);
+    f.say(f.alice, open.session, "mina", "leased-turn");
+    const invoke = (tool: string, args = {}, current = () => true) => {
+      const daemon = f.daemon("mina");
+      return f.room.tool("mina", tool, args, daemon.t.current(daemon.guard), undefined, true, current);
+    };
+    const poll = (after = 0) => f.room.poll(f.alice, open.session, after, 0);
+    return { ...f, sid: open.session, invoke, poll };
+  }
+
+  it("waits for the matching acknowledgment and commits only accepted activities", async () => {
+    const f = available({ actionReceipt: true });
+    const pending = f.invoke("scene_act", { action: "follow" });
+    expect(f.room.host.activityOf("mina", f.sid)).toBeNull();
+    const initial = await f.poll();
+    const command = initial?.events[0];
+    if (command?.type !== "action.request") throw new Error("No action request");
+    expect(f.room.receiveActionReply(f.bob, f.sid, command.request, { kind: "action", ok: true })).toBe(false);
+    expect(f.room.receiveActionReply(f.alice, f.sid, command.request, { kind: "state", data: {} })).toBe(false);
+    expect(f.room.receiveActionReply(f.alice, f.sid, command.request, { kind: "action", ok: false })).toBe(true);
+    expect(await pending).toMatchObject({ error: "scene_refused" });
+    expect(f.room.host.activityOf("mina", f.sid)).toBeNull();
+    const next = f.invoke("scene_act", { action: "follow" });
+    const second = (await f.poll(initial!.next))?.events[0];
+    if (second?.type !== "action.request") throw new Error("No second action request");
+    expect(f.room.receiveActionReply(f.alice, f.sid, second.request, { kind: "action", ok: true })).toBe(true);
+    expect(await next).toMatchObject({ ok: true, activity: { action: "follow" } });
+    expect((await f.poll(second.n))?.events).toMatchObject([{ type: "activity.start", action: "follow" }]);
+    expect(f.room.receiveActionReply(f.alice, f.sid, second.request, { kind: "action", ok: true })).toBe(false);
+  });
+
+  it("does not deliver expired commands or accept a response from an ended turn", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = available({ actionReceipt: true });
+      const pending = f.invoke("scene_act", { action: "follow" });
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await pending).toMatchObject({ error: "scene_timeout" });
+      expect((await f.poll())!.events).toEqual([]);
+      let current = true;
+      const latest = f.invoke("scene_act", { action: "follow" }, () => current);
+      const entry = (await f.poll())!.events[0]!;
+      if (entry.type !== "action.request") throw new Error("No current action");
+      current = false;
+      expect(f.room.receiveActionReply(f.alice, f.sid, entry.request, { kind: "action", ok: true })).toBe(false);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await latest).toMatchObject({ error: "scene_unavailable" });
+      expect((await f.poll())!.events).toEqual([]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("queries checked live state while leaving action acknowledgment and cancel unchanged", async () => {
+    const f = available({ liveActionState: true });
+    const pending = f.invoke("scene_actions");
+    const event = (await f.poll())?.events[0];
+    if (event?.type !== "state.query") throw new Error("No state query");
+    expect(f.room.receiveActionReply(f.alice, f.sid, event.request, { kind: "state", data: { mood: "happy", undeclared: "drop", gold: 5 } })).toBe(true);
+    expect(JSON.parse(String((await pending).state)).data).toEqual({ gold: 5 });
+    expect(f.invoke("scene_act", { action: "follow" })).toMatchObject({ ok: true });
+    expect(f.room.endActivity(f.alice, f.sid, "mina", "cancel")).toEqual({ ok: true, ended: true });
+    expect((await f.poll(event.n))?.events.map(item => item.type)).toEqual(["read", "act", "activity.end"]);
+  });
+
+  it("sends cancellation only when opted in and only for a tracked activity", async () => {
+    const f = available({ actionCancel: true });
+    expect(f.invoke("scene_act", { action: "follow" })).toMatchObject({ ok: true });
+    expect(f.room.endActivity(f.bob, f.sid, "mina", "cancel")).toBeNull();
+    expect(f.room.endActivity(f.alice, f.sid, "mina", "cancel")).toEqual({ ok: true, ended: true });
+    expect(f.room.endActivity(f.alice, f.sid, "mina", "cancel")).toEqual({ ok: true, ended: false });
+    expect((await f.poll())?.events.map(item => item.type)).toEqual(["act", "activity.end", "action.cancel"]);
   });
 });

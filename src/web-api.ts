@@ -1439,7 +1439,7 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
   }
   const settings = method === "PUT" ? m(`/ui/scenes/${SCENE}/settings`) : null;
   const reset = method === "POST" ? m(`/ui/scenes/${SCENE}/reset`) : null;
-  const sessionWrite = method === "POST" ? m(`/ui/scene-sessions/${SID}/(state|activity|close|save)`) : null;
+  const sessionWrite = method === "POST" ? m(`/ui/scene-sessions/${SID}/(state|activity|close|save|reply)`) : null;
   const upload = method === "POST" && path === "/ui/scenes";
   const open = method === "POST" && path === "/ui/scene-sessions";
   if (!settings && !reset && !sessionWrite && !upload && !open) { json(res, 404, { error: "not found" }); return true; }
@@ -1494,6 +1494,11 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
     if (what === "save") {
       const r = room.writeSave(now, sid, body.data);
       if (!r.ok) json(res, r.status, { error: r.error }); else json(res, 200, { ok: true });
+      return;
+    }
+    if (what === "reply") {
+      const ok = room.receiveActionReply(now, sid, body.request, body.reply);
+      json(res, ok ? 200 : 409, { ok });
       return;
     }
     const r = room.endActivity(now, sid, body.agent, body.end);

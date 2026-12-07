@@ -209,6 +209,7 @@ export type AuditEntry = { scene: string; sha256: string; agent: string; action:
 export interface Activity { person: string; agent: string; session: string; action: string; label: string; startedAt: number; deadline: number }
 
 interface Lease { root: string; person: string; session: string; agent: string }
+type PreparedAction = { ok: true; action: DeclaredAction; args: Record<string, unknown> };
 export type ActResult = { ok: true; action: DeclaredAction; args: Record<string, unknown>; activity?: Activity; ended?: Activity; replaced?: Activity } | Refusal;
 
 function argsMatch(action: DeclaredAction, args: Record<string, unknown>): boolean {
@@ -294,6 +295,12 @@ export class SceneActionHost {
 
   /** scene_act: one declared action, its arguments checked against the declaration. */
   act(ctx: TurnContext, scene: SceneDoc | null, actionId: unknown, rawArgs: unknown): ActResult {
+    const prepared = this.prepareAct(ctx, scene, actionId, rawArgs);
+    return prepared.ok ? this.commitAct(ctx, scene!, prepared) : prepared;
+  }
+
+  /** Reserve the action budget before sending a command that expects a scene reply. */
+  prepareAct(ctx: TurnContext, scene: SceneDoc | null, actionId: unknown, rawArgs: unknown): PreparedAction | Refusal {
     const limited = this.take(this.actLimiter, ctx.agent, "scene_act", SCENE_ACTION_LIMITS.actsPerMinute);
     const fail = (r: Refusal): Refusal => {
       if (scene) this.audit({ scene: scene.id, sha256: scene.sha256, agent: ctx.agent, action: typeof actionId === "string" ? actionId.slice(0, 40) : "?", args: {}, ok: false, error: r.error });
@@ -308,6 +315,13 @@ export class SceneActionHost {
     const used = this.accepted.get(ctx.root) ?? 0;
     if (used >= SCENE_ACTION_LIMITS.perTurn) return fail(refuse("turn_limit", `At most ${SCENE_ACTION_LIMITS.perTurn} scene actions a turn.`));
     this.accepted.set(ctx.root, used + 1);
+    return { ok: true, action, args };
+  }
+
+  /** After acknowledgment, update the activity only if the original lease is still current. */
+  commitAct(ctx: TurnContext, scene: SceneDoc, prepared: PreparedAction): ActResult {
+    if (!this.admitted(ctx, scene)) return refuse("no_lease", "The scene turn ended before the action finished.");
+    const { action, args } = prepared;
     const at = this.now();
     this.audit({ scene: scene.id, sha256: scene.sha256, agent: ctx.agent, action: action.id, args: { ...args }, ok: true });
     const k = this.key(scene.session, ctx.agent);
@@ -324,6 +338,9 @@ export class SceneActionHost {
     }
     return { ok: true, action, args };
   }
+
+  /** Recheck an asynchronous read without taking a second unit from the request limiter. */
+  holdsLease(ctx: TurnContext, scene: SceneDoc): boolean { return Boolean(this.admitted(ctx, scene)); }
 
   /** scene_actions: the read is admitted under the same lease, and limited on its own counter (refusals too). */
   read(ctx: TurnContext, scene: SceneDoc | null): Refusal | null {

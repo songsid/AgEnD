@@ -40,6 +40,9 @@ register("testroom", {
     talkOpenId: "Accept dialogue requests by member ID",
     assetBytes: "Return picture bytes under the bytes field",
     actionMessage: "Deliver actions as scene.action",
+    actionReceipt: "Wait for scene action acknowledgments",
+    liveActionState: "Query the scene for current action state",
+    actionCancel: "Send scene activity cancellation",
     upload: "Upload a scene", sceneName: "Name", sceneFile: "Scene file (.html)", manifestFile: "Manifest (.json)", uploadBtn: "Upload", uploading: "Uploading…",
     noAgents: "No agent can join yet. Turn on the agent’s Test Room switch in its settings (dashboard).",
     who: "Who is in the room", inRoom: "{0} in the room", startFirst: "Run the scene to talk to them here.",
@@ -84,6 +87,9 @@ register("testroom", {
     talkOpenId: "接受以成員 ID 開啟對話",
     assetBytes: "以 bytes 欄位回傳圖片",
     actionMessage: "以 scene.action 傳遞場景行動",
+    actionReceipt: "等待場景動作回執",
+    liveActionState: "向場景查詢即時動作狀態",
+    actionCancel: "通知場景取消活動",
     upload: "上傳場景", sceneName: "名稱", sceneFile: "場景檔（.html）", manifestFile: "清單檔（.json）", uploadBtn: "上傳", uploading: "上傳中…",
     noAgents: "還沒有 Agent 可以加入。請到該 Agent 的設定（儀表板）打開「測試間」開關。",
     who: "誰在房間裡", inRoom: "房間裡有 {0} 位", startFirst: "開始場景後，就能在這裡跟他們說話。",
@@ -117,6 +123,7 @@ const ASSET_MAX_BYTES = 4 * 1024 * 1024;
 const STATE_MAX_BYTES = 4096;
 const NAME_MAX = 128;
 const ID_RE = /^[a-z0-9_-]{1,40}$/;
+const ACTION_REQUEST = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const SESSION_RE = /^[A-Za-z0-9_-]{8,80}$/;
 const ERROR_CODES = ["scene_features", "scene_save_limit", "scene_manifest", "scene_name", "scene_empty", "test_room_person_only", "boot", "gesture", "rate_limited", "unavailable", "network", "scene_session", "forbidden", "interaction", "session_ended", "confirm"];
 
@@ -146,6 +153,7 @@ function jsonSize(v) {
 }
 
 const SCENE_MESSAGES = {
+  "scene.action.result": ["request", "ok"], "scene.actions.state": ["request", "data"],
   save: ["req", "data"], state: ["data"], "activity.done": ["agent"], interact: ["agent", "id"], "asset.get": ["req", "name"], "talk.open": ["agent"], error: ["message"],
 };
 
@@ -169,6 +177,11 @@ export function parseSceneMessage(d, features = {}, saveEnabled = false) {
   const allowed = SCENE_MESSAGES[d.type];
   if (Object.keys(d).some((k) => k !== "v" && k !== "type" && !allowed.includes(k))) return null;
   switch (d.type) {
+    case "scene.action.result": return features.actionReceipt === true && typeof d.request === "string" &&
+      ACTION_REQUEST.test(d.request) && typeof d.ok === "boolean" ? { type: d.type, request: d.request, ok: d.ok } : null;
+    case "scene.actions.state": return features.liveActionState === true && typeof d.request === "string" &&
+      ACTION_REQUEST.test(d.request) && isPlainObject(d.data) && jsonSize(d.data) <= STATE_MAX_BYTES
+      ? { type: d.type, request: d.request, data: d.data } : null;
     case "save": return saveEnabled && str(d.req, 64) && isPlainObject(d.data) ? { type: "save", req: d.req, data: d.data } : null;
     case "state": return isPlainObject(d.data) && jsonSize(d.data) <= STATE_MAX_BYTES ? { type: "state", data: d.data } : null;
     case "activity.done": return str(d.agent, NAME_MAX) ? { type: "activity.done", agent: d.agent } : null;
@@ -331,7 +344,7 @@ function compatibilityCapabilities(features, actions) {
     ...(features.visibilityUpdates === true ? ["env"] : []),
     ...(features.talkOpenId === true ? ["talk.open"] : []),
     ...(features.assetBytes === true ? ["asset.get"] : []),
-    ...(features.actionMessage === true && actions ? ["scene.actions"] : []),
+    ...(actions && [features.actionMessage, features.actionReceipt, features.liveActionState, features.actionCancel].includes(true) ? ["scene.actions"] : []),
   ];
 }
 
@@ -355,6 +368,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
   const timers = { startup: 0, gate: 0, pause: 0 };
   const allowTalk = rateLimiter(1, 1000, now), allowAsset = rateLimiter(60, 1000, now);
   const sendState = stateSender({ send: (data) => { if (session) void sessionPost("state", { data }).catch(() => {}); } });
+  const actionReplies = new Map();
   let session = "", port = null, ready = false, stopped = false, cursor = 0, failures = 0, saveBytes = 0, saving = false;
 
   const sessionPost = (path, body, headers = {}) => f(`/ui/scene-sessions/${session}/${path}`, {
@@ -371,6 +385,8 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     stopped = true;
     clearTimeout(timers.startup); clearInterval(timers.gate); clearTimeout(timers.pause);
     sendState.close();
+    for (const { timer } of actionReplies.values()) clearTimeout(timer);
+    actionReplies.clear();
     globalThis.removeEventListener?.("message", onWin);
     globalThis.removeEventListener?.("pagehide", onHide);
     if (features.visibilityUpdates === true) globalThis.document?.removeEventListener("visibilitychange", onVisibility);
@@ -499,6 +515,28 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     const inRoom = roomIds.has(agent) && (ev.type === "activity.end" || features.memberUpdates !== true ||
       currentMembers.some(member => member.id === agent));
     switch (ev.type) {
+      case "action.request":
+        if (inRoom && features.actionReceipt === true && typeof ev.action === "string") {
+          const args = isPlainObject(ev.args) ? ev.args : {};
+          const values = Object.values(args);
+          const arg = values.length === 1 ? values[0] : values.length ? args : undefined;
+          awaitSceneReply(ev.request, "action");
+          post({ type: "scene.action", id: agent, action: ev.action, arg, request: ev.request });
+        }
+        return;
+      case "state.query":
+        if (inRoom && features.liveActionState === true) {
+          awaitSceneReply(ev.request, "state");
+          post({ type: "scene.actions.query", id: agent, request: ev.request });
+        }
+        return;
+      case "action.cancel":
+        if (inRoom && features.actionCancel === true) post({ type: "scene.action.cancel", id: agent });
+        return;
+      case "activity.start":
+        if (inRoom && features.actionReceipt === true) emit({ type: "activity", agent, action: ev.action,
+          label: safe(ev.label, 60), remaining: Number(ev.remaining_s) || 0, at: now() });
+        return;
       case "act":
         if (!inRoom || typeof ev.action !== "string") return;
         {
@@ -537,11 +575,27 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     }
   }
 
+  function awaitSceneReply(request, kind) {
+    if (typeof request !== "string" || !ACTION_REQUEST.test(request) || actionReplies.has(request)) return;
+    const timer = setTimeout(() => actionReplies.delete(request), 3_000);
+    actionReplies.set(request, { kind, timer });
+  }
+
+  function acceptSceneReply(request, reply) {
+    const expected = actionReplies.get(request);
+    if (!expected || expected.kind !== reply.kind) return;
+    clearTimeout(expected.timer);
+    actionReplies.delete(request);
+    void sessionPost("reply", { request, reply }).catch(() => {});
+  }
+
   /** What the scene asks, each request checked (parseSceneMessage) and within its membership and allowance. */
   function onScene(d) {
     const m = parseSceneMessage(d, features, saveBytes > 0);
     if (!m || stopped) return;
     switch (m.type) {
+      case "scene.action.result": acceptSceneReply(m.request, { kind: "action", ok: m.ok }); return;
+      case "scene.actions.state": acceptSceneReply(m.request, { kind: "state", data: m.data }); return;
       case "save": void writeSave(m); return;
       case "state": sendState.offer(m.data); return;
       case "activity.done":
@@ -697,6 +751,7 @@ function SceneRow({ sc, on, pick }) {
 // List a switch here once its behavior is implemented.
 const sceneFeatureControls = [
   "startupContext", "startupSave", "memberUpdates", "visibilityUpdates", "talkOpenId", "assetBytes", "actionMessage",
+  "actionReceipt", "liveActionState", "actionCancel",
 ];
 
 function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, onFeature, onSaveLimit, onDelete }) {

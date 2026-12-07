@@ -1,5 +1,5 @@
 export type SceneFeature = "startupContext" | "startupSave" | "memberUpdates" | "visibilityUpdates"
-  | "talkOpenId" | "assetBytes" | "actionMessage" | "agentSave";
+  | "talkOpenId" | "assetBytes" | "actionMessage" | "agentSave" | "actionReceipt" | "liveActionState" | "actionCancel";
 export type SceneFeatures = Partial<Record<SceneFeature, boolean>>;
 export const MAX_SCENE_SAVE_BYTES: number;
 export const SCENE_FEATURE_KEYS: readonly SceneFeature[];

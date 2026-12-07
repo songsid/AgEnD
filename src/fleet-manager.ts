@@ -6037,7 +6037,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * is still the pane's last input, the reply guard armed on it); with request contexts on, the call's own context too —
    * covered, a root, owner ingress, started by a person. The rest is test-room.ts's.
    */
-  sceneTool(instance: string, tool: string, args: Record<string, unknown>, admission?: import("./request-context-call.js").RequestContextCallAdmission): Record<string, unknown> {
+  sceneTool(instance: string, tool: string, args: Record<string, unknown>, admission?: import("./request-context-call.js").RequestContextCallAdmission): Record<string, unknown> | Promise<Record<string, unknown>> {
     const daemon = this.daemons.get(instance) as { scenePersonTurn?(): import("./scene-turns.js").ScenePersonTurn | null } | undefined;
     let turn: import("./scene-turns.js").ScenePersonTurn | null = null;
     try { turn = daemon?.scenePersonTurn?.() ?? null; } catch { turn = null; }
@@ -6050,7 +6050,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         rootEvidenceRef: c.rootEvidenceRef, ingress: c.ingress, actorKind: c.initiatingActor.kind };
       if (!admission.lease.current()) rc = null;
     }
-    return this.testRoom.tool(instance, tool, args ?? {}, turn, rc);
+    return this.testRoom.tool(instance, tool, args ?? {}, turn, rc, true, () => {
+      if (admission?.coverage === "covered" && !admission.lease.current()) return false;
+      const current = daemon?.scenePersonTurn?.();
+      return Boolean(turn && current?.messageId === turn.messageId && current.generation === turn.generation);
+    });
   }
   /** #4657: an agent whose `scene` switch is now off (or that is gone) loses its leases and activities at once. */
   private testRoomSwitchesChanged(): void {
@@ -20201,7 +20205,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // #2692: the skin packs (OFFICE_PACK_IPC), answered as web theme tools.
       || type === "fleet_office_pack_check" || type === "fleet_office_pack_upload" || type === "fleet_office_pack_delete"
       || type === "fleet_office_pack_restore" || type === "fleet_office_pack_list" || type === "fleet_office_set_style") {
-      this.handleWebTheme(name, msg); return;
+      void this.handleWebTheme(name, msg); return;
     }
   }
 
@@ -20210,7 +20214,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * IPC connection belongs to — never anything the message says. A refusal is a result the agent reads (its `error`
    * and what to do), not a transport error.
    */
-  private handleWebTheme(instanceName: string, msg: Record<string, unknown>): void {
+  private async handleWebTheme(instanceName: string, msg: Record<string, unknown>): Promise<void> {
     const fleetRequestId = msg.fleetRequestId as string;
     const ipc = this.instanceIpcClients.get(instanceName);
     if (!ipc) return;
@@ -20224,7 +20228,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         : tool === "scene_actions" || tool === "scene_act" ? this.sceneTool(instanceName, tool, args, this.requestContextCallOf(msg)?.admission)
         : OFFICE_PACK_IPC.has(`fleet_${tool}`) ? this.officePackTools.handle(instanceName, tool, args)
         : this.webAppearance.handleTool(instanceName, tool, args);
-      ipc.send({ type: "fleet_web_theme_response", fleetRequestId, result });
+      ipc.send({ type: "fleet_web_theme_response", fleetRequestId, result: await result });
     } catch (err) {
       ipc.send({ type: "fleet_web_theme_response", fleetRequestId, error: (err as Error).message });
     }
