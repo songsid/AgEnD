@@ -1,4 +1,4 @@
 ---
 section: Fixed
 ---
-- Hub: in a chat with an agent, text typed while a question is still sending stays in the box.
+- Hub: in a chat with an agent, if you keep typing while a question is still sending, what you type stays in the box (#4934).
