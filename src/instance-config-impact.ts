@@ -92,6 +92,8 @@ const INSTANCE_FIELDS = [
   "backend_options",
   // S-338: the AgEnD connectors this agent uses — read at launch, so an agent restart.
   "mcp_servers",
+  // S-339 (C7): read by the agent's daemon, which keeps the config it started with: an agent restart.
+  "mcp_servers_in_hub_answers",
 ] as const;
 
 /** ClassicBot channel fields the settings page renders. */

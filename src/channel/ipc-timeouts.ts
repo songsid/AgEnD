@@ -47,6 +47,14 @@ export const VERY_SLOW_TOOLS: ReadonlySet<string> = new Set([
   "office_pack_upload",
 ]);
 
+/**
+ * S-339: a call to an MCP server behind AgEnD (connector-gateway.ts) has 60 seconds in all, start included. The daemon
+ * waits a little longer so the gateway's own "timed out" reaches the agent, and the MCP ceiling (85 s) stays below the
+ * 90 seconds Codex gives a tool.
+ */
+export const CONNECTOR_TOOLS: ReadonlySet<string> = new Set(["connector_call"]);
+export const CONNECTOR_IPC_BUDGET_MS = 70_000;
+
 export const DEFAULT_IPC_BUDGET_MS = 30_000;
 export const SLOW_IPC_BUDGET_MS = 60_000;
 export const VERY_SLOW_IPC_BUDGET_MS = 300_000;
@@ -57,6 +65,7 @@ export const MCP_TIMEOUT_MARGIN_MS = 15_000;
 /** How long the daemon gives the fleet to answer for this tool. */
 export function daemonBudgetMs(tool: string): number {
   if (VERY_SLOW_TOOLS.has(tool)) return VERY_SLOW_IPC_BUDGET_MS;
+  if (CONNECTOR_TOOLS.has(tool)) return CONNECTOR_IPC_BUDGET_MS;
   if (SLOW_TOOLS.has(tool)) return SLOW_IPC_BUDGET_MS;
   return DEFAULT_IPC_BUDGET_MS;
 }

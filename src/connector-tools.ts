@@ -45,6 +45,11 @@ function toolsPath(dataDir: string, id: string): string {
   return join(connectorToolsDir(dataDir), `${id}.json`);
 }
 
+/** S-339: the connector's IPC tool for a call to a server's tool (never listed; the Fleet checks it). */
+export const CONNECTOR_CALL_TOOL = "connector_call";
+/** C7: what a call is told while its agent answers a Hub question and its owner has not allowed the servers there. */
+export const CONNECTOR_HUB_REFUSAL = "Not available: MCP servers are off while this agent answers a Hub question. Its owner can allow them for this agent.";
+
 /** How a server's tool is listed to an agent. */
 export function connectorToolName(id: string, tool: string): string { return `${id}_${tool}`; }
 
