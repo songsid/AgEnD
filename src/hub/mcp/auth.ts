@@ -238,11 +238,20 @@ export class HubMcpAuth {
     this.core.atomic(db => { if(!checked.current() || this.token(value,"access").token_hash !== token.token_hash) throw new HubMcpOAuthError("invalid_grant");
       db.prepare("UPDATE hub_mcp_apps SET seen_at=? WHERE id=?").run(this.now(),checked.row.id); },checked.permit);
     const id = checked.row.id, person = checked.person, sessionId = `mcp:${id}`, image = authorityImage(checked.row);
-    let permit = checked.permit;
-    const identityCurrent = () => { try { const t = this.token(value,"access"), row = this.app(id);
-      return !!row && t.app_id === id && this.valid(row) && authorityImage(row) === image; } catch { return false; } };
+    let permit = checked.permit, resolved = true;
+    // S-346 F10: the token row and the app row in one read, with the token's hash taken once per request. An expired or
+    // ended token, a changed app image or an idle app is not current (a later authenticate ends what has expired).
+    const hash = digest(value);
+    const identityCurrent = () => { try {
+      const { t, row } = this.core.atomic(db => ({ t: db.prepare("SELECT * FROM hub_mcp_tokens WHERE token_hash=?").get(hash) as TokenRow | undefined,
+        row: db.prepare("SELECT * FROM hub_mcp_apps WHERE id=?").get(id) as AppRow | undefined }));
+      return !!t && !!row && t.kind === "access" && t.expires_at > this.now() && t.app_id === id && this.valid(row) && authorityImage(row) === image;
+    } catch { return false; } };
     const current = () => { try { permit.assertCurrent(); return identityCurrent(); } catch { return false; } };
-    const requirePerson = async () => { const latest = await this.liveApp(id,identityCurrent); permit = latest.permit;
+    // The first requirePerson of this request reuses the app, directory facts and permit authenticate just resolved
+    // (still re-checked by current()); every later one resolves them again.
+    const requirePerson = async () => {
+      if (resolved) resolved = false; else { const latest = await this.liveApp(id,identityCurrent); permit = latest.permit; }
       if(!current()) throw new HubMcpOAuthError("invalid_grant"); return person; };
     const context: HubRequestContext = {requestId:randomUUID(),isCurrent:current,
       isIdentityCurrent:(p,s) => s === sessionId && personKeyString(p) === personKeyString(person) && current(),

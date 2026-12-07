@@ -60,8 +60,9 @@ export class HubCore {
   }
   /** One synchronous unit of work on the Hub DB; a promise returned from `work` is refused. */
   atomic<T>(work: (db: Database.Database, tx: HubTx) => T, permit?: HubOperationPermit): T {
-    this.check();
-    return this.deps.uow.atomic((tx) => {
+    // S-346 F7: the liveness fence runs once, inside the transaction, before any work. A fenced Hub whose database is
+    // already closed fails to open the transaction instead; that failure still reads as "unavailable".
+    try { return this.deps.uow.atomic((tx) => {
       this.check();
       const db = this.sql(tx);
       const assertEpoch = () => { if (readHubSessionEpoch(db) !== this.directoryEpoch) throw new HubProtocolError("unavailable"); };
@@ -72,7 +73,10 @@ export class HubCore {
       permit?.assertCurrent();
       assertEpoch();
       return out;
-    });
+    }); } catch (error) {
+      if (!(error instanceof HubProtocolError) && !this.live()) throw new HubProtocolError("unavailable");
+      throw error;
+    }
   }
   /** A group refusal is bounded protocol data, never a directory exception or DN. */
   private async group(work: () => Promise<HubGroupPermit>): Promise<HubOperationPermit> {

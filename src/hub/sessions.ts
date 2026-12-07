@@ -165,7 +165,8 @@ export class HubSessions {
 
   /** The current session of this token, or null (ended, expired, idle, or the server fenced). Refreshes "seen". */
   session(token: string | null): (HubSessionView & { token: string }) | null {
-    if (!token || !this.core.live()) return null;
+    // S-346 F7: core.atomic fences liveness inside the transaction; a fenced Hub refuses "unavailable" (null below).
+    if (!token) return null;
     const now = this.core.now();
     try { return this.core.atomic((db) => {
       const row = db.prepare(`SELECT s.id, s.person, s.created_at, s.seen_at, s.expires_at, s.state, s.directory_epoch, p.realm, p.object_id, p.display_name, p.login_label
