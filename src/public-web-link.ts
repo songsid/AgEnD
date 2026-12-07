@@ -426,7 +426,8 @@ export class PublicWebLink {
       e.gateway = gateway;
       const origin = await gateway.listen().catch((err: unknown) => { throw new StartFailure(named && (err as NodeJS.ErrnoException)?.code === "EADDRINUSE" ? "origin-port-in-use" : "gateway-failed"); });
       if (!this.current(e)) throw new Error("closed");
-      const provider = (this.deps.provider ?? ((path, p, n) => new CloudflaredProvider({ binaryName: path, protocol: p, named: n })))(binary.path, protocol, named);
+      // M-4214: a fixed link may be proven by its tunnel's own configuration when this machine's network can't open it.
+      const provider = (this.deps.provider ?? ((path, p, n) => new CloudflaredProvider({ binaryName: path, protocol: p, named: n, tunnelConfigFallback: !!n })))(binary.path, protocol, named);
       const result = await e.reservation.start(provider, {
         sid: e.id, origin, pagePath: "/signin", readinessMarker: gateway.readinessMarker, expiresAt: e.expiresAt ?? NO_EXPIRY_WALL,
         signal: e.abort.signal, onCandidateHost: host => { if (this.current(e)) { gateway.setHost(host); e.progress.begin("address"); startPreview(); } },
@@ -437,6 +438,10 @@ export class PublicWebLink {
       if (published.protocol !== "https:" || published.pathname !== "/signin" || published.username || published.password || published.search || published.hash) throw new Error("invalid public page");
       gateway.setHost(published.host);
       e.url = published.href;
+      if (result.handle.checkedVia === "tunnel-config") {
+        e.progress.checkedThroughTunnel();
+        this.deps.log("address checked through the tunnel's configuration (this machine's network did not answer)", e.id);
+      }
       e.unsubscribe = result.handle.onUnexpectedExit(() => { void this.close("tunnel exited", e.id); });
       if (!this.current(e)) throw new Error("closed");
       e.phase = "open";
