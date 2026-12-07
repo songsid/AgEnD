@@ -40,6 +40,16 @@ register("testroom", {
     talkOpenId: "Accept dialogue requests by member ID",
     assetBytes: "Return picture bytes under the bytes field",
     actionMessage: "Deliver actions as scene.action",
+    multiPack: "Use the scene's pinned skin pack suite",
+    assetCatalog: "Use a private scene asset library",
+    sceneLibraryTitle: "Scene asset library",
+    sceneLibraryEmpty: "No bundles imported.",
+    sceneLibraryRemove: "Remove this version",
+    sceneLibraryRemoveConfirm: "Remove {0} at version {1} from this scene?",
+    importScenePacks: "Import scene packs (.json)",
+    importedScenePacks: "Imported {0} scene pack(s).",
+    sceneLibraryBusy: "An asset upload is already in progress.",
+    sceneLibraryQuota: "The asset library has reached its limit.",
     arrayParams: "Allow array action parameters and state fields",
     expandedEnums: "Allow expanded lists of values in scene actions and state",
     durationParam: "Allow action durations from parameters",
@@ -93,6 +103,16 @@ register("testroom", {
     talkOpenId: "接受以成員 ID 開啟對話",
     assetBytes: "以 bytes 欄位回傳圖片",
     actionMessage: "以 scene.action 傳遞場景行動",
+    multiPack: "使用場景指定版本的外觀套組",
+    assetCatalog: "使用場景專用素材庫",
+    sceneLibraryTitle: "場景素材庫",
+    sceneLibraryEmpty: "尚未匯入素材包。",
+    sceneLibraryRemove: "移除此版本",
+    sceneLibraryRemoveConfirm: "要從此場景移除 {0} 的版本 {1} 嗎？",
+    importScenePacks: "匯入場景素材包（.json）",
+    importedScenePacks: "已匯入 {0} 個場景素材包。",
+    sceneLibraryBusy: "已有素材包正在匯入。",
+    sceneLibraryQuota: "素材庫已達容量上限。",
     arrayParams: "允許陣列動作參數與狀態欄位",
     expandedEnums: "允許場景動作與狀態使用較長的選項清單",
     durationParam: "允許由參數指定動作時長",
@@ -453,6 +473,9 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     }
     if (features.memberUpdates === true) currentMembers = authorizedRoster(d.roster);
     session = d.session;
+    if ((features.multiPack === true || features.assetCatalog === true) && scene.sha256 !== d.scene?.sha256) {
+      finish("failed", tr("err_unavailable")); return;
+    }
     emit({ type: "session", session });
     if (Number.isSafeInteger(d.scene?.saveBytes) && d.scene.saveBytes >= 2 && d.scene.saveBytes <= MAX_SCENE_SAVE_BYTES) {
       saveBytes = d.scene.saveBytes;
@@ -476,8 +499,9 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
       type: "init", scene: { id: scene.id, name: scene.name },
       members: currentMembers, manifest: scene.manifest, saved: saved ?? null,
       ...(features.startupContext === true ? {
-        mode: "live", visible: isVisible(), pack: pack ?? null,
+        mode: "live", visible: isVisible(),
       } : {}),
+      ...(features.startupContext === true || features.multiPack === true || features.assetCatalog === true ? { pack: pack ?? null } : {}),
       ...(features.startupContext === true || caps.length ? { caps } : {}),
       ...(saveBytes ? { save: save ?? null } : features.startupSave === true ? { save: saved ?? null } : {}),
     });
@@ -696,19 +720,25 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
 
   /** A picture the scene asks for: the scene's own asset (never another scene's), or a plain "unavailable". */
   async function asset(m) {
-    const unavailable = () => post(features.assetBytes === true
-      ? { type: "asset", req: m.req, name: m.name, bytes: null, missing: "unavailable" }
+    const unavailable = (missing = "unavailable") => post(features.assetBytes === true
+      ? { type: "asset", req: m.req, name: m.name, bytes: null, missing }
       : { type: "asset", req: m.req, ok: false, error: "unavailable" });
     if (!allowAsset()) { unavailable(); return; }
     try {
-      const r = await f(`/ui/scenes/${scene.id}/asset?name=${encodeURIComponent(m.name)}`, { credentials: "same-origin", signal: abort.signal });
+      const version = features.multiPack === true || features.assetCatalog === true ? `&v=${encodeURIComponent(scene.sha256)}` : "";
+      const r = await f(`/ui/scenes/${scene.id}/asset?name=${encodeURIComponent(m.name)}${version}`, { credentials: "same-origin", signal: abort.signal });
+      let missing;
+      if (!r.ok && (features.multiPack === true || features.assetCatalog === true)) {
+        const data = await r.json().catch(() => null);
+        if (str(data?.missing, 50)) missing = data.missing;
+      }
       const buf = r.ok ? await r.arrayBuffer() : null;
       if (stopped) return;
       if (buf && buf.byteLength <= ASSET_MAX_BYTES) {
         post(features.assetBytes === true
           ? { type: "asset", req: m.req, name: m.name, bytes: buf }
           : { type: "asset", req: m.req, ok: true, mime: r.headers.get("content-type") || "application/octet-stream", data: buf }, [buf]);
-      } else unavailable();
+      } else unavailable(missing);
     } catch { if (!stopped) unavailable(); }
   }
 
@@ -788,10 +818,10 @@ function SceneRow({ sc, on, pick }) {
 // List a switch here once its behavior is implemented.
 const sceneFeatureControls = [
   "startupContext", "startupSave", "memberUpdates", "visibilityUpdates", "talkOpenId", "assetBytes", "actionMessage",
-  "actionReceipt", "liveActionState", "actionCancel", "arrayParams", "expandedEnums", "durationParam", "sceneEvents",
+  "actionReceipt", "liveActionState", "actionCancel", "arrayParams", "expandedEnums", "durationParam", "sceneEvents", "multiPack", "assetCatalog",
 ];
 
-function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, onFeature, onSaveLimit, onStateLimit, onDelete }) {
+function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, onFeature, onSaveLimit, onStateLimit, onLibraryNote, onDelete }) {
   return html`<div class="tr-settings">
     <label class="check"><input type="checkbox" checked=${sc.actions === true} disabled=${busy} onChange=${(e) => onActions(e.target.checked)} /> ${tr("actions")}</label>
     <p class="tr-hint">${tr("actionsHint")}</p>
@@ -809,6 +839,7 @@ function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, on
       </label>`)}
       <p class="tr-hint">${tr("sceneFeaturesHint")}</p>
     </fieldset>` : null}
+    ${sc.features?.assetCatalog === true ? html`<${SceneLibraryPanel} key=${sc.id} sceneId=${sc.id} busy=${busy} onNote=${onLibraryNote} />` : null}
     <label class="field"><span>${tr("saveLimit")}</span>
       <input type="number" min="0" max=${MAX_SCENE_SAVE_BYTES} step="1" value=${sc.saveBytes ?? 0} disabled=${busy}
         onChange=${e => { if (e.currentTarget.checkValidity() && e.currentTarget.value !== "") onSaveLimit(Number(e.currentTarget.value)); }} />
@@ -827,6 +858,55 @@ function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, on
     <p class="tr-hint">${tr("agentSaveHint")}</p>
     <button type="button" class="btn btn-danger btn-sm" disabled=${busy} onClick=${onDelete}>${tr("del")}</button>
   </div>`;
+}
+
+function SceneLibraryPanel({ sceneId, busy, onNote }) {
+  const [packs, setPacks] = useState(null);
+  const [uploading, setUploading] = useState(false);
+  const path = `/ui/scenes/${encodeURIComponent(sceneId)}/asset-library`;
+  const refresh = async () => {
+    const r = await api(path);
+    if (!r.ok) onNote(errorTextOf(r.data, r.status));
+    else setPacks(Array.isArray(r.data.packs) ? r.data.packs : []);
+  };
+  const upload = async (event) => {
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = "";
+    if (!files.length) return;
+    setUploading(true);
+    let completed = 0;
+    try {
+      for (const file of files) {
+        const r = await api(path, { method: "POST", body: file });
+        if (!r.ok) {
+          const message = r.data.error === "scene_library_busy" ? tr("sceneLibraryBusy") :
+            r.data.error === "scene_library_quota" ? tr("sceneLibraryQuota") : errorTextOf(r.data, r.status);
+          onNote(`${file.name} · ${message}`);
+          break;
+        }
+        completed++;
+      }
+      if (completed) { onNote(tr("importedScenePacks", completed)); await refresh(); }
+    } finally { setUploading(false); }
+  };
+  const remove = async (row) => {
+    const label = tr("sceneLibraryRemove");
+    if (!await confirmDialog({ title: label, message: tr("sceneLibraryRemoveConfirm", row.id, row.sha.slice(0, 12)),
+      confirmLabel: label, danger: true })) return;
+    const r = await api(`${path}/${encodeURIComponent(row.id)}/${encodeURIComponent(row.sha)}`, { method: "DELETE" });
+    if (!r.ok) onNote(errorTextOf(r.data, r.status));
+    else await refresh();
+  };
+  return html`<details onToggle=${event => { if (event.currentTarget.open && packs === null) void refresh(); }}>
+    <summary>${tr("sceneLibraryTitle")}</summary>
+    <label class="field"><span>${tr("importScenePacks")}</span>
+      <input type="file" accept=".json,application/json" multiple disabled=${busy || uploading} onChange=${upload} />
+    </label>
+    ${packs?.length ? html`<ul class="tr-scene-library-packs">${packs.map(row => html`
+      <li key=${row.id + row.sha}><span>${row.id} · ${row.sha.slice(0, 12)}</span>
+        <button type="button" class="btn btn-sm" disabled=${busy || uploading} onClick=${() => remove(row)}>${tr("sceneLibraryRemove")}</button></li>`)}
+    </ul>` : packs ? html`<p class="tr-hint">${tr("sceneLibraryEmpty")}</p>` : null}
+  </details>`;
 }
 
 function UploadForm({ busy, onUpload }) {
@@ -1015,7 +1095,7 @@ export function TestRoomView({ org, app }) {
     const full = await api(`/ui/scenes/${encodeURIComponent(sc.id)}`);
     if (!full.ok || !isPlainObject(full.data)) { setStatus({ kind: "failed", note: errorTextOf(full.data, full.status) }); return; }
     runRef.current = createRun({
-      scene: { id: sc.id, name: sc.name, html: full.data.html, manifest: full.data.manifest, persists: full.data.persists === true, features: full.data.features },
+      scene: { id: sc.id, name: sc.name, sha256: full.data.sha256, html: full.data.html, manifest: full.data.manifest, persists: full.data.persists === true, features: full.data.features },
       members: liveMembers,
       preview: P, fetch: (u, o) => fetch(u, o), mount: (frame) => holder.current?.appendChild(frame),
       emit: onEvent, gate: gestureGate({ navigator: globalThis.navigator, document: globalThis.document }),
@@ -1115,7 +1195,7 @@ export function TestRoomView({ org, app }) {
           onSignals=${(v) => sceneSettings({ signals: v })}
           onPackSet=${(v) => sceneSettings({ packSet: v })}
           onFeature=${(key, enabled) => sceneSettings({ features: { [key]: enabled } })}
-          onSaveLimit=${saveBytes => sceneSettings({ saveBytes })} onStateLimit=${stateBytes => sceneSettings({ stateBytes })} onDelete=${remove} />` : null}
+          onSaveLimit=${saveBytes => sceneSettings({ saveBytes })} onStateLimit=${stateBytes => sceneSettings({ stateBytes })} onLibraryNote=${note} onDelete=${remove} />` : null}
         <${UploadForm} busy=${busy} onUpload=${upload} />
       </section>
       <div class="tr-main">

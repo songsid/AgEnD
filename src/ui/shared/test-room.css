@@ -10,6 +10,8 @@
 .tr-meta { font-size: var(--fs-xs); color: var(--text-2); overflow-wrap: anywhere; }
 .tr-meta.bad { color: var(--danger); }
 .tr-settings, .tr-upload, .tr-set-form { display: grid; gap: 8px; margin-top: 12px; }
+.tr-scene-library-packs { list-style: none; padding: 0; max-height: 16rem; overflow: auto; }
+.tr-scene-library-packs li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 0; overflow-wrap: anywhere; }
 .tr-upload h3, .tr-sets h3 { margin: 0; }
 .tr-stage { display: grid; gap: 10px; min-width: 0; }
 .tr-stage-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

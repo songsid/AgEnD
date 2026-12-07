@@ -29,6 +29,7 @@ const NAMED: Record<string, string> = {
   "/ui/scene-sessions": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
   "/ui/scene-sessions/x/events": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
   "/ui/scenes/x/asset": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
+  "/ui/scenes/x/asset-library": "#4915 Test Room: a scene's private asset library, on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
   "/ui/scenes": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
   "/ui/office-pack-sets/x": "#4567 pack sets: written from the Test Room, on the dashboard reached directly only (testRoomCaller refuses a gateway request)",
   "/ui/office-pack-sets/x/repin": "#4567 pack sets: \"Use the current versions\" from the Test Room, on the dashboard reached directly only (testRoomCaller refuses a gateway request)",

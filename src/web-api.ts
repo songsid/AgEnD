@@ -1,6 +1,8 @@
+import { SCENE_LIBRARY_WIRE_BYTES, type SceneAssetLibrary, type SceneAssetSuites } from "./web-scene-asset-library.js";
+import type { SceneAssetMember } from "./scene-asset-suite.js";
 import { handleRequestContactApi, type RequestContactApiHost } from "./request-contact-api.js";
 import type { RoomCaller, TestRoom } from "./test-room.js";
-import { SCENE_LIMITS, sceneView, type SceneStore } from "./web-scenes.js";
+import { SCENE_LIMITS, sceneView, type SceneMeta, type SceneStore } from "./web-scenes.js";
 import type { PackSetStore } from "./web-office-pack-sets.js";
 import { testRoomOriginLine } from "./app-message-origin.js";
 import { projectRequestContextControl, projectRequestContextNeeds, requestContextControlSnapshot, type RequestContextControlHost } from "./request-context-control-api.js";
@@ -692,6 +694,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   readonly testRoom?: TestRoom;
   readonly scenes?: SceneStore;
   readonly packSets?: PackSetStore;
+  readonly sceneAssetLibrary?: SceneAssetLibrary;
+  readonly sceneAssetSuites?: SceneAssetSuites;
   /** #4657: whether an agent may be in a Test Room (exists, not hidden, its `scene` switch on). */
   testRoomAgentAllowed?(agent: string): boolean;
   /** How often a person may upload or delete a skin pack (absent: no limit). */
@@ -1343,7 +1347,7 @@ function handlePackSets(req: IncomingMessage, res: ServerResponse, url: URL, ctx
   if (method !== "POST" || (path !== "/ui/office-pack-sets" && !repin)) { json(res, 404, { error: "not found" }); return true; }
   (async () => {
     let bytes: Buffer;
-    try { bytes = await readBoundedWebBody(req, 16 * 1024); } catch { json(res, 413, { error: "pack_set_too_large" }); return; }
+    try { bytes = await readBoundedWebBody(req, sets.writeBodyLimit()); } catch { json(res, 413, { error: "pack_set_too_large" }); return; }
     if (!permitWebContinuation(req, res, ctx)) return;
     const now = testRoomCaller(req, url, ctx);
     if ("status" in now) { json(res, now.status, { error: now.error }); return; }
@@ -1386,6 +1390,70 @@ function handlePackSets(req: IncomingMessage, res: ServerResponse, url: URL, ctx
  *   GET /ui/scene-sessions/<sid>/events?after=n → { events, next, roster? } | 410
  *   POST /ui/scene-sessions/<sid>/state { data } | /save { data } | /activity { agent, end } | /close
  */
+function sceneOfficeMember(ctx: WebApiContext, member: SceneAssetMember) {
+  const pack = ctx.officeSkins?.get(member.id);
+  return pack && pack.sha === member.sha && Object.keys(pack.files).length === member.files.length &&
+    member.files.every(name => Object.hasOwn(pack.files, name)) ? pack : null;
+}
+
+function sceneAssetSummary(ctx: WebApiContext, store: SceneStore, person: string, meta: SceneMeta) {
+  const suite = ctx.sceneAssetSuites?.get(store, person, meta);
+  if (suite === null) return null;
+  if (!suite) return meta.packSet ? ctx.packSets?.sceneAssets(meta.packSet) ?? null : null;
+  if (suite.catalog) {
+    const shared = ctx.sceneAssetLibrary?.matches(person, meta.id, suite.shared);
+    return { id: suite.shared.id, files: shared ? [...suite.byName.keys()] : [], missing: shared ? [] : [suite.shared.label] };
+  }
+  const members = new Set(suite.byName.values());
+  const present = new Set([...members].filter(member => sceneOfficeMember(ctx, member)));
+  return { id: suite.shared.id, files: present.has(suite.shared)
+    ? [...suite.byName].flatMap(([name, member]) => present.has(member) ? [name] : []) : [],
+    missing: [...members].filter(member => !present.has(member)).map(member => member.label) };
+}
+
+/** Private catalog imports use the existing signed-in person's scene ownership and CSRF gate. */
+function handleSceneLibrary(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext,
+  store: SceneStore, caller: RoomCaller, scene: string, version: RegExpExecArray | null, method: string): boolean {
+  const library = ctx.sceneAssetLibrary;
+  if (!library || store.meta(caller.person, scene)?.features?.assetCatalog !== true) {
+    json(res, 404, { error: "scene_library_disabled" });
+    return true;
+  }
+  try {
+    if (method === "GET" && !version) {
+      json(res, 200, { packs: library.list(caller.person, scene) }); return true;
+    }
+    if (method === "DELETE" && version) {
+      const ok = library.remove(caller.person, scene, version[2]!, version[3]!);
+      json(res, ok ? 200 : 404, ok ? { ok } : { error: "scene_asset_unknown" }); return true;
+    }
+  } catch {
+    json(res, 503, { error: "scene_library_unavailable" }); return true;
+  }
+  if (method !== "POST" || version) { json(res, 404, { error: "not found" }); return true; }
+  const release = library.acquireUpload();
+  if (!release) { json(res, 429, { error: "scene_library_busy" }); return true; }
+  void (async () => {
+    let bytes: Buffer;
+    try { bytes = await readBoundedWebBody(req, SCENE_LIBRARY_WIRE_BYTES); }
+    catch { json(res, 413, { error: "skin_too_large" }); return; }
+    if (!permitWebContinuation(req, res, ctx)) return;
+    const now = testRoomCaller(req, url, ctx);
+    if ("status" in now) { json(res, now.status, { error: now.error }); return; }
+    const meta = store.meta(now.person, scene);
+    if (now.person !== caller.person || now.handle !== caller.handle || !meta || meta.features?.assetCatalog !== true) {
+      json(res, 404, { error: "scene_library_disabled" }); return;
+    }
+    let body: unknown;
+    try { body = JSON.parse(bytes.toString("utf8")); }
+    catch { json(res, 400, { error: "Invalid JSON" }); return; }
+    const result = library.put(now.person, meta, body);
+    if (!result.ok) json(res, result.status, { error: result.error, ...("detail" in result && result.detail ? { detail: result.detail } : {}) });
+    else json(res, 200, result);
+  })().catch(() => { if (!res.writableEnded) json(res, 503, { error: "scene_library_unavailable" }); }).finally(release);
+  return true;
+}
+
 function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, path: string, method: string): boolean {
   const room = ctx.testRoom, store = ctx.scenes;
   res.setHeader("Cache-Control", "private, no-store");
@@ -1395,6 +1463,9 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
   const SID = "([0-9a-f]{32})", SCENE = "([0-9a-f]{12})";
   const m = (re: string) => new RegExp(`^${re}$`).exec(path);
   const reading = method === "GET" || method === "HEAD";
+  const library = m(`/ui/scenes/${SCENE}/asset-library`);
+  const libraryVersion = m(`/ui/scenes/${SCENE}/asset-library/([A-Za-z0-9_-]{1,40})/([0-9a-f]{32})`);
+  if (library || libraryVersion) return handleSceneLibrary(req, res, url, ctx, store, first, (library ?? libraryVersion)![1]!, libraryVersion, method);
   const agents = () => Object.keys(ctx.fleetConfig?.instances ?? {}).filter(n => ctx.testRoomAgentAllowed?.(n) === true)
     .map(name => { const d = ctx.fleetConfig?.instances[name]?.display_name; return { name, ...(typeof d === "string" && d ? { display_name: d } : {}) }; });
   if (reading) {
@@ -1408,15 +1479,39 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
     if (asset) {
       const meta = store.meta(first.person, asset[1]!), name = url.searchParams.get("name") ?? "";
       if (!meta) { json(res, 404, { error: "scene_unknown" }); return true; }
-      if (!meta.packSet || !ctx.packSets) { json(res, 404, { error: "unavailable", message: "This scene draws from no pack set." }); return true; }
+      const optedIn = meta.features?.assetCatalog === true || meta.features?.multiPack === true;
+      if (optedIn && url.searchParams.get("v") !== meta.sha256) {
+        json(res, 409, { error: "scene_changed" }); return true;
+      }
+      if (!optedIn && (!meta.packSet || !ctx.packSets)) {
+        json(res, 404, { error: "unavailable", message: "This scene draws from no pack set." }); return true;
+      }
       if (!name || name.length > 200) { json(res, 404, { error: "unavailable", message: "Ask for a file by its exact name." }); return true; }
-      const f = ctx.packSets.file(meta.packSet, name);
-      if (!f.ok) { json(res, 404, { error: f.error, message: f.message }); return true; }
-      res.setHeader("Content-Type", skinPictureType(f.bytes));
+      let bytes: Buffer | null = null;
+      try {
+        const suite = optedIn ? ctx.sceneAssetSuites?.get(store, first.person, meta) : undefined;
+        if (suite) {
+          const member = suite.byName.get(name);
+          if (member && suite.catalog) bytes = ctx.sceneAssetLibrary?.picture(first.person, meta.id, member, name) ?? null;
+          else if (member) {
+            const pack = sceneOfficeMember(ctx, member);
+            if (pack) bytes = ctx.officeSkins?.picture(member.id, pack.files[name]!) ?? null;
+          }
+          if (!bytes) { json(res, 404, { error: "unavailable", ...(member ? { missing: member.label } : {}) }); return true; }
+        } else if (suite !== null && meta.packSet && ctx.packSets) {
+          const file = ctx.packSets.file(meta.packSet, name);
+          if (!file.ok) { json(res, 404, { error: file.error, message: file.message }); return true; }
+          bytes = file.bytes;
+        }
+      } catch {
+        json(res, 503, { error: "unavailable" }); return true;
+      }
+      if (!bytes) { json(res, 404, { error: "unavailable" }); return true; }
+      res.setHeader("Content-Type", skinPictureType(bytes));
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
       res.writeHead(200);
-      res.end(method === "HEAD" ? undefined : f.bytes);
+      res.end(method === "HEAD" ? undefined : bytes);
       return true;
     }
     const events = m(`/ui/scene-sessions/${SID}/events`);
@@ -1434,7 +1529,12 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
   if (method === "DELETE" && one) {
     room.settingsChanged(first.person, one[1]!, false);   // its open copies lose their leases and activities first
     const r = store.remove(first.person, one[1]!);
-    if (!r.ok) json(res, r.status, { error: r.error }); else json(res, 200, { ok: true });
+    if (!r.ok) json(res, r.status, { error: r.error });
+    else {
+      try { ctx.sceneAssetLibrary?.removeScene(first.person, one[1]!); }
+      catch { ctx.logger.error({}, "Could not remove the scene's private asset library."); }
+      json(res, 200, { ok: true });
+    }
     return true;
   }
   const settings = method === "PUT" ? m(`/ui/scenes/${SCENE}/settings`) : null;
@@ -1477,9 +1577,12 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
       const r = room.open(now, body.scene, body.boot, body.members);
       if (!r.ok) json(res, r.status, { error: r.error });
       else {
-        const extra = r.scene.features?.startupContext === true
-          ? { pack: r.scene.packSet ? ctx.packSets?.sceneAssets(r.scene.packSet) ?? null : null }
-          : {};
+        const features = r.scene.features;
+        let extra = {};
+        if (features?.startupContext === true || features?.multiPack === true || features?.assetCatalog === true) {
+          try { extra = { pack: sceneAssetSummary(ctx, store, now.person, r.scene) }; }
+          catch { extra = { pack: null }; }
+        }
         json(res, 200, { session: r.session, scene: r.scene, saved: r.saved, ...extra,
           ...(r.roster ? { roster: r.roster } : {}),
           ...(r.save !== undefined ? { save: r.save } : {}),

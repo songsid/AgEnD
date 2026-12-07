@@ -482,3 +482,76 @@ describe("opt-in scene action extensions over HTTP", () => {
     } finally { await f.stop(); }
   }, 30_000);
 });
+
+describe("scene split assets and private catalog", () => {
+  const asset = "ui/atlas.png";
+  const marker = "meta/build-0123456789abcdef.png";
+  const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO9ZeLkAAAAASUVORK5CYII=";
+  const bundle = { manifest: { format: 1, id: "example-common", characters: { default: {
+    idle: { src: asset, frames: 1, w: 1, h: 1, row: 0, col: 0, fps: 0 },
+    stand: { src: marker, frames: 1, w: 1, h: 1, row: 0, col: 0, fps: 0 },
+  } } }, files: { [asset]: pixel, [marker]: pixel } };
+
+  function markup(sha: string, catalog = false) {
+    const files = [asset, marker];
+    return `<script id="content" type="application/json">${JSON.stringify({ artwork: { packId: "example-common",
+      atlas: asset, versionTag: marker, files, packageSet: { ...(catalog ? { version: 2 } : {}), legacyId: "example",
+        members: [{ id: "example-common", label: "Shared", sha, versionTag: marker, files }] } } })}</script>`;
+  }
+
+  it("separates all-off, fleet suite and owner-only catalog while preserving pinned bytes", async () => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" });
+      const bob = f.session("admin", { adapterId: "dc", userId: "2" });
+      const invoke = (method: string, path: string, data?: unknown, who = alice) =>
+        raw(f.port, method, path, method === "GET" ? who.read : who.write, data === undefined ? undefined : JSON.stringify(data));
+      const pack = f.fm.officeSkins.add(bundle, "test");
+      expect(pack.ok).toBe(true);
+      const sha = pack.pack.sha;
+      const upload = async (catalog: boolean) => {
+        const r = await invoke("POST", "/ui/scenes", { html: markup(sha, catalog), manifest: {}, name: "Room", features: { assetCatalog: true } });
+        expect(r.status).toBe(200);
+        expect(body(r)).not.toHaveProperty("features");
+        return `/ui/scenes/${body(r).id}`;
+      };
+      const open = async (scene: string) => body(await invoke("POST", "/ui/scene-sessions", { scene: scene.split("/").at(-1), boot: BOOT, members: ["alpha"] }));
+      const legacy = await upload(false);
+      const catalog = await upload(true);
+      const lib = catalog + "/asset-library";
+      const sceneVersion = body(await invoke("GET", legacy)).sha256;
+      const catalogVersion = body(await invoke("GET", catalog)).sha256;
+      const url = (scene: string, name = asset) => scene + "/asset?name=" + encodeURIComponent(name) +
+        "&v=" + (scene === legacy ? sceneVersion : catalogVersion);
+      expect(await open(legacy)).not.toHaveProperty("pack");
+      expect((await invoke("GET", url(legacy))).status).toBe(404);
+      expect((await invoke("POST", lib, bundle)).status).toBe(404);
+      await invoke("PUT", legacy + "/settings", { features: { multiPack: true } });
+      expect((await open(legacy)).pack).toEqual({ id: "example-common", files: [asset, marker], missing: [] });
+      expect((await invoke("GET", url(legacy))).status).toBe(200);
+      await invoke("PUT", catalog + "/settings", { features: { multiPack: true } });
+      expect((await open(catalog)).pack).toBeNull();
+      await invoke("PUT", catalog + "/settings", { features: { multiPack: false, assetCatalog: true } });
+      expect((await open(catalog)).pack.files).toEqual([]);
+      expect((await invoke("POST", lib, bundle, bob)).status).toBe(404);
+      const inserted = await invoke("POST", lib, bundle);
+      expect(body(inserted)).toMatchObject({ id: "example-common", sha });
+      expect((await open(catalog)).pack).toEqual({ id: "example-common", files: [asset, marker], missing: [] });
+      const served = await invoke("GET", url(catalog));
+      expect(served.status).toBe(200);
+      expect(served.headers["content-type"]).toBe("image/png");
+      expect((await invoke("GET", url(catalog), undefined, bob)).status).toBe(404);
+      expect((await invoke("GET", lib, undefined, bob)).status).toBe(404);
+      expect((await invoke("GET", url(catalog, "../../outside.png"))).status).toBe(404);
+      expect((await invoke("GET", url(catalog).replace(catalogVersion, sceneVersion))).status).toBe(409);
+      expect((await invoke("DELETE", `${lib}/example-common/${sha}`, undefined, bob)).status).toBe(404);
+      f.fm.officeSkins.remove("example-common");
+      expect((await invoke("GET", url(legacy))).status).toBe(404);
+      expect((await invoke("GET", url(catalog))).status).toBe(200);
+      expect((await invoke("DELETE", `${lib}/example-common/${sha}`)).status).toBe(200);
+      expect(body(await invoke("GET", url(catalog)))).toMatchObject({ error: "unavailable", missing: "Shared" });
+      await invoke("PUT", catalog + "/settings", { features: { assetCatalog: false } });
+      expect(await open(catalog)).not.toHaveProperty("pack");
+    } finally { await f.stop(); }
+  }, 30_000);
+});

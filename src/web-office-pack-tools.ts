@@ -43,7 +43,7 @@ export const OFFICE_PACK_TOOL_LIMITS = {
   batchesPerHour: 20, bytesPerHour: 200 * MiB,
   /** Pending changes waiting for an admin's yes: at most 8 in the fleet, 200 MiB of pictures, each for 24 hours. */
   pending: 8, pendingBytes: 200 * MiB, pendingMs: 24 * HOUR_MS,
-  /** #2695: office_pack_check's own hourly budget, in wire bytes (one full batch fits several times). */
+  /** #2695: office_pack_check's hourly budget counts the encoded bytes received across all batches. */
   checkBatchesPerHour: 60, checkBytesPerHour: 1024 * MiB,
   /** The log keeps its newest entries: at most this many lines once it passes 512 KiB. */
   logLines: 500, logBytes: 512 * 1024,

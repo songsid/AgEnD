@@ -24,10 +24,11 @@ import { SKIN_LIMITS, skinFileNameOk } from "./web-office-skins.js";
 import { ASSET_PART_BYTES } from "./web-asset-parts.js";
 
 const MiB = 1024 * 1024;
-/** One batch: at most 16 packs and 100 MiB of pictures (the hourly budget, OFFICE_PACK_TOOL_LIMITS, is 200 MiB). */
+/** A batch follows the configured pack count and has a separate 100 MiB limit on pictures. */
 export const PACK_BATCH_LIMITS = { packs: SKIN_LIMITS.packs, bytes: 100 * MiB } as const;
 /** The most a batch's wire document may be: its pictures as base64, plus each manifest and room for the envelope. */
-export const PACK_BATCH_WIRE_BYTES = Math.ceil((PACK_BATCH_LIMITS.bytes * 4) / 3) + PACK_BATCH_LIMITS.packs * (SKIN_LIMITS.manifestBytes + 64 * 1024);
+export const PACK_BATCH_WIRE_BYTES = Math.ceil((PACK_BATCH_LIMITS.bytes * 4) / 3) +
+  PACK_BATCH_LIMITS.packs * (SKIN_LIMITS.manifestBytes + 64 * 1024);
 
 export interface PackSource { manifest: Record<string, unknown>; name?: string; files: Map<string, Buffer> }
 export type PackRead = { ok: true; packs: PackSource[]; bytes: number } | { ok: false; reason: string };
