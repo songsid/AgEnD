@@ -1,3 +1,4 @@
+import { SceneAssetLibrary, SceneAssetSuites } from "./web-scene-asset-library.js";
 import { handoffPolicyRecourse, policyHandoffStatus } from "./codex-policy-handoff.js";
 import { persistenceWithin } from "./atomic-write-async.js";
 import {cacheRetainedUnavailable} from "./update-retained.js";
@@ -6007,6 +6008,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private packSetsInstance?: PackSetStore;
   /** #4567: pack sets (one shared pack plus one per student), kept with the packs (web-office-pack-sets.ts). */
   get packSets(): PackSetStore { return (this.packSetsInstance ??= new PackSetStore(this.officeSkins)); }
+  private sceneAssetLibraryInstance?: SceneAssetLibrary;
+  get sceneAssetLibrary(): SceneAssetLibrary { return (this.sceneAssetLibraryInstance ??= new SceneAssetLibrary(this.dataDir)); }
+  readonly sceneAssetSuites = new SceneAssetSuites();
   private scenesInstance?: SceneStore;
   /** #4567: each person's own Test Room scenes (<AGEND_HOME>/web-scenes/, one bucket per person). */
   get scenes(): SceneStore { return (this.scenesInstance ??= createSceneStore(this.dataDir)); }

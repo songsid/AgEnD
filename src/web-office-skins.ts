@@ -31,6 +31,10 @@ import { imageSize, MEDIA_MIME, sniffMedia, stripMetadata } from "./web-image-me
 import { canvasOf, checkSkinPack, own, packImages, packStrips, stripSheets, type CheckedPack } from "./ui/fleet-office-pack.js";
 
 const MiB = 1024 * 1024;
+export function officeSkinPackLimit(value?: string): number {
+  const count = Number(value);
+  return Number.isSafeInteger(count) && count >= 16 && count <= 64 ? count : 16;
+}
 /**
  * #2632: a pack for a whole fleet. Sized for 30 characters, each one sheet of every pose (row/col cells, ~1600×1920,
  * ~1.3 MB, ~3 Mpx): 42 MiB a pack (was 6, then 20) — about 20 s on 4G, the share page shows when its pictures are in;
@@ -39,7 +43,7 @@ const MiB = 1024 * 1024;
  * (was 64, then 160) so the one-picture-per-pose layout still fits 30 × 7.
  */
 export const SKIN_LIMITS = {
-  packs: 16, files: 220, fileBytes: 4 * MiB, packBytes: 42 * MiB, manifestBytes: 64 * 1024, side: 5120, pixels: 16 * MiB, packPixels: 64 * MiB, name: 60, src: 200,
+  packs: officeSkinPackLimit(process.env.AGEND_OFFICE_SKIN_PACK_LIMIT), files: 220, fileBytes: 4 * MiB, packBytes: 42 * MiB, manifestBytes: 64 * 1024, side: 5120, pixels: 16 * MiB, packPixels: 64 * MiB, name: 60, src: 200,
 } as const;
 /** The most an upload's body may be: every picture's base64 (4/3) plus the manifest and the envelope. */
 export const SKIN_WIRE_BYTES = Math.ceil((SKIN_LIMITS.packBytes * 4) / 3) + SKIN_LIMITS.manifestBytes + 64 * 1024;
@@ -164,7 +168,8 @@ export const FRAME_MAX = { w: 512, h: 512 };
  * An upload, as the page sends it: { manifest, files: { <src>: <base64> }, name? }. Every rule, or a refusal naming
  * where it broke. Pure (no I/O); `by` and `now` are kept in the record.
  */
-export function checkSkinUpload(body: unknown, by: string, now: number): SkinChecked {
+export function checkSkinUpload(body: unknown, by: string, now: number,
+  budget: { packBytes: number; packPixels: number } = SKIN_LIMITS): SkinChecked {
   if (!isObj(body)) return refuse(400, "skin_invalid", "an object: { manifest, files, name? }");
   const extra = Object.keys(body).find(k => !["manifest", "files", "name"].includes(k));
   if (extra !== undefined) return refuse(400, "skin_invalid", `unknown key "${extra}"`);
@@ -197,9 +202,9 @@ export function checkSkinUpload(body: unknown, by: string, now: number): SkinChe
     const pic = checkSkinPicture(src, Buffer.from(b64, "base64"));
     if (!pic.ok) return pic;
     total += pic.kept.length;
-    if (total > SKIN_LIMITS.packBytes) return refuse(413, "skin_too_large", `at most ${SKIN_LIMITS.packBytes / MiB} MiB in all`);
+    if (total > budget.packBytes) return refuse(413, "skin_too_large", `at most ${budget.packBytes / MiB} MiB in all`);
     totalPixels += pic.width * pic.height;
-    if (totalPixels > SKIN_LIMITS.packPixels) return refuse(400, "skin_too_many_pixels", `at most ${SKIN_LIMITS.packPixels / MiB} Mpx of pictures in all`);
+    if (totalPixels > budget.packPixels) return refuse(400, "skin_too_many_pixels", `at most ${budget.packPixels / MiB} Mpx of pictures in all`);
     const id = hash32(pic.kept);
     files[src] = { id, bytes: pic.kept.length, width: pic.width, height: pic.height };
     pictures.set(id, pic.kept);
