@@ -438,6 +438,26 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     introNotice: () => call("GET", "/hub/v1/me/intro-notice"),
     acknowledgeIntroNotice: () => call("DELETE", "/hub/v1/me/intro-notice"),
     catalog() { return call("GET", "/hub/v1/exposures"); },
+    /**
+     * M-4225: who may ask an agent the signed-in owner already shared (f2d263d6 amended 12-07): allow, extend, revoke,
+     * pause/resume, recent questions. Sharing itself stays in the Fleet's Settings → Hub; the Hub refuses what isn't yours.
+     */
+    ownerWhoMayAskV1: true,
+    sharingPauseV1: true,
+    sharing(exposureId, revision, sharingEpoch, paused) { return call("POST", `/hub/v1/exposures/${id(exposureId)}/sharing`, { revision, sharingEpoch, paused }); },
+    previewGroupGrant(input, signal) { return call("POST", "/hub/v1/grants/preview", input, signal); },
+    grant(input) { return call("POST", "/hub/v1/grants", input); },
+    grantSubjectsV1: true,
+    async searchGrantSubjects(exposureId, exposureRevision, kind, q, signal) {
+      const out = await call("POST", `/hub/v1/exposures/${id(exposureId)}/grant-subjects/search`, { exposureRevision, kind, q }, signal);
+      return signal?.aborted ? { ok: false, status: 0, code: "unreachable" } : out;
+    },
+    // M-3975: a pasted list of people, resolved by each place's own route → { resolved: [{ entry, match, candidates }] }
+    // or { resolved: null, reason: "people-search-off" } while the administrator's People search is off.
+    resolveGrantSubjects(exposureId, exposureRevision, entries) { return call("POST", `/hub/v1/exposures/${id(exposureId)}/grant-subjects/search`, { exposureRevision, kind: "person", entries }); },
+    revokeGrant(grantId, revision) { return call("DELETE", `/hub/v1/grants/${id(grantId)}?revision=${id(revision)}`); },
+    extendGrant(grantId, revision, days) { return call("POST", `/hub/v1/grants/${id(grantId)}/extend`, { revision, days }); },
+    activity(exposureId) { return call("GET", `/hub/v1/exposures/${id(exposureId)}/activity`); },
     freeze(exposureId, revision) { return call("POST", `/hub/v1/admin/exposures/${id(exposureId)}/freeze`, { revision }); },
     rooms() { return call("GET", "/hub/v1/rooms"); },
     openRoom(exposureId, grantId) { return call("POST", "/hub/v1/rooms", { exposureId, grantId }); },

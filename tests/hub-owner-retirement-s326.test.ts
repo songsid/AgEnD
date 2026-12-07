@@ -34,7 +34,7 @@ it("retires personal agents without rewriting Fleet exposures, grants, pauses or
   expect(await w.call(w.link, "view", {})).toMatchObject({ exposures: [{ id: w.e1, state: "paused" }] });
 });
 
-it("keeps the pointer shell and New chat endpoint and removes browser owner operations", async () => {
+it("keeps the pointer shell and New chat endpoint and removes browser sharing operations", async () => {
   const w = await world();
   const owner = await w.r.signIn("owner");
   const reader = await w.r.signIn("reader");
@@ -48,11 +48,10 @@ it("keeps the pointer shell and New chat endpoint and removes browser owner oper
   expect((await w.r.call(reader, "GET", "/hub/v1/exposures")).json.askable).toEqual([
     expect.objectContaining({ exposure: expect.objectContaining({ id: w.e1 }) }),
   ]);
+  // M-4225: who may ask, Pause and recent questions are back on the Hub (hub-owner-who-may-ask-m4225); sharing an agent stays in Fleet.
   for (const [method, path] of [
-    ["GET", "/hub/v1/me/agents"], ["POST", "/hub/v1/me/agent-sharing"], ["POST", "/hub/v1/grants"],
-    ["POST", "/hub/v1/grants/preview"], ["DELETE", `/hub/v1/grants/${randomUUID()}`],
-    ["POST", `/hub/v1/exposures/${w.e1}/freeze`], ["GET", `/hub/v1/exposures/${w.e1}/activity`],
-    ["GET", "/hub/v1/admin/personal-agents"],
+    ["GET", "/hub/v1/me/agents"], ["POST", "/hub/v1/me/agent-sharing"],
+    ["POST", `/hub/v1/exposures/${w.e1}/freeze`], ["GET", "/hub/v1/admin/personal-agents"],
   ]) {
     expect((await w.r.call(owner, method, path)).status).toBe(404);
   }
@@ -63,7 +62,6 @@ it("keeps the pointer shell and New chat endpoint and removes browser owner oper
   expect(hubLinkCapabilities(w.r.http)).not.toContain("exposure-request-v1");
   expect(hubLinkCapabilities(w.r.http)).not.toContain("agent-catalog-lapse-v1");
   expect(HUB_UI_MODULES).not.toContain("hub-my-agents.js");
-  expect(HUB_UI_MODULES).not.toContain("hub-grant-picker.js");
 });
 
 it("reports whether each owned Fleet supports shared-agent management and retains offline reports", async () => {

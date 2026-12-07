@@ -43,6 +43,7 @@ import { RailFrame } from "/assets/side-rail.js";
 import "/assets/chat-strings.js";
 import { compareGroups, hubClient } from "./hub-client.js";
 import { hw, linkHubCss } from "./hub-strings.js";
+import { hg } from "./hub-grant-strings.js";
 import { hc, linkHubChatCss } from "./hub-chat-strings.js";
 import { HubRoomRows, readRoomList, unreadRow } from "./hub-room-list.js";
 import * as roomFavorites from "./hub-room-favorites.js";
@@ -84,10 +85,38 @@ register("hubAdminTabs", {
     signInTitle: "誰可以登入", signInBody: "目錄連線範圍內的組織帳號都可以登入。連接 Fleet 另外在下面設定。", signInEdit: "編輯 AD 連線" },
 });
 const hat = (key) => t(`hubAdminTabs.${key}`);
+// These words travel with the renderer; retained dictionaries need no new exports.
 register("hubSharing", {
-  en: { paused: "Sharing paused", pausedChat: "The owner paused sharing {0}. New questions are stopped; a question already being handed to the Fleet may still start within a few seconds. You can still read this chat while your permission lasts. Sharing can resume; expiry dates keep running." },
-  "zh-TW": { paused: "分享已暫停", pausedChat: "擁有者已暫停分享 {0}。不再接受新提問；已在傳送給 Fleet 的提問，可能仍會在幾秒內開始處理。權限有效期間，你仍可閱讀這段對話。之後可以繼續分享；授權的到期時間照常計算。" },
+  en: { pause: "Pause sharing", resume: "Resume sharing", paused: "Sharing paused", title: "Pause and resume sharing",
+    lead: "Stop new questions and keep the people and AD groups allowed to ask. Their expiry dates keep running while sharing is paused. A question already being handed to the Fleet may still start within a few seconds. Work already in progress may finish.",
+    waiting: "Saving…", pausedChat: "The owner paused sharing {0}. New questions are stopped; a question already being handed to the Fleet may still start within a few seconds. You can still read this chat while your permission lasts. Sharing can resume; expiry dates keep running." },
+  "zh-TW": { pause: "暫停分享", resume: "繼續分享", paused: "分享已暫停", title: "暫停與繼續分享",
+    lead: "停止接受新提問，保留允許提問的個人與 AD 群組。暫停期間，授權的到期時間照常計算。已在傳送給 Fleet 的提問，可能仍會在幾秒內開始處理。已在處理的工作可能會完成。",
+    waiting: "儲存中…", pausedChat: "擁有者已暫停分享 {0}。不再接受新提問；已在傳送給 Fleet 的提問，可能仍會在幾秒內開始處理。權限有效期間，你仍可閱讀這段對話。之後可以繼續分享；授權的到期時間照常計算。" },
 });
+// M-4225: an owner's shared agent on the Hub (who may ask, Extend, Pause, recent questions). Sharing itself stays in the
+// Fleet's Settings → Hub. The words match that page's (settings-hub-owner-strings.js) so both sides read the same.
+register("hubOwnerAsk", {
+  en: { lead: "Choose an agent to change who may ask it.", none: "You aren't sharing any agent yet.",
+    shareInFleet: "To share another agent or stop sharing one, open the Fleet that runs it: Settings → Hub.",
+    kindGroup: "AD group", kindNested: "AD group, including nested groups", kindTeam: "Team", neverSignedIn: "Hasn't signed in to Hub yet",
+    count: "People, groups and teams allowed: {0}",
+    stageAnswered: "Answered", stageWaiting: "Waiting", stageNot: "Not answered",
+    extend: "Extend…", extendFor: "Extend access for {0}", extendGo: "Extend", extendNote: "Their chat stays open, and their access will end on {0}.",
+    notLonger: "This already ends more than 90\u00a0days from now, so it can't be extended.", dayOne: "1\u00a0day", days: "{0}\u00a0days",
+    stopped: "Sharing has stopped on this agent. To let people ask it again, share it again from its Fleet's Settings → Hub.",
+    missing: "This agent isn't shared by you on this Hub.", back: "Shared agents" },
+  "zh-TW": { lead: "選一個 Agent，變更誰可以向它提問。", none: "你還沒有分享任何 Agent。",
+    shareInFleet: "要分享其他 Agent 或停止分享，請開啟執行它的 Fleet：「設定 → Hub」。",
+    kindGroup: "AD 群組", kindNested: "AD 群組（包含子群組）", kindTeam: "團隊", neverSignedIn: "還沒登入過 Hub",
+    count: "已允許的人員、群組與團隊：{0}",
+    stageAnswered: "已回答", stageWaiting: "等待中", stageNot: "未回答",
+    extend: "延長…", extendFor: "延長 {0} 的提問權限", extendGo: "延長", extendNote: "對方的聊天會保持開啟，提問權限會延長到 {0}。",
+    notLonger: "這項權限的結束日已在 90\u00a0天之後，無法再延長。", dayOne: "1\u00a0天", days: "{0}\u00a0天",
+    stopped: "這個 Agent 已停止分享。要再讓人提問，請到它的 Fleet 的「設定 → Hub」重新分享。",
+    missing: "你沒有在這個 Hub 分享這個 Agent。", back: "分享的 Agent" },
+});
+const hoa = (key, ...values) => t("hubOwnerAsk." + key, ...values);
 const pointer = key => t("hubPointer." + key);
 
 // #3298 S-89 (experimental): the group permissions editor and the signed-in welcome are their own LAZY modules, loaded only
@@ -1424,6 +1453,13 @@ function ownerMessageTime(ms) {
     }),
   });
 }
+/** M-4224 (#4921 capture): the log's time is short and never clipped — today's time of day, an older day's date, an older
+ *  year's full date (the email-list habit). The full date and time stay in the head's title and the delete confirmation. */
+function ownerLogTime(ms) {
+  const date = new Date(ms), now = new Date();
+  if (date.toDateString() === now.toDateString()) return dateTimeText(ms, { hour: "numeric", minute: "2-digit" });
+  return dateTimeText(ms, { month: "numeric", day: "numeric", ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+}
 function ownerMessageDetails(row) {
   const answer = row.kind.endsWith("answer"), group = row.kind.startsWith("room-");
   const kind = group ? hroom(answer ? "agentRoomAnswer" : "agentRoomPost") : hroom(answer ? "agentDirectAnswer" : "agentDirectPost");
@@ -1439,6 +1475,22 @@ function ownerMessageText(row) {
   return hroom({
     attachment: "agentPreviewAttachment", removed: "agentPreviewRemoved", empty: "agentPreviewEmpty",
   }[row.preview?.kind] || "agentPreviewUnavailable");
+}
+/**
+ * M-4224 (user 12-07): a row is a log line — time · agent · kind · the room or the person — then at most one clipped preview line.
+ * A conversation the owner can't read has no preview line and no "Conversation N": the row is the head line alone (the delete
+ * confirmation still names it, as before). Without showPreview (a Hub that doesn't offer owner-message-preview-v1, or a client
+ * without ownedMessage) the row shows no preview and no room title, as the old no-preview row did (#4921 review).
+ */
+function ownerMessageHead(row, showPreview) {
+  const group = row.kind.startsWith("room-"), answer = row.kind.endsWith("answer");
+  const kind = hroom(group ? (answer ? "agentRoomAnswer" : "agentRoomPost") : (answer ? "agentDirectAnswer" : "agentDirectPost"));
+  const where = group ? (showPreview && row.roomTitle) || "" : row.recipient || hroom("agentRecipient");
+  return [ownerLogTime(row.at), row.agent || hroom("unknownAgent"), kind, where].filter(Boolean);
+}
+function ownerMessagePreview(row, showPreview) {
+  const kind = row.preview?.kind;
+  return !showPreview || !kind || kind === "unavailable" ? "" : ownerMessageText(row);
 }
 export function OwnerAgentMessages({ client, scope, showPreview }) {
   const generation = useRef(0), acting = useRef(false), conversations = useRef(new Map());
@@ -1507,21 +1559,16 @@ export function OwnerAgentMessages({ client, scope, showPreview }) {
     <h2 id="hub-owned-messages-title">${hroom("agentMessages")}</h2>
     <div class="card hub-owned-messages"><p class="note">${hroom("agentMessagesLead")}</p>
       ${error ? html`<${ErrorState} message=${error} onRetry=${() => load()} />` : null}
-      <div class="hub-rows">${messages.map(row => {
+      <div class="hub-rows hub-owned-log">${messages.map(row => {
         const label = hroom(row.kind.endsWith("answer") ? "deleteAnswer" : "deleteMessage");
-        const agent = row.agent || hroom("unknownAgent"), details = ownerMessageDetails(row), conversation = ownerConversationLabel(row);
-        const location = row.roomTitle || conversation;
-        return html`<div class="s-row hub-row" key=${row.id}>${showPreview ? html`<span class="hub-row-text">
-          <strong class="hub-owned-message-heading" title=${[agent, details, location].filter(Boolean).join(" · ")}>
-            <span class="hub-owned-message-subject"><span class="hub-owned-message-agent">${agent}</span><span class="hub-owned-message-separator"> · </span>${details}</span>${location
-              ? html`<span class=${conversation ? "note hub-nowrap" : "hub-owned-message-location"}> · ${location}</span>` : null}
-          </strong>
-          <small class=${row.preview?.kind === "text" ? "hub-owned-message-preview" : "note"}>${ownerMessageText(row)}</small>
-          ${row.questionAt == null ? null : html`<small class="note">${hroom("agentQuestionTime", ownerMessageTime(row.questionAt).replace(/\s+/g, "\u00a0"))}</small>`}
-          <small class="note hub-nowrap hub-owned-message-time">${ownerMessageTime(row.at)}</small>
-        </span>` : html`<span class="hub-row-text"><strong>${row.agent || hroom("unknownAgent")}</strong>
-          <small class="note">${row.kind.startsWith("room-") ? hroom(row.kind === "room-answer" ? "agentRoomAnswer" : "agentRoomPost")
-            : hroom(row.kind === "answer" ? "agentAnswerTo" : "agentPostTo", row.recipient || hroom("agentRecipient"))} <span class="hub-nowrap">· ${when(row.at)}</span></small></span>`}
+        const head = ownerMessageHead(row, showPreview), preview = ownerMessagePreview(row, showPreview);
+        // The agent name is what people scan for. On a narrow screen the time stays whole, the kind and the place clip and then
+        // drop to a hidden second line, and only then does the name clip, with its own ellipsis (CSS).
+        return html`<div class="s-row hub-row hub-owned-message" key=${row.id}><span class="hub-row-text">
+            <span class="hub-owned-message-head" title=${[ownerMessageTime(row.at), ...head.slice(1)].join(" · ")}><span class="note hub-owned-message-time">${head[0]}</span><span class="hub-owned-message-sep"> · </span><span class="hub-owned-message-body"><strong class="hub-owned-message-agent">${head[1]}</strong>${head.length > 2
+              ? html`<span class="hub-owned-message-rest"><span class="hub-owned-message-sep"> · </span>${head.slice(2).join(" · ")}</span>` : null}</span></span>
+            ${preview ? html`<small class=${row.preview?.kind === "text" ? "hub-owned-message-preview" : "note hub-owned-message-preview"}>${preview}</small>` : null}
+          </span>
           <${Menu} cls="agent-menu hub-owned-message-menu" fit=${true} topLayer=${true} label=${label} items=${[{ key: "delete", label, icon: "trash", danger: true, disabled: busy, onSelect: () => erase(row) }]} /></div>`;
       })}</div>
       ${page?.next ? html`<div class="field-row"><button type="button" class="btn btn-sm" disabled=${busy}
@@ -1530,14 +1577,42 @@ export function OwnerAgentMessages({ client, scope, showPreview }) {
   </section>`;
 }
 
+// ── M-4225: an owner's shared agents on the Hub. Who may ask (allow, extend, revoke), pause and resume, recent questions
+// and rooms; the Hub DB is the one source, so Fleet Settings → Hub shows the same on its next read. Putting an agent on
+// the Hub, or taking it off, stays in the Fleet that runs it. ──
+const ownerAskOffered = (s, client) => s?.features?.includes("owner-who-may-ask-v1") === true && client?.ownerWhoMayAskV1 === true;
+const agentParam = () => { try { const v = new URLSearchParams(location.search).get("agent"); return v && /^[a-f0-9-]{36}$/.test(v) ? v : null; } catch { return null; } };
+const OWNER_DAYS = [1, 7, 30, 90], DAY_MS = 86_400_000;
+const ownerDays = (n) => (n === 1 ? hoa("dayOne") : hoa("days", n));
+/** M-4069: "until <date> (<n days left>)" with its bracket group on one line. */
+function untilLeft(ms) {
+  const mark = "\u0001";
+  const [head, tail = ""] = ho("untilLeft", dateOnly(ms), mark).split(mark);
+  const open = /[(（]$/.test(head) ? head.slice(-1) : "";
+  return html`${open ? head.slice(0, -1) : head}<span class="hub-nowrap">${open}${daysLeft(ms)}${tail}</span>`;
+}
+const stateTag = (state) => state === "published" ? html`<span class="tag ok">${ho("stateShared")}</span>`
+  : state === "paused" ? html`<span class="tag warn">${t("hubSharing.paused")}</span>`
+  : state === "frozen" ? html`<span class="tag warn">${ho("statePaused")}</span>` : html`<span class="tag">${ho("stateWithdrawn")}</span>`;
+const mayAsk = (n) => (n === 0 ? ho("mayAskNone") : n === 1 ? ho("mayAskOne") : ho("mayAsk", n));
+const grantSummary = (grants = []) => grants.some(g => ["group", "team"].includes(g.subject?.kind)) ? hoa("count", grants.length) : mayAsk(grants.length);
+// Prism #4922: a grant for an older revision of the agent confers no access (Extend refuses it too), as owner-manage's lists.
+const fleetShared = (mine) => (Array.isArray(mine) ? mine : []).filter(e => e && e.kind !== "personal")
+  .map(e => ({ ...e, grants: (e.grants || []).filter(g => g.exposureRevision === e.revision) }));
+const SharedAgentsCrumb = () => html`<a class="hub-crumb" href="/ui/hub/exposures"><${Icon} name="back" size=${14} />${hoa("back")}</a>`;
+
 function HubOwnerPointer({ retired = false }) {
-  return html`<${PageHold} key=${retired ? "retired" : "pointer"}>${client => retired ? html`<div class="col hub-owner"><section class="card hub-personal-retired">
+  const session = useSession();
+  useStore(navStore);                                 // ?agent= changes without a new route
+  const agent = !retired && ownerAskOffered(session, hubClient()) ? agentParam() : null;
+  return html`<${PageHold} key=${retired ? "retired" : agent ? `agent:${agent}` : "pointer"}>${client => retired ? html`<div class="col hub-owner"><section class="card hub-personal-retired">
     <p>${pointer("personalRetired")}</p><a class="btn btn-primary" href=${AI_APPS_PATH}>${pointer("openAiApps")}</a>
-  </section></div>` : html`<${HubOwnerFleetList} client=${client} />`}</${PageHold}>`;
+  </section></div>` : agent ? html`<${HubOwnerAgent} client=${client} id=${agent} />` : html`<${HubOwnerFleetList} client=${client} />`}</${PageHold}>`;
 }
 
 function HubOwnerFleetList({ client }) {
   const session = useSession();
+  const ownerAsk = ownerAskOffered(session, client);
   const [result, reload] = useRead(() => client.myFleets());
   return html`<div class="col hub-owner s-section-layout" data-hub-owner-pointer>
     ${session?.features?.includes("mcp-apps-v1") ? html`<section id="my-ai-apps" class="hub-agent-section" aria-labelledby="my-ai-apps-title">
@@ -1546,23 +1621,183 @@ function HubOwnerFleetList({ client }) {
     </section>` : null}
     <section class="hub-agent-section" aria-labelledby="hub-shared-agents-title">
       <h2 id="hub-shared-agents-title">${pointer("title")}</h2>
+      ${ownerAsk ? html`<${HubSharedAgentList} client=${client} />` : null}
       <div class="card">
-        <p>${pointer("moved")}</p>
+        <p>${ownerAsk ? hoa("shareInFleet") : pointer("moved")}</p>
         ${!result ? html`<${Skeleton} variant="rows" lines=${2} />` : !result.ok
           ? html`<${ErrorState} message=${result.error || hw("errFailed")} onRetry=${reload} />`
           : result.fleets.length ? html`<div class="hub-rows hub-owner-fleet-list">${result.fleets.map(fleet => html`
             <div class="s-row hub-row" key=${fleet.id}>
               <span class="hub-row-text"><strong>${fleet.label || fleet.id}</strong>
-                ${fleet.ownerManage === false ? html`<small class="note">${pointer("updateFleet")}</small>` : null}</span>
+                ${fleet.ownerManage === false && !ownerAsk ? html`<small class="note">${pointer("updateFleet")}</small>` : null}</span>
               <span class="status"><span class=${`dot ${fleet.connected ? "ok" : "off"}`} aria-hidden="true"></span>${pointer(fleet.connected ? "online" : "offline")}</span>
             </div>`)}</div>` : html`<p>${pointer("noFleet")}</p>`}
-        ${result?.ok && result.fleets.length ? html`<p class="note">${pointer("away")}</p>` : null}
+        ${result?.ok && result.fleets.length && !ownerAsk ? html`<p class="note">${pointer("away")}</p>` : null}
       </div>
     </section>
     ${session?.features?.includes("message-moderation-v1") && typeof client.ownedMessages === "function"
       ? html`<${OwnerAgentMessages} client=${client} scope=${session.csrf} showPreview=${session.features.includes("owner-message-preview-v1") && typeof client.ownedMessage === "function"} />` : null}
     <${HubPendingPairings} client=${client} />
   </div>`;
+}
+
+/** The agents this person shares from their Fleets, each a link to its own page. */
+function HubSharedAgentList({ client }) {
+  const [cat, reload] = useRead(() => client.catalog());
+  const mine = fleetShared(cat?.mine);
+  return html`<div class="card" data-hub-shared-agents>
+    ${!cat ? html`<${Skeleton} variant="rows" lines=${2} />` : cat.error ? html`<${ErrorState} message=${cat.error} onRetry=${reload} />`
+      : !mine.length ? html`<p class="note">${hoa("none")}</p>` : html`<p class="note">${hoa("lead")}</p>
+      <div class="hub-rows">${mine.map(e => html`<a key=${e.id} class="s-row hub-row hub-row-link" href=${`/ui/hub/exposures?agent=${encodeURIComponent(e.id)}`}>
+        <${Avatar} name=${e.displayName} /><span class="hub-row-text"><strong>${e.displayName}</strong><small class="note">${grantSummary(e.grants)}</small></span>
+        ${stateTag(e.state)}<${Icon} name="next" size=${16} /></a>`)}</div>`}
+  </div>`;
+}
+
+/** One agent's page, found among the person's own (catalog.mine): any other id shows only that it isn't theirs. */
+function HubOwnerAgent({ client, id }) {
+  const [cat, reload] = useRead(() => client.catalog());
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { linkHubOwnerCss(); }, []);
+  const act = async (fn, after = reload, refused = (r) => setMsg(errText(r))) => {
+    setMsg(null);
+    const r = await fn();
+    if (!r.ok) refused(r);
+    await after();
+    return r;
+  };
+  const x = fleetShared(cat?.mine).find(e => e.id === id);
+  if (!cat) return html`<${Skeleton} variant="rows" lines=${4} />`;
+  if (x) return html`<${HubAgentPage} key=${x.id} x=${x} act=${act} msg=${msg} client=${client} refresh=${reload} />`;
+  return html`<div class="col hub-owner" data-hub-owner-agent><${SharedAgentsCrumb} />
+    ${cat.error ? html`<${ErrorState} message=${cat.error} onRetry=${reload} />` : html`<p class="note">${hoa("missing")}</p>`}</div>`;
+}
+
+function HubAgentPage({ x, act, msg, client, refresh }) {
+  const session = useSession();
+  const pausable = session?.features?.includes("sharing-pause-v1") && client?.sharingPauseV1 === true && typeof client.sharing === "function";
+  const [sharingBusy, setSharingBusy] = useState(false);
+  const [roomCount, setRoomCount] = useState(null);
+  // #3338: the old ?grant=1 link opens the form, never a grant; read once on this keyed page so a reload never reopens it.
+  const [allowing, setAllowing] = useState(() => x.state === "published" && new URLSearchParams(location.search).get("grant") === "1");
+  const [extending, setExtending] = useState(null);
+  const [activity, reloadActivity] = useRead(() => client.activity(x.id));
+  const sharing = async () => {
+    if (sharingBusy) return; setSharingBusy(true);
+    try { await act(() => client.sharing(x.id, x.revision, x.sharingEpoch ?? 0, x.state !== "paused")); }
+    finally { setSharingBusy(false); }
+  };
+  const revoke = async (g) => {
+    if (!(await confirmDialog({ message: hw("revokeAsk", g.subjectName || g.subjectLogin), confirmLabel: hw("revoke"), danger: true }))) return;
+    await act(() => client.revokeGrant(g.id, g.revision));
+  };
+  const grants = x.grants || [], shared = x.state === "published", paused = x.state === "paused", live = shared || paused;
+  // An AD group's access is extended by a Hub administrator only (M-4147); the Hub refuses anyone else.
+  const extendable = (g) => live && (g.subject?.kind !== "group" || (typeof client?.hubAdmin === "function" && client.hubAdmin() === true));
+  const stageWord = (s) => (s === "answered" ? html`<span class="tag ok">${hoa("stageAnswered")}</span>`
+    : ["queued", "delivered", "consumed"].includes(s) ? html`<span class="tag warn">${hoa("stageWaiting")}</span>` : html`<span class="tag danger">${hoa("stageNot")}</span>`);
+  const acts = activity && activity.activity ? activity.activity : [];
+  const kindTag = (g) => g.subject?.kind === "group" ? html`<small class="tag">${hoa(g.subject.includeNested ? "kindNested" : "kindGroup")}</small>`
+    : g.subject?.kind === "team" ? html`<small class="tag">${hoa("kindTeam")}</small>`
+    : g.subjectSignedIn === false ? html`<small class="tag warn">${hoa("neverSignedIn")}</small>` : null;
+  return html`<div class="col hub-owner" data-hub-owner-agent>
+    <${SharedAgentsCrumb} />
+    <${PageHead} title=${x.displayName} scope=${stateTag(x.state)} lead=${!live ? hoa("stopped") : !grants.length && roomCount > 0
+      ? `${hroom("agentNoOneToOne")} · ${roomCount === 1 ? hroom("inRoomsOne") : hroom("inRoomsMany", String(roomCount))}` : grantSummary(grants)} />
+    <div class="s-section-layout">
+      ${msg ? html`<p class="err" role="alert">${msg}</p>` : null}
+      ${live ? html`<section class="card" data-hub-who-may-ask><div class="hub-card-head"><h3>${ho("whoMayAsk")}</h3>${shared ? html`<button type="button" class="btn btn-sm" onClick=${() => setAllowing(true)}><${Icon} name="plus" size=${14} />${ho("allow")}</button>` : null}</div>
+        ${grants.length ? html`<div class="hub-rows">${grants.map((g) => html`<div key=${g.id} class="s-row hub-row">
+          <${Avatar} name=${g.subjectName || g.subjectLogin} size="sm" />
+          <span class="hub-row-text"><strong>${g.subjectName || g.subjectLogin}</strong><small class="note">${g.subjectLogin ? html`<code>${g.subjectLogin}</code> · ` : null}${untilLeft(g.expiresAt)}</small>${kindTag(g)}</span>
+          <${Menu} label=${ho("rowMenu", g.subjectName || g.subjectLogin)} items=${[
+            ...(extendable(g) ? [{ key: "extend", label: hoa("extend"), icon: "clock", onSelect: () => setExtending(g) }] : []),
+            { key: "revoke", label: ho("revokeItem"), icon: "trash", danger: true, onSelect: () => revoke(g) }]} />
+        </div>`)}</div>` : html`<p class="note">${roomCount > 0 ? hroom("agentNoOneToOne") : hw("noGrants")}</p>`}
+        ${roomCount > 0 ? html`<p class="note hub-rooms-can-ask">${hroom("roomsCanAskIt")}</p>` : null}
+      </section>` : null}
+      ${live && roomsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-invitations.js")} name="AgentRoomsSection" props=${{ client, exposureId: x.id, onRooms: setRoomCount, readOnly: true }} />` : null}
+      <section class="card" data-hub-recent-questions><h3>${ho("recent")}</h3><p class="note">${ho("recentLead")}</p>
+        ${!activity ? html`<${Skeleton} variant="rows" lines=${3} />` : activity.error ? html`<${ErrorState} message=${activity.error} onRetry=${reloadActivity} />` : null}
+        ${activity && !activity.error && !acts.length ? html`<p class="note">${ho("recentNone")}</p>` : null}
+        ${acts.length ? html`<div class="hub-rows">${acts.map((a, i) => html`<div key=${i} class="s-row hub-row">
+          <${Avatar} name=${a.askerName || "?"} size="sm" /><span class="hub-row-text"><strong>${a.askerName || "—"}</strong><small class="note">${when(a.askedAt)}</small></span>${stageWord(a.stage)}
+        </div>`)}</div>` : null}
+        <div class="field-row"><button type="button" class="btn btn-sm btn-ghost" onClick=${() => { void reloadActivity(); void refresh(); }}>${ho("refresh")}</button></div>
+      </section>
+      ${pausable && live ? html`<section class="card hub-sharing-control" data-hub-sharing-pause><h3>${t("hubSharing.title")}</h3><p class="note">${t("hubSharing.lead")}</p>
+        <div class="field-row"><button type="button" class="btn btn-sm btn-primary" disabled=${sharingBusy} onClick=${sharing}>${t(sharingBusy ? "hubSharing.waiting" : paused ? "hubSharing.resume" : "hubSharing.pause")}</button></div></section>` : null}
+    </div>
+    ${allowing && shared ? html`<${AllowDialog} x=${x} act=${act} refresh=${refresh} onClose=${() => setAllowing(false)} />` : null}
+    ${extending ? html`<${ExtendDialog} grant=${extending} act=${act} client=${client} onClose=${() => setExtending(null)} />` : null}
+  </div>`;
+}
+
+/** Allow someone to ask: the people/team/AD-group picker where this Hub offers it; otherwise a sign-in name. */
+// Prism #4922: the picker fences each write on `client === hubClient()` (the account and sign-in it opened under), so it gets
+// the client itself, not the page's held view of it.
+function AllowDialog({ x, act, refresh, onClose }) {
+  const client = hubClient(), s = useSession(), marked = s?.features?.includes("grant-subjects-v1") && client?.grantSubjectsV1 === true && typeof client.searchGrantSubjects === "function";
+  const [Picker, setPicker] = useState(null), [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!marked) return undefined; let live = true;
+    import("./hub-grant-picker.js").then(m => { if (live) { if (typeof m.HubGrantPicker === "function") { m.linkHubGrantPickerCss?.(); setPicker(() => m.HubGrantPicker); } else setFailed(true); } })
+      .catch(() => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [marked]);
+  if (!marked || failed) return html`<${LoginAllowDialog} x=${x} act=${act} client=${client} onClose=${onClose} />`;
+  if (Picker) return html`<${Picker} x=${x} client=${client} act=${act} onSettled=${refresh} onClose=${onClose} />`;
+  return html`<${Dialog} title=${ho("allowTitle", x.displayName)} onClose=${onClose}><${Skeleton} rows=${2} /></${Dialog}>`;
+}
+function LoginAllowDialog({ x, act, client, onClose }) {
+  const [form, setForm] = useState({ login: "", days: 7 });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const submit = async (e) => {
+    e && e.preventDefault && e.preventDefault();
+    if (busy || !form.login.trim()) return;
+    setError(null); setBusy(true);
+    const r = await act(() => client.grant({ exposureId: x.id, exposureRevision: x.revision, login: form.login.trim(), days: form.days }), undefined,
+      (r) => setError(r.code === "not-found" ? hg("recipientRefused") : r.code === "unavailable" ? hg("directoryUnavailable") : errText(r)));
+    setBusy(false);
+    if (r && r.ok) onClose();
+  };
+  return html`<${Dialog} title=${ho("allowTitle", x.displayName)} onClose=${onClose}
+    actions=${html`<button type="button" class="btn" onClick=${onClose}>${hw("pickCancel")}</button><button type="button" class="btn btn-primary" disabled=${busy || !form.login.trim()} onClick=${submit}>${ho("allowGo")}</button>`}>
+    <form class="form hub-grant" onSubmit=${submit}>
+      ${error ? html`<p class="err" role="alert">${error}</p>` : null}
+      <label class="field"><span>${ho("allowLogin")}</span><input autocomplete="off" spellcheck=${false} autocapitalize="none" value=${form.login}
+        onInput=${(e) => { const v = e.target.value; setError(null); setForm((f) => ({ ...f, login: v })); }} /><small class="note">${ho("allowLoginHint")}</small></label>
+      <label class="field"><span>${ho("allowDays")}</span><select value=${String(form.days)} onChange=${(e) => { const v = Number(e.target.value); setForm((f) => ({ ...f, days: v })); }}>
+        ${OWNER_DAYS.map((d) => html`<option value=${String(d)}>${ownerDays(d)}</option>`)}</select></label>
+    </form>
+  </${Dialog}>`;
+}
+/** Extend one grant: only lengths that end later than it does now (the Hub refuses a shorter one). */
+function ExtendDialog({ grant, act, client, onClose }) {
+  const choices = OWNER_DAYS.filter(d => Date.now() + d * DAY_MS > grant.expiresAt);
+  const [days, setDays] = useState(choices[0] ?? null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const name = grant.subjectName || grant.subjectLogin;
+  const submit = async (e) => {
+    e && e.preventDefault && e.preventDefault();
+    if (busy || days === null) return;
+    setError(null); setBusy(true);
+    const r = await act(() => client.extendGrant(grant.id, grant.revision, days), undefined,
+      (r) => setError(r.code === "not-longer" ? hoa("notLonger") : errText(r)));
+    setBusy(false);
+    if (r && r.ok) onClose();
+  };
+  return html`<${Dialog} title=${hoa("extendFor", name)} onClose=${onClose}
+    actions=${html`<button type="button" class="btn" onClick=${onClose}>${hw("pickCancel")}</button>${days !== null ? html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${submit}>${hoa("extendGo")}</button>` : null}`}>
+    <form class="form hub-grant" data-hub-extend onSubmit=${submit}>
+      ${error ? html`<p class="err" role="alert">${error}</p>` : null}
+      ${days === null ? html`<p class="note">${hoa("notLonger")}</p>` : html`<label class="field"><span>${ho("allowDays")}</span><select value=${String(days)} onChange=${(e) => setDays(Number(e.target.value))}>
+        ${choices.map((d) => html`<option value=${String(d)}>${ownerDays(d)}</option>`)}</select></label>
+        <p class="note" role="status">${hoa("extendNote", dateOnly(Date.now() + days * DAY_MS))}</p>`}
+    </form>
+  </${Dialog}>`;
 }
 
 register("hubPendingPairing", {

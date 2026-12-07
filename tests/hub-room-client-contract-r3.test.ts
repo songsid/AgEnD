@@ -27,5 +27,6 @@ it("wraps the owner's agent room projection in rooms for the shared client", asy
   const made = await r.call(admin, "POST", "/hub/v1/rooms", { name: "Owned room", agents: [exposure] }); expect(made.status).toBe(200);
   const answer = await r.http.owner({ op: "rooms", input: { exposureId: exposure } }, link);
   expect(answer.result).toMatchObject({ ok: true, value: { rooms: [{ id: made.json.room.id, name: "Owned room", people: 1 }] } });
-  expect((await r.call(admin, "GET", `/hub/v1/exposures/${exposure}/rooms`)).status).toBe(404);
+  // M-4225: the owner's Hub page reads the same projection.
+  expect(await r.call(admin, "GET", `/hub/v1/exposures/${exposure}/rooms`)).toMatchObject({ status: 200, json: { rooms: (answer.result as any).value.rooms } });
 });

@@ -184,10 +184,11 @@ describe("#3370 directory grant recipients", () => {
     else if (change !== "session") expect(response.json.mine).toEqual([]);
     expect(w.r.db.prepare("SELECT COUNT(*) n FROM hub_people").get()).toEqual({ n: 1 });
   });
-  it("the browser write is gone and the grant service checks authorization before selection", async () => {
+  it("the browser write (M-4225) and the grant service check authorization before selection", async () => {
     const w = await world(), stranger = await w.r.signIn("other");
     expect((await w.grant({}, null)).status).toBe(401);
-    expect((await w.r.call(w.browser, "POST", "/hub/v1/grants", {})).status).toBe(404);
+    expect(await w.r.call(w.browser, "POST", "/hub/v1/grants", {})).toMatchObject({ status: 400, json: { code: "invalid" } });
+    expect((await w.r.call(stranger, "POST", "/hub/v1/grants", { exposureId: w.exposureId, exposureRevision: 1, login: "alex", days: 7 })).status).toBe(404);
     expect((await w.r.call(w.browser, "POST", "/hub/v1/grants", {}, { Origin: "https://elsewhere.example.test" })).status).toBe(403);
     expect((await w.grant({}, stranger)).status).toBe(404);
     expect((await w.grant({ exposureId: randomUUID() })).status).toBe(404);

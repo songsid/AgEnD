@@ -96,7 +96,8 @@ function LegacyInvitationsList({ client, heading, onState }) {   // onOpenRoom: 
  * invitation adds a room). onRooms(count): after each read of the agent's rooms (0 included) and after a Leave, so the
  * page can say 「在 N 個房間裡」 from this one read.
  */
-export function AgentRoomsSection({ client = hubClient(), exposureId, onRooms } = {}) {
+/** readOnly (M-4225, the Hub owner page): the list only; leaving a room is not one of that page's owner actions. */
+export function AgentRoomsSection({ client = hubClient(), exposureId, onRooms, readOnly = false } = {}) {
   const [rooms, setRooms] = useState(null), [busy, setBusy] = useState(null), [failed, setFailed] = useState(null);
   const live = useRef(true), asked = useRef(0), told = useRef(onRooms);
   told.current = onRooms;
@@ -122,7 +123,7 @@ export function AgentRoomsSection({ client = hubClient(), exposureId, onRooms } 
   };
   return html`<section class="hub-agent-rooms"><h4>${hroom("inTheseRooms")}</h4>
     <ul>${rooms.map(room => html`<li key=${room.id} data-room=${room.id}><span>${hi("roomPeople", room.name, Number(room.people) || 0)}</span>
-      <button type="button" class="btn btn-link" disabled=${busy !== null} onClick=${() => { void leave(room); }}>${hroom("leaveThisRoom")}</button>
+      ${readOnly ? null : html`<button type="button" class="btn btn-link" disabled=${busy !== null} onClick=${() => { void leave(room); }}>${hroom("leaveThisRoom")}</button>`}
       ${failed === room.id ? html`<p class="note" role="alert">${hi("leaveFailed")}</p>` : null}</li>`)}</ul>
   </section>`;
 }
