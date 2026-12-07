@@ -1214,6 +1214,8 @@ const HUB_UPDATE_CALLBACK_PREFIX = "hub-update:";
 const UPDATE_CARD_CALLBACK_PREFIX = "update-card:";
 /** M-3967: 立即更新's one question on the chat card ("update-now:" + 32 hex + ":go" / ":keep" = 48 bytes). */
 const UPDATE_NOW_CALLBACK_PREFIX = "update-now:";
+/** M-4211: one platform message, as answeringNonceMessages keys it. */
+const nonceMessageKey = (adapterId: string, chatId: string, messageId: string): string => `${adapterId}\0${chatId}\0${messageId}`;
 /** M-3694 (S-265): General's update proposal, a fleet admin's Confirm in General. "update-ask:" + 32 hex + ":confirm". */
 const UPDATE_ASK_CALLBACK_PREFIX = "update-ask:";
 const UPDATE_ASK_TIMEOUT_MS = 15 * 60_000;
@@ -4034,6 +4036,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     else if (!shownVersion || !before || before.version !== shownVersion) {
       text = shownVersion && before && before.version !== shownVersion ? t("update.chatcard.replaced", before.version) : t("update.chatcard.expired");
     } else {
+      // M-4211: the press is answered before the launch starts (it takes up to half a minute): the buttons go and the
+      // message says the update is starting; a second press, by anyone, hears the same line. The launch's outcome edits
+      // the message again only when it differs.
+      const starting = t("update.chatcard.by", t("update.chatcard.state_updating", shownVersion), by);
+      const key = nonceMessageKey(entry.adapterId, entry.chatId, String(messageId ?? ""));
+      this.answeringNonceMessages.set(key, t("update.chatcard.state_updating", shownVersion));
+      data.ack?.();
+      await this.retireNonceButtons(entry, String(messageId ?? ""), starting);
       try {
         const r = await this.ensureUpdateCard().answer(`chat-now-${nonce}`, by, { action: "now", confirm: "update-agend" });
         const view = this.updateOfferView();
@@ -4042,14 +4052,21 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         const why = r.ok ? "" : ("key" in r.body && r.body.key !== "preflight" ? r.body.key : "error" in r.body ? r.body.error : r.body.key);
         const preflight = !r.ok && "key" in r.body && r.body.key === "preflight" ? r.body.preflight as UpdatePreflight : null;
         const refusal = preflight ? preflightRefusal(preflight, "press", (key, ...args) => t(key, ...args)) : null;
-        text = r.ok ? t("update.chatcard.by", this.updateChatCardText(view, current), by) : refusal ?? t("update.chatcard.refused", why || String(r.status));
+        // M-4211: a launch the card has not caught up with yet (still offered) keeps the early line: it is what happens.
+        text = r.ok && (!view || view.state === "offered") ? starting
+          : r.ok ? t("update.chatcard.by", this.updateChatCardText(view, current), by) : refusal ?? t("update.chatcard.refused", why || String(r.status));
         // The card's later states (updating, updated) are told on this message: it is the card now.
         const posted = this.readUpdateChatCard();
         if (r.ok && posted) this.writeUpdateChatCard({ ...posted, state: view?.state ?? "none", nonce: null, messageId: String(messageId ?? ""), chatId: entry.chatId,
           ...(entry.threadId ? { threadId: entry.threadId } : {}), adapterId: entry.adapterId });
       } catch (err) {
         text = t("update.chatcard.refused", (err as Error).message);
+      } finally {
+        this.answeringNonceMessages.delete(key);
       }
+      if (text !== starting) await this.retireNonceButtons(entry, String(messageId ?? ""), text);
+      void this.syncUpdateChatCard();
+      return true;
     }
     await this.retireNonceButtons(entry, String(messageId ?? ""), text);
     void this.syncUpdateChatCard();
@@ -5652,6 +5669,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private pendingBackendSelects = new Map<string, PendingBackendSelect>();
   /** nonce → pending button prompt (hang restart, interactive assist, clean-exit restart). */
   private pendingNonceButtons = new Map<string, NonceButtonEntry>();
+  /**
+   * M-4211: a claimed prompt whose answer is still running (adapterId, chat and message → what the clicker is told).
+   * A later press on that message gets this line, and the message keeps the text its answer put there.
+   */
+  private answeringNonceMessages = new Map<string, string>();
   /** #2598 B2: the kiro moves waiting on a fleet admin's Confirm in General, by prompt nonce. */
   private pendingKiroMigrations = new Map<string, KiroMigrationPlan>();
   /** M-3140: a posted Hub-update notice's advice (by its nonce) — which advice the button was offered for. */
@@ -23661,6 +23683,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // it as stale rather than acting across kinds (fail closed).
     if (pending && pending.prefix !== prefix) pending = undefined;
     if (!match || !pending) {
+      // M-4211: the first press is still being answered (Update now's launch takes a while): this press is told so,
+      // and the message keeps what that answer showed (never the expired text over it).
+      const answering = this.answeringNonceMessages.get(nonceMessageKey(callbackAdapterId, data.chatId, data.messageId));
+      if (answering !== undefined) {
+        data.ack?.(answering);
+        return "consumed";
+      }
       // #1610 (Fable r1): the same message may already carry the prompt's NEXT step (the public link's 確定關閉 / 取消
       // on the sign-in DM, armed by the first tap). A double tap, or a late second one from an old keyboard, lands
       // here with the spent nonce — and collapsing would wipe the message's text and the live buttons. The clicker is
