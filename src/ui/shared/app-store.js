@@ -1,7 +1,15 @@
 // #1408 §5: the app-wide state every panel and the sidebar read — the instances and what the stream says about them.
 // It lives as long as the page; panels come and go. A tiny observable: subscribe(fn) → unsubscribe; a change notifies
 // once per update. Chat's own state (messages, drafts, files…) is the chat store (chat-store.js), page-lived as well.
-import { useEffect, useState } from "./app-html.js";
+import { useEffect, useRef, useState } from "./app-html.js";
+
+/** S-356 (S-344 F3): equal at the top level — the same value, or plain objects/arrays whose own entries are the same values. */
+export function shallowEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every(k => Object.prototype.hasOwnProperty.call(b, k) && Object.is(a[k], b[k]));
+}
 
 export function createStore(initial) {
   let state = initial;
@@ -23,7 +31,7 @@ export function createStore(initial) {
  *  waits on at its terminal (text, "" when unknown), absent when it waits on nothing. `hydration`: a late catch-up
  *  (app-stream.js catchUp) — "catching" / "retrying" / "failed" / "ok"; `retryHydration` asks for it again.
  *  `connections`: how many chat connections the fleet has (#1519 P7: 0 is web-only — the first-run card); null until known. */
-export const appStore = createStore({ ready: false, instances: [], uptime: 0, exec: {}, awaiting: {}, connection: "connecting", needs: [], connections: null,
+export const appStore = createStore({ ready: false, instances: [], exec: {}, awaiting: {}, connection: "connecting", needs: [], connections: null,
   hydration: "none", retryHydration: null });
 
 /**
@@ -44,21 +52,35 @@ export function guestBadge() {
   return { name: d.guestName || "", platform: d.guestPlatform || "" };
 }
 
+// S-356 (S-344 F3): a frame's values that equal the store's keep the store's own objects, so a frame that repeats the last
+// one changes nothing (createStore notifies nobody) and an instance that didn't move keeps its object (a component that
+// selects it, useStore's `select`, isn't drawn again). Compared as JSON: the frame is JSON.
+const sameJson = (a, b) => a === b || (a !== undefined && JSON.stringify(a) === JSON.stringify(b));
+const kept = (old, next) => (sameJson(old, next) ? old : next);
+function keptList(old, next) {
+  if (!Array.isArray(old)) return next;
+  const byName = new Map(old.map(i => [i?.name, i]));
+  const out = next.map(i => kept(byName.get(i?.name), i));
+  return out.length === old.length && out.every((i, k) => i === old[k]) ? old : out;
+}
+
 /** Fold one status frame (stream or poll) into the store. */
 export function applyStatus(d) {
   if (!d || !Array.isArray(d.instances)) return;
+  const s = appStore.get();
   const exec = {}, awaiting = {};
   for (const i of d.instances) {
     // The raw execution state, as the "activity" events carry it; `state` may be the presentation "awaiting_input".
     exec[i.name] = (i.execution_state !== undefined ? i.execution_state : i.state) ?? null;
     if (i.state === "awaiting_input") awaiting[i.name] = typeof i.interaction_summary === "string" ? i.interaction_summary : "";
   }
-  appStore.set({ ready: true, instances: d.instances, uptime: d.uptime ?? 0, exec, awaiting,
-    startup: d.startup?.phase === "starting" ? d.startup : null,
+  // The server's uptime is not kept: nothing reads it, and it moves every frame (S-356).
+  const patch = { ready: true, instances: keptList(s.instances, d.instances), exec: kept(s.exec, exec), awaiting: kept(s.awaiting, awaiting),
+    startup: kept(s.startup, d.startup?.phase === "starting" ? d.startup : null),
     connections: typeof d.connections === "number" ? d.connections : null,
     windowsCli: d.windows_cli === true,
     // S-120: the public link's state as the status frame carries it ({ state, expiresAt?, noExpiry? }), for 存取與安全 → 總覽.
-    publicLink: d.publicLink && typeof d.publicLink.state === "string" ? d.publicLink : null,
+    publicLink: kept(s.publicLink, d.publicLink && typeof d.publicLink.state === "string" ? d.publicLink : null),
     // #1665: the host preferences' revision (app-prefs.js re-reads them when it moves).
     prefsRev: typeof d.prefs_rev === "number" ? d.prefs_rev : null,
     // #1629: the agents' themes' revision (app-themes.js re-reads them when it moves).
@@ -66,9 +88,12 @@ export function applyStatus(d) {
     // #1685: host memory pressure slowing or holding new agents ("elevated" | "critical"), else null.
     hostMemory: d.host_memory === "elevated" || d.host_memory === "critical" ? d.host_memory : null,
     // #2015: while it lasts, the largest processes in the fleet and whose they are (at most 3; anything else dropped).
-    hostMemoryTop: hostMemoryTop(d.host_memory_top),
+    hostMemoryTop: kept(s.hostMemoryTop, hostMemoryTop(d.host_memory_top)),
     // #2910 D2 (#2925 review): the newest Notice on a web-only fleet — a polling page reads the list again when it moves.
-    noticesNewest: Number.isSafeInteger(d.notices_newest) ? d.notices_newest : null });
+    noticesNewest: Number.isSafeInteger(d.notices_newest) ? d.notices_newest : null };
+  // S-356 (S-344 F3): a frame that changes nothing notifies nobody (only here: other callers may set an object they changed in place).
+  if (Object.keys(patch).every(k => Object.prototype.hasOwnProperty.call(s, k) && Object.is(s[k], patch[k]))) return;
+  appStore.set(patch);
 }
 
 /**
@@ -155,12 +180,25 @@ export function hostMemoryTop(raw) {
 /** One "activity" event: an instance started or stopped working. */
 export function applyActivity(d) {
   if (!d || typeof d.instance !== "string") return;
-  appStore.set(s => ({ ...s, exec: { ...s.exec, [d.instance]: d.state ?? null } }));
+  // S-356: an edge that repeats the state already held changes nothing.
+  appStore.set(s => (Object.prototype.hasOwnProperty.call(s.exec, d.instance) && s.exec[d.instance] === (d.state ?? null) ? s : { ...s, exec: { ...s.exec, [d.instance]: d.state ?? null } }));
 }
 
-/** Re-render on every store change; returns the current state. */
-export function useStore(store = appStore) {
-  const [state, setState] = useState(store.get());
-  useEffect(() => { setState(store.get()); return store.subscribe(setState); }, [store]);
-  return state;
+const UNSET = Object.freeze({});
+/** Re-render on every store change; returns the current state. S-356 (S-344 F3): with `select`, returns select(state) and
+ *  re-renders only when that slice changes (shallowEqual: return the values a component reads, e.g. `{ ready, inst }`).
+ *  The slice is taken again at each render, so a `select` that reads props (an instance's name) is never stale. */
+export function useStore(store = appStore, select = null) {
+  const pick = useRef(select); pick.current = select;
+  const slice = useRef(UNSET), [, redraw] = useState(0);
+  // Without `select`, every new state is drawn (as before S-356): a store may set an object it changed in place to say so.
+  const of = (s) => (pick.current ? pick.current(s) : s), same = (a, b) => (pick.current ? shallowEqual(a, b) : Object.is(a, b));
+  const now = of(store.get());
+  if (slice.current === UNSET || !same(slice.current, now)) slice.current = now;
+  useEffect(() => {
+    const on = (s) => { if (!same(slice.current, of(s))) redraw(n => n + 1); };
+    on(store.get());
+    return store.subscribe(on);
+  }, [store]);
+  return slice.current;
 }

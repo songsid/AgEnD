@@ -97,6 +97,37 @@ describe("this browser's authorization line", () => {
     fire(c.querySelector("button"), "click"); await settle(8);
     expect(p.root.querySelector(".webauth-chip [role=status]").textContent).toBe(text);
   });
+  it("S-356: three lines waiting on one card share one 3 s read and one 1 s countdown, paused while the tab is hidden", async () => {
+    const timers: Array<{ ms: number; fn: () => void; cleared: boolean }> = [];
+    const realSet = globalThis.setInterval, realClear = globalThis.clearInterval;
+    (globalThis as any).setInterval = (fn: () => void, ms: number) => (ms === 1000 || ms === 3000 ? (timers.push({ ms, fn, cleared: false }), -timers.length) : realSet(fn, ms));
+    (globalThis as any).clearInterval = (id: any) => (typeof id === "number" && id < 0 ? (timers[-id - 1].cleared = true) : realClear(id));
+    let hidden = false;
+    Object.defineProperty(p.document, "hidden", { configurable: true, get: () => hidden });
+    try {
+      state = { state: "pending", expiresInMs: 200_000 };
+      const { AuthorizeChip, resetWebAuthorization } = await import("/assets/web-authorize.js");
+      resetWebAuthorization(); await p.unmount();
+      await p.mount(h("div", null, h(AuthorizeChip, {}), h(AuthorizeChip, {}), h(AuthorizeChip, {}))); await settle(8);
+      expect(p.root.querySelectorAll('.webauth-chip[data-state="pending"]').length).toBe(3);
+      const live = () => timers.filter(t => !t.cleared);
+      expect(live().map(t => t.ms).sort()).toEqual([1000, 3000]);
+      const reads = () => sent.filter(r => r.method === "GET" && r.path === "/ui/authorization").length;
+      const poll = live().find(t => t.ms === 3000)!;
+      let before = reads(); poll.fn(); await settle(5);
+      expect(reads()).toBe(before + 1);                                                   // one read for the three lines
+      hidden = true; before = reads(); poll.fn(); poll.fn(); await settle(5);
+      expect(reads()).toBe(before);
+      hidden = false; fire(p.document as any, "visibilitychange", { bubbles: false }); await settle(5);
+      expect(reads()).toBe(before + 1);
+      state = { state: "verified", until: Date.now() + 3_600_000 };
+      poll.fn(); await settle(8);
+      expect(live()).toEqual([]);                                                         // decided: both stop
+    } finally {
+      (globalThis as any).setInterval = realSet; (globalThis as any).clearInterval = realClear;
+      delete (p.document as any).hidden;
+    }
+  });
   it("pending: the countdown", async () => {
     const c = await chip({ state: "pending", expiresInMs: 125_000 });
     expect(c.textContent).toMatch(/Waiting for your Confirm in Discord or Telegram \(2:0\d\)/);

@@ -105,7 +105,16 @@ export function HubAdminOverview({ client, onOpen = () => {}, onGone = () => {} 
     else if (res && res.status === 404) onGone();   // an older Hub after all: the page shows Manage instead
     else setError(true);
   };
-  useEffect(() => { live.current = true; void load(range); const id = setInterval(() => { void load(range); }, REFRESH_MS); return () => { live.current = false; clearInterval(id); }; }, [range]);
+  // S-356 (S-344 F6): a hidden tab skips its refresh and reads once when it is shown again (only if one was skipped).
+  useEffect(() => {
+    live.current = true; void load(range);
+    let missed = false;
+    const hidden = () => typeof document !== "undefined" && document.hidden === true;
+    const id = setInterval(() => { if (hidden()) missed = true; else void load(range); }, REFRESH_MS);
+    const shown = () => { if (missed && !hidden()) { missed = false; void load(range); } };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", shown);
+    return () => { live.current = false; clearInterval(id); if (typeof document !== "undefined") document.removeEventListener("visibilitychange", shown); };
+  }, [range]);
   const pick = (r) => { if (r === range) return; try { sessionStorage.setItem(RANGE_KEY, r); } catch { /* private mode */ } setRange(r); };
   const head = html`<div class="hub-ov-bar">
       <div class="hub-ov-range" role="group" aria-label=${ho("rangeLabel")}>

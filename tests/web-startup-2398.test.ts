@@ -20,7 +20,8 @@ describe("startup presentation in the connected dashboard", () => {
     applyStatus({ instances: [], startup: { phase: "starting", ready: 2, total: 3, failed: 0 } }); await settle();
     expect(pg.root.textContent).toContain("Fleet starting 2/3");
     setLang("zh-TW");
-    applyStatus({ instances: [], startup: { phase: "starting", ready: 2, total: 3, failed: 0 } }); await settle();
+    // The Shell draws everything again on a language switch (onLang); a repeated frame no longer does (S-356).
+    await pg.mount(h(StartupLine, {})); await settle();
     expect(pg.root.textContent).toContain("啟動中 2/3");
     applyStatus({ instances: [], startup: null }); await settle();
     expect(pg.root.querySelector(".fleet-starting")).toBeNull();

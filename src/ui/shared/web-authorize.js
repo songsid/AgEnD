@@ -119,6 +119,28 @@ async function readStatus() {
   return inflight;
 }
 
+// S-356 (S-344 F10): one 3 s read and one 1 s countdown for the whole page, however many lines show a pending card (the
+// composer's, the session menu's, a contact card's), and neither while the tab is hidden; shown again, it reads at once.
+const watchers = new Set();
+let pollTimer = 0, tickTimer = 0;
+const pageHidden = () => typeof document !== "undefined" && document.hidden === true;
+const each = (fn) => { for (const w of [...watchers]) fn(w); };
+const onShown = () => { if (!pageHidden()) { const n = Date.now(); each((w) => { w.tick(n); w.poll(); }); } };
+function watchPending(w) {
+  watchers.add(w);
+  if (!pollTimer) {
+    pollTimer = setInterval(() => { if (!pageHidden()) each((w) => w.poll()); }, 3000);
+    tickTimer = setInterval(() => { if (!pageHidden()) { const n = Date.now(); each((w) => w.tick(n)); } }, 1000);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onShown);
+  }
+  return () => {
+    watchers.delete(w);
+    if (watchers.size || !pollTimer) return;
+    clearInterval(pollTimer); clearInterval(tickTimer); pollTimer = tickTimer = 0;
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onShown);
+  };
+}
+
 /** This browser's authorization, kept fresh while a card is pending (every 3 s, until it is decided or expires). */
 export function useWebAuthorization() {
   const [st, setSt] = useState(shared), [notice, setNotice] = useState(null);
@@ -139,8 +161,8 @@ export function useWebAuthorization() {
   useEffect(() => { alive.current = true; if (!answered) load(); return () => { alive.current = false; }; }, []);
   useEffect(() => {
     if (!st || st.state !== "pending") return undefined;
-    const tick = setInterval(() => setNow(Date.now()), 1000), poll = setInterval(load, 3000);
-    return () => { clearInterval(tick); clearInterval(poll); };
+    setNow(Date.now());
+    return watchPending({ poll: () => load(), tick: setNow });
   }, [st && st.state]);
   // "Verified · until X" is read again at X (a page left open must not keep saying verified after it ends).
   useEffect(() => {

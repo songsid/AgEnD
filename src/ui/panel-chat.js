@@ -507,9 +507,11 @@ export function ChatPanel({ route, navKey }) {
   const pane = paneContext.usePane?.();
   const shown = useRef(null);
   const lease = useLease(navKey);
-  const app = useStore(appStore);
   const name = route.instance;
-  const inst = name ? app.instances.find(i => i.name === name) : null;
+  // S-356 (S-344 F3): only what this panel shows — a status frame that moves another agent doesn't draw it again.
+  const app = useStore(appStore, (s) => ({ ready: s.ready, none: !s.instances.length, inst: name ? s.instances.find(i => i.name === name) ?? null : null,
+    exec: name ? s.exec[name] : undefined, awaiting: name && Object.prototype.hasOwnProperty.call(s.awaiting, name) ? s.awaiting[name] : null }));
+  const inst = app.inst;
 
   useEffect(() => {
     if (store.show) {
@@ -525,7 +527,7 @@ export function ChatPanel({ route, navKey }) {
   if (!name) {
     // #1854 (rank 7): one instruction — pick an agent, or with none at all, the one way to make one. Connecting a chat
     // app (the first-run card, #1519 P7) is offered in Settings, not here: it competed with the first agent.
-    const none = app.ready && !app.instances.length;
+    const none = app.ready && app.none;
     return html`<div class="panel p-chat"><${PanelHeader} title=${t("app.chat")} />
       <div class="panel-body center">
         ${none ? html`<${Empty} icon="bot" title=${t("chat.noAgents")}
@@ -535,8 +537,8 @@ export function ChatPanel({ route, navKey }) {
   }
   if (!app.ready) return html`<div class="panel p-chat"><${PanelHeader} title=${name} /><div class="panel-body"><${Skeleton} lines=${5} /></div></div>`;
   if (!inst) return html`<${NotFound} name=${name} />`;
-  return html`<${ChatView} key=${name} name=${name} inst=${inst} lease=${lease} navKey=${navKey} exec=${app.exec[name]}
-    awaiting=${Object.prototype.hasOwnProperty.call(app.awaiting, name) ? app.awaiting[name] : null} />`;
+  return html`<${ChatView} key=${name} name=${name} inst=${inst} lease=${lease} navKey=${navKey} exec=${app.exec}
+    awaiting=${app.awaiting} />`;
 }
 
 function NotFound({ name }) {

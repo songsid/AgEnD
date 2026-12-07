@@ -250,7 +250,11 @@ function setSession(next) {
     const c = hubClient();
     // M-4116: back after a drop or a refused stream, the list is read again (the unread.changed sent meanwhile is not replayed).
     // A list read already in flight started before the drop: a fresh one follows it (as after a write), never only that one.
-    if (next && typeof c?.subscribeRooms === "function") unreadOff = c.subscribeRooms({ "unread.changed": noteLiveUnread, reconnected: () => { void refreshRoomsAfterWrite(); } });
+    // S-356 (S-344 F7): the list follows the stream — a room's row as it changes, a message moving its room up; what the events
+    // carry no row for (members, invitations) is one coalesced read.
+    if (next && typeof c?.subscribeRooms === "function") unreadOff = c.subscribeRooms({ "unread.changed": noteLiveUnread, "room.changed": noteRoomChanged,
+      "message.added": noteRoomMessage, "message.updated": noteRoomMessage, "member.changed": rereadRoomsSoon, "invitation.changed": rereadRoomsSoon,
+      reconnected: () => { void refreshRoomsAfterWrite(); } });
   }
   for (const fn of sessionSubs) { try { fn(next); } catch { /* a subscriber's own failure */ } }
 }
@@ -634,6 +638,62 @@ export function useRead(read, pollMs = 0) {
 
 /** The person's open rooms, as the list shows them: { loaded, rooms, error }; read on demand and every ROOMS_MS. */
 export const ROOMS_MS = 30_000;
+/**
+ * S-356 (S-344 F7): on a Hub with the rooms stream the list follows its events, and this slower read is a safety net for what
+ * the stream doesn't carry yet (an agent newly shared, a 1:1 chat newly opened, other members' counts, who is online). A
+ * stub, a member Fleet's client or an older Hub has no stream: ROOMS_MS.
+ */
+export const ROOMS_SAFETY_MS = 300_000;
+const roomsStreamed = () => roomsLive() && typeof hubClient()?.subscribeRooms === "function";
+export const roomsPollMs = () => (roomsStreamed() ? ROOMS_SAFETY_MS : ROOMS_MS);
+/** Events that say "read the list again" (members, invitations) arrive in bursts: one read for the burst. */
+export const ROOMS_REREAD_MS = 500;
+let rereadTimer = null;
+function rereadRoomsSoon() {
+  if (rereadTimer) return;
+  const scope = roomsScope;
+  rereadTimer = setTimeout(() => { rereadTimer = null; if (session && scope === roomsScope) void refreshRoomsAfterWrite(); }, ROOMS_REREAD_MS);
+}
+const listening = (s) => s.loaded && !s.paused && !s.denied;   // a list not read yet, paused or refused waits for its read
+/** room.changed: { roomId, room } — that room's row as the list read gives it — or { roomId, removed: true }. */
+function noteRoomChanged(d) {
+  const s = roomsStore.get();
+  if (!d || typeof d.roomId !== "string" || !listening(s)) return;
+  // Removed: gone from the list. The room open on this page keeps its row, hidden, so the page still says why its box went
+  // (hub-room-thread.js's banner); the next list read drops it.
+  if (d.removed === true) {
+    if (!s.rooms.some((r) => r.id === d.roomId)) return;
+    roomsStore.set({ rooms: roomParam() === d.roomId ? s.rooms.map((r) => (r.id === d.roomId ? { ...r, hiddenFromList: true } : r)) : s.rooms.filter((r) => r.id !== d.roomId) });
+    return;
+  }
+  const room = d.room, held = s.rooms.find((r) => r.id === d.roomId);
+  if (!room || typeof room !== "object" || room.id !== d.roomId) { rereadRoomsSoon(); return; }
+  // A 1:1 chat with an agent the list doesn't hold may be one the person removed (the list read leaves those out): read it.
+  if (!held && room.kind !== "group" && !room.assistant) { rereadRoomsSoon(); return; }
+  // Its unread is the Hub's count when it was sent, newer than a list read in flight (as noteLiveUnread). A 1:1 row's event
+  // has no `quota`: merged, the row keeps the one its read gave.
+  const at = ++unreadTick;
+  seenAt.set(d.roomId, at); unreadAt.set(d.roomId, Math.max(unreadAt.get(d.roomId) || 0, at));
+  roomsStore.set({ rooms: held ? s.rooms.map((r) => (r.id === d.roomId ? { ...r, ...room } : r)) : [...s.rooms, room] });
+}
+/** message.added / message.updated: the room's last message, as the list read would show it — its time, and (a group or the
+ *  assistant's chat) its words and author. A question still waiting for its answer is not the last message yet. */
+function noteRoomMessage(d) {
+  const s = roomsStore.get(), m = d && d.message;
+  if (!m || typeof m !== "object" || typeof d.roomId !== "string" || !listening(s)) return;
+  if (m.stage && m.stage !== "answered") return;
+  const held = s.rooms.find((r) => r.id === d.roomId);
+  if (!held) { rereadRoomsSoon(); return; }
+  const at = Number(m.at);
+  if (!Number.isFinite(at) || at < (held.lastAt || 0)) return;
+  const next = { ...held, lastAt: at };
+  if (held.kind === "group" || held.assistant) {
+    delete next.lastRemoved; delete next.lastSystem;
+    Object.assign(next, { lastText: String(m.text || "").slice(0, 240), lastAuthor: String(m.author?.name || "") },
+      m.removed ? { lastRemoved: m.removed } : {}, m.system ? { lastSystem: m.system } : {});
+  }
+  roomsStore.set({ rooms: s.rooms.map((r) => (r.id === held.id ? next : r)) });
+}
 export function refreshRooms() {
   const since = ++unreadTick;                     // M-4116: this read's start, a stamp like any other
   // M-3092: the rooms list (docs/design/hub-rooms-split.md seam 1). A Hub without rooms yet answers today's chats in the
@@ -769,14 +829,14 @@ export function useOnReturn(fn) {
     return () => { document.removeEventListener("visibilitychange", back); w?.removeEventListener?.("focus", back); };
   }, []);
 }
-/** Keeps the list fresh while something shows it (every ROOMS_MS, paused while the page is hidden; again on return). */
+/** Keeps the list fresh while something shows it (every roomsPollMs(), paused while the page is hidden; again on return). */
 function useRooms() {
-  const rs = useStore(roomsStore);
+  const rs = useStore(roomsStore), every = roomsPollMs();
   useEffect(() => {
     if (!roomsStore.get().loaded && session) refreshRooms();
-    const tick = setInterval(() => { if (session && (typeof document === "undefined" || !document.hidden)) refreshRooms(); }, ROOMS_MS);
+    const tick = setInterval(() => { if (session && (typeof document === "undefined" || !document.hidden)) refreshRooms(); }, every);
     return () => clearInterval(tick);
-  }, []);
+  }, [every]);
   useOnReturn(() => { if (session) refreshRooms(); });
   return rs;
 }
@@ -1071,7 +1131,7 @@ export function focusMyRooms(roomId, tries = 8) {
 }
 function ChatLauncher() {
   const s = useSession(), rs = useRooms();
-  const [cat, reloadCat] = useRead(() => hubClient().catalog(), ROOMS_MS);
+  const [cat, reloadCat] = useRead(() => hubClient().catalog(), roomsPollMs());
   // M-3567: a grant given while the page was away (a Team's, a person's) is listed on return, with no reload.
   useOnReturn(() => reloadCat());
   const [inRooms, setInRooms] = useState([]);
