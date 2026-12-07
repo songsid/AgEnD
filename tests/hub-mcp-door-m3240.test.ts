@@ -337,9 +337,10 @@ it("rejects duplicate OAuth form/query fields before issuing a code or consuming
 // M-4215: hub_room_read's optional wait (long-poll) for AI apps.
 const post=(w:Awaited<ReturnType<typeof world>>,text:string,roomId=w.roomId)=>rig!.call(w.admin,"POST",`/hub/v1/rooms/${roomId}/messages`,{text,idempotencyKey:randomUUID()});
 /** Resolves once `n` waiting reads have subscribed (spies on the real subscribe; the caps are in memory). */
-const subscribed=()=>{let count=0;const original=HubGroupRooms.prototype.subscribe;
-  vi.spyOn(HubGroupRooms.prototype,"subscribe").mockImplementation(function(this:HubGroupRooms,...args:Parameters<HubGroupRooms["subscribe"]>){count++;return original.apply(this,args);});
-  return (n:number)=>vi.waitFor(()=>expect(count).toBeGreaterThanOrEqual(n),{timeout:10_000,interval:20});};
+const subscribed=()=>{
+  const spy=vi.isMockFunction(HubGroupRooms.prototype.subscribe)?HubGroupRooms.prototype.subscribe:vi.spyOn(HubGroupRooms.prototype,"subscribe");
+  const base=vi.mocked(spy).mock.calls.length;
+  return (n:number)=>vi.waitFor(()=>expect(vi.mocked(spy).mock.calls.length-base).toBeGreaterThanOrEqual(n),{timeout:10_000,interval:20});};
 const anchor=async(w:Awaited<ReturnType<typeof world>>,a:Awaited<ReturnType<Awaited<ReturnType<typeof world>>["app"]>>)=>{
   expect((await post(w,"Anchor")).status).toBe(200);return (await a.call("hub_room_read",{room:w.roomId})).data.messages.at(-1).id as string;};
 it("M-4215: a waiting read returns as soon as a new visible message arrives, and empty at its timeout",async()=>{
@@ -383,7 +384,20 @@ it("M-4215: caps open waits at two per person across apps",async()=>{
   expect((await post(w,"Release")).status).toBe(200);
   for(const r of await Promise.all(open))expect(r.data.messages).toHaveLength(1);
   expect((await a.call("hub_room_read",{room:w.roomId,since,wait:1})).data.messages).toHaveLength(1);
-},20_000);
+  // Refusals never release a slot: after three refused waits, two still open and the third is still refused.
+  const next=(await a.call("hub_room_read",{room:w.roomId})).data.messages.at(-1).id as string,again=subscribed();
+  const held=[a.call("hub_room_read",{room:w.roomId,since:next,wait:15}),b.call("hub_room_read",{room:w.roomId,since:next,wait:15})];
+  await again(2);
+  for(let i=0;i<3;i++)expect(await b.call("hub_room_read",{room:w.roomId,since:next,wait:15})).toMatchObject({ok:false,code:"backpressure"});
+  expect((await post(w,"Release again")).status).toBe(200);
+  for(const r of await Promise.all(held))expect(r.data.messages).toHaveLength(1);
+  const last=(await a.call("hub_room_read",{room:w.roomId})).data.messages.at(-1).id as string,third=subscribed();
+  const reopened=[a.call("hub_room_read",{room:w.roomId,since:last,wait:15}),b.call("hub_room_read",{room:w.roomId,since:last,wait:15})];
+  await third(2);
+  expect(await a.call("hub_room_read",{room:w.roomId,since:last,wait:15})).toMatchObject({ok:false,code:"backpressure"});
+  expect((await post(w,"Release last")).status).toBe(200);
+  for(const r of await Promise.all(reopened))expect(r.data.messages).toHaveLength(1);
+},30_000);
 it("M-4215: caps open waits at sixteen per Hub",async()=>{
   const w=await world(),first=await w.app(),apps:Awaited<ReturnType<typeof w.app>>[]=[],open:Promise<any>[]=[];
   for(let i=0;i<8;i++){
