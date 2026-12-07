@@ -677,6 +677,9 @@ import { covered, hourSources } from "./usage-rollup.js";
 import { KEEP_DAYS, type HourTotals } from "./cache-ledger.js";
 import { ratesFor } from "./cache-prices.js";
 import { ownTranscript } from "./log-transcript-paths.js";
+import { ConnectorCallError, ConnectorGateway } from "./connector-gateway.js";
+import { connectorServersFor, type ConnectorServerConfig } from "./connector-registry.js";
+import { CONNECTOR_CALL_TOOL, CONNECTOR_HUB_REFUSAL } from "./connector-tools.js";
 
 /** Classic rooms receive role-eligible skills; restricted rooms omit appearance mutations. */
 type ManagedSkillRole = "general" | "worker" | "classic";
@@ -19387,11 +19390,47 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
   }
 
+  /** S-339: the gateway to the administrator's MCP servers (connector-gateway.ts), made at the first call. */
+  private connectorGateway: ConnectorGateway | null = null;
+  /**
+   * S-339, C7: while the agent answers a Hub question (as its daemon says, or within that question's contact window)
+   * its MCP servers are off unless its owner allowed them. The daemon refuses the same on its side.
+   */
+  private connectorPermission(instanceName: string): { allowed: boolean; message: string } {
+    if (this.fleetConfig?.instances[instanceName]?.mcp_servers_in_hub_answers === true) return { allowed: true, message: "" };
+    const answering = typeof this.hubAnswerTurns.get(instanceName) === "string";
+    let restricted = false;
+    try { restricted = this.hubContactRestricted(instanceName); } catch { restricted = true; }
+    return answering || restricted ? { allowed: false, message: CONNECTOR_HUB_REFUSAL } : { allowed: true, message: "" };
+  }
+  /** S-339: one call to a server's tool, answered with the server's own result or the reason it was not made. */
+  private async connectorCall(instanceName: string, args: Record<string, unknown>, respond: (result: unknown, error?: string) => void): Promise<void> {
+    const listed = typeof args.tool === "string" ? args.tool : "";
+    const input = args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments) ? args.arguments as Record<string, unknown> : {};
+    this.connectorGateway ??= new ConnectorGateway({
+      dataDir: this.dataDir,
+      selection: (instance) => {
+        const servers = this.fleetConfig?.mcp_servers ?? Object.create(null) as Record<string, ConnectorServerConfig>;
+        return { servers, ids: this.fleetConfig ? connectorServersFor(this.fleetConfig, instance) : [] };
+      },
+      logger: this.logger,
+    });
+    try {
+      const result = await this.connectorGateway.call(instanceName, listed, input);
+      this.eventLog?.logActivity("tool_call", instanceName, `MCP server tool ${listed.slice(0, 128)}${result.isError ? " (error)" : ""}`);
+      respond(result);
+    } catch (err) {
+      respond(null, err instanceof ConnectorCallError ? err.message : "Not available: the MCP server call failed.");
+    }
+  }
+
   private checkToolPermission(sink: ToolSink, instanceName: string, tool: string): { allowed: boolean; message: string } {
     if (this.classicChannels?.getAll?.().some(room => room.instanceName === instanceName && room.restrictedMode === true) && !CLASSIC_RESTRICTED_TOOLS.includes(tool)) {
       return { allowed: false, message: "This Classic room is restricted. This tool is not in its room tool allowance." };
     }
     if (isCanvasWorkerTool(tool)) return { allowed: false, message: CANVAS_WORKER_EXPERIMENTAL_MESSAGE };   // #2799: removed
+    // S-339: a call to one of the agent's MCP servers. Its selection is the permission (the gateway checks it); C7 here.
+    if (tool === CONNECTOR_CALL_TOOL) return this.connectorPermission(instanceName);
     const profile: ToolSetName = resolveToolSet(this.fleetConfig?.instances[instanceName], instanceName);
     const allowed = mayUseTool(profile, tool);
     if (!allowed) {
@@ -19457,7 +19496,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       return;
     }
 
-    try{if(this.requestContextPolicy)requireRequestContextPolicy(this,instanceName,tool==="hub_room_status"?"hub_room_list":tool,args,originatingCall?.admission,originatingCall?.replyRoute);}catch(error){respond(null,(error as Error).message);return;}
+    try{if(this.requestContextPolicy)requireRequestContextPolicy(this,instanceName,tool==="hub_room_status"?"hub_room_list":tool,args,originatingCall?.admission,originatingCall?.replyRoute,tool===CONNECTOR_CALL_TOOL&&this.fleetConfig?.instances[instanceName]?.mcp_servers_in_hub_answers===true);}catch(error){respond(null,(error as Error).message);return;}
+    if (tool === CONNECTOR_CALL_TOOL) { void this.connectorCall(instanceName, args, respond); return; }
 
     // Fleet tools resolve their own targets. A missing chat world must not prevent local
     // delivery, inspection or receipt lookup; only channel tools need reply routing below.
@@ -33406,6 +33446,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.runtimeHub?.close();this.runtimeHub=null;
     if(this.ownerNoticeTimer){clearTimeout(this.ownerNoticeTimer);this.ownerNoticeTimer=null;}
     this.localPaneRelay?.stop(); this.localPaneRelay = null;
+    // S-339: the MCP servers' processes stop with the Fleet; the next call after a start starts them again.
+    const connectors = this.connectorGateway; this.connectorGateway = null;
+    void connectors?.close().catch(err => this.logger.warn({ err }, "MCP servers could not all be stopped"));
     closeWindowsBridge(this);
     this.stopAllInFlight ??= this.doStopAll().finally(() => {
       // #1956: after the stop's own tmux work; anything later goes direct. A later startAll starts it again.

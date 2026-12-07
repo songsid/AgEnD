@@ -1,6 +1,7 @@
 import {labelUnprovedRequest} from "./request-context-unproved-label.js";
 /** Dormant H operation policy. Installation belongs to L; arguments never supply a call admission. */
 import {expandCompositeCall} from "./channel/mcp-tools.js";
+import {CONNECTOR_CALL_TOOL} from "./connector-tools.js";
 import type {TurnReplyRouteLease} from "./turn-reply-guard.js";
 import type {RequestContextCallAdmission} from "./request-context-call.js";
 import {labelHubRequest} from "./request-hub-context.js";
@@ -24,6 +25,8 @@ const CONTACTS=new Set(["send_to_instance","request_information","report_result"
 const DERIVATIVES=new Set(["post_decision","update_decision","create_schedule","update_schedule","delete_schedule","create_instance","deploy_template","create_team"]);
 export interface RequestContextOperation {
  instance:string;tool:string;args:Record<string,unknown>;admission?:RequestContextCallAdmission;replyRoute?:TurnReplyRouteLease;
+ /** S-339, C7: the agent's owner allowed its MCP servers in Hub answers. Set from the agent's config, never from args. */
+ connectorsInHub?:boolean;
 }
 export interface RequestContextOperationPermit {
  readonly kind:"ordinary"|"read"|"needs-approval"|"relay"|"hub-answer"|"hub-react"|"hub-post";
@@ -77,6 +80,7 @@ export function assertRequestContextOperation(input:RequestContextOperation,loca
   if(hub)return refuse(tool==="broadcast"?"broadcast":"uncovered");
  }
  if(!hub)return {kind:"ordinary",tool,args,context};
+ if(tool===CONNECTOR_CALL_TOOL)return input.connectorsInHub===true?{kind:"ordinary",tool,args,context}:refuse("settings"); // S-339, C7
  return hubOperation(context,tool,args,read,locale);
 }
 /** Additional restriction for an administrator-defined sharing policy, scoped to the
@@ -139,8 +143,8 @@ export function requestContextInstructionMode(policy:RequestContextPolicyPort|un
  }catch{return null;}
 }
 export interface RequestContextPolicyContext {requestContextPolicy?:RequestContextPolicyPort;readonly requestContextCallAdmission?:RequestContextCallAdmission}
-export function requireRequestContextPolicy(ctx:RequestContextPolicyContext,instance:string,tool:string,args:Record<string,unknown>,admission?:RequestContextCallAdmission,replyRoute?:TurnReplyRouteLease):RequestContextOperationPermit|undefined {
- return ctx.requestContextPolicy?.assert({instance,tool,args,admission:admission??ctx.requestContextCallAdmission,replyRoute});
+export function requireRequestContextPolicy(ctx:RequestContextPolicyContext,instance:string,tool:string,args:Record<string,unknown>,admission?:RequestContextCallAdmission,replyRoute?:TurnReplyRouteLease,connectorsInHub?:boolean):RequestContextOperationPermit|undefined {
+ return ctx.requestContextPolicy?.assert({instance,tool,args,admission:admission??ctx.requestContextCallAdmission,replyRoute,...(connectorsInHub?{connectorsInHub}:{})});
 }
 /** Immutable persisted images have no live originating lease after a hold; only static constraints are revalidated here. */
 export function assertRequestHubContactImage(context:RequestContextV1,binding:RequestOperationBindingV1,delivery:NewOutboxDelivery):boolean {

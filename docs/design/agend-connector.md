@@ -750,7 +750,7 @@ draft 3 recommendation and wait for the card that needs them. The owner decided 
 | C1 | Amend | Servers an administrator adds come **first** (owner, 2026-12-07), without a catalog. Shipped modules and the curated catalog follow |
 | C2 | Amend | The first "module" is any server an administrator moves in, such as the documentation wiki server already set up by hand. SharePoint stays the first module AgEnD writes |
 | C3 | Keep | Listed and refusing with the reason |
-| C7 | **Decided** (owner, 2026-12-08) | Gateway servers while a shared agent answers a Hub question: **off by default**, the owner can allow it per agent. The administrator's token must not be usable by a Hub asker |
+| C7 | **Decided** (owner, 2026-12-08) | Gateway servers while a shared agent answers a Hub question: **off by default**, the owner can allow it per agent. The administrator's token must not be usable by a Hub asker. The setting is `instances.<name>.mcp_servers_in_hub_answers: true`. It is off unless set to true and applies when the agent restarts (leader, 2026-12-08) |
 | C8 | Narrowed | Not needed for the slice: most agents' CLIs now load on demand themselves, where the conditions in section 5 hold. Muse, Codex models without tool search and Kiro where tool search is not in effect stay on card 1e |
 | C11 | **Decided** (owner, 2026-12-08) | Name in Settings: **"AgEnD connectors"** / 「AgEnD 連接器」 for this tab. Its help text says each one is an MCP server. The per-agent switch is **"Only AgEnD connectors"**. "Modules" stays the word for what AgEnD ships |
 | C14 | Narrowed | One process per Fleet only. Per-agent processes wait for a module that keeps state per agent |
@@ -761,6 +761,10 @@ draft 3 recommendation and wait for the card that needs them. The owner decided 
 | C23 (new) | **Decided** (owner, 2026-12-08) | Default of **Only AgEnD connectors**: on for new agents, off for existing agents until an administrator switches it on |
 | C24 (new) | **Decided** (owner, 2026-12-08) | Servers that depend on the agent's working directory (filesystem, git): stay in the CLI's own configuration for now, rather than starting one process per working directory |
 | C25 (new) | **Decided** (owner, 2026-12-08) | Imported values (environment, headers, arguments, query): opaque by default, because AgEnD cannot tell which are secret; never shown or written to `fleet.yaml` until the administrator marks one Plain. An opaque argument or query value stops the import in the first slice |
+
+**Which agents use a server applies when the agent restarts** (leader, 2026-12-08). Not every CLI picks up a changed
+tool list, so a restart is the one promise that holds for all of them. The connector still announces the change
+(section 3), and a CLI that takes it gets it sooner.
 
 Not needed for the slice: C4–C6 (approvals), C9 (desktop apps), C10 (tool sets), C12 (computer use), C13 (decided),
 C19 and C20 (Windows), C21 (per-agent accounts), C22 (catalog versions).

@@ -173,7 +173,14 @@ export function connectorConfigProblems(config: unknown): ConnectorProblem[] {
   }
   if (isObj(config.defaults)) out.push(...selectionProblems(config.defaults.mcp_servers, "defaults.mcp_servers", ids));
   if (isObj(config.instances)) {
-    for (const [name, inst] of Object.entries(config.instances)) if (isObj(inst)) out.push(...selectionProblems(inst.mcp_servers, `instances.${name}.mcp_servers`, ids));
+    for (const [name, inst] of Object.entries(config.instances)) {
+      if (!isObj(inst)) continue;
+      out.push(...selectionProblems(inst.mcp_servers, `instances.${name}.mcp_servers`, ids));
+      // S-339 (C7): off unless exactly true.
+      if (inst.mcp_servers_in_hub_answers !== undefined && typeof inst.mcp_servers_in_hub_answers !== "boolean") {
+        out.push({ path: `instances.${name}.mcp_servers_in_hub_answers`, message: "must be true or false" });
+      }
+    }
   }
   return out;
 }
@@ -195,6 +202,20 @@ export function connectorServersFor(config: { mcp_servers?: Record<string, Conne
   const chosen = config.instances?.[instance]?.mcp_servers ?? [];
   const servers = config.mcp_servers ?? {};
   return [...new Set(chosen)].filter(id => Object.hasOwn(servers, id));
+}
+
+/**
+ * S-339: the servers `instance` uses, from fleet.yaml as parsed and not yet loaded (the agent's connector reads the file
+ * itself, as it reads the dashboard switches): its own list, else `defaults.mcp_servers`, only ids defined and valid.
+ */
+export function connectorSelectionFromRaw(raw: unknown, instance: string): { servers: Record<string, ConnectorServerConfig>; ids: string[] } {
+  const config = isObj(raw) ? raw : {};
+  const servers = connectorServersFromRaw(config.mcp_servers) ?? Object.create(null) as Record<string, ConnectorServerConfig>;
+  const own = isObj(config.instances) && Object.hasOwn(config.instances, instance) && isObj(config.instances[instance]) ? config.instances[instance].mcp_servers : undefined;
+  const fallback = isObj(config.defaults) ? config.defaults.mcp_servers : undefined;
+  const chosen = Array.isArray(own) ? own : Array.isArray(fallback) ? fallback : [];
+  const ids = [...new Set(chosen.filter((id): id is string => typeof id === "string"))].filter(id => Object.hasOwn(servers, id));
+  return { servers, ids };
 }
 
 /** The secret names a definition declares, by where each travels. */
