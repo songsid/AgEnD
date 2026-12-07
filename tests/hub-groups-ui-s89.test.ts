@@ -352,6 +352,161 @@ describe("discovery and gating", () => {
       await pg.unmount(); mounted.splice(mounted.indexOf(pg), 1); pg.restore(); client.setHubClient(null); panel.resetHubSession();
     }
   });
+  // M-4200: switched off, the Hub answers the list 503 "unavailable" (the real runtime, recorded on the card) and its welcome
+  // says mode "suspended". The list says chats are paused, quietly; any other "unavailable" is still the error it was.
+  const SUSPENDED = () => ({ ok: true, v: 1, mode: "suspended", chat: { state: "deny", reason: "suspended" }, publish: { state: "deny", reason: "suspended" }, connect: { state: "deny", reason: "suspended", maxFleets: 0, fleets: [] } });
+  const unavailable = async () => ({ ok: false, status: 503, code: "unavailable" });
+  for (const [lang, line, failed] of [["en", "Your Hub administrator has paused chats.", "That didn't work. Try again."], ["zh-TW", "Hub 管理員已暫停聊天。", "沒有成功，請再試一次。"]] as const) {
+    it(`M-4200 (${lang}): group permissions switched off — the sidebar says chats are paused, with no error and no Try again`, async () => {
+      const f = fake({ rooms: unavailable, welcome: async () => SUSPENDED() });
+      client.setHubClient(f.c);
+      const pg = page({ url: "http://127.0.0.1:19290/ui/hub", storage: { agend_tour_done: "1", agend_lang: lang } }); mounted.push(pg);
+      const i18n = await import("/assets/app-i18n.js"); i18n.setLang(lang, { store: false });
+      try {
+        await pg.mount(h(panel.HubNav, {})); await settle(20);
+        await until(() => text(pg.root).includes(line), 300);
+        const note = pg.root.querySelector(".hub-list-empty[role=status]");
+        expect(text(note)).toBe(line);
+        expect(text(pg.root)).not.toContain(failed);
+        expect(pg.root.querySelector("[role=alert]")).toBe(null);
+        expect([...pg.root.querySelectorAll("button")].some((b: any) => /Try again|再試一次/.test(b.textContent))).toBe(false);
+        expect(text(pg.root)).not.toMatch(/No chats yet|還沒有聊天/);
+      } finally { i18n.setLang("en", { store: false }); }
+    });
+  }
+  it("M-4200 + M-4226: a Hub that answers the switch-off 403 \"denied\" (or \"revoked\") is paused too; denied with any other mode stays quiet", async () => {
+    for (const code of ["denied", "revoked"]) {
+      const f = fake({ rooms: async () => ({ ok: false, status: 403, code }), welcome: async () => SUSPENDED() });
+      const pg = await mountWith(f.c, h(panel.HubNav, {}));
+      await until(() => text(pg.root).includes("Your Hub administrator has paused chats."), 300);
+      expect(text(pg.root), code).toContain("Your Hub administrator has paused chats.");
+      expect(pg.root.querySelector("[role=alert]"), code).toBe(null);
+      await pg.unmount(); mounted.splice(mounted.indexOf(pg), 1); pg.restore(); client.setHubClient(null); panel.resetHubSession();
+    }
+    const quiet = fake({ rooms: async () => ({ ok: false, status: 403, code: "denied" }) });   // welcome: enabled, no-group
+    const pg = await mountWith(quiet.c, h(panel.HubNav, {}));
+    await until(() => quiet.calls.some((x: any) => x[0] === "welcome"), 300); await settle(20);
+    expect(text(pg.root)).not.toContain("Your Hub administrator has paused chats.");
+    expect(text(pg.root)).not.toContain("You're not allowed to do that");
+    expect(pg.root.querySelector("[role=alert]")).toBe(null);
+  });
+  it("M-4200: a list that reads again after the switch-on drops the paused line and says No chats yet", async () => {
+    let rooms: any = unavailable;
+    const f = fake({ rooms: (...a: any[]) => rooms(...a), welcome: async () => SUSPENDED() });
+    const pg = await mountWith(f.c, h(panel.HubNav, {}));
+    await until(() => text(pg.root).includes("Your Hub administrator has paused chats."), 300);
+    expect(text(pg.root)).toContain("Your Hub administrator has paused chats.");    // before: paused, so the check below is not vacuous
+    rooms = async () => ({ ok: true, rooms: [] });
+    await panel.refreshRooms(); await panel.refreshRooms(); await settle(20);
+    expect(text(pg.root)).not.toContain("Your Hub administrator has paused chats.");
+    expect(text(pg.root)).toContain("No chats yet");
+  });
+  it("M-4200: any other \"unavailable\" is still the error — the welcome says enabled, or can't be read, or the Hub has no group permissions", async () => {
+    const cases: Array<[string, any]> = [
+      ["welcome enabled", fake({ rooms: unavailable, welcome: async () => W() })],
+      ["welcome unavailable too", fake({ rooms: unavailable, welcome: async () => ({ ok: false, status: 503, code: "unavailable" }) })],
+      ["welcome throws", fake({ rooms: unavailable, welcome: async () => { throw new Error("offline"); } })],
+      ["no group permissions", fake({ rooms: unavailable, welcome: async () => SUSPENDED(), session: async () => ({ ok: true, signedIn: true, displayName: "Ada", login: "ada", admin: true, csrf: "x" }) })],
+    ];
+    for (const [label, f] of cases) {
+      const pg = await mountWith(f.c, h(panel.HubNav, {}));
+      await until(() => text(pg.root).includes("That didn't work. Try again."), 300);
+      expect(text(pg.root), label).toContain("That didn't work. Try again.");
+      expect(text(pg.root), label).not.toContain("Your Hub administrator has paused chats.");
+      if (label === "no group permissions") expect(f.calls.some((x: any) => x[0] === "welcome"), label).toBe(false);
+      await pg.unmount(); mounted.splice(mounted.indexOf(pg), 1); pg.restore(); client.setHubClient(null); panel.resetHubSession();
+    }
+  });
+  for (const [lang, line, failed, title, noActions] of [["en", "Your Hub administrator has paused chats.", "That didn't work. Try again.", "Who do you want to talk to today?", "no actions are allowed yet"], ["zh-TW", "Hub 管理員已暫停聊天。", "沒有成功，請再試一次。", "今天想找哪位 Agent？", "還沒有允許任何動作"]] as const) {
+    it(`M-4200 (${lang}): the home page says chats are paused — no agent list, no catalog error, no "no actions" line`, async () => {
+      const f = fake({ rooms: unavailable, catalog: unavailable, welcome: async () => SUSPENDED() });
+      client.setHubClient(f.c);
+      const pg = page({ url: "http://127.0.0.1:19290/ui/hub", storage: { agend_tour_done: "1", agend_lang: lang } }); mounted.push(pg);
+      const i18n = await import("/assets/app-i18n.js"); i18n.setLang(lang, { store: false });
+      try {
+        await pg.mount(h(panel.HubPanel, { route: { panel: "hub", tab: "ask" } })); await settle(20);
+        await until(() => pg.root.querySelector('[data-welcome="paused"]'), 300); await settle(10);
+        expect(text(pg.root.querySelector('[data-welcome="paused"]'))).toBe(line);
+        expect(text(pg.root)).not.toContain(failed);
+        expect(text(pg.root)).not.toContain(title);
+        expect(text(pg.root)).not.toContain(noActions);
+        expect(pg.root.querySelector('[data-welcome="no-actions"], [data-welcome="chat-off"]')).toBe(null);
+      } finally { i18n.setLang("en", { store: false }); }
+    });
+  }
+  it("M-4200: a Hub that could create rooms before the switch-off shows no New room anywhere while chats are paused (it would hit the same refusal)", async () => {
+    let rooms: any = async () => ({ ok: true, rooms: [], me: { canCreateRooms: true } }), welcomeAnswer: any = () => W();
+    const f = fake({ rooms: (...a: any[]) => rooms(...a), welcome: async () => welcomeAnswer(), catalog: async () => ({ ok: true, askable: [] }) });
+    const pg = await mountWith({ ...f.c, roomsLive: () => true }, h(panel.HubPanel, { route: { panel: "hub", tab: "ask" } }));
+    const newRoom = () => [...pg.root.querySelectorAll("button, a")].filter((b: any) => /^New room$/.test(text(b)));
+    await until(() => newRoom().length > 0, 300);
+    expect(newRoom().length).toBeGreaterThan(0);                 // the button exists before: the check below is not vacuous
+    rooms = unavailable; welcomeAnswer = SUSPENDED;
+    await panel.refreshRooms(); await panel.refreshRooms(); await settle(20);   // the second read is this answer's (a read in flight is shared)
+    await until(() => newRoom().length === 0, 300);
+    expect(newRoom()).toEqual([]);
+    expect(text(pg.root)).not.toContain("That didn't work. Try again.");
+  });
+  it("#4924 review: a list read started for one sign-in writes nothing after the next sign-in (its welcome held across the switch)", async () => {
+    let who = "ada", release: (v: any) => void = () => {}, signedOut: () => void = () => {};
+    const held = new Promise((r) => { release = r; });
+    const roomReads: string[] = [];
+    const f = fake({
+      rooms: async () => { roomReads.push(who); return who === "ada" ? { ok: false, status: 503, code: "unavailable" } : { ok: true, rooms: [] }; },
+      welcome: async () => (who === "ada" ? held : W()),
+      onSignedOut: (cb: () => void) => { signedOut = cb; return () => {}; },
+      signIn: async () => { who = "bo"; return { ok: true, signedIn: true, displayName: "Bo", login: "bo", admin: false, csrf: "y", features: ["group-policy-v1"] }; },
+    });
+    const pg = await mountWith(f.c, h("div", null, h(panel.HubPanel, { route: { panel: "hub", tab: "ask" } }), h(panel.HubNav, {})));
+    await until(() => roomReads.length === 1, 300); await settle(10);             // A's read is waiting on its welcome
+    signedOut(); await until(() => pg.root.querySelector(".hub-signin form"), 300);
+    const input = (sel: string, v: string) => { const el = pg.root.querySelector(sel) as any; el.value = v; fire(el, "input"); };
+    input("#hubLogin", "bo"); input("#hubPassword", "pw"); await settle(4);
+    fire(pg.root.querySelector(".hub-signin form")!, "submit");
+    await until(() => roomReads.length === 2, 300);
+    expect(roomReads).toEqual(["ada", "bo"]);                                      // B's own read started; it did not reuse A's
+    await until(() => text(pg.root).includes("No chats yet"), 300);
+    release(SUSPENDED()); await settle(30);                                        // A's welcome answers after the switch
+    expect(text(pg.root)).not.toContain("Your Hub administrator has paused chats.");
+    expect(text(pg.root)).toContain("No chats yet");                               // B's result stands
+  });
+  it("#4924 review: while paused the home frame shows no room actions, even ones the last good list still offers", async () => {
+    const actions = h("button", { type: "button", class: "marker-action" }, "New room");
+    const paused = await mountWith(fake({ welcome: async () => SUSPENDED() }).c, h(welcome.ChatLauncherFrame, { rows: h("p", null, "rows"), roomActions: actions, pausedLine: "Your Hub administrator has paused chats." }));
+    await until(() => paused.root.querySelector('[data-welcome="paused"]'), 300);
+    expect(paused.root.querySelector(".marker-action")).toBe(null);
+    await paused.unmount(); mounted.splice(mounted.indexOf(paused), 1); paused.restore(); client.setHubClient(null); panel.resetHubSession();
+    const deny = { state: "deny", reason: "no-group" };                            // not paused: the actions stay, as before
+    const open = await mountWith(fake({ welcome: async () => W({ chat: deny, publish: deny, connect: { ...deny, maxFleets: 0, fleets: [] } }) }).c,
+      h(welcome.ChatLauncherFrame, { rows: h("p", null, "rows"), roomActions: actions, pausedLine: "Your Hub administrator has paused chats." }));
+    await until(() => open.root.querySelector("[data-welcome]"), 300);
+    expect(open.root.querySelector(".marker-action")).not.toBe(null);
+  });
+  it("M-4200: switched on with no access, the home page keeps its no-actions line and the agent list (only a switch-off is paused)", async () => {
+    const deny = { state: "deny", reason: "no-group" };
+    const f = fake({ welcome: async () => W({ chat: { state: "deny", reason: "person-denied" }, publish: deny, connect: { ...deny, maxFleets: 0, fleets: [] } }) });
+    const pg = await mountWith(f.c, h(panel.HubPanel, { route: { panel: "hub", tab: "ask" } }));
+    await until(() => pg.root.querySelector('[data-welcome="no-actions"]'), 300);
+    expect(pg.root.querySelector('[data-welcome="paused"]')).toBe(null);
+    expect(text(pg.root)).toContain("Who do you want to talk to today?");
+  });
+  it("M-4200: the frame on its own (no words passed in) keeps its old lines", async () => {
+    const f = fake({ welcome: async () => SUSPENDED() });
+    const pg = await mountWith(f.c, h(welcome.ChatLauncherFrame, { rows: h("p", { class: "rows-marker" }, "rows") }));
+    await until(() => pg.root.querySelector("[data-welcome]"), 300);
+    expect(pg.root.querySelector('[data-welcome="paused"]')).toBe(null);
+    expect(pg.root.querySelector(".rows-marker")).not.toBe(null);
+  });
+  it("M-4200: a list that fails for another reason after being paused shows the error alone", async () => {
+    let rooms: any = unavailable, welcomeAnswer: any = SUSPENDED;
+    const f = fake({ rooms: (...a: any[]) => rooms(...a), welcome: async () => welcomeAnswer() });
+    const pg = await mountWith(f.c, h(panel.HubNav, {}));
+    await until(() => text(pg.root).includes("Your Hub administrator has paused chats."), 300);
+    rooms = async () => ({ ok: false, status: 0, code: "unreachable" }); welcomeAnswer = W;
+    await panel.refreshRooms(); await settle(20);
+    expect(text(pg.root)).not.toContain("Your Hub administrator has paused chats.");
+    expect(pg.root.querySelector("[role=alert]")).not.toBe(null);
+  });
   it("without group permissions the same refusal is still said", async () => {
     const f = fake({ rooms: async () => ({ ok: false, status: 403, code: "denied" }),
       session: async () => ({ ok: true, signedIn: true, displayName: "Ada", login: "ada", admin: true, csrf: "x" }) });
