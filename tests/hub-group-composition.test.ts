@@ -485,4 +485,30 @@ describe("S-300 one person's permissions on the actual Hub HTTPS factory", () =>
     for (const bad of [{}, { person: 1 }, { person: id(ADMIN.key), extra: 1 }, { person: "not-a-person" }])
       expect((await r.call(r.admin, "POST", PERMS, bad)).status).toBe(400);
   });
+
+  // M-4226: group permissions switched off is a deliberate refusal: 403 denied for everyone, a first-time asker included
+  // (it was 503 unavailable — the outage answer — for anyone the Hub had no asker record for). Nothing is registered and the
+  // welcome still says why; a real outage keeps 503 unavailable.
+  it("M-4226 switched off answers 403 denied, never 503 unavailable, to a first-time asker; an outage keeps 503", async () => {
+    const r = await rig();
+    await r.save(await r.proposal());
+    await r.save({ ...await r.readPolicy(), state: "suspended" });
+    const member = await r.signIn(r.colleague.login);
+    const askers = () => (r.db!.prepare("SELECT resource_key FROM hub_group_resources").all() as { resource_key: string }[])
+      .filter(row => row.resource_key.startsWith('["asker"') && row.resource_key.includes(r.colleague.key.objectId));
+    for (const [who, browser] of [["admin", r.admin], ["member", member]] as const)
+      for (const route of ["/hub/v1/rooms", "/hub/v1/rooms?v=2"]) {
+        const answer = await r.call(browser, "GET", route);
+        expect([answer.status, answer.json], `${who} ${route}`).toEqual([403, { code: "denied" }]);
+      }
+    // The agent catalog: no one may ask, so nothing is listed — the same for the administrator and a first-time member.
+    for (const browser of [r.admin, member]) expect(await r.call(browser, "GET", "/hub/v1/exposures")).toMatchObject({ status: 200, json: { mine: [], askable: [] } });
+    expect(askers()).toEqual([]);
+    const welcome = await r.call(member, "GET", "/hub/v1/me/welcome");
+    expect([welcome.status, welcome.json.mode, welcome.json.chat]).toEqual([200, "suspended", { state: "deny", reason: "suspended" }]);
+    // Switched on again with the directory unreadable: the same first-time asker is held — an outage, still 503 unavailable.
+    await r.save({ ...await r.readPolicy(), state: "enabled" }); r.unknown();
+    const held = await r.call(member, "GET", "/hub/v1/rooms");
+    expect([held.status, held.json?.code]).toEqual([503, "unavailable"]);
+  }, 60_000);
 });

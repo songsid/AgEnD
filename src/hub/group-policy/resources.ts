@@ -166,6 +166,10 @@ export function createHubGroupResources(options: {
   /** Directory work outside SQL; publish provenance only inside the actual resource's transaction. */
   const prepareRegistration = async (input: HubGroupResource, incoming: GroupCheckContext) => {
     const r = capture(input), ctx = snapshotContext(incoming); assert(ctx); const p = readHubOperationalPolicy(policy);
+    // M-4226: group permissions switched off (suspended) is a deliberate refusal, not an outage: a first ask, pairing or
+    // publication is denied exactly as someone already known is (the policy's own decision is deny/suspended) — never the
+    // "invalid" policy error, which callers report as 503 unavailable. Nothing is registered and nothing more is said.
+    if (p.state === "suspended" && r.owner.realm === p.realm) throw new HubGroupEnrollmentRefusal("denied");
     if (p.state !== "enabled" || r.owner.realm !== p.realm) throw new HubGroupPolicyError("invalid");
     // M-4150 B: registering records new provenance (and a first ask's asker): read the owner's AD facts now, not kept ones.
     const decision = await policy.check(r.owner, capability(r), { ...ctx, fresh: true, resource: { ...incoming.resource, revision: r.revision,
