@@ -23,7 +23,7 @@ import { access, unlink } from "node:fs/promises";
 import { getAgendHome, ensureWorkspaceGit } from "./paths.js";
 import type { InstanceConfig, FleetConfig } from "./types.js";
 import type { TopicDeleteOutcome } from "./instance-topic-delete.js";
-import { DEFAULT_INSTANCE_CONFIG, getEffectiveInstanceDefaults, getTmuxSession, newInstanceKiroUi } from "./config.js";
+import { DEFAULT_INSTANCE_CONFIG, getEffectiveInstanceDefaults, getTmuxSession, newInstanceKiroUi, NEW_INSTANCE_CONNECTORS_ONLY } from "./config.js";
 import { readStatuslineModel, uniqueInstanceName } from "./topic-commands.js";
 import { sanitizeInstanceName } from "./instance-names.js";
 import { isModelCompatible, noteResolvedBinary } from "./backend/types.js";
@@ -3062,6 +3062,7 @@ export class InstanceLifecycle {
       // #2598: a new kiro instance is written with the TUI engine, explicitly (an unset one is classic).
       const newKiroUi = newInstanceKiroUi(instanceConfig.backend, this.ctx.fleetConfig?.defaults);
       if (newKiroUi) instanceConfig.kiro_ui = newKiroUi;
+      Object.assign(instanceConfig, NEW_INSTANCE_CONNECTORS_ONLY);   // S-341, C23
       createdConfig = instanceConfig;
       const beforeCreate = structuredClone(this.ctx.fleetConfig);
       const persist = (): void => {

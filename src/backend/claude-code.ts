@@ -9,6 +9,7 @@ import { classicGuardStatus, classicOwnerMcpServers, classicPlanDigest, stageCla
 import type { ContactGuardStatus } from "../contact-auth-types.js";
 import { basename, dirname, join, resolve } from "node:path";
 import { chmodSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { connectorsOnlyStatus, type ConnectorsOnlyStatus } from "../agend-connectors-only.js";
 import { homedir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import { credentialHomeSpec, credentialProfileHome, prepareCredentialProfileHome, resolveCredentialProfile } from "./credential-profile.js";
@@ -179,6 +180,34 @@ export function claudeLaunchPermissionMode(configDir: string, workingDirectory: 
  */
 export function claudeKeychainService(configDir: string): string {
   return `Claude Code-credentials-${createHash("sha256").update(configDir.normalize("NFC")).digest("hex").slice(0, 8)}`;
+}
+
+/** S-341: where Claude Code reads an enterprise managed-mcp.json on this platform (managed MCP docs); null elsewhere. */
+export function claudeManagedMcpPath(platform: NodeJS.Platform = process.platform): string | null {
+  if (platform === "darwin") return "/Library/Application Support/ClaudeCode/managed-mcp.json";
+  if (platform === "linux") return "/etc/claude-code/managed-mcp.json";
+  if (platform === "win32") return "C:\\Program Files\\ClaudeCode\\managed-mcp.json";
+  return null;
+}
+
+/**
+ * S-341: the names of the person's own Claude Code MCP servers this agent would load without the switch: user scope
+ * and this project's local scope in `.claude.json`, and the workspace `.mcp.json`. Names only; best effort (plugins and
+ * claude.ai connectors are not listed here, and are left out the same way).
+ */
+export function claudeOwnMcpServerNames(claudeJson: string, cwd: string): string[] {
+  const keys = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v as Record<string, unknown>) : []);
+  const out = new Set<string>();
+  try {
+    const root = JSON.parse(readFileSync(claudeJson, "utf8")) as Record<string, unknown>;
+    for (const name of keys(root.mcpServers)) out.add(name);
+    const projects = root.projects as Record<string, { mcpServers?: unknown }> | undefined;
+    if (projects && typeof projects === "object" && Object.hasOwn(projects, cwd)) for (const name of keys(projects[cwd]?.mcpServers)) out.add(name);
+  } catch { /* none readable */ }
+  try { for (const name of keys((JSON.parse(readFileSync(join(cwd, ".mcp.json"), "utf8")) as Record<string, unknown>).mcpServers)) out.add(name); }
+  catch { /* none */ }
+  for (const name of [...out]) if (name === "agend" || name.startsWith("agend-")) out.delete(name);
+  return [...out].sort();
 }
 
 /** Claude Code's top-level config file: `<profile dir>/.claude.json` for a profile, else honoring CLAUDE_CONFIG_DIR. */
@@ -2194,6 +2223,8 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     if (ttl) { managedEnv.CLAUDE_CODE_PROMPT_CACHE_TTL = ttl; managedEnv.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL = ttl; }
     if (guard) Object.assign(managedEnv, { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "0", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ENABLE_TOOL_SEARCH: "false", NODE_OPTIONS: "", NODE_PATH: "" });
     let cmd = `${envPrefix.join(" ")} ${guard ? shellQuote(this.binaryPath) : this.binaryPath} --settings ${guard ? shellQuote(settingsPath) : settingsPath} --mcp-config ${guard ? shellQuote(mcpConfigPath) : mcpConfigPath}`;
+    // S-341: "Only AgEnD connectors", where checkOnlyAgendConnectors found it can apply (no managed-mcp.json).
+    if (!guard && config.onlyAgendConnectors && this.connectorsOnlyApplied) { cmd += " --strict-mcp-config"; args.push("--strict-mcp-config"); }
     if (guard) {
       cmd += ` --strict-mcp-config --setting-sources '' --disable-slash-commands --no-chrome --permission-mode dontAsk --tools ${shellQuote(guard.tools.join(","))}`;
       args.push("--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-chrome", "--permission-mode", "dontAsk", "--tools", guard.tools.join(","));
@@ -2263,6 +2294,25 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     } catch {
       return false;
     }
+  }
+
+  /** S-341: this launch adds --strict-mcp-config for "Only AgEnD connectors" (set by checkOnlyAgendConnectors). */
+  private connectorsOnlyApplied = false;
+  /** S-341: where this platform's managed-mcp.json would be (a test points it elsewhere). */
+  managedMcpPath: string | null = claudeManagedMcpPath();
+  /**
+   * S-341 "Only AgEnD connectors": --strict-mcp-config leaves out user, local and project servers, plugin servers and
+   * claude.ai connectors, so this launch loads only the AgEnD config it is given. Under a managed-mcp.json Claude Code
+   * refuses to start with that flag (managed MCP docs), so there it is not applied and the reason says so.
+   */
+  async checkOnlyAgendConnectors(config: CliBackendConfig, cwd: string): Promise<ConnectorsOnlyStatus> {
+    this.connectorsOnlyApplied = false;
+    const managed = this.managedMcpPath;
+    if (managed && existsSync(managed)) {
+      return connectorsOnlyStatus("claude-code", "not-applied", { detail: "this computer has a managed MCP setup (managed-mcp.json), and Claude Code does not start with only AgEnD's servers under it." });
+    }
+    this.connectorsOnlyApplied = true;
+    return connectorsOnlyStatus("claude-code", "active", { leftOut: claudeOwnMcpServerNames(claudeJsonPath(claudeProfileConfigDir(config.backendOptions)), cwd) });
   }
 
   writeConfig(config: CliBackendConfig): void {

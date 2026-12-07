@@ -406,7 +406,8 @@ export function newQuickstartFleet(platforms: PlatformResult[], projectRoots: st
   }
   if (projectRoots.length > 0) fleetObj.project_roots = projectRoots;
   // #2598: a new kiro fleet runs kiro's TUI engine (an entry without kiro_ui would be classic).
-  fleetObj.defaults = { backend, auto_pause_after: NEW_FLEET_IDLE_MINUTES, ...(backend === "kiro-cli" ? { kiro_ui: "tui" } : {}) };
+  // S-341, C23: a new fleet's agents are all new: "Only AgEnD connectors" on.
+  fleetObj.defaults = { backend, auto_pause_after: NEW_FLEET_IDLE_MINUTES, ...(backend === "kiro-cli" ? { kiro_ui: "tui" } : {}), only_agend_connectors: true };
   return fleetObj;
 }
 

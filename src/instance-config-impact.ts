@@ -92,6 +92,8 @@ const INSTANCE_FIELDS = [
   "backend_options",
   // S-338: the AgEnD connectors this agent uses — read at launch, so an agent restart.
   "mcp_servers",
+  // S-341: "Only AgEnD connectors" — applied when the agent's CLI starts: an agent restart.
+  "only_agend_connectors",
 ] as const;
 
 /** ClassicBot channel fields the settings page renders. */

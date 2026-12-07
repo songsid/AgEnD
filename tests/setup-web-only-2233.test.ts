@@ -39,7 +39,7 @@ describe("#2233 web-only setup on the real SetupHost", () => {
     expect((await setupHttp(h.port, h.path + "setup/finish", "POST", undefined, h.cookie)).status).toBe(409);
     expect((await decideSetup(h.dir, pending.body.pending_change.id)).pending_change.state).toBe("applied");
     const written = yaml.load(readFileSync(join(h.dir, "fleet.yaml"), "utf8")) as Record<string, any>;
-    expect(written.instances).toEqual({ "agent-1": { working_directory: "/home/demo/project", backend: "claude-code" } });
+    expect(written.instances).toEqual({ "agent-1": { working_directory: "/home/demo/project", backend: "claude-code", only_agend_connectors: true } });
     expect(written.channel).toBeUndefined();
     expect(written.channels).toBeUndefined();
     expect(existsSync(join(h.dir, ".env")), "no secret: nothing to write").toBe(false);
@@ -85,7 +85,7 @@ describe("#2233 web-only validation and draft (pure)", () => {
     expect(webOnlyConflict({ instances: {}, defaults: {} } as never)).toBeNull();
     expect(webOnlyConflict({ instances: {}, defaults: {}, channel: { type: "telegram", bot_token_env: "T" } } as never)).toMatch(/already has a chat connection/);
     const cfg = { instances: { old: { working_directory: "/w", backend: "codex" } }, defaults: { model: "m" } } as never;
-    expect(draftWebOnly(cfg, WEB as never)).toEqual({ instances: { old: { working_directory: "/w", backend: "codex" }, "agent-1": { working_directory: "/home/demo/project", backend: "claude-code" } }, defaults: { model: "m" } });
+    expect(draftWebOnly(cfg, WEB as never)).toEqual({ instances: { old: { working_directory: "/w", backend: "codex" }, "agent-1": { working_directory: "/home/demo/project", backend: "claude-code", only_agend_connectors: true } }, defaults: { model: "m" } });
   });
   it("the confirmation's diff: the new agent, and no secret in it", () => {
     const cfg = { instances: {}, defaults: {} } as never;

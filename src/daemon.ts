@@ -79,6 +79,7 @@ import { isCrossInstanceVisibility } from "./cross-instance-notice.js";
 import { ContextGuardian } from "./context-guardian.js";
 import { IpcServer } from "./channel/ipc-bridge.js";
 import { daemonBudgetMs } from "./channel/ipc-timeouts.js";
+import { connectorsOnlyStatus, writeConnectorsOnlyStatus, type ConnectorsOnlyStatus } from "./agend-connectors-only.js";
 import { MessageBus } from "./channel/message-bus.js";
 import type { RequestContextLocalTurns, RequestContextRuntimeOwner, RequestContextTurnSnapshot } from "./request-context-turns.js";
 import { captureRequestContextCall, type RequestContextLocalCall } from "./request-context-call.js";
@@ -13746,6 +13747,27 @@ export class Daemon extends EventEmitter {
     }
     try {dispatch();}catch(error){finish?.();throw error;}
   }
+  /**
+   * S-341 "Only AgEnD connectors": the backend checks the MCP server set this launch's CLI will load and arranges the
+   * rest out; the status goes to the agent's folder for Settings, and anything short of active to the Log. Never fails
+   * the launch. With the switch off the status is removed.
+   */
+  private async checkOnlyAgendConnectors(config: CliBackendConfig, cwd: string): Promise<void> {
+    if (!config.onlyAgendConnectors) { writeConnectorsOnlyStatus(this.instanceDir, null); return; }
+    const backend = this.config.backend ?? "claude-code";
+    let status: ConnectorsOnlyStatus;
+    try {
+      status = this.backend?.checkOnlyAgendConnectors
+        ? await this.backend.checkOnlyAgendConnectors(config, cwd)
+        : connectorsOnlyStatus(backend, "unsupported");
+    } catch {
+      status = connectorsOnlyStatus(backend, "not-verified");
+    }
+    writeConnectorsOnlyStatus(this.instanceDir, status);
+    this.logger.info({ state: status.state, stillLoads: status.still_loads, leftOut: status.left_out }, "Only AgEnD connectors checked");
+    if (status.state !== "active") this.emit("backend_launch_warning", { name: this.name, message: status.reason, quiet: true });
+  }
+
   private handleTrackedToolCall(msg: Record<string, unknown>, socket: import("node:net").Socket | undefined, peer?: { current(): boolean; send(value: Record<string, unknown>): boolean; dispatch?(tool: string, args: Record<string, unknown>, respond: (result: unknown, error?: string) => void): boolean }, originatingCall?: RequestContextLocalCall, finish?: () => void): void {
     const runLocal = <T>(work: () => Promise<T>): Promise<T> => this.requestContextPendingWork ? this.requestContextPendingWork.run(this.name, work) : work();
     const tool = msg.tool as string;
@@ -14342,6 +14364,8 @@ export class Daemon extends EventEmitter {
     return {
       ...(managedClaudeCredential ? { managedClaudeCredential } : {}),
       ...(this.classicRestriction ? { classicRestriction: this.classicRestriction } : {}),
+      // S-341: a restricted Classic room has its own, stricter guard; an agent without the MCP connector has nothing to keep.
+      ...(this.config.only_agend_connectors === true && !this.classicRestriction && !isCliMode ? { onlyAgendConnectors: true } : {}),
       workingDirectory: this.config.working_directory,
       instanceDir: this.instanceDir,
       instanceName: this.name,
@@ -15567,6 +15591,7 @@ export class Daemon extends EventEmitter {
 
     // Resolve working directory (e.g. symlink for hidden paths)
     const resolvedCwd = this.backend!.resolveWorkingDirectory?.(this.config.working_directory, this.name) ?? this.config.working_directory;
+    await this.checkOnlyAgendConnectors(backendConfig, resolvedCwd);
 
     // Generate a fresh per-instance agent token each spawn. agent-cli reads
     // this file from <instanceDir>/agent.token (mode 0o600) and sends its

@@ -11,6 +11,7 @@
  *    existed name an instance and a working directory but no fleet, so they are ambiguous and are kept.
  */
 import { createHash } from "node:crypto";
+import { homedir } from "node:os";
 import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { writeFileAtomic } from "./kiro-engine-ledger.js";
@@ -43,6 +44,8 @@ export interface KiroAgentSpec {
   instanceDir: string;
   /** The MCP servers this instance runs, by server name (the `agend` server, …). */
   serverNames: string[];
+  /** S-341 "Only AgEnD connectors": false keeps the global and workspace mcp.json servers out of this agent. Default true. */
+  includeMcpJson?: boolean;
 }
 
 export const kiroAgentPath = (spec: KiroAgentSpec): string =>
@@ -130,7 +133,8 @@ export function writeKiroAgent(spec: KiroAgentSpec, instructions: string | undef
     allowedTools: [],
     resources: [],
     // The user's own MCP servers stay available; isolation comes from AgEnD's entries living only here (decided).
-    includeMcpJson: true,
+    // S-341: unless "Only AgEnD connectors" is on for this agent.
+    includeMcpJson: spec.includeMcpJson ?? true,
     // V3's own addition, so an auto-upgrading V3 has nothing to rewrite.
     permissions: { rules: [] },
   };
@@ -160,6 +164,31 @@ export function removeKiroAgent(spec: KiroAgentSpec): { removed: string[]; kept:
 export type SharedFileOutcome = "written" | "unchanged" | "conflict" | "unreadable" | "failed";
 
 const mcpJsonPath = (cwd: string): string => join(cwd, ".kiro", "settings", "mcp.json");
+
+/**
+ * S-341: the person's own Kiro MCP servers an agent file with `includeMcpJson: false` leaves out: the global
+ * (~/.kiro/settings/mcp.json) and workspace mcp.json entries, AgEnD's own entries aside. Names only; best effort.
+ */
+export function kiroOwnMcpServerNames(cwd: string, home = homedir()): string[] {
+  const out = new Set<string>();
+  for (const path of [mcpJsonPath(home), mcpJsonPath(cwd)]) {
+    const file = readJson(path);
+    if (file.kind !== "ok" || !file.value || typeof file.value !== "object") continue;
+    const servers = (file.value as { mcpServers?: unknown }).mcpServers;
+    if (servers && typeof servers === "object" && !Array.isArray(servers)) for (const name of Object.keys(servers)) out.add(name);
+  }
+  for (const name of [...out]) if (name === "agend" || name.startsWith("agend-") || name.startsWith("agend_")) out.delete(name);
+  return [...out].sort();
+}
+
+/** S-341: what this instance's agent file says now: whether it includes mcp.json, and its servers. Null when unreadable. */
+export function readKiroAgentServers(spec: KiroAgentSpec): { includeMcpJson: unknown; servers: string[] } | null {
+  const file = readJson(kiroAgentPath(spec));
+  if (file.kind !== "ok" || !file.value || typeof file.value !== "object") return null;
+  const agent = file.value as { includeMcpJson?: unknown; mcpServers?: unknown };
+  const servers = agent.mcpServers && typeof agent.mcpServers === "object" && !Array.isArray(agent.mcpServers) ? Object.keys(agent.mcpServers) : [];
+  return { includeMcpJson: agent.includeMcpJson, servers };
+}
 
 /**
  * The transition's old setup (§3): this instance's entries in the shared mcp.json, so a resumed `kiro_default`

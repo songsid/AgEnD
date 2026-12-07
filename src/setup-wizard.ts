@@ -201,6 +201,8 @@ export function buildFleetConfig(answers: WizardAnswers): Record<string, unknown
     ...(answers.backend !== "claude-code" ? { backend: answers.backend } : {}),
     // #2598: a new kiro fleet runs kiro's TUI engine (an entry without kiro_ui would be classic).
     ...(answers.backend === "kiro-cli" ? { kiro_ui: "tui" } : {}),
+    // S-341, C23: a new fleet's agents are all new: "Only AgEnD connectors" on.
+    only_agend_connectors: true,
     restart_policy: {
       max_retries: 10,
       backoff: "exponential",
