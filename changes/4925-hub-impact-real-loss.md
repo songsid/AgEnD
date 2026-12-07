@@ -1,4 +1,4 @@
 ---
 section: Fixed
 ---
-- Hub: the review before saving a permissions change lists only people who can chat now as losing **Chat with agents**. While group permissions are switched off, it lists nobody.
+- Hub: the review before saving a permissions change lists people as losing **Chat with agents** only when they can chat now or their access can't be confirmed. While group permissions are switched off, it lists nobody.
