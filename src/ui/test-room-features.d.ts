@@ -1,6 +1,7 @@
 export type SceneFeature = "startupContext" | "startupSave" | "memberUpdates" | "visibilityUpdates"
-  | "talkOpenId" | "assetBytes" | "actionMessage";
+  | "talkOpenId" | "assetBytes" | "actionMessage" | "agentSave";
 export type SceneFeatures = Partial<Record<SceneFeature, boolean>>;
+export const MAX_SCENE_SAVE_BYTES: number;
 export const SCENE_FEATURE_KEYS: readonly SceneFeature[];
 export function parseSceneFeaturePatch(value: unknown): SceneFeatures | null;
 export function enabledSceneFeatures(previous?: SceneFeatures | null, patch?: SceneFeatures): SceneFeatures;

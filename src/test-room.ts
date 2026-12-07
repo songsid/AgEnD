@@ -76,6 +76,7 @@ interface Session {
   id: string; person: string; handle: string; scene: string; sha256: string; boot: string;
   /** The agents in the room, as the page opened the session (each allowed then; checked again at each signal). */
   members: ReadonlySet<string>;
+  privateSave: boolean;
   lastPoll: number; ended: boolean; next: number;
   events: Array<RoomEvent & { n: number }>;
   waiters: Set<() => void>;
@@ -113,6 +114,7 @@ export class TestRoom {
   private readonly sessions = new Map<string, Session>();
   private readonly pending = new Map<string, Pending>();
   private readonly inputs: OfficeActLimiter;
+  private readonly saves: OfficeActLimiter;
   private readonly now: () => number;
   private readonly mono: () => number;
   private timer: unknown = null;
@@ -121,6 +123,7 @@ export class TestRoom {
     this.now = deps.now ?? (() => Date.now());
     this.mono = deps.mono ?? (() => performance.now());
     this.host = new SceneActionHost({ now: this.mono, audit: e => deps.audit?.(e) });
+    this.saves = new OfficeActLimiter(this.mono, { perMinute: 12, perHour: 720 });
     this.inputs = new OfficeActLimiter(this.mono, { perMinute: TEST_ROOM_LIMITS.inputsPerMinute, perHour: TEST_ROOM_LIMITS.inputsPerHour });
   }
 
@@ -130,7 +133,7 @@ export class TestRoom {
    * Open a scene in a tab. A session of the same scene in the same web session (a reload) is replaced. `members`: the
    * agents the page put in the room — only names the person may bring into a Test Room are kept.
    */
-  open(caller: RoomCaller, sceneId: unknown, boot: unknown, members?: unknown): { ok: true; session: string; scene: ReturnType<typeof sceneView>; saved: Record<string, unknown>; members: string[]; roster?: SceneMember[] } | { ok: false; status: number; error: string } {
+  open(caller: RoomCaller, sceneId: unknown, boot: unknown, members?: unknown): { ok: true; session: string; scene: ReturnType<typeof sceneView>; saved: Record<string, unknown>; save?: Record<string, unknown> | null; members: string[]; roster?: SceneMember[] } | { ok: false; status: number; error: string } {
     const live = this.deps.previewBoot();
     if (!live) return { ok: false, status: 503, error: "preview_off" };
     if (typeof boot !== "string" || boot !== live) return { ok: false, status: 409, error: "boot" };
@@ -141,10 +144,11 @@ export class TestRoom {
     if (mine.length >= TEST_ROOM_LIMITS.sessionsPerPerson) this.close(mine[0]!.id, "closed");
     const id = randomBytes(16).toString("hex");
     const room = new Set((Array.isArray(members) ? members : []).filter((n): n is string => typeof n === "string" && n.length > 0 && n.length <= 128 && this.deps.agentAllowed(n)).slice(0, TEST_ROOM_LIMITS.members));
-    const session: Session = { id, person: caller.person, handle: caller.handle, scene: meta.id, sha256: meta.sha256, boot: live, members: room, lastPoll: this.now(), ended: false, next: 1, events: [], waiters: new Set(), state: {} };
+    const session: Session = { id, person: caller.person, handle: caller.handle, scene: meta.id, sha256: meta.sha256, boot: live, members: room, privateSave: Boolean(meta.saveBytes), lastPoll: this.now(), ended: false, next: 1, events: [], waiters: new Set(), state: {} };
     this.sessions.set(id, session);
     this.arm();
     return { ok: true, session: id, scene: sceneView(meta), saved: this.deps.store.readSaved(caller.person, meta.id), members: [...room],
+      ...(meta.saveBytes ? { save: this.deps.store.readSave(caller.person, meta.id) } : {}),
       ...(meta.features?.memberUpdates === true ? { roster: this.roster(session) } : {}) };
   }
 
@@ -187,6 +191,7 @@ export class TestRoom {
   endPerson(person: string): void {
     for (const s of [...this.sessions.values()]) if (s.person === person) this.close(s.id);
     this.host.endPerson(person);
+    this.saves.forget(person);
     for (const [id, p] of this.pending) if (p.person === person) this.pending.delete(id);
   }
   /** The agent's `scene` switch went off, or it was removed. */
@@ -261,6 +266,17 @@ export class TestRoom {
     return { ok: true, kept: Object.keys(s.state) };
   }
 
+  /** An opaque save may only be written through the caller’s own current scene session. */
+  writeSave(caller: RoomCaller, sid: unknown, data: unknown) {
+    const session = this.mine(caller, sid);
+    if (!session) return { ok: false as const, status: 410, error: "session_ended" };
+    if (!session.privateSave) return { ok: false as const, status: 403, error: "scene_save_disabled" };
+    if (this.saves.waitMs(caller.person) > 0) return { ok: false as const, status: 429, error: "rate_limited" };
+    const result = this.deps.store.writeSave(session.person, session.scene, data);
+    if (result.ok) this.saves.record(caller.person);
+    return result;
+  }
+
   /** The scene says the long action is done, or the person pressed the host-drawn Cancel. No turn starts either way. */
   endActivity(caller: RoomCaller, sid: unknown, agent: unknown, end: unknown): { ok: true; ended: boolean } | null {
     const s = this.mine(caller, sid);
@@ -274,7 +290,11 @@ export class TestRoom {
   resetSaved(caller: RoomCaller, sceneId: string): boolean {
     const r = this.deps.store.resetSaved(caller.person, sceneId);
     if (!r.ok) return false;
-    for (const s of this.sessions.values()) if (s.person === caller.person && s.scene === sceneId && !s.ended) { s.state = {}; this.push(s.id, { type: "state.reset" }); }
+    for (const s of this.sessions.values()) {
+      if (s.person !== caller.person || s.scene !== sceneId || s.ended) continue;
+      if (s.privateSave) this.close(s.id); // No open copy can overwrite the reset with its old save.
+      else { s.state = {}; this.push(s.id, { type: "state.reset" }); }
+    }
     return true;
   }
 
@@ -406,12 +426,16 @@ export class TestRoom {
       const { meta, session } = leased!;
       const data = checkedState(meta.manifest, session.state, leased!.scene.owner === ctx.person);
       const text = stateEnvelopeText(meta.sha256, data);
+      const saved = session.privateSave && meta.features?.agentSave === true && meta.saveBytes
+        ? this.deps.store.readSave(session.person, session.scene)
+        : null;
       this.push(session.id, { type: "read", agent, text });
       return {
         preamble: SCENE_PREAMBLE,
         scene: { name: meta.name, sha256: meta.sha256 },
         actions: meta.manifest.actions.map(publicAction),
         state: text,
+        ...(saved ? { save: stateEnvelopeText(meta.sha256, saved) } : {}),
         activity: this.remaining(this.host.activityOf(agent, session.id)),
         actions_left_this_turn: Math.max(0, SCENE_ACTION_LIMITS.perTurn - this.host.acceptedIn(ctx.root)),
       };

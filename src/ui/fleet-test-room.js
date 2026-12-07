@@ -18,6 +18,8 @@ import "/assets/preview.js";
 import { buildOrgView } from "./fleet-org.js";
 import { createTalk } from "./fleet-office-talk.js";
 
+import { MAX_SCENE_SAVE_BYTES } from "./test-room-features.js";
+
 register("testroom", {
   en: {
     name: "Test Room", intro: "Run one of your scenes with your agents in it. The agents can act in the scene, and you talk to them here.",
@@ -29,6 +31,10 @@ register("testroom", {
     err_scene_features: "Choose supported scene switches.",
     startupContext: "Extended startup information",
     startupSave: "Saved state under the save field",
+    saveLimit: "Private save limit (bytes)", saveLimitHint: "Enter 0 for legacy state only. Enter 262144 for a 256 KiB private save.",
+    err_scene_save_limit: "Enter a whole byte limit within the displayed range.",
+    agentSave: "Let agents read the private save in scene actions",
+    agentSaveHint: "Off by default. When on, agents in a scene turn can read the full private save. Turning this off stops future reads.",
     memberUpdates: "Live room member and state updates",
     visibilityUpdates: "Live scene visibility updates",
     talkOpenId: "Accept dialogue requests by member ID",
@@ -69,6 +75,10 @@ register("testroom", {
     err_scene_features: "請選擇支援的場景開關。",
     startupContext: "延伸開場資料",
     startupSave: "以 save 欄位提供已存狀態",
+    saveLimit: "私人存檔上限（位元組）", saveLimitHint: "填 0 只使用原有狀態。填 262144 可開放 256 KiB 私人存檔。",
+    err_scene_save_limit: "請在顯示範圍內填入整數位元組。",
+    agentSave: "允許 Agent 透過場景行動讀取私人存檔",
+    agentSaveHint: "預設關閉。開啟時，場景回合中的 Agent 可以讀取完整私人存檔。關閉後即停止後續讀取。",
     memberUpdates: "即時成員和狀態更新",
     visibilityUpdates: "即時場景可見性更新",
     talkOpenId: "接受以成員 ID 開啟對話",
@@ -108,7 +118,7 @@ const STATE_MAX_BYTES = 4096;
 const NAME_MAX = 128;
 const ID_RE = /^[a-z0-9_-]{1,40}$/;
 const SESSION_RE = /^[A-Za-z0-9_-]{8,80}$/;
-const ERROR_CODES = ["scene_features", "scene_manifest", "scene_name", "scene_empty", "test_room_person_only", "boot", "gesture", "rate_limited", "unavailable", "network", "scene_session", "forbidden", "interaction", "session_ended", "confirm"];
+const ERROR_CODES = ["scene_features", "scene_save_limit", "scene_manifest", "scene_name", "scene_empty", "test_room_person_only", "boot", "gesture", "rate_limited", "unavailable", "network", "scene_session", "forbidden", "interaction", "session_ended", "confirm"];
 
 // ── Pure helpers (exported for tests) ──
 
@@ -136,7 +146,7 @@ function jsonSize(v) {
 }
 
 const SCENE_MESSAGES = {
-  state: ["data"], "activity.done": ["agent"], interact: ["agent", "id"], "asset.get": ["req", "name"], "talk.open": ["agent"], error: ["message"],
+  save: ["req", "data"], state: ["data"], "activity.done": ["agent"], interact: ["agent", "id"], "asset.get": ["req", "name"], "talk.open": ["agent"], error: ["message"],
 };
 
 /**
@@ -144,7 +154,7 @@ const SCENE_MESSAGES = {
  * Returns the checked message, or null (dropped silently). Membership (who is in the room, which interactions the
  * manifest declares) is the view's to check.
  */
-export function parseSceneMessage(d, features = {}) {
+export function parseSceneMessage(d, features = {}, saveEnabled = false) {
   if (!isPlainObject(d) || d.v !== 1 || typeof d.type !== "string" || !Object.hasOwn(SCENE_MESSAGES, d.type)) return null;
   if (d.type === "talk.open" && features.talkOpenId === true && Object.hasOwn(d, "id")) {
     if (Object.keys(d).some(k => !["v", "type", "id", "req", "dock"].includes(k)) ||
@@ -159,6 +169,7 @@ export function parseSceneMessage(d, features = {}) {
   const allowed = SCENE_MESSAGES[d.type];
   if (Object.keys(d).some((k) => k !== "v" && k !== "type" && !allowed.includes(k))) return null;
   switch (d.type) {
+    case "save": return saveEnabled && str(d.req, 64) && isPlainObject(d.data) ? { type: "save", req: d.req, data: d.data } : null;
     case "state": return isPlainObject(d.data) && jsonSize(d.data) <= STATE_MAX_BYTES ? { type: "state", data: d.data } : null;
     case "activity.done": return str(d.agent, NAME_MAX) ? { type: "activity.done", agent: d.agent } : null;
     case "interact": return str(d.agent, NAME_MAX) && typeof d.id === "string" && ID_RE.test(d.id) ? { type: "interact", agent: d.agent, id: d.id } : null;
@@ -344,7 +355,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
   const timers = { startup: 0, gate: 0, pause: 0 };
   const allowTalk = rateLimiter(1, 1000, now), allowAsset = rateLimiter(60, 1000, now);
   const sendState = stateSender({ send: (data) => { if (session) void sessionPost("state", { data }).catch(() => {}); } });
-  let session = "", port = null, ready = false, stopped = false, cursor = 0, failures = 0;
+  let session = "", port = null, ready = false, stopped = false, cursor = 0, failures = 0, saveBytes = 0, saving = false;
 
   const sessionPost = (path, body, headers = {}) => f(`/ui/scene-sessions/${session}/${path}`, {
     method: "POST", credentials: "same-origin", signal: abort.signal, headers: { ...JSON_HEADERS, ...headers }, body: JSON.stringify(body),
@@ -403,17 +414,21 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     if (features.memberUpdates === true) currentMembers = authorizedRoster(d.roster);
     session = d.session;
     emit({ type: "session", session });
-    handOff(d.saved, d.pack, d.scene?.actions === true);
+    if (Number.isSafeInteger(d.scene?.saveBytes) && d.scene.saveBytes >= 2 && d.scene.saveBytes <= MAX_SCENE_SAVE_BYTES) {
+      saveBytes = d.scene.saveBytes;
+    }
+    handOff(d.saved, d.pack, d.scene?.actions === true, d.save);
     void poll();
   }
 
   /** The scene gets its html and one port; the first thing on the port is init. */
-  function handOff(saved, pack, actions) {
+  function handOff(saved, pack, actions, save) {
     const chan = new MessageChannel();
     port = chan.port1;
     port.onmessage = (e) => onScene(e.data);
     frame.contentWindow.postMessage({ v: 1, type: "scene", ch: randomHex(16), html: scene.html }, "*", [chan.port2]);
     const caps = compatibilityCapabilities(features, actions);
+    if (saveBytes) caps.push("save");
     post({
       type: "init", scene: { id: scene.id, name: scene.name },
       members: currentMembers, manifest: scene.manifest, saved: saved ?? null,
@@ -421,7 +436,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
         mode: "live", visible: isVisible(), pack: pack ?? null,
       } : {}),
       ...(features.startupContext === true || caps.length ? { caps } : {}),
-      ...(features.startupSave === true ? { save: saved ?? null } : {}),
+      ...(saveBytes ? { save: save ?? null } : features.startupSave === true ? { save: saved ?? null } : {}),
     });
     if (features.visibilityUpdates === true) {
       globalThis.document?.addEventListener("visibilitychange", onVisibility);
@@ -524,9 +539,10 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
 
   /** What the scene asks, each request checked (parseSceneMessage) and within its membership and allowance. */
   function onScene(d) {
-    const m = parseSceneMessage(d, features);
+    const m = parseSceneMessage(d, features, saveBytes > 0);
     if (!m || stopped) return;
     switch (m.type) {
+      case "save": void writeSave(m); return;
       case "state": sendState.offer(m.data); return;
       case "activity.done":
         if (roomIds.has(m.agent)) void sessionPost("activity", { agent: m.agent, end: "done" }).catch(() => {});
@@ -569,6 +585,22 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
       if (r.status === 410) { finish("ended", tr("ended")); return; }
       emit({ type: "notice", text: errorTextOf(d, r.status) });
     } catch { if (!stopped) emit({ type: "notice", text: errorTextOf({}, 0) }); }
+  }
+
+  async function writeSave({ req, data }) {
+    let ok = false;
+    if (!saving) {
+      saving = true;
+      try {
+        const text = JSON.stringify(data);
+        if (new TextEncoder().encode(text).byteLength <= saveBytes) {
+          const r = await sessionPost("save", { data });
+          ok = r.ok && (await r.json()).ok === true;
+        }
+      } catch { /* report failure over the scene port */ }
+      finally { saving = false; }
+    }
+    if (!stopped) post({ type: "saved", req, ok });
   }
 
   /** A picture the scene asks for: the scene's own asset (never another scene's), or a plain "unavailable". */
@@ -667,7 +699,7 @@ const sceneFeatureControls = [
   "startupContext", "startupSave", "memberUpdates", "visibilityUpdates", "talkOpenId", "assetBytes", "actionMessage",
 ];
 
-function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, onFeature, onDelete }) {
+function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, onFeature, onSaveLimit, onDelete }) {
   return html`<div class="tr-settings">
     <label class="check"><input type="checkbox" checked=${sc.actions === true} disabled=${busy} onChange=${(e) => onActions(e.target.checked)} /> ${tr("actions")}</label>
     <p class="tr-hint">${tr("actionsHint")}</p>
@@ -685,6 +717,14 @@ function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, on
       </label>`)}
       <p class="tr-hint">${tr("sceneFeaturesHint")}</p>
     </fieldset>` : null}
+    <label class="field"><span>${tr("saveLimit")}</span>
+      <input type="number" min="0" max=${MAX_SCENE_SAVE_BYTES} step="1" value=${sc.saveBytes ?? 0} disabled=${busy}
+        onChange=${e => { if (e.currentTarget.checkValidity() && e.currentTarget.value !== "") onSaveLimit(Number(e.currentTarget.value)); }} />
+    </label>
+    <p class="tr-hint">${tr("saveLimitHint")}</p>
+    <label class="check"><input type="checkbox" checked=${sc.features?.agentSave === true} disabled=${busy}
+      onChange=${e => onFeature("agentSave", e.target.checked)} /> ${tr("agentSave")}</label>
+    <p class="tr-hint">${tr("agentSaveHint")}</p>
     <button type="button" class="btn btn-danger btn-sm" disabled=${busy} onClick=${onDelete}>${tr("del")}</button>
   </div>`;
 }
@@ -974,7 +1014,8 @@ export function TestRoomView({ org, app }) {
         ${sc ? html`<${SceneSettings} sc=${sc} packSets=${packSets} busy=${busy} onActions=${(v) => sceneSettings({ actions: v })}
           onSignals=${(v) => sceneSettings({ signals: v })}
           onPackSet=${(v) => sceneSettings({ packSet: v })}
-          onFeature=${(key, enabled) => sceneSettings({ features: { [key]: enabled } })} onDelete=${remove} />` : null}
+          onFeature=${(key, enabled) => sceneSettings({ features: { [key]: enabled } })}
+          onSaveLimit=${saveBytes => sceneSettings({ saveBytes })} onDelete=${remove} />` : null}
         <${UploadForm} busy=${busy} onUpload=${upload} />
       </section>
       <div class="tr-main">

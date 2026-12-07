@@ -118,6 +118,54 @@ describe("the Test Room routes: the caller's own scenes and sessions only", () =
     } finally { await f.stop(); }
   }, 30_000);
 
+  it("round trips opaque JSON under an owner-set byte limit, independently of agent visibility", async () => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" });
+      const bob = f.session("admin", { adapterId: "dc", userId: "2" });
+      const scene = { name: "Example", html: "<p>Example</p>", manifest: MANIFEST };
+      const { id } = body(await raw(f.port, "POST", "/ui/scenes", alice.write, JSON.stringify({
+        ...scene, saveBytes: 262144, features: { agentSave: true },
+      })));
+      const settings = (patch: unknown, who = alice) => raw(f.port, "PUT", `/ui/scenes/${id}/settings`, who.write, JSON.stringify(patch));
+      const open = async () => body(await raw(f.port, "POST", "/ui/scene-sessions", alice.write,
+        JSON.stringify({ scene: id, boot: BOOT, members: ["alpha"] })));
+      const save = (sid: string, data: unknown, who = alice) => raw(f.port, "POST", `/ui/scene-sessions/${sid}/save`,
+        who.write, JSON.stringify({ data }));
+      const legacy = await open();
+      expect(legacy).not.toHaveProperty("save");
+      expect(legacy.scene).not.toHaveProperty("saveBytes");
+      expect((await save(legacy.session, {})).status).toBe(403);
+      expect((await settings({ saveBytes: 262144 }, bob)).status).toBe(404);
+      for (const saveBytes of [-1, 1, 10.1, "262144", null, 1048577]) {
+        expect(body(await settings({ saveBytes }))).toEqual({ error: "scene_save_limit" });
+      }
+      const prefix = { progress: { version: 1, slots: ["morning", "night"] }, note: "桌面" };
+      const boundary = { ...prefix, text: "" };
+      boundary.text = "x".repeat(262144 - Buffer.byteLength(JSON.stringify(boundary)));
+      expect(Buffer.byteLength(JSON.stringify(boundary))).toBe(262144);
+      expect(body(await settings({ saveBytes: 262144 }))).not.toHaveProperty("features");
+      let next = await open();
+      expect(next).toMatchObject({ save: null, saved: {} });
+      expect((await save(next.session, boundary)).status).toBe(200);
+      expect((await save(next.session, { ...boundary, text: boundary.text + "x" })).status).toBe(413);
+      expect((await save(next.session, ["invalid"])).status).toBe(400);
+      expect((await save(next.session, {}, bob)).status).toBe(410);
+      expect((await save(legacy.session, {})).status).toBe(410);
+      expect(await open()).toMatchObject({ save: boundary, saved: {} });
+      expect(body(await settings({ features: { agentSave: true } }))).toMatchObject({ saveBytes: 262144, features: { agentSave: true } });
+      expect(body(await settings({ saveBytes: 0 }))).toMatchObject({ features: { agentSave: true } });
+      expect(await open()).not.toHaveProperty("save");
+      expect(body(await settings({ saveBytes: 1024, features: { agentSave: false } }))).not.toHaveProperty("features");
+      const smaller = await open();
+      expect(smaller.save).toEqual(boundary);
+      expect((await save(smaller.session, boundary)).status).toBe(413);
+      expect((await raw(f.port, "POST", `/ui/scenes/${id}/reset`, alice.write, "{}")).status).toBe(200);
+      expect((await save(smaller.session, {})).status).toBe(410);
+      expect(await open()).toMatchObject({ save: null, saved: {} });
+    } finally { await f.stop(); }
+  }, 30_000);
+
   it.each(["disable", "delete"] as const)("removes a member from the mounted View after server-side %s", async (operation) => {
     const f = await fleet({
       alpha: { working_directory: "/tmp", scene_access: true, display_name: "Alpha" },
