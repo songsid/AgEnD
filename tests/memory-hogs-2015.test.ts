@@ -89,7 +89,8 @@ describe("the fleet keeps the largest processes for the log, /health and the das
     let level = "normal";
     fm.memoryPressure = { advisoryOnly: () => false, snapshot: () => ({ level }) };
     const frames: any[] = [];
-    fm.emitSseEvent = (event: string, data: any) => { if (event === "status") frames.push(data); };
+    // S-351: a status change is announced (markStatusDirty); its frame carries the status as it is at that moment.
+    fm.markStatusDirty = () => { frames.push(fm.getUiStatus()); };
     fm.tmuxSessionEnsured = opts.tmuxSession ?? true;
     const serverPid = vi.spyOn(TmuxManager, "getServerPid").mockResolvedValue(200);
     vi.spyOn(TmuxManager, "listPanePids").mockResolvedValue(PANES);

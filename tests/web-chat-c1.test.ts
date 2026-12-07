@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import vm from "node:vm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { handleWebRequest, sseFrame, broadcastSseEvent, type WebApiContext } from "../src/web-api.js";
 import { WebChatHistory, WEB_CHAT_TEXT_MAX, parseLastEventId } from "../src/web-chat-history.js";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
@@ -515,7 +515,11 @@ describe("FleetManager.emitSseEvent", () => {
       const res = fakeRes();
       (fm as unknown as { sseClients: Set<unknown> }).sseClients.add(res);
       fm.emitSseEvent("message", { instance: "w", sender: "agent", text: "x".repeat(17_000), ts: "t" });
-      fm.emitSseEvent("status", { ok: 1 });
+      // S-351: a status event is a change notice; the frame (one build) follows within the coalescing tick.
+      vi.spyOn(fm, "getUiStatus").mockReturnValue({ ok: 1 } as never);
+      fm.emitSseEvent("status", { stale: true });
+      expect(res.writes).toHaveLength(1);
+      await new Promise((r) => setTimeout(r, FleetManager.STATUS_COALESCE_MS + 50));
       expect(res.writes[0]).toBe(`${res.writes[0]!.split("\n")[0]}\n${res.writes[0]!.split("\n").slice(1).join("\n")}`);
       expect(res.writes[0]).toMatch(new RegExp(`^id: ${fm.webChatHistory.boot}-1\nevent: message\n`));
       expect(JSON.parse(res.writes[0]!.split("data: ")[1]!).text).toHaveLength(16_000);
@@ -814,7 +818,8 @@ describe("chat store on the live stream (app-stream.js → chat-store.js)", () =
     // From the poll's cursor on, polling goes on as usual.
     h.record(msg("w", "three"));
     await stream._pollOnce();
-    expect(fetched.at(-1)).toBe("/ui/poll?after=b1-2");
+    // S-354: with the tick cursor the first poll handed out (no tick has moved yet).
+    expect(fetched.at(-1)).toBe("/ui/poll?after=b1-2&ticks=b1-0");
     expect(store.state.msgs.w.map((m: { text: string }) => m.text)).toEqual(["one", "two", "three"]);
     expect(sse.message, "no stream message was ever delivered").toBeDefined();
   });

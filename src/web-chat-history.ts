@@ -416,6 +416,13 @@ export class WebChatHistory {
   private nextId = 1;
   /** This process's generation: ids are only unique within it. */
   readonly boot: string;
+  /**
+   * S-354 (S-344 F5): when each kept row's ticks (delivery, retry, buttons, reactions) last moved in this process. A
+   * poll hands out `tickCursor()` and the next one sends only the ticks that moved since (`ticksSince`), so a polling
+   * page's answer stays within the catch-up budget instead of every kept row's state every 5 s.
+   */
+  private tickSeq = 0;
+  private readonly tickAt = new WeakMap<WebChatMessage, number>();
   private readonly byInstance = new Map<string, { messages: WebChatMessage[]; chars: number }>();
   private readonly perInstance: number;
   private readonly perInstanceChars: number;
@@ -675,7 +682,7 @@ export class WebChatHistory {
       // #1823: a poll's views can arrive out of order; the newest (by rev) stands, and closed is final.
       const had = m.buttons.poll;
       if (had && next.poll && (m.buttons.state === "closed" && next.state !== "closed" || (m.buttons.state === next.state && had.rev > next.poll.rev))) return m;
-      m.buttons = next; this.persist(instance); return m;
+      m.buttons = next; this.ticked(m); this.persist(instance); return m;
     }
     return null;
   }
@@ -695,14 +702,15 @@ export class WebChatHistory {
     const list = m.reactions ?? [];
     if (list.includes(emoji) || list.length >= WEB_REACTIONS_MAX) return { message: m, added: false };
     m.reactions = [...list, emoji];
+    this.ticked(m);
     this.persist(instance);
     return { message: m, added: true };
   }
 
-  /** #2305: every kept message's reactions (what a poll sends, as it sends the ticks): its row, and the list. */
-  reactionStates(): Array<{ instance: string; boot: string; id: number; reactions: string[] }> {
+  /** #2305: every kept message's reactions (what a poll sends, as it sends the ticks): its row, and the list. S-354: `since` → only those that moved after it. */
+  reactionStates(since?: number | null): Array<{ instance: string; boot: string; id: number; reactions: string[] }> {
     const out: Array<{ instance: string; boot: string; id: number; reactions: string[] }> = [];
-    for (const [instance, slot] of this.byInstance) for (const m of slot.messages) if (m.reactions?.length) out.push({ instance, boot: m.boot, id: m.id, reactions: [...m.reactions] });
+    for (const [instance, slot] of this.byInstance) for (const m of slot.messages) if (m.reactions?.length && this.moved(m, since)) out.push({ instance, boot: m.boot, id: m.id, reactions: [...m.reactions] });
     return out;
   }
 
@@ -818,11 +826,11 @@ export class WebChatHistory {
   }
 
   /** #1266: every kept reply whose buttons have ended — what a polling page applies (a stream page hears it live). */
-  buttonStates(): Array<{ instance: string; buttons: WebChatButtons }> {
+  buttonStates(since?: number | null): Array<{ instance: string; buttons: WebChatButtons }> {
     const out: Array<{ instance: string; buttons: WebChatButtons }> = [];
     for (const [instance, slot] of this.byInstance) {
       // #1823: an open poll too — its count of answers changes while it is open.
-      for (const m of slot.messages) if (m.buttons && (m.buttons.state !== "open" || m.buttons.poll)) out.push({ instance, buttons: m.buttons });
+      for (const m of slot.messages) if (m.buttons && (m.buttons.state !== "open" || m.buttons.poll) && this.moved(m, since)) out.push({ instance, buttons: m.buttons });
     }
     return out;
   }
@@ -895,7 +903,7 @@ export class WebChatHistory {
       const aliases = [...new Set([...(previousRetired ?? []), previousId])];
       this.retiredNativeIds.set(m, aliases.filter(id => !nativeJournalIds || nativeJournalIds.has(id)).slice(-10));
     }
-    r.attempt++; m.messageId = messageId; m.delivery = "queued";
+    r.attempt++; m.messageId = messageId; m.delivery = "queued"; this.ticked(m);
     // failedAt survives queued/processing: attention clears only on confirmed delivery.
     try { this.persist(instance); } catch (error) { r.attempt--; m.messageId = previousId; m.delivery = "failed"; if (previousRetired) this.retiredNativeIds.set(m, previousRetired); else this.retiredNativeIds.delete(m); throw error; }
     return { kind: "started", message: m };
@@ -918,7 +926,7 @@ export class WebChatHistory {
     for (const [instance, slot] of this.byInstance) {
       const m = slot.messages.find(row => row.boot === match[1] && row.id === Number(match[2]));
       if (!m?.retry?.failedAt || m.retry.acknowledged) continue;
-      m.retry.acknowledged = true;
+      m.retry.acknowledged = true; this.ticked(m);
       try { this.persist(instance); } catch (error) { delete m.retry.acknowledged; throw error; }
       return true;
     }
@@ -932,7 +940,7 @@ export class WebChatHistory {
     if (!m) return null;
     const next = nextDeliveryState(m.delivery, state);
     if (next === m.delivery) return null;
-    m.delivery = next;
+    m.delivery = next; this.ticked(m);
     if (m.retry) {
       if (next === "failed") { m.retry.failedAt = Date.now(); delete m.retry.acknowledged; }
       if (next === "delivered") { delete m.retry.failedAt; delete m.retry.acknowledged; }
@@ -952,13 +960,23 @@ export class WebChatHistory {
    * the stream sends it on every (re)connect and each poll carries it (#1253 review). Ticks only move forward on
    * the page, so receiving it twice changes nothing.
    */
-  deliveries(): Array<{ instance: string; messageId: string; delivery: WebDeliveryState; boot?: string; id?: number; retry?: WebChatRetry }> {
+  deliveries(since?: number | null): Array<{ instance: string; messageId: string; delivery: WebDeliveryState; boot?: string; id?: number; retry?: WebChatRetry }> {
     const out: ReturnType<WebChatHistory["deliveries"]> = [];
     for (const [instance, slot] of this.byInstance) {
-      for (const m of slot.messages) if (m.messageId !== undefined && m.delivery !== undefined) out.push({ instance, messageId: m.messageId, delivery: m.delivery, ...(m.retry ? { boot: m.boot, id: m.id, retry: { ...m.retry } } : {}) });
+      for (const m of slot.messages) if (m.messageId !== undefined && m.delivery !== undefined && this.moved(m, since)) out.push({ instance, messageId: m.messageId, delivery: m.delivery, ...(m.retry ? { boot: m.boot, id: m.id, retry: { ...m.retry } } : {}) });
     }
     return out;
   }
+
+  /** S-354: the poll's tick cursor, `<boot>-<count>` — what the next poll hands back as `ticks`. */
+  tickCursor(): string { return `${this.boot}-${this.tickSeq}`; }
+  /** S-354: the count a page's tick cursor covers; null (none, another process's, one from the future) → every tick. */
+  ticksSince(cursor: string | null | undefined): number | null {
+    const c = cursor ? parseLastEventId(cursor) : null;
+    return c && c.boot === this.boot && c.id <= this.tickSeq ? c.id : null;
+  }
+  private ticked(m: WebChatMessage): void { this.tickAt.set(m, ++this.tickSeq); }
+  private moved(m: WebChatMessage, since: number | null | undefined): boolean { return since == null || (this.tickAt.get(m) ?? 0) > since; }
 
   cancelPending(instance: string): WebChatMessage[] {
     const changed: WebChatMessage[] = [];
@@ -967,7 +985,7 @@ export class WebChatHistory {
       const m = messages[i]!;
       if (m.messageId === undefined) continue;
       if (m.delivery !== undefined && m.delivery !== "queued") break;
-      m.delivery = "cancelled";
+      m.delivery = "cancelled"; this.ticked(m);
       changed.push(m);
     }
     if (changed.length) this.persist(instance);
@@ -1233,6 +1251,19 @@ export function catchUpWindow<T>(messages: readonly T[], max: { messages: number
     bytes += size; from--;
   }
   return from === 0 ? { messages: [...messages], truncated: false } : { messages: messages.slice(from), truncated: true };
+}
+
+/**
+ * S-354 (S-344 F5): a poll's ticks within the same budget as its messages — the newest of each list, a third of the bytes
+ * each (at least one entry). `truncated` when older ones were left out: the page then reads its chats' newest history,
+ * which carries their current state, as a reload would.
+ */
+export function tickWindow<T extends Record<string, readonly unknown[]>>(ticks: T, bytes: number = CATCH_UP_MAX.bytes): { ticks: T; truncated: boolean } {
+  const keys = Object.keys(ticks), share = Math.floor(bytes / Math.max(1, keys.length));
+  let truncated = false;
+  const out: Record<string, unknown[]> = {};
+  for (const key of keys) { const w = catchUpWindow(ticks[key]!, { messages: Number.MAX_SAFE_INTEGER, bytes: share }); out[key] = w.messages; truncated ||= w.truncated; }
+  return { ticks: out as unknown as T, truncated };
 }
 
 export function parseLastEventId(header: string | string[] | undefined): { boot: string; id: number } | null {

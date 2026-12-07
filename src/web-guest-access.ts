@@ -16,7 +16,7 @@
  */
 import { shellRoute } from "./web-shell-routes.js";
 import type { WebChatButtons, WebChatHistory, WebChatMessage, WebDeliveryState } from "./web-chat-history.js";
-import { catchUpWindow } from "./web-chat-history.js";
+import { catchUpWindow, tickWindow } from "./web-chat-history.js";
 import { messageMentionNames, type MentionNames, type MentionQuery } from "./web-mentions.js";
 
 export type GuestRouteState = "on" | "later";
@@ -281,12 +281,12 @@ export function guestFrameData(event: string, data: unknown, scope: ReadonlySet<
 }
 
 /** The ticks a guest is caught up with: its own messages' only. */
-export function guestDeliveries(history: WebChatHistory, guest: GuestRequest, scope: ReadonlySet<string>): Array<{ instance: string; messageId: string; delivery: WebDeliveryState }> {
-  return history.deliveries().filter((t) => scope.has(t.instance) && history.findByMessageId(t.instance, t.messageId)?.from === accountOf(guest.owner));
+export function guestDeliveries(history: WebChatHistory, guest: GuestRequest, scope: ReadonlySet<string>, since?: number | null): Array<{ instance: string; messageId: string; delivery: WebDeliveryState }> {
+  return history.deliveries(since).filter((t) => scope.has(t.instance) && history.findByMessageId(t.instance, t.messageId)?.from === accountOf(guest.owner));
 }
 /** The ended (or open-poll) buttons a guest is caught up with: on replies it may see. */
-export function guestButtonStates(history: WebChatHistory, guest: GuestRequest, scope: ReadonlySet<string>): Array<{ instance: string; buttons: WebChatButtons }> {
-  return history.buttonStates().filter((b) => { const row = history.findByButtons(b.instance, b.buttons.id); return !!row && guestSeesMessage(row, guest, scope); });
+export function guestButtonStates(history: WebChatHistory, guest: GuestRequest, scope: ReadonlySet<string>, since?: number | null): Array<{ instance: string; buttons: WebChatButtons }> {
+  return history.buttonStates(since).filter((b) => { const row = history.findByButtons(b.instance, b.buttons.id); return !!row && guestSeesMessage(row, guest, scope); });
 }
 /** A guest's replay (a reconnecting stream, a poll): what it may see of `rows`. */
 export function guestMessages(rows: readonly WebChatMessage[], guest: GuestRequest, scope: ReadonlySet<string>): Array<Record<string, unknown>> {
@@ -299,22 +299,28 @@ export function guestHistory(history: WebChatHistory, instance: string, limit: n
 
 /**
  * /ui/poll's answer for a guest: the projected status, and the chat it may see (the same rule as its stream) — with the
- * cursor every poll hands out. Never prompts or Needs you.
+ * cursor every poll hands out. Never prompts or Needs you. S-354: only the ticks that moved since `ticks` (the tick cursor
+ * the last poll handed out), within the catch-up budget.
  */
-export function guestPollBody(status: unknown, scope: ReadonlySet<string>, now: number, guest?: GuestRequest, after?: string | null, replay?: (after: string | null) => readonly WebChatMessage[]): Record<string, unknown> {
+export function guestPollBody(status: unknown, scope: ReadonlySet<string>, now: number, guest?: GuestRequest, after?: string | null, replay?: (after: string | null) => readonly WebChatMessage[], ticks?: string | null): Record<string, unknown> {
   const history = guest?.history?.() ?? null;
   if (!guest || !history || !replay) return { status: guestStatus(status, scope), messages: [], deliveries: [], reply_buttons: [], reactions: [], prompts: [], needs: [], cursor: null, now };
   // M-2260: a guest's catch-up within the same budget as anyone's, measured on what it may see.
   const window = catchUpWindow(guestMessages(replay(after ?? null), guest, scope));
+  const since = history.ticksSince(ticks);
+  const moved = tickWindow({
+    deliveries: guestDeliveries(history, guest, scope, since),
+    reply_buttons: guestButtonStates(history, guest, scope, since),
+    reactions: history.reactionStates(since).filter((r) => { const row = history.find(r.instance, r.boot, r.id); return !!row && guestSeesMessage(row, guest, scope); }),
+  });
   return {
     status: guestStatus(status, scope),
     messages: window.messages,
-    ...(window.truncated ? { truncated: true } : {}),
-    deliveries: guestDeliveries(history, guest, scope),
-    reply_buttons: guestButtonStates(history, guest, scope),
-    reactions: history.reactionStates().filter((r) => { const row = history.find(r.instance, r.boot, r.id); return !!row && guestSeesMessage(row, guest, scope); }),
+    ...(window.truncated || moved.truncated ? { truncated: true } : {}),
+    ...moved.ticks,
     prompts: [], needs: [],
     cursor: history.pollCursor(),
+    tickCursor: history.tickCursor(),
     now,
   };
 }

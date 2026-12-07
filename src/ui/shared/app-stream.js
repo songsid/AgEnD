@@ -66,7 +66,8 @@ export function reconnectDelay(step, random = Math.random) {
 export function createStream(opts) {
   const env = opts.env || globalThis;
   const listeners = new Map();          // event name → Set of handlers
-  const state = { connection: "connecting", cursor: "", hydration: "none" };
+  // S-354: `ticks` is the server's tick cursor from the last applied poll — the next one carries only the ticks moved since.
+  const state = { connection: "connecting", cursor: "", ticks: "", hydration: "none" };
   let sse = null, pollTimer = null, silentTimer = null, closed = false, started = false;
   // #1580: the reconnect step waiting, how many failed in a row, a step waiting for the tab to be shown, a page that left.
   let reconnectTimer = null, attempts = 0, waitingVisible = false, suspended = false, ended = false, retryAt = 0;
@@ -149,7 +150,8 @@ export function createStream(opts) {
     let limit = null;
     const read = (async () => {
       try {
-        const r = await env.fetch(`/ui/poll?after=${encodeURIComponent(state.cursor)}`, { cache: "no-store" });
+        const ticks = state.ticks ? `&ticks=${encodeURIComponent(state.ticks)}` : "";
+        const r = await env.fetch(`/ui/poll?after=${encodeURIComponent(state.cursor)}${ticks}`, { cache: "no-store" });
         status = r.status | 0;
         if (closed || mine !== pollSeq || !r.ok) return false;
         const d = await r.json();
@@ -167,6 +169,7 @@ export function createStream(opts) {
         if (Array.isArray(d.reactions)) for (const u of d.reactions) emit("reactions", u);               // #2305
         if (Array.isArray(d.needs)) emit("needs", { items: d.needs });
         if (Object.hasOwn(d, "requestContextCutover")) emit("request-context-control", d.requestContextCutover);
+        if (typeof d.tickCursor === "string") state.ticks = d.tickCursor;
         emit("poll-applied", {});
         return true;
       } catch { return false; /* the next tick, or the catch-up's retry, tries again */ }

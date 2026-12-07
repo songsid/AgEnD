@@ -328,9 +328,9 @@ it('an admin decision whose saved transcript recovered publishes the cleared hol
  const f=await fixture();await f.fleet.startInstance('native',f.config,true);const pin=f.store.get(f.agent.id).threadId;await f.fleet.stopInstance('native');
  const call=f.hub.callPane.getMockImplementation()!;let state='unknown';f.hub.callPane.mockImplementation(async(machine,request)=>{const value:any=await call(machine,request);return request.action==='session-proof'?{...value,state}:value;});
  await expect(f.fleet.startInstance('native',f.config,true)).rejects.toThrow('saved conversation could not be checked');const held=f.store.get(f.agent.id).paneRecovery!;
- f.models.mockRestore();const emit=vi.spyOn(f.fleet,'emitSseEvent');state='saved';
+ f.models.mockRestore();const emit=vi.spyOn(f.fleet,'markStatusDirty');state='saved';
  await expect(f.fleet.startFreshNativePane('native',held.launchId!,pin!,()=>true)).rejects.toThrow('The saved conversation is available again. Choose Start to resume it.');
- expect(f.store.get(f.agent.id).threadId).toBe(pin);expect(f.store.get(f.agent.id).paneRecovery).toBeUndefined();expect(f.spawn).toHaveBeenCalledOnce();expect(emit).toHaveBeenCalledWith('status',expect.anything());expect(f.fleet.needsYouInstances()[0].paneRecovery).toBeNull();
+ expect(f.store.get(f.agent.id).threadId).toBe(pin);expect(f.store.get(f.agent.id).paneRecovery).toBeUndefined();expect(f.spawn).toHaveBeenCalledOnce();expect(emit).toHaveBeenCalled();expect(f.fleet.needsYouInstances()[0].paneRecovery).toBeNull();
  await f.fleet.startInstance('native',f.config,true);expect(f.store.get(f.agent.id).threadId).toBe(pin);expect(f.spawn).toHaveBeenCalledTimes(2);await f.fleet.stopInstance('native');
 });
 
