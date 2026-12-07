@@ -6018,6 +6018,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       previewBoot: () => (this.previewListening ? this.previewListener?.bootId ?? null : null),
       sessionLive: handle => !!this.webSessions?.findByHandle(handle),
       agentAllowed: agent => this.testRoomAgentAllowed(agent),
+      memberInfo: () => this.officePeople(),
       // The event log: agent, scene sha256, action and arguments — never the state the scene returned.
       audit: e => {
         try { this.eventLog?.logActivity(e.ok ? "scene_act" : "scene_act_refused", e.agent, `${e.action} ${JSON.stringify(e.args)} scene ${e.sha256.slice(0, 12)}${e.error ? ` (${e.error})` : ""}`.slice(0, 300), e.agent); }

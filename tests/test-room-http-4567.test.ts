@@ -9,6 +9,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { page, settle, h } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+// @ts-expect-error — browser module, no types
+import { TestRoomView } from "../src/ui/fleet-test-room.js";
 
 vi.mock("node:child_process", async importOriginal => {
   const real = await importOriginal<typeof import("node:child_process")>();
@@ -107,7 +111,91 @@ describe("the Test Room routes: the caller's own scenes and sessions only", () =
       expect(body(await set({ startupContext: false }))).toHaveProperty("features", { assetBytes: true });
       expect(body(await set({ assetBytes: false }))).not.toHaveProperty("features");
       expect(body(await raw(f.port, "GET", path, alice.read))).not.toHaveProperty("features");
+      for (const flag of ["startupContext", "startupSave", "memberUpdates", "visibilityUpdates", "talkOpenId", "assetBytes", "actionMessage"]) {
+        expect(body(await set({ [flag]: true }))).toHaveProperty("features", { [flag]: true });
+        expect(body(await set({ [flag]: false }))).not.toHaveProperty("features");
+      }
     } finally { await f.stop(); }
+  }, 30_000);
+
+  it.each(["disable", "delete"] as const)("removes a member from the mounted View after server-side %s", async (operation) => {
+    const f = await fleet({
+      alpha: { working_directory: "/tmp", scene_access: true, display_name: "Alpha" },
+      beta: { working_directory: "/tmp", scene_access: true, display_name: "Beta" },
+    });
+    const p = page({ url: `http://127.0.0.1:${f.port}/ui/fleet/org` });
+    const g = globalThis as any;
+    const restore = { fetch: g.fetch, AgendPreview: g.AgendPreview, addEventListener: g.addEventListener, removeEventListener: g.removeEventListener };
+    const inbox: Array<Record<string, unknown>> = [];
+    let scenePort: MessagePort | undefined;
+    const headers = f.session("admin").write;
+    const states: Record<string, string> = { alpha: "idle", beta: "idle" };
+    f.fm.officePeople = () => ({ stateOf: (name: string) => states[name], displayName: (name: string) => name });
+    try {
+      const uploaded = await raw(f.port, "POST", "/ui/scenes", headers, JSON.stringify({ name: "Example", html: "<p>Example</p>", manifest: MANIFEST }));
+      const id = body(uploaded).id;
+      expect((await raw(f.port, "PUT", `/ui/scenes/${id}/settings`, headers,
+        JSON.stringify({ features: { memberUpdates: true } }))).status).toBe(200);
+      g.fetch = async (url: string, init: RequestInit = {}) => {
+        const response = await raw(f.port, init.method ?? "GET", url, headers, init.body as string | undefined);
+        return { ok: response.status === 200, status: response.status, json: async () => body(response) };
+      };
+      g.addEventListener = p.window.addEventListener.bind(p.window);
+      g.removeEventListener = p.window.removeEventListener.bind(p.window);
+      g.AgendPreview = {
+        availability: () => ({ ok: true }),
+        mountScene: (document: Document) => {
+          const frame = document.createElement("iframe");
+          const target = { postMessage(_message: unknown, _origin: string, [port]: MessagePort[]) {
+            scenePort = port;
+            port.onmessage = ({ data }) => inbox.push(data);
+          } };
+          Object.defineProperty(frame, "contentWindow", { value: target });
+          queueMicrotask(() => fire(p.window, "message", {
+            source: target, origin: "null", data: { v: 1, type: "ready", ch: null, boot: BOOT },
+          }));
+          return frame;
+        },
+      };
+      const org = { instances: { alpha: {}, beta: {} } };
+      const app = { ready: true, instances: [{ name: "alpha", state: "idle" }, { name: "beta", state: "idle" }], needs: [], awaiting: {} };
+      await p.mount(h(TestRoomView, { org, app }));
+      await expect.poll(() => p.root.querySelectorAll(".tr-scene").length).toBe(1);
+      fire(p.root.querySelector(".tr-scene"), "click");
+      await settle();
+      for (const input of p.root.querySelectorAll(".tr-people input")) {
+        fire(input, "change");
+        await settle();
+      }
+      fire(p.root.querySelector(".tr-actions .btn-primary"), "click");
+      await expect.poll(() => inbox[0]).toMatchObject({ type: "init", members: [
+        { id: "alpha", state: "idle" }, { id: "beta", state: "idle" },
+      ] });
+      states.alpha = "working";
+      await expect.poll(() => inbox.find(message => message.type === "state"), { timeout: 2500 })
+        .toMatchObject({ id: "alpha", state: "working" });
+      // Change the actual server policy while the view retains its original agents and org state.
+      if (operation === "delete") delete f.fm.fleetConfig.instances.alpha;
+      else f.fm.fleetConfig.instances.alpha.scene_access = false;
+      f.fm.testRoomSwitchesChanged();
+      expect(f.fm.testRoomAgentAllowed("alpha")).toBe(false);
+      states.alpha = "paused";
+      await p.mount(h(TestRoomView, { org, app: { ...app, instances: [{ name: "alpha", state: "paused" }, app.instances[1]!] } }));
+      await expect.poll(() => inbox.find(message => message.type === "members"), { timeout: 5000 })
+        .toMatchObject({ members: [{ id: "beta", state: "idle" }] });
+      states.beta = "working";
+      await expect.poll(() => inbox.find(message => message.type === "state" && message.id === "beta"), { timeout: 2500 })
+        .toMatchObject({ id: "beta", state: "working" });
+      expect(inbox.filter(message => message.type === "state" && message.id === "alpha")).toEqual([
+        { v: 1, type: "state", id: "alpha", state: "working" },
+      ]);
+    } finally {
+      await p.unmount();
+      p.restore();
+      Object.assign(g, restore);
+      scenePort?.close();
+      await f.stop();
+    }
   }, 30_000);
 
   it("the list names only agents whose scene switch is on; a read-only session and an anonymous request are refused", async () => {

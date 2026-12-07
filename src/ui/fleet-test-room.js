@@ -375,6 +375,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
       for (const id of roomIds) if (!admitted.has(id)) roomIds.delete(id);
       currentMembers = currentMembers.filter(m => roomIds.has(m.id));
     }
+    if (features.memberUpdates === true) currentMembers = authorizedRoster(d.roster);
     session = d.session;
     emit({ type: "session", session });
     handOff(d.saved, d.pack);
@@ -402,11 +403,15 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     emit({ type: "status", status: "running", note: "" });
   }
 
+  function authorizedRoster(list) {
+    if (!Array.isArray(list)) return [];
+    const incoming = new Map(list.filter(m => isPlainObject(m) && roomIds.has(m.id) &&
+      typeof m.name === "string" && typeof m.state === "string").map(m => [m.id, m]));
+    return sceneMembers([...roomIds].flatMap(id => incoming.has(id) ? [incoming.get(id)] : []));
+  }
+
   function updateMembers(list) {
-    if (stopped || features.memberUpdates !== true) return;
-    // A roster refresh cannot admit an agent the server did not accept when it opened the run.
-    const incoming = new Map(sceneMembers(list).filter(m => roomIds.has(m.id)).map(m => [m.id, m]));
-    const next = [...roomIds].flatMap(id => incoming.has(id) ? [incoming.get(id)] : []);
+    const next = authorizedRoster(list);
     if (next.length !== currentMembers.length || next.some((m, i) =>
       m.id !== currentMembers[i].id || m.name !== currentMembers[i].name)) {
       post({ type: "members", members: next });
@@ -440,6 +445,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
       const d = await r.json().catch(() => null);
       if (!isPlainObject(d) || !Array.isArray(d.events)) { await pause(1000); continue; }
       if (Number.isSafeInteger(d.next) && d.next > cursor) cursor = d.next;
+      if (features.memberUpdates === true) updateMembers(d.roster);
       for (const ev of d.events) handleEvent(ev);
     }
   }
@@ -448,7 +454,8 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
   function handleEvent(ev) {
     if (!isPlainObject(ev)) return;
     const agent = typeof ev.agent === "string" ? ev.agent : "";
-    const inRoom = roomIds.has(agent);
+    const inRoom = roomIds.has(agent) && (ev.type === "activity.end" || features.memberUpdates !== true ||
+      currentMembers.some(member => member.id === agent));
     switch (ev.type) {
       case "act":
         if (!inRoom || typeof ev.action !== "string") return;
@@ -557,7 +564,6 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     /** The host's own Cancel on an activity chip. */
     cancel: (agent) => { if (session && roomIds.has(agent)) void sessionPost("activity", { agent, end: "cancel" }).catch(() => {}); },
     session: () => session,
-    updateMembers,
   };
 }
 
@@ -788,7 +794,6 @@ export function TestRoomView({ org, app }) {
   const members = room.map((name) => ({ id: name, name: agents.find((a) => a.name === name)?.display || name, state: stateOf(name) }));
   const liveRoom = room.filter((name) => agents.some((a) => a.name === name));
   const liveMembers = members.filter(m => liveRoom.includes(m.id));
-  useEffect(() => { runRef.current?.updateMembers(liveMembers); }, [liveMembers, running]);
 
   const onEvent = (ev) => {
     switch (ev.type) {

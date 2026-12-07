@@ -442,14 +442,16 @@ describe("optional startup and live changes", () => {
     const agent = { id: "atlas", name: "Atlas", state: "idle" };
     const stranger = { id: "other", name: "Other", state: "idle" };
     const pack = { id: "shared", files: ["one.webp"] };
+    const completePolls: Array<(body: unknown) => void> = [];
     const run = R.createRun({
       scene: { id: "scene-1", name: "Demo", html: "<p>Demo</p>", manifest: {},
         features: { startupContext: true, startupSave: true, memberUpdates: true, visibilityUpdates: true } },
       members: [agent, stranger],
       preview: { mountScene: () => ({ contentWindow, remove() {} }) },
       fetch: async (url: string) => {
-        if (url.startsWith("/ui/scene-sessions/") && url.includes("/events?")) return new Promise(() => {});
-        return { ok: true, json: async () => ({ session: "sess-abcdefgh", members: ["atlas"], saved: { mood: "calm" }, pack }) };
+        if (url.startsWith("/ui/scene-sessions/") && url.includes("/events?")) return new Promise(resolve =>
+          completePolls.push(body => resolve({ ok: true, json: async () => body })));
+        return { ok: true, json: async () => ({ session: "sess-abcdefgh", members: ["atlas"], roster: [agent, stranger], saved: { mood: "calm" }, pack }) };
       },
       mount() {}, emit() {}, gate: { offer: () => true, poll() {} },
     });
@@ -460,9 +462,11 @@ describe("optional startup and live changes", () => {
         type: "init", mode: "live", visible: true, pack, caps: ["members", "state", "env"],
         save: { mood: "calm" }, saved: { mood: "calm" }, members: [agent],
       });
-      run.updateMembers([{ ...agent, state: "working" }, stranger]);
-      run.updateMembers([{ ...agent, state: "working" }, stranger]);
-      run.updateMembers([stranger]);
+      for (const roster of [[{ ...agent, state: "working" }, stranger], [{ ...agent, state: "working" }, stranger], [stranger]]) {
+        await expect.poll(() => completePolls.length).toBe(1);
+        completePolls.shift()!({ roster, events: [] });
+      }
+      await expect.poll(() => fromHost.at(-1)?.type).toBe("members");
       doc.visibilityState = "hidden";
       doc.dispatchEvent(new Event("visibilitychange"));
       await expect.poll(() => fromHost.slice(1)).toEqual([

@@ -1382,7 +1382,7 @@ function handlePackSets(req: IncomingMessage, res: ServerResponse, url: URL, ctx
  *   PUT /ui/scenes/<id>/settings { actions?, signals?, packSet?, features? }; POST /ui/scenes/<id>/reset; GET /ui/scenes/<id>/asset?name=
  *   POST /ui/scene-sessions { scene, boot, members? } → { session, scene, saved } (members: the agents in the room, each
  *     one the person may bring in — the only agents the scene's signals, when on, are about)
- *   GET /ui/scene-sessions/<sid>/events?after=n → { events, next } | 410
+ *   GET /ui/scene-sessions/<sid>/events?after=n → { events, next, roster? } | 410
  *   POST /ui/scene-sessions/<sid>/state { data } | /activity { agent, end } | /close
  */
 function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, path: string, method: string): boolean {
@@ -1476,6 +1476,7 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
           ? { pack: r.scene.packSet ? ctx.packSets?.sceneAssets(r.scene.packSet) ?? null : null }
           : {};
         json(res, 200, { session: r.session, scene: r.scene, saved: r.saved, ...extra,
+          ...(r.roster ? { roster: r.roster } : {}),
           ...(r.scene.features?.startupContext === true || r.scene.features?.memberUpdates === true
             ? { members: r.members } : {}) });
       }
