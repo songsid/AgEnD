@@ -162,6 +162,7 @@ it("one new assignment keeps its own card",async()=>{
  const scope=panel.querySelector("#hubRoleScope") as any;scope.value="Su";fire(scope,"input");
  await vi.waitFor(()=>expect(panel.querySelector(".hub-as-scope .hub-group-hits button")).toBeTruthy());fire(panel.querySelector(".hub-as-scope .hub-group-hits button")!,"click");await settle(5);
  fire(button(panel,"Review"),"click");await settle(15);expect(panel.querySelector("[data-shared-facts]")).toBeNull();expect(panel.querySelectorAll("[data-role-review] .hub-role-change")).toHaveLength(1);
+ expect(panel.querySelector("[data-root-gets]"),"M-4202: only the first administrator's review says what it gives").toBeNull();
 });
 const never=(v:any)=>{v.policy.state="never-enabled";withAlex(v);};
 it("the leader (#4881): the never-enabled banner never shows on a removal-only confirm",async()=>{

@@ -78,15 +78,27 @@ it("the limit never parts at a line end: no-break spaces bind 'up to 8 Fleets' a
 // Prism and Lumen (#4892): with group permissions switched off, self-use stays denied, so the notice stays but its button is
 // off, and a second line says why; the check is never asked for.
 const PAUSED={en:"Group permissions are switched off. Switch them back on to apply these.","zh-TW":"群組權限目前已關閉。重新開啟後才能套用。"} as const;
+// M-4202 (Lumen #4892, leader copy): switched off, the paragraph keeps its first sentence only; the button's promise goes.
+const OFF_TEXT={en:"Running this Hub as its first administrator doesn't give you chat, agent sharing or Fleets of your own.",
+ "zh-TW":"以第一位管理員身分管理這個 Hub，不包含自己聊天、分享 Agent 和連接 Fleet。"} as const;
+const GETS={en:"You get: Chat with agents · Share agents · Connect Fleets (up to 8)","zh-TW":"你會取得：和 Agent 聊天 · 分享 Agent · 連接 Fleet（最多 8 台）"} as const;
 it.each(["en","zh-TW"] as const)("switched off: the notice says why, and its button is off (%s)",async lang=>{
  const {p,client}=await mount(lang,v=>{v.policy.state="suspended";}),w=W[lang],box=notice(p);
- expect([...box.querySelectorAll("p")].map(text)).toEqual([w.text,PAUSED[lang]]);
+ expect([...box.querySelectorAll("p")].map(text)).toEqual([OFF_TEXT[lang],PAUSED[lang]]);
  const btn=button(box,w.button);expect(btn.disabled).toBe(true);expect(btn.hasAttribute("disabled")).toBe(true);expect(btn.getAttribute("aria-describedby")).toBe(box.querySelector("[data-root-off]").id);
  fire(btn,"click");await settle(15);expect(client.roleRootPreview).not.toHaveBeenCalled();expect(p.root.querySelector("[data-role-review]")).toBeNull();
 });
 it("not switched off: no paused line in the notice, the button on, no paused banner in its review",async()=>{
  const {p}=await mount("en"),box=notice(p);expect(box.querySelector("[data-root-off]")).toBeNull();expect(button(box,W.en.button).getAttribute("aria-describedby")).toBeNull();
  fire(button(box,W.en.button),"click");await settle(15);expect(p.root.querySelector("[data-role-review]")).toBeTruthy();expect(p.root.querySelector("[data-self-paused]")).toBeNull();
+});
+it.each(["en","zh-TW"] as const)("M-4202: the first administrator's review names what the defaults give, under its line (%s)",async lang=>{
+ const {p}=await mount(lang),w=W[lang];fire(button(notice(p),w.button),"click");await settle(15);
+ const change=p.root.querySelector(".hub-role-root-review [data-role-review] .hub-role-change") as any;
+ expect(text(change.querySelector("h3"))).toBe(w.button);expect(text(change.querySelector("[data-root-gets]"))).toBe(GETS[lang]);
+});
+it("M-4202: 'up to 8' and 「最多 8 台」 in the review's line never part at a line end",()=>{
+ const src=readFileSync("src/ui/hub-role-forms.js","utf8");expect(src).toContain("(up\u00a0to\u00a08)");expect(src).toContain("（最多\u00a08\u00a0台）");
 });
 it("Prism (#4892): opening the review from the notice moves focus to its heading; Back returns it to the notice's button",async()=>{
  const {p}=await mount("en");await tab(p,W.en.audit);fire(button(notice(p),W.en.button),"click");await settle(15);

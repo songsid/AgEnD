@@ -25,7 +25,9 @@ register("hubRoleAssign", {
     noTeamScope: "This role has no team permissions, so it applies to the whole Hub.", adminScope: "This role manages the Hub, so it applies to the whole Hub.",
     limitHint: "Leave it empty to use the role's default ({0}).", editNamed: "Change {0} in “{1}”",
     noLoss: "No one loses anything they can do now.", nobodyChecked: "Of the people who could be checked, no one loses anything they can do now.",
-    changingRole: "You are changing {0} for {1}." },
+    changingRole: "You are changing {0} for {1}.",
+    // M-4202 (Lumen, #4892): the first administrator's review names what the defaults give (writer.ts rootProposal: SELF_PERMISSIONS, 8 Fleets).
+    rootGets: "You get: Chat with agents · Share agents · Connect Fleets (up to 8)" },
   "zh-TW": { adminPeopleOnly: "管理員角色只能指派給人員，不能指派給 AD 群組。", rolePeopleOnly: "這個角色可以管理 Hub，只能指派給人員，不能指派給 AD 群組。",
     find: "搜尋人員和 AD 群組", findHint: "輸入姓名、帳號或群組名稱：至少 2 個英文字母，或 1 個中文字。",
     none: "找不到符合的人員或 AD 群組。", more: "只顯示前 {0} 筆，請多輸入幾個字縮小範圍。", results: "搜尋結果",
@@ -37,7 +39,8 @@ register("hubRoleAssign", {
     noTeamScope: "這個角色沒有團隊權限，所以適用整個 Hub。", adminScope: "這個角色可以管理 Hub，所以適用整個 Hub。",
     limitHint: "留空就使用角色預設（{0} 台）。", editNamed: "變更 {0} 在「{1}」的設定",
     noLoss: "沒有人會失去目前能做的事。", nobodyChecked: "可以確認的人都不會失去目前能做的事。",
-    changingRole: "你要變更 {1} 的「{0}」角色。" },
+    changingRole: "你要變更 {1} 的「{0}」角色。",
+    rootGets: "你會取得：和 Agent 聊天 · 分享 Agent · 連接 Fleet（最多 8 台）" },
 });
 const ra=(key,...args)=>t(`hubRoleAssign.${key}`,...args);
 /** An AD group by its name (the first part of its path), never the whole path (M-4187 R2). */
@@ -151,6 +154,7 @@ export function Review({view,checked}){
  const together=fresh.length>1&&fresh.every(line=>sig(line.after)===sig(fresh[0].after));
  const blocks=lines.flatMap(line=>!together||!fresh.includes(line)?[{line}]:line===fresh[0]?[{group:fresh}]:[]);
  const change=(line,i)=>html`<section key=${i} class="hub-role-change"><h3>${line.gone?goneText(named,line.gone):line.after?.subject?giveText(named,checked.policy,line.after,!!line.before):line.text}</h3>
+   ${checked.rootSelf?html`<p data-root-gets>${ra("rootGets")}</p>`:null}
    ${line.gone?goneDetail(named,line.gone):null}
    ${line.added?.length?html`<p><strong>${hr("added")}: </strong>${line.added.map(p=>hr(p)).join(" · ")}</p>`:null}
    ${line.removed?.length?html`<p><strong>${hr("removed")}: </strong>${line.removed.map(p=>hr(p)).join(" · ")}</p>`:null}
