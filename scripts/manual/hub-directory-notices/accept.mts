@@ -74,10 +74,10 @@ try {
     await page.locator(`[data-directory-notice="${id}"] button`).click(); await page.locator(`[data-directory-notice="${id}"] button`).waitFor({ state: "detached" });
     check(tag + ":host-exact-ack", (inspect("SELECT state FROM hub_settings_security_targets WHERE notice_id=? AND kind='host'", id)[0] as any).state === "delivered");
     check(tag + ":person-still-unread", (inspect("SELECT state FROM hub_settings_security_targets WHERE notice_id=? AND kind='person'", id)[0] as any).state === "queued");
-    await page.goto(origin + "/ui/hub?view=notices"); await page.locator("#hubLogin").fill("avery"); await page.locator("#hubPassword").fill("Dummy-person-only"); await page.locator(".hub-signin-go").click();
+    await page.goto(origin + "/ui/hub?view=settings&section=notifications"); await page.locator("#hubLogin").fill("avery"); await page.locator("#hubPassword").fill("Dummy-person-only"); await page.locator(".hub-signin-go").click();
     await page.locator(`[data-directory-notice="${id}"]`).waitFor(); await page.waitForTimeout(150);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
-    check(tag + ":hub-no-overflow", !overflow); check(tag + ":hub-shell", await page.locator(".p-hub-notices .panel-head").count() === 1);
+    check(tag + ":hub-no-overflow", !overflow); check(tag + ":hub-shell", await page.locator(".p-hub-settings .panel-head").count() === 1);
     await tap(page, "hub"); await page.screenshot({ path: join(OUT, `${tag}-hub.png`), fullPage: true });
     if (process.env.REACHABILITY === "1") {
       const refresh = page.locator(".hub-directory-notices .s-actions button").first(); await refresh.scrollIntoViewIfNeeded();

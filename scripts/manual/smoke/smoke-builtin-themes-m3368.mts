@@ -91,7 +91,7 @@ try{
    await ctx.addInitScript({content:`if(!localStorage.getItem('m3368-initialized')){localStorage.setItem('agend_lang',${JSON.stringify(lang)});localStorage.setItem('agend_theme','light');localStorage.setItem('m3368-initialized','1');}`});
    const p=await ctx.newPage();p.on('pageerror',(e:any)=>errors.push('hub:'+String(e).slice(0,160)));await p.goto(origin+'/ui/hub');await p.fill('#hubLogin','example-person');await p.fill('#hubPassword','pw-example-person');await p.locator('.hub-signin button[type=submit]').click();await p.locator('.hub-session-row').first().waitFor({state:'attached'});
    await p.goto(`${origin}/ui/hub?room=${room}`);await p.locator('#msgIn').waitFor();
-   if(!await p.locator('.hub-prefs > summary').isVisible()){if(!await p.locator('#sbOpen').count())await p.locator('.hub-back').click();await p.locator('#sbOpen').click();}await p.locator('.hub-prefs > summary').click();
+   await p.goto(`${origin}/ui/hub?view=settings&section=look`);await p.locator('.p-hub-settings #pref-theme').waitFor();   // M-4221: theme is on Settings → Look
    const values=await p.locator('#pref-theme option').evaluateAll((xs:any[])=>xs.map(x=>x.value));check('hub-'+device+'-quick-options',JSON.stringify(values)===JSON.stringify(before?['system','light','dark']:['system','light','dark','other']),values);if(!lightOnly)await shot(p,'hub-'+device+(before?'-before-menu':'-menu-default'));
    if(!before){
     await openColours(p,'#pref-theme');await choose(p,'mint','light',false);await shot(p,'hub-'+device+'-dialog-light');await p.locator('.theme-apply').click();
