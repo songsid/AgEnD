@@ -683,6 +683,7 @@ import { connectorServersFor, type ConnectorServerConfig } from "./connector-reg
 import { ConnectorSettings } from "./connector-settings.js";
 import { findImportableConnectors } from "./connector-import.js";
 import { CONNECTOR_CALL_TOOL, CONNECTOR_HUB_REFUSAL } from "./connector-tools.js";
+import { connectorsOnlyLive } from "./agend-connectors-only.js";
 
 /** Classic rooms receive role-eligible skills; restricted rooms omit appearance mutations. */
 type ManagedSkillRole = "general" | "worker" | "classic";
@@ -36905,6 +36906,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
               lastActivity,
               // M-3674: the last turn another agent started (lastActivity is a person's side).
               lastAgentTurn: inst.classic ? null : this.lastAgentTurnOf(inst.name),
+              // S-341: what the last launch's "Only AgEnD connectors" check found (Settings shows it under the switch).
+              connectors_only: inst.classic ? null : connectorsOnlyLive(this.getInstanceDir(inst.name)),
               currentTask,
               idle: this.getInstanceIdle(inst.name),
               ...this.instancePresentation(inst.name),

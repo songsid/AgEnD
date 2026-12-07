@@ -5,6 +5,8 @@
 import { html } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { sectionPath } from "/assets/app-route.js";
+import { OnlyAgendConnectorsSwitch } from "./agent-connectors-only.js";
+import { onlyAgendConnectorsOf } from "./settings-model.js";
 
 register("agentConnectors", {
   en: {
@@ -32,7 +34,7 @@ export function agentConnectorIds(fleet, inst) {
   return [...new Set(own || fallback)].filter((id) => typeof id === "string" && Object.prototype.hasOwnProperty.call(servers, id));
 }
 
-export function AgentConnectorsRow({ fleet, inst, f, set, idPrefix = "" }) {
+export function AgentConnectorsRow({ fleet, inst, f, set, live, idPrefix = "" }) {
   const servers = (fleet && fleet.mcp_servers) || {};
   const ids = agentConnectorIds(fleet, inst);
   const names = ids.map((id) => (servers[id] && servers[id].display_name) || id);
@@ -40,8 +42,9 @@ export function AgentConnectorsRow({ fleet, inst, f, set, idPrefix = "" }) {
     <div class="agent-connectors-row"><span class="label">${ac("row")}</span>
       <span class="agent-connectors-list">${names.length ? names.join(", ") : ac("none")}</span>
       <a class="link-btn" href=${sectionPath("connectors")}>${ac("change")}</a></div>
-    ${/* S-341: the "Only AgEnD connectors" switch goes here (its hint: ONLY_HINT). */ ""}
-    <div class="agent-connectors-only" data-slot="only-agend-connectors"></div>
+    ${/* S-341: the "Only AgEnD connectors" switch (agent-connectors-only.js), with ONLY_HINT. */ ""}
+    <div class="agent-connectors-only" data-slot="only-agend-connectors"><${OnlyAgendConnectorsSwitch} f=${f} set=${set} live=${live}
+      saved=${onlyAgendConnectorsOf(inst, fleet && fleet.defaults)} hint=${ONLY_HINT()} idPrefix=${idPrefix} /></div>
     <label class="check"><input id=${`${idPrefix}ag-mcp-hub`} type="checkbox" checked=${!!f.mcp_servers_in_hub_answers}
       onChange=${(e) => set("mcp_servers_in_hub_answers")(e.target.checked)} /><span>${ac("hub")}</span></label>
     <p class="note">${ac("hubHint")}</p></div>`;

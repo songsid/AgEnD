@@ -192,7 +192,7 @@ describe("Claude Code: --strict-mcp-config, except under a managed-mcp.json", ()
   it("under a managed-mcp.json it is not applied (Claude Code would not start), and says why", async () => {
     writeFileSync(join(root, "managed-mcp.json"), "{}");
     const b = claude(join(root, "managed-mcp.json"));
-    expect(await b.checkOnlyAgendConnectors(cfg(), root)).toMatchObject({ state: "not-applied",
+    expect(await b.checkOnlyAgendConnectors(cfg(), root)).toMatchObject({ state: "not-applied", code: "managed_mcp",
       reason: "Not applied: this computer has a managed MCP setup (managed-mcp.json), and under it Claude Code can't start with only AgEnD's servers." });
     expect(b.buildCommand(cfg())).not.toContain("--strict-mcp-config");
     expect(claudeManagedMcpPath("linux")).toBe("/etc/claude-code/managed-mcp.json");
@@ -224,8 +224,9 @@ describe("Kiro: the agent file leaves mcp.json out; a launch on the shared file 
     b.connectorsOnlyMode = "agent";
     expect(await b.checkOnlyAgendConnectors(cfg, join(root, "work"))).toMatchObject({ state: "active" });
     b.connectorsOnlyMode = "legacy";
-    expect(await b.checkOnlyAgendConnectors(cfg, join(root, "work"))).toMatchObject({ state: "not-applied" });
+    expect(await b.checkOnlyAgendConnectors(cfg, join(root, "work"))).toMatchObject({ state: "not-applied", code: "kiro_shared" });
     b.connectorsOnlyMode = "shared";
+    expect((await b.checkOnlyAgendConnectors(cfg, join(root, "work"))).code).toBe("kiro_resume");
     expect((await b.checkOnlyAgendConnectors(cfg, join(root, "work"))).reason).toMatch(/^Not applied: this resumed conversation keeps its saved Kiro agent, which uses the shared MCP file\. It applies when the conversation runs as this agent\.$/);
     // An agent file written without the switch is never reported active.
     b.connectorsOnlyMode = "agent";

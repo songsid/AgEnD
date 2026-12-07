@@ -18,6 +18,8 @@ import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
 
 export type ConnectorsOnlyState = "active" | "partly" | "not-verified" | "not-applied" | "unsupported";
+/** S-341: why a launch was "not applied": Claude under a managed-mcp.json, a Kiro launch on the shared MCP file, or a Kiro resume still on its saved agent. */
+export type ConnectorsOnlyCode = "managed_mcp" | "kiro_shared" | "kiro_resume";
 export interface ConnectorsOnlyStatus {
   state: ConnectorsOnlyState;
   backend: string;
@@ -25,8 +27,10 @@ export interface ConnectorsOnlyStatus {
   still_loads: string[];
   /** The CLI's own MCP servers the switch kept out of this launch. */
   left_out: string[];
-  /** One plain sentence or two, for Settings and the Log. */
+  /** One plain sentence or two, for the Log (English). */
   reason: string;
+  /** Which "not applied" case this is, for Settings to say it in the person's language. */
+  code?: ConnectorsOnlyCode;
   checked_at: string;
 }
 
@@ -36,7 +40,7 @@ export const CONNECTORS_ONLY_LIST_TIMEOUT_MS = 15_000;
 
 const names = (list: readonly string[]) => list.join(", ");
 
-export function connectorsOnlyStatus(backend: string, state: ConnectorsOnlyState, opts: { stillLoads?: string[]; leftOut?: string[]; detail?: string } = {}, now = new Date()): ConnectorsOnlyStatus {
+export function connectorsOnlyStatus(backend: string, state: ConnectorsOnlyState, opts: { stillLoads?: string[]; leftOut?: string[]; detail?: string; code?: ConnectorsOnlyCode } = {}, now = new Date()): ConnectorsOnlyStatus {
   const stillLoads = [...new Set(opts.stillLoads ?? [])].sort();
   const leftOut = [...new Set(opts.leftOut ?? [])].sort();
   const parts: string[] = [];
@@ -46,7 +50,7 @@ export function connectorsOnlyStatus(backend: string, state: ConnectorsOnlyState
   else if (state === "not-applied") parts.push(`Not applied: ${opts.detail ?? "this launch cannot use it."}`);
   else parts.push("Not applied: this AI tool loads its own MCP servers too.");
   if (leftOut.length && state !== "unsupported" && state !== "not-applied") parts.push(`Left out at this launch: ${names(leftOut)}.`);
-  return { state, backend, still_loads: stillLoads, left_out: leftOut, reason: parts.join(" "), checked_at: now.toISOString() };
+  return { state, backend, still_loads: stillLoads, left_out: leftOut, reason: parts.join(" "), ...(opts.code ? { code: opts.code } : {}), checked_at: now.toISOString() };
 }
 
 /** Kept in the agent's folder for Settings; removed when the switch is off. Never throws. */
@@ -63,6 +67,15 @@ export function readConnectorsOnlyStatus(instanceDir: string): ConnectorsOnlySta
     const parsed = JSON.parse(readFileSync(join(instanceDir, CONNECTORS_ONLY_STATUS_FILE), "utf8")) as ConnectorsOnlyStatus;
     return parsed && typeof parsed.state === "string" && Array.isArray(parsed.still_loads) ? parsed : null;
   } catch { return null; }
+}
+
+/** S-341: what Settings shows under the switch (/api/fleet): the last launch's state, its reason and when. Null: not checked. */
+export function connectorsOnlyLive(instanceDir: string): Pick<ConnectorsOnlyStatus, "state" | "still_loads" | "left_out" | "code" | "checked_at"> | null {
+  const status = readConnectorsOnlyStatus(instanceDir);
+  if (!status) return null;
+  const names = (list: unknown) => (Array.isArray(list) ? list.filter((n): n is string => typeof n === "string").slice(0, 50) : []);
+  return { state: status.state, still_loads: names(status.still_loads), left_out: names(status.left_out),
+    ...(typeof status.code === "string" ? { code: status.code } : {}), checked_at: String(status.checked_at ?? "") };
 }
 
 /** The enabled server names in `codex mcp list --json` (an array of { name, enabled }); null when it is not that. */
