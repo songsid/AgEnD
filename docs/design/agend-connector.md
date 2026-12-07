@@ -380,6 +380,9 @@ row that shows its servers and links to the tab.
 | Switch hint, when the CLI cannot do it | This AI tool still loads its own MCP servers too. | 這個 AI 工具仍會載入它自己的 MCP 伺服器。 |
 | After a change | Applies when this agent restarts. | 這個 Agent 重新啟動後生效。 |
 
+The owner named the tab **AgEnD connectors** / 「AgEnD 連接器」 and the switch **Only AgEnD connectors** (C11, 2026-12-08).
+The other words in this table are draft 4's. Card S3 settles them.
+
 **Adding a server.** The administrator gives a name, then either a command with arguments (stdio) or a web address
 (Streamable HTTP). Settings that are not secret are plain environment variables or headers. Secrets are separate
 write-only fields: an environment variable or a header, and a value that is sent once and never shown again.
@@ -739,24 +742,25 @@ behind the same gateway.
 ## 11. Open questions, with recommendations
 
 **What the first slice needs decided.** Of C1–C22, the slice (section 10.1) needs only these. The rest keep their
-draft 3 recommendation and wait for the card that needs them.
+draft 3 recommendation and wait for the card that needs them. The owner decided C7, C11, C17 and C23–C25 on
+2026-12-08: C11 with the name below, the others as recommended.
 
 | # | For the slice | Recommendation |
 |---|---|---|
 | C1 | Amend | Servers an administrator adds come **first** (owner, 2026-12-07), without a catalog. Shipped modules and the curated catalog follow |
 | C2 | Amend | The first "module" is any server an administrator moves in, such as the documentation wiki server already set up by hand. SharePoint stays the first module AgEnD writes |
 | C3 | Keep | Listed and refusing with the reason |
-| C7 | **Open** | Gateway servers while a shared agent answers a Hub question: **off by default**, the owner can allow it per agent. The administrator's token must not be usable by a Hub asker |
+| C7 | **Decided** (owner, 2026-12-08) | Gateway servers while a shared agent answers a Hub question: **off by default**, the owner can allow it per agent. The administrator's token must not be usable by a Hub asker |
 | C8 | Narrowed | Not needed for the slice: most agents' CLIs now load on demand themselves, where the conditions in section 5 hold. Muse, Codex models without tool search and Kiro where tool search is not in effect stay on card 1e |
-| C11 | **Open** | Name in Settings: **"MCP servers"** / 「MCP 伺服器」 for this tab, because administrators bring a thing they know by that name. "Modules" stays the word for what AgEnD ships |
+| C11 | **Decided** (owner, 2026-12-08) | Name in Settings: **"AgEnD connectors"** / 「AgEnD 連接器」 for this tab. Its help text says each one is an MCP server. The per-agent switch is **"Only AgEnD connectors"**. "Modules" stays the word for what AgEnD ships |
 | C14 | Narrowed | One process per Fleet only. Per-agent processes wait for a module that keeps state per agent |
 | C15 | Keep | A server whose tools changed is refused until an administrator reviews the change |
 | C16 | Narrowed | A 60-second limit; the 30-second hand-off comes later |
-| C17 | **Open** | A server's version is whatever its command fetches (`npx some-server` follows the latest release). Recommendation: show the command, recommend a pinned version in the hint, and rely on C15 to catch a changed tool list; no enforcement in the slice |
+| C17 | **Decided** (owner, 2026-12-08) | A server's version is whatever its command fetches (`npx some-server` follows the latest release). Recommendation: show the command, recommend a pinned version in the hint, and rely on C15 to catch a changed tool list; no enforcement in the slice |
 | C18 | Keep | Idle stop after 10 minutes |
-| C23 (new) | **Open** | Default of **Only AgEnD's MCP servers**: on for new agents, off for existing agents until an administrator switches it on |
-| C24 (new) | **Open** | Servers that depend on the agent's working directory (filesystem, git): stay in the CLI's own configuration for now, rather than starting one process per working directory |
-| C25 (new) | **Open** | Imported values (environment, headers, arguments, query): opaque by default, because AgEnD cannot tell which are secret; never shown or written to `fleet.yaml` until the administrator marks one Plain. An opaque argument or query value stops the import in the first slice |
+| C23 (new) | **Decided** (owner, 2026-12-08) | Default of **Only AgEnD connectors**: on for new agents, off for existing agents until an administrator switches it on |
+| C24 (new) | **Decided** (owner, 2026-12-08) | Servers that depend on the agent's working directory (filesystem, git): stay in the CLI's own configuration for now, rather than starting one process per working directory |
+| C25 (new) | **Decided** (owner, 2026-12-08) | Imported values (environment, headers, arguments, query): opaque by default, because AgEnD cannot tell which are secret; never shown or written to `fleet.yaml` until the administrator marks one Plain. An opaque argument or query value stops the import in the first slice |
 
 Not needed for the slice: C4–C6 (approvals), C9 (desktop apps), C10 (tool sets), C12 (computer use), C13 (decided),
 C19 and C20 (Windows), C21 (per-agent accounts), C22 (catalog versions).
