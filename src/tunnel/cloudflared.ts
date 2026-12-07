@@ -473,8 +473,12 @@ class CloudflaredHandle implements TunnelHandle {
       this.buffered = (this.buffered + String(chunk)).slice(-MAX_BUFFERED_OUTPUT);
       // #2906: a named connector that registered is up — a failed self-probe after it is this machine's network.
       if (this.opts.named && !this.registered && /\bRegistered tunnel connection\b/i.test(this.buffered)) this.registered = true;
-      // M-4214: the newest configuration Cloudflare gave the connector (its ingress rules only; nothing else is kept).
-      if (this.opts.named && this.buffered.includes("Updated to new configuration")) this.ingress = latestNamedIngress(this.buffered) ?? this.ingress;
+      // M-4214: the newest configuration Cloudflare gave the connector (its ingress rules only; nothing else is kept). An
+      // unreadable newest one is null (no proof); only a chunk with no whole configuration line leaves the last one.
+      if (this.opts.named && this.buffered.includes("Updated to new configuration")) {
+        const latest = latestNamedIngress(this.buffered);
+        if (latest !== undefined) this.ingress = latest;
+      }
       if (this.opts.named) return; // Kept private and bounded, used only for a closed failure classification.
       const base = extractTunnelUrl(this.buffered);
       if (!base) return;

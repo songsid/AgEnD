@@ -57,14 +57,15 @@ export function classifyNamedTunnelOutput(output: string, token: string): NamedT
  *   2026-12-07T04:00:00Z INF Updated to new configuration config="{\"ingress\":[…]}" version=3
  *
  * Only a whole line of exactly that shape counts (a quoted field of another line can't start one: ConsoleWriter escapes
- * its newlines), and the newest one wins. Anything else, or a config this can't read, is no evidence (null).
+ * its newlines), and the newest one wins: undefined when there is no such line, null when the newest one can't be read
+ * (Fable #4907: an unreadable newer config must replace an older one's proof, never leave it standing).
  */
 export interface NamedIngressRule { readonly hostname: string; readonly path: string; readonly service: string }
 const CONFIG_LINE = /^\S+ INF Updated to new configuration config=("(?:[^"\\\n]|\\.)*") version=\d+\r?$/gm;
-export function latestNamedIngress(output: string): readonly NamedIngressRule[] | null {
+export function latestNamedIngress(output: string): readonly NamedIngressRule[] | null | undefined {
   let quoted: string | undefined;
   for (const m of output.matchAll(CONFIG_LINE)) quoted = m[1];
-  if (quoted === undefined) return null;
+  if (quoted === undefined) return undefined;
   try {
     const config = JSON.parse(JSON.parse(quoted) as string) as { ingress?: unknown };
     if (!Array.isArray(config?.ingress) || config.ingress.length > 256) return null;

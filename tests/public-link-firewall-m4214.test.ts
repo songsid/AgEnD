@@ -27,12 +27,12 @@ const roots: string[] = [];
 afterEach(() => { vi.useRealTimers(); for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 /** One line as cloudflared's console logger prints it: the config string Go-quoted (ASCII: the same as JSON's quoting). */
-function configLine(ingress: Array<Record<string, string>>, version = 3): string {
+function configLine(ingress: Array<Record<string, string | undefined>>, version = 3): string {
   return `2026-12-07T04:00:00Z INF Updated to new configuration config=${JSON.stringify(JSON.stringify({ ingress, "warp-routing": { enabled: false } }))} version=${version}\n`;
 }
 const HERE = [{ hostname: HOST, service: `http://127.0.0.1:${PORT}` }, { service: "http_status:404" }];
 const REGISTERED = "2026-12-07T04:00:00Z INF Registered tunnel connection connIndex=0 event=0 ip=198.41.200.13 location=tpe01 protocol=http2\n";
-const rules = (ingress: Array<Record<string, string>>): NamedIngressRule[] => latestNamedIngress(configLine(ingress))!.slice();
+const rules = (ingress: Array<Record<string, string | undefined>>): NamedIngressRule[] => latestNamedIngress(configLine(ingress))!.slice();
 
 describe("the connector's configuration: read and matched (M-4214)", () => {
   it("reads the ingress rules of the newest whole configuration line", () => {
@@ -41,12 +41,15 @@ describe("the connector's configuration: read and matched (M-4214)", () => {
     // A line still being written (no end yet) is not read; the older whole one stands.
     expect(latestNamedIngress(configLine(HERE, 2) + configLine([{ hostname: HOST, service: "http://127.0.0.1:1" }], 3).slice(0, -12))?.[0]?.service).toBe(`http://127.0.0.1:${PORT}`);
   });
-  it("only a line of its own counts: the same words inside another line's field, or an unreadable config, are no evidence", () => {
+  it("only a line of its own counts: the same words inside another line's field are no line, an unreadable config is no proof", () => {
     const quotedInField = `2026-12-07T04:00:00Z ERR Request failed error=${JSON.stringify("x\n" + configLine(HERE).trim())}\n`;
-    expect(latestNamedIngress(quotedInField)).toBeNull();
+    expect(latestNamedIngress(quotedInField)).toBeUndefined();
     expect(latestNamedIngress(`2026-12-07T04:00:00Z INF Updated to new configuration config="{\\"ingress\\":\\x41}" version=3\n`)).toBeNull();
     expect(latestNamedIngress(`2026-12-07T04:00:00Z INF Updated to new configuration config="{\\"warp-routing\\":{}}" version=3\n`)).toBeNull();
-    expect(latestNamedIngress("")).toBeNull();
+    expect(latestNamedIngress("")).toBeUndefined();
+    // Fable #4907: a newer config that can't be read replaces the older one's proof (null), never leaves it standing.
+    const many = Array.from({ length: 300 }, (_, i) => ({ hostname: `h${i}.example.com`, service: "http_status:404" }));
+    expect(latestNamedIngress(configLine(HERE, 1) + configLine(many, 2))).toBeNull();
   });
   it("the first rule cloudflared would use must be exactly this hostname, no path, plain http to this machine's port", () => {
     expect(ingressRoutesTo(rules(HERE), HOST, String(PORT))).toBe(true);
@@ -75,15 +78,18 @@ class Child extends EventEmitter {
 const coded = (code: string) => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(code), { code }) });
 type Attempt = "reset" | "dns" | "hang" | "page" | 404 | 502 | "other-page";
 
-/** A named start whose connector says `log` once the first probe is made, and whose probes go as `attempts` (the last repeats). */
-async function start(log: string, attempts: Attempt[], opts: { fallback?: boolean } = {}) {
+/**
+ * A named start whose connector says `log` once the first probe is made (an array: one output chunk each, in order), and
+ * whose probes go as `attempts` (the last repeats).
+ */
+async function start(log: string | string[], attempts: Attempt[], opts: { fallback?: boolean } = {}) {
   vi.useFakeTimers();
   const dir = mkdtempSync(join(tmpdir(), "agend-4214-")); roots.push(dir);
   const binary = join(dir, "inert-cloudflared"); writeFileSync(binary, "#!/bin/sh\n", { mode: 0o755 });
   const child = new Child();
   let n = 0;
   const fetchPage = async (_url: string, signal: AbortSignal) => {
-    if (n === 0) child.say(log);
+    if (n === 0) for (const chunk of [log].flat()) child.say(chunk);
     const a = attempts[Math.min(n++, attempts.length - 1)]!;
     if (a === "reset") throw coded("ECONNRESET");
     if (a === "dns") throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(`getaddrinfo ENOTFOUND ${HOST}`), { code: "ENOTFOUND" }) });
@@ -145,6 +151,14 @@ describe("step ③ behind a firewall: the tunnel's own configuration proves the 
     expect((await start(configLine(HERE), ["reset"])).kind).toBe("named-connection-failed");
     // Its own output names a failure.
     expect((await start(PROOF + "2026-12-07T04:00:01Z ERR Unable to reach the origin service. The service may be down error=\"dial tcp 127.0.0.1:19282: connect: connection refused\"\n", ["reset"])).kind).toBe("named-origin-unreachable");
+  });
+  it("an unreadable newer configuration takes the older one's proof away (Fable #4907)", async () => {
+    const many = Array.from({ length: 300 }, (_, i) => ({ hostname: `h${i}.example.com`, service: "http_status:404" }));
+    // Each in its own output chunk, as cloudflared prints them: v1 is read first, then v2 must replace it.
+    expect((await start([REGISTERED, configLine(HERE, 1), configLine(many, 2)], ["reset"])).kind).toBe("named-self-unreachable");
+    expect((await start(REGISTERED + configLine(HERE, 1) + configLine(many, 2), ["reset"])).kind).toBe("named-self-unreachable");
+    // and a readable one after it brings the proof back
+    expect((await start([REGISTERED, configLine(many, 2), configLine(HERE, 3)], ["reset"])).checkedVia).toBe("tunnel-config");
   });
   it("only where it is asked for: without tunnelConfigFallback the same start fails as before", async () => {
     expect((await start(PROOF, ["reset"], { fallback: false })).kind).toBe("named-self-unreachable");
