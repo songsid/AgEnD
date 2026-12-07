@@ -245,6 +245,8 @@ try {
       check(`${tag}:notices-place`, p.key === "notices" ? drawn.notices.length >= 1 && drawn.notices.every((n: any) => !n.above) : drawn.notices.length === 0, drawn.notices);
       check(`${tag}:home-roster`, drawn.oldList.length === 0, drawn.oldList);
       check(`${tag}:one-gutter`, !drawn.gutter || (drawn.gutter.padLeft === 0 && (!phone || drawn.gutter.left === drawn.gutter.bodyPad)), drawn.gutter);
+      // M-4221: a Settings section on a phone has ← back to the section list where the ☰ is (the Fleet's Settings too): back first.
+      if (phone && await page.locator("a#sbOpen.sb-back").count()) { await page.click("#sbOpen"); await page.waitForSelector('.p-hub-settings[data-view="index"]', { timeout: 15000 }); }
       if (phone) { await page.click("#sbOpen"); await page.waitForTimeout(600); await page.screenshot({ path: shotPath(SMOKE, cn, `${p.key}-drawer`) }); }
       const sb = await page.evaluate(SIDEBAR) as any;
       if (sb.missing) { check(`${tag}:sidebar`, false, "no #sidebar"); continue; }
