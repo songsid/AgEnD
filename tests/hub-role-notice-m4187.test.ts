@@ -97,6 +97,22 @@ it.each(["en","zh-TW"] as const)("M-4202: the first administrator's review names
  const change=p.root.querySelector(".hub-role-root-review [data-role-review] .hub-role-change") as any;
  expect(text(change.querySelector("h3"))).toBe(w.button);expect(text(change.querySelector("[data-root-gets]"))).toBe(GETS[lang]);
 });
+// Prism (#4931): the defaults lift no explicit deny of the first administrator's, so the line names only what they really get.
+it.each(["en","zh-TW"] as const)("M-4202: an explicit deny of the first administrator's leaves that permission out of the line (%s)",async lang=>{
+ const {p}=await mount(lang,v=>{v.policy.denies=[{person:v.root,deny:["pair_fleet"]}];}),w=W[lang];
+ fire(button(notice(p),w.button),"click");await settle(15);
+ expect(text(p.root.querySelector("[data-root-gets]"))).toBe(lang==="en"?"You get: Chat with agents · Share agents":"你會取得：和 Agent 聊天 · 分享 Agent");
+});
+it("M-4202: with all three denied there is nothing to name, so no line",async()=>{
+ const {p}=await mount("en",v=>{v.policy.denies=[{person:v.root,deny:["ask_agents","publish_agents","pair_fleet"]}];});
+ fire(button(notice(p),W.en.button),"click");await settle(15);
+ expect(p.root.querySelector("[data-role-review]")).toBeTruthy();expect(p.root.querySelector("[data-root-gets]")).toBeNull();
+});
+it("M-4202: another person's deny changes nothing in the line",async()=>{
+ const {p}=await mount("en",v=>{v.policy.denies=[{person:alex,deny:["pair_fleet"]}];});
+ fire(button(notice(p),W.en.button),"click");await settle(15);
+ expect(text(p.root.querySelector("[data-root-gets]"))).toBe(GETS.en);
+});
 it("M-4202: 'up to 8' and 「最多 8 台」 in the review's line never part at a line end",()=>{
  const src=readFileSync("src/ui/hub-role-forms.js","utf8");expect(src).toContain("(up\u00a0to\u00a08)");expect(src).toContain("（最多\u00a08\u00a0台）");
 });
