@@ -189,6 +189,31 @@ describe("daemon: MCP death arms an idle-gated restart request", () => {
     vi.advanceTimersByTime(31 * 60_000);
     expect(requested).not.toHaveBeenCalled();
   });
+
+  it("S-352 F9: a stale timer that fires while frozen drops the request, so the next death after wake still arms", async () => {
+    vi.useFakeTimers();
+    const made = makeDaemon(); dir = made.dir;
+    const { daemon } = made;
+    daemon["instanceState"] = "working";
+    const requested = vi.fn();
+    daemon.on("mcp_restart_requested", requested);
+    liveness.mockReturnValue({ state: "dead", pid: 12345 } as any);
+    daemon["checkMcpServerAlive"]();
+    expect(daemon["mcpRestartPending"]).toBe(true);
+    daemon["runtimeMonitorsFrozen"] = true;   // frozen without passing through freezeRuntimeMonitors' clear
+    await vi.advanceTimersByTimeAsync(31 * 60_000);
+    expect(requested).not.toHaveBeenCalled();
+    expect(daemon["mcpRestartPending"]).toBe(false);
+    // A request armed while frozen is dropped the same way.
+    daemon["armMcpRestartWhenIdle"]();
+    expect(daemon["mcpRestartPending"]).toBe(false);
+    // After wake the backstop works again.
+    daemon["runtimeMonitorsFrozen"] = false;
+    daemon["armMcpRestartWhenIdle"]();
+    expect(daemon["mcpRestartPending"]).toBe(true);
+    await vi.advanceTimersByTimeAsync(30 * 60_000 + 2_500);
+    expect(requested).toHaveBeenCalledWith({ name: "mcp-test", trigger: "stale_timeout" });
+  });
 });
 
 // ── Fleet side: restart with a loop-proof cooldown ─────────────────────────

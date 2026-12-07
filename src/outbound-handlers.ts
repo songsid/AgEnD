@@ -14,6 +14,7 @@ import type { InstanceClient } from "./channel/ipc-bridge.js";
 import type { Logger } from "./logger.js";
 import type { RoutingEngine } from "./routing-engine.js";
 import type { InstanceLifecycle, LifecycleCreateArgs } from "./instance-lifecycle.js";
+import { WAKE_UNSUPERVISED_ERROR } from "./instance-lifecycle.js";
 import { isWindowsInstance, WINDOWS_CONFIG_REFUSED, WINDOWS_CREATE_REFUSED } from "./native-instance-registry.js";
 import type { EventLog } from "./event-log.js";
 import { deliveryContentDigest, deliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusSelector } from "./delivery-outbox.js";
@@ -1226,7 +1227,9 @@ const wakeInstance: Handler = async (ctx, rawArgs, respond) => {
     await (ctx.explicitWake ? ctx.explicitWake(v.data.name, 30_000, true) : ctx.lifecycle.wake(v.data.name));
     respond({ success: true, status: "waking" });
   } catch (err) {
-    respond(null, `Failed to wake '${v.data.name}': ${(err as Error).message}`);
+    const message = (err as Error).message;
+    // S-352 F8: the unsupervised refusal is a whole sentence (it also shows bare in Settings).
+    respond(null, message === WAKE_UNSUPERVISED_ERROR ? `Failed to wake '${v.data.name}'. ${message}` : `Failed to wake '${v.data.name}': ${message}`);
   }
 };
 
