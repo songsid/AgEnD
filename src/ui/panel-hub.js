@@ -85,6 +85,11 @@ register("hubAdminTabs", {
     signInTitle: "誰可以登入", signInBody: "目錄連線範圍內的組織帳號都可以登入。連接 Fleet 另外在下面設定。", signInEdit: "編輯 AD 連線" },
 });
 const hat = (key) => t(`hubAdminTabs.${key}`);
+// M-4200: while the Hub administrator has group permissions switched off, the rooms list is refused; the list says so quietly.
+register("hubRoomsPaused", {
+  en: { line: "Your Hub administrator has paused chats." },
+  "zh-TW": { line: "Hub 管理員已暫停聊天。" },
+});
 // These words travel with the renderer; retained dictionaries need no new exports.
 register("hubSharing", {
   en: { pause: "Pause sharing", resume: "Resume sharing", paused: "Sharing paused", title: "Pause and resume sharing",
@@ -219,6 +224,11 @@ export const POLL_MS = 10_000;
 /** #3226 B: the person's open rooms, as the conversation list shows them: { loaded, rooms, error }. */
 const roomsStore = createStore({ loaded: false, rooms: [], error: null });
 let roomsReading = null;
+// #4924 review: one sign-in's list read never writes the next one's list. A sign-in change bumps the scope, drops the read in
+// flight and resets the whole list (the store merges each set, so every field is named).
+let roomsScope = 0;
+const ROOMS_EMPTY = Object.freeze({ loaded: false, rooms: [], error: null, paused: false, denied: false, me: null, invitations: 0, hasRemovedChat: false });
+function retireRooms() { roomsScope++; roomsReading = null; roomsStore.set(ROOMS_EMPTY); }
 // The page's one view of the Hub session, shared by the panel and the sidebar's session row.
 let session;                                     // undefined: not read yet; null: signed out; else the session
 let unreadOff = null;                            // the list's unread.changed subscription, for the signed-in person
@@ -231,8 +241,8 @@ function setSession(next) {
   session = next;
   roomFavorites.configureHubFavorites?.(hubClient(), next);
   // #3226 B: the conversation list is this person's: cleared when no one is signed in, read again when someone is.
-  if (!next) roomsStore.set({ loaded: false, rooms: [], error: null });
-  else if (!was || was.login !== next.login) void refreshRooms();
+  if (!next || !was || was.login !== next.login) retireRooms();
+  if (next && (!was || was.login !== next.login)) void refreshRooms();
   // M-3260: each room's unread as the Hub counts it for this person (unread.changed { roomId, unread }), into the list at once
   // rather than at its next read: the open room's read clears its badge, a message in another room raises it.
   if (!next || !was || was.login !== next.login) {
@@ -628,12 +638,31 @@ export function refreshRooms() {
   const since = ++unreadTick;                     // M-4116: this read's start, a stamp like any other
   // M-3092: the rooms list (docs/design/hub-rooms-split.md seam 1). A Hub without rooms yet answers today's chats in the
   // same shape (kind "direct", `limited`, the old item under `legacy`: hub-client.js legacyRoom()).
-  return roomsReading ??= readRoomList(hubClient()).then((r) => {
+  if (roomsReading) return roomsReading;
+  // #4924 review: this read belongs to the sign-in and the client it started under; it writes nothing once either changed.
+  const scope = roomsScope, client = hubClient(), current = () => scope === roomsScope && client === hubClient();
+  const read = readRoomList(client).then(async (r) => {
+    if (!current()) return;
+    // roomsStore.set merges into the last state (app-store.js): each answer resets the flags that don't apply to it.
+    // M-4200: with group permissions switched off the Hub refuses the list: 503 "unavailable" on a Hub before M-4226, 403 "denied"
+    // after it. The welcome tells that apart: "suspended" is the administrator's choice, said quietly ("chats are paused").
+    const refused = !r.ok && (r.code === "denied" || r.code === "revoked"), groupsOn = groupPolicyOn(session, client);
+    const paused = (refused || (!r.ok && r.code === "unavailable")) && groupsOn && await chatsPaused(client);
+    if (!current()) return;
+    if (paused) { roomsStore.set({ loaded: true, rooms: [], error: null, paused: true, denied: false, me: null, invitations: 0, hasRemovedChat: false }); return; }
     // With group permissions on, a person whose groups don't include chatting is refused the list: that is their access, shown
     // by the welcome, not a failure (Cairn #3372) — the list stays empty and quiet. Every chat action still asks the server.
-    if (!r.ok && (r.code === "denied" || r.code === "revoked") && groupPolicyOn(session, hubClient())) roomsStore.set({ loaded: true, rooms: [], error: null, denied: true });
-    else roomsStore.set(r.ok ? { loaded: true, rooms: keepNewer(r.rooms || [], since), hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null } : { ...roomsStore.get(), loaded: true, error: errText(r) });
-  }, () => roomsStore.set({ ...roomsStore.get(), loaded: true, error: hw("errFailed") })).finally(() => { roomsReading = null; });
+    // A real outage ("unavailable" with any other mode, or a welcome that can't be read) stays an error.
+    if (refused && groupsOn) { roomsStore.set({ loaded: true, rooms: [], error: null, denied: true, paused: false }); return; }
+    roomsStore.set(r.ok ? { loaded: true, rooms: keepNewer(r.rooms || [], since), hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null, denied: false, paused: false } : { ...roomsStore.get(), loaded: true, error: errText(r), paused: false });
+  }, () => { if (current()) roomsStore.set({ ...roomsStore.get(), loaded: true, error: hw("errFailed"), paused: false }); })
+    .finally(() => { if (roomsReading === read) roomsReading = null; });
+  roomsReading = read;
+  return read;
+}
+/** M-4200: the Hub administrator has switched group permissions off (the welcome's mode). Any failure reads as "no". */
+async function chatsPaused(client) {
+  try { const w = await client.welcome(); return w?.ok === true && w.mode === "suspended"; } catch { return false; }
 }
 async function refreshRoomsAfterWrite() {
   if (roomsReading) await roomsReading;
@@ -791,7 +820,8 @@ export function HubNav({ onPick } = {}) {
     <div class="hub-sec">${hc("chats")}</div>
     ${rs.error ? html`<${ErrorState} message=${rs.error} onRetry=${refreshRooms} />` : null}
     ${!rs.loaded ? html`<${Skeleton} variant="rows" lines=${4} />` : null}
-    ${rs.loaded && !rs.error && !rs.denied && !listedRooms.length ? html`<p class="note hub-list-empty">${hc("noChats")}</p>` : null}
+    ${rs.paused ? html`<p class="note hub-list-empty" role="status">${t("hubRoomsPaused.line")}</p>` : null}
+    ${rs.loaded && !rs.error && !rs.denied && !rs.paused && !listedRooms.length ? html`<p class="note hub-list-empty">${hc("noChats")}</p>` : null}
     ${listedRooms.length && !shown.length ? html`<p class="note hub-list-empty">${hc("noMatch")}</p>` : null}
     <div class="view-roster inst-nav hub-side-rooms"><${HubRoomRows} onRemoveChat=${removeChat} onMarkRead=${markRoomsRead} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${pick} star=${star} /></div>
   </div>`;
@@ -879,7 +909,8 @@ function HubRoomList({ rs, q, setQ, filtering, setFiltering, filterRef, onPick, 
         onInput=${(e) => setQ(e.target.value)} onKeyDown=${(e) => { if (e.key === "Escape") { setQ(""); setFiltering(false); } }} /></label>` : null}
       ${rs.error ? html`<${ErrorState} message=${rs.error} onRetry=${refreshRooms} />` : null}
       ${!rs.loaded ? html`<${Skeleton} variant="rows" lines=${4} />` : null}
-      ${rs.loaded && !rs.error && !rs.denied && !listedRooms.length && !quietEmpty ? html`<p class="side-empty muted">${hc("noChats")}</p>` : null}
+      ${rs.paused && !quietEmpty ? html`<p class="side-empty muted" role="status">${t("hubRoomsPaused.line")}</p>` : null}
+      ${rs.loaded && !rs.error && !rs.denied && !rs.paused && !listedRooms.length && !quietEmpty ? html`<p class="side-empty muted">${hc("noChats")}</p>` : null}
       ${listedRooms.length && !shown.length ? html`<p class="side-empty muted">${hc("noMatch")}</p>` : null}
       <${HubRoomRows} onRemoveChat=${removeChat} onMarkRead=${markRoomsRead} rooms=${rs.rooms} q=${q} current=${current} href=${(r) => roomPath(r.id)} onGo=${(e, r) => go(e, roomPath(r.id))} star=${star} />
     </div>
@@ -1106,7 +1137,7 @@ function ChatLauncher() {
     ? html`<div class="hub-launch-actions">${roomActions}</div>` : null;
   const children = html`${list}${emptyState}`;
   return html`<div class="hub-launch">${groupPolicyOn(s, hubClient())
-    ? html`<${LazyGroups} pick=${(m) => m.ChatLauncherFrame || (({ children }) => children)} props=${{ admin: s.admin === true, features: s.features, children, rows: list, emptyState, roomActions: removedEmpty ? emptyState : standaloneRoomActions, pollMs: ROOMS_MS }} />` : children}</div>`;
+    ? html`<${LazyGroups} pick=${(m) => m.ChatLauncherFrame || (({ children }) => children)} props=${{ admin: s.admin === true, features: s.features, children, rows: list, emptyState, roomActions: removedEmpty ? emptyState : standaloneRoomActions, pollMs: ROOMS_MS, pausedLine: t("hubRoomsPaused.line") }} />` : children}</div>`;
 }
 
 const RAIL_KEY = "agend_hub_context";
@@ -2132,4 +2163,4 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
 }
 
 /** Tests only: forget the page's session view. */
-export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); roomsStore.set({ loaded: false, rooms: [], error: null }); roomsReading = null; unreadAt.clear(); seenAt.clear(); }
+export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); }
