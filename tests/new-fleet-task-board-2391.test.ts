@@ -43,7 +43,7 @@ describe("a new fleet.yaml leaves the task board on", () => {
     const discord = { type: "discord", token: "d", tokenEnvName: "DC", botUsername: "c", groupId: "200", userId: "123456789012345678" };
     for (const platforms of [[telegram], [telegram, discord]]) {
       const written = yaml.load(yaml.dump(newQuickstartFleet(platforms as never, [], "codex"))) as Record<string, any>;
-      expect([written.defaults, board(written)]).toEqual([{ backend: "codex", auto_pause_after: 120 }, "allowed"]);
+      expect([written.defaults, board(written)]).toEqual([{ backend: "codex", auto_pause_after: 120, only_agend_connectors: true }, "allowed"]);
       expect([loginNoticeMode(written.web), written.web?.notice_delivery, written.defaults.tips ?? true]).toEqual([true, undefined, true]);   // no DM opt-in (hmsg-3b8ac2af)
     }
   });

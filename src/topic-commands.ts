@@ -17,7 +17,7 @@ const execAsync = promisify(exec);
 import type { FleetContext } from "./fleet-context.js";
 import type { ChannelAdapter, InboundMessage, SendOpts } from "./channel/types.js";
 import { ReplyTargetGoneError, StrictReplyRefusedError } from "./channel/message-edit-errors.js";
-import { DEFAULT_INSTANCE_CONFIG, newInstanceKiroUi } from "./config.js";
+import { DEFAULT_INSTANCE_CONFIG, newInstanceKiroUi, NEW_INSTANCE_CONNECTORS_ONLY } from "./config.js";
 import { discordGeneralChannelId } from "./discord-general.js";
 import { formatCents } from "./cost-guard.js";
 import { truncateDisplay, MODEL_DISPLAY_WIDTH_MAX } from "./ls-rows.js";
@@ -1906,6 +1906,7 @@ export class TopicCommands {
     };
     const newKiroUi = newInstanceKiroUi(undefined, this.ctx.fleetConfig.defaults);   // #2598
     if (newKiroUi) this.ctx.fleetConfig.instances[instanceName].kiro_ui = newKiroUi;
+    Object.assign(this.ctx.fleetConfig.instances[instanceName], NEW_INSTANCE_CONNECTORS_ONLY);   // S-341, C23
 
     this.ctx.saveFleetConfig();
     this.ctx.routingTable.set(String(topicId), { kind: "instance", name: instanceName });

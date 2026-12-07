@@ -104,8 +104,16 @@ export function autoGeneralInstanceConfig(
     general_topic: true,
     channel_id: channelId,
     ...(kiroUi ? { kiro_ui: kiroUi } : {}),
+    ...NEW_INSTANCE_CONNECTORS_ONLY,
   } as InstanceConfig;
 }
+
+/**
+ * S-341, C23 (docs/design/agend-connector.md §11): "Only AgEnD connectors" is written on for an agent created from
+ * S-341 on. Only creation paths use this; an existing entry without the key stays off until an administrator switches
+ * it on, so nothing disappears under a running agent.
+ */
+export const NEW_INSTANCE_CONNECTORS_ONLY: Pick<InstanceConfig, "only_agend_connectors"> = Object.freeze({ only_agend_connectors: true });
 
 export const DEFAULT_INSTANCE_CONFIG: Omit<InstanceConfig, "working_directory"> = {
   auto_pause_after: 0, // minutes; 0 = disabled (opt-in)

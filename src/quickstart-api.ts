@@ -527,10 +527,11 @@ export function webOnlyConflict(cfg: FleetConfig | null): string | null {
 }
 
 /** #2598: a wizard's NEW kiro agent is written with the TUI engine; an existing entry keeps whatever it has. */
-function newAgentKiroUi(existing: unknown, backend: string | undefined, cfg: FleetConfig): { kiro_ui?: "tui" } {
+function newAgentKiroUi(existing: unknown, backend: string | undefined, cfg: FleetConfig): { kiro_ui?: "tui"; only_agend_connectors?: true } {
   if (existing) return {};
   const ui = newInstanceKiroUi(backend, cfg.defaults);
-  return ui ? { kiro_ui: ui } : {};
+  // S-341, C23: a NEW agent also gets "Only AgEnD connectors" on.
+  return { ...(ui ? { kiro_ui: ui } : {}), only_agend_connectors: true };
 }
 
 /** #2233: the web-only draft — the new agent, bound to no connection; channels untouched (none). */

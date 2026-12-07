@@ -1,4 +1,7 @@
 import { EFFORT_CAPABILITIES } from "./effort-metadata.js";
+import { promisify } from "node:util";
+import { execFile } from "../child-process.js";
+import { CONNECTORS_ONLY_LIST_TIMEOUT_MS, connectorsOnlyStatus, museListedServers, type ConnectorsOnlyStatus } from "../agend-connectors-only.js";
 import { join, resolve } from "node:path";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync, chmodSync, lstatSync, readlinkSync, symlinkSync, renameSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
@@ -892,6 +895,33 @@ export class MuseBackend implements CliBackend {
     }
   }
 
+  /** S-341: the person's servers writeConfig left out of this launch's settings. */
+  private connectorsOnlyLeftOut: string[] = [];
+  /**
+   * S-341 "Only AgEnD connectors": writeConfig keeps the person's own servers out of this instance's settings; Muse
+   * also loads a trusted project's `.mcp.json` and plugin servers, so ask Muse itself, with this launch's settings and
+   * folder, what it would load (`muse mcp list --json`). Anything else that is on is named ("partly"): AgEnD has no way
+   * to switch those off for one launch yet. A list that cannot be read is "not verified", never a failed launch.
+   */
+  async checkOnlyAgendConnectors(config: CliBackendConfig, cwd: string): Promise<ConnectorsOnlyStatus> {
+    // AgEnD's servers under the keys writeConfig gives them in Muse's settings.
+    const ours = new Set(Object.keys(config.mcpServers).map(name => this.mcpKey(name, config.instanceName)));
+    let listed: ReturnType<typeof museListedServers> = null;
+    try {
+      const { stdout } = await promisify(execFile)(this.binaryPath, ["mcp", "list", "--json"], {
+        cwd, env: { ...process.env, XDG_CONFIG_HOME: this.isolatedXdgConfigHome(), MUSE_UPDATE_INTERVAL_SECONDS: "31536000" },
+        timeout: CONNECTORS_ONLY_LIST_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024,
+      });
+      listed = museListedServers(String(stdout));
+    } catch { listed = null; }
+    if (!listed) return connectorsOnlyStatus("muse", "not-verified", { detail: "AgEnD could not read Muse's server list at this launch.", leftOut: this.connectorsOnlyLeftOut });
+    const still = listed.enabled.filter(entry => !ours.has(entry.name));
+    return still.length
+      ? connectorsOnlyStatus("muse", "partly", { stillLoads: still.map(entry => entry.name), leftOut: this.connectorsOnlyLeftOut,
+        detail: `from ${[...new Set(still.map(entry => entry.source === "project" ? "this folder's .mcp.json" : entry.source))].join(", ")}` })
+      : connectorsOnlyStatus("muse", "active", { leftOut: this.connectorsOnlyLeftOut });
+  }
+
   writeConfig(config: CliBackendConfig): void {
     this.workingDirectory = config.workingDirectory;
 
@@ -908,6 +938,12 @@ export class MuseBackend implements CliBackend {
     const servers = { ...((root.mcpServers ?? {}) as Record<string, unknown>) };
     for (const key of Object.keys(servers)) {
       if (key === "agend" || key.startsWith("agend-")) delete servers[key];
+    }
+    // S-341 "Only AgEnD connectors": none of the person's own servers in this instance's settings.
+    this.connectorsOnlyLeftOut = [];
+    if (config.onlyAgendConnectors) {
+      this.connectorsOnlyLeftOut = Object.keys(servers);
+      for (const key of Object.keys(servers)) delete servers[key];
     }
 
     for (const [name, entry] of Object.entries(config.mcpServers)) {

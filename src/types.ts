@@ -192,6 +192,13 @@ export interface InstanceConfig {
    */
   mcp_servers?: string[];
   /**
+   * S-341 "Only AgEnD connectors" (docs/design/agend-connector.md §4.1, C23): the agent's CLI loads AgEnD's connector
+   * and none of its own MCP servers, where its backend can do so and AgEnD has checked it at launch. All or nothing: a
+   * working-directory server kept in the CLI (C24) is left out too. Written true for agents created from S-341 on;
+   * unset (an existing agent) is off. Read at launch (an agent restart).
+   */
+  only_agend_connectors?: boolean;
+  /**
    * S-339, C7 (docs/design/agend-connector.md §11): whether this agent may use its MCP servers while it answers a Hub
    * question for someone it is shared with. Unset or false: off (the administrator's token is not usable by a Hub asker).
    */
