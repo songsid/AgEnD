@@ -75,12 +75,8 @@ export function assertHubLinkCapabilities(list: readonly string[]): void {
 interface Connection { link: HubSocket<HubMemberFrame, HubServerFrame>; context: HubLinkContext; ready: boolean; hello: boolean; timer: NodeJS.Timeout;
   introOffered?: boolean;
   briefOffered?:boolean;
-  catalogOffered?: boolean;
   picturesOffered?: boolean;
   charactersOffered?: boolean;
-  requestsOffered?: boolean;
-  /** M-3543: agent-catalog-lapse-v1 offered to this member (its catalog rows may say `lapsed`). */
-  lapseOffered?: boolean;
   /** M-4183: owner-manage-v1 offered to this member; its first owner.request is the opt-in. */
   ownerOffered?: boolean;
   /** owner.request calls still running (they run beside the link's ordered frames, at most OWNER_IN_FLIGHT). */
@@ -233,11 +229,8 @@ export class HubServer {
       if(features.has(HUB_ROOM_POST_CAPABILITY)&&offered.includes(HUB_ROOM_MEMBERS_CAPABILITY))features.add(HUB_ROOM_MEMBERS_CAPABILITY);
       connection.briefOffered=features.has("welcome-caps-v1")&&offered.includes(HUB_ROOM_BRIEF_CAPABILITY);
       connection.introOffered = features.has("welcome-caps-v1") && offered.includes(HUB_AGENT_INTRO_CAPABILITY);
-      connection.catalogOffered = features.has("welcome-caps-v1") && offered.includes(HUB_AGENT_CATALOG_CAPABILITY);
       connection.picturesOffered = features.has("welcome-caps-v1") && offered.includes(HUB_AGENT_PICTURES_CAPABILITY);
       connection.charactersOffered = connection.picturesOffered && offered.includes(HUB_AGENT_CHARACTERS_CAPABILITY);
-      connection.requestsOffered = connection.catalogOffered && offered.includes(HUB_EXPOSURE_REQUEST_CAPABILITY);
-      connection.lapseOffered = connection.requestsOffered && offered.includes(HUB_AGENT_CATALOG_LAPSE_CAPABILITY);
       connection.ownerOffered = features.has("welcome-caps-v1") && offered.includes(HUB_OWNER_MANAGE_CAPABILITY) && !!this.options.owner;
       if (features.has("welcome-caps-v1") && offered.includes(HUB_FLEET_INFO_CAPABILITY)) features.add(HUB_FLEET_INFO_CAPABILITY);
       if (features.has("welcome-caps-v1") && features.has(HUB_ROOM_ASK_CAPABILITY) && offered.includes(HUB_ROOM_CONTEXT_CAPABILITY)) features.add(HUB_ROOM_CONTEXT_CAPABILITY);
@@ -264,20 +257,8 @@ export class HubServer {
       if (connection.charactersOffered) (context.features as Set<string>).add(HUB_AGENT_CHARACTERS_CAPABILITY);
     }
     if (frame.type === "agent.picture" && !context.features.has(HUB_AGENT_PICTURES_CAPABILITY)) throw new HubProtocolError("incompatible");
-    if (frame.type === "agent.catalog") {
-      if (!connection.catalogOffered) throw new HubProtocolError("incompatible");
-      // A report is the member's explicit opt-in. Never send a refresh to a peer that merely accepted a welcome.
-      (context.features as Set<string>).add(HUB_AGENT_CATALOG_CAPABILITY);
-      if (frame.payload.requests) {
-        if (!connection.requestsOffered) throw new HubProtocolError("incompatible");
-        (context.features as Set<string>).add(HUB_EXPOSURE_REQUEST_CAPABILITY);
-      } else (context.features as Set<string>).delete(HUB_EXPOSURE_REQUEST_CAPABILITY);
-      // M-3543: a lapsed row only from a member this Hub offered the lapse to; that report is its opt-in.
-      if (frame.payload.agents.some(row => row.exposure?.lapsed)) {
-        if (!connection.lapseOffered || !frame.payload.requests) throw new HubProtocolError("incompatible");
-        (context.features as Set<string>).add(HUB_AGENT_CATALOG_LAPSE_CAPABILITY);
-      }
-    }
+    // S-345: agent-catalog-v1 is never offered, so a catalog report is always refused.
+    if (frame.type === "agent.catalog") throw new HubProtocolError("incompatible");
     if(frame.type==="room.answer"&&frame.payload.notAnswered&&!context.features.has(HUB_ROOM_ANSWER_STATUS_CAPABILITY))throw new HubProtocolError("incompatible");
     if(frame.type==="room.history"&&!context.features.has(HUB_ROOM_HISTORY_CAPABILITY))throw new HubProtocolError("incompatible");
     if(frame.type==="room.members"&&frame.payload.v2&&!context.features.has(HUB_ROOM_MEMBERS_CAPABILITY))throw new HubProtocolError("incompatible");

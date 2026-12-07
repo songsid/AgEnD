@@ -1,4 +1,4 @@
-/** Owned HTTP/SQLite only: a catalog lapse is a refusal, never new consent. */
+/** Owned HTTP/SQLite only: no Fleet catalog can cancel a question any more (S-345); a member's lapse check is never new consent. */
 import { afterEach, expect, it } from "vitest";
 import Database from "better-sqlite3";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -42,57 +42,18 @@ async function world() {
   const ask = async (room: string) => r.call(a, "POST", `/hub/v1/rooms/${room}/messages`, { text: "What is next?", mentions: room === groupId ? [exposureId] : [], idempotencyKey: randomUUID() });
   return { r, o, a, groupId, directId, catalog, ask, snapshot, exposureId, link, grant };
 }
-it("a known lapse tells the group asker now, rather than leaving a working placeholder", async () => {
-  const w = await world(); await w.catalog(true);
-  const question = await w.ask(w.groupId); expect(question.status).toBe(200);
-  const messages = (await w.r.call(w.a, "GET", `/hub/v1/rooms/${w.groupId}/messages`)).json.messages;
-  expect(messages.find((m: any) => m.answerTo === question.json.id)).toMatchObject({ stage: "not-answered", reasonCode: "share-needs-reshare" });
-  expect(w.r.sent.filter(s => s.frame.type === "room.ask")).toHaveLength(0);
-});
-it("a known lapse gives the direct asker a terminal receipt without sending the question", async () => {
-  const w = await world(); await w.catalog(true);
-  const question = await w.ask(w.directId); expect(question.status).toBe(200);
-  expect(question.json.receipt).toMatchObject({ stage: "cancelled", reasonCode: "share-needs-reshare" });
-  const messages = (await w.r.call(w.a, "GET", `/hub/v1/rooms/${w.directId}/messages`)).json.messages;
-  expect(messages.find((m: any) => m.id === question.json.id)).toMatchObject({ text: "What is next?", stage: "not-answered", reasonCode: "share-needs-reshare" });
-  expect(w.r.sent.filter(s => s.frame.type === "question")).toHaveLength(0);
-});
-it("a lapse report settles an existing group ask and direct question, and a later catalog cannot reopen them", async () => {
-  const w = await world(); await w.catalog(false);
+it("refuses a catalog that claims a lapse as incompatible, so it cancels no question", async () => {
+  const w = await world();
+  await expect(w.catalog(true)).rejects.toMatchObject({ code: "incompatible" });
+  await expect(w.catalog(false, 2)).rejects.toMatchObject({ code: "incompatible" });
   const group = await w.ask(w.groupId), direct = await w.ask(w.directId);
-  expect(group.status).toBe(200); expect(direct.status).toBe(200);
-  await w.catalog(true);
-  const page = (await w.r.call(w.a, "GET", `/hub/v1/rooms/${w.groupId}/messages`)).json.messages;
-  expect(page.find((m: any) => m.answerTo === group.json.id)).toMatchObject({ stage: "not-answered", reasonCode: "share-needs-reshare" });
-  expect(w.r.db.prepare("SELECT stage,reason_code FROM hub_messages WHERE id=?").get(direct.json.id)).toEqual({ stage: "cancelled", reason_code: "share-needs-reshare" });
-  await w.catalog(false);
-  expect(w.r.db.prepare("SELECT stage,reason_code FROM hub_messages WHERE id=?").get(direct.json.id)).toEqual({ stage: "cancelled", reason_code: "share-needs-reshare" });
+  expect(group.status).toBe(200);
+  expect(direct.json.receipt).toMatchObject({ stage: "queued" });
+  expect(direct.json.receipt.reasonCode).toBeUndefined();
+  expect(w.r.sent.filter(s => s.frame.type === "room.ask")).toHaveLength(1);
 });
-it("an unchanged share still works, and explicit Share again restores new questions while old ones remain terminal", async () => {
-  const w = await world(); await w.catalog(false);
-  const working = await w.ask(w.groupId);
-  expect((await w.r.call(w.a, "GET", `/hub/v1/rooms/${w.groupId}/messages`)).json.messages.find((m: any) => m.answerTo === working.json.id)?.reasonCode).toBeUndefined();
-  await w.catalog(true);
-  const refused = await w.ask(w.directId); expect(refused.json.receipt.reasonCode).toBe("share-needs-reshare");
-  // The real snapshot path consumes the lapse and carries existing grants only on an explicit next-revision republish.
-  await w.snapshot(2); await w.catalog(false, 2);
-  const before = w.r.sent.filter(s => s.frame.type === "room.ask").length;
-  expect((await w.ask(w.groupId)).status).toBe(200);
-  expect(w.r.db.prepare("SELECT state FROM hub_room_deliveries ORDER BY rowid DESC LIMIT 1").get()).toMatchObject({ state: "sent" });
-  expect(w.r.sent.filter(s => s.frame.type === "room.ask")).toHaveLength(before + 1);
-  expect((await w.ask(w.directId)).json.receipt.stage).toBe("queued");
-  expect(w.r.db.prepare("SELECT stage FROM hub_messages WHERE id=?").get(refused.json.id)).toEqual({ stage: "cancelled" });
-});
-it.each(["generation", "owner", "exposure-revision"] as const)("a stale %s catalog cannot claim the current share lapsed", async mismatch => {
-  const w = await world(); await w.catalog(true, mismatch === "exposure-revision" ? 2 : 1);
-  if (mismatch === "generation") w.r.db.prepare("UPDATE hub_agent_catalogs SET generation=2").run();
-  if (mismatch === "owner") w.r.db.prepare("UPDATE hub_agent_catalogs SET owner=?").run(personKeyString({ realm: "corp", objectId: randomUUID() }));
-  const question = await w.ask(w.directId); expect(question.status).toBe(200);
-  expect(question.json.receipt.stage).toBe("queued");
-});
-
-it("backend switch: real incarnation rotation exposes the owner notice, room-tool cause and asker refusal; consent never follows", async () => {
-  const w = await world(), home = mkdtempSync(join(tmpdir(), "agend-share-lapse-")), fm = new FleetManager(home);
+it("backend switch: real incarnation rotation exposes the owner notice and room-tool cause; consent never follows", async () => {
+  const home = mkdtempSync(join(tmpdir(), "agend-share-lapse-")), fm = new FleetManager(home);
   const db = new Database(":memory:");
   try {
     const manager = fm as any;
@@ -113,18 +74,7 @@ it("backend switch: real incarnation rotation exposes the owner notice, room-too
       await tools.post(caller, { room: "Planning", text: "Hello", operationId: randomUUID() })]) {
       expect(result).toMatchObject({ ok: false, code: "share_needs_reshare", message: expect.stringContaining("backend") });
     }
-    await w.catalog(lapsed()); expect((await w.ask(w.directId)).json.receipt.reasonCode).toBe("share-needs-reshare");
     manager.fleetConfig.instances.notes.backend = "claude-code"; manager.observeHubAgentIncarnations();
     expect(lapsed()).toBe(true); // A→B→A is a third incarnation; an old consent never revives.
   } finally { db.close(); fm.stormWindow.shutdown(); rmSync(home, { recursive: true, force: true }); }
-});
-it("a late member receipt cannot reopen a question cancelled for lapsed consent", async () => {
-  const w = await world();
-  const question = await w.ask(w.directId); expect(question.status).toBe(200);
-  await w.catalog(true);
-  const at = Date.now();
-  const receipt = { messageId: question.json.id, contentDigest: question.json.receipt.contentDigest, stage: "delivered", sequence: 1, at };
-  expect(await w.r.http.receive(w.r.frame("receipt", receipt, w.link) as never, w.link)).toMatchObject({ type: "receipt" });
-  const row = w.r.db.prepare("SELECT stage,reason_code FROM hub_messages WHERE id=?").get(question.json.id);
-  expect(row).toEqual({ stage: "cancelled", reason_code: "share-needs-reshare" });
 });

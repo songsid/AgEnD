@@ -21,8 +21,8 @@ import { HUB_NO_REPLY_RECEIPT_CAPABILITY } from "../src/hub/receipt-reason.js";
 const rigs: Awaited<ReturnType<typeof hubRig>>[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const r of rigs.splice(0)) await r.close(); });
 
-const hubFull = hubLinkCapabilities({ roomAskerIdentityV1: true, memberConnected: () => {}, memberReady: () => {}, agentIntroV1: true, agentCatalogV1: true,
-  agentPicturesV1: true, agentCharactersV1: true, exposureRequestsV1: true,
+const hubFull = hubLinkCapabilities({ roomAskerIdentityV1: true, memberConnected: () => {}, memberReady: () => {}, agentIntroV1: true,
+  agentPicturesV1: true, agentCharactersV1: true,
   features: ["fleet-update-v1", "room-ask-v1", "room-post-v1", "personal-agents-v1", HUB_DIRECT_POST_CAPABILITY, HUB_ROOM_CONTEXT_CAPABILITY, HUB_ROOM_BRIEF_CAPABILITY,
     HUB_ROOM_MEMBERS_CAPABILITY, HUB_ROOM_HISTORY_CAPABILITY, HUB_ROOM_ANSWER_STATUS_CAPABILITY, HUB_ROOM_REACT_ACK_CAPABILITY] });
 const memberFull = memberLinkCapabilities({ updates: true, askerIdentity: true, roomAsk: true, roomPost: true });

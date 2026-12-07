@@ -82,6 +82,24 @@ describe("the Install button", () => {
     expect(post()).toEqual([{ method: "POST", url: "/ui/host-install", body: { backend: "grok" } }]);
     expect(JSON.stringify(post())).not.toContain("curl");
   });
+  it("S-353 (S-344 F9): a status read begun before Install, answering after it, doesn't take the started run away", async () => {
+    postAnswer = () => ({ body: { install: RUN() } });
+    let release: (v: unknown) => void = () => {}; let holding = true;
+    (globalThis as any).fetch = (url: string, init: any = {}) => {
+      if (holding && String(url) === "/ui/host-install" && !init.method) { holding = false; reqs.push({ method: "GET", url: String(url), body: null });
+        return new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => ({ install: null }) }); }); }
+      return fetchFake(url, init);
+    };
+    try {
+      await mount();
+      expect(holding).toBe(false);                                   // the page's own read is on its way
+      fire(installBtn("grok"), "click"); await settle(8);
+      expect(HI.hostInstallStore.get().run?.phase).toBe("running");
+      release(undefined); await settle(8);                            // the older read lands: no run, as it was when it began
+      expect(HI.hostInstallStore.get().run?.phase).toBe("running");
+      expect(text(card("grok"))).toContain("Installing");
+    } finally { (globalThis as any).fetch = fetchFake; }
+  });
   it("while it runs: the row says Installing…, the output's last lines and Cancel show, and every Install and Sign in waits", async () => {
     run = RUN({ lines: ["Downloading grok 0.4.2", "unpacking"] });
     await mount();

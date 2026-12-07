@@ -1292,6 +1292,22 @@ describe("Tasks is dressed as Settings is (one product)", () => {
     expect(text(q(".tb-title .s-scope"))).toBe("Archived");
     (PROJECT as any).archived = false;
   });
+  it("S-353 (S-344 F12): clearing the search box retires a search on its way, so its answer doesn't reopen the list", async () => {
+    let release: (v: unknown) => void = () => {}; const held = new Promise((r) => { release = r; });
+    const base = handler; handler = (path, method, body) => (path.startsWith("/ui/tasks/search") ? held : base(path, method, body));
+    await p.unmount();                                          // Home, where the card search is (a project's box filters)
+    (globalThis as any).localStorage.removeItem("agend_tasks_project");
+    (globalThis as any).history.replaceState(null, "", "/ui/fleet");
+    await p.mount(h(fleet.FleetPanel, { route: { panel: "fleet", tab: "tasks" }, navKey: `fleet:tasks|s353-${++mounts}|en` }));
+    await settle(8);
+    const box = q(".tb-home .tb-search input") as any;
+    box.value = "abc"; fire(box, "input"); await settle(2);
+    await new Promise((r) => setTimeout(r, 260));             // past the 200 ms pause: the search is on its way
+    expect(calls.some((c) => c.path.startsWith("/ui/tasks/search"))).toBe(true);
+    box.value = ""; fire(box, "input"); await settle(4);
+    release({ results: [{ card: CARDS[0], match: "title" }] }); await settle(8);
+    expect(q(".tb-search-results")).toBeNull();
+  });
   it("Home has the same head: the title, then the search, Instances and New project", async () => {
     await p.unmount();
     (globalThis as any).localStorage.removeItem("agend_tasks_project");

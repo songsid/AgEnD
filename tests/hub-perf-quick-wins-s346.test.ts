@@ -140,6 +140,15 @@ describe("F7: the request fence", () => {
     expect(() => core.atomic(() => 1)).toThrow("unavailable");
     atomic.mockRestore();
   });
+  it("a fenced process refuses before it opens a transaction (no write lock taken)", async () => {
+    const w = await world(1); let alive = true;
+    const core = new HubCore(w.r.httpDeps, w.r.sql, () => alive), atomic = vi.spyOn(w.r.httpDeps.uow, "atomic");
+    expect(core.atomic(() => 1)).toBe(1); expect(atomic).toHaveBeenCalledTimes(1);
+    alive = false; atomic.mockClear();
+    expect(() => core.atomic(() => 1)).toThrow("unavailable");
+    expect(atomic).not.toHaveBeenCalled();
+    atomic.mockRestore();
+  });
 });
 
 describe("F15: /ui/js", () => {

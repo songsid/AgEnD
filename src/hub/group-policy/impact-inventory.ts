@@ -1,4 +1,5 @@
 /** Server-local confirmation inventory. Directory identities never come from display labels or a browser list. */
+import { exposureSharedSql } from "../exposure-state.js";
 import type Database from "better-sqlite3";
 import { createHash } from "node:crypto";
 import type { HubTransportStore } from "../store.js";
@@ -45,7 +46,7 @@ export function createHubGroupImpactInventory(options: {
         lifecycle: row ? { source: row.source, state: row.state, revision: row.revision } : null });
     };
     for (const fleet of transport.read().fleets) if (fleet.status === "active" && fleet.credentialHash) addResource({ kind: "fleet", id: fleet.id, revision: fleet.generation });
-    for (const row of db.prepare("SELECT id,revision FROM hub_exposures WHERE state='published' ORDER BY id").all() as { id: string; revision: number }[]) addResource({ kind: "exposure", ...row });
+    for (const row of db.prepare(`SELECT id,revision FROM hub_exposures WHERE ${exposureSharedSql()} ORDER BY id`).all() as { id: string; revision: number }[]) addResource({ kind: "exposure", ...row });
     for (const row of db.prepare("SELECT body,source FROM hub_group_resources ORDER BY resource_key").all() as { body: string; source: string }[]) {
       const { resource } = parseStoredHubGroupResource(parseStrictJson(row.body), row.source);
       if (resource.kind === "asker") addResource(resource);

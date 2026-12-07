@@ -154,6 +154,9 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home(".env", "post-commit", "quickstart settings"),
   home("classicBot.yaml", "post-commit", "ClassicBot"),
   home("credential-vault", "post-commit", "credential vault"),
+  // S-338: in the snapshot like .env and credential-vault, so a rollback restores the secrets and recorded tool lists
+  // together with the fleet.yaml mcp_servers they belong to.
+  home("connectors", "post-commit", "AgEnD connectors: the gateway secret file and recorded tool lists (connector-secrets, connector-tools); in the snapshot scope, not EXCLUDED"),
   home("delivery-audit", "post-commit", "delivery audit"),
   home("forged-envelope-reports.json", "post-commit", "envelope reports"),
   home("hub-assistant", "post-commit", "Hub room assistant"),

@@ -169,12 +169,16 @@ function revealPending(id) {
 export const hostInstallStore = createStore({ loaded: false, run: null, dismissed: [], starting: null });
 
 let reading = null, again = false;
+// S-344 F9: a status read begun before an install's own answer must not land after it and put `run` back to what it read
+// (null: the progress card vanished and its polling stopped). Each started run bumps this; an older read's run is dropped.
+let started = 0;
 /** Read GET /ui/host-install (one read at a time; one asked for while another is on its way follows it, so the last change is never missed). */
 export function refreshHostInstall() {
   if (reading) { again = true; return reading; }
+  const generation = started;
   reading = fetch("/ui/host-install", { cache: "no-store", credentials: "same-origin" })
     .then((r) => (r.ok ? r.json() : null))
-    .then((b) => { if (b) hostInstallStore.set({ loaded: true, run: b.install || null }); return b; })
+    .then((b) => { if (b) hostInstallStore.set(generation === started ? { loaded: true, run: b.install || null } : { loaded: true }); return b; })
     .catch(() => null)
     .finally(() => { reading = null; if (again) { again = false; void refreshHostInstall(); } });
   return reading;
@@ -215,7 +219,7 @@ async function startHostCli(path, backend, labelKey, extra = {}) {
   try { r = await confirmedWrite(path, { body: { backend, ...extra }, label: th(labelKey, backend), displaySummary: () => [th(labelKey, backend)], onPending: revealPending }); }
   catch { r = { ok: false, body: null }; }
   finally { hostInstallStore.set({ starting: null }); }
-  if (r.ok && r.body && r.body.install) { hostInstallStore.set({ loaded: true, run: r.body.install }); return true; }
+  if (r.ok && r.body && r.body.install) { started++; hostInstallStore.set({ loaded: true, run: r.body.install }); return true; }
   toast(errorText(refusalOf(r), backend));
   void refreshHostInstall();
   return false;

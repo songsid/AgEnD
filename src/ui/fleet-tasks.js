@@ -437,7 +437,8 @@ function SearchBox({ onOpen, archiveDays = 0 }) {
   const seq = useRef(0);
   useEffect(() => {
     const text = q.trim();
-    if (!text) { setResults(null); return undefined; }
+    // S-344 F12: clearing the box retires a search still on its way too, so its answer can't reopen the list over an empty box.
+    if (!text) { seq.current++; setResults(null); return undefined; }
     const mine = ++seq.current;
     const timer = setTimeout(async () => {
       try { const r = await boardApi.search(text); if (mine === seq.current) { setResults(r.results || []); setActive(0); } } catch { if (mine === seq.current) setResults([]); }

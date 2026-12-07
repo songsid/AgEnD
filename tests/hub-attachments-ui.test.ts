@@ -286,6 +286,28 @@ describe("Hub chat attachments (D2)", () => {
     pill.click(); await settle(10);
     expect([(pg.root.querySelector("#msgIn") as any).value, removed.n]).toEqual(["> after the rehearsal\n", 1]);
   });
+  it("S-353 (S-344 F1): text typed while a question is on its way stays, as in the Fleet chat; a refusal puts the question back only into an empty box", async () => {
+    const answers: ReturnType<typeof held<[number, unknown]>>[] = [];
+    hubApi([], undefined, [], { ask: () => { const h = held<[number, unknown]>(); answers.push(h); return h.p; } });
+    const pg = await openRoom();
+    const box = () => (pg.root.querySelector("#msgIn") as any).value;
+    await type(pg, "First question"); (pg.root.querySelector("#sendBtn") as any).click();
+    await until(() => answers.length === 1);
+    expect(box()).toBe("");                                                    // the box empties at once
+    await type(pg, "Second question");
+    answers[0]!.release([200, { receipt: { messageId: "m1", contentDigest: "d", stage: "queued", sequence: 0, at: 1 } }]); await settle(10);
+    expect(box()).toBe("Second question");
+    // Refused with something new typed: the new text stays.
+    (pg.root.querySelector("#sendBtn") as any).click(); await until(() => answers.length === 2);
+    await type(pg, "Third"); answers[1]!.release([409, { code: "incompatible" }]);
+    await until(() => pg.root.querySelector(".hub-chat-main [role=alert]"));
+    expect(box()).toBe("Third");
+    // Refused with the box still empty: the question comes back to try again.
+    await type(pg, "Fourth"); (pg.root.querySelector("#sendBtn") as any).click(); await until(() => answers.length === 3);
+    expect(box()).toBe("");
+    answers[2]!.release([409, { code: "incompatible" }]); await settle(10);
+    expect(box()).toBe("Fourth");
+  });
   it("a sent question clears only its own files: one chosen while it was on its way stays; a refused send keeps them all", async () => {
     let n = 0; const answers: ReturnType<typeof held<[number, unknown]>>[] = [];
     const { calls } = hubApi(["attachments-v1"], () => { n++; return fileReply(uuidOf(n), n === 1 ? "first.txt" : "second.txt"); }, [],

@@ -447,6 +447,19 @@ describe("discovery and gating", () => {
     expect(newRoom()).toEqual([]);
     expect(text(pg.root)).not.toContain("That didn't work. Try again.");
   });
+  it("S-353 (S-344 F2): a list refused for this person's access drops the earlier answer's invitations and New room", async () => {
+    let rooms: any = async () => ({ ok: true, rooms: [], me: { canCreateRooms: true }, invitations: 2 });
+    const f = fake({ rooms: (...a: any[]) => rooms(...a), welcome: async () => W({ chat: { state: "deny", reason: "no-group" } }), catalog: async () => ({ ok: true, askable: [] }) });
+    const pg = await mountWith({ ...f.c, roomsLive: () => true }, h("div", null, h(panel.HubPanel, { route: { panel: "hub", tab: "ask" } }), h(panel.HubNav, {})));
+    const newRoom = () => [...pg.root.querySelectorAll("button, a")].filter((b: any) => /^New room$/.test(text(b)));
+    const badges = () => [...pg.root.querySelectorAll(".nav-count")].map(text);
+    await until(() => newRoom().length > 0 && badges().includes("2"), 300);   // both shown before: the checks below are not vacuous
+    rooms = async () => ({ ok: false, status: 403, code: "denied" });
+    await panel.refreshRooms(); await panel.refreshRooms(); await settle(20);
+    await until(() => newRoom().length === 0, 300);
+    expect(newRoom()).toEqual([]); expect(badges()).not.toContain("2");
+    expect(pg.root.querySelector("[role=alert]")).toBe(null);
+  });
   it("#4924 review: a list read started for one sign-in writes nothing after the next sign-in (its welcome held across the switch)", async () => {
     let who = "ada", release: (v: any) => void = () => {}, signedOut: () => void = () => {};
     const held = new Promise((r) => { release = r; });
