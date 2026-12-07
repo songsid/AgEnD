@@ -26,13 +26,14 @@ const FLEET = { defaults: {}, mcp_servers: { wiki: { type: "stdio", display_name
 describe("the status lines under the switch", () => {
   it("say what the last launch found, once it was checked, and that a change applies at the restart", async () => {
     const { only } = await load("en");
-    const lines = (on: boolean, saved: boolean, live: unknown, backend = "codex") => only.connectorsOnlyLines({ on, saved, backend, live });
+    const lines = (on: boolean, saved: boolean, live: unknown, _backend?: string) => only.connectorsOnlyLines({ on, saved, live });
     expect(lines(false, false, null)).toEqual([]);
     expect(lines(true, false, null)).toEqual(["Applies when this agent restarts."]);
     expect(lines(false, true, { state: "active" })).toEqual(["Applies when this agent restarts."]);
     expect(lines(false, false, { state: "active" })).toEqual(["Applies when this agent restarts."]);   // off, still running with it on
     expect(lines(true, true, null)).toEqual(["AgEnD checks it when this agent next starts."]);
-    expect(lines(true, true, null, "grok")).toEqual(["Not applied: this AI tool loads its own MCP servers too."]);
+    expect(lines(true, true, null, "grok")).toEqual(["AgEnD checks it when this agent next starts."]);   // no list of CLIs here (Fable F1)
+    expect(lines(true, true, { state: "unsupported" }, "grok")).toEqual(["Not applied: this AI tool loads its own MCP servers too."]);
     expect(lines(true, true, { state: "active", left_out: ["git", "wiki"] })).toEqual([
       "Checked at the last launch: this agent loads only AgEnD connectors.", "Left out at the last launch: git, wiki."]);
     expect(lines(true, true, { state: "partly", still_loads: ["fs"], left_out: [] })).toEqual(["Partly applied. These still load because AgEnD can't switch them off: fs."]);
@@ -70,8 +71,8 @@ describe("the switch in the Tools & modes card", () => {
     const { only } = await load("zh-TW");
     const all = [null, { state: "active", left_out: ["a"] }, { state: "partly", still_loads: ["a"] }, { state: "not-verified" },
       { state: "not-applied", code: "managed_mcp" }, { state: "not-applied", code: "kiro_shared" }, { state: "not-applied", code: "kiro_resume" },
-      { state: "not-applied" }, { state: "unsupported" }].flatMap(live => only.connectorsOnlyLines({ on: true, saved: true, backend: "kiro-cli", live }));
-    all.push(...only.connectorsOnlyLines({ on: true, saved: false, backend: "codex", live: null }));
+      { state: "not-applied" }, { state: "unsupported" }].flatMap(live => only.connectorsOnlyLines({ on: true, saved: true, live }));
+    all.push(...only.connectorsOnlyLines({ on: true, saved: false, live: null }));
     for (const line of all) { expect(line).toMatch(/[一-鿿]/); expect(line).not.toContain("；"); expect(line).not.toContain("agentConnectorsOnly."); }
   });
 });

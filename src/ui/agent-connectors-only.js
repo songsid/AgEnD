@@ -37,14 +37,13 @@ register("agentConnectorsOnly", {
 });
 const oc = (key, ...args) => t(`agentConnectorsOnly.${key}`, ...args);
 
-/** The CLIs whose launch can leave their own MCP servers out (src/backend: checkOnlyAgendConnectors). */
-export const CONNECTORS_ONLY_BACKENDS = Object.freeze(["claude-code", "codex", "muse", "kiro-cli"]);
-
-/** The status lines under the switch: plain sentences, none when there is nothing to say. */
-export function connectorsOnlyLines({ on, saved, backend, live }) {
+/**
+ * The status lines under the switch: plain sentences, none when there is nothing to say. Which CLIs can do it is the
+ * daemon's to say at launch (a CLI that cannot is recorded "unsupported"), never a list here.
+ */
+export function connectorsOnlyLines({ on, saved, live }) {
   if (!on && !saved && !live) return [];
   if (on !== saved || (!saved && live)) return [oc("restart")];
-  if (backend && !CONNECTORS_ONLY_BACKENDS.includes(backend)) return [oc("unsupported")];
   if (!live || typeof live.state !== "string") return [oc("notChecked")];
   const names = (list) => (Array.isArray(list) ? list.join(", ") : "");
   const lines = [];
@@ -61,11 +60,11 @@ export function connectorsOnlyLines({ on, saved, backend, live }) {
 
 /**
  * The switch. `saved` is what the agent runs with now (its own key, else the Fleet default's); `f` / `set` are the agent
- * form's; `live` is ctx.live[name] (backend, connectors_only).
+ * form's; `live` is ctx.live[name] (its connectors_only).
  */
 export function OnlyAgendConnectorsSwitch({ f, set, saved, live, hint, idPrefix = "" }) {
   const on = f.only_agend_connectors === true;
-  const lines = connectorsOnlyLines({ on, saved: saved === true, backend: live && live.backend, live: live && live.connectors_only });
+  const lines = connectorsOnlyLines({ on, saved: saved === true, live: live && live.connectors_only });
   return html`<label class="check"><input id=${`${idPrefix}ag-only-agend`} type="checkbox" checked=${on}
       onChange=${(e) => set("only_agend_connectors")(e.target.checked)} /><span>${oc("label")}</span></label>
     ${hint ? html`<p class="note">${hint}</p>` : null}
