@@ -357,13 +357,13 @@ export class HubPairingService {
    * makes the Hub's liveness say no (compose live()); never an admission check.
    */
   bindingRow(fleetId: string, generation: number, revocationVersion: number): boolean {
-    try { const state = this.options.store.read(), f = state.fleets.find(f => f.id === fleetId);
-      return f?.status === "active" && f.generation === generation && state.revocationVersion === revocationVersion;
+    try { const f = this.options.store.fleetHead(fleetId);
+      return f?.status === "active" && f.generation === generation && f.revocationVersion === revocationVersion;
     } catch { return false; }
   }
   bindingCurrent(fleetId: string, generation: number, revocationVersion?: number): boolean {
-    try { this.check(); const state = this.options.store.read(), f = state.fleets.find(f => f.id === fleetId);
-      return f?.status === "active" && f.generation === generation && (revocationVersion === undefined || state.revocationVersion === revocationVersion);
+    try { this.check(); const f = this.options.store.fleetHead(fleetId);
+      return f?.status === "active" && f.generation === generation && (revocationVersion === undefined || f.revocationVersion === revocationVersion);
     } catch { return false; }
   }
   async connect(credential: string, revocationFloor?: number): Promise<{ fleetId: string; owner: PersonKey; generation: number; linkEpoch: number; revocationVersion: number; caughtUp?: { from: number; to: number } }> {

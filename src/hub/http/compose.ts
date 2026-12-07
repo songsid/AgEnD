@@ -40,8 +40,8 @@ import { GROUP_POLICY_FEATURE, handleGroupHttp } from "../group-policy/admin-api
 import { handleHubDirectorySettingsHttp, HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE } from "../settings-directory-http.js";
 import { handleHubSettingsHttp } from "../settings-api.js";
 import { handleHubSelfUpdateHttp, HUB_SELF_UPDATE_FEATURE, recordHubUpdateOutcome } from "../self-update-api.js";
-import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DIRECTORY_TOTAL } from "../directory/admission.js";
@@ -68,7 +68,7 @@ import { HubGroupRooms, HubRoomRefusal } from "../rooms/service.js";
 import { HUB_ROOM_OFFICE_FEATURE, type RoomCharacter, type RoomOfficeLook } from "../rooms/office.js";
 import { SHARE_MODULES } from "../../office-share-page.js";
 import { HubDirectPosts, HUB_DIRECT_POST_CAPABILITY } from "../direct-posts.js";
-import { directMessages, directRoomView, directUnread, markDirectRead } from "../rooms/direct-view.js";
+import { directMessages, directRoomView, directUnread, directUnreadIn, markDirectRead } from "../rooms/direct-view.js";
 import { HubAttachmentRefused } from "../attachments/store.js";
 import { HubQuotaService } from "../quota.js";
 import { HubOwnerManage } from "../owner-manage.js";
@@ -276,12 +276,18 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
    * M-3596: a 1:1 room's agent as its asker sees it. The room's own presence (offline, paused, held) wins; on a current link
    * the agent's reported state (agent.state: working, or paused with a reason) says whether it is busy right now.
    */
-  const directPresence = (exposureId: string): ReturnType<typeof rooms.presence> => {
-    const own = rooms.presence(exposureId);
+  const directPresence = (exposureId: string, batchDb?: Parameters<typeof rooms.presence>[1]): ReturnType<typeof rooms.presence> => {
+    const own = rooms.presence(exposureId, batchDb);
     if (own !== "idle") return own;
-    const reported = groupRooms.agents.presence(exposureId).presence;
+    const reported = groupRooms.agents.presence(exposureId, batchDb).presence;
     return reported === "working" || reported === "paused" ? reported : own;
   };
+  // S-346 F5: every direct row of a rooms list in one transaction (presence, intro, quota) with the unread counts batched.
+  const directRows = (view: Awaited<ReturnType<typeof rooms.listAuthorized>>) => view.rooms.length === 0 ? [] : core.atomic(db => {
+    const unread = directUnreadIn(db, view.rooms.filter(room => room.state === "active").map(room => room.id));
+    return view.rooms.map(room => ({ ...directRoomView(room, directPresence(room.exposureId, db), room.state === "active" ? unread.get(room.id) ?? 0 : 0,
+      intros.projection(room.exposureId, db), groupRooms.agents.reported(room.exposureId)), ...quota.roomProjection(room, view.grantProof, db) }));
+  });
   const mcp = new HubMcpDoor(core,sessions,{groups:groupRooms,direct:rooms,catalog});
   const invitations = deps.roomInvitations?.(core, groupRooms.invitationHost());
   const roomAgentRequests = deps.roomAgentRequests?.(core, groupRooms.invitationHost());
@@ -313,6 +319,15 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
   const fleetUpdates = new HubFleetUpdates(core, fleetVersions, recommendations);
   const dashboard = new HubAdminDashboard(core, fleetVersions, recommendations);
   const uiDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "ui");
+  // S-346 F15: /ui/js modules from memory, keyed by file and mtime (an update replacing a file is read again), with a
+  // strong ETag so the browser's no-cache revalidation is a 304 instead of the whole module.
+  const uiModules = new Map<string, { mtimeMs: number; size: number; body: Buffer; etag: string }>();
+  const uiModule = (file: string) => {
+    const path = join(uiDir, file), stat = statSync(path), known = uiModules.get(file);
+    if (known && known.mtimeMs === stat.mtimeMs && known.size === stat.size) return known;
+    const body = readFileSync(path), entry = { mtimeMs: stat.mtimeMs, size: stat.size, body, etag: `"${createHash("sha256").update(body).digest("base64url")}"` };
+    uiModules.set(file, entry); return entry;
+  };
   const live = () => !closed && core.live();
   /** M-4225: the person/team search and pasted lists in Allow someone (needs the grant directory on the AD GUID profile). */
   const grantSubjectsOffered = () => !!deps.grantDirectory && deps.directory.groupPolicy === "ad-direct-guid"
@@ -1143,7 +1158,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         const groups = await guard(() => groupRooms.list(ctx, view.chatUse));
         const pending = invitations ? await guard(() => invitations.pending(ctx)) : null;
         const ownerRequests = roomAgentRequests && query.get("ownerRequests") === "1" ? await guard(() => roomAgentRequests.pendingCount(ctx)) : 0;
-        return send(res, 200, { ...(view.hasRemovedChat ? { hasRemovedChat: true } : {}), ...groups, invitations: (pending?.invitations.length ?? 0) + ownerRequests, rooms: [...groups.rooms, ...view.rooms.map(room => ({ ...directRoomView(room, directPresence(room.exposureId), directUnread(core, room), intros.projection(room.exposureId), groupRooms.agents.reported(room.exposureId)), ...quota.roomProjection(room, view.grantProof) }))] }); }
+        return send(res, 200, { ...(view.hasRemovedChat ? { hasRemovedChat: true } : {}), ...groups, invitations: (pending?.invitations.length ?? 0) + ownerRequests, rooms: [...groups.rooms, ...directRows(view)] }); }
       if (method === "POST") {
         csrf(); const b = await body();
         if (b.exposureId === undefined) return send(res, 200, await guard(() => groupRooms.create(ctx, b)));
@@ -1575,9 +1590,10 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       const file = path.slice("/ui/js/".length);
       if (!HUB_UI_MODULES.includes(file) && !HUB_OFFICE_MODULES.includes(file)) return false;
       try {
-        const js = readFileSync(join(uiDir, file));
-        res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache" });
-        res.end(js);
+        const js = uiModule(file), headers = { "Content-Type": "application/javascript; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache", ETag: js.etag };
+        const match = req.headers["if-none-match"];
+        if (typeof match === "string" && match.split(",").some(tag => tag.trim() === js.etag)) { res.writeHead(304, headers); res.end(); }
+        else { res.writeHead(200, headers); res.end(js.body); }
       } catch { send(res, 404, { code: "not-found" }); }
       return true;
     }

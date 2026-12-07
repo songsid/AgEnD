@@ -117,8 +117,8 @@ export class HubRoomsService {
   }
 
   forget(): void { this.links.clear(); this.polls.clear(); }
-  presence(exposureId: string): "idle" | "working" | "paused" | "offline" | "later" {
-    const exposure = this.core.atomic(db => readExposure(db, exposureId));
+  presence(exposureId: string, batchDb?: Database.Database): "idle" | "working" | "paused" | "offline" | "later" {
+    const exposure = batchDb ? readExposure(batchDb, exposureId) : this.core.atomic(db => readExposure(db, exposureId));
     if (!exposure || !exposureShared(exposure)) return "offline";
     if (effectiveExposureState(exposure) === "paused") return "paused";
     if(exposure.source_kind==="personal")return this.core.deps.personal?.presence(exposureId)??"offline";
@@ -310,10 +310,13 @@ export class HubRoomsService {
       const subject = await this.core.grantAccess(rows.filter(r => r.state === "active").map(r => r.grant_id), asker, context);
       pages.push(subject);
       this.core.atomic(db => {
+        // S-346 F7: each distinct exposure proof once per transaction (rows of one exposure share its proof; nothing
+        // else writes while this synchronous transaction runs).
+        const asserted = new Set<object>();
         for (const row of rows) {
           const proof = proofs.get(row.exposure_id);
           if (!proof) continue;
-          proof.assertCurrent();
+          if (!asserted.has(proof)) { proof.assertCurrent(); asserted.add(proof); }
           const fresh = db.prepare(`SELECT v.*, EXISTS(SELECT 1 FROM hub_hidden_direct_chats h
             WHERE h.room_id=v.id AND h.grant_id=v.grant_id) AS hidden FROM (${ROOM_VIEW_SQL}) v
             WHERE v.id=? AND v.asker=?`).get(row.id, me) as (RoomViewRow & { hidden: number }) | undefined;

@@ -62,13 +62,14 @@ export class HubQuotaService {
     const read = <T>(work: (db: import("better-sqlite3").Database) => T): T => batchDb ? work(batchDb) : this.core.atomic(work);
     return read(db => (db.prepare("SELECT visible FROM hub_quota_preferences WHERE exposure_id=?").get(exposureId) as { visible: number } | undefined)?.visible !== 0);
   }
-  roomProjection(room: HubRoom, proof?: HubGrantSubjectProof): { quota?: HubQuota } {
-    const allowed = this.core.atomic(db => {
+  roomProjection(room: HubRoom, proof?: HubGrantSubjectProof, batchDb?: import("better-sqlite3").Database): { quota?: HubQuota } {
+    const read = <T>(work: (db: import("better-sqlite3").Database) => T): T => batchDb ? work(batchDb) : this.core.atomic(work);
+    const allowed = read(db => {
       const e = readExposure(db, room.exposureId), g = readDirectAccess(db, room.grantId);
       return room.state === "active" && !!e && !!g && exposureOf(e).state === "published"
         && grantApplies(grantOf(g), exposureOf(e), room.asker, this.core.now(), proof) && grantOf(g).permissions.includes("read-own-room");
     });
-    return allowed ? this.projection(room.exposureId) : {};
+    return allowed ? this.projection(room.exposureId, batchDb) : {};
   }
   async setVisible(ctx: HubRequestContext, exposureId: string, revision: number, visible: boolean, record?: import("./catalog.js").HubOwnerRecord<{ visible: boolean }>): Promise<void> {
     const owner = personKeyString(await ctx.requirePerson());

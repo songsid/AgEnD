@@ -70,6 +70,14 @@ export class HubTransportStore {
     const state = this.checkedImage();
     return { revision: state.revision, revocationVersion: state.revocationVersion };
   }
+  /**
+   * S-345/S-346 F6: one Fleet's binding head (status, generation) and the authorization version, as scalars. The same
+   * checked image as read() (SQL bytes and the private floor are still read on every call); no copy of the graph.
+   */
+  fleetHead(fleetId: string): { status: HubTransportState["fleets"][number]["status"]; generation: number; revocationVersion: number } | null {
+    const state = this.checkedImage(), fleet = state.fleets.find(f => f.id === fleetId);
+    return fleet ? { status: fleet.status, generation: fleet.generation, revocationVersion: state.revocationVersion } : null;
+  }
   /** owningDb is callback-scoped, for a same-transaction participant; never stash or use it after change returns. */
   mutate<T>(event: Omit<HubAuditRecord, "id" | "sequence" | "policyVersion">, change: (state: HubTransportState, owningDb: Database.Database) => T,
     beforePublish?: () => void): T {

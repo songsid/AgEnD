@@ -4,6 +4,7 @@ import type { HubRoomEntryView, HubRoomListItem } from "../rooms.js";
 import type { RoomMessage } from "./types.js";
 import { personKeyString } from "../identity.js";
 import type { HubCore } from "../http/core.js";
+import type Database from "better-sqlite3";
 import { HubProtocolError } from "../validation.js";
 
 export function directRoomView(room: HubRoomListItem, presence: "idle" | "working" | "paused" | "offline" | "later" = "offline", unread = 0, intro: {intro?:string} = {}, reported = false) {
@@ -50,8 +51,21 @@ export function directMessages(room: HubRoomListItem, entries: readonly HubRoomE
 /** A late answer is unread even when its question predates the last read action. */
 export function directUnread(core: HubCore, room: HubRoomListItem): number {
   if (room.state !== "active") return 0;
-  return core.atomic(db => (directPostsAvailable(db)?(db.prepare("SELECT COUNT(*) AS n FROM hub_direct_posts p WHERE room_id=? AND NOT EXISTS(SELECT 1 FROM hub_direct_post_reads r WHERE r.post_id=p.id)").get(room.id) as {n:number}).n:0)+(db.prepare(`SELECT COUNT(*) AS n FROM hub_messages m WHERE m.room_id=? AND m.answer_id IS NOT NULL AND NOT EXISTS
-    (SELECT 1 FROM hub_direct_room_reads r WHERE r.room_id=m.room_id AND r.message_id=m.id AND r.answer_id=m.answer_id)`).get(room.id) as { n: number }).n);
+  return core.atomic(db => directUnreadIn(db, [room.id]).get(room.id) ?? 0);
+}
+/**
+ * S-346 F5: unread counts of many direct rooms in one pass (two grouped statements), inside the caller's transaction.
+ * Rooms with nothing unread are absent from the map. Callers pass active rooms only (an ended room reads 0).
+ */
+export function directUnreadIn(db: Database.Database, roomIds: readonly string[]): Map<string, number> {
+  const out = new Map<string, number>();
+  if (roomIds.length === 0) return out;
+  const ids = JSON.stringify(roomIds), add = (rows: { room_id: string; n: number }[]) => { for (const r of rows) out.set(r.room_id, (out.get(r.room_id) ?? 0) + r.n); };
+  if (directPostsAvailable(db)) add(db.prepare(`SELECT p.room_id, COUNT(*) AS n FROM hub_direct_posts p WHERE p.room_id IN (SELECT value FROM json_each(?))
+    AND NOT EXISTS(SELECT 1 FROM hub_direct_post_reads r WHERE r.post_id=p.id) GROUP BY p.room_id`).all(ids) as { room_id: string; n: number }[]);
+  add(db.prepare(`SELECT m.room_id, COUNT(*) AS n FROM hub_messages m WHERE m.room_id IN (SELECT value FROM json_each(?)) AND m.answer_id IS NOT NULL AND NOT EXISTS
+    (SELECT 1 FROM hub_direct_room_reads r WHERE r.room_id=m.room_id AND r.message_id=m.id AND r.answer_id=m.answer_id) GROUP BY m.room_id`).all(ids) as { room_id: string; n: number }[]);
+  return out;
 }
 /** Read through `upTo` (a message, `<id>:answer` or a post), or — `upTo` null (M-4116: Mark as read) — everything in the room. */
 export function markDirectRead(core: HubCore, roomId: string, upTo: string | null): void {
