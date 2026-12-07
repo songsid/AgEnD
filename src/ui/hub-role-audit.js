@@ -2,7 +2,21 @@ import {html,useEffect,useRef,useState} from "/assets/app-html.js";
 import {hr} from "./hub-roles-strings.js";
 import {auditActor,auditAction,auditCsv,auditResult,auditSentence,valueLines,roleAuditActions} from "./hub-role-view.js";
 import { dateTimeText } from "/assets/clock-text.js";
-export function RoleAudit({client}){
+import {groupName,groupPath} from "./hub-role-forms.js";
+/** M-4199: an AD group in the Audit log reads as on the other Roles pages: its name, and its path only where two groups share the
+ *  name, either in today's policy or among the lines shown (a group may since have left the policy). Returns the row as shown. */
+export function auditGroups(view,rows){
+ const seen=new Map(),add=dn=>{if(!dn)return;const k=groupName(dn).toLowerCase();if(!seen.has(k))seen.set(k,new Set());seen.get(k).add(dn.toLowerCase());};
+ for(const a of view?.policy?.assignments||[]){if(a.subject?.kind==="group")add(a.subject.dn);if(a.scope?.kind==="group")add(a.scope.dn??a.scope.name);}
+ for(const row of rows||[])for(const v of [row.details?.before,row.details?.after]){if(v?.subject?.kind==="group")add(v.subject.name);if(v?.scope?.kind==="group")add(v.scope.dn??v.scope.name);}
+ const named=dn=>{const name=groupName(dn),path=groupPath(dn);return path&&(seen.get(name.toLowerCase())?.size??0)>1?`${name} (${path})`:name;};
+ // hub-role-view.js may be the release's module in a tab opened before an update (Permissions' summary loads it), so the row is
+ // renamed here and read by its unchanged auditSentence and valueLines. The CSV reads the raw rows, so an export keeps the DN.
+ const value=v=>!v?v:{...v,...(v.subject?.kind==="group"&&v.subject.name?{subject:{...v.subject,name:named(v.subject.name)}}:{}),
+  ...(v.scope?.kind==="group"&&(v.scope.dn??v.scope.name)?{scope:{kind:"group",name:named(v.scope.dn??v.scope.name)}}:{})};
+ return row=>row.details?{...row,details:{...row.details,before:value(row.details.before),after:value(row.details.after)}}:row;
+}
+export function RoleAudit({client,view}){
  const enhanced=client.roleAuditFiltersV1===true;
  const [page,setPage]=useState(null),[error,setError]=useState(null),[busy,setBusy]=useState(false),[exporting,setExporting]=useState(false),[filters,setFilters]=useState({}),[draft,setDraft]=useState({from:"",to:"",person:"",action:""}),[people,setPeople]=useState([]),[actions,setActions]=useState(()=>[...roleAuditActions]);
  const epoch=useRef(0),pending=useRef(false);
@@ -24,6 +38,7 @@ export function RoleAudit({client}){
   }catch(e){if(mine===epoch.current)setError(hr(e.message==="exportTooLarge"?"exportTooLarge":"exportFailed"));}
   finally{if(mine===epoch.current)setExporting(false);}
  };
+ const shown=auditGroups(view,page?.rows);
  return html`<section class="hub-role-audit-page"><div class="hub-card-head"><h2>${hr("audit")}</h2><button type="button" class="btn" disabled=${!enhanced||busy||exporting||!page} onClick=${download}>${hr("exportCsv")}</button></div>
   ${!enhanced?html`<p class="note" role="status">${hr("refreshAudit")}</p>`:html`<p class="note">${hr("exportLimit")}</p>`}
   ${enhanced?html`<form class="hub-role-audit-filters" onSubmit=${filter}>
@@ -34,7 +49,7 @@ export function RoleAudit({client}){
   ${error?html`<p class="err" role="alert">${error}</p><button type="button" class="btn" disabled=${busy||exporting} onClick=${()=>load(null,filters)}>${hr("retry")}</button>`:null}${!page&&!error?html`<p role="status">${hr("loading")}</p>`:null}
   <div class="hub-team-table-wrap"><table class="hub-team-table hub-role-audit"><thead><tr><th>${hr("when")}</th><th>${hr("who")}</th><th>${hr("action")}</th><th>${hr("result")}</th></tr></thead><tbody>
    ${page?.rows?.map(row=>html`<tr key=${row.id}><td class="hub-role-audit-when"><time datetime=${new Date(row.at).toISOString()}>${dateTimeText(row.at)}</time></td><td class="hub-role-audit-who">${auditActor(row)}</td><td class="hub-role-audit-action">
-    ${row.details?html`<details><summary>${auditSentence(row)}</summary><div class="grid2 hub-role-audit-values">${["before","after"].map(side=>html`<div key=${side}><strong>${hr(side)}</strong><ul>${valueLines(row.details[side]).map((line,i)=>html`<li key=${i}>${line}</li>`)}</ul></div>`)}</div></details>`:auditSentence(row)}</td>
+    ${row.details?html`<details><summary>${auditSentence(shown(row))}</summary><div class="grid2 hub-role-audit-values">${["before","after"].map(side=>html`<div key=${side}><strong>${hr(side)}</strong><ul>${valueLines(shown(row).details[side]).map((line,i)=>html`<li key=${i}>${line}</li>`)}</ul></div>`)}</div></details>`:auditSentence(row)}</td>
     <td class="hub-role-audit-result"><span class=${`tag ${row.result==="denied"?"warn":["completed","allowed"].includes(row.result)?"ok":"danger"}`}>${auditResult(row.result)}</span></td></tr>`)}</tbody></table></div>
   ${page&&!page.rows.length?html`<p class="note">${hr("empty")}</p>`:null}${page?.nextCursor?html`<div class="hub-role-actions"><button type="button" class="btn" disabled=${busy||exporting} onClick=${()=>load(page.nextCursor)}>${hr("more")}</button></div>`:null}</section>`;
 }
