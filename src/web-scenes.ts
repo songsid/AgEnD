@@ -14,6 +14,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
+import { enabledSceneFeatures, parseSceneFeaturePatch, type SceneFeatures } from "./ui/test-room-features.js";
 import { checkedState, manifestJson, parseSceneManifest, type SceneManifest } from "./scene-actions.js";
 
 export const SCENE_LIMITS = {
@@ -41,6 +42,8 @@ export interface SceneMeta {
   signals: boolean;
   /** The pack set the scene's pictures come from (web-office-pack-sets.ts), or null. */
   packSet: string | null;
+  /** Compatibility features separately enabled by the person for this scene. */
+  features?: SceneFeatures;
   manifest: SceneManifest;
 }
 export type SceneResult<T> = { ok: true; value: T } | { ok: false; status: number; error: string; detail?: string };
@@ -69,7 +72,8 @@ export function createSceneStore(dataDir: string, now: () => number = () => Date
         // The kept manifest is checked again on every read: a file edited by hand never widens what an agent may do.
         const parsed = parseSceneManifest(m.manifest);
         if (!parsed.ok) continue;
-        out.push({ id: m.id, name: String(m.name ?? "").slice(0, 200), bytes: Number(m.bytes) || 0, sha256: m.sha256, updatedAt: Number(m.updatedAt) || 0,
+        const features = enabledSceneFeatures(parseSceneFeaturePatch(m.features));
+        out.push({ ...(Object.keys(features).length ? { features } : {}), id: m.id, name: String(m.name ?? "").slice(0, 200), bytes: Number(m.bytes) || 0, sha256: m.sha256, updatedAt: Number(m.updatedAt) || 0,
           actions: m.actions === true, signals: m.signals === true, packSet: typeof m.packSet === "string" && SET_ID.test(m.packSet) ? m.packSet : null, manifest: parsed.manifest });
       }
       return out;
@@ -118,7 +122,7 @@ export function createSceneStore(dataDir: string, now: () => number = () => Date
       if (others + bytes > SCENE_LIMITS.personBytes) return { ok: false, status: 413, error: "scene_quota" };
       ensure(dir);
       atomicWriteFileSync(join(dir, `${id}.html`), b.html, { mode: 0o600 });
-      const meta: SceneMeta = { id, name, bytes, sha256: sceneSha256(b.html), updatedAt: now(), actions: had?.actions ?? false, signals: had?.signals ?? false, packSet: had?.packSet ?? null, manifest: parsed.manifest };
+      const meta: SceneMeta = { ...(had?.features ? { features: had.features } : {}), id, name, bytes, sha256: sceneSha256(b.html), updatedAt: now(), actions: had?.actions ?? false, signals: had?.signals ?? false, packSet: had?.packSet ?? null, manifest: parsed.manifest };
       writeIndex(dir, [...list.filter(m => m.id !== id), meta]);
       // A new manifest may declare other state: what was saved under the old one is checked against it, the rest goes.
       if (had) this.writeSaved(person, id, this.readSaved(person, id));
@@ -134,14 +138,19 @@ export function createSceneStore(dataDir: string, now: () => number = () => Date
     },
 
     /** The person's switches for one scene: scene actions and agent signals (booleans) and the pack set (an id, or null for none). */
-    setSettings(person: string, id: string, patch: { actions?: unknown; signals?: unknown; packSet?: unknown }): SceneResult<SceneMeta> {
+    setSettings(person: string, id: string, patch: { actions?: unknown; signals?: unknown; packSet?: unknown; features?: unknown }): SceneResult<SceneMeta> {
       const dir = bucket(person), list = indexOf(dir), meta = list.find(m => m.id === id);
       if (!ID.test(id) || !meta) return { ok: false, status: 404, error: "scene_unknown" };
       if (patch.actions !== undefined && typeof patch.actions !== "boolean") return { ok: false, status: 400, error: "scene_actions" };
       if (patch.signals !== undefined && typeof patch.signals !== "boolean") return { ok: false, status: 400, error: "scene_signals" };
       if (patch.packSet !== undefined && patch.packSet !== null && (typeof patch.packSet !== "string" || !SET_ID.test(patch.packSet))) return { ok: false, status: 400, error: "scene_pack_set" };
+      const featurePatch = patch.features === undefined ? {} : parseSceneFeaturePatch(patch.features);
+      if (featurePatch === null) return { ok: false, status: 400, error: "scene_features" };
+      const features = enabledSceneFeatures(meta.features, featurePatch);
       const next: SceneMeta = { ...meta, ...(patch.actions !== undefined ? { actions: patch.actions as boolean } : {}),
         ...(patch.signals !== undefined ? { signals: patch.signals as boolean } : {}), ...(patch.packSet !== undefined ? { packSet: patch.packSet as string | null } : {}) };
+      if (Object.keys(features).length) next.features = features;
+      else delete next.features;
       writeIndex(dir, list.map(m => (m.id === id ? next : m)));
       return { ok: true, value: next };
     },

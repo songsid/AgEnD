@@ -205,6 +205,19 @@ export class PackSetStore {
     return true;
   }
 
+  /** Names from the pinned pack versions only. The first member identifies the shared pack. */
+  sceneAssets(setId: string): { id: string; files: string[] } | null {
+    const set = this.get(setId);
+    const shared = set?.members[0];
+    if (!set || !shared) return null;
+    const packs = this.packs();
+    if (packs.get(shared.pack)?.sha !== shared.sha) return null;
+    return { id: shared.pack, files: [...new Set(set.members.flatMap(member => {
+      const pack = packs.get(member.pack);
+      return pack && pack.sha === member.sha ? Object.keys(pack.files) : [];
+    }))] };
+  }
+
   /** `asset.get`: a file of the set by its exact name, from the live store, checked again now. */
   file(setId: string, name: string): { ok: true; pack: string; bytes: Buffer } | { ok: false; error: "unavailable"; message: string } {
     const set = this.get(setId);

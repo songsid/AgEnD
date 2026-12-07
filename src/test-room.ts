@@ -57,6 +57,7 @@ export interface RoomCaller { person: string; handle: string }
 export type RoomCallContext = undefined | null | {
   contextId: string; rootContextId: string; parentContextId?: string; rootEvidenceRef: string; ingress: string; actorKind: string;
 };
+type SceneMember = { id: string; name: string; state: string };
 export type RoomEvent =
   | { type: "act"; agent: string; action: string; label: string; args: Record<string, unknown>; activity?: { action: string; remaining_s: number } }
   | { type: "activity.end"; agent: string; action: string; reason: "done" | "cancel" | "timeout" | "agent" | "replaced" | "closed" }
@@ -91,6 +92,7 @@ export interface TestRoomDeps {
   sessionLive(handle: string): boolean;
   /** Whether the agent may be in a Test Room: it exists, is not hidden, and its `scene` switch is on. */
   agentAllowed(agent: string): boolean;
+  memberInfo?(): { stateOf(name: string): string; displayName(name: string): string | undefined };
   /** The event log: agent, scene sha256, action, arguments — never the returned state. */
   audit?(entry: AuditEntry): void;
   /** Wall clock (ms) for idle and pending expiry. */
@@ -128,7 +130,7 @@ export class TestRoom {
    * Open a scene in a tab. A session of the same scene in the same web session (a reload) is replaced. `members`: the
    * agents the page put in the room — only names the person may bring into a Test Room are kept.
    */
-  open(caller: RoomCaller, sceneId: unknown, boot: unknown, members?: unknown): { ok: true; session: string; scene: ReturnType<typeof sceneView>; saved: Record<string, unknown> } | { ok: false; status: number; error: string } {
+  open(caller: RoomCaller, sceneId: unknown, boot: unknown, members?: unknown): { ok: true; session: string; scene: ReturnType<typeof sceneView>; saved: Record<string, unknown>; members: string[]; roster?: SceneMember[] } | { ok: false; status: number; error: string } {
     const live = this.deps.previewBoot();
     if (!live) return { ok: false, status: 503, error: "preview_off" };
     if (typeof boot !== "string" || boot !== live) return { ok: false, status: 409, error: "boot" };
@@ -139,9 +141,11 @@ export class TestRoom {
     if (mine.length >= TEST_ROOM_LIMITS.sessionsPerPerson) this.close(mine[0]!.id, "closed");
     const id = randomBytes(16).toString("hex");
     const room = new Set((Array.isArray(members) ? members : []).filter((n): n is string => typeof n === "string" && n.length > 0 && n.length <= 128 && this.deps.agentAllowed(n)).slice(0, TEST_ROOM_LIMITS.members));
-    this.sessions.set(id, { id, person: caller.person, handle: caller.handle, scene: meta.id, sha256: meta.sha256, boot: live, members: room, lastPoll: this.now(), ended: false, next: 1, events: [], waiters: new Set(), state: {} });
+    const session: Session = { id, person: caller.person, handle: caller.handle, scene: meta.id, sha256: meta.sha256, boot: live, members: room, lastPoll: this.now(), ended: false, next: 1, events: [], waiters: new Set(), state: {} };
+    this.sessions.set(id, session);
     this.arm();
-    return { ok: true, session: id, scene: sceneView(meta), saved: this.deps.store.readSaved(caller.person, meta.id) };
+    return { ok: true, session: id, scene: sceneView(meta), saved: this.deps.store.readSaved(caller.person, meta.id), members: [...room],
+      ...(meta.features?.memberUpdates === true ? { roster: this.roster(session) } : {}) };
   }
 
   /** The caller's own current session, or null. Every route goes through this: nobody reaches another person's session. */
@@ -189,6 +193,21 @@ export class TestRoom {
   endAgent(agent: string): void {
     for (const a of this.host.endAgent(agent)) this.push(a.session, { type: "activity.end", agent: a.agent, action: a.action, reason: "closed" });
     for (const [id, p] of this.pending) if (p.agent === agent) this.pending.delete(id);
+    for (const session of this.sessions.values()) {
+      if (session.members.has(agent) && this.metaOf(session)?.features?.memberUpdates === true) {
+        for (const wake of session.waiters) wake();
+      }
+    }
+  }
+
+  private roster(session: Session): SceneMember[] {
+    const ids = [...session.members].filter(id => this.deps.agentAllowed(id));
+    if (!ids.length) return [];
+    const info = this.deps.memberInfo?.();
+    return ids.map(id => ({
+      id, name: info?.displayName(id)?.slice(0, 128) || id,
+      state: info?.stateOf(id).slice(0, 16) || "idle",
+    }));
   }
 
   private push(sid: string, event: RoomEvent): void {
@@ -205,22 +224,32 @@ export class TestRoom {
   }
 
   /** The page's poll: the events after `after`, waiting up to `waitMs` for one. Null: the session ended. Also its heartbeat. */
-  async poll(caller: RoomCaller, sid: unknown, after: number, waitMs: number = TEST_ROOM_LIMITS.pollMs): Promise<{ events: Array<RoomEvent & { n: number }>; next: number } | null> {
+  async poll(caller: RoomCaller, sid: unknown, after: number, waitMs: number = TEST_ROOM_LIMITS.pollMs): Promise<{ events: Array<RoomEvent & { n: number }>; next: number; roster?: SceneMember[] } | null> {
     const s = this.mine(caller, sid);
     if (!s) return null;
     s.lastPoll = this.now();
     const ready = () => s.events.filter(e => e.n > after);
+    const liveMembers = this.metaOf(s)?.features?.memberUpdates === true;
     if (!ready().length && waitMs > 0) {
       await new Promise<void>(resolve => {
         const done = () => { clearTimeout(t); s.waiters.delete(done); resolve(); };
-        const t = setTimeout(done, Math.min(waitMs, TEST_ROOM_LIMITS.pollMs));
+        const t = setTimeout(done, Math.min(waitMs, liveMembers ? 1_000 : TEST_ROOM_LIMITS.pollMs));
         (t as { unref?: () => void }).unref?.();
         s.waiters.add(done);
       });
     }
-    if (s.ended) return null;
+    if (s.ended || (liveMembers && !this.current(s))) return null;
     s.lastPoll = this.now();
-    return { events: ready(), next: s.next - 1 };
+    const next = s.next - 1;
+    const events = ready();
+    if (!liveMembers) return { events, next };
+    const roster = this.roster(s);
+    const allowed = new Set(roster.map(({ id }) => id));
+    return { roster, next, events: events.filter(event => {
+      if (event.type === "traffic") return allowed.has(event.from) && allowed.has(event.to);
+      // A completion may clear an activity displayed before revocation.
+      return !("agent" in event) || event.type === "activity.end" || allowed.has(event.agent);
+    }) };
   }
 
   /** The scene reported its state: kept checked (declared keys only); the `persist` fields are saved for the next visit. */
@@ -423,7 +452,7 @@ export class TestRoom {
   stop(): void { if (this.timer) (this.deps.clearInterval ?? ((x: unknown) => clearInterval(x as NodeJS.Timeout)))(this.timer); this.timer = null; }
 
   /** The agents with a pending lease, a lease or an activity now (to recheck their switches). */
-  agentsSeen(): string[] { return [...new Set([...[...this.pending.values()].map(p => p.agent), ...this.host.liveActivities().map(a => a.agent), ...this.host.leaseAgents()])]; }
+  agentsSeen(): string[] { return [...new Set([...[...this.sessions.values()].flatMap(s => [...s.members]), ...[...this.pending.values()].map(p => p.agent), ...this.host.liveActivities().map(a => a.agent), ...this.host.leaseAgents()])]; }
   /** Tests and diagnostics: open sessions and pending leases, counted. */
   counts(): { sessions: number; pending: number; leases: number } { return { sessions: this.sessions.size, pending: this.pending.size, leases: this.host.leaseCount() }; }
 }

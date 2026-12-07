@@ -25,6 +25,15 @@ register("testroom", {
     del: "Delete scene", delConfirm: "Delete the scene “{0}”? Its saved state goes with it.", sha: "Version {0}",
     actions: "Scene actions", actionsHint: "Off: the agents cannot act in this scene.", packSet: "Skin pack set", packNone: "None (automatic)",
     signals: "Agent signals", signalsHint: "On: the scene hears when the agents in the room message each other, and when one is talked to or answers. Times only, never what was said.",
+    sceneFeatures: "Scene compatibility", sceneFeaturesHint: "Changes apply the next time you run this scene.",
+    err_scene_features: "Choose supported scene switches.",
+    startupContext: "Extended startup information",
+    startupSave: "Saved state under the save field",
+    memberUpdates: "Live room member and state updates",
+    visibilityUpdates: "Live scene visibility updates",
+    talkOpenId: "Accept dialogue requests by member ID",
+    assetBytes: "Return picture bytes under the bytes field",
+    actionMessage: "Deliver actions as scene.action",
     upload: "Upload a scene", sceneName: "Name", sceneFile: "Scene file (.html)", manifestFile: "Manifest (.json)", uploadBtn: "Upload", uploading: "Uploading…",
     noAgents: "No agent can join yet. Turn on the agent’s Test Room switch in its settings (dashboard).",
     who: "Who is in the room", inRoom: "{0} in the room", startFirst: "Run the scene to talk to them here.",
@@ -56,6 +65,15 @@ register("testroom", {
     del: "刪除場景", delConfirm: "刪除場景「{0}」？它儲存的狀態也會一起刪除。", sha: "版本 {0}",
     actions: "場景行動", actionsHint: "關閉時，Agent 不能在這個場景裡行動。", packSet: "外觀包組合", packNone: "不指定（自動）",
     signals: "Agent 動態", signalsHint: "開啟時，場景會知道房間裡的 Agent 何時互相傳訊息、何時被搭話或回覆。只有時間，不含說了什麼。",
+    sceneFeatures: "場景相容功能", sceneFeaturesHint: "下次執行此場景時套用。",
+    err_scene_features: "請選擇支援的場景開關。",
+    startupContext: "延伸開場資料",
+    startupSave: "以 save 欄位提供已存狀態",
+    memberUpdates: "即時成員和狀態更新",
+    visibilityUpdates: "即時場景可見性更新",
+    talkOpenId: "接受以成員 ID 開啟對話",
+    assetBytes: "以 bytes 欄位回傳圖片",
+    actionMessage: "以 scene.action 傳遞場景行動",
     upload: "上傳場景", sceneName: "名稱", sceneFile: "場景檔（.html）", manifestFile: "清單檔（.json）", uploadBtn: "上傳", uploading: "上傳中…",
     noAgents: "還沒有 Agent 可以加入。請到該 Agent 的設定（儀表板）打開「測試間」開關。",
     who: "誰在房間裡", inRoom: "房間裡有 {0} 位", startFirst: "開始場景後，就能在這裡跟他們說話。",
@@ -90,7 +108,7 @@ const STATE_MAX_BYTES = 4096;
 const NAME_MAX = 128;
 const ID_RE = /^[a-z0-9_-]{1,40}$/;
 const SESSION_RE = /^[A-Za-z0-9_-]{8,80}$/;
-const ERROR_CODES = ["scene_manifest", "scene_name", "scene_empty", "test_room_person_only", "boot", "gesture", "rate_limited", "unavailable", "network", "scene_session", "forbidden", "interaction", "session_ended", "confirm"];
+const ERROR_CODES = ["scene_features", "scene_manifest", "scene_name", "scene_empty", "test_room_person_only", "boot", "gesture", "rate_limited", "unavailable", "network", "scene_session", "forbidden", "interaction", "session_ended", "confirm"];
 
 // ── Pure helpers (exported for tests) ──
 
@@ -126,8 +144,18 @@ const SCENE_MESSAGES = {
  * Returns the checked message, or null (dropped silently). Membership (who is in the room, which interactions the
  * manifest declares) is the view's to check.
  */
-export function parseSceneMessage(d) {
+export function parseSceneMessage(d, features = {}) {
   if (!isPlainObject(d) || d.v !== 1 || typeof d.type !== "string" || !Object.hasOwn(SCENE_MESSAGES, d.type)) return null;
+  if (d.type === "talk.open" && features.talkOpenId === true && Object.hasOwn(d, "id")) {
+    if (Object.keys(d).some(k => !["v", "type", "id", "req", "dock"].includes(k)) ||
+        !str(d.id, NAME_MAX) || (d.req !== undefined && !str(d.req, 64))) return null;
+    // The normal Test Room dialogue owns its layout. Accept an optional face placement hint without using it.
+    if (d.dock !== undefined && (!isPlainObject(d.dock) ||
+        Object.keys(d.dock).some(k => !["mode", "left", "top", "width", "height"].includes(k)) ||
+        d.dock.mode !== "face" || ["left", "top", "width", "height"].some(k =>
+          typeof d.dock[k] !== "number" || !Number.isFinite(d.dock[k]) || d.dock[k] < 0 || d.dock[k] > 1))) return null;
+    return { type: "talk.open", agent: d.id, compatibility: true, req: d.req };
+  }
   const allowed = SCENE_MESSAGES[d.type];
   if (Object.keys(d).some((k) => k !== "v" && k !== "type" && !allowed.includes(k))) return null;
   switch (d.type) {
@@ -280,6 +308,22 @@ async function api(path, init = {}) {
 
 // ── The run: one scene session, from the frame's "ready" to the close ──
 
+function sceneActionRequestId() {
+  const hex = randomHex(16);
+  const variant = (8 | (parseInt(hex[16], 16) & 3)).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20)}`;
+}
+
+function compatibilityCapabilities(features, actions) {
+  return [
+    ...(features.memberUpdates === true ? ["members", "state"] : []),
+    ...(features.visibilityUpdates === true ? ["env"] : []),
+    ...(features.talkOpenId === true ? ["talk.open"] : []),
+    ...(features.assetBytes === true ? ["asset.get"] : []),
+    ...(features.actionMessage === true && actions ? ["scene.actions"] : []),
+  ];
+}
+
 /**
  * Runs one scene. deps: { scene (id, name, html, manifest, persists), members ([{id, name, state}]), preview (AgendPreview:
  * mountScene, availability), fetch, mount(frame) (puts the frame on the page), emit(event), gate }. The session is opened
@@ -289,6 +333,11 @@ async function api(path, init = {}) {
  */
 export function createRun({ scene, members, preview, fetch: f, mount, emit, gate, now = () => Date.now() }) {
   const roomIds = new Set(members.map((m) => m.id));
+  const features = scene.features ?? {};
+  const sceneMembers = list => list.map(({ id, name, state }) => ({ id, name, state }));
+  let currentMembers = sceneMembers(members);
+  const isVisible = () => globalThis.document?.visibilityState !== "hidden";
+  const onVisibility = () => post({ type: "env", visible: isVisible() });
   const interactionIds = new Set((scene.manifest?.interactions || []).map((x) => x.id));
   const frame = preview.mountScene(globalThis.document);
   const abort = new AbortController();
@@ -313,6 +362,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     sendState.close();
     globalThis.removeEventListener?.("message", onWin);
     globalThis.removeEventListener?.("pagehide", onHide);
+    if (features.visibilityUpdates === true) globalThis.document?.removeEventListener("visibilitychange", onVisibility);
     try { port?.close(); } catch { /* closed */ }
     port = null;
     abort.abort();
@@ -345,23 +395,59 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     } catch { if (!stopped) finish("failed", tr("err_network")); return; }
     if (stopped) return;
     if (!r.ok || !isPlainObject(d) || typeof d.session !== "string" || !SESSION_RE.test(d.session)) { finish("failed", errorTextOf(d, r.status)); return; }
+    if (Array.isArray(d.members) && (features.startupContext === true || features.memberUpdates === true || features.talkOpenId === true || features.actionMessage === true)) {
+      const admitted = new Set(d.members);
+      for (const id of roomIds) if (!admitted.has(id)) roomIds.delete(id);
+      currentMembers = currentMembers.filter(m => roomIds.has(m.id));
+    }
+    if (features.memberUpdates === true) currentMembers = authorizedRoster(d.roster);
     session = d.session;
     emit({ type: "session", session });
-    handOff(d.saved);
+    handOff(d.saved, d.pack, d.scene?.actions === true);
     void poll();
   }
 
   /** The scene gets its html and one port; the first thing on the port is init. */
-  function handOff(saved) {
+  function handOff(saved, pack, actions) {
     const chan = new MessageChannel();
     port = chan.port1;
     port.onmessage = (e) => onScene(e.data);
     frame.contentWindow.postMessage({ v: 1, type: "scene", ch: randomHex(16), html: scene.html }, "*", [chan.port2]);
+    const caps = compatibilityCapabilities(features, actions);
     post({
       type: "init", scene: { id: scene.id, name: scene.name },
-      members: members.map((m) => ({ id: m.id, name: m.name, state: m.state })), manifest: scene.manifest, saved: saved ?? null,
+      members: currentMembers, manifest: scene.manifest, saved: saved ?? null,
+      ...(features.startupContext === true ? {
+        mode: "live", visible: isVisible(), pack: pack ?? null,
+      } : {}),
+      ...(features.startupContext === true || caps.length ? { caps } : {}),
+      ...(features.startupSave === true ? { save: saved ?? null } : {}),
     });
+    if (features.visibilityUpdates === true) {
+      globalThis.document?.addEventListener("visibilitychange", onVisibility);
+      if (features.startupContext !== true) onVisibility();
+    }
     emit({ type: "status", status: "running", note: "" });
+  }
+
+  function authorizedRoster(list) {
+    if (!Array.isArray(list)) return [];
+    const incoming = new Map(list.filter(m => isPlainObject(m) && roomIds.has(m.id) &&
+      typeof m.name === "string" && typeof m.state === "string").map(m => [m.id, m]));
+    return sceneMembers([...roomIds].flatMap(id => incoming.has(id) ? [incoming.get(id)] : []));
+  }
+
+  function updateMembers(list) {
+    const next = authorizedRoster(list);
+    if (next.length !== currentMembers.length || next.some((m, i) =>
+      m.id !== currentMembers[i].id || m.name !== currentMembers[i].name)) {
+      post({ type: "members", members: next });
+    } else {
+      for (const [i, m] of next.entries()) {
+        if (m.state !== currentMembers[i].state) post({ type: "state", id: m.id, state: m.state });
+      }
+    }
+    currentMembers = next;
   }
 
   async function poll() {
@@ -386,6 +472,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
       const d = await r.json().catch(() => null);
       if (!isPlainObject(d) || !Array.isArray(d.events)) { await pause(1000); continue; }
       if (Number.isSafeInteger(d.next) && d.next > cursor) cursor = d.next;
+      if (features.memberUpdates === true) updateMembers(d.roster);
       for (const ev of d.events) handleEvent(ev);
     }
   }
@@ -394,11 +481,19 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
   function handleEvent(ev) {
     if (!isPlainObject(ev)) return;
     const agent = typeof ev.agent === "string" ? ev.agent : "";
-    const inRoom = roomIds.has(agent);
+    const inRoom = roomIds.has(agent) && (ev.type === "activity.end" || features.memberUpdates !== true ||
+      currentMembers.some(member => member.id === agent));
     switch (ev.type) {
       case "act":
         if (!inRoom || typeof ev.action !== "string") return;
-        post({ type: "act", agent, action: ev.action, args: isPlainObject(ev.args) ? ev.args : {} });
+        {
+          const args = isPlainObject(ev.args) ? ev.args : {};
+          if (features.actionMessage === true) {
+            const values = Object.values(args);
+            const arg = values.length === 1 ? values[0] : values.length ? args : undefined;
+            post({ type: "scene.action", id: agent, action: ev.action, arg, request: sceneActionRequestId() });
+          } else post({ type: "act", agent, action: ev.action, args });
+        }
         if (isPlainObject(ev.activity)) {
           emit({ type: "activity", agent, action: ev.action, label: safe(ev.label, 60), remaining: Number(ev.activity.remaining_s) || 0, at: now() });
         }
@@ -429,7 +524,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
 
   /** What the scene asks, each request checked (parseSceneMessage) and within its membership and allowance. */
   function onScene(d) {
-    const m = parseSceneMessage(d);
+    const m = parseSceneMessage(d, features);
     if (!m || stopped) return;
     switch (m.type) {
       case "state": sendState.offer(m.data); return;
@@ -438,9 +533,17 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
         return;
       case "interact": void interact(m); return;
       case "asset.get": void asset(m); return;
-      case "talk.open":
-        if (roomIds.has(m.agent) && allowTalk()) emit({ type: "talk.open", agent: m.agent });
+      case "talk.open": {
+        if (!m.compatibility) {
+          if (roomIds.has(m.agent) && allowTalk()) emit({ type: "talk.open", agent: m.agent });
+          return;
+        }
+        const known = roomIds.has(m.agent) && currentMembers.some(member => member.id === m.agent);
+        const reason = !known ? "unknown" : !gate.offer() ? "gesture" : !allowTalk() ? "rate" : "opened";
+        if (reason === "opened") emit({ type: "talk.open", agent: m.agent });
+        if (m.req) post({ type: "talk.result", req: m.req, id: known ? m.agent : null, ok: reason === "opened", reason });
         return;
+      }
       case "error": emit({ type: "notice", text: tr("sceneError", m.message) }); return;
       default:
     }
@@ -470,16 +573,20 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
 
   /** A picture the scene asks for: the scene's own asset (never another scene's), or a plain "unavailable". */
   async function asset(m) {
-    if (!allowAsset()) { post({ type: "asset", req: m.req, ok: false, error: "unavailable" }); return; }
+    const unavailable = () => post(features.assetBytes === true
+      ? { type: "asset", req: m.req, name: m.name, bytes: null, missing: "unavailable" }
+      : { type: "asset", req: m.req, ok: false, error: "unavailable" });
+    if (!allowAsset()) { unavailable(); return; }
     try {
       const r = await f(`/ui/scenes/${scene.id}/asset?name=${encodeURIComponent(m.name)}`, { credentials: "same-origin", signal: abort.signal });
       const buf = r.ok ? await r.arrayBuffer() : null;
+      if (stopped) return;
       if (buf && buf.byteLength <= ASSET_MAX_BYTES) {
-        post({ type: "asset", req: m.req, ok: true, mime: r.headers.get("content-type") || "application/octet-stream", data: buf }, [buf]);
-      } else {
-        post({ type: "asset", req: m.req, ok: false, error: "unavailable" });
-      }
-    } catch { if (!stopped) post({ type: "asset", req: m.req, ok: false, error: "unavailable" }); }
+        post(features.assetBytes === true
+          ? { type: "asset", req: m.req, name: m.name, bytes: buf }
+          : { type: "asset", req: m.req, ok: true, mime: r.headers.get("content-type") || "application/octet-stream", data: buf }, [buf]);
+      } else unavailable();
+    } catch { if (!stopped) unavailable(); }
   }
 
   const onWin = (e) => {
@@ -555,7 +662,12 @@ function SceneRow({ sc, on, pick }) {
   </button></li>`;
 }
 
-function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, onDelete }) {
+// List a switch here once its behavior is implemented.
+const sceneFeatureControls = [
+  "startupContext", "startupSave", "memberUpdates", "visibilityUpdates", "talkOpenId", "assetBytes", "actionMessage",
+];
+
+function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, onFeature, onDelete }) {
   return html`<div class="tr-settings">
     <label class="check"><input type="checkbox" checked=${sc.actions === true} disabled=${busy} onChange=${(e) => onActions(e.target.checked)} /> ${tr("actions")}</label>
     <p class="tr-hint">${tr("actionsHint")}</p>
@@ -566,6 +678,13 @@ function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, on
         <option value="">${tr("packNone")}</option>
         ${packSets.map((p) => html`<option key=${p.id} value=${p.id}>${p.name}</option>`)}
       </select></label>
+    ${sceneFeatureControls.length ? html`<fieldset><legend>${tr("sceneFeatures")}</legend>
+      ${sceneFeatureControls.map(key => html`<label class="check" key=${key}>
+        <input type="checkbox" checked=${sc.features?.[key] === true} disabled=${busy}
+          onChange=${e => onFeature(key, e.target.checked)} /> ${tr(key)}
+      </label>`)}
+      <p class="tr-hint">${tr("sceneFeaturesHint")}</p>
+    </fieldset>` : null}
     <button type="button" class="btn btn-danger btn-sm" disabled=${busy} onClick=${onDelete}>${tr("del")}</button>
   </div>`;
 }
@@ -722,6 +841,7 @@ export function TestRoomView({ org, app }) {
   const running = status.kind === "running";
   const members = room.map((name) => ({ id: name, name: agents.find((a) => a.name === name)?.display || name, state: stateOf(name) }));
   const liveRoom = room.filter((name) => agents.some((a) => a.name === name));
+  const liveMembers = members.filter(m => liveRoom.includes(m.id));
 
   const onEvent = (ev) => {
     switch (ev.type) {
@@ -755,8 +875,8 @@ export function TestRoomView({ org, app }) {
     const full = await api(`/ui/scenes/${encodeURIComponent(sc.id)}`);
     if (!full.ok || !isPlainObject(full.data)) { setStatus({ kind: "failed", note: errorTextOf(full.data, full.status) }); return; }
     runRef.current = createRun({
-      scene: { id: sc.id, name: sc.name, html: full.data.html, manifest: full.data.manifest, persists: full.data.persists === true },
-      members: liveRoom.map((name) => ({ id: name, name: agents.find((a) => a.name === name)?.display || name, state: stateOf(name) })),
+      scene: { id: sc.id, name: sc.name, html: full.data.html, manifest: full.data.manifest, persists: full.data.persists === true, features: full.data.features },
+      members: liveMembers,
       preview: P, fetch: (u, o) => fetch(u, o), mount: (frame) => holder.current?.appendChild(frame),
       emit: onEvent, gate: gestureGate({ navigator: globalThis.navigator, document: globalThis.document }),
     });
@@ -853,7 +973,8 @@ export function TestRoomView({ org, app }) {
         ${agents.length ? null : html`<p class="tr-hint">${tr("noAgents")}</p>`}
         ${sc ? html`<${SceneSettings} sc=${sc} packSets=${packSets} busy=${busy} onActions=${(v) => sceneSettings({ actions: v })}
           onSignals=${(v) => sceneSettings({ signals: v })}
-          onPackSet=${(v) => sceneSettings({ packSet: v })} onDelete=${remove} />` : null}
+          onPackSet=${(v) => sceneSettings({ packSet: v })}
+          onFeature=${(key, enabled) => sceneSettings({ features: { [key]: enabled } })} onDelete=${remove} />` : null}
         <${UploadForm} busy=${busy} onUpload=${upload} />
       </section>
       <div class="tr-main">
