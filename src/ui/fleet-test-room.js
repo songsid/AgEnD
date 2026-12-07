@@ -52,7 +52,7 @@ register("testroom", {
     multiPack: "Use the scene's pinned skin pack suite",
     assetCatalog: "Use a private scene asset library",
     sceneLibraryTitle: "Scene asset library",
-    sceneLibraryEmpty: "No bundles imported.",
+    sceneLibraryEmpty: "No scene packs imported yet.",
     sceneLibraryRemove: "Remove this version",
     sceneLibraryRemoveConfirm: "Remove {0} at version {1} from this scene?",
     importScenePacks: "Import scene packs (.json)",
