@@ -1443,17 +1443,18 @@ function ownerMessageText(row) {
 /**
  * M-4224 (user 12-07): a row is a log line — time · agent · kind · the room or the person — then at most one clipped preview line.
  * A conversation the owner can't read has no preview line and no "Conversation N": the row is the head line alone (the delete
- * confirmation still names it, as before).
+ * confirmation still names it, as before). Without showPreview (a Hub that doesn't offer owner-message-preview-v1, or a client
+ * without ownedMessage) the row shows no preview and no room title, as the old no-preview row did (#4921 review).
  */
-function ownerMessageHead(row) {
+function ownerMessageHead(row, showPreview) {
   const group = row.kind.startsWith("room-"), answer = row.kind.endsWith("answer");
   const kind = hroom(group ? (answer ? "agentRoomAnswer" : "agentRoomPost") : (answer ? "agentDirectAnswer" : "agentDirectPost"));
-  const where = group ? row.roomTitle || "" : row.recipient || hroom("agentRecipient");
+  const where = group ? (showPreview && row.roomTitle) || "" : row.recipient || hroom("agentRecipient");
   return [ownerMessageTime(row.at), row.agent || hroom("unknownAgent"), kind, where].filter(Boolean);
 }
-function ownerMessagePreview(row) {
+function ownerMessagePreview(row, showPreview) {
   const kind = row.preview?.kind;
-  return !kind || kind === "unavailable" ? "" : ownerMessageText(row);
+  return !showPreview || !kind || kind === "unavailable" ? "" : ownerMessageText(row);
 }
 export function OwnerAgentMessages({ client, scope, showPreview }) {
   const generation = useRef(0), acting = useRef(false), conversations = useRef(new Map());
@@ -1524,9 +1525,11 @@ export function OwnerAgentMessages({ client, scope, showPreview }) {
       ${error ? html`<${ErrorState} message=${error} onRetry=${() => load()} />` : null}
       <div class="hub-rows hub-owned-log">${messages.map(row => {
         const label = hroom(row.kind.endsWith("answer") ? "deleteAnswer" : "deleteMessage");
-        const head = ownerMessageHead(row), preview = ownerMessagePreview(row);
+        const head = ownerMessageHead(row, showPreview), preview = ownerMessagePreview(row, showPreview);
+        // The agent name is what people scan for: on a narrow screen the kind and the place clip first, then the time (CSS).
         return html`<div class="s-row hub-row hub-owned-message" key=${row.id}><span class="hub-row-text">
-            <span class="hub-owned-message-head" title=${head.join(" · ")}><span class="note">${head[0]}</span> · <strong>${head[1]}</strong>${head.slice(2).map(part => ` · ${part}`).join("")}</span>
+            <span class="hub-owned-message-head" title=${head.join(" · ")}><span class="note hub-owned-message-time">${head[0]}</span><span class="hub-owned-message-sep"> · </span><strong class="hub-owned-message-agent">${head[1]}</strong>${head.length > 2
+              ? html`<span class="hub-owned-message-rest"><span class="hub-owned-message-sep"> · </span>${head.slice(2).join(" · ")}</span>` : null}</span>
             ${preview ? html`<small class=${row.preview?.kind === "text" ? "hub-owned-message-preview" : "note hub-owned-message-preview"}>${preview}</small>` : null}
           </span>
           <${Menu} cls="agent-menu hub-owned-message-menu" fit=${true} topLayer=${true} label=${label} items=${[{ key: "delete", label, icon: "trash", danger: true, disabled: busy, onSelect: () => erase(row) }]} /></div>`;

@@ -19,7 +19,7 @@ const rows: Row[] = [
 ];
 const text = (el: Element | null) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
 
-async function mount(lang: "en" | "zh-TW", list: Row[] = rows, next: string | null = null, more: Row[] = []) {
+async function mount(lang: "en" | "zh-TW", list: Row[] = rows, next: string | null = null, more: Row[] = [], showPreview = true) {
   const app = page({ storage: { agend_lang: lang } });
   const { OwnerAgentMessages } = await import("/ui/js/panel-hub.js");
   const i18n = await import("/assets/app-i18n.js");
@@ -28,7 +28,7 @@ async function mount(lang: "en" | "zh-TW", list: Row[] = rows, next: string | nu
     ownedMessages: vi.fn(async (cursor: string | null) => (cursor ? { ok: true, messages: more, next: null } : { ok: true, messages: list, next })),
     ownedMessage: vi.fn(), deleteOwnedMessage: vi.fn(),
   };
-  await app.mount(h(OwnerAgentMessages, { client, scope: "fixture", showPreview: true }));
+  await app.mount(h(OwnerAgentMessages, { client, scope: "fixture", showPreview }));
   await vi.waitFor(() => expect(app.root.querySelectorAll(".hub-owned-message").length).toBe(list.length));
   const row = (i: number) => app.root.querySelectorAll(".hub-owned-message")[i]!;
   const done = async () => { i18n.setLang("en", { store: false }); await app.unmount(); app.restore(); };
@@ -49,6 +49,10 @@ it("each row: a head line, at most one preview line, then the delete menu", asyn
     const head = (i: number) => text(row(i).querySelector(".hub-owned-message-head"));
     expect(head(0)).toMatch(/^\S.* · Planning notes · One-to-one answer · Pat Wang$/);
     expect(row(0).querySelector(".hub-owned-message-head strong")!.textContent).toBe("Planning notes");
+    // The head's parts, in order: the agent is its own part, so the CSS below can keep it from clipping.
+    expect([...row(0).querySelector(".hub-owned-message-head")!.children].map((c) => c.className.replace(/^note /, "")))
+      .toEqual(["hub-owned-message-time", "hub-owned-message-sep", "hub-owned-message-agent", "hub-owned-message-rest"]);
+    expect(text(row(0).querySelector(".hub-owned-message-rest"))).toBe("· One-to-one answer · Pat Wang");
     expect(row(0).querySelector(".hub-owned-message-head")!.getAttribute("title")).toBe(head(0));
     expect(head(1)).toMatch(/ · Release bot · Message in a room · Weekly lead meeting$/);
     expect(text(row(0).querySelector(".hub-owned-message-preview"))).toBe("The meeting moved to Friday at 2 pm. Bring the draft.");
@@ -82,6 +86,45 @@ it("Show more still pages, in the same row shape", async () => {
     expect(text(row(1).querySelector(".hub-owned-message-head"))).toMatch(/ · Planning notes · One-to-one message · Pat Wang$/);
     expect(text(row(1).querySelector(".hub-owned-message-preview"))).toBe("No text to preview");
   } finally { await done(); }
+});
+
+it("#4921 review: without showPreview a row shows no preview and no room title, even when the list sends them", async () => {
+  const list: Row[] = [
+    { id: "a", kind: "answer", agent: "Planning notes", recipient: "Pat Wang", at, preview: { kind: "text", text: "The meeting moved to Friday." } },
+    { id: "b", kind: "room-post", agent: "Release bot", roomTitle: "Weekly lead meeting", at, preview: { kind: "text", text: "Agenda attached." } },
+  ];
+  vi.stubGlobal("confirm", undefined);
+  const { answerConfirm, confirmStore } = await import("/assets/ui-confirm.js");
+  const { app, client, row, done } = await mount("en", list, null, [], false);
+  try {
+    expect(text(row(0).querySelector(".hub-owned-message-head"))).toMatch(/ · Planning notes · One-to-one answer · Pat Wang$/);
+    expect(text(row(1).querySelector(".hub-owned-message-head"))).toMatch(/ · Release bot · Message in a room$/);
+    expect(row(1).querySelector(".hub-owned-message-head")!.getAttribute("title")).not.toContain("Weekly lead meeting");
+    expect(app.root.querySelector(".hub-owned-message-preview")).toBeNull();
+    expect(text(app.root)).not.toMatch(/Friday|Agenda|Weekly lead meeting/);
+    // Delete keeps the generic confirmation: no single-message read, no preview or room title in the question.
+    fire(row(1).querySelector('button[aria-haspopup="menu"]')!, "click");
+    await vi.waitFor(() => expect(app.root.querySelector('[role="menuitem"]')).toBeTruthy());
+    fire(app.root.querySelector('[role="menuitem"]')!, "click");
+    const question = await vi.waitFor(() => { const pending = confirmStore.get().queue[0]; expect(pending).toBeDefined(); return pending!; });
+    expect(question.message).not.toMatch(/Agenda|Weekly lead meeting|Release bot/);
+    expect(client.ownedMessage).not.toHaveBeenCalled();
+  } finally {
+    for (const pending of confirmStore.get().queue) answerConfirm(pending.id, false);
+    await done();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("on a phone the agent name keeps its width: the kind and the place clip first, then the time", () => {
+  const css = readFileSync("src/ui/shared/hub-owner.css", "utf8");
+  const decls = (sel: string) => { const i = css.indexOf(`\n${sel} {`); return i < 0 ? "" : css.slice(i, css.indexOf("}", i)); };
+  expect(decls(".hub-owned-message-head")).toContain("display: flex");
+  expect(decls(".hub-owned-message-agent")).toMatch(/flex: none;.*max-width: 100%/);
+  expect(decls(".hub-owned-message-time")).toContain("flex: 0 1 auto");
+  expect(decls(".hub-owned-message-rest")).toContain("flex: 0 1000 auto");
+  expect(decls(".hub-owned-message-sep")).toMatch(/flex: none;.*white-space: pre/);
+  expect(decls(".hub-owned-message-head > *")).toMatch(/min-width: 0;.*overflow: hidden;.*text-overflow: ellipsis/);
 });
 
 it("a phone gets no overflow: the head line and the preview clip with an ellipsis at every width", () => {
