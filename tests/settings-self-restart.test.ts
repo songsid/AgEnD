@@ -9,7 +9,7 @@ import { handleSettingsRequest, type SettingsApiContext } from "../src/settings-
 import { isPublicWebRoute } from "../src/public-web-gateway.js";
 import {
   checkSelfRestartAllowance,
-  readSelfRestartAttempts,
+  recordedAttempts,
   recordSelfRestartAttempt,
   SELF_RESTART_MAX_PER_WINDOW,
   SELF_RESTART_MIN_INTERVAL_MS,
@@ -82,7 +82,7 @@ describe("self-restart rate limit", () => {
     recordSelfRestartAttempt(dir, 4_000_000_000);
 
     // A new process reading the same data dir.
-    expect(readSelfRestartAttempts(dir)).toEqual([4_000_000_000]);
+    expect(recordedAttempts(dir)).toEqual([4_000_000_000]);
     expect(statSync(join(dir, "self-restart.json")).mode & 0o777).toBe(0o600);
   });
 
@@ -178,7 +178,7 @@ describe("restarting AgEnD from Settings", () => {
     // is about to be replaced.
     let attemptsAtLaunch: number[] = [];
     fullRestart.mockImplementation(async () => {
-      attemptsAtLaunch = readSelfRestartAttempts(dir);
+      attemptsAtLaunch = recordedAttempts(dir);
       return true;
     });
 
@@ -288,7 +288,7 @@ describe("restarting AgEnD from Settings", () => {
     // The attempt is recorded before the notice is posted, so a failed
     // announcement still costs an attempt — otherwise a data dir that cannot be
     // written turns the announcement into an unlimited channel-spam primitive.
-    expect(readSelfRestartAttempts(dir)).toHaveLength(1);
+    expect(recordedAttempts(dir)).toHaveLength(1);
   });
 
   it("refuses on a deployment with no chat channel at all", async () => {
@@ -683,7 +683,7 @@ describe("S-92: the pending changes' own restart (no Settings job behind it — 
     expect(result).toMatchObject({ ok: true });
     const job = fm.applyJobs.get((result as { jobId: string }).jobId)!;
     expect([job.restart_key, job.targets.find(r => r.target === APPLY_FLEET_TARGET)!.status]).toEqual(["key-s92-handedit-1", "running"]);
-    expect([sendText.mock.calls.length, fullRestart.mock.calls.length, readSelfRestartAttempts(dir).length]).toEqual([1, 1, 1]);
+    expect([sendText.mock.calls.length, fullRestart.mock.calls.length, recordedAttempts(dir).length]).toEqual([1, 1, 1]);
   });
   it("asked again (a retried key): the same answer; a new key while it runs: refused, and no second job", async () => {
     const dir = tempDir();
@@ -727,7 +727,7 @@ describe("S-92: a web-only fleet restarts from Settings, its trace the dashboard
     const dir = tempDir();
     const { fm, notices, webRestart, chatRestart } = webOnly(dir);
     let attemptsAtLaunch = -1;
-    webRestart.mockImplementation(async () => { attemptsAtLaunch = readSelfRestartAttempts(dir).length; return true; });
+    webRestart.mockImplementation(async () => { attemptsAtLaunch = recordedAttempts(dir).length; return true; });
     const result = await fm.requestSettingsSelfRestart(null, "key-s92-webonly-1");
     expect(result).toMatchObject({ ok: true });
     expect(notices).toEqual(["🔄🔄 AgEnD is restarting — requested from the Settings page."]);
@@ -740,7 +740,7 @@ describe("S-92: a web-only fleet restarts from Settings, its trace the dashboard
     const result = await fm.requestSettingsSelfRestart(null, "key-s92-webonly-2") as { ok: false; status: number; error: string };
     expect([result.ok, result.status, result.error]).toEqual([false, 503, "couldn't record the restart; try again"]);
     expect(result.error).not.toMatch(/agend|`/);
-    expect([webRestart.mock.calls.length, readSelfRestartAttempts(dir).length]).toEqual([0, 1]);
+    expect([webRestart.mock.calls.length, recordedAttempts(dir).length]).toEqual([0, 1]);
   });
   it("every other guard holds: the rate limit", async () => {
     const dir = tempDir();

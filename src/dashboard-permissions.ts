@@ -89,10 +89,6 @@ function refusalFor(off: readonly DashboardFeature[], tool: string): string | nu
   return `${tool} is not available to this instance: the person switched its dashboard feature "${feature}" off (dashboard.${feature}: false). `
     + "Do not retry it; tell the person if you need it.";
 }
-/** The refusal for `tool` when its feature is switched off in this resolved `dashboard` mapping, else null. */
-export function dashboardRefusal(access: unknown, tool: string): string | null {
-  return refusalFor(dashboardFeaturesOff(access), tool);
-}
 /**
  * The refusal for `tool` called by `name` under this fleet config (dashboardFeaturesOffIn: its own switches, else the
  * defaults') — what the fleet's call-time checks use, for a configured agent and for a ClassicBot identity alike (#2391
@@ -135,10 +131,6 @@ export function dashboardSwitches(value: unknown): DashboardAccess {
   return out;
 }
 
-/** Office lives beside dashboard so published rollback validators never see a new feature in that closed map. */
-export function officeAccessValue(config: any): unknown {
-  return separateAccessValue(config, "office");
-}
 /** A separately kept feature's value (SEPARATE_FEATURE_KEYS): its own key, else a transitional `dashboard.<feature>`. */
 export function separateAccessValue(config: any, feature: DashboardFeature): unknown {
   const key = SEPARATE_FEATURE_KEYS[feature];

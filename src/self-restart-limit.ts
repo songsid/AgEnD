@@ -76,7 +76,8 @@ function read(dataDir: string): LimitState {
   }
 }
 
-function recordedAttempts(dataDir: string): number[] {
+/** The attempts currently on disk, empty when unreadable (what the limit counts). */
+export function recordedAttempts(dataDir: string): number[] {
   const state = read(dataDir);
   return state.state === "ok" ? state.attempts : [];
 }
@@ -133,9 +134,4 @@ export function recordSelfRestartAttempt(dataDir: string, now = Date.now()): boo
   } finally {
     if (fd !== null) { try { closeSync(fd); } catch { /* already gone */ } }
   }
-}
-
-/** Test seam: the attempts currently on disk, empty when unreadable. */
-export function readSelfRestartAttempts(dataDir: string): number[] {
-  return recordedAttempts(dataDir);
 }

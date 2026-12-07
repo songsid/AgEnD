@@ -34,7 +34,7 @@ const { readPackSources, encodePackBatch, sendPackBatchInParts, sendPackSources 
 const { OfficeSkinStore, checkSkinUpload, PREVIOUS_FILE } = await import("../src/web-office-skins.js");
 const { OfficeStore } = await import("../src/web-office-store.js");
 const { checkSkinPack, fitSeatFor } = await import("../src/ui/fleet-office-pack.js");
-const { DASHBOARD_FEATURE_TOOLS, OFF_UNLESS_ON, SEPARATE_FEATURE_KEYS, dashboardFeaturesOff, dashboardFeaturesOffIn, dashboardRefusal, normalizeOfficeStorage, withoutFeatures } = await import("../src/dashboard-permissions.js");
+const { DASHBOARD_FEATURE_TOOLS, OFF_UNLESS_ON, SEPARATE_FEATURE_KEYS, dashboardFeaturesOff, dashboardFeaturesOffIn, dashboardRefusalIn, normalizeOfficeStorage, withoutFeatures } = await import("../src/dashboard-permissions.js");
 const { validateFleetConfig } = await import("../src/config-validator.js");
 const { TOOLS } = await import("../src/channel/mcp-tools.js");
 const { TOOL_PROFILES, IPC_TYPE_TOOLS, EARLY_AGENT_OP_TOOLS } = await import("../src/tool-permissions.js");
@@ -120,7 +120,7 @@ describe("the `office_packs` feature: off unless set true", () => {
     const worker = TOOLS.filter(x => TOOL_PROFILES.worker.includes(x.name));
     expect(withoutFeatures(worker, dashboardFeaturesOff({ office: true })).map(x => x.name)).not.toContain("office_pack_upload");
     expect(withoutFeatures(worker, dashboardFeaturesOff({ office_packs: true })).map(x => x.name)).toEqual(expect.arrayContaining(["office_pack_upload", "office_pack_list"]));
-    expect(dashboardRefusal({}, "office_pack_upload")).toMatch(/office_pack_upload is not available.*"office_packs" is off until the person switches it on \(office_pack_access: true\).*Do not retry/);
+    expect(dashboardRefusalIn({ defaults: { dashboard: {} } }, "dev", "office_pack_upload")).toMatch(/office_pack_upload is not available.*"office_packs" is off until the person switches it on \(office_pack_access: true\).*Do not retry/);
     const fleet = { defaults: { office_pack_access: true }, instances: { a: { office_pack_access: false }, b: {} } };
     expect([dashboardFeaturesOffIn(fleet, "a").includes("office_packs"), dashboardFeaturesOffIn(fleet, "b").includes("office_packs"), dashboardFeaturesOffIn({}, "c").includes("office_packs")]).toEqual([true, false, true]);
   });
@@ -138,7 +138,7 @@ describe("the `office_packs` feature: off unless set true", () => {
     const fm = { fleetConfig: { defaults: {}, instances: { dev: { working_directory: "/tmp/d" } as Record<string, unknown> } },
       logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() } };
     const check = (FleetManager.prototype as any).checkToolPermission.bind(fm);
-    expect(check("ipc-typed", "dev", "office_pack_upload")).toEqual({ allowed: false, message: dashboardRefusal({}, "office_pack_upload") });
+    expect(check("ipc-typed", "dev", "office_pack_upload")).toEqual({ allowed: false, message: dashboardRefusalIn({ defaults: { dashboard: {} } }, "dev", "office_pack_upload") });
     fm.fleetConfig.instances.dev.office_access = true;                                    // the other Office switch opens nothing here
     expect(check("ipc-typed", "dev", "office_pack_upload").allowed).toBe(false);
     fm.fleetConfig.instances.dev.office_pack_access = true;

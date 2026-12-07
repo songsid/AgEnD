@@ -28,7 +28,7 @@ vi.mock("node:child_process", async importOriginal => {
 const { OfficeActs, OfficeActLimiter, officeMembers, officeSpots, OFFICE_ACT_LIMITS } = await import("../src/web-office-acts.js");
 const { checkSkinPack } = await import("../src/ui/fleet-office-pack.js");
 const { checkOffices } = await import("../src/web-office-store.js");
-const { DASHBOARD_FEATURES, DASHBOARD_FEATURE_TOOLS, OFF_UNLESS_ON, dashboardFeaturesOff, dashboardFeaturesOffIn, dashboardRefusal, withoutFeatures } = await import("../src/dashboard-permissions.js");
+const { DASHBOARD_FEATURES, DASHBOARD_FEATURE_TOOLS, OFF_UNLESS_ON, dashboardFeaturesOff, dashboardFeaturesOffIn, dashboardRefusalIn, withoutFeatures } = await import("../src/dashboard-permissions.js");
 const { TOOLS } = await import("../src/channel/mcp-tools.js");
 const { TOOL_PROFILES, IPC_TYPE_TOOLS, EARLY_AGENT_OP_TOOLS } = await import("../src/tool-permissions.js");
 const { dispatchAgentOperation, ToolNotPermittedError } = await import("../src/agent-endpoint.js");
@@ -104,8 +104,8 @@ describe("the `office` feature: off unless set true", () => {
     expect(dashboardFeaturesOff({ office: null, office_packs: true, scene: true })).toEqual(["appearance", "office"]);
     expect(dashboardFeaturesOff({ office: false, task_board: false, office_packs: true, scene: true })).toEqual(["appearance", "task_board", "office"]);
     expect(dashboardFeaturesOff({ appearance: true, office: true, office_packs: true, scene: true })).toEqual([]);
-    expect(dashboardRefusal({}, "office_set")).toMatch(/office_set is not available.*"office" is off until the person switches it on \(office_access: true\).*Do not retry/);
-    expect(dashboardRefusal({ office: true }, "office_view")).toBeNull();
+    expect(dashboardRefusalIn({ defaults: { dashboard: {} } }, "dev", "office_set")).toMatch(/office_set is not available.*"office" is off until the person switches it on \(office_access: true\).*Do not retry/);
+    expect(dashboardRefusalIn({ defaults: { dashboard: { office: true } } }, "dev", "office_view")).toBeNull();
     // Its own switch, else the default's.
     const fleet = { defaults: { dashboard: { appearance: true, office: true }, office_pack_access: true, scene_access: true }, instances: { a: { dashboard: { office: false } }, b: {} } };
     expect([dashboardFeaturesOffIn(fleet, "a"), dashboardFeaturesOffIn(fleet, "b"), dashboardFeaturesOffIn({ instances: {} }, "c")]).toEqual([["office"], [], ["appearance", "office", "office_packs", "scene"]]);
@@ -122,7 +122,7 @@ describe("the `office` feature: off unless set true", () => {
     const fm = { fleetConfig: { defaults: {}, instances: { dev: { working_directory: "/tmp/d" } as Record<string, unknown> } },
       logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() } };
     const check = (FleetManager.prototype as any).checkToolPermission.bind(fm);
-    expect(check("ipc-typed", "dev", "office_set")).toEqual({ allowed: false, message: dashboardRefusal({}, "office_set") });
+    expect(check("ipc-typed", "dev", "office_set")).toEqual({ allowed: false, message: dashboardRefusalIn({ defaults: { dashboard: {} } }, "dev", "office_set") });
     fm.fleetConfig.instances.dev.office_access = true;
     expect(check("ipc-typed", "dev", "office_set").allowed).toBe(true);
 

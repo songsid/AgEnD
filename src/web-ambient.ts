@@ -24,7 +24,6 @@ export const AMBIENT_SPEC_MAX_BYTES = 1024;
 /** The page's caps (chat-ambient.js keeps the same numbers): 24 looping particles, 3 bursts of 16 at once. */
 export const AMBIENT_LOOP_MAX = 24;
 export const AMBIENT_BURST_MAX = 16;
-export const AMBIENT_BURSTS_LIVE = 3;
 
 type Range = readonly [number, number];
 /** Each preset's bounds and defaults. A count is particles (loops) or particles per click (burst). */

@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { closeSync, fsyncSync, openSync, readFileSync, realpathSync, renameSync, writeSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { defaultJournalIo, journalDir, mkdirDurable, type JournalIo } from "../update-journal.js";
+import { defaultJournalIo, mkdirDurable, type JournalIo } from "../update-journal.js";
 import { kitDir } from "./pre-start.js";
 
 export const KIT_FILE = "kit.json";
@@ -84,5 +84,3 @@ export function verifyRecoveryKit(home: string, attemptId: string): KitResult {
   }
   return { ok: true, dir, manifest };
 }
-
-export const recoveryRoot = (home: string) => join(journalDir(home), "recovery");

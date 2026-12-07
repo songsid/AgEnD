@@ -4,17 +4,14 @@
  * by listing session files.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { KiroBackend, readKiroCommandComposer, readKiroSessionIdAlert } from "../src/backend/kiro.js";
 import {
   KIRO_SESSION_ID_COMMAND,
-  clearKiroSessionProof,
   kiroTitleCommand,
   proveKiroSessionId,
-  readKiroSessionProof,
-  recordKiroSessionProof,
 } from "../src/kiro-session-proof.js";
 import { TEST_KIRO_COMPAT } from "./helpers/kiro-compat.js";
 
@@ -164,37 +161,6 @@ describe("proveKiroSessionId", () => {
     // proveKiroSessionId has no store argument. Passing a pin and a null pane
     // stays unread — the pin is not adopted as proven.
     expect(proveKiroSessionId("file-guessed-id", null)).toEqual({ kind: "unread" });
-  });
-});
-
-describe("recordKiroSessionProof", () => {
-  it("writes match and fresh; none and unsafe ids are refused; clear drops the file", () => {
-    const dir = mkdtempSync(join(tmpdir(), "kiro-proof-rec-"));
-    dirs.push(dir);
-    expect(recordKiroSessionProof(dir, { sessionId: "conv-1", kind: "match", provenAt: 1 })).toEqual({
-      version: 1, sessionId: "conv-1", kind: "match", source: "/session-id", provenAt: 1,
-    });
-    expect(readKiroSessionProof(dir)?.sessionId).toBe("conv-1");
-    recordKiroSessionProof(dir, { sessionId: "fresh-2", kind: "fresh", provenAt: 2 });
-    expect(readKiroSessionProof(dir)).toMatchObject({ sessionId: "fresh-2", kind: "fresh" });
-    expect(() => recordKiroSessionProof(dir, { sessionId: "none", kind: "fresh" })).toThrow();
-    expect(readKiroSessionProof(dir)?.sessionId).toBe("fresh-2");
-    clearKiroSessionProof(dir);
-    expect(readKiroSessionProof(dir)).toBeNull();
-  });
-
-  it("mutation: the proof file is not an identity claim and is the only file written", () => {
-    const dir = mkdtempSync(join(tmpdir(), "kiro-proof-only-"));
-    dirs.push(dir);
-    recordKiroSessionProof(dir, { sessionId: "conv-1", kind: "match", provenAt: 1 });
-    expect(readdirSync(dir)).toEqual(["kiro-session-proof.json"]);
-    const rec = JSON.parse(readFileSync(join(dir, "kiro-session-proof.json"), "utf8")) as Record<string, unknown>;
-    expect(rec).toEqual({
-      version: 1, sessionId: "conv-1", kind: "match", source: "/session-id", provenAt: 1,
-    });
-    expect(rec).not.toHaveProperty("agentConfirmed");
-    expect(rec).not.toHaveProperty("keys");
-    expect(rec).not.toHaveProperty("instance");
   });
 });
 

@@ -40,7 +40,7 @@ import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, unlink
 import { COMPACT_WATCH_TIMEOUT_MS, launchIdentity } from "./compact-watch.js";
 import { TurnWatch } from "./dispatcher-liveness.js";
 import { KIRO_COMPACT_PANE_LINES, KiroCompactPaneFollower } from "./kiro-compact-pane.js";
-import { clearKiroSessionProof, proveKiroSessionId, recordKiroSessionProof } from "./kiro-session-proof.js";
+import { proveKiroSessionId } from "./kiro-session-proof.js";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { ensureInstanceDir } from "./private-dir.js";
@@ -14975,8 +14975,6 @@ export class Daemon extends EventEmitter {
     const deadline = performance.now() + Daemon.AGENT_SWITCH_BUDGET_MS;
     const live = () => { this.startupAdmission?.(); return fenced() && performance.now() < deadline; };
     if (!live()) return;
-    // A proof belongs to the launch that read it: an earlier launch's never stands for this one.
-    try { clearKiroSessionProof(this.instanceDir); } catch { /* recorded again below only on a fresh match */ }
     const TIMEOUT = Symbol("deadline");
     const within = <T>(work: Promise<T>): Promise<T | typeof TIMEOUT> => {
       const left = deadline - performance.now();
@@ -15069,8 +15067,6 @@ export class Daemon extends EventEmitter {
           this.emit("backend_launch_warning", { name: this.name, message });
         } else if (verdict.kind === "match" || verdict.kind === "fresh") {
           this.logger.info({ id: verdict.id, kind: verdict.kind }, "kiro /session-id on the pane");
-          try { recordKiroSessionProof(this.instanceDir, { sessionId: verdict.id, kind: verdict.kind }); }
-          catch (err) { this.logger.warn({ err, id: verdict.id }, "kiro /session-id was proven on the pane but could not be recorded"); }
         }
       }
       if (!live() || !proof.titleCommand) return;

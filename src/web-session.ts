@@ -255,10 +255,6 @@ export function csrfTokenFor(sessionId: string): string {
   return createHash("sha256").update(`agend-web-csrf-v1:${sessionId}`).digest("hex");
 }
 
-export function isWellFormedSessionId(value: string): boolean {
-  return SESSION_ID_PATTERN.test(value);
-}
-
 /** Printable, bounded, and never empty: a label is drawn in a page by other people's code. */
 export function sanitizeLabel(raw: string): string {
   const cleaned = raw.replace(/[\u0000-\u001f\u007f<>"'`&]/g, "").replace(/\s+/g, " ").trim().slice(0, LABEL_MAX);

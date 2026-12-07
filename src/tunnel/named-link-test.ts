@@ -29,7 +29,6 @@ import type { TunnelPurposeLane } from "./purpose-lane.js";
 import type { TunnelProvider } from "./types.js";
 
 export type NamedTestStep = "values" | "origin" | "tunnel" | "dns" | "reach";
-export const NAMED_TEST_STEPS: readonly NamedTestStep[] = ["values", "origin", "tunnel", "dns", "reach"];
 /** What each step found; the page words each one (and what to do next) in the person's language. */
 export type NamedTestCode =
   | "ok" | "live"

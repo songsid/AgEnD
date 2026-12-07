@@ -16,7 +16,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Daemon } from "../src/daemon.js";
 import { t } from "../src/locale.js";
-import { readKiroSessionProof, recordKiroSessionProof } from "../src/kiro-session-proof.js";
 import { KiroBackend, readKiroCommandComposer, readKiroSessionIdAlert } from "../src/backend/kiro.js";
 import { TEST_KIRO_COMPAT } from "./helpers/kiro-compat.js";
 
@@ -126,7 +125,7 @@ async function run(daemon: any): Promise<void> {
 const pasted = (r: ReturnType<typeof rig>) => r.pasteBuffer.mock.calls.map((c) => c[0]);
 
 describe("kiro /session-id and /title after a tui/V3 launch", () => {
-  it("match: /session-id then /title, each into an empty box; the proof is recorded", async () => {
+  it("match: /session-id then /title, each into an empty box; the proof is logged", async () => {
     const r = rig({});
     await run(r.daemon);
     expect(pasted(r)).toEqual(["/session-id", "/title worker"]);
@@ -134,15 +133,15 @@ describe("kiro /session-id and /title after a tui/V3 launch", () => {
     expect(r.pasteBuffer).toHaveBeenCalledWith("/session-id", expect.objectContaining({ timeoutMs: 1_000 }));
     expect(r.sendSpecialKey).toHaveBeenCalledWith("Enter", 1_000);
     expect(r.warnings).toEqual([]);
-    expect(readKiroSessionProof(r.instanceDir)).toMatchObject({ sessionId: "conv-1", kind: "match", source: "/session-id" });
+    expect(r.logger.info).toHaveBeenCalledWith({ id: "conv-1", kind: "match" }, "kiro /session-id on the pane");
   });
 
-  it("fresh: no pin, kiro named an id — recorded as fresh, title still sent", async () => {
+  it("fresh: no pin, kiro named an id — proven fresh, title still sent", async () => {
     const r = rig({ pinned: null, kiro: { answer: "fresh-id" } });
     await run(r.daemon);
     expect(r.k.submitted).toEqual(["/session-id", "/title worker"]);
     expect(r.warnings).toEqual([]);
-    expect(readKiroSessionProof(r.instanceDir)).toMatchObject({ sessionId: "fresh-id", kind: "fresh" });
+    expect(r.logger.info).toHaveBeenCalledWith({ id: "fresh-id", kind: "fresh" }, "kiro /session-id on the pane");
   });
 
   it("mismatch: the pin and kiro's answer disagree — a warning, no proof, title still sent", async () => {
@@ -154,7 +153,7 @@ describe("kiro /session-id and /title after a tui/V3 launch", () => {
       expect.objectContaining({ pinned: "conv-1", observed: "other-b" }),
       "kiro /session-id does not match the pinned conversation",
     );
-    expect(readKiroSessionProof(r.instanceDir)).toBeNull();
+    expect(r.logger.info).not.toHaveBeenCalledWith(expect.anything(), "kiro /session-id on the pane");
   });
 
   it("unread: /session-id ran and kiro printed nothing — a warning, no proof, title still sent", async () => {
@@ -162,7 +161,7 @@ describe("kiro /session-id and /title after a tui/V3 launch", () => {
     await run(r.daemon);
     expect(r.k.submitted).toEqual(["/session-id", "/title worker"]);
     expect(r.events).toEqual([{ name: "worker", message: t("kiro.session_id_unread") }]);
-    expect(readKiroSessionProof(r.instanceDir)).toBeNull();
+    expect(r.logger.info).not.toHaveBeenCalledWith(expect.anything(), "kiro /session-id on the pane");
   });
 
   it("Session ID: none with a pin is a mismatch", async () => {
@@ -218,19 +217,7 @@ describe("kiro /session-id and /title after a tui/V3 launch", () => {
     expect(r.warnings).toEqual([]);
   });
 
-  it("an earlier launch's proof never stands for this one: cleared on a mismatch", async () => {
-    const r = rig({ kiro: { answer: "other-b" } });
-    recordKiroSessionProof(r.instanceDir, { sessionId: "conv-1", kind: "match", provenAt: 1 });
-    await run(r.daemon);
-    expect(readKiroSessionProof(r.instanceDir)).toBeNull();
-  });
 
-  it("an earlier launch's proof never stands for this one: cleared when nothing could be typed", async () => {
-    const r = rig({ readiness: () => "busy" });
-    recordKiroSessionProof(r.instanceDir, { sessionId: "conv-1", kind: "match", provenAt: 1 });
-    await run(r.daemon);
-    expect(readKiroSessionProof(r.instanceDir)).toBeNull();
-  });
 });
 
 describe("#2683 P2 (Prism): housekeeping commands go only into an EMPTY composer", () => {
@@ -243,7 +230,7 @@ describe("#2683 P2 (Prism): housekeeping commands go only into an EMPTY composer
     expect(r.deleteBackward).not.toHaveBeenCalled();
     expect(r.k.box).toBe("draft from the person");
     expect(r.warnings).toEqual([]);
-    expect(readKiroSessionProof(r.instanceDir)).toBeNull();
+    expect(r.logger.info).not.toHaveBeenCalledWith(expect.anything(), "kiro /session-id on the pane");
   });
 
   it("the live V3 draft and a person's `/se` with its menu open: nothing pasted", async () => {
@@ -263,7 +250,7 @@ describe("#2683 P2 (Prism): housekeeping commands go only into an EMPTY composer
     expect(r.deleteBackward).toHaveBeenCalledWith("/session-id".length, 1_000);
     expect(r.k.box).toBe("");
     expect(r.warnings).toEqual([]);
-    expect(readKiroSessionProof(r.instanceDir)).toBeNull();
+    expect(r.logger.info).not.toHaveBeenCalledWith(expect.anything(), "kiro /session-id on the pane");
   });
 
   it("the box does not show exactly our command after the paste: no Enter, nothing erased, nothing more typed", async () => {
@@ -313,7 +300,7 @@ describe("#2683 P2 (Prism): an announcement that was already there is never proo
     await run(r.daemon);
     expect(r.k.submitted[0]).toBe("/session-id");
     expect(r.events).toEqual([{ name: "worker", message: t("kiro.session_id_unread") }]);
-    expect(readKiroSessionProof(r.instanceDir)).toBeNull();
+    expect(r.logger.info).not.toHaveBeenCalledWith(expect.anything(), "kiro /session-id on the pane");
     expect(r.logger.info).not.toHaveBeenCalledWith(expect.objectContaining({ kind: "match" }), "kiro /session-id on the pane");
   });
 
@@ -321,7 +308,7 @@ describe("#2683 P2 (Prism): an announcement that was already there is never proo
     const r = rig({ kiro: { alert: "conv-1", answer: "conv-1" } });
     await run(r.daemon);
     expect(r.events).toEqual([{ name: "worker", message: t("kiro.session_id_unread") }]);
-    expect(readKiroSessionProof(r.instanceDir)).toBeNull();
+    expect(r.logger.info).not.toHaveBeenCalledWith(expect.anything(), "kiro /session-id on the pane");
   });
 
   it("a quoted user turn naming the pin (live V3 history): unread, no proof", async () => {
@@ -329,7 +316,7 @@ describe("#2683 P2 (Prism): an announcement that was already there is never proo
     const r = rig({ kiro: { history: quoted, answer: null } });
     await run(r.daemon);
     expect(r.events).toEqual([{ name: "worker", message: t("kiro.session_id_unread") }]);
-    expect(readKiroSessionProof(r.instanceDir)).toBeNull();
+    expect(r.logger.info).not.toHaveBeenCalledWith(expect.anything(), "kiro /session-id on the pane");
   });
 
   it("the same quoted history, then kiro's own alert: proven", async () => {
@@ -337,7 +324,7 @@ describe("#2683 P2 (Prism): an announcement that was already there is never proo
     const r = rig({ kiro: { history: quoted } });
     await run(r.daemon);
     expect(r.warnings).toEqual([]);
-    expect(readKiroSessionProof(r.instanceDir)).toMatchObject({ sessionId: "conv-1", kind: "match" });
+    expect(r.logger.info).toHaveBeenCalledWith({ id: "conv-1", kind: "match" }, "kiro /session-id on the pane");
   });
 });
 
@@ -358,7 +345,7 @@ describe("holds: trust, question, MCP, takeover — never typed even if readines
       await run(r.daemon);
       expect(r.pasteBuffer).not.toHaveBeenCalled();
       expect(r.warnings).toEqual([]);
-      expect(readKiroSessionProof(r.instanceDir)).toBeNull();
+      expect(r.logger.info).not.toHaveBeenCalledWith(expect.anything(), "kiro /session-id on the pane");
     });
   }
 });
