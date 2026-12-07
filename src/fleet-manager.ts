@@ -23684,8 +23684,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (pending && pending.prefix !== prefix) pending = undefined;
     if (!match || !pending) {
       // M-4211: the first press is still being answered (Update now's launch takes a while): this press is told so,
-      // and the message keeps what that answer showed (never the expired text over it).
-      const answering = this.answeringNonceMessages.get(nonceMessageKey(callbackAdapterId, data.chatId, data.messageId));
+      // and the message keeps what that answer showed (never the expired text over it). Optional: harnesses call this on a
+      // bare object that only carries pendingNonceButtons.
+      const answering = this.answeringNonceMessages?.get(nonceMessageKey(callbackAdapterId, data.chatId, data.messageId));
       if (answering !== undefined) {
         data.ack?.(answering);
         return "consumed";
