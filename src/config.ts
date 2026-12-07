@@ -10,6 +10,7 @@ import { getAgendHome, getTmuxSessionName, ensureWorkspaceGit } from "./paths.js
 import { normalizeOfficeStorage, dashboardSwitches } from "./dashboard-permissions.js";
 import type { CostGuardConfig, HangDetectorConfig, DailySummaryConfig, FleetConfig, FleetDefaults, FleetTemplate, InstanceConfig, RawFleetConfig } from "./types.js";
 import { updatesFromRaw } from "./update-settings.js";
+import { connectorServersFromRaw } from "./connector-registry.js";
 
 export function deepMergeGeneric<T extends object>(target: T, source: Partial<T>): T {
   const result = { ...target } as Record<string, unknown>;
@@ -226,6 +227,7 @@ export function loadFleetConfigSource(raw: string): FleetConfig {
     login?: FleetConfig["login"];
     web_terminal?: FleetConfig["web_terminal"];
     updates?: unknown;
+    mcp_servers?: unknown;
   } | null;
 
   if (!parsed) {
@@ -310,6 +312,7 @@ export function loadFleetConfigSource(raw: string): FleetConfig {
     login: validateLoginConfig(parsed.login),
     web_terminal: validateWebTerminalConfig(parsed.web_terminal),
     updates: updatesFromRaw(parsed.updates),
+    mcp_servers: connectorServersFromRaw(parsed.mcp_servers),
   };
 }
 

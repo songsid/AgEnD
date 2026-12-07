@@ -97,6 +97,20 @@ describe("createHubChatStore", () => {
     await s.send("Q"); done({ ok: true, entries: [], room }); await flush();
     expect(s.accessDenied()).toBe(true); s.stop();
   });
+  it("S-353 (S-344 F8): a refresh asked for while a read is on its way follows that read, not a whole POLL_MS later", async () => {
+    const t = fakeTimers(); let done!: (v: unknown) => void; let reads = 0;
+    const c = client([]); c.read = () => { reads++; return new Promise(resolve => { done = resolve; }) as any; };
+    const s = S.createHubChatStore(room, { client: c, timers: t, doc: null }); await flush();
+    expect(reads).toBe(1);
+    s.refresh(); t.run(); await flush();                     // asked while the first read is on its way: not a second request
+    expect(reads).toBe(1);
+    done({ ok: true, entries: [], room }); await flush();
+    expect(t.pending()).toEqual([0]);                          // it follows at once
+    t.run(); await flush(); expect(reads).toBe(2);
+    done({ ok: true, entries: [], room }); await flush();
+    expect(t.pending()).toEqual([S.POLL_MS]);                  // and then the usual pace again
+    s.stop();
+  });
   it("one read at once, the next only after POLL_MS; backpressure waits as long as the server says (at least POLL_MS)", async () => {
     const t = fakeTimers(), c = client([{ ok: true, entries: [] }, { ok: false, code: "backpressure", retryAfter: 30 }]);
     const s = S.createHubChatStore(room, { client: c, timers: t, doc: null }); await flush();

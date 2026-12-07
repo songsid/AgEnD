@@ -1,4 +1,5 @@
 /** Track C seam 3: explicit owner consent. Importing this module mounts no routes or storage. */
+import { exposurePublishedSql } from "./exposure-state.js";
 import { randomUUID } from "node:crypto";
 import { HubCatalogService } from "./catalog.js";
 import type Database from "better-sqlite3";
@@ -157,7 +158,7 @@ class RoomInvitations implements HubRoomInvitations {
         if (!teamInScope(teams, db, team, viewer)) throw new HubProtocolError("not-found");
         const expanded = teams.expand(db, [team]); if (expanded.missing.length) throw new HubProtocolError("not-found");
         teamImage = { id: team, expanded };
-        agents = expanded.people.flatMap(owner => (db.prepare("SELECT id FROM hub_exposures WHERE owner=? AND state='published' AND sharing_paused=0 ORDER BY id")
+        agents = expanded.people.flatMap(owner => (db.prepare(`SELECT id FROM hub_exposures WHERE owner=? AND ${exposurePublishedSql()} ORDER BY id`)
           .all(owner) as { id: string }[]).map(row => row.id));
         // A team request reveals only the same agents its manager can find in the picker.
         agents = agents.filter(id => visible.has(id));

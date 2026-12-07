@@ -1,16 +1,15 @@
 /**
- * M-3543: when Fleet Settings republishes a lapsed share, the Hub carries active, unexpired grants to the next
- * revision with their original expiry. The real Hub HTTP rig.
+ * M-3543: when a Fleet republishes a share whose lapse was recorded (hub_lapse_evidence), the Hub carries active, unexpired
+ * grants to the next revision with their original expiry. S-345: no catalog records a lapse any more, so these tests seed
+ * the record directly. The real Hub HTTP rig.
  */
 import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
-import { agentCatalogSchema, HUB_AGENT_CATALOG_LAPSE_CAPABILITY, HUB_EXPOSURE_REQUEST_CAPABILITY, type HubAgentCatalog } from "../src/hub/agent-catalog-model.js";
+import { HUB_AGENT_CATALOG_LAPSE_CAPABILITY, type HubAgentCatalog } from "../src/hub/agent-catalog-model.js";
 import { hubLinkCapabilities } from "../src/hub/compose/server.js";
-import { hubWelcomeCapabilities } from "../src/hub/server.js";
 import { carryLapsePermissions, consumeLapse, hasLapse, HUB_LAPSE_CARRY, lapseCarryAllowed, rememberLapse } from "../src/hub/lapse-carry.js";
-import { memberAgentCatalog } from "../src/hub/member/agent-catalog.js";
 import type { HubFleetExposure } from "../src/hub/types.js";
 import { personKeyString } from "../src/hub/identity.js";
 
@@ -31,13 +30,6 @@ async function world() {
   const exposure = (revision: number): HubFleetExposure => ({ id: exposureId, owner, fleetId, displayName: "Document helper", revision,
     state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) });
   await r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [exposure(1)] }, link), link);
-  let n = 0;
-  const catalog = async (lapsed: boolean, revision = 1, state: "published" | "withdrawn" = "published") => {
-    const body: HubAgentCatalog = { enabled: true, requests: true, revision: String(++n).padStart(64, "0"), agents: [{ instance: "Docs", displayName: "Document helper",
-      description: "A helper", avatar: null, kind: "agent", general: false, shareable: true,
-      exposure: { id: exposureId, revision, state, ...(lapsed ? { lapsed: true as const } : {}) } }] };
-    await r.http.receive(r.frame("agent.catalog", body, link), link); return body;
-  };
   const grant = (state: "active" | "revoked", expiresAt: number) => {
     const id = randomUUID();
     r.db.prepare(`INSERT INTO hub_grants(id,revision,owner,exposure_id,exposure_revision,approved_by,approved_at,subject,permissions,starts_at,expires_at,state)
@@ -48,24 +40,16 @@ async function world() {
   let snap = 1;
   const snapshot = async (revision: number, state: "published" | "withdrawn" = "published") =>
     r.http.receive(r.frame("exposure.snapshot", { revision: ++snap, exposures: [{ ...exposure(revision), state }] }, link), link);
-  return { r, now: () => now, owner, reader, fleetId, link, exposureId, catalog, grant, read, snapshot };
+  return { r, now: () => now, owner, reader, fleetId, link, exposureId, grant, read, snapshot };
 }
 
-describe("negotiation: only with exposure requests, and only to a member that can read a 32-name welcome", () => {
-  it("the Hub offers agent-catalog-lapse-v1 with exposure requests; an old member's welcome never carries it", () => {
-    expect(hubLinkCapabilities({ agentCatalogV1: true, exposureRequestsV1: true })).toContain(HUB_AGENT_CATALOG_LAPSE_CAPABILITY);
-    expect(hubLinkCapabilities({ agentCatalogV1: true })).not.toContain(HUB_AGENT_CATALOG_LAPSE_CAPABILITY);
-    expect(hubWelcomeCapabilities([HUB_EXPOSURE_REQUEST_CAPABILITY, HUB_AGENT_CATALOG_LAPSE_CAPABILITY], ["welcome-caps-v1"])).toEqual([]);
-  });
-  it("the member's catalog says lapsed only when asked to, and its revision changes with it", () => {
-    const row = { instance: "Docs", displayName: "D", description: "", avatar: null, kind: "agent" as const, general: false, shareable: true as const,
-      exposure: { id: randomUUID(), revision: 1, state: "published" as const }, incarnation: "i" };
-    const plain = memberAgentCatalog(true, [row], true), lapsed = memberAgentCatalog(true, [row], true, () => true);
-    expect(plain.agents[0]!.exposure).not.toHaveProperty("lapsed");
-    expect(lapsed.agents[0]!.exposure).toMatchObject({ lapsed: true });
-    expect(lapsed.revision).not.toBe(plain.revision);
-    expect(agentCatalogSchema.safeParse(lapsed).success).toBe(true);
-    expect(memberAgentCatalog(true, [row], false, () => true).agents[0]).not.toHaveProperty("exposure");
+describe("S-345: the Hub never negotiates the catalog, lapse or exposure-request capabilities", () => {
+  it("the Hub never offers agent-catalog-v1, exposure-request-v1 or agent-catalog-lapse-v1, with every other feature on", () => {
+    const offered = hubLinkCapabilities({ roomAskerIdentityV1: true, memberConnected: () => {}, memberReady: () => {}, agentIntroV1: true,
+      agentPicturesV1: true, agentCharactersV1: true, ownerManageV1: true,
+      features: ["fleet-update-v1", "room-ask-v1", "room-post-v1", "personal-agents-v1", "direct-posts-v1", "room-context-v1", "room-brief-v1",
+        "room-members-v2", "room-history-v1", "room-answer-status-v1", "room-react-ack-v1"] });
+    for (const name of ["agent-catalog-v1", "exposure-request-v1", "agent-catalog-lapse-v1"]) expect(offered).not.toContain(name);
   });
 });
 
@@ -87,33 +71,27 @@ describe("carryLapsePermissions: one switchable step", () => {
 });
 
 describe("#4361 review: Share again from the Fleet's Settings, and a stop of a lapsed agent", () => {
-  it("the Fleet's republish of a lapsed agent (snapshot only, no Hub request) keeps its active grants with their expiry", async () => {
+  it("a recorded lapse carries active grants on the Fleet's republish (snapshot only, no Hub request), keeping their expiry", async () => {
     const w = await world();
     const live = w.grant("active", w.now() + 86_400_000), expired = w.grant("active", w.now() - 1);
-    await w.catalog(true);
+    rememberLapse(w.r.db, w.exposureId, w.fleetId, 1, w.now());
     await w.snapshot(2);
     expect(w.read(live)).toEqual({ exposure_revision: 2, expires_at: w.now() + 86_400_000, state: "active" });
     expect(w.read(expired).exposure_revision).toBe(1);
   });
-  it("the other order: the Fleet's catalog shows the republish first, then its snapshot", async () => {
-    const w = await world();
-    const live = w.grant("active", w.now() + 86_400_000);
-    await w.catalog(true);
-    await w.catalog(false, 2);
-    await w.snapshot(2);
-    expect(w.read(live)).toMatchObject({ exposure_revision: 2, state: "active" });
-  });
   it("never otherwise: an ordinary republish of a working share, a stop-then-share, or a jump of more than one revision", async () => {
     const ordinary = await world(), g1 = ordinary.grant("active", ordinary.now() + 86_400_000);
-    await ordinary.catalog(false); await ordinary.snapshot(2);
+    await ordinary.snapshot(2);
     expect(ordinary.read(g1).exposure_revision).toBe(1);
     await reset();
     const stopped = await world(), g2 = stopped.grant("active", stopped.now() + 86_400_000);
-    await stopped.catalog(true); await stopped.snapshot(2, "withdrawn"); await stopped.snapshot(3);
+    rememberLapse(stopped.r.db, stopped.exposureId, stopped.fleetId, 1, stopped.now());
+    await stopped.snapshot(2, "withdrawn"); await stopped.snapshot(3);
     expect(stopped.read(g2)).toMatchObject({ exposure_revision: 1, state: "revoked" });
     await reset();
     const jump = await world(), g3 = jump.grant("active", jump.now() + 86_400_000);
-    await jump.catalog(true); await jump.snapshot(3);
+    rememberLapse(jump.r.db, jump.exposureId, jump.fleetId, 1, jump.now());
+    await jump.snapshot(3);
     expect(jump.read(g3).exposure_revision).toBe(1);
   });
 });
@@ -121,23 +99,18 @@ describe("#4361 review: Share again from the Fleet's Settings, and a stop of a l
 describe("M-4208 (Fable #4903): a lapse never carries grants past a freeze", () => {
   // freeze()'s own SQL (catalog.ts): state stays published and the grants stay active; only frozen_through rises.
   const freeze = (w: Awaited<ReturnType<typeof world>>) => w.r.db.prepare("UPDATE hub_exposures SET frozen_through=MAX(frozen_through,revision) WHERE id=?").run(w.exposureId);
-  it("frozen at revision 1, reported lapsed, republished as 2: the grant stays on the frozen revision 1", async () => {
+  it("frozen at revision 1, lapse recorded, republished as 2: the grant stays on the frozen revision 1", async () => {
     const w = await world(), live = w.grant("active", w.now() + 86_400_000);
     freeze(w);
-    await w.catalog(true);
+    rememberLapse(w.r.db, w.exposureId, w.fleetId, 1, w.now());
     await w.snapshot(2);
     expect(w.read(live).exposure_revision).toBe(1);
     expect((w.r.db.prepare("SELECT revision, frozen_through FROM hub_exposures WHERE id=?").get(w.exposureId) as any)).toEqual({ revision: 2, frozen_through: 1 });
   });
-  it("the catalog-first order too: lapsed, then the republish in the catalog, then its snapshot", async () => {
-    const w = await world(), live = w.grant("active", w.now() + 86_400_000);
-    freeze(w);
-    await w.catalog(true); await w.catalog(false, 2); await w.snapshot(2);
-    expect(w.read(live).exposure_revision).toBe(1);
-  });
   it("control: the same steps without the freeze still carry (M-3543 unchanged)", async () => {
     const w = await world(), live = w.grant("active", w.now() + 86_400_000);
-    await w.catalog(true); await w.snapshot(2);
+    rememberLapse(w.r.db, w.exposureId, w.fleetId, 1, w.now());
+    await w.snapshot(2);
     expect(w.read(live)).toMatchObject({ exposure_revision: 2, state: "active" });
   });
   it("the Hub-page request path's guard: only this Fleet's and owner's exposure, and never at or below frozen_through", async () => {
@@ -151,8 +124,8 @@ describe("M-4208 (Fable #4903): a lapse never carries grants past a freeze", () 
   });
 });
 
-describe("#4361 review (P1): a Fleet's catalog never moves another Fleet's grants", () => {
-  it("Fleet A claiming Fleet B's exposure (catalog lapsed → republished and its own snapshot) leaves B unchanged", async () => {
+describe("#4361 review (P1): a Fleet's claim never moves another Fleet's grants", () => {
+  it("Fleet A claiming Fleet B's exposure (its catalog refused, then its own snapshot) leaves B unchanged", async () => {
     let now = 1_800_000_000_000;
     const r = rig = await s3bRig({ now: () => now });
     const ownerA = r.addPerson("attacker", "Attacker"), ownerB = r.addPerson("victim", "Victim"), reader = r.addPerson("reader", "Reader");
@@ -178,27 +151,28 @@ describe("#4361 review (P1): a Fleet's catalog never moves another Fleet's grant
         kind: "agent", general: false, shareable: true, exposure: { id: victim, revision, state: "published", ...(lapsed ? { lapsed: true as const } : {}) } }] };
       await r.http.receive(r.frame("agent.catalog", body, linkA), linkA); return body;
     };
-    // 1. The catalog-first order, from the wrong Fleet: evidence only, no write.
-    await catalogA(1, true); await catalogA(2, false);
+    // 1. Fleet A's catalog claim about B's exposure is refused (S-345): no evidence, no write.
+    await expect(catalogA(1, true)).rejects.toMatchObject({ code: "incompatible" });
+    await expect(catalogA(2, false)).rejects.toMatchObject({ code: "incompatible" });
     expect(read()).toEqual(unchanged);
     // 2. Fleet A's snapshot naming B's exposure is refused by its binding; nothing moves.
     await expect(r.http.receive(r.frame("exposure.snapshot", { revision: 1, exposures: [{ id: victim, owner: ownerA, fleetId: fleetA, displayName: "X", revision: 2,
       state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, linkA) as never, linkA)).rejects.toBeTruthy();
     expect(read()).toEqual(unchanged);
-    // B's own later republish is not authorized by A's evidence either.
+    // B's own later republish is not authorized by A's claims either.
     await r.http.receive(r.frame("exposure.snapshot", { revision: 2, exposures: [{ id: victim, owner: ownerB, fleetId: fleetB, displayName: "Victim agent", revision: 2,
       state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) }] }, linkB) as never, linkB);
     expect(read()).toEqual(unchanged);
   });
 });
 
-describe("#4361 review: the catalog-first evidence is durable, per Fleet, and used only by a carry", () => {
-  it("a snapshot that leaves the exposure at R keeps the evidence; the later R+1 snapshot carries", async () => {
+describe("#4361 review: a recorded lapse is durable, per Fleet, and used only by a carry", () => {
+  it("a snapshot that leaves the exposure at R keeps the record; the later R+1 snapshot carries", async () => {
     const w = await world();
     const live = w.grant("active", w.now() + 86_400_000);
-    await w.catalog(true); await w.catalog(false, 2);                       // the catalog shows the republish first
+    rememberLapse(w.r.db, w.exposureId, w.fleetId, 1, w.now());              // a lapse recorded at R = 1
     expect(hasLapse(w.r.db, w.exposureId, w.fleetId, 1)).toBe(true);
-    expect(w.read(live).exposure_revision).toBe(1);                         // a catalog writes no permission
+    expect(w.read(live).exposure_revision).toBe(1);                         // a record writes no permission
     await w.snapshot(1);                                                    // a newer snapshot, the exposure still at 1
     expect(hasLapse(w.r.db, w.exposureId, w.fleetId, 1)).toBe(true);
     await w.snapshot(2);
@@ -209,7 +183,7 @@ describe("#4361 review: the catalog-first evidence is durable, per Fleet, and us
     const w = await world();
     const live = w.grant("active", w.now() + 86_400_000), foreign = randomUUID();
     rememberLapse(w.r.db, w.exposureId, foreign, 1, w.now());
-    await w.catalog(true); await w.catalog(false, 2);
+    rememberLapse(w.r.db, w.exposureId, w.fleetId, 1, w.now());
     expect([hasLapse(w.r.db, w.exposureId, foreign, 1), hasLapse(w.r.db, w.exposureId, w.fleetId, 1)]).toEqual([true, true]);
     await w.snapshot(2);
     expect(w.read(live).exposure_revision).toBe(2);
@@ -218,7 +192,7 @@ describe("#4361 review: the catalog-first evidence is durable, per Fleet, and us
   it("a rolled-back carry keeps the record; the record survives a Hub restart and still carries", async () => {
     const w = await world();
     const live = w.grant("active", w.now() + 86_400_000);
-    await w.catalog(true); await w.catalog(false, 2);
+    rememberLapse(w.r.db, w.exposureId, w.fleetId, 1, w.now());
     expect(() => w.r.db.transaction(() => {
       carryLapsePermissions(w.r.db, w.exposureId, 1, 2, w.now()); consumeLapse(w.r.db, w.exposureId, w.fleetId, 1); throw Error("failed write");
     })()).toThrow("failed write");

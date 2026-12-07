@@ -75,7 +75,10 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
   };
   const schedule = (ms) => { timers.clearTimeout(st.timer); if (st.live && !st.closed) st.timer = timers.setTimeout(poll, ms); };
   async function poll() {
-    if (!st.live || st.inflight || st.closed) return;
+    // S-344 F8: a read asked for while one is on its way (a button's answer, the tab coming back, "check again") follows it,
+    // instead of waiting a whole POLL_MS: the answer it was asked for may have landed after the running read began.
+    if (st.inflight) { st.again = true; return; }
+    if (!st.live || st.closed) return;
     if (doc && doc.hidden) { schedule(POLL_MS); return; }
     st.inflight = true;
     const accessEpoch = st.accessEpoch, availabilityEpoch = st.availabilityEpoch;
@@ -95,6 +98,7 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
     let r;
     try { r = await client.read(st.room.id, after); } catch { r = { ok: false, code: "unreachable" }; }
     st.inflight = false;
+    const again = st.again === true; st.again = false;
     if (!st.live) return;
     if (r.ok) {
       const got = r.entries || [], known = st.entries.length ? st.entries[st.entries.length - 1].sequence : 0;
@@ -111,7 +115,7 @@ export function createHubChatStore(room, { client = hubClient(), me = "", reason
       if (r.room && availabilityCurrent) { st.room = { ...st.room, ...r.room }; if (!Object.prototype.hasOwnProperty.call(r.room, "quota")) delete st.room.quota; }
       st.pending = st.pending.filter((p) => !st.entries.some((e) => e.messageId === p.messageId));
       if (r.room && accessEpoch === st.accessEpoch) st.accessDenied = false;
-      st.loaded = true; st.error = null; emit(); schedule(availabilityCurrent ? POLL_MS : 0); return;
+      st.loaded = true; st.error = null; emit(); schedule(availabilityCurrent && !again ? POLL_MS : 0); return;
     }
     if (r.code === "revoked" || r.code === "not-found") { st.closed = true; emit(); return; }
     if (r.code === "denied") { st.accessDenied = true; st.accessEpoch++; }
