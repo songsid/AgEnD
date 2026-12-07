@@ -5,11 +5,16 @@
  * and the preview clip with an ellipsis at any width, so a phone gets no overflow.
  */
 import { readFileSync } from "node:fs";
-import { expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { h, page } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
-const at = new Date(new Date().setHours(12, 5, 0, 0)).getTime();     // today, whatever day the suite runs
+// One frozen midyear clock for the whole file (#4921 review): "today", "two days ago" and "last year" never depend on the day
+// the suite runs, and no midnight passes between building the fixtures and rendering them. Only Date is faked: timers stay real.
+const NOW = new Date(2026, 6, 15, 14, 0).getTime();
+beforeAll(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW); });
+afterAll(() => { vi.useRealTimers(); });
+const at = new Date(2026, 6, 15, 12, 5).getTime();                    // today on that clock
 type Row = { id: string; kind: string; agent: string; at: number; recipient?: string; roomTitle?: string; conversationKey?: string; preview: { kind: string; text?: string } };
 const rows: Row[] = [
   { id: "a", kind: "answer", agent: "Planning notes", recipient: "Pat Wang", at, preview: { kind: "text", text: "The meeting moved to Friday at 2 pm.\nBring the draft." } },
@@ -92,14 +97,14 @@ it("Show more still pages, in the same row shape", async () => {
 });
 
 it("#4921 capture: the log's time is short — today's time of day, an older day's date, an older year's full date", async () => {
-  const day = 86_400_000, lastYear = new Date(new Date().getFullYear() - 1, 5, 3, 8, 0).getTime();
+  const day = 86_400_000, lastYear = new Date(2025, 5, 3, 8, 0).getTime();
   const list: Row[] = [at, at - 2 * day, lastYear].map((t, i) => ({ id: `t${i}`, kind: "post", agent: "Planning notes", recipient: "Pat Wang", at: t, preview: { kind: "empty" } }));
   const { row, done } = await mount("zh-TW", list);
   try {
     const time = (i: number) => text(row(i).querySelector(".hub-owned-message-time"));
     expect(time(0)).toBe("12:05");
-    expect(time(1)).toMatch(/^\d{1,2}\/\d{1,2}$/);        // 2 days ago: month/day (zh-TW), no time of day
-    expect(time(2)).toBe(`${new Date(lastYear).getFullYear()}/6/3`);
+    expect(time(1)).toBe("7/13");                           // 2 days ago: month/day (zh-TW), no time of day
+    expect(time(2)).toBe("2025/6/3");
     // The title keeps the full date and time.
     expect(row(1).querySelector(".hub-owned-message-head")!.getAttribute("title")).toMatch(/\d:\d\d · Planning notes/);
   } finally { await done(); }
