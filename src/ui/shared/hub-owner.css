@@ -33,11 +33,12 @@
 .hub-owned-log { gap: var(--s-1); }
 .hub-rows .s-row.hub-row.hub-owned-message { padding-block: var(--s-1); }
 .hub-owned-message-head, .hub-owned-message-preview { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The head line is a row of parts. The agent name keeps its width: the kind and the place give way first, then the time. */
+/* The head line is a row of parts. The agent name keeps its width: the kind and the place give way first, then the time
+   with its separator, so a name wider than the line still ends in its own ellipsis (#4921 review). */
 .hub-owned-message-head { display: flex; }
 .hub-owned-message-head > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.hub-owned-message-time { flex: 0 1 auto; }
-.hub-owned-message-sep { flex: none; white-space: pre; }
+.hub-owned-message-time, .hub-owned-message-sep { flex: 0 1 auto; }
+.hub-owned-message-sep { white-space: pre; }
 .hub-owned-message-agent { flex: none; max-width: 100%; font-weight: 600; }
 .hub-owned-message-rest { flex: 0 1000 auto; }
 .hub-owned-message-menu { display: flex; align-self: center; }

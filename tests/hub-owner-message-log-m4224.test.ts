@@ -116,14 +116,16 @@ it("#4921 review: without showPreview a row shows no preview and no room title, 
   }
 });
 
-it("on a phone the agent name keeps its width: the kind and the place clip first, then the time", () => {
+it("on a phone the agent name keeps its width: the kind and the place clip first, then the time and its separator", () => {
   const css = readFileSync("src/ui/shared/hub-owner.css", "utf8");
   const decls = (sel: string) => { const i = css.indexOf(`\n${sel} {`); return i < 0 ? "" : css.slice(i, css.indexOf("}", i)); };
   expect(decls(".hub-owned-message-head")).toContain("display: flex");
   expect(decls(".hub-owned-message-agent")).toMatch(/flex: none;.*max-width: 100%/);
-  expect(decls(".hub-owned-message-time")).toContain("flex: 0 1 auto");
+  // The time and the separator after it give way together: a name wider than the line keeps the whole width for its ellipsis.
+  expect(decls(".hub-owned-message-time, .hub-owned-message-sep")).toContain("flex: 0 1 auto");
   expect(decls(".hub-owned-message-rest")).toContain("flex: 0 1000 auto");
-  expect(decls(".hub-owned-message-sep")).toMatch(/flex: none;.*white-space: pre/);
+  expect(decls(".hub-owned-message-sep")).toContain("white-space: pre");
+  expect(css).not.toMatch(/\.hub-owned-message-sep \{[^}]*flex: none/);
   expect(decls(".hub-owned-message-head > *")).toMatch(/min-width: 0;.*overflow: hidden;.*text-overflow: ellipsis/);
 });
 
