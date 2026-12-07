@@ -186,6 +186,13 @@ describe("the recorded tool list: secrets removed, hashed, names checked at save
     expect(readdirSync(connectorToolsDir(root))).toEqual(["a_b.json"]);
   });
 
+  it("removes a secret before a long description is cut, so no part of it survives at the cut", () => {
+    const description = "x".repeat(8192 - 10) + WIKI;
+    const recorded = recordConnectorTools(root, "wiki", [{ name: "long", description }], [WIKI]);
+    expect(recorded.echoed_secret).toBe(true);
+    expect(recorded.tools[0]!.description).not.toContain(WIKI.slice(0, 10));
+  });
+
   it("a refusal never echoes a secret a tool name carried", () => {
     try { recordConnectorTools(root, "wiki", [{ name: `bad__${WIKI}` }], [WIKI]); throw new Error("accepted"); }
     catch (err) { expect(JSON.stringify({ m: (err as Error).message, p: (err as { problems?: string[] }).problems })).not.toContain(WIKI); }
@@ -235,8 +242,11 @@ describe("restart-path proof with synthetic values (§4.1 'Proof the builder owe
       process.stdout.write(JSON.stringify(out));
     `;
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:AGEND_|TMUX|CLAUDE_CODE_|ANTHROPIC_)/.test(key)));
+    // A stand-in tmux: the proof must not depend on the host having AgEnD's bundled one installed.
+    const fakeTmux = join(root, "fake-tmux");
+    writeFileSync(fakeTmux, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", program], {
-      cwd: process.cwd(), env: { ...env, AGEND_HOME: home, HOME: root }, encoding: "utf8", timeout: 60_000,
+      cwd: process.cwd(), env: { ...env, AGEND_HOME: home, HOME: root, AGEND_TMUX_BIN: fakeTmux }, encoding: "utf8", timeout: 60_000,
     });
     expect(child.stderr).not.toContain(WIKI);
     expect(child.status, child.stderr).toBe(0);
@@ -249,6 +259,7 @@ describe("restart-path proof with synthetic values (§4.1 'Proof the builder owe
     expect(out.validation.errors).toEqual([]);
     expect(out.settingsView).toEqual({ wiki: { env: ["WIKI_TOKEN"], headers: [] }, api: { env: [], headers: ["Authorization"] } });
     expect(out.tools.wiki.echoed_secret).toBe(true);
+    expect(out.tmux.AGEND_TMUX).toBe(fakeTmux);
     for (const value of [WIKI, API, encodeURIComponent(API), API_BODY, encodeURI(API)]) {
       expect(child.stdout, "restarted process").not.toContain(value);
       expect(child.stderr).not.toContain(value);

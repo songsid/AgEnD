@@ -116,7 +116,9 @@ export function recordedConnectorToolNames(dataDir: string): Record<string, stri
  */
 export function recordConnectorTools(dataDir: string, id: string, rawTools: unknown, secrets: readonly string[], now = new Date()): RecordedConnectorTools {
   const path = toolsPath(dataDir, id);
-  const { value: tools, removed } = removeSecretValues(normalizeTools(rawTools), secrets);
+  // Remove first, then cut: a value straddling the description limit would otherwise leave its first part behind.
+  const { value: cleaned, removed } = removeSecretValues(rawTools, secrets);
+  const tools = normalizeTools(cleaned);
   const problems = connectorToolProblems(id, tools.map(t => t.name), recordedConnectorToolNames(dataDir));
   if (problems.length) throw new ConnectorToolsError("some of this server's tools cannot be listed", problems);
   const recorded: RecordedConnectorTools = { version: 1, server: id, tools, hash: connectorToolsHash(tools), echoed_secret: removed, recorded_at: now.toISOString() };
@@ -139,7 +141,7 @@ export function readConnectorTools(dataDir: string, id: string): RecordedConnect
 
 /** Card S2: whether a server's live tool list still matches what was recorded (removal applied the same way). */
 export function connectorToolsChanged(recorded: RecordedConnectorTools, rawTools: unknown, secrets: readonly string[]): boolean {
-  try { return connectorToolsHash(removeSecretValues(normalizeTools(rawTools), secrets).value) !== recorded.hash; }
+  try { return connectorToolsHash(normalizeTools(removeSecretValues(rawTools, secrets).value)) !== recorded.hash; }
   catch { return true; }
 }
 
