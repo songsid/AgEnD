@@ -31,9 +31,16 @@ import { imageSize, MEDIA_MIME, sniffMedia, stripMetadata } from "./web-image-me
 import { canvasOf, checkSkinPack, own, packImages, packStrips, stripSheets, type CheckedPack } from "./ui/fleet-office-pack.js";
 
 const MiB = 1024 * 1024;
-export function officeSkinPackLimit(value?: string): number {
+export const DEFAULT_OFFICE_SKIN_PACK_LIMIT = 16;
+/** Site settings use whole decimal counts. Invalid or unrepresentable values keep the previous default. */
+export function configuredPackCount(value: string | undefined, fallback: number, minimum: number): number {
+  if (typeof value !== "string" || !/^\d+$/.test(value.trim())) return fallback;
   const count = Number(value);
-  return Number.isSafeInteger(count) && count >= 16 && count <= 64 ? count : 16;
+  return Number.isSafeInteger(count) && count >= minimum ? count : fallback;
+}
+
+export function officeSkinPackLimit(value?: string): number {
+  return configuredPackCount(value, DEFAULT_OFFICE_SKIN_PACK_LIMIT, DEFAULT_OFFICE_SKIN_PACK_LIMIT);
 }
 /**
  * #2632: a pack for a whole fleet. Sized for 30 characters, each one sheet of every pose (row/col cells, ~1600×1920,
@@ -52,7 +59,7 @@ export const SKIN_WIRE_BYTES = Math.ceil((SKIN_LIMITS.packBytes * 4) / 3) + SKIN
  * both share counted once): room for 16 full packs and a full previous version of each. Previous versions do not count
  * towards SKIN_LIMITS.packs.
  */
-export const SKIN_DISK_BYTES = 2 * SKIN_LIMITS.packs * SKIN_LIMITS.packBytes;
+export const SKIN_DISK_BYTES = Math.min(Number.MAX_SAFE_INTEGER, 2 * SKIN_LIMITS.packs * SKIN_LIMITS.packBytes);
 /** #2692: a pack's previous version, beside its pack.json (a host before #2692 reads neither the file nor a directory without pack.json). */
 export const PREVIOUS_FILE = "pack.prev.json";
 /** A deleted pack's kept previous version: its own directory, never the pack's (a host before #2692 would find the id taken, yet no pack to delete). */

@@ -1,6 +1,9 @@
-import { skinFileNameOk, SKIN_LIMITS } from "./web-office-skins.js";
+import { configuredPackCount, skinFileNameOk, SKIN_LIMITS } from "./web-office-skins.js";
 
-export const SCENE_LIBRARY_PACKS = 200;
+export function sceneLibraryPackLimit(value?: string): number {
+  return configuredPackCount(value, 200, 1);
+}
+export const SCENE_LIBRARY_PACKS = sceneLibraryPackLimit(process.env.AGEND_SCENE_LIBRARY_PACK_LIMIT);
 export const PACK_ID = /^[A-Za-z0-9_-]{1,40}$/;
 export const PACK_DIGEST = /^[a-f0-9]{32}$/;
 const MARKER = /^meta\/build-[a-f0-9]{16}\.png$/;

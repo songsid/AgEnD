@@ -174,6 +174,12 @@ export class PackSetStore {
   }
   get(id: string): PackSet | null { return this.read().find(s => s.id === id) ?? null; }
 
+  /** Allow the largest legal list of installed members without sizing the request from an arbitrary site setting. */
+  writeBodyLimit(): number {
+    const installed = this.skins.records().packs.length;
+    return Math.max(16 * 1024, 1024 + Math.min(installed, SKIN_LIMITS.packs) * 256);
+  }
+
   /** Save (add or replace): checked against the pack store now; nothing is kept on a refusal. */
   put(raw: unknown): { ok: true; set: PackSet } | PackSetRefusal {
     const set = parsePackSet(raw);

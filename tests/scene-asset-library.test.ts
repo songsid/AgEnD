@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
-import { sceneAssetSuite, SCENE_LIBRARY_PACKS } from "../src/scene-asset-suite.js";
+import { sceneAssetSuite, sceneLibraryPackLimit, SCENE_LIBRARY_PACKS } from "../src/scene-asset-suite.js";
 import { SceneAssetLibrary, SCENE_LIBRARY_LIMITS } from "../src/web-scene-asset-library.js";
 import { officeSkinPackLimit } from "../src/web-office-skins.js";
 import { createSceneStore } from "../src/web-scenes.js";
@@ -52,7 +52,15 @@ describe("pinned scene asset declarations", () => {
     expect(sceneAssetSuite(markup(1, member.files, [{ ...member, files: [name, versionTag, "../unsafe.png"] }]), false, true)).toBeNull();
     expect(officeSkinPackLimit()).toBe(16);
     expect(officeSkinPackLimit("22")).toBe(22);
-    expect(officeSkinPackLimit("100000")).toBe(16);
+    expect(officeSkinPackLimit("160")).toBe(160);
+    expect(officeSkinPackLimit("250")).toBe(250);
+    expect(officeSkinPackLimit("100000")).toBe(100000);
+    expect(officeSkinPackLimit("9007199254740992")).toBe(16);
+    expect(officeSkinPackLimit("1e5")).toBe(16);
+    expect(sceneLibraryPackLimit()).toBe(200);
+    expect(sceneLibraryPackLimit("160")).toBe(160);
+    expect(sceneLibraryPackLimit("250")).toBe(250);
+    expect(sceneLibraryPackLimit("0")).toBe(200);
   });
 });
 

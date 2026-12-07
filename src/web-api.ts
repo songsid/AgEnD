@@ -1347,7 +1347,7 @@ function handlePackSets(req: IncomingMessage, res: ServerResponse, url: URL, ctx
   if (method !== "POST" || (path !== "/ui/office-pack-sets" && !repin)) { json(res, 404, { error: "not found" }); return true; }
   (async () => {
     let bytes: Buffer;
-    try { bytes = await readBoundedWebBody(req, 16 * 1024); } catch { json(res, 413, { error: "pack_set_too_large" }); return; }
+    try { bytes = await readBoundedWebBody(req, sets.writeBodyLimit()); } catch { json(res, 413, { error: "pack_set_too_large" }); return; }
     if (!permitWebContinuation(req, res, ctx)) return;
     const now = testRoomCaller(req, url, ctx);
     if ("status" in now) { json(res, now.status, { error: now.error }); return; }
