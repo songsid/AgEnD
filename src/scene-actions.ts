@@ -248,10 +248,6 @@ function usesExpandedEnum(field: StateField): boolean {
   return scalar.type === "enum" && scalar.expanded === true;
 }
 
-export function manifestUsesExpandedEnums(manifest: SceneManifest): boolean {
-  return manifest.state.some(usesExpandedEnum) || manifest.actions.some(action => action.params.some(usesExpandedEnum));
-}
-
 export function actionAvailable(action: DeclaredAction, options?: SceneDeclarationFeatures): boolean {
   return (!action.durationParameter || options?.durationParam === true) &&
     (!action.params.some(field => field.type === "array") || options?.arrayParams === true) &&

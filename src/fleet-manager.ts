@@ -20221,6 +20221,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const ipc = this.instanceIpcClients.get(instanceName);
     if (!ipc) return;
     const tool = String(msg.type).replace(/^fleet_/, "");
+    const respond = (payload: { result: unknown } | { error: string }) => {
+      try { ipc.send({ type: "fleet_web_theme_response", fleetRequestId, ...payload }); }
+      catch (err) { this.logger.warn({ err, instanceName, tool }, "Could not send the web tool IPC response"); }
+    };
     try {
       const args = (msg.payload ?? {}) as Record<string, unknown>;
       if(this.requestContextPolicy)requireRequestContextPolicy(this,instanceName,tool,args,this.requestContextCallOf(msg)?.admission);
@@ -20232,14 +20236,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         : this.webAppearance.handleTool(instanceName, tool, args);
       if (result instanceof Promise) {
         void result.then(
-          result => ipc.send({ type: "fleet_web_theme_response", fleetRequestId, result }),
-          (err: unknown) => ipc.send({ type: "fleet_web_theme_response", fleetRequestId, error: (err as Error).message }),
+          result => respond({ result }),
+          (err: unknown) => respond({ error: (err as Error).message }),
         );
         return;
       }
-      ipc.send({ type: "fleet_web_theme_response", fleetRequestId, result });
+      respond({ result });
     } catch (err) {
-      ipc.send({ type: "fleet_web_theme_response", fleetRequestId, error: (err as Error).message });
+      respond({ error: (err as Error).message });
     }
   }
 

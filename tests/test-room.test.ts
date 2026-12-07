@@ -449,20 +449,22 @@ describe("opt-in action declarations and scene events", () => {
     expect(f.call("mina", "scene_act", { action: "wait", args: { seconds: 39 } })).toMatchObject({ ok: true, activity: { remaining_s: 39 } });
   });
 
-  it("requires owner opt-in to upload, expose, and use expanded enums", () => {
+  it("allows an initial upload but exposes expanded enums only with owner opt-in", () => {
     const f = setup();
     const values = Array.from({ length: 67 }, (_, i) => `place-${i}`);
     const field = { enum: values, expanded: true };
     const action = { id: "move", label: "Move", parameters: { place: field } };
     const manifest = { actions: [action], state: { place: field } };
-    const upload = { name: "Classroom", html: "<p>scene</p>", manifest };
-    expect(f.store.put(f.alice.person, upload)).toMatchObject({ ok: false, error: "scene_manifest" });
-    const id = f.upload(f.alice);
-    expect(f.store.put(f.alice.person, { ...upload, id, features: { expandedEnums: true } })).toMatchObject({ ok: false, error: "scene_manifest" });
-    expect(f.store.setSettings(f.alice.person, id, { features: { expandedEnums: true } }).ok).toBe(true);
-    expect(f.store.put(f.alice.person, { ...upload, id }).ok).toBe(true);
+    const id = f.upload(f.alice, { manifest, features: { expandedEnums: true } });
     const sid = f.open(f.alice, id);
     f.say(f.alice, sid, "mina", "expanded-enums");
+    f.room.reportState(f.alice, sid, { place: "place-66" });
+    const disabled = f.call("mina", "scene_actions");
+    expect(disabled.actions).toEqual([]);
+    expect(JSON.parse(String(disabled.state)).data).toEqual({});
+    expect(f.call("mina", "scene_act", { action: "move", args: { place: "place-66" } })).toMatchObject({ error: "unknown_action" });
+    expect(f.store.setSettings(f.alice.person, id, { features: { expandedEnums: true } }).ok).toBe(true);
+    f.clock.wall += 600;
     f.room.reportState(f.alice, sid, { place: "place-66" });
     expect(f.call("mina", "scene_actions").actions).toEqual([action]);
     expect(f.call("mina", "scene_act", { action: "move", args: { place: "place-66" } })).toMatchObject({ ok: true });
