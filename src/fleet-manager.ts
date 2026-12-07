@@ -6052,8 +6052,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     return this.testRoom.tool(instance, tool, args ?? {}, turn, rc, true, () => {
       if (admission?.coverage === "covered" && !admission.lease.current()) return false;
-      const current = daemon?.scenePersonTurn?.();
-      return Boolean(turn && current?.messageId === turn.messageId && current.generation === turn.generation);
+      try {
+        const current = daemon?.scenePersonTurn?.();
+        return Boolean(turn && current?.messageId === turn.messageId && current.generation === turn.generation && current.serial === turn.serial);
+      } catch { return false; }
     });
   }
   /** #4657: an agent whose `scene` switch is now off (or that is gone) loses its leases and activities at once. */

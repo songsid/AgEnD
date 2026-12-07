@@ -1439,7 +1439,7 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
   }
   const settings = method === "PUT" ? m(`/ui/scenes/${SCENE}/settings`) : null;
   const reset = method === "POST" ? m(`/ui/scenes/${SCENE}/reset`) : null;
-  const sessionWrite = method === "POST" ? m(`/ui/scene-sessions/${SID}/(state|activity|close|save|reply)`) : null;
+  const sessionWrite = method === "POST" ? m(`/ui/scene-sessions/${SID}/(state|activity|close|save|reply|event)`) : null;
   const upload = method === "POST" && path === "/ui/scenes";
   const open = method === "POST" && path === "/ui/scene-sessions";
   if (!settings && !reset && !sessionWrite && !upload && !open) { json(res, 404, { error: "not found" }); return true; }
@@ -1447,7 +1447,8 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
     let bytes: Buffer;
     const saveWrite = sessionWrite?.[2] === "save";
     const bodyLimit = upload ? SCENE_LIMITS.htmlBytes * 2 + SCENE_LIMITS.manifestBytes + 64 * 1024 :
-      saveWrite ? MAX_SCENE_SAVE_BYTES + 1024 : 32 * 1024;
+      saveWrite ? MAX_SCENE_SAVE_BYTES + 1024 :
+      sessionWrite?.[2] === "state" || sessionWrite?.[2] === "reply" ? room.stateRequestLimit(first, sessionWrite[1]) : 32 * 1024;
     try { bytes = await readBoundedWebBody(req, bodyLimit); }
     catch { json(res, 413, { error: upload ? "scene_too_large" : saveWrite ? "scene_save_too_large" : "body_too_large" }); return; }
     if (!permitWebContinuation(req, res, ctx)) return;
@@ -1466,7 +1467,7 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
     }
     if (settings) {
       if (body.packSet !== undefined && body.packSet !== null && !ctx.packSets?.get(String(body.packSet))) { json(res, 400, { error: "pack_set_unknown" }); return; }
-      const r = store.setSettings(now.person, settings[1]!, { actions: body.actions, signals: body.signals, packSet: body.packSet, features: body.features, saveBytes: body.saveBytes });
+      const r = store.setSettings(now.person, settings[1]!, { actions: body.actions, signals: body.signals, packSet: body.packSet, features: body.features, saveBytes: body.saveBytes, stateBytes: body.stateBytes });
       if (!r.ok) { json(res, r.status, { error: r.error }); return; }
       room.settingsChanged(now.person, r.value.id, r.value.actions);
       json(res, 200, sceneView(r.value)); return;
@@ -1498,6 +1499,11 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
     }
     if (what === "reply") {
       const ok = room.receiveActionReply(now, sid, body.request, body.reply);
+      json(res, ok ? 200 : 409, { ok });
+      return;
+    }
+    if (what === "event") {
+      const ok = room.sceneEvent(now, sid, body.id, body.event, body.period, body.value);
       json(res, ok ? 200 : 409, { ok });
       return;
     }

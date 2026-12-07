@@ -447,3 +447,38 @@ describe("Use the current versions over HTTP (#4567)", () => {
     } finally { await f.stop(); }
   }, 30_000);
 });
+
+describe("opt-in scene action extensions over HTTP", () => {
+  it("applies each setting separately and rejects foreign or revoked event acknowledgments", async () => {
+    const f = await fleet();
+    try {
+      const owner = f.session("admin", { adapterId: "dc", userId: "1" });
+      const other = f.session("admin", { adapterId: "dc", userId: "2" });
+      const manifest = { ...MANIFEST, events: [{ id: "ready", values: ["card"] }] };
+      const invoke = (method: string, path: string, data: unknown, caller = owner) =>
+        raw(f.port, method, path, caller.write, JSON.stringify(data));
+      const uploaded = body(await invoke("POST", "/ui/scenes", {
+        name: "Example", html: "<p>Example</p>", manifest, stateBytes: 32768, features: { sceneEvents: true },
+      }));
+      expect(uploaded).not.toHaveProperty("stateBytes");
+      expect(uploaded).not.toHaveProperty("features");
+      const settings = `/ui/scenes/${uploaded.id}/settings`;
+      for (const feature of ["actionReceipt", "liveActionState", "actionCancel", "arrayParams", "durationParam", "sceneEvents"]) {
+        expect(body(await invoke("PUT", settings, { features: { [feature]: true } })).features).toEqual({ [feature]: true });
+        expect(body(await invoke("PUT", settings, { features: { [feature]: false } }))).not.toHaveProperty("features");
+      }
+      expect((await invoke("PUT", settings, { stateBytes: 32768 }, other)).status).toBe(404);
+      expect(body(await invoke("PUT", settings, { stateBytes: 32768 })).stateBytes).toBe(32768);
+      const opened = body(await invoke("POST", "/ui/scene-sessions", { scene: uploaded.id, boot: BOOT, members: ["alpha"] }));
+      expect(opened.scene.stateBytes).toBe(32768);
+      const path = `/ui/scene-sessions/${opened.session}/event`;
+      const event = { id: "alpha", event: "ready", period: "game/2026-12-07", value: "card" };
+      expect((await invoke("POST", path, event)).status).toBe(409);
+      await invoke("PUT", settings, { features: { sceneEvents: true } });
+      expect((await invoke("POST", path, event, other)).status).toBe(409);
+      expect((await invoke("POST", path, event)).status).toBe(200);
+      f.fm.fleetConfig.instances.alpha.scene_access = false;
+      expect((await invoke("POST", path, event)).status).toBe(409);
+    } finally { await f.stop(); }
+  }, 30_000);
+});

@@ -716,3 +716,19 @@ describe("private save bridge", () => {
     }
   });
 });
+
+describe("opt-in scene events and larger state", () => {
+  it("parses declared events only with their flag and exact fields", () => {
+    const event = { v: 1, type: "scene.event", id: "atlas", event: "ready", period: "game/2026-12-07", value: "card" };
+    expect(R.parseSceneMessage(event)).toBeNull();
+    expect(R.parseSceneMessage(event, { actionReceipt: true })).toBeNull();
+    expect(R.parseSceneMessage({ ...event, text: "new turn" }, { sceneEvents: true })).toBeNull();
+    expect(R.parseSceneMessage(event, { sceneEvents: true })).toMatchObject({ id: "atlas", event: "ready", value: "card" });
+  });
+
+  it("checks the configured state limit using bytes", () => {
+    const message = { v: 1, type: "state", data: { text: "語".repeat(2000) } };
+    expect(R.parseSceneMessage(message, {}, false, 4000)).toBeNull();
+    expect(R.parseSceneMessage(message, {}, false, 7000)).toMatchObject({ type: "state" });
+  });
+});

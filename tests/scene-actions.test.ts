@@ -53,7 +53,7 @@ describe("the manifest (final format: parameters {name: {enum}|{int}|{text}})", 
     ["persist other than true", { state: { mood: { enum: ["a"], persist: "yes" } } }],
     ["a cancel action with a timer", { actions: [{ id: "a", label: "x", cancels: true, long: 5 }] }],
     ["an interaction without a label", { interactions: [{ id: "pat" }] }],
-    ["an unknown top-level field", { actions: [], events: [] }],
+    ["an unknown top-level field", { actions: [], unknown: [] }],
   ])("refuses %s, all of it", (_name, raw) => {
     expect(parseSceneManifest(raw).ok).toBe(false);
   });
@@ -236,5 +236,24 @@ describe("the kept manifest", () => {
   it("is stored in the shape it was uploaded in and parses back to the same declaration", () => {
     expect(manifestJson(M)).toEqual(RAW);
     expect(manifestOf(manifestJson(M))).toEqual(M);
+  });
+});
+
+describe("extended manifest declarations", () => {
+  it("keeps the legacy enumeration limit and accepts a larger explicit declaration", () => {
+    const values = Array.from({ length: 67 }, (_, i) => `place-${i}`);
+    const manifest = (expanded: boolean) => ({ state: { place: { enum: values, ...(expanded ? { expanded: true } : {}) } } });
+    expect(parseSceneManifest(manifest(false)).ok).toBe(false);
+    const parsed = parseSceneManifest(manifest(true));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(checkedState(parsed.manifest, { place: "place-66" }, true)).toEqual({ place: "place-66" });
+  });
+
+  it("rejects nested arrays, invalid durations and repeated event ids", () => {
+    for (const raw of [
+      { state: { bad: { array: { items: { array: { items: { text: 2 }, maxLength: 3 } }, maxLength: 3 } } } },
+      { actions: [{ id: "go", label: "Go", long: { parameter: "time" }, parameters: { time: { int: [0, 200] } } }] },
+      { events: [{ id: "ready", values: ["card"] }, { id: "ready", values: ["other"] }] },
+    ]) expect(parseSceneManifest(raw).ok).toBe(false);
   });
 });

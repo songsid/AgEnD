@@ -22,7 +22,7 @@
  *   reach: it gets no new request it can make, only these events.
  */
 import { randomBytes } from "node:crypto";
-import { actionJson, checkedState, SceneActionHost, SCENE_ACTION_LIMITS, stateEnvelopeText, type Activity, type AuditEntry, type DeclaredAction, type Refusal, type SceneDoc, type TurnContext } from "./scene-actions.js";
+import { actionAvailable, actionJson, checkedState, SceneActionHost, SCENE_ACTION_LIMITS, stateEnvelopeText, type Activity, type AuditEntry, type DeclaredAction, type Refusal, type SceneDoc, type TurnContext } from "./scene-actions.js";
 import type { ScenePersonTurn } from "./scene-turns.js";
 import { SceneReplies, type SceneReply } from "./scene-replies.js";
 import { OfficeActLimiter } from "./web-office-acts.js";
@@ -75,6 +75,7 @@ export type SignalEvent =
   | { type: "traffic"; from: string; to: string; kind: string; state: string; at: number }
   | { type: "heard" | "answered"; agent: string; at: number };
 const SIGNAL_TYPES: ReadonlySet<string> = new Set(["traffic", "heard", "answered"]);
+const EVENT_PERIOD = /^(?:game|real:(?:[0-9]|1[0-9]|2[0-3])|week:[0-6]:(?:[0-9]|1[0-9]|2[0-3]))\/\d{4}-\d{2}-\d{2}$|^hours:\d{1,3}\/\d{12}$/u;
 const WORD = /^[a-z_]{1,20}$/;
 
 interface Session {
@@ -120,6 +121,8 @@ export class TestRoom {
   private readonly pending = new Map<string, Pending>();
   private readonly inputs: OfficeActLimiter;
   private readonly saves: OfficeActLimiter;
+  private readonly notifications: OfficeActLimiter;
+  private readonly deliveredEvents = new Map<string, { person: string; touched: number; ids: Set<string> }>();
   private readonly replies = new SceneReplies();
   private readonly now: () => number;
   private readonly mono: () => number;
@@ -129,6 +132,7 @@ export class TestRoom {
     this.now = deps.now ?? (() => Date.now());
     this.mono = deps.mono ?? (() => performance.now());
     this.host = new SceneActionHost({ now: this.mono, audit: e => deps.audit?.(e) });
+    this.notifications = new OfficeActLimiter(this.mono, { perMinute: 6, perHour: 120 });
     this.saves = new OfficeActLimiter(this.mono, { perMinute: 12, perHour: 720 });
     this.inputs = new OfficeActLimiter(this.mono, { perMinute: TEST_ROOM_LIMITS.inputsPerMinute, perHour: TEST_ROOM_LIMITS.inputsPerHour });
   }
@@ -199,6 +203,8 @@ export class TestRoom {
     for (const s of [...this.sessions.values()]) if (s.person === person) this.close(s.id);
     this.host.endPerson(person);
     this.saves.forget(person);
+    this.notifications.forget(person);
+    for (const [key, bucket] of this.deliveredEvents) if (bucket.person === person) this.deliveredEvents.delete(key);
     for (const [id, p] of this.pending) if (p.person === person) this.pending.delete(id);
   }
   /** The agent's `scene` switch went off, or it was removed. */
@@ -277,7 +283,7 @@ export class TestRoom {
   reportState(caller: RoomCaller, sid: unknown, data: unknown): { ok: true; kept: string[] } | null {
     const s = this.mine(caller, sid), meta = s && this.metaOf(s);
     if (!s || !meta) return null;
-    s.state = checkedState(meta.manifest, data, true);
+    s.state = checkedState(meta.manifest, data, true, meta.stateBytes, meta.features?.arrayParams === true);
     if (meta.manifest.state.some(f => f.persist)) this.deps.store.writeSaved(s.person, s.scene, s.state);
     return { ok: true, kept: Object.keys(s.state) };
   }
@@ -292,9 +298,43 @@ export class TestRoom {
       reply = { kind: "action", ok: value.ok };
     } else if (value.kind === "state" && value.data && typeof value.data === "object" && !Array.isArray(value.data) &&
       meta.features?.liveActionState === true) {
-      reply = { kind: "state", data: checkedState(meta.manifest, value.data, true) };
+      reply = { kind: "state", data: checkedState(meta.manifest, value.data, true, meta.stateBytes, meta.features?.arrayParams === true) };
     } else return false;
     return this.replies.receive(session.id, request, reply, agent => this.deps.agentAllowed(agent) && session.members.has(agent));
+  }
+
+  stateRequestLimit(caller: RoomCaller, sid: unknown): number {
+    const session = this.mine(caller, sid);
+    const configured = session && this.metaOf(session)?.stateBytes;
+    return configured ? Math.max(32 * 1024, configured + 1024) : 32 * 1024;
+  }
+
+  /** A visible scene can acknowledge only a declared notification for a currently admitted room member. */
+  sceneEvent(caller: RoomCaller, sid: unknown, agent: unknown, event: unknown, period: unknown, value: unknown): boolean {
+    const session = this.mine(caller, sid);
+    const meta = session && this.metaOf(session);
+    if (!session || meta?.features?.sceneEvents !== true || typeof agent !== "string" || !session.members.has(agent) ||
+        !this.deps.agentAllowed(agent) || typeof period !== "string" || !EVENT_PERIOD.test(period) ||
+        typeof value !== "string" || !meta.manifest.events?.some(row => row.id === event && row.values.includes(value))) return false;
+
+    const now = this.now();
+    for (const [key, entry] of this.deliveredEvents) if (now - entry.touched > 7 * 86400_000) this.deliveredEvents.delete(key);
+    const key = JSON.stringify([session.person, session.scene, period]);
+    const prior = this.deliveredEvents.get(key);
+    const id = JSON.stringify([agent, event]);
+    if (prior?.ids.has(id)) return true;
+    if ((prior?.ids.size ?? 0) >= 6 || this.notifications.waitMs(caller.person) > 0) return false;
+    if (!prior && this.deliveredEvents.size >= 256) {
+      const oldest = this.deliveredEvents.keys().next().value;
+      if (oldest !== undefined) this.deliveredEvents.delete(oldest);
+    }
+    const entry = prior ?? { person: session.person, touched: now, ids: new Set<string>() };
+    entry.ids.add(id);
+    entry.touched = now;
+    this.deliveredEvents.delete(key);
+    this.deliveredEvents.set(key, entry);
+    this.notifications.record(caller.person);
+    return true;
   }
 
   /** An opaque save may only be written through the caller’s own current scene session. */
@@ -442,7 +482,7 @@ export class TestRoom {
       if (!parent) p.root = root;
     }
     const ctx: TurnContext = { root, parent, person: s.person, session: s.id, agent };
-    const scene: SceneDoc = { id: meta.id, session: s.id, sha256: meta.sha256, owner: s.person, manifest: meta.manifest, current: () => this.current(s) };
+    const scene: SceneDoc = { id: meta.id, session: s.id, sha256: meta.sha256, owner: s.person, manifest: meta.manifest, features: meta.features, current: () => this.current(s) };
     this.host.openLease(ctx, scene);
     return { ctx, scene, meta, session: s };
   }
@@ -481,7 +521,7 @@ export class TestRoom {
         return {
           preamble: SCENE_PREAMBLE,
           scene: { name: meta.name, sha256: meta.sha256 },
-          actions: meta.manifest.actions.map(publicAction),
+          actions: meta.manifest.actions.filter(action => actionAvailable(action, meta.features)).map(publicAction),
           state: text,
           ...(saved ? { save: stateEnvelopeText(meta.sha256, saved) } : {}),
           activity: this.remaining(this.host.activityOf(agent, session.id)),
@@ -499,7 +539,7 @@ export class TestRoom {
           return reply(value.data);
         });
       }
-      return reply(checkedState(meta.manifest, session.state, leased!.scene.owner === ctx.person));
+      return reply(checkedState(meta.manifest, session.state, leased!.scene.owner === ctx.person, meta.stateBytes, meta.features?.arrayParams === true));
     }
     if (tool === "scene_act") {
       if (Object.keys(args ?? {}).some(k => k !== "action" && k !== "args")) return { error: "invalid", message: "scene_act takes { action, args? } only." };

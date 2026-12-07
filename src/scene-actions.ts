@@ -25,7 +25,7 @@ import { OfficeActLimiter } from "./web-office-acts.js";
 export const SCENE_ACTION_LIMITS = {
   perTurn: 3, actsPerMinute: 6, actsPerHour: 60, readsPerMinute: 12, readsPerHour: 240,
   stateBytes: 2_048, stateTextMax: 160, argTextMax: 100, longMaxSeconds: 600,
-  declaredActions: 32, declaredState: 32, declaredInteractions: 16, parameters: 6, enumValues: 64, intAbs: 1_000_000,
+  declaredActions: 32, declaredState: 32, declaredInteractions: 16, parameters: 6, enumValues: 64, expandedEnumValues: 256, intAbs: 1_000_000,
   label: 40,
 } as const;
 
@@ -44,41 +44,57 @@ const hasOnly = (v: Record<string, unknown>, keys: readonly string[]) => Object.
 export const plainText = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.trim().length > 0 && [...value].length <= max && !UNSAFE.test(value) && !MARKUP.test(value);
 
-export type Param =
-  | { key: string; type: "enum"; values: readonly string[] }
+type ScalarParam =
+  | { key: string; type: "enum"; values: readonly string[]; expanded?: true }
   | { key: string; type: "text"; maxLength: number }
   | { key: string; type: "int"; min: number; max: number };
+export type Param = ScalarParam | { key: string; type: "array"; items: ScalarParam; maxLength: number };
 export type StateField = (Param | { key: string; type: "bool" }) & { persist?: true };
 export interface DeclaredAction {
   id: string; label: string; params: readonly Param[];
   /** Seconds the scene runs it on its own timer (a long action); absent: a one-shot. */
   long?: number;
+  durationParameter?: string;
   /** The scene's cancel for its long action: ends the agent's activity, starts no turn. */
   cancels: boolean;
 }
 export interface DeclaredInteraction { id: string; label: string }
-export interface SceneManifest { actions: readonly DeclaredAction[]; state: readonly StateField[]; interactions: readonly DeclaredInteraction[] }
+export type DeclaredEvent = { id: string; values: readonly string[] };
+export interface SceneManifest { events?: readonly DeclaredEvent[]; actions: readonly DeclaredAction[]; state: readonly StateField[]; interactions: readonly DeclaredInteraction[] }
 export type Refusal = { ok: false; error: string; message: string };
 export type ManifestResult = { ok: true; manifest: SceneManifest } | { ok: false; error: "scene_manifest"; detail: string };
 
 const refuse = (error: string, message: string): Refusal => ({ ok: false, error, message });
 
 /** `{enum: [...]}` | `{int: [min, max]}` | `{text: maxLen}` (and `{bool: true}` for state), exactly one. */
-function parseDecl(key: string, raw: unknown, textMax: number, state: boolean): StateField | string {
+function parseDecl(key: string, raw: unknown, textMax: number, state: boolean, allowArray = true): StateField | string {
   if (!FIELD.test(key) || RESERVED.has(key)) return `"${key}" is not a field name (a letter, then letters, digits or _; at most 32).`;
   if (!isRecord(raw)) return `"${key}" must be an object.`;
-  const kinds = ["enum", "int", "text", ...(state ? ["bool"] : [])].filter(k => Object.hasOwn(raw, k));
-  const extra = Object.keys(raw).filter(k => !["enum", "int", "text", "bool", ...(state ? ["persist"] : [])].includes(k));
-  if (kinds.length !== 1 || extra.length) return `"${key}" declares exactly one of enum, int, text${state ? ", bool (and persist)" : ""}.`;
+  const supported = ["enum", "int", "text", ...(state ? ["bool"] : []), ...(allowArray ? ["array"] : [])];
+  const kinds = supported.filter(k => Object.hasOwn(raw, k));
+  const extra = Object.keys(raw).filter(k => !supported.includes(k) && !(state && k === "persist") && !(k === "expanded" && kinds[0] === "enum"));
+  if (kinds.length !== 1 || extra.length) return `"${key}" declares exactly one supported type.`;
   if (raw.persist !== undefined && raw.persist !== true) return `"${key}": persist is true or absent.`;
   const persist = raw.persist === true ? { persist: true as const } : {};
   const kind = kinds[0]!;
+  if (kind === "array") {
+    const array = raw.array;
+    if (!isRecord(array) || !hasOnly(array, ["items", "maxLength"]) ||
+        typeof array.maxLength !== "number" || !Number.isInteger(array.maxLength) || array.maxLength < 1 || array.maxLength > 256) {
+      return `"${key}".array: item type and maxLength (1–256).`;
+    }
+    const items = parseDecl(key, array.items, textMax, false, false);
+    if (typeof items === "string" || items.type === "bool" || items.type === "array") return `"${key}".array: scalar item type required.`;
+    return { key, type: "array", items, maxLength: array.maxLength, ...persist };
+  }
   if (kind === "enum") {
     const v = raw.enum;
-    if (!Array.isArray(v) || !v.length || v.length > SCENE_ACTION_LIMITS.enumValues || !v.every(x => typeof x === "string" && ID.test(x)) || new Set(v).size !== v.length) {
-      return `"${key}".enum: 1–${SCENE_ACTION_LIMITS.enumValues} distinct ids ([a-z0-9_-]{1,40}).`;
+    if (raw.expanded !== undefined && raw.expanded !== true) return `"${key}": expanded is true or absent.`;
+    const limit = raw.expanded === true ? SCENE_ACTION_LIMITS.expandedEnumValues : SCENE_ACTION_LIMITS.enumValues;
+    if (!Array.isArray(v) || !v.length || v.length > limit || !v.every(x => typeof x === "string" && ID.test(x)) || new Set(v).size !== v.length) {
+      return `"${key}".enum: 1–${limit} distinct ids ([a-z0-9_-]{1,40}).`;
     }
-    return { key, type: "enum", values: [...v] as string[], ...persist };
+    return { key, type: "enum", values: [...v] as string[], ...(raw.expanded === true ? { expanded: true } : {}), ...persist };
   }
   if (kind === "int") {
     const v = raw.int, lim = SCENE_ACTION_LIMITS.intAbs;
@@ -107,12 +123,20 @@ function parseAction(raw: unknown, i: number): DeclaredAction | string {
       params.push(p as Param);
     }
   }
-  if (raw.long !== undefined && (!Number.isSafeInteger(raw.long) || (raw.long as number) < 1 || (raw.long as number) > SCENE_ACTION_LIMITS.longMaxSeconds)) {
+  let durationParameter: string | undefined;
+  if (isRecord(raw.long) && hasOnly(raw.long, ["parameter"]) && typeof raw.long.parameter === "string") {
+    durationParameter = raw.long.parameter;
+    const field = params.find(param => param.key === durationParameter);
+    if (field?.type !== "int" || field.min < 1 || field.max > SCENE_ACTION_LIMITS.longMaxSeconds) {
+      return `actions[${i}].long: an integer parameter within the allowed duration range is required.`;
+    }
+  } else if (raw.long !== undefined && (!Number.isSafeInteger(raw.long) || (raw.long as number) < 1 || (raw.long as number) > SCENE_ACTION_LIMITS.longMaxSeconds)) {
     return `actions[${i}].long: seconds, 1–${SCENE_ACTION_LIMITS.longMaxSeconds}.`;
   }
   if (raw.cancels !== undefined && raw.cancels !== true) return `actions[${i}].cancels: true or absent.`;
   if (raw.cancels === true && (raw.long !== undefined || params.length)) return `actions[${i}]: a cancel action has no long and no parameters.`;
-  return { id: raw.id, label: raw.label as string, params, ...(raw.long !== undefined ? { long: raw.long as number } : {}), cancels: raw.cancels === true };
+  return { id: raw.id, label: raw.label as string, params, ...(typeof raw.long === "number" ? { long: raw.long } : {}),
+    ...(durationParameter ? { durationParameter } : {}), cancels: raw.cancels === true };
 }
 
 /**
@@ -121,7 +145,7 @@ function parseAction(raw: unknown, i: number): DeclaredAction | string {
  */
 export function parseSceneManifest(raw: unknown): ManifestResult {
   const bad = (detail: string): ManifestResult => ({ ok: false, error: "scene_manifest", detail });
-  if (!isRecord(raw) || !hasOnly(raw, ["actions", "state", "interactions"])) return bad("The manifest is an object with actions, state and interactions only.");
+  if (!isRecord(raw) || !hasOnly(raw, ["actions", "state", "interactions", "events"])) return bad("The manifest is an object with actions, state and interactions, plus optional events.");
   const { actions = [], state = {}, interactions = [] } = raw as Record<string, unknown>;
   if (!Array.isArray(actions) || actions.length > SCENE_ACTION_LIMITS.declaredActions) return bad(`actions: at most ${SCENE_ACTION_LIMITS.declaredActions}.`);
   if (!isRecord(state) || Object.keys(state).length > SCENE_ACTION_LIMITS.declaredState) return bad(`state: an object of at most ${SCENE_ACTION_LIMITS.declaredState} keys.`);
@@ -147,13 +171,26 @@ export function parseSceneManifest(raw: unknown): ManifestResult {
     if (parsedInteractions.some(y => y.id === x.id)) return bad(`interactions[${i}].id "${x.id}" is declared twice.`);
     parsedInteractions.push({ id: x.id, label: x.label as string });
   }
-  return { ok: true, manifest: { actions: parsedActions, state: parsedState, interactions: parsedInteractions } };
+  let events: DeclaredEvent[] | undefined;
+  if (raw.events !== undefined) {
+    if (!Array.isArray(raw.events) || raw.events.length > 16) return bad("events: at most 16 declared events.");
+    events = [];
+    for (const event of raw.events) {
+      if (!isRecord(event) || !hasOnly(event, ["id", "values"]) || typeof event.id !== "string" || !ID.test(event.id) ||
+        events.some(item => item.id === event.id) || !Array.isArray(event.values) || !event.values.length ||
+        event.values.length > 128 || !event.values.every(value => typeof value === "string" && ID.test(value)) ||
+        new Set(event.values).size !== event.values.length) return bad("events: distinct IDs with a non-empty list of distinct value IDs.");
+      events.push({ id: event.id, values: event.values });
+    }
+  }
+  return { ok: true, manifest: { actions: parsedActions, state: parsedState, interactions: parsedInteractions, ...(events ? { events } : {}) } };
 }
 
 /** A declaration back in the manifest's own shape (`{enum}` | `{int}` | `{text}` | `{bool}`, with `persist`). */
 export function declJson(p: StateField | Param): Record<string, unknown> {
   const persist = "persist" in p && p.persist ? { persist: true } : {};
-  if (p.type === "enum") return { enum: [...p.values], ...persist };
+  if (p.type === "array") return { array: { items: declJson(p.items), maxLength: p.maxLength }, ...persist };
+  if (p.type === "enum") return { enum: [...p.values], ...(p.expanded ? { expanded: true } : {}), ...persist };
   if (p.type === "int") return { int: [p.min, p.max], ...persist };
   if (p.type === "text") return { text: p.maxLength, ...persist };
   return { bool: true, ...persist };
@@ -162,17 +199,18 @@ export function declJson(p: StateField | Param): Record<string, unknown> {
 export function actionJson(a: DeclaredAction): Record<string, unknown> {
   const parameters: Record<string, unknown> = {};
   for (const p of a.params) parameters[p.key] = declJson(p);
-  return { id: a.id, label: a.label, ...(a.params.length ? { parameters } : {}), ...(a.long !== undefined ? { long: a.long } : {}), ...(a.cancels ? { cancels: true } : {}) };
+  return { id: a.id, label: a.label, ...(a.params.length ? { parameters } : {}), ...(a.long !== undefined ? { long: a.long } : a.durationParameter ? { long: { parameter: a.durationParameter } } : {}), ...(a.cancels ? { cancels: true } : {}) };
 }
 /** The checked manifest in the shape it was uploaded in: parseSceneManifest(manifestJson(m)) gives m back. */
 export function manifestJson(m: SceneManifest): Record<string, unknown> {
   const state: Record<string, unknown> = {};
   for (const f of m.state) state[f.key] = declJson(f);
-  return { actions: m.actions.map(actionJson), state, interactions: m.interactions.map(x => ({ id: x.id, label: x.label })) };
+  return { actions: m.actions.map(actionJson), state, interactions: m.interactions.map(x => ({ id: x.id, label: x.label })), ...(m.events ? { events: m.events } : {}) };
 }
 
 /** The value passes its declaration (text at most `textMax` too). */
 export function valueFits(field: StateField | Param, v: unknown, textMax: number): boolean {
+  if (field.type === "array") return Array.isArray(v) && v.length <= field.maxLength && v.every(value => valueFits(field.items, value, textMax));
   if (field.type === "bool") return typeof v === "boolean";
   if (field.type === "int") return typeof v === "number" && Number.isSafeInteger(v) && v >= field.min && v <= field.max;
   if (field.type === "enum") return typeof v === "string" && field.values.includes(v);
@@ -183,15 +221,16 @@ export function valueFits(field: StateField | Param, v: unknown, textMax: number
  * The scene's reported state, kept: declared keys whose values fit, text only when `textAllowed` (a scene the reading
  * person uploaded), in declaration order, within 2 KiB serialized. Everything else is dropped, never passed on.
  */
-export function checkedState(manifest: SceneManifest, raw: unknown, textAllowed: boolean): Record<string, unknown> {
+export function checkedState(manifest: SceneManifest, raw: unknown, textAllowed: boolean, maxBytes: number = SCENE_ACTION_LIMITS.stateBytes, arrays = false): Record<string, unknown> {
   const source = isRecord(raw) ? raw : {};
   const data: Record<string, unknown> = {};
   for (const field of manifest.state) {
     if (!Object.hasOwn(source, field.key)) continue;
     const v = source[field.key];
-    if (field.type === "text" && !textAllowed) continue;
+    if (field.type === "array" && !arrays) continue;
+    if ((field.type === "text" || (field.type === "array" && field.items.type === "text")) && !textAllowed) continue;
     if (!valueFits(field, v, SCENE_ACTION_LIMITS.stateTextMax)) continue;
-    if (Buffer.byteLength(JSON.stringify({ ...data, [field.key]: v })) <= SCENE_ACTION_LIMITS.stateBytes) data[field.key] = v;
+    if (Buffer.byteLength(JSON.stringify({ ...data, [field.key]: v })) <= maxBytes) data[field.key] = v;
   }
   return data;
 }
@@ -202,9 +241,14 @@ export function stateEnvelopeText(sha256: string, data: Record<string, unknown>)
 }
 
 /** One turn as the host proved it: `root` is the turn's root, `parent` what it was handed on from (null for a root turn). */
+export function actionAvailable(action: DeclaredAction, options?: { arrayParams?: boolean; durationParam?: boolean }): boolean {
+  return (!action.durationParameter || options?.durationParam === true) &&
+    (!action.params.some(field => field.type === "array") || options?.arrayParams === true);
+}
+
 export interface TurnContext { root: string; parent: string | null; person: string; session: string; agent: string }
 /** A scene session as the host holds it: the scene's digest, who uploaded it, its manifest, and whether it is still open. */
-export interface SceneDoc { id: string; session: string; sha256: string; owner: string; manifest: SceneManifest; current(): boolean }
+export interface SceneDoc { id: string; session: string; sha256: string; owner: string; manifest: SceneManifest; features?: { arrayParams?: boolean; durationParam?: boolean }; current(): boolean }
 export type AuditEntry = { scene: string; sha256: string; agent: string; action: string; args: Record<string, unknown>; ok: boolean; error?: string };
 export interface Activity { person: string; agent: string; session: string; action: string; label: string; startedAt: number; deadline: number }
 
@@ -308,7 +352,7 @@ export class SceneActionHost {
     };
     if (limited) return fail(limited);
     if (!scene || !this.admitted(ctx, scene)) return fail(refuse("no_lease", "No scene is open for this turn: only a turn the person started from their own Test Room scene may act in it."));
-    const action = typeof actionId === "string" ? scene.manifest.actions.find(a => a.id === actionId) : undefined;
+    const action = typeof actionId === "string" ? scene.manifest.actions.find(a => a.id === actionId && actionAvailable(a, scene.features)) : undefined;
     if (!action) return fail(refuse("unknown_action", `"${String(actionId).slice(0, 40)}" is not an action this scene declares; scene_actions lists them.`));
     const args = isRecord(rawArgs) ? rawArgs : rawArgs === undefined ? {} : null;
     if (!args || !argsMatch(action, args)) return fail(refuse("args", `Arguments for "${action.id}" do not match its declaration; scene_actions lists them.`));
@@ -330,9 +374,10 @@ export class SceneActionHost {
       this.activities.delete(k);
       return { ok: true, action, args, ...(ended ? { ended: { ...ended } } : {}) };
     }
-    if (action.long !== undefined) {
+    const duration = action.durationParameter ? args[action.durationParameter] as number : action.long;
+    if (duration !== undefined) {
       const replaced = this.activities.get(k);
-      const activity: Activity = { person: ctx.person, agent: ctx.agent, session: scene.session, action: action.id, label: action.label, startedAt: at, deadline: at + action.long * 1000 };
+      const activity: Activity = { person: ctx.person, agent: ctx.agent, session: scene.session, action: action.id, label: action.label, startedAt: at, deadline: at + duration * 1000 };
       this.activities.set(k, activity);   // one per agent per scene: a new long action replaces the old one
       return { ok: true, action, args, activity: { ...activity }, ...(replaced ? { replaced: { ...replaced } } : {}) };
     }

@@ -420,3 +420,68 @@ describe("opt-in scene action requests", () => {
     expect((await f.poll())?.events.map(item => item.type)).toEqual(["act", "activity.end", "action.cancel"]);
   });
 });
+
+describe("opt-in action declarations and scene events", () => {
+  const declarations = {
+    actions: [
+      { id: "mark", label: "Mark", parameters: { names: { array: { items: { enum: ["shop", "park"] }, maxLength: 2 } } } },
+      { id: "wait", label: "Wait", parameters: { seconds: { int: [1, 120] } }, long: { parameter: "seconds" } },
+    ],
+    state: { notes: { array: { items: { text: 160 }, maxLength: 30 }, persist: true }, mood: { enum: ["calm"] } },
+    events: [{ id: "ready", values: ["card"] }],
+  };
+
+  it("enables arrays and durations independently and uses the checked duration", () => {
+    const f = setup();
+    const id = f.upload(f.alice, { manifest: declarations });
+    const sid = f.open(f.alice, id);
+    f.say(f.alice, sid, "mina", "test-extended-declarations");
+    expect(f.call("mina", "scene_actions").actions).toEqual([]);
+    f.store.setSettings(f.alice.person, id, { features: { arrayParams: true } });
+    expect(f.call("mina", "scene_actions").actions).toEqual([declarations.actions[0]]);
+    expect(f.call("mina", "scene_act", { action: "mark", args: { names: ["private"] } }).ok).not.toBe(true);
+    expect(f.call("mina", "scene_act", { action: "mark", args: { names: ["shop", "park"] } }).ok).toBe(true);
+    f.store.setSettings(f.alice.person, id, { features: { arrayParams: false, durationParam: true } });
+    expect(f.call("mina", "scene_actions").actions).toEqual([declarations.actions[1]]);
+    expect(f.call("mina", "scene_act", { action: "wait", args: { seconds: 121 } }).ok).not.toBe(true);
+    expect(f.call("mina", "scene_act", { action: "wait", args: { seconds: 39 } })).toMatchObject({ ok: true, activity: { remaining_s: 39 } });
+  });
+
+  it("sizes state in UTF-8 and rechecks persisted values after lowering the limit", () => {
+    const f = setup();
+    const id = f.upload(f.alice, { manifest: declarations });
+    const sid = f.open(f.alice, id);
+    const data = { notes: Array(7).fill("語".repeat(150)), mood: "calm" };
+    expect(f.room.stateRequestLimit(f.alice, sid)).toBe(32768);
+    expect(f.store.setSettings(f.alice.person, id, { stateBytes: 32769 }).ok).toBe(false);
+    expect(f.store.setSettings(f.alice.person, id, { stateBytes: 32768 }).ok).toBe(true);
+    expect(f.room.stateRequestLimit(f.alice, sid)).toBe(33792);
+    f.room.reportState(f.alice, sid, data);
+    expect(f.store.readSaved(f.alice.person, id)).toEqual({});
+    f.store.setSettings(f.alice.person, id, { features: { arrayParams: true } });
+    f.clock.wall += 600;
+    f.room.reportState(f.alice, sid, data);
+    expect(f.store.readSaved(f.alice.person, id)).toEqual({ notes: data.notes });
+    f.store.setSettings(f.alice.person, id, { stateBytes: 0 });
+    expect(f.store.readSaved(f.alice.person, id)).toEqual({});
+  });
+
+  it("acknowledges only opted-in declared, admitted events in the owner's session", () => {
+    const f = setup();
+    const id = f.upload(f.alice, { manifest: declarations });
+    const opened = f.room.open(f.alice, id, f.boot.id, ["mina"]);
+    if (!opened.ok) throw new Error(opened.error);
+    const send = (event = "ready", value = "card", period = "game/2026-12-07", caller = f.alice, agent = "mina") =>
+      f.room.sceneEvent(caller, opened.session, agent, event, period, value);
+    expect(send()).toBe(false);
+    f.store.setSettings(f.alice.person, id, { features: { sceneEvents: true } });
+    expect(send("undeclared")).toBe(false);
+    expect(send("ready", "unknown")).toBe(false);
+    expect(send("ready", "card", "unbounded")).toBe(false);
+    expect(send("ready", "card", "game/2026-12-07", f.bob)).toBe(false);
+    expect(send("ready", "card", "game/2026-12-07", f.alice, "kai")).toBe(false);
+    for (let i = 0; i < 10; i++) expect(send()).toBe(true);
+    f.allowed.delete("mina");
+    expect(send()).toBe(false);
+  });
+});

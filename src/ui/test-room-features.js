@@ -1,9 +1,10 @@
 // Scene settings are chosen by the owner. A scene cannot opt into a feature in its upload or over the port.
+export const MAX_SCENE_STATE_BYTES = 32 * 1024;
 export const MAX_SCENE_SAVE_BYTES = 1024 * 1024;
 
 export const SCENE_FEATURE_KEYS = Object.freeze([
   "startupContext", "startupSave", "memberUpdates", "visibilityUpdates",
-  "talkOpenId", "assetBytes", "actionMessage", "agentSave", "actionReceipt", "liveActionState", "actionCancel",
+  "talkOpenId", "assetBytes", "actionMessage", "agentSave", "actionReceipt", "liveActionState", "actionCancel", "arrayParams", "durationParam", "sceneEvents",
 ]);
 
 /** Return a checked partial update. Omitted keys leave the other settings alone. */
