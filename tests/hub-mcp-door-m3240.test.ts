@@ -137,6 +137,53 @@ it("retains actual person attribution when an app mentions a room agent",async()
   const frame=rig!.sent.find(s=>s.frame.type==="room.ask")!.frame;
   expect(frame.payload).toMatchObject({asker:{name:"Example Person via Example AI"},text:"Status?",exposureId:e.id});
 });
+it("M-4217: the 4th open question to one agent says why and sends nothing; no retry time (an answer frees it)",async()=>{
+  const w=await world(),{e}=await w.exposure(),a=await w.app();
+  for(let i=0;i<3;i++)expect(await a.call("hub_ask",{agent:e.id,text:`Question ${i}`})).toMatchObject({ok:true});
+  const over=await a.call("hub_ask",{agent:e.id,text:"Question 3"});
+  expect(over).toMatchObject({ok:false,code:"backpressure",message:"Not asked: you already have 3 questions waiting for this agent. Ask again when one is answered."});
+  expect(over).not.toHaveProperty("retryAt");expect(over.next).toMatch(/Nothing was sent/);
+  expect(rig!.db.prepare("SELECT COUNT(*) AS n FROM hub_messages WHERE exposure_id=?").get(e.id)).toEqual({n:3});
+  // Prism #4909: a known refusal is no reservation: polling it says not-found (never still-working), the hour's budget is not
+  // spent, and the identical operation goes once a slot frees.
+  const operationId=randomUUID(),refused=await a.call("hub_ask",{agent:e.id,text:"Later",operationId});
+  expect(refused).toMatchObject({ok:false,code:"backpressure"});
+  expect(await a.call("hub_ask_result",{id:operationId})).toMatchObject({ok:false,code:"not-found"});
+  expect((rig!.db.prepare("SELECT SUM(used) AS n FROM hub_mcp_budgets WHERE kind='ask'").get() as {n:number}).n).toBe(3);
+  rig!.db.prepare("UPDATE hub_messages SET stage='cancelled' WHERE id=(SELECT id FROM hub_messages WHERE exposure_id=? ORDER BY created_at LIMIT 1)").run(e.id);
+  expect(await a.call("hub_ask",{agent:e.id,text:"Later",operationId})).toMatchObject({ok:true,status:"still-working"});
+  expect(await a.call("hub_ask",{agent:e.id,text:"Later",operationId})).toMatchObject({ok:true});        // an exact resend of the accepted one
+  expect(rig!.db.prepare("SELECT COUNT(*) AS n FROM hub_messages WHERE exposure_id=?").get(e.id)).toEqual({n:4});
+});
+it("Prism #4909: two identical app asks at once: the capped one can't retire the other's reservation; the accepted one stays pollable and is charged once",async()=>{
+  const w=await world(),{e}=await w.exposure(),a=await w.app();
+  for(let i=0;i<3;i++)expect(await a.call("hub_ask",{agent:e.id,text:`Question ${i}`})).toMatchObject({ok:true});
+  const real=HubRoomsService.prototype.ask;let calls=0,releaseSecond!:()=>void;const firstSettled=new Promise<void>(r=>{releaseSecond=r;});
+  vi.spyOn(HubRoomsService.prototype,"ask").mockImplementation(async function(this:HubRoomsService,...args:Parameters<HubRoomsService["ask"]>){
+    if(++calls===1){await new Promise(r=>setTimeout(r,100));const out=real.apply(this,args);out.catch(()=>{}).finally(()=>releaseSecond());return out;}
+    // The second identical call: only after the first was refused, and after a slot frees.
+    await firstSettled;await new Promise(r=>setTimeout(r,20));
+    rig!.db.prepare("UPDATE hub_messages SET stage='cancelled' WHERE id=(SELECT id FROM hub_messages WHERE exposure_id=? AND stage<>'cancelled' ORDER BY created_at LIMIT 1)").run(e.id);
+    return real.apply(this,args);
+  });
+  // The same app on a second connection (one session's calls may be handled one after another).
+  const other=new Client({name:"Owned connector rig 2",version:"1"});clients.push(other);
+  await other.connect(new StreamableHTTPClientTransport(new URL(rig!.base+"/mcp"),{requestInit:{headers:{Authorization:`Bearer ${a.credentials.access_token}`}}}));
+  const call2=async(name:string,args:Record<string,unknown>)=>JSON.parse(((await other.callTool({name,arguments:args})).content as {type:string;text:string}[])[0]!.text);
+  const operationId=randomUUID(),input={agent:e.id,text:"Same",operationId};
+  const [first,second]=await Promise.all([a.call("hub_ask",input),new Promise(r=>setTimeout(r,20)).then(()=>call2("hub_ask",input))]);
+  expect(first).toMatchObject({ok:false,code:"backpressure"});
+  expect(second).toMatchObject({ok:true,status:"still-working"});
+  expect(await a.call("hub_ask_result",{id:operationId})).toMatchObject({ok:true,status:"still-working"});
+  expect(rig!.db.prepare("SELECT message_id FROM hub_mcp_calls WHERE operation_id=?").get(operationId)).toEqual({message_id:expect.any(String)});
+  expect((rig!.db.prepare("SELECT SUM(used) AS n FROM hub_mcp_budgets WHERE kind='ask'").get() as {n:number}).n).toBe(4);
+});
+it("M-4217: an app's post to agents shares the person's agent pace with their own page posts",async()=>{
+  const w=await world(),{e}=await w.exposure(),a=await w.app();
+  for(let i=0;i<5;i++)expect((await rig!.call(w.browser,"POST",`/hub/v1/rooms/${w.roomId}/messages`,{text:`@Project helper ${i}`,mentions:[e.id],idempotencyKey:randomUUID()})).status).toBe(200);
+  expect(await a.call("hub_room_post",{room:w.roomId,text:"Status?",mentions:[e.id]})).toMatchObject({ok:false,code:"agents-paced",retryAt:expect.any(Number),message:expect.stringContaining("5 a minute")});
+  expect(await a.call("hub_room_post",{room:w.roomId,text:"No agents here"})).toMatchObject({ok:true});
+});
 it("uses only current grants for direct asks and keeps ask-result IDs private to the app",async()=>{
   const w=await world(),{e,grant}=await w.exposure(),a=await w.app(),b=await w.app();
   expect(await a.call("hub_agent_list")).toMatchObject({data:{agents:[{id:e.id}]}});
@@ -234,8 +281,10 @@ it("caps new direct asks at thirty an hour without charging an exact duplicate",
   const w=await world(),{e}=await w.exposure(),a=await w.app(),operationId=randomUUID();
   const first={agent:e.id,text:"Question 0",operationId};expect(await a.call("hub_ask",first)).toMatchObject({ok:true});
   expect(await a.call("hub_ask",first)).toMatchObject({ok:true});
-  for(let i=1;i<30;i++)expect(await a.call("hub_ask",{agent:e.id,text:`Question ${i}`})).toMatchObject({ok:true});
-  expect(await a.call("hub_ask",{agent:e.id,text:"Over limit"})).toMatchObject({ok:false,code:"backpressure",message:"Not asked: 30 questions an hour is the limit."});
+  // M-4217: earlier questions are settled as they go, so the 3-open cap per agent never stands in for the hourly one.
+  const settle=()=>rig!.db.prepare("UPDATE hub_messages SET stage='cancelled'").run();
+  for(let i=1;i<30;i++){settle();expect(await a.call("hub_ask",{agent:e.id,text:`Question ${i}`})).toMatchObject({ok:true});}
+  settle();expect(await a.call("hub_ask",{agent:e.id,text:"Over limit"})).toMatchObject({ok:false,code:"backpressure",message:"Not asked: 30 questions an hour is the limit."});
   expect(rig!.db.prepare("SELECT COUNT(*) AS n FROM hub_messages").get()).toEqual({n:30});
 });
 it("returns the actual leased answer to this app without another browser question's text",async()=>{

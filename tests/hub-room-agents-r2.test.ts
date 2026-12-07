@@ -301,7 +301,8 @@ it("refuses adding another owner's agent without the invitation seam", async () 
 
 it("keeps offline retained work off the one-second query path", async () => {
   const w = await world(); r!.setTransport(false);
-  for (let n = 0; n < 120; n++) await send(w, `Offline ${n}`);
+  // M-4217: a person's agent messages go at 5 a minute, so the 120 are spread over the rig's clock.
+  for (let n = 0; n < 120; n++) { w.advance(12_001); await send(w, `Offline ${n}`); }
   const { HubCore } = await import("../src/hub/http/core.js"), { HubRoomAgents } = await import("../src/hub/rooms/agents.js");
   const core = new HubCore(r!.httpDeps, r!.sql), agent = new HubRoomAgents(core, () => {}, () => { throw new Error("no changed post"); });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }); const prepare = vi.spyOn(r!.db, "prepare");

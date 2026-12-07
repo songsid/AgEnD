@@ -4,11 +4,12 @@
 // (createHubHttp's handle() behind node:https on 127.0.0.1, the shared S5 fakes of tests/helpers/hub-s3b-rig.ts, a fake
 // directory; no fleet runs, no network), the administrator signed in. Per case:
 //   - sidebar:  the dashboard's sidebar — a one-line brand ("AgEnD Hub", the Hub's name its tooltip); the nav as side-row
-//               rows, each with its icon, one height, one left inset, exactly one marked current; Search (with its Ctrl K
+//               rows, each with its icon, one height, one left inset, exactly one marked current (on Settings, its foot row); Search (with its Ctrl K
 //               hint on a wide screen) and New chat as side-rows (no bordered pill, no old Hub brand line); the conversation
 //               list under its section label, its empty state one line; the foot (Settings, the session row) at the bottom;
-//               Notices with no count (the Hub has no read state); the session menu opens on the screen (upward);
-//   - pages:    Chats, the shared-agent pointer, Administration and Notices — each page's own cards share one frame; one height per
+//               no row with a count; the session menu opens on the screen (upward); Settings opens the Settings page with
+//               Look's theme, language and text size on the screen (M-4221);
+//   - pages:    Chats, the shared-agent pointer, Administration and Notices (the old address, now Settings → Notifications) — each page's own cards share one frame; one height per
 //               button kind; nothing past the content column or the page; no coloured left edge on a rounded box; the
 //               dashboard's page head (PanelHeader) on every page but the chat; the security notices card in the page's
 //               column (the cards' own edges), never full-bleed above a chat;
@@ -98,7 +99,7 @@ const SIDEBAR = `(() => {
       name: (sb.querySelector(".side-head .side-brand-name")?.textContent || "").trim() || null } : null,
     // M-3190 (Argon): 新聊天 / 新房間 head the conversation list (S-296: 聊天, one verb for chatting with agents).
     listNew: [...sb.querySelectorAll(".hub-side-rooms > .side-section > .side-new")].filter(vis).map((el) => ({ text: (el.querySelector(".grow")?.textContent || "").trim(), cls: el.className })),
-    rows, foot: fb ? { bottomGap: Math.round(sb.getBoundingClientRect().bottom - fb.bottom), rows: footRows, prefs: !!foot.querySelector(".hub-prefs"), session: !!foot.querySelector(".hub-session-row") } : null,
+    rows, foot: fb ? { bottomGap: Math.round(sb.getBoundingClientRect().bottom - fb.bottom), rows: footRows, settings: !!foot.querySelector("a.hub-settings-row"), settingsCurrent: !!foot.querySelector("a.hub-settings-row.active"), session: !!foot.querySelector(".hub-session-row") } : null,
     label: label ? label.textContent.trim() : null, empty: empty ? { text: empty.textContent.trim(), lines: lines(empty) } : null,
     legacy: [...sb.querySelectorAll(".hub-new, .hub-brand-name, .empty-hint, .hub-list-empty")].filter(vis).map((el) => el.className),
   };
@@ -175,7 +176,8 @@ const PAGES = [
   { key: "chats", path: "/ui/hub", current: { en: "Chats", "zh-TW": "聊天" }, head: false },
   { key: "pointer", path: "/ui/hub/exposures", current: { en: "My agents", "zh-TW": "我的 Agent" }, head: true },
   { key: "admin", path: "/ui/hub/admin", current: { en: "Administration", "zh-TW": "管理" }, head: true },
-  { key: "notices", path: "/ui/hub?view=notices", current: { en: "Notices", "zh-TW": "通知" }, head: true },
+  // M-4221: Notices are Settings → Notifications; the old address leads there (redirect), the page is named Settings.
+  { key: "notices", path: "/ui/hub?view=notices", current: { en: "Settings", "zh-TW": "設定" }, head: true },
 ] as const;
 try {
   for (const c of CASES) {
@@ -220,9 +222,10 @@ try {
       await page.goto(origin + p.path);
       await page.waitForSelector("#sidebar .side-foot", { timeout: 15000, state: "attached" });
       // A page that never draws (an older build has no Notices page) fails here and the run goes on — one run, every verdict.
-      const ready = await page.waitForSelector(p.key === "notices" ? ".p-hub-notices .hub-security-notices" : ".p-hub .panel-body", { timeout: 15000 }).then(() => true, () => false);
+      const ready = await page.waitForSelector(p.key === "notices" ? ".p-hub-settings .hub-security-notices" : ".p-hub .panel-body", { timeout: 15000 }).then(() => true, () => false);
       await page.waitForTimeout(900);
       if (!ready) { await page.screenshot({ path: shotPath(SMOKE, cn, p.key) }); check(`${tag}:drawn`, false, "the page never drew"); continue; }
+      if (p.key === "notices") check(`${tag}:redirect`, await page.evaluate("location.search") === "?view=settings&section=notifications", await page.evaluate("location.search"));
       if (p.key === "notices") check(`${tag}:notice-record`, await page.locator(`[data-pairing-notice="${NOTICE.id}"]`).count() === 1,
         "the retained notice must render, not just an empty or retry card");
       const drawn = await page.evaluate(PAGE) as any;
@@ -242,18 +245,22 @@ try {
       check(`${tag}:notices-place`, p.key === "notices" ? drawn.notices.length >= 1 && drawn.notices.every((n: any) => !n.above) : drawn.notices.length === 0, drawn.notices);
       check(`${tag}:home-roster`, drawn.oldList.length === 0, drawn.oldList);
       check(`${tag}:one-gutter`, !drawn.gutter || (drawn.gutter.padLeft === 0 && (!phone || drawn.gutter.left === drawn.gutter.bodyPad)), drawn.gutter);
+      // M-4221: a Settings section on a phone has ← back to the section list where the ☰ is (the Fleet's Settings too): back first.
+      if (phone && await page.locator("a#sbOpen.sb-back").count()) { await page.click("#sbOpen"); await page.waitForSelector('.p-hub-settings[data-view="index"]', { timeout: 15000 }); }
       if (phone) { await page.click("#sbOpen"); await page.waitForTimeout(600); await page.screenshot({ path: shotPath(SMOKE, cn, `${p.key}-drawer`) }); }
       const sb = await page.evaluate(SIDEBAR) as any;
       if (sb.missing) { check(`${tag}:sidebar`, false, "no #sidebar"); continue; }
       // M-3092: a Hub with rooms adds 「新房間」 for someone who may open rooms (the administrator, by default).
       // M-3190 (Argon): the primary rows only; 新聊天 (and 「新房間」 for someone who may open rooms — M-3092) head the conversation list.
-      const want = c.lang === "zh-TW" ? ["聊天", "我的 Agent", "團隊", "管理", "通知", "搜尋"] : ["Chats", "My agents", "Teams", "Administration", "Notices", "Search"];
+      // M-4221: Notices and Invitations moved to the Settings page (the foot's Settings row); the nav keeps navigation.
+      const want = c.lang === "zh-TW" ? ["聊天", "我的 Agent", "團隊", "管理", "搜尋"] : ["Chats", "My agents", "Teams", "Administration", "Search"];
       const wantNew = [c.lang === "zh-TW" ? "新聊天" : "New chat", ...(roomsOffered ? [c.lang === "zh-TW" ? "新房間" : "New room"] : [])];
       const rows = sb.rows as any[];
       check(`${tag}:sidebar:brand`, !!sb.brand && sb.brand.text === "AgEnD Hub" && sb.brand.title === null && sb.brand.lines === 1 && sb.brand.name === "Team Hub", sb.brand);   // M-3190: the name under it
       check(`${tag}:sidebar:rows`, JSON.stringify(rows.map((x) => x.text)) === JSON.stringify(want), rows.map((x) => x.text));
       check(`${tag}:sidebar:row-shape`, new Set(rows.map((x) => x.h)).size === 1 && new Set(rows.map((x) => x.iconX)).size === 1 && rows.every((x) => x.iconX !== null), rows.map((x) => [x.text, x.h, x.iconX]));
-      check(`${tag}:sidebar:current`, rows.filter((x) => x.current).map((x) => x.text).join() === p.current[c.lang], rows.filter((x) => x.current).map((x) => x.text));
+      check(`${tag}:sidebar:current`, rows.filter((x) => x.current).map((x) => x.text).join() === (p.key === "notices" ? "" : p.current[c.lang]) && sb.foot?.settingsCurrent === (p.key === "notices"),
+        { rows: rows.filter((x) => x.current).map((x) => x.text), settings: sb.foot?.settingsCurrent });
       check(`${tag}:sidebar:notices-no-count`, rows.every((x) => !x.count), rows.filter((x) => x.count).map((x) => x.text));
       const search = rows[want.length - 1];   // the last primary row
       check(`${tag}:sidebar:search`, /side-search/.test(search?.cls ?? "") && (phone || /K$/.test(search?.kbd ?? "")), search);
@@ -271,15 +278,17 @@ try {
         await page.keyboard.press("Escape"); await page.waitForTimeout(200);
         // The person (name and sign-in name), then Sign out — the nav's rows aren't repeated (Argon #10).
         check(`${tag}:sidebar:session-menu`, menu.length === 2 && menu[0]!.t.includes("(admin)") && menu.every((m) => m.shown), menu);
-        // Settings, opened: this device's theme and language, both on the screen.
-        await page.click("#sidebar .hub-prefs > summary", { timeout: 5000 }); await page.waitForTimeout(300);
-        const prefs = await page.evaluate(`[...document.querySelectorAll("#sidebar .hub-prefs .pop select")].map((x) => { const b = x.getBoundingClientRect();
+        // M-4221: Settings opens the Settings page: on a desk Look beside the section list; on a phone the list, then Look.
+        await page.click("#sidebar a.hub-settings-row", { timeout: 5000 });
+        await page.waitForSelector(".p-hub-settings .s-nav", { timeout: 15000 });
+        if (phone) { await page.click('.p-hub-settings [data-hub-settings="look"]', { timeout: 5000 }); }
+        await page.waitForSelector(".p-hub-settings #pref-theme", { timeout: 15000 }); await page.waitForTimeout(300);
+        const prefs = await page.evaluate(`["#pref-theme", "#pref-lang", "#hub-pref-text-size"].map((id) => { const x = document.querySelector(".p-hub-settings " + id); if (!x) return false; x.scrollIntoView({ block: "center" }); const b = x.getBoundingClientRect();
           return b.height > 0 && b.top >= 0 && b.bottom <= innerHeight && b.left >= 0 && b.right <= innerWidth && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === x; })`) as boolean[];
-        await page.screenshot({ path: shotPath(SMOKE, cn, "settings-pop") });
-        await page.click("#sidebar .hub-prefs > summary"); await page.waitForTimeout(200);
-        check(`${tag}:sidebar:settings-pop`, prefs.length === 2 && prefs.every(Boolean), prefs);
+        await page.screenshot({ path: shotPath(SMOKE, cn, "settings-look") });
+        check(`${tag}:settings-look`, prefs.length === 3 && prefs.every(Boolean), prefs);
       } catch (e) { check(`${tag}:sidebar:menus`, false, String(e).slice(0, 200)); }
-      check(`${tag}:sidebar:foot`, !!sb.foot && sb.foot.prefs && sb.foot.session && sb.foot.bottomGap <= 2 && sb.foot.rows.every((h: number) => h === rows[0]?.h), sb.foot);
+      check(`${tag}:sidebar:foot`, !!sb.foot && sb.foot.settings && sb.foot.session && sb.foot.bottomGap <= 2 && sb.foot.rows.every((h: number) => h === rows[0]?.h), sb.foot);
     }
     // Signed out (Argon #2): the sign-in page alone — no "Signed in" row and no failed list beside it.
     try {
