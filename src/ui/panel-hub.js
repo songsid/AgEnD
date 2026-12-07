@@ -1440,6 +1440,21 @@ function ownerMessageText(row) {
     attachment: "agentPreviewAttachment", removed: "agentPreviewRemoved", empty: "agentPreviewEmpty",
   }[row.preview?.kind] || "agentPreviewUnavailable");
 }
+/**
+ * M-4224 (user 12-07): a row is a log line — time · agent · kind · the room or the person — then at most one clipped preview line.
+ * A conversation the owner can't read has no preview line and no "Conversation N": the row is the head line alone (the delete
+ * confirmation still names it, as before).
+ */
+function ownerMessageHead(row) {
+  const group = row.kind.startsWith("room-"), answer = row.kind.endsWith("answer");
+  const kind = hroom(group ? (answer ? "agentRoomAnswer" : "agentRoomPost") : (answer ? "agentDirectAnswer" : "agentDirectPost"));
+  const where = group ? row.roomTitle || "" : row.recipient || hroom("agentRecipient");
+  return [ownerMessageTime(row.at), row.agent || hroom("unknownAgent"), kind, where].filter(Boolean);
+}
+function ownerMessagePreview(row) {
+  const kind = row.preview?.kind;
+  return !kind || kind === "unavailable" ? "" : ownerMessageText(row);
+}
 export function OwnerAgentMessages({ client, scope, showPreview }) {
   const generation = useRef(0), acting = useRef(false), conversations = useRef(new Map());
   const [page, setPage] = useState(null);
@@ -1507,21 +1522,13 @@ export function OwnerAgentMessages({ client, scope, showPreview }) {
     <h2 id="hub-owned-messages-title">${hroom("agentMessages")}</h2>
     <div class="card hub-owned-messages"><p class="note">${hroom("agentMessagesLead")}</p>
       ${error ? html`<${ErrorState} message=${error} onRetry=${() => load()} />` : null}
-      <div class="hub-rows">${messages.map(row => {
+      <div class="hub-rows hub-owned-log">${messages.map(row => {
         const label = hroom(row.kind.endsWith("answer") ? "deleteAnswer" : "deleteMessage");
-        const agent = row.agent || hroom("unknownAgent"), details = ownerMessageDetails(row), conversation = ownerConversationLabel(row);
-        const location = row.roomTitle || conversation;
-        return html`<div class="s-row hub-row" key=${row.id}>${showPreview ? html`<span class="hub-row-text">
-          <strong class="hub-owned-message-heading" title=${[agent, details, location].filter(Boolean).join(" · ")}>
-            <span class="hub-owned-message-subject"><span class="hub-owned-message-agent">${agent}</span><span class="hub-owned-message-separator"> · </span>${details}</span>${location
-              ? html`<span class=${conversation ? "note hub-nowrap" : "hub-owned-message-location"}> · ${location}</span>` : null}
-          </strong>
-          <small class=${row.preview?.kind === "text" ? "hub-owned-message-preview" : "note"}>${ownerMessageText(row)}</small>
-          ${row.questionAt == null ? null : html`<small class="note">${hroom("agentQuestionTime", ownerMessageTime(row.questionAt).replace(/\s+/g, "\u00a0"))}</small>`}
-          <small class="note hub-nowrap hub-owned-message-time">${ownerMessageTime(row.at)}</small>
-        </span>` : html`<span class="hub-row-text"><strong>${row.agent || hroom("unknownAgent")}</strong>
-          <small class="note">${row.kind.startsWith("room-") ? hroom(row.kind === "room-answer" ? "agentRoomAnswer" : "agentRoomPost")
-            : hroom(row.kind === "answer" ? "agentAnswerTo" : "agentPostTo", row.recipient || hroom("agentRecipient"))} <span class="hub-nowrap">· ${when(row.at)}</span></small></span>`}
+        const head = ownerMessageHead(row), preview = ownerMessagePreview(row);
+        return html`<div class="s-row hub-row hub-owned-message" key=${row.id}><span class="hub-row-text">
+            <span class="hub-owned-message-head" title=${head.join(" · ")}><span class="note">${head[0]}</span> · <strong>${head[1]}</strong>${head.slice(2).map(part => ` · ${part}`).join("")}</span>
+            ${preview ? html`<small class=${row.preview?.kind === "text" ? "hub-owned-message-preview" : "note hub-owned-message-preview"}>${preview}</small>` : null}
+          </span>
           <${Menu} cls="agent-menu hub-owned-message-menu" fit=${true} topLayer=${true} label=${label} items=${[{ key: "delete", label, icon: "trash", danger: true, disabled: busy, onSelect: () => erase(row) }]} /></div>`;
       })}</div>
       ${page?.next ? html`<div class="field-row"><button type="button" class="btn btn-sm" disabled=${busy}

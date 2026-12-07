@@ -30,12 +30,15 @@ it("replaces the old preview before confirmation and keeps the fallback after Ca
     expect(question.message).toContain(fallback);
     expect(question.message).toContain("Conversation 1");
     expect(question.message).not.toContain(snippet);
-    await vi.waitFor(() => expect(app.root.textContent).toContain(fallback));
-    expect(app.root.textContent).not.toContain(snippet);
+    // M-4224: the row is redacted too — an unreadable conversation is the head line alone (no preview, no "Conversation N").
+    await vi.waitFor(() => expect(app.root.textContent).not.toContain(snippet));
+    expect(app.root.querySelector(".hub-owned-message-preview")).toBeNull();
+    expect(app.root.textContent).not.toContain(fallback);
 
     answerConfirm(question.id, false);
-    expect(app.root.textContent).toContain(fallback);
-    expect(app.root.textContent).toContain("Conversation 1");
+    expect(app.root.querySelector(".hub-owned-message-preview")).toBeNull();
+    expect(app.root.textContent).not.toContain(fallback);
+    expect(app.root.textContent).not.toContain("Conversation 1");
     expect(app.root.textContent).not.toContain(snippet);
     expect(client.deleteOwnedMessage).not.toHaveBeenCalled();
   } finally {
