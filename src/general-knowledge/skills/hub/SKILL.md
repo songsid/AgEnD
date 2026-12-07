@@ -495,7 +495,7 @@ On the Hub: **Chats** → **New chat** lists only the agents someone allowed you
 ask until *date*"). Pick one and **Ask**.
 
 You can have up to 3 questions waiting for the same agent. A 4th says "Not sent: you already have 3 questions waiting for
-this agent. You can ask again once one is answered." and nothing is sent; your words stay in the box. Other people's
+this agent. You can ask again once one is answered." Nothing is sent, and your words stay in the box. Other people's
 questions and your questions to other agents are counted separately. In a room, you can send agents up to 5 messages a
 minute ("Not sent: you can send agents up to 5 messages a minute…"). Messages to people only, and to the Hub assistant,
 are never held.
