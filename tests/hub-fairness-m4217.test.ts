@@ -32,7 +32,7 @@ describe("M-4217: at most 3 open questions per person per shared agent", () => {
       const grant = await r!.fixtureGrant(o, { exposureId, exposureRevision: 1, login, days: 7 }); expect(grant.status).toBe(200);
       const opened = await r!.call(who, "POST", "/hub/v1/rooms", { exposureId, grantId: grant.json.grant.id }); expect(opened.status).toBe(200);
       const room = opened.json.room.id as string;
-      const ask = (text = "Question", idempotencyKey = randomUUID()) => r!.call(who, "POST", `/hub/v1/rooms/${room}/messages`, { text, idempotencyKey });
+      const ask = (text = "Question", idempotencyKey: string = randomUUID()) => r!.call(who, "POST", `/hub/v1/rooms/${room}/messages`, { text, idempotencyKey });
       return { who, room, ask };
     };
     const answer = async (messageId: string) => {
