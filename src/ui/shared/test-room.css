@@ -47,3 +47,56 @@
   .tr-msg { max-width: 100%; }
   .scene-frame { height: min(60vh, 420px); }
 }
+
+/* The stage rectangle is the reference for a scene's normalized dock coordinates. */
+.tr-frame-dock { position: relative; isolation: isolate; }
+.tr-docked-dialogue {
+  position: absolute;
+  left: var(--tr-dock-left, 0); top: var(--tr-dock-top, 0);
+  width: var(--tr-dock-width, 0); height: var(--tr-dock-height, 0);
+  box-sizing: border-box;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  z-index: 1;
+  font-size: var(--fs-sm);
+}
+.tr-dock-compose { flex: 0 0 auto; gap: 4px; }
+.tr-dock-compose .tr-input { width: 100%; min-height: 36px; resize: none; }
+.tr-dock-compose .btn { min-height: 36px; flex: 0 0 auto; }
+.tr-dock-face { color: #163b54; padding-inline: 6px; }
+.tr-face-tools { position: absolute; right: 6px; top: 0; display: flex; gap: 4px; z-index: 1; }
+.tr-face-page { position: relative; display: flex; flex: 1; min-height: 0; }
+.tr-face-advance { display: flex; width: 100%; min-width: 0; overflow: hidden; color: inherit; text-align: start; background: none; border: 0; padding: 0 100px 0 0; cursor: pointer; }
+.tr-face-line { display: block; line-height: 1.26; max-height: 2.52em; overflow: hidden; font-size: clamp(13px, 2.2vw, 22px); overflow-wrap: anywhere; }
+.tr-face-measure { position: absolute; inset: 0 100px auto 0; max-height: none; visibility: hidden; pointer-events: none; }
+.tr-face-next { position: absolute; right: 90px; bottom: 0; color: #136ca5; }
+.tr-dock-history { max-width: min(36rem, 90vw); max-height: 80dvh; color: var(--text); background: var(--surface); border: 1px solid var(--text-3); }
+.tr-dock-history[open] { display: flex; flex-direction: column; }
+.tr-dock-history header, .tr-phone-head { display: flex; align-items: center; justify-content: space-between; flex: none; }
+.tr-dock-history ol, .tr-phone-thread { min-height: 0; overflow: auto; padding: 4px; margin: 0; list-style: none; }
+.tr-dock-history li { padding: 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.tr-dock-phone {
+  padding: 4px;
+  background: #eef5ff;
+  color: #17334b;
+  border: 1px solid #a2bed3;
+  border-radius: 8px;
+}
+.tr-phone-head { padding-inline: 4px; }
+.tr-phone-thread { flex: 1; display: grid; align-content: start; gap: 4px; overscroll-behavior: contain; }
+.tr-phone-bubble { justify-self: start; max-width: 94%; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tr-phone-bubble.me { justify-self: end; }
+.tr-phone-speaker { display: flex; align-items: center; gap: 4px; }
+.tr-phone-avatar { display: inline-grid; place-items: center; width: 25px; height: 25px; border-radius: 50%; background: #c7ddec; overflow: hidden; }
+.tr-phone-text { background: #fff; border-radius: 7px; padding: 4px 7px; }
+.tr-phone-bubble.me .tr-phone-text { background: #cceaff; }
+.tr-phone-note { padding: 3px 6px; border-radius: 5px; background: #dee9f5; }
+.tr-phone-story { display: grid; gap: 4px; background: #f8e1ef; }
+.tr-phone-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
+@media (pointer: coarse) and (max-height: 540px) {
+  .tr-frame-dock .scene-frame { height: min(96dvh, 460px); }
+  .tr-dock-compose .tr-input, .tr-dock-compose .btn { min-height: 34px; }
+  .tr-face-advance { padding-inline-end: 82px; }
+  .tr-face-measure { inset-inline-end: 82px; }
+}

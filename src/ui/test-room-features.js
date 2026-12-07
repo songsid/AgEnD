@@ -5,6 +5,7 @@ export const MAX_SCENE_SAVE_BYTES = 1024 * 1024;
 export const SCENE_FEATURE_KEYS = Object.freeze([
   "startupContext", "startupSave", "memberUpdates", "visibilityUpdates",
   "talkOpenId", "assetBytes", "actionMessage", "agentSave", "actionReceipt", "liveActionState", "actionCancel", "arrayParams", "durationParam", "sceneEvents", "multiPack", "assetCatalog",
+  "talkDock", "talkPhone", "talkAnchor", "talkClose", "dialoguePhases", "talkResult", "talkPhoneActions",
 ]);
 
 /** Return a checked partial update. Omitted keys leave the other settings alone. */
@@ -20,4 +21,10 @@ export function enabledSceneFeatures(previous, patch = {}) {
   return Object.fromEntries(SCENE_FEATURE_KEYS
     .filter(key => (Object.hasOwn(patch, key) ? patch[key] : previous?.[key]) === true)
     .map(key => [key, true]));
+}
+
+/** Enhanced dialogue tracks an active room contact. The remaining switches only affect its controls or protocol. */
+export function hasEnhancedDialogue(features) {
+  return features?.talkDock === true || features?.talkPhone === true ||
+    features?.dialoguePhases === true || features?.talkResult === true;
 }

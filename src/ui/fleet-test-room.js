@@ -17,8 +17,10 @@ import { safeMode } from "/assets/owner-css.js";
 import "/assets/preview.js";
 import { buildOrgView } from "./fleet-org.js";
 import { createTalk } from "./fleet-office-talk.js";
+import { SceneDockedDialogue } from "./fleet-test-room-dialogue.js";
+import { parseDialogueDock, phoneActionAllowed } from "./test-room-dialogue-protocol.js";
 
-import { MAX_SCENE_SAVE_BYTES, MAX_SCENE_STATE_BYTES } from "./test-room-features.js";
+import { hasEnhancedDialogue, MAX_SCENE_SAVE_BYTES, MAX_SCENE_STATE_BYTES } from "./test-room-features.js";
 
 register("testroom", {
   en: {
@@ -40,6 +42,13 @@ register("testroom", {
     talkOpenId: "Accept dialogue requests by member ID",
     assetBytes: "Return picture bytes under the bytes field",
     actionMessage: "Deliver actions as scene.action",
+    talkDock: "Dock face-to-face dialogue inside the scene",
+    talkPhone: "Show phone conversations inside the scene",
+    talkAnchor: "Allow a scene to update its dialogue position",
+    talkClose: "Allow a scene to close its active phone conversation",
+    dialoguePhases: "Notify the scene when a conversation opens, sends or closes",
+    talkResult: "Return dialogue request results",
+    talkPhoneActions: "Send phone card button clicks to the scene",
     multiPack: "Use the scene's pinned skin pack suite",
     assetCatalog: "Use a private scene asset library",
     sceneLibraryTitle: "Scene asset library",
@@ -102,6 +111,13 @@ register("testroom", {
     talkOpenId: "接受以成員 ID 開啟對話",
     assetBytes: "以 bytes 欄位回傳圖片",
     actionMessage: "以 scene.action 傳遞場景行動",
+    talkDock: "在場景內停靠面對面對話",
+    talkPhone: "在場景內顯示手機聊天",
+    talkAnchor: "允許場景更新對話位置",
+    talkClose: "允許場景關閉自己的手機聊天",
+    dialoguePhases: "回報對話開啟、送出與關閉",
+    talkResult: "回報對話開啟結果",
+    talkPhoneActions: "將手機卡片按鈕的點擊交給場景",
     multiPack: "使用場景指定版本的外觀套組",
     assetCatalog: "使用場景專用素材庫",
     sceneLibraryTitle: "場景素材庫",
@@ -184,6 +200,7 @@ function jsonSize(v) {
 
 const SCENE_MESSAGES = {
   "scene.event": ["id", "event", "period", "value"],
+  "talk.anchor": ["id", "dock"], "talk.close": ["id"],
   "scene.action.result": ["request", "ok"], "scene.actions.state": ["request", "data"],
   save: ["req", "data"], state: ["data"], "activity.done": ["agent"], interact: ["agent", "id"], "asset.get": ["req", "name"], "talk.open": ["agent"], error: ["message"],
 };
@@ -195,9 +212,13 @@ const SCENE_MESSAGES = {
  */
 export function parseSceneMessage(d, features = {}, saveEnabled = false, stateLimit = 0) {
   if (!isPlainObject(d) || d.v !== 1 || typeof d.type !== "string" || !Object.hasOwn(SCENE_MESSAGES, d.type)) return null;
-  if (d.type === "talk.open" && features.talkOpenId === true && Object.hasOwn(d, "id")) {
+  if (d.type === "talk.open" && (features.talkOpenId === true || hasEnhancedDialogue(features)) && Object.hasOwn(d, "id")) {
     if (Object.keys(d).some(k => !["v", "type", "id", "req", "dock"].includes(k)) ||
         !str(d.id, NAME_MAX) || (d.req !== undefined && !str(d.req, 64))) return null;
+    if (hasEnhancedDialogue(features)) {
+      const dock = parseDialogueDock(d.dock, features);
+      return { type: "talk.open", agent: d.id, compatibility: true, req: d.req, dock, invalidDock: d.dock !== undefined && !dock };
+    }
     // The normal Test Room dialogue owns its layout. Accept an optional face placement hint without using it.
     if (d.dock !== undefined && (!isPlainObject(d.dock) ||
         Object.keys(d.dock).some(k => !["mode", "left", "top", "width", "height"].includes(k)) ||
@@ -228,6 +249,11 @@ export function parseSceneMessage(d, features = {}, saveEnabled = false, stateLi
     case "activity.done": return str(d.agent, NAME_MAX) ? { type: "activity.done", agent: d.agent } : null;
     case "interact": return str(d.agent, NAME_MAX) && typeof d.id === "string" && ID_RE.test(d.id) ? { type: "interact", agent: d.agent, id: d.id } : null;
     case "asset.get": return typeof d.req === "string" && d.req.length <= 64 && str(d.name, 200) ? { type: "asset.get", req: d.req, name: d.name } : null;
+    case "talk.anchor": {
+      const dock = features.talkAnchor === true && str(d.id, NAME_MAX) ? parseDialogueDock(d.dock, features) : null;
+      return dock ? { type: d.type, agent: d.id, dock } : null;
+    }
+    case "talk.close": return features.talkClose === true && str(d.id, NAME_MAX) ? { type: d.type, agent: d.id } : null;
     case "talk.open": return str(d.agent, NAME_MAX) ? { type: "talk.open", agent: d.agent } : null;
     case "error": return typeof d.message === "string" ? { type: "error", message: d.message.slice(0, 300) } : null;
     default: return null;
@@ -244,6 +270,7 @@ export function gestureGate(env) {
   const active = () => env.navigator?.userActivation?.isActive === true;
   const visible = () => env.document?.visibilityState === "visible" && env.document.hasFocus?.() === true;
   return {
+    active: () => active() && visible(),
     offer() {
       if (!active()) { spent = false; return false; }
       if (spent || !visible()) return false;
@@ -383,7 +410,9 @@ function compatibilityCapabilities(features, actions) {
   return [
     ...(features.memberUpdates === true ? ["members", "state"] : []),
     ...(features.visibilityUpdates === true ? ["env"] : []),
-    ...(features.talkOpenId === true ? ["talk.open"] : []),
+    ...(features.talkOpenId === true || hasEnhancedDialogue(features) ? ["talk.open"] : []),
+    ...(features.talkAnchor === true ? ["talk.anchor"] : []),
+    ...(features.talkPhone === true ? ["talk.phone"] : []),
     ...(features.assetBytes === true ? ["asset.get"] : []),
     ...((actions && [features.actionMessage, features.actionReceipt, features.liveActionState, features.actionCancel].includes(true) || features.sceneEvents === true) ? ["scene.actions"] : []),
   ];
@@ -399,6 +428,8 @@ function compatibilityCapabilities(features, actions) {
 export function createRun({ scene, members, preview, fetch: f, mount, emit, gate, now = () => Date.now() }) {
   const roomIds = new Set(members.map((m) => m.id));
   const features = scene.features ?? {};
+  const enhancedDialogue = hasEnhancedDialogue(features);
+  const reportTalkResult = features.talkResult === true || features.talkOpenId === true;
   const sceneMembers = list => list.map(({ id, name, state }) => ({ id, name, state }));
   let currentMembers = sceneMembers(members);
   const isVisible = () => globalThis.document?.visibilityState !== "hidden";
@@ -409,6 +440,9 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
   const timers = { startup: 0, gate: 0, pause: 0 };
   const allowTalk = rateLimiter(1, 1000, now), allowAsset = rateLimiter(60, 1000, now);
   const allowSceneEvent = rateLimiter(12, 60_000, now);
+  const allowAnchor = rateLimiter(10, 1000, now), allowClose = rateLimiter(4, 1000, now), allowPhoneAction = rateLimiter(4, 1000, now);
+  let activeDialogue = null, openingDialogue = null, dialogueSerial = 0;
+  let phoneHandoverUntil = 0;
   const sendState = stateSender({ send: (data) => { if (session) void sessionPost("state", { data }).catch(() => {}); } });
   const actionReplies = new Map();
   let session = "", port = null, ready = false, stopped = false, cursor = 0, failures = 0, saveBytes = 0, stateLimit = 0, saving = false;
@@ -424,6 +458,8 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
   const safe = (v, max) => bounded(v, max);
 
   function teardown() {
+    if (activeDialogue) closeDialogue(activeDialogue.token, true);
+    openingDialogue = null;
     stopped = true;
     clearTimeout(timers.startup); clearInterval(timers.gate); clearTimeout(timers.pause);
     sendState.close();
@@ -464,12 +500,12 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     } catch { if (!stopped) finish("failed", tr("err_network")); return; }
     if (stopped) return;
     if (!r.ok || !isPlainObject(d) || typeof d.session !== "string" || !SESSION_RE.test(d.session)) { finish("failed", errorTextOf(d, r.status)); return; }
-    if (Array.isArray(d.members) && (features.startupContext === true || features.memberUpdates === true || features.talkOpenId === true || features.actionMessage === true)) {
+    if (Array.isArray(d.members) && (features.startupContext === true || features.memberUpdates === true || features.talkOpenId === true || features.actionMessage === true || enhancedDialogue)) {
       const admitted = new Set(d.members);
       for (const id of roomIds) if (!admitted.has(id)) roomIds.delete(id);
       currentMembers = currentMembers.filter(m => roomIds.has(m.id));
     }
-    if (features.memberUpdates === true) currentMembers = authorizedRoster(d.roster);
+    if (features.memberUpdates === true || enhancedDialogue) currentMembers = authorizedRoster(d.roster);
     session = d.session;
     if ((features.multiPack === true || features.assetCatalog === true) && scene.sha256 !== d.scene?.sha256) {
       finish("failed", tr("err_unavailable")); return;
@@ -496,9 +532,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     post({
       type: "init", scene: { id: scene.id, name: scene.name },
       members: currentMembers, manifest: scene.manifest, saved: saved ?? null,
-      ...(features.startupContext === true ? {
-        mode: "live", visible: isVisible(),
-      } : {}),
+      ...(features.startupContext === true ? { mode: "live", visible: isVisible() } : features.talkPhone === true ? { mode: "live" } : {}),
       ...(features.startupContext === true || features.multiPack === true || features.assetCatalog === true ? { pack: pack ?? null } : {}),
       ...(features.startupContext === true || caps.length ? { caps } : {}),
       ...(saveBytes ? { save: save ?? null } : features.startupSave === true ? { save: saved ?? null } : {}),
@@ -519,15 +553,15 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
 
   function updateMembers(list) {
     const next = authorizedRoster(list);
-    if (next.length !== currentMembers.length || next.some((m, i) =>
-      m.id !== currentMembers[i].id || m.name !== currentMembers[i].name)) {
-      post({ type: "members", members: next });
-    } else {
-      for (const [i, m] of next.entries()) {
+    if (features.memberUpdates === true) {
+      if (next.length !== currentMembers.length || next.some((m, i) =>
+        m.id !== currentMembers[i].id || m.name !== currentMembers[i].name)) post({ type: "members", members: next });
+      else for (const [i, m] of next.entries()) {
         if (m.state !== currentMembers[i].state) post({ type: "state", id: m.id, state: m.state });
       }
     }
     currentMembers = next;
+    if (activeDialogue && !currentMembers.some(member => member.id === activeDialogue.agent)) closeDialogue(activeDialogue.token, true);
   }
 
   async function poll() {
@@ -552,7 +586,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
       const d = await r.json().catch(() => null);
       if (!isPlainObject(d) || !Array.isArray(d.events)) { await pause(1000); continue; }
       if (Number.isSafeInteger(d.next) && d.next > cursor) cursor = d.next;
-      if (features.memberUpdates === true) updateMembers(d.roster);
+      if (features.memberUpdates === true || enhancedDialogue) updateMembers(d.roster);
       for (const ev of d.events) handleEvent(ev);
     }
   }
@@ -638,6 +672,68 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     void sessionPost("reply", { request, reply }).catch(() => {});
   }
 
+  const dialoguePhase = (dialogue, phase) => {
+    if (features.dialoguePhases === true) post({ type: "dialogue", id: dialogue.agent, phase });
+  };
+
+  function closeDialogue(token, force = false) {
+    const dialogue = activeDialogue;
+    if (!dialogue || (token !== undefined && dialogue.token !== token)) return;
+    if (dialogue.sending && !force) { dialogue.closeRequested = true; return; }
+    activeDialogue = null;
+    dialoguePhase(dialogue, "closed");
+    emit({ type: "dialogue.view", dialogue: null });
+  }
+
+  function beginDialogueSend(token) {
+    const dialogue = activeDialogue;
+    if (!dialogue || dialogue.token !== token || dialogue.sending || dialogue.closeRequested ||
+        (dialogue.dock?.mode === "phone" && !dialogue.dock.canWrite)) return null;
+    dialogue.sending = true;
+    return (ok) => {
+      if (activeDialogue !== dialogue) return;
+      dialogue.sending = false;
+      if (ok) dialoguePhase(dialogue, "sent");
+      if (dialogue.closeRequested) closeDialogue(dialogue.token);
+    };
+  }
+
+  async function openDockedDialogue(m) {
+    const member = currentMembers.find(candidate => candidate.id === m.agent);
+    const answer = (reason, ok = false) => {
+      if (reportTalkResult && m.req && !stopped) post({ type: "talk.result", req: m.req, id: member?.id ?? null, ok, reason });
+    };
+    if (!session || !member || !roomIds.has(m.agent)) { answer("unknown"); return; }
+    if (m.invalidDock) { answer("dock"); return; }
+    const mode = m.dock?.mode ?? "plain";
+    if (activeDialogue) {
+      if (activeDialogue.agent === m.agent && (activeDialogue.dock?.mode ?? "plain") === mode) answer("open", true);
+      else answer("busy");
+      return;
+    }
+    if (openingDialogue) { answer("busy"); return; }
+    const activeInFrame = globalThis.document?.activeElement === frame && gate.active?.() === true;
+    const handover = mode === "phone" && now() < phoneHandoverUntil && gate.active?.() === true;
+    if (!isVisible() || !(gate.offer() || activeInFrame || handover)) { answer("gesture"); return; }
+    if (!allowTalk()) { answer("rate"); return; }
+    phoneHandoverUntil = 0;
+    const requested = {};
+    openingDialogue = requested;
+    try {
+      const r = await sessionPost("dialogue", { agent: m.agent, mode });
+      const result = r.ok && (await r.json()).ok === true;
+      if (stopped || openingDialogue !== requested) return;
+      if (!result || !currentMembers.some(candidate => candidate.id === m.agent)) { answer("unknown"); return; }
+      if (!isVisible()) { answer("gesture"); return; }
+      activeDialogue = { agent: m.agent, name: member.name, dock: m.dock, token: ++dialogueSerial };
+      if (!m.dock) emit({ type: "talk.open", agent: m.agent });
+      emit({ type: "dialogue.view", dialogue: { ...activeDialogue } });
+      dialoguePhase(activeDialogue, "open");
+      answer("opened", true);
+    } catch { answer("unavailable"); }
+    finally { if (openingDialogue === requested) openingDialogue = null; }
+  }
+
   /** What the scene asks, each request checked (parseSceneMessage) and within its membership and allowance. */
   function onScene(d) {
     const m = parseSceneMessage(d, features, saveBytes > 0, stateLimit);
@@ -662,7 +758,22 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
         return;
       case "interact": void interact(m); return;
       case "asset.get": void asset(m); return;
+      case "talk.anchor": {
+        const dialogue = activeDialogue;
+        if (dialogue?.agent === m.agent && dialogue.dock?.mode === m.dock.mode && allowAnchor()) {
+          dialogue.dock = m.dock;
+          emit({ type: "dialogue.view", dialogue: { ...dialogue } });
+        }
+        return;
+      }
+      case "talk.close":
+        if (activeDialogue?.agent === m.agent && activeDialogue.dock?.mode === "phone" && allowClose()) {
+          if (gate.active?.() === true) phoneHandoverUntil = now() + 1400;
+          closeDialogue(activeDialogue.token);
+        }
+        return;
       case "talk.open": {
+        if (enhancedDialogue) { void openDockedDialogue(m); return; }
         if (!m.compatibility) {
           if (roomIds.has(m.agent) && allowTalk()) emit({ type: "talk.open", agent: m.agent });
           return;
@@ -716,6 +827,11 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     if (!stopped) post({ type: "saved", req, ok });
   }
 
+  const assetPath = name => {
+    const version = features.multiPack === true || features.assetCatalog === true ? `&v=${encodeURIComponent(scene.sha256)}` : "";
+    return `/ui/scenes/${scene.id}/asset?name=${encodeURIComponent(name)}${version}`;
+  };
+
   /** A picture the scene asks for: the scene's own asset (never another scene's), or a plain "unavailable". */
   async function asset(m) {
     const unavailable = (missing = "unavailable") => post(features.assetBytes === true
@@ -723,8 +839,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
       : { type: "asset", req: m.req, ok: false, error: "unavailable" });
     if (!allowAsset()) { unavailable(); return; }
     try {
-      const version = features.multiPack === true || features.assetCatalog === true ? `&v=${encodeURIComponent(scene.sha256)}` : "";
-      const r = await f(`/ui/scenes/${scene.id}/asset?name=${encodeURIComponent(m.name)}${version}`, { credentials: "same-origin", signal: abort.signal });
+      const r = await f(assetPath(m.name), { credentials: "same-origin", signal: abort.signal });
       let missing;
       if (!r.ok && (features.multiPack === true || features.assetCatalog === true)) {
         const data = await r.json().catch(() => null);
@@ -761,6 +876,20 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     /** The host's own Cancel on an activity chip. */
     cancel: (agent) => { if (session && roomIds.has(agent)) void sessionPost("activity", { agent, end: "cancel" }).catch(() => {}); },
     session: () => session,
+    closeDialogue, beginDialogueSend,
+    phoneAction: (token, action, key, trusted) => {
+      const dialogue = activeDialogue;
+      if (trusted !== true || features.talkPhoneActions !== true || !dialogue || dialogue.token !== token ||
+          dialogue.closeRequested || !isVisible() || !phoneActionAllowed(dialogue.dock, action, key) || !allowPhoneAction()) return;
+      post({ type: "talk.phone-action", id: dialogue.agent, action, key });
+    },
+    dialoguePicture: async (token, name) => {
+      const dialogue = activeDialogue;
+      if (!dialogue || dialogue.token !== token || dialogue.dock?.avatar?.name !== name) return null;
+      const r = await f(assetPath(name), { credentials: "same-origin", signal: abort.signal });
+      const blob = r.ok ? await r.blob() : null;
+      return activeDialogue === dialogue && blob && blob.size <= ASSET_MAX_BYTES ? blob : null;
+    },
   };
 }
 
@@ -817,6 +946,7 @@ function SceneRow({ sc, on, pick }) {
 const sceneFeatureControls = [
   "startupContext", "startupSave", "memberUpdates", "visibilityUpdates", "talkOpenId", "assetBytes", "actionMessage",
   "actionReceipt", "liveActionState", "actionCancel", "arrayParams", "durationParam", "sceneEvents", "multiPack", "assetCatalog",
+  "talkDock", "talkPhone", "talkAnchor", "talkClose", "dialoguePhases", "talkResult", "talkPhoneActions",
 ];
 
 function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, onFeature, onSaveLimit, onStateLimit, onLibraryNote, onDelete }) {
@@ -951,7 +1081,7 @@ function PackSets({ packs, sets, onCreate, onDelete, onRepin }) {
   </section>`;
 }
 
-function Stage({ sc, room, agents, status, acts, now, holder, canRun, onRun, onStop, onToggleAgent, onCancel, onReset, members }) {
+function Stage({ sc, room, agents, status, acts, now, holder, canRun, onRun, onStop, onToggleAgent, onCancel, onReset, members, overlay }) {
   const running = status.kind === "running", busy = status.kind === "starting" || running;
   return html`<section class="card tr-stage" aria-label=${sc.name}>
     <div class="tr-stage-head">
@@ -967,7 +1097,7 @@ function Stage({ sc, room, agents, status, acts, now, holder, canRun, onRun, onS
       ${agents.length ? agents.map((a) => html`<label key=${a.name} class="check"><input type="checkbox" checked=${room.includes(a.name)} onChange=${() => onToggleAgent(a.name)} /> ${a.display}</label>`)
         : html`<p class="tr-hint">${tr("noAgents")}</p>`}
     </fieldset>
-    <div class="tr-frame" ref=${holder}></div>
+    <div class=${sc.features?.talkDock || sc.features?.talkPhone ? "tr-frame tr-frame-dock" : "tr-frame"} ref=${holder}>${overlay}</div>
     ${acts.length ? html`<ul class="tr-acts" aria-label=${tr("acts")}>${acts.map((a) => html`<li key=${`${a.agent}|${a.action}`} class="tr-act">
       <span>${tr("activityChip", NAME_OF(members, a.agent), a.label || a.action, formatRemaining(Math.max(0, a.remaining - (now - a.at) / 1000)))}</span>
       <button type="button" class="btn btn-sm btn-ghost" onClick=${() => onCancel(a.agent)}>${tr("cancel")}</button></li>`)}</ul>` : null}
@@ -1010,6 +1140,7 @@ export function TestRoomView({ org, app }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState({ kind: "idle", note: "" });
   const [focus, setFocus] = useState("");
+  const [docked, setDocked] = useState(null);
   const [log, setLog] = useState([]);
   const [acts, setActs] = useState([]);
   const [notes, setNotes] = useState([]);
@@ -1079,6 +1210,7 @@ export function TestRoomView({ org, app }) {
         return;
       case "activity.end": setActs((list) => list.filter((a) => !(a.agent === ev.agent && a.action === ev.action))); return;
       case "talk.open": setFocus(ev.agent); return;
+      case "dialogue.view": setDocked(ev.dialogue); return;
       default:
     }
   };
@@ -1088,7 +1220,7 @@ export function TestRoomView({ org, app }) {
     const P = globalThis.AgendPreview;
     const can = P ? P.availability() : { ok: false, reason: tr("previewOff") };
     if (!can.ok) { setStatus({ kind: "failed", note: can.reason || tr("previewOff") }); return; }
-    setLog([]); setActs([]); setFocus(liveRoom[0]);
+    setLog([]); setActs([]); setDocked(null); setFocus(liveRoom[0]);
     setStatus({ kind: "starting", note: "" });
     const full = await api(`/ui/scenes/${encodeURIComponent(sc.id)}`);
     if (!full.ok || !isPlainObject(full.data)) { setStatus({ kind: "failed", note: errorTextOf(full.data, full.status) }); return; }
@@ -1103,9 +1235,25 @@ export function TestRoomView({ org, app }) {
   const cancel = (agent) => runRef.current?.cancel(agent);
   const send = () => {
     const text = draft.trim(), sid = sessionRef.current;
-    if (!text || !focus || !sid || !running) return;
+    if (!text || !focus || !sid || !running || docked?.dock) return;
     setDraft("");
-    void talk.send(focus, text, { scene: { session: sid } });
+    if (docked?.agent === focus) {
+      const finish = runRef.current?.beginDialogueSend(docked.token);
+      if (finish) void talk.send(focus, text, { scene: { session: sid } }).then(finish, () => finish(false));
+    } else void talk.send(focus, text, { scene: { session: sid } });
+  };
+
+  const sendDocked = async (text) => {
+    if (!docked?.dock || !running || !sessionRef.current) return false;
+    const complete = runRef.current?.beginDialogueSend(docked.token);
+    if (!complete) return false;
+    let ok = false;
+    try { ok = await talk.send(docked.agent, text, { scene: { session: sessionRef.current } }); return ok; }
+    finally { complete(ok); }
+  };
+  const pickDialogue = (agent) => {
+    if (docked && !docked.dock && agent !== docked.agent) runRef.current?.closeDialogue(docked.token);
+    setFocus(agent);
   };
 
   /** Another scene leaves the one that runs: its run stops first, so no frame is left behind. */
@@ -1200,8 +1348,12 @@ export function TestRoomView({ org, app }) {
         ${sc ? html`<${Stage} sc=${sc} room=${room} agents=${agents} status=${status} acts=${acts} now=${now} holder=${holder}
           canRun=${liveRoom.length > 0 && !busy} onRun=${start} onStop=${stop} onCancel=${cancel} onReset=${reset}
           onToggleAgent=${(name) => setRoom((r) => (r.includes(name) ? r.filter((x) => x !== name) : [...r, name]))}
-          members=${members} />` : html`<section class="card tr-stage"><div ref=${holder} class="tr-frame"></div></section>`}
-        <${Dialogue} members=${members} focus=${focus} setFocus=${setFocus} talk=${talk} log=${log} canWrite=${running}
+          members=${members} overlay=${docked?.dock ? html`<${SceneDockedDialogue} key=${docked.token} dialogue=${docked} talk=${talk}
+            readPicture=${name => runRef.current?.dialoguePicture(docked.token, name)}
+            canAct=${sc.features?.talkPhoneActions === true} sceneCloses=${sc.features?.talkClose === true} onSend=${sendDocked}
+            onClose=${() => runRef.current?.closeDialogue(docked.token)}
+            onAction=${(action, key, trusted) => runRef.current?.phoneAction(docked.token, action, key, trusted)} />` : null} />` : html`<section class="card tr-stage"><div ref=${holder} class="tr-frame"></div></section>`}
+        <${Dialogue} members=${members} focus=${focus} setFocus=${pickDialogue} talk=${talk} log=${log} canWrite=${running && !docked?.dock}
           draft=${draft} setDraft=${setDraft} onSend=${send} />
         <${PackSets} packs=${packs} sets=${sets} onCreate=${createSet} onDelete=${deleteSet} onRepin=${repinSet} />
       </div>
