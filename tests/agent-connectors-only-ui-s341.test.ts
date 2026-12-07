@@ -35,7 +35,7 @@ describe("the status lines under the switch", () => {
     expect(lines(true, true, null, "grok")).toEqual(["Not applied: this AI tool loads its own MCP servers too."]);
     expect(lines(true, true, { state: "active", left_out: ["git", "wiki"] })).toEqual([
       "Checked at the last launch: this agent loads only AgEnD connectors.", "Left out at the last launch: git, wiki."]);
-    expect(lines(true, true, { state: "partly", still_loads: ["fs"], left_out: [] })).toEqual(["Partly: these still load, and AgEnD can't switch them off: fs."]);
+    expect(lines(true, true, { state: "partly", still_loads: ["fs"], left_out: [] })).toEqual(["Partly applied. These still load because AgEnD can't switch them off: fs."]);
     expect(lines(true, true, { state: "not-verified", left_out: [] })).toEqual(["Not verified: AgEnD couldn't read the AI tool's server list at the last launch."]);
     expect(lines(true, true, { state: "not-applied", code: "managed_mcp" }, "claude-code")[0]).toMatch(/^Not applied: this computer has a managed MCP setup/);
     expect(lines(true, true, { state: "not-applied", code: "kiro_resume" }, "kiro-cli")[0]).toMatch(/^Not applied: this resumed conversation keeps its saved Kiro agent/);
@@ -59,7 +59,7 @@ describe("the switch in the Tools & modes card", () => {
     expect(text).toContain(language === "en" ? "Only AgEnD connectors" : "只用 AgEnD 連接器");
     expect(text).toContain(row.ONLY_HINT());
     expect(text).toContain(language === "en" ? "Checked at the last launch: this agent loads only AgEnD connectors." : "上次啟動時已檢查：這個 Agent 只載入 AgEnD 連接器。");
-    expect(text).toContain(language === "en" ? "Left out at the last launch: git." : "上次啟動時略過：git。");
+    expect(text).toContain(language === "en" ? "Left out at the last launch: git." : "上次啟動時未載入：git。");
     expect(text).not.toContain("agentConnectorsOnly.");
     if (language === "zh-TW") { expect(text).not.toContain("您"); expect(text).not.toContain("；"); }
     box.checked = false; fire(box, "change"); await settle();
