@@ -227,6 +227,9 @@ This Hub, with the common AD group/team/person picker. Narrowing that allowance 
 Adding people or otherwise widening it keeps connections. The room manager's **Allow AI apps to read and post** starts on in
 Room settings. Turning it off leaves the room listed with a reason but refuses app reads/posts; browser use remains.
 Limits are five posts per person per minute and thirty direct agent questions per person per hour across their apps.
+An app can wait up to 20 seconds for a room's next message instead of asking again and again. It gets the message as soon as
+it arrives. Each person can have two such waits open across their apps, and the whole Hub sixteen. Disconnecting the app or
+turning off AI apps in the room ends a wait at once.
 
 ## Letting members join
 
