@@ -14,7 +14,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
-import { enabledSceneFeatures, parseSceneFeaturePatch, type SceneFeatures } from "./ui/test-room-features.js";
+import { enabledSceneFeatures, MAX_SCENE_SAVE_BYTES, parseSceneFeaturePatch, type SceneFeatures } from "./ui/test-room-features.js";
 import { checkedState, manifestJson, parseSceneManifest, type SceneManifest } from "./scene-actions.js";
 
 export const SCENE_LIMITS = {
@@ -44,6 +44,8 @@ export interface SceneMeta {
   packSet: string | null;
   /** Compatibility features separately enabled by the person for this scene. */
   features?: SceneFeatures;
+  /** An owner-set byte limit enables the private JSON save. Omitted means the legacy state-only behavior. */
+  saveBytes?: number;
   manifest: SceneManifest;
 }
 export type SceneResult<T> = { ok: true; value: T } | { ok: false; status: number; error: string; detail?: string };
@@ -57,7 +59,11 @@ const oneLine = (v: unknown) => String(v ?? "").replace(/[\p{Cc}\p{Cf}]+/gu, " "
 const ensure = (dir: string) => { if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 }); };
 
 /** The view of a scene the page and the tools read: what is kept, plus whether any state persists. */
-export const sceneView = (m: SceneMeta) => ({ ...m, persists: m.manifest.state.some(f => f.persist === true) });
+export const sceneView = (m: SceneMeta) => ({ ...m, persists: Boolean(m.saveBytes) || m.manifest.state.some(f => f.persist === true) });
+const saveLimit = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 2 && value <= MAX_SCENE_SAVE_BYTES;
+const saveObject = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value && typeof value === "object" && !Array.isArray(value));
 
 export function createSceneStore(dataDir: string, now: () => number = () => Date.now()) {
   const root = join(dataDir, "web-scenes");
@@ -73,7 +79,8 @@ export function createSceneStore(dataDir: string, now: () => number = () => Date
         const parsed = parseSceneManifest(m.manifest);
         if (!parsed.ok) continue;
         const features = enabledSceneFeatures(parseSceneFeaturePatch(m.features));
-        out.push({ ...(Object.keys(features).length ? { features } : {}), id: m.id, name: String(m.name ?? "").slice(0, 200), bytes: Number(m.bytes) || 0, sha256: m.sha256, updatedAt: Number(m.updatedAt) || 0,
+        out.push({ ...(Object.keys(features).length ? { features } : {}), ...
+          (saveLimit(m.saveBytes) ? { saveBytes: m.saveBytes } : {}), id: m.id, name: String(m.name ?? "").slice(0, 200), bytes: Number(m.bytes) || 0, sha256: m.sha256, updatedAt: Number(m.updatedAt) || 0,
           actions: m.actions === true, signals: m.signals === true, packSet: typeof m.packSet === "string" && SET_ID.test(m.packSet) ? m.packSet : null, manifest: parsed.manifest });
       }
       return out;
@@ -122,7 +129,8 @@ export function createSceneStore(dataDir: string, now: () => number = () => Date
       if (others + bytes > SCENE_LIMITS.personBytes) return { ok: false, status: 413, error: "scene_quota" };
       ensure(dir);
       atomicWriteFileSync(join(dir, `${id}.html`), b.html, { mode: 0o600 });
-      const meta: SceneMeta = { ...(had?.features ? { features: had.features } : {}), id, name, bytes, sha256: sceneSha256(b.html), updatedAt: now(), actions: had?.actions ?? false, signals: had?.signals ?? false, packSet: had?.packSet ?? null, manifest: parsed.manifest };
+      const meta: SceneMeta = { ...(had?.features ? { features: had.features } : {}),
+        ...(had?.saveBytes ? { saveBytes: had.saveBytes } : {}), id, name, bytes, sha256: sceneSha256(b.html), updatedAt: now(), actions: had?.actions ?? false, signals: had?.signals ?? false, packSet: had?.packSet ?? null, manifest: parsed.manifest };
       writeIndex(dir, [...list.filter(m => m.id !== id), meta]);
       // A new manifest may declare other state: what was saved under the old one is checked against it, the rest goes.
       if (had) this.writeSaved(person, id, this.readSaved(person, id));
@@ -133,22 +141,27 @@ export function createSceneStore(dataDir: string, now: () => number = () => Date
       const dir = bucket(person), list = indexOf(dir);
       if (!ID.test(id) || !list.some(m => m.id === id)) return { ok: false, status: 404, error: "scene_unknown" };
       writeIndex(dir, list.filter(m => m.id !== id));
-      for (const f of [`${id}.html`, `${id}.state.json`]) { try { rmSync(join(dir, f), { force: true }); } catch { /* gone */ } }
+      for (const f of [`${id}.html`, `${id}.state.json`, `${id}.save.json`]) { try { rmSync(join(dir, f), { force: true }); } catch { /* gone */ } }
       return { ok: true, value: true };
     },
 
     /** The person's switches for one scene: scene actions and agent signals (booleans) and the pack set (an id, or null for none). */
-    setSettings(person: string, id: string, patch: { actions?: unknown; signals?: unknown; packSet?: unknown; features?: unknown }): SceneResult<SceneMeta> {
+    setSettings(person: string, id: string, patch: { actions?: unknown; signals?: unknown; packSet?: unknown; features?: unknown; saveBytes?: unknown }): SceneResult<SceneMeta> {
       const dir = bucket(person), list = indexOf(dir), meta = list.find(m => m.id === id);
       if (!ID.test(id) || !meta) return { ok: false, status: 404, error: "scene_unknown" };
       if (patch.actions !== undefined && typeof patch.actions !== "boolean") return { ok: false, status: 400, error: "scene_actions" };
       if (patch.signals !== undefined && typeof patch.signals !== "boolean") return { ok: false, status: 400, error: "scene_signals" };
       if (patch.packSet !== undefined && patch.packSet !== null && (typeof patch.packSet !== "string" || !SET_ID.test(patch.packSet))) return { ok: false, status: 400, error: "scene_pack_set" };
+      if (patch.saveBytes !== undefined && patch.saveBytes !== 0 && !saveLimit(patch.saveBytes)) {
+        return { ok: false, status: 400, error: "scene_save_limit" };
+      }
       const featurePatch = patch.features === undefined ? {} : parseSceneFeaturePatch(patch.features);
       if (featurePatch === null) return { ok: false, status: 400, error: "scene_features" };
       const features = enabledSceneFeatures(meta.features, featurePatch);
       const next: SceneMeta = { ...meta, ...(patch.actions !== undefined ? { actions: patch.actions as boolean } : {}),
         ...(patch.signals !== undefined ? { signals: patch.signals as boolean } : {}), ...(patch.packSet !== undefined ? { packSet: patch.packSet as string | null } : {}) };
+      if (saveLimit(patch.saveBytes)) next.saveBytes = patch.saveBytes;
+      else if (patch.saveBytes === 0) delete next.saveBytes;
       if (Object.keys(features).length) next.features = features;
       else delete next.features;
       writeIndex(dir, list.map(m => (m.id === id ? next : m)));
@@ -172,10 +185,36 @@ export function createSceneStore(dataDir: string, now: () => number = () => Date
       atomicWriteFileSync(file, JSON.stringify(kept), { mode: 0o600 });
       return { ok: true, value: kept };
     },
+    /** The opaque save is separate from the state declared in the manifest. */
+    readSave(person: string, id: string): Record<string, unknown> | null {
+      if (!this.meta(person, id)?.saveBytes) return null;
+      const path = join(bucket(person), `${id}.save.json`);
+      try {
+        if (statSync(path).size > MAX_SCENE_SAVE_BYTES) return null;
+        const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+        return saveObject(value) ? value : null;
+      } catch { return null; }
+    },
+    writeSave(person: string, id: string, data: unknown): SceneResult<true> {
+      const meta = this.meta(person, id);
+      if (!meta) return { ok: false, status: 404, error: "scene_unknown" };
+      if (!meta.saveBytes) return { ok: false, status: 403, error: "scene_save_disabled" };
+      if (!saveObject(data)) return { ok: false, status: 400, error: "scene_save_data" };
+      let text: string;
+      try { text = JSON.stringify(data); }
+      catch { return { ok: false, status: 400, error: "scene_save_data" }; }
+      if (typeof text !== "string") return { ok: false, status: 400, error: "scene_save_data" };
+      if (Buffer.byteLength(text, "utf8") > meta.saveBytes) return { ok: false, status: 413, error: "scene_save_too_large" };
+      atomicWriteFileSync(join(bucket(person), `${id}.save.json`), text, { mode: 0o600 });
+      return { ok: true, value: true };
+    },
+
     /** The visible reset: the saved state goes. */
     resetSaved(person: string, id: string): SceneResult<true> {
       if (!this.meta(person, id)) return { ok: false, status: 404, error: "scene_unknown" };
-      try { rmSync(join(bucket(person), `${id}.state.json`), { force: true }); } catch { /* gone */ }
+      for (const file of [`${id}.state.json`, `${id}.save.json`]) {
+        try { rmSync(join(bucket(person), file), { force: true }); } catch { /* gone */ }
+      }
       return { ok: true, value: true };
     },
 

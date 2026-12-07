@@ -660,3 +660,59 @@ describe("compatibility switches can be enabled independently", () => {
     }
   });
 });
+
+
+describe("private save bridge", () => {
+  it.each([0, 256 * 1024])("limit %i leaves legacy behavior alone or passes save and saved", async saveBytes => {
+    const g = globalThis as any;
+    const restore = { addEventListener: g.addEventListener, removeEventListener: g.removeEventListener };
+    const win = new EventTarget();
+    g.addEventListener = win.addEventListener.bind(win);
+    g.removeEventListener = win.removeEventListener.bind(win);
+    const received: any[] = [];
+    const writes: unknown[] = [];
+    let port: MessagePort | undefined;
+    const contentWindow = { postMessage(_msg: unknown, _origin: string, [scenePort]: MessagePort[]) {
+      port = scenePort;
+      scenePort.onmessage = ({ data }) => received.push(data);
+    } };
+    const run = R.createRun({
+      scene: { id: "example", name: "Example", html: "", manifest: {} },
+      members: [],
+      preview: { mountScene: () => ({ contentWindow, remove() {} }) },
+      fetch: async (url: string, options: { body?: string } = {}) => {
+        if (url.includes("/events?")) return new Promise(() => {});
+        if (url.endsWith("/save")) {
+          writes.push(JSON.parse(options.body!));
+          return { ok: true, json: async () => ({ ok: true }) };
+        }
+        return { ok: true, json: async () => ({ session: "example-session", saved: { mood: "calm" },
+          ...(saveBytes ? { scene: { saveBytes }, save: { progress: [2, 3] } } : {}) }) };
+      },
+      mount() {}, emit() {}, gate: { offer: () => true, poll() {} },
+    });
+    try {
+      win.dispatchEvent(Object.assign(new Event("message"), { source: contentWindow, origin: "null",
+        data: { v: 1, type: "ready", ch: null, boot: "boot-1" } }));
+      await expect.poll(() => received[0]?.type).toBe("init");
+      if (saveBytes) expect(received[0]).toMatchObject({ save: { progress: [2, 3] }, saved: { mood: "calm" }, caps: ["save"] });
+      else expect(received[0]).toEqual({ v: 1, type: "init", scene: { id: "example", name: "Example" }, members: [],
+        manifest: {}, saved: { mood: "calm" } });
+      port!.postMessage({ v: 1, type: "save", data: { progress: [4] }, req: "write-1" });
+      port!.postMessage({ v: 1, type: "save", data: { text: "桌".repeat(90_000) }, req: "oversize" });
+      if (saveBytes) {
+        await expect.poll(() => received.find(message => message.req === "write-1")).toEqual({ v: 1, type: "saved", req: "write-1", ok: true });
+        await expect.poll(() => received.find(message => message.req === "oversize")).toEqual({ v: 1, type: "saved", req: "oversize", ok: false });
+        expect(writes).toEqual([{ data: { progress: [4] } }]);
+      } else {
+        await settle(30);
+        expect(received).toHaveLength(1);
+        expect(writes).toHaveLength(0);
+      }
+    } finally {
+      run.stop();
+      port?.close();
+      Object.assign(g, restore);
+    }
+  });
+});

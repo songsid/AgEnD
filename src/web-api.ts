@@ -27,6 +27,7 @@ import type { SettingsExecution } from "./settings-transaction.js";
 import type { PaneContextSource } from "./pane-context-cache.js";
 import { settingsRequestExecution, settingsRequestLocalAdmin, settingsRequestRequester, settingsWrite, isSettingsReplay } from "./settings-request-capability.js";
 import { readBoundedWebBody } from "./web-body.js";
+import { MAX_SCENE_SAVE_BYTES } from "./ui/test-room-features.js";
 import type { OwnerCssStore } from "./web-owner-css-store.js";
 import { APP_ICON_MAX_BYTES, type AppIconStore } from "./web-app-icon.js";
 import { withAppIconLinks } from "./web-icons.js";
@@ -1383,7 +1384,7 @@ function handlePackSets(req: IncomingMessage, res: ServerResponse, url: URL, ctx
  *   POST /ui/scene-sessions { scene, boot, members? } → { session, scene, saved } (members: the agents in the room, each
  *     one the person may bring in — the only agents the scene's signals, when on, are about)
  *   GET /ui/scene-sessions/<sid>/events?after=n → { events, next, roster? } | 410
- *   POST /ui/scene-sessions/<sid>/state { data } | /activity { agent, end } | /close
+ *   POST /ui/scene-sessions/<sid>/state { data } | /save { data } | /activity { agent, end } | /close
  */
 function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, path: string, method: string): boolean {
   const room = ctx.testRoom, store = ctx.scenes;
@@ -1438,14 +1439,17 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
   }
   const settings = method === "PUT" ? m(`/ui/scenes/${SCENE}/settings`) : null;
   const reset = method === "POST" ? m(`/ui/scenes/${SCENE}/reset`) : null;
-  const sessionWrite = method === "POST" ? m(`/ui/scene-sessions/${SID}/(state|activity|close)`) : null;
+  const sessionWrite = method === "POST" ? m(`/ui/scene-sessions/${SID}/(state|activity|close|save)`) : null;
   const upload = method === "POST" && path === "/ui/scenes";
   const open = method === "POST" && path === "/ui/scene-sessions";
   if (!settings && !reset && !sessionWrite && !upload && !open) { json(res, 404, { error: "not found" }); return true; }
   (async () => {
     let bytes: Buffer;
-    try { bytes = await readBoundedWebBody(req, upload ? SCENE_LIMITS.htmlBytes * 2 + SCENE_LIMITS.manifestBytes + 64 * 1024 : 32 * 1024); }
-    catch { json(res, 413, { error: upload ? "scene_too_large" : "body_too_large" }); return; }
+    const saveWrite = sessionWrite?.[2] === "save";
+    const bodyLimit = upload ? SCENE_LIMITS.htmlBytes * 2 + SCENE_LIMITS.manifestBytes + 64 * 1024 :
+      saveWrite ? MAX_SCENE_SAVE_BYTES + 1024 : 32 * 1024;
+    try { bytes = await readBoundedWebBody(req, bodyLimit); }
+    catch { json(res, 413, { error: upload ? "scene_too_large" : saveWrite ? "scene_save_too_large" : "body_too_large" }); return; }
     if (!permitWebContinuation(req, res, ctx)) return;
     const now = testRoomCaller(req, url, ctx);
     if ("status" in now) { json(res, now.status, { error: now.error }); return; }
@@ -1462,7 +1466,7 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
     }
     if (settings) {
       if (body.packSet !== undefined && body.packSet !== null && !ctx.packSets?.get(String(body.packSet))) { json(res, 400, { error: "pack_set_unknown" }); return; }
-      const r = store.setSettings(now.person, settings[1]!, { actions: body.actions, signals: body.signals, packSet: body.packSet, features: body.features });
+      const r = store.setSettings(now.person, settings[1]!, { actions: body.actions, signals: body.signals, packSet: body.packSet, features: body.features, saveBytes: body.saveBytes });
       if (!r.ok) { json(res, r.status, { error: r.error }); return; }
       room.settingsChanged(now.person, r.value.id, r.value.actions);
       json(res, 200, sceneView(r.value)); return;
@@ -1477,6 +1481,7 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
           : {};
         json(res, 200, { session: r.session, scene: r.scene, saved: r.saved, ...extra,
           ...(r.roster ? { roster: r.roster } : {}),
+          ...(r.save !== undefined ? { save: r.save } : {}),
           ...(r.scene.features?.startupContext === true || r.scene.features?.memberUpdates === true ||
             r.scene.features?.talkOpenId === true || r.scene.features?.actionMessage === true
             ? { members: r.members } : {}) });
@@ -1486,6 +1491,11 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
     const [, sid, what] = sessionWrite!;
     if (what === "close") { room.closeMine(now, sid); json(res, 200, { ok: true }); return; }
     if (what === "state") { const r = room.reportState(now, sid, body.data); if (!r) json(res, 410, { error: "session_ended" }); else json(res, 200, r); return; }
+    if (what === "save") {
+      const r = room.writeSave(now, sid, body.data);
+      if (!r.ok) json(res, r.status, { error: r.error }); else json(res, 200, { ok: true });
+      return;
+    }
     const r = room.endActivity(now, sid, body.agent, body.end);
     if (!r) json(res, 400, { error: "activity" }); else json(res, 200, r);
   })().catch(err => {

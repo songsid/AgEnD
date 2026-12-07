@@ -310,3 +310,34 @@ describe("the origin header the agent sees (the 2.4.0 [App origin: …] style, i
     expect(hostile).not.toMatch(/[\n‮]/);
   });
 });
+
+
+describe("agent access to private scene saves", () => {
+  it("checks the live owner setting on each leased scene read and never sends the private data in the ordinary state", async () => {
+    const f = setup();
+    const sceneId = f.upload(f.alice);
+    expect(f.store.setSettings(f.alice.person, sceneId, { saveBytes: 262144 }).ok).toBe(true);
+    const open = f.room.open(f.alice, sceneId, f.boot.id, ["mina"]);
+    if (!open.ok) throw new Error(open.error);
+    const save = { example: { markers: ["private-save"], count: 9 } };
+    expect(f.room.writeSave(f.alice, open.session, save).ok).toBe(true);
+    expect(f.room.reportState(f.alice, open.session, { mood: "calm" })).toMatchObject({ ok: true });
+    f.say(f.alice, open.session, "mina", "save-bound-turn");
+    const read = () => f.call("mina", "scene_actions");
+    expect(read()).not.toHaveProperty("save");
+    expect(f.store.setSettings(f.alice.person, sceneId, { features: { agentSave: true } }).ok).toBe(true);
+    const visible = read();
+    expect(JSON.parse(String(visible.save))).toMatchObject({ source: "scene", untrusted: true, data: save });
+    expect(JSON.parse(String(visible.state))).toMatchObject({ data: { mood: "calm" } });
+    expect(f.call("kai", "scene_actions")).not.toHaveProperty("save");
+    const events = await f.room.poll(f.alice, open.session, 0, 0);
+    expect(JSON.stringify(events)).not.toContain("private-save");
+    expect(f.store.setSettings(f.alice.person, sceneId, { features: { agentSave: false } }).ok).toBe(true);
+    expect(read()).not.toHaveProperty("save");
+    expect(f.store.readSave(f.alice.person, sceneId)).toEqual(save);
+    expect(f.store.setSettings(f.alice.person, sceneId, { features: { agentSave: true } }).ok).toBe(true);
+    f.allowed.delete("mina");
+    expect(read()).toMatchObject({ error: "no_lease" });
+    expect(read()).not.toHaveProperty("save");
+  });
+});
