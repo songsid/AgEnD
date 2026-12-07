@@ -10,9 +10,8 @@
 //   While the fleet still uses #1920's derived access (no grants saved), the list is read-only, and "Start from today's
 //   guests" saves each guest's current reach as a grant (Settings → Guests' own button, one write here, `if_grants: "unset"`):
 //   the server takes it only while it is exactly each guest's derived access then (Prism #4461 R1) — never access narrowed since.
-// - Hub: who may ask is kept only on the Hub (its grants: people or AD groups, each with an expiry); the Fleet never reads
-//   or writes it. This says whether the agent is shared and links to the Hub page that chooses who may ask
-//   (`?agent=<exposureId>&grant=1`, as Settings → Hub does) — on the Hub's own address, so only where the Hub is reachable.
+// - Hub: whether the agent is shared, and the way to Settings → Hub at this agent's row (`#hub-agent-<name>`), where
+//   who may ask is chosen (M-4183 moved it there from the Hub's own page; M-4208).
 // Discord / Telegram allowed_users is the whole bot's setting and stays as it is. Its own reads and writes (like
 // Permissions, contact-permissions.js) — never staged with the page's settings Save. The server decides who may see or
 // change anything: a session that isn't a fleet admin's gets 403 and is told so.
@@ -24,7 +23,7 @@ import { confirmDialog } from "/assets/ui-confirm.js";
 import { settingsPath } from "/assets/app-route.js";
 import { api, confirmedWrite } from "./settings-confirm.js";
 import "./settings-strings.js";
-import { hubClient, hubMarks, safeWebOrigin } from "./hub-client.js";
+import { hubClient, hubMarks } from "./hub-client.js";
 import { wc } from "./agent-who-can-use-strings.js";
 
 const tn = (k, ...v) => t(`settings.${k}`, ...v);
@@ -188,22 +187,22 @@ function GuestsCard({ name, shown }) {
   </section>`;
 }
 
-/** The Hub's part: this agent's share, as Settings → Hub reads it, and the way to the Hub page that chooses who may ask. */
+/** The Hub's part: this agent's share, as Settings → Hub reads it; `at` when Settings → Hub has a row for it to open at. */
 export function hubState(marks, pairing, rows, name) {
   if (!marks || !marks.member) return { kind: "none" };
   if (!pairing) return { kind: "loading" };
   if (pairing.state !== "paired") return { kind: "notPaired" };
   if (!rows) return { kind: "loading" };
   const row = rows.find((r) => r && r.agent === name);
-  const origin = safeWebOrigin(pairing), offline = pairing.link === "offline";
-  const link = row && origin && /^[a-f0-9-]{36}$/.test(row.exposureId || "") ? `${origin}/ui/hub/exposures?agent=${encodeURIComponent(row.exposureId)}&grant=1` : null;
+  const offline = pairing.link === "offline";
   if (!row) return { kind: "notShared", offline };
-  if (row.pending) return { kind: "pending", offline };
-  if (row.state === "frozen") return { kind: "frozen", offline };
-  if (row.state !== "published") return { kind: "notShared", offline };
-  if (row.reason === "hub_refused") return { kind: "refused", offline };
-  if (row.reason === "republish_required" || row.reason === "share_lapsed") return { kind: "lapsed", offline, link };
-  return { kind: "shared", offline, link };
+  const at = true;
+  if (row.pending) return { kind: "pending", offline, at };
+  if (row.state === "frozen") return { kind: "frozen", offline, at };
+  if (row.state !== "published") return { kind: "notShared", offline, at };
+  if (row.reason === "hub_refused") return { kind: "refused", offline, at };
+  if (row.reason === "republish_required" || row.reason === "share_lapsed") return { kind: "lapsed", offline, at };
+  return { kind: "shared", offline, at };
 }
 const HUB_WORDS = { none: "hubNone", notPaired: "hubNotPaired", notShared: "hubNotShared", pending: "hubPending", frozen: "hubFrozen", refused: "hubRefused", lapsed: "hubLapsed", shared: "hubShared", failed: "hubLoadFailed" };
 
@@ -229,10 +228,9 @@ function HubCard({ name }) {
     ${s.kind === "loading" ? html`<${Skeleton} variant="rows" lines=${1} />` : html`<p class="ap-who-hub-state" role="status">${wc(HUB_WORDS[s.kind])}</p>`}
     ${s.offline ? html`<p class="note">${wc("hubOffline")}</p>` : null}
     ${s.kind === "failed" ? html`<button type="button" class="btn btn-sm" onClick=${read}>${t("app.retry")}</button>` : null}
-    ${s.link ? html`<p class="note ap-who-hub-where">${wc("hubWhere")}</p>` : null}
     <div class="field-row">
-      ${s.link ? html`<a class="btn btn-sm btn-primary" id="whoHubChoose" href=${s.link} target="_blank" rel="noopener noreferrer">${wc("hubChoose")}<span aria-hidden="true"> ↗</span></a>` : null}
-      ${s.kind !== "loading" ? html`<a class="btn btn-sm" href=${settingsPath("hub")}>${wc("hubSettings")}</a>` : null}
+      ${s.kind !== "loading" ? html`<a class=${`btn btn-sm${s.kind === "shared" || s.kind === "lapsed" ? " btn-primary" : ""}`} id="whoHubSettings"
+        href=${s.at ? `${settingsPath("hub")}#hub-agent-${encodeURIComponent(name)}` : settingsPath("hub")}>${wc("hubSettings")}</a>` : null}
     </div>
   </section>`;
 }
