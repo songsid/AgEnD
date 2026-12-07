@@ -33,7 +33,7 @@ import { parseRuntimeUpdateControl, RUNTIME_MANAGED_UPDATE_CAPABILITY, validRunt
 import { parseRuntimeUpdateStatus, RUNTIME_UPDATE_STATUS_CAPABILITY, type RuntimeUpdateStatus } from "./runtime-update-status.js";
 import { REQUEST_CONTEXT_CALL_CAPABILITY, validateRequestContextCallStamp, type RequestContextCallStamp } from "./request-context-call-protocol.js";
 import { validatePaneMcpBody, type PaneMcpBody } from "./runtime-pane-mcp-protocol.js";
-import { validateRuntimePaneRequest, validateRuntimePaneShutdown } from "./runtime-pane-protocol.js";
+import { RUNTIME_PANE_PROTOCOL, validateRuntimePaneRequest, validateRuntimePaneShutdown } from "./runtime-pane-protocol.js";
 import type { PaneLinkOptions } from "./runtime-pane-link.js";
 import type { RuntimePaneLink } from "./runtime-pane-link.js";
 import type { RuntimePaneHost } from "./runtime-pane-host.js";
@@ -321,7 +321,7 @@ export class RuntimeClient {
       if (this.stopped || this.socket !== socket) { socket.close(); return; }
       this.send({ v: 1, type: "hello", bootId: this.bootId, name: this.credentials!.name, platform: process.platform, runtimeInfo: this.runtimeInfo,
         ...(this.trialFence ? { updateTrialId: this.trialFence.id } : {}),
-        ...(!this.options.personalAgent && (process.platform === "win32" || this.options.createPaneHost || this.options.openPaneLink) ? { paneProtocol: 1 } : {}),
+        ...(!this.options.personalAgent && (process.platform === "win32" || this.options.createPaneHost || this.options.openPaneLink) ? { paneProtocol: RUNTIME_PANE_PROTOCOL } : {}),
         ...(this.inventory ? { inventory: this.inventory } : {}) });
     });
     socket.on("message", (bytes, binary) => {

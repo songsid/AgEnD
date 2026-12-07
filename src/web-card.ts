@@ -23,9 +23,8 @@ export interface HumanCard { tagline: string | null; bio: string | null; portrai
 
 /**
  * #2086: the banner's vertical focus — which part of a cropped banner stays in view, 0 (top) … 100 (bottom); 50 is the
- * centre and the default. A whole number; anything else is not one.
+ * centre. A whole number; anything else is not one.
  */
-export const BANNER_FOCUS_DEFAULT = 50;
 export function bannerFocusOk(v: unknown): number | null {
   return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 100 ? v : null;
 }

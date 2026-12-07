@@ -7,7 +7,7 @@
  *
  * Built-ins only: it is loaded by the standalone Runtime and by AgEnD's server for the same name check.
  */
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, win32 } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
@@ -182,20 +182,11 @@ function readStatusFile(root: string): StatusFile {
   } catch { /* an unreadable cache is "unknown", never an error */ }
   return file;
 }
-/** The last sign-in check this computer made for a profile (`login`, `profile list`, an explicit "Detect again"). Null when it has not been checked. */
-export function cachedCredentialLogin(root: string, cli: CredentialProfileCli, name: string): boolean | null {
-  const rows = readStatusFile(root).checkedAt[cli];
-  return rows && Object.hasOwn(rows, name) ? rows[name].loggedIn : null;
-}
 /** The last answer with its account, for a profile checked before; null when it never was. */
 export function cachedCredentialStatus(root: string, cli: CredentialProfileCli, name: string): { loggedIn: boolean | null; identity?: AccountIdentity } | null {
   const rows = readStatusFile(root).checkedAt[cli];
   if (!rows || !Object.hasOwn(rows, name)) return null;
   const { loggedIn, identity } = rows[name]; return { loggedIn, ...(identity ? { identity } : {}) };
-}
-/** A sign-in answer with no account in it (the launch gate's yes/no, a test seam): it also forgets any account remembered before. */
-export function rememberCredentialLogin(root: string, cli: CredentialProfileCli, name: string, loggedIn: boolean | null, now = Date.now()): void {
-  rememberCredentialStatus(root, cli, name, { loggedIn }, now);
 }
 export function rememberCredentialStatus(root: string, cli: CredentialProfileCli, name: string, answer: { loggedIn: boolean | null; identity?: AccountIdentity }, now = Date.now()): void {
   assertCredentialProfileName(name);
@@ -317,7 +308,4 @@ export function credentialProfileStore(cli: unknown): string | undefined {
 export function credentialCacheStamp(root: string, defaultFile?: string): string {
   const one = (path: string): string => { try { const stat = lstatSync(path); return `${stat.mtimeMs}:${stat.size}`; } catch { return "-"; } };
   return `${one(join(root, STATUS_FILE))}|${defaultFile ? one(defaultFile) : "-"}`;
-}
-export function credentialProfileExists(root: string, cli: CredentialProfileCli, name: string): boolean {
-  try { return existsSync(requireCredentialProfile(root, cli, name)); } catch { return false; }
 }

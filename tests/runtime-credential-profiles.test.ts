@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  CREDENTIAL_PROFILE_NAME, assertCredentialProfileCli, assertCredentialProfileName, cachedCredentialLogin, credentialProfileDirectory, credentialProfileReport, credentialProfilesRoot,
-  ensureCredentialProfile, listCredentialProfileNames, parseCredentialProfileReport, rememberCredentialLogin, requireCredentialProfile, validCredentialProfileName, withCredentialProfile,
+  CREDENTIAL_PROFILE_NAME, assertCredentialProfileCli, assertCredentialProfileName, cachedCredentialStatus, credentialProfileDirectory, credentialProfileReport, credentialProfilesRoot,
+  ensureCredentialProfile, listCredentialProfileNames, parseCredentialProfileReport, rememberCredentialStatus, requireCredentialProfile, validCredentialProfileName, withCredentialProfile,
 } from "../src/runtime-credential-profiles.js";
 import { credentialProfileHome, isCredentialProfileName } from "../src/backend/credential-profile.js";
 import { nativeCliEnvironment, probeCredentialProfileLogin, type NativeCliExecutable } from "../src/windows-cli-worker.js";
@@ -76,8 +76,8 @@ describe("the name -> folder step", () => {
 describe("what is reported back", () => {
   it("is names and a signed-in yes/no only, from the disk plus the last check", () => {
     const base = root(); for (const name of ["work", "home", "new"]) ensureCredentialProfile(base, "claude-code", name);
-    rememberCredentialLogin(base, "claude-code", "work", true); rememberCredentialLogin(base, "claude-code", "home", false);
-    expect(cachedCredentialLogin(base, "claude-code", "work")).toBe(true); expect(cachedCredentialLogin(base, "claude-code", "new")).toBeNull();
+    rememberCredentialStatus(base, "claude-code", "work", { loggedIn: true }); rememberCredentialStatus(base, "claude-code", "home", { loggedIn: false });
+    expect(cachedCredentialStatus(base, "claude-code", "work")?.loggedIn ?? null).toBe(true); expect(cachedCredentialStatus(base, "claude-code", "new")?.loggedIn ?? null).toBeNull();
     const report = credentialProfileReport(base, "work");
     expect(report).toEqual({ profiles: [{ name: "home", loggedIn: false }, { name: "new", loggedIn: null }, { name: "work", loggedIn: true }], default: "work" });
     expect(JSON.stringify(report)).not.toContain(base);
@@ -156,23 +156,23 @@ describe("a profile name is data, never a property (prototype safety)", () => {
     for (const name of awkward) expect(requireCredentialProfile(base, "claude-code", ensureCredentialProfile(base, "claude-code", name).split(/[\\/]/).pop())).toBe(join(base, "claude-code", name));
     expect(listCredentialProfileNames(base, "claude-code")).toEqual([...awkward].sort((a, b) => a.localeCompare(b)));
     // Nothing was ever checked, and an inherited member must not read as an answer.
-    for (const name of awkward) expect(cachedCredentialLogin(base, "claude-code", name), name).toBeNull();
+    for (const name of awkward) expect(cachedCredentialStatus(base, "claude-code", name)?.loggedIn ?? null, name).toBeNull();
     expect(credentialProfileReport(base, "constructor")).toEqual({ profiles: [...awkward].sort((a, b) => a.localeCompare(b)).map(name => ({ name, loggedIn: null })), default: "constructor" });
   });
   it("remembers a sign-in answer for each, round-trips through the file, and pollutes no prototype", () => {
     const base = root(); for (const name of awkward) ensureCredentialProfile(base, "claude-code", name);
-    rememberCredentialLogin(base, "claude-code", "constructor", true); rememberCredentialLogin(base, "claude-code", "toString", false);
-    expect(cachedCredentialLogin(base, "claude-code", "constructor")).toBe(true); expect(cachedCredentialLogin(base, "claude-code", "toString")).toBe(false);
-    expect(cachedCredentialLogin(base, "claude-code", "hasOwnProperty")).toBeNull();
+    rememberCredentialStatus(base, "claude-code", "constructor", { loggedIn: true }); rememberCredentialStatus(base, "claude-code", "toString", { loggedIn: false });
+    expect(cachedCredentialStatus(base, "claude-code", "constructor")?.loggedIn ?? null).toBe(true); expect(cachedCredentialStatus(base, "claude-code", "toString")?.loggedIn ?? null).toBe(false);
+    expect(cachedCredentialStatus(base, "claude-code", "hasOwnProperty")?.loggedIn ?? null).toBeNull();
     const file = JSON.parse(readFileSync(join(base, "status.json"), "utf8")); expect(Object.keys(file.checkedAt["claude-code"]).sort()).toEqual(["constructor", "toString"]);
     expect(({} as Record<string, unknown>).loggedIn).toBeUndefined(); expect(Object.keys(Object.prototype)).toEqual([]);
   });
   it("a hostile status file cannot smuggle a prototype or an answer for an invalid name", () => {
     const base = root(); ensureCredentialProfile(base, "claude-code", "constructor");
     writeFileSync(join(base, "status.json"), '{"version":1,"checkedAt":{"claude-code":{"__proto__":{"loggedIn":true,"at":1},"constructor":{"loggedIn":false,"at":1},"C:\\\\x":{"loggedIn":true,"at":1},"toString":"yes"},"__proto__":{"claude-code":{"polluted":{"loggedIn":true,"at":1}}}}}');
-    expect(cachedCredentialLogin(base, "claude-code", "constructor")).toBe(false); expect(cachedCredentialLogin(base, "claude-code", "toString")).toBeNull();
+    expect(cachedCredentialStatus(base, "claude-code", "constructor")?.loggedIn ?? null).toBe(false); expect(cachedCredentialStatus(base, "claude-code", "toString")?.loggedIn ?? null).toBeNull();
     expect(({} as Record<string, unknown>).polluted).toBeUndefined(); expect((Object.prototype as Record<string, unknown>)["claude-code"]).toBeUndefined();
-    rememberCredentialLogin(base, "claude-code", "constructor", true); expect(cachedCredentialLogin(base, "claude-code", "constructor")).toBe(true);
+    rememberCredentialStatus(base, "claude-code", "constructor", { loggedIn: true }); expect(cachedCredentialStatus(base, "claude-code", "constructor")?.loggedIn ?? null).toBe(true);
   });
   it("a report with these names parses, and a duplicate (even by case) is refused", () => {
     expect(parseCredentialProfileReport({ profiles: awkward.map(name => ({ name, loggedIn: true })), default: "hasOwnProperty" }).default).toBe("hasOwnProperty");

@@ -20,7 +20,7 @@ import { parseRuntimeUpdateControl, RUNTIME_MANAGED_UPDATE_CAPABILITY, validRunt
 import { parseRuntimeUpdateReport, parseRuntimeUpdateStatusFrame, RUNTIME_UPDATE_STATUS_CAPABILITY } from "./runtime-update-status.js";
 import { REQUEST_CONTEXT_CALL_CAPABILITY, validateRequestContextCallStamp, type RequestContextCallStamp } from "./request-context-call-protocol.js";
 import { validatePaneMcpBody, type PaneMcpBody } from "./runtime-pane-mcp-protocol.js";
-import { validateRuntimePaneRequest, validateRuntimePaneSnapshot, validateRuntimePaneShutdown, type RuntimePaneRequest, type RuntimePaneSnapshot } from "./runtime-pane-protocol.js";
+import { RUNTIME_PANE_PROTOCOL, validateRuntimePaneRequest, validateRuntimePaneSnapshot, validateRuntimePaneShutdown, type RuntimePaneRequest, type RuntimePaneSnapshot } from "./runtime-pane-protocol.js";
 import { withNativePaneVerification } from "./runtime-pane-native.js";
 import { ENROLL_TTL_MS, enrollTokenMatches, generateEnrollToken, hashEnrollToken, isEnrollToken, loadRuntimeServerIdentity, type RuntimeServerIdentity } from "./runtime-enrollment.js";
 import { RUNTIME_CLAIM_PATH, RUNTIME_CONNECT_PATH, RUNTIME_MAX_FRAME_BYTES, RUNTIME_PAIR_PATH, RUNTIME_ROTATE_PATH, RUNTIME_ENROLL_PATH, RUNTIME_ENROLL_HELLO_PATH, RUNTIME_SERVER_FINGERPRINT_PATTERN, RUNTIME_ENROLL_TID_PATTERN, RUNTIME_ENROLL_REFUSALS, runtimeEnrollHelloMessage,
@@ -743,7 +743,7 @@ export class RuntimeCoordinator {
     // A new boot has not yet reported status. Never carry an old boot's "current" label into it.
     delete row.machine.updateReport;
     if (hello.runtimeInfo) row.machine.runtimeInfo = hello.runtimeInfo; else delete row.machine.runtimeInfo;
-    if (hello.paneProtocol === 1) row.machine.paneProtocol = 1; else delete row.machine.paneProtocol;
+    if (hello.paneProtocol === RUNTIME_PANE_PROTOCOL) row.machine.paneProtocol = RUNTIME_PANE_PROTOCOL; else delete row.machine.paneProtocol;
     if (hello.inventory !== undefined) { row.machine.inventory = hello.inventory; row.machine.inventoryUpdatedAt = this.now(); }
     this.save();
   }
@@ -803,8 +803,8 @@ export class RuntimeCoordinator {
       connection.bootId = value.bootId; connection.managedUpdate = managed;
       connection.updateStatusProtocol = runtimeInfo?.capabilities.includes(RUNTIME_UPDATE_STATUS_CAPABILITY) === true;
       if (connection.updateStatusProtocol && !validRuntimeUpdateId(value.bootId)) throw new RuntimeProtocolError("Invalid Runtime status handshake");
-      connection.requestContextProtocol = this.options.requestContextProtocol === 1 && runtimeInfo?.capabilities.includes(REQUEST_CONTEXT_CALL_CAPABILITY) === true && value.paneProtocol === 1;
-      connection.hello = { runtimeInfo, ...(value.paneProtocol === 1 ? { paneProtocol: 1 } : {}), inventory: reportedInventory };
+      connection.requestContextProtocol = this.options.requestContextProtocol === 1 && runtimeInfo?.capabilities.includes(REQUEST_CONTEXT_CALL_CAPABILITY) === true && value.paneProtocol === RUNTIME_PANE_PROTOCOL;
+      connection.hello = { runtimeInfo, ...(value.paneProtocol === RUNTIME_PANE_PROTOCOL ? { paneProtocol: RUNTIME_PANE_PROTOCOL } : {}), inventory: reportedInventory };
       if (value.updateTrialId !== undefined) {
         const fence = connection.activity.tryFence(value.updateTrialId as string, () => this.current(connection), () => this.updateIdle(connection));
         if (!fence) throw new RuntimeProtocolError("Runtime update trial is busy");
@@ -838,7 +838,7 @@ export class RuntimeCoordinator {
       this.save(); this.emit({ type: "machine", machineId: connection.machineId }); return;
     }
     if (value.type === "pane.tool.request") {
-      if (row.machine.paneProtocol !== 1 || Object.keys(value).some(key => !["v", "type", "id", "body", "requestContext"].includes(key)) || !UUID.test(String(value.id))) throw new RuntimeProtocolError("Invalid pane MCP transport request");
+      if (row.machine.paneProtocol !== RUNTIME_PANE_PROTOCOL || Object.keys(value).some(key => !["v", "type", "id", "body", "requestContext"].includes(key)) || !UUID.test(String(value.id))) throw new RuntimeProtocolError("Invalid pane MCP transport request");
       if (value.requestContext !== undefined && !connection.requestContextProtocol || connection.requestContextProtocol && value.requestContext === undefined) throw new RuntimeProtocolError("Originating-call protocol not negotiated or stamp missing");
       const stamp = value.requestContext !== undefined ? validateRequestContextCallStamp(value.requestContext) : undefined;
       const body = validatePaneMcpBody(value.body), id = value.id as string;
@@ -861,13 +861,13 @@ export class RuntimeCoordinator {
       return;
     }
     if (value.type === "pane.output") {
-      if (row.machine.paneProtocol !== 1) throw new RuntimeProtocolError("Pane protocol was not negotiated");
+      if (row.machine.paneProtocol !== RUNTIME_PANE_PROTOCOL) throw new RuntimeProtocolError("Pane protocol was not negotiated");
       const snapshot = validateRuntimePaneSnapshot(value.snapshot);
       this.emit({ type: "pane", machineId: connection.machineId, pane: snapshot });
       return;
     }
     if (value.type === "pane.response") {
-      if (row.machine.paneProtocol !== 1 || !UUID.test(String(value.id)) || typeof value.ok !== "boolean") throw new RuntimeProtocolError("Invalid pane transport response");
+      if (row.machine.paneProtocol !== RUNTIME_PANE_PROTOCOL || !UUID.test(String(value.id)) || typeof value.ok !== "boolean") throw new RuntimeProtocolError("Invalid pane transport response");
       const pending = this.panePending.get(value.id as string);
       if (!pending) return; // A late reply proves nothing and never replays a command.
       if (pending.machineId !== connection.machineId || pending.generation !== connection.generation) throw new RuntimeProtocolError("Pane response belongs to another connection");
@@ -1000,7 +1000,7 @@ export class RuntimeCoordinator {
   /** Actual connection negotiation, captured synchronously for cutover; an advertisement alone is not readiness. */
   requestContextReadiness(machineId:string){
     const connection=this.connections.get(machineId),generation=this.paneTransportEpoch(machineId);
-    if(this.closed||!connection||!generation||connection.hello?.paneProtocol!==1)return null;
+    if(this.closed||!connection||!generation||connection.hello?.paneProtocol!==RUNTIME_PANE_PROTOCOL)return null;
     return Object.freeze({id:machineId,generation,connected:true as const,requestContextVersion:connection.requestContextProtocol?1:0});
   }
   /** Pane input replay/sequence authority lives in its pane ledger; reads never fill the exec-task journal. */
@@ -1008,7 +1008,7 @@ export class RuntimeCoordinator {
     const request = validateRuntimePaneRequest(raw);
     if (!Number.isInteger(maxAgents) || maxAgents < 1 || maxAgents > 16) throw Error("Invalid machine pane limit");
     const machine = this.entry(machineId).machine, connection = this.connections.get(machineId);
-    if (this.closed || machine.status !== "online" || machine.paneProtocol !== 1 || !connection || !this.admitting(connection)) throw Error("Pane runtime is offline, updating or unsupported");
+    if (this.closed || machine.status !== "online" || machine.paneProtocol !== RUNTIME_PANE_PROTOCOL || !connection || !this.admitting(connection)) throw Error("Pane runtime is offline, updating or unsupported");
     if ((request.action === "input" && request.requestContext || request.action === "key" && request.cancelTurn) && !connection.requestContextProtocol) throw Error("Originating-call protocol not negotiated");
     if (this.panePending.size >= 64) throw Error("Pane transport capacity reached");
     const id = randomUUID();
@@ -1046,7 +1046,7 @@ export class RuntimeCoordinator {
   }
   /** Explicit switch-off only, after owned pane closes. A normal hub close/restart never shuts its hosts down. */
   async shutdownPaneHosts(): Promise<void> {
-    const machines = this.listMachines().filter(machine => machine.status === "online" && machine.paneProtocol === 1);
+    const machines = this.listMachines().filter(machine => machine.status === "online" && machine.paneProtocol === RUNTIME_PANE_PROTOCOL);
     const outcomes = await Promise.allSettled(machines.map(async machine => {
       const raw = await this.callPane(machine.id, { action: "list" }) as { hostBootId?: unknown; panes?: unknown };
       if (!raw || typeof raw.hostBootId !== "string" || !/^[a-f0-9-]{36}$/i.test(raw.hostBootId) || !Array.isArray(raw.panes) || raw.panes.length > 4096) throw Error("Pane shutdown inventory is unconfirmed");

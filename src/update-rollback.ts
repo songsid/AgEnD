@@ -23,7 +23,7 @@ import { restorePackage, restoreUnit } from "./update-package-restore.js";
 import { removeRecoveryRoute, unitPreimagePath, writeRecoveryRoute } from "./update-recovery/route.js";
 import { verifyRecoveryKit } from "./update-recovery/kit.js";
 import { existsSync } from "node:fs";
-import { ackGeneration, advance, attemptDir, defaultJournalIo, finish, planGeneration, readCurrent, revokeHandoff, substep, voidGeneration,
+import { ackGeneration, advance, attemptDir, defaultJournalIo, finish, planGeneration, revokeHandoff, substep, voidGeneration,
   type AttemptRecord, type FleetGeneration, type GenerationName, type JournalIo, type LivenessDeps, type ProcessStartRecord } from "./update-journal.js";
 
 export interface RollbackDeps {
@@ -228,10 +228,4 @@ export function rollBack(home: string, attempt: AttemptRecord, d: RollbackDeps):
   }
   a = finish(home, a, { kind: "rolled-back", reason: "rolled back to the previous version" }, io);
   return { ok: true, attempt: a };
-}
-
-/** For the runner: the journal's open attempt, if it is this one and rolling back (or about to). */
-export function rollbackAttempt(home: string, attemptId: string, io: JournalIo = defaultJournalIo): AttemptRecord | null {
-  const read = readCurrent(home, io);
-  return read.state === "open" && read.attempt.id === attemptId ? read.attempt : null;
 }

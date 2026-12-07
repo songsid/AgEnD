@@ -147,7 +147,5 @@ export class TunnelStartError extends Error {
  * is a worse outcome than waiting for it.
  */
 export const TUNNEL_STARTUP_DEADLINE_MS = 60_000;
-/** Preflight is a stat, not a network call. */
-export const TUNNEL_PREFLIGHT_TIMEOUT_MS = 5_000;
 /** How long a polite stop is given before escalating, and again before giving up. */
 export const TUNNEL_STOP_GRACE_MS = 5_000;

@@ -31,7 +31,7 @@ import { WEB_CSRF_HEADER } from "../src/web-auth.js";
 import { csrfTokenFor, sessionVia, tokenEpoch } from "../src/web-session.js";
 import { evaluateSettingsRole } from "../src/authority/settings-role.js";
 import { base32Decode, base32Encode, hotp, totpStep, adminKey, HOST_ADMIN_KEY, OUTSIDE_LINK_OWNER, SIGNIN_BROWSER_WRONG_LIMIT, SIGNIN_FLEET_WRONG_LIMIT, SIGNIN_KNOWN_WRONG_LIMIT, SIGNIN_WRONG_LIMIT, TOTP_REACH_STEPS, TOTP_RETIRED_KEEP_MS, TOTP_RETIRED_SLOTS, TOTP_SIGNIN_OVER_PUBLIC_LINK, WebRemoteAccess, WEB_REMOTE_ACCESS_FILE } from "../src/web-remote-access.js";
-import { SIGNIN_KNOWN_COOKIE, addSigninKnownDevice, buildSigninCookie, findSigninKnownEntry, signinKnownDevice } from "../src/web-signin-device.js";
+import { SIGNIN_KNOWN_COOKIE, addSigninKnownDevice, buildSigninCookie, findSigninKnownEntry } from "../src/web-signin-device.js";
 import { fleetCookieName } from "../src/web-cookie-names.js";
 import { setLocale } from "../src/locale.js";
 
@@ -541,8 +541,8 @@ describe("a browser that signed in before (the known-device mark)", () => {
     const [expiry, mac] = mark.split(".") as [string, string];
     const variants = [`0${expiry}.${mac}`, `00000${expiry}.${mac}`, `0x${Number(expiry).toString(16)}.${mac}`, `${expiry}.0.${mac}`, `${expiry}.${mac.toUpperCase()}`, ` ${expiry}.${mac}`,
       `${expiry}e0.${mac}`, `${Number(expiry) + 0.5}.${mac}`, `+${expiry}.${mac}`];
-    expect(signinKnownDevice(TOKEN, mark, who, enrollment, epoch, now)).toBe(true);
-    for (const v of variants) expect([v, signinKnownDevice(TOKEN, v, who, enrollment, epoch, now)]).toEqual([v, false]);
+    expect(findSigninKnownEntry(TOKEN, mark, who, enrollment, epoch, now) !== null).toBe(true);
+    for (const v of variants) expect([v, (findSigninKnownEntry(TOKEN, v, who, enrollment, epoch, now) !== null)]).toEqual([v, false]);
     expect(findSigninKnownEntry(TOKEN, mark, who, enrollment, epoch, now)).toBe(mark);                        // the one written form
     // Through the route: the real mark is exempt from a shared pause, every rewriting of it is not — and none starts a count of its own.
     const known = buildSigninCookie("known", mark, false, TOKEN).split(";")[0]!, name = known.split("=")[0]!;
@@ -614,13 +614,13 @@ describe("a browser that signed in before (the known-device mark)", () => {
   it("the mark, as a pure function: other admin / other app / other epoch / other web token / expired / tampered each fail; renewal keeps other admins' entries", () => {
     const token = "t".repeat(48), now = 1_800_000_000_000, who = adminKey("a", ADMIN_B), other = adminKey("a", ADMIN);
     const mark = addSigninKnownDevice(token, undefined, who, "enr1", 3, now);
-    expect(signinKnownDevice(token, mark, who, "enr1", 3, now + 1000)).toBe(true);
-    expect([signinKnownDevice(token, mark, other, "enr1", 3, now), signinKnownDevice(token, mark, who, "enr2", 3, now), signinKnownDevice(token, mark, who, "enr1", 4, now),
-      signinKnownDevice("u".repeat(48), mark, who, "enr1", 3, now), signinKnownDevice(token, mark, who, "enr1", 3, now + 91 * 24 * 3600_000),
-      signinKnownDevice(token, mark.replace(/.$/, c => (c === "0" ? "1" : "0")), who, "enr1", 3, now), signinKnownDevice(token, undefined, who, "enr1", 3, now),
-      signinKnownDevice(token, mark, null, "enr1", 3, now), signinKnownDevice(token, mark, who, null, 3, now)]).toEqual(Array(9).fill(false));
+    expect(findSigninKnownEntry(token, mark, who, "enr1", 3, now + 1000) !== null).toBe(true);
+    expect([(findSigninKnownEntry(token, mark, other, "enr1", 3, now) !== null), (findSigninKnownEntry(token, mark, who, "enr2", 3, now) !== null), (findSigninKnownEntry(token, mark, who, "enr1", 4, now) !== null),
+      (findSigninKnownEntry("u".repeat(48), mark, who, "enr1", 3, now) !== null), (findSigninKnownEntry(token, mark, who, "enr1", 3, now + 91 * 24 * 3600_000) !== null),
+      (findSigninKnownEntry(token, mark.replace(/.$/, c => (c === "0" ? "1" : "0")), who, "enr1", 3, now) !== null), (findSigninKnownEntry(token, undefined, who, "enr1", 3, now) !== null),
+      (findSigninKnownEntry(token, mark, null, "enr1", 3, now) !== null), (findSigninKnownEntry(token, mark, who, null, 3, now) !== null)]).toEqual(Array(9).fill(false));
     const both = addSigninKnownDevice(token, mark, other, "enrA", 3, now);
-    expect([signinKnownDevice(token, both, who, "enr1", 3, now), signinKnownDevice(token, both, other, "enrA", 3, now)]).toEqual([true, true]);
+    expect([(findSigninKnownEntry(token, both, who, "enr1", 3, now) !== null), (findSigninKnownEntry(token, both, other, "enrA", 3, now) !== null)]).toEqual([true, true]);
     expect(addSigninKnownDevice(token, both, who, "enr1", 3, now + 5).split("~")).toHaveLength(2);        // renewed, not piled up
   });
 });

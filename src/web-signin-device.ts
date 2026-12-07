@@ -71,8 +71,6 @@ export function findSigninKnownEntry(webToken: string | null | undefined, value:
   const found = entriesOf(value).find(e => entryValid(webToken, e, who, enrollment, epoch, now));
   return found ? canonicalEntry(found)!.text : null;
 }
-export const signinKnownDevice = (webToken: string | null | undefined, value: string | undefined, who: string | null, enrollment: string | null, epoch: number, now: number): boolean =>
-  findSigninKnownEntry(webToken, value, who, enrollment, epoch, now) !== null;
 /** The mark after a correct sign-in as `who`: their entry renewed, the others kept while they run out (at most four, newest last). */
 export function addSigninKnownDevice(webToken: string, value: string | undefined, who: string, enrollment: string, epoch: number, now: number): string {
   const expiry = now + SIGNIN_KNOWN_MAX_AGE_MS;

@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { TOOLS } from "../src/channel/mcp-tools.js";
 import { TOOL_PROFILES } from "../src/tool-permissions.js";
 import {
-  DASHBOARD_FEATURES, DASHBOARD_FEATURE_TOOLS, dashboardAccessProblem, dashboardFeatureOf, dashboardFeaturesOff, dashboardRefusal,
+  DASHBOARD_FEATURES, DASHBOARD_FEATURE_TOOLS, dashboardAccessProblem, dashboardFeatureOf, dashboardFeaturesOff, dashboardRefusalIn,
   featuresOffFromEnv, withoutFeatures,
 } from "../src/dashboard-permissions.js";
 import { dispatchAgentOperation, ToolNotPermittedError } from "../src/agent-endpoint.js";
@@ -51,10 +51,10 @@ describe("the features and their tools", () => {
   it("only false switches a feature off (appearance, office: anything but true, M-2133, #2578); the refusal names it and says not to retry", () => {
     expect(dashboardFeaturesOff(undefined)).toEqual(["appearance", "office", "office_packs", "scene"]);
     expect(dashboardFeaturesOff({ appearance: true, task_board: false, web_settings: null, office: true, office_packs: true, scene: true })).toEqual(["task_board"]);
-    expect(dashboardRefusal({ task_board: false }, "task")).toMatch(/task is not available.*"task_board".*dashboard\.task_board: false.*Do not retry/);
-    expect(dashboardRefusal({ task_board: false }, "set_web_theme")).toMatch(/"appearance" is off until the person switches it on \(dashboard\.appearance: true\)/);   // M-2133
-    expect(dashboardRefusal({ appearance: true }, "set_web_theme")).toBeNull();
-    expect(dashboardRefusal(undefined, "set_web_settings")).toBeNull();
+    expect(dashboardRefusalIn({ defaults: { dashboard: { task_board: false } } }, "dev", "task")).toMatch(/task is not available.*"task_board".*dashboard\.task_board: false.*Do not retry/);
+    expect(dashboardRefusalIn({ defaults: { dashboard: { task_board: false } } }, "dev", "set_web_theme")).toMatch(/"appearance" is off until the person switches it on \(dashboard\.appearance: true\)/);   // M-2133
+    expect(dashboardRefusalIn({ defaults: { dashboard: { appearance: true } } }, "dev", "set_web_theme")).toBeNull();
+    expect(dashboardRefusalIn({ defaults: { dashboard: undefined } }, "dev", "set_web_settings")).toBeNull();
   });
 
   it("the MCP menu leaves out the switched-off features' tools; the env names only known features", () => {
@@ -93,7 +93,7 @@ describe("enforced at the fleet's sinks, as configured now", () => {
     const fm = { fleetConfig: { defaults: {}, instances: { dev: { working_directory: "/tmp/d", dashboard: { task_board: false } } } },
       logger: { warn, info: vi.fn(), debug: vi.fn(), error: vi.fn() } };
     const check = (FleetManager.prototype as any).checkToolPermission.bind(fm);
-    expect(check("ipc-outbound", "dev", "task")).toEqual({ allowed: false, message: dashboardRefusal({ task_board: false }, "task") });
+    expect(check("ipc-outbound", "dev", "task")).toEqual({ allowed: false, message: dashboardRefusalIn({ defaults: { dashboard: { task_board: false } } }, "dev", "task") });
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({ sink: "ipc-outbound", tool: "task", dashboard: true }), expect.stringContaining("refused"));
     expect(check("ipc-outbound", "dev", "set_web_theme").allowed).toBe(false);                               // M-2133: off unless set
     fm.fleetConfig.instances.dev.dashboard = { task_board: false, appearance: true } as typeof fm.fleetConfig.instances.dev.dashboard;

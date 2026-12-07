@@ -24,8 +24,6 @@ import { serviceManager } from "./service-manager.js";
 import { readFleetLockRecord } from "../fleet-lock.js";
 import { procWritersDeps, proveWritersGone } from "../update-writers.js";
 
-export const RECOVER_VERSION = 1;
-
 export interface RecoverDeps {
   liveness: LivenessDeps;
   io: JournalIo;

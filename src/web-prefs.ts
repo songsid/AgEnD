@@ -172,9 +172,7 @@ const VALIDATORS = new Map<string, (v: unknown) => unknown>([
 ]);
 for (const key of OWNER_EFFECT_KEYS) VALIDATORS.set(key, v => typeof v === "string" && /^[0-9a-f]{32}$/.test(v) ? v : bad(`${key}: an effect id`));
 const REGISTRY = new Map([...VALIDATORS].map(([key, validate]) => [key, { validate, scope: (OWNER_KEYS.has(key) ? "person" : PROFILE_KEYS.has(key) ? "internal" : "host") as "person" | "host" | "internal" }]));
-export function webPrefScope(key: string): "person" | "host" | "internal" | null { return REGISTRY.get(key)?.scope ?? null; }
 export const WEB_PREF_KEYS: readonly string[] = [...REGISTRY.keys()].filter((k) => !PROFILE_KEYS.has(k));
-export function isWebPrefKey(key: string): boolean { return REGISTRY.has(key) && !PROFILE_KEYS.has(key); }
 
 export interface WebPrefsView {
   /** Every key that is set, and its value (a key not set has its default: the page's own). */
