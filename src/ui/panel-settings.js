@@ -108,7 +108,9 @@ const ICONS = { preferences: "user", look: "palette", agents: "bot", notificatio
 
 /** GET under the panel's lease → { ok, status, body }. */
 async function read(lease, path) {
-  const r = await lease.fetch(path);
+  let r;
+  // Leaving Settings mid-load aborts the lease's fetch: the callers check lease.current() and stop, so that is no error.
+  try { r = await lease.fetch(path); } catch (err) { if (!lease.current()) return { ok: false, status: 0, body: null }; throw err; }
   let body = null;
   try { body = await r.json(); } catch { /* not JSON */ }
   return { ok: r.ok, status: r.status, body };
