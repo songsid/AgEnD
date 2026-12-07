@@ -336,6 +336,10 @@ it("rejects duplicate OAuth form/query fields before issuing a code or consuming
 
 // M-4215: hub_room_read's optional wait (long-poll) for AI apps.
 const post=(w:Awaited<ReturnType<typeof world>>,text:string,roomId=w.roomId)=>rig!.call(w.admin,"POST",`/hub/v1/rooms/${roomId}/messages`,{text,idempotencyKey:randomUUID()});
+/** Resolves once `n` waiting reads have subscribed (spies on the real subscribe; the caps are in memory). */
+const subscribed=()=>{let count=0;const original=HubGroupRooms.prototype.subscribe;
+  vi.spyOn(HubGroupRooms.prototype,"subscribe").mockImplementation(function(this:HubGroupRooms,...args:Parameters<HubGroupRooms["subscribe"]>){count++;return original.apply(this,args);});
+  return (n:number)=>vi.waitFor(()=>expect(count).toBeGreaterThanOrEqual(n),{timeout:10_000,interval:20});};
 const anchor=async(w:Awaited<ReturnType<typeof world>>,a:Awaited<ReturnType<Awaited<ReturnType<typeof world>>["app"]>>)=>{
   expect((await post(w,"Anchor")).status).toBe(200);return (await a.call("hub_room_read",{room:w.roomId})).data.messages.at(-1).id as string;};
 it("M-4215: a waiting read returns as soon as a new visible message arrives, and empty at its timeout",async()=>{
@@ -370,9 +374,9 @@ it.each(["disconnect","room-apps-off"])("M-4215: %s ends an open wait at once",a
   expect(performance.now()-ended).toBeLessThan(2_000);
 },20_000);
 it("M-4215: caps open waits at two per person across apps",async()=>{
-  const w=await world(),a=await w.app(),b=await w.app(),since=await anchor(w,a);
+  const w=await world(),a=await w.app(),b=await w.app(),since=await anchor(w,a),waiting=subscribed();
   const open=[a.call("hub_room_read",{room:w.roomId,since,wait:15}),b.call("hub_room_read",{room:w.roomId,since,wait:15})];
-  await new Promise(r=>setTimeout(r,300));
+  await waiting(2);
   expect(await b.call("hub_room_read",{room:w.roomId,since,wait:15})).toMatchObject({ok:false,code:"backpressure",retryAt:expect.any(Number)});
   // Reads without wait stay available; the open waits end on the next post.
   expect((await a.call("hub_room_read",{room:w.roomId,since})).data.messages).toEqual([]);
@@ -387,9 +391,9 @@ it("M-4215: caps open waits at sixteen per Hub",async()=>{
     expect((await rig!.call(w.admin,"POST",`/hub/v1/rooms/${w.roomId}/members`,{kind:"person",id:personKeyString(key)})).status).toBe(200);
     apps.push(await w.app(undefined,who));
   }
-  const since=await anchor(w,first);
+  const since=await anchor(w,first),waiting=subscribed();
   for(const app of apps)open.push(app.call("hub_room_read",{room:w.roomId,since,wait:15}),app.call("hub_room_read",{room:w.roomId,since,wait:15}));
-  await new Promise(r=>setTimeout(r,500));
+  await waiting(16);
   expect(await first.call("hub_room_read",{room:w.roomId,since,wait:15})).toMatchObject({ok:false,code:"backpressure"});
   expect((await post(w,"Release all")).status).toBe(200);
   for(const r of await Promise.all(open))expect(r.data.messages).toHaveLength(1);
