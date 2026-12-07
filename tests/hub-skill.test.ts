@@ -146,7 +146,7 @@ describe("the hub skill", () => {
     expect(roles).toContain("the two approval permissions are not available");
     const sharing = FLAT.slice(FLAT.indexOf("## Sharing agents"), FLAT.indexOf("## Who may ask"));
     // M-4206: sharing is managed on the Fleet; the Hub no longer offers Stop sharing.
-    for (const text of ["On your Fleet, **Settings → Hub**", "the Hub has no sharing page", "**Pause sharing** (暫停分享) on a shared row applies at once", "Expiry time keeps running", "The Hub no longer offers Stop sharing."])
+    for (const text of ["On your Fleet, **Settings → Hub**", "The Hub has no sharing page", "**Pause sharing** (暫停分享) on a shared row applies at once", "Expiry time keeps running", "The Hub no longer offers Stop sharing."])
       expect(sharing, text).toContain(text);
   });
 
