@@ -42,6 +42,25 @@ describe("agend ls execution-state recovery", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it("S-351: a running daemon's status read clears the crash marker once per spawn, then does no file IO", async () => {
+    const fm = makeFleet();
+    const marker = join(fm.getInstanceDir("worker"), "crash-state.json");
+    mkdirSync(fm.getInstanceDir("worker"), { recursive: true });
+    const daemon = { getProcessStatus: () => "running", bootId: "boot-1", spawnGeneration: 1 };
+    fm.lifecycle.daemons.set("worker", daemon as any);
+    writeFileSync(marker, JSON.stringify({ resumeDisabled: true }));
+    expect(fm.getInstanceStatus("worker")).toBe("running");
+    expect(existsSync(marker), "the spawn's first running read clears it").toBe(false);
+    // Later reads of the same spawn touch no file: a marker written meanwhile (freshStart's) is left for the next boot.
+    writeFileSync(marker, JSON.stringify({ resumeDisabled: true, reason: "pty_error_restart" }));
+    for (let i = 0; i < 5; i++) expect(fm.getInstanceStatus("worker")).toBe("running");
+    expect(existsSync(marker)).toBe(true);
+    // A respawn (a new generation, or a new daemon) that reports running clears it again.
+    daemon.spawnGeneration = 2;
+    expect(fm.getInstanceStatus("worker")).toBe("running");
+    expect(existsSync(marker)).toBe(false);
+  });
+
   it("treats start_instance on a paused target as an explicit wake", async () => {
     const fm = makeFleet();
     vi.spyOn(fm.lifecycle, "isPaused").mockReturnValue(true);

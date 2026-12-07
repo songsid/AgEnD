@@ -163,6 +163,7 @@ export class RuntimePanePort implements Pane {
   private async mutate(make: (snapshot: RuntimePaneSnapshot, expectedSeq: number) => RuntimePaneRequest, proof?: PaneInputProof, input = true): Promise<boolean> {
     return this.serialize(async () => {
       this.inputNotSent = false;
+      this.outputLog?.nudge(); // S-351: the pane's answer is on its way, so the output log reads at the fast pace again.
       try {
         if (!this.endpoint.online() || this.closing || this.record.snapshot?.state !== "running" || this.record.pending || this.record.pendingClose) throw Error("Pane input needs reconciliation");
         let expectedSeq = this.record.snapshot.seq;

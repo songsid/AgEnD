@@ -171,11 +171,20 @@ export function connectorConfigProblems(config: unknown): ConnectorProblem[] {
       ids = new Set(Object.keys(servers));
     }
   }
-  if (isObj(config.defaults)) out.push(...selectionProblems(config.defaults.mcp_servers, "defaults.mcp_servers", ids));
+  if (isObj(config.defaults)) {
+    out.push(...selectionProblems(config.defaults.mcp_servers, "defaults.mcp_servers", ids));
+    if (config.defaults.only_agend_connectors !== undefined && typeof config.defaults.only_agend_connectors !== "boolean") {
+      out.push({ path: "defaults.only_agend_connectors", message: "must be true or false" });
+    }
+  }
   if (isObj(config.instances)) {
     for (const [name, inst] of Object.entries(config.instances)) {
       if (!isObj(inst)) continue;
       out.push(...selectionProblems(inst.mcp_servers, `instances.${name}.mcp_servers`, ids));
+      // S-341: "Only AgEnD connectors".
+      if (inst.only_agend_connectors !== undefined && typeof inst.only_agend_connectors !== "boolean") {
+        out.push({ path: `instances.${name}.only_agend_connectors`, message: "must be true or false" });
+      }
       // S-339 (C7): off unless exactly true.
       if (inst.mcp_servers_in_hub_answers !== undefined && typeof inst.mcp_servers_in_hub_answers !== "boolean") {
         out.push({ path: `instances.${name}.mcp_servers_in_hub_answers`, message: "must be true or false" });

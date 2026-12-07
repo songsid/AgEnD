@@ -4,7 +4,7 @@ import { sanitizeInstanceName } from "./instance-names.js";
 import { LOGIN_BACKEND_ALIASES } from "./login-flows.js";
 import { measureSyncWork } from "./sync-work-attribution.js";
 import { LOOPBACK_HOST_NAMES } from "./web-host-guard.js";
-import { closeSync, readFileSync, existsSync } from "node:fs";
+import { closeSync, readFileSync, existsSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { exec, spawn } from "./child-process.js";
 import { UPDATE_CHAT_LAUNCH_ENV } from "./update-selection-preflight.js";
@@ -17,7 +17,7 @@ const execAsync = promisify(exec);
 import type { FleetContext } from "./fleet-context.js";
 import type { ChannelAdapter, InboundMessage, SendOpts } from "./channel/types.js";
 import { ReplyTargetGoneError, StrictReplyRefusedError } from "./channel/message-edit-errors.js";
-import { DEFAULT_INSTANCE_CONFIG, newInstanceKiroUi } from "./config.js";
+import { DEFAULT_INSTANCE_CONFIG, newInstanceKiroUi, NEW_INSTANCE_CONNECTORS_ONLY } from "./config.js";
 import { discordGeneralChannelId } from "./discord-general.js";
 import { formatCents } from "./cost-guard.js";
 import { truncateDisplay, MODEL_DISPLAY_WIDTH_MAX } from "./ls-rows.js";
@@ -385,6 +385,22 @@ export function readStatuslineJson(dataDir: string, instanceName: string): unkno
   // One call: a missing file is the read's ENOENT (no existsSync first).
   try { return JSON.parse(readFileSync(join(dataDir, "instances", instanceName, "statusline.json"), "utf-8")); }
   catch { return undefined; }
+}
+const statuslineHeld = new Map<string, { id: string; value: unknown }>();
+/**
+ * S-351 (S-342 F2): readStatuslineJson for the fleet status build — parsed again only when the file changed (its inode,
+ * size and change times), so a build of N instances is N stats, not N reads and parses. The value is shared: read only.
+ */
+export function readStatuslineJsonCached(dataDir: string, instanceName: string): unknown {
+  const path = join(dataDir, "instances", instanceName, "statusline.json");
+  let id: string;
+  try { const st = statSync(path, { bigint: true }); id = `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`; }
+  catch { statuslineHeld.delete(path); return undefined; }
+  const held = statuslineHeld.get(path);
+  if (held && held.id === id) return held.value;
+  const value = readStatuslineJson(dataDir, instanceName);
+  statuslineHeld.set(path, { id, value });
+  return value;
 }
 /** The context percentage a parsed statusline reports (readStatuslineContextPct's rule). */
 export function statuslineContextPct(data: unknown): number | null {
@@ -1906,6 +1922,7 @@ export class TopicCommands {
     };
     const newKiroUi = newInstanceKiroUi(undefined, this.ctx.fleetConfig.defaults);   // #2598
     if (newKiroUi) this.ctx.fleetConfig.instances[instanceName].kiro_ui = newKiroUi;
+    Object.assign(this.ctx.fleetConfig.instances[instanceName], NEW_INSTANCE_CONNECTORS_ONLY);   // S-341, C23
 
     this.ctx.saveFleetConfig();
     this.ctx.routingTable.set(String(topicId), { kind: "instance", name: instanceName });

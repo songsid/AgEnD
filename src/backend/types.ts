@@ -119,6 +119,11 @@ export interface CliBackendConfig {
   instanceDir: string;
   instanceName: string;
   mcpServers: Record<string, McpServerEntry>;
+  /**
+   * S-341: "Only AgEnD connectors" (`instances.<name>.only_agend_connectors`): the CLI loads only `mcpServers`, none
+   * of its own. A backend that supports it applies it after `checkOnlyAgendConnectors` (src/agend-connectors-only.ts).
+   */
+  onlyAgendConnectors?: boolean;
   skipPermissions?: boolean;
   model?: string;
   /** Reasoning effort for backends that take it as a launch flag. */
@@ -1011,6 +1016,13 @@ export interface CliBackend {
    * `buildCommand` never forks. Must not throw; a failed probe means "unknown", not a failed launch.
    */
   prepareLaunch?(config?: CliBackendConfig): Promise<void>;
+  /**
+   * S-341: with `config.onlyAgendConnectors`, after `writeConfig` and before `buildCommand`: check the MCP server set
+   * this launch's CLI will load (in `cwd`), arrange what `buildCommand` needs to leave the others out, and say what
+   * was found. Must not throw and must stay bounded: a check that cannot finish is "not-verified", never a failed
+   * launch. A backend without it: the daemon records "unsupported".
+   */
+  checkOnlyAgendConnectors?(config: CliBackendConfig, cwd: string): Promise<import("../agend-connectors-only.js").ConnectorsOnlyStatus>;
   /** Read-only admission, before any launch preparation or configuration writes. Throws to refuse. */
   assertLaunchSupported?(config: CliBackendConfig): void;
 

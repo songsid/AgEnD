@@ -27,10 +27,10 @@ describe("the General offered for an added platform", () => {
     const h = home();
     // Telegram first, Discord added: the Discord General on its general channel.
     expect(platformGeneralPlan(firstGeneral, [TG, DC], 1, h)).toEqual({ name: "general-discord",
-      instance: { working_directory: join(h, "general-discord"), general_topic: true, channel_id: "discord", topic_id: "1400000000000000001" } });
+      instance: { working_directory: join(h, "general-discord"), general_topic: true, channel_id: "discord", topic_id: "1400000000000000001", only_agend_connectors: true } });
     // Discord first, Telegram added: the Telegram General on the group's General topic (1).
     expect(platformGeneralPlan(firstGeneral, [DC, TG], 1, h)).toEqual({ name: "general-telegram",
-      instance: { working_directory: join(h, "general-telegram"), general_topic: true, channel_id: "telegram", topic_id: 1 } });
+      instance: { working_directory: join(h, "general-telegram"), general_topic: true, channel_id: "telegram", topic_id: 1, only_agend_connectors: true } });
   });
 
   it("a Discord connection with no valid general channel: bound to the adapter, its topic left unbound (as the fleet does)", () => {

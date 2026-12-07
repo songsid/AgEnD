@@ -92,7 +92,7 @@ export function platformGeneralPlan(
   index: number,
   home: string,
   defaults?: Defaults,
-): { name: string; instance: { working_directory: string; general_topic: true; channel_id: string; topic_id?: number | string } } | null {
+): { name: string; instance: { working_directory: string; general_topic: true; channel_id: string; topic_id?: number | string; only_agend_connectors: true } } | null {
   const ch = channels[index];
   if (!ch || isPersonaChannel(channels, index)) return null;
   const adapterId = channelAdapterId(ch);
@@ -101,6 +101,7 @@ export function platformGeneralPlan(
   const topicId = generalTopicId(ch);
   return {
     name,
-    instance: { working_directory: join(home, name), general_topic: true, channel_id: adapterId, ...(topicId !== undefined ? { topic_id: topicId } : {}) },
+    // S-341, C23: a new agent gets "Only AgEnD connectors" on.
+    instance: { working_directory: join(home, name), general_topic: true, channel_id: adapterId, ...(topicId !== undefined ? { topic_id: topicId } : {}), only_agend_connectors: true },
   };
 }

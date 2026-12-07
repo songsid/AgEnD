@@ -93,6 +93,25 @@ describe("the Overview", () => {
     expect(onGone).toHaveBeenCalled();
   });
 
+  it("S-356: a hidden tab skips the minute's refresh, and reads once when it is shown again", async () => {
+    const ticks: Array<() => void> = [];
+    const real = globalThis.setInterval;
+    vi.spyOn(globalThis, "setInterval").mockImplementation(((fn: () => void, ms?: number) => (ms === 60_000 ? (ticks.push(fn), 0) : real(fn, ms))) as any);
+    const { p, client } = await overview();
+    let hidden = false;
+    Object.defineProperty(p.document, "hidden", { configurable: true, get: () => hidden });
+    const show = async (v: boolean) => { hidden = !v; fire(p.document as any, "visibilitychange", { bubbles: false }); await settle(5); };
+    expect(client.adminDashboard).toHaveBeenCalledTimes(1);
+    ticks.at(-1)!(); await settle(5);
+    expect(client.adminDashboard).toHaveBeenCalledTimes(2);
+    await show(false);
+    ticks.at(-1)!(); ticks.at(-1)!(); await settle(5);
+    expect(client.adminDashboard).toHaveBeenCalledTimes(2);
+    await show(true);
+    expect(client.adminDashboard).toHaveBeenCalledTimes(3);
+    await show(false); await show(true);   // nothing was skipped this time: no read
+    expect(client.adminDashboard).toHaveBeenCalledTimes(3);
+  });
   it("durations and day names", () => {
     words.setLang("en");
     expect([ov.durationText(400), ov.durationText(42_000), ov.durationText(96_000), ov.durationText(15 * 60_000), ov.durationText(2 * 3_600_000), ov.durationText(null)])

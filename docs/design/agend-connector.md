@@ -762,6 +762,10 @@ draft 3 recommendation and wait for the card that needs them. The owner decided 
 | C24 (new) | **Decided** (owner, 2026-12-08) | Servers that depend on the agent's working directory (filesystem, git): stay in the CLI's own configuration for now, rather than starting one process per working directory |
 | C25 (new) | **Decided** (owner, 2026-12-08) | Imported values (environment, headers, arguments, query): opaque by default, because AgEnD cannot tell which are secret; never shown or written to `fleet.yaml` until the administrator marks one Plain. An opaque argument or query value stops the import in the first slice |
 
+**"Only AgEnD connectors" is all or nothing** (leader, 2026-12-08). While it is on, the CLI loads only AgEnD's
+connector, so a working-directory server it keeps for itself (C24) is left out too, and the launch check names it. An
+agent that needs one keeps the switch off.
+
 **Which agents use a server applies when the agent restarts** (leader, 2026-12-08). Not every CLI picks up a changed
 tool list, so a restart is the one promise that holds for all of them. The connector still announces the change
 (section 3), and a CLI that takes it gets it sooner.

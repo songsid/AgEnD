@@ -20,6 +20,7 @@ import {
 import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { execFile } from "../child-process.js";
+import { CONNECTORS_ONLY_LIST_TIMEOUT_MS, codexListedServers, codexServerKey, connectorsOnlyStatus, type ConnectorsOnlyStatus } from "../agend-connectors-only.js";
 import { promisify } from "node:util";
 import { basename, dirname, join, resolve } from "node:path";
 import { stripCodexPassiveHintRow, withCodexPassiveHintTail, codexPaneRows, CODEX_COMPOSER_RULE_ROW, CODEX_EMPTY_PASSIVE_COMPOSER, codexFooterlessResumeComposer, isCodexStatusAutocompleteComposer } from "./codex-footer-hints.js";
@@ -859,8 +860,13 @@ function codexUpdatePickerVisible(pane: string): boolean {
   return false;
 }
 
+/** The key AgEnD gives one of its servers in this instance's Codex config. */
+function codexAgendServerKey(name: string, instanceName: string): string {
+  return `${name}-${instanceName}`.replace(/[^A-Za-z0-9_-]/g, "_");
+}
+
 function renderMcpServer(name: string, entry: McpServerEntry, instanceName: string): string {
-  const mcpName = `${name}-${instanceName}`.replace(/[^A-Za-z0-9_-]/g, "_");
+  const mcpName = codexAgendServerKey(name, instanceName);
   const env = { ...entry.env, AGEND_INSTANCE_NAME: instanceName };
   const args = entry.args.map(tomlString).join(", ");
   const envLines = Object.entries(env)
@@ -2035,6 +2041,40 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
 
   /** #1811: what the last launch left out and why — the Log tab and daemon.log, never a channel. */
   private quietLaunchNotes: string[] = [];
+  /** S-341: the servers this launch switches off for "Only AgEnD connectors". */
+  private connectorsOnlyOff: string[] = [];
+  /**
+   * S-341 "Only AgEnD connectors": Codex merges several layers (user, profile, trusted project `.codex/config.toml`,
+   * managed requirements, plugins), so the private config alone cannot promise anything. Ask Codex itself, with this
+   * launch's home and folder, which servers it would load (`codex mcp list --json`), switch every other one off with a
+   * `-c mcp_servers.<name>.enabled=false` override, and ask again with those overrides: active only when nothing else
+   * is left on. A list that cannot be read is "not verified", never a failed launch.
+   */
+  async checkOnlyAgendConnectors(config: CliBackendConfig, cwd: string): Promise<ConnectorsOnlyStatus> {
+    this.connectorsOnlyOff = [];
+    // AgEnD's servers under the keys renderMcpServer gives them in Codex's config.
+    const ours = new Set(Object.keys(config.mcpServers).map(name => codexAgendServerKey(name, config.instanceName)));
+    const list = async (overrides: string[]) => {
+      try {
+        const { stdout } = await execFileAsync(this.binaryPath, ["mcp", "list", "--json", ...overrides], {
+          cwd, env: { ...process.env, CODEX_HOME: this.isolatedCodexHome }, timeout: CONNECTORS_ONLY_LIST_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024,
+        });
+        return codexListedServers(String(stdout));
+      } catch { return null; }
+    };
+    const unread = "AgEnD could not read Codex's server list at this launch.";
+    const first = await list([]);
+    if (!first) return connectorsOnlyStatus("codex", "not-verified", { detail: unread });
+    const others = first.enabled.filter(name => !ours.has(name));
+    if (!others.length) return connectorsOnlyStatus("codex", "active");
+    const second = await list(others.flatMap(name => ["-c", `${codexServerKey(name)}.enabled=false`]));
+    if (!second) return connectorsOnlyStatus("codex", "not-verified", { detail: unread });
+    const still = second.enabled.filter(name => !ours.has(name));
+    this.connectorsOnlyOff = others;
+    return still.length
+      ? connectorsOnlyStatus("codex", "partly", { stillLoads: still, leftOut: others.filter(name => !still.includes(name)), detail: "added by a Codex layer AgEnD cannot switch off" })
+      : connectorsOnlyStatus("codex", "active", { leftOut: others });
+  }
   consumeQuietLaunchNotes(): string[] { const notes = this.quietLaunchNotes; this.quietLaunchNotes = []; return notes; }
 
   buildCommand(config: CliBackendConfig): string {
@@ -2136,6 +2176,9 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
     // Both observed Codex 0.155.0 and 0.156.1 support this launch flag. Pin
     // the initial layout so a user/global fullscreen preference cannot make a
     // header-only pane look ready. A later unknown layout still fails closed.
+    // S-341 "Only AgEnD connectors": every other server Codex would load, from any of its layers, is switched off for
+    // this launch (checkOnlyAgendConnectors found them and proved the overrides take).
+    if (config.onlyAgendConnectors) for (const name of this.connectorsOnlyOff) cmd += ` -c ${shellQuote(`${codexServerKey(name)}.enabled=false`)}`;
     cmd += " -c check_for_update_on_startup=false --no-alt-screen";
     // codex 0.159's opt-in `instant_interrupt` makes new input steer the
     // running response instead of queueing behind it, which AgEnD's delivery

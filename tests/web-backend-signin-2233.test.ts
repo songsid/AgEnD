@@ -236,6 +236,37 @@ describe("#2262 review", () => {
 });
 
 describe("#2233 where Sign in is offered", () => {
+  it("S-356: a running sign-in is read every 2 s only while the stream is down and the tab shown; on the stream, once when it comes back", async () => {
+    const timers: Array<{ fn: () => void; cleared: boolean }> = [];
+    const realSet = globalThis.setInterval, realClear = globalThis.clearInterval;
+    (globalThis as any).setInterval = (fn: () => void, ms: number) => (ms === 2000 ? (timers.push({ fn, cleared: false }), -timers.length) : realSet(fn, ms));
+    (globalThis as any).clearInterval = (id: any) => (typeof id === "number" && id < 0 ? (timers[-id - 1].cleared = true) : realClear(id));
+    let hidden = false;
+    Object.defineProperty(p.document, "hidden", { configurable: true, get: () => hidden });
+    try {
+      app.appStore.set({ connection: "reconnecting" });
+      answer = () => ({ login: TERMINAL, targets: [] });
+      S.signInStore.set({ login: TERMINAL });
+      await dialog({ backend: "claude-code", resume: true });
+      const live = () => timers.filter(t => !t.cleared);
+      const reads = () => reqs.filter(r => r.method === "GET" && r.url === "/ui/backend-login").length;
+      expect(live()).toHaveLength(1);
+      let before = reads(); live()[0].fn(); await settle(6);
+      expect(reads()).toBe(before + 1);
+      hidden = true; before = reads(); live()[0].fn(); await settle(6);
+      expect(reads(), "a hidden tab skips it").toBe(before);
+      hidden = false;
+      before = reads(); app.appStore.set({ connection: "live" }); await settle(6);
+      expect(live(), "on the stream: no poll").toHaveLength(0);
+      expect(reads(), "one read for what the gap missed").toBe(before + 1);
+      app.appStore.set({ connection: "polling" }); await settle(6);
+      expect(live()).toHaveLength(1);
+    } finally {
+      (globalThis as any).setInterval = realSet; (globalThis as any).clearInterval = realClear;
+      delete (p.document as any).hidden;
+      app.appStore.set({ connection: "connecting" });
+    }
+  });
   it("the line every admin page shows: only while a sign-in runs, and Open shows it", async () => {
     await p.mount(h(S.SignInLine, {})); await settle(4);
     expect(text()).toBe("");

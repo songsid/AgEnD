@@ -87,7 +87,7 @@ import { STRUCTURED_SIGNIN_BACKENDS } from "./structured-signin.js";
 import { isRuntimeDefaultLoginCli, type RuntimeDefaultLoginCli } from "./cli-registry.js";
 import { evaluateWebRequest, isPassiveWebRead, isSecureRequest, isWebRequestAuthorized, WEB_TOKEN_INVALID_MESSAGE, type WebGateRequest } from "./web-auth.js";
 import { dashboardOriginFor, type PreviewAvailability } from "./web-preview.js";
-import { WEB_CHAT_CARDS_OVERFLOW, catchUpWindow, newWebMessageId, parseLastEventId, webChatReplyRef, webChatReplyText, type WebChatAttachment, type WebChatHistory, type WebChatMessage, type WebChatPost } from "./web-chat-history.js";
+import { WEB_CHAT_CARDS_OVERFLOW, catchUpWindow, newWebMessageId, parseLastEventId, tickWindow, webChatReplyRef, webChatReplyText, type WebChatAttachment, type WebChatHistory, type WebChatMessage, type WebChatPost } from "./web-chat-history.js";
 import { PAGE_SHARE_LIMITS, htmlFences, htmlTitle } from "./page-share.js";
 import { attachmentDelivery, createPartFile, displayName, fileTooLargeText, INLINE_MIME, isFileId, MEDIA_RANGE_MAX, publicAttachment, removeQuietly, UPLOAD_LIMITS, UPLOAD_MAX_MS, UPLOAD_STALL_MS, UploadSniffer, uploadLimits, wellFormed, type ServedFile, type UploadEntry, type WebFileLedger } from "./web-upload.js";
 import { getAgendHome } from "./paths.js";
@@ -429,6 +429,13 @@ export function broadcastToGuests(clients: Set<ServerResponse>, event: string, d
   for (const c of guests) if (!live.has(c)) clients.delete(c);     // the ones it ended (their session went)
 }
 
+/** S-351: tell the open pages the fleet status changed (one coalesced frame where the fleet offers it). */
+export function statusChanged(ctx: Pick<WebApiContext, "emitSseEvent" | "getUiStatus" | "markStatusDirty">): void {
+  if (typeof ctx.markStatusDirty === "function") ctx.markStatusDirty(); else ctx.emitSseEvent("status", ctx.getUiStatus());
+}
+/** S-354 (S-344 F4): the status for a reader that needs only a recent one (/ui/poll, the shared tick, a new stream). */
+export const recentUiStatus = (ctx: Pick<WebApiContext, "getUiStatus" | "sharedUiStatus">): unknown =>
+  typeof ctx.sharedUiStatus === "function" ? ctx.sharedUiStatus() : ctx.getUiStatus();
 export function broadcastSseEvent(
   clients: Set<ServerResponse>,
   event: string,
@@ -614,6 +621,10 @@ export interface WebApiContext extends ClaudeCredentialApi {
    */
   pendingReactionsMeta?(instanceName: string): { meta: Record<string, string>; consume: () => void };
   getUiStatus(): unknown;
+  /** S-351: the status changed — one coalesced frame to every stream (FleetManager.markStatusDirty); absent: emit it now. */
+  markStatusDirty?(): void;
+  /** S-354: a status build at most ~2 s old (FleetManager.sharedUiStatus); absent: a fresh one. */
+  sharedUiStatus?(): unknown;
   /** Current owned pane reader shared with status; absent means context is unavailable. */
   getPaneContextSource?(name: string): PaneContextSource | null;
   /** #1306: which preview origin this /ui load may frame (Host and the TLS signal only); absent: previews off. */
@@ -1777,7 +1788,7 @@ function handleOwnerCss(req: IncomingMessage, res: ServerResponse, url: URL, ctx
     if (now.person !== first.person) { json(res, 409, { error: "owner_css_person_changed" }); return null; }
     return now.person;
   };
-  const announce = () => ctx.emitSseEvent("status", ctx.getUiStatus());   // their other devices see the new prefs rev
+  const announce = () => statusChanged(ctx);   // their other devices see the new prefs rev
   const fail = (err: unknown) => {
     ctx.logger.error({ err: (err as Error).message }, "Owner CSS request failed");
     try { json(res, 500, { error: "Owner CSS request failed" }); } catch { /* already answered */ }
@@ -2309,7 +2320,7 @@ function handleMods(req: IncomingMessage, res: ServerResponse, url: URL, ctx: We
     if (path === "/ui/mods/proposal/dismiss") { const r = mods.dismiss(body.instance); answer(r, { ok: true }); return; }
     if (path === "/ui/mods/commit") {
       const r = mods.commit(person, body);
-      if (r.ok) ctx.emitSseEvent("status", ctx.getUiStatus());   // themes_rev and prefs_rev moved: every page re-reads
+      if (r.ok) statusChanged(ctx);   // themes_rev and prefs_rev moved: every page re-reads
       answer(r, r.ok ? { id: r.id, applied: r.applied, ...(r.css ? { css: r.css } : {}) } : null);
       return;
     }
@@ -2815,7 +2826,7 @@ function statusTick(ctx: WebApiContext, t: { streams: Set<StatusTickStream> }): 
   if (!live.length) return;
   let status: unknown, admin: string | null = null;
   const guests = new Map<string, string>();
-  try { status = measureSyncWork("web.sseStatus", () => ctx.getUiStatus()); }
+  try { status = measureSyncWork("web.sseStatus", () => recentUiStatus(ctx)); }
   catch { return; }                                           // nothing to send this tick; the next one tries again
   const frameFor = (s: StatusTickStream): string => {
     if (!s.scope) return admin ??= `event: status\ndata: ${JSON.stringify(status)}\n\n`;
@@ -3129,31 +3140,37 @@ export function handleWebRequest(
     const history = ctx.webChatHistory;
     const after = url.searchParams.get("after");
     const fresh = after === null || after === "";              // a cursor that is not ours in shape still gets nothing
+    // S-354 (S-344 F5): the ticks that moved since the page's tick cursor; none yet, or another process's → all of them.
+    const ticksSince = history ? history.ticksSince(url.searchParams.get("ticks")) : null;
     if (guest) {
       // #2085 review: with what became the channel's after its cursor (an older row, its copy sent since), once each —
       // replayFor counts a row where it was seen (seenSeq), as for every reader (#1774).
-      json(res, 200, guestPollBody(ctx.getUiStatus(), guest.scope(), Date.now(), guest, after, () => {
+      json(res, 200, guestPollBody(recentUiStatus(ctx), guest.scope(), Date.now(), guest, after, () => {
         if (!history) return [];
         return fresh ? history.after(0) : history.replayFor(parseLastEventId(after));
-      }));
+      }, url.searchParams.get("ticks")));
       return true;
     }
+    // The ticks too, so polling never has to re-read a chat's history — that read would count as the person's
+    // activity; this poll does not (isPassiveWebRead). #1266: a reply's buttons that ended after the page saw the reply
+    // (the message itself is not sent again). #2305: the instance's reactions, likewise (a reaction is no new message).
+    // S-354: only those that moved since `ticks`, within the catch-up budget.
+    const ticks = tickWindow({
+      deliveries: history ? history.deliveries(ticksSince) : [],
+      reply_buttons: history ? history.buttonStates(ticksSince) : [],
+      reactions: history ? history.reactionStates(ticksSince) : [],
+    });
     json(res, 200, {
-      status: ctx.getUiStatus(),
+      status: recentUiStatus(ctx),
       // #2341 review: over the public link, without a summary line that names a card hidden there.
       // M-2260: the newest within the catch-up budget; `truncated` when older ones were left out (the page re-reads its
       // chats' newest history, as a reload would) — never megabytes that a slow link cannot bring in time.
       ...(() => {
         const w = catchUpWindow(history ? visibleMessages(ctx, linkRestricted(req, url, ctx), fresh ? history.after(0) : history.replayFor(parseLastEventId(after))) : []);
-        return w.truncated ? { messages: w.messages, truncated: true } : { messages: w.messages };
+        return w.truncated || ticks.truncated ? { messages: w.messages, truncated: true } : { messages: w.messages };
       })(),
-      // The ticks too, so polling never has to re-read a chat's history — that read would count as the person's
-      // activity; this poll does not (isPassiveWebRead).
-      deliveries: history ? history.deliveries() : [],
-      // #1266: a reply's buttons that ended after the page saw the reply (the message itself is not sent again).
-      reply_buttons: history ? history.buttonStates() : [],
-      // #2305: the instance's reactions, likewise (a reaction is no new message).
-      reactions: history ? history.reactionStates() : [],
+      ...ticks.ticks,
+      tickCursor: history ? history.tickCursor() : null,
       // And the fleet prompts open on the dashboard (C4): prompt events are stream-only too.
       prompts: ctx.listWebPrompts?.() ?? [],
       // #1386: "Needs you" rides the passive channels only — no endpoint of its own to poll. Over the public link,
@@ -3210,7 +3227,7 @@ export function handleWebRequest(
       }
       return value;
     });
-    const statusFrame = () => `event: status\ndata: ${JSON.stringify(guest ? guestStatus(ctx.getUiStatus(), guest.scope()) : ctx.getUiStatus())}\n\n`;
+    const statusFrame = () => { const status = recentUiStatus(ctx); return `event: status\ndata: ${JSON.stringify(guest ? guestStatus(status, guest.scope()) : status)}\n\n`; };
     res.write(`${statusFrame()}${sseClock()}`);
     // An EventSource that reconnects says what it last saw: send what it missed, before anything new.
     const lastSeen = parseLastEventId(req.headers["last-event-id"]);
@@ -3929,7 +3946,7 @@ export function handleWebRequest(
       const r = set(who.owner, body.name);
       if (!r.ok) { json(res, r.status, { error: r.error }); return; }
       // The person's other devices read it at their next status (the prefs rev moved).
-      ctx.emitSseEvent("status", ctx.getUiStatus());
+      statusChanged(ctx);
       json(res, 200, profileBody(r.person));
     })().catch(err => {
       ctx.logger.error({ err: (err as Error).message }, "Saving the web name failed");
@@ -4020,7 +4037,7 @@ export function handleWebRequest(
       if (personal) { json(res, 403, { error: "canvas_worker_experimental", message: CANVAS_WORKER_EXPERIMENTAL_MESSAGE }); return; }
       const written = prefs.writeForViewer(now.person, parsed.patch, { onlyIfUnset: body.onlyIfUnset === true, validateEffect: () => "effects_unavailable" });
       if (!written.ok) { json(res, written.status, { error: written.error }); return; }
-      if (written.changed.length) ctx.emitSseEvent("status", ctx.getUiStatus());
+      if (written.changed.length) statusChanged(ctx);
       json(res, 200, { ...written.view, ...prefsScope(now), changed: written.changed });
     })().catch(err => {
       ctx.logger.error({ err: (err as Error).message }, "Saving web preferences failed");
@@ -4507,7 +4524,7 @@ export function handleWebRequest(
     (async () => {
       try {
         await ctx.stopInstance(name);
-        ctx.emitSseEvent("status", ctx.getUiStatus());
+        statusChanged(ctx);
         json(res, 200, { stopped: name });
       } catch (err) {
         json(res, 500, { error: (err as Error).message });
@@ -4530,7 +4547,7 @@ export function handleWebRequest(
       try {
         await withSpawnHoldReply(async message => { held = true; json(res, 202, { held: true, message, instance: name }); },
           () => ctx.startInstance(name, config, topicMode ?? false, "fleet-topic", true));
-        ctx.emitSseEvent("status", ctx.getUiStatus());
+        statusChanged(ctx);
         if (!held) json(res, 200, { started: name });
       } catch (err) {
         if (!held) json(res, 500, { error: (err as Error).message });
@@ -4562,7 +4579,7 @@ export function handleWebRequest(
           topic = await ctx.removeInstanceAndTopic(name, authorizeExplicitInstanceRemoval("dashboard-confirmed"), { deleteTopic: true, ...(execution ? { execution } : {}) });
         } else if (execution) await ctx.removeInstance(name, authorizeExplicitInstanceRemoval("dashboard-confirmed"), execution);
         else await ctx.removeInstance(name, authorizeExplicitInstanceRemoval("dashboard-confirmed"));
-        ctx.emitSseEvent("status", ctx.getUiStatus());
+        statusChanged(ctx);
         json(res, 200, { deleted: name, ...topicFields(name, topic) });
       } catch (err) {
         json(res, 500, { error: (err as Error).message });
@@ -4661,7 +4678,7 @@ export function handleWebRequest(
       try {
         await withSpawnHoldReply(async message => { held = true; json(res, 202, { held: true, message, instance: name }); },
           () => ctx.restartSingleInstance(name, { explicit: true }));
-        ctx.emitSseEvent("status", ctx.getUiStatus());
+        statusChanged(ctx);
         if (!held) json(res, 200, { restarted: name });
       } catch (err) {
         const status = (err as Error).message.includes("not found") ? 404 : 500;
@@ -4697,7 +4714,7 @@ export function handleWebRequest(
         if (error) {
           json(res, 400, { error });
         } else {
-          ctx.emitSseEvent("status", ctx.getUiStatus());
+          statusChanged(ctx);
           json(res, 200, result);
         }
       } catch (err) {

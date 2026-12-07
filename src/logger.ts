@@ -7,7 +7,7 @@ import { getAgendHome } from "./paths.js";
 
 const DATA_DIR = getAgendHome();
 const LOG_FILE = join(DATA_DIR, "daemon.log");
-const MAX_LOG_SIZE = 10 * 1024 * 1024; // 10 MB
+export const MAX_LOG_SIZE = 10 * 1024 * 1024; // 10 MB
 const ROTATE_MAX_FILES = 3;
 
 /**

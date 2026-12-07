@@ -337,7 +337,8 @@ describe("live: the stream, the poll and a file for a guest scoped to `a`", () =
     const reacted = fm.webChatHistory.addReaction("a", "web-alice", "👍");
     expect(reacted?.added).toBe(true);
     const g = JSON.parse((await get("/ui/poll", cookieOf(session("guest", ALICE)))).body);
-    expect(Object.keys(g).sort()).toEqual(["cursor", "deliveries", "messages", "needs", "now", "prompts", "reactions", "reply_buttons", "status"]);
+    // S-354: and the tick cursor its next poll hands back (`ticks`), as everyone's.
+    expect(Object.keys(g).sort()).toEqual(["cursor", "deliveries", "messages", "needs", "now", "prompts", "reactions", "reply_buttons", "status", "tickCursor"]);
     expect(g.reactions).toEqual([{ instance: "a", boot: reacted!.message.boot, id: reacted!.message.id, reactions: ["👍"] }]);
     expect([g.prompts, g.needs, g.status.instances.map((i: { name: string }) => i.name)]).toEqual([[], [], ["a"]]);
     // Only what it may see: never the agent's web-only note, never another person's web message or its tick.

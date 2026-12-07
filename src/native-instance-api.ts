@@ -9,6 +9,8 @@ import { windowsCliEnabled } from "./windows-cli.js";
 import { authorizeExplicitInstanceRemoval } from "./instance-removal.js";
 import { isWindowsInstance, isNativePaneInstance } from "./native-instance-registry.js";
 import type { WebApiContext } from "./web-api.js";
+/** S-351: the status changed — one coalesced frame where the fleet offers it (web-api.ts statusChanged; no value import: a cycle). */
+const statusChanged=(ctx:WebApiContext):void=>{if(typeof ctx.markStatusDirty==="function")ctx.markStatusDirty();else ctx.emitSseEvent("status",ctx.getUiStatus());};
 import { settingsRequestExecution } from "./settings-request-capability.js";
 import { NativeInstancePatch, parseNativeInstanceCreate, type NativeInstanceCreateInput } from "./native-instance-input.js";
 import type { SettingsExecution } from "./settings-transaction.js";
@@ -52,7 +54,7 @@ export async function createNativeInstance(req:IncomingMessage,res:ServerRespons
     // A committed settings execution has already checked authority and persisted the identity. Its capability
     // cannot authorize another write, but the completed operation must still return its success receipt.
     if(!execution?.completed && !allowed()){json(res,403,{error:"Authorization expired"});return;}
-    ctx.emitSseEvent("status",ctx.getUiStatus());json(res,201,result);
+    statusChanged(ctx);json(res,201,result);
   } catch(error) {
     // S-35: an approved Settings replay answers only the server's own collector, never a browser. Its execution ends with the
     // failure, so allowed() is false there; answering "Authorization expired" hid the real cause (a relay that did not
@@ -79,7 +81,7 @@ export function handleNativeInstanceRequest(req:IncomingMessage,res:ServerRespon
       const patch=NativeInstancePatch.parse(body);
       const result=await updateNativeWindowsInstance(ctx,name,patch,allowed);
       if(!allowed()){json(res,403,{error:"Authorization expired"});return;}
-      ctx.emitSseEvent("status",ctx.getUiStatus());json(res,200,result);return;
+      statusChanged(ctx);json(res,200,result);return;
     }
     if(method==="DELETE" && !operation){
       z.object({}).strict().parse(body);
@@ -92,7 +94,7 @@ export function handleNativeInstanceRequest(req:IncomingMessage,res:ServerRespon
       else if (isNativePaneInstance(ctx.fleetConfig?.instances[name])) await ctx.removeInstance(name,authorizeExplicitInstanceRemoval("dashboard-confirmed"),execution);
       else await service.remove(name,allowed);
       if(!allowed()){json(res,403,{error:"Authorization expired"});return;}
-      ctx.emitSseEvent("status",ctx.getUiStatus());json(res,200,{deleted:name,...topicFields(name,topic)});return;
+      statusChanged(ctx);json(res,200,{deleted:name,...topicFields(name,topic)});return;
     }
     if(method==="POST" && operation==="messages"){
       if(isNativePaneInstance(ctx.fleetConfig?.instances[name]))throw Error("Use the shared chat endpoint for a persistent Windows pane");
@@ -121,14 +123,14 @@ export function handleNativeInstanceRequest(req:IncomingMessage,res:ServerRespon
       const input=z.object({confirmedNewConversation:z.literal(true),launchId:z.string().uuid(),sessionId:z.string().uuid().nullable()}).strict().parse(body);
       await ctx.startFreshNativePane(name,input.launchId,input.sessionId,allowed);
       if(!allowed()){json(res,403,{error:"Authorization expired"});return;}
-      ctx.emitSseEvent("status",ctx.getUiStatus());json(res,200,{agent:service.get(name)});return;
+      statusChanged(ctx);json(res,200,{agent:service.get(name)});return;
     }
     if(method==="POST" && operation==="recover-pane"){
       if(!isNativePaneInstance(ctx.fleetConfig?.instances[name])||!ctx.recoverNativePane)throw Error(t("native_pane.unavailable"));
       const input=z.object({confirmedStopped:z.literal(true),launchId:z.string().uuid()}).strict().parse(body);
       await ctx.recoverNativePane(name,input.launchId,allowed);
       if(!allowed()){json(res,403,{error:"Authorization expired"});return;}
-      ctx.emitSseEvent("status",ctx.getUiStatus());json(res,200,{agent:service.get(name)});return;
+      statusChanged(ctx);json(res,200,{agent:service.get(name)});return;
     }
     if(method==="POST" && operation==="recover"){
       if(isNativePaneInstance(ctx.fleetConfig?.instances[name]))throw Error("Use the shared Start or Restart control to reconcile the retained pane");

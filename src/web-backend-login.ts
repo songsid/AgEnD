@@ -208,8 +208,11 @@ export class WebBackendLogins {
       isAdmin: () => this.deps.isLocalAdmin(who.handle),
       confirm: () => {},
       busy: backend => { busyFor.backend = backend; },
-      hint: (url, code) => { run.hint = { url, code, linkable: linkableLoginUrl(run.backend, url) }; },
-      terminal: info => { run.terminal = { ...info }; },
+      // S-356 (S-344 F11): what the pages show of a running sign-in (its link and code, its terminal, its lines) is pushed as it
+      // arrives, so a page on the stream needs no poll of its own. Before publication, begin's own `changed` covers it; after
+      // the end, `ended` and `recovered` do.
+      hint: (url, code) => { run.hint = { url, code, linkable: linkableLoginUrl(run.backend, url) }; if (this.run === run) this.changed(); },
+      terminal: info => { run.terminal = { ...info }; if (this.run === run) this.changed(); },
       ended: result => {
         run.phase = "ended"; run.ok = result.ok; run.endedAt = this.now(); run.cleanupFailed = !!result.cleanupFailed;
         this.live.delete(run);
@@ -228,7 +231,7 @@ export class WebBackendLogins {
     // still coming up ends its own attempt (cancelFor) — never one that replaced it.
     this.live.add(run);
     this.startWatch();
-    const message = await this.deps.start(asked.backend, this.chatFor(who, run.sink, run.lines), {
+    const message = await this.deps.start(asked.backend, this.chatFor(who, run.sink, run.lines, () => { if (this.run === run && run.phase === "running") this.changed(); }), {
       skipAuthCheck: true, tokenPresent: asked.tokenPresent, ...(tunnel ? { tunnel: true } : {}),
       ...(asked.profile !== undefined ? { profile: asked.profile } : {}),
     });
@@ -292,11 +295,11 @@ export class WebBackendLogins {
   private loginEnded(): void { try { this.deps.loginEnded?.(); } catch { /* a cache of what is known about accounts never stops a sign-in */ } }
   private changed(phase?: "running" | "ended"): void { try { this.deps.changed?.(phase); } catch { /* the pages read it on their own next time */ } }
 
-  private chatFor(who: WebLoginRequester, sink: WebLoginSink, lines: string[]): LoginChat {
+  private chatFor(who: WebLoginRequester, sink: WebLoginSink, lines: string[], onLine?: () => void): LoginChat {
     // The status lines chat would post (done, recovery, a download notice) — this sign-in's own, shown to its session.
     const adapter = {
       type: "web", id: "web",
-      sendText: async (_chatId: string, text: string) => { pushLine(lines, text); return { chatId: "web", messageId: randomBytes(6).toString("hex") }; },
+      sendText: async (_chatId: string, text: string) => { pushLine(lines, text); onLine?.(); return { chatId: "web", messageId: randomBytes(6).toString("hex") }; },
     } as unknown as ChannelAdapter;
     return { adapter, adapterId: "web", chatId: "web", userId: `web:${who.handle}`, web: sink };
   }
