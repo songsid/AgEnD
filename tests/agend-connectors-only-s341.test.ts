@@ -25,6 +25,7 @@ import { newQuickstartFleet } from "../src/quickstart.js";
 import { platformGeneralPlan } from "../src/platform-general.js";
 import { buildFleetConfig, type WizardAnswers } from "../src/setup-wizard.js";
 import type { FleetConfig } from "../src/types.js";
+import { TmuxManager } from "../src/tmux-manager.js";
 
 vi.mock("../src/logger.js", async original => {
   const silent: Record<string, unknown> = new Proxy({}, { get: (_t, key) => (key === "child" ? () => silent : key === "level" ? "silent" : () => {}) });
@@ -270,6 +271,61 @@ describe("the daemon: checked at each launch, recorded for Settings, never a fai
     on.d.classicRestriction = { policyRevision: 1 };
     expect(on.d.buildBackendConfig(true).onlyAgendConnectors).toBeUndefined();
   });
+});
+
+describe("the launch waits for the check, and a pause or stop meanwhile cancels it (Fable F1)", () => {
+  // The harness of claude-credential-spec-cleanup-4087: a real Daemon, a stub tmux and backend, no window ever made.
+  async function launching() {
+    const { Daemon } = await import("../src/daemon.js");
+    const instanceDir = join(root, "instance");
+    mkdirSync(instanceDir, { recursive: true });
+    const logger: any = { debug() {}, info() {}, warn() {}, error() {}, child() { return logger; } };
+    const d: any = new Daemon("worker", {
+      working_directory: root, backend: "codex", only_agend_connectors: true,
+      restart_policy: { max_retries: 5, backoff: "linear", reset_after: 0, health_check_interval_ms: 1_000 },
+      context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 },
+      hang_detector: { enabled: false, timeout_minutes: 10, idle_debounce_ms: 10 }, log_level: "silent",
+    } as any, instanceDir, false, { binaryName: "codex", getReadyPattern: () => /›/ } as any, undefined, logger);
+    d.checkMcpServerAlive = () => {};
+    d.setProcessStatus("running");
+    vi.spyOn(TmuxManager, "sessionExists").mockResolvedValue(true);
+    vi.spyOn(TmuxManager, "getServerPid").mockResolvedValue(4242);
+    vi.spyOn(TmuxManager, "ensureSession").mockResolvedValue(undefined);
+    const windows: string[] = [];
+    d.tmux = {
+      getWindowId: () => "@1",
+      respawnWindow: vi.fn(async () => { windows.push("respawnWindow"); }),
+      createWindow: vi.fn(async () => { windows.push("createWindow"); return "@2"; }),
+      setRemainOnExit: vi.fn(async () => {}), pipeOutput: vi.fn(async () => {}),
+    };
+    d.bindInstanceStateOutputListener = () => { throw new Error("stop after spawn"); };
+    let release!: () => void, entered!: () => void;
+    const checked = new Promise<void>(r => { entered = r; });
+    d.backend = {
+      binaryName: "codex", buildCommand: vi.fn(() => "codex"), getReadyPattern: () => /›/, writeConfig: vi.fn(),
+      checkOnlyAgendConnectors: vi.fn(async () => { entered(); await new Promise<void>(r => { release = r; }); return connectorsOnlyStatus("codex", "active"); }),
+    };
+    return { d, windows, checked, release: () => release(), instanceDir };
+  }
+  for (const wake of [true, false]) {
+    it(`${wake ? "a wake" : "a crash respawn"}: stopped during the check, no window is made; undisturbed, it launches`, async () => {
+      const stopped = await launching();
+      const run = stopped.d.trySpawnInsideGate(wake);
+      await stopped.checked;
+      stopped.d.launchFenceEpoch++;
+      stopped.release();
+      await expect(run).rejects.toThrow(/Launch cancelled: the instance was stopped or paused/);
+      expect(stopped.windows).toEqual([]);
+
+      rmSync(stopped.instanceDir, { recursive: true, force: true });
+      const plain = await launching();
+      const ok = plain.d.trySpawnInsideGate(wake);
+      await plain.checked;
+      plain.release();
+      await expect(ok).rejects.toThrow(/stop after spawn/);
+      expect(plain.windows).toEqual([wake ? "respawnWindow" : "createWindow"]);
+    });
+  }
 });
 
 describe("C23: on for agents created from now on, off for existing ones", () => {

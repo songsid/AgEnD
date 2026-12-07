@@ -15597,6 +15597,10 @@ export class Daemon extends EventEmitter {
     // Resolve working directory (e.g. symlink for hidden paths)
     const resolvedCwd = this.backend!.resolveWorkingDirectory?.(this.config.working_directory, this.name) ?? this.config.working_directory;
     await this.checkOnlyAgendConnectors(backendConfig, resolvedCwd);
+    // The check can wait on the CLI (Codex lists twice): a pause or stop meanwhile cancels this launch, as after prepareLaunch.
+    admit();
+    this.assertSessionOomAdmission();
+    if (launchFence !== this.launchFenceEpoch) throw new Error("Launch cancelled: the instance was stopped or paused while the launch was being prepared");
 
     // Generate a fresh per-instance agent token each spawn. agent-cli reads
     // this file from <instanceDir>/agent.token (mode 0o600) and sends its
