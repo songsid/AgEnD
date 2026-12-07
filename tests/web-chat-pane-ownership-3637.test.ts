@@ -58,6 +58,36 @@ describe("visible chats are distinct from page focus", () => {
     expect(toast).toHaveBeenCalledTimes(1);
     off(); a.close(); b.close();
   });
+  it("#4936 review: prompts that arrive between the chat's first draw and its subscription are drawn (no other redraw needed)", async () => {
+    const { render } = await import("/assets/preact.module.js");
+    await p.unmount();
+    // Drawn now; its effects (the dock's subscription, store.show) run on the next macrotask — a catch-up's prompts can land first.
+    render(panel("alpha"), p.root);
+    expect(p.root.querySelector(".dock")).not.toBeNull();
+    chat.store.applyPrompts([{ instance: "alpha", nonce: "gap-1", text: "Allow in the gap?", actions: [{ id: "yes", label: "Yes" }] }]);
+    await settle(4);
+    expect(p.root.querySelectorAll(".prompt").map((c: any) => c.querySelector(".txt")?.textContent)).toEqual(["Allow in the gap?"]);
+    delete chat.store.state.prompts["gap-1"];
+  });
+  it("#4936 review: a prompt for a chat not yet counted as shown still redraws that chat (and toasts), and a repeat that changes nothing stays quiet", async () => {
+    // A chat is drawn before store.show runs (an effect, after the first render): a prompt in that moment must draw it.
+    const toast = vi.fn(), changed = vi.fn();
+    const st = (await import("/ui/js/chat-store.js") as any).createChatStore({ fetch: fetchFake, t: (key: string) => key, toast, announce: vi.fn(), setTimeout: () => 0 });
+    const off = st.subscribe(changed);
+    st.onPrompt({ nonce: "early", instance: "alpha", text: "Permission", actions: [] });
+    expect(changed).toHaveBeenCalledWith("alpha", "state");
+    expect(st.promptsFor("alpha").map((q: { nonce: string }) => q.nonce)).toEqual(["early"]);
+    expect(toast).toHaveBeenCalledTimes(1);
+    // Its text changed while still open: drawn again. Once resolved, a late repeat changes nothing and draws nothing.
+    changed.mockClear();
+    st.onPrompt({ nonce: "early", instance: "alpha", text: "Permission (again)", actions: [] });
+    expect(changed).toHaveBeenCalledWith("alpha", "state");
+    expect(toast).toHaveBeenCalledTimes(1);
+    st.resolvePrompt({ nonce: "early", outcome: "answered elsewhere" }); changed.mockClear();
+    st.onPrompt({ nonce: "early", instance: "alpha", text: "Permission", actions: [] });
+    expect(changed).not.toHaveBeenCalled();
+    off();
+  });
   it("an old aborted read cannot clear the newer gap recovery's read marker or publish its body", async () => {
     const answer: Array<(value: unknown) => void> = [];
     const fetch = vi.fn(() => new Promise(resolve => answer.push(resolve)));

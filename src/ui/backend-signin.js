@@ -390,12 +390,17 @@ export function SignInDialog({ backend, profile, resume = false, onClose }) {
     dismiss();
   };
   const live = step.kind === "login" && login && login.phase === "running";
-  // While a running sign-in is on screen, read it every 2 s too (a page without the stream still sees it move).
+  // While a running sign-in is on screen and the stream is down, read it every 2 s (a page without the stream still sees it
+  // move), skipped while the tab is hidden. S-356 (S-344 F11): on the stream, each change is pushed (`backend_login`,
+  // installSignIn): no poll, and one read when the stream comes back for what it missed.
+  const { connection } = useStore(appStore, (a) => ({ connection: a.connection }));
+  const pushed = connection === "live";
   useEffect(() => {
     if (!live) return undefined;
-    const h = setInterval(() => { void refreshSignIn(); }, 2000);
+    if (pushed) { void refreshSignIn(); return undefined; }
+    const h = setInterval(() => { if (!(typeof document !== "undefined" && document.hidden === true)) void refreshSignIn(); }, 2000);
     return () => clearInterval(h);
-  }, [live]);
+  }, [live, pushed]);
   const start = async (tunnel) => {
     setBusy(true); setStep({ kind: "starting" });
     const r = await post("/ui/backend-login/start", { confirm: step.confirm.id, ...(tunnel ? { tunnel: true } : {}) });

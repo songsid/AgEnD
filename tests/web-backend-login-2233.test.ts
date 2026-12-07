@@ -334,6 +334,24 @@ describe("#2233 a terminal sign-in (claude-code) from the dashboard", () => {
     expect(f.lock.isHeld).toBe(false);
   });
 
+  it("S-356: while it runs, its link and code, its terminal and each line it posts tell the pages to read again (no poll needed on the stream)", async () => {
+    const f = await fixture(), a = f.session();
+    const deps = (f.logins as any).deps, realStart = deps.start;
+    let chat: any = null;
+    deps.start = (backend: string, c: any, opts: any) => { chat = c; return realStart(backend, c, opts); };
+    await f.start(a, (await f.check(a, "claude-code")).body.confirm.id);
+    expect(f.changes.n).toBe(1);
+    const run = (f.logins as any).run;
+    run.sink.hint("https://example.invalid/device", "WXYZ-1234");
+    expect(f.changes.n, "the link and code").toBe(2);
+    run.sink.terminal({ ...run.terminal });
+    expect(f.changes.n, "the terminal").toBe(3);
+    await chat.adapter.sendText("web", "Still waiting for the browser.");
+    expect(f.changes.n, "a line").toBe(4);
+    const v = (await f.view(a)).body.login;
+    expect(v.lines).toContain("Still waiting for the browser.");
+    expect(v.hint).toMatchObject({ url: "https://example.invalid/device", code: "WXYZ-1234" });
+  });
   it("success: the outcome and the recovery lines reach the starter's view; the code is gone", async () => {
     const f = await fixture(), a = f.session();
     await f.start(a, (await f.check(a, "claude-code")).body.confirm.id);

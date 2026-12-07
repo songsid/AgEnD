@@ -190,9 +190,10 @@ describe("the app's modules", () => {
     intercept = (method) => (method === "GET" ? Promise.resolve(reply(503, {})) : undefined);
     expect([await m.migratePrefs(), ls("agend_prefs_synced")]).toEqual([false, null]);
   });
-  it("P2-3: a revision whose read failed is read again at a later frame (at most every 5 s), then taken", async () => {
+  it("P2-3: a revision whose read failed is read again 5 s later, with no later frame needed (a quiet fleet), then taken", async () => {
     let clock = 1000;
     const spy = vi.spyOn(performance, "now").mockImplementation(() => clock);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const m = await boot({ storage: { agend_prefs_synced: "1" }, host: { theme: "light" }, rev: 1 });
       const store = await import("/assets/app-store.js");
@@ -201,11 +202,38 @@ describe("the app's modules", () => {
       intercept = (method) => (method === "GET" ? Promise.resolve(reply(503, {})) : undefined);
       store.applyStatus({ instances: [], prefs_rev: 2 }); await ticks();
       intercept = null;
-      clock += 1000; store.applyStatus({ instances: [], prefs_rev: 2 }); await ticks();   // too soon: not again yet
-      const early = [requests.filter((r) => r.method === "GET").length, ls("agend_theme")];
-      clock += 5000; store.applyStatus({ instances: [], prefs_rev: 2 }); await ticks();
-      expect([early, requests.filter((r) => r.method === "GET").length, ls("agend_theme")]).toEqual([[1, "light"], 2, "dark"]);
-    } finally { spy.mockRestore(); }
+      const gets = () => requests.filter((r) => r.method === "GET").length;
+      // #4936 review: no frame after the failure (the same status again notifies nobody) — the retry is its own timer.
+      clock += 1000; store.applyStatus({ instances: [], prefs_rev: 2 }); vi.advanceTimersByTime(1000); await ticks();
+      const early = [gets(), ls("agend_theme")];                                               // too soon: not again yet
+      clock += 3999; vi.advanceTimersByTime(3999); await ticks();
+      const justBefore = gets();
+      clock += 1; vi.advanceTimersByTime(1); await ticks();
+      expect([early, justBefore, gets(), ls("agend_theme")]).toEqual([[1, "light"], 1, 2, "dark"]);
+      // Taken: no timer is left to read it again.
+      clock += 60_000; vi.advanceTimersByTime(60_000); await ticks();
+      expect(gets()).toBe(2);
+    } finally { vi.useRealTimers(); spy.mockRestore(); }
+  });
+  it("P2-3: a frame with a newer revision inside the 5 s still waits for the retry, and the retry reads the newest", async () => {
+    let clock = 1000;
+    const spy = vi.spyOn(performance, "now").mockImplementation(() => clock);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const m = await boot({ storage: { agend_prefs_synced: "1" }, host: { theme: "light" }, rev: 1 });
+      const store = await import("/assets/app-store.js");
+      m.bootPrefs();
+      hostValues = { theme: "dark" }; hostRev = 2;
+      intercept = (method) => (method === "GET" ? Promise.resolve(reply(503, {})) : undefined);
+      store.applyStatus({ instances: [], prefs_rev: 2 }); await ticks();
+      intercept = null;
+      hostValues = { theme: "light" }; hostRev = 3;
+      clock += 2000; store.applyStatus({ instances: [], prefs_rev: 3 }); vi.advanceTimersByTime(2000); await ticks();
+      const gets = () => requests.filter((r) => r.method === "GET").length;
+      const early = gets();
+      clock += 3000; vi.advanceTimersByTime(3000); await ticks();
+      expect([early, gets()]).toEqual([1, 2]);
+    } finally { vi.useRealTimers(); spy.mockRestore(); }
   });
   it("a revision announced while a read is out is read right after it — and a newer one soon after a success is not held back", async () => {
     let clock = 1000;

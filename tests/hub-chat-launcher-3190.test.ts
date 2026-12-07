@@ -220,7 +220,7 @@ describe("M-3190: the launcher's catalog read", () => {
       await until(() => pg.root.querySelector('[data-launch="none-shared"]'));
       expect(pg.root.querySelector('[data-launch="none-shared"]')).toBeTruthy();
       askable.push({ exposure: { id: "team-agent", displayName: "Later member agent" }, grant: { id: "team-grant" } });
-      await vi.advanceTimersByTimeAsync(hubPanel.ROOMS_MS);
+      await vi.advanceTimersByTimeAsync(hubPanel.roomsPollMs());   // S-356: 5 min with the rooms stream, 30 s without
       await settle(30);
       expect(rows(pg).map(([name]) => name)).toContain("Later member agent");
     } finally { restore(); vi.useRealTimers(); }
@@ -250,7 +250,7 @@ describe("M-3190: the launcher's catalog read", () => {
       expect(Boolean(refusal())).toBe(initial);
       expect(Boolean(hint())).toBe(!initial);
       denied = !initial;
-      await vi.advanceTimersByTimeAsync(hubPanel.ROOMS_MS);
+      await vi.advanceTimersByTimeAsync(hubPanel.roomsPollMs());   // S-356: 5 min with the rooms stream, 30 s without
       await settle(30);
       expect(Boolean(refusal())).toBe(denied);
       expect(Boolean(hint())).toBe(!denied);
