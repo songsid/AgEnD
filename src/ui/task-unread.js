@@ -17,7 +17,8 @@ export const unreadState = () => appStore.get().taskUnread || { loaded: false, e
 /**
  * An older server's `finished` (#4626; gone with M-4220): a tab kept open across Go back still asks a release that sends it. It counted
  * once on its card and had no comment, so it comes off the card's number and reasons, and a card with nothing else leaves the answer — the
- * strip, the dots and the sidebar's number then agree, and nothing is drawn for a reason this page has no words for.
+ * strip, the dots and the sidebar's number then agree, and nothing is drawn for a reason this page has no words for. A card that keeps
+ * other reasons is `bare`: its who and when may be the finish's, so the strip says only what is new (Answered), with no name and no time.
  */
 function withoutFinished(cards) {
   const out = {};
@@ -28,7 +29,8 @@ function withoutFinished(cards) {
     const rest = reasons.filter((r) => r !== "finished");
     const n = (Number.isSafeInteger(u.n) ? u.n : 1) - 1;
     if (!rest.length || n <= 0) { dropped++; continue; }
-    out[code] = { ...u, n, reasons: rest };
+    // Its `by` and `at` were the newest of all: the finish's, maybe. Nobody is named and no time is said for it (`bare`); `at` still sorts.
+    out[code] = { ...u, n, reasons: rest, by: "", bare: true };
   }
   return { cards: out, dropped };
 }

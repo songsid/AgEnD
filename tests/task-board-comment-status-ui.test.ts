@@ -335,7 +335,8 @@ describe("3. unread", () => {
   it("M-4220: an older server's `finished` (a tab kept across Go back) is left out, so the strip, the dots and the count agree", async () => {
     unread = { enabled: true, total: 3, cards: {
       "M-4": { n: 1, reasons: ["finished"], entries: [], at: ago(MIN), by: "qa" },                       // finished only: gone
-      "M-1": { n: 3, reasons: ["answer", "mention", "finished"], entries: [12, 13], at: ago(MIN), by: "alpha" },   // mixed: the rest stays
+      // mixed: alpha answered, then qa finished it — the row's newest (who, when) is the finish's
+      "M-1": { n: 3, reasons: ["answer", "mention", "finished"], entries: [12, 13], at: ago(MIN), by: "qa" },
       "M-77": { n: 1, reasons: ["review"], entries: [], at: ago(MIN), by: "alpha" },
     } };
     await open({ agend_tasks_project: "1" }, { card: false });
@@ -344,10 +345,12 @@ describe("3. unread", () => {
     const kept = app.appStore.get().taskUnread;
     expect(kept.total).toBe(2);
     expect(Object.keys(kept.cards).sort()).toEqual(["M-1", "M-77"]);
-    expect(kept.cards["M-1"]).toMatchObject({ n: 2, reasons: ["answer", "mention"], entries: [12, 13] });
+    expect(kept.cards["M-1"]).toMatchObject({ n: 2, reasons: ["answer", "mention"], entries: [12, 13], by: "" });
     expect(text(q(".tb-unread-strip"))).toContain("2 task cards with new replies");
     expect(qa(".tb-unread-strip [data-unread='M-4']")).toHaveLength(0);
-    expect(text(q(".tb-unread-strip [data-unread='M-1']"))).toContain("alpha answered you");
+    // The finisher is not said to have answered, and the finish's time is not shown: only what is new.
+    expect(text(q(".tb-unread-strip [data-unread='M-1'] .tb-unread-meta"))).toBe("Answered · +1 more");
+    expect(text(q(".tb-unread-strip [data-unread='M-77'] .tb-unread-meta"))).toBe("Waiting for your confirmation · 1 minute ago");
     expect(text(q(`[data-tile="M-1"] .tb-unread`))).toBe("2");
     expect(text(doc().body)).not.toContain("taskunread.");
     // The next answer from this release carries none: nothing to leave out.
