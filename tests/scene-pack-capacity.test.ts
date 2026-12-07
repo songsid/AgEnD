@@ -5,6 +5,27 @@ import { expect, it, vi } from "vitest";
 
 const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO9ZeLkAAAAASUVORK5CYII=";
 
+it.each([16, 160, 257])("sizes the batch wire envelope for %i configured Office packs", async packs => {
+  vi.stubEnv("AGEND_OFFICE_SKIN_PACK_LIMIT", String(packs));
+  vi.resetModules();
+  try {
+    const { PACK_BATCH_LIMITS, PACK_BATCH_WIRE_BYTES } = await import("../src/web-office-pack-read.js");
+    const { SKIN_LIMITS } = await import("../src/web-office-skins.js");
+    const { ASSET_PART_BYTES } = await import("../src/web-asset-parts.js");
+    const { OfficePackUploads } = await import("../src/web-office-pack-tools.js");
+    expect(PACK_BATCH_LIMITS).toEqual({ packs, bytes: 100 * 1024 * 1024 });
+    expect(PACK_BATCH_WIRE_BYTES).toBe(Math.ceil(PACK_BATCH_LIMITS.bytes * 4 / 3) +
+      packs * (SKIN_LIMITS.manifestBytes + 64 * 1024));
+    const uploads = new OfficePackUploads();
+    const data_b64 = Buffer.alloc(ASSET_PART_BYTES).toString("base64");
+    const first = (bytes: number) => uploads.accept("fixture", "office_pack_check", {
+      data_b64, part: { index: 0, count: Math.ceil(bytes / ASSET_PART_BYTES), bytes, sha256: "0".repeat(64) },
+    });
+    expect(first(PACK_BATCH_WIRE_BYTES)).toMatchObject({ done: false, answer: { upload: expect.any(String) } });
+    expect(first(PACK_BATCH_WIRE_BYTES + 1)).toMatchObject({ done: false, answer: { error: "pack_part" } });
+  } finally { vi.unstubAllEnvs(); }
+});
+
 it.each([160, 257])("keeps and resolves %i packs in either asset mode with the site configured for that count", async count => {
   vi.stubEnv("AGEND_OFFICE_SKIN_PACK_LIMIT", String(count));
   vi.stubEnv("AGEND_SCENE_LIBRARY_PACK_LIMIT", String(count));
