@@ -14,6 +14,7 @@ import type { HubLinkContext } from "./server.js";
 import { readExposure } from "./catalog.js";
 import { keepCoalescedList, restoreStoppedList, stoppedImage, type StoppedImage } from "./sharing-retention.js";
 import { HubGroupAuthorizationError } from "./group-policy/authorization.js";
+import { HubGroupEnrollmentRefusal } from "./group-policy/resources.js";
 
 export const HUB_SHARING_REQUESTS_MIGRATION = Object.freeze({ component: "s3-sharing-requests", version: 1, up(db: Database.Database) {
   db.exec(`CREATE TABLE hub_sharing_requests(id TEXT PRIMARY KEY,fleet_id TEXT NOT NULL,owner TEXT NOT NULL,generation INTEGER NOT NULL,
@@ -65,7 +66,8 @@ export class HubSharingRequests {
       // Prepare only: no invented publication or resource registration is committed by this admission check.
       const permit = await groups.prepareEnrollment({ kind: "exposure", id: requestId, revision: 1, owner }, { requestId, current });
       return { assertCurrent: () => { if (this.core.deps.groups !== groups || !current()) throw new HubProtocolError("revoked"); permit.assertCurrent(); } };
-    } catch (error) { throw new HubProtocolError(error instanceof HubGroupAuthorizationError && error.reason === "denied" ? "denied" : "unavailable"); }
+    } catch (error) { throw new HubProtocolError(error instanceof HubGroupAuthorizationError && error.reason === "denied"
+      || error instanceof HubGroupEnrollmentRefusal && error.outcome === "denied" ? "denied" : "unavailable"); }
   }
   async request(ctx: HubRequestContext, value: unknown) {
     const input = validated(inputSchema, value), browser = await this.catalogs.owner(ctx), owner = personKeyString(browser.person);

@@ -717,8 +717,8 @@ Status: unread, on the comment status. A person can leave the Tasks page and not
 - `reply`: a comment under one of P's comments (`parent_id`);
 - `mention`: a comment whose words `@`-name P (the board's `@` rules: not in code, not part of an address);
 - `answer`: the first comment by an instance after a comment of P's that woke it (`wakes`, above) — the answer P was waiting for, which an agent writes without `reply_to`;
-- `review` / `blocked`: the card now waits for P to confirm or answer (`waitsForPerson`) and someone else put it there since P last opened it;
-- `finished` (the weakest): a main task that finished by itself — its last move is the board's own (`auto`) to `done`, by someone other than P, and nothing had to confirm it — since P last opened it (the card's `seen_event` mark). It was the one thing that happened to P's card that nothing told them. No new data: it reads the card's last `moved` event.
+- `review` / `blocked`: the card now waits for P to confirm or answer (`waitsForPerson`) and someone else put it there since P last opened it.
+A main task that finished by itself is not news (M-4220, user 12-07): #4626 added a reason for it, `finished`, and a card that finished overnight kept the strip up for hours until it was opened. The board shows it as done; it asks nothing of P. A tab kept open across Go back still asks the older release, which sends `finished`: the page (`task-unread.js`) takes it off the card's number and reasons as it reads the answer, and leaves out a card that has nothing else, so the strip, the dots and the sidebar's number agree. A card that keeps other reasons may carry the finish's who and when as its newest, so the strip says only what is new for it ("Answered"), with no name and no time.
 Only a comment of the last 30 days (`UNREAD_WINDOW_DAYS`) on a card that is not cancelled can be news. The window is in the query itself: the first comment inside it is found by `idx_task_entries_at` (an additive index on `task_entries(at)`), and the range of comment numbers the query reads starts there, so a card nobody opens does not keep every unread query (one per open page per `tasks` ping) walking its history since the person's floor; a finished card still counts (an agent often answers as it finishes). Everything else on a card — the progress log, history, other comments — is not unread. (Whether the card is one P commented on or owns would widen this to "all activity on my cards"; that is left open, below.)
 
 **Data** (additive): `task_card_reads(person, task_id, seen_entry, seen_event, at)` — one mark per person and card, moving only forward; `task_reads_floor(person, entry_floor, event_floor, at)` — written the first time a person is asked, so an old history is never unread (`person` is `key:<the dashboard key>` or `name:<name>`, as above); and the index `idx_task_entries_at`. Nothing else is stored: what is unread is worked out from the comments, `wakes` and the history against the mark. Pruning a card drops its marks. A release without it ignores both tables.
@@ -733,7 +733,7 @@ Only a comment of the last 30 days (`UNREAD_WINDOW_DAYS`) on a card that is not 
 
 ## The person is told
 
-Status: a main task that waits for the person's confirmation is said to them. S-308 (user, 12/5): one that finished by itself is no longer posted in General or kept as a Notice; the Tasks page's unread `finished` (below) keeps it. Before, the person learned of it only by opening the card: the Notices page holds fleet / agent / update / schedule / summary notices, Needs you lists a card only for the person who handed it out and only where the fleet turned `needs_you.task_board` on (off by default), and the board's own notice went to the agents.
+Status: a main task that waits for the person's confirmation is said to them. S-308 (user, 12/5): one that finished by itself is no longer posted in General or kept as a Notice, and (M-4220, user 12-07) no longer unread on the Tasks page either: the board shows it as done. Before, the person learned of it only by opening the card: the Notices page holds fleet / agent / update / schedule / summary notices, Needs you lists a card only for the person who handed it out and only where the fleet turned `needs_you.task_board` on (off by default), and the board's own notice went to the agents.
 
 **What the board records** (`TaskBoard.settlePersonNews`, `BoardChange.news`, read once the write ends so it says what stands): a **main** task that
 - went to `done` by the board — its last sub task was done and nobody had to confirm it (`kind: "done"`); or
@@ -744,7 +744,7 @@ Not a sub task; not a main task an instance moved to `done` by hand (a main task
 
 **The switch** (`defaults.task_board.person_news`, `boardPersonNewsOn`; Settings › Advanced › "Tell me when a main task is ready for my confirmation"): on by default, so a fleet gets this news after an upgrade; only an explicit `false` turns it off, and then nothing above is sent — no Notice, no line in General. Read at each write (no restart). It changes no card and not the Tasks page's unread (below); a release without it ignores the key.
 
-**Unread** (above) says it on the Tasks page too: a card whose last move is the board's `done` since the person last opened it has the weakest reason, `finished`.
+**Unread** (above) says a card that waits for the person on the Tasks page too (`review`); a main task the board finished is not unread (M-4220).
 
 **Data**: none of the board's. The Notices file (`web-notices.json`) gains the kind `task` and an optional `card` on a notice (a card number, validated: `M-12`, `S-3`); see docs/downgrade-compatibility.md.
 
