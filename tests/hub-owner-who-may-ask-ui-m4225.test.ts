@@ -23,7 +23,7 @@ beforeAll(async () => {
 });
 afterEach(async () => { for (const pg of mounted.splice(0)) { await pg.unmount(); pg.restore(); } client.setHubClient(null); panel.resetHubSession(); i18n.setLang("en", { store: false }); });
 
-const grant = (over: Record<string, unknown> = {}) => ({ id: GID, revision: 3, subjectName: "Reader", subjectLogin: "reader", subject: { kind: "person" }, expiresAt: Date.now() + 2 * DAY, ...over });
+const grant = (over: Record<string, unknown> = {}) => ({ id: GID, revision: 3, subjectName: "Reader", subjectLogin: "reader", subject: { kind: "person" }, exposureRevision: 7, expiresAt: Date.now() + 2 * DAY, ...over });
 const agent = (over: Record<string, unknown> = {}) => ({ id: ID, displayName: "Worker", revision: 7, state: "published", grants: [grant()], ...over });
 function api({ mine = [agent()], features = ["owner-who-may-ask-v1", "sharing-pause-v1"] } = {}) {
   const calls: { path: string; method: string; body: any; csrf: any }[] = [];
@@ -38,7 +38,7 @@ function api({ mine = [agent()], features = ["owner-who-may-ask-v1", "sharing-pa
     else if (path === "/hub/v1/rooms") json = { rooms: [] };
     else if (path === "/hub/v1/pairings") json = { pairings: [] };
     else if (path.endsWith("/activity")) json = { activity: [{ askerName: "Reader", askedAt: Date.now() - 60_000, stage: "answered" }] };
-    else if (path.endsWith("/rooms")) json = { rooms: [] };
+    else if (path.endsWith("/rooms")) json = { rooms: [{ id: "dddddddd-1111-4222-8333-444444444444", name: "Weekly sync", people: 4 }] };
     else if (path === "/hub/v1/grants" || path.endsWith("/extend")) json = { grant: grant() };
     else if (method === "DELETE" || path.endsWith("/sharing")) json = { ok: true };
     return { ok: true, status: 200, json: async () => json, headers: { get: () => null } };
@@ -130,6 +130,37 @@ describe("the owner's shared agents on the Hub (M-4225)", () => {
     expect(pg.root.querySelector("[data-hub-who-may-ask]")).toBeNull();
     expect(pg.root.querySelector("[data-hub-sharing-pause]")).toBeNull();
     expect(writes(calls)).toEqual([]);
+  });
+  it("counts and lists only grants for the agent's current revision (Prism #4922)", async () => {
+    const old = "eeeeeeee-1111-4222-8333-444444444444";
+    api({ mine: [agent({ grants: [grant(), grant({ id: old, subjectName: "Former", subjectLogin: "former", exposureRevision: 6 })] })] });
+    const pg = await mount("/ui/hub/exposures");
+    await until(() => pg.root.querySelector("[data-hub-shared-agents] a"));
+    expect(pg.root.querySelector("[data-hub-shared-agents] a")!.textContent).toContain("1 may ask");
+  });
+  it("the agent page lists only the current revision's grants (Prism #4922)", async () => {
+    api({ mine: [agent({ grants: [grant(), grant({ id: "eeeeeeee-1111-4222-8333-444444444444", subjectName: "Former", subjectLogin: "former", exposureRevision: 6 })] })] });
+    const pg = await mount(`/ui/hub/exposures?agent=${ID}`);
+    await until(() => pg.root.querySelector("[data-hub-who-may-ask] .hub-row"));
+    expect([...pg.root.querySelectorAll("[data-hub-who-may-ask] .hub-row strong")].map((n: any) => n.textContent)).toEqual(["Reader"]);
+  });
+  it("lists the agent's rooms with no Leave this room (the page's owner actions don't include it)", async () => {
+    api({ features: ["owner-who-may-ask-v1", "sharing-pause-v1", "rooms-v1"] });
+    const pg = await mount(`/ui/hub/exposures?agent=${ID}`);
+    await until(() => pg.root.querySelector(".hub-agent-rooms li"));
+    expect(pg.root.querySelector(".hub-agent-rooms")!.textContent).toContain("Weekly sync");
+    expect(pg.root.querySelector(".hub-agent-rooms button")).toBeNull();
+    expect(pg.root.textContent).not.toContain("Leave this room");
+  });
+  it("the way back is worded in the language the page is drawn in, not the one the module loaded in", async () => {
+    api();
+    const pg = await mount(`/ui/hub/exposures?agent=${ID}`);
+    await until(() => pg.root.querySelector("[data-hub-owner-agent] .hub-crumb"));
+    expect(pg.root.querySelector(".hub-crumb")!.textContent.trim()).toBe("Shared agents");
+    await pg.unmount(); i18n.setLang("zh-TW", { store: false }); api();
+    await pg.mount(h("div", null, h(panel.HubPanel, { route: { tab: "exposures" } }), h(confirm.ConfirmHost, {})));
+    await until(() => pg.root.querySelector("[data-hub-owner-agent] .hub-crumb"));
+    expect(pg.root.querySelector(".hub-crumb")!.textContent.trim()).toBe("分享的 Agent");
   });
   it("speaks Traditional Chinese", async () => {
     api(); i18n.setLang("zh-TW", { store: false });

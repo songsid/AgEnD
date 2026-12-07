@@ -14,6 +14,7 @@ beforeAll(async () => {
   const p = page(); clients = await import("/ui/js/hub-client.js"); panels = await import("/ui/js/panel-hub.js"); words = await import("/assets/app-i18n.js"); p.restore();
 });
 afterEach(async () => { for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); } clients.setHubClient(null); panels.resetHubSession(); words.setLang("en", { store: false }); });
+const reads = (calls: any[]) => calls.filter(c => c.path === "/hub/v1/exposures" && (c.method ?? "GET") === "GET").length;
 const until = async (f: () => unknown) => { for (let i = 0; i < 100 && !f(); i++) await settle(5); };
 async function mount(mark = true, clientMark = true, overrides: Record<string, (body: any) => unknown> = {}, teamMark = false, admin = false) {
   const calls: any[] = [], c = clients.createHubWebClient({ fetchImpl: async (path: string, options: any) => {
@@ -169,8 +170,11 @@ it("M-3975: a pasted list of people is allowed together, each through the existi
   (p.root.querySelector(".hub-paste-add") as any).click(); await settle(10);
   expect(calls.filter(c => c.path === "/hub/v1/grants")).toHaveLength(0);                       // nothing before Allow
   expect([...p.root.querySelectorAll(".hub-grant-many .tag")].map((t: any) => t.textContent.replace("×", "").trim())).toEqual(["Alex Chen", "Dana Lee"]);
+  const before = reads(calls);
   fire(p.root.querySelector(".hub-grant")!, "submit");
   await until(() => calls.filter(c => c.path === "/hub/v1/grants").length === 2);
+  await until(() => reads(calls) > before);
+  expect(reads(calls)).toBeGreaterThan(before);                   // M-4225 (Prism #4922): the page reads its list again
   expect(calls.filter(c => c.path === "/hub/v1/grants").map(c => c.body)).toEqual([
     { exposureId: id, exposureRevision: 3, days: 7, subject: { kind: "person", person }, login: "alex" },
     { exposureId: id, exposureRevision: 3, days: 7, subject: { kind: "person", person: second }, login: "dana" }]);
@@ -186,8 +190,11 @@ it("M-3975: a pasted person whose grant fails stays in the list with the error; 
   const box = p.root.querySelector("textarea.hub-paste-text") as any; box.value = "alex\ndana"; fire(box, "input"); await settle(5);
   (p.root.querySelector(".hub-paste-find") as any).click(); await until(() => p.root.querySelector(".hub-paste-add"));
   (p.root.querySelector(".hub-paste-add") as any).click(); await settle(10);
+  const before = reads(calls);
   fire(p.root.querySelector(".hub-grant")!, "submit");
   await until(() => calls.filter(c => c.path === "/hub/v1/grants").length === 2 && p.root.querySelector(".hub-grant .err"));
+  await until(() => reads(calls) > before);
+  expect(reads(calls)).toBeGreaterThan(before);                   // a partly applied batch shows what is in place now
   expect([...p.root.querySelectorAll(".hub-grant-many .tag")].map((t: any) => t.textContent.replace("×", "").trim())).toEqual(["Dana Lee"]);
   expect(p.root.querySelector(".hub-grant .err")?.textContent).toContain("Not allowed: Dana Lee.");
 });
