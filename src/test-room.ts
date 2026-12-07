@@ -14,6 +14,12 @@
  *   until its page polls: nothing is broadcast, so only the scene of the person who started the turn receives an action.
  * - Finishing or cancelling a long action, and its deadline, start no turn: the agent is told nothing until the person
  *   next talks to it and it calls scene_actions.
+ * - Agent signals (the scene's own switch, off by default): when two agents in the room sent each other a message
+ *   (`traffic`, from fleet-traffic.ts) and when one of them was talked to or answered (`heard` / `answered`, from
+ *   office-talk.ts) go into the session's queue as times only — never a message text, an id or who wrote it. Only for
+ *   the session's members (the agents the page put in the room when it opened the session, each one the person may
+ *   bring into a Test Room: never a hidden agent), checked again at each signal. Nothing here widens what the scene can
+ *   reach: it gets no new request it can make, only these events.
  */
 import { randomBytes } from "node:crypto";
 import { actionJson, checkedState, SceneActionHost, SCENE_ACTION_LIMITS, stateEnvelopeText, type Activity, type AuditEntry, type DeclaredAction, type Refusal, type SceneDoc, type TurnContext } from "./scene-actions.js";
@@ -35,6 +41,10 @@ export const TEST_ROOM_LIMITS = {
   pending: 256,
   /** Typed messages and interactions together, per person (their typed-message limit in the Test Room). */
   inputsPerMinute: 12, inputsPerHour: 300,
+  /** Agents a session names as its room (the page's member list). */
+  members: 32,
+  /** Signals kept per session's queue: a busy fleet's traffic never pushes an action out of it. */
+  signalsQueued: 32,
 } as const;
 
 /** The fixed preamble every scene_actions answer carries. */
@@ -52,10 +62,19 @@ export type RoomEvent =
   | { type: "activity.end"; agent: string; action: string; reason: "done" | "cancel" | "timeout" | "agent" | "replaced" | "closed" }
   | { type: "read"; agent: string; text: string }
   | { type: "state.reset" }
-  | { type: "line"; agent: string; gesture: string; messageId: string };
+  | { type: "line"; agent: string; gesture: string; messageId: string }
+  | SignalEvent;
+/** Agent signals: who and when, never what (no text, no delivery or message id). `at` is wall-clock ms. */
+export type SignalEvent =
+  | { type: "traffic"; from: string; to: string; kind: string; state: string; at: number }
+  | { type: "heard" | "answered"; agent: string; at: number };
+const SIGNAL_TYPES: ReadonlySet<string> = new Set(["traffic", "heard", "answered"]);
+const WORD = /^[a-z_]{1,20}$/;
 
 interface Session {
   id: string; person: string; handle: string; scene: string; sha256: string; boot: string;
+  /** The agents in the room, as the page opened the session (each allowed then; checked again at each signal). */
+  members: ReadonlySet<string>;
   lastPoll: number; ended: boolean; next: number;
   events: Array<RoomEvent & { n: number }>;
   waiters: Set<() => void>;
@@ -105,8 +124,11 @@ export class TestRoom {
 
   // ── sessions ──
 
-  /** Open a scene in a tab. A session of the same scene in the same web session (a reload) is replaced. */
-  open(caller: RoomCaller, sceneId: unknown, boot: unknown): { ok: true; session: string; scene: ReturnType<typeof sceneView>; saved: Record<string, unknown> } | { ok: false; status: number; error: string } {
+  /**
+   * Open a scene in a tab. A session of the same scene in the same web session (a reload) is replaced. `members`: the
+   * agents the page put in the room — only names the person may bring into a Test Room are kept.
+   */
+  open(caller: RoomCaller, sceneId: unknown, boot: unknown, members?: unknown): { ok: true; session: string; scene: ReturnType<typeof sceneView>; saved: Record<string, unknown> } | { ok: false; status: number; error: string } {
     const live = this.deps.previewBoot();
     if (!live) return { ok: false, status: 503, error: "preview_off" };
     if (typeof boot !== "string" || boot !== live) return { ok: false, status: 409, error: "boot" };
@@ -116,7 +138,8 @@ export class TestRoom {
     const mine = [...this.sessions.values()].filter(s => s.person === caller.person && !s.ended);
     if (mine.length >= TEST_ROOM_LIMITS.sessionsPerPerson) this.close(mine[0]!.id, "closed");
     const id = randomBytes(16).toString("hex");
-    this.sessions.set(id, { id, person: caller.person, handle: caller.handle, scene: meta.id, sha256: meta.sha256, boot: live, lastPoll: this.now(), ended: false, next: 1, events: [], waiters: new Set(), state: {} });
+    const room = new Set((Array.isArray(members) ? members : []).filter((n): n is string => typeof n === "string" && n.length > 0 && n.length <= 128 && this.deps.agentAllowed(n)).slice(0, TEST_ROOM_LIMITS.members));
+    this.sessions.set(id, { id, person: caller.person, handle: caller.handle, scene: meta.id, sha256: meta.sha256, boot: live, members: room, lastPoll: this.now(), ended: false, next: 1, events: [], waiters: new Set(), state: {} });
     this.arm();
     return { ok: true, session: id, scene: sceneView(meta), saved: this.deps.store.readSaved(caller.person, meta.id) };
   }
@@ -171,6 +194,10 @@ export class TestRoom {
   private push(sid: string, event: RoomEvent): void {
     const s = this.sessions.get(sid);
     if (!s || s.ended) return;
+    if (SIGNAL_TYPES.has(event.type)) {
+      const queued = s.events.filter(e => SIGNAL_TYPES.has(e.type));
+      if (queued.length >= TEST_ROOM_LIMITS.signalsQueued) s.events.splice(s.events.indexOf(queued[0]!), 1);
+    }
     s.events.push({ ...event, n: s.next++ });
     if (s.events.length > TEST_ROOM_LIMITS.queue) s.events.splice(0, s.events.length - TEST_ROOM_LIMITS.queue);
     for (const w of s.waiters) w();
@@ -230,6 +257,37 @@ export class TestRoom {
       for (const a of this.host.endSession(s.id)) this.push(s.id, { type: "activity.end", agent: a.agent, action: a.action, reason: "closed" });
       for (const [id, p] of this.pending) if (p.session === s.id) this.pending.delete(id);
     }
+  }
+
+  // ── agent signals ──
+
+  /** Two agents sent each other a message (a fleet-traffic item): to each open session with both in its room. */
+  signalTraffic(item: { from: unknown; to: unknown; kind: unknown; state: unknown; at: unknown }): number {
+    const { from, to, kind, state } = item;
+    const at = typeof item.at === "number" ? item.at : typeof item.at === "string" ? Date.parse(item.at) : NaN;
+    if (typeof from !== "string" || typeof to !== "string" || from === to || typeof kind !== "string" || !WORD.test(kind)
+      || typeof state !== "string" || !WORD.test(state) || !Number.isFinite(at)) return 0;
+    return this.signal([from, to], { type: "traffic", from, to, kind, state, at });
+  }
+  /** An agent was talked to (`heard`) or answered (office-talk.ts): to each open session with it in its room. */
+  signalTalk(agent: unknown, kind: unknown, at: unknown): number {
+    if (typeof agent !== "string" || !agent || (kind !== "heard" && kind !== "answered") || typeof at !== "number" || !Number.isFinite(at)) return 0;
+    return this.signal([agent], { type: kind, agent, at });
+  }
+  /**
+   * A signal about `agents` goes to every current session that has all of them in its room, each still allowed in a
+   * Test Room (exists, not hidden, its switch on), whose scene has agent signals on now. Returns how many got it.
+   */
+  private signal(agents: string[], event: SignalEvent): number {
+    if (!this.sessions.size || !agents.every(a => this.deps.agentAllowed(a))) return 0;
+    let n = 0;
+    for (const s of [...this.sessions.values()]) {
+      if (s.ended || !agents.every(a => s.members.has(a)) || !this.current(s)) continue;
+      if (this.metaOf(s)?.signals !== true) continue;
+      this.push(s.id, event);
+      n++;
+    }
+    return n;
   }
 
   // ── input from the person ──

@@ -5,7 +5,9 @@
 // - it draws the dialogue itself, outside the frame: who is in the room, the transcript (createTalk, the same chat
 //   the Office reads), the composer, the host lines, the "read" chips and the activity chips with their host Cancel;
 // - it sends an interaction only on a real user activation (gestureGate), so a scene cannot talk to an agent by itself.
-// The scene never receives a message text, a reply, or any API. Pure helpers are exported for the tests.
+// The scene never receives a message text, a reply, or any API. With the scene's Agent signals switch on (off by default)
+// it also hears when the agents in its room messaged each other (`traffic`) and when one was talked to or answered
+// (`heard` / `answered`): names and times only (signalOf). Pure helpers are exported for the tests.
 import { html, useEffect, useMemo, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { appStore, guestPage } from "/assets/app-store.js";
@@ -22,6 +24,7 @@ register("testroom", {
     scenes: "My scenes", none: "No scenes yet. Upload one below.", pick: "Pick a scene", run: "Run", stop: "Stop",
     del: "Delete scene", delConfirm: "Delete the scene “{0}”? Its saved state goes with it.", sha: "Version {0}",
     actions: "Scene actions", actionsHint: "Off: the agents cannot act in this scene.", packSet: "Skin pack set", packNone: "None (automatic)",
+    signals: "Agent signals", signalsHint: "On: the scene hears when the agents in the room message each other, and when one is talked to or answers. Times only, never what was said.",
     upload: "Upload a scene", sceneName: "Name", sceneFile: "Scene file (.html)", manifestFile: "Manifest (.json)", uploadBtn: "Upload", uploading: "Uploading…",
     noAgents: "No agent can join yet. Turn on the agent’s Test Room switch in its settings (dashboard).",
     who: "Who is in the room", inRoom: "{0} in the room", startFirst: "Run the scene to talk to them here.",
@@ -29,6 +32,9 @@ register("testroom", {
     setsTitle: "Pack sets", setsHint: "A set is one shared pack plus per-student packs, each pinned to its current version.",
     setName: "Set name", sharedPack: "Shared pack", studentPacks: "Per-student packs", createSet: "Create set", noSets: "No pack sets yet.",
     noPacks: "No skin packs yet.", delSet: "Delete set", setOk: "OK", setBroken: "Problem: {0}", needShared: "Choose a shared pack.", needSetName: "Give the set a name.",
+    repin: "Use the current versions", repinTitle: "Use the current versions of “{0}”?",
+    repinChanged: "These packs were replaced since the set was saved. Their new contents have not been checked by you: {0}.", repinMember: "{0} ({1} → {2})",
+    repinDeleted: "Deleted, cannot be re-pinned, left as it is: {0}.", repinNothing: "No pack in this set has a newer version.", repinDone: "The set now uses the current versions.",
     acts: "Running now", dialogue: "Dialogue", pickAgent: "Choose who to talk to", you: "You", gestureLine: "(You did “{0}” to {1}.)", readChip: "Read the scene’s state",
     activityChip: "{0}: {1} · {2} left", cancel: "Cancel", resetSaved: "Reset saved state",
     resetConfirm: "Reset the saved state of this scene for everyone? Open scenes start again from the beginning.", resetDone: "The saved state was reset.",
@@ -42,12 +48,14 @@ register("testroom", {
     err_rate_limited: "Too many at once. Wait a moment.", err_unavailable: "That is not available.", err_network: "The server did not answer.",
     err_scene_session: "That scene session is gone.", err_forbidden: "Only an admin can do that.",
     err_interaction: "The agent cannot take that interaction.", err_session_ended: "The scene session ended.",
+    err_confirm: "The packs changed again since you looked. Try again to see the new list.",
   },
   "zh-TW": {
     name: "測試間", intro: "讓你的 Agent 進到你的場景裡。Agent 可以在場景中行動，你在這裡跟他們說話。",
     scenes: "我的場景", none: "還沒有場景，請在下方上傳。", pick: "選一個場景", run: "開始", stop: "停止",
     del: "刪除場景", delConfirm: "刪除場景「{0}」？它儲存的狀態也會一起刪除。", sha: "版本 {0}",
     actions: "場景行動", actionsHint: "關閉時，Agent 不能在這個場景裡行動。", packSet: "外觀包組合", packNone: "不指定（自動）",
+    signals: "Agent 動態", signalsHint: "開啟時，場景會知道房間裡的 Agent 何時互相傳訊息、何時被搭話或回覆。只有時間，不含說了什麼。",
     upload: "上傳場景", sceneName: "名稱", sceneFile: "場景檔（.html）", manifestFile: "清單檔（.json）", uploadBtn: "上傳", uploading: "上傳中…",
     noAgents: "還沒有 Agent 可以加入。請到該 Agent 的設定（儀表板）打開「測試間」開關。",
     who: "誰在房間裡", inRoom: "房間裡有 {0} 位", startFirst: "開始場景後，就能在這裡跟他們說話。",
@@ -55,6 +63,9 @@ register("testroom", {
     setsTitle: "外觀包組合", setsHint: "組合是一個共用外觀包，加上每位學生的外觀包，每個都固定在目前的版本。",
     setName: "組合名稱", sharedPack: "共用外觀包", studentPacks: "每位學生的外觀包", createSet: "建立組合", noSets: "還沒有組合。",
     noPacks: "還沒有外觀包。", delSet: "刪除組合", setOk: "正常", setBroken: "有問題：{0}", needShared: "請選擇共用外觀包。", needSetName: "請替組合取個名字。",
+    repin: "改用目前的版本", repinTitle: "「{0}」要改用目前的版本嗎？",
+    repinChanged: "這些外觀包在組合儲存後被換過，新內容你還沒看過：{0}。", repinMember: "{0}（{1} → {2}）",
+    repinDeleted: "已刪除，無法改用新版本，維持原狀：{0}。", repinNothing: "這個組合裡沒有外觀包有新版本。", repinDone: "組合已改用目前的版本。",
     acts: "進行中", dialogue: "對話", pickAgent: "選擇要對話的 Agent", you: "你", gestureLine: "（你對{1}做了「{0}」）", readChip: "讀取場景的狀態",
     activityChip: "{0}：{1} · 剩 {2}", cancel: "取消", resetSaved: "重設已儲存的狀態",
     resetConfirm: "要重設這個場景大家已儲存的狀態嗎？開著的場景會從頭開始。", resetDone: "已重設儲存的狀態。",
@@ -68,6 +79,7 @@ register("testroom", {
     err_rate_limited: "太頻繁了，請稍候。", err_unavailable: "無法使用。", err_network: "伺服器沒有回應。",
     err_scene_session: "這個場景已經結束。", err_forbidden: "只有管理員可以這樣做。",
     err_interaction: "這個 Agent 不能接受這個互動。", err_session_ended: "場景已結束。",
+    err_confirm: "你看過之後外觀包又被換過了，請再試一次查看新的清單。",
   },
 });
 const tr = (k, ...v) => t(`testroom.${k}`, ...v);
@@ -78,7 +90,7 @@ const STATE_MAX_BYTES = 4096;
 const NAME_MAX = 128;
 const ID_RE = /^[a-z0-9_-]{1,40}$/;
 const SESSION_RE = /^[A-Za-z0-9_-]{8,80}$/;
-const ERROR_CODES = ["scene_manifest", "scene_name", "scene_empty", "test_room_person_only", "boot", "gesture", "rate_limited", "unavailable", "network", "scene_session", "forbidden", "interaction", "session_ended"];
+const ERROR_CODES = ["scene_manifest", "scene_name", "scene_empty", "test_room_person_only", "boot", "gesture", "rate_limited", "unavailable", "network", "scene_session", "forbidden", "interaction", "session_ended", "confirm"];
 
 // ── Pure helpers (exported for tests) ──
 
@@ -205,6 +217,39 @@ export function packSetMembers(shared, students) {
   return out;
 }
 
+const SIGNAL_WORD = /^[a-z_]{1,20}$/;
+/**
+ * An agent-signal event from the server, as the scene may hear it: `traffic` between two agents in the room, or one in
+ * the room `heard` / `answered`; names, kinds and times only. Anything else (an agent outside the room, a text, a
+ * malformed time) is null and goes nowhere.
+ */
+export function signalOf(ev, roomIds) {
+  if (!isPlainObject(ev) || typeof ev.at !== "number" || !Number.isFinite(ev.at)) return null;
+  if (ev.type === "traffic") {
+    if (!roomIds.has(ev.from) || !roomIds.has(ev.to) || typeof ev.kind !== "string" || !SIGNAL_WORD.test(ev.kind)
+      || typeof ev.state !== "string" || !SIGNAL_WORD.test(ev.state)) return null;
+    return { type: "traffic", from: ev.from, to: ev.to, kind: ev.kind, state: ev.state, at: ev.at };
+  }
+  if ((ev.type === "heard" || ev.type === "answered") && roomIds.has(ev.agent)) return { type: ev.type, agent: ev.agent, at: ev.at };
+  return null;
+}
+
+/**
+ * "Use the current versions": the server's plan ({ changed: [{pack, name, from, to}], deleted: [pack] }) as the confirm
+ * dialog says it, and the confirmation it sends back ([{pack, sha}]: exactly the versions shown). Null when malformed.
+ */
+export function repinSummary(plan) {
+  if (!isPlainObject(plan) || !Array.isArray(plan.changed) || !Array.isArray(plan.deleted)) return null;
+  const changed = plan.changed.filter((c) => isPlainObject(c) && str(c.pack, NAME_MAX) && str(c.to, 128) && typeof c.from === "string");
+  const deleted = plan.deleted.filter((d) => str(d, NAME_MAX));
+  const short = (sha) => String(sha).slice(0, 12);
+  const lines = [];
+  if (changed.length) lines.push(tr("repinChanged", changed.map((c) => tr("repinMember", str(c.name, NAME_MAX) ? c.name : c.pack, short(c.from), short(c.to))).join(", ")));
+  if (deleted.length) lines.push(tr("repinDeleted", deleted.join(", ")));
+  if (!changed.length) lines.push(tr("repinNothing"));
+  return { lines, confirm: changed.map((c) => ({ pack: c.pack, sha: c.to })), canRepin: changed.length > 0 };
+}
+
 /** The text for a failed request: the server's code in words, else its message, else the status. */
 export function errorTextOf(d, status = 0) {
   if (status === 413) return tr("err_too_large");
@@ -295,7 +340,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
   async function openSession(boot) {
     let r, d;
     try {
-      r = await f("/ui/scene-sessions", { method: "POST", credentials: "same-origin", signal: abort.signal, headers: JSON_HEADERS, body: JSON.stringify({ scene: scene.id, boot }) });
+      r = await f("/ui/scene-sessions", { method: "POST", credentials: "same-origin", signal: abort.signal, headers: JSON_HEADERS, body: JSON.stringify({ scene: scene.id, boot, members: [...roomIds] }) });
       d = await r.json().catch(() => ({}));
     } catch { if (!stopped) finish("failed", tr("err_network")); return; }
     if (stopped) return;
@@ -373,6 +418,11 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
         post({ type: "state.reset" });
         emit({ type: "reset" });
         return;
+      case "traffic": case "heard": case "answered": {   // agent signals: names and times only, never text
+        const sig = signalOf(ev, roomIds);
+        if (sig) post(sig);
+        return;
+      }
       default:
     }
   }
@@ -501,14 +551,16 @@ function ErrorList({ notes, onDismiss }) {
 function SceneRow({ sc, on, pick }) {
   return html`<li><button type="button" class=${`tr-scene${on ? " on" : ""}`} aria-pressed=${on ? "true" : "false"} onClick=${() => pick(sc.id)}>
     <strong>${sc.name}</strong>
-    <span class="tr-meta">${tr("sha", String(sc.sha256 || "").slice(0, 12))}${sc.actions ? ` · ${tr("actions")}` : ""}${sc.persists ? ` · ${tr("resetSaved")}` : ""}</span>
+    <span class="tr-meta">${tr("sha", String(sc.sha256 || "").slice(0, 12))}${sc.actions ? ` · ${tr("actions")}` : ""}${sc.signals ? ` · ${tr("signals")}` : ""}${sc.persists ? ` · ${tr("resetSaved")}` : ""}</span>
   </button></li>`;
 }
 
-function SceneSettings({ sc, packSets, busy, onActions, onPackSet, onDelete }) {
+function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, onDelete }) {
   return html`<div class="tr-settings">
     <label class="check"><input type="checkbox" checked=${sc.actions === true} disabled=${busy} onChange=${(e) => onActions(e.target.checked)} /> ${tr("actions")}</label>
     <p class="tr-hint">${tr("actionsHint")}</p>
+    <label class="check"><input type="checkbox" checked=${sc.signals === true} disabled=${busy} onChange=${(e) => onSignals(e.target.checked)} /> ${tr("signals")}</label>
+    <p class="tr-hint">${tr("signalsHint")}</p>
     <label class="field"><span>${tr("packSet")}</span>
       <select value=${sc.packSet || ""} disabled=${busy} onChange=${(e) => onPackSet(e.target.value || null)}>
         <option value="">${tr("packNone")}</option>
@@ -533,7 +585,7 @@ function UploadForm({ busy, onUpload }) {
   </form>`;
 }
 
-function PackSets({ packs, sets, onCreate, onDelete }) {
+function PackSets({ packs, sets, onCreate, onDelete, onRepin }) {
   const [name, setName] = useState(""), [shared, setShared] = useState(""), [students, setStudents] = useState([]);
   const toggle = (id) => setStudents((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
   const submit = (e) => {
@@ -545,6 +597,7 @@ function PackSets({ packs, sets, onCreate, onDelete }) {
     <p class="tr-hint">${tr("setsHint")}</p>
     ${sets.length ? html`<ul class="tr-set-list">${sets.map((s) => html`<li key=${s.id}>
       <strong>${s.name}</strong> <span class=${`tr-meta${s.ok ? "" : " bad"}`}>${s.ok ? tr("setOk") : tr("setBroken", s.problem || "?")}</span>
+      ${s.ok ? null : html`<button type="button" class="btn btn-sm" onClick=${() => onRepin(s)}>${tr("repin")}</button>`}
       <button type="button" class="btn btn-danger btn-sm" onClick=${() => onDelete(s)}>${tr("delSet")}</button></li>`)}</ul>`
       : html`<p class="tr-hint">${tr("noSets")}</p>`}
     ${packs.length ? html`<form class="tr-set-form" onSubmit=${submit}>
@@ -774,6 +827,20 @@ export function TestRoomView({ org, app }) {
     await load();
   };
 
+  /** "Use the current versions": the changed members named, re-pinned only on the person's confirm; deleted ones stay. */
+  const repinSet = async (s) => {
+    const plan = await api(`/ui/office-pack-sets/${encodeURIComponent(s.id)}/repin`);
+    const sum = plan.ok ? repinSummary(plan.data) : null;
+    if (!sum) { note(errorTextOf(plan.data, plan.status)); return; }
+    if (!sum.canRepin) { note(sum.lines.join(" ")); return; }
+    const go = await confirmDialog({ title: tr("repinTitle", s.name), message: sum.lines.join("\n\n"), confirmLabel: tr("repin") });
+    if (!go) return;
+    const r = await api(`/ui/office-pack-sets/${encodeURIComponent(s.id)}/repin`, { method: "POST", body: JSON.stringify({ confirm: sum.confirm }) });
+    if (!r.ok) { note(errorTextOf(r.data, r.status)); await load(); return; }
+    note(tr("repinDone"));
+    await load();
+  };
+
   if (scenes === null) return html`<p class="tr-hint">…</p>`;
   return html`<div class="tr-page">
     <p class="tr-hint">${tr("intro")}</p>
@@ -785,6 +852,7 @@ export function TestRoomView({ org, app }) {
           : html`<p class="tr-hint">${tr("none")}</p>`}
         ${agents.length ? null : html`<p class="tr-hint">${tr("noAgents")}</p>`}
         ${sc ? html`<${SceneSettings} sc=${sc} packSets=${packSets} busy=${busy} onActions=${(v) => sceneSettings({ actions: v })}
+          onSignals=${(v) => sceneSettings({ signals: v })}
           onPackSet=${(v) => sceneSettings({ packSet: v })} onDelete=${remove} />` : null}
         <${UploadForm} busy=${busy} onUpload=${upload} />
       </section>
@@ -795,7 +863,7 @@ export function TestRoomView({ org, app }) {
           members=${members} />` : html`<section class="card tr-stage"><div ref=${holder} class="tr-frame"></div></section>`}
         <${Dialogue} members=${members} focus=${focus} setFocus=${setFocus} talk=${talk} log=${log} canWrite=${running}
           draft=${draft} setDraft=${setDraft} onSend=${send} />
-        <${PackSets} packs=${packs} sets=${sets} onCreate=${createSet} onDelete=${deleteSet} />
+        <${PackSets} packs=${packs} sets=${sets} onCreate=${createSet} onDelete=${deleteSet} onRepin=${repinSet} />
       </div>
     </div>
   </div>`;

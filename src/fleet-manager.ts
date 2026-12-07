@@ -6039,7 +6039,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   readonly personRemoval: PersonRemoval = (() => {
     const hooks = new PersonRemoval((err, name, person) => this.logger.warn({ err: (err as Error)?.message, name, person: person.slice(0, 80) }, "A person-removal cleanup failed"));
     hooks.register("test-room-sessions", person => this.testRoomInstance?.endPerson(person));
-    hooks.register("test-room-scenes", person => { this.scenes.purge(person); });
+    hooks.register("test-room-scenes", person => { this.scenes.purge(person); });   // with each scene's switches (actions, signals)
     return hooks;
   })();
   /** How often a person may upload or delete a skin pack; memory only, as the offices' limiter. */
@@ -7890,6 +7890,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const work = news ? this.delegations.note(row, news) : [];
       if (news || work.length) this.trafficMemo = null;
       if (news) this.emitSseEvent("traffic", news);
+      // #4567: an open Test Room scene with agent signals on hears it when both agents are in its room (no text, no id).
+      if (news) this.testRoomInstance?.signalTraffic(news);
       // Each delegation as its two instances are seen now: one that expires or is pushed out may be older than a change
       // to their visibility (the incoming row's own item was checked; these can be anyone's).
       const visible = (name: string) => crossInstanceVisibility(this.fleetConfig, name) !== "hidden";
@@ -29509,7 +29511,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const onError = (err: unknown) => this.logger.debug({ err }, "SSE client write failed; evicting");
     if (event === "message" && data && typeof data === "object") {
       // #2861: an Office share's dialogue box hears that someone talked to an instance (never what was said).
-      this.officeTalk.noteMessage(data);
+      const talked = this.officeTalk.noteMessage(data);
+      // #4567: and an open Test Room scene with agent signals on hears it too, for the agents in its room (times only).
+      if (talked) this.testRoomInstance?.signalTalk(talked.instance, talked.kind, talked.at);
       // A chat message: record it, and send it WITH its id so a reconnecting stream can ask for what it missed.
       const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
       const recorded = this.webChatHistory.record({

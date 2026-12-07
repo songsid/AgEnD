@@ -1305,6 +1305,11 @@ function testRoomCaller(req: IncomingMessage, url: URL, ctx: WebApiContext): Roo
  *   GET /ui/office-pack-sets → { sets: [{ id, name, members: [{pack, sha}], ok, problem? }] }
  *   POST /ui/office-pack-sets { id, name, members } → { set } | 400 { error, message }
  *   DELETE /ui/office-pack-sets/<id> → { ok }
+ *   GET /ui/office-pack-sets/<id>/repin → { changed: [{ pack, name, from, to }], deleted: [pack] }
+ *   POST /ui/office-pack-sets/<id>/repin { confirm: [{pack, sha}] } → { set, changed, deleted }
+ *     | 409 { error: "confirm" | "nothing_to_repin", message, changed, deleted } | 400 { error, message } (checkPackSet)
+ * "Use the current versions": a member whose pack was replaced is re-pinned only when the person confirmed exactly the
+ * versions they were shown; a deleted member cannot be re-pinned and stays.
  */
 function handlePackSets(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, path: string, method: string): boolean {
   const sets = ctx.packSets;
@@ -1313,7 +1318,13 @@ function handlePackSets(req: IncomingMessage, res: ServerResponse, url: URL, ctx
   const caller = testRoomCaller(req, url, ctx);
   if ("status" in caller) { json(res, caller.status, { error: caller.error }); return true; }
   const one = /^\/ui\/office-pack-sets\/([A-Za-z0-9_-]{1,40})$/.exec(path);
+  const repin = /^\/ui\/office-pack-sets\/([A-Za-z0-9_-]{1,40})\/repin$/.exec(path);
   if ((method === "GET" || method === "HEAD") && path === "/ui/office-pack-sets") { json(res, 200, { sets: sets.list() }); return true; }
+  if ((method === "GET" || method === "HEAD") && repin) {
+    const plan = sets.repinPlan(repin[1]!);
+    if (!plan) json(res, 404, { error: "pack_set_unknown" }); else json(res, 200, plan);
+    return true;
+  }
   const limited = (): boolean => {
     const allowed = ctx.officeSkinWrites ? ctx.officeSkinWrites.check(caller.person) : { ok: true as const };
     if (allowed.ok) return false;
@@ -1328,7 +1339,7 @@ function handlePackSets(req: IncomingMessage, res: ServerResponse, url: URL, ctx
     json(res, 200, { ok: true });
     return true;
   }
-  if (method !== "POST" || path !== "/ui/office-pack-sets") { json(res, 404, { error: "not found" }); return true; }
+  if (method !== "POST" || (path !== "/ui/office-pack-sets" && !repin)) { json(res, 404, { error: "not found" }); return true; }
   (async () => {
     let bytes: Buffer;
     try { bytes = await readBoundedWebBody(req, 16 * 1024); } catch { json(res, 413, { error: "pack_set_too_large" }); return; }
@@ -1338,6 +1349,19 @@ function handlePackSets(req: IncomingMessage, res: ServerResponse, url: URL, ctx
     let body: unknown;
     try { body = JSON.parse(bytes.toString("utf8")); } catch { json(res, 400, { error: "Invalid JSON" }); return; }
     if (limited()) return;
+    if (repin) {
+      const confirm = body && typeof body === "object" && !Array.isArray(body) ? (body as { confirm?: unknown }).confirm : undefined;
+      const r = sets.repin(repin[1]!, confirm);
+      if (!r) { json(res, 404, { error: "pack_set_unknown" }); return; }
+      if (!r.ok) {
+        const conflict = r.error === "confirm" || r.error === "nothing_to_repin";
+        json(res, conflict ? 409 : 400, { error: r.error, message: r.message, changed: r.changed ?? [], deleted: r.deleted ?? [] });
+        return;
+      }
+      ctx.officeSkinWrites?.record(now.person);
+      json(res, 200, { set: r.set, changed: r.changed, deleted: r.deleted });
+      return;
+    }
     const r = sets.put(body);
     if (!r.ok) { json(res, 400, { error: r.error, message: r.message }); return; }
     ctx.officeSkinWrites?.record(now.person);
@@ -1355,8 +1379,9 @@ function handlePackSets(req: IncomingMessage, res: ServerResponse, url: URL, ctx
  * in the preview listener's sandboxed /scene frame.
  *   GET /ui/scenes → { scenes, limits, packSets, agents, preview }
  *   GET /ui/scenes/<id> → scene & { html }; POST /ui/scenes { id?, name, html, manifest }; DELETE /ui/scenes/<id>
- *   PUT /ui/scenes/<id>/settings { actions?, packSet? }; POST /ui/scenes/<id>/reset; GET /ui/scenes/<id>/asset?name=
- *   POST /ui/scene-sessions { scene, boot } → { session, scene, saved }
+ *   PUT /ui/scenes/<id>/settings { actions?, signals?, packSet? }; POST /ui/scenes/<id>/reset; GET /ui/scenes/<id>/asset?name=
+ *   POST /ui/scene-sessions { scene, boot, members? } → { session, scene, saved } (members: the agents in the room, each
+ *     one the person may bring in — the only agents the scene's signals, when on, are about)
  *   GET /ui/scene-sessions/<sid>/events?after=n → { events, next } | 410
  *   POST /ui/scene-sessions/<sid>/state { data } | /activity { agent, end } | /close
  */
@@ -1437,14 +1462,14 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
     }
     if (settings) {
       if (body.packSet !== undefined && body.packSet !== null && !ctx.packSets?.get(String(body.packSet))) { json(res, 400, { error: "pack_set_unknown" }); return; }
-      const r = store.setSettings(now.person, settings[1]!, { actions: body.actions, packSet: body.packSet });
+      const r = store.setSettings(now.person, settings[1]!, { actions: body.actions, signals: body.signals, packSet: body.packSet });
       if (!r.ok) { json(res, r.status, { error: r.error }); return; }
       room.settingsChanged(now.person, r.value.id, r.value.actions);
       json(res, 200, sceneView(r.value)); return;
     }
     if (reset) { if (room.resetSaved(now, reset[1]!)) json(res, 200, { ok: true }); else json(res, 404, { error: "scene_unknown" }); return; }
     if (open) {
-      const r = room.open(now, body.scene, body.boot);
+      const r = room.open(now, body.scene, body.boot, body.members);
       if (!r.ok) json(res, r.status, { error: r.error }); else json(res, 200, { session: r.session, scene: r.scene, saved: r.saved });
       return;
     }

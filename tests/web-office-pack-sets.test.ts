@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkPackSet, PACK_SET_LIMITS, PackSetStore, parsePackSet, resolvePackFile, type PackSet } from "../src/web-office-pack-sets.js";
+import { checkPackSet, PACK_SET_LIMITS, PackSetStore, parsePackSet, repinPackSet, repinPlan, resolvePackFile, type PackSet } from "../src/web-office-pack-sets.js";
 import { SKIN_LIMITS, type SkinRecord } from "../src/web-office-skins.js";
 
 const MiB = 1024 * 1024;
@@ -134,5 +134,80 @@ describe("PackSetStore (#4567: sets kept with the packs, through the pack upload
     expect(parsePackSet({ id: "x", name: "X", members: [{ pack: "p", sha: "s", path: "../" }] })).toMatchObject({ ok: false, error: "members" });
     expect(parsePackSet({ id: "x", name: "<b>X</b>", members: [] })).toMatchObject({ ok: false, error: "name" });
     expect(parsePackSet({ id: "x", name: " X ", members: [] })).toEqual({ id: "x", name: "X", members: [] });
+  });
+});
+
+describe("Use the current versions (#4567: re-pin a set after one of its packs changed)", () => {
+  const dirs: string[] = [];
+  afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+  function skins(...initial: SkinRecord[]) {
+    const dir = mkdtempSync(join(tmpdir(), "agend-pack-repin-")); dirs.push(dir);
+    const packs = new Map(initial.map(p => [p.id, p] as const));
+    return { packs, store: new PackSetStore({ dir, records: () => ({ packs: [...packs.values()], readable: true }), picture: (id, file) => packs.get(id)?.files[file] ? Buffer.from(`${id}/${file}`) : null }) };
+  }
+  const three = { id: "class-a", name: "Class A", members: [{ pack: "shared", sha: "shared-v1" }, { pack: "mina", sha: "mina-v1" }, { pack: "bo", sha: "bo-v1" }] };
+  const initial = () => [pack("shared", { "bg.png": 10 }), pack("mina", { "mina-1.png": 10 }), pack("bo", { "bo-1.png": 10 })];
+
+  it("lists the members that changed (with both versions) and, apart, the ones deleted", () => {
+    const { store, packs } = skins(...initial());
+    store.put(three);
+    packs.set("mina", pack("mina", { "mina-1.png": 10 }, "mina-v2"));
+    packs.delete("bo");
+    expect(store.repinPlan("class-a")).toEqual({ changed: [{ pack: "mina", name: "mina", from: "mina-v1", to: "mina-v2" }], deleted: ["bo"] });
+    expect(store.repinPlan("nope")).toBeNull();
+  });
+  it("moves nothing without the person's confirmation of exactly those versions", () => {
+    const { store, packs } = skins(...initial());
+    store.put(three);
+    packs.set("mina", pack("mina", { "mina-1.png": 10 }, "mina-v2"));
+    for (const confirm of [undefined, [], [{ pack: "mina", sha: "mina-v1" }], [{ pack: "mina", sha: "mina-v2" }, { pack: "mina", sha: "mina-v2" }],
+      [{ pack: "mina", sha: "mina-v2" }, { pack: "shared", sha: "shared-v1" }], [{ pack: "mina", sha: "mina-v2", path: "../" }], "mina"]) {
+      expect(store.repin("class-a", confirm)).toMatchObject({ ok: false, error: "confirm", changed: [{ pack: "mina", to: "mina-v2" }] });
+    }
+    expect(store.get("class-a")?.members[1]).toEqual({ pack: "mina", sha: "mina-v1" });
+    expect(store.list()[0]!.ok).toBe(false);
+  });
+  it("re-pins on confirmation: the set is ok again and its files are available", () => {
+    const { store, packs } = skins(...initial());
+    store.put(three);
+    packs.set("mina", pack("mina", { "mina-1.png": 10 }, "mina-v2"));
+    expect(store.repin("class-a", [{ pack: "mina", sha: "mina-v2" }])).toMatchObject({ ok: true, changed: [{ pack: "mina" }], deleted: [] });
+    expect(store.list()[0]).toMatchObject({ ok: true, members: [{ pack: "shared", sha: "shared-v1" }, { pack: "mina", sha: "mina-v2" }, { pack: "bo", sha: "bo-v1" }] });
+    expect(store.file("class-a", "mina-1.png")).toMatchObject({ ok: true, pack: "mina" });
+  });
+  it("a pack replaced again after the person looked: their confirmation no longer matches", () => {
+    const { store, packs } = skins(...initial());
+    store.put(three);
+    packs.set("mina", pack("mina", { "mina-1.png": 10 }, "mina-v2"));
+    const seen = store.repinPlan("class-a")!.changed.map(c => ({ pack: c.pack, sha: c.to }));
+    packs.set("mina", pack("mina", { "mina-1.png": 10 }, "mina-v3"));
+    expect(store.repin("class-a", seen)).toMatchObject({ ok: false, error: "confirm", changed: [{ to: "mina-v3" }] });
+  });
+  it("a deleted member cannot be re-pinned: said so, left in the set; the changed ones still move", () => {
+    const { store, packs } = skins(...initial());
+    store.put(three);
+    packs.delete("bo");
+    expect(store.repin("class-a", [])).toMatchObject({ ok: false, error: "nothing_to_repin", deleted: ["bo"], message: expect.stringContaining('"bo"') });
+    packs.set("mina", pack("mina", { "mina-1.png": 10 }, "mina-v2"));
+    expect(store.repin("class-a", [{ pack: "mina", sha: "mina-v2" }])).toMatchObject({ ok: true, deleted: ["bo"] });
+    expect(store.get("class-a")?.members).toEqual([{ pack: "shared", sha: "shared-v1" }, { pack: "mina", sha: "mina-v2" }, { pack: "bo", sha: "bo-v1" }]);
+    expect(store.list()[0]).toMatchObject({ ok: false, problem: expect.stringContaining("bo") });
+  });
+  it("the re-pinned set is checked as a save is: a new version that reuses another member's file name, or is over the limits, is refused and nothing moves", () => {
+    const { store, packs } = skins(...initial());
+    store.put(three);
+    packs.set("mina", pack("mina", { "bg.png": 10 }, "mina-v2"));                              // now clashes with the shared pack
+    expect(store.repin("class-a", [{ pack: "mina", sha: "mina-v2" }])).toMatchObject({ ok: false, error: "file_name" });
+    packs.set("mina", pack("mina", { "mina-1.png": SKIN_LIMITS.packBytes + 1 }, "mina-v3"));
+    expect(store.repin("class-a", [{ pack: "mina", sha: "mina-v3" }])).toMatchObject({ ok: false, error: "limits" });
+    const many = Object.fromEntries(Array.from({ length: SKIN_LIMITS.files + 1 }, (_, i) => [`m${i}.png`, 1]));
+    packs.set("mina", pack("mina", many, "mina-v4"));
+    expect(store.repin("class-a", [{ pack: "mina", sha: "mina-v4" }])).toMatchObject({ ok: false, error: "limits" });
+    expect(store.get("class-a")?.members[1]).toEqual({ pack: "mina", sha: "mina-v1" });
+  });
+  it("repinPlan / repinPackSet are pure: a set at its versions has nothing to re-pin", () => {
+    const packs = new Map(initial().map(p => [p.id, p] as const));
+    expect(repinPlan(three, packs)).toEqual({ changed: [], deleted: [] });
+    expect(repinPackSet(three, packs, [])).toMatchObject({ ok: false, error: "nothing_to_repin" });
   });
 });

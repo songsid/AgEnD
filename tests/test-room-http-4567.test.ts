@@ -41,13 +41,13 @@ function raw(port: number, method: string, path: string, headers: Record<string,
 const BOOT = "b".repeat(32);
 const MANIFEST = { actions: [{ id: "wave", label: "Wave" }], state: { mood: { enum: ["calm", "sulky"], persist: true } }, interactions: [{ id: "pat", label: "Pat on the head" }] };
 
-async function fleet() {
+async function fleet(instances?: Record<string, Record<string, unknown>>) {
   const dir = mkdtempSync(join(tmpdir(), "agend-test-room-http-")); dirs.push(dir);
   const fm = new FleetManager(dir) as any;
   const quiet = () => {};
   fm.logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: quiet, fatal: quiet, child: () => fm.logger };
   vi.spyOn(fm, "notifyFleetError").mockImplementation(() => true);
-  fm.fleetConfig = { instances: { alpha: { working_directory: "/tmp", scene_access: true }, beta: { working_directory: "/tmp" } }, defaults: {} };
+  fm.fleetConfig = { instances: instances ?? { alpha: { working_directory: "/tmp", scene_access: true }, beta: { working_directory: "/tmp" } }, defaults: {} };
   fm.initializeWebAuthTokens(); fm.startHealthServer(0);
   await vi.waitFor(() => expect(fm.getDashboardAccess().ready).toBe(true));
   // The preview listener as running (its boot id): a session is opened against it.
@@ -178,5 +178,91 @@ describe("the /scene frame", () => {
     expect(sceneOn.headers["content-security-policy"]).not.toMatch(/cdnjs|jsdelivr/);
     expect(scene.body).toContain("AgendScene");
     expect(scene.body).toContain(BOOT);
+  }, 30_000);
+});
+
+describe("agent signals over HTTP (#4567: the scene's own switch, off by default)", () => {
+  const instances = {
+    alpha: { working_directory: "/tmp", scene_access: true }, gamma: { working_directory: "/tmp", scene_access: true },
+    ghost: { working_directory: "/tmp", scene_access: true, cross_instance_visibility: "hidden" }, beta: { working_directory: "/tmp" },
+  };
+  it("the switch is off on upload and a PUT turns it on; only then do the room's agents' times reach the session, never a text", async () => {
+    const f = await fleet(instances);
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" });
+      const up = body(await raw(f.port, "POST", "/ui/scenes", alice.write, JSON.stringify({ name: "Room", html: "<p>x</p>", manifest: MANIFEST })));
+      expect(up.signals).toBe(false);
+      const sid = body(await raw(f.port, "POST", "/ui/scene-sessions", alice.write, JSON.stringify({ scene: up.id, boot: BOOT, members: ["alpha", "gamma", "ghost", "beta"] }))).session;
+      const say = () => {
+        f.fm.emitSseEvent("message", { instance: "alpha", role: "user", text: "a secret question", sender: "someone", ts: new Date().toISOString() });
+        f.fm.emitSseEvent("message", { instance: "ghost", role: "user", text: "hidden", sender: "someone", ts: new Date().toISOString() });
+        f.fm.publishTraffic({ kind: "fleet_inbound", sourceInstance: "alpha", targetInstance: "gamma", state: "queued", deliveryId: `d-${Math.random()}`, operationId: "o", payload: { text: "the task text" } });
+        f.fm.publishTraffic({ kind: "fleet_inbound", sourceInstance: "alpha", targetInstance: "ghost", state: "queued", deliveryId: `d-${Math.random()}`, operationId: "o", payload: {} });
+      };
+      say();
+      expect(body(await raw(f.port, "GET", `/ui/scene-sessions/${sid}/events?after=0`, alice.read)).events).toEqual([]);
+      const bad = await raw(f.port, "PUT", `/ui/scenes/${up.id}/settings`, alice.write, JSON.stringify({ signals: "on" }));
+      expect([bad.status, body(bad).error]).toEqual([400, "scene_signals"]);
+      const on = await raw(f.port, "PUT", `/ui/scenes/${up.id}/settings`, alice.write, JSON.stringify({ signals: true }));
+      expect(body(on)).toMatchObject({ signals: true, actions: false });
+      say();
+      const ev = await raw(f.port, "GET", `/ui/scene-sessions/${sid}/events?after=0`, alice.read);
+      const got = body(ev).events as Array<Record<string, unknown>>;
+      expect(got.map(e => [e.type, e.agent ?? `${e.from}>${e.to}`])).toEqual([["heard", "alpha"], ["traffic", "alpha>gamma"]]);
+      expect(Object.keys(got[0]!).sort()).toEqual(["agent", "at", "n", "type"]);
+      expect(Object.keys(got[1]!).sort()).toEqual(["at", "from", "kind", "n", "state", "to", "type"]);
+      expect(ev.body).not.toMatch(/secret|task text|hidden|ghost/);
+    } finally { await f.stop(); }
+  }, 30_000);
+});
+
+describe("Use the current versions over HTTP (#4567)", () => {
+  async function withSets() {
+    const f = await fleet();
+    const { PackSetStore } = await import("../src/web-office-pack-sets.js");
+    const rec = (id: string, sha: string, files: string[]) => ({ version: 1, id, name: id.toUpperCase(), sha, bytes: files.length, uploaded_at: 0, by: "x", manifest: {},
+      files: Object.fromEntries(files.map(n => [n, { id: n, bytes: 1, width: 1, height: 1 }])) });
+    const packs = new Map<string, ReturnType<typeof rec>>([["shared", rec("shared", "s1", ["bg.png"])], ["mina", rec("mina", "m1", ["mina.png"])], ["bo", rec("bo", "b1", ["bo.png"])]]);
+    const dir = mkdtempSync(join(tmpdir(), "agend-repin-http-")); dirs.push(dir);
+    f.fm.packSetsInstance = new PackSetStore({ dir, records: () => ({ packs: [...packs.values()] as never, readable: true }), picture: () => null });
+    return { ...f, packs, rec };
+  }
+  it("GET names the changed and deleted members; POST needs the exact confirmation (409), then re-pins; deleted stays; a read session cannot", async () => {
+    const f = await withSets();
+    try {
+      const admin = f.session("admin", { adapterId: "dc", userId: "1" });
+      const save = await raw(f.port, "POST", "/ui/office-pack-sets", admin.write, JSON.stringify({ id: "class-a", name: "Class A", members: [{ pack: "shared", sha: "s1" }, { pack: "mina", sha: "m1" }, { pack: "bo", sha: "b1" }] }));
+      expect(save.status).toBe(200);
+      f.packs.set("mina", f.rec("mina", "m2", ["mina.png"]));
+      f.packs.delete("bo");
+      const plan = body(await raw(f.port, "GET", "/ui/office-pack-sets/class-a/repin", admin.read));
+      expect(plan).toEqual({ changed: [{ pack: "mina", name: "MINA", from: "m1", to: "m2" }], deleted: ["bo"] });
+      expect((await raw(f.port, "GET", "/ui/office-pack-sets/nope/repin", admin.read)).status).toBe(404);
+      const unconfirmed = await raw(f.port, "POST", "/ui/office-pack-sets/class-a/repin", admin.write, "{}");
+      expect([unconfirmed.status, body(unconfirmed).error, body(unconfirmed).deleted]).toEqual([409, "confirm", ["bo"]]);
+      expect((await raw(f.port, "POST", "/ui/office-pack-sets/class-a/repin", f.session("read").write, JSON.stringify({ confirm: [{ pack: "mina", sha: "m2" }] }))).status).toBe(403);
+      // Without the session's CSRF value and origin (a cross-site post riding the cookie): refused, nothing moves.
+      expect((await raw(f.port, "POST", "/ui/office-pack-sets/class-a/repin", { ...admin.read, "content-type": "application/json" }, JSON.stringify({ confirm: [{ pack: "mina", sha: "m2" }] }))).status).toBe(403);
+      const ok = await raw(f.port, "POST", "/ui/office-pack-sets/class-a/repin", admin.write, JSON.stringify({ confirm: [{ pack: "mina", sha: "m2" }] }));
+      expect([ok.status, body(ok).deleted]).toEqual([200, ["bo"]]);
+      expect(body(ok).set.members).toEqual([{ pack: "shared", sha: "s1" }, { pack: "mina", sha: "m2" }, { pack: "bo", sha: "b1" }]);
+      const again = await raw(f.port, "POST", "/ui/office-pack-sets/class-a/repin", admin.write, JSON.stringify({ confirm: [] }));
+      expect([again.status, body(again).error]).toEqual([409, "nothing_to_repin"]);
+      expect(body(again).message).toMatch(/"bo"/);
+    } finally { await f.stop(); }
+  }, 30_000);
+  it("a re-pin that breaks a save rule is refused (400) and the same write rate limit applies", async () => {
+    const f = await withSets();
+    try {
+      const admin = f.session("admin", { adapterId: "dc", userId: "1" });
+      await raw(f.port, "POST", "/ui/office-pack-sets", admin.write, JSON.stringify({ id: "class-a", name: "Class A", members: [{ pack: "shared", sha: "s1" }, { pack: "mina", sha: "m1" }] }));
+      f.packs.set("mina", f.rec("mina", "m2", ["bg.png"]));
+      const clash = await raw(f.port, "POST", "/ui/office-pack-sets/class-a/repin", admin.write, JSON.stringify({ confirm: [{ pack: "mina", sha: "m2" }] }));
+      expect([clash.status, body(clash).error]).toEqual([400, "file_name"]);
+      expect(body(await raw(f.port, "GET", "/ui/office-pack-sets", admin.read)).sets[0].members[1]).toEqual({ pack: "mina", sha: "m1" });
+      vi.spyOn(f.fm.officeSkinWrites, "check").mockReturnValue({ ok: false, retry_after_s: 7 });
+      const limited = await raw(f.port, "POST", "/ui/office-pack-sets/class-a/repin", admin.write, JSON.stringify({ confirm: [{ pack: "mina", sha: "m2" }] }));
+      expect([limited.status, body(limited).error, limited.headers["retry-after"]]).toEqual([429, "skins_rate_limited", "7"]);
+    } finally { await f.stop(); }
   }, 30_000);
 });

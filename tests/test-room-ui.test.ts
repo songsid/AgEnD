@@ -197,6 +197,40 @@ describe("helpers", () => {
   });
 });
 
+describe("agent signals and re-pinning (#4567)", () => {
+  const room = new Set(["atlas", "bo"]);
+  it("signalOf: traffic between two in the room, heard/answered of one in the room; names and times only", () => {
+    expect(R.signalOf({ type: "heard", agent: "atlas", at: 5, n: 1, text: "x" }, room)).toEqual({ type: "heard", agent: "atlas", at: 5 });
+    expect(R.signalOf({ type: "answered", agent: "bo", at: 6 }, room)).toEqual({ type: "answered", agent: "bo", at: 6 });
+    expect(R.signalOf({ type: "traffic", from: "atlas", to: "bo", kind: "task", state: "delivered", at: 7, id: "x" }, room))
+      .toEqual({ type: "traffic", from: "atlas", to: "bo", kind: "task", state: "delivered", at: 7 });
+    for (const bad of [
+      { type: "heard", agent: "stranger", at: 1 }, { type: "heard", agent: "atlas" }, { type: "heard", agent: "atlas", at: "1" },
+      { type: "traffic", from: "atlas", to: "stranger", kind: "send", state: "queued", at: 1 },
+      { type: "traffic", from: "atlas", to: "bo", kind: "Hello world", state: "queued", at: 1 }, { type: "act", agent: "atlas", at: 1 }, null,
+    ]) expect(R.signalOf(bad, room)).toBeNull();
+  });
+  it("repinSummary: names the changed members with both versions, says a deleted one stays, and confirms exactly the versions shown", () => {
+    const s = R.repinSummary({ changed: [{ pack: "mina", name: "Mina", from: "aaaaaaaaaaaaaaaa", to: "bbbbbbbbbbbbbbbb" }], deleted: ["bo"] });
+    expect(s.canRepin).toBe(true);
+    expect(s.confirm).toEqual([{ pack: "mina", sha: "bbbbbbbbbbbbbbbb" }]);
+    expect(s.lines.join(" ")).toContain("Mina (aaaaaaaaaaaa → bbbbbbbbbbbb)");
+    expect(s.lines.join(" ")).toContain("bo");
+    const none = R.repinSummary({ changed: [], deleted: ["bo"] });
+    expect(none.canRepin).toBe(false);
+    expect(none.confirm).toEqual([]);
+    expect(R.repinSummary({ changed: "x" })).toBeNull();
+  });
+  it("the strings: the switch and the re-pin action, in English and Traditional Chinese", () => {
+    const text = src("src/ui/fleet-test-room.js");
+    for (const k of ["signals:", "signalsHint:", "repin:", "repinTitle:", "repinChanged:", "repinDeleted:", "repinNothing:", "repinDone:", "err_confirm:"]) {
+      expect(text.split(`${k} "`).length - 1, k).toBe(2);   // one English, one Traditional Chinese
+    }
+    expect(text).toContain('signals: "Agent signals"');
+    expect(text).toContain('repin: "改用目前的版本"');
+  });
+});
+
 describe("the view's module", () => {
   it("exports the view and the helpers the page and the tests use", () => {
     expect(typeof R.TestRoomView).toBe("function");
@@ -280,7 +314,8 @@ describe("the page renders (the view mounted in the app harness, the API answere
       "/ui/scenes": { scenes: [{ id: "a1b2c3d4e5f6", name: "Demo room", bytes: 10, sha256: "f".repeat(64), updatedAt: 1, actions: false, packSet: null, manifest: { actions: [], state: [], interactions: [] }, persists: false }],
         limits: {}, packSets: [], agents: [{ name: "atlas", display_name: "Atlas" }], preview: { origin: "https://p.example", bootId: "b".repeat(32) } },
       "/ui/office-skins": { packs: [{ id: "class", name: "Class", sha: "a".repeat(8) }] },
-      "/ui/office-pack-sets": { sets: [] },
+      "/ui/office-pack-sets": { sets: [{ id: "old", name: "Old set", members: [], ok: false, problem: "Member \"mina\" is at version b, not a." },
+        { id: "fine", name: "Fine set", members: [], ok: true }] },
     };
     (globalThis as any).fetch = async (url: string) => ({ ok: true, status: 200, json: async () => answers[url] ?? {} });
     const app = { ready: true, instances: [{ name: "atlas", state: "idle" }], needs: [], awaiting: {} };
@@ -295,6 +330,10 @@ describe("the page renders (the view mounted in the app harness, the API answere
     expect(text).toContain("Pack sets");
     expect(text).toContain("Dialogue");
     expect(text).toContain("Upload a scene");
+    // #4567: the scene's Agent signals switch beside Scene actions, off; "Use the current versions" only on the set that is not ok
+    const signals = [...p.root.querySelectorAll(".tr-settings label.check")].find((l: any) => l.textContent.includes("Agent signals")) as any;
+    expect(signals?.querySelector("input")?.checked).toBe(false);
+    expect([...p.root.querySelectorAll(".tr-set-list li")].map((li: any) => li.textContent.includes("Use the current versions"))).toEqual([true, false]);
     expect(text).not.toContain("undefined");
   });
 });
@@ -321,7 +360,10 @@ describe("a run, end to end over the protocol (fake frame, fake server, real Mes
           { n: 1, type: "act", agent: "atlas", action: "follow", args: {}, label: "Follow me", activity: { action: "follow", remaining_s: 600 } },
           { n: 2, type: "read", agent: "atlas", text: "the envelope" },
           { n: 3, type: "act", agent: "stranger", action: "follow" },
-        ], next: 3 });
+          { n: 4, type: "heard", agent: "atlas", at: 1000, text: "never forwarded" },
+          { n: 5, type: "heard", agent: "stranger", at: 1001 },
+          { n: 6, type: "traffic", from: "atlas", to: "stranger", kind: "send", state: "queued", at: 1002 },
+        ], next: 6 });
         await wait(400);            // the session stays open while the scene talks; then the server says it ended
         return reply({ error: "session_ended" }, 410);
       }
@@ -345,7 +387,7 @@ describe("a run, end to end over the protocol (fake frame, fake server, real Mes
     try {
       for (const fn of [...listeners]) fn({ source: frame.contentWindow, origin: "null", data: { v: 1, type: "ready", ch: null, boot: "boot-1" } });
       await wait(60);
-      expect(calls[0]).toMatchObject({ url: "/ui/scene-sessions", method: "POST", body: { scene: "scene-1", boot: "boot-1" } });
+      expect(calls[0]).toMatchObject({ url: "/ui/scene-sessions", method: "POST", body: { scene: "scene-1", boot: "boot-1", members: ["atlas"] } });
       expect(handoff).toMatchObject({ v: 1, type: "scene", html: "<p>demo</p>" });
       expect(handoff.ch).toMatch(/^[0-9a-f]{32}$/);
       // the scene's side of the port: what the host sends it arrives here
@@ -367,6 +409,8 @@ describe("a run, end to end over the protocol (fake frame, fake server, real Mes
       // host → scene: init first (the members and the saved state), then the act; never the label or the activity
       expect(fromHost[0]).toMatchObject({ v: 1, type: "init", saved: { mood: "happy" }, members: [{ id: "atlas", name: "Atlas", state: "idle" }] });
       expect(fromHost.find((m) => m.type === "act")).toEqual({ v: 1, type: "act", agent: "atlas", action: "follow", args: {} });
+      // agent signals: the room's agent only, names and the time (the stray text and the stranger's go nowhere)
+      expect(fromHost.filter((m) => m.type === "heard" || m.type === "traffic")).toEqual([{ v: 1, type: "heard", agent: "atlas", at: 1000 }]);
       // the end: the server says the session is gone, the frame goes, and nothing is closed (a 410 needs no close)
       await wait(500);
       expect(seen.at(-1)).toMatchObject({ type: "status", status: "ended" });
