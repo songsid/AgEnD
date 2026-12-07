@@ -37,7 +37,8 @@ import { settingsFingerprint } from "./settings-transaction.js";
 import { parseHubBrowserCertificateApply, type HubBrowserCertificateProposal } from "./hub-browser-certificate-policy.js";
 import { parseHubRetention } from "./hub-retention-policy.js";
 import { parseHubMembership } from "./hub-membership-settings.js";
-import { settingsSummary, summaryLine, summaryMessage, translatedSummary, type SettingsSummaryPresentation } from "./settings-summary.js";
+import { settingsSummary, summaryLine, summaryMessage, translatedSummary, type SettingsSummaryLine, type SettingsSummaryPresentation } from "./settings-summary.js";
+import { isConnectorMutation } from "./connector-settings.js";
 import { hostUpdateAckError, hostUpdatePlan } from "./web-host-install.js";
 import { LATEST_ACK_FIELD } from "./cli-audited.js";
 import { runtimeFacts } from "./cli-registry.js";
@@ -70,6 +71,8 @@ export interface SettingsEffectContext {
   hubPairing?(action: "connect" | "confirm" | "disconnect", input: unknown): { summary: string[]; summary_i18n?: SettingsSummaryPresentation };
   /** M-3734: each guest's derived agents now (#1920's access while no grants are saved), for Start from today's guests. */
   guestDerivedScopes?(): Record<string, string[]>;
+  /** S-340: a held AgEnD connectors change's summary and fingerprint (connector-settings.ts). Throws ConnectorSettingsError. */
+  connectorChange?(method: string, path: string, body: unknown, binding: string): { summary: SettingsSummaryLine[]; fingerprint: unknown };
 }
 /** The dashboard's host CLI installs (web-host-install.ts): the change this gate holds is "install <CLI>" — only its id is ever in the request. */
 export const HOST_CLI_PATHS: ReadonlySet<string> = new Set(["/ui/host-install", "/ui/host-update", "/ui/host-native-switch", "/ui/host-npm-remove"]);
@@ -93,6 +96,7 @@ export function isSettingsMutation(method: string, path: string): boolean {
   if (method === "POST" && path === "/api/hub/member/agents/changes") return true;   // M-4183 S-322: widening who may ask (G2)
   if (method === "POST" && /^\/api\/hub\/member\/pairing\/(?:connect|confirm|disconnect)$/.test(path)) return true;   // S3c PR B
   if (method === "POST" && path === "/api/settings/public-tunnel-token/apply") return true;
+  if (isConnectorMutation(method, path)) return true;   // S-340: AgEnD connectors (a server, its agents, a tools review)
   // AGEND-144 (Prism on #3536/#3539): installing an AI CLI on the AgEnD computer from the dashboard is a held change like any other that acts on the host.
   if (method === "POST" && HOST_CLI_PATHS.has(path)) return true;
   // AGEND-148: and on a paired Windows computer (Install, and the Runtime's Update which is that install over an older copy). The computer's owner's own switch is asked there, separately.
@@ -294,6 +298,20 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     ? { ...diff, authority: authority ?? settingsEffectAuthority(before.fleet, after.fleet, before.classic, after.classic), ...(opensPublicLink() ? { opensLink: true as const } : {}) } : null;
   const secret = (path === "/api/settings/public-tunnel-token/apply" ? `/api/settings/secrets/${PUBLIC_TUNNEL_SECRET_ID}/apply` : path).match(/^\/api\/settings\/(?:provider-secrets|secrets)\/([^/]+)\/apply$/);
   const connection = path.match(/^\/api\/settings\/connections\/([^/]+)\/(secret|binding)\/apply$/);
+  // S-340: an AgEnD connectors change. A stdio server is a command run as the Fleet's account, so like every Fleet setting
+  // it is confirmed; the plan is the handler's own (connector-settings.ts), and no secret value is in the request.
+  if (isConnectorMutation(method, path)) {
+    if (!cfg || !context.connectorChange || !binding) throw new SettingsConfirmationError(503, "connectors_unavailable");
+    let plan: { summary: SettingsSummaryLine[]; fingerprint: unknown };
+    try { plan = context.connectorChange(method, path, body, binding); }
+    catch (err) {
+      const e = err as { status?: number; code?: string };
+      throw new SettingsConfirmationError(typeof e.status === "number" ? e.status : 400, typeof e.code === "string" ? e.code : "invalid_connector_change");
+    }
+    const diff = settingsChangeDiff({}, {}, { operation, force: true })!;
+    return { diff: { ...diff, fingerprint: settingsFingerprint([operation, plan.fingerprint]), ...settingsSummary(plan.summary),
+      affectedConnections: [], authority: { connections: [], primaryGeneral: true, unknown: false } } };
+  }
   if (path === "/api/settings/general-location") {
     if (method !== "POST" || !cfg || !context.generalLocation) throw new SettingsConfirmationError(400, "general_location_unavailable");
     const input = parseGeneralSwitchInput(body), preview = context.generalLocation(input);

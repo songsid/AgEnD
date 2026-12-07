@@ -1,0 +1,504 @@
+/**
+ * AgEnD connectors, S-340 (docs/design/agend-connector.md §4.1, §10.1 S3, §11 C7/C17/C24/C25): Settings → AgEnD
+ * connectors, the Fleet side.
+ *
+ * - What changes `fleet.yaml` (a server added, changed or removed; which agents use it; the Fleet default; accepting a
+ *   changed tool list) is a held Settings change like every other Fleet setting: `plan` gives the confirmation its
+ *   summary and fingerprint, and the confirmed replay commits the same plan.
+ * - A held change is replayed from its stored body, so no secret value ever travels in one. A typed value is held here
+ *   first (`stage`), in memory, for this browser session only, for 15 minutes; the change names it by an opaque id.
+ * - Bringing a server in from an AI tool's settings (C25): every value is opaque until the administrator marks it
+ *   Plain. The preview gives names and positions only; a value is shown only for a position being marked Plain. An
+ *   opaque environment value or header becomes a secret; an opaque argument or query value stops the import.
+ * - Test starts a saved server once and reads its tools. The first list is recorded at once; a list that differs from
+ *   the recording is shown and recorded only through a held review (C15).
+ * - No response, error or summary of this module carries a secret value.
+ */
+import { randomBytes } from "node:crypto";
+import { connectorIdProblem, connectorServerProblems, connectorUrlProblem, declaredSecrets, isLoopbackHost, type ConnectorServerConfig } from "./connector-registry.js";
+import { CONNECTOR_SECRET_MIN, ConnectorSecrets, connectorSecretValueProblem, type ConnectorSecretKind } from "./connector-secrets.js";
+import { CONNECTOR_START_MS, openConnectorSession, type ConnectorOpen } from "./connector-gateway.js";
+import { ConnectorToolsError, liveConnectorTools, readConnectorTools, recordConnectorTools, removeConnectorTools } from "./connector-tools.js";
+import type { ImportedConnector } from "./connector-import.js";
+import { settingsDisplay } from "./settings-change.js";
+import { translatedSummary, type SettingsSummaryLine } from "./settings-summary.js";
+import type { FleetConfig, RawFleetConfig } from "./types.js";
+
+export const CONNECTOR_STAGE_TTL_MS = 15 * 60_000;
+const MAX_STAGED = 256;
+
+export class ConnectorSettingsError extends Error {
+  /** `code` is what the page shows words for; `problems` name settings paths and never carry a value. */
+  constructor(readonly status: number, readonly code: string, readonly problems: string[] = []) { super(code); this.name = "ConnectorSettingsError"; }
+}
+
+export interface ConnectorSettingsDeps {
+  dataDir: string;
+  config(): FleetConfig | null;
+  raw(): RawFleetConfig;
+  secrets?: ConnectorSecrets;
+  open?: ConnectorOpen;
+  /** The gateway's C15 state: the server is refused until its changed tools are reviewed. */
+  toolsChanged?(id: string): boolean;
+  /** The servers found in the AI tools' own settings (connector-import.ts), values included. Server-side only. */
+  imports?(): ImportedConnector[];
+  now?(): number;
+  startMs?: number;
+}
+
+type StagedItem = { kind: "secret"; value: string } | { kind: "import"; server: ImportedConnector };
+type Staged = { binding: string; expires: number } & StagedItem;
+
+/** A position of an imported server's value, as the preview names it. Never the value. */
+export interface ImportPosition { key: string; where: "env" | "header" | "arg" | "query"; name: string }
+
+export interface ConnectorPlan {
+  summary: SettingsSummaryLine[];
+  fingerprint: unknown;
+  /**
+   * Writes the change: `save` writes fleet.yaml (the pins are raw patches for agents that keep what they had). Absent
+   * for a review, which reads the tools again first (`review`).
+   */
+  commit?(cfg: FleetConfig, save: (patches: RawPatch[]) => void): { warnings: string[] };
+}
+type RawPatch = { path: Array<string | number>; value?: unknown; remove?: boolean };
+
+const PATH = /^\/api\/settings\/connectors\/servers\/([^/]+)(\/agents|\/review)?$/;
+/** The held routes: what changes fleet.yaml or the recorded tools. */
+export function isConnectorMutation(method: string, path: string): boolean {
+  const m = PATH.exec(path);
+  if (!m) return false;
+  return m[2] === "/agents" ? method === "PUT" : m[2] === "/review" ? method === "POST" : method === "PUT" || method === "DELETE";
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === "string");
+const commandLine = (def: { command: string; args?: string[] }) => [def.command, ...(def.args ?? [])].map(a => /[\s"']/.test(a) ? JSON.stringify(a) : a).join(" ");
+
+/** A server id from a name found in an AI tool's settings: what the add form starts with. */
+export function suggestedConnectorId(name: string): string {
+  let id = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "");
+  if (!/^[a-z]/.test(id)) id = `mcp_${id}`.replace(/_+$/, "");
+  return id.slice(0, 64).replace(/_+$/, "") || "mcp";
+}
+
+/** C24: an argument that names a place relative to where the server runs (a filesystem or git server, most likely). */
+function namesPath(server: ImportedConnector): boolean {
+  return (server.args ?? []).some(a => a === "." || a === ".." || /^(?:\.{1,2}[\\/]|[\\/~]|[A-Za-z]:[\\/])/.test(a));
+}
+
+/** The positions of an imported server's values, in a stable order. */
+export function importPositions(server: ImportedConnector): ImportPosition[] {
+  const out: ImportPosition[] = [];
+  if (server.kind === "stdio") {
+    (server.args ?? []).forEach((_, i) => out.push({ key: `arg:${i + 1}`, where: "arg", name: String(i + 1) }));
+    for (const name of Object.keys(server.env ?? {})) out.push({ key: `env:${name}`, where: "env", name });
+  } else {
+    try {
+      for (const name of new Set(new URL(server.url ?? "").searchParams.keys())) out.push({ key: `query:${name}`, where: "query", name });
+    } catch { /* an unusable address is refused below */ }
+    for (const name of Object.keys(server.headers ?? {})) out.push({ key: `header:${name}`, where: "header", name });
+  }
+  return out;
+}
+
+export class ConnectorSettings {
+  readonly secrets: ConnectorSecrets;
+  private readonly staged = new Map<string, Staged>();
+
+  constructor(private readonly deps: ConnectorSettingsDeps) {
+    this.secrets = deps.secrets ?? new ConnectorSecrets(deps.dataDir);
+  }
+
+  private now(): number { return this.deps.now?.() ?? Date.now(); }
+  private prune(): void {
+    const now = this.now();
+    for (const [id, item] of this.staged) if (item.expires <= now) this.staged.delete(id);
+  }
+  private hold(binding: string, item: StagedItem): { id: string; expires_at: number } {
+    this.prune();
+    while (this.staged.size >= MAX_STAGED) this.staged.delete(this.staged.keys().next().value!);
+    const id = `cs_${randomBytes(18).toString("base64url")}`, expires = this.now() + CONNECTOR_STAGE_TTL_MS;
+    this.staged.set(id, { ...item, binding, expires } as Staged);
+    return { id, expires_at: expires };
+  }
+  private take<K extends Staged["kind"]>(binding: string, id: unknown, kind: K): Extract<Staged, { kind: K }> {
+    this.prune();
+    const item = typeof id === "string" ? this.staged.get(id) : undefined;
+    if (!item || item.kind !== kind || item.binding !== binding) throw new ConnectorSettingsError(409, kind === "secret" ? "staged_secret_expired" : "import_expired");
+    return item as Extract<Staged, { kind: K }>;
+  }
+
+  /** Hold a typed secret value for one change of this session. */
+  stage(binding: string, value: unknown): { staged_id: string; expires_at: number } {
+    if (connectorSecretValueProblem(value)) throw new ConnectorSettingsError(400, "secret_value_invalid");
+    const held = this.hold(binding, { kind: "secret", value: value as string });
+    return { staged_id: held.id, expires_at: held.expires_at };
+  }
+
+  /** What Settings shows: servers with plain settings and the names of their secrets, and each agent's servers. */
+  view(): Record<string, unknown> {
+    const cfg = this.deps.config();
+    const servers = cfg?.mcp_servers ?? {};
+    const instances = cfg?.instances ?? {};
+    const fleetDefault = new Set(cfg?.defaults?.mcp_servers ?? []);
+    return {
+      servers: Object.entries(servers).map(([id, def]) => {
+        const declared = declaredSecrets(def), saved = this.secrets.saved(id);
+        const names = def.type === "stdio" ? declared.env : declared.headers;
+        const have = new Set((def.type === "stdio" ? saved.env : saved.headers).map(n => def.type === "stdio" ? n : n.toLowerCase()));
+        const recorded = readConnectorTools(this.deps.dataDir, id);
+        return {
+          id, ...def,
+          secrets: names.map(name => ({ name, saved: have.has(def.type === "stdio" ? name : name.toLowerCase()) })),
+          tools: recorded ? { names: recorded.tools.map(t => t.name), recorded_at: recorded.recorded_at, echoed_secret: recorded.echoed_secret } : null,
+          tools_changed: this.deps.toolsChanged?.(id) === true,
+          fleet_default: fleetDefault.has(id),
+          agents: Object.keys(instances).filter(name => (instances[name]?.mcp_servers ?? []).includes(id)),
+          loopback_http: def.type === "http" && declared.headers.length > 0 && (() => { try { const u = new URL(def.url); return u.protocol === "http:" && isLoopbackHost(u.hostname); } catch { return false; } })(),
+        };
+      }),
+      agents: Object.entries(instances).map(([name, inst]) => ({
+        name, ...(inst.display_name ? { display_name: inst.display_name } : {}), backend: inst.backend ?? cfg?.defaults?.backend ?? "claude-code",
+        servers: (inst.mcp_servers ?? []).filter(id => Object.hasOwn(servers, id)), in_hub_answers: inst.mcp_servers_in_hub_answers === true,
+      })),
+    };
+  }
+
+  // ── Bringing a server in (C25) ──
+
+  /** The servers found in the AI tools' settings, by name and kind only. */
+  importable(): Array<{ key: string; source: string; scope: string; name: string; kind: string }> {
+    const known = new Set(Object.keys(this.deps.config()?.mcp_servers ?? {}));
+    return (this.deps.imports?.() ?? []).map(s => ({ key: s.key, source: s.source, scope: s.scope, name: s.name, kind: s.kind, suggested_id: suggestedConnectorId(s.name), exists: known.has(suggestedConnectorId(s.name)) }));
+  }
+
+  /** Hold one found server for this session; names and positions only. */
+  preview(binding: string, key: unknown): Record<string, unknown> {
+    const server = typeof key === "string" ? (this.deps.imports?.() ?? []).find(s => s.key === key) : undefined;
+    if (!server) throw new ConnectorSettingsError(404, "import_not_found");
+    const held = this.hold(binding, { kind: "import", server });
+    let address: string | undefined, userinfo = false;
+    if (server.kind === "http") {
+      try { const u = new URL(server.url ?? ""); userinfo = !!(u.username || u.password); address = `${u.protocol}//${u.host}${u.pathname}`; } catch { address = undefined; }
+    }
+    return {
+      import_id: held.id, expires_at: held.expires_at, source: server.source, scope: server.scope, name: server.name, kind: server.kind,
+      suggested_id: suggestedConnectorId(server.name),
+      ...(server.kind === "stdio" ? { command: server.command } : { address: address ?? null, userinfo }),
+      positions: importPositions(server),
+      names_path: server.kind === "stdio" && namesPath(server),
+    };
+  }
+
+  /** The value at one position, for the administrator marking it Plain: the only place an imported value is shown. */
+  reveal(binding: string, importId: unknown, position: unknown): { value: string } {
+    const { server } = this.take(binding, importId, "import");
+    const value = typeof position === "string" ? importedValue(server, position) : undefined;
+    if (value === undefined) throw new ConnectorSettingsError(404, "position_not_found");
+    return { value };
+  }
+
+  // ── Test and review (C15) ──
+
+  private async readLive(id: string, def: ConnectorServerConfig): Promise<unknown[]> {
+    const open = this.deps.open ?? openConnectorSession, limit = new AbortController();
+    const timer = setTimeout(() => limit.abort(), this.deps.startMs ?? CONNECTOR_START_MS);
+    let session: Awaited<ReturnType<ConnectorOpen>> | undefined;
+    try {
+      session = await open(id, def, this.secrets, limit.signal);
+      return await session.listTools(limit.signal);
+    } catch {
+      // Whatever the server or the transport said may hold an echoed secret: only the reason's kind goes back.
+      throw new ConnectorSettingsError(502, limit.signal.aborted ? "test_timeout" : "test_failed");
+    } finally {
+      clearTimeout(timer);
+      await session?.close().catch(() => {});
+    }
+  }
+
+  private saved(id: string): ConnectorServerConfig {
+    const def = this.deps.config()?.mcp_servers?.[id];
+    if (!def || connectorIdProblem(id)) throw new ConnectorSettingsError(404, "server_not_found");
+    return def;
+  }
+
+  /** Start a saved server once and read its tools. The first list is recorded; a changed one waits for review. */
+  async test(id: string): Promise<Record<string, unknown>> {
+    const def = this.saved(id);
+    const raw = await this.readLive(id, def);
+    const values = this.secrets.valuesFor(id);
+    let live;
+    try { live = liveConnectorTools(raw, values); } catch { throw new ConnectorSettingsError(502, "test_bad_tools"); }
+    const recorded = readConnectorTools(this.deps.dataDir, id);
+    const tools = live.tools.map(t => ({ name: t.name, description: t.description }));
+    if (recorded && recorded.hash === live.hash) return { ok: true, tools, recorded: false, echoed_secret: live.echoed_secret };
+    if (recorded) {
+      const before = new Map(recorded.tools.map(t => [t.name, JSON.stringify(t)]));
+      const after = new Map(live.tools.map(t => [t.name, JSON.stringify(t)]));
+      return { ok: true, tools, recorded: false, echoed_secret: live.echoed_secret, changed: {
+        hash: live.hash,
+        added: [...after.keys()].filter(n => !before.has(n)),
+        removed: [...before.keys()].filter(n => !after.has(n)),
+        altered: [...after.keys()].filter(n => before.has(n) && before.get(n) !== after.get(n)),
+      } };
+    }
+    this.record(id, raw, values);
+    return { ok: true, tools, recorded: true, echoed_secret: live.echoed_secret };
+  }
+
+  private record(id: string, raw: unknown, values: string[]): void {
+    try { recordConnectorTools(this.deps.dataDir, id, raw, values); }
+    catch (err) {
+      if (err instanceof ConnectorToolsError) throw new ConnectorSettingsError(409, "tools_not_listable", err.problems);
+      throw new ConnectorSettingsError(500, "tools_not_recorded");
+    }
+  }
+
+  // ── Held changes ──
+
+  /**
+   * Run a plan's commit inside the Settings write. A failed save puts the in-memory connector settings back as they
+   * were, so the running Fleet never holds a change fleet.yaml does not.
+   */
+  apply(plan: ConnectorPlan, cfg: FleetConfig, save: (patches: RawPatch[]) => void): { warnings: string[] } {
+    if (!plan.commit) throw new ConnectorSettingsError(400, "not_a_write");
+    const before = {
+      servers: cfg.mcp_servers ? structuredClone(cfg.mcp_servers) : undefined,
+      defaults: cfg.defaults.mcp_servers ? [...cfg.defaults.mcp_servers] : undefined,
+      lists: Object.fromEntries(Object.entries(cfg.instances).map(([name, inst]) => [name, inst.mcp_servers ? [...inst.mcp_servers] : undefined])),
+    };
+    try { return plan.commit(cfg, save); }
+    catch (err) {
+      if (before.servers) cfg.mcp_servers = before.servers; else delete cfg.mcp_servers;
+      if (before.defaults) cfg.defaults.mcp_servers = before.defaults; else delete cfg.defaults.mcp_servers;
+      for (const [name, list] of Object.entries(before.lists)) {
+        const inst = cfg.instances[name];
+        if (!inst) continue;
+        if (list) inst.mcp_servers = list; else delete inst.mcp_servers;
+      }
+      throw err;
+    }
+  }
+
+  /** The confirmation's summary and fingerprint, and the commit, for one held request. Throws ConnectorSettingsError. */
+  plan(method: string, path: string, body: unknown, binding: string): ConnectorPlan {
+    const m = PATH.exec(path);
+    if (!m || !isConnectorMutation(method, path)) throw new ConnectorSettingsError(404, "not_found");
+    const id = decodeURIComponent(m[1]!);
+    if (connectorIdProblem(id)) throw new ConnectorSettingsError(400, "server_id_invalid", [`id ${connectorIdProblem(id)}`]);
+    const cfg = this.deps.config();
+    if (!cfg) throw new ConnectorSettingsError(503, "fleet_unavailable");
+    const input = method === "DELETE" ? {} : body;
+    if (!isObj(input)) throw new ConnectorSettingsError(400, "invalid_body");
+    const label = (sid: string) => settingsDisplay(cfg.mcp_servers?.[sid]?.display_name ?? sid);
+    if (m[2] === "/review") return this.planReview(id, input, label(id));
+    if (m[2] === "/agents") {
+      this.saved(id);
+      const choice = this.agentsChoice(cfg, input);
+      if (!choice) throw new ConnectorSettingsError(400, "invalid_agents");
+      return {
+        summary: [translatedSummary("connectors.agents_of", label(id)), ...this.agentLines(choice), translatedSummary("connectors.restart")],
+        fingerprint: ["agents", id, choice.agents, choice.fleet_default],
+        commit: (live, save) => { this.saved(id); save(this.selectionPatches(live, id, choice)); return { warnings: [] }; },
+      };
+    }
+    if (method === "DELETE") {
+      this.saved(id);
+      return {
+        summary: [translatedSummary("connectors.remove", label(id)), translatedSummary("connectors.restart")],
+        fingerprint: ["remove", id],
+        commit: (live, save) => {
+          if (!live.mcp_servers?.[id]) throw new ConnectorSettingsError(404, "server_not_found");
+          const pins = this.selectionPatches(live, id, { agents: [], fleet_default: false });
+          delete live.mcp_servers[id];
+          save(pins);
+          const warnings: string[] = [];
+          try { this.secrets.removeServer(id); } catch { warnings.push("secrets_not_removed"); }
+          try { removeConnectorTools(this.deps.dataDir, id); } catch { warnings.push("tools_not_removed"); }
+          return { warnings };
+        },
+      };
+    }
+    return this.planSave(cfg, id, input, binding, label);
+  }
+
+  private planReview(id: string, input: Record<string, unknown>, label: string): ConnectorPlan {
+    const def = this.saved(id);
+    if (typeof input.hash !== "string" || !/^[a-f0-9]{64}$/.test(input.hash)) throw new ConnectorSettingsError(400, "invalid_hash");
+    const hash = input.hash;
+    return {
+      summary: [translatedSummary("connectors.review", label), translatedSummary("connectors.review_hash", hash.slice(0, 12))],
+      fingerprint: ["review", id, hash, def],
+    };
+  }
+
+  /** The held review, run: read the tools again and record them only when they are the reviewed list. */
+  async review(id: string, input: unknown, within: (write: () => void) => void = write => write()): Promise<{ ok: true; recorded: true }> {
+    const def = this.saved(id);
+    const hash = isObj(input) && typeof input.hash === "string" ? input.hash : "";
+    const raw = await this.readLive(id, def), values = this.secrets.valuesFor(id);
+    let live;
+    try { live = liveConnectorTools(raw, values); } catch { throw new ConnectorSettingsError(502, "test_bad_tools"); }
+    if (live.hash !== hash) throw new ConnectorSettingsError(409, "tools_changed_again");
+    within(() => this.record(id, raw, values));
+    return { ok: true, recorded: true };
+  }
+
+  private agentsChoice(cfg: FleetConfig, input: Record<string, unknown>): { agents: string[]; fleet_default: boolean } | null {
+    if (!strings(input.agents) || typeof input.fleet_default !== "boolean") return null;
+    const names = [...new Set(input.agents)];
+    if (names.some(n => !Object.hasOwn(cfg.instances, n))) return null;
+    return { agents: names.sort(), fleet_default: input.fleet_default };
+  }
+
+  private agentLines(choice: { agents: string[]; fleet_default: boolean }): SettingsSummaryLine[] {
+    return [
+      choice.agents.length ? translatedSummary("connectors.agents", choice.agents.map(settingsDisplay).join(", ")) : translatedSummary("connectors.agents_none"),
+      translatedSummary(choice.fleet_default ? "connectors.default_on" : "connectors.default_off"),
+    ];
+  }
+
+  /**
+   * Which agents use server `id`, and whether new agents get it. An agent's list is its own, else the Fleet default's
+   * (the loader merges it in), so an agent that only followed the default keeps what it had when the default changes.
+   */
+  private selectionPatches(cfg: FleetConfig, id: string, choice: { agents: string[]; fleet_default: boolean }): RawPatch[] {
+    const raw = this.deps.raw() as { instances?: Record<string, { mcp_servers?: unknown }> };
+    const want = new Set(choice.agents), patches: RawPatch[] = [];
+    const defaults = cfg.defaults.mcp_servers ?? [];
+    const nextDefaults = choice.fleet_default ? (defaults.includes(id) ? defaults : [...defaults, id]) : defaults.filter(x => x !== id);
+    const defaultsChanged = nextDefaults.length !== defaults.length;
+    for (const [name, inst] of Object.entries(cfg.instances)) {
+      const current = inst.mcp_servers ?? [];
+      const next = want.has(name) ? (current.includes(id) ? current : [...current, id]) : current.filter(x => x !== id);
+      if (next.length !== current.length) inst.mcp_servers = next;
+      else if (defaultsChanged && !Array.isArray(raw.instances?.[name]?.mcp_servers)) patches.push({ path: ["instances", name, "mcp_servers"], value: [...current] });
+    }
+    if (defaultsChanged) {
+      if (nextDefaults.length) cfg.defaults.mcp_servers = nextDefaults;
+      else delete cfg.defaults.mcp_servers;
+    }
+    return patches;
+  }
+
+  private planSave(cfg: FleetConfig, id: string, input: Record<string, unknown>, binding: string, label: (sid: string) => string): ConnectorPlan {
+    const exists = !!cfg.mcp_servers?.[id];
+    let def: ConnectorServerConfig, secretRefs: Array<{ kind: ConnectorSecretKind; name: string; ref: string }> = [];
+    let fromImport: { kind: ConnectorSecretKind; name: string; value: string }[] = [], importRef: string | undefined;
+    if (input.import_id !== undefined) {
+      if (exists) throw new ConnectorSettingsError(409, "server_exists");
+      importRef = String(input.import_id);
+      const built = buildImported(this.take(binding, input.import_id, "import").server, input.plain, input.display_name);
+      def = built.def; fromImport = built.secrets;
+    } else {
+      def = definitionFrom(input.server);
+      if (!isObj(input.secrets) && input.secrets !== undefined) throw new ConnectorSettingsError(400, "invalid_secrets");
+      const declared = declaredSecrets(def), kind: ConnectorSecretKind = def.type === "stdio" ? "env" : "header";
+      const names = new Set((kind === "env" ? declared.env : declared.headers).map(n => kind === "env" ? n : n.toLowerCase()));
+      for (const [name, ref] of Object.entries((input.secrets ?? {}) as Record<string, unknown>)) {
+        if (!names.has(kind === "env" ? name : name.toLowerCase())) throw new ConnectorSettingsError(400, "secret_not_declared", [name]);
+        this.take(binding, ref, "secret");
+        secretRefs.push({ kind, name, ref: String(ref) });
+      }
+    }
+    const problems = connectorServerProblems(id, def).filter(p => !p.warning);
+    if (problems.length) throw new ConnectorSettingsError(400, "server_invalid", problems.map(p => `${p.path} ${p.message}`));
+    if (!exists && input.agents === undefined && input.fleet_default === undefined) input = { ...input, agents: [], fleet_default: false };
+    const choice = input.agents === undefined && input.fleet_default === undefined ? null : this.agentsChoice(cfg, input);
+    if ((input.agents !== undefined || input.fleet_default !== undefined) && !choice) throw new ConnectorSettingsError(400, "invalid_agents");
+    const secretNames = [...secretRefs.map(s => s.name), ...fromImport.map(s => s.name)];
+    const summary = [
+      translatedSummary(exists ? "connectors.change" : "connectors.add", settingsDisplay(def.display_name ?? id)),
+      def.type === "stdio" ? translatedSummary("connectors.command", settingsDisplay(commandLine(def))) : translatedSummary("connectors.address", settingsDisplay(def.url)),
+      ...(secretNames.length ? [translatedSummary("connectors.secrets", secretNames.map(settingsDisplay).join(", "))] : []),
+      ...(choice ? this.agentLines(choice) : []),
+      translatedSummary("connectors.restart"),
+    ];
+    return {
+      summary,
+      // The held values are named by their ids, which are new for every value typed or found.
+      fingerprint: ["save", id, def, secretRefs, importRef ?? null, input.plain ?? null, choice],
+      commit: (live, save) => {
+        if (!!live.mcp_servers?.[id] !== exists) throw new ConnectorSettingsError(409, exists ? "server_not_found" : "server_exists");
+        // Read before anything is written: an expired value refuses the whole change.
+        const values = secretRefs.map(s => ({ ...s, value: this.take(binding, s.ref, "secret").value }));
+        live.mcp_servers ??= Object.create(null) as Record<string, ConnectorServerConfig>;
+        live.mcp_servers[id] = def;
+        const pins = choice ? this.selectionPatches(live, id, choice) : [];
+        save(pins);
+        const warnings: string[] = [];
+        try {
+          this.secrets.reconcile(id, def);
+          for (const s of [...values, ...fromImport]) this.secrets.save(id, def, s.kind, s.name, s.value);
+        } catch { warnings.push("secrets_not_saved"); }
+        for (const s of secretRefs) this.staged.delete(s.ref);
+        if (importRef) this.staged.delete(importRef);
+        return { warnings };
+      },
+    };
+  }
+}
+
+/** A definition from the add form: known keys only. Secret values never come this way, only their names. */
+function definitionFrom(raw: unknown): ConnectorServerConfig {
+  if (!isObj(raw)) throw new ConnectorSettingsError(400, "invalid_server");
+  const display = typeof raw.display_name === "string" && raw.display_name.trim() ? { display_name: raw.display_name.trim() } : {};
+  if (raw.type === "stdio") {
+    return { type: "stdio", ...display, command: typeof raw.command === "string" ? raw.command.trim() : "",
+      ...(strings(raw.args) && raw.args.length ? { args: raw.args } : {}),
+      ...(isObj(raw.env) && Object.keys(raw.env).length ? { env: raw.env as Record<string, string> } : {}),
+      ...(strings(raw.secret_env) && raw.secret_env.length ? { secret_env: raw.secret_env } : {}) };
+  }
+  if (raw.type === "http") {
+    return { type: "http", ...display, url: typeof raw.url === "string" ? raw.url.trim() : "",
+      ...(isObj(raw.headers) && Object.keys(raw.headers).length ? { headers: raw.headers as Record<string, string> } : {}),
+      ...(strings(raw.secret_headers) && raw.secret_headers.length ? { secret_headers: raw.secret_headers } : {}) };
+  }
+  throw new ConnectorSettingsError(400, "invalid_server");
+}
+
+function importedValue(server: ImportedConnector, key: string): string | undefined {
+  const [where, ...rest] = key.split(":"), name = rest.join(":");
+  if (where === "arg") { const i = Number(name); return Number.isInteger(i) && i >= 1 ? server.args?.[i - 1] : undefined; }
+  if (where === "env") return server.env && Object.hasOwn(server.env, name) ? server.env[name] : undefined;
+  if (where === "header") return server.headers && Object.hasOwn(server.headers, name) ? server.headers[name] : undefined;
+  if (where === "query") { try { return new URL(server.url ?? "").searchParams.get(name) ?? undefined; } catch { return undefined; } }
+  return undefined;
+}
+
+/** C25: the definition and secrets of a found server, with only the positions marked Plain shown as settings. */
+function buildImported(server: ImportedConnector, plainRaw: unknown, displayRaw: unknown): { def: ConnectorServerConfig; secrets: { kind: ConnectorSecretKind; name: string; value: string }[] } {
+  if (plainRaw !== undefined && !strings(plainRaw)) throw new ConnectorSettingsError(400, "invalid_plain");
+  const plain = new Set(plainRaw ?? []);
+  const display = (typeof displayRaw === "string" && displayRaw.trim() ? displayRaw.trim() : server.name).slice(0, 64);
+  const secrets: { kind: ConnectorSecretKind; name: string; value: string }[] = [];
+  const secret = (kind: ConnectorSecretKind, name: string, value: string) => {
+    if (value.length < CONNECTOR_SECRET_MIN || connectorSecretValueProblem(value)) throw new ConnectorSettingsError(409, "import_value_not_secret", [`${kind === "env" ? "env" : "header"}:${name}`]);
+    secrets.push({ kind, name, value });
+  };
+  if (server.kind === "stdio") {
+    const args = server.args ?? [];
+    const opaque = args.findIndex((_, i) => !plain.has(`arg:${i + 1}`));
+    if (opaque >= 0) throw new ConnectorSettingsError(409, "import_arg_opaque", [`arg:${opaque + 1}`]);
+    const env: Record<string, string> = {}, secretEnv: string[] = [];
+    for (const [name, value] of Object.entries(server.env ?? {})) {
+      if (plain.has(`env:${name}`)) env[name] = value;
+      else { secretEnv.push(name); secret("env", name, value); }
+    }
+    return { def: { type: "stdio", display_name: display, command: server.command ?? "", ...(args.length ? { args } : {}),
+      ...(Object.keys(env).length ? { env } : {}), ...(secretEnv.length ? { secret_env: secretEnv } : {}) }, secrets };
+  }
+  let url: URL;
+  try { url = new URL(server.url ?? ""); } catch { throw new ConnectorSettingsError(409, "import_address_unusable"); }
+  if (url.username || url.password) throw new ConnectorSettingsError(409, "import_userinfo");
+  for (const name of new Set(url.searchParams.keys())) if (!plain.has(`query:${name}`)) throw new ConnectorSettingsError(409, "import_query_opaque", [`query:${name}`]);
+  const headers: Record<string, string> = {}, secretHeaders: string[] = [];
+  for (const [name, value] of Object.entries(server.headers ?? {})) {
+    if (plain.has(`header:${name}`)) headers[name] = value;
+    else { secretHeaders.push(name); secret("header", name, value); }
+  }
+  if (secretHeaders.length && connectorUrlProblem(url.href, true)) throw new ConnectorSettingsError(409, "import_http_secret");
+  return { def: { type: "http", display_name: display, url: url.href, ...(Object.keys(headers).length ? { headers } : {}),
+    ...(secretHeaders.length ? { secret_headers: secretHeaders } : {}) }, secrets };
+}

@@ -22,6 +22,7 @@ import { gatewayRequestContext } from "./web-request-context.js";
 import { applyAppearanceChanges, applyGuestsPatch, applyVerifiedAuthorityPatch, guestsConversionFailure, guestsPreconditionFailure, parseAppearanceSettingsBody, parseWebSettingsBody } from "./web-settings-patch.js";
 import { APPEARANCE_BOUNDS, APPEARANCE_DEFAULTS, effectiveAppearanceLimits } from "./web-appearance-limits.js";
 import { permitWebContinuation } from "./web-continuation.js";
+import { isConnectorMutation } from "./connector-settings.js";
 import { parseRuntimesSettingsBody, runtimeSettingsView } from "./runtime-switches.js";
 import { hubPilotTrustSettings } from "./hub-pilot-trust-settings.js";
 import { RUNNING_AGEND_VERSION } from "./web-update.js";
@@ -265,6 +266,8 @@ export interface SettingsApiContext extends AppShellContext {
   }): { job: SecretApplyJob; reused: boolean } | { busy: SecretApplyJob | null } | { error: string };
   getConnectionSecretApply?(jobId: string, sessionBinding: string): SecretApplyJob | null;
   /** Generic provider API-key verifier registry (#861). */
+  /** S-340: Settings → AgEnD connectors (connector-settings.ts); absent before the Fleet is loaded. */
+  connectors?(): import("./connector-settings.js").ConnectorSettings | null;
   providerSecretsEnabled?(): boolean;
   listProviderSecrets?(): ProviderSecretStatus[];
   verifyProviderSecret?(input: {
@@ -867,6 +870,61 @@ export function handleSettingsRequest(
       if ("busy" in result) return json(res, 409, { error: "test_running" }, true);
       json(res, 200, result, true);
     }).catch(() => { if (!res.headersSent) json(res, 400, { error: "bad request" }, true); });
+    return true;
+  }
+
+  // ── S-340: AgEnD connectors ──
+  // Reads, the typed-secret hold, Test and the import preview run at once (an administrator's, never over the public link
+  // for anyone else). What changes fleet.yaml or the recorded tools is a held change (settings-effect.ts), replayed here.
+  if (path === "/api/settings/connectors" || path.startsWith("/api/settings/connectors/")) {
+    if (linkNonAdmin(req, url, ctx)) { json(res, 403, { error: "admin_required" }, true); return true; }
+    const connectors = ctx.connectors?.() ?? null, fleet = ctx.fleetConfig;
+    if (!connectors || !fleet) { json(res, 503, { error: "connectors_unavailable" }, true); return true; }
+    const refused = (err: unknown) => {
+      const e = err as { status?: number; code?: string; problems?: string[] };
+      if (typeof e?.code !== "string" || typeof e.status !== "number") return json(res, 500, { ok: false, error: "connectors_failed" }, true);
+      json(res, e.status, { ok: false, error: e.code, ...(e.problems?.length ? { problems: e.problems } : {}) }, true);
+    };
+    // `recheck`: ask again after the work whether the caller may still see the answer (a read). A confirmed write's
+    // execution ends with its write, and the answer is the write's own.
+    const withBody = (max: number, run: (body: Record<string, unknown>) => unknown | Promise<unknown>, recheck = true) => {
+      readBody(req, max).then(async buf => {
+        if (!permitWebContinuation(req, res, ctx)) return;
+        let body: unknown;
+        try { body = JSON.parse(buf.toString("utf-8") || "{}"); } catch { return json(res, 400, { ok: false, error: "invalid JSON" }, true); }
+        if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { ok: false, error: "expected an object" }, true);
+        let value: unknown;
+        try { value = await run(body as Record<string, unknown>); } catch (err) { return refused(err); }
+        if (recheck && !permitWebContinuation(req, res, ctx)) return;
+        json(res, 200, { ok: true, ...(value as object) }, true);
+      }).catch(() => json(res, 400, { ok: false, error: "bad request" }, true));
+      return true;
+    };
+    if (method === "GET" && path === "/api/settings/connectors") { json(res, 200, connectors.view(), true); return true; }
+    if (method === "GET" && path === "/api/settings/connectors/import") { json(res, 200, { servers: connectors.importable() }, true); return true; }
+    if (method === "POST" && path === "/api/settings/connectors/stage") return withBody(16 * 1024, body => connectors.stage(requestSessionBinding(req), body.value));
+    if (method === "POST" && path === "/api/settings/connectors/import/preview") return withBody(4096, body => connectors.preview(requestSessionBinding(req), body.key));
+    if (method === "POST" && path === "/api/settings/connectors/import/reveal") return withBody(4096, body => connectors.reveal(requestSessionBinding(req), body.import_id, body.position));
+    const test = path.match(/^\/api\/settings\/connectors\/servers\/([^/]+)\/test$/);
+    if (method === "POST" && test) return withBody(1024, () => connectors.test(decodeURIComponent(test[1]!)));
+    if (isConnectorMutation(method, path)) {
+      // Only as a confirmed Settings change (settings-effect.ts): a stdio server is a command run as the Fleet's account.
+      if (!isSettingsReplay(req)) { json(res, 403, { error: "admin_confirmation_required" }, true); return true; }
+      const review = path.match(/^\/api\/settings\/connectors\/servers\/([^/]+)\/review$/);
+      if (review) return withBody(1024, body => connectors.review(decodeURIComponent(review[1]!), body, write => settingsWrite(req, write)), false);
+      const write = (body: unknown) => {
+        const plan = connectors.plan(method, path, body, requestSessionBinding(req));
+        let warnings: string[] = [];
+        settingsWrite(req, () => { warnings = connectors.apply(plan, fleet, patches => ctx.saveFleetConfig(patches)).warnings; });
+        return { warnings, restart: true };
+      };
+      if (method === "DELETE") {
+        try { json(res, 200, { ok: true, ...write({}) }, true); } catch (err) { refused(err); }
+        return true;
+      }
+      return withBody(64 * 1024, write, false);
+    }
+    json(res, 404, { error: "not found" }, true);
     return true;
   }
 

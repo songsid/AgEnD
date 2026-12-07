@@ -216,6 +216,8 @@ export function agentPatch(form, inst, defaults, visibilityBaseline, statusEmoji
     board_cards_at_once: form.board_cards_at_once === undefined ? boardCardsOf(inst) : Number(form.board_cards_at_once),
     resume_interrupted_work: form.resume_interrupted_work === undefined ? resumeWorkOf(inst, defaults) : form.resume_interrupted_work,
     mcp_proxy_reply: form.mcp_proxy_reply === undefined ? proxyReplyOf(inst, defaults) : form.mcp_proxy_reply,
+    // S-340 (C7): the agent's own, off unless true; written only when changed.
+    mcp_servers_in_hub_answers: form.mcp_servers_in_hub_answers === true,
   };
   return Object.assign(changedFields(next, {
     backend: inst.backend || defaults.backend || "claude-code",
@@ -246,6 +248,7 @@ export function agentPatch(form, inst, defaults, visibilityBaseline, statusEmoji
     board_cards_at_once: boardCardsOf(inst),
     resume_interrupted_work: resumeWorkOf(inst, defaults),
     mcp_proxy_reply: proxyReplyOf(inst, defaults),
+    mcp_servers_in_hub_answers: inst.mcp_servers_in_hub_answers === true,
   }), codexSpeedPatch(form, inst));
 }
 /**
@@ -289,6 +292,7 @@ export function agentForm(inst, defaults, name = "") {
     board_cards_at_once: String(boardCardsOf(inst)),
     resume_interrupted_work: resumeWorkOf(inst, defaults),
     mcp_proxy_reply: proxyReplyOf(inst, defaults),
+    mcp_servers_in_hub_answers: inst.mcp_servers_in_hub_answers === true,
     inherit: {
       auto_pause_after: inherit("auto_pause_after"), hang: !hasOwn(hang, "timeout_minutes"), agent_mode: inherit("agent_mode"),
       tool_set: inherit("tool_set"), tool_progress: inherit("tool_progress"), cross_instance_visibility: inherit("cross_instance_visibility"),

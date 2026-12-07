@@ -160,6 +160,13 @@ export function readConnectorTools(dataDir: string, id: string): RecordedConnect
   } catch { return null; }
 }
 
+/** S-340: a live tool list as it would be recorded (removal applied the same way), for Test and review. Throws without values. */
+export function liveConnectorTools(rawTools: unknown, secrets: readonly string[]): { tools: RecordedConnectorTool[]; hash: string; echoed_secret: boolean } {
+  const { value, removed } = removeSecretValues(rawTools, secrets);
+  const tools = normalizeTools(value);
+  return { tools, hash: connectorToolsHash(tools), echoed_secret: removed };
+}
+
 /** Card S2: whether a server's live tool list still matches what was recorded (removal applied the same way). */
 export function connectorToolsChanged(recorded: RecordedConnectorTools, rawTools: unknown, secrets: readonly string[]): boolean {
   try { return connectorToolsHash(normalizeTools(removeSecretValues(rawTools, secrets).value)) !== recorded.hash; }

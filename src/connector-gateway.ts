@@ -193,6 +193,12 @@ export class ConnectorGateway {
     await Promise.all(states.map(([id, state]) => this.stop(id, state)));
   }
 
+  /** S-340: whether this server is refused because its live tools differed from the recording that is still in place (C15). */
+  toolsChanged(id: string): boolean {
+    const hash = this.changed.get(id);
+    return hash !== undefined && readConnectorTools(this.deps.dataDir, id)?.hash === hash;
+  }
+
   /** Whether a server's process or session is running now (Settings, tests). */
   running(id: string): boolean { return !!this.states.get(id)?.session; }
 
