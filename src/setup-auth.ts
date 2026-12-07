@@ -28,10 +28,7 @@ import {
   formatOneTimeCode,
   generateOneTimeCode,
   normalizeOneTimeCode,
-  ONE_TIME_CODE_LENGTH,
 } from "./auth/one-time-code.js";
-
-export const SETUP_CODE_LENGTH = ONE_TIME_CODE_LENGTH;
 
 /**
  * Five, not three.

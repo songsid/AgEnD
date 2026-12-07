@@ -2,7 +2,6 @@ import { z } from "zod";
 
 /** Capability recognition is not permission to dispatch; the bridge advertises nothing by default. */
 export const REQUEST_CONTEXT_VERSION = 1 as const;
-export const REQUEST_CONTEXT_CAPABILITY = "request-context-v1" as const;
 const id = z.uuid();
 const text = z.string().min(1).max(256).refine(value => !/[\x00-\x1f\x7f]/.test(value));
 const person = z.strictObject({ kind: z.literal("person"), platform: z.enum(["discord", "telegram", "host"]),

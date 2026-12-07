@@ -1,8 +1,9 @@
 /**
- * #1809: resolveName — any name shown in `agend ls`'s human table resolves to the real instance name.
+ * #1809: any name shown in `agend ls`'s human table resolves to the real instance name.
  *
- * Tests use `resolveName` (the pure pipeline function exported from topic-commands.ts and called by
- * resolveInstance in cli.ts). This wires up the full resolution order:
+ * S-350: these cases run against what `agend attach`/`resolveInstance` (cli.ts) actually uses: the labels from
+ * assignDisplayLabels, then resolveCandidate (ls-attach-resolve.ts). They used to exercise a separate resolveName
+ * pipeline that nothing in the product called.
  *   1. exact real-name match → wins
  *   2. exact label match (assignDisplayLabels) → resolved
  *   3. ambiguous (case-collision between two labels) → refused
@@ -13,12 +14,23 @@
  *  M2: replace label match with `return names[0]` → specific-name tests fail
  */
 import { describe, expect, it } from "vitest";
-import { resolveName, resolveByLabel } from "../src/topic-commands.js";
+import { assignDisplayLabels } from "../src/topic-commands.js";
+import { resolveCandidate, type Candidate } from "../src/ls-attach-resolve.js";
 
 /** Convenience: build an entries array. */
 function ents(items: Array<{ name: string; displayName?: string | null }>) { return items; }
 
-describe("resolveName (#1809): full resolution pipeline", () => {
+/** The candidates resolveInstance builds (cli.ts), and the result in the old test's shape. */
+function resolveName(query: string, entries: Array<{ name: string; displayName?: string | null }>) {
+  const labels = assignDisplayLabels(entries);
+  const candidates: Candidate[] = entries.map((e, i) => ({ idx: i + 1, realName: e.name, displayLabel: labels.get(e.name) ?? e.name, teams: [], status: "running" }));
+  const result = resolveCandidate(query, candidates);
+  if (result.kind === "exact") return { kind: "name" as const, realName: result.candidate.realName };
+  if (result.kind === "ambiguous") return { kind: "ambiguous" as const, realNames: result.candidates.map(c => c.realName) };
+  return { kind: "none" as const };
+}
+
+describe("agend ls names resolve (#1809): the attach/resolveInstance pipeline", () => {
   it("exact real-name match resolves (case-insensitive)", () => {
     const result = resolveName("CODE-REVIEWER", ents([
       { name: "code-reviewer", displayName: "Reviewer" },
@@ -57,7 +69,7 @@ describe("resolveName (#1809): full resolution pipeline", () => {
 
   it("real name wins over a label of the same text (real-name-first priority)", () => {
     // instance-a's display_name happens to equal instance-b's real name.
-    // resolveName must return instance-b (the real name), not instance-a.
+    // The real name (instance-b) wins over instance-a's label.
     const result = resolveName("instance-b-t0000000000000000002", ents([
       { name: "instance-a-t0000000000000000001", displayName: "instance-b-t0000000000000000002" },
       { name: "instance-b-t0000000000000000002", displayName: null },
@@ -98,16 +110,5 @@ describe("resolveName (#1809): full resolution pipeline", () => {
         "instance-b-t0000000000000000002",
       ]);
     }
-  });
-});
-
-describe("resolveByLabel: standalone label lookup (used inside resolveName)", () => {
-  it("returns null for a real name passed without a matching label", () => {
-    // Callers must use resolveName (which checks real names first);
-    // resolveByLabel itself only looks at labels.
-    const result = resolveByLabel("code-reviewer", ents([
-      { name: "code-reviewer", displayName: "Reviewer" },
-    ]));
-    expect(result).toBeNull(); // real name is not a label here
   });
 });

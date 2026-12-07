@@ -215,11 +215,6 @@ export function buildClearedSessionCookies(webToken?: string | null): string[] {
   return [...names].map(name => `${name}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${name.startsWith("__Host-") ? "; Secure" : ""}`);
 }
 
-/** The presented session id, or undefined. A `__Host-` cookie wins: it cannot have been planted by a sibling site. */
-export function readSessionCookie(req: WebGateRequest, webToken?: string | null): string | undefined {
-  return readSessionCookies(req, webToken)[0];
-}
-
 /**
  * Every session id this request presents, in the order they are tried (#1490): the `__Host-` cookie first, then, on
  * this computer's own listener only, the plain one. A stale `__Host-` cookie (a session that ended) used to hide a

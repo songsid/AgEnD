@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRuntimeProfile } from "../src/runtime-profile-ownership.js";
 import { runtimeMain } from "../src/runtime-cli.js";
 import { RuntimeClientStore } from "../src/runtime-client-store.js";
-import { cachedCredentialLogin, cachedCredentialStatus, credentialProfileReport, credentialProfilesRoot, ensureCredentialProfile, rememberCredentialStatus } from "../src/runtime-credential-profiles.js";
+import { cachedCredentialStatus, credentialProfileReport, credentialProfilesRoot, ensureCredentialProfile, rememberCredentialStatus } from "../src/runtime-credential-profiles.js";
 
 const directories: string[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const path of directories.splice(0)) { if (!resolve(path).startsWith(resolve(tmpdir()) + sep)) throw Error("Unexpected fixture path"); rmSync(path, { recursive: true, force: true }); } });
@@ -27,7 +27,7 @@ describe("agend-runtime login claude-code NAME", () => {
     const directory = join(f.root, "claude-code", "work"); expect(existsSync(directory)).toBe(true);
     expect(f.runLogin).toHaveBeenCalledTimes(1);
     const [, args, env] = f.runLogin.mock.calls[0]; expect(args).toEqual(["auth", "login"]); expect(env.CLAUDE_CONFIG_DIR).toBe(directory);
-    expect(f.probeLogin).toHaveBeenCalledWith("claude-code", directory); expect(cachedCredentialLogin(f.root, "claude-code", "work")).toBe(true);
+    expect(f.probeLogin).toHaveBeenCalledWith("claude-code", directory); expect(cachedCredentialStatus(f.root, "claude-code", "work")?.loggedIn ?? null).toBe(true);
     expect(f.text()).toMatch(/never uploaded/); expect(f.text()).toMatch(/is signed in/);
   });
   it("replaces an ambient CLAUDE_CONFIG_DIR instead of combining with it", async () => {
@@ -38,7 +38,7 @@ describe("agend-runtime login claude-code NAME", () => {
   it("says what to do when the sign-in did not complete, and remembers that it is not signed in", async () => {
     const f = setup(); f.probeLogin.mockResolvedValue(false);
     await expect(f.run(["login", "claude-code", "work"])).rejects.toThrow(/"work" is not signed in yet.*Run the same login command again/);
-    expect(cachedCredentialLogin(f.root, "claude-code", "work")).toBe(false);
+    expect(cachedCredentialStatus(f.root, "claude-code", "work")?.loggedIn ?? null).toBe(false);
     f.runLogin.mockResolvedValue(1); f.probeLogin.mockResolvedValue(true);
     await expect(f.run(["login", "claude-code", "work"])).rejects.toThrow(/exited with 1/);
   });

@@ -21,7 +21,7 @@
 import { execFile } from "./child-process.js";
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, readdir, realpath } from "node:fs/promises";
-import { basename, extname, isAbsolute, join, resolve, sep } from "node:path";
+import { extname, isAbsolute, join, resolve, sep } from "node:path";
 import { workspaceDiffPath } from "./ui/workspace-diff-path.js";
 import { isHiddenPath } from "./workspace-file-policy.js";
 export { isHiddenPath } from "./workspace-file-policy.js";
@@ -306,5 +306,3 @@ export async function workspaceImage(ws: WorkspaceRoot, rel: unknown): Promise<{
     return { mime, bytes: buf.subarray(0, bytesRead) };
   } finally { await fh.close(); }
 }
-
-export const workspaceName = (rel: string) => basename(rel);

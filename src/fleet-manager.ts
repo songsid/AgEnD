@@ -363,6 +363,7 @@ import { localWindowsCliEnabled, remoteRuntimeEnabled, setConfiguredRuntimeSwitc
 import { RuntimeInstallService } from "./runtime-install.js";
 import { RUNTIME_CREDENTIAL_CAPABILITY, isCredentialProfileCli, validCredentialProfileName } from "./runtime-credential-profiles.js";
 import { RuntimeCoordinator } from "./runtime-coordinator.js";
+import { RUNTIME_PANE_PROTOCOL } from "./runtime-pane-protocol.js";
 import { runtimeUpdateAttention } from "./runtime-update-attention.js";
 import { RuntimeWindowsBridge } from "./runtime-windows-bridge.js";
 import { FleetWindowsRuntime, type NativeRuntimePatch, type NativeExecutionResult } from "./fleet-windows-runtime.js";
@@ -1645,7 +1646,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       return {requiredPeers:[...required,...(localPane?["local"]:[])].sort(),peers:peers.sort((a,b)=>a.id.localeCompare(b.id))};
     };
     const advertised=()=>{include();return [...required].filter(id=>{const machine=this.runtimeHub?.machine(id),caps=machine?.runtimeInfo?.capabilities??[];
-      return !machine||machine.status!=="online"||machine.paneProtocol!==1||!caps.includes("request-context-call-v1")||exec.has(id)&&!caps.includes("native-exec-input-v1");});};
+      return !machine||machine.status!=="online"||machine.paneProtocol!==RUNTIME_PANE_PROTOCOL||!caps.includes("request-context-call-v1")||exec.has(id)&&!caps.includes("native-exec-input-v1");});};
     return Object.freeze({snapshot,labels:()=>[...required].map(id=>({id,label:labels.get(id)??this.runtimeHub?.machine(id)?.name??id})),advertised,
       prepare:async()=>{if(!owned()||!this.currentRequestContextNativeGraph())throw Error("Runtime graph is not prepared");
         if(required.size)this.runtimeCoordinator();if(localPane)await this.localNativePaneEndpoint();if(!owned())throw Error("Runtime readiness owner changed");prepared=true;},
@@ -3078,7 +3079,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       paneCurrent:name=>this.daemons.get(name)?.nativePaneCurrent?.() === true,
       machineAvailable:id=>remoteRuntimeEnabled() && this.runtimeCoordinator().machine(id)?.status==="online",
       machineGeneration:id=>this.runtimeCoordinator().machine(id)?.bootId??null,
-      paneAvailable:id=>this.runtimeCoordinator().machine(id)?.paneProtocol===1,
+      paneAvailable:id=>this.runtimeCoordinator().machine(id)?.paneProtocol===RUNTIME_PANE_PROTOCOL,
       validateMachine:(id,cli,sandbox,credentialProfile)=>{
         const machine=this.runtimeCoordinator().machine(id);
         const provider=machine?.inventory?.clis.find(row=>row.id===cli && row.runnable && row.supports.resume);

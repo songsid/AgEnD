@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RuntimeClient, type RuntimeBridge } from "../src/runtime-client.js";
 import { RuntimeClientStore } from "../src/runtime-client-store.js";
 import { RuntimeCoordinator } from "../src/runtime-coordinator.js";
-import { credentialProfilesRoot, ensureCredentialProfile, cachedCredentialLogin } from "../src/runtime-credential-profiles.js";
+import { credentialProfilesRoot, ensureCredentialProfile, cachedCredentialStatus } from "../src/runtime-credential-profiles.js";
 import type { WindowsCliProbe, WindowsCliTask, WindowsRunOptions } from "../src/windows-cli.js";
 
 const directories: string[] = [], clients: RuntimeClient[] = [], hubs: RuntimeCoordinator[] = [], servers: Server[] = [];
@@ -59,7 +59,7 @@ describe("a run that names a credential profile", () => {
     await f.hub.call(f.machineId, "run", { task, credentialProfile: "work" });
     expect(f.bridge.options.get(task.requestId)?.credentialHome).toBe(directory);
     expect(f.login).toHaveBeenCalledWith("claude-code", directory);
-    expect(cachedCredentialLogin(f.root, "claude-code", "work")).toBe(true);
+    expect(cachedCredentialStatus(f.root, "claude-code", "work")?.loggedIn ?? null).toBe(true);
     await finish(f, task.requestId);
   });
   it("two agents on two profiles each get their own folder; one without a name gets none (the computer's own environment)", async () => {
@@ -103,7 +103,7 @@ describe("a run that names a credential profile", () => {
     expect((await settled(f, a.requestId)).error).toMatch(/"work" is not signed in on this computer.*agend-runtime login claude-code work/);
     f.login.mockResolvedValueOnce(null); const b = claudeTask(); await f.hub.call(f.machineId, "run", { task: b, credentialProfile: "work" });
     expect((await settled(f, b.requestId)).error).toMatch(/could not confirm that credential profile "work" is signed in/);
-    expect(f.bridge.launches).toBe(0); expect(cachedCredentialLogin(f.root, "claude-code", "work")).toBeNull();
+    expect(f.bridge.launches).toBe(0); expect(cachedCredentialStatus(f.root, "claude-code", "work")?.loggedIn ?? null).toBeNull();
   });
   it("is refused when this Runtime has no profile folder at all (it also does not claim the capability)", async () => {
     const f = await fixture({}, false), task = claudeTask();

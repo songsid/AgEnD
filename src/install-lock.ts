@@ -16,7 +16,6 @@ import { linkSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFile
 import { join } from "node:path";
 
 export const INSTALL_LOCK_FILE = ".agend-install.lock";
-export const INSTALL_TOKEN_ENV = "AGEND_INSTALL_TOKEN";
 
 export interface InstallLockRecord {
   pid: number;

@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { compareVersions } from "./agent-whats-new.js";
 import type { AppearanceLimits } from "./web-appearance-limits.js";
 import { checkOwnerCss, OWNER_CSS_MAX_BYTES } from "./web-owner-css.js";
-import { MEDIA_EXT, type MediaKind, sniffMedia, stripMetadata } from "./web-image-meta.js";
+import { type MediaKind, sniffMedia, stripMetadata } from "./web-image-meta.js";
 import { canonicalBio, canonicalTagline, canonicalText, checkTheme, type Theme } from "./web-theme.js";
 import { GLYPH_ASSET_LIMIT, prepareThemeAsset } from "./web-theme-store.js";
 import { AMBIENT_KINDS, type AmbientKind, ambientKind, type AmbientSpec, checkAmbient } from "./web-ambient.js";
@@ -347,5 +347,3 @@ export function checkModBundle(text: string, ctx: ModContext): { ok: true; mod: 
 export function modFile(bytes: Uint8Array): { sha256: string; b64: string } {
   return { sha256: sha256(bytes), b64: Buffer.from(bytes).toString("base64") };
 }
-/** The extension a picture or CSS asset is exported under. */
-export function modAssetName(base: string, kind: MediaKind): string { return `${base}.${MEDIA_EXT[kind]}`; }
