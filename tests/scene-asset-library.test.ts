@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -17,6 +17,7 @@ const assetPack = (id = "fixture-common", title = "Example", second = versionTag
   } } }, files: { [name]: pixel, [second]: pixel },
 });
 const dirs: string[] = [];
+const ownerDir = (person: string) => createHash("sha256").update(`agend-scene-assets:${person}`).digest("hex").slice(0, 32);
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), "scene-asset-test-")); dirs.push(dir);
@@ -90,7 +91,7 @@ describe("private immutable scene asset library", () => {
   it("refuses a new catalog pack after the distinct-name cap or disk quota", () => {
     const { dir, library, add } = setup();
     const scene = add("alice");
-    const owner = createHash("sha256").update("agend-scene-assets:alice").digest("hex").slice(0, 32);
+    const owner = ownerDir("alice");
     const root = join(dir, "web-scene-assets");
     mkdirSync(root);
     const saveIndex = (entries: unknown[]) => writeFileSync(join(root, "index.json"), JSON.stringify({ version: 1, entries }));
@@ -101,5 +102,44 @@ describe("private immutable scene asset library", () => {
     expect(library.put("alice", scene, assetPack())).toMatchObject({ ok: false, error: "scene_library_quota" });
     expect(library.acquireUpload()).toBeTypeOf("function");
     expect(library.acquireUpload()).toBeNull();
+  });
+
+  it("reclaims a staged or unpublished version after restart while keeping published versions", () => {
+    const { library, dir, add } = setup();
+    const scene = add("alice"), other = add("bob");
+    const first = library.put("alice", scene, assetPack());
+    const second = library.put("bob", other, assetPack());
+    if (!first.ok || !second.ok) throw new Error("could not store the published fixtures");
+    const libraryDir = join(dir, "web-scene-assets");
+    const parent = join(libraryDir, ownerDir("alice"), scene.id, first.id);
+    const staged = mkdtempSync(join(parent, ".stage-"));
+    const previousStage = mkdtempSync(join(parent, ".stage-"));
+    const orphan = join(parent, "f".repeat(32));
+    writeFileSync(join(previousStage, "pack.json"), "{}");
+    renameSync(previousStage, orphan);
+    const unrelated = join(parent, "notes");
+    mkdirSync(unrelated);
+
+    const reloaded = new SceneAssetLibrary(dir);
+    expect(reloaded.list("alice", scene.id)).toEqual([{ id: first.id, sha: first.sha, bytes: first.bytes }]);
+    expect(existsSync(orphan)).toBe(true);
+    expect(reloaded.put("alice", scene, assetPack())).toEqual(first);
+    expect(existsSync(staged)).toBe(false);
+    expect(existsSync(orphan)).toBe(false);
+    expect(existsSync(unrelated)).toBe(true);
+    for (const [person, id, pack] of [["alice", scene.id, first], ["bob", other.id, second]] as const) {
+      expect(reloaded.picture(person, id, { ...pack, files: [name, versionTag], label: "Example", versionTag }, name)).toBeInstanceOf(Buffer);
+    }
+  });
+
+  it("keeps directories untouched when the index cannot be validated", () => {
+    const { dir, add } = setup();
+    const scene = add("alice");
+    const root = join(dir, "web-scene-assets");
+    const candidate = join(root, ownerDir("alice"), scene.id, "fixture-common", "e".repeat(32));
+    mkdirSync(candidate, { recursive: true });
+    writeFileSync(join(root, "index.json"), JSON.stringify({ version: 1, entries: [{}] }));
+    expect(() => new SceneAssetLibrary(dir).put("alice", scene, assetPack())).toThrow("Invalid scene asset entry");
+    expect(existsSync(candidate)).toBe(true);
   });
 });

@@ -625,9 +625,9 @@ An office's `overrides` (written by Edit layout; checked on every `PUT /ui/offic
 
 ### Limits
 
-The coordinator defaults to 16 Office skin packs. Set `AGEND_OFFICE_SKIN_PACK_LIMIT` in its environment before startup to use a whole-number limit of at least 16. The pack-set membership and agent batch count follow that value. Per-pack picture limits and the agent batch byte limit stay the same. Lowering the limit can hide surplus packs while the lower limit applies. Their files remain on disk.
+The coordinator defaults to 16 Office skin packs. Set `AGEND_OFFICE_SKIN_PACK_LIMIT` in its environment before startup to use a whole-number limit of at least 16. The pack-set membership, agent batch count and space for manifests in a batch all follow that value. The 100 MiB limit on pictures in an agent batch and the per-pack picture limits stay the same. Lowering the limit can hide surplus packs while the lower limit applies. Their files remain on disk.
 
-Test Room scenes can opt into either a pinned suite from the Office store or a private asset library in their scene settings. The private library accepts the existing skin bundle JSON containing `manifest`, `files` and optional `name`. It preserves the bundle's version and serves only files named by the scene's versioned asset list. The default of 200 bundle names per private scene can be changed with `AGEND_SCENE_LIBRARY_PACK_LIMIT` before startup. It accepts positive whole numbers. The host retains up to 8 GiB and 8,192 versions across its private libraries. These bundles have their own count and are never listed in the Office style picker.
+Test Room scenes can opt into either a pinned suite from the Office store or a private asset library in their scene settings. The private library accepts the existing skin bundle JSON containing `manifest`, `files` and optional `name`. It preserves the bundle's version and serves only files named by the scene's versioned asset list. The default of 200 bundle names per private scene can be changed with `AGEND_SCENE_LIBRARY_PACK_LIMIT` before startup. It accepts positive whole numbers. All administrators and private scenes on the same host share a total quota of 8 GiB and 8,192 bundle versions. These bundles have their own count and are never listed in the Office style picker.
 
 | | Limit |
 |---|---|

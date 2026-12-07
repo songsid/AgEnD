@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
 import { PACK_DIGEST, PACK_ID, SCENE_LIBRARY_PACKS, sceneAssetSuite, type SceneAssetMember } from "./scene-asset-suite.js";
@@ -8,6 +8,7 @@ import type { SceneMeta, SceneStore } from "./web-scenes.js";
 
 const SCENE = /^[0-9a-f]{12}$/;
 const OWNER = /^[0-9a-f]{32}$/;
+const STAGING = /^\.stage-[A-Za-z0-9]{6}$/;
 const MiB = 1024 * 1024;
 export const SCENE_LIBRARY_LIMITS = { packs: SCENE_LIBRARY_PACKS, versions: 8192, bytes: 8 * 1024 ** 3, packBytes: 55 * MiB, packPixels: 96 * MiB };
 export const SCENE_LIBRARY_WIRE_BYTES = Math.ceil(SCENE_LIBRARY_LIMITS.packBytes * 4 / 3) + SKIN_LIMITS.manifestBytes + 64 * 1024;
@@ -20,12 +21,21 @@ const entryKey = (e: Entry) => `${e.owner}/${e.scene}/${e.id}/${e.sha}`;
 
 function missingFile(error: unknown) { return (error as NodeJS.ErrnoException)?.code === "ENOENT"; }
 
+function directoryNames(path: string, pattern: RegExp): string[] {
+  try {
+    return readdirSync(path, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && pattern.test(entry.name))
+      .map(entry => entry.name);
+  } catch (error) { if (missingFile(error)) return []; throw error; }
+}
+
 /** Immutable skin packs scoped to a person's uploaded scene. The index is the publication boundary. */
 export class SceneAssetLibrary {
   private readonly root: string;
   private readonly indexPath: string;
   private cache?: { fingerprint: string; entries: ReadonlyMap<string, Entry> };
   private uploading = false;
+  private recovered = false;
 
   constructor(dataDir: string) {
     this.root = join(dataDir, "web-scene-assets");
@@ -71,6 +81,32 @@ export class SceneAssetLibrary {
   }
 
   private path(e: Entry): string { return join(this.root, e.owner, e.scene, e.id, e.sha); }
+
+  private recoverUnpublished(entries: ReadonlyMap<string, Entry>): void {
+    if (this.recovered) return;
+    // Only the fleet coordinator writes this store. Recover before its first valid
+    // upload, when it has no in-flight filesystem transaction and the index is known.
+    if (lstatSync(this.root, { throwIfNoEntry: false })?.isDirectory()) {
+      for (const owner of directoryNames(this.root, OWNER)) {
+        const ownerDir = join(this.root, owner);
+        for (const scene of directoryNames(ownerDir, SCENE)) {
+          const sceneDir = join(ownerDir, scene);
+          for (const id of directoryNames(sceneDir, PACK_ID)) {
+            const packDir = join(sceneDir, id);
+            for (const sha of directoryNames(packDir, PACK_DIGEST)) {
+              if (!entries.has(entryKey({ owner, scene, id, sha, bytes: 0 }))) {
+                rmSync(join(packDir, sha), { recursive: true, force: true });
+              }
+            }
+            for (const stage of directoryNames(packDir, STAGING)) {
+              rmSync(join(packDir, stage), { recursive: true, force: true });
+            }
+          }
+        }
+      }
+    }
+    this.recovered = true;
+  }
 
   private kept(entry: Entry): StoredPack | null {
     const path = join(this.path(entry), "pack.json");
@@ -124,6 +160,7 @@ export class SceneAssetLibrary {
       bytes: [...pictures.values()].reduce((sum, bytes) => sum + bytes.length, Buffer.byteLength(manifest)) };
     const key = entryKey(entry);
     const entries = this.entries();
+    this.recoverUnpublished(entries);
     const existing = entries.get(key);
     if (existing) return { ok: true as const, id: entry.id, sha: entry.sha, bytes: existing.bytes };
     const kept = new Set(this.list(person, scene.id).map(p => p.id));
