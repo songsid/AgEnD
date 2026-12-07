@@ -1477,7 +1477,8 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
           : {};
         json(res, 200, { session: r.session, scene: r.scene, saved: r.saved, ...extra,
           ...(r.roster ? { roster: r.roster } : {}),
-          ...(r.scene.features?.startupContext === true || r.scene.features?.memberUpdates === true
+          ...(r.scene.features?.startupContext === true || r.scene.features?.memberUpdates === true ||
+            r.scene.features?.talkOpenId === true || r.scene.features?.actionMessage === true
             ? { members: r.members } : {}) });
       }
       return;

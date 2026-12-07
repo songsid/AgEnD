@@ -481,3 +481,182 @@ describe("optional startup and live changes", () => {
     }
   });
 });
+
+describe("opt-in scene message compatibility", () => {
+  it("accepts the ID request and face hint without relaxing other shapes", () => {
+    const d = { v: 1, type: "talk.open", id: "atlas", req: "open-1",
+      dock: { mode: "face", left: 0, top: .4, width: 1, height: .3 } };
+    expect(R.parseSceneMessage(d)).toBeNull();
+    const enabled = { talkOpenId: true };
+    expect(R.parseSceneMessage(d, enabled)).toEqual({ type: "talk.open", agent: "atlas", compatibility: true, req: "open-1" });
+    expect(R.parseSceneMessage({ ...d, agent: "other" }, enabled)).toBeNull();
+    expect(R.parseSceneMessage({ ...d, dock: { ...d.dock, height: Infinity } }, enabled)).toBeNull();
+    expect(R.parseSceneMessage({ ...d, dock: { ...d.dock, mode: "phone" } }, enabled)).toBeNull();
+    expect(R.parseSceneMessage({ v: 1, type: "scene.action", id: "atlas" }, enabled)).toBeNull();
+    expect(R.parseSceneMessage({ v: 1, type: "talk.open", agent: "atlas" }, enabled)).toEqual({ type: "talk.open", agent: "atlas" });
+  });
+
+  it("maps scoped action events and picture responses and checks who may open dialogue", async () => {
+    const g = globalThis as any;
+    const restore = { addEventListener: g.addEventListener, removeEventListener: g.removeEventListener };
+    const win = new EventTarget();
+    g.addEventListener = win.addEventListener.bind(win);
+    g.removeEventListener = win.removeEventListener.bind(win);
+    const fromHost: any[] = [], emitted: any[] = [];
+    let port: MessagePort | undefined;
+    let sent = false;
+    let gesture = false;
+    let time = 1_000;
+    const contentWindow = { postMessage(_msg: unknown, _origin: string, [scenePort]: MessagePort[]) {
+      port = scenePort;
+      port!.onmessage = ({ data }) => fromHost.push(data);
+    } };
+    const request = (url: string) => {
+      if (url === "/ui/scene-sessions") return Promise.resolve({ ok: true, json: async () =>
+        ({ session: "sess-abcdefgh", scene: { actions: true }, members: ["atlas"] }) });
+      if (url.includes("/events?") && !sent) {
+        sent = true;
+        return Promise.resolve({ ok: true, json: async () => ({ next: 4, events: [
+          { type: "act", agent: "atlas", action: "stay", args: {} },
+          { type: "act", agent: "atlas", action: "emote", args: { kind: "wave" } },
+          { type: "act", agent: "atlas", action: "errand", args: { where: "hall", duration: 30 } },
+          { type: "act", agent: "stranger", action: "stay" },
+        ] }) });
+      }
+      if (url.includes("/asset?")) return Promise.resolve({ ok: url.endsWith("diagram.png"),
+        arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer });
+      if (url.endsWith("/close")) return Promise.resolve({ ok: true });
+      return new Promise(() => {});
+    };
+    const run = R.createRun({
+      scene: { id: "example", name: "Demo", html: "<p>Demo</p>", manifest: {},
+        features: { talkOpenId: true, actionMessage: true, assetBytes: true } },
+      members: [{ id: "atlas", name: "Atlas", state: "idle" }],
+      preview: { mountScene: () => ({ contentWindow, remove() {} }) },
+      fetch: request, mount() {}, emit: (event: unknown) => emitted.push(event),
+      gate: { offer: () => gesture, poll() {} }, now: () => time,
+    });
+    try {
+      win.dispatchEvent(Object.assign(new Event("message"), { source: contentWindow, origin: "null",
+        data: { v: 1, type: "ready", ch: null, boot: "boot-1" } }));
+      await expect.poll(() => fromHost.length).toBe(4);
+      expect(fromHost[0].caps).toEqual(["talk.open", "asset.get", "scene.actions"]);
+      expect(fromHost[0]).not.toHaveProperty("mode");
+      const actions = fromHost.slice(1);
+      expect(actions.map(({ type, id, action, arg }) => ({ type, id, action, arg }))).toEqual([
+        { type: "scene.action", id: "atlas", action: "stay", arg: undefined },
+        { type: "scene.action", id: "atlas", action: "emote", arg: "wave" },
+        { type: "scene.action", id: "atlas", action: "errand", arg: { where: "hall", duration: 30 } },
+      ]);
+      expect(new Set(actions.map(v => v.request)).size).toBe(3);
+      for (const action of actions) expect(action.request).toMatch(/^[0-9a-f-]{36}$/);
+      port!.postMessage({ v: 1, type: "asset.get", name: "diagram.png", req: "image-1" });
+      port!.postMessage({ v: 1, type: "asset.get", name: "unknown.png", req: "image-2" });
+      port!.postMessage({ v: 1, type: "talk.open", id: "atlas", req: "open-1" });
+      await expect.poll(() => fromHost.find(m => m.req === "open-1")).toMatchObject({ ok: false, reason: "gesture" });
+      gesture = true;
+      port!.postMessage({ v: 1, type: "talk.open", id: "stranger", req: "open-2" });
+      port!.postMessage({ v: 1, type: "talk.open", id: "atlas", req: "open-3" });
+      await expect.poll(() => fromHost.find(m => m.req === "open-3")).toMatchObject({ ok: true, id: "atlas" });
+      port!.postMessage({ v: 1, type: "talk.open", id: "atlas", req: "open-4" });
+      await expect.poll(() => fromHost.find(m => m.req === "open-4")).toMatchObject({ ok: false, reason: "rate" });
+      time += 1_001;
+      expect(fromHost.find(m => m.req === "open-2")).toMatchObject({ ok: false, id: null, reason: "unknown" });
+      expect(emitted.filter(e => e.type === "talk.open")).toEqual([{ type: "talk.open", agent: "atlas" }]);
+      const found = fromHost.find(m => m.req === "image-1");
+      expect(found).toMatchObject({ name: "diagram.png", type: "asset" });
+      expect(Array.from(new Uint8Array(found.bytes))).toEqual([1, 2, 3]);
+      expect(fromHost.find(m => m.req === "image-2")).toEqual({
+        v: 1, type: "asset", name: "unknown.png", req: "image-2", bytes: null, missing: "unavailable",
+      });
+    } finally {
+      run.stop();
+      port?.close();
+      Object.assign(g, restore);
+    }
+  });
+});
+
+describe("compatibility switches can be enabled independently", () => {
+  const switches = [undefined, "startupContext", "startupSave", "memberUpdates", "visibilityUpdates",
+    "talkOpenId", "assetBytes", "actionMessage"] as const;
+  it.each(switches.map(flag => ({ flag, label: flag ?? "all off" })))("$label only", async ({ flag }) => {
+    const g = globalThis as any;
+    const restore = { addEventListener: g.addEventListener, removeEventListener: g.removeEventListener, document: g.document };
+    const win = new EventTarget(), doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    g.addEventListener = win.addEventListener.bind(win);
+    g.removeEventListener = win.removeEventListener.bind(win);
+    g.document = doc;
+    const inbox: any[] = [];
+    let port: MessagePort | undefined;
+    let answerPoll: (value: unknown) => void;
+    const atlas = { id: "atlas", name: "Atlas", state: "idle" };
+    const contentWindow = { postMessage(_message: unknown, _origin: string, [channel]: MessagePort[]) {
+      port = channel;
+      channel.onmessage = ({ data }) => inbox.push(data);
+    } };
+    const run = R.createRun({
+      scene: { id: "sample", name: "Example", html: "<p>Example</p>", manifest: {},
+        features: flag ? { [flag]: true } : {} },
+      members: [atlas],
+      preview: { mountScene: () => ({ contentWindow, remove() {} }) },
+      fetch: async (url: string) => {
+        if (url.includes("/events?")) return new Promise(resolve => {
+          answerPoll = payload => resolve({ ok: true, json: async () => payload });
+        });
+        if (url.includes("/asset?")) {
+          const size = 4 * 1024 ** 2 + (url.endsWith("oversize.png") ? 1 : 0);
+          return { ok: true, headers: new Headers({ "content-type": "image/png" }), arrayBuffer: async () => new ArrayBuffer(size) };
+        }
+        return { ok: true, json: async () => ({
+          session: "sess-abcdefgh", scene: { actions: true }, members: ["atlas"], roster: [atlas],
+          saved: { points: 2 }, pack: { id: "sample", files: [] },
+        }) };
+      },
+      mount() {}, emit() {}, gate: { offer: () => true, poll() {} },
+    });
+    try {
+      win.dispatchEvent(Object.assign(new Event("message"), { source: contentWindow, origin: "null",
+        data: { v: 1, type: "ready", ch: null, boot: "boot-1" } }));
+      await expect.poll(() => inbox[0]?.type).toBe("init");
+      const init = inbox[0];
+      if (flag === "startupContext") expect(init).toMatchObject({ mode: "live", visible: true, pack: { id: "sample" } });
+      else for (const key of ["mode", "visible", "pack"]) expect(init).not.toHaveProperty(key);
+      if (flag === "startupSave") expect(init).toHaveProperty("save", { points: 2 });
+      else expect(init).not.toHaveProperty("save");
+      expect(init.saved).toEqual({ points: 2 });
+      const capability = flag === "memberUpdates" ? ["members", "state"] : flag === "visibilityUpdates" ? ["env"] :
+        flag === "talkOpenId" ? ["talk.open"] : flag === "assetBytes" ? ["asset.get"] : flag === "actionMessage" ? ["scene.actions"] : [];
+      expect(init.caps ?? []).toEqual(capability);
+      answerPoll!({ next: 1, roster: [{ ...atlas, state: "working" }], events: [
+        { type: "act", agent: "atlas", action: "wave", args: {} },
+      ] });
+      doc.visibilityState = "hidden";
+      doc.dispatchEvent(new Event("visibilitychange"));
+      port!.postMessage({ v: 1, type: "talk.open", id: "atlas", req: "talk" });
+      for (const name of ["within.png", "oversize.png"]) port!.postMessage({ v: 1, type: "asset.get", name, req: name });
+      await expect.poll(() => inbox.some(msg => msg.req === "oversize.png")).toBe(true);
+      const mode = flag === "actionMessage" ? "scene.action" : "act";
+      expect(inbox.find(msg => msg.type === mode)?.action).toBe("wave");
+      expect(inbox.filter(msg => ["act", "scene.action"].includes(msg.type))).toHaveLength(1);
+      expect(inbox.filter(msg => ["state", "members"].includes(msg.type))).toEqual(flag === "memberUpdates"
+        ? [{ v: 1, type: "state", id: "atlas", state: "working" }] : []);
+      expect(inbox.filter(msg => msg.type === "env").map(msg => msg.visible)).toEqual(flag === "visibilityUpdates" ? [true, false] : []);
+      expect(inbox.find(msg => msg.req === "talk")?.ok).toBe(flag === "talkOpenId" ? true : undefined);
+      const within = inbox.find(msg => msg.req === "within.png");
+      const oversize = inbox.find(msg => msg.req === "oversize.png");
+      if (flag === "assetBytes") {
+        expect(within.bytes.byteLength).toBe(4 * 1024 ** 2);
+        expect(oversize).toMatchObject({ bytes: null, missing: "unavailable" });
+      } else {
+        expect(within).toMatchObject({ ok: true, mime: "image/png" });
+        expect(within.data.byteLength).toBe(4 * 1024 ** 2);
+        expect(oversize).toMatchObject({ ok: false, error: "unavailable" });
+      }
+    } finally {
+      run.stop();
+      port?.close();
+      Object.assign(g, restore);
+    }
+  });
+});
