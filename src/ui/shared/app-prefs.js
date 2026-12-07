@@ -352,14 +352,16 @@ export async function migratePrefs() {
 export function bootPrefs() {
   if (!initial) return;
   // Each new revision the frames announce, read once (the store changes many times a second); one announced while a read
-  // is out is read as soon as it ends. Seen only once its read succeeded: after a failed read the next try waits for a
-  // later frame, at least RETRY_MS on.
-  let seen = rev, busy = false, failedAt = -Infinity;
+  // is out is read as soon as it ends. Seen only once its read succeeded: after a failed read the next try comes RETRY_MS
+  // on — from its own timer (#4936 review: a frame that repeats the same status notifies nobody, so a quiet fleet sends
+  // no later frame to wait for), or from a frame with a newer revision, whichever is first.
+  let seen = rev, busy = false, failedAt = -Infinity, retry = null;
   const check = () => {
     const r = appStore.get().prefsRev;
     if (typeof r !== "number" || r === seen || busy) return;
     if (r === rev) { seen = r; return; }
-    if (now() - failedAt < RETRY_MS) return;
+    const wait = RETRY_MS - (now() - failedAt);
+    if (wait > 0) { if (retry === null) retry = setTimeout(() => { retry = null; check(); }, wait); return; }
     busy = true;
     refresh().then((ok) => { if (ok) seen = r; else failedAt = now(); }, () => { failedAt = now(); })
       .finally(() => { busy = false; check(); });
