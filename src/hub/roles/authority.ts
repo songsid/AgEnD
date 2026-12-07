@@ -24,10 +24,6 @@ function issuedPermit(permit: unknown, permission: HubManagementPermission,
     || proof.actor.sessionId !== actor.sessionId) throw new HubProtocolError("denied");
   return proof;
 }
-export function assertHubManagementPermit(permit: unknown, permission: HubManagementPermission,
-  actor: { person: PersonKey; sessionId: string }): asserts permit is HubManagementPermit {
-  issuedPermit(permit, permission, actor).assertCurrent();
-}
 /** For a separately bounded operation: re-prove current graph/session/expiry, never extend an effect permit. */
 export function assertHubManagementAttestation(permit: unknown, permission: HubManagementPermission,
   actor: { person: PersonKey; sessionId: string }): asserts permit is HubManagementPermit {

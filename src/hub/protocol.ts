@@ -27,7 +27,6 @@ import { validHubAnswerButtons } from "./buttons-model.js";
 import { recommendationSchema, recommendationAckSchema } from "./recommendation-model.js";
 import { fleetInfoSchema } from "./fleet-info.js";
 import { ownerRequestSchema, ownerResultSchema } from "./owner-manage-model.js";
-export const HUB_VERSION = 1;
 export const HUB_PATHS = { pair: "/hub/v1/pair", claim: "/hub/v1/claim", connect: "/hub/v1/connect" } as const;
 /**
  * M-3205: the member's durable revocation floor, sent on the connect upgrade (a header, so an older Hub ignores it and the
