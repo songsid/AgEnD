@@ -13,6 +13,9 @@ import type { HubRequestContext } from "../types.js";
 import { HubProtocolError, validated } from "../validation.js";
 import { exposureOf, readExposure } from "../catalog.js";
 import type { HubPersonalExposure } from "../types.js";
+import { HubGroupAuthorizationError } from "../group-policy/authorization.js";
+import { HubGroupPolicyError } from "../group-policy/errors.js";
+import { HubGroupEnrollmentRefusal } from "../group-policy/resources.js";
 type DB=Database.Database;
 const policyInput=z.strictObject({enabled:z.boolean(),people:z.array(z.string().min(1).max(512)).max(200),teams:z.array(z.string().uuid()).max(200)});
 const agentInput=z.strictObject({name:z.string().trim().min(1).max(256).regex(/^[^\u0000-\u001f\u007f]+$/).refine(s=>Buffer.byteLength(s,"utf8")<=256),
@@ -234,7 +237,12 @@ export class HubPersonalOwnerHost {
       return {model:value.model??(value.answerOnly?cli!.models[0].id:null),machine:machine.id,generation:machine.generation,agentId:agent?.id??randomUUID(),id:row?.id??randomUUID(),revision:value.ifRevision+1,image:JSON.stringify(row??null)};
     },request);
     const groups=this.core.deps.groups,context=this.core.groupContext(ctx);
-    const enrollment=groups?await groups.prepareEnrollment({kind:"exposure",id:before.id,revision:before.revision,owner:key},context):undefined;
+    // M-4226: switched off refuses as denied (403), like every other publication path; any other group policy failure stays unavailable.
+    const enrollment=groups?await groups.prepareEnrollment({kind:"exposure",id:before.id,revision:before.revision,owner:key},context).catch((error:unknown)=>{
+      if(error instanceof HubGroupAuthorizationError&&error.reason==="denied"||error instanceof HubGroupEnrollmentRefusal&&error.outcome==="denied")throw new HubProtocolError("denied");
+      if(error instanceof HubGroupPolicyError)throw new HubProtocolError("unavailable");
+      throw error;
+    }):undefined;
     const permit={assertCurrent:()=>{request.assertCurrent();enrollment?.assertCurrent();if(this.core.deps.groups!==groups)throw new HubProtocolError("stale");}};
     return this.core.atomic((db,tx)=>{
       if(!request.canAdd(db))throw new HubProtocolError("denied");

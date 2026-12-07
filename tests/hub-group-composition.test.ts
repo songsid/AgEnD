@@ -23,6 +23,11 @@ import { HUB_ELIGIBILITY_REFRESH_MS } from "../src/hub/eligibility-refresh.js";
 import type { HubGroupPolicy } from "../src/hub/group-policy/model.js";
 import type { HubLinkContext } from "../src/hub/server.js";
 import { HubServer } from "../src/hub/server.js";
+import { HubPreviousAccess } from "../src/hub/sharing-previous-access.js";
+import { HubProtocolError } from "../src/hub/validation.js";
+import type { HubCore } from "../src/hub/http/core.js";
+import type { HubAgentCatalogs } from "../src/hub/agent-catalog.js";
+import type { HubRequestContext } from "../src/hub/types.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { try { for (const close of cleanups.splice(0).reverse()) await close(); } finally { vi.restoreAllMocks(); } });
@@ -485,4 +490,51 @@ describe("S-300 one person's permissions on the actual Hub HTTPS factory", () =>
     for (const bad of [{}, { person: 1 }, { person: id(ADMIN.key), extra: 1 }, { person: "not-a-person" }])
       expect((await r.call(r.admin, "POST", PERMS, bad)).status).toBe(400);
   });
+
+  // M-4226: group permissions switched off is a deliberate refusal: 403 denied for everyone, a first-time asker included
+  // (it was 503 unavailable — the outage answer — for anyone the Hub had no asker record for). Nothing is registered and the
+  // welcome still says why; a real outage keeps 503 unavailable.
+  it("M-4226 switched off answers 403 denied, never 503 unavailable, to a first-time asker; an outage keeps 503", async () => {
+    const r = await rig();
+    await r.save(await r.proposal());
+    await r.save({ ...await r.readPolicy(), state: "suspended" });
+    const member = await r.signIn(r.colleague.login);
+    const askers = () => (r.db!.prepare("SELECT resource_key FROM hub_group_resources").all() as { resource_key: string }[])
+      .filter(row => row.resource_key.startsWith('["asker"') && row.resource_key.includes(r.colleague.key.objectId));
+    for (const [who, browser] of [["admin", r.admin], ["member", member]] as const)
+      for (const route of ["/hub/v1/rooms", "/hub/v1/rooms?v=2"]) {
+        const answer = await r.call(browser, "GET", route);
+        expect([answer.status, answer.json], `${who} ${route}`).toEqual([403, { code: "denied" }]);
+      }
+    // The agent catalog: no one may ask, so nothing is listed — the same for the administrator and a first-time member.
+    for (const browser of [r.admin, member]) expect(await r.call(browser, "GET", "/hub/v1/exposures")).toMatchObject({ status: 200, json: { mine: [], askable: [] } });
+    expect(askers()).toEqual([]);
+    const welcome = await r.call(member, "GET", "/hub/v1/me/welcome");
+    expect([welcome.status, welcome.json.mode, welcome.json.chat]).toEqual([200, "suspended", { state: "deny", reason: "suspended" }]);
+    // Switched on again with the directory unreadable: the same first-time asker is held — an outage, still 503 unavailable.
+    await r.save({ ...await r.readPolicy(), state: "enabled" }); r.unknown();
+    const held = await r.call(member, "GET", "/hub/v1/rooms");
+    expect([held.status, held.json?.code]).toEqual([503, "unavailable"]);
+  }, 60_000);
+
+  // M-4226 (Fable F1): "Use previous access" prepares a publication enrollment; switched off it is refused as denied, never
+  // unavailable, and nothing is registered or restored. The real composed authorizer decides; the core is never reached.
+  it("M-4226 switched off refuses previous-use as denied and registers nothing", async () => {
+    const r = await rig();
+    await r.save(await r.proposal());
+    await r.save({ ...await r.readPolicy(), state: "suspended" });
+    const rows = () => (r.db!.prepare("SELECT COUNT(*) n FROM hub_group_resources").get() as { n: number }).n, before = rows();
+    const atomic = vi.fn(() => { throw new Error("the restore must not reach the database"); });
+    const access = new HubPreviousAccess({ deps: r.deps, atomic } as unknown as HubCore, {} as HubAgentCatalogs);
+    const owner = { person: r.colleague.key, assertCurrent: () => {} }, exposureId = randomUUID();
+    const refused = await access.ownerUse({ requestId: randomUUID() } as HubRequestContext, owner, exposureId, { revision: 2, digest: "a".repeat(64) }, null)
+      .then(() => null, (error: unknown) => error);
+    expect(refused).toBeInstanceOf(HubProtocolError); expect((refused as HubProtocolError).code).toBe("denied");
+    expect(atomic).not.toHaveBeenCalled(); expect(rows()).toBe(before);
+    // Switched on with the directory unreadable: the same restore is held — an outage, still unavailable.
+    await r.save({ ...await r.readPolicy(), state: "enabled" }); r.unknown();
+    const held = await access.ownerUse({ requestId: randomUUID() } as HubRequestContext, owner, exposureId, { revision: 2, digest: "a".repeat(64) }, null)
+      .then(() => null, (error: unknown) => error);
+    expect((held as HubProtocolError).code).toBe("unavailable"); expect(atomic).not.toHaveBeenCalled();
+  }, 60_000);
 });
