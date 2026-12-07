@@ -14,7 +14,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
-import { enabledSceneFeatures, MAX_SCENE_SAVE_BYTES, parseSceneFeaturePatch, type SceneFeatures } from "./ui/test-room-features.js";
+import { enabledSceneFeatures, MAX_SCENE_SAVE_BYTES, MAX_SCENE_STATE_BYTES, parseSceneFeaturePatch, type SceneFeatures } from "./ui/test-room-features.js";
 import { checkedState, manifestJson, parseSceneManifest, type SceneManifest } from "./scene-actions.js";
 
 export const SCENE_LIMITS = {
@@ -46,6 +46,7 @@ export interface SceneMeta {
   features?: SceneFeatures;
   /** An owner-set byte limit enables the private JSON save. Omitted means the legacy state-only behavior. */
   saveBytes?: number;
+  stateBytes?: number;
   manifest: SceneManifest;
 }
 export type SceneResult<T> = { ok: true; value: T } | { ok: false; status: number; error: string; detail?: string };
@@ -62,6 +63,8 @@ const ensure = (dir: string) => { if (!existsSync(dir)) mkdirSync(dir, { recursi
 export const sceneView = (m: SceneMeta) => ({ ...m, persists: Boolean(m.saveBytes) || m.manifest.state.some(f => f.persist === true) });
 const saveLimit = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 2 && value <= MAX_SCENE_SAVE_BYTES;
+const stateLimit = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 2048 && value <= MAX_SCENE_STATE_BYTES;
 const saveObject = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === "object" && !Array.isArray(value));
 
@@ -80,7 +83,8 @@ export function createSceneStore(dataDir: string, now: () => number = () => Date
         if (!parsed.ok) continue;
         const features = enabledSceneFeatures(parseSceneFeaturePatch(m.features));
         out.push({ ...(Object.keys(features).length ? { features } : {}), ...
-          (saveLimit(m.saveBytes) ? { saveBytes: m.saveBytes } : {}), id: m.id, name: String(m.name ?? "").slice(0, 200), bytes: Number(m.bytes) || 0, sha256: m.sha256, updatedAt: Number(m.updatedAt) || 0,
+          (saveLimit(m.saveBytes) ? { saveBytes: m.saveBytes } : {}),
+          ...(stateLimit(m.stateBytes) ? { stateBytes: m.stateBytes } : {}), id: m.id, name: String(m.name ?? "").slice(0, 200), bytes: Number(m.bytes) || 0, sha256: m.sha256, updatedAt: Number(m.updatedAt) || 0,
           actions: m.actions === true, signals: m.signals === true, packSet: typeof m.packSet === "string" && SET_ID.test(m.packSet) ? m.packSet : null, manifest: parsed.manifest });
       }
       return out;
@@ -130,7 +134,7 @@ export function createSceneStore(dataDir: string, now: () => number = () => Date
       ensure(dir);
       atomicWriteFileSync(join(dir, `${id}.html`), b.html, { mode: 0o600 });
       const meta: SceneMeta = { ...(had?.features ? { features: had.features } : {}),
-        ...(had?.saveBytes ? { saveBytes: had.saveBytes } : {}), id, name, bytes, sha256: sceneSha256(b.html), updatedAt: now(), actions: had?.actions ?? false, signals: had?.signals ?? false, packSet: had?.packSet ?? null, manifest: parsed.manifest };
+        ...(had?.saveBytes ? { saveBytes: had.saveBytes } : {}), ...(had?.stateBytes ? { stateBytes: had.stateBytes } : {}), id, name, bytes, sha256: sceneSha256(b.html), updatedAt: now(), actions: had?.actions ?? false, signals: had?.signals ?? false, packSet: had?.packSet ?? null, manifest: parsed.manifest };
       writeIndex(dir, [...list.filter(m => m.id !== id), meta]);
       // A new manifest may declare other state: what was saved under the old one is checked against it, the rest goes.
       if (had) this.writeSaved(person, id, this.readSaved(person, id));
@@ -146,7 +150,7 @@ export function createSceneStore(dataDir: string, now: () => number = () => Date
     },
 
     /** The person's switches for one scene: scene actions and agent signals (booleans) and the pack set (an id, or null for none). */
-    setSettings(person: string, id: string, patch: { actions?: unknown; signals?: unknown; packSet?: unknown; features?: unknown; saveBytes?: unknown }): SceneResult<SceneMeta> {
+    setSettings(person: string, id: string, patch: { actions?: unknown; signals?: unknown; packSet?: unknown; features?: unknown; saveBytes?: unknown; stateBytes?: unknown }): SceneResult<SceneMeta> {
       const dir = bucket(person), list = indexOf(dir), meta = list.find(m => m.id === id);
       if (!ID.test(id) || !meta) return { ok: false, status: 404, error: "scene_unknown" };
       if (patch.actions !== undefined && typeof patch.actions !== "boolean") return { ok: false, status: 400, error: "scene_actions" };
@@ -155,6 +159,9 @@ export function createSceneStore(dataDir: string, now: () => number = () => Date
       if (patch.saveBytes !== undefined && patch.saveBytes !== 0 && !saveLimit(patch.saveBytes)) {
         return { ok: false, status: 400, error: "scene_save_limit" };
       }
+      if (patch.stateBytes !== undefined && patch.stateBytes !== 0 && !stateLimit(patch.stateBytes)) {
+        return { ok: false, status: 400, error: "scene_state_limit" };
+      }
       const featurePatch = patch.features === undefined ? {} : parseSceneFeaturePatch(patch.features);
       if (featurePatch === null) return { ok: false, status: 400, error: "scene_features" };
       const features = enabledSceneFeatures(meta.features, featurePatch);
@@ -162,6 +169,8 @@ export function createSceneStore(dataDir: string, now: () => number = () => Date
         ...(patch.signals !== undefined ? { signals: patch.signals as boolean } : {}), ...(patch.packSet !== undefined ? { packSet: patch.packSet as string | null } : {}) };
       if (saveLimit(patch.saveBytes)) next.saveBytes = patch.saveBytes;
       else if (patch.saveBytes === 0) delete next.saveBytes;
+      if (stateLimit(patch.stateBytes)) next.stateBytes = patch.stateBytes;
+      else if (patch.stateBytes === 0) delete next.stateBytes;
       if (Object.keys(features).length) next.features = features;
       else delete next.features;
       writeIndex(dir, list.map(m => (m.id === id ? next : m)));
@@ -174,12 +183,12 @@ export function createSceneStore(dataDir: string, now: () => number = () => Date
       if (!meta) return {};
       let raw: unknown = null;
       try { raw = JSON.parse(readFileSync(join(bucket(person), `${id}.state.json`), "utf8")); } catch { return {}; }
-      return persisted(meta.manifest, raw);
+      return persisted(meta, raw);
     },
     writeSaved(person: string, id: string, data: unknown): SceneResult<Record<string, unknown>> {
       const meta = this.meta(person, id);
       if (!meta) return { ok: false, status: 404, error: "scene_unknown" };
-      const kept = persisted(meta.manifest, data);
+      const kept = persisted(meta, data);
       const file = join(bucket(person), `${id}.state.json`);
       if (!Object.keys(kept).length) { try { rmSync(file, { force: true }); } catch { /* gone */ } return { ok: true, value: kept }; }
       atomicWriteFileSync(file, JSON.stringify(kept), { mode: 0o600 });
@@ -233,9 +242,9 @@ export function createSceneStore(dataDir: string, now: () => number = () => Date
 export type SceneStore = ReturnType<typeof createSceneStore>;
 
 /** The `persist: true` fields of a state, checked (text allowed: it is the person's own scene, read back by them). */
-function persisted(manifest: SceneManifest, raw: unknown): Record<string, unknown> {
-  const keep = new Set(manifest.state.filter(f => f.persist === true).map(f => f.key));
+function persisted(meta: SceneMeta, raw: unknown): Record<string, unknown> {
+  const keep = new Set(meta.manifest.state.filter(f => f.persist === true).map(f => f.key));
   if (!keep.size) return {};
-  const all = checkedState(manifest, raw, true);
+  const all = checkedState(meta.manifest, raw, true, meta.stateBytes, meta.features);
   return Object.fromEntries(Object.entries(all).filter(([k]) => keep.has(k)));
 }

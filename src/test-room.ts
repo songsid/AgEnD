@@ -22,8 +22,9 @@
  *   reach: it gets no new request it can make, only these events.
  */
 import { randomBytes } from "node:crypto";
-import { actionJson, checkedState, SceneActionHost, SCENE_ACTION_LIMITS, stateEnvelopeText, type Activity, type AuditEntry, type DeclaredAction, type Refusal, type SceneDoc, type TurnContext } from "./scene-actions.js";
+import { actionAvailable, actionJson, checkedState, SceneActionHost, SCENE_ACTION_LIMITS, stateEnvelopeText, type Activity, type AuditEntry, type DeclaredAction, type Refusal, type SceneDoc, type TurnContext } from "./scene-actions.js";
 import type { ScenePersonTurn } from "./scene-turns.js";
+import { SceneReplies, type SceneReply } from "./scene-replies.js";
 import { OfficeActLimiter } from "./web-office-acts.js";
 import { sceneView, type SceneMeta, type SceneStore } from "./web-scenes.js";
 
@@ -60,6 +61,10 @@ export type RoomCallContext = undefined | null | {
 type SceneMember = { id: string; name: string; state: string };
 export type RoomEvent =
   | { type: "act"; agent: string; action: string; label: string; args: Record<string, unknown>; activity?: { action: string; remaining_s: number } }
+  | { type: "action.request"; agent: string; request: string; action: string; args: Record<string, unknown> }
+  | { type: "state.query"; agent: string; request: string }
+  | { type: "action.cancel"; agent: string }
+  | { type: "activity.start"; agent: string; label: string; action: string; remaining_s: number }
   | { type: "activity.end"; agent: string; action: string; reason: "done" | "cancel" | "timeout" | "agent" | "replaced" | "closed" }
   | { type: "read"; agent: string; text: string }
   | { type: "state.reset" }
@@ -70,6 +75,7 @@ export type SignalEvent =
   | { type: "traffic"; from: string; to: string; kind: string; state: string; at: number }
   | { type: "heard" | "answered"; agent: string; at: number };
 const SIGNAL_TYPES: ReadonlySet<string> = new Set(["traffic", "heard", "answered"]);
+const EVENT_PERIOD = /^(?:game|real:(?:[0-9]|1[0-9]|2[0-3])|week:[0-6]:(?:[0-9]|1[0-9]|2[0-3]))\/\d{4}-\d{2}-\d{2}$|^hours:\d{1,3}\/\d{12}$/u;
 const WORD = /^[a-z_]{1,20}$/;
 
 interface Session {
@@ -115,6 +121,9 @@ export class TestRoom {
   private readonly pending = new Map<string, Pending>();
   private readonly inputs: OfficeActLimiter;
   private readonly saves: OfficeActLimiter;
+  private readonly notifications: OfficeActLimiter;
+  private readonly deliveredEvents = new Map<string, { person: string; touched: number; ids: Set<string> }>();
+  private readonly replies = new SceneReplies();
   private readonly now: () => number;
   private readonly mono: () => number;
   private timer: unknown = null;
@@ -123,6 +132,7 @@ export class TestRoom {
     this.now = deps.now ?? (() => Date.now());
     this.mono = deps.mono ?? (() => performance.now());
     this.host = new SceneActionHost({ now: this.mono, audit: e => deps.audit?.(e) });
+    this.notifications = new OfficeActLimiter(this.mono, { perMinute: 6, perHour: 120 });
     this.saves = new OfficeActLimiter(this.mono, { perMinute: 12, perHour: 720 });
     this.inputs = new OfficeActLimiter(this.mono, { perMinute: TEST_ROOM_LIMITS.inputsPerMinute, perHour: TEST_ROOM_LIMITS.inputsPerHour });
   }
@@ -177,6 +187,7 @@ export class TestRoom {
     if (!s || s.ended) return false;
     s.ended = true;
     this.host.endSession(sid);
+    this.replies.cancel(session => session === sid);
     for (const [id, p] of this.pending) if (p.session === sid) this.pending.delete(id);
     for (const w of s.waiters) w();
     s.waiters.clear();
@@ -192,10 +203,13 @@ export class TestRoom {
     for (const s of [...this.sessions.values()]) if (s.person === person) this.close(s.id);
     this.host.endPerson(person);
     this.saves.forget(person);
+    this.notifications.forget(person);
+    for (const [key, bucket] of this.deliveredEvents) if (bucket.person === person) this.deliveredEvents.delete(key);
     for (const [id, p] of this.pending) if (p.person === person) this.pending.delete(id);
   }
   /** The agent's `scene` switch went off, or it was removed. */
   endAgent(agent: string): void {
+    this.replies.cancel((_session, receiver) => receiver === agent);
     for (const a of this.host.endAgent(agent)) this.push(a.session, { type: "activity.end", agent: a.agent, action: a.action, reason: "closed" });
     for (const [id, p] of this.pending) if (p.agent === agent) this.pending.delete(id);
     for (const session of this.sessions.values()) {
@@ -246,7 +260,15 @@ export class TestRoom {
     if (s.ended || (liveMembers && !this.current(s))) return null;
     s.lastPoll = this.now();
     const next = s.next - 1;
-    const events = ready();
+    const meta = this.metaOf(s);
+    const events = ready().filter(event => {
+      switch (event.type) {
+        case "action.request": return meta?.features?.actionReceipt === true && this.replies.hasCurrent(s.id, event.request);
+        case "state.query": return meta?.features?.liveActionState === true && this.replies.hasCurrent(s.id, event.request);
+        case "action.cancel": return meta?.features?.actionCancel === true && this.deps.agentAllowed(event.agent);
+        default: return true;
+      }
+    });
     if (!liveMembers) return { events, next };
     const roster = this.roster(s);
     const allowed = new Set(roster.map(({ id }) => id));
@@ -261,9 +283,58 @@ export class TestRoom {
   reportState(caller: RoomCaller, sid: unknown, data: unknown): { ok: true; kept: string[] } | null {
     const s = this.mine(caller, sid), meta = s && this.metaOf(s);
     if (!s || !meta) return null;
-    s.state = checkedState(meta.manifest, data, true);
+    s.state = checkedState(meta.manifest, data, true, meta.stateBytes, meta.features);
     if (meta.manifest.state.some(f => f.persist)) this.deps.store.writeSaved(s.person, s.scene, s.state);
     return { ok: true, kept: Object.keys(s.state) };
+  }
+
+  receiveActionReply(caller: RoomCaller, sid: unknown, request: unknown, raw: unknown): boolean {
+    const session = this.mine(caller, sid);
+    const meta = session && this.metaOf(session);
+    if (!session || !meta?.actions || !raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+    const value = raw as Record<string, unknown>;
+    let reply: SceneReply;
+    if (value.kind === "action" && typeof value.ok === "boolean" && meta.features?.actionReceipt === true) {
+      reply = { kind: "action", ok: value.ok };
+    } else if (value.kind === "state" && value.data && typeof value.data === "object" && !Array.isArray(value.data) &&
+      meta.features?.liveActionState === true) {
+      reply = { kind: "state", data: checkedState(meta.manifest, value.data, true, meta.stateBytes, meta.features) };
+    } else return false;
+    return this.replies.receive(session.id, request, reply, agent => this.deps.agentAllowed(agent) && session.members.has(agent));
+  }
+
+  stateRequestLimit(caller: RoomCaller, sid: unknown): number {
+    const session = this.mine(caller, sid);
+    const configured = session && this.metaOf(session)?.stateBytes;
+    return configured ? Math.max(32 * 1024, configured + 1024) : 32 * 1024;
+  }
+
+  /** A visible scene can acknowledge only a declared notification for a currently admitted room member. */
+  sceneEvent(caller: RoomCaller, sid: unknown, agent: unknown, event: unknown, period: unknown, value: unknown): boolean {
+    const session = this.mine(caller, sid);
+    const meta = session && this.metaOf(session);
+    if (!session || meta?.features?.sceneEvents !== true || typeof agent !== "string" || !session.members.has(agent) ||
+        !this.deps.agentAllowed(agent) || typeof period !== "string" || !EVENT_PERIOD.test(period) ||
+        typeof value !== "string" || !meta.manifest.events?.some(row => row.id === event && row.values.includes(value))) return false;
+
+    const now = this.now();
+    for (const [key, entry] of this.deliveredEvents) if (now - entry.touched > 7 * 86400_000) this.deliveredEvents.delete(key);
+    const key = JSON.stringify([session.person, session.scene, period]);
+    const prior = this.deliveredEvents.get(key);
+    const id = JSON.stringify([agent, event]);
+    if (prior?.ids.has(id)) return true;
+    if ((prior?.ids.size ?? 0) >= 6 || this.notifications.waitMs(caller.person) > 0) return false;
+    if (!prior && this.deliveredEvents.size >= 256) {
+      const oldest = this.deliveredEvents.keys().next().value;
+      if (oldest !== undefined) this.deliveredEvents.delete(oldest);
+    }
+    const entry = prior ?? { person: session.person, touched: now, ids: new Set<string>() };
+    entry.ids.add(id);
+    entry.touched = now;
+    this.deliveredEvents.delete(key);
+    this.deliveredEvents.set(key, entry);
+    this.notifications.record(caller.person);
+    return true;
   }
 
   /** An opaque save may only be written through the caller’s own current scene session. */
@@ -282,7 +353,10 @@ export class TestRoom {
     const s = this.mine(caller, sid);
     if (!s || typeof agent !== "string" || (end !== "done" && end !== "cancel")) return null;
     const a = this.host.finishActivity(agent, s.id);
-    if (a) this.push(s.id, { type: "activity.end", agent, action: a.action, reason: end });
+    if (a) {
+      this.push(s.id, { type: "activity.end", agent, action: a.action, reason: end });
+      if (end === "cancel" && this.metaOf(s)?.features?.actionCancel === true) this.push(s.id, { type: "action.cancel", agent });
+    }
     return { ok: true, ended: !!a };
   }
 
@@ -303,6 +377,7 @@ export class TestRoom {
     if (actions) return;
     for (const s of this.sessions.values()) {
       if (s.person !== person || s.scene !== sceneId) continue;
+      this.replies.cancel(session => session === s.id);
       for (const a of this.host.endSession(s.id)) this.push(s.id, { type: "activity.end", agent: a.agent, action: a.action, reason: "closed" });
       for (const [id, p] of this.pending) if (p.session === s.id) this.pending.delete(id);
     }
@@ -407,7 +482,7 @@ export class TestRoom {
       if (!parent) p.root = root;
     }
     const ctx: TurnContext = { root, parent, person: s.person, session: s.id, agent };
-    const scene: SceneDoc = { id: meta.id, session: s.id, sha256: meta.sha256, owner: s.person, manifest: meta.manifest, current: () => this.current(s) };
+    const scene: SceneDoc = { id: meta.id, session: s.id, sha256: meta.sha256, owner: s.person, manifest: meta.manifest, features: meta.features, current: () => this.current(s) };
     this.host.openLease(ctx, scene);
     return { ctx, scene, meta, session: s };
   }
@@ -416,43 +491,95 @@ export class TestRoom {
     return a ? { action: a.action, remaining_s: Math.max(0, Math.ceil((a.deadline - this.mono()) / 1000)) } : null;
   }
 
-  /** scene_actions / scene_act for `agent`, in the turn its daemon is in. A refusal is `{ error, message }`. */
-  tool(agent: string, tool: string, args: Record<string, unknown>, turn: ScenePersonTurn | null, rc: RoomCallContext): Record<string, unknown> {
+  /** Synchronous legacy tools and the optional request/reply transport share the same admission. */
+  tool(agent: string, tool: string, args: Record<string, unknown>, turn: ScenePersonTurn | null, rc: RoomCallContext): Record<string, unknown>;
+  tool(agent: string, tool: string, args: Record<string, unknown>, turn: ScenePersonTurn | null, rc: RoomCallContext,
+    waitForScene: true, stillInTurn?: () => boolean): Record<string, unknown> | Promise<Record<string, unknown>>;
+  tool(agent: string, tool: string, args: Record<string, unknown>, turn: ScenePersonTurn | null, rc: RoomCallContext,
+    waitForScene = false, stillInTurn = () => true): Record<string, unknown> | Promise<Record<string, unknown>> {
     const leased = this.leaseFor(agent, turn, rc);
     const ctx: TurnContext = leased?.ctx ?? { root: `none:${agent}`, parent: null, person: "", session: "", agent };
+    const failure = (r: { error: string; message: string }) => ({ error: r.error, message: r.error === "no_lease" ? NO_LEASE : r.message });
+    const current = (feature: "actionReceipt" | "liveActionState") => {
+      if (!leased || !turn || !stillInTurn() || !this.deps.agentAllowed(agent)) return false;
+      const meta = this.metaOf(leased.session);
+      return Boolean(meta?.actions && meta.features?.[feature] && this.pending.get(turn.messageId)?.session === leased.session.id &&
+        this.host.holdsLease(ctx, leased.scene));
+    };
+    const declined = () => ({ error: "scene_unavailable", message: "The original scene session or turn is no longer current." });
     if (tool === "scene_actions") {
       const r = this.host.read(ctx, leased?.scene ?? null);
-      if (r) return { error: r.error, message: r.error === "no_lease" ? NO_LEASE : r.message };
+      if (r) return failure(r);
       const { meta, session } = leased!;
-      const data = checkedState(meta.manifest, session.state, leased!.scene.owner === ctx.person);
-      const text = stateEnvelopeText(meta.sha256, data);
-      const saved = session.privateSave && meta.features?.agentSave === true && meta.saveBytes
-        ? this.deps.store.readSave(session.person, session.scene)
-        : null;
-      this.push(session.id, { type: "read", agent, text });
-      return {
-        preamble: SCENE_PREAMBLE,
-        scene: { name: meta.name, sha256: meta.sha256 },
-        actions: meta.manifest.actions.map(publicAction),
-        state: text,
-        ...(saved ? { save: stateEnvelopeText(meta.sha256, saved) } : {}),
-        activity: this.remaining(this.host.activityOf(agent, session.id)),
-        actions_left_this_turn: Math.max(0, SCENE_ACTION_LIMITS.perTurn - this.host.acceptedIn(ctx.root)),
+      const reply = (data: Record<string, unknown>) => {
+        const currentMeta = this.metaOf(session);
+        const checked = checkedState(meta.manifest, data, leased!.scene.owner === ctx.person, currentMeta?.stateBytes, currentMeta?.features);
+        const text = stateEnvelopeText(meta.sha256, checked);
+        const saved = session.privateSave && currentMeta?.features?.agentSave === true && currentMeta.saveBytes
+          ? this.deps.store.readSave(session.person, session.scene)
+          : null;
+        this.push(session.id, { type: "read", agent, text });
+        return {
+          preamble: SCENE_PREAMBLE,
+          scene: { name: meta.name, sha256: meta.sha256 },
+          actions: meta.manifest.actions.filter(action => actionAvailable(action, currentMeta?.features)).map(publicAction),
+          state: text,
+          ...(saved ? { save: stateEnvelopeText(meta.sha256, saved) } : {}),
+          activity: this.remaining(this.host.activityOf(agent, session.id)),
+          actions_left_this_turn: Math.max(0, SCENE_ACTION_LIMITS.perTurn - this.host.acceptedIn(ctx.root)),
+        };
       };
+      if (waitForScene && meta.features?.liveActionState === true) {
+        if (!session.members.has(agent)) return declined();
+        const pending = this.replies.open(session.id, agent, "state", () => current("liveActionState"));
+        if (!pending) return { error: "scene_busy", message: "A scene request is already outstanding." };
+        this.push(session.id, { type: "state.query", agent, request: pending.request });
+        return pending.result.then(value => {
+          if (!current("liveActionState")) return declined();
+          if (value?.kind !== "state") return { error: "scene_timeout", message: "The scene did not return its state in time." };
+          return reply(value.data);
+        });
+      }
+      return reply(session.state);
     }
     if (tool === "scene_act") {
-      const known = new Set(["action", "args"]);
-      if (Object.keys(args ?? {}).some(k => !known.has(k))) return { error: "invalid", message: "scene_act takes { action, args? } only." };
-      const r = this.host.act(ctx, leased?.scene ?? null, args?.action, args?.args);
-      if (!r.ok) return { error: r.error, message: r.error === "no_lease" ? NO_LEASE : r.message };
-      const sid = leased!.session.id;
-      if (r.replaced) this.push(sid, { type: "activity.end", agent, action: r.replaced.action, reason: "replaced" });
-      if (r.ended) this.push(sid, { type: "activity.end", agent, action: r.ended.action, reason: "agent" });
-      const activity = this.remaining(r.activity ?? null);
-      this.push(sid, { type: "act", agent, action: r.action.id, label: r.action.label, args: r.args, ...(activity ? { activity } : {}) });
-      if (r.activity) this.arm();
-      return { ok: true, action: r.action.id, args: r.args, ...(activity ? { activity } : {}), ...(r.ended ? { ended: r.ended.action } : {}),
-        note: r.activity ? "The scene runs it on its own timer; you are not told when it ends (it starts no turn). Read scene_actions next time the person talks to you." : undefined };
+      if (Object.keys(args ?? {}).some(k => k !== "action" && k !== "args")) return { error: "invalid", message: "scene_act takes { action, args? } only." };
+      const completed = (result: ReturnType<SceneActionHost["act"]>, confirmed: boolean) => {
+        if (!result.ok) return failure(result);
+        const sid = leased!.session.id;
+        const { action, args: actionArgs, replaced, ended } = result;
+        if (replaced) this.push(sid, { type: "activity.end", agent, action: replaced.action, reason: "replaced" });
+        if (ended) this.push(sid, { type: "activity.end", agent, action: ended.action, reason: "agent" });
+        const activity = this.remaining(result.activity ?? null);
+        if (!confirmed) this.push(sid, { type: "act", agent, action: action.id, label: action.label, args: actionArgs, ...(activity ? { activity } : {}) });
+        else if (activity) this.push(sid, { type: "activity.start", agent, action: action.id, label: action.label, remaining_s: activity.remaining_s });
+        if (activity) this.arm();
+        return { ok: true, action: action.id, args: actionArgs, ...(activity ? { activity } : {}), ...(ended ? { ended: ended.action } : {}),
+          note: activity ? "The scene runs it on its own timer; you are not told when it ends (it starts no turn). Read scene_actions next time the person talks to you." : undefined };
+      };
+      if (waitForScene && leased?.meta.features?.actionReceipt === true) {
+        if (!leased.session.members.has(agent)) return declined();
+        const r = this.host.prepareAct(ctx, leased.scene, args?.action, args?.args);
+        if (!r.ok) return failure(r);
+        const reject = (error: string, message: string) => {
+          this.host.auditPreparedRefusal(ctx, leased.scene, r, error);
+          return { error, message };
+        };
+        const canAcknowledge = () => current("actionReceipt") && actionAvailable(r.action, this.metaOf(leased.session)?.features);
+        const pending = this.replies.open(leased.session.id, agent, "action", canAcknowledge);
+        if (!pending) return reject("scene_busy", "A scene action is already outstanding.");
+        this.push(leased.session.id, { type: "action.request", agent, request: pending.request, action: r.action.id, args: r.args });
+        return pending.result.then(value => {
+          if (!canAcknowledge()) {
+            const { error, message } = declined();
+            return reject(error, message);
+          }
+          if (value?.kind !== "action") return reject("scene_timeout", "The scene did not acknowledge the action in time.");
+          if (!value.ok) return reject("scene_refused", "The scene refused this action.");
+          return completed(this.host.commitAct(ctx, leased.scene, r), true);
+        });
+      }
+      return completed(this.host.act(ctx, leased?.scene ?? null, args?.action, args?.args), false);
     }
     return { error: "unknown_tool" };
   }

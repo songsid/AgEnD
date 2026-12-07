@@ -6037,7 +6037,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * is still the pane's last input, the reply guard armed on it); with request contexts on, the call's own context too —
    * covered, a root, owner ingress, started by a person. The rest is test-room.ts's.
    */
-  sceneTool(instance: string, tool: string, args: Record<string, unknown>, admission?: import("./request-context-call.js").RequestContextCallAdmission): Record<string, unknown> {
+  sceneTool(instance: string, tool: string, args: Record<string, unknown>, admission?: import("./request-context-call.js").RequestContextCallAdmission): Record<string, unknown> | Promise<Record<string, unknown>> {
     const daemon = this.daemons.get(instance) as { scenePersonTurn?(): import("./scene-turns.js").ScenePersonTurn | null } | undefined;
     let turn: import("./scene-turns.js").ScenePersonTurn | null = null;
     try { turn = daemon?.scenePersonTurn?.() ?? null; } catch { turn = null; }
@@ -6050,7 +6050,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         rootEvidenceRef: c.rootEvidenceRef, ingress: c.ingress, actorKind: c.initiatingActor.kind };
       if (!admission.lease.current()) rc = null;
     }
-    return this.testRoom.tool(instance, tool, args ?? {}, turn, rc);
+    return this.testRoom.tool(instance, tool, args ?? {}, turn, rc, true, () => {
+      if (admission?.coverage === "covered" && !admission.lease.current()) return false;
+      try {
+        const current = daemon?.scenePersonTurn?.();
+        return Boolean(turn && current?.messageId === turn.messageId && current.generation === turn.generation && current.serial === turn.serial);
+      } catch { return false; }
+    });
   }
   /** #4657: an agent whose `scene` switch is now off (or that is gone) loses its leases and activities at once. */
   private testRoomSwitchesChanged(): void {
@@ -20215,6 +20221,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const ipc = this.instanceIpcClients.get(instanceName);
     if (!ipc) return;
     const tool = String(msg.type).replace(/^fleet_/, "");
+    const respond = (payload: { result: unknown } | { error: string }) => {
+      try { ipc.send({ type: "fleet_web_theme_response", fleetRequestId, ...payload }); }
+      catch (err) { this.logger.warn({ err, instanceName, tool }, "Could not send the web tool IPC response"); }
+    };
     try {
       const args = (msg.payload ?? {}) as Record<string, unknown>;
       if(this.requestContextPolicy)requireRequestContextPolicy(this,instanceName,tool,args,this.requestContextCallOf(msg)?.admission);
@@ -20224,9 +20234,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         : tool === "scene_actions" || tool === "scene_act" ? this.sceneTool(instanceName, tool, args, this.requestContextCallOf(msg)?.admission)
         : OFFICE_PACK_IPC.has(`fleet_${tool}`) ? this.officePackTools.handle(instanceName, tool, args)
         : this.webAppearance.handleTool(instanceName, tool, args);
-      ipc.send({ type: "fleet_web_theme_response", fleetRequestId, result });
+      if (result instanceof Promise) {
+        void result.then(
+          result => respond({ result }),
+          (err: unknown) => respond({ error: (err as Error).message }),
+        );
+        return;
+      }
+      respond({ result });
     } catch (err) {
-      ipc.send({ type: "fleet_web_theme_response", fleetRequestId, error: (err as Error).message });
+      respond({ error: (err as Error).message });
     }
   }
 
