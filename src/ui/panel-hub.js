@@ -48,9 +48,12 @@ import { HubRoomRows, readRoomList, unreadRow } from "./hub-room-list.js";
 import * as roomFavorites from "./hub-room-favorites.js";
 const { useRoomStar } = roomFavorites;
 import { HubRoomPage } from "./hub-room-thread.js";
-import { TextSizeButton } from "/assets/header-tools.js";
+import { TEXT_SIZES, TextSizeButton, setTextSize, textSizeStore } from "/assets/header-tools.js";
+import { notifyStore, notifySupport, refreshNotify } from "/assets/app-needs.js";
+import { setHubNotify } from "./hub-notify-keep.js";
 import { HubNotifyToggle, clearHubMeId, noteHubMeId, rememberedMeId, startHubRoomNotifier } from "./hub-room-notify.js";
-import { InstallAppButton } from "/assets/app-install.js";
+import { InstallAppButton, InstallAppSection } from "/assets/app-install.js";
+import { PageHead } from "/assets/page-head.js";
 import { hroom } from "./hub-room-strings.js";
 import { ha as hApps } from "./hub-ai-apps-strings.js";
 import { hr } from "./hub-read-strings.js";
@@ -290,10 +293,13 @@ export function HubPanel({ route }) {
   // Join takes precedence over other query views. Rooms and Group permissions otherwise name their own pages.
   const legacyApps = !companyPage && tab === "ask" && view === "ai-apps";
   useEffect(() => { if (legacyApps) navigate(AI_APPS_PATH, { replace: true }); }, [legacyApps]);
+  // M-4221: Notices, Invitations and Email preferences are sections of Settings now; their old addresses (an email's link,
+  // a toast's, a bookmark) lead to the section, keeping the rest of the address (a security notice's id).
+  const oldSettings = !companyPage && tab === "ask" && Object.hasOwn(OLD_SETTINGS_VIEWS, view ?? "") ? view : null;
+  useEffect(() => { if (oldSettings) navigate(movedSettingsPath(oldSettings), { replace: true }); }, [oldSettings]);
   const consentPage = appConsentPage(s, tab, view);
   const retired = tab === "personal-retired" || (tab !== "ask" && sectionParam() === "personal-agents");
-  const pageName = retired ? pointer("personalTitle") : companyPage ? hj("title") : consentPage ? hApps("consentHeading") : tab === "exposures" || legacyApps ? hc("mine") : tab === "admin" ? hc("admin") : view === "email" && emailOffered(s) ? he("personal") : view === "notices" ? hc("noticesTitle")
-    : view === "invitations" ? hroom("invitationsTitle") : view === "teams" ? ht("mine") : hc("chats");
+  const pageName = retired ? pointer("personalTitle") : companyPage ? hj("title") : consentPage ? hApps("consentHeading") : tab === "exposures" || legacyApps ? hc("mine") : tab === "admin" ? hc("admin") : view === "settings" ? hc("settings") : view === "teams" ? ht("mine") : hc("chats");
   useEffect(() => { if (companyPage || !(tab === "ask" && roomParam())) setTitle(pageName); }, [tab, view, pageName, roomParam(), companyPage]);
   let body = tab === "ask" ? roomParam() ? html`<${HubRoomLoading} />`
     : html`<${PanelHeader} title=${hc("chats")} /><div class="hub-home"><${Skeleton} variant="rows" lines=${4} /></div>`
@@ -312,21 +318,8 @@ export function HubPanel({ route }) {
     <${PanelHeader} title=${pageName}/><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
       <${LazyRoomPart} load=${()=>import("./hub-ai-apps.js")} name="AppConsentPage"
         props=${{client:hubClient(),person:s.displayName,request:new URLSearchParams(location.search).get("request")||""}}/></div></div></div>`;
-  if (s && tab === "ask" && view === "email" && emailOffered(s)) return html`<div data-effect-panel="hub" class="panel p-hub">
-    <${PanelHeader} title=${he("personal")} /><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
-    <${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-email.js")} name="HubEmailPreferences" props=${{client:hubClient(),scope:s.csrf}} />
-    </div></div></div>`;
-  // Security notices stay on their own page. The bound join branch above never renders the chat or notices page.
-  if (s && tab === "ask" && view === "notices" && noticesOffered(s)) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-notices">
-    <${PanelHeader} title=${hc("noticesTitle")}><span class="hub-head-tools"><${InstallAppButton} /><${HubNotifyToggle} /></span></${PanelHeader}><div data-trust="panel-content" class="panel-body hub-page-body">
-      <div class="col hub-owner hub-notices-col"><p class="s-page-lead hub-page-lead">${roleNoticesOffered(s, hubClient()) ? roleNoticeLead() : directoryNoticesOffered(s, hubClient()) ? dn("pageLead") : hc("noticesLead")}</p>
-        ${pairingNoticesOffered(s) ? html`<${PairingNotices} key=${s.csrf} admin=${!!s.admin} canReview=${s.features?.includes("pairing-notice-review-v1")} empty=${introNoticeOffered(s,hubClient()) || directoryNoticesOffered(s, hubClient()) || roleNoticesOffered(s, hubClient()) || s.admin && emailOffered(s) ? null : html`<${Empty} icon="bell" title=${hc("noNotices")} />`} />` : null}
-        ${introNoticeOffered(s,hubClient())?html`<${IntroNotice} client=${hubClient()} />`:null}${directoryNoticesOffered(s, hubClient()) ? html`<${DirectoryNotices} client=${hubClient()} />` : null}${roleNoticesOffered(s, hubClient()) ? html`<${RoleNotices} client=${hubClient()} />` : null}
-        ${s.admin && emailOffered(s) ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-email.js")} name="HubEmailNotice" props=${{client:hubClient(),scope:s.csrf}} />` : null}</div></div></div>`;
-  // M-3092: the owner's invitations (spec §8), a page of the chats like Notices.
-  if (s && tab === "ask" && view === "invitations" && roomsLive()) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-invitations">
-    <${PanelHeader} title=${hroom("invitationsTitle")} /><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
-      <${LazyRoomPart} load=${() => import("./hub-invitations.js")} name="InvitationsList" props=${{ client: hubClient(), scope: s.csrf, heading: false, emptyState: true }} /></div></div></div>`;
+  if (s && tab === "ask" && oldSettings) return html`<div data-effect-panel="hub" class="panel p-hub"><${Skeleton} variant="rows" lines=${4} /></div>`;
+  if (s && tab === "ask" && view === "settings") return html`<${HubSettingsPage} session=${s} />`;
   if (s && tab === "ask" && view === "teams" && teamsLive()) return html`<div data-effect-panel="hub" class="panel p-hub p-hub-teams">
     <${PanelHeader} title=${ht("mine")} /><div data-trust="panel-content" class="panel-body hub-page-body"><div class="col hub-owner">
       <${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubTeamsPage" props=${{ client: hubClient(), mode: "lead", person: s.person }} /></div></div></div>`;
@@ -340,6 +333,96 @@ export function HubPanel({ route }) {
     <${PanelHeader} title=${pageName} sub=${scope ? html`<span class="s-scope">${scope}</span>` : null} />
     <div data-trust="panel-content" class=${`panel-body ${s ? "hub-page-body" : "hub-body"}`}>${body}</div>
   </div>`;
+}
+
+// M-4221 (user 12-07): one Settings page, drawn as the Fleet's Settings page (`p-settings`: the section list, each section's
+// head and cards; on a phone the list first, a section on its own with ← back to it). The person's own settings live here
+// only: this device's theme, language and text size; its notifications with the Hub's notices; invitations; email.
+register("hubSettings", {
+  en: { you: "You", look: "Look", notifications: "Notifications", textSize: "Text size", back: "Back to Settings", scopeDevice: "This device", scopeYou: "Your account",
+    leadLook: "Theme, language and text size on this device.", leadNotifications: "Notifications on this device, and notices from this Hub.",
+    leadInvitations: "Requests to add your shared agents to rooms.", leadEmail: "Choose which emails this Hub sends you." },
+  "zh-TW": { you: "你自己", look: "外觀", notifications: "通知", textSize: "字級", back: "回到設定", scopeDevice: "這個裝置", scopeYou: "你的帳號",
+    leadLook: "這個裝置的主題、語言和字級。", leadNotifications: "這個裝置的通知，以及這個 Hub 的通知事項。",
+    leadInvitations: "把你分享的 Agent 加入房間的請求。", leadEmail: "選擇這個 Hub 要寄給你哪些電子郵件。" },
+});
+const hs = (key) => t(`hubSettings.${key}`);
+export const HUB_SETTINGS_PATH = "/ui/hub?view=settings";
+export const hubSettingsPath = (section) => (section ? `${HUB_SETTINGS_PATH}&section=${encodeURIComponent(section)}` : HUB_SETTINGS_PATH);
+/** The pages that became sections, by their old ?view= name. */
+const OLD_SETTINGS_VIEWS = Object.freeze({ notices: "notifications", invitations: "invitations", email: "email" });
+function movedSettingsPath(view) {
+  const q = new URLSearchParams(location.search);
+  q.set("view", "settings"); q.set("section", OLD_SETTINGS_VIEWS[view]);
+  return `/ui/hub?${q.toString()}`;
+}
+const SETTINGS_ICONS = Object.freeze({ look: "palette", notifications: "bell", invitations: "inbox", email: "send" });
+const settingsSections = (s) => ["look", "notifications", ...(roomsLive() ? ["invitations"] : []), ...(emailOffered(s) ? ["email"] : [])];
+const settingsTitle = (k) => (k === "look" ? hs("look") : k === "notifications" ? hs("notifications") : k === "invitations" ? hroom("invitationsTitle") : he("title"));
+/** The invitations waiting: the sidebar's Settings row and the section list both show the count. */
+function InvitationsCount({ n }) { return n > 0 ? html`<span class="nav-count" title=${hroom("invitationsN", String(n))}>${n}</span>` : null; }
+
+function HubSettingsPage({ session: s }) {
+  const rs = useStore(roomsStore);                  // the sidebar's read keeps it fresh (no second poll)
+  const sections = settingsSections(s);
+  const asked = sectionParam();
+  const section = sections.includes(asked) ? asked : "look";
+  const atList = !asked;
+  const go = (e, href) => { if (e && (e.metaKey || e.ctrlKey)) return; e && e.preventDefault(); navigate(href); };
+  const body = section === "look" ? html`<${HubLookSection} />` : section === "notifications" ? html`<${HubNotificationsSection} s=${s} />`
+    : section === "invitations" ? html`<${LazyRoomPart} load=${() => import("./hub-invitations.js")} name="InvitationsList" props=${{ client: hubClient(), scope: s.csrf, heading: false, emptyState: true }} />`
+    : html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-email.js")} name="HubEmailPreferences" props=${{ client: hubClient(), scope: s.csrf }} />`;
+  const lead = { look: "leadLook", notifications: "leadNotifications", invitations: "leadInvitations", email: "leadEmail" }[section];
+  return html`<div data-effect-panel="hub" class="panel p-hub p-settings p-hub-settings" data-view=${atList ? "index" : "section"}>
+    <${PanelHeader} title=${hc("settings")} back=${atList ? null : { href: HUB_SETTINGS_PATH, label: hs("back") }} />
+    <nav data-trust="panel-navigation" class="seg s-nav" aria-label=${hc("settings")}><div class="s-nav-groups"><div class="s-nav-group" role="group" aria-labelledby="hub-s-grp-you">
+      <span class="s-nav-head" id="hub-s-grp-you">${hs("you")}</span>
+      ${sections.map((k) => html`<a key=${k} href=${hubSettingsPath(k)} class=${`seg-item${k === section ? " active" : ""}`} title=${settingsTitle(k)} data-hub-settings=${k}
+        aria-current=${k === section ? "page" : undefined} onClick=${(e) => go(e, hubSettingsPath(k))}><${Icon} name=${SETTINGS_ICONS[k]} size=${16} /><span>${settingsTitle(k)}</span>${k === "invitations" ? html`<${InvitationsCount} n=${rs.invitations} />` : null}</a>`)}
+    </div></div></nav>
+    <div data-trust="panel-content" class="panel-body hub-page-body"><div class="col" data-settings-section=${section}>
+      <${PageHead} title=${settingsTitle(section)} scope=${hs(section === "look" ? "scopeDevice" : "scopeYou")} lead=${hs(lead)} />
+      <div class="s-section-layout" data-section=${section}>${body}</div>
+    </div></div>
+  </div>`;
+}
+
+function HubLookSection() {
+  const { size } = useStore(textSizeStore);
+  return html`<div class="s-pref-stack">
+    <section class="card s-device s-local"><h3>${hs("look")}</h3>
+      <${DevicePrefs} labels=${true} fields=${["theme", "language"]} />
+      <div class="prefs labelled"><label class="pref"><${Icon} name="type" size=${16} /><span class="pref-label">${hs("textSize")}</span>
+        <select id="hub-pref-text-size" value=${size} aria-label=${hs("textSize")} onChange=${(e) => setTextSize(e.target.value)}>
+          ${TEXT_SIZES.map((k) => html`<option key=${k} value=${k}>${t(`app.textSize_${k}`)}</option>`)}</select></label></div>
+    </section>
+    <${InstallAppSection} />
+  </div>`;
+}
+
+/** This device's notifications (the room header's bell, as a settings row like the Fleet's Needs you one), then the Hub's notices. */
+function HubNotificationsSection({ s }) {
+  const support = notifySupport();
+  const { state, asking } = useStore(notifyStore);
+  useEffect(() => { refreshNotify(); }, []);
+  const on = state === "on";
+  const note = support !== "ok" ? hroom("notifyUnavailable") : state === "denied" ? hroom("notifyDenied") : on ? hroom("notifyOn") : hroom("notifyOff");
+  const c = hubClient();
+  return html`<article class="n-notify hub-settings-notify">
+      <span class="n-notify-icon"><${Icon} name="bell" size=${18} /></span>
+      <div class="n-notify-body">
+        <div class="n-notify-title"><strong>${hroom("notifyTitle")}</strong></div>
+        <p class="n-notify-note note">${note}</p>
+        ${support === "ok" ? html`<div class="n-notify-actions"><button type="button" class=${`btn btn-sm${on ? "" : " btn-primary"}`} aria-pressed=${on ? "true" : "false"} disabled=${asking}
+          onClick=${() => { void setHubNotify(!on); }}><${Icon} name="bell" size=${14} />${on ? hroom("turnOff") : hroom("turnOn")}</button></div>` : null}
+      </div>
+    </article>
+    ${noticesOffered(s) ? html`<div class="hub-notices-col">
+      <p class="s-page-lead hub-page-lead">${roleNoticesOffered(s, c) ? roleNoticeLead() : directoryNoticesOffered(s, c) ? dn("pageLead") : hc("noticesLead")}</p>
+      ${pairingNoticesOffered(s) ? html`<${PairingNotices} key=${s.csrf} admin=${!!s.admin} canReview=${s.features?.includes("pairing-notice-review-v1")} empty=${introNoticeOffered(s, c) || directoryNoticesOffered(s, c) || roleNoticesOffered(s, c) || s.admin && emailOffered(s) ? null : html`<${Empty} icon="bell" title=${hc("noNotices")} />`} />` : null}
+      ${introNoticeOffered(s, c) ? html`<${IntroNotice} client=${c} />` : null}${directoryNoticesOffered(s, c) ? html`<${DirectoryNotices} client=${c} />` : null}${roleNoticesOffered(s, c) ? html`<${RoleNotices} client=${c} />` : null}
+      ${s.admin && emailOffered(s) ? html`<${LazyRoomPart} key=${s.csrf} load=${() => import("./hub-email.js")} name="HubEmailNotice" props=${{ client: c, scope: s.csrf }} />` : null}
+    </div>` : null}`;
 }
 
 /** The sidebar's session row: who is signed in to this Hub, and Sign out. */
@@ -645,11 +728,7 @@ const roomParam = () => { try { const v = new URLSearchParams(location.search).g
 const roomPath = (id) => `/ui/hub?room=${encodeURIComponent(id)}`;
 /** M-3533 R1: a group room's Chat or Office tab (design §2.1). */
 const roomViewPath = (id, view) => (view === "office" ? `${roomPath(id)}&view=office` : roomPath(id));
-/** cid-hub-shell-parity: the Notices page is /ui/hub?view=notices (the path every Hub listener and router already serves). */
 const viewParam = () => { try { return new URLSearchParams(location.search).get("view"); } catch { return null; } };
-export const NOTICES_PATH = "/ui/hub?view=notices";
-/** M-3092: the owner's invitations (spec §8). */
-export const INVITATIONS_PATH = "/ui/hub?view=invitations";
 export const MY_TEAMS_PATH = "/ui/hub?view=teams";
 const pairingNoticesOffered = (s) => !!s && Array.isArray(s.features) && s.features.includes("quick-pairing-v1") && !!hubClient().quickPairingV1;
 const noticesOffered = s => introNoticeOffered(s,hubClient()) || pairingNoticesOffered(s) || directoryNoticesOffered(s, hubClient()) || roleNoticesOffered(s, hubClient()) || !!s?.admin && emailOffered(s);
@@ -723,21 +802,18 @@ export function HubSide({ onPick } = {}) {
   const tab = route && route.panel === "hub" ? route.tab : "ask";
   const view = viewParam();
   const consent = appConsentPage(s, tab, view);
-  const here = (key) => ["notices", "invitations", "teams"].includes(key) ? tab === "ask" && view === key
-    : key === "ask" ? tab === "ask" && !consent && view !== "notices" && view !== "invitations" && view !== "teams" : tab === key;
+  const here = (key) => key === "teams" ? tab === "ask" && view === key
+    : key === "ask" ? tab === "ask" && !consent && view !== "settings" && view !== "teams" : tab === key;
   const go = (e, href) => { if (onPick) onPick(); if (e && (e.metaKey || e.ctrlKey)) return; e && e.preventDefault(); navigate(href); };
   const row = (key, href, icon, label) => html`<a class=${`side-row${here(key) ? " active" : ""}`} href=${href} aria-current=${here(key) ? "page" : undefined}
     onClick=${(e) => go(e, href)}><${Icon} name=${icon} /><span class="grow">${label}</span></a>`;
   // On the chats' own home (no room open, no filter) the page already says "No chats yet": the list doesn't say it twice (Argon #19).
-  const home = tab === "ask" && view !== "notices" && !roomParam();
+  const home = tab === "ask" && view !== "settings" && !roomParam();
   return html`<nav data-trust="navigation" class="side-nav" aria-label=${t("app.menu")}>
       ${row("ask", "/ui/hub", "chat", hc("chats"))}
       ${row("exposures", MY_AGENTS_PATH, "globe", hc("mine"))}
       ${teamsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-teams.js")} name="HubMyTeamsEntry" props=${{ client: hubClient(), person: s.person, active: here("teams"), onPick }} />` : null}
-      ${roomsLive() && (rs.invitations > 0 || hubClient().ownerRequestsLive?.() === true) ? html`<a class=${`side-row${here("invitations") ? " active" : ""}`} href=${INVITATIONS_PATH} aria-current=${here("invitations") ? "page" : undefined}
-        onClick=${(e) => go(e, INVITATIONS_PATH)}><${Icon} name="inbox" /><span class="grow">${hroom("invitationsTitle")}</span>${rs.invitations > 0 ? html`<span class="nav-count" title=${hroom("invitationsN", String(rs.invitations))}>${rs.invitations}</span>` : null}</a>` : null}
       ${manages(s) ? row("admin", "/ui/hub/admin", "key", hc("admin")) : null}
-      ${noticesOffered(s) ? row("notices", NOTICES_PATH, "bell", hc("notices")) : null}
       <button type="button" class="side-row side-search" onClick=${openFilter} title=${`${hc("search")} (${searchShortcut()})`}
         aria-keyshortcuts=${isMacLike() ? "Meta+K" : "Control+K"}><${Icon} name="search" /><span class="grow">${hc("navSearch")}</span><kbd class="kbd-hint" aria-hidden="true">${searchShortcut()}</kbd></button>
       ${searching ? html`<${LazyRoomPart} load=${() => import("./hub-room-search.js")} name="RoomSearch" props=${{ client: hubClient(), rooms: rs.rooms || [], onClose: () => setSearching(false),
@@ -807,7 +883,14 @@ function HubHomeList() {
 export function HubFoot() {
   const s = useSession();
   const [busy, setBusy] = useState(false);
-  const prefs = html`<details class="prefs-pop hub-prefs"><summary class="side-row"><${Icon} name="settings" /><span class="grow">${hc("settings")}</span></summary>
+  const rs = useStore(roomsStore);                  // the sidebar's read keeps it fresh (no second poll)
+  useStore(navStore);                               // ?view= changes without a new route
+  // M-4221: Settings is a page (theme, language and the rest live there); signed out, the foot keeps this device's theme and
+  // language as before, since there is no Settings page to open. The invitations waiting are counted on the row.
+  const onSettings = !!s && navStore.get().route?.panel === "hub" && (navStore.get().route?.tab ?? "ask") === "ask" && viewParam() === "settings";
+  const prefs = s ? html`<a class=${`side-row hub-settings-row${onSettings ? " active" : ""}`} href=${HUB_SETTINGS_PATH} aria-current=${onSettings ? "page" : undefined}
+    onClick=${(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); closeDrawer(); navigate(HUB_SETTINGS_PATH); }}><${Icon} name="settings" /><span class="grow">${hc("settings")}</span><${InvitationsCount} n=${roomsLive() ? rs.invitations : 0} /></a>`
+    : html`<details class="prefs-pop hub-prefs"><summary class="side-row"><${Icon} name="settings" /><span class="grow">${hc("settings")}</span></summary>
     <div data-trust="popover" class="pop" role="group" aria-label=${t("app.devicePrefs")}><${DevicePrefs} labels=${true} fields=${["theme", "language"]} /></div></details>`;
   if (s === undefined) return html`${prefs}<div class="session"><${Skeleton} variant="inline" lines=${1} /></div>`;
   if (!s) return prefs;
@@ -816,7 +899,6 @@ export function HubFoot() {
   // Sign out. Shared-agent pointer and Administration are the sidebar's own rows, not repeated here (Argon #10).
   const items = [
     { key: "who", label: s.login && s.login !== s.displayName ? `${s.displayName} (${s.login})` : s.displayName, icon: "user", disabled: true },
-    ...(emailOffered(s) ? [{ key: "email", label: he("personal"), icon: "settings", onSelect: () => navigate("/ui/hub?view=email") }] : []),
     { key: "out", label: hc("signOut"), icon: "back", onSelect: out, disabled: busy },
   ];
   return html`${prefs}<div class="session hub-session-row"><${Menu} items=${items} label=${hc("signedIn")} cls="hub-session-menu" triggerClass="side-row"

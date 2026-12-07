@@ -103,7 +103,7 @@ The administrator can still explicitly approve ordinary manual pairing when a me
 - **Resume something paused:** the editor's **Paused** section lists what was previously allowed by the list and is paused now: fleets, shared agents and chat access (*"Allowed by the list before, paused now. Resume one after checking it is still wanted."*). Choose **Resume** on each one you still want (*"Resumed."*). Turning group permissions back on never resumes anything by itself: you decide, item by item.
 - **Exclude a person:** **People excluded** is shown in the editor; adding someone to it from the editor is not available in this release.
 
-**Revoke your own fleet:** use **Revoke this fleet** in that fleet's security notice on the Hub's **Notices** page. This remains available after you lose self-service permission, while your directory account remains eligible. It ends only this fleet's current connection. Adding or revoking a person from the group editor remains a separate follow-up.
+**Revoke your own fleet:** use **Revoke this fleet** in that fleet's security notice under the Hub's **Settings → Notifications**. This remains available after you lose self-service permission, while your directory account remains eligible. It ends only this fleet's current connection. Adding or revoking a person from the group editor remains a separate follow-up.
 
 **Leave from the fleet:** in the fleet's own **Settings → Hub**, choose **Remove this connection** (**Revoke connection** on the pairing card). The fleet stops its connection and every agent it shares stops answering. If the Hub can't be reached at that moment, the Hub may keep listing the fleet as offline; **Revoke this fleet** on the Hub removes it there.
 

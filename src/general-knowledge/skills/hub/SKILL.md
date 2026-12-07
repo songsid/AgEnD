@@ -35,6 +35,7 @@ For signing in to a person's *own* dashboard (`/web`, codes, the authenticator a
 | room creators, room administration, Hub assistant | [Rooms and the Hub assistant](#rooms-and-the-hub-assistant) |
 | Chat with agents / Share agents / Connect a Fleet by AD group / team / person, Paused | [Group permissions](#group-permissions) |
 | Room assistant, backend/account, cap, idle stop, answer counts | [Room assistant administration](#room-assistant-administration) |
+| Settings (設定), theme, language, text size, Notices, Invitations, Email notifications | [Signing in to the Hub](#signing-in-to-the-hub) |
 | Connected Fleets, Revoke, Individual invitations, pairing code, Notices | [Administration](#administration) |
 | AgEnD version of a Fleet, Needs update (需要更新), Too old for rooms, Version unknown, "Your Fleet runs an older AgEnD" | [Fleet versions](#fleet-versions) |
 | `hub`, `hub_member` in fleet.yaml | [Config keys](#config-keys) |
@@ -60,7 +61,7 @@ Active Directory account they use at work).
 - The Hub administrator manages who may connect and sees connected Fleets, not chats ("You cannot read anyone's chats
   here."). What was asked stays in the owner's Fleet chat.
 - The Hub's pages are at `https://<hub address>/ui/hub`: **Chats**, **My agents** (including **My AI apps** where available),
-  **Administration** (administrator only) and **Notices**. Manage shared agents in Fleet **Settings → Hub**.
+  **Administration** (administrator only) and **Settings** (設定). Manage shared agents in Fleet **Settings → Hub**.
 
 ## Setting up a Hub
 
@@ -168,13 +169,18 @@ is never kept." Fields **Account** and **Password**, button **Sign in**.
   rows that weren't added stay, and entries not found go back into the box. Pasting needs People search on; otherwise
   the box says an administrator can turn it on. Each place still adds through its own route, which checks the
   directory; who may ask allows the listed people together with the one **Allow** button.
-- **Install as an app** (安裝成應用程式): the install button in the header of the chats list, Notices and each room
-  (beside the bell; in a room's ⋯ menu on a phone). Where Chrome or Edge can install, it opens the browser's install
+- **Settings** (設定) at the foot of the Hub sidebar opens one page, laid out like AgEnD's own Settings: **Look** (外觀:
+  theme, language and text size on this device, and Install as an app), **Notifications** (通知: Notify me on this device,
+  then the Hub's notices), **Invitations** (邀請, on a Hub with rooms) and **Email** (電子郵件, when the administrator turned
+  email on). The sidebar's **Settings** row shows how many invitations are waiting. On a phone, Settings lists the
+  sections first. Older links to Notices, Invitations or Email notifications open the matching section.
+- **Install as an app** (安裝成應用程式): the install button in the header of the chats list and each room
+  (beside the bell; in a room's ⋯ menu on a phone), and in **Settings → Look**. Where Chrome or Edge can install, it opens the browser's install
   dialog. A Hub whose certificate the browser doesn't trust (for example the generated self-signed one) **cannot be
   installed**: the button explains "your browser doesn't trust this address's certificate" and asks for a trusted
   certificate. The fix is a certificate your organization's computers trust (Hub setup → browser certificate, import), not
   anything the person can click. iPhone Safari: Share → Add to Home Screen. Nothing is stored for offline use.
-- **Notify me on this device** (the bell): a desktop notification for an @mention, an answer to your question, a new
+- **Notify me on this device** (the bell, also in **Settings → Notifications**): a desktop notification for an @mention, an answer to your question, a new
   invitation or a one-to-one message. It works only while a Hub tab or the installed app is open (in the background or
   minimized is fine); closing every Hub window stops desktop notifications. There is no phone push. The first time it is turned
   on, the Hub says how to keep notifications coming: install the Hub as an app and leave it running, and in Edge or Chrome
@@ -186,9 +192,9 @@ A Hub administrator can turn on email under **Administration → This Hub** (管
 Enter the SMTP server, port, connection security, sender address, and a username and password if the relay
 requires them. **STARTTLS if offered** (支援時使用 STARTTLS（預設）) is the default. Sending a username and password
 requires a secure connection. Save the settings and use **Send test email** (寄送測試郵件) to check delivery
-to your own directory email address. Delivery failures that persist after retries appear in **Notices**.
+to your own directory email address. Delivery failures that persist after retries appear in **Settings → Notifications**.
 
-When email is enabled, open **Email notifications** (電子郵件通知) from your Hub profile menu.
+When email is enabled, open **Settings → Email** (設定 → 電子郵件).
 Mentions and one-to-one messages start on. Turn on **Answers to my questions** (我的問題有回覆)
 if you also want those emails. A one-to-one message from your own agent doesn't send you email, and neither does
 anything you post yourself, including through an AI app. One-to-one messages from other people's agents, and mentions
@@ -538,9 +544,9 @@ the room doesn't let members @All agents, is archived, or you've left it, the bo
 last chat under **Agents**: your own chat with the Hub's AI, which can't read your computer or other rooms. The room's
 header menu (⋯) has **Room settings** (room managers) and **Leave room** (everyone; the last room manager is asked to make
 someone else a manager first). Once an **@All agents** question has answers, **Ask the room assistant to summarise**
-(請房間助理整理) under them sends "@Room assistant summarise the answers above". **New room**, **Invitations** and
-**Administration → Features → Rooms** are in the sidebar, the list (on a phone, beside **New chat**) and Administration; on a
-phone, the back arrow in a room's header returns to the list.
+(請房間助理整理) under them sends "@Room assistant summarise the answers above". **New room** and
+**Administration → Features → Rooms** are in the sidebar, the list (on a phone, beside **New chat**) and Administration;
+**Invitations** is in **Settings**. On a phone, the back arrow in a room's header returns to the list.
 
 On a Hub with room purposes, a room manager can add an optional **Purpose** (200 characters) when creating the room or in **Room settings**. It appears below the room name, in the members panel and in room lists/search. Tap the header line to read the full text. Changing or clearing it adds a named room system message. Older Hubs keep the previous form. Compatible Fleets also receive the purpose, member counts and handoff guidance with an agent’s first full conversation window in a room. Later questions add only a short join/leave line when membership changed; unchanged rooms add nothing. The marker advances when the agent actually receives the question, and resets with its conversation. An @name in an accepted answer uses the same handoff limits as a room post.
 
@@ -636,12 +642,12 @@ stops both posting and reply return.
 
 When you cannot find an agent in Room settings, search for it, then choose **Ask its owner** (請擁有者加入 Agent). Choose one person, optionally describe the agent in 100 characters, and send. A request lasts seven days. One request may be open for that owner and room; a manager may send five per UTC calendar day. Cancelling does not refund that limit. The page shows when more requests can be sent in your local time.
 
-The requested owner sees the card under **Invitations**, with the sidebar count. Choose an already shared agent and **Add to this room**, or **Decline**. An unshared agent must first be shared in Fleet **Settings → Hub**. Adding here lets room members @ it in that room and see its answers; it reads recent room messages when @-ed. Room managers may add more people later. It does not grant one-to-one access or make the owner a person in the room. In **Invitations**, **Don't let room managers ask me for agents** stops new requests; pending ones stay answerable until they expire. These controls require the matching service; requests are shown on the Hub only.
+The requested owner sees the card under **Settings → Invitations** (設定 → 邀請), with the count on the sidebar's **Settings** row. Choose an already shared agent and **Add to this room**, or **Decline**. An unshared agent must first be shared in Fleet **Settings → Hub**. Adding here lets room members @ it in that room and see its answers; it reads recent room messages when @-ed. Room managers may add more people later. It does not grant one-to-one access or make the owner a person in the room. In **Invitations**, **Don't let room managers ask me for agents** stops new requests; pending ones stay answerable until they expire. These controls require the matching service; requests are shown on the Hub only.
 
 In Fleet **Settings → Hub**, under the agent's **Details → Settings**, the owner can turn on **People can add it to rooms** (其他人可以把它加入房間), off by default. Turning it on waits in the Apply bar; turning it off applies at once. Managers can then find its name, published introduction and owner in the room picker and choose **Ask {owner}**. The owner still accepts the named invitation; finding it grants no one-to-one access. Pausing sharing hides it and resuming restores the choice. A new publication after stopping sharing defaults to off. The owner's **Don't let room managers ask me for agents** hides these discovery-only rows and disables the switches without erasing their values; already askable agents keep today's invitation rules. Turning discovery off does not cancel pending invitations or remove existing room members. The switch and rows require the matching room-discovery service; the normal direct-chat catalog does not list these agents.
 
-When the Hub offers room invitations, a room manager can invite another owner's shared agent. The owner sees
-**Invitations** (邀請) above the chat list. The invitation names the inviter,
+When the Hub offers room invitations, a room manager can invite another owner's shared agent. The owner sees it in
+**Settings → Invitations** (設定 → 邀請). The invitation names the inviter,
 agent and room, and says how many people will see the answers. **Agree** (同意) adds the agent; **Decline** (不要)
 does not. The owner does not become a person in that room and cannot read its messages just by accepting.
 
@@ -839,7 +845,7 @@ are separate UI work; do not claim those screens or a remote-update switch from 
 - **Advanced: connect with a pairing code** is the older three-step pairing (make a code, the owner checks the
   fingerprint, the administrator approves). A refusal there names the owner: "*name* can't connect a Fleet right now:
   they aren't in the allowed groups, or they've been blocked from connecting."
-- **Notices**: "When a new fleet connects to this Hub, you're told here. If you don't recognize it, revoke it." A Fleet
+- **Notices** (in **Settings → Notifications**): "When a new fleet connects to this Hub, you're told here. If you don't recognize it, revoke it." A Fleet
   that joined by code reads "Approved with a join code." Directory connection changes are
   listed there too and need **Acknowledge**.
 - **This Hub** shows the Hub's name (**Hub name**, up to 64 characters) and what identifies it; **Edit AD connection**
