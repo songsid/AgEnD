@@ -29569,6 +29569,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   emitSseEvent(event: string, data: unknown): void {
     // S-351: a status event is a change notice: the frame itself is built once per burst (markStatusDirty).
     if (event === "status") { this.markStatusDirty(); return; }
+    // #4945 review: any other live event may move what the status shows (an instance's working state, its last reply, an
+    // open prompt): the next poll or newly opened stream builds it again rather than share one from before the event.
+    this.statusShared = null;
     // #1386: a prompt opened or closed, or an instance's state moved — "Needs you" may have changed.
     if (event === "prompt" || event === "prompt_resolved" || event === "activity" || event === "delivery") this.needsYou?.poke();
     const onError = (err: unknown) => this.logger.debug({ err }, "SSE client write failed; evicting");
@@ -37218,7 +37221,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }, FleetManager.STATUS_COALESCE_MS);
     this.statusFrameTimer.unref?.();
   }
-  /** S-354: the newest build when it is at most STATUS_SHARE_MS old and nothing changed since (markStatusDirty), else a new one. */
+  /** S-354: the newest build when it is at most STATUS_SHARE_MS old and nothing changed since (markStatusDirty, or any live event through emitSseEvent), else a new one. */
   sharedUiStatus(): unknown {
     const now = performance.now();
     if (this.statusShared && now - this.statusShared.at < FleetManager.STATUS_SHARE_MS) return this.statusShared.value;

@@ -97,4 +97,22 @@ describe("S-354: /ui/poll shares the status build", () => {
     expect(poll(ctx).build).toBe(4);
     expect(FleetManager.STATUS_SHARE_MS).toBeLessThanOrEqual(2_000);
   });
+
+  it("#4945 review: a live event (an instance's activity, a message, a prompt) is never answered with the build from before it", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.spyOn(performance, "now").mockReturnValue(5_000);
+    const { fm, build, statusFrames } = fleet();
+    expect((fm.sharedUiStatus() as { build: number }).build).toBe(1);
+    expect((fm.sharedUiStatus() as { build: number }).build).toBe(1);
+    // Working → idle goes out as an `activity` event, not a status change: the next read builds again.
+    fm.emitSseEvent("activity", { instance: "w", state: "idle" });
+    expect((fm.sharedUiStatus() as { build: number }).build).toBe(2);
+    fm.emitSseEvent("prompt", { instance: "w", nonce: "n", text: "Allow?" });
+    expect((fm.sharedUiStatus() as { build: number }).build).toBe(3);
+    expect((fm.sharedUiStatus() as { build: number }).build).toBe(3);
+    // It only drops the shared build: no frame is sent for it (the page applies the event itself).
+    vi.advanceTimersByTime(FleetManager.STATUS_COALESCE_MS * 4);
+    expect(statusFrames()).toEqual([]);
+    expect(build).toHaveBeenCalledTimes(3);
+  });
 });
