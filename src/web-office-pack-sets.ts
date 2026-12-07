@@ -62,6 +62,61 @@ export function resolvePackFile(set: PackSet, packs: ReadonlyMap<string, SkinRec
   return unavailable(`No file "${name}" in this set.`);
 }
 
+/**
+ * #4567: "Use the current versions" for a set that is no longer ok. The members whose pack was replaced since the set
+ * was saved (the pack is still there, at another sha) are listed with both versions; a member whose pack was deleted
+ * cannot be re-pinned and is listed apart, left as it is.
+ */
+export interface RepinChange { pack: string; name: string; from: string; to: string }
+export interface RepinPlan { changed: RepinChange[]; deleted: string[] }
+export type RepinRefusal = PackSetRefusal & Partial<RepinPlan>;
+
+export function repinPlan(set: PackSet, packs: ReadonlyMap<string, SkinRecord>): RepinPlan {
+  const changed: RepinChange[] = [], deleted: string[] = [];
+  for (const m of set.members) {
+    const rec = packs.get(m.pack);
+    if (!rec) deleted.push(m.pack);
+    else if (rec.sha !== m.sha) changed.push({ pack: m.pack, name: rec.name, from: m.sha, to: rec.sha });
+  }
+  return { changed, deleted };
+}
+
+/** [{pack, sha}] as a map, or null when it is not exactly that (a duplicate pack included). */
+function confirmedVersions(raw: unknown): Map<string, string> | null {
+  if (!Array.isArray(raw) || raw.length > SKIN_LIMITS.packs) return null;
+  const out = new Map<string, string>();
+  for (const c of raw) {
+    if (!c || typeof c !== "object" || Array.isArray(c) || Object.keys(c).some(k => k !== "pack" && k !== "sha")) return null;
+    const { pack, sha } = c as Record<string, unknown>;
+    if (typeof pack !== "string" || typeof sha !== "string" || out.has(pack)) return null;
+    out.set(pack, sha);
+  }
+  return out;
+}
+
+/**
+ * Re-pin the changed members to their packs' current versions — only when `confirm` names exactly those members at
+ * exactly those versions ([{pack, sha}], what the person was shown). A pack an agent replaced is content the person has
+ * not seen, so nothing moves without that confirmation, and a pack replaced again after they looked no longer matches.
+ * Deleted members stay as they are. The result must pass checkPackSet as a save does (each re-pinned member exists, is
+ * within the per-pack limits, and no file name is used twice); the members left deleted cannot be checked (they have
+ * no files) and keep the set not ok.
+ */
+export function repinPackSet(set: PackSet, packs: ReadonlyMap<string, SkinRecord>, confirm: unknown): { ok: true; set: PackSet } & RepinPlan | RepinRefusal {
+  const plan = repinPlan(set, packs);
+  const gone = plan.deleted.length ? ` Deleted members cannot be re-pinned and stay as they are: ${plan.deleted.map(p => `"${p}"`).join(", ")}.` : "";
+  if (!plan.changed.length) return { ...refuse("nothing_to_repin", `No member of this set has a newer version.${gone}`), ...plan };
+  const named = confirmedVersions(confirm);
+  const exact = !!named && named.size === plan.changed.length && plan.changed.every(c => named.get(c.pack) === c.to);
+  if (!exact) return { ...refuse("confirm", `Confirm the new versions of ${plan.changed.map(c => `"${c.pack}"`).join(", ")} first.${gone}`), ...plan };
+  const to = new Map(plan.changed.map(c => [c.pack, c.to]));
+  const next: PackSet = { ...set, members: set.members.map(m => (to.has(m.pack) ? { pack: m.pack, sha: to.get(m.pack)! } : m)) };
+  const dead = new Set(plan.deleted);
+  const checked = checkPackSet({ ...next, members: next.members.filter(m => !dead.has(m.pack)) }, packs);
+  if (!checked.ok) return { ...checked, ...plan };
+  return { ok: true, set: next, ...plan };
+}
+
 /** At most this many sets are kept. */
 export const PACK_SET_LIMITS = { sets: 32, name: 60 } as const;
 const SHA = /^[A-Za-z0-9_-]{1,128}$/;
@@ -129,6 +184,19 @@ export class PackSetStore {
     if (others.length >= PACK_SET_LIMITS.sets) return refuse("sets", `At most ${PACK_SET_LIMITS.sets} sets.`);
     this.write([...others, set]);
     return { ok: true, set };
+  }
+  /** What "Use the current versions" would change for a set, or null when there is no such set. */
+  repinPlan(id: string): RepinPlan | null {
+    const set = this.get(id);
+    return set ? repinPlan(set, this.packs()) : null;
+  }
+  /** Re-pin after the person confirmed (repinPackSet); nothing is kept on a refusal. */
+  repin(id: string, confirm: unknown): ({ ok: true; set: PackSet } & RepinPlan) | RepinRefusal | null {
+    const sets = this.read(), set = sets.find(s => s.id === id);
+    if (!set) return null;
+    const r = repinPackSet(set, this.packs(), confirm);
+    if (r.ok) this.write(sets.map(s => (s.id === id ? r.set : s)));
+    return r;
   }
   remove(id: string): boolean {
     const sets = this.read(), next = sets.filter(s => s.id !== id);

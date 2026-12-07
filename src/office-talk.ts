@@ -16,20 +16,25 @@ export class OfficeTalk {
 
   constructor(private readonly clock: () => number = Date.now) {}
 
-  /** A chat message as the stream sends it: a person's (role "user") is heard, the agent's reply (role "agent") answers. */
-  noteMessage(m: unknown): void {
-    if (!m || typeof m !== "object") return;
+  /**
+   * A chat message as the stream sends it: a person's (role "user") is heard, the agent's reply (role "agent") answers.
+   * Returns what was noted (#4567: the Test Room's agent signals take the same item), or null.
+   */
+  noteMessage(m: unknown): TalkItem | null {
+    if (!m || typeof m !== "object") return null;
     const { instance, role } = m as { instance?: unknown; role?: unknown };
-    if (typeof instance !== "string" || !instance) return;
-    if (role === "user") this.note(instance, "heard");
-    else if (role === "agent") this.note(instance, "answered");
+    if (typeof instance !== "string" || !instance) return null;
+    if (role === "user") return this.note(instance, "heard");
+    if (role === "agent") return this.note(instance, "answered");
+    return null;
   }
 
-  note(instance: string, kind: TalkKind): void {
-    const had = this.last.get(instance);
+  note(instance: string, kind: TalkKind): TalkItem {
+    const had = this.last.get(instance), at = this.clock();
     this.last.delete(instance);
-    this.last.set(instance, { ...had, [kind]: this.clock() });
+    this.last.set(instance, { ...had, [kind]: at });
     while (this.last.size > MAX_INSTANCES) this.last.delete(this.last.keys().next().value as string);
+    return { instance, kind, at };
   }
 
   /** What a share may show: `scope`'s instances only, events younger than TALK_MAX_AGE_MS, oldest first. */

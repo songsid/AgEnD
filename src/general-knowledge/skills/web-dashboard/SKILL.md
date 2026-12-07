@@ -605,7 +605,11 @@ minute. A long action runs on the host's timer with a host-drawn **Cancel**; its
 scene expands to the exact state text the agent read; state kept between visits has **Reset**. A scene may draw its
 pictures from a **pack set** (`GET`/`POST /ui/office-pack-sets`, `DELETE /ui/office-pack-sets/<id>`: one shared pack
 plus per-student packs at saved versions, checked when saved and on every use — a replaced member's files are
-unavailable). Each action is in the Log (agent, scene sha256, action, arguments — never the state). Removing a person
+unavailable; a set that is no longer ok has **Use the current versions**, `GET`/`POST /ui/office-pack-sets/<id>/repin`,
+which names the members whose pack was replaced and re-pins them only when you confirm those exact versions, checked as
+a save is; a deleted member cannot be re-pinned and stays). A scene's own **Agent signals** switch (off by default) lets
+it hear when the agents in its room messaged each other (`traffic`) and when one was talked to or answered (`heard` /
+`answered`): names and times only, never what was said, and never a hidden agent. Each action is in the Log (agent, scene sha256, action, arguments — never the state). Removing a person
 from a connection's allowed users or their guest grant deletes their scenes and saved state.
 
 The Office fills the Fleet panel and moves like the Canvas (#2540): drag to pan, the wheel or a pinch to zoom,

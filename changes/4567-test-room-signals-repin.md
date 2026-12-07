@@ -1,0 +1,4 @@
+---
+section: Added
+---
+- **Test Room: agent signals, and re-pinning a pack set (preview, off by default) (#4567).** Each scene has a new **Agent signals** switch next to Scene actions, off until you turn it on. When it is on, the scene hears when the agents in its room sent each other a message and when one of them was talked to or answered. It gets names and times only, never what was said, and only for the agents you put in the room. A hidden agent is never included. A pack set that is no longer OK because one of its packs was replaced now has **Use the current versions**. It names the packs that changed and moves the set to their current versions only after you confirm, because a replaced pack is content you have not seen yet. The set is checked again as when it was saved. A pack that was deleted cannot be re-pinned: the set says so and keeps it as it is.
