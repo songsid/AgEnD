@@ -352,6 +352,64 @@ describe("discovery and gating", () => {
       await pg.unmount(); mounted.splice(mounted.indexOf(pg), 1); pg.restore(); client.setHubClient(null); panel.resetHubSession();
     }
   });
+  // M-4200: switched off, the Hub answers the list 503 "unavailable" (the real runtime, recorded on the card) and its welcome
+  // says mode "suspended". The list says chats are paused, quietly; any other "unavailable" is still the error it was.
+  const SUSPENDED = () => ({ ok: true, v: 1, mode: "suspended", chat: { state: "deny", reason: "suspended" }, publish: { state: "deny", reason: "suspended" }, connect: { state: "deny", reason: "suspended", maxFleets: 0, fleets: [] } });
+  const unavailable = async () => ({ ok: false, status: 503, code: "unavailable" });
+  for (const [lang, line, failed] of [["en", "Your Hub administrator has paused chats.", "That didn't work. Try again."], ["zh-TW", "Hub 管理員已暫停聊天。", "沒有成功，請再試一次。"]] as const) {
+    it(`M-4200 (${lang}): group permissions switched off — the sidebar says chats are paused, with no error and no Try again`, async () => {
+      const f = fake({ rooms: unavailable, welcome: async () => SUSPENDED() });
+      client.setHubClient(f.c);
+      const pg = page({ url: "http://127.0.0.1:19290/ui/hub", storage: { agend_tour_done: "1", agend_lang: lang } }); mounted.push(pg);
+      const i18n = await import("/assets/app-i18n.js"); i18n.setLang(lang, { store: false });
+      try {
+        await pg.mount(h(panel.HubNav, {})); await settle(20);
+        await until(() => text(pg.root).includes(line), 300);
+        const note = pg.root.querySelector(".hub-list-empty[role=status]");
+        expect(text(note)).toBe(line);
+        expect(text(pg.root)).not.toContain(failed);
+        expect(pg.root.querySelector("[role=alert]")).toBe(null);
+        expect([...pg.root.querySelectorAll("button")].some((b: any) => /Try again|再試一次/.test(b.textContent))).toBe(false);
+        expect(text(pg.root)).not.toMatch(/No chats yet|還沒有聊天/);
+      } finally { i18n.setLang("en", { store: false }); }
+    });
+  }
+  it("M-4200: the sidebar list (HubRoomList) says it too, and a list that reads again drops it", async () => {
+    let rooms: any = unavailable;
+    const f = fake({ rooms: (...a: any[]) => rooms(...a), welcome: async () => SUSPENDED() });
+    const pg = await mountWith(f.c, h(panel.HubPanel, { route: { panel: "hub", tab: "ask" } }), "http://127.0.0.1:19290/ui/hub?room=00000000-0000-4000-8000-000000000001");
+    await until(() => text(pg.root).includes("Your Hub administrator has paused chats."), 300);
+    expect(text(pg.root)).not.toContain("That didn't work. Try again.");
+    rooms = async () => ({ ok: true, rooms: [] });
+    await panel.refreshRooms(); await settle(20);
+    expect(text(pg.root)).not.toContain("Your Hub administrator has paused chats.");
+  });
+  it("M-4200: any other \"unavailable\" is still the error — the welcome says enabled, or can't be read, or the Hub has no group permissions", async () => {
+    const cases: Array<[string, any]> = [
+      ["welcome enabled", fake({ rooms: unavailable, welcome: async () => W() })],
+      ["welcome unavailable too", fake({ rooms: unavailable, welcome: async () => ({ ok: false, status: 503, code: "unavailable" }) })],
+      ["welcome throws", fake({ rooms: unavailable, welcome: async () => { throw new Error("offline"); } })],
+      ["no group permissions", fake({ rooms: unavailable, welcome: async () => SUSPENDED(), session: async () => ({ ok: true, signedIn: true, displayName: "Ada", login: "ada", admin: true, csrf: "x" }) })],
+    ];
+    for (const [label, f] of cases) {
+      const pg = await mountWith(f.c, h(panel.HubNav, {}));
+      await until(() => text(pg.root).includes("That didn't work. Try again."), 300);
+      expect(text(pg.root), label).toContain("That didn't work. Try again.");
+      expect(text(pg.root), label).not.toContain("Your Hub administrator has paused chats.");
+      if (label === "no group permissions") expect(f.calls.some((x: any) => x[0] === "welcome"), label).toBe(false);
+      await pg.unmount(); mounted.splice(mounted.indexOf(pg), 1); pg.restore(); client.setHubClient(null); panel.resetHubSession();
+    }
+  });
+  it("M-4200: a list that fails for another reason after being paused shows the error alone", async () => {
+    let rooms: any = unavailable, welcomeAnswer: any = SUSPENDED;
+    const f = fake({ rooms: (...a: any[]) => rooms(...a), welcome: async () => welcomeAnswer() });
+    const pg = await mountWith(f.c, h(panel.HubNav, {}));
+    await until(() => text(pg.root).includes("Your Hub administrator has paused chats."), 300);
+    rooms = async () => ({ ok: false, status: 0, code: "unreachable" }); welcomeAnswer = W;
+    await panel.refreshRooms(); await settle(20);
+    expect(text(pg.root)).not.toContain("Your Hub administrator has paused chats.");
+    expect(pg.root.querySelector("[role=alert]")).not.toBe(null);
+  });
   it("without group permissions the same refusal is still said", async () => {
     const f = fake({ rooms: async () => ({ ok: false, status: 403, code: "denied" }),
       session: async () => ({ ok: true, signedIn: true, displayName: "Ada", login: "ada", admin: true, csrf: "x" }) });
