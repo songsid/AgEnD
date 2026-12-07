@@ -679,6 +679,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       if (method !== "POST") throw new HttpError(405, "method");
       if (query.size) throw new HubProtocolError("invalid");
       csrf(); const b = await body();
+      if (Object.keys(b).some(k => !["exposureId", "exposureRevision", "login", "subject", "days", "previewDigest"].includes(k))) throw new HubProtocolError("invalid");
       const input = { exposureId: uuid(b.exposureId), exposureRevision: int(b.exposureRevision),
         ...(b.login !== undefined ? { login: str(b.login) } : {}), ...(b.subject !== undefined ? { subject: b.subject } : {}), days: int(b.days),
         ...(b.previewDigest !== undefined ? { previewDigest: str(b.previewDigest) } : {}) };
@@ -704,6 +705,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     }
     if ((r = m(/^\/hub\/v1\/grants\/([^/]+)$/))) {
       if (method !== "DELETE") throw new HttpError(405, "method");
+      if ([...query.keys()].some(k => k !== "revision") || query.getAll("revision").length !== 1) throw new HubProtocolError("invalid");
       csrf(); await guard(() => catalog.revokeGrant(ctx, uuid(r![1]), int(query.get("revision"))));
       outcome("Hub grant revoked", { grantId: r![1] }, req); return send(res, 200, { ok: true });
     }

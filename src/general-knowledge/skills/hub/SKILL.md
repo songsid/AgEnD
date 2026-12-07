@@ -504,8 +504,8 @@ Hub."
   first). An owner who isn't a Hub administrator sees no Extend on an AD group.
 - **Pause sharing** / **Resume sharing** apply at once. **Recent questions** and the agent's rooms are shown too.
 - Changes on the Hub apply at once in the owner's own name, with no Apply bar or confirm card. The Hub keeps one list:
-  Fleet Settings shows a Hub change on its next load, and the Hub shows a Fleet change the same way. A page showing an
-  older state is refused and reloaded, never overwriting.
+  Fleet Settings shows a Hub change on its next load, and the Hub shows a Fleet change the same way. A change made from a
+  page that shows an older state is refused and the page reloads, so it never overwrites a newer change.
 - The Hub has no Share, Share again or Stop sharing, and no intro, usage or room-finding settings: those stay in the
   Fleet.
 

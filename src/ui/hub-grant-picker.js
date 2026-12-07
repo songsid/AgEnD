@@ -38,7 +38,7 @@ export function linkHubGrantPickerCss(doc = typeof document !== "undefined" ? do
     doc.head.appendChild(link);
   } catch { /* The form's existing controls still work if the stylesheet cannot be linked. */ }
 }
-export function HubGrantPicker({ x, client, act, onClose, targets, grant, onResults, extra, legacy = false }) {
+export function HubGrantPicker({ x, client, act, onClose, targets, grant, onResults, extra, legacy = false, onSettled }) {
   const [login, setLogin] = useState("");
   const [kind, setKind] = useState("person"), [selected, setSelected] = useState(null), [days, setDays] = useState(7), [busy, setBusy] = useState(false), [error, setError] = useState(null), [unsupported, setUnsupported] = useState(false);
   const [targetResults, setTargetResults] = useState({});
@@ -140,6 +140,7 @@ export function HubGrantPicker({ x, client, act, onClose, targets, grant, onResu
         if (!ok) { if (single) selectedFailed = true; else left.push(row); }
       }
       if (mine !== life.current || client !== hubClient()) return;
+      onSettled?.();                                 // M-4225: these writes bypass `act`; the page reads the list again
       setMany(left); if (!selectedFailed) setSelected(null);
       const names = [...left.map(row => row.displayName || row.login), ...(selectedFailed ? [selected.name || selected.displayName || selected.cn || selected.login] : [])];
       if (!names.length) onClose(); else { setError(g("notAllowed", names.join("、"))); if (selectedFailed && requiresPreview) setImpact({ key: impactKey }); }

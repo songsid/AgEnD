@@ -1578,8 +1578,10 @@ const stateTag = (state) => state === "published" ? html`<span class="tag ok">${
   : state === "frozen" ? html`<span class="tag warn">${ho("statePaused")}</span>` : html`<span class="tag">${ho("stateWithdrawn")}</span>`;
 const mayAsk = (n) => (n === 0 ? ho("mayAskNone") : n === 1 ? ho("mayAskOne") : ho("mayAsk", n));
 const grantSummary = (grants = []) => grants.some(g => ["group", "team"].includes(g.subject?.kind)) ? hoa("count", grants.length) : mayAsk(grants.length);
-const fleetShared = (mine) => (Array.isArray(mine) ? mine : []).filter(e => e && e.kind !== "personal");
-const sharedAgentsCrumb = html`<a class="hub-crumb" href="/ui/hub/exposures"><${Icon} name="back" size=${14} />${hoa("back")}</a>`;
+// Prism #4922: a grant for an older revision of the agent confers no access (Extend refuses it too), as owner-manage's lists.
+const fleetShared = (mine) => (Array.isArray(mine) ? mine : []).filter(e => e && e.kind !== "personal")
+  .map(e => ({ ...e, grants: (e.grants || []).filter(g => g.exposureRevision === e.revision) }));
+const SharedAgentsCrumb = () => html`<a class="hub-crumb" href="/ui/hub/exposures"><${Icon} name="back" size=${14} />${hoa("back")}</a>`;
 
 function HubOwnerPointer({ retired = false }) {
   const session = useSession();
@@ -1649,7 +1651,7 @@ function HubOwnerAgent({ client, id }) {
   const x = fleetShared(cat?.mine).find(e => e.id === id);
   if (!cat) return html`<${Skeleton} variant="rows" lines=${4} />`;
   if (x) return html`<${HubAgentPage} key=${x.id} x=${x} act=${act} msg=${msg} client=${client} refresh=${reload} />`;
-  return html`<div class="col hub-owner" data-hub-owner-agent>${sharedAgentsCrumb}
+  return html`<div class="col hub-owner" data-hub-owner-agent><${SharedAgentsCrumb} />
     ${cat.error ? html`<${ErrorState} message=${cat.error} onRetry=${reload} />` : html`<p class="note">${hoa("missing")}</p>`}</div>`;
 }
 
@@ -1681,7 +1683,7 @@ function HubAgentPage({ x, act, msg, client, refresh }) {
     : g.subject?.kind === "team" ? html`<small class="tag">${hoa("kindTeam")}</small>`
     : g.subjectSignedIn === false ? html`<small class="tag warn">${hoa("neverSignedIn")}</small>` : null;
   return html`<div class="col hub-owner" data-hub-owner-agent>
-    ${sharedAgentsCrumb}
+    <${SharedAgentsCrumb} />
     <${PageHead} title=${x.displayName} scope=${stateTag(x.state)} lead=${!live ? hoa("stopped") : !grants.length && roomCount > 0
       ? `${hroom("agentNoOneToOne")} · ${roomCount === 1 ? hroom("inRoomsOne") : hroom("inRoomsMany", String(roomCount))}` : grantSummary(grants)} />
     <div class="s-section-layout">
@@ -1696,7 +1698,7 @@ function HubAgentPage({ x, act, msg, client, refresh }) {
         </div>`)}</div>` : html`<p class="note">${roomCount > 0 ? hroom("agentNoOneToOne") : hw("noGrants")}</p>`}
         ${roomCount > 0 ? html`<p class="note hub-rooms-can-ask">${hroom("roomsCanAskIt")}</p>` : null}
       </section>` : null}
-      ${live && roomsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-invitations.js")} name="AgentRoomsSection" props=${{ client, exposureId: x.id, onRooms: setRoomCount }} />` : null}
+      ${live && roomsLive() ? html`<${LazyRoomPart} load=${() => import("./hub-invitations.js")} name="AgentRoomsSection" props=${{ client, exposureId: x.id, onRooms: setRoomCount, readOnly: true }} />` : null}
       <section class="card" data-hub-recent-questions><h3>${ho("recent")}</h3><p class="note">${ho("recentLead")}</p>
         ${!activity ? html`<${Skeleton} variant="rows" lines=${3} />` : activity.error ? html`<${ErrorState} message=${activity.error} onRetry=${reloadActivity} />` : null}
         ${activity && !activity.error && !acts.length ? html`<p class="note">${ho("recentNone")}</p>` : null}
@@ -1708,14 +1710,16 @@ function HubAgentPage({ x, act, msg, client, refresh }) {
       ${pausable && live ? html`<section class="card hub-sharing-control" data-hub-sharing-pause><h3>${t("hubSharing.title")}</h3><p class="note">${t("hubSharing.lead")}</p>
         <div class="field-row"><button type="button" class="btn btn-sm btn-primary" disabled=${sharingBusy} onClick=${sharing}>${t(sharingBusy ? "hubSharing.waiting" : paused ? "hubSharing.resume" : "hubSharing.pause")}</button></div></section>` : null}
     </div>
-    ${allowing && shared ? html`<${AllowDialog} x=${x} act=${act} client=${client} onClose=${() => setAllowing(false)} />` : null}
+    ${allowing && shared ? html`<${AllowDialog} x=${x} act=${act} refresh=${refresh} onClose=${() => setAllowing(false)} />` : null}
     ${extending ? html`<${ExtendDialog} grant=${extending} act=${act} client=${client} onClose=${() => setExtending(null)} />` : null}
   </div>`;
 }
 
 /** Allow someone to ask: the people/team/AD-group picker where this Hub offers it; otherwise a sign-in name. */
-function AllowDialog({ x, act, client, onClose }) {
-  const s = useSession(), marked = s?.features?.includes("grant-subjects-v1") && client?.grantSubjectsV1 === true && typeof client.searchGrantSubjects === "function";
+// Prism #4922: the picker fences each write on `client === hubClient()` (the account and sign-in it opened under), so it gets
+// the client itself, not the page's held view of it.
+function AllowDialog({ x, act, refresh, onClose }) {
+  const client = hubClient(), s = useSession(), marked = s?.features?.includes("grant-subjects-v1") && client?.grantSubjectsV1 === true && typeof client.searchGrantSubjects === "function";
   const [Picker, setPicker] = useState(null), [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!marked) return undefined; let live = true;
@@ -1724,7 +1728,7 @@ function AllowDialog({ x, act, client, onClose }) {
     return () => { live = false; };
   }, [marked]);
   if (!marked || failed) return html`<${LoginAllowDialog} x=${x} act=${act} client=${client} onClose=${onClose} />`;
-  if (Picker) return html`<${Picker} x=${x} client=${client} act=${act} onClose=${onClose} />`;
+  if (Picker) return html`<${Picker} x=${x} client=${client} act=${act} onSettled=${refresh} onClose=${onClose} />`;
   return html`<${Dialog} title=${ho("allowTitle", x.displayName)} onClose=${onClose}><${Skeleton} rows=${2} /></${Dialog}>`;
 }
 function LoginAllowDialog({ x, act, client, onClose }) {
