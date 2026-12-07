@@ -113,6 +113,9 @@ export function createHubGroupResources(options: {
    * Fable (#4926 F1): request ids are not unique (a Fleet chooses its own frame ids), so any other event that merely shares
    * the id is no evidence: only the suspension's own cause counts.
    */
+  // request_id has no index: bound both cause lookups to the audit rows next to the suspension (one request's events are
+  // adjacent), so a record with no switch-off cause never scans the whole later audit inside check's transaction.
+  const CAUSE_WINDOW = 10_000;
   const switchedOffOnly = (v: HubGroupResourceView): boolean => {
     if (v.source !== "group" || v.state !== "suspended") return false;
     const prefix = `{"resource":${JSON.stringify(v.resource)},`;
@@ -124,7 +127,7 @@ export function createHubGroupResources(options: {
       try { const value: unknown = JSON.parse(body); return value && typeof value === "object" ? value as Record<string, unknown> : null; } catch { return null; }
     };
     const before = db.prepare(`SELECT a.action, g.body FROM hub_audit a JOIN hub_group_events g ON g.id=a.id
-      WHERE a.request_id=? AND a.sequence<? ORDER BY a.sequence DESC LIMIT 1`).get(last.request_id, last.sequence) as { action: string; body: string } | undefined;
+      WHERE a.request_id=? AND a.sequence BETWEEN ? AND ? ORDER BY a.sequence DESC LIMIT 1`).get(last.request_id, last.sequence - CAUSE_WINDOW, last.sequence - 1) as { action: string; body: string } | undefined;
     const cause = parse(before?.body)?.payload as Record<string, unknown> | undefined;
     if (cause && typeof cause === "object") {
       if (before!.action === "group-policy.changed" && cause.state === "suspended") return true;
@@ -135,7 +138,7 @@ export function createHubGroupResources(options: {
     }
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hub_role_events'").get() === undefined) return false;
     const after = db.prepare(`SELECT r.body FROM hub_audit a JOIN hub_role_events r ON r.id=a.id
-      WHERE a.request_id=? AND a.sequence>? ORDER BY a.sequence ASC LIMIT 1`).get(last.request_id, last.sequence) as { body: string } | undefined;
+      WHERE a.request_id=? AND a.sequence BETWEEN ? AND ? ORDER BY a.sequence ASC LIMIT 1`).get(last.request_id, last.sequence + 1, last.sequence + CAUSE_WINDOW) as { body: string } | undefined;
     const policy = parse(after?.body)?.policy as Record<string, unknown> | undefined;
     return !!policy && typeof policy === "object" && policy.state === "suspended";
   };
