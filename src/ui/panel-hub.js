@@ -246,7 +246,7 @@ function setSession(next) {
   // M-3260: each room's unread as the Hub counts it for this person (unread.changed { roomId, unread }), into the list at once
   // rather than at its next read: the open room's read clears its badge, a message in another room raises it.
   if (!next || !was || was.login !== next.login) {
-    unreadOff?.(); unreadOff = null; unreadAt.clear(); seenAt.clear();   // M-4116: one sign-in's stamps are not the next one's
+    unreadOff?.(); unreadOff = null; unreadAt.clear(); seenAt.clear(); rowAt.clear();   // M-4116: one sign-in's stamps are not the next one's
     const c = hubClient();
     // M-4116: back after a drop or a refused stream, the list is read again (the unread.changed sent meanwhile is not replayed).
     // A list read already in flight started before the drop: a fresh one follows it (as after a write), never only that one.
@@ -663,6 +663,7 @@ function noteRoomChanged(d) {
   // (hub-room-thread.js's banner); the next list read drops it.
   if (d.removed === true) {
     if (!s.rooms.some((r) => r.id === d.roomId)) return;
+    stampRow(d.roomId);
     roomsStore.set({ rooms: roomParam() === d.roomId ? s.rooms.map((r) => (r.id === d.roomId ? { ...r, hiddenFromList: true } : r)) : s.rooms.filter((r) => r.id !== d.roomId) });
     return;
   }
@@ -672,7 +673,7 @@ function noteRoomChanged(d) {
   if (!held && room.kind !== "group" && !room.assistant) { rereadRoomsSoon(); return; }
   // Its unread is the Hub's count when it was sent, newer than a list read in flight (as noteLiveUnread). A 1:1 row's event
   // has no `quota`: merged, the row keeps the one its read gave.
-  const at = ++unreadTick;
+  const at = stampRow(d.roomId);
   seenAt.set(d.roomId, at); unreadAt.set(d.roomId, Math.max(unreadAt.get(d.roomId) || 0, at));
   roomsStore.set({ rooms: held ? s.rooms.map((r) => (r.id === d.roomId ? { ...r, ...room } : r)) : [...s.rooms, room] });
 }
@@ -692,6 +693,7 @@ function noteRoomMessage(d) {
     Object.assign(next, { lastText: String(m.text || "").slice(0, 240), lastAuthor: String(m.author?.name || "") },
       m.removed ? { lastRemoved: m.removed } : {}, m.system ? { lastSystem: m.system } : {});
   }
+  stampRow(held.id);
   roomsStore.set({ rooms: s.rooms.map((r) => (r.id === held.id ? next : r)) });
 }
 export function refreshRooms() {
@@ -745,14 +747,21 @@ let unreadTick = 0;
  *  again, even as the same person, is a new sign-in), or null. */
 const signedInAs = () => (session && session.login ? `${session.login}\n${session.csrf || ""}` : null);
 const unreadAt = new Map(), seenAt = new Map();
+// S-356 (Fable #4936): a row the stream changed (room.changed, its removal, a message) after a list read started is newer than
+// that read's answer: the read keeps the page's own row, drops a room removed meanwhile, and keeps one added meanwhile.
+const rowAt = new Map();
+const stampRow = (roomId) => { const at = ++unreadTick; rowAt.set(roomId, at); return at; };
 function keepNewer(rooms, since) {
   const held = new Map((roomsStore.get().rooms || []).map((r) => [r.id, r]));
-  return rooms.map((r) => {
+  const read = new Set(rooms.map((r) => r && r.id));
+  const kept = [...rowAt].filter(([id, at]) => at > since && held.has(id) && !read.has(id)).map(([id]) => held.get(id));
+  return rooms.flatMap((r) => {
+    if (r && rowAt.get(r.id) > since) return held.has(r.id) ? [held.get(r.id)] : [];
     const now = r && unreadAt.get(r.id) > since ? held.get(r.id) : null;
-    if (now) return { ...r, unread: now.unread, mentioned: now.mentioned === true };
+    if (now) return [{ ...r, unread: now.unread, mentioned: now.mentioned === true }];
     if (r && typeof r.id === "string" && !(seenAt.get(r.id) > since)) seenAt.set(r.id, since);
-    return r;
-  });
+    return [r];
+  }).concat(kept);
 }
 /**
  * A read of `roomId` is being sent (an open room's, or Mark as read): → `done()` to call once the Hub confirms it, which
@@ -2228,4 +2237,4 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
 }
 
 /** Tests only: forget the page's session view. */
-export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); }
+export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); rowAt.clear(); }

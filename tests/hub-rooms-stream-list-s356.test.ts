@@ -27,10 +27,10 @@ afterEach(async () => {
 /** The list at /ui/hub; `reads()` counts the full list reads (GET /hub/v1/rooms), `intervals` the timers set by ms. */
 async function list(features?: string[]) {
   const fx = createHubRoomsFixture(features ? { features } : {});
-  let listReads = 0, catalogReads = 0;
-  g.fetch = (url: string, init?: any) => {
+  let listReads = 0, catalogReads = 0, gate: Promise<void> | null = null;
+  g.fetch = async (url: string, init?: any) => {
     const path = new URL(String(url), "https://hub.fixture.test").pathname, get = !init?.method || init.method === "GET";
-    if (get && path === "/hub/v1/rooms") listReads++;
+    if (get && path === "/hub/v1/rooms") { listReads++; if (gate) { const answer = fx.fetch(url, init); await gate; return answer; } }
     if (get && path === "/hub/v1/exposures") catalogReads++;
     return fx.fetch(url, init);
   };
@@ -47,7 +47,9 @@ async function list(features?: string[]) {
   await until(() => pg.root.querySelector('[data-room="room-rd"]'));
   await settle(20);
   const live = (ms: number) => intervals.filter(t => !t.cleared && t.ms === ms);
-  return { pg, fx, reads: () => listReads, catalogReads: () => catalogReads, live };
+  /** The next list reads are answered (as the Hub had it when asked) only when `release()` is called. */
+  const hold = () => { let release!: () => void; gate = new Promise<void>(r => { release = () => { gate = null; r(); }; }); return release; };
+  return { pg, fx, reads: () => listReads, catalogReads: () => catalogReads, live, hold };
 }
 /** The sidebar list's rows in order, starred rows aside (they lead), each once. */
 const order = (pg: AppPage) => [...new Set([...pg.root.querySelectorAll(".hub-rooms > [data-room]")]
@@ -100,6 +102,31 @@ describe("S-356: the chat list follows the rooms stream", () => {
     expect(groups()[0]).toBe(first);
     fx.emit("message.updated", { roomId: last, message: msg("answered") }); await settle(20);
     expect(groups()[0]).toBe(last);
+  });
+
+  it("a list read already on its way when the stream changes a row does not undo it (rename, removal, a message, a new room)", async () => {
+    const { pg, fx, hold } = await list();
+    const rows = (await (await fx.fetch("/hub/v1/rooms")).json()).rooms;
+    const meta = (id: string) => pg.root.querySelector(`.hub-rooms > [data-room="${id}"] .v-meta`)?.textContent ?? null;
+    const helperWas = meta("room-helper");
+    const rd = rows.find((r: any) => r.id === "room-rd"), weekly = rows.find((r: any) => r.id === "room-weekly");
+    for (const r of rows.filter((r: any) => !r.archived && r.kind === "group")) fx.emit("unread.changed", { roomId: r.id, unread: 0 });
+    await settle(10);
+    const release = hold();
+    const reading = hubPanel.refreshRooms();
+    await settle(5);
+    fx.emit("room.changed", { roomId: "room-rd", room: { ...rd, unread: 0, name: "Renamed while reading" } });
+    fx.emit("room.changed", { roomId: "room-weekly", removed: true });
+    fx.emit("room.changed", { roomId: "room-new", room: { ...rd, id: "room-new", name: "Made while reading", unread: 0 } });
+    fx.emit("message.added", { roomId: "room-helper", message: { id: "m-now", roomId: "room-helper", at: Date.now(), sequence: 9999,
+      author: { kind: "agent", id: "exp-01", name: "agent" }, text: "Now", mentions: [] } });
+    await settle(10);
+    release(); await reading; await settle(20);
+    expect(rowText(pg, "room-rd")).toContain("Renamed while reading");
+    expect(pg.root.querySelector('.hub-rooms > [data-room="room-weekly"]'), "the removed room stays gone").toBeNull();
+    expect(rowText(pg, "room-new")).toContain("Made while reading");
+    expect(meta("room-helper"), "the message's time stays").not.toBe(helperWas);
+    void weekly;
   });
 
   it("member.changed / invitation.changed in a burst: one list read", async () => {
