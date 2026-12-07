@@ -103,6 +103,45 @@ export function createHubGroupResources(options: {
     if (readHubOperationalPolicy(policy).revision !== policyRevision) throw new HubGroupPolicyError("conflict");
     if (state === "active") assert(ctx);
   };
+  /**
+   * M-4227: true only when the audit proves this group record's latest lifecycle event is a suspension whose own cause was
+   * the switch-off. Before M-4227 both of these suspended per-person records; now neither does:
+   * - group store: the nearest preceding hub_group_events row of that request is the policy saved with state "suspended"
+   *   (group-policy.changed), or this owner's decision for this record's capability refused with reason "suspended";
+   * - roles writer (it records the policy after its suspensions): the nearest following hub_role_events row of that
+   *   request saved the policy with state "suspended".
+   * Fable (#4926 F1): request ids are not unique (a Fleet chooses its own frame ids), so any other event that merely shares
+   * the id is no evidence: only the suspension's own cause counts.
+   */
+  // request_id has no index: bound both cause lookups to the audit rows next to the suspension (one request's events are
+  // adjacent), so a record with no switch-off cause never scans the whole later audit inside check's transaction.
+  const CAUSE_WINDOW = 10_000;
+  const switchedOffOnly = (v: HubGroupResourceView): boolean => {
+    if (v.source !== "group" || v.state !== "suspended") return false;
+    const prefix = `{"resource":${JSON.stringify(v.resource)},`;
+    const last = db.prepare(`SELECT a.sequence, a.action, a.request_id FROM hub_group_resource_events e JOIN hub_audit a ON a.id=e.id
+      WHERE substr(e.body,1,?)=? ORDER BY a.sequence DESC LIMIT 1`).get(prefix.length, prefix) as { sequence: number; action: string; request_id: string } | undefined;
+    if (!last || last.action !== "group-resource.suspended") return false;
+    const parse = (body: string | undefined): Record<string, unknown> | null => {
+      if (body === undefined) return null;
+      try { const value: unknown = JSON.parse(body); return value && typeof value === "object" ? value as Record<string, unknown> : null; } catch { return null; }
+    };
+    const before = db.prepare(`SELECT a.action, g.body FROM hub_audit a JOIN hub_group_events g ON g.id=a.id
+      WHERE a.request_id=? AND a.sequence BETWEEN ? AND ? ORDER BY a.sequence DESC LIMIT 1`).get(last.request_id, last.sequence - CAUSE_WINDOW, last.sequence - 1) as { action: string; body: string } | undefined;
+    const cause = parse(before?.body)?.payload as Record<string, unknown> | undefined;
+    if (cause && typeof cause === "object") {
+      if (before!.action === "group-policy.changed" && cause.state === "suspended") return true;
+      if (before!.action === `group-policy.${capability(v.resource).replaceAll("_", "-")}` && cause.reason === "suspended"
+        && cause.capability === capability(v.resource)) {
+        try { if (personKeyString(validated(person, cause.person)) === personKeyString(v.resource.owner)) return true; } catch { /* no evidence */ }
+      }
+    }
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hub_role_events'").get() === undefined) return false;
+    const after = db.prepare(`SELECT r.body FROM hub_audit a JOIN hub_role_events r ON r.id=a.id
+      WHERE a.request_id=? AND a.sequence BETWEEN ? AND ? ORDER BY a.sequence ASC LIMIT 1`).get(last.request_id, last.sequence + 1, last.sequence + CAUSE_WINDOW) as { body: string } | undefined;
+    const policy = parse(after?.body)?.policy as Record<string, unknown> | undefined;
+    return !!policy && typeof policy === "object" && policy.state === "suspended";
+  };
   /** Caller must use this result before every protected action, dispatch and release; it creates no underlying resource. */
   const check = async (input: HubGroupResource, incoming: GroupCheckContext, resumeActor?: PersonKey): Promise<HubGroupResourceDecision> => {
     const r = capture(input), ctx = snapshotContext(incoming), actor = resumeActor === undefined ? undefined : validated(person, resumeActor);
@@ -150,12 +189,16 @@ export function createHubGroupResources(options: {
       if (readHubOperationalPolicy(policy).revision !== p.revision || !current || current.revision !== before.revision) throw new HubGroupPolicyError("conflict");
       if (decision.outcome === "unknown") return { outcome: "held" as const, decision };
       if (decision.outcome !== "allow") {
-        if (decision.outcome === "deny" && decision.authoritative) update(current, "suspended", r.owner, ctx);
+        // M-4227: group permissions switched off refuses everyone and leaves no per-person state behind; switching back on
+        // restores exactly the access people had. Only a refusal about this person or resource suspends it.
+        if (decision.outcome === "deny" && decision.authoritative && decision.reason !== "suspended") update(current, "suspended", r.owner, ctx);
         return { outcome: "deny" as const, decision };
       }
       if (current.state === "suspended") {
-        if (!actor) return { outcome: "resume-required" as const, decision };
-        update(current, "active", actor, ctx);
+        // M-4227: a suspension that the switch-off alone made (before this fix) is repaired here, not left for an administrator.
+        if (actor) update(current, "active", actor, ctx);
+        else if (switchedOffOnly(current)) update(current, "active", { kind: "local-host" }, ctx);
+        else return { outcome: "resume-required" as const, decision };
       }
       // Required audit and invalidation can cross the decision deadline. Refuse inside
       // this transaction so an expired Resume cannot commit before the caller rechecks.
@@ -264,15 +307,19 @@ export function createHubGroupResources(options: {
       if(!("rolesActive" in p)||!before||before.source!=="group"||r.owner.realm!==p.realm||p.state==="never-enabled")throw new HubGroupPolicyError("invalid");
       update(before,"suspended",{kind:"local-host"},ctx);
     },
-    /** Same outer transaction as a confirmed switch-off: policy off/on never silently resumes group resources. */
-    suspendAll(incoming: GroupCheckContext): number {
+    /**
+     * M-4227 (on upgrade): resumes every group record whose suspension the switch-off alone made before this fix, as the
+     * audit proves it (see switchedOffOnly). A suspension for any other reason, or one whose evidence retention removed,
+     * stays for an administrator. Policy state is untouched; a switched-off Hub still refuses everyone.
+     */
+    repairSwitchedOff(incoming: GroupCheckContext): number {
       const ctx = snapshotContext(incoming);
       return db.transaction(() => {
         assert(ctx); readHubOperationalPolicy(policy); let changed = 0;
-        const rows = db.prepare("SELECT body FROM hub_group_resources WHERE source='group' AND state='active'").all() as { body: string }[];
+        const rows = db.prepare("SELECT body FROM hub_group_resources WHERE source='group' AND state='suspended'").all() as { body: string }[];
         for (const raw of rows) {
-          const r = capture(parseStrictJson(raw.body) as HubGroupResource), before = row(r)!;
-          update(before, "suspended", r.owner, ctx); changed++;
+          const before = row(capture(parseStrictJson(raw.body) as HubGroupResource))!;
+          if (switchedOffOnly(before)) { update(before, "active", { kind: "local-host" }, ctx); changed++; }
         }
         return changed;
       }).immediate();

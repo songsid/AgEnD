@@ -29,3 +29,9 @@ it("turning roles off does not suspend self-use or resurrect a paused resource",
  const next={...structuredClone(before),rolesActive:false};const paused={...fleet(),lifecycle:{source:"group" as const,state:"suspended" as const,revision:2}};
  const result=run(before,next,[paused]);expect(result.suspend).toEqual([]);expect(result.capture).toEqual([]);
 });
+// M-4227: switching group permissions off (state suspended) suspends no active record in the roles model either.
+it("M-4227 switching off with roles suspends no record",()=>{
+ const before=policy();before.people=[{person:user,name:"Member",allow:["pair_fleet"],maxFleets:3}];
+ const next={...structuredClone(before),state:"suspended" as const};
+ const result=run(before,next,[fleet()]);expect(result.suspend).toEqual([]);expect(result.impact.suspendedOnSave).toEqual([]);
+});

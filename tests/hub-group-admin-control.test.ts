@@ -337,14 +337,16 @@ describe("sealed group policy confirmation control", () => {
     expect(result).not.toMatchObject({ value: { ok: true } }); expect(w.policy.read().state).toBe("never-enabled");
     expect(w.db.prepare("SELECT * FROM hub_group_resources").all()).toEqual([]); expect(w.refresh).not.toHaveBeenCalled();
   });
-  it("switching off suspends only group rows, and switching back on cannot resume them", async () => {
+  // M-4227: the switch-off refuses everyone through the policy itself; it suspends no record, so switching back on
+  // restores exactly the access people had, with no administrator resume.
+  it("M-4227 switching off suspends no record, and switching back on finds every record as it was", async () => {
     const w = fixture(); await w.enableGroup(); const next = { ...w.policy.read(), state: "suspended" as const };
     expect((await w.apply(next)).result).toMatchObject({ ok: true, state: "suspended" });
-    expect(w.resources.read(w.fleetResource)).toMatchObject({ state: "suspended", revision: 2 });
-    expect(w.resources.read(w.exposureResource)).toMatchObject({ state: "suspended", revision: 2 });
+    expect(w.resources.read(w.fleetResource)).toMatchObject({ state: "active", revision: 1 });
+    expect(w.resources.read(w.exposureResource)).toMatchObject({ state: "active", revision: 1 });
     expect((await w.apply(w.proposal())).result).toMatchObject({ ok: true, state: "enabled" });
-    expect(w.resources.read(w.fleetResource)).toMatchObject({ state: "suspended", revision: 2 });
-    expect(w.resources.read(w.exposureResource)).toMatchObject({ state: "suspended", revision: 2 });
+    expect(w.resources.read(w.fleetResource)).toMatchObject({ state: "active", revision: 1 });
+    expect(w.resources.read(w.exposureResource)).toMatchObject({ state: "active", revision: 1 });
   });
   it("a confirmed unchanged policy records fresh impact evidence without a revision bump or reconnect", async () => {
     const w = fixture(); expect((await w.apply()).result).toMatchObject({ ok: true, policyRevision: 2 });

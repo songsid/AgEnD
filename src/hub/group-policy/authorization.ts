@@ -1,4 +1,5 @@
 /** Internal action permits. No routes, startup migrations or enable switch are installed by this module. */
+import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import type { HubAuditStore } from "../audit/index.js";
 import type { HubActor, PersonKey } from "../types.js";
@@ -339,6 +340,18 @@ export function createHubGroupAuthorization(options: HubGroupAuthorizationOption
     resume(resource: HubGroupResource, ctx: GroupCheckContext & { requireAdmin(): Promise<HubActor> }) {
       const authenticate = ctx.requireAdmin.bind(ctx);
       return run(resource, ctx, "resume", authenticate);
+    },
+    /**
+     * M-4227 (on upgrade, at startup before members connect): resumes the group records that switching group permissions
+     * off suspended before this fix, as the audit proves. Does nothing while the binding is not ready or the policy was
+     * never enabled. Returns how many it resumed.
+     */
+    repairSwitchedOff(): number {
+      if (!alive() || db.inTransaction || bindingOf().kind !== "ready") return 0;
+      const policy = policyOf();
+      if (readHubOperationalPolicy(policy).state === "never-enabled") return 0;
+      return createHubGroupResources({ db, policy, audit, current: alive, now })
+        .repairSwitchedOff({ requestId: `group-switch-off-repair-${randomUUID()}`, current: () => true });
     },
     close(): void { closed = true; },
   };

@@ -761,7 +761,8 @@ Adding the first entry turns the list on when you save ("Turns on when you save.
   their next action; this T1 feature does not add background disconnection or team-scoped join codes.
 - The editor shows **What this change does** before **Save** (**Turn on and save** the first time).
 - **Turn off** pauses what depends on groups (chatting, sharing, self-service connecting), for the administrator too.
-  Turning it on again resumes nothing by itself: **Resume** each paused item under **Paused**.
+  Turning it on again restores what each person had. **Paused** lists items paused for a reason of their own (a lost
+  group, a person exclusion): **Resume** each one you still want.
 - What a member sees on the Hub welcome page: cards **Chat with an agent** and **Connect your fleet**, on or off
   with the reason ("Connecting a fleet is not included in your access.", "Paused by your Hub admin.", "Your account
   can sign in, but no actions are allowed yet.").

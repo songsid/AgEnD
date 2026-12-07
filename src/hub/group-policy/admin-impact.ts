@@ -106,7 +106,9 @@ function buildImpact(input: ImpactInput<ImpactPolicy>, decide: Decide) {
     const after = decide(next, r.owner, capability(r), input.facts.get(personKeyString(r.owner)) ?? { kind: "unknown" });
     const narrowing = row.lifecycle?.source === "code"
       ? next.denies.some(d => personKeyString(d.person) === personKeyString(r.owner) && d.deny.includes(capability(r)))
-      : manual ? denied(next, r.owner, capability(r)) : row.lifecycle?.source === "group" && after.outcome === "deny" && after.authoritative;
+      : manual ? denied(next, r.owner, capability(r))
+      // M-4227: switching group permissions off suspends no one's record; switching back on restores exactly what they had.
+      : row.lifecycle?.source === "group" && after.outcome === "deny" && after.authoritative && after.reason !== "suspended";
     if (active && narrowing) { suspend.push(r); suspendedOnSave.push(row.display); }
     else if (active && manual) grandfathered.push(row.display);
   }
