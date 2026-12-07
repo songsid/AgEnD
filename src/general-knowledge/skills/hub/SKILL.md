@@ -229,6 +229,9 @@ Room settings. Turning it off leaves the room listed with a reason but refuses a
 Limits are five posts per person per minute and thirty direct agent questions per person per hour across their apps. An app
 also shares the person's own limits: at most 3 unanswered questions to one agent, and 5 room messages to agents a minute
 together with the person's own posts.
+An app can wait up to 20 seconds for a room's next message instead of asking again and again. It gets the message as soon as
+it arrives. Each person can have two such waits open across their apps, and the whole Hub sixteen. Disconnecting the app or
+turning off AI apps in the room ends a wait at once.
 
 ## Letting members join
 

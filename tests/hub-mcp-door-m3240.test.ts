@@ -382,3 +382,94 @@ it("rejects duplicate OAuth form/query fields before issuing a code or consuming
   const token=await fetch(rig!.base+"/mcp/oauth/token",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:"grant_type=authorization_code&grant_type=refresh_token"});
   expect(token.status).toBe(400);expect(rig!.db.prepare("SELECT COUNT(*) AS n FROM hub_mcp_apps").get()).toEqual({n:0});
 });
+
+// M-4215: hub_room_read's optional wait (long-poll) for AI apps.
+const post=(w:Awaited<ReturnType<typeof world>>,text:string,roomId=w.roomId)=>rig!.call(w.admin,"POST",`/hub/v1/rooms/${roomId}/messages`,{text,idempotencyKey:randomUUID()});
+/** Resolves once `n` waiting reads have subscribed (spies on the real subscribe; the caps are in memory). */
+const subscribed=()=>{
+  const spy=vi.isMockFunction(HubGroupRooms.prototype.subscribe)?HubGroupRooms.prototype.subscribe:vi.spyOn(HubGroupRooms.prototype,"subscribe");
+  const base=vi.mocked(spy).mock.calls.length;
+  return (n:number)=>vi.waitFor(()=>expect(vi.mocked(spy).mock.calls.length-base).toBeGreaterThanOrEqual(n),{timeout:10_000,interval:20});};
+const anchor=async(w:Awaited<ReturnType<typeof world>>,a:Awaited<ReturnType<Awaited<ReturnType<typeof world>>["app"]>>)=>{
+  expect((await post(w,"Anchor")).status).toBe(200);return (await a.call("hub_room_read",{room:w.roomId})).data.messages.at(-1).id as string;};
+it("M-4215: a waiting read returns as soon as a new visible message arrives, and empty at its timeout",async()=>{
+  const w=await world(),a=await w.app(),since=await anchor(w,a);
+  const started=performance.now(),waiting=a.call("hub_room_read",{room:w.roomId,since,wait:10});
+  await new Promise(r=>setTimeout(r,300));
+  // A post in another of the person's rooms does not end this wait.
+  const other=await rig!.call(w.admin,"POST","/hub/v1/rooms",{name:"Elsewhere",people:[personKeyString(w.member)]});expect(other.status).toBe(200);
+  expect((await post(w,"Not this room",other.json.room.id)).status).toBe(200);
+  await new Promise(r=>setTimeout(r,300));
+  expect((await post(w,"New while waiting")).status).toBe(200);
+  const result=await waiting;
+  expect(result.data.messages.map((m:{text:string})=>m.text)).toEqual(["New while waiting"]);
+  expect(performance.now()-started).toBeLessThan(5_000);
+  const timed=performance.now(),empty=await a.call("hub_room_read",{room:w.roomId,since:result.data.messages[0].id,wait:1});
+  expect(empty.data).toMatchObject({messages:[],more:false});
+  expect(performance.now()-timed).toBeGreaterThanOrEqual(900);
+  // Something already newer than since returns at once.
+  expect((await a.call("hub_room_read",{room:w.roomId,since,wait:20})).data.messages).toHaveLength(1);
+  expect(await a.call("hub_room_read",{room:w.roomId,wait:5})).toMatchObject({ok:false,code:"invalid"});
+  expect(await a.call("hub_room_read",{room:w.roomId,since,wait:21})).toMatchObject({ok:false,code:"invalid"});
+},20_000);
+it.each(["disconnect","room-apps-off"])("M-4215: %s ends an open wait at once",async how=>{
+  const w=await world(),a=await w.app(),since=await anchor(w,a);
+  const waiting=a.call("hub_room_read",{room:w.roomId,since,wait:15});
+  await new Promise(r=>setTimeout(r,300));
+  const appId=(rig!.db.prepare("SELECT id FROM hub_mcp_apps").get() as {id:string}).id;
+  const ended=performance.now();
+  expect((how==="disconnect"?await rig!.call(w.browser,"DELETE",`/hub/v1/me/ai-apps/${appId}`)
+    :await rig!.call(w.admin,"PATCH",`/hub/v1/rooms/${w.roomId}/ai-apps`,{enabled:false})).status).toBe(200);
+  expect(await waiting).toMatchObject({ok:false,code:"revoked"});
+  expect(performance.now()-ended).toBeLessThan(2_000);
+},20_000);
+it("M-4215: caps open waits at two per person across apps",async()=>{
+  const w=await world(),a=await w.app(),b=await w.app(),since=await anchor(w,a),waiting=subscribed();
+  const open=[a.call("hub_room_read",{room:w.roomId,since,wait:15}),b.call("hub_room_read",{room:w.roomId,since,wait:15})];
+  await waiting(2);
+  expect(await b.call("hub_room_read",{room:w.roomId,since,wait:15})).toMatchObject({ok:false,code:"backpressure",retryAt:expect.any(Number)});
+  // Reads without wait stay available; the open waits end on the next post.
+  expect((await a.call("hub_room_read",{room:w.roomId,since})).data.messages).toEqual([]);
+  expect((await post(w,"Release")).status).toBe(200);
+  for(const r of await Promise.all(open))expect(r.data.messages).toHaveLength(1);
+  expect((await a.call("hub_room_read",{room:w.roomId,since,wait:1})).data.messages).toHaveLength(1);
+  // Refusals never release a slot: after three refused waits, two still open and the third is still refused.
+  const next=(await a.call("hub_room_read",{room:w.roomId})).data.messages.at(-1).id as string,again=subscribed();
+  const held=[a.call("hub_room_read",{room:w.roomId,since:next,wait:15}),b.call("hub_room_read",{room:w.roomId,since:next,wait:15})];
+  await again(2);
+  for(let i=0;i<3;i++)expect(await b.call("hub_room_read",{room:w.roomId,since:next,wait:15})).toMatchObject({ok:false,code:"backpressure"});
+  expect((await post(w,"Release again")).status).toBe(200);
+  for(const r of await Promise.all(held))expect(r.data.messages).toHaveLength(1);
+  const last=(await a.call("hub_room_read",{room:w.roomId})).data.messages.at(-1).id as string,third=subscribed();
+  const reopened=[a.call("hub_room_read",{room:w.roomId,since:last,wait:15}),b.call("hub_room_read",{room:w.roomId,since:last,wait:15})];
+  await third(2);
+  expect(await a.call("hub_room_read",{room:w.roomId,since:last,wait:15})).toMatchObject({ok:false,code:"backpressure"});
+  expect((await post(w,"Release last")).status).toBe(200);
+  for(const r of await Promise.all(reopened))expect(r.data.messages).toHaveLength(1);
+},30_000);
+it("M-4215: caps open waits at sixteen per Hub",async()=>{
+  const w=await world(),first=await w.app(),apps:Awaited<ReturnType<typeof w.app>>[]=[],open:Promise<any>[]=[];
+  for(let i=0;i<8;i++){
+    const key=rig!.addPerson(`waiter${i}`,`Waiter ${i}`),who=await rig!.signIn(`waiter${i}`);
+    expect((await rig!.call(w.admin,"POST",`/hub/v1/rooms/${w.roomId}/members`,{kind:"person",id:personKeyString(key)})).status).toBe(200);
+    apps.push(await w.app(undefined,who));
+  }
+  const since=await anchor(w,first),waiting=subscribed();
+  for(const app of apps)open.push(app.call("hub_room_read",{room:w.roomId,since,wait:15}),app.call("hub_room_read",{room:w.roomId,since,wait:15}));
+  await waiting(16);
+  expect(await first.call("hub_room_read",{room:w.roomId,since,wait:15})).toMatchObject({ok:false,code:"backpressure"});
+  expect((await post(w,"Release all")).status).toBe(200);
+  for(const r of await Promise.all(open))expect(r.data.messages).toHaveLength(1);
+},30_000);
+it("M-4215: a post committed while the first read is still running is returned at once, not at the timeout",async()=>{
+  const w=await world(),a=await w.app(),since=await anchor(w,a),original=HubGroupRooms.prototype.messages;let raced=false;
+  // The post lands after the first read took its page but before the wait subscribes (Fable's probe on #4908).
+  vi.spyOn(HubGroupRooms.prototype,"messages").mockImplementation(async function(this:HubGroupRooms,...args:Parameters<HubGroupRooms["messages"]>){
+    const page=await original.apply(this,args);
+    if(!raced){raced=true;expect((await post(w,"Raced")).status).toBe(200);}
+    return page;
+  });
+  const started=performance.now(),result=await a.call("hub_room_read",{room:w.roomId,since,wait:4});
+  expect(result.data.messages.map((m:{text:string})=>m.text)).toEqual(["Raced"]);
+  expect(performance.now()-started).toBeLessThan(2_000);
+},20_000);
