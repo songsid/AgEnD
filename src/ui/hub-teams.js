@@ -65,11 +65,6 @@ function useTeams(client) {
   }, [client, revision]);
   return { rows, settings, error, refresh: () => setRevision(n => n + 1) };
 }
-export function HubTeamsEntry() {
-  const [ready, retry] = useStyle();
-  return html`<section class="card hub-teams"><h3>${ht("title")}</h3><p class="note">${ht("lead")}</p>
-    ${ready ? html`<a class="btn hub-team-button" href="/ui/hub/admin?view=teams" onClick=${e => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); navigate("/ui/hub/admin?view=teams"); } }}>${ht("manage")}</a>` : html`<${StyleWait} ready=${ready} retry=${retry} />`}</section>`;
-}
 export function HubMyTeamsEntry({ client, person, active, onPick }) {
   const { rows, error } = useTeams(client);
   if (rows === null || error) return null;

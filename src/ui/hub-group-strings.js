@@ -8,9 +8,6 @@ register("hubGroups", {
   en: {
     includeNested: "Include nested groups", gained: "Gain access ({0})", lost: "Lose access ({0})",
     nestedUnavailable: "The directory couldn’t confirm who would gain or lose access.", checkAgain: "Check again",
-    // Discovery
-    entryTitle: "Group permissions", entryHint: "Let members of chosen AD groups chat with agents, share agents or connect their fleet, without approving each person.",
-    entryOpen: "Open group permissions", entryOpenHub: "Open on the Hub", settingsRowHint: "Set on the Hub's Administration page, signed in as its administrator.",
     experimental: "Preview",
     // Editor
     allowedListTitle:"Allowed list",title: "Group permissions", lead: "Anyone who matches any listed AD group, team or person is allowed; an excluded person is never allowed. Sign-in stays with AD; chatting with an agent still needs its owner's grant.",
@@ -63,8 +60,6 @@ register("hubGroups", {
   "zh-TW": {
     includeNested: "包含子群組", gained: "將取得權限（{0} 人）", lost: "將失去權限（{0} 人）",
     nestedUnavailable: "目前無法從目錄確認哪些人將取得或失去權限。", checkAgain: "重新檢查",
-    entryTitle: "群組權限", entryHint: "讓指定 AD 群組的成員和 Agent 聊天、分享 Agent 或連接自己的 Fleet，不必逐一核准每個人。",
-    entryOpen: "開啟群組權限", entryOpenHub: "在 Hub 上開啟", settingsRowHint: "在 Hub 的「管理」頁設定，需以 Hub 管理員身分登入。",
     experimental: "預覽版",
     allowedListTitle:"允許清單",title: "群組權限", lead: "只要符合清單上任一個 AD 群組、團隊或人員就允許；被排除的人一律不允許。登入仍由 AD 決定；和 Agent 聊天仍需要 Agent 擁有者允許。",
     back: "管理", unsupported: "這個 Hub 的目錄無法用於群組權限。群組權限需要透過 LDAPS（連接埠 636）的 Active Directory。",

@@ -91,7 +91,6 @@ export function refreshPageShares(get = globalThis.fetch) {
   })().finally(() => { reading = null; });
   return reading;
 }
-export const pageShares = () => state;
 /** The open shares, read once per page and on every change. */
 export function usePageShares(get) {
   const [st, setSt] = useState(state);

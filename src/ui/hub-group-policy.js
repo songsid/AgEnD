@@ -60,14 +60,6 @@ export function draftPolicy(saved, state, groups) {
 }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-/** #3298 S-89: the prominent entry to Group permissions at the top of Administration (discovery without docs). */
-export function GroupPermissionsCard() {
-  const go = (e) => { e.preventDefault(); navigate("/ui/hub/admin?view=groups"); };
-  return html`<section class="card hub-groups-entry" data-entry="group-permissions"><h3>${hg("entryTitle")} <span class="tag warn">${hg("experimental")}</span></h3>
-    <p class="note">${hg("entryHint")}</p>
-    <div class="hub-groups-actions"><a class="btn btn-primary" href="/ui/hub/admin?view=groups" onClick=${go}>${hg("entryOpen")}</a></div></section>`;
-}
-
 export function HubGroupPolicyPage({roleShortcut=false,directory=false,ownTitle=true}={}) {
   // S-297 (Lumen): under Administration's Permissions tab (ownTitle false) the page is "Allowed list" in both role modes,
   // and the tab bar is the way back, so it draws no crumb of its own.
