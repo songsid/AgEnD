@@ -1,4 +1,3 @@
-import { hasEnhancedDialogue } from "./ui/test-room-features.js";
 import { SCENE_LIBRARY_WIRE_BYTES, type SceneAssetLibrary, type SceneAssetSuites } from "./web-scene-asset-library.js";
 import type { SceneAssetMember } from "./scene-asset-suite.js";
 import { handleRequestContactApi, type RequestContactApiHost } from "./request-contact-api.js";
@@ -30,7 +29,7 @@ import type { SettingsExecution } from "./settings-transaction.js";
 import type { PaneContextSource } from "./pane-context-cache.js";
 import { settingsRequestExecution, settingsRequestLocalAdmin, settingsRequestRequester, settingsWrite, isSettingsReplay } from "./settings-request-capability.js";
 import { readBoundedWebBody } from "./web-body.js";
-import { MAX_SCENE_SAVE_BYTES } from "./ui/test-room-features.js";
+import { hasEnhancedDialogue, MAX_SCENE_SAVE_BYTES } from "./ui/test-room-features.js";
 import type { OwnerCssStore } from "./web-owner-css-store.js";
 import { APP_ICON_MAX_BYTES, type AppIconStore } from "./web-app-icon.js";
 import { withAppIconLinks } from "./web-icons.js";

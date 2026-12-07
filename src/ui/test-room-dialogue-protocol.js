@@ -19,14 +19,17 @@ export function parseDialogueDock(value, features) {
   if (mode !== "phone" || features.talkPhone !== true || !fields(value, [...rectKeys, "speaker", "avatar", "card", "report", "canWrite"]) ||
       left < .015 || top < .02 || width < .24 || width > .83 || height < .25) return null;
   const { card: rawCard, avatar: rawAvatar, report: rawReport } = value;
-  const card = fields(rawCard, ["key", "kind", "title", "lines", "appointment", "accept", "reply", "bond", "finished", "notice"]) &&
+  // Older scenes send a display string as reply. Keep it as presentation, without interpreting its language.
+  const card = fields(rawCard, ["key", "kind", "title", "lines", "appointment", "accept", "reply", "canDefer", "bond", "finished", "notice"]) &&
     typeof rawCard.key === "string" && TOKEN.test(rawCard.key) &&
-    ["task", "invitation", "meeting", "date"].includes(rawCard.kind) ? {
-      key: rawCard.key, kind: rawCard.kind,
+    typeof rawCard.kind === "string" && TOKEN.test(rawCard.kind) ? {
+      key: rawCard.key,
       lines: Array.isArray(rawCard.lines) ? rawCard.lines.slice(0, 12).map(line => text(line, 400)).filter(Boolean) : [],
       appointment: text(rawCard.appointment, 150), accept: rawCard.accept === true,
-      reply: ["答應", "改天"].includes(rawCard.reply) ? rawCard.reply : "",
-      canDefer: ["task", "invitation"].includes(rawCard.kind) && Object.hasOwn(rawCard, "reply"),
+      reply: rawCard.reply === "accept" || rawCard.reply === "later" ? rawCard.reply : null,
+      replyText: rawCard.reply === "accept" || rawCard.reply === "later" ? "" : text(rawCard.reply, 64),
+      canDefer: typeof rawCard.canDefer === "boolean" ? rawCard.canDefer :
+        ["task", "invitation"].includes(rawCard.kind) && Object.hasOwn(rawCard, "reply"),
       bond: text(rawCard.bond, 96), finished: rawCard.finished === true, notice: text(rawCard.notice, 100),
     } : null;
   const report = fields(rawReport, ["key", "ref", "pending", "unread"]) && typeof rawReport.key === "string" &&

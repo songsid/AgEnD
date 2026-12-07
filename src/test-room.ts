@@ -1,4 +1,3 @@
-import { hasEnhancedDialogue } from "./ui/test-room-features.js";
 /**
  * #4567 / #4657: the Test Room at run time — a person's own scene open in one browser tab, and the agent actions that
  * reach it. The rules themselves are scene-actions.ts's; this keeps who is where:
@@ -23,6 +22,7 @@ import { hasEnhancedDialogue } from "./ui/test-room-features.js";
  *   reach: it gets no new request it can make, only these events.
  */
 import { randomBytes } from "node:crypto";
+import { hasEnhancedDialogue } from "./ui/test-room-features.js";
 import { actionAvailable, actionJson, checkedState, SceneActionHost, SCENE_ACTION_LIMITS, stateEnvelopeText, type Activity, type AuditEntry, type DeclaredAction, type Refusal, type SceneDoc, type TurnContext } from "./scene-actions.js";
 import type { ScenePersonTurn } from "./scene-turns.js";
 import { SceneReplies, type SceneReply } from "./scene-replies.js";
@@ -252,10 +252,11 @@ export class TestRoom {
     const features = this.metaOf(s)?.features;
     const liveMembers = features?.memberUpdates === true;
     const needsRoster = liveMembers || hasEnhancedDialogue(features);
+    const fastRoster = liveMembers || features?.talkDock === true || features?.talkPhone === true;
     if (!ready().length && waitMs > 0) {
       await new Promise<void>(resolve => {
         const done = () => { clearTimeout(t); s.waiters.delete(done); resolve(); };
-        const t = setTimeout(done, Math.min(waitMs, needsRoster ? 1_000 : TEST_ROOM_LIMITS.pollMs));
+        const t = setTimeout(done, Math.min(waitMs, fastRoster ? 1_000 : TEST_ROOM_LIMITS.pollMs));
         (t as { unref?: () => void }).unref?.();
         s.waiters.add(done);
       });

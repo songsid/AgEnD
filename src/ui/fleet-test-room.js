@@ -442,7 +442,6 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
   const allowSceneEvent = rateLimiter(12, 60_000, now);
   const allowAnchor = rateLimiter(10, 1000, now), allowClose = rateLimiter(4, 1000, now), allowPhoneAction = rateLimiter(4, 1000, now);
   let activeDialogue = null, openingDialogue = null, dialogueSerial = 0;
-  let phoneHandoverUntil = 0;
   const sendState = stateSender({ send: (data) => { if (session) void sessionPost("state", { data }).catch(() => {}); } });
   const actionReplies = new Map();
   let session = "", port = null, ready = false, stopped = false, cursor = 0, failures = 0, saveBytes = 0, stateLimit = 0, saving = false;
@@ -706,17 +705,13 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     if (!session || !member || !roomIds.has(m.agent)) { answer("unknown"); return; }
     if (m.invalidDock) { answer("dock"); return; }
     const mode = m.dock?.mode ?? "plain";
-    if (activeDialogue) {
-      if (activeDialogue.agent === m.agent && (activeDialogue.dock?.mode ?? "plain") === mode) answer("open", true);
-      else answer("busy");
-      return;
-    }
-    if (openingDialogue) { answer("busy"); return; }
+    const previous = activeDialogue;
+    if (previous?.agent === m.agent && (previous.dock?.mode ?? "plain") === mode) { answer("open", true); return; }
+    if (previous?.dock || openingDialogue) { answer("busy"); return; }
+    // Consecutive taps in a focused iframe may share a browser activation window.
     const activeInFrame = globalThis.document?.activeElement === frame && gate.active?.() === true;
-    const handover = mode === "phone" && now() < phoneHandoverUntil && gate.active?.() === true;
-    if (!isVisible() || !(gate.offer() || activeInFrame || handover)) { answer("gesture"); return; }
+    if (!isVisible() || !(gate.offer() || activeInFrame)) { answer("gesture"); return; }
     if (!allowTalk()) { answer("rate"); return; }
-    phoneHandoverUntil = 0;
     const requested = {};
     openingDialogue = requested;
     try {
@@ -725,6 +720,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
       if (stopped || openingDialogue !== requested) return;
       if (!result || !currentMembers.some(candidate => candidate.id === m.agent)) { answer("unknown"); return; }
       if (!isVisible()) { answer("gesture"); return; }
+      if (previous && activeDialogue === previous) closeDialogue(previous.token, true);
       activeDialogue = { agent: m.agent, name: member.name, dock: m.dock, token: ++dialogueSerial };
       if (!m.dock) emit({ type: "talk.open", agent: m.agent });
       emit({ type: "dialogue.view", dialogue: { ...activeDialogue } });
@@ -767,17 +763,16 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
         return;
       }
       case "talk.close":
-        if (activeDialogue?.agent === m.agent && activeDialogue.dock?.mode === "phone" && allowClose()) {
-          if (gate.active?.() === true) phoneHandoverUntil = now() + 1400;
+        if (activeDialogue?.agent === m.agent && activeDialogue.dock?.mode !== "face" && allowClose()) {
           closeDialogue(activeDialogue.token);
         }
         return;
       case "talk.open": {
-        if (enhancedDialogue) { void openDockedDialogue(m); return; }
         if (!m.compatibility) {
           if (roomIds.has(m.agent) && allowTalk()) emit({ type: "talk.open", agent: m.agent });
           return;
         }
+        if (enhancedDialogue) { void openDockedDialogue(m); return; }
         const known = roomIds.has(m.agent) && currentMembers.some(member => member.id === m.agent);
         const reason = !known ? "unknown" : !gate.offer() ? "gesture" : !allowTalk() ? "rate" : "opened";
         if (reason === "opened") emit({ type: "talk.open", agent: m.agent });
@@ -885,7 +880,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     },
     dialoguePicture: async (token, name) => {
       const dialogue = activeDialogue;
-      if (!dialogue || dialogue.token !== token || dialogue.dock?.avatar?.name !== name) return null;
+      if (!dialogue || dialogue.token !== token || dialogue.dock?.avatar?.name !== name || !allowAsset()) return null;
       const r = await f(assetPath(name), { credentials: "same-origin", signal: abort.signal });
       const blob = r.ok ? await r.blob() : null;
       return activeDialogue === dialogue && blob && blob.size <= ASSET_MAX_BYTES ? blob : null;
@@ -1097,7 +1092,7 @@ function Stage({ sc, room, agents, status, acts, now, holder, canRun, onRun, onS
       ${agents.length ? agents.map((a) => html`<label key=${a.name} class="check"><input type="checkbox" checked=${room.includes(a.name)} onChange=${() => onToggleAgent(a.name)} /> ${a.display}</label>`)
         : html`<p class="tr-hint">${tr("noAgents")}</p>`}
     </fieldset>
-    <div class=${sc.features?.talkDock || sc.features?.talkPhone ? "tr-frame tr-frame-dock" : "tr-frame"} ref=${holder}>${overlay}</div>
+    <div class=${sc.features?.talkDock === true || sc.features?.talkPhone === true ? "tr-frame tr-frame-dock" : "tr-frame"} ref=${holder}>${overlay}</div>
     ${acts.length ? html`<ul class="tr-acts" aria-label=${tr("acts")}>${acts.map((a) => html`<li key=${`${a.agent}|${a.action}`} class="tr-act">
       <span>${tr("activityChip", NAME_OF(members, a.agent), a.label || a.action, formatRemaining(Math.max(0, a.remaining - (now - a.at) / 1000)))}</span>
       <button type="button" class="btn btn-sm btn-ghost" onClick=${() => onCancel(a.agent)}>${tr("cancel")}</button></li>`)}</ul>` : null}
@@ -1125,6 +1120,22 @@ function Dialogue({ members, focus, setFocus, talk, log, canWrite, draft, setDra
       <button type="submit" class="btn btn-primary btn-sm" disabled=${!focus || !canWrite || !draft.trim()}>${tr("send")}</button>
     </form>
   </section>`;
+}
+
+/** The plain composer keeps its draft when the enhanced dialogue is still waiting for an earlier send. */
+export async function sendPlainSceneDraft({ talk, agent, draft, session, setDraft, begin }) {
+  const complete = begin();
+  if (!complete) return false;
+  let ok = false;
+  setDraft("");
+  try {
+    ok = await talk.send(agent, draft.trim(), { scene: { session } });
+    return ok;
+  } catch { return false; }
+  finally {
+    complete(ok);
+    if (!ok) setDraft(current => current || draft);
+  }
 }
 
 /** The Test Room page: the scenes, the pack sets, the scene's run, and the dialogue with the agents in it. */
@@ -1236,11 +1247,13 @@ export function TestRoomView({ org, app }) {
   const send = () => {
     const text = draft.trim(), sid = sessionRef.current;
     if (!text || !focus || !sid || !running || docked?.dock) return;
-    setDraft("");
     if (docked?.agent === focus) {
-      const finish = runRef.current?.beginDialogueSend(docked.token);
-      if (finish) void talk.send(focus, text, { scene: { session: sid } }).then(finish, () => finish(false));
-    } else void talk.send(focus, text, { scene: { session: sid } });
+      void sendPlainSceneDraft({ talk, agent: focus, draft, session: sid, setDraft,
+        begin: () => runRef.current?.beginDialogueSend(docked.token) });
+    } else {
+      setDraft("");
+      void talk.send(focus, text, { scene: { session: sid } });
+    }
   };
 
   const sendDocked = async (text) => {

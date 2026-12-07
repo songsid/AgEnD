@@ -8,16 +8,16 @@ register("sceneDialogue", {
     closeHistory: "Close history", placeholder: "Write a message…", send: "Send", next: "Next part", reveal: "Show this part",
     me: "You", pending: "Sending", failed: "Send failed", empty: "No messages yet.", loading: "Loading messages…",
     loadFailed: "Could not load messages.", thread: "Message thread", accept: "Accept", later: "Later", story: "Story",
-    playStory: "Open story", seen: "Seen · available to replay", reportReady: "I finished the work you asked for.",
+    playStory: "Open story", seen: "Seen · available to replay", reportReady: "A report is available.",
     reportFull: "Read the full report", collect: "Collect report", collected: "Report collected", readOnly: "Read-only conversation.",
   },
   "zh-TW": {
     phone: "與 {0} 的手機聊天", face: "與 {0} 對話", close: "關閉對話", history: "紀錄",
     closeHistory: "關閉紀錄", placeholder: "輸入訊息…", send: "送出", next: "下一段", reveal: "顯示這一段全文",
     me: "你", pending: "傳送中", failed: "傳送失敗", empty: "目前沒有訊息。", loading: "讀取訊息中…",
-    loadFailed: "暫時無法讀取訊息。", thread: "訊息串", accept: "答應", later: "改天", story: "絆劇情",
-    playStory: "前往絆劇情", seen: "已看完・可重播", reportReady: "老師，交代的工作做好了。",
-    reportFull: "查看完整回報", collect: "收下回報", collected: "已收下回報", readOnly: "目前可讀取訊息。",
+    loadFailed: "暫時無法讀取訊息。", thread: "訊息串", accept: "答應", later: "改天", story: "故事",
+    playStory: "開啟故事", seen: "已看完・可重播", reportReady: "有一份新回報。",
+    reportFull: "查看完整回報", collect: "收下回報", collected: "已收下回報", readOnly: "目前只能讀取訊息。",
   },
 });
 const label = (key, ...values) => t(`sceneDialogue.${key}`, ...values);
@@ -48,7 +48,7 @@ function DockComposer({ disabled, input, onSend }) {
 const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
 const segment = value => graphemes ? Array.from(graphemes.segment(value), item => item.segment) : Array.from(value);
 
-function pageEnd(chars, start, fits) {
+export function pageEnd(chars, start, fits) {
   let end = chars.length;
   for (let i = start; i < chars.length; i++) {
     if (!/[。！？!?…]/u.test(chars[i]) && (chars[i] !== "." || (chars[i + 1] && chars[i + 1] !== " "))) continue;
@@ -201,9 +201,10 @@ function PhoneDialogue({ dialogue, thread, input, onClose, onSend, onAction, rea
     return () => { cancelled = true; decoded?.close(); };
   }, [imageKey]);
   const report = dock.report, card = dock.card;
-  const ref = report?.ref.replace(/^mock:/, "");
+  const reply = card?.reply ? label(card.reply) : card?.replyText;
+  const ref = report?.ref;
   const match = ref && thread.msgs.find(entry => entry.role === "agent" && (entry.messageId === ref || entry.key === ref));
-  const original = match && !report.ref.startsWith("mock:") ? match.text.trim() : "";
+  const original = match ? match.text.trim() : "";
   const opening = original.match(/^[^。！？!?]+[。！？!?]?/u)?.[0] ?? original;
   const excerpt = segment(opening.replace(/\s+/gu, " "));
   const summary = original ? excerpt.slice(0, 82).join("") + (excerpt.length > 82 ? "…" : "") : label("reportReady");
@@ -214,7 +215,7 @@ function PhoneDialogue({ dialogue, thread, input, onClose, onSend, onAction, rea
 
   useLayoutEffect(() => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [history.length, history.at(-1)?.key, card?.key, card?.reply, card?.accept, card?.bond, card?.notice, report?.key, report?.pending, thread.loaded]);
+  }, [history.length, history.at(-1)?.key, card?.key, reply, card?.accept, card?.bond, card?.notice, report?.key, report?.pending, thread.loaded]);
 
   const bubble = (message, i, group) => {
     const mine = message.role === "user";
@@ -241,7 +242,7 @@ function PhoneDialogue({ dialogue, thread, input, onClose, onSend, onAction, rea
           <button type="button" class="btn btn-sm" onClick=${action("accept", card.key)}>${label("accept")}</button>
           ${card.canDefer ? html`<button type="button" class="btn btn-sm" onClick=${action("later", card.key)}>${label("later")}</button>` : null}
         </li>` : null}
-        ${card.reply ? bubble({ role: "user", text: card.reply, key: `reply:${card.key}` }, 0, []) : null}
+        ${reply ? bubble({ role: "user", text: reply, key: `reply:${card.key}` }, 0, []) : null}
         ${card.bond ? html`<li class="tr-phone-note tr-phone-story"><span>${label("story")}</span><strong>${card.bond}</strong>
           <button type="button" class="btn btn-sm" disabled=${card.finished || !canAct} onClick=${action("story", card.key)}>
             ${label(card.finished ? "seen" : "playStory")}</button>
