@@ -64,7 +64,7 @@
 .tr-dock-compose { flex: 0 0 auto; gap: 4px; }
 .tr-dock-compose .tr-input { width: 100%; min-height: 36px; resize: none; }
 .tr-dock-compose .btn { min-height: 36px; flex: 0 0 auto; }
-.tr-dock-face { color: var(--text); padding-inline: 6px; }
+.tr-dock-face { color: var(--text); background: var(--surface); border-radius: 8px; padding-inline: 6px; }
 .tr-face-tools { position: absolute; right: 6px; top: 0; display: flex; gap: 4px; z-index: 1; }
 .tr-face-page { position: relative; display: flex; flex: 1; min-height: 0; }
 .tr-face-advance { display: flex; width: 100%; min-width: 0; overflow: hidden; color: inherit; text-align: start; background: none; border: 0; padding: 0 100px 0 0; cursor: pointer; }
