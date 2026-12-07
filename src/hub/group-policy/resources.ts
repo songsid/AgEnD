@@ -104,9 +104,14 @@ export function createHubGroupResources(options: {
     if (state === "active") assert(ctx);
   };
   /**
-   * M-4227: true only when the audit proves this group record's latest lifecycle event is a suspension made in a request
-   * that switched group permissions off (a policy saved with state "suspended") or that was refused only because they
-   * were off (decision reason "suspended"). Before M-4227 both suspended per-person records; now neither does.
+   * M-4227: true only when the audit proves this group record's latest lifecycle event is a suspension whose own cause was
+   * the switch-off. Before M-4227 both of these suspended per-person records; now neither does:
+   * - group store: the nearest preceding hub_group_events row of that request is the policy saved with state "suspended"
+   *   (group-policy.changed), or this owner's decision for this record's capability refused with reason "suspended";
+   * - roles writer (it records the policy after its suspensions): the nearest following hub_role_events row of that
+   *   request saved the policy with state "suspended".
+   * Fable (#4926 F1): request ids are not unique (a Fleet chooses its own frame ids), so any other event that merely shares
+   * the id is no evidence: only the suspension's own cause counts.
    */
   const switchedOffOnly = (v: HubGroupResourceView): boolean => {
     if (v.source !== "group" || v.state !== "suspended") return false;
@@ -114,19 +119,25 @@ export function createHubGroupResources(options: {
     const last = db.prepare(`SELECT a.sequence, a.action, a.request_id FROM hub_group_resource_events e JOIN hub_audit a ON a.id=e.id
       WHERE substr(e.body,1,?)=? ORDER BY a.sequence DESC LIMIT 1`).get(prefix.length, prefix) as { sequence: number; action: string; request_id: string } | undefined;
     if (!last || last.action !== "group-resource.suspended") return false;
-    // One request's events sit close together (the roles writer records its policy after the suspension, the group store
-    // before it): look only in a bounded window of the audit's primary key around the suspension.
-    const roles = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hub_role_events'").get() !== undefined;
-    const window = [last.request_id, last.sequence - 10_000, last.sequence + 10_000];
-    const bodies = db.prepare(`SELECT g.body FROM hub_audit a JOIN hub_group_events g ON g.id=a.id WHERE a.request_id=? AND a.sequence BETWEEN ? AND ?
-      ${roles ? "UNION ALL SELECT r.body FROM hub_audit a JOIN hub_role_events r ON r.id=a.id WHERE a.request_id=? AND a.sequence BETWEEN ? AND ?" : ""}`)
-      .all(...(roles ? [...window, ...window] : window)) as { body: string }[];
-    return bodies.some(({ body }) => {
-      try {
-        const parsed = JSON.parse(body) as { payload?: unknown }, p = (parsed.payload ?? parsed) as { reason?: unknown; state?: unknown; policy?: { state?: unknown } };
-        return p.reason === "suspended" || p.state === "suspended" || p.policy?.state === "suspended";
-      } catch { return false; }
-    });
+    const parse = (body: string | undefined): Record<string, unknown> | null => {
+      if (body === undefined) return null;
+      try { const value: unknown = JSON.parse(body); return value && typeof value === "object" ? value as Record<string, unknown> : null; } catch { return null; }
+    };
+    const before = db.prepare(`SELECT a.action, g.body FROM hub_audit a JOIN hub_group_events g ON g.id=a.id
+      WHERE a.request_id=? AND a.sequence<? ORDER BY a.sequence DESC LIMIT 1`).get(last.request_id, last.sequence) as { action: string; body: string } | undefined;
+    const cause = parse(before?.body)?.payload as Record<string, unknown> | undefined;
+    if (cause && typeof cause === "object") {
+      if (before!.action === "group-policy.changed" && cause.state === "suspended") return true;
+      if (before!.action === `group-policy.${capability(v.resource).replaceAll("_", "-")}` && cause.reason === "suspended"
+        && cause.capability === capability(v.resource)) {
+        try { if (personKeyString(validated(person, cause.person)) === personKeyString(v.resource.owner)) return true; } catch { /* no evidence */ }
+      }
+    }
+    if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hub_role_events'").get() === undefined) return false;
+    const after = db.prepare(`SELECT r.body FROM hub_audit a JOIN hub_role_events r ON r.id=a.id
+      WHERE a.request_id=? AND a.sequence>? ORDER BY a.sequence ASC LIMIT 1`).get(last.request_id, last.sequence) as { body: string } | undefined;
+    const policy = parse(after?.body)?.policy as Record<string, unknown> | undefined;
+    return !!policy && typeof policy === "object" && policy.state === "suspended";
   };
   /** Caller must use this result before every protected action, dispatch and release; it creates no underlying resource. */
   const check = async (input: HubGroupResource, incoming: GroupCheckContext, resumeActor?: PersonKey): Promise<HubGroupResourceDecision> => {

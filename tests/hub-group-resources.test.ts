@@ -205,6 +205,33 @@ describe("group-derived resource suspension, separate from underlying consent an
     expect(f.resources.repairSwitchedOff({ ...f.ctx, requestId: "repair" })).toBe(1);
     expect(f.resources.read(resource)).toMatchObject({ state: "active" });
   });
+  // Fable (#4926 F1): request ids are not unique — a Fleet chooses its own frame ids. A switch-off refusal that reuses the
+  // id of a suspension for the person's own reason must not lift it.
+  it("a member-chosen request id reused during the switch-off must not lift a suspension for the person's own reason", async () => {
+    const f = fixture(); f.enable(); await f.resources.register(resource, f.ctx);
+    f.negative(); expect(await f.resources.check(resource, { ...f.ctx, requestId: "reused" })).toMatchObject({ outcome: "deny" });
+    expect(f.resources.read(resource)).toMatchObject({ state: "suspended" });
+    f.policy.replace({ ...f.policy.read(), state: "suspended" }, owner, { ...f.ctx, requestId: "switch-off" });
+    expect(await f.resources.check(resource, { ...f.ctx, requestId: "reused" })).toMatchObject({ outcome: "deny" });
+    f.policy.replace({ ...f.policy.read(), state: "enabled" }, owner, { ...f.ctx, requestId: "switch-on" });
+    expect(f.resources.repairSwitchedOff({ ...f.ctx, requestId: "repair" })).toBe(0);
+    expect(await f.resources.check(resource, { ...f.ctx, requestId: "after" })).toMatchObject({ outcome: "resume-required" });
+  });
+  it("a switch-off refusal of another person or capability under the same request id is no evidence for this record", async () => {
+    const f = fixture(); f.enable(); await f.resources.register(resource, f.ctx);
+    f.policy.replace({ ...f.policy.read(), state: "suspended" }, owner, { ...f.ctx, requestId: "switch-off" });
+    const stranger = { realm: "example", objectId: "22222222-2222-4222-8222-222222222222" }, second = { ...resource, id: "exposure-2" };
+    f.policy.replace({ ...f.policy.read(), state: "enabled" }, owner, { ...f.ctx, requestId: "switch-on" }); await f.resources.register(second, f.ctx);
+    f.policy.replace({ ...f.policy.read(), state: "suspended" }, owner, { ...f.ctx, requestId: "switch-off-2" });
+    // Each record's suspension is preceded, in its request, by a refusal of someone else or of another capability.
+    for (const [record, who, cap, id] of [[resource, stranger, "publish_agents", "shared-1"], [second, owner, "ask_agents", "shared-2"]] as const) {
+      const shared = { ...f.ctx, requestId: id };
+      expect(await f.policy.check(who, cap, shared)).toMatchObject({ outcome: "deny", reason: "suspended" });
+      f.db.transaction(() => f.resources.suspend(record, owner, shared))();
+    }
+    expect(f.resources.repairSwitchedOff({ ...f.ctx, requestId: "repair" })).toBe(0);
+    for (const record of [resource, second]) expect(f.resources.read(record)).toMatchObject({ state: "suspended" });
+  });
   it("reducing a positive fleet limit blocks no existing fleet lifecycle", async () => {
     const f = fixture(); f.enable();
     f.policy.replace({ ...f.policy.read(), groups: f.policy.read().groups.map(g => ({ ...g, maxFleets: 2 })) }, owner, f.ctx);
