@@ -447,6 +447,41 @@ describe("discovery and gating", () => {
     expect(newRoom()).toEqual([]);
     expect(text(pg.root)).not.toContain("That didn't work. Try again.");
   });
+  it("#4924 review: a list read started for one sign-in writes nothing after the next sign-in (its welcome held across the switch)", async () => {
+    let who = "ada", release: (v: any) => void = () => {}, signedOut: () => void = () => {};
+    const held = new Promise((r) => { release = r; });
+    const roomReads: string[] = [];
+    const f = fake({
+      rooms: async () => { roomReads.push(who); return who === "ada" ? { ok: false, status: 503, code: "unavailable" } : { ok: true, rooms: [] }; },
+      welcome: async () => (who === "ada" ? held : W()),
+      onSignedOut: (cb: () => void) => { signedOut = cb; return () => {}; },
+      signIn: async () => { who = "bo"; return { ok: true, signedIn: true, displayName: "Bo", login: "bo", admin: false, csrf: "y", features: ["group-policy-v1"] }; },
+    });
+    const pg = await mountWith(f.c, h("div", null, h(panel.HubPanel, { route: { panel: "hub", tab: "ask" } }), h(panel.HubNav, {})));
+    await until(() => roomReads.length === 1, 300); await settle(10);             // A's read is waiting on its welcome
+    signedOut(); await until(() => pg.root.querySelector(".hub-signin form"), 300);
+    const input = (sel: string, v: string) => { const el = pg.root.querySelector(sel) as any; el.value = v; fire(el, "input"); };
+    input("#hubLogin", "bo"); input("#hubPassword", "pw"); await settle(4);
+    fire(pg.root.querySelector(".hub-signin form")!, "submit");
+    await until(() => roomReads.length === 2, 300);
+    expect(roomReads).toEqual(["ada", "bo"]);                                      // B's own read started; it did not reuse A's
+    await until(() => text(pg.root).includes("No chats yet"), 300);
+    release(SUSPENDED()); await settle(30);                                        // A's welcome answers after the switch
+    expect(text(pg.root)).not.toContain("Your Hub administrator has paused chats.");
+    expect(text(pg.root)).toContain("No chats yet");                               // B's result stands
+  });
+  it("#4924 review: while paused the home frame shows no room actions, even ones the last good list still offers", async () => {
+    const actions = h("button", { type: "button", class: "marker-action" }, "New room");
+    const paused = await mountWith(fake({ welcome: async () => SUSPENDED() }).c, h(welcome.ChatLauncherFrame, { rows: h("p", null, "rows"), roomActions: actions, pausedLine: "Your Hub administrator has paused chats." }));
+    await until(() => paused.root.querySelector('[data-welcome="paused"]'), 300);
+    expect(paused.root.querySelector(".marker-action")).toBe(null);
+    await paused.unmount(); mounted.splice(mounted.indexOf(paused), 1); paused.restore(); client.setHubClient(null); panel.resetHubSession();
+    const deny = { state: "deny", reason: "no-group" };                            // not paused: the actions stay, as before
+    const open = await mountWith(fake({ welcome: async () => W({ chat: deny, publish: deny, connect: { ...deny, maxFleets: 0, fleets: [] } }) }).c,
+      h(welcome.ChatLauncherFrame, { rows: h("p", null, "rows"), roomActions: actions, pausedLine: "Your Hub administrator has paused chats." }));
+    await until(() => open.root.querySelector("[data-welcome]"), 300);
+    expect(open.root.querySelector(".marker-action")).not.toBe(null);
+  });
   it("M-4200: switched on with no access, the home page keeps its no-actions line and the agent list (only a switch-off is paused)", async () => {
     const deny = { state: "deny", reason: "no-group" };
     const f = fake({ welcome: async () => W({ chat: { state: "deny", reason: "person-denied" }, publish: deny, connect: { ...deny, maxFleets: 0, fleets: [] } }) });

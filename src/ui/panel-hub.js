@@ -224,6 +224,11 @@ export const POLL_MS = 10_000;
 /** #3226 B: the person's open rooms, as the conversation list shows them: { loaded, rooms, error }. */
 const roomsStore = createStore({ loaded: false, rooms: [], error: null });
 let roomsReading = null;
+// #4924 review: one sign-in's list read never writes the next one's list. A sign-in change bumps the scope, drops the read in
+// flight and resets the whole list (the store merges each set, so every field is named).
+let roomsScope = 0;
+const ROOMS_EMPTY = Object.freeze({ loaded: false, rooms: [], error: null, paused: false, denied: false, me: null, invitations: 0, hasRemovedChat: false });
+function retireRooms() { roomsScope++; roomsReading = null; roomsStore.set(ROOMS_EMPTY); }
 // The page's one view of the Hub session, shared by the panel and the sidebar's session row.
 let session;                                     // undefined: not read yet; null: signed out; else the session
 let unreadOff = null;                            // the list's unread.changed subscription, for the signed-in person
@@ -236,8 +241,8 @@ function setSession(next) {
   session = next;
   roomFavorites.configureHubFavorites?.(hubClient(), next);
   // #3226 B: the conversation list is this person's: cleared when no one is signed in, read again when someone is.
-  if (!next) roomsStore.set({ loaded: false, rooms: [], error: null });
-  else if (!was || was.login !== next.login) void refreshRooms();
+  if (!next || !was || was.login !== next.login) retireRooms();
+  if (next && (!was || was.login !== next.login)) void refreshRooms();
   // M-3260: each room's unread as the Hub counts it for this person (unread.changed { roomId, unread }), into the list at once
   // rather than at its next read: the open room's read clears its badge, a message in another room raises it.
   if (!next || !was || was.login !== next.login) {
@@ -633,22 +638,31 @@ export function refreshRooms() {
   const since = ++unreadTick;                     // M-4116: this read's start, a stamp like any other
   // M-3092: the rooms list (docs/design/hub-rooms-split.md seam 1). A Hub without rooms yet answers today's chats in the
   // same shape (kind "direct", `limited`, the old item under `legacy`: hub-client.js legacyRoom()).
-  return roomsReading ??= readRoomList(hubClient()).then(async (r) => {
+  if (roomsReading) return roomsReading;
+  // #4924 review: this read belongs to the sign-in and the client it started under; it writes nothing once either changed.
+  const scope = roomsScope, client = hubClient(), current = () => scope === roomsScope && client === hubClient();
+  const read = readRoomList(client).then(async (r) => {
+    if (!current()) return;
     // roomsStore.set merges into the last state (app-store.js): each answer resets the flags that don't apply to it.
     // M-4200: with group permissions switched off the Hub refuses the list: 503 "unavailable" on a Hub before M-4226, 403 "denied"
     // after it. The welcome tells that apart: "suspended" is the administrator's choice, said quietly ("chats are paused").
-    const refused = !r.ok && (r.code === "denied" || r.code === "revoked"), groupsOn = groupPolicyOn(session, hubClient());
-    if ((refused || (!r.ok && r.code === "unavailable")) && groupsOn && await chatsPaused()) { roomsStore.set({ loaded: true, rooms: [], error: null, paused: true, denied: false, me: null, invitations: 0, hasRemovedChat: false }); return; }
+    const refused = !r.ok && (r.code === "denied" || r.code === "revoked"), groupsOn = groupPolicyOn(session, client);
+    const paused = (refused || (!r.ok && r.code === "unavailable")) && groupsOn && await chatsPaused(client);
+    if (!current()) return;
+    if (paused) { roomsStore.set({ loaded: true, rooms: [], error: null, paused: true, denied: false, me: null, invitations: 0, hasRemovedChat: false }); return; }
     // With group permissions on, a person whose groups don't include chatting is refused the list: that is their access, shown
     // by the welcome, not a failure (Cairn #3372) — the list stays empty and quiet. Every chat action still asks the server.
     // A real outage ("unavailable" with any other mode, or a welcome that can't be read) stays an error.
     if (refused && groupsOn) { roomsStore.set({ loaded: true, rooms: [], error: null, denied: true, paused: false }); return; }
     roomsStore.set(r.ok ? { loaded: true, rooms: keepNewer(r.rooms || [], since), hasRemovedChat: r.hasRemovedChat === true, me: r.me || null, invitations: Number(r.invitations) || 0, error: null, denied: false, paused: false } : { ...roomsStore.get(), loaded: true, error: errText(r), paused: false });
-  }, () => roomsStore.set({ ...roomsStore.get(), loaded: true, error: hw("errFailed"), paused: false })).finally(() => { roomsReading = null; });
+  }, () => { if (current()) roomsStore.set({ ...roomsStore.get(), loaded: true, error: hw("errFailed"), paused: false }); })
+    .finally(() => { if (roomsReading === read) roomsReading = null; });
+  roomsReading = read;
+  return read;
 }
 /** M-4200: the Hub administrator has switched group permissions off (the welcome's mode). Any failure reads as "no". */
-async function chatsPaused() {
-  try { const w = await hubClient().welcome(); return w?.ok === true && w.mode === "suspended"; } catch { return false; }
+async function chatsPaused(client) {
+  try { const w = await client.welcome(); return w?.ok === true && w.mode === "suspended"; } catch { return false; }
 }
 async function refreshRoomsAfterWrite() {
   if (roomsReading) await roomsReading;
@@ -2149,4 +2163,4 @@ function HubAdminPage({ groups = false, companyJoin = false, directory = false }
 }
 
 /** Tests only: forget the page's session view. */
-export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); roomsStore.set({ loaded: false, rooms: [], error: null }); roomsReading = null; unreadAt.clear(); seenAt.clear(); }
+export function resetHubSession() { session = undefined; reading = null; watchingEnd = false; sessionSubs.clear(); retireRooms(); unreadAt.clear(); seenAt.clear(); }

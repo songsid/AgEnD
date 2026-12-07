@@ -88,8 +88,8 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
   }, [admin, companyJoin]);
   const dismiss = () => { setDismissed(true); try { globalThis.localStorage?.setItem(DISMISS_KEY, "1"); } catch { /* this tab only */ } };
   const legacy = w?.mode === "legacy", chat = w?.chat || {}, connect = w?.connect || {};
-  // M-4200: the Hub administrator switched group permissions off. Chats are paused for everyone: one quiet line, and no agent
-  // list (nobody can ask one now, and the Hub refuses that read too).
+  // M-4200: the Hub administrator switched group permissions off. Chats are paused for everyone: one quiet line, no agent list
+  // and no room actions (nobody can ask or open one now; the actions may still be the last good list's, #4924 review).
   // The words are the room list's (panel-hub.js registers them), passed in: this module may load on its own.
   const paused = !!pausedLine && w?.mode === "suspended" && chat.state === "deny" && chat.reason === "suspended";
   const noActions = !!w && !legacy && chat.state !== "allow" && connect.state !== "allow" && chat.state !== "unknown" && connect.state !== "unknown";
@@ -106,7 +106,7 @@ export function ChatLauncherFrame({ admin = false, features = [], children = nul
       : noActions ? html`<p class="note" role="status" data-welcome="no-actions">${hg("noActions")} ${hg("contactAdmin")}</p>`
       : w && !legacy && chat.state !== "allow" && chat.state !== "unknown" ? html`<p class="note" role="status" data-welcome="chat-off">${reasonText(chat, "contactAdmin")}</p>` : null}
     ${paused ? null : rows}
-    ${w && (legacy || chat.state === "allow") ? emptyState : roomActions}
+    ${paused ? null : w && (legacy || chat.state === "allow") ? emptyState : roomActions}
     ${w && !legacy && connect.state === "allow" ? html`<p class="hub-launch-foot" data-welcome="fleets">${fleets.length
       ? html`<span class="hub-launch-ok" aria-hidden="true">●</span> ${hg("footFleets", fleets.length, fleets.map((f) => f.label || f.id).join(hg("listSep")))} · ${shareHint}`
       : html`${shareHint}`}</p>` : null}`;
