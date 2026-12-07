@@ -15,7 +15,7 @@ import {HUB_ROOM_MEMBERS_CAPABILITY} from "../room-members-model.js";
 import {HUB_ROOM_BRIEF_CAPABILITY} from "../room-brief-model.js";
 import {HUB_AGENT_INTRO_CAPABILITY} from "../agent-intro-model.js";
 import { HUB_AGENT_CHARACTERS_CAPABILITY, HUB_AGENT_PICTURES_CAPABILITY } from "../agent-pictures-model.js";
-import { HUB_AGENT_CATALOG_CAPABILITY, HUB_AGENT_CATALOG_LAPSE_CAPABILITY, HUB_EXPOSURE_REQUEST_CAPABILITY } from "../agent-catalog-model.js";
+import { clearStaleAgentCatalogs } from "../agent-catalog.js";
 import {HUB_PERSONAL_AGENTS_MIGRATION} from "../personal/schema.js";
 import { HUB_ROOM_MENTION_FEEDBACK_CAPABILITY } from "../room-mention-feedback-model.js";
 import {hubRoleMigrationsForState} from "../roles/migrations.js";
@@ -181,8 +181,6 @@ export interface HubHttp {
   memberClosed?(fleetId: string): void;
   memberConnected?(link: HubLinkContext): void;
   memberReady?(link: HubLinkContext): void;
-  readonly agentCatalogV1?: true;
-  readonly exposureRequestsV1?: true;
   readonly roomAskerIdentityV1?: true;
   /** M-4183 S-317: owner-manage-v1 (absent on an older entry: the Hub then never offers it). */
   owner?(request: HubOwnerRequest, link: HubLinkContext): Promise<HubOwnerOutcome>;
@@ -561,6 +559,11 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         const repaired = groups.repairSwitchedOff();
         if (repaired > 0) options.log("info", "Hub group permissions: restored records the switch-off had paused", { count: repaired });
       } catch (error) { options.log("warn", "Hub group permissions: switch-off repair skipped", { error: error instanceof Error ? error.message : String(error) }); }
+      // S-345: no member reports an agent catalog any more; rows from an earlier build must not drive intros or looks.
+      try {
+        const cleared = clearStaleAgentCatalogs(db);
+        if (cleared > 0) options.log("info", "Hub agent catalogs: cleared rows from an earlier version", { count: cleared });
+      } catch (error) { options.log("warn", "Hub agent catalogs: clearing skipped", { error: error instanceof Error ? error.message : String(error) }); }
       const retention = createHubRetentionControl({ db, hubId: settings.hubId, audit, current: live, now });
       const pairingNotices = new HubPairingNotices({ db, store, administrator: settings.administrator, directory, audit,
         current: live, now, transport: () => memberServer, directoryReads });
@@ -965,6 +968,6 @@ export type HubServerFactory = ReturnType<typeof createHubServerFactory>;
 export type { HubPerson };
 
 /** The member-link features this Hub offers (exported so M-3125's negotiation test uses the real list, Fable #3925). */
-export function hubLinkCapabilities(http: { roomAskerIdentityV1?: true; memberConnected?: unknown; memberReady?: unknown; agentCatalogV1?: true; exposureRequestsV1?: true; agentIntroV1?:true; agentPicturesV1?: true; agentCharactersV1?: true; ownerManageV1?: true; features?: readonly string[] }): string[] {
-  return [HUB_NO_REPLY_RECEIPT_CAPABILITY, HUB_SHARING_WAIT_CAPABILITY, HUB_QUESTION_CLOSE_CAPABILITY, ...HUB_OPTIONAL_CAPABILITIES, ...(http.features?.includes(HUB_PAIRING_NOTICE_REVIEW_CAPABILITY) ? [HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : []), ...(http.agentIntroV1 ? [HUB_AGENT_INTRO_CAPABILITY] : []), ...(http.agentPicturesV1 ? [HUB_AGENT_PICTURES_CAPABILITY,...(http.agentCharactersV1?[HUB_AGENT_CHARACTERS_CAPABILITY]:[])] : []), ...(http.agentCatalogV1 ? [HUB_AGENT_CATALOG_CAPABILITY, ...(http.exposureRequestsV1 ? [HUB_EXPOSURE_REQUEST_CAPABILITY, HUB_AGENT_CATALOG_LAPSE_CAPABILITY] : [])] : []), ...(http.features?.includes("personal-agents-v1") ? [HUB_ROOM_MENTION_FEEDBACK_CAPABILITY] : []), ...(http.features?.includes(HUB_FLEET_UPDATE_CAPABILITY) ? [HUB_FLEET_UPDATE_CAPABILITY] : []), HUB_ASKER_NAME_CAPABILITY, ...(http.features?.includes(HUB_DIRECT_POST_CAPABILITY)?[HUB_DIRECT_POST_CAPABILITY]:[]), ...(http.memberConnected ? [HUB_FLEET_INFO_CAPABILITY] : []), ...(http.memberReady ? [HUB_RECOMMENDATION_CAPABILITY] : []), ...(http.features?.includes(HUB_ROOM_ASK_CAPABILITY) ? [HUB_ROOM_ASK_CAPABILITY,...(http.roomAskerIdentityV1?[HUB_ROOM_ASKER_IDENTITY_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_ANSWER_STATUS_CAPABILITY)?[HUB_ROOM_ANSWER_STATUS_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_REACT_ACK_CAPABILITY)?[HUB_ROOM_REACT_ACK_CAPABILITY]:[]), ...(http.features.includes(HUB_ROOM_CONTEXT_CAPABILITY) ? [HUB_ROOM_CONTEXT_CAPABILITY,...(http.features.includes(HUB_ROOM_BRIEF_CAPABILITY)?[HUB_ROOM_BRIEF_CAPABILITY]:[])] : []), ...(http.features.includes(HUB_ROOM_POST_CAPABILITY) ? [HUB_ROOM_POST_CAPABILITY,...(http.features.includes(HUB_ROOM_MEMBERS_CAPABILITY)?[HUB_ROOM_MEMBERS_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_HISTORY_CAPABILITY)?[HUB_ROOM_HISTORY_CAPABILITY]:[])] : [])] : []), ...(http.ownerManageV1 ? [HUB_OWNER_MANAGE_CAPABILITY] : []), HUB_RESTART_NOTICE_CAPABILITY];
+export function hubLinkCapabilities(http: { roomAskerIdentityV1?: true; memberConnected?: unknown; memberReady?: unknown; agentIntroV1?:true; agentPicturesV1?: true; agentCharactersV1?: true; ownerManageV1?: true; features?: readonly string[] }): string[] {
+  return [HUB_NO_REPLY_RECEIPT_CAPABILITY, HUB_SHARING_WAIT_CAPABILITY, HUB_QUESTION_CLOSE_CAPABILITY, ...HUB_OPTIONAL_CAPABILITIES, ...(http.features?.includes(HUB_PAIRING_NOTICE_REVIEW_CAPABILITY) ? [HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : []), ...(http.agentIntroV1 ? [HUB_AGENT_INTRO_CAPABILITY] : []), ...(http.agentPicturesV1 ? [HUB_AGENT_PICTURES_CAPABILITY,...(http.agentCharactersV1?[HUB_AGENT_CHARACTERS_CAPABILITY]:[])] : []), ...(http.features?.includes("personal-agents-v1") ? [HUB_ROOM_MENTION_FEEDBACK_CAPABILITY] : []), ...(http.features?.includes(HUB_FLEET_UPDATE_CAPABILITY) ? [HUB_FLEET_UPDATE_CAPABILITY] : []), HUB_ASKER_NAME_CAPABILITY, ...(http.features?.includes(HUB_DIRECT_POST_CAPABILITY)?[HUB_DIRECT_POST_CAPABILITY]:[]), ...(http.memberConnected ? [HUB_FLEET_INFO_CAPABILITY] : []), ...(http.memberReady ? [HUB_RECOMMENDATION_CAPABILITY] : []), ...(http.features?.includes(HUB_ROOM_ASK_CAPABILITY) ? [HUB_ROOM_ASK_CAPABILITY,...(http.roomAskerIdentityV1?[HUB_ROOM_ASKER_IDENTITY_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_ANSWER_STATUS_CAPABILITY)?[HUB_ROOM_ANSWER_STATUS_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_REACT_ACK_CAPABILITY)?[HUB_ROOM_REACT_ACK_CAPABILITY]:[]), ...(http.features.includes(HUB_ROOM_CONTEXT_CAPABILITY) ? [HUB_ROOM_CONTEXT_CAPABILITY,...(http.features.includes(HUB_ROOM_BRIEF_CAPABILITY)?[HUB_ROOM_BRIEF_CAPABILITY]:[])] : []), ...(http.features.includes(HUB_ROOM_POST_CAPABILITY) ? [HUB_ROOM_POST_CAPABILITY,...(http.features.includes(HUB_ROOM_MEMBERS_CAPABILITY)?[HUB_ROOM_MEMBERS_CAPABILITY]:[]),...(http.features.includes(HUB_ROOM_HISTORY_CAPABILITY)?[HUB_ROOM_HISTORY_CAPABILITY]:[])] : [])] : []), ...(http.ownerManageV1 ? [HUB_OWNER_MANAGE_CAPABILITY] : []), HUB_RESTART_NOTICE_CAPABILITY];
 }

@@ -234,10 +234,6 @@ export class HubRoomAgents {
           payloadRef, digest(bytes), now, now + 24 * 60 * 60_000, source?.id ?? null, source?.revision ?? null, source?.fleet_id ?? null, operation?.receipt_id ? 1 : 0);
       if(roster)db.prepare("INSERT INTO hub_room_brief_deliveries VALUES(?,?)").run(id,JSON.stringify(roster));
       if (contextState) db.prepare("UPDATE hub_room_deliveries SET context_generation=? WHERE id=?").run(contextState.generation,id);
-      if (this.core.shareLapsed(db, e.id)) {
-        db.prepare("UPDATE hub_room_deliveries SET state='retired',reason_code='share-needs-reshare' WHERE id=?").run(id);
-        db.prepare("UPDATE hub_room_posts SET stage='not-answered' WHERE id=?").run(replyId);
-      }
       this.automation.child(db, parent, replyId, e.id);
       const projected=exposureOf(e);
       if(projected.kind==="personal"){
@@ -343,12 +339,11 @@ export class HubRoomAgents {
       const rows = db.prepare(`SELECT * FROM hub_room_deliveries WHERE state IN ('queued','sent') AND ${where}`).all(value) as Delivery[];
       return rows.filter(d => {
         const expired = this.core.now() >= d.expires_at;
-        const lapsed = !expired && this.core.shareLapsed(db, d.exposure_id);
-        if (!expired && !lapsed && (dueOnly || this.valid(db, d))) return false;
+        if (!expired && (dueOnly || this.valid(db, d))) return false;
         const exposure = readExposure(db, d.exposure_id);
         const publicationChanged = !expired && exposure && exposure.revision > d.exposure_revision
           && this.valid(db, { ...d, exposure_revision: exposure.revision });
-        db.prepare("UPDATE hub_room_deliveries SET state=?,reason_code=? WHERE id=?").run(expired ? "expired" : "retired", expired && expiredSharingWait(d.reason_code) ? expiredSharingWait(d.reason_code) : lapsed ? "share-needs-reshare" : publicationChanged ? "publication-changed" : null, d.id);
+        db.prepare("UPDATE hub_room_deliveries SET state=?,reason_code=? WHERE id=?").run(expired ? "expired" : "retired", expired && expiredSharingWait(d.reason_code) ? expiredSharingWait(d.reason_code) : publicationChanged ? "publication-changed" : null, d.id);
         db.prepare("UPDATE hub_room_posts SET stage='not-answered' WHERE id=?").run(d.reply_id); return true;
       });
     });

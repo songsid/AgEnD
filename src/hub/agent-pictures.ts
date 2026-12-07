@@ -3,6 +3,7 @@
  * while some published agent's latest report names it; a report replaces its Fleet's rows. Read only after the caller's own
  * authorization (a room member's, through the room service). Nothing here is served by itself.
  */
+import { exposureShared } from "./exposure-state.js";
 import type Database from "better-sqlite3";
 import { createHash } from "node:crypto";
 import { readExposure } from "./catalog.js";
@@ -96,7 +97,7 @@ export class HubAgentPictures {
     const fleets = this.core.deps.store.read().fleets;
     for (const row of db.prepare("SELECT exposure_id,fleet_id,generation FROM hub_agent_pictures").all() as Row[]) {
       const f = fleets.find(x => x.id === row.fleet_id), e = readExposure(db, row.exposure_id);
-      if (!f || f.status !== "active" || f.generation !== row.generation || !e || e.fleet_id !== row.fleet_id || e.state !== "published")
+      if (!f || f.status !== "active" || f.generation !== row.generation || !e || e.fleet_id !== row.fleet_id || !exposureShared(e))
         db.prepare("DELETE FROM hub_agent_pictures WHERE exposure_id=?").run(row.exposure_id);
     }
     // M-3533 R2c: a character lives only with its agent's pictures row of the same report.
@@ -128,7 +129,7 @@ export class HubAgentPictures {
       for (const a of body.agents) {
         const e = readExposure(db, a.exposureId);
         // A row for an agent that is not this Fleet's published share is not an error (the report may cross a withdrawal): skipped.
-        if (!e || e.fleet_id !== fleet.id || e.state !== "published" || e.owner !== personKeyString(fleet.owner)) continue;
+        if (!e || e.fleet_id !== fleet.id || !exposureShared(e) || e.owner !== personKeyString(fleet.owner)) continue;
         // Prism (#4393 R1): a hash fixes its bytes, so a picture held already with another type or size than this row declares
         // can never be this row's. It is not recorded: it keeps no file alive, and an agent never holds more than its cap.
         const fits = (ref: { sha256: string; mime: string; size: number } | null) => {
@@ -212,7 +213,7 @@ export class HubAgentPictures {
       if (!fleet || fleet.status !== "active") return out;
       for (const r of db.prepare("SELECT * FROM hub_agent_pictures WHERE fleet_id=? AND generation=?").all(fleetId, fleet.generation) as Row[]) {
         const e = readExposure(db, r.exposure_id);
-        if (!e || e.fleet_id !== fleetId || e.state !== "published") continue;
+        if (!e || e.fleet_id !== fleetId || !exposureShared(e)) continue;
         const tooLarge = slotsOf(r.too_large), character = heldCharacter(db, r.exposure_id);
         out.set(r.exposure_id, { ...(heldAs(db, r, "disc") ? { disc: r.disc! } : {}), ...(heldAs(db, r, "portrait") ? { portrait: r.portrait! } : {}),
           ...(character ? { character } : {}), ...(tooLarge.length ? { tooLarge } : {}) });

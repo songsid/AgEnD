@@ -1,3 +1,4 @@
+import { effectiveExposureState, exposureShared } from "./exposure-state.js";
 import { ownerPreview, type OwnerMessagePreview } from "./rooms/owner-preview.js";
 import { sharingWaitReason, expiredSharingWait, type HubSharingWait } from "./sharing-wait-model.js";
 import { reopenDirectRoom, reopenMembershipRoom } from "./direct-room-regrant.js";
@@ -75,7 +76,7 @@ function roomListItem(r: RoomViewRow, features: readonly string[]): HubRoomListI
   if (r.state !== "active") return { ...roomOf(r), ...(r.answer_only===1?{answerOnly:true as const}:{}), ...(r.fleet_id===null?{agentKind:"personal" as const}:{}), exposureName: r.exposure_name, ownerName: r.owner_name ?? "", exposureState: r.exposure_state,
     ...(r.owner_stopped ? { closureReason: "owner-stopped-sharing" as const } : {}), grantExpiresAt: 0, lastAt: r.last_at, waiting: false, features: [] };
   return { ...roomOf(r), ...(r.answer_only===1?{answerOnly:true as const}:{}), ...(r.fleet_id===null?{agentKind:"personal" as const}:{}), exposureName: r.exposure_name, ownerName: r.owner_name ?? "",
-    exposureState: r.exposure_state === "published" ? r.frozen_through >= r.exposure_revision ? "frozen" : r.sharing_paused ? "paused" : "published" : r.exposure_state,
+    exposureState: effectiveExposureState({ state: r.exposure_state, revision: r.exposure_revision, frozen_through: r.frozen_through, sharing_paused: r.sharing_paused }),
     grantExpiresAt: r.grant_expires_at ?? 0, lastAt: r.last_at, waiting: !!r.waiting, features };
 }
 const roomOf = (r: RoomRow): HubRoom => ({ id: r.id, asker: personFromString(r.asker), exposureId: r.exposure_id, ownerAtCreation: personFromString(r.owner_at_creation), grantId: r.grant_id, state: r.state });
@@ -115,25 +116,11 @@ export class HubRoomsService {
     if (!old || old.linkEpoch <= link.linkEpoch) this.links.set(link.fleetId, link);
   }
 
-  /** Settles already queued/in-flight questions when this Fleet reports that consent lapsed. */
-  shareLapsesChanged(fleetId: string): void {
-    this.core.atomic((db, tx) => {
-      const rows = db.prepare("SELECT * FROM hub_messages WHERE fleet_id=? AND stage IN ('queued','delivered','consumed')").all(fleetId) as MessageRow[];
-      for (const msg of rows) if (this.core.shareLapsed(db, msg.exposure_id)) this.cancelLapsed(db, tx, msg);
-    });
-  }
-  private cancelLapsed(db: Database.Database, tx: HubTx, msg: MessageRow): HubReceipt {
-    const now = this.core.now();
-    db.prepare("UPDATE hub_messages SET stage='cancelled',reason_code='share-needs-reshare',stage_at=? WHERE id=?").run(now, msg.id);
-    this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "local-host" }, action: "question.cancelled", result: "held",
-      reasonCode: "share-needs-reshare", messageId: msg.id, roomId: msg.room_id, fleetId: msg.fleet_id ?? undefined, exposureId: msg.exposure_id });
-    return receiptOf({ ...msg, stage: "cancelled", reason_code: "share-needs-reshare", stage_at: now });
-  }
   forget(): void { this.links.clear(); this.polls.clear(); }
   presence(exposureId: string): "idle" | "working" | "paused" | "offline" | "later" {
     const exposure = this.core.atomic(db => readExposure(db, exposureId));
-    if (!exposure || exposure.state !== "published" || exposure.frozen_through >= exposure.revision) return "offline";
-    if (exposure.sharing_paused) return "paused";
+    if (!exposure || !exposureShared(exposure)) return "offline";
+    if (effectiveExposureState(exposure) === "paused") return "paused";
     if(exposure.source_kind==="personal")return this.core.deps.personal?.presence(exposureId)??"offline";
     return exposure.fleet_id&&this.links.get(exposure.fleet_id)?.current() ? "idle" : "offline";
   }
@@ -458,7 +445,6 @@ export class HubRoomsService {
     if(exposure.kind==="personal"){
       const port=this.core.deps.personal;if(!port)throw new HubProtocolError("unavailable");port.enqueue(db,exposure,{direct:id});
     }
-    if (this.core.shareLapsed(db, exposure.id)) return { receipt: this.cancelLapsed(db, tx, readMessage(db, id)!), fleet: null };
     return { receipt: { messageId: id, contentDigest: digest, stage: "queued", sequence: 0, at: now }, fleet: exposure.fleetId };
   }
 
@@ -804,7 +790,6 @@ export class HubRoomsService {
         const frame = this.core.atomic((db, tx): HubServerFrame | null => {
           const msg = readMessage(db, first.id);
           if (!msg || msg.stage !== "queued" || msg.sent_epoch === link.linkEpoch || !link.current()) return null;
-          if (this.core.shareLapsed(db, msg.exposure_id)) { this.cancelLapsed(db, tx, msg); return null; }
           const facts = eligible ? messageFacts(db, msg, now, permit) : { ok: false as const, reason: "revoked" as const };
           if (!facts.ok) {
             const stage = facts.reason === "expired" ? "failed" : "cancelled";

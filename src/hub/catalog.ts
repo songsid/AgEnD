@@ -1,8 +1,9 @@
+import { effectiveExposureState, exposureShared, exposureSharedSql } from "./exposure-state.js";
 import { prepareGroupGrantChange, replacingNested } from "./grant-change-preview.js";
 import { reopenDirectRoom } from "./direct-room-regrant.js";
 import { teamInScope, teamVisibility } from "./teams/store.js";
 import { roomDiscoverySupported, roomDiscoverySnapshot, roomFindable } from "./room-agent-discovery-model.js";
-import { carryLapsePermissions, catalogLapse, consumeLapse, hasLapse, HUB_LAPSE_CARRY } from "./lapse-carry.js";
+import { carryLapsePermissions, consumeLapse, hasLapse, HUB_LAPSE_CARRY } from "./lapse-carry.js";
 import { settleSharingWithdrawal, type SharingSettlement } from "./sharing-withdrawal.js";
 import { keepStoppedList } from "./sharing-retention.js";
 /**
@@ -68,7 +69,7 @@ export { groupGrantName };
 
 export function exposureOf(row: ExposureRow): HubExposure {
   const common={ id: row.id, owner: personFromString(row.owner), displayName: row.display_name, revision: row.revision,
-    state: (row.state === "published" ? row.frozen_through >= row.revision ? "frozen" : row.sharing_paused ? "paused" : "published" : row.state) as HubExposure["state"],
+    state: effectiveExposureState(row),
     ...(row.sharing_epoch ? { sharingEpoch: row.sharing_epoch } : {}) };
   if(row.source_kind==="personal"){
     if(!row.personal_agent_id||row.fleet_id!==null||row.data_view_id!==null||row.allowed_tools!==null||row.policy_digest!==null)throw new HubProtocolError("unavailable");
@@ -99,7 +100,7 @@ export function readDirectAccess(db: Database.Database, id: string): GrantRow | 
   const room = db.prepare(`SELECT e.id AS exposure_id,e.owner,e.revision,r.created_at
     FROM hub_rooms r JOIN hub_exposures e ON e.id=r.exposure_id
     WHERE r.id=? AND r.grant_id IS NULL AND r.state='active'
-      AND r.asker=e.owner AND r.owner_at_creation=e.owner AND e.state='published'`)
+      AND r.asker=e.owner AND r.owner_at_creation=e.owner AND ${exposureSharedSql("e")}`)
     .get(id) as Pick<GrantRow, "exposure_id" | "owner" | "revision"> & { created_at: number } | undefined;
   if (!room) return undefined;
   return {
@@ -179,7 +180,7 @@ export class HubCatalogService {
     const publishing = snapshot.exposures.filter(e => {
       const old = oldRows.find(r => r.id === e.id);
       return e.state === "published" && (!old || e.revision > old.frozen_through)
-        && (!old || old.state !== "published" || old.frozen_through >= old.revision || old.revision !== e.revision);
+        && (!old || !exposureShared(old) || old.revision !== e.revision);
     });
     const groups = this.core.deps.groups, prepared: HubGroupEnrollmentPermit[] = [];
     let fleetPermit: HubGroupPermit | undefined, serializedFleet: string | undefined;
@@ -273,9 +274,9 @@ export class HubCatalogService {
           const before = readExposure(db, e.id);
           // M-4208 (Fable #4903): a frozen revision's grants never answer again (design §3), so a lapse never carries
           // them past a freeze, the owner's or a Hub administrator's.
-          const eligible = HUB_LAPSE_CARRY && !!before && before.fleet_id === link.fleetId && before.owner === owner && before.state === "published"
-            && before.frozen_through < before.revision && e.state === "published" && e.revision === before.revision + 1;
-          if (eligible && (catalogLapse(db, link.fleetId, e.id) === before!.revision || hasLapse(db, e.id, link.fleetId, before!.revision))) {
+          const eligible = HUB_LAPSE_CARRY && !!before && before.fleet_id === link.fleetId && before.owner === owner && exposureShared(before)
+            && e.state === "published" && e.revision === before.revision + 1;
+          if (eligible && hasLapse(db, e.id, link.fleetId, before!.revision)) {
             carryLapsePermissions(db, e.id, before!.revision, e.revision, now);
             consumeLapse(db, e.id, link.fleetId, before!.revision);   // same transaction: a rollback keeps the record
           }
@@ -600,7 +601,7 @@ export class HubCatalogService {
       const row = readExposure(db, id);
       if (!row || (!admin && row.owner !== personKeyString(person))) throw new HubProtocolError("not-found");
       if (row.revision !== revision) throw new HubProtocolError("conflict");
-      db.prepare("UPDATE hub_exposures SET frozen_through=MAX(frozen_through, ?), sharing_paused=0, sharing_epoch=sharing_epoch+1, updated_at=? WHERE id=?").run(row.revision, this.core.now(), id);
+      db.prepare("UPDATE hub_exposures SET frozen_through=MAX(frozen_through, ?), sharing_epoch=sharing_epoch+1, updated_at=? WHERE id=?").run(row.revision, this.core.now(), id);
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person }, action: "exposure.frozen", result: "completed",
         fleetId: row.fleet_id??undefined, exposureId: id, ownerAtEvent: personFromString(row.owner) });
     },proof);

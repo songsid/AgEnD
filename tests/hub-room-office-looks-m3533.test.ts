@@ -1,7 +1,6 @@
 /**
- * M-3533 R2a: a room office draws each shared agent in its owner's look — the identity colour and persona emoji its
- * Fleet's agent catalog already sends (agent-catalog-model.ts row `avatar`), matched by the row's exposure. No look in
- * the catalog (or a Fleet whose catalog names no exposures): the agent stays as R1 drew it.
+ * M-3533 R2a: `withLook` draws a shared agent in its owner's colour and emoji. The agent catalog that carried those looks
+ * is gone (S-345: agent-catalog-v1 is never offered), so no catalog look reaches a room office.
  */
 import { afterEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
@@ -28,19 +27,14 @@ async function world() {
 const catalog = (rows: Array<{ instance: string; id: string; avatar: unknown }>) => ({ revision: "c".repeat(64), enabled: true, requests: true,
   agents: rows.map((x) => ({ instance: x.instance, displayName: x.instance, description: "", avatar: x.avatar, kind: "agent", general: false, shareable: true, exposure: { id: x.id, revision: 1, state: "published" } })) });
 
-it("draws a shared agent in its owner's colour and emoji; one with no look stays as before", async () => {
+it("no catalog look reaches the office: a shared agent draws with no colour or emoji, and a catalog offering looks is refused", async () => {
   const w = await world();
   const view = async () => (await r!.call(w.a, "GET", `/hub/v1/rooms/${w.id}/office/state`)).json.instances;
-  // Before any catalog: no look.
-  expect((await view()).map((i: any) => [i.display_name, i.color ?? null, i.avatar ?? null]).sort()).toEqual([["Notes", null, null], ["Planner", null, null]]);
-  const ack: any = await r!.http.receive(r!.frame("agent.catalog", catalog([{ instance: "notes", id: w.notes, avatar: { emoji: "🦊", color: "#D97757" } }, { instance: "plan", id: w.plan, avatar: null }]), w.link) as never, w.link);
-  expect(ack?.payload?.ok ?? true).toBe(true);
-  const after = await view();
-  expect(after.find((i: any) => i.name === w.notes)).toMatchObject({ color: { person: "#d97757" }, avatar: { kind: "emoji", text: "🦊" } });
-  const planner = after.find((i: any) => i.name === w.plan);
-  expect([planner.color, planner.avatar]).toEqual([undefined, undefined]);
-  // The room's other reads are unchanged.
-  expect(Object.keys(after.find((i: any) => i.name === w.notes)).sort()).toEqual(["avatar", "color", "display_name", "execution_state", "name", "presence", "status"]);
+  const looks = async () => (await view()).map((i: any) => [i.display_name, i.color ?? null, i.avatar ?? null]).sort();
+  expect(await looks()).toEqual([["Notes", null, null], ["Planner", null, null]]);
+  await expect(r!.http.receive(r!.frame("agent.catalog", catalog([{ instance: "notes", id: w.notes, avatar: { emoji: "🦊", color: "#D97757" } }, { instance: "plan", id: w.plan, avatar: null }]), w.link) as never, w.link))
+    .rejects.toMatchObject({ code: "incompatible" });
+  expect(await looks()).toEqual([["Notes", null, null], ["Planner", null, null]]);
 });
 
 it("withLook: only a #rrggbb colour and a non-blank emoji, nothing else", () => {

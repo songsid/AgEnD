@@ -3,10 +3,12 @@ import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
 import { createHubMemberExposureApi } from "../src/hub/member/exposure-api.js";
 import { HUB_EXPOSURE_MIGRATION, HubExposureStore } from "../src/hub/member/exposures.js";
-import { memberAgentCatalog, type MemberCatalogAgent } from "../src/hub/member/agent-catalog.js";
+import type { MemberCatalogAgent } from "../src/hub/member/agent-catalog.js";
 import { HUB_MEMBER_SHARING_MIGRATION, HubMemberSharingJournal, HUB_SHARING_UNDO_MS, type SharingRecord } from "../src/hub/member/sharing-journal.js";
 import { HubMemberSharing } from "../src/hub/member/sharing.js";
 const dbs: Database.Database[] = [];
+// The processor compares only this revision with the Hub's request (stale-list). No member catalog is projected any more (S-345).
+const CATALOG_REVISION = "c".repeat(64);
 afterEach(() => { for (const db of dbs.splice(0)) db.close(); });
 function world() {
   const db = new Database(":memory:"); dbs.push(db);
@@ -26,7 +28,7 @@ function world() {
     agentToken: (agent: string) => agents.find(row => row.instance === agent)?.incarnation ?? null };
   const journal = new HubMemberSharingJournal(journalOptions), notices = new Map<string, SharingRecord>();
   const options = { store, api, journal, current: () => live, enabled: () => enabled, now: () => now, lapsed: (agent: string) => lapsed && agent === "Docs",
-    agents: () => agents, catalog: () => memberAgentCatalog(enabled, agents), snapshot: async () => { snapshots++; },
+    agents: () => agents, catalog: () => ({ revision: CATALOG_REVISION, enabled, requests: true, agents: [] }), snapshot: async () => { snapshots++; },
     notice: async (record: SharingRecord) => {
       if (record.rows.every(row => row.outcome !== null) && failFinal) throw Error("notice disk unavailable");
       if (noticeResult) notices.set(record.noticeKey, structuredClone(record));

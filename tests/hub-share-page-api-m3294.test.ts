@@ -72,7 +72,6 @@ it("refuses an application-shaped directory actor on every owner-only page servi
  const w = await world(), core = new HubCore(w.r.httpDeps, w.r.sql), catalogs = new HubAgentCatalogs(core), previous = new HubPreviousAccess(core, catalogs);
  const owner = w.r.store.read().fleets.find(f => f.id === w.fleetId)!.owner;
  const ctx: HubRequestContext = { requestId: randomUUID(), requirePerson: async () => owner, requireAdmin: async () => { throw Error("not used"); }, current: async () => ({ kind: "directory", person: owner, sessionId: `mcp:${randomUUID()}` }), isCurrent: () => true };
- await expect(catalogs.refresh(ctx, { fleetId: w.fleetId })).rejects.toMatchObject({ code: "denied" });
  await expect(previous.view(ctx, w.exposureId)).rejects.toMatchObject({ code: "denied" });
  await expect(previous.use(ctx, w.exposureId, { revision: 1, digest: "a".repeat(64) })).rejects.toMatchObject({ code: "denied" });
  expect(w.r.sent.filter(x => x.frame.type === "agent.catalog-refresh")).toHaveLength(0); catalogs.close();

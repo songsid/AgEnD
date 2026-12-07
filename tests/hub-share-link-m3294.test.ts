@@ -10,20 +10,19 @@ import { HubProtocolError } from "../src/hub/validation.js";
 const close:(()=>Promise<void>)[]=[];
 afterEach(async()=>{try{for(const f of close.splice(0).reverse())await f();}finally{vi.restoreAllMocks();}});
 const row={instance:"Docs",displayName:"Document helper",description:"Explains documents.",avatar:null,kind:"agent" as const,general:false,shareable:true as const,incarnation:"local-only"};
-async function network(capabilities:string[],optIn=true){
+async function network(capabilities:string[]){
   const ports=hubListenerPorts();close.push(()=>ports.close());
-  const net=await hubRig({memberPort:await ports.next(),serverCapabilities:capabilities,clientAgentCatalog:optIn});close.push(()=>net.close());await net.pair();return net;
+  const net=await hubRig({memberPort:await ports.next(),serverCapabilities:capabilities});close.push(()=>net.close());await net.pair();return net;
 }
-it.each([false,true])("keeps hello lengths unchanged and requires a local catalog adapter (opt-in=%s)",async optIn=>{
-  const net=await network([...HUB_OPTIONAL_CAPABILITIES,HUB_FLEET_UPDATE_CAPABILITY,"agent-catalog-v1"],optIn);
+// S-345: agent-catalog-v1 is never negotiated, even when the Hub lists it: no catalog frame or refresh gets through.
+it("keeps hello lengths unchanged and never negotiates agent-catalog-v1, even when the Hub lists it",async()=>{
+  const net=await network([...HUB_OPTIONAL_CAPABILITIES,HUB_FLEET_UPDATE_CAPABILITY,"agent-catalog-v1"]);
   const spy=vi.spyOn(net.server as any,"receive");const member=net.client(undefined,undefined,[...HUB_OPTIONAL_CAPABILITIES,HUB_FLEET_UPDATE_CAPABILITY]);await member.value.start();
   const hello=spy.mock.calls.find(args=>(args[0] as any).type==="hello")![0] as any;
   expect(hello.payload.capabilities).not.toContain("agent-catalog-v1");expect(hello.payload.capabilities).toHaveLength(15);
-  expect(member.state.link!.features.has("agent-catalog-v1")).toBe(optIn);
-  if(!optIn){
-    await expect(member.state.link!.send({v:1,type:"agent.catalog",requestId:randomUUID(),linkEpoch:member.state.link!.linkEpoch,payload:{revision:"a".repeat(64),enabled:false,requests:false,agents:[]}})).rejects.toMatchObject({code:"incompatible"});
-    await expect(net.server.send(net.store.read().fleets[0]!.id,{v:1,type:"agent.catalog-refresh",requestId:randomUUID(),linkEpoch:member.state.link!.linkEpoch,payload:{}})).rejects.toMatchObject({code:"incompatible"});
-  }
+  expect(member.state.link!.features.has("agent-catalog-v1")).toBe(false);
+  await expect(member.state.link!.send({v:1,type:"agent.catalog",requestId:randomUUID(),linkEpoch:member.state.link!.linkEpoch,payload:{revision:"a".repeat(64),enabled:false,requests:false,agents:[]}})).rejects.toMatchObject({code:"incompatible"});
+  await expect(net.server.send(net.store.read().fleets[0]!.id,{v:1,type:"agent.catalog-refresh",requestId:randomUUID(),linkEpoch:member.state.link!.linkEpoch,payload:{}})).rejects.toMatchObject({code:"incompatible"});
 });
 it("a strict old Hub receives no catalog frame and retries by dropping only fleet-update-v1",async()=>{
   const net=await network([...HUB_OPTIONAL_CAPABILITIES]);const server=net.server as any,receive=server.receive.bind(server),hellos:string[][]=[];

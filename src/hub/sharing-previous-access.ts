@@ -1,4 +1,5 @@
 /** Explicit owner choice after a NEW share. Never called by refresh, publication, request polling or Undo. */
+import { effectiveExposureState, exposureShared } from "./exposure-state.js";
 import { reopenDirectRoom } from "./direct-room-regrant.js";
 import { z } from "zod";
 import { HubAgentCatalogs } from "./agent-catalog.js";
@@ -28,7 +29,7 @@ export class HubPreviousAccess {
       if (!kept || kept.owner !== owner || kept.fleet_id !== fleet.id || kept.generation !== fleet.generation || this.core.now() >= kept.expires_at) return { exposure, previous: null };
       if (sha256(canonicalArguments([kept.image, kept.grants])) !== kept.digest) throw new HubProtocolError("unavailable");
       const before = JSON.parse(kept.image) as StoppedImage["exposure"];
-      if (before.id !== id || before.owner !== owner || before.revision !== kept.revision || before.frozen_through >= before.revision) return { exposure, previous: null };
+      if (before.id !== id || before.owner !== owner || before.revision !== kept.revision || !exposureShared(before)) return { exposure, previous: null };
       const grants = (JSON.parse(kept.grants) as RetainedGrant[]).filter(g => g.state === "active" && g.owner === owner && g.exposure_id === id && g.exposure_revision === kept.revision && g.expires_at > this.core.now());
       return { exposure, previous: grants.length ? { kept, grants } : null };
     });
@@ -78,7 +79,7 @@ export class HubPreviousAccess {
       if (this.core.deps.groups !== groups) throw new HubProtocolError("unavailable");
       const { exposure, previous } = this.read(id, owner);
       if (!previous || exposure.revision <= previous.kept.revision || exposure.revision !== input.revision || previous.kept.digest !== input.digest) throw new HubProtocolError("conflict");
-      if (exposure.state !== "published" || exposure.frozen_through >= exposure.revision || exposure.sharing_paused) throw new HubProtocolError("denied");
+      if (effectiveExposureState(exposure) !== "published") throw new HubProtocolError("denied");
       let count = 0, groupsSkipped = 0;
       for (const grant of previous.grants) {
         if (mode.groups === "skip" && grant.subject_kind === "group") { groupsSkipped++; continue; }

@@ -263,7 +263,8 @@ describe("M-3015 resumable sharing", () => {
     } finally { release(); }
     expect((await pending).status).not.toBe(200);
     const row = w.r.db.prepare("SELECT sharing_paused FROM hub_exposures WHERE id=?").get(w.e.id) as any;
-    expect(row.sharing_paused).toBe(mode === "stop" ? 0 : 1);
+    // S-345 F1: Stop sharing keeps the owner's Pause (a republish comes back paused); the held Resume never lands.
+    expect(row.sharing_paused).toBe(1);
     expect(w.r.audits.filter(e => e.action === "exposure.resumed")).toHaveLength(0);
   });
 
