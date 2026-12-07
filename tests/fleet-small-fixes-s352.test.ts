@@ -100,7 +100,7 @@ describe("F12: shutdown clears every notice batch and both update timers", () =>
 
 describe("F13: secret and binding jobs, and the reconciled-result memo, are bounded", () => {
   it("drops a finished job after its TTL, with its session and settlement, and keeps running ones", () => {
-    const fm = Object.create(FleetManager.prototype) as FleetManager & Record<string, any>;
+    const fm: Record<string, any> = Object.create(FleetManager.prototype);   // a stub: private fields set by name
     const now = 10 * 60 * 60_000, hour = 60 * 60_000;
     const maps = ["providerSecret", "connectionSecret", "connectionBinding"] as const;
     for (const m of maps) {
@@ -121,7 +121,7 @@ describe("F13: secret and binding jobs, and the reconciled-result memo, are boun
   });
 
   it("caps reconciledRemoteResults, oldest first", () => {
-    const fm = Object.create(FleetManager.prototype) as FleetManager & Record<string, any>;
+    const fm: Record<string, any> = Object.create(FleetManager.prototype);
     fm["reconciledRemoteResults"] = new Set<string>();
     const cap = (FleetManager as unknown as { RECONCILED_REMOTE_RESULTS_CAP: number }).RECONCILED_REMOTE_RESULTS_CAP;
     for (let i = 0; i < cap + 10; i++) fm["rememberReconciledRemoteResult"](`k${i}`);
