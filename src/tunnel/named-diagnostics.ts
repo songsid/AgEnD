@@ -47,3 +47,54 @@ export function classifyNamedTunnelOutput(output: string, token: string): NamedT
   if (/\b(?:failed to (?:dial|connect|resolve)|unable to (?:dial|connect|resolve)|no such host|network is unreachable|i\/o timeout|connection timed out|connect timeout|context deadline exceeded|EAI_AGAIN|ENOTFOUND|ETIMEDOUT|ECONNREFUSED|ECONNRESET|ENETUNREACH|EHOSTUNREACH)\b/i.test(clean)) return "named-connection-failed";
   return undefined;
 }
+
+/**
+ * M-4214: what Cloudflare told this connector to do with its hostnames. A remotely managed connector (our `--config
+ * /dev/null` + token) logs every configuration it is given, ingress rules included (cloudflared 2026.9.3
+ * orchestration/orchestrator.go: `Info().Int32("version").Str("config").Msg("Updated to new configuration")`). Its
+ * console logger (zerolog ConsoleWriter) prints that string field Go-quoted (strconv.Quote), on one line of its own:
+ *
+ *   2026-12-07T04:00:00Z INF Updated to new configuration config="{\"ingress\":[…]}" version=3
+ *
+ * Only a whole line of exactly that shape counts (a quoted field of another line can't start one: ConsoleWriter escapes
+ * its newlines), and the newest one wins: undefined when there is no such line, null when the newest one can't be read
+ * (Fable #4907: an unreadable newer config must replace an older one's proof, never leave it standing).
+ */
+export interface NamedIngressRule { readonly hostname: string; readonly path: string; readonly service: string }
+const CONFIG_LINE = /^\S+ INF Updated to new configuration config=("(?:[^"\\\n]|\\.)*") version=\d+\r?$/gm;
+export function latestNamedIngress(output: string): readonly NamedIngressRule[] | null | undefined {
+  let quoted: string | undefined;
+  for (const m of output.matchAll(CONFIG_LINE)) quoted = m[1];
+  if (quoted === undefined) return undefined;
+  try {
+    const config = JSON.parse(JSON.parse(quoted) as string) as { ingress?: unknown };
+    if (!Array.isArray(config?.ingress) || config.ingress.length > 256) return null;
+    const text = (v: unknown) => (typeof v === "string" ? v : "");
+    return config.ingress.map((r: unknown) => {
+      const rule = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
+      return { hostname: text(rule.hostname), path: text(rule.path), service: text(rule.service) };
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * M-4214: the rule cloudflared would use for `hostname` (its first match, as cloudflared picks it) is exactly that
+ * hostname, with no path, sending everything to this machine's origin on `port` over plain http. A catch-all or a
+ * wildcard reached first, a path rule, another port or any other service is not proof (false).
+ */
+export function ingressRoutesTo(rules: readonly NamedIngressRule[], hostname: string, port: string): boolean {
+  const host = hostname.toLowerCase();
+  const matches = (rule: NamedIngressRule): boolean => {
+    const h = rule.hostname.toLowerCase();
+    return !h || h === "*" || h === host || (h.startsWith("*.") && host.endsWith(h.slice(1)));
+  };
+  const first = rules.find(matches);
+  if (!first || first.hostname.toLowerCase() !== host || first.path) return false;
+  let service: URL;
+  try { service = new URL(first.service); } catch { return false; }
+  return service.protocol === "http:" && (service.hostname === "127.0.0.1" || service.hostname === "localhost")
+    && (service.port || "80") === port && (service.pathname === "/" || service.pathname === "")
+    && !service.search && !service.hash && !service.username && !service.password;
+}

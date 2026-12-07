@@ -103,6 +103,12 @@ export interface TunnelHandle {
   readonly baseUrl: string;
   /** Where the page actually is, trailing slash intact. */
   readonly pageUrl: string;
+  /**
+   * M-4214: how readiness was proven. `page`: this machine fetched the page through the public address. `tunnel-config`:
+   * this machine's network never got an answer from the address, and the named connector's own configuration from
+   * Cloudflare routes the hostname to this origin instead (CloudflaredOptions.tunnelConfigFallback). Absent: `page`.
+   */
+  readonly checkedVia?: "page" | "tunnel-config";
   readonly pid: number | null;
   /** The strong fingerprint recorded at spawn, for proving death later. */
   readonly identity: string | null;

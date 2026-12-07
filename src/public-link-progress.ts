@@ -38,6 +38,11 @@ export interface PublicLinkProgress {
   readonly failed?: { readonly step: PublicLinkStep; readonly reason: PublicLinkFailure };
   /** The admin's own permanent hostname (named tunnel), not a temporary link: the title says so (never the hostname). */
   readonly named?: true;
+  /**
+   * M-4214: ⑤ passed without this machine opening the address (its network never answered): the tunnel's own
+   * configuration from Cloudflare routes the hostname here. A note under the steps says so.
+   */
+  readonly checkedVia?: "tunnel-config";
 }
 
 /** The install's and the tunnel's error kinds, folded into the reasons a user is shown. */
@@ -98,6 +103,10 @@ export class PublicLinkProgressTracker {
     }
     this.set({ ...this.state, download });
   }
+  /** M-4214: the address was proven by the tunnel's configuration, not by opening it from this machine. */
+  checkedThroughTunnel(): void {
+    if (!this.state.failed) this.set({ ...this.state, checkedVia: "tunnel-config" });
+  }
   /** Every running step ends now. */
   complete(): void {
     const at = this.now();
@@ -129,6 +138,7 @@ export function renderPublicLinkProgress(p: PublicLinkProgress, now: number, out
     else if (begun.endedAt !== undefined) lines.push(`✅ ${label} · ${t("dashboard.progress.seconds", took)}`);
     else lines.push(`⏳ ${label} · ${t("dashboard.progress.seconds", took)}`);
   }
+  if (p.checkedVia === "tunnel-config" && !p.failed) lines.push("", t("dashboard.progress.checked_via_tunnel"));
   if (outcome) lines.push("", outcome);
   return lines.join("\n");
 }
