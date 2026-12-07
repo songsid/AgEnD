@@ -77,7 +77,7 @@ describe("the status record: plain reasons, kept for Settings", () => {
     expect(connectorsOnlyStatus("muse", "partly", { stillLoads: ["b", "a"] }).reason).toBe("Partly: a, b still load.");
     expect(connectorsOnlyStatus("codex", "not-verified").reason).toBe("Not verified: AgEnD could not read this AI tool's server list at this launch.");
     expect(connectorsOnlyStatus("claude-code", "not-applied", { detail: "x." }).reason).toBe("Not applied: x.");
-    expect(connectorsOnlyStatus("grok", "unsupported").reason).toBe("This AI tool still loads its own MCP servers too.");
+    expect(connectorsOnlyStatus("grok", "unsupported").reason).toBe("Not applied: this AI tool loads its own MCP servers too.");
   });
   it("parses the CLIs' list output (a warning before it included); anything else is unreadable", () => {
     expect(codexListedServers('WARNING: x\n[{"name":"agend","enabled":true},{"name":"p","enabled":false}]')).toEqual({ enabled: ["agend"], disabled: ["p"] });
@@ -119,7 +119,8 @@ describe("Codex: Codex's own list, every other server switched off, and checked 
   });
   it("a server a layer keeps on is named (partly); an unreadable list is not verified", async () => {
     const forced = fakeCli("codex", [{ name: "agend-alpha" }, { name: "wiki" }, { name: "managed" }], { forced: ["managed"] });
-    expect(await codex(forced).checkOnlyAgendConnectors(config(), root)).toMatchObject({ state: "partly", still_loads: ["managed"], left_out: ["wiki"] });
+    expect(await codex(forced).checkOnlyAgendConnectors(config(), root)).toMatchObject({ state: "partly", still_loads: ["managed"], left_out: ["wiki"],
+      reason: "Partly: managed still loads (added by a Codex layer AgEnD cannot switch off). Left out at this launch: wiki." });
     const failing = fakeCli("codex", [], { fail: true });
     const backend = codex(failing);
     expect(await backend.checkOnlyAgendConnectors(config(), root)).toMatchObject({ state: "not-verified" });
@@ -190,7 +191,8 @@ describe("Claude Code: --strict-mcp-config, except under a managed-mcp.json", ()
   it("under a managed-mcp.json it is not applied (Claude Code would not start), and says why", async () => {
     writeFileSync(join(root, "managed-mcp.json"), "{}");
     const b = claude(join(root, "managed-mcp.json"));
-    expect(await b.checkOnlyAgendConnectors(cfg(), root)).toMatchObject({ state: "not-applied" });
+    expect(await b.checkOnlyAgendConnectors(cfg(), root)).toMatchObject({ state: "not-applied",
+      reason: "Not applied: this computer has a managed MCP setup (managed-mcp.json), and under it Claude Code can't start with only AgEnD's servers." });
     expect(b.buildCommand(cfg())).not.toContain("--strict-mcp-config");
     expect(claudeManagedMcpPath("linux")).toBe("/etc/claude-code/managed-mcp.json");
     expect(claudeManagedMcpPath("darwin")).toBe("/Library/Application Support/ClaudeCode/managed-mcp.json");
@@ -223,7 +225,7 @@ describe("Kiro: the agent file leaves mcp.json out; a launch on the shared file 
     b.connectorsOnlyMode = "legacy";
     expect(await b.checkOnlyAgendConnectors(cfg, join(root, "work"))).toMatchObject({ state: "not-applied" });
     b.connectorsOnlyMode = "shared";
-    expect((await b.checkOnlyAgendConnectors(cfg, join(root, "work"))).reason).toMatch(/^Not applied: this resumed conversation still comes back as its saved agent/);
+    expect((await b.checkOnlyAgendConnectors(cfg, join(root, "work"))).reason).toMatch(/^Not applied: this resumed conversation keeps its saved Kiro agent, which uses the shared MCP file\. It applies when the conversation runs as this agent\.$/);
     // An agent file written without the switch is never reported active.
     b.connectorsOnlyMode = "agent";
     writeKiroAgent(b.agentSpec(config({ workingDirectory: join(root, "work"), onlyAgendConnectors: false })), undefined);
@@ -255,7 +257,7 @@ describe("the daemon: checked at each launch, recorded for Settings, never a fai
   it("a backend without the check is unsupported; a check that throws is not verified", async () => {
     const plain = await daemon({});
     await plain.d.checkOnlyAgendConnectors(config(), root);
-    expect(readConnectorsOnlyStatus(plain.dir)).toMatchObject({ state: "unsupported", reason: "This AI tool still loads its own MCP servers too." });
+    expect(readConnectorsOnlyStatus(plain.dir)).toMatchObject({ state: "unsupported", reason: "Not applied: this AI tool loads its own MCP servers too." });
     const throwing = await daemon({ checkOnlyAgendConnectors: async () => { throw new Error("x"); } });
     await throwing.d.checkOnlyAgendConnectors(config(), root);
     expect(readConnectorsOnlyStatus(throwing.dir)).toMatchObject({ state: "not-verified" });

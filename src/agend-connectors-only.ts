@@ -44,7 +44,7 @@ export function connectorsOnlyStatus(backend: string, state: ConnectorsOnlyState
   else if (state === "partly") parts.push(`Partly: ${names(stillLoads)} still ${stillLoads.length === 1 ? "loads" : "load"}${opts.detail ? ` (${opts.detail})` : ""}.`);
   else if (state === "not-verified") parts.push(`Not verified: ${opts.detail ?? "AgEnD could not read this AI tool's server list at this launch."}`);
   else if (state === "not-applied") parts.push(`Not applied: ${opts.detail ?? "this launch cannot use it."}`);
-  else parts.push("This AI tool still loads its own MCP servers too.");
+  else parts.push("Not applied: this AI tool loads its own MCP servers too.");
   if (leftOut.length && state !== "unsupported" && state !== "not-applied") parts.push(`Left out at this launch: ${names(leftOut)}.`);
   return { state, backend, still_loads: stillLoads, left_out: leftOut, reason: parts.join(" "), checked_at: now.toISOString() };
 }

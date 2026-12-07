@@ -2309,7 +2309,7 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     this.connectorsOnlyApplied = false;
     const managed = this.managedMcpPath;
     if (managed && existsSync(managed)) {
-      return connectorsOnlyStatus("claude-code", "not-applied", { detail: "this computer has a managed MCP setup (managed-mcp.json), and Claude Code does not start with only AgEnD's servers under it." });
+      return connectorsOnlyStatus("claude-code", "not-applied", { detail: "this computer has a managed MCP setup (managed-mcp.json), and under it Claude Code can't start with only AgEnD's servers." });
     }
     this.connectorsOnlyApplied = true;
     return connectorsOnlyStatus("claude-code", "active", { leftOut: claudeOwnMcpServerNames(claudeJsonPath(claudeProfileConfigDir(config.backendOptions)), cwd) });

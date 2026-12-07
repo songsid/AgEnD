@@ -2072,7 +2072,7 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
     const still = second.enabled.filter(name => !ours.has(name));
     this.connectorsOnlyOff = others;
     return still.length
-      ? connectorsOnlyStatus("codex", "partly", { stillLoads: still, leftOut: others.filter(name => !still.includes(name)), detail: "a Codex layer AgEnD cannot switch off adds them" })
+      ? connectorsOnlyStatus("codex", "partly", { stillLoads: still, leftOut: others.filter(name => !still.includes(name)), detail: "added by a Codex layer AgEnD cannot switch off" })
       : connectorsOnlyStatus("codex", "active", { leftOut: others });
   }
   consumeQuietLaunchNotes(): string[] { const notes = this.quietLaunchNotes; this.quietLaunchNotes = []; return notes; }

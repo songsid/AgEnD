@@ -1941,7 +1941,7 @@ export class KiroBackend implements CliBackend {
     if (this.connectorsOnlyMode !== "agent") {
       return connectorsOnlyStatus("kiro-cli", "not-applied", { detail: this.connectorsOnlyMode === "legacy"
         ? "this kiro-cli launch uses the shared MCP file, so its own servers load too."
-        : "this resumed conversation still comes back as its saved agent, which uses the shared MCP file. It applies once the conversation runs as this agent." });
+        : "this resumed conversation keeps its saved Kiro agent, which uses the shared MCP file. It applies when the conversation runs as this agent." });
     }
     const spec = this.agentSpec(config), agent = readKiroAgentServers(spec), ours = new Set(Object.keys(expectedKiroServers(spec)));
     if (!agent || agent.includeMcpJson !== false) return connectorsOnlyStatus("kiro-cli", "not-verified", { detail: "AgEnD could not read back this agent's Kiro agent file at this launch." });
