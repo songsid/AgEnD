@@ -80,8 +80,8 @@ in the room) is the only way in: "Room content is not visible here."
 ## Inviting agents (owner consent)
 
 Adding someone else's agent sends an **Invitation**: the agent joins only
-after its owner agrees. The owner sees it in the "Invitations · 2" row and
-on their "My agents" page: "Example manager invited your agent
+after its owner agrees. The owner sees it on the **Invitations** page in the
+sidebar (its row shows how many are waiting): "Example manager invited your agent
 “project-helper” to the room “Weekly lead meeting”" and "The 3 people in
 the room can @ it there; everyone in the room sees its answers." — with
 **Agree** and **Decline**. Agreeing shows a join line in the room and adds

@@ -65,7 +65,7 @@ Fleet 管理員在此新增 Agent、調整設定或控制執行狀態。Runtime 
 
 ## AI 帳號與金鑰
 
-Claude 訂閱登入失效時，即使仍有閒置或暫停的 Agent 使用該帳號，也可以重新登入。登入後，使用該帳號的 Agent 會重新啟動，暫停的 Agent 也會喚醒。在「幫我取得 Token」中按「開啟登入頁面」，將 Claude 傳回的代碼貼到「授權碼」，再按「送出授權碼」。產生的 Token 會加密儲存。只有自行取得 setup-token 時才使用另一個 setup-token 欄位。
+Claude 訂閱登入失效時，即使仍有閒置或暫停的 Agent 使用該帳號，也可以重新登入。登入後，使用該帳號的 Agent 會重新啟動，暫停的 Agent 也會喚醒。在「幫我取得權杖」中按「開啟登入頁面」，將 Claude 傳回的代碼貼到「授權碼」，再按「送出授權碼」。產生的 Token 會加密儲存。只有自行取得 setup-token 時才使用另一個 setup-token 欄位。
 
 Fleet 管理員在此依電腦查看帳號：先列 AgEnD 主機，再列配對電腦。Agent 沒有指定帳號設定檔時，跟隨該後端的 Fleet 預設；初始為預設連接。是否已連接取決於 CLI 的實際狀態。
 
@@ -142,7 +142,7 @@ Fleet 管理員在此管理聊天連線、Web 同步與 ClassicBot 房間。只�
 
 Hub 是實驗性功能，預設關閉。可將 Fleet 連接至現有 Hub，也可在 AgEnD 電腦上架設 Hub。Fleet 管理員與 Hub 管理員是不同角色。
 
-- **允許這個 Fleet 連接 Hub**原本關閉。輸入 Hub 位址並以組織帳號登入，或開啟手動配對選項；成功連接後會啟用成員功能。信任自簽憑證是獨立的測試選項，在穩定版預設關閉。已連接的 Fleet 可依狀態開啟 Hub、暫停、恢復、重新連接或中斷連線。
+- **允許這個 Fleet 使用 Hub**原本關閉。輸入 Hub 位址並以組織帳號登入，或開啟手動配對選項；成功連接後會啟用成員功能。信任自簽憑證是獨立的測試選項，在穩定版預設關閉。已連接的 Fleet 可依狀態開啟 Hub、暫停、恢復、重新連接或中斷連線。
 - **允許我從 Hub 頁面分享 Agent**在加入後預設開啟。成員仍須選擇分享哪些 Agent、誰可以提問。允許 Hub 要求更新 Fleet 預設關閉。[分享 Agent](https://github.com/songsid/AgEnD/blob/354f05d8630ddd137c7fa9b4975a69843cb80da5/docs/hub-sharing.zh-TW.md)
 - **設定 Hub**從主機設定網頁位址、Fleet 連接位址、目錄登入與第一位管理員。已架設 Hub 時，頁面會依情況提供目錄設定、啟停、位址、瀏覽器憑證、HTML 預覽與紀錄保留。變更目錄與位址須在主機上操作。HTML 預覽需要獨立連接埠。設定精靈預填保留問答內容 30 天、事件 90 天；既有安裝未儲存政策時，內建回退值為 7 天與 30 天。「群組權限」會開啟獨立的 Hub 管理頁面。精靈預設產生憑證。兩個監聽位址起初都是本機迴路，連接埠分別為 19443 與 19444。目錄初始選項為 AD，使用主機的信任存放區，連線逾時為 5000 毫秒。 [加入 Hub](https://github.com/songsid/AgEnD/blob/4cdf2e19cff016465f759ea17d35b9a1c637d4ed/docs/hub-join.zh-TW.md) · [Hub 房間](https://github.com/songsid/AgEnD/blob/8919e6382668d855fa52468e90ea3cc485689e5e/docs/hub-rooms.zh-TW.md)
 
