@@ -283,7 +283,7 @@ export class TestRoom {
   reportState(caller: RoomCaller, sid: unknown, data: unknown): { ok: true; kept: string[] } | null {
     const s = this.mine(caller, sid), meta = s && this.metaOf(s);
     if (!s || !meta) return null;
-    s.state = checkedState(meta.manifest, data, true, meta.stateBytes, meta.features?.arrayParams === true);
+    s.state = checkedState(meta.manifest, data, true, meta.stateBytes, meta.features);
     if (meta.manifest.state.some(f => f.persist)) this.deps.store.writeSaved(s.person, s.scene, s.state);
     return { ok: true, kept: Object.keys(s.state) };
   }
@@ -298,7 +298,7 @@ export class TestRoom {
       reply = { kind: "action", ok: value.ok };
     } else if (value.kind === "state" && value.data && typeof value.data === "object" && !Array.isArray(value.data) &&
       meta.features?.liveActionState === true) {
-      reply = { kind: "state", data: checkedState(meta.manifest, value.data, true, meta.stateBytes, meta.features?.arrayParams === true) };
+      reply = { kind: "state", data: checkedState(meta.manifest, value.data, true, meta.stateBytes, meta.features) };
     } else return false;
     return this.replies.receive(session.id, request, reply, agent => this.deps.agentAllowed(agent) && session.members.has(agent));
   }
@@ -512,8 +512,9 @@ export class TestRoom {
       if (r) return failure(r);
       const { meta, session } = leased!;
       const reply = (data: Record<string, unknown>) => {
-        const text = stateEnvelopeText(meta.sha256, data);
         const currentMeta = this.metaOf(session);
+        const checked = checkedState(meta.manifest, data, leased!.scene.owner === ctx.person, currentMeta?.stateBytes, currentMeta?.features);
+        const text = stateEnvelopeText(meta.sha256, checked);
         const saved = session.privateSave && currentMeta?.features?.agentSave === true && currentMeta.saveBytes
           ? this.deps.store.readSave(session.person, session.scene)
           : null;
@@ -521,7 +522,7 @@ export class TestRoom {
         return {
           preamble: SCENE_PREAMBLE,
           scene: { name: meta.name, sha256: meta.sha256 },
-          actions: meta.manifest.actions.filter(action => actionAvailable(action, meta.features)).map(publicAction),
+          actions: meta.manifest.actions.filter(action => actionAvailable(action, currentMeta?.features)).map(publicAction),
           state: text,
           ...(saved ? { save: stateEnvelopeText(meta.sha256, saved) } : {}),
           activity: this.remaining(this.host.activityOf(agent, session.id)),
@@ -539,7 +540,7 @@ export class TestRoom {
           return reply(value.data);
         });
       }
-      return reply(checkedState(meta.manifest, session.state, leased!.scene.owner === ctx.person, meta.stateBytes, meta.features?.arrayParams === true));
+      return reply(session.state);
     }
     if (tool === "scene_act") {
       if (Object.keys(args ?? {}).some(k => k !== "action" && k !== "args")) return { error: "invalid", message: "scene_act takes { action, args? } only." };
@@ -560,13 +561,21 @@ export class TestRoom {
         if (!leased.session.members.has(agent)) return declined();
         const r = this.host.prepareAct(ctx, leased.scene, args?.action, args?.args);
         if (!r.ok) return failure(r);
-        const pending = this.replies.open(leased.session.id, agent, "action", () => current("actionReceipt"));
-        if (!pending) return { error: "scene_busy", message: "A scene action is already outstanding." };
+        const reject = (error: string, message: string) => {
+          this.host.auditPreparedRefusal(ctx, leased.scene, r, error);
+          return { error, message };
+        };
+        const canAcknowledge = () => current("actionReceipt") && actionAvailable(r.action, this.metaOf(leased.session)?.features);
+        const pending = this.replies.open(leased.session.id, agent, "action", canAcknowledge);
+        if (!pending) return reject("scene_busy", "A scene action is already outstanding.");
         this.push(leased.session.id, { type: "action.request", agent, request: pending.request, action: r.action.id, args: r.args });
         return pending.result.then(value => {
-          if (!current("actionReceipt")) return declined();
-          if (value?.kind !== "action") return { error: "scene_timeout", message: "The scene did not acknowledge the action in time." };
-          if (!value.ok) return { error: "scene_refused", message: "The scene refused this action." };
+          if (!canAcknowledge()) {
+            const { error, message } = declined();
+            return reject(error, message);
+          }
+          if (value?.kind !== "action") return reject("scene_timeout", "The scene did not acknowledge the action in time.");
+          if (!value.ok) return reject("scene_refused", "The scene refused this action.");
           return completed(this.host.commitAct(ctx, leased.scene, r), true);
         });
       }

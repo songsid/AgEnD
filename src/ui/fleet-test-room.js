@@ -41,6 +41,7 @@ register("testroom", {
     assetBytes: "Return picture bytes under the bytes field",
     actionMessage: "Deliver actions as scene.action",
     arrayParams: "Allow array action parameters and state fields",
+    expandedEnums: "Allow expanded lists of values in scene actions and state",
     durationParam: "Allow action durations from parameters",
     sceneEvents: "Accept declared scene events",
     stateLimit: "Scene state limit (bytes)",
@@ -93,6 +94,7 @@ register("testroom", {
     assetBytes: "以 bytes 欄位回傳圖片",
     actionMessage: "以 scene.action 傳遞場景行動",
     arrayParams: "允許陣列動作參數與狀態欄位",
+    expandedEnums: "允許場景動作與狀態使用較長的選項清單",
     durationParam: "允許由參數指定動作時長",
     sceneEvents: "接受已宣告的場景事件",
     stateLimit: "場景狀態上限（位元組）",
@@ -786,7 +788,7 @@ function SceneRow({ sc, on, pick }) {
 // List a switch here once its behavior is implemented.
 const sceneFeatureControls = [
   "startupContext", "startupSave", "memberUpdates", "visibilityUpdates", "talkOpenId", "assetBytes", "actionMessage",
-  "actionReceipt", "liveActionState", "actionCancel", "arrayParams", "durationParam", "sceneEvents",
+  "actionReceipt", "liveActionState", "actionCancel", "arrayParams", "expandedEnums", "durationParam", "sceneEvents",
 ];
 
 function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, onFeature, onSaveLimit, onStateLimit, onDelete }) {

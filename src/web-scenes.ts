@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } fr
 import { join } from "node:path";
 import { atomicWriteFileSync } from "./atomic-write.js";
 import { enabledSceneFeatures, MAX_SCENE_SAVE_BYTES, MAX_SCENE_STATE_BYTES, parseSceneFeaturePatch, type SceneFeatures } from "./ui/test-room-features.js";
-import { checkedState, manifestJson, parseSceneManifest, type SceneManifest } from "./scene-actions.js";
+import { checkedState, manifestJson, manifestUsesExpandedEnums, parseSceneManifest, type SceneManifest } from "./scene-actions.js";
 
 export const SCENE_LIMITS = {
   /** Scenes a person keeps. */
@@ -128,6 +128,9 @@ export function createSceneStore(dataDir: string, now: () => number = () => Date
       if (!ID.test(id)) return { ok: false, status: 400, error: "scene_id" };
       const had = list.find(m => m.id === id);
       if (replacing && !had) return { ok: false, status: 404, error: "scene_unknown" };
+      if (had?.features?.expandedEnums !== true && manifestUsesExpandedEnums(parsed.manifest)) {
+        return { ok: false, status: 400, error: "scene_manifest", detail: "Enable expanded enums in this scene's settings before uploading this manifest." };
+      }
       if (!had && list.length >= SCENE_LIMITS.scenes) return { ok: false, status: 409, error: "scene_too_many" };
       const others = list.filter(m => m.id !== id).reduce((n, m) => n + m.bytes, 0);
       if (others + bytes > SCENE_LIMITS.personBytes) return { ok: false, status: 413, error: "scene_quota" };
@@ -245,6 +248,6 @@ export type SceneStore = ReturnType<typeof createSceneStore>;
 function persisted(meta: SceneMeta, raw: unknown): Record<string, unknown> {
   const keep = new Set(meta.manifest.state.filter(f => f.persist === true).map(f => f.key));
   if (!keep.size) return {};
-  const all = checkedState(meta.manifest, raw, true, meta.stateBytes, meta.features?.arrayParams === true);
+  const all = checkedState(meta.manifest, raw, true, meta.stateBytes, meta.features);
   return Object.fromEntries(Object.entries(all).filter(([k]) => keep.has(k)));
 }

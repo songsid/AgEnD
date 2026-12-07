@@ -13,6 +13,18 @@ describe("scene replies", () => {
     expect(replies.receive("session-a", action.request, { kind: "action", ok: true }, () => true)).toBe(false);
   });
 
+  it("admits exactly eight requests per session and releases slots when replies complete", async () => {
+    const replies = new SceneReplies();
+    const pending = Array.from({ length: 8 }, (_, i) => replies.open("session-a", `agent-${i}`, "action"));
+    expect(pending.every(Boolean)).toBe(true);
+    expect(replies.open("session-a", "extra", "state")).toBeNull();
+    expect(replies.open("session-b", "extra", "state")).not.toBeNull();
+    expect(replies.receive("session-a", pending[0]!.request, { kind: "action", ok: true }, () => true)).toBe(true);
+    expect(await pending[0]!.result).toEqual({ kind: "action", ok: true });
+    expect(replies.open("session-a", "extra", "state")).not.toBeNull();
+    replies.cancel(() => true);
+  });
+
   it("expires and cancels outstanding work and bounds concurrency", async () => {
     vi.useFakeTimers();
     try {
