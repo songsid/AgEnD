@@ -332,6 +332,30 @@ describe("3. unread", () => {
     expect(text(row)).toContain("Waiting for your confirmation");
   });
 
+  it("M-4220: an older server's `finished` (a tab kept across Go back) is left out, so the strip, the dots and the count agree", async () => {
+    unread = { enabled: true, total: 3, cards: {
+      "M-4": { n: 1, reasons: ["finished"], entries: [], at: ago(MIN), by: "qa" },                       // finished only: gone
+      "M-1": { n: 3, reasons: ["answer", "mention", "finished"], entries: [12, 13], at: ago(MIN), by: "alpha" },   // mixed: the rest stays
+      "M-77": { n: 1, reasons: ["review"], entries: [], at: ago(MIN), by: "alpha" },
+    } };
+    await open({ agend_tasks_project: "1" }, { card: false });
+    await unreadStore.refreshTaskUnread();
+    await settle(8);
+    const kept = app.appStore.get().taskUnread;
+    expect(kept.total).toBe(2);
+    expect(Object.keys(kept.cards).sort()).toEqual(["M-1", "M-77"]);
+    expect(kept.cards["M-1"]).toMatchObject({ n: 2, reasons: ["answer", "mention"], entries: [12, 13] });
+    expect(text(q(".tb-unread-strip"))).toContain("2 task cards with new replies");
+    expect(qa(".tb-unread-strip [data-unread='M-4']")).toHaveLength(0);
+    expect(text(q(".tb-unread-strip [data-unread='M-1']"))).toContain("alpha answered you");
+    expect(text(q(`[data-tile="M-1"] .tb-unread`))).toBe("2");
+    expect(text(doc().body)).not.toContain("taskunread.");
+    // The next answer from this release carries none: nothing to leave out.
+    unread = { enabled: true, total: 1, cards: MINE };
+    await unreadStore.refreshTaskUnread();
+    expect(app.appStore.get().taskUnread).toMatchObject({ total: 1, cards: MINE });
+  });
+
   it("the store takes the server's answer, and a failed read leaves what it had", async () => {
     unread = { enabled: true, total: 1, cards: MINE };
     await unreadStore.refreshTaskUnread();
