@@ -103,6 +103,31 @@ export function createHubGroupResources(options: {
     if (readHubOperationalPolicy(policy).revision !== policyRevision) throw new HubGroupPolicyError("conflict");
     if (state === "active") assert(ctx);
   };
+  /**
+   * M-4227: true only when the audit proves this group record's latest lifecycle event is a suspension made in a request
+   * that switched group permissions off (a policy saved with state "suspended") or that was refused only because they
+   * were off (decision reason "suspended"). Before M-4227 both suspended per-person records; now neither does.
+   */
+  const switchedOffOnly = (v: HubGroupResourceView): boolean => {
+    if (v.source !== "group" || v.state !== "suspended") return false;
+    const prefix = `{"resource":${JSON.stringify(v.resource)},`;
+    const last = db.prepare(`SELECT a.sequence, a.action, a.request_id FROM hub_group_resource_events e JOIN hub_audit a ON a.id=e.id
+      WHERE substr(e.body,1,?)=? ORDER BY a.sequence DESC LIMIT 1`).get(prefix.length, prefix) as { sequence: number; action: string; request_id: string } | undefined;
+    if (!last || last.action !== "group-resource.suspended") return false;
+    // One request's events sit close together (the roles writer records its policy after the suspension, the group store
+    // before it): look only in a bounded window of the audit's primary key around the suspension.
+    const roles = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hub_role_events'").get() !== undefined;
+    const window = [last.request_id, last.sequence - 10_000, last.sequence + 10_000];
+    const bodies = db.prepare(`SELECT g.body FROM hub_audit a JOIN hub_group_events g ON g.id=a.id WHERE a.request_id=? AND a.sequence BETWEEN ? AND ?
+      ${roles ? "UNION ALL SELECT r.body FROM hub_audit a JOIN hub_role_events r ON r.id=a.id WHERE a.request_id=? AND a.sequence BETWEEN ? AND ?" : ""}`)
+      .all(...(roles ? [...window, ...window] : window)) as { body: string }[];
+    return bodies.some(({ body }) => {
+      try {
+        const parsed = JSON.parse(body) as { payload?: unknown }, p = (parsed.payload ?? parsed) as { reason?: unknown; state?: unknown; policy?: { state?: unknown } };
+        return p.reason === "suspended" || p.state === "suspended" || p.policy?.state === "suspended";
+      } catch { return false; }
+    });
+  };
   /** Caller must use this result before every protected action, dispatch and release; it creates no underlying resource. */
   const check = async (input: HubGroupResource, incoming: GroupCheckContext, resumeActor?: PersonKey): Promise<HubGroupResourceDecision> => {
     const r = capture(input), ctx = snapshotContext(incoming), actor = resumeActor === undefined ? undefined : validated(person, resumeActor);
@@ -150,12 +175,16 @@ export function createHubGroupResources(options: {
       if (readHubOperationalPolicy(policy).revision !== p.revision || !current || current.revision !== before.revision) throw new HubGroupPolicyError("conflict");
       if (decision.outcome === "unknown") return { outcome: "held" as const, decision };
       if (decision.outcome !== "allow") {
-        if (decision.outcome === "deny" && decision.authoritative) update(current, "suspended", r.owner, ctx);
+        // M-4227: group permissions switched off refuses everyone and leaves no per-person state behind; switching back on
+        // restores exactly the access people had. Only a refusal about this person or resource suspends it.
+        if (decision.outcome === "deny" && decision.authoritative && decision.reason !== "suspended") update(current, "suspended", r.owner, ctx);
         return { outcome: "deny" as const, decision };
       }
       if (current.state === "suspended") {
-        if (!actor) return { outcome: "resume-required" as const, decision };
-        update(current, "active", actor, ctx);
+        // M-4227: a suspension that the switch-off alone made (before this fix) is repaired here, not left for an administrator.
+        if (actor) update(current, "active", actor, ctx);
+        else if (switchedOffOnly(current)) update(current, "active", { kind: "local-host" }, ctx);
+        else return { outcome: "resume-required" as const, decision };
       }
       // Required audit and invalidation can cross the decision deadline. Refuse inside
       // this transaction so an expired Resume cannot commit before the caller rechecks.
@@ -264,15 +293,19 @@ export function createHubGroupResources(options: {
       if(!("rolesActive" in p)||!before||before.source!=="group"||r.owner.realm!==p.realm||p.state==="never-enabled")throw new HubGroupPolicyError("invalid");
       update(before,"suspended",{kind:"local-host"},ctx);
     },
-    /** Same outer transaction as a confirmed switch-off: policy off/on never silently resumes group resources. */
-    suspendAll(incoming: GroupCheckContext): number {
+    /**
+     * M-4227 (on upgrade): resumes every group record whose suspension the switch-off alone made before this fix, as the
+     * audit proves it (see switchedOffOnly). A suspension for any other reason, or one whose evidence retention removed,
+     * stays for an administrator. Policy state is untouched; a switched-off Hub still refuses everyone.
+     */
+    repairSwitchedOff(incoming: GroupCheckContext): number {
       const ctx = snapshotContext(incoming);
       return db.transaction(() => {
         assert(ctx); readHubOperationalPolicy(policy); let changed = 0;
-        const rows = db.prepare("SELECT body FROM hub_group_resources WHERE source='group' AND state='active'").all() as { body: string }[];
+        const rows = db.prepare("SELECT body FROM hub_group_resources WHERE source='group' AND state='suspended'").all() as { body: string }[];
         for (const raw of rows) {
-          const r = capture(parseStrictJson(raw.body) as HubGroupResource), before = row(r)!;
-          update(before, "suspended", r.owner, ctx); changed++;
+          const before = row(capture(parseStrictJson(raw.body) as HubGroupResource))!;
+          if (switchedOffOnly(before)) { update(before, "active", { kind: "local-host" }, ctx); changed++; }
         }
         return changed;
       }).immediate();

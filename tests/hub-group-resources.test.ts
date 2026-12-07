@@ -130,16 +130,80 @@ describe("group-derived resource suspension, separate from underlying consent an
     expect(await f.resources.resume(resource, owner, f.ctx)).toMatchObject({ outcome: "held" });
     expect(f.resources.read(resource)).toEqual(before); expect(events(f.db)).toHaveLength(eventCount);
   });
-  it("an explicit switch-off suspension survives off/on, touches no manual resource, and never changes a fleet quota into a disconnect", async () => {
+  // M-4227: switching group permissions off refuses everyone but suspends no one's record; switching back on restores
+  // exactly the access people had. A suspension for this person's own reasons still needs an administrator.
+  it("M-4227 switched off refuses without suspending; switched back on allows with no resume, and a manual record is untouched", async () => {
     const f = fixture(); f.resources.captureManual(resource, f.ctx); f.enable(); const fleet = { ...resource, id: "fleet-1", kind: "fleet" as const };
     await f.resources.register(fleet, f.ctx);
-    f.db.transaction(() => { f.policy.replace({ ...f.policy.read(), state: "suspended" }, owner, f.ctx); expect(f.resources.suspendAll(f.ctx)).toBe(1); })();
-    f.policy.replace({ ...f.policy.read(), state: "enabled" }, owner, f.ctx);
+    f.policy.replace({ ...f.policy.read(), state: "suspended" }, owner, { ...f.ctx, requestId: "switch-off" });
+    expect(await f.resources.check(fleet, { ...f.ctx, requestId: "refused" })).toMatchObject({ outcome: "deny" });
+    expect(f.resources.read(fleet)).toMatchObject({ source: "group", state: "active", revision: 1 });
+    expect(f.db.prepare("SELECT count(*) n FROM hub_audit WHERE action='group-resource.suspended'").get()).toEqual({ n: 0 });
+    f.policy.replace({ ...f.policy.read(), state: "enabled" }, owner, { ...f.ctx, requestId: "switch-on" });
+    expect(await f.resources.check(fleet, { ...f.ctx, requestId: "after" })).toMatchObject({ outcome: "allow" });
     expect(f.resources.read(resource)).toMatchObject({ source: "manual", state: "active" });
-    expect(await f.resources.check(fleet, f.ctx)).toMatchObject({ outcome: "resume-required" });
-    expect(f.resources.suspendAll(f.ctx)).toBe(0);
     // This library has no transport/fleet/grant mutation adapter; only its own lifecycle records exist.
     expect(f.db.prepare("SELECT name FROM sqlite_master WHERE name IN ('hub_grants','hub_transport_state')").all()).toEqual([]);
+  });
+  it("M-4227 a suspension for the person's own reason survives the switch-off and switch-on and still needs an administrator", async () => {
+    const f = fixture(); f.enable(); await f.resources.register(resource, f.ctx);
+    f.negative(); expect(await f.resources.check(resource, { ...f.ctx, requestId: "lost-group" })).toMatchObject({ outcome: "deny" });
+    f.policy.replace({ ...f.policy.read(), state: "suspended" }, owner, { ...f.ctx, requestId: "switch-off" });
+    f.policy.replace({ ...f.policy.read(), state: "enabled" }, owner, { ...f.ctx, requestId: "switch-on" });
+    expect(f.resources.repairSwitchedOff({ ...f.ctx, requestId: "repair" })).toBe(0);
+    expect(await f.resources.check(resource, { ...f.ctx, requestId: "after" })).toMatchObject({ outcome: "resume-required" });
+  });
+  // Before M-4227 the switch-off suspended records in the save's own request (policy saved "suspended") and in a refused
+  // request (decision reason "suspended"). Those, and only those, are repaired: on upgrade, or at the person's next check.
+  const preFix = async () => {
+    const f = fixture(); f.enable(); const other = { ...resource, id: "exposure-2" }, asked = { ...resource, id: "exposure-3" }, own = { ...resource, id: "exposure-4" };
+    for (const r of [resource, other, asked, own]) await f.resources.register(r, f.ctx);
+    f.negative(); await f.resources.check(own, { ...f.ctx, requestId: "lost-group" });
+    const off = { ...f.ctx, requestId: "switch-off" };
+    f.db.transaction(() => { f.policy.replace({ ...f.policy.read(), state: "suspended" }, owner, off); f.resources.suspend(resource, owner, off); f.resources.suspend(other, owner, off); })();
+    f.policy.replace({ ...f.policy.read(), state: "enabled" }, owner, { ...f.ctx, requestId: "switch-on" });
+    f.policy.replace({ ...f.policy.read(), state: "suspended" }, owner, { ...f.ctx, requestId: "switch-off-2" });
+    const refused = { ...f.ctx, requestId: "refused" };
+    expect(await f.policy.check(owner, "publish_agents", refused)).toMatchObject({ outcome: "deny", reason: "suspended" });
+    f.db.transaction(() => f.resources.suspend(asked, owner, refused))();
+    f.policy.replace({ ...f.policy.read(), state: "enabled" }, owner, { ...f.ctx, requestId: "switch-on-2" });
+    for (const r of [resource, other, asked, own]) expect(f.resources.read(r)).toMatchObject({ state: "suspended" });
+    return { f, other, asked, own };
+  };
+  it("M-4227 upgrade repair resumes exactly the records the switch-off suspended, audited as the Hub", async () => {
+    const { f, other, asked, own } = await preFix();
+    expect(f.resources.repairSwitchedOff({ ...f.ctx, requestId: "repair" })).toBe(3);
+    for (const r of [resource, other, asked]) expect(f.resources.read(r)).toMatchObject({ state: "active" });
+    expect(f.resources.read(own)).toMatchObject({ state: "suspended" });
+    const resumed = f.db.prepare("SELECT actor FROM hub_audit WHERE action='group-resource.resumed'").all() as { actor: string }[];
+    expect(resumed.map(r => JSON.parse(r.actor))).toEqual([{ kind: "local-host" }, { kind: "local-host" }, { kind: "local-host" }]);
+    expect(f.resources.repairSwitchedOff({ ...f.ctx, requestId: "repair-again" })).toBe(0);
+    expect(await f.resources.check(resource, { ...f.ctx, requestId: "after" })).toMatchObject({ outcome: "allow" });
+    expect(await f.resources.check(own, { ...f.ctx, requestId: "after-own" })).toMatchObject({ outcome: "resume-required" });
+  });
+  it("M-4227 a check repairs a switch-off suspension the upgrade did not reach; it never repairs one with other evidence", async () => {
+    const { f, own } = await preFix();
+    expect(await f.resources.check(resource, { ...f.ctx, requestId: "after" })).toMatchObject({ outcome: "allow" });
+    expect(f.resources.read(resource)).toMatchObject({ state: "active" });
+    expect(await f.resources.check(own, { ...f.ctx, requestId: "after-own" })).toMatchObject({ outcome: "resume-required" });
+    // Retention removed the evidence: the record stays for an administrator rather than being guessed from its shape.
+    const { f: g, other } = await preFix();
+    g.db.prepare("DELETE FROM hub_group_events").run();
+    expect(g.resources.repairSwitchedOff({ ...g.ctx, requestId: "repair" })).toBe(0);
+    expect(await g.resources.check(other, { ...g.ctx, requestId: "after" })).toMatchObject({ outcome: "resume-required" });
+  });
+  it("M-4227 repair also reads a roles-model switch-off, whose policy event follows the suspension in the same request", async () => {
+    const f = fixture(); f.enable(); await f.resources.register(resource, f.ctx);
+    f.db.exec("CREATE TABLE hub_role_events(id TEXT PRIMARY KEY REFERENCES hub_audit(id) ON DELETE CASCADE, body TEXT NOT NULL, at INTEGER NOT NULL)");
+    const off = { ...f.ctx, requestId: "role-switch-off" };
+    f.db.transaction(() => {
+      f.resources.suspend(resource, owner, off);
+      f.audit.appendInTransaction({ id: "role-event-1", sequence: 0, at: 100, requestId: off.requestId, actor: { kind: "person", person: owner },
+        action: "role.policy-changed", result: "completed", policyVersion: 3, reasonCode: "a".repeat(64) }, f.db);
+      f.db.prepare("INSERT INTO hub_role_events VALUES(?,?,?)").run("role-event-1", JSON.stringify({ policy: { state: "suspended" }, impact: {} }), 100);
+    })();
+    expect(f.resources.repairSwitchedOff({ ...f.ctx, requestId: "repair" })).toBe(1);
+    expect(f.resources.read(resource)).toMatchObject({ state: "active" });
   });
   it("reducing a positive fleet limit blocks no existing fleet lifecycle", async () => {
     const f = fixture(); f.enable();
@@ -213,7 +277,7 @@ describe("group-derived resource suspension, separate from underlying consent an
   it("rejects a resource revision or policy changed while a directory check waits", async () => {
     const f = fixture(); f.enable(); await f.resources.register(resource, f.ctx);
     const h = held<PolicyGroupFacts>(); f.read.mockReturnValueOnce(h.promise); const pending = f.resources.check(resource, f.ctx);
-    f.resources.suspendAll(f.ctx); h.resolve({ kind: "complete", person: owner, groups: [group], observedAt: 100 });
+    f.db.transaction(() => f.resources.suspend(resource, owner, f.ctx))(); h.resolve({ kind: "complete", person: owner, groups: [group], observedAt: 100 });
     await expect(pending).rejects.toThrow("group_policy_conflict");
   });
 });
