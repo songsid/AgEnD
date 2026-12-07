@@ -25,7 +25,9 @@ register("hubRoleAssign", {
     noTeamScope: "This role has no team permissions, so it applies to the whole Hub.", adminScope: "This role manages the Hub, so it applies to the whole Hub.",
     limitHint: "Leave it empty to use the role's default ({0}).", editNamed: "Change {0} in “{1}”",
     noLoss: "No one loses anything they can do now.", nobodyChecked: "Of the people who could be checked, no one loses anything they can do now.",
-    changingRole: "You are changing {0} for {1}." },
+    changingRole: "You are changing {0} for {1}.",
+    // M-4202 (Lumen, #4892): the first administrator's review names what the defaults give (writer.ts rootProposal: SELF_PERMISSIONS, 8 Fleets).
+    rootGets: "You get: {0}", getAsk: "Chat with agents", getShare: "Share agents", getPair: "Connect Fleets (up to 8)" },
   "zh-TW": { adminPeopleOnly: "管理員角色只能指派給人員，不能指派給 AD 群組。", rolePeopleOnly: "這個角色可以管理 Hub，只能指派給人員，不能指派給 AD 群組。",
     find: "搜尋人員和 AD 群組", findHint: "輸入姓名、帳號或群組名稱：至少 2 個英文字母，或 1 個中文字。",
     none: "找不到符合的人員或 AD 群組。", more: "只顯示前 {0} 筆，請多輸入幾個字縮小範圍。", results: "搜尋結果",
@@ -37,7 +39,8 @@ register("hubRoleAssign", {
     noTeamScope: "這個角色沒有團隊權限，所以適用整個 Hub。", adminScope: "這個角色可以管理 Hub，所以適用整個 Hub。",
     limitHint: "留空就使用角色預設（{0} 台）。", editNamed: "變更 {0} 在「{1}」的設定",
     noLoss: "沒有人會失去目前能做的事。", nobodyChecked: "可以確認的人都不會失去目前能做的事。",
-    changingRole: "你要變更 {1} 的「{0}」角色。" },
+    changingRole: "你要變更 {1} 的「{0}」角色。",
+    rootGets: "你會取得：{0}", getAsk: "和 Agent 聊天", getShare: "分享 Agent", getPair: "連接 Fleet（最多 8 台）" },
 });
 const ra=(key,...args)=>t(`hubRoleAssign.${key}`,...args);
 /** An AD group by its name (the first part of its path), never the whole path (M-4187 R2). */
@@ -150,7 +153,12 @@ export function Review({view,checked}){
  const sig=a=>JSON.stringify([a.roleId,a.scope?.kind==="group"?a.scope.group:"hub",a.startsAt||0,a.expiresAt??null,a.maxFleets??null]);
  const together=fresh.length>1&&fresh.every(line=>sig(line.after)===sig(fresh[0].after));
  const blocks=lines.flatMap(line=>!together||!fresh.includes(line)?[{line}]:line===fresh[0]?[{group:fresh}]:[]);
+ // M-4202, Prism (#4931): the first administrator's defaults add an assignment but lift no explicit deny of theirs
+ // (evaluate.ts "person-denied" comes first), so the line names only what they really get.
+ const rootDenied=checked.rootSelf&&view.root?(view.policy.denies||[]).find(d=>personKey(d.person)===personKey(view.root))?.deny||[]:[];
+ const rootGets=[["ask_agents","getAsk"],["publish_agents","getShare"],["pair_fleet","getPair"]].filter(([cap])=>!rootDenied.includes(cap)).map(([,key])=>ra(key));
  const change=(line,i)=>html`<section key=${i} class="hub-role-change"><h3>${line.gone?goneText(named,line.gone):line.after?.subject?giveText(named,checked.policy,line.after,!!line.before):line.text}</h3>
+   ${checked.rootSelf&&rootGets.length?html`<p data-root-gets>${ra("rootGets",rootGets.join(" · "))}</p>`:null}
    ${line.gone?goneDetail(named,line.gone):null}
    ${line.added?.length?html`<p><strong>${hr("added")}: </strong>${line.added.map(p=>hr(p)).join(" · ")}</p>`:null}
    ${line.removed?.length?html`<p><strong>${hr("removed")}: </strong>${line.removed.map(p=>hr(p)).join(" · ")}</p>`:null}
@@ -195,8 +203,11 @@ function WhoSearch({client,peopleOnly,disabled,full,has,onToggle,id="hubRoleSubj
  // A press, not blur: a tapped checkbox takes no focus on iOS, so a blur would close the list before the tap lands. Focus leaving
  // for an element around the search is a press inside it too: a press on a hit's label moves focus to the drawer's box
  // (.dlg-box, tabindex -1) before the click lands (the R5 rig), so only focus that goes to an element beside the search (Tab) counts.
- const [shown,setShown]=useState(true),box=useRef(null),outside=node=>!!node&&!!box.current&&!box.current.contains(node);
- useEffect(()=>{const doc=globalThis.document;if(!doc?.addEventListener)return undefined;const press=e=>{if(outside(e.target))setShown(false);};
+ // Lumen (#4881 note 4): closing the hits also clears the search box, so the field is ready for the next search and the closed
+ // hits don't come back on it; ticked ones stay in the selected list. A search with no hits keeps its text to be corrected.
+ const [shown,setShown]=useState(true),box=useRef(null),open=useRef(false),outside=node=>!!node&&!!box.current&&!box.current.contains(node);
+ const close=()=>{if(open.current)setQ("");setShown(false);};
+ useEffect(()=>{const doc=globalThis.document;if(!doc?.addEventListener)return undefined;const press=e=>{if(outside(e.target))close();};
   doc.addEventListener("pointerdown",press,true);return()=>doc.removeEventListener("pointerdown",press,true);},[]);
  useEffect(()=>{const mine=++seq.current,text=q.trim();setAnswer(null);
   if(!searchablePeopleQuery(text)){setBusy(false);return undefined;}
@@ -211,7 +222,8 @@ function WhoSearch({client,peopleOnly,disabled,full,has,onToggle,id="hubRoleSubj
  const note=busy?subjectText("searching"):!answer?(peopleOnly?subjectText("peopleHint"):ra("findHint")):limited?subjectText("limited")
   :failed.length===2||failed.length&&peopleOnly?subjectText("failed"):!answer.people?.ok?ra("peopleFailed"):!answer.groups?.ok?ra("groupsFailed")
   :!hits.length?(peopleOnly?subjectText("none"):ra("none")):part(answer.people).length>=20||part(answer.groups).length>=20?ra("more",hits.length):"";
- return html`<div class="hub-as-find" ref=${box} onFocusIn=${()=>setShown(true)} onFocusOut=${e=>{const to=e.relatedTarget;if(outside(to)&&!to.contains?.(box.current))setShown(false);}}>
+ open.current=hits.length>0&&shown;
+ return html`<div class="hub-as-find" ref=${box} onFocusIn=${()=>setShown(true)} onFocusOut=${e=>{const to=e.relatedTarget;if(outside(to)&&!to.contains?.(box.current))close();}}>
   <label class="field" for=${id}><span>${peopleOnly?subjectText("findPerson"):ra("find")}</span><input id=${id} type="search" class="hub-as-search" autocomplete="off" spellcheck=${false}
    disabled=${disabled} value=${q} placeholder=${subjectText("query")} aria-describedby=${`${id}Note`} onInput=${e=>{setShown(true);setQ(e.target.value);}}/></label>
   <p id=${`${id}Note`} class="note" role="status">${note}</p>
