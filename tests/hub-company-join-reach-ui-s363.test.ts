@@ -64,7 +64,7 @@ describe("the address lookup and Start", () => {
     expect(refusal.refusalMessage("reach-certificate", at)).toContain("hub.example.test:8443");
     expect(refusal.refusalMessage("local-write", at)).toBe("This Fleet couldn't save this connection attempt on this computer. Check that the disk has free space and that AgEnD can write to its folder, then start again.");
     i18n.setLang("zh-TW");
-    expect(refusal.refusalMessage("local-write", at)).toBe("這個 Fleet 無法在這台電腦上儲存這次連接。請確認磁碟還有空間，且 AgEnD 能寫入它的資料夾，然後再重新開始。");
+    expect(refusal.refusalMessage("local-write", at)).toBe("這個 Fleet 無法在這台電腦上儲存這次連接的資料。請確認磁碟還有空間，且 AgEnD 能寫入它的資料夾，然後再重新開始。");
     expect(refusal.refusalMessage("reach-redirect", at)).toBe("hub.example.test:8443 回應的是轉址，而不是 Hub。可能有網路登入頁或 Proxy 擋在中間。請在這台電腦的瀏覽器開啟 hub.example.test:8443，完成網路登入後再試一次。");
   });
   it("a held reason names the member address; a Start code the typed one; anything else is not said here", () => {

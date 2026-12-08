@@ -21,7 +21,7 @@ register("joinReach", {
     memberCertificateRecover: "{0} 是 Hub 用來連接 Fleet 的位址，但它回應的憑證不是 Hub 的。這台電腦和 Hub 之間的網路設備（例如 TLS 檢查）可能代替 Hub 回應。Hub 可能已經收到這次請求。等這台電腦能直接連到 {0} 後，請按「恢復這次連接」。",
     hubUnavailable: "Hub 正在重新啟動或更新，暫時無法接受這次連接。請等一分鐘，再按「取消連接」並重新開始。",
     hubUnavailableRecover: "Hub 正在重新啟動或更新。Hub 可能已經收到這次請求。請等一分鐘，再按「恢復這次連接」。",
-    localWrite: "這個 Fleet 無法在這台電腦上儲存這次連接。請確認磁碟還有空間，且 AgEnD 能寫入它的資料夾，然後再重新開始。",
+    localWrite: "這個 Fleet 無法在這台電腦上儲存這次連接的資料。請確認磁碟還有空間，且 AgEnD 能寫入它的資料夾，然後再重新開始。",
   },
 });
 const jx = (key, ...args) => t(`joinReach.${key}`, ...args);
