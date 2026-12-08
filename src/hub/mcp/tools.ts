@@ -34,7 +34,7 @@ export class HubMcpContent {
 export const HUB_FILE_TEXT_INLINE=256*1024, HUB_FILE_IMAGE_INLINE=3840*1024, HUB_FILE_LINK_TTL=5*60_000, HUB_FILE_LINKS_PER_APP=32;
 /** M-4254: an upload link's lifetime and how many may be open per app. */
 export const HUB_UPLOAD_LINK_TTL=15*60_000, HUB_UPLOAD_LINKS_PER_APP=8;
-const FILES_WRITE_MISSING={ok:false,code:"files-not-allowed",message:"This app connection can't add files. The person can connect the app to the Hub again and allow adding files."};
+const FILES_WRITE_MISSING={ok:false,code:"files-not-allowed",message:"This app connection can't add files. The person can connect the app to the Hub again and allow uploading files."};
 const TEXT_TYPES=new Set(["text/plain","text/markdown","text/csv","application/json"]);
 const EXTENSION:Record<string,string>={"image/png":"png","image/jpeg":"jpg","image/gif":"gif","image/webp":"webp","application/pdf":"pdf","text/plain":"txt","text/markdown":"md",
   "text/csv":"csv","application/json":"json","text/html":"html","application/vnd.openxmlformats-officedocument.wordprocessingml.document":"docx",
