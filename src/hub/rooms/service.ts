@@ -1597,8 +1597,11 @@ export class HubGroupRooms {
     const me = await this.who(ctx), store = this.store();
     this.core.atomic(db => { this.member(db, id, me); if (this.room(db, id).archived) throw new HubRoomRefusal(409, "archived"); store.admit(db, { uploader: me }, declaredBytes); }, this.fence(ctx));
   }
-  /** M-3125: a member's file for a later post in this room, pending one hour (as in a 1:1 chat). */
-  async upload(ctx: HubRequestContext, id: string, name: string, bytes: Buffer): Promise<GroupRoomFileView> {
+  /**
+   * M-3125: a member's file for a later post in this room, pending one hour (as in a 1:1 chat). M-4254: `settle` runs in the
+   * same transaction (an AI app's operation receipt), so the file and its receipt commit together or not at all.
+   */
+  async upload(ctx: HubRequestContext, id: string, name: string, bytes: Buffer, settle?: (db: DB, fileId: string) => void): Promise<GroupRoomFileView> {
     const me = await this.who(ctx), store = this.store();
     return this.core.atomic((db, tx) => {
       this.member(db, id, me); if (this.room(db, id).archived) throw new HubRoomRefusal(409, "archived");
@@ -1606,6 +1609,7 @@ export class HubGroupRooms {
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "file.upload", result: "allowed",
         reasonCode: `question:${ref.size}:${ref.mime}:${ref.sha256}`, contentRef: this.core.deps.content.put(tx, { question: ref.name }), roomId: id,
         ...(ctx.application ? { codeId: ctx.application.id } : {}) });   // M-4254: an upload through an AI app names the app
+      settle?.(db, ref.id);
       return groupFileView(id, ref);
     }, this.fence(ctx));
   }
@@ -1626,11 +1630,11 @@ export class HubGroupRooms {
     }, this.fence(ctx));
   }
   /** M-4254: what `download` would serve this person (same visibility rule), without reading or auditing the bytes. */
-  async fileInfo(ctx: HubRequestContext, id: string, fileId: string): Promise<{ id: string; name: string; size: number; mime: string; image: boolean }> {
+  async fileInfo(ctx: HubRequestContext, id: string, fileId: string): Promise<{ id: string; name: string; size: number; mime: string; image: boolean; shared: boolean }> {
     const me = await this.who(ctx), store = this.store(), now = this.core.now();
     return this.core.atomic(db => {
       const row = this.readableFile(db, store, id, me, fileId, now);
-      return { id: fileId, name: row.name, size: row.size, mime: row.mime, image: isInlineImage(row.mime) };
+      return { id: fileId, name: row.name, size: row.size, mime: row.mime, image: isInlineImage(row.mime), shared: row.state === "bound" };
     }, this.fence(ctx));
   }
   private readableFile(db: DB, store: HubAttachmentStore, id: string, me: string, fileId: string, now: number) {

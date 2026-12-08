@@ -2,16 +2,17 @@
 // Plan: read md, png, pdf with the CLI's own hub_file_read tool, then run the returned curl in the CLI's shell, then "DONE".
 import { createServer } from "node:http";
 import { appendFileSync, readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 const log = process.env.MOCK_LOG, port = Number(process.env.MOCK_PORT), ready = JSON.parse(readFileSync(process.env.READY, "utf8"));
 const FILES = (process.env.PLAN_FILES || "md,png,pdf").split(","), TOKEN_NAME = process.env.FILE_TOOL || "hub_file_read";
 const w = o => appendFileSync(log, JSON.stringify(o) + "\n");
 const summarize = c => typeof c === "string" ? [{ type: "text", head: c.slice(0, 600) }] : (c || []).map(b => b.type === "text" || b.type === "input_text" ? { type: b.type, head: String(b.text).slice(0, 600) }
   : b.type === "image" ? { type: "image", media: b.source?.media_type, bytes: b.source?.data?.length } : b.type === "input_image" ? { type: "input_image", url: String(b.image_url).slice(0, 40), bytes: String(b.image_url).length } : { type: b.type });
-const UPLOAD = process.env.PLAN === "upload", ids = [];
+const UPLOAD = process.env.PLAN === "upload", ids = [], OPS = [randomUUID(), randomUUID()];
 function nextUpload(results, lastText) {
   const id = /\\?"file\\?":\{\\?"id\\?":\\?"([0-9a-f-]{36})/.exec(lastText)?.[1]; if (id && !ids.includes(id)) ids.push(id);
-  if (results === 0) return { tool: "file", name: "hub_file_upload", args: { room: ready.roomId, name: "notes.md", base64: Buffer.from("# Notes\nRIGMARK-UPLOAD-INLINE\n").toString("base64") } };
-  if (results === 1) return { tool: "file", name: "hub_file_upload_begin", args: { room: ready.roomId, name: "big.pdf", size: Number(process.env.BIG_SIZE) } };
+  if (results === 0) return { tool: "file", name: "hub_file_upload", args: { room: ready.roomId, name: "notes.md", base64: Buffer.from("# Notes\nRIGMARK-UPLOAD-INLINE\n").toString("base64"), operationId: OPS[0] } };
+  if (results === 1) return { tool: "file", name: "hub_file_upload_begin", args: { room: ready.roomId, name: "big.pdf", size: Number(process.env.BIG_SIZE), operationId: OPS[1] } };
   if (results === 2) { const m = /curl --fail[^"\\]+/.exec(lastText); return m ? { tool: "shell", cmd: m[0].replace("<the file>", "big.pdf") } : { text: "NO-CURL-FOUND" }; }
   if (results === 3) return { tool: "file", name: "hub_room_post", args: { room: ready.roomId, text: "Sharing the notes and the report", files: ids } };
   return { text: "DONE" };

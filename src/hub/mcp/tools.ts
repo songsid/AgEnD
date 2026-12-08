@@ -62,6 +62,13 @@ export class HubMcpTools {
   constructor(private readonly core:HubCore,private readonly policy:HubMcpPolicy,private readonly services:HubMcpServices) {}
   /** Prism #4909: per app operation, the calls in flight (each waits for the one before it to settle, success or not). */
   private readonly operations=new Map<string,Promise<unknown>>();
+  /** Fable #4978 (b): upload operations whose spent link is still sending bytes; no new link for them until it settles. */
+  private readonly sending=new Set<string>();
+  /** Called by the upload door as it spends a link, before any await; the returned function ends the send. */
+  uploadSending(app:string,operation:string):()=>void {
+    const key=`${app}\u0000${operation}`;this.sending.add(key);
+    return ()=>{this.sending.delete(key);};
+  }
   private async oneAtATime<T>(key:string,work:()=>Promise<T>):Promise<T> {
     const before=this.operations.get(key)??Promise.resolve();
     const mine=before.catch(()=>{}).then(work);
@@ -280,7 +287,7 @@ export class HubMcpTools {
    * call returns the same file (or, for a link not used yet, a fresh link), so a retry never makes a second file.
    */
   private async upload(p:HubMcpPrincipal,ctx:HubRequestContext,personKey:PersonKey,room:{id:string;name:string},name:"hub_file_upload"|"hub_file_upload_begin",body:Record<string,unknown>) {
-    const operationId=(body.operationId as string|undefined)??randomUUID(),inline=name==="hub_file_upload";
+    const operationId=body.operationId as string,inline=name==="hub_file_upload";
     const bytes=inline?Buffer.from(body.base64 as string,"base64"):null;
     if(bytes&&bytes.length>HUB_FILE_UPLOAD_INLINE)return {ok:false,code:"too-large",operationId,message:`Not uploaded: inline files are limited to ${HUB_FILE_UPLOAD_INLINE/1024} KiB. Use hub_file_upload_begin.`};
     const limit=this.core.deps.attachments?.limits.fileBytes??0;
@@ -291,19 +298,27 @@ export class HubMcpTools {
       if(row.message_id)return this.uploaded(ctx,room,operationId,row.message_id);
       if(bytes){
         let file;
-        try{file=await roomFile(()=>this.services.groups.upload(ctx,room.id,body.name as string,bytes));}
+        try{file=await roomFile(()=>this.services.groups.upload(ctx,room.id,body.name as string,bytes,this.settleUpload(p.appId,operationId)));}
         catch(error){return this.uploadRefused(p,operationId,error);}
-        this.core.atomic(db=>db.prepare("UPDATE hub_mcp_calls SET message_id=? WHERE app_id=? AND operation_id=?").run(file.id,p.appId,operationId));
         return this.uploaded(ctx,room,operationId,file.id);
       }
       await roomFile(()=>this.services.groups.uploadAdmit(ctx,room.id,body.size as number));
       const token=randomBytes(32).toString("base64url"),now=this.core.now(),expiresAt=now+HUB_UPLOAD_LINK_TTL;
-      this.core.atomic(db=>{
+      // Prism #4978: decided at the issue itself (no await after it), as the old link's send may have started or settled meanwhile.
+      const issued=this.core.atomic(db=>{
         if(ctx.isCurrent?.()!==true)throw new HubProtocolError("revoked");
+        if(this.sending.has(`${p.appId}\u0000${operationId}`))return {sending:true as const};
+        const settled=(db.prepare("SELECT message_id FROM hub_mcp_calls WHERE app_id=? AND operation_id=? AND kind='upload'").get(p.appId,operationId) as {message_id:string|null}|undefined);
+        if(!settled)throw new HubProtocolError("conflict");
+        if(settled.message_id)return {file:settled.message_id};
         db.prepare("DELETE FROM hub_mcp_upload_links WHERE expires_at<=? OR (app_id=? AND operation_id=?)").run(now,p.appId,operationId);
         if((db.prepare("SELECT count(*) AS n FROM hub_mcp_upload_links WHERE app_id=?").get(p.appId) as {n:number}).n>=HUB_UPLOAD_LINKS_PER_APP)throw new HubProtocolError("backpressure");
         db.prepare("INSERT INTO hub_mcp_upload_links VALUES(?,?,?,?,?,?,?)").run(hubFileLinkHash(token),p.appId,operationId,room.id,body.name,body.size,expiresAt);
+        return {};
       });
+      if(issued.sending)return {ok:false,code:"still-sending",operationId,
+        message:"Not started again: this upload's file is still being sent. Wait for the send to finish, then call again with the same operationId and input."};
+      if(issued.file)return this.uploaded(ctx,room,operationId,issued.file);
       const url=`${this.core.deps.config.webOrigin}/mcp/uploads/${token}`;
       return {ok:true,operationId,status:"send-bytes",room:{id:room.id,name:room.name},upload:{url,expiresAt,singleUse:true,size:body.size,
         curl:`curl --fail --silent --show-error --upload-file <the file> ${url}`,
@@ -315,8 +330,18 @@ export class HubMcpTools {
     let file;
     try{file=await roomFile(()=>this.services.groups.fileInfo(ctx,room.id,fileId));}
     catch(error){if(error instanceof HubProtocolError&&error.code==="not-found")return {ok:false,code:"expired",operationId,message:"This upload is no longer waiting (shared already, or not posted within an hour). Upload the file again with a new operationId if it still needs sharing."};throw error;}
+    // Prism #4978: a replay after the post says so, never asks to share it again.
+    if(file.shared)return {ok:true,operationId,status:"shared",room:{id:room.id,name:room.name},file:{id:file.id,name:file.name,size:file.size,mime:file.mime},
+      next:"This file is already shared in the room. Nothing more to do."};
     return {ok:true,operationId,status:"uploaded",room:{id:room.id,name:room.name},file:{id:file.id,name:file.name,size:file.size,mime:file.mime},
       next:"Nothing is shared yet. Show the person the room, file name, size and type. Only after they confirm, share it with hub_room_post files:[id] (within an hour)."};
+  }
+  /** Prism #4978: the operation's receipt, written in the upload's own transaction; an operation settled or gone takes no file. */
+  private settleUpload(app:string,operation:string) {
+    return (db:Database.Database,fileId:string)=>{
+      if(db.prepare("UPDATE hub_mcp_calls SET message_id=? WHERE app_id=? AND operation_id=? AND kind='upload' AND message_id IS NULL").run(fileId,app,operation).changes!==1)
+        throw new HubProtocolError("conflict");
+    };
   }
   /** A refused upload is settled: the reservation goes (with its hour's budget) so the same operationId can be tried again. */
   private uploadRefused(p:HubMcpPrincipal,operationId:string,error:unknown):never|{ok:false;code:string;operationId:string;message:string} {
@@ -330,14 +355,16 @@ export class HubMcpTools {
   async linkUpload(p:HubMcpPrincipal,link:{operation_id:string;room_id:string;name:string;size:number},read:()=>Promise<Buffer>) {
     if(!p.scopes.includes("files:write")||!this.policy.roomEnabled(link.room_id))throw new HubProtocolError("denied");
     const ctx=this.roomContext({...p,context:{...p.context,application:{id:p.appId,name:p.name}}},link.room_id);
+    // Prism #4978: only an operation still waiting for its file takes bytes.
+    if(this.core.atomic(db=>(db.prepare("SELECT message_id FROM hub_mcp_calls WHERE app_id=? AND operation_id=? AND kind='upload'").get(p.appId,link.operation_id) as {message_id:string|null}|undefined)?.message_id!==null))
+      throw new HubProtocolError("conflict");
     await ctx.requirePerson();
     await roomFile(()=>this.services.groups.uploadAdmit(ctx,link.room_id,link.size));
     const bytes=await read();
     if(bytes.length!==link.size)throw new HubProtocolError("invalid");
     let file;
-    try{file=await roomFile(()=>this.services.groups.upload(ctx,link.room_id,link.name,bytes));}
+    try{file=await roomFile(()=>this.services.groups.upload(ctx,link.room_id,link.name,bytes,this.settleUpload(p.appId,link.operation_id)));}
     catch(error){const refused=this.uploadRefused(p,link.operation_id,error);return refused;}
-    this.core.atomic(db=>db.prepare("UPDATE hub_mcp_calls SET message_id=? WHERE app_id=? AND operation_id=? AND kind='upload'").run(file.id,p.appId,link.operation_id));
     return {ok:true as const,operationId:link.operation_id,status:"uploaded",file:{id:file.id,name:file.name,size:file.size,mime:file.mime},
       next:"Nothing is shared yet. Show the person the room, file name, size and type. Only after they confirm, share it with hub_room_post files:[id] (within an hour)."};
   }
