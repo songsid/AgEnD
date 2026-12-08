@@ -8205,6 +8205,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if(context?.ingress!=="hub"||operation.binding.verb!=="delegate_task"&&meta?.request_kind!=="task")return null;
     return {context,binding:operation.binding};
   }
+  /** #4975: cancel a claimed or queued Hub team task that is stale, before any continuation or input; true when cancelled. */
+  private cancelStaleHubTeamTask(row:OutboxDelivery):boolean{
+    if(row.payload.contactTicket||this.hubTeamTaskCurrent(row))return false;
+    return this.deliveryOutbox?.cancelUnsubmittedRequestTask(row.deliveryId,"The target left the shared agent's team before input")===true;
+  }
   private hubTeamTaskCurrent(row:OutboxDelivery):boolean{
     let task;try{task=this.hubTeamTask(row);}catch{return false;}
     if(!task)return true;
@@ -9930,6 +9935,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return boot.publication.continuation(parent.rootContextId,current);
   }
   private requestContextDeliveryAdmissionAllowed(row:OutboxDelivery):boolean {
+    // #4975: a stale Hub team task is claimed while draining only so dispatch cancels it before input (no continuation).
+    if(!row.payload.contactTicket&&!this.hubTeamTaskCurrent(row))return true;
     try{return this.requestContextAdmission?.available(this.requestContextDeliveryContinuation(row)??undefined)!==false;}catch{return false;}
   }
 
@@ -10066,6 +10073,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   ): Promise<void> {
     const outbox = this.deliveryOutbox;
     if (!outbox) return;
+    // #4975: before the continuation is built (it fences on the same check and would throw into a retry).
+    if (this.cancelStaleHubTeamTask(claimed)) return;
     if (isNativeExecInstance(this.fleetConfig?.instances[claimed.targetInstance])) {
       await this.dispatchNativeDurableDelivery(claimed);
       return;
@@ -10137,8 +10146,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (!sent) {
         if (payload.contactTicket && !this.contactDeliveryCurrent(claimed)) {
           outbox.cancelUnsubmittedContact(claimed.deliveryId, "Contact approval became stale before input");
-        } else if (!payload.contactTicket && !this.hubTeamTaskCurrent(claimed)) {
-          outbox.cancelUnsubmittedRequestTask(claimed.deliveryId, "The target left the shared agent's team before input");
+        } else {
+          this.cancelStaleHubTeamTask(claimed);
         }
         const current = outbox.get(claimed.deliveryId);
         if (current?.state === "delivering") {
@@ -10155,7 +10164,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           "Transport failed after the submission began; holding the lane for the daemon's verdict or its generation's reconciliation");
       } else if (latest?.state === "submission_started") {
         outbox.complete(claimed.deliveryId, claimed.targetDaemonBootId, claimed.attemptNo, "uncertain", reason);
-      } else {
+      } else if (!this.cancelStaleHubTeamTask(claimed)) {
         outbox.retryBeforeBegin(claimed.deliveryId, claimed.targetDaemonBootId, claimed.attemptNo, reason,
           Math.min(60_000, 1_000 * 2 ** Math.min(attempt - 1, 6)));
       }
@@ -10201,7 +10210,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const reason=error instanceof Error ? error.message : String(error);
       if (begun) outbox.complete(deliveryId,targetDaemonBootId,attemptNo,"uncertain",reason);
       else if (claimed.payload.contactTicket && !this.contactDeliveryCurrent(claimed)) outbox.cancelUnsubmittedContact(deliveryId, "Contact approval became stale before input");
-      else if (!claimed.payload.contactTicket && !this.hubTeamTaskCurrent(claimed)) outbox.cancelUnsubmittedRequestTask(deliveryId, "The target left the shared agent's team before input");
+      else if (this.cancelStaleHubTeamTask(claimed)) { /* #4975: cancelled before input */ }
       else outbox.retryBeforeBegin(deliveryId,targetDaemonBootId,attemptNo,reason,5000);
       this.logger.warn({target,deliveryId,err:reason},"Windows durable delivery did not complete");
     }

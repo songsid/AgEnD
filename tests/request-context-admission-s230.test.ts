@@ -167,7 +167,7 @@ it("a synchronous human control is durably retained with its original receipt ac
     outbox.recoverForBoot("after-restart");
     const claimed = outbox.claimNext("after-restart", () => "new-daemon", new Set())!;
     ctx.waitForDurableLaneRelease = () => Promise.resolve(); ctx.deliveryWorkerMode = () => "off";
-    ctx.contactDeliveryCurrent = () => true;
+    ctx.contactDeliveryCurrent = () => true; ctx.cancelStaleHubTeamTask = () => false;
     ctx.deliverToInstance = vi.fn(async (_name, payload, options) => {
       expect(payload.meta.human_receipt_id).toBe("receipt"); expect(payload.meta.from_instance).toBeUndefined();
       expect(payload.content).toBe(receipt.content); expect(options).toMatchObject({ isCrossInstance: false, waitForIdle: false });
