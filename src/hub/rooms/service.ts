@@ -1009,7 +1009,8 @@ export class HubGroupRooms {
       const permit = await this.core.groupExposure(body.id, null, this.core.groupContext(ctx));
       this.core.atomic((db, tx) => {
         this.memberAgentAddition(db, id, me); this.addAgentMember(db, tx, id, body.id, me);
-        this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "room.agent-added", result: "completed", roomId: id, exposureId: body.id });
+        this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "room.agent-added", result: "completed", roomId: id, exposureId: body.id,
+          ...(ctx.application ? { codeId: ctx.application.id } : {}) });   // M-4254 S-360: added by an AI app's handoff
         this.memberAgentAddition(db, id, me);
       }, { assertCurrent: () => { this.fence(ctx).assertCurrent(); permit.assertCurrent(); } });
       this.emit({ type: "member.changed", roomId: id, data: { roomId: id } }); return { ok: true };
