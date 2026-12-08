@@ -19,3 +19,10 @@ export const HUB_MCP_DOOR_MIGRATION = Object.freeze({component:"s3-mcp-door",ver
   CREATE TABLE hub_mcp_rate_notices (person TEXT NOT NULL,room_id TEXT NOT NULL REFERENCES hub_group_rooms(id),window INTEGER NOT NULL,
     refused INTEGER NOT NULL,post_id TEXT REFERENCES hub_room_posts(id),PRIMARY KEY(person,room_id,window));`);
 }});
+
+/** M-4254: single-use file links for an AI app (digest only; 5 minutes; spent on first fetch). */
+export const HUB_MCP_FILE_LINKS_MIGRATION = Object.freeze({component:"s3-mcp-file-links",version:1,up(db:Database.Database) {
+  db.exec(`CREATE TABLE hub_mcp_file_links (token_hash TEXT PRIMARY KEY, app_id TEXT NOT NULL REFERENCES hub_mcp_apps(id),
+    room_id TEXT NOT NULL REFERENCES hub_group_rooms(id), file_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
+  CREATE INDEX hub_mcp_file_links_app ON hub_mcp_file_links(app_id);`);
+}});

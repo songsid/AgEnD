@@ -77,7 +77,7 @@ it("requires a bearer app credential, never a Hub browser cookie, at the remote 
 });
 it("keeps the eight person tools static and excludes administration and Fleet tools",async()=>{
   const w=await world(),a=await w.app(),list=await a.client.listTools();
-  expect(list.tools.map(t=>t.name).sort()).toEqual(["hub_room_list","hub_room_members","hub_room_read","hub_room_post","hub_agent_list","hub_ask","hub_ask_result","hub_people_search"].sort());
+  expect(list.tools.map(t=>t.name).sort()).toEqual(["hub_room_list","hub_room_members","hub_room_read","hub_room_post","hub_agent_list","hub_ask","hub_ask_result","hub_people_search","hub_file_read"].sort());
   expect(await a.call("hub_room_list")).toMatchObject({data:{rooms:[{id:w.roomId,name:"Project",aiApps:true}]}});
   expect(await a.call("create_instance",{name:"not-allowed"})).toMatchObject({ok:false,code:"denied"});
 });
@@ -214,7 +214,7 @@ it("ends unused grants when an allowed-list edit removes and then re-adds their 
 it("keeps a current app token through subject additions, label edits and everyone-on widening",async()=>{
   const w=await world(),member={kind:"person",id:personKeyString(w.member),name:"Example Person"},other={kind:"person",id:personKeyString(w.other),name:"Other Person"};
   expect((await w.settings({everyone:false,subjects:[member]})).status).toBe(200);const a=await w.app();
-  const live=async()=>{const r=await fetch(rig!.base+"/mcp",{method:"POST",headers:{Authorization:`Bearer ${a.credentials.access_token}`,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list"})});expect(r.status).toBe(200);expect((await r.json() as {result:{tools:unknown[]}}).result.tools).toHaveLength(8);};
+  const live=async()=>{const r=await fetch(rig!.base+"/mcp",{method:"POST",headers:{Authorization:`Bearer ${a.credentials.access_token}`,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list"})});expect(r.status).toBe(200);expect((await r.json() as {result:{tools:unknown[]}}).result.tools).toHaveLength(9);};
   expect((await w.settings({subjects:[member,other]})).status).toBe(200);await live();
   expect((await w.settings({subjects:[other,{...member,name:"Updated display label"}]})).status).toBe(200);await live();
   expect((await w.settings({everyone:true,subjects:[]})).status).toBe(200);await live();
@@ -353,7 +353,8 @@ it("returns at most fifty recent messages and reports no extra new page after a 
   expect(await a.call("hub_room_read",{room:w.roomId,limit:51})).toMatchObject({ok:false,code:"invalid"});
 });
 it("projects attached files as names without file handles, URLs or contents",async()=>{
-  const w=await world(true,true),a=await w.app();
+  // M-4254: for an app without files:read (every app connected before it existed).
+  const w=await world(true,true),a=await w.app(["rooms:read","rooms:post","agents:ask"]);
   const uploaded=await fetch(rig!.base+`/hub/v1/rooms/${w.roomId}/files`,{method:"POST",body:"private file content",headers:{Origin:"https://hub.example.test",Cookie:w.browser.cookie,"X-AgEnD-Hub-CSRF":w.browser.csrf,"X-File-Name":"notes.txt"}});
   expect(uploaded.status).toBe(200);const file=(await uploaded.json() as {file:{id:string}}).file;
   const posted=await rig!.call(w.browser,"POST",`/hub/v1/rooms/${w.roomId}/messages`,{text:"Attached notes",files:[file.id],idempotencyKey:randomUUID()});expect(posted.status).toBe(200);
