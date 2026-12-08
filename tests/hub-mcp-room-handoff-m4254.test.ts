@@ -4,7 +4,7 @@
  * agent, and the existing room delivery gives it to the agent. Offline, paused, someone else's, a personal agent and no
  * agents at all are refused before anything changes. A retry never adds or posts twice.
  */
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -12,11 +12,12 @@ import { personKeyString } from "../src/hub/identity.js";
 import { HUB_MCP_SCOPES } from "../src/hub/mcp/auth.js";
 import { HUB_ROOM_HANDOFF_BRIEF } from "../src/hub/mcp/catalog.js";
 import type { HubExposure, PersonKey } from "../src/hub/types.js";
+import { HubGroupRooms, HubRoomRefusal } from "../src/hub/rooms/service.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 
 let rig: Awaited<ReturnType<typeof s3bRig>> | undefined;
 const clients: Client[] = [];
-afterEach(async () => { for (const c of clients.splice(0)) await c.close(); await rig?.close(); rig = undefined; });
+afterEach(async () => { vi.restoreAllMocks(); for (const c of clients.splice(0)) await c.close(); await rig?.close(); rig = undefined; });
 const resource = "https://hub.example.test/mcp", redirect = "http://127.0.0.1:43123/callback", verifier = "v".repeat(43);
 const CAPS = ["welcome-caps-v1", "room-ask-v1", "room-post-v1"];
 
@@ -141,4 +142,12 @@ it("needs a caller-held operationId", async () => {
   const w = await world(), { e } = await w.agent(), a = await w.app(); await w.allowOwnAgents();
   expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF })).toMatchObject({ ok: false, code: "invalid" });
   expect(w.posts()).toEqual([]); expect(w.agentMembers()).toEqual([]);
+});
+
+it("the add right lost between the check and the add refuses the same way, with nothing posted and the operation free", async () => {
+  const w = await world(), { e } = await w.agent(), a = await w.app(), operationId = randomUUID(); await w.allowOwnAgents();
+  vi.spyOn(HubGroupRooms.prototype, "add").mockRejectedValueOnce(new HubRoomRefusal(403, "denied"));
+  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId })).toMatchObject({ ok: false, code: "add-agent-denied" });
+  expect(w.posts()).toEqual([]); expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_mcp_calls").get()).toEqual({ n: 0 });
+  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId })).toMatchObject({ ok: true, status: "handed-off" });
 });
