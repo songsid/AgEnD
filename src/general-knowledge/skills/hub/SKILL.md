@@ -1052,7 +1052,8 @@ The old Personal agents page points to that section.
   again within a minute is counted in `repeated`), with the attempt's `operationId` when the request could be read.
 - **"This computer's clock is N seconds behind the Hub" (or ahead of it).** A Fleet connects with its clock up to 5
   minutes off from the Hub's; past that it stops before the Hub sign-in and says how far. Correct the computer's time,
-  then start again. On Linux or WSL, `sudo hwclock -s` sets it from the hardware clock.
+  then start again. On Linux or WSL, `sudo hwclock -s` sets it from the hardware clock, or Settings → Notifications →
+  This computer's clock → **Sync time now** when AgEnD runs as root.
 - **Pages look half old after an upgrade.** A tab opened before the upgrade can mix old and new pages. Reload it once.
 - **"Only Hub administrators can see this"** on Administration: you are signed in, but not as a Hub administrator.
 

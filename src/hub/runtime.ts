@@ -41,7 +41,7 @@ export const MEMBER_COMPONENTS: HubMemberComponents = {
 };
 
 /** What the fleet gives the member side (FleetManager): its binding, agents and attachment points. */
-export type HubMemberHost = Pick<HubMemberFactoryOptions, "updates" | "attachUpdates" | "boundHub" | "agents" | "catalogAgents" | "pictureSources" | "maxCrossInstanceMessageBytes" | "attachOwnerManage" | "representative" | "attachAgentIntro" | "attachAgentRooms" | "attachShareLapse" | "roomToolsChanged" | "roomConversationGeneration" | "attachRoomInputs" | "attachRoomOwed" | "roomReceipt" | "roomNotify" | "sawText" | "attachExposures" | "attachAttention" | "attachOwnerQuestions" | "ownerQuestionPing" | "ownerQuestionsChanged" | "attachPairingNotices" | "attachRecommendations" | "recommendationChanged" | "pokeAttention" | "linkState" | "hubRestarting"> & {
+export type HubMemberHost = Pick<HubMemberFactoryOptions, "updates" | "attachUpdates" | "boundHub" | "agents" | "catalogAgents" | "pictureSources" | "maxCrossInstanceMessageBytes" | "attachOwnerManage" | "representative" | "attachAgentIntro" | "attachAgentRooms" | "attachShareLapse" | "roomToolsChanged" | "roomConversationGeneration" | "attachRoomInputs" | "attachRoomOwed" | "roomReceipt" | "roomNotify" | "sawText" | "attachExposures" | "attachAttention" | "attachOwnerQuestions" | "ownerQuestionPing" | "ownerQuestionsChanged" | "attachPairingNotices" | "attachRecommendations" | "attachClock" | "recommendationChanged" | "pokeAttention" | "linkState" | "hubRestarting"> & {
   views?: HubViewSource;
 };
 

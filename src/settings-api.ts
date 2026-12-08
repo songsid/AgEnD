@@ -19,6 +19,8 @@ import { isSettingsReplay, settingsRequestExecution, settingsRequestLocalAdmin, 
 import { noteSettingsWrite, settingsUndo, undoSettingsPaths, type SettingsExecution } from "./settings-transaction.js";
 import { readBoundedWebBody } from "./web-body.js";
 import { gatewayRequestContext } from "./web-request-context.js";
+import { clockPlan, hostClockSupported, readAutoSync, readWindowsOffset, realClockDeps, syncClock } from "./host-clock.js";
+import { HOST_CLOCK_SYNC_PATH } from "./settings-effect.js";
 import { applyAppearanceChanges, applyGuestsPatch, applyVerifiedAuthorityPatch, guestsConversionFailure, guestsPreconditionFailure, parseAppearanceSettingsBody, parseWebSettingsBody } from "./web-settings-patch.js";
 import { mbText, servedCeilingBytes, uploadLimits } from "./web-upload.js";
 import { APPEARANCE_BOUNDS, APPEARANCE_DEFAULTS, effectiveAppearanceLimits } from "./web-appearance-limits.js";
@@ -153,6 +155,64 @@ export function logJoinRoute(ctx: { logger: { warn(obj: object, msg: string): vo
     ctx.logger.warn({ event: "hub_company_join.route", route: safeRoute, ...(stage ? { stage } : {}), status, code: safeCode }, "Hub company join route refused");
   } catch { /* logging only */ }
 }
+/**
+ * M-4267: Settings' "This computer's clock" row. GET: auto sync, the offsets from the Hub and (with ?windows=1, on WSL)
+ * from Windows, and whether Sync time now may run here. POST …/sync: a confirmed Settings change that runs the one
+ * command host-clock.ts chose, then answers the offsets before and after and logs it to the event log. Only an
+ * administrator on the AgEnD computer's own dashboard: never over the public link (nor on its allowlist).
+ */
+let hostClockSyncing = false;
+function handleHostClock(req: IncomingMessage, res: ServerResponse, url: URL, ctx: SettingsApiContext): void {
+  const method = req.method ?? "GET";
+  if (gatewayRequestContext(req)) { json(res, 403, { error: "not_over_public_link" }); return; }
+  const deps = ctx.hostClockDeps?.() ?? realClockDeps();
+  if (!hostClockSupported(deps.platform)) { json(res, 404, { error: "unavailable" }); return; }
+  const offsets = async (windows: boolean) => {
+    const hub = ctx.hubClockOffsetMs?.(), win = windows ? await readWindowsOffset(deps) : undefined;
+    return { ...(hub !== undefined ? { hubMs: hub } : {}), ...(win !== undefined ? { windowsMs: win } : {}) };
+  };
+  if (url.pathname === "/api/settings/host-clock") {
+    if (method !== "GET") { json(res, 405, { error: "method_not_allowed" }); return; }
+    if (!guestSettingsCaller(req, url, ctx)) { json(res, 403, { error: "admin_required" }); return; }
+    void (async () => {
+      const plan = await clockPlan(deps);
+      const [autoSync, offset] = await Promise.all([readAutoSync(deps), offsets(plan.platform === "wsl" && url.searchParams.get("windows") === "1")]);
+      json(res, 200, { platform: plan.platform, autoSync, method: plan.method, canSet: plan.canSet, command: plan.command, syncing: hostClockSyncing, ...offset });
+    })().catch(() => json(res, 503, { error: "unavailable" }));
+    return;
+  }
+  if (method !== "POST") { json(res, 405, { error: "method_not_allowed" }); return; }
+  const execution = settingsRequestExecution(req);
+  let allowed = false; try { allowed = !!execution && isSettingsReplay(req) && settingsRequestLocalAdmin(req); } catch { /* stale */ }
+  if (!allowed || !execution) { json(res, 403, { error: "admin_confirmation_required" }); return; }
+  readBody(req, 1024).then(async bytes => {
+    execution.assert();
+    if (!settingsRequestLocalAdminCurrent(req)) { json(res, 403, { error: "admin_confirmation_required" }); return; }
+    const confirmed = (JSON.parse(bytes.toString("utf8") || "{}") as { method?: unknown }).method;
+    if (hostClockSyncing) { json(res, 409, { ok: false, error: "busy" }); return; }
+    hostClockSyncing = true;
+    try {
+      const plan = await clockPlan(deps);
+      // #4991 r1: only the command that was confirmed; a plan that changed since (another time service now) is refused.
+      if (plan.method !== confirmed) { json(res, 409, { ok: false, error: "changed", command: plan.command }); return; }
+      if (!plan.canSet) { json(res, 409, { ok: false, error: "not_permitted", command: plan.command }); return; }
+      const wsl = plan.platform === "wsl", before = await offsets(wsl);
+      const result = await syncClock(deps, plan);
+      // The Hub's offset after: the one before less the step (the link measures it again once this computer's clock has
+      // jumped — src/hub/clock.ts — and may be between links now). Windows is read again.
+      const read = await offsets(wsl), hubAfter = before.hubMs !== undefined ? before.hubMs - result.stepMs : read.hubMs;
+      const after = { ...(hubAfter !== undefined ? { hubMs: hubAfter } : {}), ...(read.windowsMs !== undefined ? { windowsMs: read.windowsMs } : {}) };
+      try {
+        ctx.eventLog?.insert("fleet", "host_clock_synced", { method: result.method, ok: result.ok, stepMs: result.stepMs,
+          ...(before.hubMs !== undefined ? { hubBeforeMs: before.hubMs } : {}), ...(after.hubMs !== undefined ? { hubAfterMs: after.hubMs } : {}),
+          ...(before.windowsMs !== undefined ? { windowsBeforeMs: before.windowsMs } : {}), ...(after.windowsMs !== undefined ? { windowsAfterMs: after.windowsMs } : {}) });
+      } catch { /* the sync's answer stands */ }
+      ctx.logger.info({ event: "host_clock.synced", method: result.method, ok: result.ok, stepMs: result.stepMs, before, after }, "Settings: this computer's clock synced");
+      json(res, result.ok ? 200 : 409, { ok: result.ok, ...(result.ok ? {} : { error: "failed" }), method: result.method, stepMs: result.stepMs, before, after });
+    } finally { hostClockSyncing = false; }
+  }).catch(() => { if (!res.headersSent) json(res, 400, { ok: false, error: "unsaved" }); });
+}
+
 function linkNonAdmin(req: IncomingMessage, url: URL, ctx: { webToken?: string | null; webSessions?: import("./web-session.js").WebSessionStore | null }): boolean {
   return !!gatewayRequestContext(req) && !guestSettingsCaller(req, url, ctx);
 }
@@ -170,6 +230,11 @@ export interface SettingsApiContext extends AppShellContext {
   requestContextControl?: RequestContextControlHost;
   chatArchiveFiles?(): ChatArchiveFilesControl | null;
   hubFleetUpdates?(): import("./hub/member/updates.js").HubMemberUpdates | null;
+  /** M-4267: the Hub's time minus this computer's (ms), measured on the member link while it is up. */
+  hubClockOffsetMs?(): number | undefined;
+  /** M-4267: this computer's clock, as Settings reads and syncs it (tests: a fake host). Default: the real one. */
+  hostClockDeps?(): import("./host-clock.js").HostClockDeps;
+  eventLog?: { insert(instance: string, type: string, payload?: Record<string, unknown>): void } | null;
   hubWebAddress?():Promise<import("./hub/settings-web-address-control.js").HubWebAddressControl>;
   hubMemberAddress?():Promise<import("./hub/settings-member-address-control.js").HubMemberAddressControl>;
   hubSetupSession?(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null;
@@ -749,6 +814,7 @@ export function handleSettingsRequest(
       host_monitoring: ctx.hostMonitoringAvailable?.() === true,
       host_monitoring_page: HOST_MONITORING_PAGE_AVAILABLE,
       host_monitoring_agents: true,
+      host_clock: hostClockSupported(ctx.hostClockDeps?.().platform ?? process.platform),   // M-4267: Linux (WSL too) only
       ...(ctx.hostAlertSettings?{host_alert_defaults:hostAlertDefaults(monitorPlatform),host_monitoring_platform:monitorPlatform}:{}),
       reply_triggers_default: DEFAULT_REPLY_TRIGGERS,
       // Non-null means a restart cannot clear the fleet row, so the page shows
@@ -1539,6 +1605,8 @@ export function handleSettingsRequest(
     }
     json(res, 405, { error: "method_not_allowed" }); return true;
   }
+
+  if (path === "/api/settings/host-clock" || path === HOST_CLOCK_SYNC_PATH) { handleHostClock(req, res, url, ctx); return true; }
 
   if (path === "/api/settings/general-location" && (method === "GET" || method === "POST")) {
     if (linkNonAdmin(req, url, ctx)) { json(res, 403, { error: "runtime_settings_not_over_public_link" }); return true; }   // M-3278: its admin may
