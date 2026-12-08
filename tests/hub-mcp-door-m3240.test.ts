@@ -77,7 +77,7 @@ it("requires a bearer app credential, never a Hub browser cookie, at the remote 
 });
 it("keeps the eight person tools static and excludes administration and Fleet tools",async()=>{
   const w=await world(),a=await w.app(),list=await a.client.listTools();
-  expect(list.tools.map(t=>t.name).sort()).toEqual(["hub_room_list","hub_room_members","hub_room_read","hub_room_post","hub_agent_list","hub_ask","hub_ask_result","hub_people_search","hub_file_read"].sort());
+  expect(list.tools.map(t=>t.name).sort()).toEqual(["hub_room_list","hub_room_members","hub_room_read","hub_room_post","hub_agent_list","hub_ask","hub_ask_result","hub_people_search","hub_file_read","hub_file_upload","hub_file_upload_begin"].sort());
   expect(await a.call("hub_room_list")).toMatchObject({data:{rooms:[{id:w.roomId,name:"Project",aiApps:true}]}});
   expect(await a.call("create_instance",{name:"not-allowed"})).toMatchObject({ok:false,code:"denied"});
 });
@@ -110,7 +110,8 @@ it("refuses guesses outside the person's rooms and all/assistant or attachment r
   expect(await a.call("hub_room_read",{room:privateRoom.json.room.id})).toMatchObject({ok:false,code:"not-found"});
   expect(await a.call("hub_room_post",{room:w.roomId,text:"@all please answer"})).toMatchObject({ok:false,code:"all-refused"});
   expect(await a.call("hub_room_post",{room:w.roomId,text:"No",mentions:["assistant"]})).toMatchObject({ok:false,code:"invalid"});
-  expect(await a.call("hub_room_post",{room:w.roomId,text:"No",files:[randomUUID()]})).toMatchObject({ok:false,code:"invalid"});
+  // M-4254: files are the person's own pending uploads in this room (this Hub stores no files at all).
+  expect(await a.call("hub_room_post",{room:w.roomId,text:"No",files:[randomUUID()]})).toMatchObject({ok:false,code:"incompatible"});
 });
 it("shows a disabled room but refuses its app reads/posts while the browser remains usable",async()=>{
   const w=await world(),a=await w.app();
@@ -214,7 +215,7 @@ it("ends unused grants when an allowed-list edit removes and then re-adds their 
 it("keeps a current app token through subject additions, label edits and everyone-on widening",async()=>{
   const w=await world(),member={kind:"person",id:personKeyString(w.member),name:"Example Person"},other={kind:"person",id:personKeyString(w.other),name:"Other Person"};
   expect((await w.settings({everyone:false,subjects:[member]})).status).toBe(200);const a=await w.app();
-  const live=async()=>{const r=await fetch(rig!.base+"/mcp",{method:"POST",headers:{Authorization:`Bearer ${a.credentials.access_token}`,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list"})});expect(r.status).toBe(200);expect((await r.json() as {result:{tools:unknown[]}}).result.tools).toHaveLength(9);};
+  const live=async()=>{const r=await fetch(rig!.base+"/mcp",{method:"POST",headers:{Authorization:`Bearer ${a.credentials.access_token}`,"Content-Type":"application/json",Accept:"application/json, text/event-stream"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/list"})});expect(r.status).toBe(200);expect((await r.json() as {result:{tools:unknown[]}}).result.tools).toHaveLength(11);};
   expect((await w.settings({subjects:[member,other]})).status).toBe(200);await live();
   expect((await w.settings({subjects:[other,{...member,name:"Updated display label"}]})).status).toBe(200);await live();
   expect((await w.settings({everyone:true,subjects:[]})).status).toBe(200);await live();
