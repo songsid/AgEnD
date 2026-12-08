@@ -111,10 +111,10 @@ describe("M-4238 the account dialog is held for a person", () => {
     expect(t("notice.claude_account_not_sent")).not.toBe("notice.claude_account_not_sent");
   });
 
-  it("the parked notice names the agent twice (both languages carry {0} twice)", () => {
+  it("the parked notice names the agent three times (both languages carry {0} three times)", () => {
     const line = t("inst.dialog_parked_claude_account", "dev");
     expect(line).not.toBe("inst.dialog_parked_claude_account");
-    expect(line.split("dev").length - 1).toBe(2);
+    expect(line.split("dev").length - 1).toBe(3);
   });
 
   function lifecycle() {
@@ -131,8 +131,8 @@ describe("M-4238 the account dialog is held for a person", () => {
   }
 
   it.each([
-    ["en", /Claude Code's account question/, /Open its View and choose there/, /Continue this session as …/],
-    ["zh-TW", /Claude Code 的帳號問題/, /請打開它的「檢視」選擇/, /Continue this session as …/],
+    ["en", /Claude Code's account question/, /Open its View and choose there/, /Copy to … and continue/, /Exit Claude Code/],
+    ["zh-TW", /Claude Code 的帳號問題/, /請打開它的「檢視」選擇/, /Copy to … and continue/, /Exit Claude Code/],
   ] as const)("%s: the parked notice is the account one, not the generic hold", (lang, ...want) => {
     setLocale(lang);
     const d = first(dialog())!;

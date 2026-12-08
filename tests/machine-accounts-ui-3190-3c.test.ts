@@ -168,9 +168,9 @@ describe("Sign in on a computer", () => {
     await mount();
     M.machineSignInStore.set({ phase: "code", reason: "" }); await settle(6);
     expect(btn(mrow("work"), "Reconnect").disabled).toBe(true); expect(card().querySelector(".s-account-rows .btn[disabled]")).toBeTruthy();
-    const before = gets.filter(u => u === "/ui/accounts").length;
+    const before = gets.filter(u => u.split("?")[0] === "/ui/accounts").length;
     M.machineSignInStore.set({ phase: "done", reason: "" }); await settle(8);
-    expect(gets.filter(u => u === "/ui/accounts").length).toBeGreaterThan(before);
+    expect(gets.filter(u => u.split("?")[0] === "/ui/accounts").length).toBeGreaterThan(before);
     expect(btn(mrow("work"), "Reconnect").disabled).toBe(false);
   });
 });

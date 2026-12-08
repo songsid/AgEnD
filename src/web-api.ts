@@ -15,7 +15,8 @@ import { buildAgentExport, parseAgentExport } from "./agent-export.js";
 import { STRUCTURED_PROFILE_BACKENDS } from "./structured-signin-transport.js";
 import { hubModeOf, hubNameOf, type HubSwitches } from "./hub-mode.js";
 import { validCredentialProfileName } from "./runtime-credential-profiles.js";
-import { MACHINE_ACCOUNT_CLIS } from "./accounts-view.js";
+import { MACHINE_ACCOUNT_CLIS, accountsViewForKeys, type AccountsView } from "./accounts-view.js";
+import { usageKeysGeneration } from "./usage/key-generation.js";
 import { CANVAS_WORKER_EXPERIMENTAL_MESSAGE } from "./web-experimental.js";
 import { MachineSlotLimitError } from "./windows-agents.js";
 import { daemonTopicMode } from "./web-only-fleet.js";
@@ -3360,7 +3361,7 @@ export function handleWebRequest(
     if (typeof ctx.accountsView !== "function") { json(res, 404, { error: "not_found" }); return true; }
     void ctx.accountsView().then(view => {
       if (localAdmin()?.handle !== who.handle) { json(res, 403, { error: "accounts_need_a_local_admin" }); return; }
-      json(res, 200, view);
+      json(res, 200, accountsViewForKeys(view as AccountsView, usageKeysGeneration(url)));   // #4957: an open tab from before an upgrade
     }, err => { ctx.logger.error({ err: (err as Error).message }, "Accounts view failed"); json(res, 500, { error: "could not read the accounts" }); });
     return true;
   }

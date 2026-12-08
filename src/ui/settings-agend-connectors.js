@@ -15,6 +15,7 @@ register("agendConnectors", {
     title: "AgEnD connectors",
     hint: "Each connector is an MCP server. Set it up once here, and the agents you choose use it through AgEnD, which keeps its keys out of their AI tools' settings.",
     restart: "Changes apply when each agent restarts.",
+    localOnly: "AgEnD connectors can be viewed and changed only on the AgEnD computer's own dashboard.",
     empty: "No connectors yet.", add: "Add a connector", import: "Bring in from an AI tool's settings",
     id: "Short name", idHint: "Lowercase letters, digits and _, starting with a letter. Its tools are listed as name_tool.",
     displayName: "Display name", kind: "Kind", kindStdio: "Runs a command", kindHttp: "Web address",
@@ -29,6 +30,11 @@ register("agendConnectors", {
     runs: "Runs: {0}", address: "Address: {0}",
     test: "Test and read its tools", testing: "Testing…", found: "Tools found: {0}.",
     notTested: "Not tested yet. Test it to read its tools. Agents can use it after that.",
+    stepsTitle: "Setup steps", step1: "Add or bring in", step2: "Test and read its tools", step3: "Choose agents", step4: "Restart those agents",
+    stepDone: "Done", stepNext: "Next step",
+    nextTest: "Next: test it to read its tools.", nextReview: "Next: review its tool changes.", nextAgents: "Next: choose the agents that use it.",
+    nextRestart: "Next: restart {0} to load it.", setUp: "Set up. Used by {0}. After a change, restart them to load it.",
+    restartRemoved: "Also restart {0} to remove it.",
     echoed: "This server sent one of its keys back. AgEnD removed it from what was recorded.",
     changed: "Its tools changed", review: "Review", accept: "Accept the new tools",
     added: "Added: {0}", removedTools: "Removed: {0}", altered: "Changed: {0}",
@@ -37,7 +43,8 @@ register("agendConnectors", {
     fleetDefault: "New agents get this connector", saveAgents: "Save choice",
     importEmpty: "No MCP servers were found in the settings of Claude Code, Codex, Kiro or Muse.",
     scopeUser: "user settings", scopeLocal: "project {0}", scopeWorkspace: "working folder {0}",
-    bringIn: "Bring in", positionsHint: "Every value is kept secret until you mark it Plain. Mark a value Plain only when you know it isn't secret.",
+    bringIn: "Bring in", positionsHint: "Values that are clearly not secret, such as flags, package names, web addresses and short values, start as Plain. Any other value stays secret until you mark it Plain. Mark it Plain only when you know it isn't secret.",
+    looksLikeKey: "Looks like a key, so it stays secret.",
     plain: "Plain", posArg: "argument {0}", posEnv: "environment variable {0}", posHeader: "header {0}", posQuery: "query value {0}",
     namesPath: "This server's command names a folder. A server that works in the agent's working folder (files, git) would run from the AgEnD folder here, so keep such a server in the AI tool's own settings.",
     afterImport: "The key is still in {0}'s own settings. Remove it there when nothing else needs it.",
@@ -59,6 +66,7 @@ register("agendConnectors", {
     title: "AgEnD 連接器",
     hint: "每個連接器都是一個 MCP 伺服器。在這裡設定一次，你選的 Agent 就會透過 AgEnD 使用它，AgEnD 不會把金鑰寫進各 AI 工具的設定。",
     restart: "變更會在各 Agent 重新啟動後生效。",
+    localOnly: "AgEnD 連接器只能在 AgEnD 電腦上的儀表板查看和變更。",
     empty: "還沒有連接器。", add: "新增連接器", import: "從 AI 工具的設定匯入",
     id: "簡稱", idHint: "使用小寫英文字母、數字和 _，並以字母開頭。它的工具會列為 名稱_工具。",
     displayName: "顯示名稱", kind: "類型", kindStdio: "執行指令", kindHttp: "網址",
@@ -73,6 +81,11 @@ register("agendConnectors", {
     runs: "執行：{0}", address: "網址：{0}",
     test: "測試並讀取工具", testing: "測試中…", found: "找到的工具：{0} 個。",
     notTested: "尚未測試。測試後會讀取它的工具，之後 Agent 才能使用。",
+    stepsTitle: "設定步驟", step1: "新增或匯入", step2: "測試並讀取工具", step3: "選擇 Agent", step4: "重新啟動這些 Agent",
+    stepDone: "已完成", stepNext: "下一步",
+    nextTest: "下一步：測試它，讀取它的工具。", nextReview: "下一步：檢視它的工具變更。", nextAgents: "下一步：選擇要使用它的 Agent。",
+    nextRestart: "下一步：重新啟動 {0} 來載入這個連接器。", setUp: "已設定完成。使用的 Agent：{0}。變更後要重新啟動它們才會生效。",
+    restartRemoved: "也要重新啟動 {0}，才會移除這個連接器。",
     echoed: "這個伺服器回傳了它的一個金鑰。AgEnD 已從記錄中移除。",
     changed: "工具有變動", review: "檢視", accept: "接受新的工具",
     added: "新增：{0}", removedTools: "移除：{0}", altered: "變更：{0}",
@@ -81,7 +94,8 @@ register("agendConnectors", {
     fleetDefault: "新的 Agent 也會使用", saveAgents: "儲存選擇",
     importEmpty: "在 Claude Code、Codex、Kiro 或 Muse 的設定中沒有找到 MCP 伺服器。",
     scopeUser: "使用者設定", scopeLocal: "專案 {0}", scopeWorkspace: "工作資料夾 {0}",
-    bringIn: "匯入", positionsHint: "每個值都會先當作秘密保存，直到你標為一般值。只有在確定不是秘密時，才把它標為一般值。",
+    bringIn: "匯入", positionsHint: "明顯不是秘密的值（例如 -y 這類選項、套件名稱、網址和很短的值）一開始就是一般值。其他值會先當作秘密保存，確定不是秘密時再標為一般值。",
+    looksLikeKey: "看起來像金鑰，會當作秘密保存。",
     plain: "一般值", posArg: "第 {0} 個參數", posEnv: "環境變數 {0}", posHeader: "標頭 {0}", posQuery: "查詢值 {0}",
     namesPath: "這個伺服器的指令指定了資料夾。在 Agent 工作資料夾中運作的伺服器（檔案、git）在這裡會從 AgEnD 的資料夾執行，這類伺服器請留在 AI 工具自己的設定中。",
     afterImport: "金鑰仍在 {0} 自己的設定中。沒有其他用途時，請到那裡移除。",
@@ -138,6 +152,9 @@ async function stageSecrets(entries) {
   return out;
 }
 
+/** What a server connects to (all but its name), to tell a change that needs a new test. */
+const connectionOf = (x) => JSON.stringify([x.type, x.command || "", x.args || [], x.env || {}, x.url || "", x.headers || {}, x.secret_env || [], x.secret_headers || []]);
+
 function ServerForm({ server, onDone, onCancel }) {
   const editing = !!server;
   const [id, setId] = useState(server ? server.id : "");
@@ -166,7 +183,8 @@ function ServerForm({ server, onDone, onCancel }) {
       const secrets = await stageSecrets(typed);
       const r = await confirmedWrite(`/api/settings/connectors/servers/${encodeURIComponent(id.trim())}`, { method: "PUT", label: ct(editing ? "edit" : "add"),
         body: { server: def, secrets } });
-      if (r.ok) onDone(); else setNote({ error: true, ...errorOf(r) });
+      // M-4243 (Prism on #4959): what it connects to (or a key) changed: its recorded tools are from before; test it again.
+      if (r.ok) onDone({ connection: !server || connectionOf(def) !== connectionOf(server) || typed.length > 0 }); else setNote({ error: true, ...errorOf(r) });
     } catch (r) { setNote({ error: true, ...errorOf(r) }); } finally { setBusy(false); }
   };
   const loopback = type === "http" && keys.length > 0 && /^http:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?:[:/]|$)/i.test(url.trim());
@@ -209,10 +227,12 @@ function AgentsChooser({ server, agents, onDone }) {
   const [busy, setBusy] = useState(false), [note, setNote] = useState(null);
   const save = async () => {
     setBusy(true); setNote(null);
+    const picked = mode === "all" ? agents.map((a) => a.name) : [...chosen];
     try {
       const r = await confirmedWrite(`/api/settings/connectors/servers/${encodeURIComponent(server.id)}/agents`, { method: "PUT", label: ct("saveAgents"), resendable: true,
-        body: { agents: mode === "all" ? agents.map((a) => a.name) : [...chosen], fleet_default: fleetDefault } });
-      if (r.ok) onDone(); else setNote({ error: true, ...errorOf(r) });
+        body: { agents: picked, fleet_default: fleetDefault } });
+      // Prism on #4959: busy until the Fleet is read again, so a second save never overlaps the first one's read.
+      if (r.ok) await onDone(picked); else setNote({ error: true, ...errorOf(r) });
     } catch { setNote({ error: true, text: ct("err_failed") }); } finally { setBusy(false); }
   };
   return html`<div class="field agend-connector-agents"><span class="label">${ct("agents")}</span>
@@ -225,15 +245,50 @@ function AgentsChooser({ server, agents, onDone }) {
     <button type="button" class="btn btn-sm" disabled=${busy} onClick=${save}>${ct("saveAgents")}</button></div>`;
 }
 
+/**
+ * M-4243: where a connector stands in its four setup steps (1 add or bring in, 2 test and read its tools, 3 choose agents,
+ * 4 restart those agents) and the step to do next (1-based; 0 when nothing is due). The Fleet doesn't know when an agent
+ * last loaded a change, so restarting is due only for the agents a change made on this card in this visit touched
+ * (`affected`), and is never marked done: with nothing due, the line says to restart after a change. Prism on #4959: a
+ * change to what it connects to needs a new test (`needsTest`); an agent taken off it is named too (`removed`): its
+ * restart is what stops it using the connector.
+ */
+export function connectorSteps(server, { affected = [], reviewing = false, needsTest = false } = {}) {
+  // A test that found other tools is reviewed next, also right after a change to what it connects to; the saved
+  // tools_changed may describe the earlier connection, so after such a change only a fresh test's counts (Prism on #4959).
+  const using = server.agents || [], review = !!server.tools && ((server.tools_changed === true && !needsTest) || reviewing), tested = !!server.tools && !needsTest, chosen = using.length > 0;
+  const load = affected.filter((n) => using.includes(n)), removed = affected.filter((n) => !using.includes(n));
+  const next = review || !tested ? 2 : !chosen ? 3 : load.length ? 4 : 0;
+  const line = review ? "nextReview" : !tested ? "nextTest" : !chosen ? "nextAgents" : load.length ? "nextRestart" : "setUp";
+  return { done: [true, tested && !review, tested && !review && chosen, false], next, line, load, removed };
+}
+
+function ConnectorSteps({ server, agents, affected, reviewing, needsTest }) {
+  const { done, next, line, load, removed } = connectorSteps(server, { affected, reviewing, needsTest });
+  const names = (list) => list.map((n) => agents.find((a) => a.name === n)?.display_name || n).join(", ");
+  return html`<div class="agend-connector-steps"><span class="label">${ct("stepsTitle")}</span>
+    <ol>${[1, 2, 3, 4].map((n) => html`<li key=${n} class=${done[n - 1] ? "done" : n === next ? "next" : ""} aria-current=${n === next ? "step" : null}>
+      ${done[n - 1] ? html`<span class="sr-only">${ct("stepDone")} </span>` : n === next ? html`<span class="sr-only">${ct("stepNext")} </span>` : null}${ct(`step${n}`)}</li>`)}</ol>
+    <p class="note agend-connector-next">${ct(line, names(line === "nextRestart" ? load : server.agents || []))}</p>
+    ${removed.length ? html`<p class="note agend-connector-removed">${ct("restartRemoved", names(removed))}</p>` : null}</div>`;
+}
+
 function ServerCard({ server, agents, reload }) {
   const [editing, setEditing] = useState(false);
   const [test, setTest] = useState(null), [busy, setBusy] = useState(false), [note, setNote] = useState(null);
+  // M-4243: the agents a change made on this card in this visit touched (its agents, settings or keys, its tools recorded
+  // or accepted: those using it then, and any taken off it), and whether what it connects to changed since its last test.
+  const [affected, setAffected] = useState([]), [needsTest, setNeedsTest] = useState(false);
+  // Prism on #4959: the agents just saved, until the Fleet's answer is read again (the card never names them from before).
+  const [savedAgents, setSavedAgents] = useState(null);
+  const touched = (names) => setAffected((a) => [...new Set([...a, ...names])]);
   const runTest = async () => {
     setBusy(true); setNote(null);
     try {
       const r = await api(`/api/settings/connectors/servers/${encodeURIComponent(server.id)}/test`, { method: "POST", body: "{}" });
       setTest(r.ok ? r.body : { failed: true, timeout: r.body && r.body.error === "test_timeout", ...(r.body && r.body.error === "tools_not_listable" ? { note: errorOf(r) } : {}) });
-      if (r.ok && r.body.recorded) reload();
+      if (r.ok && !r.body.changed) setNeedsTest(false);
+      if (r.ok && r.body.recorded) { touched(server.agents); reload(); }
     } catch { setTest({ failed: true }); } finally { setBusy(false); }
   };
   const accept = async () => {
@@ -241,7 +296,7 @@ function ServerCard({ server, agents, reload }) {
     try {
       const r = await confirmedWrite(`/api/settings/connectors/servers/${encodeURIComponent(server.id)}/review`, { method: "POST", label: ct("accept"), resendable: true,
         body: { hash: test.changed.hash } });
-      if (r.ok) { setTest(null); reload(); } else setNote({ error: true, ...errorOf(r) });
+      if (r.ok) { setTest(null); setNeedsTest(false); touched(server.agents); reload(); } else setNote({ error: true, ...errorOf(r) });
     } catch { setNote({ error: true, text: ct("err_failed") }); } finally { setBusy(false); }
   };
   const remove = async () => {
@@ -252,10 +307,11 @@ function ServerCard({ server, agents, reload }) {
       if (r.ok) reload(); else setNote({ error: true, ...errorOf(r) });
     } catch { setNote({ error: true, text: ct("err_failed") }); } finally { setBusy(false); }
   };
-  if (editing) return html`<${ServerForm} server=${server} onDone=${() => { setEditing(false); reload(); }} onCancel=${() => setEditing(false)} />`;
+  if (editing) return html`<${ServerForm} server=${server} onDone=${({ connection }) => { setEditing(false); if (connection) { setNeedsTest(true); setTest(null); } touched(server.agents); reload(); }} onCancel=${() => setEditing(false)} />`;
   const changed = test && test.changed;
   return html`<section class="card agend-connector" data-connector=${server.id}>
     <header class="agend-connector-head"><h3>${server.display_name || server.id}</h3><code>${server.id}</code></header>
+    <${ConnectorSteps} server=${savedAgents ? { ...server, agents: savedAgents } : server} agents=${agents} affected=${affected} needsTest=${needsTest} reviewing=${!!(test && test.changed)} />
     <p class="agend-connector-what">${server.type === "stdio" ? ct("runs", [server.command, ...(server.args || [])].join(" ")) : ct("address", server.url)}</p>
     ${server.type === "stdio" ? html`<p class="note agend-connector-pin">${ct("pinHint")}</p>` : null}
     ${server.secrets.length ? html`<ul class="agend-connector-secrets">${server.secrets.map((s) => html`<li key=${s.name}><code>${s.name}</code> ${s.saved ? ct("saved") : ct("notSaved")}</li>`)}</ul>` : null}
@@ -271,7 +327,7 @@ function ServerCard({ server, agents, reload }) {
       ${changed.removed.length ? html`<p>${ct("removedTools", changed.removed.join(", "))}</p>` : null}
       ${changed.altered.length ? html`<p>${ct("altered", changed.altered.join(", "))}</p>` : null}
       <button type="button" class="btn btn-sm" disabled=${busy} onClick=${accept}>${ct("accept")}</button></div>` : null}
-    <${AgentsChooser} key=${`${server.agents.join(",")}:${server.fleet_default}`} server=${server} agents=${agents} onDone=${reload} />
+    <${AgentsChooser} key=${`${server.agents.join(",")}:${server.fleet_default}`} server=${server} agents=${agents} onDone=${(picked) => { setSavedAgents(picked); touched([...server.agents, ...picked]); return Promise.resolve(reload()).finally(() => setSavedAgents(null)); }} />
     <${Feedback} note=${note} />
     <div class="row"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${runTest}>${busy ? ct("testing") : ct("test")}</button>
       <button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => setEditing(true)}>${ct("edit")}</button>
@@ -291,10 +347,12 @@ function ImportFlow({ onDone, onCancel }) {
     setBusy(true); setNote(null);
     try {
       const r = await api("/api/settings/connectors/import/preview", { method: "POST", body: JSON.stringify({ key }) });
-      if (r.ok) { setPreview(r.body); setId(r.body.suggested_id); setPlain({}); } else setNote({ error: true, ...errorOf(r) });
+      // M-4243: a value the Fleet shows in the preview is plainly not a key: it starts Plain, with its value.
+      if (r.ok) { setPreview(r.body); setId(r.body.suggested_id); setPlain(Object.fromEntries((r.body.positions || []).filter((p) => typeof p.value === "string").map((p) => [p.key, p.value]))); }
+      else setNote({ error: true, ...errorOf(r) });
     } catch { setNote({ error: true, text: ct("err_failed") }); } finally { setBusy(false); }
   };
-  // Marking a value Plain is the one place it is shown.
+  // Marking a value Plain is the one place any other value is shown.
   const mark = async (position, on) => {
     if (!on) { setPlain((p) => { const n = { ...p }; delete n[position]; return n; }); return; }
     const r = await api("/api/settings/connectors/import/reveal", { method: "POST", body: JSON.stringify({ import_id: preview.import_id, position }) }).catch(() => null);
@@ -319,20 +377,39 @@ function ImportFlow({ onDone, onCancel }) {
         ${preview.names_path ? html`<p class="note">${ct("namesPath")}</p>` : null}
         ${preview.positions.length ? html`<p class="note">${ct("positionsHint")}</p><ul class="agend-connector-positions">${preview.positions.map((p) => html`<li key=${p.key}>
           <label class="check"><input type="checkbox" checked=${p.key in plain} disabled=${busy} onChange=${(e) => mark(p.key, e.target.checked)} /><span>${ct("plain")}</span></label>
-          <span>${posText(p)}</span>${p.key in plain ? html` <code>${plain[p.key]}</code>` : null}</li>`)}</ul>` : null}
+          <span>${posText(p)}</span>${p.key in plain ? html` <code>${plain[p.key]}</code>` : p.key_like ? html` <span class="note">${ct("looksLikeKey")}</span>` : null}</li>`)}</ul>` : null}
         <button type="button" class="btn btn-primary" disabled=${busy || !id.trim()} onClick=${bringIn}>${ct("bringIn")}</button></div>`}
     <${Feedback} note=${note} />
     <button type="button" class="btn" disabled=${busy} onClick=${onCancel}>${ct("cancel")}</button></section>`;
 }
 
+/** The public link never routes /api/settings/connectors (a stdio connector is a command run as the Fleet's account). */
+const overPublicLink = () => typeof document !== "undefined" && document.body?.dataset.publicLink === "1";
+
 export function AgendConnectorsSection() {
+  // Over the public link the routes are refused by design: say so in one line, with no request and no dead buttons.
+  if (overPublicLink()) return html`<div class="agend-connectors">
+    <section class="card agend-connectors-intro"><p>${ct("hint")}</p><p class="note agend-connectors-local-only" role="status">${ct("localOnly")}</p></section>
+  </div>`;
+  return html`<${LocalConnectorsSection} />`;
+}
+
+function LocalConnectorsSection() {
   const [data, setData] = useState(null), [failed, setFailed] = useState(false);
   const [mode, setMode] = useState(""), [notice, setNotice] = useState("");
-  const live = useRef(true);
-  const reload = () => api("/api/settings/connectors").then((r) => {
-    if (!live.current) return;
-    if (r.ok && r.body) { setData(r.body); setFailed(false); } else setFailed(true);
-  }, () => { if (live.current) setFailed(true); });
+  const live = useRef(true), asked = useRef(0), newest = useRef(null);
+  // Prism on #4959: only the newest read is shown (an older answer arriving later never undoes a newer one), and an
+  // older read settles with the newest, so a card waiting on its read sees the Fleet's state from after its change.
+  const reload = () => {
+    const n = ++asked.current;
+    const read = api("/api/settings/connectors").then((r) => {
+      if (n !== asked.current) return newest.current;
+      if (!live.current) return;
+      if (r.ok && r.body) { setData(r.body); setFailed(false); } else setFailed(true);
+    }, () => { if (n !== asked.current) return newest.current; if (live.current) setFailed(true); });
+    newest.current = read;
+    return read;
+  };
   useEffect(() => { live.current = true; reload(); return () => { live.current = false; }; }, []);
   return html`<div class="agend-connectors">
     <section class="card agend-connectors-intro"><p>${ct("hint")}</p><p class="note">${ct("restart")}</p>

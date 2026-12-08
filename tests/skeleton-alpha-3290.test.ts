@@ -9,7 +9,7 @@ function held() { let release!: (body: unknown) => void; const promise = new Pro
 describe("#3290 alpha initial data", () => {
   it("keeps the Accounts heading during the first read and retains populated content during refresh", async () => {
     p = page(); const first = held(), refresh = held(); let reads = 0;
-    vi.stubGlobal("fetch", vi.fn((url: string) => url === "/ui/accounts" ? (++reads === 1 ? first.promise : refresh.promise) : Promise.resolve(response({}))));
+    vi.stubGlobal("fetch", vi.fn((url: string) => url.split("?")[0] === "/ui/accounts" ? (++reads === 1 ? first.promise : refresh.promise) : Promise.resolve(response({}))));
     const A = await import("/ui/js/accounts-view.js");
     A.accountsStore.set({ loaded: false, failed: false, view: null });
     await p.mount(h(A.AccountsView, { instances: {}, stageAgent() {}, stageDefault() {} }));

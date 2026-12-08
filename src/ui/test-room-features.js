@@ -4,7 +4,7 @@ export const MAX_SCENE_SAVE_BYTES = 1024 * 1024;
 
 export const SCENE_FEATURE_KEYS = Object.freeze([
   "startupContext", "startupSave", "memberUpdates", "visibilityUpdates",
-  "talkOpenId", "assetBytes", "actionMessage", "agentSave", "actionReceipt", "liveActionState", "actionCancel", "arrayParams", "expandedEnums", "durationParam", "sceneEvents", "multiPack", "assetCatalog",
+  "talkOpenId", "assetBytes", "actionMessage", "agentSave", "actionReceipt", "liveActionState", "actionCancel", "arrayParams", "expandedEnums", "objectState", "durationParam", "sceneEvents", "multiPack", "assetCatalog",
   "talkDock", "talkPhone", "talkAnchor", "talkClose", "dialoguePhases", "talkResult", "talkPhoneActions", "talkCharacter",
 ]);
 

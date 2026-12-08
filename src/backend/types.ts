@@ -481,6 +481,12 @@ export interface RuntimeDialog {
    */
   onAnswered?(): void;
   /**
+   * M-4238: an answer worth a line on the agent's Log tab. When the last of `keys` was accepted, the daemon emits
+   * `dialog_answer_logged` with this code-owned event type and `detail()` (read before `onAnswered`); the fleet writes it
+   * to the event log. Only for answers that make a choice a person would want to see.
+   */
+  answerLog?: { event: "claude_account_copied"; detail: () => Record<string, unknown> };
+  /**
    * WHICH request the dialog is showing — the text that identifies it (what is being asked, about which path or
    * command), verbatim, excluding anything that merely ticks (a spinner, a timer, a status line). Two screens with
    * equal identity are the same request; different identities are different requests. Return null when the dialog is

@@ -625,6 +625,7 @@ import { kiroHome } from "./backend/kiro-kas-store.js";
 import { CHAT_PROFILE_LOGIN_BACKENDS, claudeStoreEnded, credentialHomeSpec, credentialProfileHome, credentialProfileEnv, credentialProfileLaunch, credentialProfileLogin, credentialProfileLoginCommand, credentialProfileStoreHome, credentialSwitchCarriesConversation, credentialSwitchStartsFresh, instanceCredentialProfile, isSharedCredentialProfile, listConfiguredProfiles, resolveCredentialProfile } from "./backend/credential-profile.js";
 import { carryClaudeConversation, type CarryResult } from "./backend/claude-carry.js";
 import { carryClaudeMcpServers, claudeJsonFor, dismissClaudeMcpMissing, recordClaudeMcpBeforeSwitch } from "./backend/claude-mcp-carry.js";
+import { claudeAccountDisplay, clearClaudeAccountSwitch, writeClaudeAccountSwitch } from "./backend/claude-account-switch.js";
 import { classicProfile, mergeBackendOptions, profileKey, profileName, profileOf, readClassicBindings, readClassicBindingsStrict, type ClassicProfile } from "./classic-bindings.js";
 import { ACCOUNT_CLIS, PROFILE_CLIS, accountUsage, buildAccountsView, profilesOnDisk, straySharedProfileFolders, type AccountUsage, type AccountsView } from "./accounts-view.js";
 import { accountFolderExists, addAccountProfile, removeAccountProfile, type AddResult, type RemoveResult } from "./accounts-profiles.js";
@@ -14797,6 +14798,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     } catch (err) {
       result = { carried: false, reason: `copy failed: ${(err as Error).message}` };
     }
+    // M-4238: Claude 2.1.339 asks, on the relaunch, whether to copy a carried conversation to the new account. Recorded
+    // here, the switch AgEnD made lets that relaunch answer "Copy to <account> and continue" for exactly this account; with
+    // no record (not carried, the account unknown) the question is held for a person.
+    this.recordClaudeAccountSwitch(name, sw, result.carried);
     if (result.carried) {
       const fields = { name, from: sw.from ?? "default", to: sw.to ?? "default", bytes: result.bytes, ms: result.ms, replacedOlderCopy: result.replacedOlderCopy, ...(result.backedUp ? { backedUp: result.backedUp } : {}) };
       if (result.bytes > CARRY_LARGE_BYTES) this.logger.warn(fields, "Conversation carried to the new credential profile (a large transcript)");
@@ -14806,6 +14811,20 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       this.writeFreshStartMarker(name);
     }
     return result;
+  }
+
+  private recordClaudeAccountSwitch(name: string, sw: { backend: string; from: string | null; to: string | null }, carried: boolean): void {
+    if (sw.backend !== "claude-code") return;
+    const instanceDir = this.getInstanceDir(name);
+    try {
+      const account = carried ? claudeAccountDisplay(claudeJsonFor(sw.to ? credentialProfileHome(this.dataDir, sw.backend, sw.to) : null)) : null;
+      if (account) writeClaudeAccountSwitch(instanceDir, { from: sw.from, to: sw.to, account });
+      else clearClaudeAccountSwitch(instanceDir);
+      if (carried && !account) this.logger.info({ name, to: sw.to ?? "default" }, "Claude profile switch not recorded for the account question: the new profile names no account");
+    } catch (err) {
+      this.logger.warn({ name, err: (err as Error).message }, "Claude profile switch not recorded for the account question");
+      clearClaudeAccountSwitch(instanceDir);
+    }
   }
 
   /** Load .env file from data dir into process.env */

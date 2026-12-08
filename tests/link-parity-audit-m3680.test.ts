@@ -37,7 +37,6 @@ const NAMED: Record<string, string> = {
   "/ui/scenes/x": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
   "/ui/scenes/x/settings": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
   "/ui/scenes/x/reset": "#4567 Test Room: the person's own scenes on the dashboard reached directly only (never the public link; testRoomCaller refuses a gateway request)",
-  "/api/ai-usagex": "template `/api/ai-usage${…}` (a query): GET /api/ai-usage is routed",
   "/api/card/x/x": "/api/card/<name>/<portrait|banner>: routed (the sweep's ids are not slot names)",
   "/api/hub/member/agents${cursor ": "template with a query: GET /api/hub/member/agents is routed (M-4183 S-322)",
   "/api/hub/member/agents/x/grants${cursor ": "template with a query: GET /api/hub/member/agents/<id>/grants is routed (M-4183 S-322)",
