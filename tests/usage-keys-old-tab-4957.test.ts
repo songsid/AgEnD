@@ -1,0 +1,120 @@
+/**
+ * #4957 review (P2): a dashboard tab opened before an upgrade keeps its Usage renderer and view dictionary. That renderer
+ * shows a reference it has no text for as the raw key (tests/fixtures/usage-text-before-4957.js), so a newer server must
+ * not send it one: a read without `?keys=N` (a page from before #4957) gets the newer references dropped and shows the
+ * row's own text. Both payload shapes: the error row (no numbers kept) and the last known numbers with the error as the hint.
+ * The current page reads with `?keys=<USAGE_KEYS>` and keeps them; its renderer also falls back on a key it lacks.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  getUsageSnapshot, handleUsageRequest, setUsageFetcherForTests, setUsageLastGoodFileForTests, usageKeysGeneration,
+  usagePayloadForKeys, USAGE_KEYS_GENERATION, type UsageApiContext, type UsagePayload,
+} from "../src/usage/usage-api.js";
+import type { ProviderUsage } from "../src/usage/providers.js";
+import { USAGE_I18N_KEYS } from "../src/usage/i18n-keys.js";
+import { installDom } from "./helpers/mini-dom.js";
+// @ts-expect-error — a plain-JS fixture
+import { oldUsageText } from "./fixtures/usage-text-before-4957.js";
+
+const NEW_KEYS = ["usage.error.codex_profile_token_rejected", "usage.error.codex_profile_token_expired"];
+const iso = (ms: number) => new Date(ms).toISOString();
+const good = (): ProviderUsage => ({
+  id: "codex:work", name: "Codex (work)", profile: "work", status: "ok", plan: "Plus",
+  metrics: [{ type: "percent", label: "Session", labelI18n: { key: "usage.metric.session" }, used: 40, resetsAt: iso(Date.now() + 3_600_000), windowMs: 5 * 3_600_000 }],
+});
+const rejected = (): ProviderUsage => ({
+  id: "codex:work", name: "Codex (work)", profile: "work", status: "error", metrics: [],
+  error: "Token rejected. Send a message to an agent that uses this account.", errorI18n: { key: "usage.error.codex_profile_token_rejected" },
+});
+const ctx: UsageApiContext = {
+  fleetConfig: { defaults: {}, instances: {} } as unknown as UsageApiContext["fleetConfig"],
+  logger: { debug() {}, info() {}, warn() {}, error() {} } as unknown as UsageApiContext["logger"],
+};
+async function get(path: string): Promise<UsagePayload> {
+  let body = "";
+  const done = new Promise<void>(resolve => {
+    const res = { writeHead() { return res; }, end(b?: string) { body = b ?? ""; resolve(); } } as unknown as ServerResponse;
+    handleUsageRequest({ method: "GET" } as IncomingMessage, res, new URL(path, "http://localhost:19280"), ctx);
+  });
+  await done;
+  return JSON.parse(body);
+}
+
+/** The old tab's view dictionary: the current one without the keys it never had. */
+async function oldPage(): Promise<(fallback: unknown, ref: unknown) => string> {
+  const page = await import("/assets/app-i18n.js");
+  await import("/assets/view-strings.js");
+  page.setLang("en");
+  const t = (key: string) => NEW_KEYS.some(k => key === `view.${k}`) ? key : page.t(key);
+  return (fallback, ref) => oldUsageText(t, fallback, ref);
+}
+/** What the old Usage panel prints for a row: its error, or its hint beside the last known numbers. */
+const shown = (text: (f: unknown, r: unknown) => string, p: ProviderUsage) =>
+  p.status === "error" ? text(p.error || "Usage unavailable", p.errorI18n) : text(p.hint, p.hintI18n);
+
+afterEach(async () => { vi.useRealTimers(); setUsageFetcherForTests(null); await setUsageLastGoodFileForTests(null); });
+
+describe("#4957: a tab from before the new usage keys still reads the row", () => {
+  it("the generation map names only registered keys, and the page sends the server's generation", () => {
+    for (const key of NEW_KEYS) expect(USAGE_I18N_KEYS).toContain(key);
+    const dialog = readFileSync(join(process.cwd(), "src/ui/shared/usage-dialog.js"), "utf8");
+    expect(dialog).toMatch(new RegExp(`export const USAGE_KEYS = ${USAGE_KEYS_GENERATION};`));
+    expect(dialog).toContain("lease.fetch(`/api/ai-usage?keys=${USAGE_KEYS}${force ? \"&force=1\" : \"\"}`)");
+    expect([usageKeysGeneration(new URL("http://x/api/ai-usage")), usageKeysGeneration(new URL("http://x/api/ai-usage?keys=1&force=1")),
+      usageKeysGeneration(new URL("http://x/api/ai-usage?keys=x"))]).toEqual([0, 1, 0]);
+  });
+
+  it("the error row: an old read gets the English text, never the raw key; the current read keeps the key", async () => {
+    setUsageFetcherForTests(async () => ({ fetchedAt: iso(Date.now()), providers: [rejected()] }));
+    const dom = installDom();
+    try {
+      const text = await oldPage();
+      const old = (await get("/api/ai-usage")).providers[0]!;
+      expect(old.errorI18n).toBeUndefined();
+      expect(shown(text, old)).toBe(rejected().error);
+      // The probe can fail: the same row as the server keeps it renders as the raw key in the old tab.
+      expect(shown(text, rejected())).toBe("view.usage.error.codex_profile_token_rejected");
+      const current = (await get("/api/ai-usage?keys=1")).providers[0]!;
+      expect(current.errorI18n).toEqual({ key: "usage.error.codex_profile_token_rejected" });
+      expect((await get("/api/ai-usage?keys=1&force=1")).providers[0]!.errorI18n?.key).toBe("usage.error.codex_profile_token_rejected");
+    } finally { dom.restore(); }
+  });
+
+  it("the last known numbers with the error as the hint: the old read keeps the numbers and shows the hint's text", async () => {
+    vi.useFakeTimers({ now: Date.UTC(2030, 0, 1, 6, 0) });
+    const s = { next: good() };
+    setUsageFetcherForTests(async () => ({ fetchedAt: iso(Date.now()), providers: [s.next] }));
+    await getUsageSnapshot();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    s.next = rejected();
+    const kept = await getUsageSnapshot();
+    const row = kept.providers[0]!;
+    expect([row.stale, row.staleCause, row.hintI18n?.key, row.metrics[0]!.used]).toEqual([true, "expired", "usage.error.codex_profile_token_rejected", 40]);
+    vi.useRealTimers();
+    const dom = installDom();
+    try {
+      const text = await oldPage();
+      const old = usagePayloadForKeys(kept, 0).providers[0]!;
+      expect([old.hintI18n, old.hint, old.metrics[0]!.used, old.stale]).toEqual([undefined, rejected().error, 40, true]);
+      expect(shown(text, old)).toBe(rejected().error);
+      expect(shown(text, row)).toBe("view.usage.error.codex_profile_token_rejected");
+      expect(usagePayloadForKeys(kept, USAGE_KEYS_GENERATION)).toBe(kept);
+      expect(kept.providers[0]!.hintI18n?.key, "the shared snapshot is not changed").toBe("usage.error.codex_profile_token_rejected");
+    } finally { dom.restore(); }
+  });
+
+  it("rows with only known keys pass through unchanged, and the current renderer shows the text for a key it lacks", async () => {
+    const payload = { fetchedAt: iso(0), providers: [{ ...good(), hint: "x", hintI18n: { key: "usage.hint.no_quota" as const } }] };
+    expect(usagePayloadForKeys(payload, 0)).toBe(payload);
+    const dom = installDom();
+    try {
+      await import("/assets/app-i18n.js").then(p => p.setLang("en"));
+      const { usageText } = await import("/assets/usage-meter.js");
+      expect(usageText("the row's own text", { key: "usage.error.from_a_newer_server" })).toBe("the row's own text");
+      expect(usageText("fallback", { key: "usage.hint.no_quota" })).toBe("No quota information reported for this account.");
+    } finally { dom.restore(); }
+  });
+});

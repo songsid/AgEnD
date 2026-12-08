@@ -15,7 +15,10 @@ export function tn(key, values = {}) {
 }
 export function usageText(fallback, ref) {
   if (!ref || typeof ref.key !== "string") return fallback == null ? "" : String(fallback);
-  return (Array.isArray(ref.args) ? ref.args : []).reduce((text, value, i) => text.split(`{${i}}`).join(String(value)), t(`view.${ref.key}`));
+  const known = t(`view.${ref.key}`);
+  // #4957: a key this page has no text for (a newer server) shows the row's own text, never the raw key.
+  if (known === `view.${ref.key}` && fallback != null && fallback !== "") return String(fallback);
+  return (Array.isArray(ref.args) ? ref.args : []).reduce((text, value, i) => text.split(`{${i}}`).join(String(value)), known);
 }
 export function usageDuration(ms) {
   const total = Math.max(1, Math.ceil(ms / 60000));

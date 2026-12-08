@@ -1262,7 +1262,7 @@ export async function fetchCodexUsage(storeHome?: string): Promise<Omit<Provider
   const exp = jwtExpiryMs(accessToken);
   if (exp && exp < Date.now()) {
     return profile
-      ? { status: "error", error: "Access token expired. If an agent uses this account, send it a message and it refreshes the login. Otherwise press Reconnect in Settings → Accounts.", errorI18n: i18n("usage.error.codex_profile_token_expired"), metrics: [] }
+      ? { status: "error", error: "Access token expired. If an agent uses this account, send it a message to refresh the login. If that doesn't help, or no agent uses it, press Reconnect in Settings → Accounts.", errorI18n: i18n("usage.error.codex_profile_token_expired"), metrics: [] }
       : { status: "error", error: "Access token expired. Run `codex` once to refresh it.", errorI18n: i18n("usage.error.codex_token_expired"), metrics: [] };
   }
 
@@ -1281,7 +1281,7 @@ export async function fetchCodexUsage(storeHome?: string): Promise<Omit<Provider
   }
   if (res.status === 401 || res.status === 403) {
     return profile
-      ? { status: "error", error: "Token rejected. If an agent uses this account, send it a message and it refreshes the login. Otherwise press Reconnect in Settings → Accounts.", errorI18n: i18n("usage.error.codex_profile_token_rejected"), metrics: [] }
+      ? { status: "error", error: "Token rejected. If an agent uses this account, send it a message to refresh the login. If that doesn't help, or no agent uses it, press Reconnect in Settings → Accounts.", errorI18n: i18n("usage.error.codex_profile_token_rejected"), metrics: [] }
       : { status: "error", error: "Token rejected. Run `codex` once to refresh the login.", errorI18n: i18n("usage.error.token_rejected", "codex"), metrics: [] };
   }
   if (!res.ok) return { status: "error", error: `Usage request failed (HTTP ${res.status}).`, errorI18n: i18n("usage.error.http", res.status), metrics: [] };

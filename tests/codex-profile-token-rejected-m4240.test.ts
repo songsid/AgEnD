@@ -64,6 +64,8 @@ describe("M-4240 S1: a named Codex account's rejected or expired login names the
       expect(view.split(`"${key}"`).length - 1, key).toBe(2);           // en + zh-TW
       expect(api.slice(api.indexOf("const EXPIRED_ERROR_KEYS"), api.indexOf("function isExpiredFailure"))).toContain(`"${key}"`);
     }
-    expect(view).toContain("否則請到「設定 → 帳號」按「重新連接」。");
+    // #4957 review: a message is one thing to try (a refused refresh token needs a new sign-in) — Reconnect stays offered either way.
+    expect(t("usage.error.codex_profile_token_rejected")).toContain("If that doesn't help, or no agent uses it, press Reconnect");
+    expect(view).toContain("如果這樣沒有用，或沒有 Agent 使用它，請到「設定 → 帳號」按「重新連接」。");
   });
 });

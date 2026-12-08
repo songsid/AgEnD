@@ -21,6 +21,8 @@ const stored = (k) => { try { return localStorage.getItem(k); } catch { return n
 const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* this page only */ } };
 
 // ── AI usage ── Every provider the fleet's logins report; refreshed every 60 s while this dialog is open (passive).
+/** #4957: the usage key generation this page has text for — src/usage/usage-api.ts USAGE_KEYS_GENERATION (a test pins them equal). */
+export const USAGE_KEYS = 1;
 const USAGE_ORDER_KEY = "agend_view_usage_order";
 /**
  * A row showing its last known numbers (the live read failed; #2236 follow-up): "已過期 · 快取於 14:05" and, for an expiry
@@ -327,7 +329,7 @@ export function UsageBody({ owner }) {
     const token = reads.begin(force);
     if (!token) return;
     try {
-      const r = await lease.fetch(`/api/ai-usage${force ? "?force=1" : ""}`);
+      const r = await lease.fetch(`/api/ai-usage?keys=${USAGE_KEYS}${force ? "&force=1" : ""}`)   // #4957: the usage keys this page has text for;
       if (!reads.live(token)) return;
       // A refused or failed answer (a 500, a proxy's 502 page, a session that lapsed) is a failed read, not numbers.
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
