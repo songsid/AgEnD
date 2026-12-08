@@ -11922,7 +11922,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   /** #4965 review F1: a keep-alive run refreshing this agent's in-use sign-in: its deliveries wait until the run ends. */
   private async holdDeliveryForKeepAlive(instanceName: string): Promise<void> {
-    const run = this.keepAliveHeldAgents.get(instanceName);
+    const run = this.keepAliveHeldAgents?.get(instanceName);
     if (!run) return;
     this.logger.info({ instanceName }, "Delivery held while Keep connection alive refreshes this agent's sign-in");
     await run;
@@ -11976,7 +11976,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     beforeInput?: () => Promise<boolean>,
   ): Promise<boolean> {
     if (this.requestContextAdmission && !await this.requestContextAdmission.wait(() => this.deliveryCurrent(instanceName, deliveryEpoch, stillCurrent),requestPayloadContinuations.get(payload))) return false;
-    await this.holdDeliveryForKeepAlive(instanceName);   // #4965 review F1: both delivery paths (idle-gated and direct) end here
+    // #4965 review F1: both delivery paths (idle-gated and direct) end here. A synchronous check first: no extra await on
+    // the ordinary path (and a fleet object built without this field, as some tests do, holds nothing).
+    if (this.keepAliveHeldAgents?.has(instanceName)) await this.holdDeliveryForKeepAlive(instanceName);
     if (!this.deliveryCurrent(instanceName, deliveryEpoch, stillCurrent)) return false;
     const queued = this.ipcWaitTails.get(instanceName);
     if (!queued) {
