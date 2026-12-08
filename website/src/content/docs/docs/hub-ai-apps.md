@@ -34,7 +34,7 @@ What the app reads, and the files it opens, go to your AI app and its provider.
 
 Talk to your app as usual. Some examples:
 
-- "What's new in the Weekly lead meeting room? Summarise it for me."
+- "What's new in the Weekly lead meeting room? Summarize it for me."
 - "Post in Weekly lead meeting: the release moves to Friday."
 - "Ask project-helper in that room whether the build is green."
 - "Open the spreadsheet Lin shared in that room and list the open items."
@@ -42,7 +42,7 @@ Talk to your app as usual. Some examples:
 - "Hand this room's discussion over to my agent release-bot, with a brief of what's still open."
 - "Wait in the room and tell me when someone answers."
 
-The Hub asks your app to show you the room, the file or the brief, and to act only after you confirm, before it uploads, shares or hands anything over. Files you upload stay private until the app posts them in the room.
+Before your app uploads, shares or hands anything over, the Hub asks it to show you the room, the file or the brief, and to wait for your yes. Files you upload stay private until the app posts them in the room.
 
 ### Files
 
