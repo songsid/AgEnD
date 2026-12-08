@@ -37,7 +37,8 @@ register("agendConnectors", {
     fleetDefault: "New agents get this connector", saveAgents: "Save choice",
     importEmpty: "No MCP servers were found in the settings of Claude Code, Codex, Kiro or Muse.",
     scopeUser: "user settings", scopeLocal: "project {0}", scopeWorkspace: "working folder {0}",
-    bringIn: "Bring in", positionsHint: "Every value is kept secret until you mark it Plain. Mark a value Plain only when you know it isn't secret.",
+    bringIn: "Bring in", positionsHint: "Values that are clearly not secret, such as flags, package names, web addresses and short values, start as Plain. Any other value stays secret until you mark it Plain. Mark it Plain only when you know it isn't secret.",
+    looksLikeKey: "Looks like a key, so it stays secret.",
     plain: "Plain", posArg: "argument {0}", posEnv: "environment variable {0}", posHeader: "header {0}", posQuery: "query value {0}",
     namesPath: "This server's command names a folder. A server that works in the agent's working folder (files, git) would run from the AgEnD folder here, so keep such a server in the AI tool's own settings.",
     afterImport: "The key is still in {0}'s own settings. Remove it there when nothing else needs it.",
@@ -81,7 +82,8 @@ register("agendConnectors", {
     fleetDefault: "新的 Agent 也會使用", saveAgents: "儲存選擇",
     importEmpty: "在 Claude Code、Codex、Kiro 或 Muse 的設定中沒有找到 MCP 伺服器。",
     scopeUser: "使用者設定", scopeLocal: "專案 {0}", scopeWorkspace: "工作資料夾 {0}",
-    bringIn: "匯入", positionsHint: "每個值都會先當作秘密保存，直到你標為一般值。只有在確定不是秘密時，才把它標為一般值。",
+    bringIn: "匯入", positionsHint: "明顯不是秘密的值（例如 -y 這類選項、套件名稱、網址和很短的值）一開始就是一般值。其他值會先當作秘密保存，確定不是秘密時再標為一般值。",
+    looksLikeKey: "看起來像金鑰，會當作秘密保存。",
     plain: "一般值", posArg: "第 {0} 個參數", posEnv: "環境變數 {0}", posHeader: "標頭 {0}", posQuery: "查詢值 {0}",
     namesPath: "這個伺服器的指令指定了資料夾。在 Agent 工作資料夾中運作的伺服器（檔案、git）在這裡會從 AgEnD 的資料夾執行，這類伺服器請留在 AI 工具自己的設定中。",
     afterImport: "金鑰仍在 {0} 自己的設定中。沒有其他用途時，請到那裡移除。",
@@ -291,10 +293,12 @@ function ImportFlow({ onDone, onCancel }) {
     setBusy(true); setNote(null);
     try {
       const r = await api("/api/settings/connectors/import/preview", { method: "POST", body: JSON.stringify({ key }) });
-      if (r.ok) { setPreview(r.body); setId(r.body.suggested_id); setPlain({}); } else setNote({ error: true, ...errorOf(r) });
+      // M-4243: a value the Fleet shows in the preview is plainly not a key: it starts Plain, with its value.
+      if (r.ok) { setPreview(r.body); setId(r.body.suggested_id); setPlain(Object.fromEntries((r.body.positions || []).filter((p) => typeof p.value === "string").map((p) => [p.key, p.value]))); }
+      else setNote({ error: true, ...errorOf(r) });
     } catch { setNote({ error: true, text: ct("err_failed") }); } finally { setBusy(false); }
   };
-  // Marking a value Plain is the one place it is shown.
+  // Marking a value Plain is the one place any other value is shown.
   const mark = async (position, on) => {
     if (!on) { setPlain((p) => { const n = { ...p }; delete n[position]; return n; }); return; }
     const r = await api("/api/settings/connectors/import/reveal", { method: "POST", body: JSON.stringify({ import_id: preview.import_id, position }) }).catch(() => null);
@@ -319,7 +323,7 @@ function ImportFlow({ onDone, onCancel }) {
         ${preview.names_path ? html`<p class="note">${ct("namesPath")}</p>` : null}
         ${preview.positions.length ? html`<p class="note">${ct("positionsHint")}</p><ul class="agend-connector-positions">${preview.positions.map((p) => html`<li key=${p.key}>
           <label class="check"><input type="checkbox" checked=${p.key in plain} disabled=${busy} onChange=${(e) => mark(p.key, e.target.checked)} /><span>${ct("plain")}</span></label>
-          <span>${posText(p)}</span>${p.key in plain ? html` <code>${plain[p.key]}</code>` : null}</li>`)}</ul>` : null}
+          <span>${posText(p)}</span>${p.key in plain ? html` <code>${plain[p.key]}</code>` : p.key_like ? html` <span class="note">${ct("looksLikeKey")}</span>` : null}</li>`)}</ul>` : null}
         <button type="button" class="btn btn-primary" disabled=${busy || !id.trim()} onClick=${bringIn}>${ct("bringIn")}</button></div>`}
     <${Feedback} note=${note} />
     <button type="button" class="btn" disabled=${busy} onClick=${onCancel}>${ct("cancel")}</button></section>`;

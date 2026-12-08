@@ -7,9 +7,11 @@
  *   summary and fingerprint, and the confirmed replay commits the same plan.
  * - A held change is replayed from its stored body, so no secret value ever travels in one. A typed value is held here
  *   first (`stage`), in memory, for this browser session only, for 15 minutes; the change names it by an opaque id.
- * - Bringing a server in from an AI tool's settings (C25): every value is opaque until the administrator marks it
- *   Plain. The preview gives names and positions only; a value is shown only for a position being marked Plain. An
- *   opaque environment value or header becomes a secret; an opaque argument or query value stops the import.
+ * - Bringing a server in from an AI tool's settings (C25): a value is opaque until it is marked Plain. M-4243: the
+ *   preview shows, as Plain from the start, only a value that is plainly not a key (`importValueClass`: a flag, a
+ *   package and version, an https address with no query, or one too short to keep as a key); every other value is
+ *   given by name and position only, those that look like a key said so, and shown only when marked Plain. An opaque
+ *   environment value or header becomes a secret; an opaque argument or query value stops the import.
  * - Test starts a saved server once and reads its tools. The first list is recorded at once; a list that differs from
  *   the recording is shown and recorded only through a held review (C15).
  * - No response, error or summary of this module carries a secret value.
@@ -49,8 +51,46 @@ export interface ConnectorSettingsDeps {
 type StagedItem = { kind: "secret"; value: string } | { kind: "import"; server: ImportedConnector };
 type Staged = { binding: string; expires: number } & StagedItem;
 
-/** A position of an imported server's value, as the preview names it. Never the value. */
-export interface ImportPosition { key: string; where: "env" | "header" | "arg" | "query"; name: string }
+/**
+ * A position of an imported server's value, as the preview names it. M-4243: `value` only for one that is plainly not a
+ * key (it starts Plain); `key_like` for one that looks like a key. Any other value is never in the preview.
+ */
+export interface ImportPosition { key: string; where: "env" | "header" | "arg" | "query"; name: string; value?: string; key_like?: true }
+
+/** Known key and token shapes: provider prefixes, an auth scheme, a JWT. */
+const KEY_PREFIX = /^(?:sk|pk|rk)[-_][\w-]{8,}|^gh[pousr]_\w{20,}|^github_pat_|^glpat-|^xox[abprs]-|^npm_\w{20,}|^pypi-|^hf_\w{20,}|^(?:AKIA|ASIA)[A-Z0-9]{16}|^AIza[\w-]{20,}|^ya29\.|^shpat_|^whsec_|^SG\.[\w-]{10,}|^(?:[Bb]earer|[Bb]asic|[Tt]oken)\s|^eyJ[\w-]+\./;
+/** A long run of key characters mixing letters and digits: what a generated key looks like. */
+function keyLike(value: string): boolean {
+  if (KEY_PREFIX.test(value)) return true;
+  return /^[\w+/=.~-]{16,}$/.test(value) && /[A-Za-z]/.test(value) && /\d/.test(value);
+}
+/** `-y`, `--stdio`, `--port=8080`: a flag, its value judged on its own. */
+const FLAG = /^--?[A-Za-z][\w-]*$/;
+/** A package and its version (npm `name@1.2.3`, `@scope/name@latest`, a scoped name alone; Python `name==1.2`). */
+const PACKAGE = /^(?:@[a-z0-9][\w.-]*\/[a-z0-9][\w.-]*(?:@(?:\d[\w.+-]*|[a-z][a-z0-9-]{0,15}))?|[a-z0-9][\w.-]*(?:@(?:\d[\w.+-]*|[a-z][a-z0-9-]{0,15})|==\d[\w.+-]*))$/i;
+
+/**
+ * M-4243: how the import preview treats one found value. "plain": shown and Plain from the start — a flag, a package
+ * and version, an https address with no query, fragment or sign-in and no key-like part, or a value too short to keep as
+ * a key (CONNECTOR_SECRET_MIN). "key": looks like a key (kept hidden, said so). null: kept hidden until marked Plain.
+ */
+export function importValueClass(value: string): "plain" | "key" | null {
+  if (/[\r\n\0]/.test(value)) return null;
+  if (value.length < CONNECTOR_SECRET_MIN) return "plain";
+  const flag = /^(--?[A-Za-z][\w-]*)=(.*)$/s.exec(value);
+  if (flag) { const v = importValueClass(flag[2]!); return v === "plain" ? "plain" : v; }
+  if (FLAG.test(value)) return "plain";
+  if (PACKAGE.test(value) && !KEY_PREFIX.test(value)) return "plain";
+  if (keyLike(value)) return "key";
+  if (/^https:\/\//i.test(value)) {
+    try {
+      const u = new URL(value);
+      if (u.search || u.hash || u.username || u.password || keyLike(u.hostname)) return null;
+      return u.pathname.split("/").some(part => part && keyLike(decodeURIComponent(part))) ? "key" : "plain";
+    } catch { return null; }
+  }
+  return null;
+}
 
 export interface ConnectorPlan {
   summary: SettingsSummaryLine[];
@@ -87,8 +127,14 @@ function namesPath(server: ImportedConnector): boolean {
   return (server.args ?? []).some(a => a === "." || a === ".." || /^(?:\.{1,2}[\\/]|[\\/~]|[A-Za-z]:[\\/])/.test(a));
 }
 
-/** The positions of an imported server's values, in a stable order. */
+/** The positions of an imported server's values, in a stable order, each with what the preview may show of it. */
 export function importPositions(server: ImportedConnector): ImportPosition[] {
+  return importPlaces(server).map(p => {
+    const value = importedValue(server, p.key), kind = value === undefined ? null : importValueClass(value);
+    return kind === "plain" ? { ...p, value: value! } : kind === "key" ? { ...p, key_like: true as const } : p;
+  });
+}
+function importPlaces(server: ImportedConnector): ImportPosition[] {
   const out: ImportPosition[] = [];
   if (server.kind === "stdio") {
     (server.args ?? []).forEach((_, i) => out.push({ key: `arg:${i + 1}`, where: "arg", name: String(i + 1) }));

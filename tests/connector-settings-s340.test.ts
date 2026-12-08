@@ -184,17 +184,17 @@ describe("bringing a server in (C25)", () => {
   const found = (over: Partial<ImportedConnector> = {}): ImportedConnector => ({ key: "claude:user:Wiki Server", source: "claude", scope: "user", name: "Wiki Server", kind: "stdio",
     command: "npx", args: ["wiki-mcp@1.2.3", "./docs"], env: { WIKI_TOKEN: SECRET, LOG_LEVEL: "info" }, ...over });
 
-  it("lists names and kinds only, and the preview shows positions, never values", () => {
+  it("lists names and kinds only; the preview shows positions, and a value only when it is plainly not a key (M-4243)", () => {
     const r = rig({ imports: [found()] });
     expect(JSON.stringify(r.settings.importable())).not.toContain(SECRET);
     expect(r.settings.importable()).toEqual([expect.objectContaining({ name: "Wiki Server", kind: "stdio", suggested_id: "wiki_server" })]);
     const preview = r.settings.preview("owner", "claude:user:Wiki Server");
     const text = JSON.stringify(preview);
     expect(text).not.toContain(SECRET);
-    expect(text).not.toContain("wiki-mcp@1.2.3");
-    expect(text).not.toContain("info");
     expect(preview).toMatchObject({ command: "npx", names_path: true, positions: [
-      { key: "arg:1", where: "arg" }, { key: "arg:2", where: "arg" }, { key: "env:WIKI_TOKEN", where: "env" }, { key: "env:LOG_LEVEL", where: "env" }] });
+      { key: "arg:1", where: "arg", value: "wiki-mcp@1.2.3" }, { key: "arg:2", where: "arg", value: "./docs" },
+      { key: "env:WIKI_TOKEN", where: "env", key_like: true }, { key: "env:LOG_LEVEL", where: "env", value: "info" }] });
+    expect((preview as any).positions[2]).not.toHaveProperty("value");
     expect(r.settings.reveal("owner", preview.import_id, "arg:1")).toEqual({ value: "wiki-mcp@1.2.3" });
     expect(() => r.settings.reveal("intruder", preview.import_id, "env:WIKI_TOKEN")).toThrow(expect.objectContaining({ code: "import_expired" }));
   });
@@ -236,7 +236,7 @@ describe("bringing a server in (C25)", () => {
   it("suggests ids that pass the name rule", () => {
     for (const [name, id] of [["Wiki Server", "wiki_server"], ["123", "mcp_123"], ["__x__", "x"], ["Ünïcode", "n_code"]]) expect(suggestedConnectorId(name)).toBe(id);
     expect(importPositions({ key: "k", source: "muse", scope: "user", name: "n", kind: "http", url: "https://a.invalid/?a=1&a=2&b=3" })).toEqual([
-      { key: "query:a", where: "query", name: "a" }, { key: "query:b", where: "query", name: "b" }]);
+      { key: "query:a", where: "query", name: "a", value: "1" }, { key: "query:b", where: "query", name: "b", value: "3" }]);
   });
 });
 
