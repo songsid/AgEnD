@@ -325,7 +325,7 @@ runs, because Claude Code's own check covers `rm` only. The scan denies `find` w
 `cd "$DIR"`). It reads into `;` and `&&` chains, brackets, `$( )`, backticks, `bash -c`
 and `eval`, up to 8 levels deep. Unquoted, an empty variable leaves `cd` with no target,
 so it goes to the home folder. Quoted, it gives `cd` an empty path, which leaves it where
-it was, or a different one (`"$DIR/sub"` becomes `/sub`). `cd "${DIR:?}"`, a literal
+it was, or, when more path follows, a different place (`"$DIR/sub"` becomes `/sub`). `cd "${DIR:?}"`, a literal
 path and a `find` that only searches are allowed. The agent reads in the result that
 AgEnD's guard denied the command, not the person. The check is in the instance's own
 Claude settings file, so the person's `~/.claude` and project settings stay untouched and
