@@ -15,6 +15,7 @@ import { confirmDialog } from "/assets/ui-confirm.js";
 import { hubClient } from "./hub-client.js";
 import { hroom, styleName } from "./hub-room-strings.js";
 import { hs } from "./hub-room-settings-strings.js";
+import { register, t } from "/assets/app-i18n.js";
 import {ha} from "./hub-ai-apps-strings.js";
 import { RoomPicker } from "./hub-room-new.js";
 import { roomPeopleKinds, roomPeopleText } from "./hub-people-choices.js";   // M-4147: a module of its own (a retained hub-room-new.js lacks these)
@@ -26,6 +27,12 @@ import { hn, linkRoomsU2Css } from "./hub-room-new-strings.js";
 linkRoomsU2Css();
 
 const NAME_MAX = 60;
+// M-4237 (Prism on #4952): this dialog's own words, registered with it: a tab can keep an older
+// hub-room-settings-strings.js (the room thread loads it at once) while this dialog is loaded new.
+register("hubRoomSettingsRole", {
+  en: { managersOnly: "Only room managers can change this. Ask a room manager." },
+  "zh-TW": { managersOnly: "只有房間管理員可以變更這項設定。請房間管理員協助。" },
+});
 const isAgent = (m) => m.kind === "agent" || m.kind === "later";
 
 /** 離開房間 for anyone: → { ok } or { ok: false, text } (the last manager is told to hand the role on first). */
@@ -130,7 +137,7 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
   };
   /** M-4237: one of the room's own settings; a refusal for my role says so (someone else made me a member meanwhile). */
   const setRoom = (patch, undo) => act(() => client.updateRoom(roomId, patch), undo,
-    (r) => { if (r?.status !== 403 || r.code !== "denied") return false; setError(hs("managersOnly")); return true; });
+    (r) => { if (r?.status !== 403 || r.code !== "denied") return false; setError(t("hubRoomSettingsRole.managersOnly")); return true; });
   const savePurpose=()=>{
     if(!purposeSupported||purposeCount(purpose)>200||purpose===(room.purpose??""))return;
     void act(()=>client.updateRoom(roomId,{purpose}));

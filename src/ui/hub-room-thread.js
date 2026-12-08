@@ -354,13 +354,24 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   // change carries an older copy of it: that row keeps the stream's version; the page's other rows load as read.
   let liveTick = 0;
   // M-4127 (Prism #4776): the room's detail is read in request order. An answer applies only when no later read applied
-  // already, and no live change to the detail (room.changed: a 1:1 agent's presence; presence.changed) came after it was
-  // asked: those are newer. Before any detail, the first answer applies whatever raced it.
-  let detailEvent = 0, detailAsked = 0, detailApplied = 0;
+  // already, and no room.changed (a 1:1 agent's presence) came after it was asked: that is newer. Before any detail, the
+  // first answer applies whatever raced it.
+  // M-4237 (Prism on #4952): a member's presence.changed after the ask no longer drops the whole answer (a group room's
+  // settings, read again after its room.changed, would be lost to an agent going idle): the answer applies with that
+  // member's live presence kept, stamped per member like the stream's rows.
+  let detailEvent = 0, detailAsked = 0, detailApplied = 0, presenceTick = 0;
+  const livePresence = new Map();
+  const PRESENCE_KEYS = ["presence", "presenceNote", "presenceReason"];
+  /** The answer's members, each one whose presence the stream changed after `since` carrying that live state. */
+  const withLivePresence = (d, since) => (!Array.isArray(d.members) ? d : { ...d, members: d.members.map((m) => {
+    const p = m && livePresence.get(m.id);
+    if (!p || p.at <= since) return m;
+    const next = { ...m }; for (const k of PRESENCE_KEYS) { if (p[k]) next[k] = p[k]; else delete next[k]; } return next;
+  }) });
   // M-4169 (Prism on #4841): a re-read's definitive refusal (removed, or no longer let in) is an answer too, through the same
   // order as a read: the newest one applied stands — a refusal clears nothing older than it, a later read clears it.
   const askDetail = () => {
-    const req = ++detailAsked, since = detailEvent;
+    const req = ++detailAsked, since = detailEvent, presenceSince = presenceTick;
     // Asked now, not a tick later (M-4170): the client reads one at a time, so the room's read goes ahead of the history
     // a refresh asks next, and its answer (a failure too) need not wait for that history.
     let asked; try { asked = Promise.resolve(client.room(roomId)); } catch { asked = Promise.resolve(null); }
@@ -370,7 +381,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
         if (!st.live || req <= detailApplied) return false;
         if (d?.ok) {
           if (since !== detailEvent && st.detail) return false;
-          detailApplied = req; st.detail = d; st.error = null; return true;
+          detailApplied = req; st.detail = withLivePresence(d, presenceSince); st.error = null; return true;
         }
         if (!REFUSALS.has(d?.code)) return false;
         detailApplied = req; st.error = d.code; return true;
@@ -501,7 +512,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     "message.updated": on((d) => { live(d.message); if (d.parent) liveParent(d.parent); }),
     // The member's live state as sent: presence, and its note and reason only while the event carries them (a reason
     // alone updates it; an event without one clears it — never a stale reason).
-    "presence.changed": on((d) => { detailEvent++; const m = st.detail?.members?.find((x) => x.id === d.memberId); if (m) { m.presence = d.presence;
+    "presence.changed": on((d) => { livePresence.set(d.memberId, { at: ++presenceTick, presence: d.presence, presenceNote: d.presenceNote, presenceReason: d.presenceReason });
+      const m = st.detail?.members?.find((x) => x.id === d.memberId); if (m) { m.presence = d.presence;
       for (const k of ["presenceNote", "presenceReason"]) { if (d[k]) m[k] = d[k]; else delete m[k]; } } }),
     "member.changed": on(() => { void readDetail().then(changed); }),
     "pins.changed": on(() => { void readPins(); }),
