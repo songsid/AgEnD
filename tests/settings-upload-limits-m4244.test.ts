@@ -34,9 +34,9 @@ async function fixture(language: string, web: Record<string, unknown> | undefine
 
 describe("the web chat's upload limits (Settings → Web dashboard)", () => {
   it.each([
-    ["en", "Chat uploads", "Defaults: 50 MB for one file, 100 MB for one message.", "Over the public link, one file stays at 95 MB or less, whatever is set here.", "Saved. The next upload uses these limits."],
-    ["zh-TW", "聊天上傳", "預設：單一檔案 50 MB，一則訊息 100 MB。", "透過公開連結時，不論這裡怎麼設定，單一檔案最多 95 MB。", "已儲存。下一次上傳就會套用。"],
-  ])("%s: starts from the defaults; Save sends both numbers and says the next upload uses them", async (language, title, defaults, publicLink, saved) => {
+    ["en", "Chat uploads", "Defaults: 50 MB for one file, 100 MB for one message.", "Over the public link, one file stays at 95 MB or less, whatever is set here.", "Saved. Reload an open chat page to use the new limits there."],
+    ["zh-TW", "聊天上傳", "預設：單一檔案 50 MB，一則訊息 100 MB。", "透過公開連結時，不論這裡怎麼設定，單一檔案最多 95 MB。", "已儲存。已開著的聊天頁面重新整理後才會套用。"],
+  ])("%s: starts from the defaults; Save sends both numbers and says an open chat page uses them after a reload", async (language, title, defaults, publicLink, saved) => {
     const f = await fixture(language, undefined);
     expect([f.file.value, f.total.value, f.submit.disabled]).toEqual(["50", "100", true]);
     const text = f.pg.root.textContent;
@@ -57,7 +57,7 @@ describe("the web chat's upload limits (Settings → Web dashboard)", () => {
   it("a file above the whole message's limit, or a value not a whole 1–500, is refused on the page (nothing sent)", async () => {
     const f = await fixture("en", undefined);
     await f.type(f.file, "150");
-    expect([f.submit.disabled, f.pg.root.textContent.includes("One file can be at most the limit for all files on one message.")]).toEqual([true, true]);
+    expect([f.submit.disabled, f.pg.root.textContent.includes("One file's limit can't be above the limit for one message.")]).toEqual([true, true]);
     for (const bad of ["0", "501", "2.5", ""]) {
       await f.type(f.file, bad);
       expect([bad, f.submit.disabled, f.pg.root.textContent.includes("Must be a whole number from 1 to 500")]).toEqual([bad, true, true]);

@@ -1,6 +1,7 @@
 // M-4244: Settings → Web dashboard — the web chat's upload limits (web.upload_max_file_mb / web.upload_max_total_mb,
 // whole MB from 1 to 500; defaults 50 / 100, web-upload.ts). Saved through the confirmation gate like the other Web
-// settings; they apply at once either way (settings-change.ts) and the next upload reads them (uploadLimits()). Over the
+// settings; they apply at once either way (settings-change.ts) and the server reads them on each upload (uploadLimits()); an open
+// chat page keeps the limits it loaded until it is reloaded, and the saved line says so. Over the
 // public link one file stays at 95 MB whatever is set (the quick tunnel's limit), and the card says so.
 // Its words live here (a file of its own: an open tab may hold an older settings-strings.js; this URL is new).
 import { html, useEffect, useState } from "/assets/app-html.js";
@@ -15,8 +16,8 @@ register("uploadLimits", {
     defaults: "Defaults: 50 MB for one file, 100 MB for one message.",
     publicLink: "Over the public link, one file stays at 95 MB or less, whatever is set here.",
     range: "Must be a whole number from 1 to 500",
-    fileAboveTotal: "One file can be at most the limit for all files on one message.",
-    save: "Save limits", saving: "Saving…", saved: "Saved. The next upload uses these limits.",
+    fileAboveTotal: "One file's limit can't be above the limit for one message.",
+    save: "Save limits", saving: "Saving…", saved: "Saved. Reload an open chat page to use the new limits there.",
     useDefaults: "Use the defaults",
     failed: "The limits could not be saved. Reload and try again.",
   },
@@ -27,8 +28,8 @@ register("uploadLimits", {
     defaults: "預設：單一檔案 50 MB，一則訊息 100 MB。",
     publicLink: "透過公開連結時，不論這裡怎麼設定，單一檔案最多 95 MB。",
     range: "必須是 1 到 500 之間的整數",
-    fileAboveTotal: "單一檔案最多只能和一則訊息所有檔案的上限一樣大。",
-    save: "儲存上限", saving: "儲存中…", saved: "已儲存。下一次上傳就會套用。",
+    fileAboveTotal: "單一檔案的上限不能超過一則訊息的總上限。",
+    save: "儲存上限", saving: "儲存中…", saved: "已儲存。已開著的聊天頁面重新整理後才會套用。",
     useDefaults: "改回預設值",
     failed: "無法儲存上限。請重新整理後再試。",
   },
