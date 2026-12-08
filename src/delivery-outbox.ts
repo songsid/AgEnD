@@ -694,6 +694,22 @@ export class DeliveryOutbox extends EventEmitter {
     if (changed) this.emit("state", { deliveryId, state: "cancelled" });
     return changed;
   }
+  /** #4975: cancel a Hub team task whose live team rule no longer holds, before any input attempt began. Its open
+   * expected return closes with it. Only request-context rows qualify; the caller decides which are stale. */
+  cancelUnsubmittedRequestTask(deliveryId: string, reason: string): boolean {
+    const changed = this.db.transaction(() => {
+      if (this.db.prepare("SELECT 1 FROM delivery_attempts WHERE delivery_id=? AND state<>'aborted' LIMIT 1").get(deliveryId)) return false;
+      const operation = this.requestContextForDelivery(deliveryId);
+      if (!operation) return false;
+      const now = new Date().toISOString();
+      const cancelled = this.db.prepare("UPDATE deliveries SET state='cancelled',finished_at=?,updated_at=?,last_error=?,next_attempt_at=NULL "
+        + "WHERE delivery_id=? AND state IN ('queued','retry_wait','delivering')").run(now, now, reason, deliveryId).changes === 1;
+      if (cancelled) this.requestContextReturns.closeNonDelivery(operation.binding.rootContextId);
+      return cancelled;
+    })();
+    if (changed) this.emit("state", { deliveryId, state: "cancelled" });
+    return changed;
+  }
   get workingRecovery(): WorkingRecoveryStore { return this.recoveryStore ??= new WorkingRecoveryStore(this.db); }
 
   admitWorkingRecovery(episode: RecoveryEpisode, content: string, advisory = false): boolean {

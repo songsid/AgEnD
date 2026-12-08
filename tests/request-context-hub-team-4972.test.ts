@@ -113,3 +113,31 @@ it("the teammate's turn inherits the Hub context and its limits, and its reply r
  expect(()=>f.call("delegate_task",{target_instance:"outsider",task:"y"},again)).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
  expect(f.relay.admit(f.image("leader","dev",{requires_reply:"true",request_kind:"task"}),{instance:"leader",tool:"delegate_task",args:{target_instance:"dev",task:"y"},admission:again},()=>true).deliveryId).toBeTruthy();
 });
+
+it("a task queued before the teammate left the team is not delivered: both paths' pre-input check refuses, and the row is cancelled with its return", async () => {
+ const f=fixture(),fm=new FleetManager(mkdtempSync(join(tmpdir(),"hub-team-4972-fm-")));
+ fm.deliveryOutbox=f.box;(fm as any).fleetConfig={teams:f.teams,instances:{dev:{}}};(fm as any).requestContextRelay=f.relay;
+ const queued=f.relay.admit(f.image("leader","dev",{requires_reply:"true",request_kind:"task"}),{instance:"leader",tool:"delegate_task",args:{target_instance:"dev",task:"x"},admission:f.leader},()=>true);
+ const current=(id:string)=>(fm as any).contactDeliveryCurrent(f.box.get(id)!) as boolean;
+ expect(current(queued.deliveryId)).toBe(true);
+ // An ordinary (non-task) Hub relay is untouched by the team fence.
+ const query=f.relay.admit(f.image("leader","outsider",{request_kind:"query"}),{instance:"leader",tool:"send_to_instance",args:{instance_name:"outsider"},admission:f.leader},()=>true);
+ f.teams.core!.members=["leader"];
+ expect(current(queued.deliveryId)).toBe(false);expect(current(query.deliveryId)).toBe(true);
+ const claimed=f.box.claimNext("fixture",()=>"boot-dev",new Set(["outsider"]))!;expect(claimed.deliveryId).toBe(queued.deliveryId);
+ const deliver=vi.spyOn(fm,"deliverToInstance").mockImplementation(async (_t,_p,options)=>options?.stillCurrent?.()!==false);
+ await (fm as any).dispatchDurableDelivery(claimed);
+ expect(deliver).toHaveBeenCalledTimes(1);
+ expect(f.box.get(queued.deliveryId)).toMatchObject({state:"cancelled",lastError:"The target left the shared agent's team before input"});
+ expect(f.box.requestContextReturns.get(queued.deliveryId)?.state).not.toBe("open");
+ // The Windows path runs the same check in beforeStart, and cancels the same way.
+ f.teams.core!.members=["leader","dev"];
+ const second=f.relay.admit(f.image("leader","dev",{requires_reply:"true",request_kind:"task"}),{instance:"leader",tool:"delegate_task",args:{target_instance:"dev",task:"y"},admission:f.leader},()=>true);
+ f.teams.core!.members=["leader"];
+ const claimed2=f.box.claimNext("fixture",()=>"boot-dev",new Set(["outsider"]))!;expect(claimed2.deliveryId).toBe(second.deliveryId);
+ const execute=vi.fn(async (_t:string,_p:unknown,o:{beforeStart():void})=>{o.beforeStart();return {status:"completed"};});
+ (fm as any).nativeInstanceRuntime=()=>({execute});
+ await (fm as any).dispatchNativeDurableDelivery(claimed2);
+ expect(execute).toHaveBeenCalledTimes(1);
+ expect(f.box.get(second.deliveryId)).toMatchObject({state:"cancelled",lastError:"The target left the shared agent's team before input"});
+});

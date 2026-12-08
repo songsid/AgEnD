@@ -8152,7 +8152,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   private contactDeliveryCurrent(row: OutboxDelivery): boolean {
     const badge = row.payload.contactTicket as { id?: unknown } | undefined;
-    if (!badge) return true;
+    if (!badge) return this.hubTeamTaskCurrent(row);
     if (typeof badge.id !== "string") return false;
     const service = this.contactService(), ticket = service.host.store.get(badge.id);
     return !!ticket && ticket.deliveryId === row.deliveryId && ticket.source === row.sourceInstance && ticket.target === row.targetInstance
@@ -8194,6 +8194,21 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   instancesShareTeam(source:string,target:string):boolean{
     const teams=this.fleetConfig?.teams,mine=instanceTeams(teams,source);
     return mine.length>0&&instanceTeams(teams,target).some(team=>mine.includes(team));
+  }
+  /** #4975: a queued Hub task to a teammate meets the live team rule again before input, on both delivery paths
+   * (contactDeliveryCurrent). Null: not a Hub team task. Hub relays exist only once the relay is installed; from then
+   * on a failed lookup counts as stale, never as an ordinary row. */
+  private hubTeamTask(row:OutboxDelivery):{context:RequestContextV1;binding:import("./request-context-protocol.js").RequestOperationBindingV1}|null{
+    if(!this.requestContextRelay)return null;
+    const box=this.deliveryOutbox,operation=box?.requestContextForDelivery(row.deliveryId);if(!box||!operation)return null;
+    const context=box.requestContext(operation.binding.contextId),meta=row.payload.meta as Record<string,unknown>|undefined;
+    if(context?.ingress!=="hub"||operation.binding.verb!=="delegate_task"&&meta?.request_kind!=="task")return null;
+    return {context,binding:operation.binding};
+  }
+  private hubTeamTaskCurrent(row:OutboxDelivery):boolean{
+    let task;try{task=this.hubTeamTask(row);}catch{return false;}
+    if(!task)return true;
+    try{return assertRequestHubContactImage(task.context,task.binding,row,this.requestHubTeam());}catch{return false;}
   }
   /** #4972: the live team answer for Hub turns: teams from fleet.yaml now, and the agent each Hub request reached. */
   requestHubTeam():RequestHubTeam{
@@ -10122,6 +10137,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (!sent) {
         if (payload.contactTicket && !this.contactDeliveryCurrent(claimed)) {
           outbox.cancelUnsubmittedContact(claimed.deliveryId, "Contact approval became stale before input");
+        } else if (!payload.contactTicket && !this.hubTeamTaskCurrent(claimed)) {
+          outbox.cancelUnsubmittedRequestTask(claimed.deliveryId, "The target left the shared agent's team before input");
         }
         const current = outbox.get(claimed.deliveryId);
         if (current?.state === "delivering") {
@@ -10184,6 +10201,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const reason=error instanceof Error ? error.message : String(error);
       if (begun) outbox.complete(deliveryId,targetDaemonBootId,attemptNo,"uncertain",reason);
       else if (claimed.payload.contactTicket && !this.contactDeliveryCurrent(claimed)) outbox.cancelUnsubmittedContact(deliveryId, "Contact approval became stale before input");
+      else if (!claimed.payload.contactTicket && !this.hubTeamTaskCurrent(claimed)) outbox.cancelUnsubmittedRequestTask(deliveryId, "The target left the shared agent's team before input");
       else outbox.retryBeforeBegin(deliveryId,targetDaemonBootId,attemptNo,reason,5000);
       this.logger.warn({target,deliveryId,err:reason},"Windows durable delivery did not complete");
     }

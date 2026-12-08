@@ -161,7 +161,7 @@ export function requireRequestContextPolicy(ctx:RequestContextPolicyContext,inst
  return ctx.requestContextPolicy?.assert({instance,tool,args,admission:admission??ctx.requestContextCallAdmission,replyRoute,...(connectorsInHub?{connectorsInHub}:{})});
 }
 /** Immutable persisted images have no live originating lease after a hold; only static constraints are revalidated here. */
-export function assertRequestHubContactImage(context:RequestContextV1,binding:RequestOperationBindingV1,delivery:NewOutboxDelivery,hubTeam?:RequestHubTeam):boolean {
+export function assertRequestHubContactImage(context:RequestContextV1,binding:RequestOperationBindingV1,delivery:Pick<NewOutboxDelivery,"payload"|"forwards"|"kind"|"requestedKind">,hubTeam?:RequestHubTeam):boolean {
  if(context.ingress!=="hub")return false;
  if(context.initiatingActor.kind==="unknown"){
   if(!localRecoveryAudience(context))throw new RequestContextPolicyError("uncovered");
