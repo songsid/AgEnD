@@ -103,6 +103,8 @@ export const LOG_EVENT_TYPES: ReadonlySet<string> = new Set([
   "backend_unreachable", "startup_backend_unreachable", "backend_launch_warning", "clear_action", "normal_exit_action",
   "reply_drop_detected", "reply_drop_recovered", "reply_drop_unrecovered", "supervision_ended", "tmux_server_crash",
   "malformed_tool_call", "health_check_error", "context_lost", "remote_card", "remote_card_answer",
+  // M-4238: AgEnD answered Claude's account question after its own profile switch (copied to the new account).
+  "claude_account_copied",
 ]);
 
 export type LogAnswer =

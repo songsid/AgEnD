@@ -5379,7 +5379,7 @@ export class Daemon extends EventEmitter {
               }
               // M-4044: the last key was accepted: a one-time answer is spent at once — before the stale check and any
               // wait, so a freeze or a stale poll cannot leave it authorized, whatever the screen does next.
-              if (sent && keyIndex === dialog.keys.length - 1) { try { dialog.onAnswered?.(); } catch { /* bookkeeping never breaks the poller */ } }
+              if (sent && keyIndex === dialog.keys.length - 1) this.noteDialogAnswered(dialog);
               if (stale()) return;
               if (sent && keyIndex === dialog.keys.length - 1) {
                 answered = true;
@@ -11093,6 +11093,20 @@ export class Daemon extends EventEmitter {
   private static heldReasonOf(dialog: RuntimeDialog, pane: string): Record<string, unknown> {
     try { return dialog.heldReason?.(pane) ?? {}; } catch { return {}; }
   }
+  /**
+   * The last of a dialog's keys was accepted: its Log-tab line (RuntimeDialog.answerLog, read first), then its own
+   * bookkeeping (onAnswered). Neither ever breaks the poller.
+   */
+  private noteDialogAnswered(dialog: RuntimeDialog): void {
+    let logged: { event: string; detail: Record<string, unknown> } | null = null;
+    if (dialog.answerLog) { try { logged = { event: dialog.answerLog.event, detail: dialog.answerLog.detail() }; } catch { logged = { event: dialog.answerLog.event, detail: {} }; } }
+    try { dialog.onAnswered?.(); } catch { /* bookkeeping never breaks the poller */ }
+    if (logged) {
+      this.logger.info({ dialog: dialog.description, ...logged.detail }, `Answered a CLI dialog: ${logged.event}`);
+      this.emit("dialog_answer_logged", { name: this.name, event: logged.event, detail: logged.detail });
+    }
+  }
+
   /** What an answered dialog says about the answer (RuntimeDialog.answerDetail); {} when it gives none. */
   private static answerDetailOf(dialog: RuntimeDialog, pane: string): Record<string, unknown> {
     try { return dialog.answerDetail?.(pane) ?? {}; } catch { return {}; }
@@ -15981,6 +15995,7 @@ export class Daemon extends EventEmitter {
                 }
                 await new Promise(r => setTimeout(r, 200));
               }
+              this.noteDialogAnswered(dialog);
               return true;
             });
             if (!sent) {
