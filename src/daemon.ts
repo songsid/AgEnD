@@ -1774,7 +1774,10 @@ export class Daemon extends EventEmitter {
   /** Since when (monotonic) the `answeredByAgend` dialog now on screen has been withheld from the interaction state. */
   private agendAnswerGrace: { key: string; since: number } | null = null;
   private acceptedInstanceSnapshot: InstanceStateSnapshot | null = null;
-  private lastClaudeInput?: ClaudePromptObservation;
+  /**
+   * M-4268: the safety notice owed to the agent after AgEnD answered No for it. It stays owed until it is pasted (or may have
+   * been): a newer prompt or a delivered message does not settle it, as the agent would otherwise believe the person refused.
+   */
   private pendingDialogNotice: {
     text: string;
     label: string;
@@ -2516,14 +2519,12 @@ export class Daemon extends EventEmitter {
     this.emit("usage_hold", { name: this.name, held: false });
   }
 
-  /** #2822: a prompt reached Claude (recorded in its transcript). */
-  private noteClaudePrompt(prompt?: ClaudePromptObservation): void {
+  /**
+   * #2822: a prompt reached Claude (recorded in its transcript). M-4268: it leaves a pending safety notice owed — a queued
+   * message Claude takes the moment the denial interrupts the turn is still no answer to that denial.
+   */
+  private noteClaudePrompt(_prompt?: ClaudePromptObservation): void {
     ++this.transcriptEventSeq;
-    if (prompt?.fromNewInput) this.lastClaudeInput = prompt;
-    const pending = this.pendingDialogNotice;
-    if (pending && prompt?.fromNewInput && (prompt.at === null || prompt.at >= pending.answeredAt)) {
-      this.pendingDialogNotice = null;
-    }
   }
 
   /**
@@ -5354,7 +5355,6 @@ export class Daemon extends EventEmitter {
               const keyScreen = this.nativePaneLifecycle ? await pollTmux.capturePane() : currentPane;
               if (stale() || !Daemon.dialogMatches(dialog, keyScreen)) return;
               const answeredAt = Date.now();
-              const previousInput = this.lastClaudeInput;
               let sent = false;
               if (SPECIAL_KEYS.has(key)) {
                 sent = await (this.nativePaneLifecycle ? pollTmux.sendSpecialKey(key as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left", undefined, { kind: "dialog", screen: keyScreen }) : pollTmux.sendSpecialKey(key as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left"));
@@ -5370,9 +5370,9 @@ export class Daemon extends EventEmitter {
               if (sent && keyIndex === dialog.keys.length - 1) {
                 answered = true;
                 const notice = dialog.postDismissNotice;
-                const input = this.lastClaudeInput;
-                if (notice?.retryAfterDismissal
-                  && (input === previousInput || (input?.at != null && input.at < answeredAt))) {
+                // M-4268: owed whatever input arrived around the key: one notice per denial episode (a second denial
+                // while one is owed replaces it; the text is the same).
+                if (notice?.retryAfterDismissal) {
                   this.pendingDialogNotice = { ...notice, dialog: dialog.description, answeredAt, current: () => !stale() };
                 }
               }
@@ -5477,7 +5477,11 @@ export class Daemon extends EventEmitter {
     const retire = () => {
       if (this.pendingDialogNotice === notice) this.pendingDialogNotice = null;
     };
-    if (!notice.current()) { retire(); return; }
+    if (!notice.current()) {
+      retire();
+      this.logger.warn({ dialog: notice.dialog, reason: "pane-replaced" }, "Safety dialog notice dropped");
+      return;
+    }
     const current = () => this.pendingDialogNotice === notice && notice.current();
     try {
       if (await this.transcriptMonitor?.pollIncrement() === false) return;
@@ -5510,7 +5514,9 @@ export class Daemon extends EventEmitter {
       const input = this.inputRegion(pane);
       reason = "composer-unreadable";
       if (!input) return false;
-      if (input.text.trim() || input.collapsedPastes || input.queued) { retire(); return false; }
+      // M-4268: a draft or queued text in the box waits its turn: the notice stays owed and a later scan pastes it.
+      reason = "composer-not-empty";
+      if (input.text.trim() || input.collapsedPastes || input.queued) return false;
       reason = "paste-failed";
       return true;
     };
@@ -5519,7 +5525,7 @@ export class Daemon extends EventEmitter {
         mayHavePasted = outcome === "possibly-sent";
       });
     } finally {
-      if (current() && !submitted) {
+      if (current() && !submitted && reason !== "composer-not-empty") {
         this.logger.warn({ dialog: notice.dialog, reason, mayHavePasted }, "Safety dialog notice follow-up failed");
       }
       if (submitted || mayHavePasted) retire();
@@ -9080,6 +9086,7 @@ export class Daemon extends EventEmitter {
   private freezeRuntimeMonitors(): void {
     this.cancelCapacityNudge("the instance was stopped, paused or respawned");
     this.runtimeMonitorsFrozen = true;
+    if (this.pendingDialogNotice) this.logger.warn({ dialog: this.pendingDialogNotice.dialog, reason: "monitors-stopped" }, "Safety dialog notice dropped");
     this.pendingDialogNotice = null;
     this.launchFenceEpoch++;
     this.hubContactAdmissions?.clear();
@@ -11576,8 +11583,7 @@ export class Daemon extends EventEmitter {
    * to — fixed by the caller BEFORE its paste await, so a write that lands
    * while the CLI is replaced is never credited to the replacement.
    */
-  private rememberPaste(text: string, generation: number, supersedesDialogNotice = true): void {
-    if (supersedesDialogNotice && generation === this.spawnGeneration) this.pendingDialogNotice = null;
+  private rememberPaste(text: string, generation: number): void {
     this.recentPastes.push({ generation, text });
     if (this.recentPastes.length > RECENT_PASTES_KEPT) this.recentPastes.splice(0, this.recentPastes.length - RECENT_PASTES_KEPT);
   }
@@ -13512,7 +13518,7 @@ export class Daemon extends EventEmitter {
       return false;
     }
     if (current && !current()) return false;
-    this.rememberPaste(text, pasteGeneration, !pasteOutcome);
+    this.rememberPaste(text, pasteGeneration);
     const acceptsDraft = pasteOutcome ? (pane: string) => {
       const input = this.inputRegion(pane);
       return !!input && !input.queued && !input.collapsedPastes
