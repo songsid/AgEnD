@@ -25,7 +25,7 @@ printf '\n[hooks.state."%s"]\ntrusted_hash = "%s"\n' "$KEY" "$HASH" >> "$SH/conf
 echo "shared: $(list "$SH" | grep -E 'trustStatus' | tr -d ' ')"
 # Rebuild the instance from the shared config that now holds the person's trust, as the next AgEnD launch does.
 CMD="$(cd "$REPO" && PATH="$CODEX_BIN_DIR:$PATH" AGEND_HOME="$AH" CODEX_HOME="$SH" GEN_KEEP_SHARED=1 npx tsx "$GEN" "$RUN/inst" "$RUN/work" "$P" fresh trust)" || exit 1
-IH=$(ls -d "$AH"/cx/*); echo "instance: $(list "$IH" | grep -E '"key"|trustStatus' | tr -d ' ' | paste -sd' ')"
+IH=$(ls -d "$AH"/cx/*); echo "instance: $(list "$IH" | grep -E '"key"|trustStatus|"enabled"' | tr -d ' ' | paste -sd' ')"
 echo "== carried"; sed -n '/hook trust from/,$p' "$IH/config.toml" | grep -E "^\[|=" | sed "s|$OUT|\$OUT|g"
 env -u TMUX unshare -rn bash -c "
   ip link set lo up
