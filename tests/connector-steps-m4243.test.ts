@@ -43,6 +43,10 @@ describe("M-4243: connectorSteps", () => {
     expect(at({ tools: null })).toEqual({ done: [true, false, false, false], next: 2, line: "nextTest", ...none });
     expect(at({}, { needsTest: true }), "what it connects to changed: test again").toEqual({ done: [true, false, false, false], next: 2, line: "nextTest", ...none });
     expect(at({ tools_changed: true })).toEqual({ done: [true, false, false, false], next: 2, line: "nextReview", ...none });
+    expect(at({ tools_changed: true }, { needsTest: true }), "the saved review may be the earlier connection's: test first")
+      .toEqual({ done: [true, false, false, false], next: 2, line: "nextTest", ...none });
+    expect(at({ tools_changed: true }, { needsTest: true, reviewing: true }), "a fresh test's changes are reviewed")
+      .toEqual({ done: [true, false, false, false], next: 2, line: "nextReview", ...none });
     expect(at({}, { reviewing: true })).toEqual({ done: [true, false, false, false], next: 2, line: "nextReview", ...none });
     expect(at({ agents: [] })).toEqual({ done: [true, true, false, false], next: 3, line: "nextAgents", ...none });
     expect(at({ agents: [] }, { affected: ["beta"] }), "choosing agents comes first; the one taken off is still named")
@@ -186,9 +190,52 @@ describe("M-4243: the steps on a connector card", () => {
     fire(button(pg, "Save choice"), "click"); await until(() => nextLine(pg).startsWith("Next: restart"));
     expect(nextLine(pg), "before the read answers").toBe("Next: restart Alpha Writer to load it.");
     expect(removedLine(pg)).toBeUndefined();
+    expect(button(pg, "Save choice").disabled, "no second save while the first one's read is out").toBe(true);
     const release = hold as unknown as () => void; hold = null; release(); await settle(10);
     expect(nextLine(pg)).toBe("Next: restart Alpha Writer to load it.");
     expect(removedLine(pg)).toBeUndefined();
+    expect(button(pg, "Save choice").disabled).toBe(false);
+  });
+
+  it("once the Fleet is read again, the card goes by its answer, not by the choice it held", async () => {
+    // Another tab took the agent off again before this read: the Fleet's answer is what the card shows.
+    const { pg } = await fixture("en", server({ agents: [] }), (path) => path.endsWith("/agents") ? { body: { ok: true } } : undefined);
+    const alpha = Array.from(pg.root.querySelectorAll(".agend-connector-agent-list input[type=checkbox]"))[0] as any;
+    alpha.checked = true; fire(alpha, "change"); await settle(5);
+    fire(button(pg, "Save choice"), "click"); await until(() => removedLine(pg)); await settle(10);
+    expect(nextLine(pg)).toBe("Next: choose the agents that use it.");
+    expect(removedLine(pg)).toBe("Also restart Alpha Writer to remove it.");
+  });
+
+  it.each([["newer", [1, 0]], ["older", [0, 1]]] as const)("Prism on #4959: saves on two cards, the %s read answers first: each card keeps its own choice", async (_first, order) => {
+    let wiki = server({ agents: [] }), docs = server({ id: "docs", display_name: "Docs", agents: [] }), holding = false;
+    const held: (() => void)[] = [];
+    const { pg } = await fixture("en", wiki, (path) => {
+      if (path === "/api/settings/connectors") {
+        const body = { servers: [wiki, docs], agents: AGENTS };
+        return holding ? new Promise((done) => { held.push(() => done({ body })); }) : { body };
+      }
+      if (path.endsWith("/wiki/agents")) { holding = true; wiki = server({ agents: ["alpha"] }); return { body: { ok: true } }; }
+      if (path.endsWith("/docs/agents")) { docs = server({ id: "docs", display_name: "Docs", agents: ["beta"] }); return { body: { ok: true } }; }
+      return undefined;
+    });
+    await until(() => pg.root.querySelectorAll(".agend-connector-steps").length === 2);
+    const card = (i: number) => ({
+      box: (Array.from(pg.root.querySelectorAll(".agend-connector-agent-list"))[i] as any).querySelectorAll("input[type=checkbox]"),
+      save: Array.from(pg.root.querySelectorAll("button")).filter((b: any) => b.textContent.trim() === "Save choice")[i] as any,
+    });
+    const lines = () => Array.from(pg.root.querySelectorAll(".agend-connector-next")).map((x: any) => x.textContent);
+    const removed = () => Array.from(pg.root.querySelectorAll(".agend-connector-removed")).map((x: any) => x.textContent);
+    const want = ["Next: restart Alpha Writer to load it.", "Next: restart beta to load it."];
+    let c = card(0); c.box[0].checked = true; fire(c.box[0], "change"); await settle(5);
+    fire(c.save, "click"); await until(() => held.length === 1);
+    c = card(1); c.box[1].checked = true; fire(c.box[1], "change"); await settle(5);
+    fire(c.save, "click"); await until(() => held.length === 2);
+    expect(lines(), "while both reads are out").toEqual(want);
+    held[order[0]](); await settle(15);
+    expect(lines(), "after the first answer").toEqual(want); expect(removed()).toEqual([]);
+    held[order[1]](); await settle(15);
+    expect(lines(), "after both answers").toEqual(want); expect(removed()).toEqual([]);
   });
 
   it("only its name changed in the edit form: no new test is asked for", async () => {
