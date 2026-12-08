@@ -349,7 +349,7 @@ export class HubMcpTools {
    */
   private async handoff(p:HubMcpPrincipal,ctx:HubRequestContext,personKey:PersonKey,room:{id:string;name:string},body:Record<string,unknown>) {
     if(!p.scopes.includes("agents:ask"))throw new HubProtocolError("denied");
-    const operationId=(body.operationId as string|undefined)??randomUUID(),brief=body.brief as string;
+    const operationId=body.operationId as string,brief=body.brief as string;
     if(/@all\b/iu.test(brief))return {ok:false,code:"all-refused",operationId,message:"Not handed off: AI apps can't mention all agents."};
     // Fleet agents only: a personal agent is the person's own assistant, the same kind of thing as the app handing off.
     const fleet=(await this.services.catalog.visible(p.context)).mine.filter(e=>e.kind!=="personal"&&e.state!=="withdrawn");

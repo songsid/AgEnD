@@ -46,10 +46,11 @@ async function world() {
     return { call, appId };
   };
   /** A Fleet agent of `owner`, published on a live link (online), unless `state` says otherwise. */
-  const agent = async (owner: PersonKey = member, displayName = "Example Helper", state: HubExposure["state"] = "published") => {
+  const agent = async (owner: PersonKey = member, displayName = "Example Helper", paused = false) => {
     const fleetId = randomUUID(), link = rig!.link(fleetId, owner, 1, CAPS);
-    const e: HubExposure = { id: randomUUID(), fleetId, owner, displayName, revision: 1, state, dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) };
+    const e: HubExposure = { id: randomUUID(), fleetId, owner, displayName, revision: 1, state: "published", dataViewId: "agent", allowedTools: [], policyDigest: "b".repeat(64) };
     await rig!.http.receive(rig!.frame("exposure.snapshot", { revision: 1, exposures: [e] }, link) as never, link);
+    if (paused) rig!.db.prepare("UPDATE hub_exposures SET sharing_paused=1 WHERE id=?").run(e.id);   // the owner paused sharing it
     return { e, link };
   };
   const allowOwnAgents = async (on = true) => expect((await rig!.call(admin, "PATCH", `/hub/v1/rooms/${roomId}`, { membersCanAddOwnAgents: on })).status).toBe(200);
@@ -84,16 +85,16 @@ it("an agent already in the room needs no add right; a room manager adds their o
   await w.allowOwnAgents(); expect((await rig!.call(w.browser, "POST", `/hub/v1/rooms/${w.roomId}/members`, { kind: "agent", id: e.id })).status).toBe(200);
   await w.allowOwnAgents(false);
   const a = await w.app();
-  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF })).toMatchObject({ ok: true, status: "handed-off" });
+  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF , operationId: randomUUID() })).toMatchObject({ ok: true, status: "handed-off" });
   expect((await rig!.call(w.admin, "DELETE", `/hub/v1/rooms/${w.roomId}/members/${mine.e.id}`)).status).toBe(200);
   const manager = await w.app(HUB_MCP_SCOPES, w.admin);
-  expect(await manager.call("hub_room_handoff", { room: w.roomId, agent: mine.e.id, brief: BRIEF })).toMatchObject({ ok: true, agent: { name: "Admin Helper" } });
+  expect(await manager.call("hub_room_handoff", { room: w.roomId, agent: mine.e.id, brief: BRIEF , operationId: randomUUID() })).toMatchObject({ ok: true, agent: { name: "Admin Helper" } });
   expect(w.agentMembers().map(m => m.subject).sort()).toEqual([e.id, mine.e.id].sort());
 });
 
 it("refuses, with nothing added or posted: a member without the add right, offline, paused, someone else's agent, a personal agent, no agents", async () => {
   const w = await world(), a = await w.app();
-  const call = (agent: string, brief = BRIEF) => a.call("hub_room_handoff", { room: w.roomId, agent, brief });
+  const call = (agent: string, brief = BRIEF) => a.call("hub_room_handoff", { room: w.roomId, agent, brief , operationId: randomUUID() });
   expect(await call(randomUUID())).toMatchObject({ ok: false, code: "no-agents", message: "You have no agents on the Hub. Connect a Fleet and share an agent, then try again." });
   const { e, link } = await w.agent();
   expect(await call(e.id)).toMatchObject({ ok: false, code: "add-agent-denied",
@@ -106,14 +107,14 @@ it("refuses, with nothing added or posted: a member without the add right, offli
   rig!.db.prepare("INSERT INTO hub_exposures(id,owner,display_name,revision,state,updated_at,source_kind,personal_agent_id) VALUES(?,?,?,1,'published',?,'personal',?)")
     .run(personal, personKeyString(w.member), "My desktop", now, personalAgent);
   expect(await call(personal)).toMatchObject({ ok: false, code: "not-your-agent" });
-  const paused = await w.agent(w.member, "Paused Helper", "paused");
+  const paused = await w.agent(w.member, "Paused Helper", true);
   expect(await call(paused.e.id)).toMatchObject({ ok: false, code: "agent-paused", message: "Not handed off: Paused Helper is paused." });
   link.alive = false;
   expect(await call(e.id)).toMatchObject({ ok: false, code: "agent-offline",
     message: "Not handed off: Example Helper is offline. Its Fleet isn't connected to the Hub. Start that Fleet, or hand off to another of your agents." });
   link.alive = true;
   expect(await call(e.id, "Everyone @all read this")).toMatchObject({ ok: false, code: "all-refused" });
-  expect((await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: "x".repeat(HUB_ROOM_HANDOFF_BRIEF + 1) })).ok).toBe(false);
+  expect((await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: "x".repeat(HUB_ROOM_HANDOFF_BRIEF + 1) , operationId: randomUUID() })).ok).toBe(false);
   expect((await rig!.call(w.admin, "PATCH", `/hub/v1/rooms/${w.roomId}/ai-apps`, { enabled: false })).status).toBe(200);
   expect(await call(e.id)).toMatchObject({ ok: false, code: "room-apps-off" });
   expect(w.posts()).toEqual([]); expect(w.agentMembers()).toEqual([]); expect(w.asks()).toEqual([]);
@@ -124,7 +125,13 @@ it("needs both rooms:post and agents:ask", async () => {
   const w = await world(), { e } = await w.agent(); await w.allowOwnAgents();
   for (const scopes of [["rooms:read", "rooms:post"], ["rooms:read", "agents:ask"]]) {
     const a = await w.app(scopes);
-    expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF })).toMatchObject({ ok: false, code: "denied" });
+    expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF , operationId: randomUUID() })).toMatchObject({ ok: false, code: "denied" });
   }
+  expect(w.posts()).toEqual([]); expect(w.agentMembers()).toEqual([]);
+});
+
+it("needs a caller-held operationId", async () => {
+  const w = await world(), { e } = await w.agent(), a = await w.app(); await w.allowOwnAgents();
+  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF })).toMatchObject({ ok: false, code: "invalid" });
   expect(w.posts()).toEqual([]); expect(w.agentMembers()).toEqual([]);
 });
