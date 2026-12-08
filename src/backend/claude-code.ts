@@ -1293,6 +1293,8 @@ export function claudeDangerousCommandPromptState(pane: string): ClaudeDangerous
   return { active: true, cursor: firstCursor ? "yes" : "no" };
 }
 
+/** The Bash permission prompt's last row: its two hints in either order (2.1.339 swapped them), and any hint after them. */
+const CLAUDE_BASH_PERMISSION_FOOTER = /^[ \t]*(?:Esc to cancel · Tab to amend|Tab to amend · Esc to cancel)(?: · \S.*)?$/;
 /** Native 2.1.287 four-choice Bash permission, observed but never approved. */
 export function claudeBashPermissionActive(pane: string): boolean {
   const rows = pane.replace(/\r/g, "").split("\n").filter(row => row.trim() !== "");
@@ -1301,7 +1303,8 @@ export function claudeBashPermissionActive(pane: string): boolean {
     if (/^[ \t]*Do you want to proceed\?[ \t]*$/.test(rows[i])) { question = i; break; }
   }
   // M-4130: while background agents run, the footer adds their hint ("· ctrl+x ctrl+k twice to stop background agents").
-  if (question < 0 || !/^[ \t]*Esc to cancel · Tab to amend(?: · \S.*)?$/.test(rows[rows.length - 1])) return false;
+  // M-4263: 2.1.339 puts the hints the other way round ("Tab to amend · Esc to cancel").
+  if (question < 0 || !CLAUDE_BASH_PERMISSION_FOOTER.test(rows[rows.length - 1])) return false;
   const before = rows.slice(Math.max(0, question - 20), question);
   if (!before.some(row => SHELL_TITLE.test(row))) return false;                                    // M-4130: a subagent's too
   // An option too long for the pane wraps onto indented rows below it (#1239):
@@ -1495,7 +1498,8 @@ export const CLAUDE_MCP_TOOL_PROMPT_PATTERN = /Do\s+you\s+want\s+to\s+proceed\?/
 export function claudeMcpToolPrompt(pane: string): ClaudeMcpToolPrompt | null {
   const rows = claudeRows(pane);
   const footer = rows.length - 1;
-  if (footer < 4 || !/^[ \t]*Esc(?:ape)? to cancel\b/.test(rows[footer])) return null;
+  // M-4263: 2.1.339 puts the amend hint first ("Tab to amend · Esc to cancel"; option 1 only).
+  if (footer < 4 || !/^[ \t]*(?:Tab to amend · )?Esc(?:ape)? to cancel\b/.test(rows[footer])) return null;
   let question = -1;
   for (let i = footer - 1; i >= Math.max(0, footer - 16); i--) {
     if (/^[ \t]*Do you want to proceed\?[ \t]*$/.test(rows[i])) { question = i; break; }
