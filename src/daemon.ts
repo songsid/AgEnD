@@ -13592,13 +13592,12 @@ export class Daemon extends EventEmitter {
     const windowIdFile = join(this.instanceDir, "window-id");
     if (!existsSync(windowIdFile)) return;
     const savedId = readFileSync(windowIdFile, "utf-8").trim();
-    if (!/^@\d+$/.test(savedId)) return;
-    const windows = await this.paneHost.listWindows(this.tmuxSessionName, this.controlClient);
-    if (!windows.some(window => window.id === savedId && window.name === this.name)) return;
+    const oldWindow = new TmuxManager(this.tmuxSessionName, savedId);
+    if (!await oldWindow.isWindowNamed(this.name)) return;
     this.startupAdmission?.();
     await this.checkpointSessionId();
     this.startupAdmission?.();
-    const killed = await new TmuxManager(this.tmuxSessionName, savedId).killWindowIfNamed(this.name);
+    const killed = await oldWindow.killWindowIfNamed(this.name);
     this.startupAdmission?.();
     if (killed) this.logger.info({ savedId }, "Killed old tmux window for fresh start");
   }

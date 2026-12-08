@@ -204,7 +204,7 @@ describe("lifecycle transitions: wait for the lookup, bounded", () => {
     writeFileSync(join(instanceDir, "window-id"), "@77");
     tagWindowId(instanceDir, tmuxSocket(), "@77");   // this AgEnD's own window (an untagged one would be 2.3's, probed for)
     vi.spyOn(TmuxManager, "ensureSession").mockResolvedValue(undefined);
-    vi.spyOn(TmuxManager, "listWindows").mockResolvedValue([{ id: "@77", name: d.name }]);
+    vi.spyOn(TmuxManager.prototype, "isWindowNamed").mockResolvedValue(true);
     vi.spyOn(TmuxManager.prototype, "killWindowIfNamed").mockImplementation(async () => { order.push("kill"); return true; });
     d.spawnClaudeWindow = async () => { throw new Error("stop after the old window is gone"); };
     const starting = d.start().catch((err: Error) => err);

@@ -39,6 +39,7 @@ const useTmux = (bin: string) => { process.env.AGEND_TMUX_BIN = bin; resetTmuxRe
 const PREV_BIN = process.env.AGEND_TMUX_BIN;
 if (SYSTEM_TMUX) useTmux(SYSTEM_TMUX);
 afterEach(() => {
+  vi.unstubAllEnvs();
   process.env.PATH = ORIGINAL_PATH;
   if (SYSTEM_TMUX) useTmux(SYSTEM_TMUX);
   try { tmux("kill-server"); } catch { /* gone */ }
@@ -67,7 +68,7 @@ describe.skipIf(!have("tmux"))("TmuxManager.killWindowConfirmed", () => {
     const checkpointSessionId = vi.fn();
     const self = {
       name: "agent-a", instanceDir, tmuxSessionName: "s",
-      paneHost: { listWindows: TmuxManager.listWindows }, checkpointSessionId,
+      checkpointSessionId,
     };
     await (daemonModule.Daemon.prototype as any).retireSavedTmuxWindow.call(self);
     expect(checkpointSessionId).not.toHaveBeenCalled();
@@ -76,22 +77,28 @@ describe.skipIf(!have("tmux"))("TmuxManager.killWindowConfirmed", () => {
     expect(tmux("display-message", "-p", "-t", id, "#{window_name}").trim()).toBe("agent-b");
   });
 
-  it("M-4261: startup checks the name again after checkpointing and can retire a confirmed window", async () => {
+  it("M-4261: startup checks Unicode names without a UTF-8 locale and rechecks after checkpointing", async () => {
     TmuxManager.setSocketName(SOCK);
+    for (const name of ["LANG", "LC_ALL", "LC_CTYPE"]) vi.stubEnv(name, undefined);
     tmux("-f", "/dev/null", "new-session", "-d", "-s", "s", "-n", "keeper", "sleep 100");
     const id = tmux("new-window", "-a", "-t", "s", "-n", "agent-企劃", "-P", "-F", "#{window_id}", "sleep 100").trim();
     const instanceDir = join(socketRoot, "agent-a");
     mkdirSync(instanceDir);
     writeFileSync(join(instanceDir, "window-id"), id);
-    const checkpointSessionId = vi.fn(() => { tmux("rename-window", "-t", id, "agent-b"); });
+    const checkpointSessionId = vi.fn().mockImplementationOnce(() => { tmux("rename-window", "-t", id, "agent-b"); });
     const self = {
       name: "agent-企劃", instanceDir, tmuxSessionName: "s",
-      paneHost: { listWindows: TmuxManager.listWindows }, checkpointSessionId,
+      checkpointSessionId,
     };
     await (daemonModule.Daemon.prototype as any).retireSavedTmuxWindow.call(self);
     expect(checkpointSessionId).toHaveBeenCalledOnce();
     expect(tmux("display-message", "-p", "-t", id, "#{window_name}").trim()).toBe("agent-b");
     expect(await new TmuxManager("s", id).killWindowIfNamed("agent-b")).toBe(true);
+
+    const owned = tmux("new-window", "-a", "-t", "s", "-n", "agent-企劃", "-P", "-F", "#{window_id}", "sleep 100").trim();
+    writeFileSync(join(instanceDir, "window-id"), owned);
+    await (daemonModule.Daemon.prototype as any).retireSavedTmuxWindow.call({ ...self, logger: { info: vi.fn() } });
+    expect(checkpointSessionId).toHaveBeenCalledTimes(2);
     expect(tmux("list-windows", "-t", "s", "-F", "#{window_name}").trim()).toBe("keeper");
   });
 

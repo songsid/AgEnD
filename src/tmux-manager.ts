@@ -387,16 +387,34 @@ export class TmuxManager implements Pane {
     }
   }
 
+  private namedWindowFormat(name: string): string | null {
+    // Only literal names fit in a tmux format argument. If the name cannot be checked, leave the window alone.
+    if (!/^@\d+$/.test(this.windowId) || !/^[\p{L}\p{M}\p{N}_. -]+$/u.test(name)) return null;
+    return `#{&&:#{==:#{window_id},${this.windowId}},#{==:#{window_name},${name}}}`;
+  }
+
+  /** Ask the server to compare names. A client without a UTF-8 locale can alter names it prints. */
+  async isWindowNamed(name: string): Promise<boolean> {
+    const owns = this.namedWindowFormat(name);
+    if (!owns) return false;
+    try {
+      const { stdout } = await exec(tmuxBinary(), TmuxManager.tmuxArgs([
+        "display-message", "-p", "-t", tmuxWindowTarget(this.sessionName, this.windowId), owns,
+      ]), { timeout: LOGIN_TMUX_OP_TIMEOUT_MS });
+      return stdout.trim() === "1";
+    } catch {
+      return false;
+    }
+  }
+
   /** A saved id can be reused by a new server. Check its current name in the server command that kills it. */
   async killWindowIfNamed(name: string): Promise<boolean> {
     const id = this.windowId;
-    // Only literal names fit in a tmux format argument. If the name cannot be checked, leave the window alone.
-    if (!/^@\d+$/.test(id) || !/^[\p{L}\p{M}\p{N}_. -]+$/u.test(name)) return false;
+    const owns = this.namedWindowFormat(name);
+    if (!owns) return false;
     try {
-      const target = tmuxWindowTarget(this.sessionName, id);
-      const owns = `#{&&:#{==:#{window_id},${id}},#{==:#{window_name},${name}}}`;
       const { stdout } = await exec(tmuxBinary(), TmuxManager.tmuxArgs([
-        "if-shell", "-F", "-t", target, owns, `kill-window -t ${id} ; display-message -p killed`,
+        "if-shell", "-F", "-t", tmuxWindowTarget(this.sessionName, id), owns, `kill-window -t ${id} ; display-message -p killed`,
       ]), { timeout: LOGIN_TMUX_OP_TIMEOUT_MS });
       return stdout.trim() === "killed";
     } catch {
