@@ -6,9 +6,9 @@
  * confirmation gate in front of the real handler, on a fleet.yaml on disk.
  */
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import yaml from "js-yaml";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SettingsConfirmationStore } from "../src/settings-confirmation.js";
@@ -26,6 +26,7 @@ import { FleetManager } from "../src/fleet-manager.js";
 import { parseWebSettingsBody } from "../src/web-settings-patch.js";
 import { validateFleetConfig } from "../src/config-validator.js";
 import { WebChatArchive } from "../src/web-chat-archive.js";
+import { WebFileLedger, uploadLimits } from "../src/web-upload.js";
 
 // The real FleetManager's loader and saver below: nothing may log to a file or start a process.
 vi.mock("../src/logger.js", () => ({
@@ -472,6 +473,68 @@ describe("the real loader and saver (#1627 review)", () => {
     const outcome = await h.store.decide(r.body.pending_change.id, "confirm", admin());
     expect(outcome.state).toBe("applied");
     expect([(yaml.load(h.file()) as any).web_terminal, h.fm.fleetConfig.web_terminal]).toEqual([{ enabled: true }, { enabled: true }]);
+  });
+});
+
+describe("M-4244: the web chat's upload limits — editable in Settings → Web dashboard", () => {
+  it("apply at once either way (size, not reach): no General confirmation; a value not a whole 1–500 or null is refused", () => {
+    expect(judge({ upload_max_file_mb: 500, upload_max_total_mb: 500 })).toBeNull();
+    expect(judge({ upload_max_file_mb: 10 }, { web: { upload_max_file_mb: 200 } })).toBeNull();
+    expect(judge({ upload_max_file_mb: null, upload_max_total_mb: null }, { web: { upload_max_file_mb: 1, upload_max_total_mb: 1 } })).toBeNull();
+    // Saved with a change that is confirmed, the limits are part of what that confirmation is bound to (its fingerprint).
+    const mixed = (mb: number) => judge({ web_terminal: { enabled: true }, upload_max_file_mb: mb }, { web_terminal: { enabled: false } })!.fingerprint;
+    expect(mixed(200)).not.toBe(mixed(300));
+    for (const bad of [0, 501, 2.5, "50", true, {}]) {
+      for (const key of ["upload_max_file_mb", "upload_max_total_mb"]) {
+        expect(() => prepareSettingsEffect("PUT", WEB, { [key]: bad }, { config: { defaults: {}, instances: {} } as any, classic: {} }), `${key}: ${JSON.stringify(bad)}`).toThrow("invalid_web_settings");
+        expect(parseWebSettingsBody({ [key]: bad }), `${key}: ${JSON.stringify(bad)}`).toHaveProperty("error");
+      }
+    }
+  });
+  it("saved to fleet.yaml and the live config, so the next upload reads them; null puts each back to its default", async () => {
+    const h = harness({});
+    const r = await h.request({ upload_max_file_mb: 200, upload_max_total_mb: 300 });
+    expect(r.status).toBe(200);
+    expect([h.raw().web, [h.config.web.upload_max_file_mb, h.config.web.upload_max_total_mb]]).toEqual([{ upload_max_file_mb: 200, upload_max_total_mb: 300 }, [200, 300]]);
+    expect(uploadLimits(h.config.web)).toMatchObject({ maxFileBytes: 200 * 1024 * 1024, maxTotalBytes: 300 * 1024 * 1024 });
+    expect(validateFleetConfig(h.config as any).errors).toEqual([]);
+    expect((await h.request({ upload_max_file_mb: null, upload_confirm_lower: true }, { key: "k-2" })).status).toBe(200);
+    expect([h.raw().web, h.config.web.upload_max_file_mb]).toEqual([{ upload_max_total_mb: 300 }, undefined]);
+    expect((await h.request({ upload_max_total_mb: null }, { key: "k-3" })).status).toBe(200);
+    expect([h.raw().web?.upload_max_file_mb, h.raw().web?.upload_max_total_mb, uploadLimits(h.config.web).maxFileBytes]).toEqual([undefined, undefined, 50 * 1024 * 1024]);
+  });
+  it("Prism on #4963: lowering the live ceiling of served files is refused without the page's confirmation, naming the new ceiling; nothing written", async () => {
+    const h = harness({ web: { upload_max_file_mb: 200, upload_max_total_mb: 300 } });
+    const refused = async (body: Record<string, unknown>, key: string) => {
+      const r = await h.request(body, { key });
+      return [r.status, r.body.error, r.body.ceiling_mb, h.raw().web];
+    };
+    const saved = { upload_max_file_mb: 200, upload_max_total_mb: 300 };
+    expect(await refused({ upload_max_file_mb: 100 }, "k-1"), "a lower file limit").toEqual([409, "confirm_lower", 100, saved]);
+    expect(await refused({ upload_max_total_mb: 80 }, "k-2"), "a lower total under the file's").toEqual([409, "confirm_lower", 80, saved]);
+    expect(await refused({ upload_max_file_mb: null, upload_max_total_mb: null }, "k-3"), "back to the defaults").toEqual([409, "confirm_lower", 50, saved]);
+    expect(h.save.mock.calls.length).toBe(0);
+    expect((await h.request({ upload_max_total_mb: 400 }, { key: "k-4" })).status, "raising needs nothing").toBe(200);
+    expect((await h.request({ upload_max_file_mb: 100, upload_confirm_lower: true }, { key: "k-5" })).status).toBe(200);
+    expect(h.raw().web).toEqual({ upload_max_file_mb: 100, upload_max_total_mb: 400 });
+    expect((await h.request({ upload_max_file_mb: null, upload_max_total_mb: 40, upload_confirm_lower: true }, { key: "k-6" })).status).toBe(200);
+    expect((await h.request({ upload_max_total_mb: 30 }, { key: "k-7" })).status, "within 50 MB the ceiling stays 50: nothing to confirm").toBe(200);
+    expect(parseWebSettingsBody({ upload_max_file_mb: 10, upload_confirm_lower: "yes" })).toHaveProperty("error");
+  });
+
+  it("Prism on #4963: an attachment already in the chat above a lowered limit stops opening when restored (the card asks first); the file stays", async () => {
+    const h = harness({});
+    const inbox = join(mkdtempSync(join(tmpdir(), "agend-test-4244-")), "inbox"); roots.push(dirname(inbox));
+    mkdirSync(inbox);
+    const path = join(inbox, "big.bin"), id = "a".repeat(32);
+    closeSync(openSync(path, "w")); truncateSync(path, 120 * 1024 * 1024);   // sparse: 120 MB long, nothing written
+    const ledger = new WebFileLedger({ limits: () => uploadLimits(h.config.web) });
+    expect(ledger.restoreServed({ id, path }, "alpha", inbox), "at the defaults: over 50 MB, not served").toBeNull();
+    expect((await h.request({ upload_max_file_mb: 200, upload_max_total_mb: 300 })).status).toBe(200);
+    expect(ledger.restoreServed({ id, path }, "alpha", inbox)?.size, "raised to 200 MB: served").toBe(120 * 1024 * 1024);
+    expect((await h.request({ upload_max_file_mb: 100, upload_confirm_lower: true }, { key: "k-2" })).status).toBe(200);
+    expect(ledger.restoreServed({ id: "b".repeat(32), path }, "alpha", inbox), "lowered to 100 MB: no longer served").toBeNull();
+    expect(statSync(path).size, "the file itself stays").toBe(120 * 1024 * 1024);
   });
 });
 

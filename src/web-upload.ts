@@ -56,6 +56,11 @@ export function uploadLimits(web: { upload_max_file_mb?: unknown; upload_max_tot
   const capped = opts.publicLink === true && file > PUBLIC_LINK_MAX_FILE_BYTES;
   return { maxFileBytes: capped ? PUBLIC_LINK_MAX_FILE_BYTES : file, maxFiles: UPLOAD_LIMITS.maxFiles, maxTotalBytes: total, ...(capped ? { publicLinkCapped: true as const } : {}) };
 }
+/**
+ * #1937: the largest file already in the chat that is still served back with these limits (WebFileLedger.maxServedBytes):
+ * MAX_SERVED_BYTES, or the file limit when it is larger. M-4244: a Settings change that lowers it asks first.
+ */
+export function servedCeilingBytes(limits: Pick<UploadLimits, "maxFileBytes">): number { return Math.max(MAX_SERVED_BYTES, limits.maxFileBytes); }
 /** A size in MB as the limits are worded ("50", "2.5"). */
 export function mbText(bytes: number): string { return String(Math.round((bytes / MB) * 10) / 10); }
 /** #1937: the 413 for one file, from the limits in force (never a constant's number). */
@@ -318,7 +323,7 @@ export class WebFileLedger {
   }
 
   /** #1937: the largest file served back — MAX_SERVED_BYTES, or more when a file that large may be uploaded. */
-  maxServedBytes(): number { return Math.max(MAX_SERVED_BYTES, this.limits().maxFileBytes); }
+  maxServedBytes(): number { return servedCeilingBytes(this.limits()); }
 
   /**
    * Store an upload in `inboxDir` under a name chosen here and register it. The directory is made

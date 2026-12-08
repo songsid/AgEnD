@@ -7,11 +7,12 @@
  * one — Settings must not write one).
  */
 import { publicLinkPatchShape } from "./public-web-link.js";
+import { UPLOAD_MB_RANGE } from "./web-upload.js";
 import type { WebConfig, WebGuestsConfig, WebVerifiedAuthorityConfig } from "./types.js";
 
 export const WEB_TERMINAL_TTL_MINUTES = { min: 1, max: 20 } as const;
 /** What Settings → Web may write; everything else under web: / web_terminal: is fleet.yaml's. */
-export const WEB_SETTINGS_BODY_KEYS = ["notify_login", "experimental", "echo_to_channel", "log_tab", "log_thinking", "usage_report_on_public_link", "office_levels", "preview_cdn", "login_qr", "public_link", "session", "web_terminal", "guests", "verified_authority", "chat_archive"] as const;
+export const WEB_SETTINGS_BODY_KEYS = ["notify_login", "experimental", "echo_to_channel", "log_tab", "log_thinking", "usage_report_on_public_link", "office_levels", "preview_cdn", "login_qr", "public_link", "session", "web_terminal", "guests", "verified_authority", "chat_archive", "upload_max_file_mb", "upload_max_total_mb", "upload_confirm_lower"] as const;
 
 export type WebSettingsBody = {
   echo?: boolean;
@@ -43,7 +44,20 @@ export type WebSettingsBody = {
    * named how much goes); without it the handler refuses with what would be removed.
    */
   chatArchive?: { filesMaxGb: number | null; confirmRemove: boolean };
+  /**
+   * M-4244: `upload_max_file_mb` / `upload_max_total_mb` — the web chat's upload limits (whole MB, UPLOAD_MB_RANGE; null:
+   * back to the default, 50 / 100). A file above the whole message's limit is allowed as the validator allows it (with its
+   * warning): what applies is the smaller (uploadLimits()). Prism on #4963: a change that lowers the ceiling of files
+   * already served (servedCeilingBytes) is saved only with `upload_confirm_lower: true`, the page's confirmation naming the
+   * new ceiling; the handler refuses it otherwise (409 confirm_lower, with that ceiling), judged against the live config,
+   * so a page that loaded older limits still asks.
+   */
+  uploads?: { fileMb?: number | null; totalMb?: number | null; confirmLower: boolean };
 };
+/** M-4244: one upload limit as Settings writes it: a whole number of MB in UPLOAD_MB_RANGE, or null (the default). */
+function uploadMb(v: unknown): boolean {
+  return v === null || (typeof v === "number" && Number.isInteger(v) && v >= UPLOAD_MB_RANGE.min && v <= UPLOAD_MB_RANGE.max);
+}
 /** The whole body, or what is wrong with it (the handler's 400 message). */
 export function parseWebSettingsBody(body: unknown): WebSettingsBody | { error: string } {
   if (!body || typeof body !== "object" || Array.isArray(body)
@@ -71,6 +85,14 @@ export function parseWebSettingsBody(body: unknown): WebSettingsBody | { error: 
   if (guests === "invalid") return { error: "guests must be { enabled?, chat?: boolean|null, open_instances?: { <connection>: [instance…]|null }, narrow?: { \"<connection>:<user>\": [instance…]|null }, grants?: { \"<connection>:<user>\": { name?, instances: [instance…] }|null } }" };
   const verifiedAuthority = verifiedAuthorityPatch(patch.verified_authority);
   if (verifiedAuthority === "invalid") return { error: "verified_authority must be { enabled?, loopback_only?: boolean|null, max_session_hours?: number|null }" };
+  if (patch.upload_max_file_mb !== undefined && !uploadMb(patch.upload_max_file_mb)) return { error: `upload_max_file_mb must be a whole number from ${UPLOAD_MB_RANGE.min} to ${UPLOAD_MB_RANGE.max}, or null` };
+  if (patch.upload_max_total_mb !== undefined && !uploadMb(patch.upload_max_total_mb)) return { error: `upload_max_total_mb must be a whole number from ${UPLOAD_MB_RANGE.min} to ${UPLOAD_MB_RANGE.max}, or null` };
+  if (patch.upload_confirm_lower !== undefined && typeof patch.upload_confirm_lower !== "boolean") return { error: "upload_confirm_lower must be a boolean" };
+  const uploads = patch.upload_max_file_mb !== undefined || patch.upload_max_total_mb !== undefined ? {
+    confirmLower: patch.upload_confirm_lower === true,
+    ...(patch.upload_max_file_mb !== undefined ? { fileMb: patch.upload_max_file_mb as number | null } : {}),
+    ...(patch.upload_max_total_mb !== undefined ? { totalMb: patch.upload_max_total_mb as number | null } : {}),
+  } : null;
   const chatArchive = chatArchivePatch(patch.chat_archive);
   if (chatArchive === "invalid") return { error: "chat_archive must be { files_max_gb: 0..100000|null, confirm_remove?: boolean }" };
   return {
@@ -86,6 +108,7 @@ export function parseWebSettingsBody(body: unknown): WebSettingsBody | { error: 
     ...(guests ? { guests } : {}),
     ...(verifiedAuthority ? { verifiedAuthority } : {}),
     ...(chatArchive ? { chatArchive } : {}),
+    ...(uploads ? { uploads } : {}),
     ...(publicLinkSession ? { publicLinkSession } : {}),
     session, terminal,
   };
