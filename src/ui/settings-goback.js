@@ -33,7 +33,7 @@ register("goback", {
     confirmMoved: "之後的變更會移到一旁，AgEnD 不再使用。",
     confirmNone: "在那之後，AgEnD 的資料都沒有變更。",
     confirmRestart: "AgEnD 會重新啟動，所有 Agent 會短暫停下，之後自動回來。",
-    confirmSignin: "安裝 v{0} 之後才登入的瀏覽器需要重新登入。在那之後的登出仍然有效。",
+    confirmSignin: "安裝 v{0} 之後才登入的瀏覽器需要重新登入。在那之後登出的瀏覽器也會維持登出。",
     setAside: "移到一旁的項目（{0}）",
     started: "已開始退回 v{0}。", unavailable: "已經不能退回了。", failed: "無法開始退回：{0}",
     why_stopping: "AgEnD 正在停止。", why_unreadable: "讀不到會移到一旁的項目。", why_unrecorded: "無法記錄進度。",
