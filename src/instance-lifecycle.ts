@@ -2608,7 +2608,7 @@ export class InstanceLifecycle {
           const { TmuxManager } = await import("./tmux-manager.js");
           const { getTmuxSession } = await import("./config.js");
           const tmux = new TmuxManager(getTmuxSession(), windowId);
-          await tmux.killWindow();
+          await tmux.killWindowIfNamed(name);
         }
         try { const { unlinkSync } = await import("node:fs"); unlinkSync(windowIdPath); } catch {}
       }
