@@ -1887,6 +1887,14 @@ export function handleSettingsRequest(
         else { ca.files_max_gb = gb; changes.push({ path: ["web", "chat_archive", "files_max_gb"], value: gb }); }
         if (Object.keys(ca).length) web.chat_archive = ca; else delete web.chat_archive;
       }
+      // M-4244: the web chat's upload limits (null: back to the default); read on every upload, so the next one uses them.
+      if (parsed.uploads) {
+        for (const [key, mb] of [["upload_max_file_mb", parsed.uploads.fileMb], ["upload_max_total_mb", parsed.uploads.totalMb]] as const) {
+          if (mb === undefined) continue;
+          if (mb === null) { delete web[key]; changes.push({ path: ["web", key], value: undefined, remove: true }); }
+          else { web[key] = mb; changes.push({ path: ["web", key], value: mb }); }
+        }
+      }
       // #1939 S2a: web authority; loosening it is confirmed, tightening applies at once (settings-change.ts).
       if (parsed.verifiedAuthority) {
         const applied = applyVerifiedAuthorityPatch(cfg.web?.verified_authority, parsed.verifiedAuthority);

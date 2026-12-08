@@ -26,6 +26,7 @@ import { FleetManager } from "../src/fleet-manager.js";
 import { parseWebSettingsBody } from "../src/web-settings-patch.js";
 import { validateFleetConfig } from "../src/config-validator.js";
 import { WebChatArchive } from "../src/web-chat-archive.js";
+import { uploadLimits } from "../src/web-upload.js";
 
 // The real FleetManager's loader and saver below: nothing may log to a file or start a process.
 vi.mock("../src/logger.js", () => ({
@@ -472,6 +473,35 @@ describe("the real loader and saver (#1627 review)", () => {
     const outcome = await h.store.decide(r.body.pending_change.id, "confirm", admin());
     expect(outcome.state).toBe("applied");
     expect([(yaml.load(h.file()) as any).web_terminal, h.fm.fleetConfig.web_terminal]).toEqual([{ enabled: true }, { enabled: true }]);
+  });
+});
+
+describe("M-4244: the web chat's upload limits — editable in Settings → Web dashboard", () => {
+  it("apply at once either way (size, not reach): no General confirmation; a value not a whole 1–500 or null is refused", () => {
+    expect(judge({ upload_max_file_mb: 500, upload_max_total_mb: 500 })).toBeNull();
+    expect(judge({ upload_max_file_mb: 10 }, { web: { upload_max_file_mb: 200 } })).toBeNull();
+    expect(judge({ upload_max_file_mb: null, upload_max_total_mb: null }, { web: { upload_max_file_mb: 1, upload_max_total_mb: 1 } })).toBeNull();
+    // Saved with a change that is confirmed, the limits are part of what that confirmation is bound to (its fingerprint).
+    const mixed = (mb: number) => judge({ web_terminal: { enabled: true }, upload_max_file_mb: mb }, { web_terminal: { enabled: false } })!.fingerprint;
+    expect(mixed(200)).not.toBe(mixed(300));
+    for (const bad of [0, 501, 2.5, "50", true, {}]) {
+      for (const key of ["upload_max_file_mb", "upload_max_total_mb"]) {
+        expect(() => prepareSettingsEffect("PUT", WEB, { [key]: bad }, { config: { defaults: {}, instances: {} } as any, classic: {} }), `${key}: ${JSON.stringify(bad)}`).toThrow("invalid_web_settings");
+        expect(parseWebSettingsBody({ [key]: bad }), `${key}: ${JSON.stringify(bad)}`).toHaveProperty("error");
+      }
+    }
+  });
+  it("saved to fleet.yaml and the live config, so the next upload reads them; null puts each back to its default", async () => {
+    const h = harness({});
+    const r = await h.request({ upload_max_file_mb: 200, upload_max_total_mb: 300 });
+    expect(r.status).toBe(200);
+    expect([h.raw().web, [h.config.web.upload_max_file_mb, h.config.web.upload_max_total_mb]]).toEqual([{ upload_max_file_mb: 200, upload_max_total_mb: 300 }, [200, 300]]);
+    expect(uploadLimits(h.config.web)).toMatchObject({ maxFileBytes: 200 * 1024 * 1024, maxTotalBytes: 300 * 1024 * 1024 });
+    expect(validateFleetConfig(h.config as any).errors).toEqual([]);
+    expect((await h.request({ upload_max_file_mb: null }, { key: "k-2" })).status).toBe(200);
+    expect([h.raw().web, h.config.web.upload_max_file_mb]).toEqual([{ upload_max_total_mb: 300 }, undefined]);
+    expect((await h.request({ upload_max_total_mb: null }, { key: "k-3" })).status).toBe(200);
+    expect([h.raw().web?.upload_max_file_mb, h.raw().web?.upload_max_total_mb, uploadLimits(h.config.web).maxFileBytes]).toEqual([undefined, undefined, 50 * 1024 * 1024]);
   });
 });
 

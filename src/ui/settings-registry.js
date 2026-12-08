@@ -115,6 +115,7 @@ const ROWS = [
   ["dash.office-level-titles", "web-dashboard", ".s-level-titles", "settings.levelTitlesTitle", null, ["office", "level titles", "rank", "title", "badge"], ["辦公室", "等級頭銜", "頭銜", "稱號", "階級"]],
   // M-3281: the archived chat files' size limit (settings-archive-files.js; its card is drawn before its field loads).
   ["dash.archive-files", "web-dashboard", "#webArchiveFiles", null, null, ["archive", "archived files", "chat files", "pictures", "disk", "storage", "size limit", "files_max_gb"], ["封存", "封存檔案", "聊天檔案", "圖片", "磁碟", "空間", "大小上限"], L("Archived chat files", "封存的聊天檔案")],
+  ["dash.upload-limits", "web-dashboard", "#webUploadLimits", null, null, ["upload", "uploads", "file size", "attachment", "too large", "MB", "upload_max_file_mb", "upload_max_total_mb"], ["上傳", "檔案大小", "附件", "太大", "上限"], L("Chat uploads", "聊天上傳")],
   ["dash.app-icon", "web-dashboard", ".s-app-icon", "settings.appIconTitle", null, ["app icon", "favicon", "home screen", "icon"], ["App 圖示", "圖示", "主畫面"]],
   ["dash.card-limits", "web-dashboard", ".s-card-limits", "settings.cardLimitsTitle", "web.appearance", ["upload limits", "portrait", "banner", "card limits"], ["上傳限制", "身分卡上傳限制"]],
   // Fleet · Access & security

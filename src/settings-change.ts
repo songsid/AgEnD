@@ -138,6 +138,10 @@ const DIRECTIONAL: ReadonlyArray<{ path: readonly string[]; def: number | boolea
   // archive does not change). Lowering it removes files, so the page asks first, naming how much goes, and the handler
   // refuses a lowering that would remove any without that confirmation (`confirm_remove`).
   { path: ["fleet", "web", "chat_archive", "files_max_gb"], def: 5, looser: () => false },
+  // M-4244: the web chat's upload limits apply at once either way: they are size, not reach (who may upload, and where a
+  // file goes, do not change; the server still reads each file's type from its bytes). The public link keeps its own 95 MB.
+  { path: ["fleet", "web", "upload_max_file_mb"], def: 50, looser: () => false },
+  { path: ["fleet", "web", "upload_max_total_mb"], def: 100, looser: () => false },
   // #1629 r4.1 Q3 (b): the card's upload limits and the picture quota — a lower one applies directly, a higher one is
   // confirmed. Judged as the limit they GIVE (clamped to the bounds, as the loader does): 9999 → 5000 changes nothing.
   ...Object.entries(APPEARANCE_BOUNDS).flatMap(([group, keys]) => Object.entries(keys as Record<string, readonly [number, number]>).map(([key, [floor, ceiling]]) => {
