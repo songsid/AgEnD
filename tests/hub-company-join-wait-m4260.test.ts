@@ -110,12 +110,17 @@ describe("M-4260 the waiting tab confirms its own connection", () => {
     expect(assign).toHaveBeenCalledWith("/settings/hub#join=https%3A%2F%2Fhub.example.test");
     expect(calls.filter(x => x.init.method && x.init.method !== "GET")).toHaveLength(0);
   });
-  it.each([["cancelled", null, true], ["ended", null, true], ["held", "expired", true], ["held", "unknown", false]])("this tab's own attempt %s (%s): Start again is offered only when it can't be resumed", async (state, reason, offered) => {
+  // #4974 r4 P2: and only on a known, unissued outcome — a lost answer (outcomeKnown false) or an issued credential is blocked.
+  it.each([["cancelled", null, true, {}], ["ended", null, true, {}], ["held", "expired", true, {}], ["held", "unknown", false, {}],
+    ["held", "expired", false, { outcomeKnown: false }], ["ended", null, false, { outcomeKnown: false }],
+    ["held", "expired", false, { issued: true }], ["cancelled", null, false, { issued: true }]] as const)("this tab's own attempt %s (%s): Start again is offered only when it can't be resumed and nothing was issued %o", async (state, reason, offered, over) => {
     clock(); const assign = vi.fn();
     server(() => null, path => path === "/api/hub/member/company-join"
-      ? response({ ok: true, operation: { operationId: handoff, handoffId: handoff, state, reason, outcomeKnown: true, hubOrigin: "https://hub.example.test" } }) : undefined);
+      ? response({ ok: true, operation: { operationId: handoff, handoffId: handoff, state, reason, outcomeKnown: true, issued: false, hubOrigin: "https://hub.example.test", ...over } }) : undefined);
     const p = await waitingTab(); (globalThis.location as any).assign = assign;
     const again = btn(p, "Start again"); expect(!!again).toBe(offered);
+    expect(p.root.querySelector('a[href="https://hub.example.test/ui/hub"]')).toBeTruthy();   // inspection stays either way
+    if (state === "held") expect(btn(p, "Cancel connection")).toBeTruthy();   // and a held attempt keeps its safe Cancel
     if (offered) { fire(again, "click"); expect(assign).toHaveBeenCalledWith("/settings/hub#join=https%3A%2F%2Fhub.example.test"); }
     expect(calls.filter(x => x.init.method && x.init.method !== "GET")).toHaveLength(0);
   });
