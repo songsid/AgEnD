@@ -12,7 +12,8 @@ const room=plain(128).min(1), text=plain(HUB_LIMITS.question).refine(s=>s.trim()
 const fileName=plain(255).min(1).refine(v=>Buffer.byteLength(v,"utf8")<=255&&!/[\\/\u0000-\u001f\u007f]/.test(v)&&!v.startsWith(".")&&v.trim()===v);
 /** M-4254: inline uploads up to 90 KiB, so the base64 stays under the door's 128 KiB JSON body. */
 export const HUB_FILE_UPLOAD_INLINE=90*1024;
-const base64=z.string().max(Math.ceil(HUB_FILE_UPLOAD_INLINE/3)*4).regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/).min(4);
+// A few bytes over the limit still parse, so the tool says the limit plainly; the body stays under 128 KiB.
+const base64=z.string().max(Math.ceil((HUB_FILE_UPLOAD_INLINE+3)/3)*4).regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/).min(4);
 export const HUB_PERSON_TOOL_SCHEMAS={
   hub_room_list:z.strictObject({}),
   hub_room_members:z.strictObject({room}),

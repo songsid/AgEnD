@@ -105,7 +105,7 @@ it("states the inline limit, the types and empty files; a refused upload leaves 
   const w = await world(), a = await w.app();
   const full = Buffer.alloc(HUB_FILE_UPLOAD_INLINE, 0x61);
   expect(await a.call("hub_file_upload", { room: w.roomId, name: "full.txt", base64: b64(full) })).toMatchObject({ ok: true, file: { size: HUB_FILE_UPLOAD_INLINE } });
-  expect(await a.call("hub_file_upload", { room: w.roomId, name: "over.txt", base64: b64(Buffer.alloc(HUB_FILE_UPLOAD_INLINE + 1, 0x61)) })).toMatchObject({ ok: false });
+  expect(await a.call("hub_file_upload", { room: w.roomId, name: "over.txt", base64: b64(Buffer.alloc(HUB_FILE_UPLOAD_INLINE + 1, 0x61)) })).toMatchObject({ ok: false, code: "too-large", message: expect.stringContaining("90 KiB") });
   const operationId = randomUUID();
   expect(await a.call("hub_file_upload", { room: w.roomId, name: "run.exe", base64: b64("MZ"), operationId })).toMatchObject({ ok: false, code: "type-not-allowed", message: expect.stringContaining("Rooms take png") });
   expect(await a.call("hub_file_upload", { room: w.roomId, name: "fake.png", base64: b64("not a png") })).toMatchObject({ ok: false, code: "image-mismatch" });
@@ -187,4 +187,13 @@ it(`holds at most ${HUB_UPLOAD_LINKS_PER_APP} open upload links per app`, async 
   const w = await world(), a = await w.app();
   for (let i = 0; i < HUB_UPLOAD_LINKS_PER_APP; i++) expect((await a.call("hub_file_upload_begin", { room: w.roomId, name: `f${i}.txt`, size: 1 })).ok).toBe(true);
   expect(await a.call("hub_file_upload_begin", { room: w.roomId, name: "x.txt", size: 1 })).toMatchObject({ ok: false, code: "backpressure" });
+});
+
+it("an upload link stops working when the app's scopes are narrowed to exclude files:write", async () => {
+  const w = await world(), a = await w.app();
+  const link = await a.call("hub_file_upload_begin", { room: w.roomId, name: "a.txt", size: 1 });
+  const narrowed = await w.form("/mcp/oauth/token", { grant_type: "refresh_token", client_id: a.clientId, refresh_token: a.credentials.refresh_token, resource, scope: "rooms:read files:read" });
+  expect(narrowed.status).toBe(200);
+  expect((await put(link.upload.url, "x")).status).toBe(403);
+  expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_attachments WHERE direction='question'").get()).toEqual({ n: 0 });
 });
