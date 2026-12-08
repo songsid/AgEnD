@@ -69,7 +69,7 @@ export type RoomEvent =
   | { type: "activity.end"; agent: string; action: string; reason: "done" | "cancel" | "timeout" | "agent" | "replaced" | "closed" }
   | { type: "read"; agent: string; text: string }
   | { type: "state.reset" }
-  | { type: "line"; agent: string; gesture: string; messageId: string }
+  | { type: "line"; agent: string; gesture: string; messageId: string; character?: string }
   | SignalEvent;
 /** Agent signals: who and when, never what (no text, no delivery or message id). `at` is wall-clock ms. */
 export type SignalEvent =
@@ -470,11 +470,12 @@ export class TestRoom {
   }
   /**
    * The host-drawn line for an interaction: the gesture's declared label (the page words it), and the web message id the
-   * agent was given — the page shows the line in that message's place, never the message itself.
+   * agent was given — the page shows the line in that message's place, never the message itself. With talkCharacter,
+   * the character the gesture was to (checked by web-api.ts): the page shows it in that character's conversation.
    */
-  line(caller: RoomCaller, sid: string, agent: string, gesture: string, messageId: string): void {
+  line(caller: RoomCaller, sid: string, agent: string, gesture: string, messageId: string, character?: string): void {
     const s = this.mine(caller, sid);
-    if (s) this.push(s.id, { type: "line", agent, gesture, messageId });
+    if (s) this.push(s.id, { type: "line", agent, gesture, messageId, ...(character ? { character } : {}) });
   }
 
   /**

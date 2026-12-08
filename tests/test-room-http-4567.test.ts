@@ -644,6 +644,68 @@ describe("a conversation with one of an agent's characters (talkCharacter, off b
     } finally { await f.stop(); }
   }, 30_000);
 
+  it("while a turn is open, a message or gesture to another character waits; a reply keeps its turn's (or what it quotes') character; a gesture's line names its character", async () => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" }), bob = f.session("admin", { adapterId: "dc", userId: "2" });
+      const delivered: any[] = [];
+      f.fm.instanceIpcClients.set("alpha", { connected: true, send: (m: any) => { delivered.push(m); return true; } });
+      const invoke = (method: string, path: string, data: unknown, who = alice, extra: Record<string, string> = {}) =>
+        raw(f.port, method, path, { ...who.write, ...extra }, JSON.stringify(data));
+      const uploaded = body(await invoke("POST", "/ui/scenes", { name: "Market", html: "<p>Market</p>", manifest: CAST }));
+      await invoke("PUT", `/ui/scenes/${uploaded.id}/settings`, { features: { talkPhone: true, talkCharacter: true } });
+      const sid = body(await invoke("POST", "/ui/scene-sessions", { scene: uploaded.id, boot: BOOT, members: ["alpha"] })).session;
+      const send = (scene: Record<string, unknown>, message = "hello", extra: Record<string, string> = {}) =>
+        invoke("POST", "/ui/send", { instance: "alpha", message, scene: { session: sid, ...scene } }, alice, extra);
+      const rows = () => f.fm.webChatHistory.list("alpha", 20);
+      let turn: { messageId: string; generation: number; serial: number } | null = null;
+      f.fm.daemons.set("alpha", { scenePersonTurn: () => turn });
+
+      // "price?" to the clerk; the agent is still on it when the person opens the guard and says "halt".
+      const price = await send({ character: "clerk" }, "price?");
+      expect(price.status, price.body).toBe(200);
+      turn = { messageId: body(price).messageId, generation: 1, serial: 1 };
+      const sentBefore = delivered.length, rowsBefore = rows().length;
+      for (const other of [{ character: "guard" }, {}]) {
+        const busy = await send(other, "halt");
+        expect([busy.status, body(busy).error]).toEqual([409, "character_busy"]);
+      }
+      const busyGesture = await send({ interaction: "pat", character: "guard" }, "", { "x-agend-scene-gesture": "1" });
+      expect([busyGesture.status, body(busyGesture).error]).toEqual([409, "character_busy"]);
+      expect([delivered.length, rows().length]).toEqual([sentBefore, rowsBefore]);   // nothing sent, nothing kept
+      // The same character may go on; the reply to "price?" is the clerk's, never the guard's.
+      expect((await send({ character: "clerk" }, "and milk?")).status).toBe(200);
+      await f.fm.afterReplyRouted("alpha", { text: "Two coins." });
+      expect(rows().at(-1)).toMatchObject({ role: "agent", text: "Two coins.", character: "clerk" });
+
+      // The turn over, the guard is free; a gesture to the guard carries the guard, and its line names the guard.
+      turn = null;
+      const halt = await send({ character: "guard" }, "halt");
+      expect(halt.status, halt.body).toBe(200);
+      turn = { messageId: body(halt).messageId, generation: 2, serial: 2 };
+      // A reply in the guard's turn that quotes the clerk's message is in the clerk's conversation.
+      await f.fm.afterReplyRouted("alpha", { text: "Sorry, the bread is sold out.", reply_to: body(price).messageId });
+      expect(rows().at(-1)).toMatchObject({ role: "agent", character: "clerk" });
+      await f.fm.afterReplyRouted("alpha", { text: "Who goes there?" });
+      expect(rows().at(-1)).toMatchObject({ role: "agent", character: "guard" });
+      turn = null;
+      const pat = await send({ interaction: "pat", character: "guard" }, "", { "x-agend-scene-gesture": "1" });
+      expect(pat.status, pat.body).toBe(200);
+      expect(String(delivered.at(-1)?.content)).toContain('talking to "Gate guard" (a character you play there), in-game gesture "Pat on the head"');
+      expect(rows().at(-1)).toMatchObject({ role: "user", character: "guard" });
+      const events = body(await raw(f.port, "GET", `/ui/scene-sessions/${sid}/events?after=0`, alice.read)).events as Array<Record<string, unknown>>;
+      expect(events.filter(e => e.type === "line")).toEqual([expect.objectContaining({ agent: "alpha", gesture: "Pat on the head", messageId: body(pat).messageId, character: "guard" })]);
+
+      // A character named in someone else's session, or in an ended one, is refused as an ended session (410).
+      const bobs = await invoke("POST", "/ui/send", { instance: "alpha", message: "hi", scene: { session: sid, character: "clerk" } }, bob);
+      expect([bobs.status, body(bobs).error]).toEqual([410, "session_ended"]);
+      await invoke("POST", `/ui/scene-sessions/${sid}/close`, {});
+      const ended = await send({ character: "clerk" });
+      expect([ended.status, body(ended).error]).toEqual([410, "session_ended"]);
+      f.fm.daemons.delete("alpha");
+    } finally { await f.stop(); }
+  }, 30_000);
+
   it("a manifest's characters are checked at upload", async () => {
     const f = await fleet();
     try {

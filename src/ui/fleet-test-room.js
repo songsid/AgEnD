@@ -92,6 +92,8 @@ register("testroom", {
     err_rate_limited: "Too many at once. Wait a moment.", err_unavailable: "That is not available.", err_network: "The server did not answer.",
     err_scene_session: "That scene session is gone.", err_forbidden: "Only an admin can do that.",
     err_interaction: "The agent cannot take that interaction.", err_session_ended: "The scene session ended.",
+    err_character: "The scene does not have that character.",
+    err_character_busy: "Still answering another character. Try again when that reply is done.",
     err_confirm: "The packs changed again since you looked. Try again to see the new list.",
   },
   "zh-TW": {
@@ -163,6 +165,8 @@ register("testroom", {
     err_rate_limited: "太頻繁了，請稍候。", err_unavailable: "無法使用。", err_network: "伺服器沒有回應。",
     err_scene_session: "這個場景已經結束。", err_forbidden: "只有管理員可以這樣做。",
     err_interaction: "這個 Agent 不能接受這個互動。", err_session_ended: "場景已結束。",
+    err_character: "場景裡沒有這個角色。",
+    err_character_busy: "對方還在回覆另一個角色，等那邊回完再試。",
     err_confirm: "你看過之後外觀包又被換過了，請再試一次查看新的清單。",
   },
 });
@@ -175,7 +179,7 @@ const NAME_MAX = 128;
 const ID_RE = /^[a-z0-9_-]{1,40}$/;
 const ACTION_REQUEST = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const SESSION_RE = /^[A-Za-z0-9_-]{8,80}$/;
-const ERROR_CODES = ["scene_features", "scene_save_limit", "scene_manifest", "scene_name", "scene_empty", "test_room_person_only", "boot", "gesture", "rate_limited", "unavailable", "network", "scene_session", "forbidden", "interaction", "session_ended", "confirm"];
+const ERROR_CODES = ["scene_features", "scene_save_limit", "scene_manifest", "scene_name", "scene_empty", "test_room_person_only", "boot", "gesture", "rate_limited", "unavailable", "network", "scene_session", "forbidden", "interaction", "session_ended", "confirm", "character", "character_busy"];
 
 // ── Pure helpers (exported for tests) ──
 
@@ -653,9 +657,13 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
       case "read":
         if (inRoom) emit({ type: "read", agent, text: safe(ev.text, 20000) });
         return;
-      case "line":   // the host's own line for an interaction: the declared label, worded here in the page's language
-        if (inRoom && typeof ev.gesture === "string") emit({ type: "line", agent, gesture: safe(ev.gesture, 80), messageId: typeof ev.messageId === "string" ? safe(ev.messageId, 80) : "" });
+      case "line": {   // the host's own line for an interaction: the declared label, worded here in the page's language
+        // talkCharacter: the character the gesture was to (one the manifest declares), and the name the line uses.
+        const character = typeof ev.character === "string" ? characters.find(c => c.id === ev.character) : undefined;
+        if (inRoom && typeof ev.gesture === "string") emit({ type: "line", agent, gesture: safe(ev.gesture, 80), messageId: typeof ev.messageId === "string" ? safe(ev.messageId, 80) : "",
+          ...(character ? { character: character.id, characterName: character.label } : {}) });
         return;
+      }
       case "state.reset":
         post({ type: "state.reset" });
         emit({ type: "reset" });
@@ -808,11 +816,13 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
    */
   async function interact(m) {
     if (!roomIds.has(m.agent) || !interactionIds.has(m.id) || !gate.offer()) return;
+    // talkCharacter: a gesture while a dialogue with one of the agent's characters is open is to that character.
+    const character = activeDialogue?.agent === m.agent && activeDialogue.character ? activeDialogue.character : null;
     try {
       const r = await f("/ui/send", {
         method: "POST", credentials: "same-origin", signal: abort.signal,
         headers: { ...JSON_HEADERS, "X-Agend-Scene-Gesture": "1" },
-        body: JSON.stringify({ instance: m.agent, message: "", clientId: randomHex(16), scene: { session, interaction: m.id } }),
+        body: JSON.stringify({ instance: m.agent, message: "", clientId: randomHex(16), scene: { session, interaction: m.id, ...(character ? { character } : {}) } }),
       });
       const d = await r.json().catch(() => ({}));
       if (stopped) return;
@@ -919,12 +929,15 @@ const NAME_OF = (members, id) => { const m = members.find((x) => x.id === id); r
 // history (after a reload) has no "line" event of this page to stand in for it, so it is drawn as the same narration.
 const AGENT_GESTURE = /^\(In the Test Room, the person did "([^"\n]{1,80})" to you\.\)$/;
 
-export function transcriptRows(agent, msgs, log, narrate) {
+export function transcriptRows(agent, msgs, log, narrate, dialogue) {
   const after = new Map(), tail = [], instead = new Map();
   const keys = new Set(msgs.map((m) => m.key));
   const sent = new Set(msgs.filter((m) => m.role === "user" && m.messageId).map((m) => m.messageId));
+  // talkCharacter: a gesture's line belongs to the conversation with the character it was to (none: the agent's own).
+  const own = dialogue?.byCharacter ? (dialogue.character ?? null) : undefined;
   for (const it of log) {
     if (it.agent !== agent) continue;
+    if (own !== undefined && it.kind === "line" && (it.character ?? null) !== own) continue;
     if (it.of && sent.has(it.of)) instead.set(it.of, [...(instead.get(it.of) || []), it]);
     else if (it.anchor && keys.has(it.anchor)) after.set(it.anchor, [...(after.get(it.anchor) || []), it]);
     else tail.push(it);
@@ -1117,12 +1130,12 @@ function Stage({ sc, room, agents, status, acts, now, holder, canRun, onRun, onS
   </section>`;
 }
 
-function Dialogue({ members, focus, setFocus, talk, log, canWrite, draft, setDraft, onSend, dialogue }) {
+export function Dialogue({ members, focus, setFocus, talk, log, canWrite, draft, setDraft, onSend, dialogue }) {
   // talkCharacter: the open dialogue's character's conversation only (dialogue: its view when it is with `focus`).
   const msgs = focus ? characterThread(talk.thread(focus), dialogue).msgs : [];
   // The name shown for them: the character the dialogue is with (talkCharacter), else the agent's.
   const who = focus ? (dialogue?.character && dialogue.name ? dialogue.name : NAME_OF(members, focus)) : "";
-  const rows = focus ? transcriptRows(focus, msgs, log, (g) => tr("gestureLine", g, who)) : [];
+  const rows = focus ? transcriptRows(focus, msgs, log, (g) => tr("gestureLine", g, who), dialogue) : [];
   const onKey = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); onSend(); } };
   return html`<section class="card tr-dialogue" aria-label=${tr("dialogue")}>
     <div class="s-group-head"><h3>${tr("dialogue")}</h3></div>
@@ -1131,7 +1144,7 @@ function Dialogue({ members, focus, setFocus, talk, log, canWrite, draft, setDra
       : html`<p class="tr-hint">${tr("startFirst")}</p>`}
     <div class="tr-log" role="log" aria-live="polite">${rows.map((r, i) => (r.kind === "msg"
       ? html`<div key=${`m${i}`} class=${`tr-msg ${r.m.role === "user" ? "me" : "them"}${r.m.failed ? " failed" : ""}`}>
-          <span class="tr-who">${r.m.role === "user" ? tr("you") : who}</span> <span class="tr-text">${r.m.text}</span></div>`
+          <span class="tr-who">${r.m.role === "user" ? tr("you") : who}</span> <span class="tr-text">${r.m.text}</span>${r.m.failed && r.m.reason === "character_busy" ? html` <small>(${tr("err_character_busy")})</small>` : null}</div>`
       : r.it.kind === "line" ? html`<div key=${`l${i}`} class="tr-host" role="note">${r.it.text}</div>`
       : r.it.kind === "read" ? html`<details key=${`r${i}`} class="tr-read"><summary>${tr("readChip")}</summary><pre>${r.it.text}</pre></details>`
       : null))}</div>
@@ -1235,7 +1248,8 @@ export function TestRoomView({ org, app }) {
         if (ev.note && ev.status !== "running" && ev.status !== "starting") note(ev.note);
         return;
       case "session": sessionRef.current = ev.session; return;
-      case "line": addLog({ kind: "line", agent: ev.agent, text: tr("gestureLine", ev.gesture, NAME_OF(members, ev.agent)), ...(ev.messageId ? { of: ev.messageId } : {}) }); return;
+      case "line": addLog({ kind: "line", agent: ev.agent, text: tr("gestureLine", ev.gesture, ev.characterName || NAME_OF(members, ev.agent)),
+        ...(ev.messageId ? { of: ev.messageId } : {}), ...(ev.character ? { character: ev.character } : {}) }); return;
       case "read": addLog({ kind: "read", agent: ev.agent, text: ev.text }); return;
       case "notice": note(ev.text); return;
       case "reset": note(tr("resetDone")); return;

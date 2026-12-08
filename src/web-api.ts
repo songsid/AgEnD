@@ -709,6 +709,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   readonly packSets?: PackSetStore;
   readonly sceneAssetLibrary?: SceneAssetLibrary;
   readonly sceneAssetSuites?: SceneAssetSuites;
+  /** The character the agent's open person turn is with in a Test Room scene (fleet-manager.ts): undefined, no turn open. */
+  sceneTurnCharacter?(instance: string): string | null | undefined;
   /** #4657: whether an agent may be in a Test Room (exists, not hidden, its `scene` switch on). */
   testRoomAgentAllowed?(agent: string): boolean;
   /** How often a person may upload or delete a skin pack (absent: no limit). */
@@ -5616,9 +5618,15 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         if (fromScene.interaction !== undefined && req.headers["x-agend-scene-gesture"] !== "1") { json(res, 403, { error: "gesture" }); return; }
         if (fromScene.interaction === undefined && /^\s*\//.test(given)) { json(res, 400, { error: "scene_no_commands" }); return; }
         // Checked before the input is counted: a character the scene does not declare, or with its switch off, sends nothing.
-        const meta = fromScene.character === undefined ? null : ctx.testRoom.sceneOf(caller, fromScene.session);
-        const character = meta ? ctx.testRoom.character(meta, fromScene.character) : null;
+        const meta = ctx.testRoom.sceneOf(caller, fromScene.session);
+        const character = meta && fromScene.character !== undefined ? ctx.testRoom.character(meta, fromScene.character) : null;
         if (fromScene.character !== undefined && !character) { json(res, meta ? 400 : 410, { error: meta ? "character" : "session_ended" }); return; }
+        // talkCharacter: while the agent's turn on a person's message is open, a message to another of its characters (or
+        // to none) waits — its replies are filed by that turn's character (fleet-manager.ts), never by a later message's.
+        if (meta?.features?.talkCharacter === true) {
+          const busy = ctx.sceneTurnCharacter?.(instance);
+          if (busy !== undefined && busy !== (character?.id ?? null)) { json(res, 409, { error: "character_busy" }); return; }
+        }
         const admitted = ctx.testRoom.admitInput(caller, fromScene.session, instance);
         if (!admitted.ok) { json(res, admitted.status, { error: admitted.error }); return; }
         const who = character ? { character: character.id } : {};
@@ -5846,7 +5854,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // stream's copy) — a Retry then gets this messageId, never a second delivery.
       acceptedId = messageId;
       // #4657: the single-turn lease waits under this message id for the turn it starts (test-room.ts).
-      if (room) { ctx.testRoom?.delivered(room.caller, room.sid, instance, messageId); if (room.gesture) ctx.testRoom?.line(room.caller, room.sid, instance, room.gesture, messageId); }
+      if (room) { ctx.testRoom?.delivered(room.caller, room.sid, instance, messageId); if (room.gesture) ctx.testRoom?.line(room.caller, room.sid, instance, room.gesture, messageId, room.character); }
       reactions.consume();
       settleEcho?.(true);
       settleClassicEcho?.(true);

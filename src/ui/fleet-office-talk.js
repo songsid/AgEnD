@@ -132,6 +132,8 @@ export function createTalk({ fetch: f = (...a) => fetch(...a), rid = () => `ot${
         const body = { ...(extra || {}), instance: name, message: words, clientId };
         const r = await f("/ui/send", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         const d = await r.json().catch(() => ({}));
+        // talkCharacter: the one refusal the dialogue words (the agent is still answering another character).
+        if (d.error === "character_busy") mine.reason = "character_busy";
         if (!r.ok || d.error || d.sent === false) throw new Error(d.error || "send");
         mine.pending = false;
         if (typeof d.messageId === "string" && d.messageId) { mine.messageId = d.messageId; settle(th); }

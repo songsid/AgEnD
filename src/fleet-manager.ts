@@ -6096,15 +6096,17 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     });
   }
   /**
-   * The character a reply of `instance` is in, when one agent plays several characters in a Test Room scene: the one the
-   * person's message that started the current turn was to (recorded with it only with the scene's talkCharacter switch
-   * on, web-api.ts), while that message is still the turn's (scenePersonTurn, as a scene lease). Otherwise none.
+   * The character the current turn of `instance` is with, when one agent plays several characters in a Test Room scene:
+   * the one the person's message that started the turn was to (recorded with it only with the scene's talkCharacter
+   * switch on, web-api.ts), while that message is still the turn's (scenePersonTurn, as a scene lease). undefined: no
+   * person's turn is open; null: one is, and its message was to no character. web-api.ts refuses a message to another
+   * character while a turn is open (character_busy), so every reply of that turn belongs to the one it started with.
    */
-  private sceneTurnCharacter(instance: string): string | undefined {
+  sceneTurnCharacter(instance: string): string | null | undefined {
     const daemon = this.daemons.get(instance) as { scenePersonTurn?(): import("./scene-turns.js").ScenePersonTurn | null } | undefined;
     let turn: import("./scene-turns.js").ScenePersonTurn | null = null;
     try { turn = daemon?.scenePersonTurn?.() ?? null; } catch { return undefined; }
-    return turn ? this.webChatHistory.findByMessageId(instance, turn.messageId)?.character : undefined;
+    return turn ? this.webChatHistory.findByMessageId(instance, turn.messageId)?.character ?? null : undefined;
   }
   /** #4657: an agent whose `scene` switch is now off (or that is gone) loses its leases and activities at once. */
   private testRoomSwitchesChanged(): void {
@@ -19934,7 +19936,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const ts = new Date().toISOString();
     // A Test Room conversation with one of the agent's characters (the scene's talkCharacter switch): taken now, while the
     // turn is the one the person's message to that character started — the dashboard keeps it in that conversation.
-    const character = this.sceneTurnCharacter(instanceName);
+    // A reply that quotes a kept message (reply_to) is in that message's conversation; else in the current turn's.
+    const character = (quotedRow ? quotedRow.character : this.sceneTurnCharacter(instanceName)) ?? undefined;
     // #1774: the instance this reply is for — removed while its files were being copied (a same-name replacement
     // registered meanwhile included), the reply is no longer its to show: no chat made again, none of the new one's
     // touched, and the copies made for it go. A replacement's own replies are its own.

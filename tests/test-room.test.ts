@@ -308,6 +308,9 @@ describe("the origin header the agent sees (the 2.4.0 [App origin: …] style, i
     expect(hostile.match(/\[/g)).toHaveLength(1);
     expect(hostile.match(/\]/g)).toHaveLength(1);
     expect(hostile).not.toMatch(/[\n‮]/);
+    // A character's name stays one quoted span: its quotes are dropped (the scene's name and gesture keep theirs).
+    const named = testRoomOriginLine("Market", undefined, 'The "real" clerk“”');
+    expect(named).toContain(', talking to "The real clerk" (a character you play there).');
   });
 });
 

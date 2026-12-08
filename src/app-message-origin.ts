@@ -12,6 +12,8 @@ export function testRoomOriginLine(sceneName: string, interaction?: string, char
   const clean = (v: string) => [...v.replace(/[\p{Cc}\p{Cf}<>\[\]]+/gu, " ").replace(/\s+/g, " ").trim()].slice(0, 40).join("");
   const name = clean(sceneName) || "scene";
   // A scene where one agent plays several characters (its talkCharacter switch): which one the person is talking to.
-  const who = character && clean(character) ? `, talking to "${clean(character)}" (a character you play there)` : "";
+  // Its quotes are dropped too: the name stays one quoted span (the scene's name and gesture keep their behaviour).
+  const label = character ? clean(character.replace(/["\u201c\u201d]/g, " ")) : "";
+  const who = label ? `, talking to "${label}" (a character you play there)` : "";
   return `[App origin: Test Room "${name}"${who}${interaction ? `, in-game gesture "${clean(interaction)}"` : ""}. ${TEST_ROOM_ORIGIN_RULE}]`;
 }
