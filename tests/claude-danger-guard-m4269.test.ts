@@ -192,6 +192,18 @@ describe("4. the hook program", () => {
     expect(win.PreToolUse[0]!.hooks[0]!.command).toBe(`"C:\\Program Files\\nodejs\\node.exe" "${join(dir, "danger-guard.js")}"`);
   });
 
+  it("generated from tsx (esbuild keepNames adds __name calls), the script still decides", () => {
+    // The rig walk found this: without the shim every call crashed into "allow".
+    const gen = spawnSync(join(process.cwd(), "node_modules", ".bin", "tsx"), ["-e",
+      "import { writeClaudeDangerGuard } from './src/backend/claude-danger-guard.ts'; writeClaudeDangerGuard(process.argv[1]);", dir],
+      { encoding: "utf8", timeout: 60_000 });
+    expect(gen.status, gen.stderr).toBe(0);
+    const script = join(dir, "danger-guard.js");
+    const r = run(script, JSON.stringify({ tool_name: "Bash", tool_input: { command: "cd $EMPTY && ls" } }));
+    expect(JSON.parse(r.stdout).hookSpecificOutput.permissionDecisionReason).toBe(CLAUDE_DANGER_GUARD_REASONS["cd-variable"]);
+    expect(existsSync(join(dir, "danger-guard.log")) ? readFileSync(join(dir, "danger-guard.log"), "utf8") : "").not.toMatch(/guard error/);
+  }, 90_000);
+
   it("an unwritable instance dir: no hook entry, no throw", () => {
     expect(writeClaudeDangerGuard(join(dir, "missing", "deeper"))).toBeUndefined();
   });

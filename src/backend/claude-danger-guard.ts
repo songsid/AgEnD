@@ -229,6 +229,8 @@ export function claudeDangerGuardScript(logPath: string): string {
     "#!/usr/bin/env node",
     "\"use strict\";",
     "// AgEnD dangerous-command guard (M-4269). Generated; rewritten at every launch.",
+    "// esbuild's keepNames (tsx, vitest) wraps inner functions in __name(); the source copied below may carry those calls.",
+    "var __name = (target) => target;",
     `const analyzeShellCommand = ${analyzeShellCommand.toString()};`,
     `const REASONS = ${JSON.stringify(CLAUDE_DANGER_GUARD_REASONS)};`,
     `const LOG = ${JSON.stringify(logPath)}, LOG_CAP = ${LOG_CAP};`,
