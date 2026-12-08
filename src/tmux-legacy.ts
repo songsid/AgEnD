@@ -30,7 +30,7 @@
  * prefix inside `window-id` (`agend:@12`), so the many readers of `window-id` keep reading a bare window id.
  */
 import { execFile } from "./child-process.js";
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const WINDOW_SOCKET_TAG = "window-id.socket";
@@ -125,6 +125,22 @@ export function sweepLegacyWindowIds(agendHome: string, instances: Array<{ name:
   writeJournal(agendHome, j);
   for (const i of moved) dropWindowId(i.dir);
   return moved.map(i => i.name);
+}
+
+/** Discard ids from the old server before any instance starts, preserving genuine 2.3 migration state. */
+export function dropFreshServerWindowIds(agendHome: string, instancesDir: string, currentSocket: string): void {
+  let entries;
+  try { entries = readdirSync(instancesDir, { withFileTypes: true }); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  const instances = entries.filter(entry => entry.isDirectory()).map(entry => ({ name: entry.name, dir: join(instancesDir, entry.name) }));
+  sweepLegacyWindowIds(agendHome, instances, currentSocket);
+  for (const { dir } of instances) for (const file of ["window-id", WINDOW_SOCKET_TAG]) {
+    try { unlinkSync(join(dir, file)); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  }
 }
 
 function settle(agendHome: string, instance: string): void {

@@ -162,6 +162,7 @@ describe("on the real daemon (tmux stubbed), from the captured screens", () => {
     const screen = { pane: pane("80-cursor-switch") };
     const keys: string[] = [];
     daemon.tmux = {
+      getWindowId: () => "@1",
       capturePane: vi.fn(async () => screen.pane),
       isWindowAlive: async () => true,
       sendSpecialKey: vi.fn(async (key: string) => { keys.push(key); screen.pane = onKey(key, screen.pane); return true; }),
