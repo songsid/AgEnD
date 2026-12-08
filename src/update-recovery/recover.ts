@@ -56,11 +56,13 @@ export function realHands(home: string, takeoverMs = 60_000): RecoveryHands {
   const run = (command: string, args: string[]) => { const r = spawnSync(command, args, { encoding: "utf8", timeout: 30_000 }); return { status: r.error ? null : r.status, stdout: r.stdout ?? "" }; };
   return {
     manager: service => serviceManager(service, { run, uid, sleep: sleepSync, now: () => performance.now() }),
-    waitTakeover: nonce => {
+    waitTakeover: (nonce, exited) => {
       const until = performance.now() + takeoverMs;
+      const taken = () => { const rec = readFleetLockRecord(home); return rec?.role === "fleet" && rec.nonce === nonce ? rec.pid : null; };
       for (;;) {
-        const rec = readFleetLockRecord(home);
-        if (rec?.role === "fleet" && rec.nonce === nonce) return rec.pid;
+        const pid = taken();
+        if (pid !== null) return pid;
+        if (exited?.()) return taken();              // S-313: the started process is gone; one more read, then done
         if (performance.now() >= until) return null;
         sleepSync(250);
       }

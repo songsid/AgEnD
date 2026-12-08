@@ -19,6 +19,8 @@ const say = (line: string) => appendFileSync(join(home, "rig-events.log"), `${la
 const admission = createRequire(import.meta.url)("../../launcher/install-admission.cjs") as { processStart(pid: number): string | null; startTicks(pid: number): string | null; bootId(): string | null; exists(pid: number): boolean };
 const liveness = { processStart: admission.processStart, startTicks: admission.startTicks, bootId: admission.bootId, exists: admission.exists };
 
+// S-313: RIG_TRIAL_EXIT=1 — the trial exits at once, before it takes fleet.lock over (the S-252 rig's scenario 2).
+if (label === "trial" && process.env.RIG_TRIAL_EXIT === "1") { say("trial exits at once"); process.exit(1); }
 const gate = fleetStartGate(home, process.env.AGEND_UPDATE_HANDOFF ?? null, liveness);
 if (!gate.ok) { say(`refused: ${gate.reason}`); process.exit(3); }
 let lock: ReturnType<typeof acquireFleetLock>;

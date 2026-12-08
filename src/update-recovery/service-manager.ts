@@ -24,6 +24,13 @@ export interface ServiceManager {
   start(handoff?: { nonce: string; gen: string }): boolean;
   /** §6.2 step 1: wait until no start (or stop) job is in progress — the refused start has ended. */
   waitSettled(timeoutMs?: number): boolean;
+  /**
+   * S-313: after `start`, the started generation is proven gone — it can't take fleet.lock over any more, so the takeover
+   * wait ends now instead of at its bound. systemd: the unit failed (reset-failed ran before the start), or went inactive
+   * after it was seen starting or running; while it waits to restart (Restart=on-failure) it isn't gone. launchd: never
+   * proven (Phase 2 there comes with S-260).
+   */
+  exited?(): boolean;
 }
 
 const SETTLE_MS = 30_000, POLL_MS = 250;
@@ -36,12 +43,19 @@ export function serviceManager(service: OwnedService, d: ManagerDeps): ServiceMa
   if (service.kind === "systemd") {
     const sc = (...args: string[]) => d.run("systemctl", [...(d.uid !== 0 ? ["--user"] : []), ...args]);
     const state = () => sc("is-active", service.unit).stdout.trim();
+    let seenStarting = false;
     return {
       mainPid: () => { const r = sc("show", "-p", "MainPID", "--value", service.unit); const pid = Number(r.stdout.trim()); return r.status === 0 && Number.isSafeInteger(pid) && pid > 0 ? pid : null; },
       stop: () => sc("stop", service.unit).status === 0 && poll(() => ["inactive", "failed"].includes(state()), SETTLE_MS),
       reload: () => sc("daemon-reload").status === 0,
-      start: () => { sc("reset-failed", service.unit); return sc("start", "--no-block", service.unit).status === 0; },
+      start: () => { seenStarting = false; sc("reset-failed", service.unit); return sc("start", "--no-block", service.unit).status === 0; },
       waitSettled: (timeoutMs = SETTLE_MS) => poll(() => !["activating", "deactivating", "reloading"].includes(state()), timeoutMs),
+      exited: () => {
+        const now = state();
+        if (now === "failed") return true;
+        if (now !== "inactive") { seenStarting = true; return false; }
+        return seenStarting;                         // inactive before its start job ran is not gone
+      },
     };
   }
   const target = `gui/${d.uid}/${service.unit}`;
