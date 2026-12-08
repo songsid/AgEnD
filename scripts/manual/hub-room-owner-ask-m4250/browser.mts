@@ -47,7 +47,8 @@ try {
     const shot = async (name: string, target: any) => { await target.scrollIntoViewIfNeeded(); await settle(); await page.screenshot({ path: join(out, `${tag}-${name}.png`) }); check(tag + ": " + name + " no page overflow", await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); };
     const card = async () => {
       const row = page.locator(".hub-member-agent .hub-member-open").filter({ hasText: "ISO Flow Analyst" });
-      if (!await row.isVisible()) await page.locator(".hub-room-rail-toggle").click();
+      // The list renders after the room loads; the toggle (phone, or a closed rail) only when the row stays hidden.
+      if (!await row.waitFor({ timeout: 5000 }).then(() => true, () => false)) await page.locator(".hub-room-rail-toggle").click();
       await row.waitFor(); await row.click(); const box = page.locator(".hub-member-card"); await box.waitFor(); return box;
     };
     try {
@@ -55,10 +56,10 @@ try {
       check(tag + ": owner sees @ it here", await mine.getByRole("button", { name: w.mention }).isVisible());
       const open = mine.getByRole("button", { name: w.open });
       check(tag + ": owner sees the one-to-one with no grant", await open.isVisible()); await shot("owner-card", mine);
-      await open.click(); await page.waitForFunction((id: string) => !location.search.includes(id), roomId);
-      const rooms = (await r.call(owner, "GET", "/hub/v1/rooms")).json.rooms as { id: string; kind: string; agent?: { exposureId?: string }; legacy?: { exposureId?: string } }[];
-      const direct = rooms.find(x => x.kind === "direct" && (x.agent || x.legacy || {}).exposureId === exposure.id);
-      check(tag + ": the owner chat opened", !!direct && page.url().includes(direct.id));
+      const before = page.url(); await open.click(); await page.waitForFunction((u: string) => location.href !== u, before);
+      // The owner chat (#4728): the asker's own room for this exposure, with no grant behind it.
+      const opened = new URL(page.url()).searchParams.get("room") ?? "";
+      check(tag + ": the owner chat opened", opened !== roomId && !!r.db.prepare("SELECT 1 FROM hub_rooms WHERE id=? AND asker=? AND exposure_id=? AND grant_id IS NULL AND state='active'").get(opened, personKeyString(r.admin), exposure.id));
       await page.locator("textarea, [contenteditable=true]").first().waitFor(); await shot("owner-chat", page.locator("body"));
       check(tag + ": no grant made", (r.db.prepare("SELECT COUNT(*) n FROM hub_grants").get() as { n: number }).n === 0);
       await signIn("example-member"); const theirs = await card();
