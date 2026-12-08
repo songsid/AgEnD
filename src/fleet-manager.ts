@@ -40,7 +40,7 @@ import { runWithRequestContextAdmission, type RequestContextContinuation, type R
 import { RequestContextPendingWork } from "./request-context-pending-work.js";
 import {requestDeliveryView,requestContextDisplayView} from "./request-context-view.js";
 import {captureRequestHubOutput} from "./request-hub-output.js";
-import {assertRequestContextOperation,assertRequestHubContactImage,requireRequestContextPolicy,requestContextInstructionMode,requestContextPolicyInstalled,requestContextInstalledMode,RequestContextPolicyError,type RequestContextPolicyPort} from "./request-context-policy.js";
+import {assertRequestContextOperation,assertRequestHubContactImage,requireRequestContextPolicy,requestContextInstructionMode,requestContextPolicyInstalled,requestContextInstalledMode,RequestContextPolicyError,type RequestContextPolicyPort,type RequestHubTeam} from "./request-context-policy.js";
 import { permitWebContinuation } from "./web-continuation.js";
 import type { RequestContactApiHost } from "./request-contact-api.js";
 import type { RequestContactPrincipal, RequestContactSnapshotV1 } from "./request-contact-types.js";
@@ -8195,13 +8195,17 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const teams=this.fleetConfig?.teams,mine=instanceTeams(teams,source);
     return mine.length>0&&instanceTeams(teams,target).some(team=>mine.includes(team));
   }
+  /** #4972: the live team answer for Hub turns: teams from fleet.yaml now, and the agent each Hub request reached. */
+  requestHubTeam():RequestHubTeam{
+    return {sameTeam:(source,target)=>this.instancesShareTeam(source,target),rootSource:root=>this.deliveryOutbox?.requestContext(root)?.source.instance};
+  }
   /** Identity-only read. This does not install/enable the same-card host. */
   requestContextPolicy?:RequestContextPolicyPort;
   requestContextRelay?:import("./request-context-relay.js").RequestContextRelayPort;
   /** L installs this explicitly; H defines no production switch. */
   makeRequestContextPolicy():RequestContextPolicyPort{return {assert:input=>{
     try{
-      const permit=assertRequestContextOperation({...input,sameTeam:(source,target)=>this.instancesShareTeam(source,target)});
+      const permit=assertRequestContextOperation({...input,hubTeam:this.requestHubTeam()});
       // Ordinary ingress is not administrator authority. Recheck the ORIGINAL actor for owner-only
       // tools on every call, including commit-point calls; demotion alone never adds a contact hold.
       if(permit.context&&toolsFor("coordinator").has(permit.tool)&&!toolsFor("worker").has(permit.tool)){
@@ -8709,7 +8713,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    */
   makeRequestContextContactHost(current:()=>boolean,rootRetired:(rootId:string)=>boolean,mode:()=>"active"|"draining"|"off"|null):import("./request-context-relay.js").RequestContextRelayHost {
     const incarnation=(name:string)=>{try{return current()?this.contactGeneration(name):null;}catch{return null;}};
-    const sameTeam=(source:string,target:string)=>this.instancesShareTeam(source,target);
+    const hubTeam=this.requestHubTeam();
     const person=(actor:RequestContextV1["initiatingActor"]):ContactPerson|null=>{
       if(actor.kind!=="person"||actor.platform==="hub")return null;
       if(actor.platform==="host")return actor.userId==="operator"?{platform:"host",adapterId:"host",userId:"operator",label:"Operator"}:null;
@@ -8731,11 +8735,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       sourceRestricted:root=>this.requestContextSourceRoomRestricted(root),
       rootRetired:root=>current()&&rootRetired(root),
       hubRelayAllowed:(context,binding,delivery)=>{
-        if(!current()||!assertRequestHubContactImage(context,binding,delivery,sameTeam))return false;
+        if(!current()||!assertRequestHubContactImage(context,binding,delivery,hubTeam))return false;
         const installed=mode();return installed==="active"||installed==="draining"||installed==="off"&&this.requestContextHubOwnerAllowsContact(context);
       },
       accepted:()=>{this.scheduleDeliveryOutboxPump();this.needsYou?.poke();},
-      sameTeam,
+      hubTeam,
     };
   }
 

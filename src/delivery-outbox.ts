@@ -7,7 +7,7 @@ import { RequestHumanInputStore, type RequestHumanAdmissionFacts, requestHumanIn
 import type { RetainedHumanControl } from "./retained-human-control.js";
 import { RequestContextWorkStore } from "./request-context-work.js";
 import { RequestContextInstallationStore, readRequestContextInstallation } from "./request-context-installation.js";
-import {assertRequestHubContactImage} from "./request-context-policy.js";
+import {assertRequestHubContactImage,type RequestHubTeam} from "./request-context-policy.js";
 import {RequestContextReturns,requestContextDeliveryChildId,requestContextReturnBlockers,registerRequestContextReturnDispatcher,assertRequestContextReturnsCompatibility,REQUEST_CONTEXT_RETURNS_TABLE} from "./request-context-returns.js";
 import type {PreparedRequestContextInput,RequestContextRuntimeOwner} from "./request-context-turns.js";
 import { updateTrialRefusal, type QuiescenceGate } from "./update-quiescence.js";
@@ -1446,24 +1446,24 @@ export class DeliveryOutbox extends EventEmitter {
     };
     ready();
     return new RequestContactGate(this.db, this.contactAuthorizations, { ready,
-      admit: (input, context, binding) => this.admitWithRequestContext(input, context, binding, host.sameTeam?.bind(host)),
+      admit: (input, context, binding) => this.admitWithRequestContext(input, context, binding, host.hubTeam),
       retire: (root, proof) => this.retireRequestContextRoot(root, proof) }, host);
   }
 
   /** H owner assembly only. The ordinary E factory keeps the pre-H hold semantics. */
   requestHubContactGate(host:RequestContactGateHost):RequestContactGate {
-    this.requireRequestContextRelay();return this.requestContactGate({...host,hubRelayAllowed:(context,binding,delivery)=>assertRequestHubContactImage(context,binding,delivery,host.sameTeam?.bind(host))&&(host.hubRelayAllowed?.(context,binding,delivery)??true)});
+    this.requireRequestContextRelay();return this.requestContactGate({...host,hubRelayAllowed:(context,binding,delivery)=>assertRequestHubContactImage(context,binding,delivery,host.hubTeam)&&(host.hubRelayAllowed?.(context,binding,delivery)??true)});
   }
 
   /** Internal future-dispatch port only; no production ingress calls this before slice L. */
-  admitWithRequestContext(input: NewOutboxDelivery, context: RequestContextV1, bindingInput: RequestOperationBindingV1, sameTeam?: (source: string, target: string) => boolean): { delivery: OutboxDelivery; inserted: boolean } {
+  admitWithRequestContext(input: NewOutboxDelivery, context: RequestContextV1, bindingInput: RequestOperationBindingV1, hubTeam?: RequestHubTeam): { delivery: OutboxDelivery; inserted: boolean } {
     if (this.requestContextDispatchVersion !== 1 || assertRequestContextCompatibility(this.db, 1) !== "active") {
       throw Error("request-context dispatcher is not ready");
     }
     const admitted = this.db.transaction(() => {
       const store = new RequestContextStore(this.db), binding = RequestOperationBindingV1Schema.parse(bindingInput);
       const stored = store.recordContext(context);
-      if(this.requestContextRelayVersion===1)assertRequestHubContactImage(stored,binding,input,sameTeam);
+      if(this.requestContextRelayVersion===1)assertRequestHubContactImage(stored,binding,input,hubTeam);
       if (binding.operationId !== input.operationId || binding.source.instance !== input.sourceInstance
         || binding.target.instance !== input.targetInstance || binding.contextId !== stored.ref.contextId
         || binding.rootContextId !== stored.ref.rootContextId || binding.source.instance !== stored.source.instance

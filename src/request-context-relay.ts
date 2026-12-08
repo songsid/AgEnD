@@ -22,7 +22,7 @@ export interface RequestContextRelayHost extends RequestContactGateHost {
 export function makeRequestContextRelay(box:DeliveryOutbox,host:RequestContextRelayHost,givenGate?:RequestContactGate):RequestContextRelayPort {
  const gate=givenGate??box.requestHubContactGate(host);
  return {admit(raw,operation,current){
-  const input=structuredClone(raw),permit=assertRequestContextOperation({...operation,...(host.sameTeam?{sameTeam:host.sameTeam}:{})}),source=host.incarnation(input.sourceInstance),target=host.incarnation(input.targetInstance);
+  const input=structuredClone(raw),permit=assertRequestContextOperation({...operation,...(host.hubTeam?{hubTeam:host.hubTeam}:{})}),source=host.incarnation(input.sourceInstance),target=host.incarnation(input.targetInstance);
   if(!current()||!source||!target||operation.instance!==input.sourceInstance||input.targetSession&&input.targetSession!==input.targetInstance)throw new RequestContextPolicyError("stale");
   if(!(["send_to_instance","request_information","report_result"].includes(permit.tool)||permit.tool==="delegate_task"&&permit.kind==="relay"&&permit.context?.ingress==="hub")||!["ordinary","relay","needs-approval"].includes(permit.kind))throw new RequestContextPolicyError("invalid"); // #4972: a Hub turn's same-team task
   let context=permit.context;

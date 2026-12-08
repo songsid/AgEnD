@@ -21,15 +21,15 @@ function fixture(){
  const box=new DeliveryOutbox(join(dir,"outbox.db"),"fixture",{requestContextDispatchVersion:1,requestContextRelayVersion:1});clean.push(()=>box.close());box.activateRequestContextBarrier();
  const teams:Record<string,{members:string[]}>={core:{members:["leader","dev"]},other:{members:["outsider"]}};
  const fleet=Object.create(FleetManager.prototype) as FleetManager;(fleet as any).fleetConfig={teams};
- const sameTeam=vi.fn((a:string,b:string)=>fleet.instancesShareTeam(a,b));
+ (fleet as any).deliveryOutbox=box;const hubTeam=fleet.requestHubTeam();
  const rootId=randomUUID(),context:RequestContextV1={ref:{version:1,contextId:rootId,rootContextId:rootId},rootEvidenceRef:"fixture",ingress:"hub",initiatingActor:{kind:"person",platform:"hub",hubId:randomUUID(),id:"directory/demo-person",displayName:"Demo person"},source:{instance:"leader",incarnation:"v1"},sourceAudience:{kind:"hub",ref:randomUUID()}};
- const host={current:()=>true,incarnation:()=>"v1",person:()=>null,adminOf:()=>false,canDecide:()=>true,canManage:()=>true,rootRetired:()=>true,accepted:vi.fn(),sameTeam};
+ const host={current:()=>true,incarnation:()=>"v1",person:()=>null,adminOf:()=>false,canDecide:()=>true,canManage:()=>true,rootRetired:()=>true,accepted:vi.fn(),hubTeam};
  const relay=makeRequestContextRelay(box,host);
  const admissionFor=(ctx:RequestContextV1,instance:string)=>({coverage:"covered"as const,lease:captureRequestContextCall({token:randomUUID(),inputId:"input",context:ctx,wireSha256:requestContextDigest("wire"),owner:owner(instance)},()=>true)});
  const leader=admissionFor(context,"leader");
- const call=(tool:string,args:Record<string,unknown>,admission=leader,instance="leader")=>assertRequestContextOperation({instance,tool,args,admission,sameTeam:(a,b)=>fleet.instancesShareTeam(a,b)});
+ const call=(tool:string,args:Record<string,unknown>,admission=leader,instance="leader")=>assertRequestContextOperation({instance,tool,args,admission,hubTeam});
  const image=(source:string,target:string,meta:Record<string,string>,correlationId=randomUUID())=>({operationId:randomUUID(),sourceInstance:source,sourceDaemonBootId:`boot-${source}`,targetInstance:target,targetSession:target,kind:"fleet_inbound",correlationId,payload:{type:"fleet_inbound",content:"Synthetic task",meta:{from_instance:source,...meta}},requestedKind:"fleet_inbound"});
- return {box,relay,host,teams,fleet,sameTeam,context,leader,admissionFor,call,image};
+ return {box,relay,host,teams,fleet,hubTeam,context,leader,admissionFor,call,image};
 }
 
 it("allows delegate_task and a task-kind send to a teammate, carrying the Hub context as a relay", () => {
@@ -58,14 +58,14 @@ it("reads team membership at call time: a removed teammate is refused at once, a
  const f=fixture(),out=f.relay.admit(f.image("leader","dev",{requires_reply:"true",request_kind:"task"}),{instance:"leader",tool:"delegate_task",args:{target_instance:"dev",task:"x"},admission:f.leader},()=>true);
  const stored={...f.box.requestContextForDelivery(out.deliveryId)!,context:f.context},row=f.box.get(out.deliveryId)!;
  expect(stored.binding.verb).toBe("delegate_task");
- expect(assertRequestHubContactImage(stored.context,stored.binding,row as never,(a,b)=>f.fleet.instancesShareTeam(a,b))).toBe(true);
+ expect(assertRequestHubContactImage(stored.context,stored.binding,row as never,f.hubTeam)).toBe(true);
  f.teams.core!.members=["leader"];
  expect(()=>f.call("delegate_task",{target_instance:"dev",task:"x"})).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
- expect(()=>assertRequestHubContactImage(stored.context,stored.binding,row as never,(a,b)=>f.fleet.instancesShareTeam(a,b))).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
+ expect(()=>assertRequestHubContactImage(stored.context,stored.binding,row as never,f.hubTeam)).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
  expect(()=>f.relay.admit(f.image("leader","dev",{requires_reply:"true",request_kind:"task"}),{instance:"leader",tool:"delegate_task",args:{target_instance:"dev",task:"x"},admission:f.leader},()=>true)).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
  // The outbox's own admission recheck uses the gate host's team answer too, and refuses without one.
  const again={...f.image("leader","dev",{requires_reply:"true",request_kind:"task"}),operationId:stored.binding.operationId};
- expect(()=>f.box.admitWithRequestContext(again as never,f.context,stored.binding,(a,b)=>f.fleet.instancesShareTeam(a,b))).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
+ expect(()=>f.box.admitWithRequestContext(again as never,f.context,stored.binding,f.hubTeam)).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
  expect(()=>f.box.admitWithRequestContext(again as never,f.context,stored.binding)).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
 });
 
@@ -92,6 +92,14 @@ it("the teammate's turn inherits the Hub context and its limits, and its reply r
  expect(()=>as("broadcast")).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.broadcast);
  expect(()=>as("send_to_instance",{instance_name:"leader",forwards:["old-owner-receipt"]})).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.forwards);
  expect(()=>as("delegate_task",{target_instance:"outsider",task:"x"})).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
+ // #4975 review: the teammate passes no task on, even to its own other team, nor back to the shared agent; it reports.
+ f.teams.other!.members=["outsider","dev"];
+ expect(()=>as("delegate_task",{target_instance:"outsider",task:"x"})).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
+ expect(()=>as("send_to_instance",{instance_name:"outsider",message:"x",request_kind:"task"})).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
+ expect(()=>as("delegate_task",{target_instance:"leader",task:"x"})).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
+ f.teams.core!.members.push("rev");expect(()=>as("delegate_task",{target_instance:"rev",task:"x"})).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
+ expect(()=>f.relay.admit(f.image("dev","outsider",{requires_reply:"true",request_kind:"task"}),{instance:"dev",tool:"delegate_task",args:{target_instance:"outsider",task:"x"},admission:dev},()=>true)).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
+ expect(as("send_to_instance",{instance_name:"outsider",message:"x",request_kind:"query"}).kind).toBe("relay");
  // Its answer to the Hub is never a relay; the Hub's own binding (representative.report) answers only the asked agent.
  expect(()=>f.relay.admit(f.image("dev","agend-hub",{correlation_id:"hub-x"}),{instance:"dev",tool:"report_result",args:{target_instance:"agend-hub"},admission:dev},()=>true)).toThrow();
  // Its report to the shared agent closes the return and comes back in the shared agent's own context.
@@ -99,4 +107,9 @@ it("the teammate's turn inherits the Hub context and its limits, and its reply r
  expect(f.box.requestContextReturns.get(out.deliveryId)).toMatchObject({state:"answered",responseDeliveryId:reply.deliveryId});
  const back=f.box.prepareRequestContextDeliveryInput(reply.deliveryId,1,owner("leader"),requestContextDigest("wire"),()=>true);
  expect(back.context?.ref.parentContextId).toBe(f.context.ref.contextId);expect(back.context?.source.instance).toBe("leader");
+ // The shared agent's turn after the report is a child context, and it can still hand off to its team.
+ const again=f.admissionFor(back.context!,"leader");
+ expect(f.call("delegate_task",{target_instance:"dev",task:"y"},again)).toMatchObject({kind:"relay",context:back.context});
+ expect(()=>f.call("delegate_task",{target_instance:"outsider",task:"y"},again)).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
+ expect(f.relay.admit(f.image("leader","dev",{requires_reply:"true",request_kind:"task"}),{instance:"leader",tool:"delegate_task",args:{target_instance:"dev",task:"y"},admission:again},()=>true).deliveryId).toBeTruthy();
 });
