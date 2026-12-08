@@ -28,6 +28,8 @@ export interface RequestContactGateHost {
   rootRetired?(rootId: string): boolean;
   /** H static constraints and unendorsed Hub exception; absent keeps the existing hold policy. */
   hubRelayAllowed?(context:RequestContextV1,binding:RequestOperationBindingV1,delivery:NewOutboxDelivery):boolean;
+  /** #4972: whether two instances share a Fleet team now (live fleet config). Absent: a Hub turn's task goes nowhere. */
+  sameTeam?(source:string,target:string):boolean;
 }
 export interface RequestContactGatePorts {
   ready(): void;

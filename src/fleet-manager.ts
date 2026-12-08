@@ -8190,13 +8190,18 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         reason: !service.origin(name) || service.origin(name)?.kind === "unknown" ? "unknown-origin" as const : "earlier-non-admin" as const, resetSupported: false as const } } : {}) };
   }
 
+  /** #4972: whether two instances share a Fleet team (fleet.yaml `teams.<name>.members`), read live on every call. */
+  instancesShareTeam(source:string,target:string):boolean{
+    const teams=this.fleetConfig?.teams,mine=instanceTeams(teams,source);
+    return mine.length>0&&instanceTeams(teams,target).some(team=>mine.includes(team));
+  }
   /** Identity-only read. This does not install/enable the same-card host. */
   requestContextPolicy?:RequestContextPolicyPort;
   requestContextRelay?:import("./request-context-relay.js").RequestContextRelayPort;
   /** L installs this explicitly; H defines no production switch. */
   makeRequestContextPolicy():RequestContextPolicyPort{return {assert:input=>{
     try{
-      const permit=assertRequestContextOperation(input);
+      const permit=assertRequestContextOperation({...input,sameTeam:(source,target)=>this.instancesShareTeam(source,target)});
       // Ordinary ingress is not administrator authority. Recheck the ORIGINAL actor for owner-only
       // tools on every call, including commit-point calls; demotion alone never adds a contact hold.
       if(permit.context&&toolsFor("coordinator").has(permit.tool)&&!toolsFor("worker").has(permit.tool)){
@@ -8704,6 +8709,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    */
   makeRequestContextContactHost(current:()=>boolean,rootRetired:(rootId:string)=>boolean,mode:()=>"active"|"draining"|"off"|null):import("./request-context-relay.js").RequestContextRelayHost {
     const incarnation=(name:string)=>{try{return current()?this.contactGeneration(name):null;}catch{return null;}};
+    const sameTeam=(source:string,target:string)=>this.instancesShareTeam(source,target);
     const person=(actor:RequestContextV1["initiatingActor"]):ContactPerson|null=>{
       if(actor.kind!=="person"||actor.platform==="hub")return null;
       if(actor.platform==="host")return actor.userId==="operator"?{platform:"host",adapterId:"host",userId:"operator",label:"Operator"}:null;
@@ -8725,10 +8731,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       sourceRestricted:root=>this.requestContextSourceRoomRestricted(root),
       rootRetired:root=>current()&&rootRetired(root),
       hubRelayAllowed:(context,binding,delivery)=>{
-        if(!current()||!assertRequestHubContactImage(context,binding,delivery))return false;
+        if(!current()||!assertRequestHubContactImage(context,binding,delivery,sameTeam))return false;
         const installed=mode();return installed==="active"||installed==="draining"||installed==="off"&&this.requestContextHubOwnerAllowsContact(context);
       },
       accepted:()=>{this.scheduleDeliveryOutboxPump();this.needsYou?.poke();},
+      sameTeam,
     };
   }
 
