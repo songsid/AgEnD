@@ -15,14 +15,16 @@
 import { appendFileSync, statSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export type DangerGuardHit = { rule: "find-delete" | "cd-variable" };
+/** "too-deep": nesting past 8 levels was not scanned; the hook allows it and logs that (no decision). */
+export type DangerGuardHit = { rule: "find-delete" | "cd-variable" | "too-deep" };
 
 /**
  * Self-contained on purpose: the hook script embeds this function's source (`toString()`), so it may not refer to
  * anything outside its own body — no imports, no module constants, no helpers declared elsewhere.
  */
 export function analyzeShellCommand(source: unknown, depth = 0): DangerGuardHit | null {
-  if (typeof source !== "string" || depth > 8) return null;
+  if (typeof source !== "string") return null;
+  if (depth > 8) return { rule: "too-deep" };
   type Word = { text: string; lead: "none" | "unguarded" | "guarded" | "literal"; started: boolean };
   const src = source, n = src.length;
   const nested: string[] = [];
@@ -59,8 +61,10 @@ export function analyzeShellCommand(source: unknown, depth = 0): DangerGuardHit 
   // A parameter expansion: "unguarded" when it may expand to nothing, "guarded" when it cannot ("${X:?}", "$$", …).
   const paramKind = (body: string): "unguarded" | "guarded" => {
     if (/^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*]):\?/.test(body)) return "guarded";
-    const dflt = /^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+):?[-=](.+)$/s.exec(body);
-    if (dflt && /^[^$`"']/.test(dflt[1]!)) return "guarded";
+    // Only the colon forms replace an empty value as well as an unset one ("${X-d}" keeps a set-but-empty X), and only
+    // a fallback that starts with a literal character can't itself be empty.
+    const dflt = /^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+):[-=](.+)$/s.exec(body);
+    if (dflt && /^[^$`"'\\\s]/.test(dflt[1]!)) return "guarded";
     if (/^[#$!?-]$/.test(body)) return "guarded";
     return "unguarded";
   };
@@ -162,7 +166,8 @@ export function analyzeShellCommand(source: unknown, depth = 0): DangerGuardHit 
   const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "busybox"]);
   // A find delete anywhere wins over a cd: it is the destructive part, and its reason says not to rewrite it.
   let cdHit = false;
-  const take = (hit: DangerGuardHit | null): boolean => { if (hit?.rule === "cd-variable") cdHit = true; return hit?.rule === "find-delete"; };
+  let deep = false;
+  const take = (hit: DangerGuardHit | null): boolean => { if (hit?.rule === "cd-variable") cdHit = true; if (hit?.rule === "too-deep") deep = true; return hit?.rule === "find-delete"; };
   for (let cmd of commands) {
     // Strip leading keywords, assignments and wrappers to reach the real command name.
     for (let guard = 0; guard < 32 && cmd.length; guard++) {
@@ -185,13 +190,26 @@ export function analyzeShellCommand(source: unknown, depth = 0): DangerGuardHit 
     if (!cmd.length) continue;
     const name = basename(cmd[0]!.text);
     if (name === "find" || name === "gfind") {
-      for (let k = 1; k < cmd.length; k++) {
+      // Walk find's own grammar so an operand spelled "-delete" (a -name pattern, a -printf format) is not an action:
+      // leading options, then the start paths, then the expression, consuming each primary's operands.
+      const ONE = new Set(["-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex", "-lname",
+        "-ilname", "-newer", "-anewer", "-cnewer", "-perm", "-type", "-xtype", "-user", "-group", "-uid", "-gid", "-size",
+        "-mtime", "-mmin", "-atime", "-amin", "-ctime", "-cmin", "-links", "-inum", "-samefile", "-maxdepth", "-mindepth",
+        "-fstype", "-used", "-printf", "-fprint", "-fprint0", "-fls", "-context", "-regextype", "-files0-from"]);
+      let k = 1;
+      while (k < cmd.length && /^-[HLP]$|^-O[0-9]*$|^-D$/.test(cmd[k]!.text)) { k += cmd[k]!.text === "-D" || cmd[k]!.text === "-O" ? 2 : 1; }
+      while (k < cmd.length && !/^[-(!),]/.test(cmd[k]!.text)) k++;
+      while (k < cmd.length) {
         const t = cmd[k]!.text;
         if (t === "-delete") return { rule: "find-delete" };
-        if ((t === "-exec" || t === "-execdir" || t === "-ok" || t === "-okdir") && k + 1 < cmd.length) {
-          const run = basename(cmd[k + 1]!.text);
+        if (t === "-exec" || t === "-execdir" || t === "-ok" || t === "-okdir") {
+          const run = k + 1 < cmd.length ? basename(cmd[k + 1]!.text) : "";
           if (run === "rm" || run === "unlink") return { rule: "find-delete" };
+          k += 2;
+          while (k < cmd.length && cmd[k]!.text !== ";" && !(cmd[k]!.text === "+" && cmd[k - 1]!.text === "{}")) k++;
+          k++; continue;
         }
+        k += t === "-fprintf" ? 3 : ONE.has(t) || /^-newer[aBcmt][aBcmt]$/.test(t) ? 2 : 1;
       }
     }
     if (name === "cd" || name === "pushd") {
@@ -212,13 +230,13 @@ export function analyzeShellCommand(source: unknown, depth = 0): DangerGuardHit 
     }
   }
   for (const inner of nested) if (take(analyzeShellCommand(inner, depth + 1))) return { rule: "find-delete" };
-  return cdHit ? { rule: "cd-variable" } : null;
+  return cdHit ? { rule: "cd-variable" } : deep ? { rule: "too-deep" } : null;
 }
 
 /** What the agent reads when the hook denies a command (leader copy). */
-export const CLAUDE_DANGER_GUARD_REASONS: Record<DangerGuardHit["rule"], string> = {
+export const CLAUDE_DANGER_GUARD_REASONS: Record<"find-delete" | "cd-variable", string> = {
   "find-delete": "AgEnD's safety guard denied this command: `find` with `-delete` or `-exec rm` can remove far more than you meant. The person did not decline it, and it did not run. Do not rewrite it to get past the guard. If the files still need to go, move them to the trash or recycle bin, or ask the person to run the command themselves.",
-  "cd-variable": "AgEnD's safety guard denied this command: it runs `cd` on a variable that may be empty, and an empty `cd` goes to your home folder. The person did not decline it, and it did not run. Use `cd \"${VAR:?}\"` or a literal path, run the `cd` on its own, check `pwd`, and then continue.",
+  "cd-variable": "AgEnD's safety guard denied this command: it runs `cd` on a variable that may be empty, which can send `cd` to your home folder or to a place you didn't mean. The person did not decline it, and it did not run. Use `cd \"${VAR:?}\"` or a literal path, run the `cd` on its own, check `pwd`, and then continue.",
 };
 
 const LOG_CAP = 256 * 1024;
@@ -245,6 +263,7 @@ export function claudeDangerGuardScript(logPath: string): string {
     "  const command = data.tool_input && data.tool_input.command;",
     "  if (typeof command !== 'string') { log('allow: Bash input without a command'); return null; }",
     "  let hit; try { hit = analyzeShellCommand(command, 0); } catch (e) { log('allow: guard error ' + String(e && e.message || e).slice(0, 200) + ' (command length ' + command.length + ')'); return null; }",
+    "  if (hit && hit.rule === 'too-deep') { log('allow: nested more than 8 levels deep, not scanned'); return null; }",
     "  if (!hit || !REASONS[hit.rule]) return null;",
     "  log('deny: ' + hit.rule);",
     "  return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: REASONS[hit.rule] } };",

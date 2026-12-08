@@ -48,6 +48,15 @@ describe("1. denied: find -delete / -exec rm", () => {
     "FOO=1 find . -delete",
     "find . -delete 2>/dev/null",
     "find . -delete &>/dev/null",
+    // Prism #4988: a real -delete beside an operand spelled like one.
+    "find . -name '-delete' -delete",
+    "find . -printf '-delete\\n' -delete",
+    "find . -exec grep -q x {} \\; -delete",
+    "find . -exec grep -q x {} + -delete",
+    "find -L . -delete",
+    "find -O3 . -delete",
+    "find . -newermt 2024-01-01 -delete",
+    "find . -fprintf out '%p' -delete",
   ])("%s", (cmd) => { expect(rule(cmd)).toBe("find-delete"); });
 });
 
@@ -77,6 +86,14 @@ describe("2. denied: cd on a variable that may be empty", () => {
     "x=$(cd $Q && pwd)",
     "for d in a b; do cd $d; done",
     "cd $HOME",
+    // Prism #4988: unset-only forms keep a set-but-empty value; a fallback that may itself be empty.
+    "cd ${Q-/tmp}",
+    "cd ${Q=/tmp}",
+    "cd \"${Q-/tmp}\"",
+    "cd ${Q:-$R}",
+    "cd ${Q:-\"$R\"}",
+    "cd ${Q:-''}",
+    "cd ${Q:+/tmp}",
   ])("%s", (cmd) => { expect(rule(cmd)).toBe("cd-variable"); });
 });
 
@@ -111,11 +128,26 @@ describe("3. allowed", () => {
     "npm test 2>&1 | tail -5",
     "echo $((1+2)) && ls",
     "cd /repo && npm ci",
+    // Prism #4988: operands spelled like a deletion action are not actions.
+    "find . -name '-delete' -print",
+    "find . -name -delete",
+    "find . -printf '-delete\\n'",
+    "find . -path ./-delete -prune -o -print",
+    "find . -exec grep -- -delete {} +",
+    "find . -exec grep -- -delete {} \\;",
+    "find . -regex '.*-delete' -type f",
+    "find . -fprintf out -delete",
+    "cd ${Q:=/tmp}",
+    "cd \"${Q:-/tmp/work}\"",
   ])("%s", (cmd) => { expect(rule(cmd)).toBeNull(); });
 
   it("anything that isn't a string, and absurd nesting, is allowed", () => {
     for (const v of [undefined, null, 3, {}, ["cd $Q"]]) expect(analyzeShellCommand(v)).toBeNull();
-    expect(analyzeShellCommand("cd $Q", 9)).toBeNull();
+    expect(analyzeShellCommand("cd $Q", 9)).toEqual({ rule: "too-deep" });
+    // Nesting past the limit is reported (the hook allows it and logs), but a find delete found earlier still wins.
+    const deep = (inner: string) => Array.from({ length: 10 }).reduce<string>(acc => `bash -c ${JSON.stringify(acc)}`, inner);
+    expect(rule(deep("ls"))).toBe("too-deep");
+    expect(rule(`find . -delete; ${deep("ls")}`)).toBe("find-delete");
   });
 
   it("odd or unterminated input never throws", () => {
@@ -162,6 +194,15 @@ describe("4. the hook program", () => {
       expect(r.stdout, input).toBe("");
     }
     expect(readFileSync(log, "utf8")).toMatch(/allow: unreadable hook input[\s\S]*allow: Bash input without a command/);
+  });
+
+  it("nesting past the scan depth: no decision, and the log says it wasn't scanned", () => {
+    const { script, log } = install();
+    const command = Array.from({ length: 10 }).reduce<string>(acc => `bash -c ${JSON.stringify(acc)}`, "ls");
+    const r = run(script, JSON.stringify({ tool_name: "Bash", tool_input: { command } }));
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe("");
+    expect(readFileSync(log, "utf8")).toMatch(/allow: nested more than 8 levels deep, not scanned/);
   });
 
   it("a crash inside the analyser allows and logs it", () => {
