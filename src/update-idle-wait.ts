@@ -52,24 +52,30 @@ export interface IdleWaitDeps {
   maxMs: number;
   firstPollMs?: number;
   maxPollMs?: number;
+  /** Once, at the first busy answer: the update's record is marked waiting (update-marker markUpdateWaiting). */
+  onWait?(): void;
+  /** After each answer once waiting: false when a restart or another update replaced that waiting record — the wait stops. */
+  stillMine?(): boolean;
 }
 
 /**
- * idle: go on. timeout: still busy when `maxMs` ran out — nothing was opened. `asIs`: no answer, or a refusal that isn't
+ * idle: go on. timeout: still busy when `maxMs` ran out — nothing was opened. superseded: a restart or another update
+ * replaced the waiting record. `asIs`: no answer, or a refusal that isn't
  * passing (pin, pause, shutdown, ...) — the update goes on as before and the barrier gives its own reason.
  * A fleet still starting is waited for like a busy one.
  */
-export async function waitForIdleFleet(d: IdleWaitDeps): Promise<"idle" | "timeout" | "asIs"> {
+export async function waitForIdleFleet(d: IdleWaitDeps): Promise<"idle" | "timeout" | "asIs" | "superseded"> {
   const start = d.now(), maxPoll = d.maxPollMs ?? IDLE_WAIT_MAX_POLL_MS;
   let pause = d.firstPollMs ?? IDLE_WAIT_FIRST_POLL_MS, waiting = false;
   for (;;) {
     const answer = await d.ask();
+    if (waiting && d.stillMine && !d.stillMine()) return "superseded";
     if (!answer) return "asIs";
     if (answer.idle === "idle") return "idle";
     if (answer.idle === "refused" && answer.why !== "starting") return "asIs";
     const left = d.maxMs - (d.now() - start);
     if (left <= 0) return "timeout";
-    if (!waiting) { waiting = true; d.log(`  … The fleet is busy. Waiting up to ${waitWords(d.maxMs)} for it to be idle.`); }
+    if (!waiting) { waiting = true; d.onWait?.(); d.log(`  … The fleet is busy. Waiting up to ${waitWords(d.maxMs)} for it to be idle.`); }
     await d.sleep(Math.min(pause, left));
     pause = Math.min(pause * 2, maxPoll);
   }

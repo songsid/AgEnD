@@ -261,21 +261,31 @@ function openCliSchedulerDb(): SchedulerDb {
 /**
  * S-312: before any lock or attempt, wait (nothing held) for the running fleet to be idle — up to `updates.maxIdleWait`.
  * Every launch comes here: a typed `agend update`, and the fleet's own (web, card, idle queue, unattended) through
- * launchInstalledUpdate. No fleet, or no answer: the update goes on as before. "timeout": it was still busy.
+ * launchInstalledUpdate. No fleet, or no answer: the update goes on as before ("go-on").
+ * While it waits, the update's record is marked waiting (Fable #4949 F2): still an update for admission, not yet one for
+ * crash alerts or a full restart, and its 15-minute life starts when the wait ends. `create`: with no record (a typed
+ * update), this updater writes its own. "superseded": a restart or another update replaced that record — stop.
  */
-async function waitForIdleFleetBeforeUpdate(): Promise<"idle" | "timeout" | "asIs"> {
-  const [{ loadFleetConfig }, { resolveUpdates }, { readFleetLockRecord }, w] = await Promise.all([
-    import("./config.js"), import("./update-settings.js"), import("./fleet-lock.js"), import("./update-idle-wait.js")]);
+async function waitForIdleFleetBeforeUpdate(create: boolean): Promise<"go-on" | "timeout" | "superseded"> {
+  const [{ loadFleetConfig }, { resolveUpdates }, { readFleetLockRecord }, w, m] = await Promise.all([
+    import("./config.js"), import("./update-settings.js"), import("./fleet-lock.js"), import("./update-idle-wait.js"), import("./update-marker.js")]);
   const rec = readFleetLockRecord(DATA_DIR);
-  if (rec?.role !== "fleet" || rec.pid === process.pid) return "asIs";
+  if (rec?.role !== "fleet") return "go-on";
   let port = 19280, raw: import("./update-settings.js").UpdatesSettings | undefined;
   try { const fleet = loadFleetConfig(FLEET_CONFIG_PATH); port = fleet.health_port ?? 19280; raw = fleet.updates; } catch { /* the defaults */ }
   let token = "";
   try { token = readFileSync(join(DATA_DIR, "web.token"), "utf-8").trim(); } catch { /* no answer without it */ }
-  return w.waitForIdleFleet({
-    ask: () => w.askFleetIdle(port, token), sleep: ms => new Promise(r => setTimeout(r, ms)), now: () => performance.now(),
-    log: line => console.log(line), maxMs: resolveUpdates(raw).maxIdleWait * 3_600_000,
+  const maxMs = resolveUpdates(raw).maxIdleWait * 3_600_000;
+  let marked = false;
+  const r = await w.waitForIdleFleet({
+    ask: () => w.askFleetIdle(port, token), sleep: ms => new Promise(res => setTimeout(res, ms)), now: () => performance.now(),
+    log: line => console.log(line), maxMs,
+    onWait: () => { marked = m.markUpdateWaiting(DATA_DIR, { now: Date.now(), pid: process.pid, untilMs: maxMs + 60_000, create }); },
+    stillMine: () => !marked || m.holdsUpdateWait(DATA_DIR, process.pid),
   });
+  if (r === "superseded") return r;
+  if (marked) m.endUpdateWait(DATA_DIR, process.pid, r === "timeout" ? "timeout" : "go-on");
+  return r === "timeout" ? "timeout" : "go-on";
 }
 
 /**
@@ -321,7 +331,12 @@ async function goBackFromCli(committedId: string): Promise<void> {
   const fleetPid = readFleetLockRecord(DATA_DIR)?.pid ?? null;
   const launch = UPDATE_LAUNCH.receipt !== undefined && fleetPid !== null ? { receipt: UPDATE_LAUNCH.receipt, fleetPid } : undefined;
   const confirmed = Array.isArray(UPDATE_LAUNCH.setAside) ? { confirmedSetAside: UPDATE_LAUNCH.setAside } : {};
-  if (await waitForIdleFleetBeforeUpdate() === "timeout") { console.error("  ✗ Not gone back: the fleet isn't idle. Nothing was changed."); process.exitCode = 1; return; }
+  // A web Go back's record is the fleet's: it is marked waiting, never given a stage here (the fleet writes those).
+  const waited = await waitForIdleFleetBeforeUpdate(false);
+  if (waited !== "go-on") {
+    console.error(waited === "timeout" ? "  ✗ Not gone back: the fleet isn't idle. Nothing was changed." : "  ✗ Not gone back: a restart or another update took over while it waited. Nothing was changed.");
+    process.exitCode = 1; return;
+  }
   const r = runGoBackUpdate({ home: DATA_DIR, committedId, service: service.owned, cliEntry: canonicalCliEntry(), ...confirmed, ...(launch ? { webReceipt: launch.receipt } : {}) }, {
     host: realHostEnv(), liveness, self, hex8: () => randomBytes(4).toString("hex"), date: () => new Date(),
     lockDeps: { ...liveness, pid: process.pid, newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) },
@@ -2042,14 +2057,21 @@ program
         const hands = realHands(DATA_DIR);
         let installPrefix = npmPrefixFound;
         try { installPrefix = realpathSync(npmPrefixFound); } catch { /* the prefix lock says so */ }
-        markUpdateInProgress(DATA_DIR, Date.now(), process.pid, { writerBound: true });        // "preparing" until the barrier holds; S-252
-        if (await waitForIdleFleetBeforeUpdate() === "timeout") {
+        // S-312: the wait comes first, so the record isn't "in progress" (alerts held back, its 15 minutes running) for it.
+        const waited = await waitForIdleFleetBeforeUpdate(true);
+        if (waited === "superseded") {
+          console.error("  ✗ Not updated: a restart or another update took over while it waited. Nothing was changed.");
+          process.exitCode = 1;
+          return;
+        }
+        if (waited === "timeout") {
           const line = `  ✗ Not updated to v${targetVersion}: the fleet isn't idle — nothing was changed.`;
           console.error(line);
           setUpdateProgressStage(DATA_DIR, "failed", { error: line.trim() });
           process.exitCode = 1;
           return;
         }
+        markUpdateInProgress(DATA_DIR, Date.now(), process.pid, { writerBound: true });        // "preparing" until the barrier holds; S-252
         const r = runTransactionUpdate({ home: DATA_DIR, target: { name: "@songsid/agend", version: targetVersion }, prefix: installPrefix, service: service.owned, cliEntry: canonicalCliEntry() }, {
           host: realHostEnv(), liveness, self, hex8: () => randomBytes(4).toString("hex"), date: () => new Date(),
           lockDeps: { ...liveness, pid: process.pid, newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) },

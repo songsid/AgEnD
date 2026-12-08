@@ -10,11 +10,12 @@ vi.mock("../src/logger.js", async original => {
   return { ...await original<typeof import("../src/logger.js")>(), createLogger: () => silent };
 });
 import { createServer, request, type Server } from "node:http";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askFleetIdle, fleetIdleAnswer, updateIdleRequest, waitForIdleFleet, type FleetIdleAnswer } from "../src/update-idle-wait.js";
 import type { BarrierSnapshot } from "../src/update-quiescence.js";
+import { beginFullRestartProgress, beginUpdateProgress, endUpdateWait, holdsUpdateWait, isUpdateInProgress, isUpdateUnderway, markUpdateInProgress, markUpdateWaiting, readUpdateProgress, UPDATE_MARKER_MAX_AGE_MS } from "../src/update-marker.js";
 
 const home = mkdtempSync(join(tmpdir(), "agend-s312-home-"));
 process.env.AGEND_HOME = home;
@@ -76,6 +77,17 @@ describe("S-312: GET /update/idle on the fleet's own listener", () => {
       expect([401, 403]).toContain(r.status);
       expect(r.body).not.toMatch(/"idle"\s*:/);
     }
+  });
+
+  it("F2: a waiting update holds back no crash alert (isPlannedRestart); once it goes on, it does", () => {
+    const now = Date.now();
+    expect(markUpdateWaiting(dir, { now, pid: process.pid, untilMs: 3_600_000, create: true })).toBe(true);
+    expect(isUpdateInProgress(dir)).toBe(true);
+    expect(fm.isPlannedRestart()).toBe(false);
+    endUpdateWait(dir, process.pid, "go-on");
+    expect(fm.isPlannedRestart()).toBe(true);
+    unlinkSync(join(dir, "update-in-progress.json"));
+    expect(fm.isPlannedRestart()).toBe(false);
   });
 
   it("the host's token gets the answer, read now from the fleet's snapshot; asking changes nothing", async () => {
@@ -146,16 +158,99 @@ describe("S-312: the updater's wait", () => {
   });
 });
 
+describe("S-312 F2: the update's record while it waits", () => {
+  const T0 = 1_800_000_000_000, MIN = 60_000, WAITER = 4242, FLEET = 4141;
+  const alive = (live: number[]) => (pid: number) => live.includes(pid);
+  const scratch = () => { const d = mkdtempSync(join(tmpdir(), "agend-s312-marker-")); return d; };
+  const target = { adapterId: "web", chatId: "c", messageId: "m1" };
+
+  it("a fleet launch's record waiting over 15 min: an update for admission, never underway; underway for 15 min once it goes on", () => {
+    const d = scratch();
+    try {
+      expect(beginUpdateProgress(d, target, T0)).toBe(true);           // the fleet's launch record, "preparing"
+      expect(markUpdateWaiting(d, { now: T0 + 1000, pid: WAITER, untilMs: 24 * 60 * MIN, create: true })).toBe(true);
+      expect(readUpdateProgress(d)?.pid).toBe(process.pid);            // the launch's writer pid is kept
+      const live = alive([WAITER]);
+      for (const at of [T0 + 5 * MIN, T0 + 20 * MIN, T0 + 10 * 60 * MIN]) {
+        expect(isUpdateInProgress(d, at, live), `admission @${(at - T0) / MIN}m`).toBe(true);
+        expect(isUpdateUnderway(d, at, live), `underway @${(at - T0) / MIN}m`).toBe(false);
+      }
+      expect(isUpdateInProgress(d, T0 + 20 * MIN, alive([]))).toBe(false);          // the waiting updater is gone
+      expect(isUpdateInProgress(d, T0 + 25 * 60 * MIN, live)).toBe(false);          // past its wait
+      // The wait ends at 20 min: the update goes on, its 15 minutes counted from now.
+      endUpdateWait(d, WAITER, "go-on", T0 + 20 * MIN);
+      expect(readUpdateProgress(d)?.progress.stage).toBe("preparing");
+      expect(isUpdateUnderway(d, T0 + 20 * MIN, live)).toBe(true);
+      expect(isUpdateUnderway(d, T0 + 34 * MIN, live)).toBe(true);
+      expect(isUpdateUnderway(d, T0 + 20 * MIN + UPDATE_MARKER_MAX_AGE_MS, live)).toBe(false);
+      markUpdateInProgress(d, T0 + 21 * MIN, WAITER);                   // the updater's own mark keeps that start
+      expect(isUpdateUnderway(d, T0 + 34 * MIN, live)).toBe(true);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+
+  it("a typed update's own record: created for the wait (exclusive), removed if the wait times out; a launch's is left for its failed stage", () => {
+    const d = scratch();
+    try {
+      expect(markUpdateWaiting(d, { now: T0, pid: WAITER, untilMs: MIN, create: false })).toBe(false);   // Go back: none made
+      expect(isUpdateInProgress(d, T0, alive([WAITER]))).toBe(false);
+      expect(markUpdateWaiting(d, { now: T0, pid: WAITER, untilMs: MIN, create: true })).toBe(true);
+      expect(isUpdateInProgress(d, T0 + 1000, alive([WAITER]))).toBe(true);
+      endUpdateWait(d, WAITER, "timeout", T0 + MIN);
+      expect(isUpdateInProgress(d, T0 + MIN, alive([WAITER]))).toBe(false);
+      expect(readUpdateProgress(d)).toBeNull();
+
+      beginUpdateProgress(d, target, T0);
+      markUpdateWaiting(d, { now: T0, pid: WAITER, untilMs: MIN, create: true });
+      endUpdateWait(d, 9999, "timeout", T0 + MIN);                      // not this updater's wait: untouched
+      expect(holdsUpdateWait(d, WAITER)).toBe(true);
+      endUpdateWait(d, WAITER, "timeout", T0 + MIN);
+      expect(holdsUpdateWait(d, WAITER)).toBe(false);
+      expect(readUpdateProgress(d)?.progress.target.messageId).toBe("m1");          // the launch's receipt stays
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+
+  it("a full restart while an update waits replaces its record: the wait is no longer held, so the updater stops", () => {
+    const d = scratch();
+    try {
+      beginUpdateProgress(d, target, T0);
+      markUpdateWaiting(d, { now: T0, pid: WAITER, untilMs: MIN, create: true });
+      expect(isUpdateUnderway(d, T0 + 1000, alive([WAITER, FLEET]))).toBe(false);    // the restart isn't refused
+      expect(beginFullRestartProgress(d, { ...target, messageId: "r1" }, T0 + 2000)).toBe(true);
+      expect(holdsUpdateWait(d, WAITER)).toBe(false);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+
+  it("the wait marks the record once, at the first busy answer; a replaced record stops the wait", async () => {
+    let t = 0, marks = 0, mine = true;
+    const answers: FleetIdleAnswer[] = [{ idle: "busy" }, { idle: "busy" }, { idle: "busy" }, { idle: "idle" }];
+    const d = { ask: async () => answers.shift()!, sleep: async (ms: number) => { t += ms; }, now: () => t, log: () => {}, maxMs: 3_600_000,
+      onWait: () => { marks += 1; }, stillMine: () => mine };
+    expect(await waitForIdleFleet(d)).toBe("idle");
+    expect(marks).toBe(1);
+    expect(await waitForIdleFleet({ ...d, ask: async () => ({ idle: "idle" }) })).toBe("idle");
+    expect(marks).toBe(1);                                             // idle at once: nothing marked
+    const busy = { ...d, ask: async () => { if (marks >= 2) mine = false; return { idle: "busy" } as FleetIdleAnswer; } };
+    expect(await waitForIdleFleet(busy)).toBe("superseded");
+    expect(marks).toBe(2);
+  });
+});
+
 describe("S-312: agend update waits before any lock or attempt — every launch, the Go back too", () => {
   const cli = readFileSync(join(__dirname, "..", "src", "cli.ts"), "utf8");
   it("the wait comes before runTransactionUpdate and runGoBackUpdate, and a timeout returns before either", () => {
-    const wait = "await waitForIdleFleetBeforeUpdate()";
     const tx = cli.indexOf("const r = runTransactionUpdate("), goBack = cli.indexOf("const r = runGoBackUpdate(");
-    const waits = [...cli.matchAll(/await waitForIdleFleetBeforeUpdate\(\) === "timeout"/g)].map(m => m.index!);
+    const waits = [...cli.matchAll(/const waited = await waitForIdleFleetBeforeUpdate\((true|false)\);/g)].map(m => m.index!);
     expect(waits).toHaveLength(2);
-    expect(waits.some(i => i < goBack && goBack - i < 400)).toBe(true);
-    expect(waits.some(i => i < tx && tx - i < 1200)).toBe(true);
-    expect(cli).toContain(wait);
+    expect(waits.some(i => i < goBack && goBack - i < 800)).toBe(true);
+    expect(waits.some(i => i < tx && tx - i < 2500)).toBe(true);
+    // F2: the update's own "in progress" mark comes after the wait, never before it.
+    const mark = cli.indexOf("markUpdateInProgress(DATA_DIR, Date.now(), process.pid, { writerBound: true });");
+    expect(waits.some(i => i < mark && mark < tx)).toBe(true);
+    // Crash alerts and a full restart defer only to an update past its wait.
+    const fm = readFileSync(join(__dirname, "..", "src", "fleet-manager.ts"), "utf8");
+    expect(fm).toMatch(/isPlannedRestart\(\): boolean \{[\s\S]{0,200}return this\.shuttingDown \|\| isUpdateUnderway\(this\.dataDir\);/);
+    expect(fm).toMatch(/if \(this\.shuttingDown \|\| isUpdateUnderway\(this\.dataDir\)\) \{\n\s*this\.logger\.warn\(\{ adapterId: target\.adapterId \}, "Full restart refused because another planned restart is active"\);/);
+    expect(fm).toContain('["installed", "stopping", "starting"].includes(progress.stage) : isUpdateUnderway(this.dataDir);');
     expect(cli).toContain("`  ✗ Not updated to v${targetVersion}: the fleet isn't idle — nothing was changed.`");
   });
 });

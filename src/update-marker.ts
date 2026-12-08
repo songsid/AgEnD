@@ -158,6 +158,14 @@ export interface UpdateMarker {
    * marker: today's updater can exit 75 with a restart job still pending and leave its marker for the replacement fleet.
    */
   writerBound?: true;
+  /**
+   * S-312: the updater is waiting for an idle fleet before it opens anything (its pid, and the latest the wait can last).
+   * Still an update for admission (no second launch, the launch's claim kept) while that updater runs and the wait lasts,
+   * but not yet underway (isUpdateUnderway): crash alerts and a full restart aren't held back for a wait that can take hours.
+   */
+  waiting?: { pid: number; until: number };
+  /** S-312: when the update went on after its wait — its 15-minute life counts from here, not from startedAt. */
+  activeSince?: number;
 }
 
 function markerPath(dataDir: string): string {
@@ -304,7 +312,42 @@ export function markUpdateInProgress(dataDir: string, now = Date.now(), pid = pr
     pid,
     ...(existing?.progress ? { progress: existing.progress } : {}),
     ...(opts.writerBound ? { writerBound: true as const } : {}),
+    ...(existing?.activeSince !== undefined ? { activeSince: existing.activeSince } : {}),
   });
+}
+
+/**
+ * S-312: the updater starts waiting for an idle fleet. A launch's record (the fleet's, with its receipt) is marked waiting
+ * as it is — its writer pid unchanged, so the launch still knows it. With none and `create`, a typed `agend update` gets
+ * its own tagged record (exclusive create), so no other update starts meanwhile. False: nothing was marked.
+ */
+export function markUpdateWaiting(dataDir: string, o: { now: number; pid: number; untilMs: number; create: boolean }): boolean {
+  const waiting = { pid: o.pid, until: o.now + o.untilMs };
+  const existing = readMarker(dataDir);
+  if (existing) return writeMarker(dataDir, { ...existing, waiting });
+  if (!o.create) return false;
+  try {
+    writeFileSync(markerPath(dataDir), JSON.stringify({ startedAt: o.now, pid: o.pid, writerBound: true, waiting }), { flag: "wx", mode: 0o600 });
+    forgetGoBackResult(dataDir);
+    return true;
+  } catch { return false; }
+}
+
+/**
+ * S-312: the wait is over. Idle: the record is no longer waiting and its life counts from now. Timed out: a record this
+ * updater created for its wait is removed; a launch's is left for the caller to mark failed. Only this updater's wait.
+ */
+/** S-312: this updater's wait mark is still on the record (a restart or another update replaces it). */
+export function holdsUpdateWait(dataDir: string, pid: number): boolean {
+  return readMarker(dataDir)?.waiting?.pid === pid;
+}
+
+export function endUpdateWait(dataDir: string, pid: number, outcome: "go-on" | "timeout", now = Date.now()): void {
+  const marker = readMarker(dataDir);
+  if (!marker?.waiting || marker.waiting.pid !== pid) return;
+  if (outcome === "timeout" && !marker.progress && marker.pid === pid) { clearUpdateMarker(dataDir); return; }
+  const { waiting: _done, ...rest } = marker;
+  writeMarker(dataDir, outcome === "go-on" ? { ...rest, activeSince: now } : rest);
 }
 
 /**
@@ -345,6 +388,16 @@ export function isUpdateInProgress(dataDir: string, now = Date.now(), alive: (pi
 }
 
 /**
+ * S-312: an update in progress and past its idle wait — what crash alerts (isPlannedRestart) and a full restart defer to.
+ * A waiting updater holds nothing and stops nothing yet.
+ */
+export function isUpdateUnderway(dataDir: string, now = Date.now(), alive: (pid: number) => boolean = pidAlive): boolean {
+  if (!existsSync(markerPath(dataDir))) return false;
+  const marker = readMarker(dataDir);
+  return marker ? !marker.waiting && markerInProgress(marker, now, alive) : false;
+}
+
+/**
  * S-327 (Prism #4876 r4, r5): the marker's state from ONE read — "active" (an update in progress), "inactive" (settled,
  * expired, or a writer proven gone), "unverifiable" (there, but not readable as a marker), or "absent". A caller that
  * acts on "inactive" acts on exactly what it classified; isUpdateInProgress keeps its Boolean (unreadable reads false).
@@ -363,8 +416,10 @@ function markerInProgress(marker: UpdateMarker, now: number, alive: (pid: number
   // attempt abandoned before the fleet stopped, or a killed updater) is no update: for its 15 minutes P8 sent every update
   // to today's updater, and the fleet refused chat and Hub updates. A recycled pid reads alive: the marker still counts
   // (the safe side). Every other marker keeps today's rule (Prism #4869: today's updater can exit with the restart pending).
+  // S-312: a waiting updater's record counts while that updater runs, up to the end of its wait.
+  if (marker.waiting) return alive(marker.waiting.pid) && now >= marker.startedAt && now < marker.waiting.until;
   if (!marker.progress && marker.writerBound === true && !alive(marker.pid)) return false;
   // A clock jump backwards would otherwise make a marker look infinitely fresh.
-  const age = now - marker.startedAt;
+  const age = now - (marker.activeSince ?? marker.startedAt);
   return age >= 0 && age < UPDATE_MARKER_MAX_AGE_MS;
 }

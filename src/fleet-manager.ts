@@ -172,6 +172,7 @@ import {
   beginUpdateProgress as persistUpdateProgress,
   clearUpdateMarker,
   isUpdateInProgress,
+  isUpdateUnderway,
   readUpdateProgress,
   sameUpdateMarker,
   setOwnUpdateProgressStage,
@@ -10458,7 +10459,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * the package on disk while this daemon is still running and still watching.
    */
   isPlannedRestart(): boolean {
-    return this.shuttingDown || isUpdateInProgress(this.dataDir);
+    // S-312: an update still waiting for an idle fleet stops nothing yet, so it holds back no alert.
+    return this.shuttingDown || isUpdateUnderway(this.dataDir);
   }
 
   private finishStartup(bootUpdateMarker: UpdateMarkerIdentity | null = null): void {
@@ -15999,7 +16001,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // This check is synchronous with the marker write below. A second command
     // cannot slip through between them on Node's event loop and replace the
     // first command's delivery target or launch a competing restart helper.
-    if (this.shuttingDown || isUpdateInProgress(this.dataDir)) {
+    // S-312: an update still waiting for an idle fleet doesn't refuse it — the restart replaces that update's record, and
+    // the waiting updater stops when it sees that.
+    if (this.shuttingDown || isUpdateUnderway(this.dataDir)) {
       this.logger.warn({ adapterId: target.adapterId }, "Full restart refused because another planned restart is active");
       await fail(t("restart.full_busy"));
       return false;
@@ -33508,7 +33512,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const progress = readUpdateProgress(this.dataDir)?.progress;
     // Host CLI updates carry a generic marker with no chat progress target.
     const update = progress ? updateProgressOperation(progress) === "update"
-      && ["installed", "stopping", "starting"].includes(progress.stage) : isUpdateInProgress(this.dataDir);
+      && ["installed", "stopping", "starting"].includes(progress.stage) : isUpdateUnderway(this.dataDir);
     this.recordWorkingRestartIntent(update ? "update" : "manual_restart");
   }
 
