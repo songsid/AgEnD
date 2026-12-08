@@ -64,12 +64,15 @@ it('the actual switch-off drain waits for owned pane closes, shuts the host, the
  Object.defineProperty(fleet,"daemons",{value:new Map()});
  Object.assign(fleet,{localPaneRelay:f.endpoint,localPaneDrain:null,runtimeHub:null,shuttingDown:true,
   fleetConfig:{instances:{local:{runtime:'windows',native_adapter:'pane'},remote:{runtime:'windows',native_adapter:'pane',machine_id:randomUUID()}}},
-  lifecycle:{cancelNativeRecovery:vi.fn(),invalidate:vi.fn()},logger:{warn:vi.fn()},emitSseEvent:vi.fn(),getUiStatus:()=>({})});
+  lifecycle:{cancelNativeRecovery:vi.fn(),invalidate:vi.fn()},logger:{warn:vi.fn()},emitSseEvent:vi.fn(),getUiStatus:()=>({}),
+  // M-4246: the drain marks the status dirty. The real method arms a 150 ms timer that broadcasts to this.sseClients, a class
+  // field this Object.create fleet never gets, so the timer threw "clients is not iterable" after the test ended.
+  markStatusDirty:vi.fn()});
  let finished!:()=>void;fleet.stopInstance=vi.fn(async(name:string)=>{expect(name).toBe('local');await new Promise<void>(done=>{finished=done;});order.push('pane-closed');});
  f.request.mockImplementation(async request=>{expect(request).toEqual({action:'shutdown',hostBootId:f.hostBootId});order.push('host-shutdown');return{hostBootId:f.hostBootId,shutdown:true};});
  const pending=fleet.drainNativeRuntime(false);await vi.waitFor(()=>expect(fleet.stopInstance).toHaveBeenCalledOnce());expect(f.request).not.toHaveBeenCalled();
  f.setAllowed(false);finished();await pending;await vi.waitFor(()=>expect(f.stop).toHaveBeenCalledOnce());
- expect(order).toEqual(['pane-closed','host-shutdown']);expect(f.child.kill).not.toHaveBeenCalled();expect(fleet.localPaneRelay).toBeNull();
+ expect(order).toEqual(['pane-closed','host-shutdown']);expect(f.child.kill).not.toHaveBeenCalled();expect(fleet.localPaneRelay).toBeNull();expect(fleet.markStatusDirty).toHaveBeenCalled();
 });
 it('S-35 P1: with no injected open, the relay calls RuntimePaneLink.open bound to its class (its own this.attach), so a default local pane starts',async()=>{
  // RuntimePaneLink.open ends with `return this.attach(descriptor, options)`. Passed unbound as a default parameter it ran with
