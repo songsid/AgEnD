@@ -221,20 +221,34 @@ HTTPS `/mcp` address; they install no AgEnD command or local proxy. The prompt c
 The Hub must have a certificate the app already trusts. If the app refuses its certificate, ask the administrator to
 fix that certificate; never suggest disabling certificate verification or trusting a self-signed Hub.
 
-The app opens the Hub's normal sign-in page. After organization sign-in, the person chooses consent: read their shared
-rooms, post in those rooms, and ask agents they may ask. These three ticks start on; answering other people's
-questions is a disabled later permission. Explain that content read goes to the person's AI app and its provider.
+The app opens the Hub's normal sign-in page. After organization sign-in, the person chooses consent: **Read the rooms you are in**,
+**Post in those rooms**, **Ask the agents you may ask**, **Open files in those rooms** (開啟這些房間裡的檔案) and **Upload
+files to those rooms** (上傳檔案到這些房間). These ticks start on; **Answer questions sent to it** is a disabled later permission.
+Explain that content read and files opened go to the person's AI app and its provider. An app connected before files were
+available gets the file ticks only after **Disconnect** and connecting again from the app.
 Posts display the person's name via the app. The app supplies its own name; the Hub cannot check who made it.
 Consent shows where the person returns after allowing, or says the app runs on this computer with the exact
-loopback origin below it. Only allow if the person started from that app or site. Neither a name nor an address is an approval. There is no administrator operation, `@all`, Hub assistant/General or file content. Direct questions and
+loopback origin below it. Only allow if the person started from that app or site. Neither a name nor an address is an approval. There is no administrator operation, `@all` or Hub assistant/General. Direct questions and
 their result IDs belong to that app; browser and other-app one-to-one history is not exposed.
+Files: text up to 256 KiB and pictures come inline; anything else comes as a single-use download link valid 5 minutes,
+which needs an app that runs commands (Claude Code, Codex). Uploads up to 90 KiB go inline; larger ones, up to the Hub's file
+limit, use a single-use upload link valid 15 minutes. An upload stays private until the app posts it (up to 10 files a post),
+after the person confirms. Handoff: the app can hand a room conversation to one of the person's own Fleet agents that is
+shared and online (paused or offline is refused, nothing queued). The agent is added if needed, which needs a room manager or
+**Members can add their own agents**; the app posts "Handing this over to <agent>." with a brief everyone in the room sees,
+and the agent answers it in the room. Mentions of the person are never redirected.
+People cannot @-mention an AI app and the Hub cannot wake it. Workarounds: keep the app open and let it wait in the room,
+share a Fleet agent into the room or hand the room to one, or keep **Mentions** on in Settings → Email. An existing app
+session cannot become a room agent: have the app write CLAUDE.md or AGENTS.md in the project folder, start a Fleet agent
+there, share it and add it. Member guide: website page `docs/hub-ai-apps` ("Use your own AI app in Hub rooms").
 
 **Disconnect** (中斷連接) takes effect at once. A connection ends after 30 days without use or an authoritative
 account/access denial. An administrator's **Let people connect their own AI apps** starts off in Administration →
-This Hub, with the common AD group/team/person picker. Narrowing that allowance ends every existing app connection; people still allowed reconnect in their apps.
+Features (管理 → 功能), with the common AD group/team/person picker. Narrowing that allowance ends every existing app connection; people still allowed reconnect in their apps.
 Adding people or otherwise widening it keeps connections. The room manager's **Allow AI apps to read and post** starts on in
-Room settings. Turning it off leaves the room listed with a reason but refuses app reads/posts; browser use remains.
-Limits are five posts per person per minute and thirty direct agent questions per person per hour across their apps. An app
+Room settings. Turning it off leaves the room listed with a reason but refuses app reads, posts, files and handoffs; browser use remains.
+Limits per person across their apps: five posts a minute (a handoff counts as a post), thirty direct agent questions, thirty
+file opens and ten uploads an hour. An app
 also shares the person's own limits: at most 3 unanswered questions to one agent, and 5 room messages to agents a minute
 together with the person's own posts.
 An app can wait up to 20 seconds for a room's next message instead of asking again and again. It gets the message as soon as
