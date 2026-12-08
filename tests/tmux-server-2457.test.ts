@@ -6,7 +6,7 @@
  * Isolation: temp dirs; the real-tmux case runs on a private agend-test- socket.
  */
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -14,6 +14,8 @@ import {
   type DecideInputs, type ServerProbes, type ServerRecord, decideServer, holdMessage, pruneCopies, readServerRecord, realProbes,
   reconcileServer, recordServer, sha256File, socketPath, writeServerRecord,
 } from "../src/tmux-server.js";
+
+import { dropFreshServerWindowIds, readJournal, tagWindowId } from "../src/tmux-legacy.js";
 
 const roots: string[] = [];
 const scratch = () => { const d = mkdtempSync(join(tmpdir(), "agend-tmuxsrv-")); roots.push(d); return d; };
@@ -89,7 +91,10 @@ describe("reconcileServer: the actions", () => {
   it("the same server from this binary is kept: nothing ended", async () => {
     const { h, rec } = home();
     const { p, calls } = fakes();
-    expect(await reconcileServer({ agendHome: h, socket: "agend", current: { binary: rec.binary, sha256: rec.sha256 }, probes: p })).toBeNull();
+    expect(await reconcileServer({
+      agendHome: h, socket: "agend", current: { binary: rec.binary, sha256: rec.sha256 }, probes: p,
+      onFreshServer: () => { throw Error("a retained server must keep its addresses"); },
+    })).toBeNull();
     expect(calls.some(c => c.includes("kill"))).toBe(false);
   });
 
@@ -164,6 +169,28 @@ describe("reconcileServer: the actions", () => {
     const { p, calls } = fakes({ alive: false, proc: { start: null, exe: other } });
     expect(await reconcileServer({ agendHome: h, socket: rec.socket, current: next, probes: p })).toBeNull();
     expect(calls).toEqual([]);
+  });
+
+  it("M-4261: drops every old server id before startup and preserves legacy migration state", async () => {
+    const { h, next } = home(), root = join(h, "instances");
+    for (const name of ["agent-a", "agent-b", "legacy"]) {
+      const dir = join(root, name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "window-id"), "@21");
+      if (name !== "legacy") tagWindowId(dir, "agend", "@21");
+      writeFileSync(join(dir, "session-id"), "keep");
+    }
+    const { p } = fakes({ alive: false, proc: null });
+    expect(await reconcileServer({
+      agendHome: h, socket: "agend", current: next, probes: p,
+      onFreshServer: () => dropFreshServerWindowIds(h, root, "agend"),
+    })).toBeNull();
+    for (const name of ["agent-a", "agent-b", "legacy"]) {
+      expect(existsSync(join(root, name, "window-id"))).toBe(false);
+      expect(existsSync(join(root, name, "window-id.socket"))).toBe(false);
+      expect(readFileSync(join(root, name, "session-id"), "utf8")).toBe("keep");
+    }
+    expect(readJournal(h).pending).toEqual({ legacy: "@21" });
   });
 
   it("a missing socket and a gone recorded process permit a fresh start", async () => {

@@ -34,6 +34,10 @@ When you pause a share, an existing chat keeps its history and tells the member 
 
 Turning **Share** off stops sharing: nobody can ask, and the list of who may ask is cleared. Pause keeps who may ask. If the Fleet reports that an agent was shared under an older restricted mode, use **Share again**. The default restriction on contacting other agents applies while answering a Hub question. The agent still has its configured tools and existing conversation context.
 
+## Hand work to its team
+
+While it answers a Hub question, a shared agent can give a task to agents on its own Fleet team. The teammate works under the same limits: it can't create or change task cards, schedules, agents, teams or rules, can't pass on your approvals and can't broadcast. It reports back to the shared agent, and only the shared agent answers the person who asked. Agents outside the team still can't be given tasks. A Hub question is never your approval: anything that needs your go-ahead still waits for you. Team membership is checked on every task, so an agent you remove from the team stops receiving them at once.
+
 ## Administer access
 
 In **Administration → Let members connect Fleets → Edit the allowed list**, check the people, teams and AD groups allowed to chat, share or connect a Fleet. Review **What this change does** before saving. A person's applicable permissions combine; their highest applicable Fleet limit wins. An exclusion takes precedence. Owners still choose who may ask each agent.

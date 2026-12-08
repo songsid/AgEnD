@@ -8,8 +8,8 @@ import { signCompanyInvitation } from "../src/hub/join/invitation.js";
 import { parseCompanyAddress, signCompanyDescriptor } from "../src/hub/join/descriptor.js";
 import { createPrivateKey } from "node:crypto";
 import { ENROLMENT_CODE, normalEnrolmentCode, CompanyJoinController } from "../src/hub/join/local.js";
-import { CompanyJoinRemoteError } from "../src/hub/join/client.js";
-import { currentLocalJoinId, readLocalJoin } from "../src/hub/join/local-journal.js";
+import { CompanyJoinRemoteError, CompanyJoinReachError } from "../src/hub/join/client.js";
+import { currentLocalJoinId, readLocalJoin, saveLocalJoin } from "../src/hub/join/local-journal.js";
 import { currentBinding, createHubMemberPairingApi } from "../src/hub/member/pairing-api.js";
 import { provisionHubIdentity } from "../src/hub/tls.js";
 import { sha256, issuerKeyId } from "../src/hub/identity.js";
@@ -41,13 +41,13 @@ async function world() {
     if (purpose === "cancel") { remote = "undeliverable"; return { ...status, state: remote }; }
     return status;
   }) };
-  const activate = vi.fn();
-  const options = { home: directory, client, now: () => now, schedule: false as const, snapshot: () => ({ membership: enabled, binding: stamp === "replacement" ? "e".repeat(64) : (() => { try { return sha256(readFileSync(join(directory, "hub-member/state.json"), "utf8")); } catch { return null; } })() }),
+  const activate = vi.fn(), held = vi.fn();
+  const options = { home: directory, client, held, now: () => now, schedule: false as const, snapshot: () => ({ membership: enabled, binding: stamp === "replacement" ? "e".repeat(64) : (() => { try { return sha256(readFileSync(join(directory, "hub-member/state.json"), "utf8")); } catch { return null; } })() }),
     link: () => "offline" as const, activate,
     enableMembership: (current: () => boolean, accept: () => void) => { if (!current()) throw Error("lost"); if (settleFailure) throw Error("disk"); enabled = true; stamp = "enabled"; accept(); } };
   const controller = new CompanyJoinController(options);
   const start = () => controller.start({ address: hub.webOrigin, label: "My Fleet", fleetOrigin: "http://127.0.0.1:4444" }, authority);
-  return { directory, hubHome, metadata, calls, client, session, authority, controller, options, activate, start,
+  return { directory, hubHome, metadata, calls, client, session, authority, controller, options, activate, held, start,
     ready: () => { remote = "identity-approved"; }, lose: () => { alive = false; }, deny: () => { confirmed = false; }, replace: () => { stamp = "replacement"; },
     diskFailure: (value: boolean) => { settleFailure = value; }, obstruct: (r: string | null) => { obstruction = r; }, advance: (ms: number) => { now += ms; }, enabled: () => enabled };
 }
@@ -632,6 +632,68 @@ describe("alpha.2 findings 3/4: a held attempt, a new Start and another session"
     return { w, first };
   }
   const notFound = () => { throw new CompanyJoinRemoteError("not-found"); };
+  // S-362: the member port not answering the push is held with its own reason, and the view names the member address.
+  it.each([["the member port", new CompanyJoinReachError("member-unreachable"), "member-unreachable"], ["anything else unreachable", new CompanyJoinReachError("unreachable"), "unavailable"]])(
+    "%s not reached on push: held with reason %s, the member address in the view", async (_n, error, reason) => {
+      const w = await world(), original = w.client.command.getMockImplementation()!;
+      w.client.command.mockImplementation(async (...args: any[]) => { if (args[1] === "push") throw error; return (original as any)(...args); });
+      const first = await w.controller.start({ address: w.metadata.hub.webOrigin, label: "Laptop", fleetOrigin: "http://127.0.0.1:4444" }, w.authority);
+      expect(first).toMatchObject({ state: "held", reason, issued: false, memberOrigin: w.metadata.hub.memberOrigin, hubOrigin: w.metadata.hub.webOrigin });
+      // The Fleet log says why (beta.3 logged only "applied"): reason, class and kind, nothing more.
+      expect(w.held).toHaveBeenCalledWith({ reason, error: "CompanyJoinReachError", kind: error.kind, code: "unavailable" });
+      expect(JSON.stringify(w.held.mock.calls)).not.toContain(w.metadata.hub.memberOrigin);
+      w.controller.close();
+    });
+  // #4977 r1 P2 / r2: after the push went through, the member port failing is not "nothing reached the Hub" — the Hub may
+  // have issued. The attempt is held with its own reason (the address named, Recover kept), never cancel-and-start.
+  it.each(["status", "redeem"])("the member port failing on a later %s keeps the ordinary hold and recovery", async purpose => {
+    const w = await world(), original = w.client.command.getMockImplementation()!;
+    const first = await w.start(); expect(first).toMatchObject({ state: "awaiting-sign-in" });
+    if (purpose === "redeem") w.ready();
+    let fail = true;
+    w.client.command.mockImplementation(async (...args: any[]) => { if (args[1] === purpose && fail) throw new CompanyJoinReachError("member-unreachable"); return (original as any)(...args); });
+    const held = await w.controller.status(first.operationId, w.session);
+    expect(held).toMatchObject({ state: "held", reason: "member-unreachable-recover", memberOrigin: w.metadata.hub.memberOrigin });
+    expect(w.held).toHaveBeenCalledWith(expect.objectContaining({ reason: "member-unreachable-recover", kind: "member-unreachable" }));
+    fail = false; w.ready();
+    expect(await w.controller.resume(first.operationId, w.authority)).not.toMatchObject({ reason: "member-unreachable" });
+    w.controller.close();
+  });
+  // #4977 r3: "expired" only for a row this session could recover; another session's pending attempt or a held row that is
+  // not the current one stays refused as before (denied), resuming nothing.
+  it.each(["another session's pending attempt", "another session's held row that is not the current one"])("Recover past the deadline on %s: denied", async which => {
+    const w = await world(), original = w.client.command.getMockImplementation()!, foreign = { ...w.authority, session: { ...w.session, ownerKey: {}, sessionId: "c".repeat(64) } };
+    const first = await w.start(); expect(first).toMatchObject({ state: "awaiting-sign-in" });
+    if (which.includes("held row")) {
+      w.client.command.mockImplementation(async (...args: any[]) => { if (args[1] === "status") throw new CompanyJoinReachError("member-unreachable"); return (original as any)(...args); });
+      await w.controller.status(first.operationId, w.session);
+      w.client.command.mockImplementation(original as any);
+      const second = await w.start(); expect(second.operationId).not.toBe(first.operationId);
+      saveLocalJoin(w.directory, { ...readLocalJoin(w.directory, first.operationId), stage: "held", reason: "member-unreachable-recover" }, () => true);
+      expect(currentLocalJoinId(w.directory)).toBe(second.operationId);
+    }
+    w.advance(600_000);
+    const calls = w.client.command.mock.calls.length;
+    await expect(w.controller.resume(first.operationId, foreign)).rejects.toMatchObject({ code: "denied" });
+    expect(w.client.command.mock.calls.length).toBe(calls);
+    w.controller.close();
+  });
+  // #4977 (leader): opening a blocked port can take longer than the attempt's 10 minutes. Recover after that says "expired"
+  // (its words name the next step), not a bare refusal — for this session and for another one (the member's 403).
+  it.each([["this session", true], ["another session", true], ["this session", false]] as const)("Recover after the deadline from %s (outcome known: %s) answers expired, resumes nothing", async (who, known) => {
+    const w = await world(), original = w.client.command.getMockImplementation()!;
+    const first = await w.start();
+    w.client.command.mockImplementation(async (...args: any[]) => { if (args[1] === "status") throw new CompanyJoinReachError("member-unreachable"); return (original as any)(...args); });
+    expect(await w.controller.status(first.operationId, w.session)).toMatchObject({ state: "held", reason: "member-unreachable-recover" });
+    if (!known) saveLocalJoin(w.directory, { ...readLocalJoin(w.directory, first.operationId), outcomeKnown: false }, () => true);   // a lost reply
+    w.advance(600_000);
+    const session = who === "this session" ? w.session : { ...w.session, sessionId: "f".repeat(64) };
+    const calls = w.client.command.mock.calls.length;
+    await expect(w.controller.resume(first.operationId, { ...w.authority, session })).rejects.toMatchObject({ code: "expired" });
+    expect(w.client.command.mock.calls.length).toBe(calls);
+    expect(w.controller.current(w.session)).toMatchObject({ reason: "expired", outcomeKnown: known });   // the card no longer offers Recover
+    w.controller.close();
+  });
   it("an ended join code: the attempt is held with its own reason (code-denied), issued nothing", async () => {
     const { w, first } = await refused(notFound);
     expect(first).toMatchObject({ state: "held", reason: "code-denied", issued: false, outcomeKnown: true });
