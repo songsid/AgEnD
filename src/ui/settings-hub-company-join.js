@@ -6,7 +6,8 @@ import { register, t } from "/assets/app-i18n.js";
 import { appStore, useStore } from "/assets/app-store.js";
 import { Skeleton, ErrorState } from "/assets/ui-states.js";
 import { api, confirmedWrite, confirmWithCode } from "./settings-confirm.js";
-import { hj, joinError, joinResponseCode } from "./hub-company-join-strings.js";
+import { hj, joinError } from "./hub-company-join-strings.js";
+import { refusalCode, refusalMessage } from "./settings-hub-join-refusal.js";
 import { j1, probeMessage, waitingMessage, reasonMessage, leftOf } from "./hub-join-one-strings.js";
 import { confirmPlace, pendingView } from "./hub-confirm-place.js";
 import { classifyJoinInput, fromHandoffText, jc } from "./hub-join-code-input.js";
@@ -191,7 +192,7 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       if (!live.current || gen !== token.current) return;
       if (!result.ok || !result.body?.operation) { if (trust) setTrustedStart(null); await read();
         if (result.confirmed?.state === "rejected" && result.confirmed.outcome?.reason_code === "withdrawn") { setError(null); setNotice(jw("localWithdrawn")); return; }
-        const code = joinResponseCode(result); setError(result.confirmed?.state === "expired" ? jw("localExpired") : code === "conflict" ? jc("blocked") : joinError(code)); setIdentityChanged(code === "identity-changed"); return; }
+        const code = refusalCode(result); setError(result.confirmed?.state === "expired" ? jw("localExpired") : code === "conflict" ? jc("blocked") : refusalMessage(code) || joinError(code)); setIdentityChanged(code === "identity-changed"); return; }
       const operation = result.body.operation; setView(operation); setError(null);
 
     } catch { if (live.current && gen === token.current) { if (trust) setTrustedStart(null); setError(hj("unknown")); } }
@@ -204,7 +205,7 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       const result = await confirmedWrite(root + "/repair-trust", { body: { address: repaired }, label: hj("repair"), onPending: (id, change) => { if (live.current && gen === token.current) onPending(id, change); } });
       if (!live.current || gen !== token.current) return;
       // Look the repaired address up again — only while it is still the one in the input (moved on: that address's own look stands).
-      if (result.ok) { setIdentityChanged(false); setError(null); if (current.current === repaired) { setProbe(null); void runProbe(repaired, true); } } else setError(joinError(joinResponseCode(result)));
+      if (result.ok) { setIdentityChanged(false); setError(null); if (current.current === repaired) { setProbe(null); void runProbe(repaired, true); } } else setError((refusalMessage(refusalCode(result)) || joinError(refusalCode(result))));
     } catch { if (live.current && gen === token.current) setError(hj("unknown")); }
     finally { if (live.current && gen === token.current) { setBusy(false); setPending(null); } }
   };
@@ -215,7 +216,7 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       const options = { body: { operationId: view.operationId }, label: hj("title") };
       const result = step === "resume" ? await confirmedWrite(root + "/resume", options) : await api(root + "/cancel", { method: "POST", body: JSON.stringify(options.body) });
       if (!live.current || gen !== token.current) return;
-      if (result.ok) setView(result.body.operation); else { setError(joinError(joinResponseCode(result))); await read(); }
+      if (result.ok) setView(result.body.operation); else { setError((refusalMessage(refusalCode(result)) || joinError(refusalCode(result)))); await read(); }
     } catch { if (live.current && gen === token.current) setError(hj("unknown")); }
     finally { if (live.current && gen === token.current) setBusy(false); }
   };
@@ -290,10 +291,10 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
     ${view && !retired && (!waiting || view.handoffId === waiting || blocking) ? html`<div role="status" class=${view.foreign ? "hub-join-foreign" : undefined}><strong>${hj(view.state === "saved" ? view.link === "online" ? "saved" : "joining" : view.state === "awaiting-sign-in" ? "awaiting" : view.state === "cancelled" ? "cancelled" : view.state === "held" || view.state === "ended" ? "held" : "joining")}</strong>
       ${view.state === "awaiting-sign-in" ? html`<p class="note hub-join-opened">${j1("opened", probe?.ok && probe.hubName || (() => { try { return new URL(view.hubOrigin).host; } catch { return view.hubOrigin || ""; } })())}${Number.isFinite(view.expiresAt) ? html` <span class="hub-join-left">${j1("left", leftOf(view.expiresAt, now))}</span>` : null}</p>` : null}
       ${view.state === "awaiting-sign-in" && waitingMessage(view.waiting) ? html`<p class="note" role="alert">${waitingMessage(view.waiting)}</p>` : null}
-      ${view.state === "saved" ? html`<p class="note">${hj(view.link === "online" ? "fleetDone" : "offline")}</p>` : view.reason && view.reason !== "cancelled" ? html`<p class="note">${view.reason === "code-denied" ? jc("codeDenied") : reasonMessage(view) || joinError(view.reason)}</p>` : null}
+      ${view.state === "saved" ? html`<p class="note">${hj(view.link === "online" ? "fleetDone" : "offline")}</p>` : view.reason && view.reason !== "cancelled" ? html`<p class="note">${view.reason === "code-denied" ? jc("codeDenied") : reasonMessage(view) || refusalMessage(view.reason, view) || joinError(view.reason)}</p>` : null}
       ${view.foreign ? html`<p class="note">${jc(view.state === "held" ? "foreignHeld" : "foreignBusy", Number.isFinite(view.expiresAt) ? leftOf(view.expiresAt, now) : "")}</p>` : null}
       ${view.issued && view.state !== "saved" ? html`<p class="note">${hj("issued")}</p>` : null}
-      <div class="field-row">${view.state === "awaiting-sign-in" && !view.foreign ? html`<a class="btn btn-sm" href=${root + "/bridge?operationId=" + encodeURIComponent(view.operationId)} target="_blank" rel="noopener">${j1("reopen")}</a>` : null}${view.state === "held" && !["authority", "expired", "denied", "code-denied"].includes(view.reason) ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => action("resume")}>${hj("resume")}</button>` : null}
+      <div class="field-row">${view.state === "awaiting-sign-in" && !view.foreign ? html`<a class="btn btn-sm" href=${root + "/bridge?operationId=" + encodeURIComponent(view.operationId)} target="_blank" rel="noopener">${j1("reopen")}</a>` : null}${view.state === "held" && !["authority", "expired", "denied", "code-denied", "member-unreachable"].includes(view.reason) ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => action("resume")}>${hj("resume")}</button>` : null}
         ${!["saved", "cancelled", "ended"].includes(view.state) && (!view.foreign || view.state === "held") ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => action("cancel")}>${view.state === "awaiting-sign-in" ? j1("cancel") : hj("stop")}</button>` : null}
         ${view.state === "held" && !view.foreign && ["unknown", "uncertain"].includes(view.reason) ? html`<button type="button" class="btn btn-sm hub-join-check" disabled=${busy} onClick=${read}>${hj("retry")}</button>` : null}
         ${view.hubOrigin ? html`<a class="btn btn-sm" href=${view.hubOrigin + "/ui/hub"} target="_blank" rel="noopener noreferrer">${hj("inspect")}</a>` : null}</div>

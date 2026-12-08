@@ -11,7 +11,8 @@ import { readFileSync } from "node:fs";
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import type { LookupFunction } from "node:net";
 import { companyJoinRig } from "./support/hub-company-join-rig.js";
-import { CompanyJoinClient } from "../src/hub/join/client.js";
+import { CompanyJoinClient, CompanyJoinReachError } from "../src/hub/join/client.js";
+import { createServer, type AddressInfo } from "node:net";
 import { pkceChallenge } from "../src/hub/join/protocol.js";
 import { sha256 } from "../src/hub/identity.js";
 const lookup: LookupFunction = (_host, options, callback) => options.all
@@ -40,5 +41,30 @@ describe("company join Fleet transport", () => {
     await expect(client.command({ ...binding, hub: { ...binding.hub, spkiSha256: "a".repeat(64) } }, "status", {}, key.privateKey, () => true)).rejects.toThrow();
     await expect(client.discover(r.webOrigin, () => false)).rejects.toThrow();
     await expect(command("redeem", { verifier: randomBytes(32).toString("base64url") })).rejects.toMatchObject({ code: "denied" });
+  });
+  // S-362: a firewall that lets the web port through but not the member port. The first member request (the challenge)
+  // not reaching it is named as such — still code "unavailable", so start/retry behave as before.
+  it("a member port that cannot be reached is told apart from the web port, with the same code", async () => {
+    const r = rig = await companyJoinRig(port => { dc.port = port; }), admin = await r.signIn("alice");
+    await r.enable(admin); expect((await r.call(admin, "PUT", "/hub/v1/admin/company-join", { enabled: true, expectedRevision: 1 })).status).toBe(200);
+    const client = new CompanyJoinClient({ ca: readFileSync(r.certs.caCert), lookup });
+    const metadata = await client.discover(r.webOrigin, () => true);
+    const closed = await new Promise<number>(resolve => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = (s.address() as AddressInfo).port; s.close(() => resolve(p)); }); });
+    const key = generateKeyPairSync("ed25519");
+    const binding = { hub: { ...metadata.hub, memberOrigin: `https://hub.example.test:${closed}` }, publicKey: key.publicKey.export({ type: "spki", format: "pem" }).toString(),
+      fleetOrigin: "http://127.0.0.1:4444", requestId: randomUUID(), operationId: randomUUID(), fleetId: randomUUID(), verifierS256: pkceChallenge(randomBytes(32).toString("base64url")) };
+    const error = await client.command(binding, "status", {}, key.privateKey, () => true).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(CompanyJoinReachError); expect(error).toMatchObject({ kind: "member-unreachable", code: "unavailable" });
+    // Something other than the Hub answering on the member port (a proxy's HTML page, with the Hub's own key so the pin holds).
+    const { createServer: httpsServer } = await import("node:https"), { join } = await import("node:path");
+    const html = httpsServer({ key: readFileSync(join(r.home, "hub/keys/tls-key.pem")), cert: readFileSync(join(r.home, "hub/keys/tls-cert.pem")) },
+      (_req, res) => { res.writeHead(200, { "Content-Type": "text/html" }); res.end("<html>blocked</html>"); });
+    await new Promise<void>(resolve => html.listen(0, "127.0.0.1", resolve));
+    try {
+      const other = { ...binding, hub: { ...binding.hub, memberOrigin: `https://${new URL(metadata.hub.memberOrigin).hostname}:${(html.address() as AddressInfo).port}` } };
+      await expect(client.command(other, "status", {}, key.privateKey, () => true)).rejects.toMatchObject({ kind: "member-unreachable", code: "unavailable" });
+    } finally { await new Promise(resolve => html.close(resolve)); }
+    // The web port not answering stays "unreachable" (the probe's own E3).
+    await expect(client.discover(`https://hub.example.test:${closed}`, () => true)).rejects.toMatchObject({ kind: "unreachable" });
   });
 });

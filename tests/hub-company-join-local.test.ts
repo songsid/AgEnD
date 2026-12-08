@@ -8,7 +8,7 @@ import { signCompanyInvitation } from "../src/hub/join/invitation.js";
 import { parseCompanyAddress, signCompanyDescriptor } from "../src/hub/join/descriptor.js";
 import { createPrivateKey } from "node:crypto";
 import { ENROLMENT_CODE, normalEnrolmentCode, CompanyJoinController } from "../src/hub/join/local.js";
-import { CompanyJoinRemoteError } from "../src/hub/join/client.js";
+import { CompanyJoinRemoteError, CompanyJoinReachError } from "../src/hub/join/client.js";
 import { currentLocalJoinId, readLocalJoin } from "../src/hub/join/local-journal.js";
 import { currentBinding, createHubMemberPairingApi } from "../src/hub/member/pairing-api.js";
 import { provisionHubIdentity } from "../src/hub/tls.js";
@@ -41,13 +41,13 @@ async function world() {
     if (purpose === "cancel") { remote = "undeliverable"; return { ...status, state: remote }; }
     return status;
   }) };
-  const activate = vi.fn();
-  const options = { home: directory, client, now: () => now, schedule: false as const, snapshot: () => ({ membership: enabled, binding: stamp === "replacement" ? "e".repeat(64) : (() => { try { return sha256(readFileSync(join(directory, "hub-member/state.json"), "utf8")); } catch { return null; } })() }),
+  const activate = vi.fn(), held = vi.fn();
+  const options = { home: directory, client, held, now: () => now, schedule: false as const, snapshot: () => ({ membership: enabled, binding: stamp === "replacement" ? "e".repeat(64) : (() => { try { return sha256(readFileSync(join(directory, "hub-member/state.json"), "utf8")); } catch { return null; } })() }),
     link: () => "offline" as const, activate,
     enableMembership: (current: () => boolean, accept: () => void) => { if (!current()) throw Error("lost"); if (settleFailure) throw Error("disk"); enabled = true; stamp = "enabled"; accept(); } };
   const controller = new CompanyJoinController(options);
   const start = () => controller.start({ address: hub.webOrigin, label: "My Fleet", fleetOrigin: "http://127.0.0.1:4444" }, authority);
-  return { directory, hubHome, metadata, calls, client, session, authority, controller, options, activate, start,
+  return { directory, hubHome, metadata, calls, client, session, authority, controller, options, activate, held, start,
     ready: () => { remote = "identity-approved"; }, lose: () => { alive = false; }, deny: () => { confirmed = false; }, replace: () => { stamp = "replacement"; },
     diskFailure: (value: boolean) => { settleFailure = value; }, obstruct: (r: string | null) => { obstruction = r; }, advance: (ms: number) => { now += ms; }, enabled: () => enabled };
 }
@@ -632,6 +632,18 @@ describe("alpha.2 findings 3/4: a held attempt, a new Start and another session"
     return { w, first };
   }
   const notFound = () => { throw new CompanyJoinRemoteError("not-found"); };
+  // S-362: the member port not answering the push is held with its own reason, and the view names the member address.
+  it.each([["the member port", new CompanyJoinReachError("member-unreachable"), "member-unreachable"], ["anything else unreachable", new CompanyJoinReachError("unreachable"), "unavailable"]])(
+    "%s not reached on push: held with reason %s, the member address in the view", async (_n, error, reason) => {
+      const w = await world(), original = w.client.command.getMockImplementation()!;
+      w.client.command.mockImplementation(async (...args: any[]) => { if (args[1] === "push") throw error; return (original as any)(...args); });
+      const first = await w.controller.start({ address: w.metadata.hub.webOrigin, label: "Laptop", fleetOrigin: "http://127.0.0.1:4444" }, w.authority);
+      expect(first).toMatchObject({ state: "held", reason, issued: false, memberOrigin: w.metadata.hub.memberOrigin, hubOrigin: w.metadata.hub.webOrigin });
+      // The Fleet log says why (beta.3 logged only "applied"): reason, class and kind, nothing more.
+      expect(w.held).toHaveBeenCalledWith({ reason, error: "CompanyJoinReachError", kind: error.kind, code: "unavailable" });
+      expect(JSON.stringify(w.held.mock.calls)).not.toContain(w.metadata.hub.memberOrigin);
+      w.controller.close();
+    });
   it("an ended join code: the attempt is held with its own reason (code-denied), issued nothing", async () => {
     const { w, first } = await refused(notFound);
     expect(first).toMatchObject({ state: "held", reason: "code-denied", issued: false, outcomeKnown: true });

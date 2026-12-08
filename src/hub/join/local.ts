@@ -31,6 +31,8 @@ const pushedSchema = z.strictObject({ requestId: uuid, expiresAt: epoch, browser
 interface Options {
   home: string; client?: Pick<CompanyJoinClient, "discover" | "command"> & Partial<Pick<CompanyJoinClient, "inspectCertificate">>; now?(): number; schedule?: false;
   pilotTrustEnabled?(): boolean;
+  /** S-362: an attempt held, for the Fleet log — its reason and the error's class, kind and code (no address, key or body). */
+  held?(entry: { reason: string; error: string; kind?: string; code?: string }): void;
   /** Relevant membership/binding incarnation only; unrelated Settings edits do not revoke consent. */
   snapshot(): JoinLocalSnapshot;
   /** Synchronous, already-confirmed internal patch. accept() captures ONLY that owned write, before yielding. */
@@ -92,7 +94,7 @@ export class CompanyJoinController {
   private view(r: LocalJoinJournal) {
     const expired = this.expiredUnissued(r) && !["cancelled", "ended"].includes(r.stage);
     return { operationId: r.operationId, handoffId: r.handoffId, state: expired ? "ended" : r.stage === "active" ? "saved" : r.stage === "pending" ? "awaiting-sign-in" : r.stage === "preparing" ? "joining" : r.stage,
-      reason: expired ? "expired" : r.reason, hubOrigin: r.binding.hub.webOrigin, expiresAt: r.deadline, issued: r.issued, outcomeKnown: r.outcomeKnown,
+      reason: expired ? "expired" : r.reason, hubOrigin: r.binding.hub.webOrigin, memberOrigin: r.binding.hub.memberOrigin, expiresAt: r.deadline, issued: r.issued, outcomeKnown: r.outcomeKnown,
       fleetId: r.issued ? r.binding.fleetId : null, ...(r.stage === "active" ? { link: this.options.link() } : {}),
       waiting: r.stage === "pending" && !expired && this.active?.record.operationId === r.operationId ? this.active.waiting ?? null : null };
   }
@@ -222,7 +224,7 @@ export class CompanyJoinController {
               ...certificate, previous: new CompanyCertificateTrust(this.options.home).read(address.webOrigin) } } : {}) };
           } catch { /* Expired, wrong-name and untrusted-chain failures retain the ordinary certificate message. */ }
         }
-        return { ok: false, reason: error.kind };
+        return { ok: false, reason: error.kind === "member-unreachable" ? "unreachable" : error.kind };   // discovery never reads the member port
       }
       if (error instanceof CompanyJoinRemoteError && error.code === "incompatible")
         return { ok: true, hubName: null, webOrigin: address.webOrigin, companyJoin: false, identity: "new", separateHosts: separateHosts(body.fleetOrigin, address.webOrigin), suggestedLabel, features: [] };
@@ -478,6 +480,7 @@ export class CompanyJoinController {
     if (error instanceof CompanyBrowserHostnameConflict) return "separate-hostnames";
     if (error instanceof CompanyIdentityChanged) return "identity-changed";
     if (error instanceof CompanyJoinRemoteError) return error.code;
+    if (error instanceof CompanyJoinReachError && error.kind === "member-unreachable") return "member-unreachable";
     if (error instanceof HubProtocolError) return error.code;
     return "unsaved";
   }
@@ -489,6 +492,12 @@ export class CompanyJoinController {
       : this.now() >= op.record.deadline ? "expired" : this.reason(error);
     try { this.persist(op, { stage: "held", reason }, () => !this.closed && this.active === op && op.generation === this.generation); }
     catch { op.record = { ...op.record, stage: "held", reason: "unsaved" }; }
+    // S-362: a held attempt was silent in daemon.log ("applied" was its last line); say why, never failing the hold.
+    try {
+      const e = error as { name?: unknown; kind?: unknown; code?: unknown } | null, word = (v: unknown) => typeof v === "string" && /^[A-Za-z_-]{1,64}$/.test(v) ? v : undefined;
+      this.options.held?.({ reason: op.record.reason ?? reason, error: (error instanceof Error && word(error.constructor.name)) || typeof error,
+        ...(word(e?.kind) ? { kind: word(e?.kind) } : {}), ...(word(e?.code) ? { code: word(e?.code) } : {}) });
+    } catch { /* logging only */ }
   }
   private restore(id: string, session: JoinLocalSession): Operation {
     const r = readLocalJoin(this.options.home, id); this.own(r, session);
