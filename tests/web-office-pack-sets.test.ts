@@ -16,7 +16,7 @@ const store = (...packs: SkinRecord[]) => new Map(packs.map(p => [p.id, p] as co
 const set = (members: PackSet["members"]): PackSet => ({ id: "class-a", name: "Class A", members });
 
 describe("checkPackSet", () => {
-  it("accepts a shared pack plus student packs at the versions named", () => {
+  it("accepts a shared pack plus character packs at the versions named", () => {
     const packs = store(pack("shared", { "bg.png": 10 }), pack("mina", { "mina-1.png": 10 }), pack("bo", { "bo-1.png": 10 }));
     expect(checkPackSet(set([{ pack: "shared", sha: "shared-v1" }, { pack: "mina", sha: "mina-v1" }, { pack: "bo", sha: "bo-v1" }]), packs)).toEqual({ ok: true });
   });

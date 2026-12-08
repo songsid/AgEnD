@@ -1,10 +1,10 @@
 /**
- * #4567: a pack set — one shared pack plus one pack per student — declared by the host, never by a scene. The scene
+ * #4567: a pack set — one shared pack plus one pack per character — declared by the host, never by a scene. The scene
  * never names a member, a path or a URL: it asks for a file by its exact name, and the host answers from the active
  * set's members only. The set is checked when it is saved (every member exists at the version named, no file name is
  * used twice across members, each member is within its per-pack limits, at most SKIN_LIMITS.packs members). It is
  * checked again at each use: a member replaced in place (office_packs) or removed gives "unavailable" for that
- * member's files, and the scene keeps running with the rest. Limits stay per pack, so one large student cannot crowd
+ * member's files, and the scene keeps running with the rest. Limits stay per pack, so one large character cannot crowd
  * out the others.
  *
  * The packs and their versions live in the pack store (OfficeSkinStore); the sets are stored with them (PackSetStore).

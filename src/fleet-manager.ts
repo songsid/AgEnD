@@ -6043,7 +6043,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** #2513: the Office view's uploaded skin packs (<AGEND_HOME>/web-office-skins/). */
   get officeSkins(): OfficeSkinStore { return (this.officeSkinsInstance ??= new OfficeSkinStore(this.dataDir)); }
   private packSetsInstance?: PackSetStore;
-  /** #4567: pack sets (one shared pack plus one per student), kept with the packs (web-office-pack-sets.ts). */
+  /** #4567: pack sets (one shared pack plus one per character), kept with the packs (web-office-pack-sets.ts). */
   get packSets(): PackSetStore { return (this.packSetsInstance ??= new PackSetStore(this.officeSkins)); }
   private sceneAssetLibraryInstance?: SceneAssetLibrary;
   get sceneAssetLibrary(): SceneAssetLibrary { return (this.sceneAssetLibraryInstance ??= new SceneAssetLibrary(this.dataDir)); }

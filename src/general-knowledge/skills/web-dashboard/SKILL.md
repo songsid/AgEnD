@@ -605,7 +605,7 @@ calls a minute and 12 reads a minute per agent, refusals counted; the person's m
 minute. A long action runs on the host's timer with a host-drawn **Cancel**; its end starts no turn. The chip over the
 scene expands to the exact state text the agent read; state kept between visits has **Reset**. A scene may draw its
 pictures from a **pack set** (`GET`/`POST /ui/office-pack-sets`, `DELETE /ui/office-pack-sets/<id>`: one shared pack
-plus per-student packs at saved versions, checked when saved and on every use — a replaced member's files are
+plus per-character packs at saved versions, checked when saved and on every use — a replaced member's files are
 unavailable; a set that is no longer ok has **Use the current versions**, `GET`/`POST /ui/office-pack-sets/<id>/repin`,
 which names the members whose pack was replaced and re-pins them only when you confirm those exact versions, checked as
 a save is; a deleted member cannot be re-pinned and stays). A scene's own **Agent signals** switch (off by default) lets
