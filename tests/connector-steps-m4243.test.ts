@@ -16,12 +16,12 @@ const server = (extra: Record<string, unknown> = {}) => ({ id: "wiki", type: "st
   agents: ["alpha", "beta"], loopback_http: false, ...extra });
 const AGENTS = [{ name: "alpha", display_name: "Alpha Writer", servers: ["wiki"], in_hub_answers: false }, { name: "beta", servers: ["wiki"], in_hub_answers: false }];
 
-async function fixture(language: string, srv: Record<string, unknown>, respond: (path: string) => { status?: number; body: unknown } | undefined = () => undefined) {
+async function fixture(language: string, srv: Record<string, unknown>, respond: (path: string, options?: any) => { status?: number; body: unknown } | undefined = () => undefined) {
   const pg = page({ url: "http://127.0.0.1:19280/settings/connectors", storage: { agend_tour_done: "1" } }); mounted.push(pg);
   const calls: string[] = [];
-  (globalThis as any).fetch = async (path: string) => {
+  (globalThis as any).fetch = async (path: string, options: any = {}) => {
     calls.push(path);
-    const r = respond(path) ?? { body: path === "/api/settings/connectors" ? { servers: [srv], agents: AGENTS } : { ok: true } };
+    const r = respond(path, options) ?? { body: path === "/api/settings/connectors" ? { servers: [srv], agents: AGENTS } : { ok: true } };
     return { ok: (r.status ?? 200) < 300, status: r.status ?? 200, headers: { get: () => "application/json" }, json: async () => r.body };
   };
   await import("/ui/js/settings-strings.js");
@@ -32,19 +32,24 @@ async function fixture(language: string, srv: Record<string, unknown>, respond: 
 }
 const steps = (pg: AppPage) => Array.from(pg.root.querySelectorAll(".agend-connector-steps li")).map((li: any) => li.className || "-");
 const nextLine = (pg: AppPage) => (pg.root.querySelector(".agend-connector-next") as any).textContent as string;
+const removedLine = (pg: AppPage) => (pg.root.querySelector(".agend-connector-removed") as any)?.textContent as string | undefined;
 const button = (pg: AppPage, text: string) => Array.from(pg.root.querySelectorAll("button")).find((b: any) => b.textContent.trim() === text) as any;
 
 describe("M-4243: connectorSteps", () => {
   it("each state's done steps, next step and line", async () => {
     const { module } = await fixture("en", server());
     const at = (srv: Record<string, unknown>, opts = {}) => module.connectorSteps(server(srv), opts);
-    expect(at({ tools: null })).toEqual({ done: [true, false, false, false], next: 2, line: "nextTest" });
-    expect(at({ tools_changed: true })).toEqual({ done: [true, false, false, false], next: 2, line: "nextReview" });
-    expect(at({}, { reviewing: true })).toEqual({ done: [true, false, false, false], next: 2, line: "nextReview" });
-    expect(at({ agents: [] })).toEqual({ done: [true, true, false, false], next: 3, line: "nextAgents" });
-    expect(at({ agents: [] }, { changedHere: true }), "choosing agents comes before restarting").toEqual({ done: [true, true, false, false], next: 3, line: "nextAgents" });
-    expect(at({}, { changedHere: true })).toEqual({ done: [true, true, true, false], next: 4, line: "nextRestart" });
-    expect(at({}), "never claims a restart happened").toEqual({ done: [true, true, true, false], next: 0, line: "setUp" });
+    const none = { load: [], removed: [] };
+    expect(at({ tools: null })).toEqual({ done: [true, false, false, false], next: 2, line: "nextTest", ...none });
+    expect(at({}, { needsTest: true }), "what it connects to changed: test again").toEqual({ done: [true, false, false, false], next: 2, line: "nextTest", ...none });
+    expect(at({ tools_changed: true })).toEqual({ done: [true, false, false, false], next: 2, line: "nextReview", ...none });
+    expect(at({}, { reviewing: true })).toEqual({ done: [true, false, false, false], next: 2, line: "nextReview", ...none });
+    expect(at({ agents: [] })).toEqual({ done: [true, true, false, false], next: 3, line: "nextAgents", ...none });
+    expect(at({ agents: [] }, { affected: ["beta"] }), "choosing agents comes first; the one taken off is still named")
+      .toEqual({ done: [true, true, false, false], next: 3, line: "nextAgents", load: [], removed: ["beta"] });
+    expect(at({}, { affected: ["alpha", "beta"] })).toEqual({ done: [true, true, true, false], next: 4, line: "nextRestart", load: ["alpha", "beta"], removed: [] });
+    expect(at({ agents: ["alpha"] }, { affected: ["alpha", "beta"] })).toEqual({ done: [true, true, true, false], next: 4, line: "nextRestart", load: ["alpha"], removed: ["beta"] });
+    expect(at({}), "never claims a restart happened").toEqual({ done: [true, true, true, false], next: 0, line: "setUp", ...none });
   });
 });
 
@@ -99,6 +104,82 @@ describe("M-4243: the steps on a connector card", () => {
     expect(nextLine(pg)).toBe("Next: restart beta to load it.");
   });
 
+  it("Prism on #4959: an agent taken off is named for a restart; the last one taken off too, beside choosing agents", async () => {
+    let view = server();
+    const { pg } = await fixture("en", view, (path, options) => {
+      if (path === "/api/settings/connectors") return { body: { servers: [view], agents: AGENTS } };
+      if (path.endsWith("/agents")) { view = server({ agents: JSON.parse(options.body).agents }); return { body: { ok: true } }; }
+      return undefined;
+    });
+    const radio = Array.from(pg.root.querySelectorAll(".agend-connector-agents input[type=radio]"))[1] as any;   // Chosen agents
+    radio.checked = true; fire(radio, "change"); await settle(5);
+    const box = (i: number) => Array.from(pg.root.querySelectorAll(".agend-connector-agent-list input[type=checkbox]"))[i] as any;
+    box(1).checked = false; fire(box(1), "change"); await settle(5);                  // beta off
+    fire(button(pg, "Save choice"), "click"); await until(() => nextLine(pg).startsWith("Next: restart"));
+    expect(nextLine(pg)).toBe("Next: restart Alpha Writer to load it.");
+    expect(removedLine(pg)).toBe("Also restart beta to remove it.");
+    const radio2 = Array.from(pg.root.querySelectorAll(".agend-connector-agents input[type=radio]"))[1] as any;
+    radio2.checked = true; fire(radio2, "change"); await settle(5);
+    box(0).checked = false; fire(box(0), "change"); await settle(5);                  // alpha off: none left
+    fire(button(pg, "Save choice"), "click"); await until(() => nextLine(pg).startsWith("Next: choose"));
+    expect(steps(pg)).toEqual(["done", "done", "next", "-"]);
+    expect(removedLine(pg)).toBe("Also restart Alpha Writer, beta to remove it.");
+  });
+
+  it("Prism on #4959: its command changed in the edit form: testing is next again until a test succeeds", async () => {
+    let view = server();
+    const { pg, calls } = await fixture("en", view, (path, options) => {
+      if (path === "/api/settings/connectors") return { body: { servers: [view], agents: AGENTS } };
+      if (path === "/api/settings/connectors/servers/wiki" && options?.method === "PUT") { view = server({ command: "uvx" }); return { body: { ok: true } }; }
+      if (path.endsWith("/test")) return { body: { ok: true, tools: [{ name: "search" }], recorded: false } };
+      return undefined;
+    });
+    expect(nextLine(pg)).toContain("Set up.");
+    fire(button(pg, "Change"), "click"); await until(() => pg.root.querySelector(".agend-connector-form, form"));
+    const command = Array.from(pg.root.querySelectorAll("input[type=text]")).find((i: any) => i.value === "npx") as any;
+    command.value = "uvx"; fire(command, "input"); await settle(5);
+    fire(pg.root.querySelector("form.agend-connector-form")!, "submit"); await until(() => calls.some((c) => c === "/api/settings/connectors/servers/wiki"));
+    await until(() => pg.root.querySelector(".agend-connector-steps") && nextLine(pg) === "Next: test it to read its tools.");
+    expect(steps(pg)).toEqual(["done", "next", "-", "-"]);
+    fire(button(pg, "Test and read its tools"), "click"); await until(() => nextLine(pg).startsWith("Next: restart"));
+    expect(nextLine(pg)).toBe("Next: restart Alpha Writer, beta to load it.");
+  });
+
+  it("its address changed, and the new test finds other tools: accepting them finishes step 2", async () => {
+    let view = server();
+    const changed = { ok: true, tools: [], recorded: false, changed: { hash: "b".repeat(64), added: ["write"], removed: [], altered: [] } };
+    const { pg, calls } = await fixture("en", view, (path, options) => {
+      if (path === "/api/settings/connectors") return { body: { servers: [view], agents: AGENTS } };
+      if (path === "/api/settings/connectors/servers/wiki" && options?.method === "PUT") { view = server({ command: "uvx" }); return { body: { ok: true } }; }
+      if (path.endsWith("/test")) return { body: changed };
+      return undefined;
+    });
+    fire(button(pg, "Change"), "click"); await until(() => Array.from(pg.root.querySelectorAll("input[type=text]")).some((i: any) => i.value === "npx"));
+    const command = Array.from(pg.root.querySelectorAll("input[type=text]")).find((i: any) => i.value === "npx") as any;
+    command.value = "uvx"; fire(command, "input"); await settle(5);
+    fire(pg.root.querySelector("form.agend-connector-form")!, "submit");
+    await until(() => pg.root.querySelector(".agend-connector-steps") && nextLine(pg) === "Next: test it to read its tools.");
+    fire(button(pg, "Test and read its tools"), "click"); await until(() => nextLine(pg) === "Next: review its tool changes.");
+    fire(button(pg, "Accept the new tools"), "click"); await until(() => calls.some((c) => c.endsWith("/review")));
+    await until(() => nextLine(pg).startsWith("Next: restart"));
+    expect(nextLine(pg)).toBe("Next: restart Alpha Writer, beta to load it.");
+  });
+
+  it("only its name changed in the edit form: no new test is asked for", async () => {
+    let view = server();
+    const { pg, calls } = await fixture("en", view, (path, options) => {
+      if (path === "/api/settings/connectors") return { body: { servers: [view], agents: AGENTS } };
+      if (path === "/api/settings/connectors/servers/wiki" && options?.method === "PUT") { view = server({ display_name: "Wiki 2" }); return { body: { ok: true } }; }
+      return undefined;
+    });
+    fire(button(pg, "Change"), "click"); await until(() => Array.from(pg.root.querySelectorAll("input[type=text]")).some((i: any) => i.value === "Wiki"));
+    const name = Array.from(pg.root.querySelectorAll("input[type=text]")).find((i: any) => i.value === "Wiki") as any;
+    name.value = "Wiki 2"; fire(name, "input"); await settle(5);
+    fire(pg.root.querySelector("form.agend-connector-form")!, "submit"); await until(() => calls.some((c) => c === "/api/settings/connectors/servers/wiki"));
+    await until(() => pg.root.querySelector(".agend-connector-steps") && nextLine(pg).startsWith("Next: restart"));
+    expect(steps(pg)).toEqual(["done", "done", "done", "next"]);
+  });
+
   it("not tested yet, in zh-TW: testing is next", async () => {
     const { pg } = await fixture("zh-TW", server({ tools: null }));
     expect(pg.root.querySelector(".agend-connector-steps .label").textContent).toBe("設定步驟");
@@ -116,6 +197,7 @@ describe("M-4243: the steps on a connector card", () => {
     expect(i18n.t("agendConnectors.nextReview")).toBe("下一步：檢視它的工具變更。");
     expect(i18n.t("agendConnectors.nextRestart", "A")).toBe("下一步：重新啟動 A 來載入這個連接器。");
     expect(i18n.t("agendConnectors.setUp", "A")).toBe("已設定完成。使用的 Agent：A。變更後要重新啟動它們才會生效。");
+    expect(i18n.t("agendConnectors.restartRemoved", "A")).toBe("也要重新啟動 A，才會移除這個連接器。");
   });
 
   it("styled: a numbered row, ticks for done, the next one filled", async () => {

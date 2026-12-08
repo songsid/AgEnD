@@ -33,6 +33,7 @@ register("agendConnectors", {
     stepDone: "Done", stepNext: "Next step",
     nextTest: "Next: test it to read its tools.", nextReview: "Next: review its tool changes.", nextAgents: "Next: choose the agents that use it.",
     nextRestart: "Next: restart {0} to load it.", setUp: "Set up. Used by {0}. After a change, restart them to load it.",
+    restartRemoved: "Also restart {0} to remove it.",
     echoed: "This server sent one of its keys back. AgEnD removed it from what was recorded.",
     changed: "Its tools changed", review: "Review", accept: "Accept the new tools",
     added: "Added: {0}", removedTools: "Removed: {0}", altered: "Changed: {0}",
@@ -81,6 +82,7 @@ register("agendConnectors", {
     stepDone: "已完成", stepNext: "下一步",
     nextTest: "下一步：測試它，讀取它的工具。", nextReview: "下一步：檢視它的工具變更。", nextAgents: "下一步：選擇要使用它的 Agent。",
     nextRestart: "下一步：重新啟動 {0} 來載入這個連接器。", setUp: "已設定完成。使用的 Agent：{0}。變更後要重新啟動它們才會生效。",
+    restartRemoved: "也要重新啟動 {0}，才會移除這個連接器。",
     echoed: "這個伺服器回傳了它的一個金鑰。AgEnD 已從記錄中移除。",
     changed: "工具有變動", review: "檢視", accept: "接受新的工具",
     added: "新增：{0}", removedTools: "移除：{0}", altered: "變更：{0}",
@@ -146,6 +148,9 @@ async function stageSecrets(entries) {
   return out;
 }
 
+/** What a server connects to (all but its name), to tell a change that needs a new test. */
+const connectionOf = (x) => JSON.stringify([x.type, x.command || "", x.args || [], x.env || {}, x.url || "", x.headers || {}, x.secret_env || [], x.secret_headers || []]);
+
 function ServerForm({ server, onDone, onCancel }) {
   const editing = !!server;
   const [id, setId] = useState(server ? server.id : "");
@@ -174,7 +179,8 @@ function ServerForm({ server, onDone, onCancel }) {
       const secrets = await stageSecrets(typed);
       const r = await confirmedWrite(`/api/settings/connectors/servers/${encodeURIComponent(id.trim())}`, { method: "PUT", label: ct(editing ? "edit" : "add"),
         body: { server: def, secrets } });
-      if (r.ok) onDone(); else setNote({ error: true, ...errorOf(r) });
+      // M-4243 (Prism on #4959): what it connects to (or a key) changed: its recorded tools are from before; test it again.
+      if (r.ok) onDone({ connection: !server || connectionOf(def) !== connectionOf(server) || typed.length > 0 }); else setNote({ error: true, ...errorOf(r) });
     } catch (r) { setNote({ error: true, ...errorOf(r) }); } finally { setBusy(false); }
   };
   const loopback = type === "http" && keys.length > 0 && /^http:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?:[:/]|$)/i.test(url.trim());
@@ -217,10 +223,11 @@ function AgentsChooser({ server, agents, onDone }) {
   const [busy, setBusy] = useState(false), [note, setNote] = useState(null);
   const save = async () => {
     setBusy(true); setNote(null);
+    const picked = mode === "all" ? agents.map((a) => a.name) : [...chosen];
     try {
       const r = await confirmedWrite(`/api/settings/connectors/servers/${encodeURIComponent(server.id)}/agents`, { method: "PUT", label: ct("saveAgents"), resendable: true,
-        body: { agents: mode === "all" ? agents.map((a) => a.name) : [...chosen], fleet_default: fleetDefault } });
-      if (r.ok) onDone(); else setNote({ error: true, ...errorOf(r) });
+        body: { agents: picked, fleet_default: fleetDefault } });
+      if (r.ok) onDone(picked); else setNote({ error: true, ...errorOf(r) });
     } catch { setNote({ error: true, text: ct("err_failed") }); } finally { setBusy(false); }
   };
   return html`<div class="field agend-connector-agents"><span class="label">${ct("agents")}</span>
@@ -236,36 +243,43 @@ function AgentsChooser({ server, agents, onDone }) {
 /**
  * M-4243: where a connector stands in its four setup steps (1 add or bring in, 2 test and read its tools, 3 choose agents,
  * 4 restart those agents) and the step to do next (1-based; 0 when nothing is due). The Fleet doesn't know when an agent
- * last loaded a change, so step 4 is due only after a change made on this card in this visit (`changedHere`), and is
- * never marked done: with nothing due, the line says to restart after a change.
+ * last loaded a change, so restarting is due only for the agents a change made on this card in this visit touched
+ * (`affected`), and is never marked done: with nothing due, the line says to restart after a change. Prism on #4959: a
+ * change to what it connects to needs a new test (`needsTest`); an agent taken off it is named too (`removed`): its
+ * restart is what stops it using the connector.
  */
-export function connectorSteps(server, { changedHere = false, reviewing = false } = {}) {
-  const tested = !!server.tools, review = tested && (server.tools_changed === true || reviewing), chosen = (server.agents || []).length > 0;
-  const next = !tested || review ? 2 : !chosen ? 3 : changedHere ? 4 : 0;
-  const line = !tested ? "nextTest" : review ? "nextReview" : !chosen ? "nextAgents" : changedHere ? "nextRestart" : "setUp";
-  return { done: [true, tested && !review, tested && !review && chosen, false], next, line };
+export function connectorSteps(server, { affected = [], reviewing = false, needsTest = false } = {}) {
+  const using = server.agents || [], tested = !!server.tools && !needsTest, review = tested && (server.tools_changed === true || reviewing), chosen = using.length > 0;
+  const load = affected.filter((n) => using.includes(n)), removed = affected.filter((n) => !using.includes(n));
+  const next = !tested || review ? 2 : !chosen ? 3 : load.length ? 4 : 0;
+  const line = !tested ? "nextTest" : review ? "nextReview" : !chosen ? "nextAgents" : load.length ? "nextRestart" : "setUp";
+  return { done: [true, tested && !review, tested && !review && chosen, false], next, line, load, removed };
 }
 
-function ConnectorSteps({ server, agents, changedHere, reviewing }) {
-  const { done, next, line } = connectorSteps(server, { changedHere, reviewing });
-  const names = (server.agents || []).map((n) => agents.find((a) => a.name === n)?.display_name || n).join(", ");
+function ConnectorSteps({ server, agents, affected, reviewing, needsTest }) {
+  const { done, next, line, load, removed } = connectorSteps(server, { affected, reviewing, needsTest });
+  const names = (list) => list.map((n) => agents.find((a) => a.name === n)?.display_name || n).join(", ");
   return html`<div class="agend-connector-steps"><span class="label">${ct("stepsTitle")}</span>
     <ol>${[1, 2, 3, 4].map((n) => html`<li key=${n} class=${done[n - 1] ? "done" : n === next ? "next" : ""} aria-current=${n === next ? "step" : null}>
       ${done[n - 1] ? html`<span class="sr-only">${ct("stepDone")} </span>` : n === next ? html`<span class="sr-only">${ct("stepNext")} </span>` : null}${ct(`step${n}`)}</li>`)}</ol>
-    <p class="note agend-connector-next">${ct(line, names)}</p></div>`;
+    <p class="note agend-connector-next">${ct(line, names(line === "nextRestart" ? load : server.agents || []))}</p>
+    ${removed.length ? html`<p class="note agend-connector-removed">${ct("restartRemoved", names(removed))}</p>` : null}</div>`;
 }
 
 function ServerCard({ server, agents, reload }) {
   const [editing, setEditing] = useState(false);
   const [test, setTest] = useState(null), [busy, setBusy] = useState(false), [note, setNote] = useState(null);
-  // M-4243: a change made on this card in this visit (agents chosen, its settings or keys, its tools recorded or accepted).
-  const [changedHere, setChangedHere] = useState(false);
+  // M-4243: the agents a change made on this card in this visit touched (its agents, settings or keys, its tools recorded
+  // or accepted: those using it then, and any taken off it), and whether what it connects to changed since its last test.
+  const [affected, setAffected] = useState([]), [needsTest, setNeedsTest] = useState(false);
+  const touched = (names) => setAffected((a) => [...new Set([...a, ...names])]);
   const runTest = async () => {
     setBusy(true); setNote(null);
     try {
       const r = await api(`/api/settings/connectors/servers/${encodeURIComponent(server.id)}/test`, { method: "POST", body: "{}" });
       setTest(r.ok ? r.body : { failed: true, timeout: r.body && r.body.error === "test_timeout", ...(r.body && r.body.error === "tools_not_listable" ? { note: errorOf(r) } : {}) });
-      if (r.ok && r.body.recorded) { setChangedHere(true); reload(); }
+      if (r.ok && !r.body.changed) setNeedsTest(false);
+      if (r.ok && r.body.recorded) { touched(server.agents); reload(); }
     } catch { setTest({ failed: true }); } finally { setBusy(false); }
   };
   const accept = async () => {
@@ -273,7 +287,7 @@ function ServerCard({ server, agents, reload }) {
     try {
       const r = await confirmedWrite(`/api/settings/connectors/servers/${encodeURIComponent(server.id)}/review`, { method: "POST", label: ct("accept"), resendable: true,
         body: { hash: test.changed.hash } });
-      if (r.ok) { setTest(null); setChangedHere(true); reload(); } else setNote({ error: true, ...errorOf(r) });
+      if (r.ok) { setTest(null); setNeedsTest(false); touched(server.agents); reload(); } else setNote({ error: true, ...errorOf(r) });
     } catch { setNote({ error: true, text: ct("err_failed") }); } finally { setBusy(false); }
   };
   const remove = async () => {
@@ -284,11 +298,11 @@ function ServerCard({ server, agents, reload }) {
       if (r.ok) reload(); else setNote({ error: true, ...errorOf(r) });
     } catch { setNote({ error: true, text: ct("err_failed") }); } finally { setBusy(false); }
   };
-  if (editing) return html`<${ServerForm} server=${server} onDone=${() => { setEditing(false); setChangedHere(true); reload(); }} onCancel=${() => setEditing(false)} />`;
+  if (editing) return html`<${ServerForm} server=${server} onDone=${({ connection }) => { setEditing(false); if (connection) setNeedsTest(true); touched(server.agents); reload(); }} onCancel=${() => setEditing(false)} />`;
   const changed = test && test.changed;
   return html`<section class="card agend-connector" data-connector=${server.id}>
     <header class="agend-connector-head"><h3>${server.display_name || server.id}</h3><code>${server.id}</code></header>
-    <${ConnectorSteps} server=${server} agents=${agents} changedHere=${changedHere} reviewing=${!!(test && test.changed)} />
+    <${ConnectorSteps} server=${server} agents=${agents} affected=${affected} needsTest=${needsTest} reviewing=${!!(test && test.changed)} />
     <p class="agend-connector-what">${server.type === "stdio" ? ct("runs", [server.command, ...(server.args || [])].join(" ")) : ct("address", server.url)}</p>
     ${server.type === "stdio" ? html`<p class="note agend-connector-pin">${ct("pinHint")}</p>` : null}
     ${server.secrets.length ? html`<ul class="agend-connector-secrets">${server.secrets.map((s) => html`<li key=${s.name}><code>${s.name}</code> ${s.saved ? ct("saved") : ct("notSaved")}</li>`)}</ul>` : null}
@@ -304,7 +318,7 @@ function ServerCard({ server, agents, reload }) {
       ${changed.removed.length ? html`<p>${ct("removedTools", changed.removed.join(", "))}</p>` : null}
       ${changed.altered.length ? html`<p>${ct("altered", changed.altered.join(", "))}</p>` : null}
       <button type="button" class="btn btn-sm" disabled=${busy} onClick=${accept}>${ct("accept")}</button></div>` : null}
-    <${AgentsChooser} key=${`${server.agents.join(",")}:${server.fleet_default}`} server=${server} agents=${agents} onDone=${() => { setChangedHere(true); reload(); }} />
+    <${AgentsChooser} key=${`${server.agents.join(",")}:${server.fleet_default}`} server=${server} agents=${agents} onDone=${(picked) => { touched([...server.agents, ...picked]); reload(); }} />
     <${Feedback} note=${note} />
     <div class="row"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${runTest}>${busy ? ct("testing") : ct("test")}</button>
       <button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => setEditing(true)}>${ct("edit")}</button>
