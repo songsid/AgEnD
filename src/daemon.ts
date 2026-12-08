@@ -1782,7 +1782,10 @@ export class Daemon extends EventEmitter {
     text: string;
     label: string;
     dialog: string;
-    answeredAt: number;
+    /** Monotonic time of the No, for the age logged when the notice waits. */
+    answeredMono: number;
+    /** M-4270: each reason a scan could not deliver is logged once per notice, not every 5 s. */
+    loggedReasons: Set<string>;
     current: () => boolean;
   } | null = null;
   /** Generation/signature fence for safety dialogs while their screen is still visible. */
@@ -5354,7 +5357,6 @@ export class Daemon extends EventEmitter {
               if (stale()) return;
               const keyScreen = this.nativePaneLifecycle ? await pollTmux.capturePane() : currentPane;
               if (stale() || !Daemon.dialogMatches(dialog, keyScreen)) return;
-              const answeredAt = Date.now();
               let sent = false;
               if (SPECIAL_KEYS.has(key)) {
                 sent = await (this.nativePaneLifecycle ? pollTmux.sendSpecialKey(key as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left", undefined, { kind: "dialog", screen: keyScreen }) : pollTmux.sendSpecialKey(key as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left"));
@@ -5373,7 +5375,9 @@ export class Daemon extends EventEmitter {
                 // M-4268: owed whatever input arrived around the key: one notice per denial episode (a second denial
                 // while one is owed replaces it; the text is the same).
                 if (notice?.retryAfterDismissal) {
-                  this.pendingDialogNotice = { ...notice, dialog: dialog.description, answeredAt, current: () => !stale() };
+                  this.pendingDialogNotice = {
+                    ...notice, dialog: dialog.description, answeredMono: performance.now(), loggedReasons: new Set(), current: () => !stale(),
+                  };
                 }
               }
               if (!sent) {
@@ -5483,10 +5487,22 @@ export class Daemon extends EventEmitter {
       return;
     }
     const current = () => this.pendingDialogNotice === notice && notice.current();
+    const ageMs = () => Math.round(performance.now() - notice.answeredMono);
+    // M-4270: a busy pane fails every scan for the same reason: say it once per notice. The notice has no age bound, as
+    // dropping it would leave the agent believing the person refused: a late delivery is logged with its age instead.
+    const logOnce = (reason: string, fields: Record<string, unknown> = {}) => {
+      if (notice.loggedReasons.has(reason)) return;
+      notice.loggedReasons.add(reason);
+      if (reason === "composer-not-empty") {
+        this.logger.info({ dialog: notice.dialog, reason, ageMs: ageMs() }, "Safety dialog notice waiting for an empty input box");
+      } else {
+        this.logger.warn({ dialog: notice.dialog, reason, ageMs: ageMs(), ...fields }, "Safety dialog notice follow-up failed");
+      }
+    };
     try {
       if (await this.transcriptMonitor?.pollIncrement() === false) return;
     } catch {
-      if (current()) this.logger.warn({ dialog: notice.dialog, reason: "transcript-read-failed" }, "Safety dialog notice follow-up failed");
+      if (current()) logOnce("transcript-read-failed");
       return;
     }
     if (!current()) return;
@@ -5525,8 +5541,9 @@ export class Daemon extends EventEmitter {
         mayHavePasted = outcome === "possibly-sent";
       });
     } finally {
-      if (current() && !submitted && reason !== "composer-not-empty") {
-        this.logger.warn({ dialog: notice.dialog, reason, mayHavePasted }, "Safety dialog notice follow-up failed");
+      if (current() && !submitted) logOnce(reason, { mayHavePasted });
+      if ((submitted || mayHavePasted) && notice.loggedReasons.size) {
+        this.logger.info({ dialog: notice.dialog, ageMs: ageMs(), submitted }, "Safety dialog notice delivered after a wait");
       }
       if (submitted || mayHavePasted) retire();
     }
