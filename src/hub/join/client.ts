@@ -24,11 +24,12 @@ const descriptorField = { descriptor: companyDescriptorSchema.optional() };
  * before ("unavailable", or "invalid" for a body that is not a Hub's), so start/retry behave as they did.
  */
 export class CompanyJoinReachError extends HubProtocolError {
-  constructor(readonly kind: "unreachable" | "certificate" | "not-hub", code: "unavailable" | "invalid" = "unavailable") { super(code); }
+  constructor(readonly kind: "unreachable" | "certificate" | "not-hub" | "member-unreachable", code: "unavailable" | "invalid" = "unavailable") { super(code); }
 }
 const CERT_ERRORS = new Set(["ERR_AGEND_PILOT_CERTIFICATE", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "SELF_SIGNED_CERT_IN_CHAIN",
   "DEPTH_ZERO_SELF_SIGNED_CERT", "CERT_HAS_EXPIRED", "CERT_NOT_YET_VALID", "ERR_TLS_CERT_ALTNAME_INVALID", "CERT_UNTRUSTED", "CERT_REVOKED", "HOSTNAME_MISMATCH"]);
 export class CompanyJoinRemoteError extends Error {
+  override readonly name = "CompanyJoinRemoteError";
   constructor(readonly code: string) { super("Hub join refused"); }
 }
 /** Per-request OS and configured roots, with no process/global trust-store mutation. Node <22.15 retains its default roots. */
@@ -127,8 +128,19 @@ export class CompanyJoinClient {
     validateJoinBinding(binding); if (!current()) throw new HubProtocolError("stale");
     const agent = pinnedHubAgent(binding.hub, current);
     try {
-      const challenge = validated(z.strictObject({ nonce: hash, expiresAt: epoch }), await this.json(binding.hub.memberOrigin,
-        "/hub/v1/join/challenge", { binding, purpose }, current, agent));
+      // S-362: the challenge is the first request to the member port, and it changes nothing at the Hub. Not getting a
+      // usable challenge — refused, reset, no answer, something other than the Hub answering there (as a proxy's page),
+      // an answer cut off or not a challenge — is said as such (#4977 r1 P3). The Hub's own refusal, a changed identity
+      // and a lost freshness keep their own meaning; nothing after the challenge (the purpose request) is reclassified.
+      let challenge: { nonce: string; expiresAt: number };
+      try {
+        challenge = validated(z.strictObject({ nonce: hash, expiresAt: epoch }), await this.json(binding.hub.memberOrigin,
+          "/hub/v1/join/challenge", { binding, purpose }, current, agent));
+      } catch (error) {
+        const unusable = error instanceof CompanyJoinReachError ? error.kind === "unreachable" || error.kind === "not-hub"
+          : error instanceof HubProtocolError && error.constructor === HubProtocolError && (error.code === "unavailable" || error.code === "invalid");
+        throw unusable ? new CompanyJoinReachError("member-unreachable") : error;
+      }
       const now = this.options.now?.() ?? Date.now();
       if (challenge.expiresAt <= now || challenge.expiresAt - now > 30_000 || !current()) throw new HubProtocolError("stale");
       const proof = signJoinProof(binding, purpose, challenge.nonce, challenge.expiresAt, payload, key);

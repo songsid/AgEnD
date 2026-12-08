@@ -79,7 +79,7 @@ export class RequestContextReturns {
  /** Called in the same transaction as the actual B operation, never for a held-only image. */
  admitted(op:RequestContextOperationRecord,context:RequestContextV1,inserted:boolean):void {
   this.writable();assertRequestContextRootOpen(this.db,op.binding.rootContextId);const delivery=this.delivery(op.deliveryId),meta=delivery.payload.meta as Record<string,unknown>|undefined;
-  const bearing=op.binding.verb==="request_information"||op.binding.verb==="send_to_instance"&&meta?.requires_reply==="true";
+  const bearing=op.binding.verb==="request_information"||(op.binding.verb==="send_to_instance"||op.binding.verb==="delegate_task")&&meta?.requires_reply==="true";
   if(bearing){
    const previous=this.read(op.deliveryId),expected=this.expected(op);
    if(previous){const {state,responseOperationId,responseDeliveryId,closeReason,...immutable}=previous;if(requestContextDigest(expected)!==requestContextDigest(immutable))throw Error("request-context return registration conflict");}

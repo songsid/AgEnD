@@ -211,6 +211,82 @@ describe("the store: each file shows its own upload progress", () => {
     await again;
     expect([e.outgoing.state, calls.at(-1)!.body.attachments]).toEqual(["sent", ["1".repeat(32), "2".repeat(32)]]);
   });
+  it("#4979: a file that can't be read any more says so (Put back, attach the current one); a dropped connection still says check the connection", async () => {
+    const made: any[] = [];
+    const { s, calls } = await store((path) => (path === "/ui/send" ? { body: { sent: true, messageId: "m1" } } : { body: {} }), { XMLHttpRequest: fakeXhr(made) });
+    // As Chromium does: once the file on disk changed, reading the attached File rejects (NotReadableError).
+    const blob = (readable: boolean) => ({ arrayBuffer: () => (readable ? Promise.resolve(new ArrayBuffer(1)) : Promise.reject(new DOMException("changed", "NotReadableError"))) });
+    const changed = { ...file("Workbook B.xlsx", 17_988_643, ""), slice: () => blob(false) };
+    const steady = { ...file("Workbook A.xlsx", 11_048_903, ""), slice: () => blob(true) };
+    s.state.pendingFiles.w = [steady, changed];
+    const going = s.send("w");
+    await flush(); await flush();
+    made[0].answer(200, { id: "1".repeat(32) });
+    await flush(); await flush();
+    made[1].onerror();
+    await going;
+    const [e] = s.state.outgoing.w;
+    expect([e.outgoing.state, e.files.map((f: any) => f.state), calls.some((c) => c.path === "/ui/send")]).toEqual(["failed", ["done", "failed"], false]);
+    expect(e.outgoing.error).toBe("Workbook B.xlsx: the attached copy can't be read any more (the file was changed, moved or deleted, or access to it was lost) — choose Put back, remove this file, then attach the current one");
+    // Retry sends the same File: the browser refuses it again (an abort reads the same), and the words stay.
+    const again = s.retryOutgoing("w", e.clientId);
+    await flush(); await flush();
+    made[2].onabort();
+    await again;
+    expect([e.outgoing.state, e.outgoing.error]).toEqual(["failed", "Workbook B.xlsx: the attached copy can't be read any more (the file was changed, moved or deleted, or access to it was lost) — choose Put back, remove this file, then attach the current one"]);
+    // The file is readable: the connection dropped, as before.
+    const net = await store(() => ({ body: {} }), { XMLHttpRequest: fakeXhr(made) });
+    net.s.state.pendingFiles.w = [{ ...steady }];
+    const lost = net.s.send("w");
+    await flush(); await flush();
+    made.at(-1).onerror();
+    await lost;
+    expect(net.s.state.outgoing.w[0].outgoing.error).toBe("Workbook A.xlsx: the upload was cut off — check the connection");
+  });
+  it("#4979 review P2: a read that never settles is bounded — the failed send ends with the connection's words and the next send goes", async () => {
+    const made: any[] = [];
+    const timers: Array<{ fn: () => void; ms: number }> = [];
+    const { s, calls } = await store((path) => (path === "/ui/send" ? { body: { sent: true, messageId: "m" + calls.length } } : { body: {} }),
+      { XMLHttpRequest: fakeXhr(made), setTimeout: (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; } });
+    const hung = { ...file("Workbook B.xlsx", 17_988_643, ""), slice: () => ({ arrayBuffer: () => new Promise(() => {}) }) };
+    s.state.pendingFiles.w = [hung];
+    const first = s.send("w");
+    s.setDraft("w", "after");
+    const second = s.send("w");
+    await flush(); await flush();
+    made[0].onerror();
+    await flush(); await flush();
+    const [e1, e2] = s.state.outgoing.w;
+    expect([e1.outgoing.state, e2.outgoing.state, calls.filter((c) => c.path === "/ui/send").length], "held while the read is pending").toEqual(["sending", "queued", 0]);
+    const probe = timers.find((x) => x.ms === 2000)!;
+    expect(probe, "the read is bounded").toBeTruthy();
+    probe.fn();
+    await first; await second;
+    expect([e1.outgoing.state, e1.outgoing.error]).toEqual(["failed", "Workbook B.xlsx: the upload was cut off — check the connection"]);
+    expect([e2.outgoing.state, calls.filter((c) => c.path === "/ui/send").map((c) => c.body.message)]).toEqual(["sent", ["after"]]);
+  });
+  it("#4979 review P3: Put back keeps the rest of the failed message (its text and the other files) in the composer", async () => {
+    const made: any[] = [];
+    const { s } = await store((path) => (path === "/ui/send" ? { body: { sent: true, messageId: "m1" } } : { body: {} }), { XMLHttpRequest: fakeXhr(made) });
+    const gone = { ...file("Workbook B.xlsx", 10, ""), slice: () => ({ arrayBuffer: () => Promise.reject(new DOMException("gone", "NotReadableError")) }) };
+    const kept = { ...file("Workbook A.xlsx", 10, ""), slice: () => ({ arrayBuffer: () => Promise.resolve(new ArrayBuffer(1)) }) };
+    s.state.pendingFiles.w = [kept, gone];
+    s.setDraft("w", "both workbooks");
+    const going = s.send("w");
+    await flush(); await flush();
+    made[0].answer(200, { id: "1".repeat(32) });
+    await flush(); await flush();
+    made[1].onerror();
+    await going;
+    const [e] = s.state.outgoing.w;
+    s.putBackOutgoing("w", e.clientId);
+    expect([s.state.drafts.w, (s.state.pendingFiles.w || []).map((f: any) => (f.file || f).name), s.state.outgoing.w.length]).toEqual(["both workbooks", ["Workbook A.xlsx", "Workbook B.xlsx"], 0]);
+  });
+  it("#4979: zh-TW words for a file that can't be read any more", async () => {
+    const t = await i18n("zh-TW");
+    expect(t("chatUpload.fileUnreadable")).toBe("附加的這份檔案已無法讀取（檔案在附加後被變更、移動或刪除，或失去存取權限）。請按「放回輸入框」，移除這個檔案，再附加目前的檔案");
+    await i18n("en");
+  });
   it("a 401 on an upload ends the session as fetch's would (AgendAuth.unauthorized)", async () => {
     const made: any[] = [];
     const unauthorized = vi.fn();

@@ -1,8 +1,8 @@
 import * as daemonModule from "../src/daemon.js";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TmuxManager } from "../src/tmux-manager.js";
@@ -39,6 +39,7 @@ const useTmux = (bin: string) => { process.env.AGEND_TMUX_BIN = bin; resetTmuxRe
 const PREV_BIN = process.env.AGEND_TMUX_BIN;
 if (SYSTEM_TMUX) useTmux(SYSTEM_TMUX);
 afterEach(() => {
+  vi.unstubAllEnvs();
   process.env.PATH = ORIGINAL_PATH;
   if (SYSTEM_TMUX) useTmux(SYSTEM_TMUX);
   try { tmux("kill-server"); } catch { /* gone */ }
@@ -58,6 +59,49 @@ function failingTmux(subcommand: string): string {
 }
 
 describe.skipIf(!have("tmux"))("TmuxManager.killWindowConfirmed", () => {
+  it("M-4261: A’s stale id cannot kill B’s window on a fresh server", async () => {
+    TmuxManager.setSocketName(SOCK);
+    const id = tmux("-f", "/dev/null", "new-session", "-d", "-s", "s", "-n", "agent-b", "-P", "-F", "#{window_id}", "sleep 100").trim();
+    const instanceDir = join(socketRoot, "agent-a");
+    mkdirSync(instanceDir);
+    writeFileSync(join(instanceDir, "window-id"), id);
+    const checkpointSessionId = vi.fn();
+    const self = {
+      name: "agent-a", instanceDir, tmuxSessionName: "s",
+      checkpointSessionId,
+    };
+    await (daemonModule.Daemon.prototype as any).retireSavedTmuxWindow.call(self);
+    expect(checkpointSessionId).not.toHaveBeenCalled();
+    const bound = new TmuxManager("s", id);
+    expect(await bound.killWindowIfNamed("agent-a")).toBe(false); // orphan stop also uses the guard
+    expect(tmux("display-message", "-p", "-t", id, "#{window_name}").trim()).toBe("agent-b");
+  });
+
+  it("M-4261: startup checks Unicode names without a UTF-8 locale and rechecks after checkpointing", async () => {
+    TmuxManager.setSocketName(SOCK);
+    for (const name of ["LANG", "LC_ALL", "LC_CTYPE"]) vi.stubEnv(name, undefined);
+    tmux("-f", "/dev/null", "new-session", "-d", "-s", "s", "-n", "keeper", "sleep 100");
+    const id = tmux("new-window", "-a", "-t", "s", "-n", "agent-企劃", "-P", "-F", "#{window_id}", "sleep 100").trim();
+    const instanceDir = join(socketRoot, "agent-a");
+    mkdirSync(instanceDir);
+    writeFileSync(join(instanceDir, "window-id"), id);
+    const checkpointSessionId = vi.fn().mockImplementationOnce(() => { tmux("rename-window", "-t", id, "agent-b"); });
+    const self = {
+      name: "agent-企劃", instanceDir, tmuxSessionName: "s",
+      checkpointSessionId,
+    };
+    await (daemonModule.Daemon.prototype as any).retireSavedTmuxWindow.call(self);
+    expect(checkpointSessionId).toHaveBeenCalledOnce();
+    expect(tmux("display-message", "-p", "-t", id, "#{window_name}").trim()).toBe("agent-b");
+    expect(await new TmuxManager("s", id).killWindowIfNamed("agent-b")).toBe(true);
+
+    const owned = tmux("new-window", "-a", "-t", "s", "-n", "agent-企劃", "-P", "-F", "#{window_id}", "sleep 100").trim();
+    writeFileSync(join(instanceDir, "window-id"), owned);
+    await (daemonModule.Daemon.prototype as any).retireSavedTmuxWindow.call({ ...self, logger: { info: vi.fn() } });
+    expect(checkpointSessionId).toHaveBeenCalledTimes(2);
+    expect(tmux("list-windows", "-t", "s", "-F", "#{window_name}").trim()).toBe("keeper");
+  });
+
   it("kills a window known only by name and confirms it is gone", async () => {
     TmuxManager.setSocketName(SOCK);
     tmux("-f", "/dev/null", "new-session", "-d", "-s", "s", "-x", "80", "-y", "24", "sleep 100");

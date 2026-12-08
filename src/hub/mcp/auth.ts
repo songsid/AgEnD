@@ -6,7 +6,7 @@ import { personFromString, type HubCore, type HubOperationPermit } from "../http
 import { HubProtocolError, plain, person as personSchema, validated } from "../validation.js";
 import type { HubRequestContext, PersonKey } from "../types.js";
 
-export const HUB_MCP_SCOPES = ["rooms:read", "rooms:post", "agents:ask"] as const;
+export const HUB_MCP_SCOPES = ["rooms:read", "rooms:post", "agents:ask", "files:read", "files:write"] as const;
 export type HubMcpScope = typeof HUB_MCP_SCOPES[number];
 export const HUB_MCP_APP_IDLE = 30 * 24 * 60 * 60_000;
 export const HUB_MCP_ACCESS_TTL = 60 * 60_000;
@@ -15,7 +15,7 @@ const digest = (value: string) => createHash("sha256").update(value).digest("hex
 const secret = () => randomBytes(32).toString("base64url");
 const opaque = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const label = plain(160).min(1).max(80).refine(v => v === v.trim() && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(v));
-const scopesSchema = z.array(z.enum(HUB_MCP_SCOPES)).min(1).max(3).refine(v => new Set(v).size === v.length);
+const scopesSchema = z.array(z.enum(HUB_MCP_SCOPES)).min(1).max(HUB_MCP_SCOPES.length).refine(v => new Set(v).size === v.length);
 function redirect(value: string): boolean {
   try { const u = new URL(value); return !u.username && !u.password && !u.hash &&
     (u.protocol === "https:" || u.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(u.hostname)); }
@@ -237,16 +237,27 @@ export class HubMcpAuth {
     const token = this.token(value,"access"), checked = await this.liveApp(token.app_id);
     this.core.atomic(db => { if(!checked.current() || this.token(value,"access").token_hash !== token.token_hash) throw new HubMcpOAuthError("invalid_grant");
       db.prepare("UPDATE hub_mcp_apps SET seen_at=? WHERE id=?").run(this.now(),checked.row.id); },checked.permit);
-    const id = checked.row.id, person = checked.person, sessionId = `mcp:${id}`, image = authorityImage(checked.row);
-    let permit = checked.permit, resolved = true;
+    const id = checked.row.id, image = authorityImage(checked.row);
     // S-346 F10: the token row and the app row in one read, with the token's hash taken once per request. An expired or
     // ended token, a changed app image or an idle app is not current (a later authenticate ends what has expired).
     const hash = digest(value);
-    const identityCurrent = () => { try {
+    return this.principal(checked, () => { try {
       const { t, row } = this.core.atomic(db => ({ t: db.prepare("SELECT * FROM hub_mcp_tokens WHERE token_hash=?").get(hash) as TokenRow | undefined,
         row: db.prepare("SELECT * FROM hub_mcp_apps WHERE id=?").get(id) as AppRow | undefined }));
       return !!t && !!row && t.kind === "access" && t.expires_at > this.now() && t.app_id === id && this.valid(row) && authorityImage(row) === image;
-    } catch { return false; } };
+    } catch { return false; } });
+  }
+  /**
+   * M-4254: the app behind a single-use file link, with no bearer. The same live checks as authenticate (app active and
+   * unchanged, person current, the AI-app policy allowing them); the link itself was spent before this is called.
+   */
+  async linkPrincipal(appId: string) {
+    const checked = await this.liveApp(appId), image = authorityImage(checked.row);
+    return this.principal(checked, () => { try { const row = this.app(appId); return !!row && this.valid(row) && authorityImage(row) === image; } catch { return false; } });
+  }
+  private principal(checked: Awaited<ReturnType<HubMcpAuth["liveApp"]>>, identityCurrent: () => boolean) {
+    const id = checked.row.id, person = checked.person, sessionId = `mcp:${id}`;
+    let permit = checked.permit, resolved = true;
     const current = () => { try { permit.assertCurrent(); return identityCurrent(); } catch { return false; } };
     // The first requirePerson of this request reuses the app, directory facts and permit authenticate just resolved
     // (still re-checked by current()); every later one resolves them again.

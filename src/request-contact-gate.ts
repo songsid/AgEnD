@@ -9,6 +9,7 @@ import { ContactHeldError } from "./contact-auth-service.js";
 import type { ContactAuthStore, ContactRequest, ContactDecisionAuthority } from "./contact-auth-store.js";
 import type { ContactPerson, ContactTicket, ContactTicketDecision, ContactVerb } from "./contact-auth-types.js";
 import { RequestContextV1Schema, RequestOperationBindingV1Schema, type RequestContextActorV1, type RequestContextV1, type RequestOperationBindingV1 } from "./request-context-protocol.js";
+import type { RequestHubTeam } from "./request-context-policy.js";
 import { RequestContextStore, requestContextDigest, requestContextJson } from "./request-context-store.js";
 const TABLE = "request_context_contacts_v1";
 const VERBS: readonly string[] = ["send_to_instance", "delegate_task", "request_information", "broadcast", "report_result"];
@@ -28,6 +29,8 @@ export interface RequestContactGateHost {
   rootRetired?(rootId: string): boolean;
   /** H static constraints and unendorsed Hub exception; absent keeps the existing hold policy. */
   hubRelayAllowed?(context:RequestContextV1,binding:RequestOperationBindingV1,delivery:NewOutboxDelivery):boolean;
+  /** #4972: the Fleet's live team answer. Absent: a Hub turn's task goes nowhere. */
+  hubTeam?:RequestHubTeam;
 }
 export interface RequestContactGatePorts {
   ready(): void;

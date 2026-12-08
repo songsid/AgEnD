@@ -122,7 +122,8 @@ export function waitingMessage(waiting) {
 /** A held or ended operation's reason, in the spec's words where it has them (else null: the existing wording). */
 export function reasonMessage(view) {
   const r = view?.reason;
-  if (r === "expired" && !view.issued) return j1("E12");
+  // "nothing was created" only when that is known (#4977: a lost reply past the deadline gets the expired words instead).
+  if (r === "expired" && !view.issued && view.outcomeKnown !== false) return j1("E12");
   return r === "denied" ? j1("E9") : r === "limit-reached" ? j1("E10") : r === "backpressure" ? j1("E11") : r === "offer-pending" ? j1("E13")
     : r === "unknown" || r === "uncertain" ? j1("E14") : r === "separate-hostnames" ? j1("E7") : null;
 }

@@ -11,8 +11,13 @@ import { AdGroupsNote } from "./hub-ad-groups-note.js";
    never added to the shared hub-ai-apps-strings.js, which an open tab may hold from the release before. */
 register("hubAppsList",{en:{connected:"Connected apps"},"zh-TW":{connected:"已連接的 App"}});
 
-export const APP_SCOPES=Object.freeze(["rooms:read","rooms:post","agents:ask"]);
+/* M-4254: opening room files, in its own namespace for the same reason. */
+register("hubAppFiles",{en:{read:"Open files in those rooms",write:"Upload files to those rooms",egress:"Files it opens go to your AI app and its provider too."},
+ "zh-TW":{read:"開啟這些房間裡的檔案",write:"上傳檔案到這些房間",egress:"它開啟的檔案也會交給你的 AI App 與它的服務商。"}});
+
+export const APP_SCOPES=Object.freeze(["rooms:read","rooms:post","agents:ask","files:read","files:write"]);
 const keys={"rooms:read":"read","rooms:post":"post","agents:ask":"ask"};
+const scopeLabel=scope=>scope==="files:read"?t("hubAppFiles.read"):scope==="files:write"?t("hubAppFiles.write"):ha(keys[scope]);
 const styles=new WeakMap();
 export function linkHubAppsCss(doc=typeof document==="undefined"?null:document){
  if(!doc?.head)return Promise.resolve(false);if(styles.has(doc))return styles.get(doc);
@@ -44,9 +49,9 @@ export function AppConsentPage({client,request,person,returnTo=url=>location.ass
   ${!ready?html`<${StyleWait} ready=${ready} retry=${retry}/>`:view===null?html`<p role="status">${ha("loading")}</p>`:!view.ok?html`<${ReadError} value=${view} retry=${reload}/>`:html`
    <p>${ha("consentLead",view.name,person||"")}</p><p class="note">${ha("unverified")}</p>
    <div class="hub-app-destination"><strong>${ha(destination?.startsWith("http:")?"localReturn":"returnLabel")}</strong><p>${destination||ha("invalidReturn")}</p><p class="note">${ha("returnWarning")}</p></div>
-   ${APP_SCOPES.filter(scope=>view.scopes.includes(scope)).map(scope=>html`<label class="check" key=${scope}><input type="checkbox" data-app-scope=${scope} checked=${scopes.includes(scope)} disabled=${busy} onChange=${e=>setScopes(old=>e.target.checked?[...old,scope]:old.filter(x=>x!==scope))}/><span>${ha(keys[scope])}</span></label>`)}
+   ${APP_SCOPES.filter(scope=>view.scopes.includes(scope)).map(scope=>html`<label class="check" key=${scope}><input type="checkbox" data-app-scope=${scope} checked=${scopes.includes(scope)} disabled=${busy} onChange=${e=>setScopes(old=>e.target.checked?[...old,scope]:old.filter(x=>x!==scope))}/><span>${scopeLabel(scope)}</span></label>`)}
    <label class="check"><input type="checkbox" disabled=${true} checked=${false}/><span>${ha("inbox")} · ${ha("later")}</span></label>
-   <p class="note">${ha("noAdmin")}</p><p class="note">${ha("privacy")}</p>${!scopes.length?html`<p class="note">${ha("chooseScope")}</p>`:null}
+   <p class="note">${ha("noAdmin")}</p><p class="note">${ha("privacy")}</p>${view.scopes.includes("files:read")?html`<p class="note">${t("hubAppFiles.egress")}</p>`:null}${!scopes.length?html`<p class="note">${ha("chooseScope")}</p>`:null}
    <div class="hub-app-actions"><button type="button" class="btn btn-primary hub-app-button" disabled=${busy||!scopes.length||!destination} onClick=${()=>finish(false)}>${ha("allow")}</button><button type="button" class="btn hub-app-button" disabled=${busy} onClick=${()=>finish(true)}>${ha("cancel")}</button></div>`}
    ${error?html`<p class="err" role="alert">${error}</p>`:null}</section></div>`;
 }
@@ -76,7 +81,7 @@ export function MyAiAppsPage({client}){
   ${/* M-4052 (Sentinel's M-4048 #8): while this account may not connect an app, no setup steps or copy actions (a copied
      prompt read as "ready to use"); the reason and the existing connections stay, and the steps come back once allowed. */ ""}
   ${view.available===false?html`<section class="card"><p role="status">${ha("denied")}</p></section>`:html`<${SetupCard} address=${view.address}/>`}
-  <section class="card"><h3>${t("hubAppsList.connected")}</h3><p class="note">${ha("idle")}</p>${view.apps?.length?html`<ul class="hub-app-list">${view.apps.map(app=>html`<li class="s-row hub-app-entry" key=${app.id}><div class="hub-app-row"><strong>${app.name}</strong><small class="note">${appConnectionDates(app.connectedAt,app.lastUsedAt)}</small><small>${ha("may",APP_SCOPES.filter(scope=>app.scopes?.includes(scope)).map(scope=>ha(keys[scope])).join(" · "))}</small></div><button type="button" class="btn hub-app-button hub-app-disconnect" disabled=${busy!==null} onClick=${()=>disconnect(app.id)}>${ha("disconnect")}</button></li>`)}</ul>`:html`<p>${ha("empty")}</p>`}<p role="status" class="note">${note}</p></section>`}</div>`;
+  <section class="card"><h3>${t("hubAppsList.connected")}</h3><p class="note">${ha("idle")}</p>${view.apps?.length?html`<ul class="hub-app-list">${view.apps.map(app=>html`<li class="s-row hub-app-entry" key=${app.id}><div class="hub-app-row"><strong>${app.name}</strong><small class="note">${appConnectionDates(app.connectedAt,app.lastUsedAt)}</small><small>${ha("may",APP_SCOPES.filter(scope=>app.scopes?.includes(scope)).map(scopeLabel).join(" · "))}</small></div><button type="button" class="btn hub-app-button hub-app-disconnect" disabled=${busy!==null} onClick=${()=>disconnect(app.id)}>${ha("disconnect")}</button></li>`)}</ul>`:html`<p>${ha("empty")}</p>`}<p role="status" class="note">${note}</p></section>`}</div>`;
 }
 export function AiAppsAdminCard({client}){
  const scope=useMemo(()=>client.aiAppsScope?.(),[client]),[view,reload]=useRead(client,"aiAppsSettings",undefined,scope),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[note,setNote]=useState(""),life=useLife(client),[ready,retry]=useStyle();

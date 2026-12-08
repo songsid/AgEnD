@@ -1596,14 +1596,19 @@ export class HubGroupRooms {
     const me = await this.who(ctx), store = this.store();
     this.core.atomic(db => { this.member(db, id, me); if (this.room(db, id).archived) throw new HubRoomRefusal(409, "archived"); store.admit(db, { uploader: me }, declaredBytes); }, this.fence(ctx));
   }
-  /** M-3125: a member's file for a later post in this room, pending one hour (as in a 1:1 chat). */
-  async upload(ctx: HubRequestContext, id: string, name: string, bytes: Buffer): Promise<GroupRoomFileView> {
+  /**
+   * M-3125: a member's file for a later post in this room, pending one hour (as in a 1:1 chat). M-4254: `settle` runs in the
+   * same transaction (an AI app's operation receipt), so the file and its receipt commit together or not at all.
+   */
+  async upload(ctx: HubRequestContext, id: string, name: string, bytes: Buffer, settle?: (db: DB, fileId: string) => void): Promise<GroupRoomFileView> {
     const me = await this.who(ctx), store = this.store();
     return this.core.atomic((db, tx) => {
       this.member(db, id, me); if (this.room(db, id).archived) throw new HubRoomRefusal(409, "archived");
       const ref = store.createUpload(db, { roomId: id, uploader: me, name, bytes });
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "file.upload", result: "allowed",
-        reasonCode: `question:${ref.size}:${ref.mime}:${ref.sha256}`, contentRef: this.core.deps.content.put(tx, { question: ref.name }), roomId: id });
+        reasonCode: `question:${ref.size}:${ref.mime}:${ref.sha256}`, contentRef: this.core.deps.content.put(tx, { question: ref.name }), roomId: id,
+        ...(ctx.application ? { codeId: ctx.application.id } : {}) });   // M-4254: an upload through an AI app names the app
+      settle?.(db, ref.id);
       return groupFileView(id, ref);
     }, this.fence(ctx));
   }
@@ -1614,21 +1619,35 @@ export class HubGroupRooms {
   async download(ctx: HubRequestContext, id: string, fileId: string): Promise<{ name: string; mime: string; image: boolean; bytes: Buffer }> {
     const me = await this.who(ctx), store = this.store(), now = this.core.now();
     return this.core.atomic((db, tx) => {
-      const member = this.member(db, id, me), row = store.row(db, fileId);
-      if (!row || row.room_id !== id) throw new HubProtocolError("not-found");
-      // The listing's own visibility rule (Ridge, M-3118): the post at or after the floor, its lineage's audience at or after it, and the
-      // post it answers too — a chained answer after a viewer joined does not reveal a hidden question's files, nor its own.
-      const visible = row.state === "bound" && !!row.message_id && !!db.prepare(`SELECT 1 FROM hub_room_posts p WHERE p.id=? AND p.room_id=? AND p.sequence>=?
-        AND (p.stage IS NULL OR p.stage='answered')
-        AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=p.id),p.sequence)>=?
-        AND (p.answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts o WHERE o.id=p.answer_to AND o.sequence>=?))`).get(row.message_id, id, member.joined_sequence, member.joined_sequence, member.joined_sequence);
-      const own = row.state === "pending" && row.uploader === me && (row.expires_at ?? 0) > now;
-      if (!own && !visible) throw new HubProtocolError("not-found");
+      const row = this.readableFile(db, store, id, me, fileId, now);
       const bytes = store.read(db, row.sha256);
+      // M-4254: a read through an AI app names the app (its grant id) in the record.
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "file.read", result: "allowed",
-        reasonCode: `${row.direction}:${row.size}:${row.mime}:${row.sha256}`, ...(row.message_id ? { messageId: row.message_id } : {}), roomId: id });
+        reasonCode: `${row.direction}:${row.size}:${row.mime}:${row.sha256}`, ...(row.message_id ? { messageId: row.message_id } : {}), roomId: id,
+        ...(ctx.application ? { codeId: ctx.application.id } : {}) });
       return { name: row.name, mime: row.mime, image: isInlineImage(row.mime), bytes };
     }, this.fence(ctx));
+  }
+  /** M-4254: what `download` would serve this person (same visibility rule), without reading or auditing the bytes. */
+  async fileInfo(ctx: HubRequestContext, id: string, fileId: string): Promise<{ id: string; name: string; size: number; mime: string; image: boolean; shared: boolean }> {
+    const me = await this.who(ctx), store = this.store(), now = this.core.now();
+    return this.core.atomic(db => {
+      const row = this.readableFile(db, store, id, me, fileId, now);
+      return { id: fileId, name: row.name, size: row.size, mime: row.mime, image: isInlineImage(row.mime), shared: row.state === "bound" };
+    }, this.fence(ctx));
+  }
+  private readableFile(db: DB, store: HubAttachmentStore, id: string, me: string, fileId: string, now: number) {
+    const member = this.member(db, id, me), row = store.row(db, fileId);
+    if (!row || row.room_id !== id) throw new HubProtocolError("not-found");
+    // The listing's own visibility rule (Ridge, M-3118): the post at or after the floor, its lineage's audience at or after it, and the
+    // post it answers too — a chained answer after a viewer joined does not reveal a hidden question's files, nor its own.
+    const visible = row.state === "bound" && !!row.message_id && !!db.prepare(`SELECT 1 FROM hub_room_posts p WHERE p.id=? AND p.room_id=? AND p.sequence>=?
+      AND (p.stage IS NULL OR p.stage='answered')
+      AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=p.id),p.sequence)>=?
+      AND (p.answer_to IS NULL OR EXISTS(SELECT 1 FROM hub_room_posts o WHERE o.id=p.answer_to AND o.sequence>=?))`).get(row.message_id, id, member.joined_sequence, member.joined_sequence, member.joined_sequence);
+    const own = row.state === "pending" && row.uploader === me && (row.expires_at ?? 0) > now;
+    if (!own && !visible) throw new HubProtocolError("not-found");
+    return row;
   }
   /** Read through `upTo` (a post id), or through the room's newest post when `upTo` is absent (M-4116: Mark as read). */
   async markRead(ctx: HubRequestContext, id: string, upTo: unknown) {

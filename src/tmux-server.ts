@@ -160,6 +160,8 @@ export interface ReconcileArgs {
   socket: string;
   current: { binary: string; sha256: string };
   probes?: ServerProbes;
+  /** Runs before a replacement server can be started. */
+  onFreshServer?: () => void;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
 
@@ -189,7 +191,8 @@ export async function reconcileServer(a: ReconcileArgs): Promise<string | null> 
   const d = decideServer({ socket: a.socket, current: a.current, alive, record, recordedClientIntact: intact, facts,
     recordedPidOurs: pidOurs, recordedPidMayBeLive: pidMayBeLive });
   a.log?.("tmux server reconcile", { decision: d.kind, ...(("reason" in d) ? { reason: d.reason } : {}) });
-  if (d.kind === "fresh" || d.kind === "same") return null;
+  if (d.kind === "same") return null;
+  if (d.kind === "fresh") { a.onFreshServer?.(); return null; }
   if (d.kind === "hold") {
     if (!alive) return `AgEnD cannot start because ${d.reason}. Check the previous tmux server before retrying.`;
     return holdMessage(d.reason);
@@ -199,7 +202,7 @@ export async function reconcileServer(a: ReconcileArgs): Promise<string | null> 
   } else {
     try { p.kill(d.pid, "SIGTERM"); } catch { /* checked below */ }
   }
-  if (await waitServerGone(p, d.pid, path)) return null;
+  if (await waitServerGone(p, d.pid, path)) { a.onFreshServer?.(); return null; }
   return holdMessage(`it did not exit after ${d.kind === "handover" ? "kill-server from its own tmux" : "SIGTERM"}`);
 }
 

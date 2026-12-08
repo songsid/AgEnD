@@ -60,6 +60,7 @@ function makeDaemon(initial = NATIVE, onKey: (key: string, pane: string) => stri
   const keys: string[] = [];
   const captures: string[] = [];
   const tmux = {
+    getWindowId: () => "@1",
     capturePane: vi.fn(async () => { captures.push(screen.pane); return screen.pane; }),
     isWindowAlive: vi.fn(async () => true),
     sendSpecialKey: vi.fn(async (key: string) => { keys.push(key); screen.pane = onKey(key, screen.pane); return true; }),
