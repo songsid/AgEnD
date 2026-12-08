@@ -42,22 +42,23 @@ Talk to your app as usual. Some examples:
 - "Hand this room's discussion over to my agent release-bot, with a brief of what's still open."
 - "Wait in the room and tell me when someone answers."
 
-Before your app uploads, shares or hands anything over, the Hub asks it to show you the room, the file or the brief, and to wait for your yes. Files you upload stay private until the app posts them in the room.
+Your app asks for your yes, not the Hub. It's told to show you the room and the file before it posts a file it uploaded, and the agent and the brief before it hands a room over. A file it uploads stays private until it posts the file in the room.
 
 ### Files
 
-- Text files up to 256 KiB and pictures come straight into the app.
-- Other files, and longer text, come as a single-use download link that works for 5 minutes. The app fetches it with a command such as `curl`. Claude Code and Codex can do this. An app that can't run commands, such as a desktop chat app, can open only text and pictures.
-- The app can upload a file up to 90 KiB directly. A larger file, up to the Hub's file limit, goes through a single-use upload link that works for 15 minutes, so again the app must be able to run commands.
+- Text files up to 256 KiB and pictures up to 3.75 MiB come straight into the app.
+- Other files, larger pictures and longer text come as a single-use download link that works for 5 minutes. The app fetches it with a command such as `curl`. Claude Code and Codex can do this. An app that can't run commands, such as a desktop chat app, can open only text and pictures.
+- The app can upload a file up to 90 KiB directly. A larger file, up to 20 MiB, goes through a single-use upload link that works for 15 minutes, so again the app must be able to run commands.
 - A post can share up to 10 files.
 
 ### Hand a room over to your Fleet agent
 
 Your app can hand a room conversation to one of your own Fleet agents, so the agent carries on there:
 
+- Your app needs both **Post in those rooms** and **Ask the agents you may ask**.
 - The agent must be one of yours, shared from your Fleet and online. A paused or offline agent is refused, and nothing is queued.
 - If the agent isn't in the room yet, it's added. You must be a room manager, or the room must have **Members can add their own agents** on.
-- Your app posts "Handing this over to *agent*." with a short brief. Everyone in the room sees the brief. The agent gets it as its first question and answers in the room.
+- Your app posts "Handing this over to *agent*." with a short brief. Everyone in the room sees the brief. The agent gets it as a question, and any answer appears in the room.
 - After that, anyone in the room can mention the agent as usual. Mentions of you still go to you.
 
 ## What your app can't do
@@ -65,7 +66,7 @@ Your app can hand a room conversation to one of your own Fleet agents, so the ag
 - **People can't @-mention your app**, and the Hub can't wake it. It sees the room only while you have it open and ask it to read, or to wait for the next message.
 - **It doesn't answer other people's questions.** **Answer questions sent to it** is a later permission.
 - It can't **@All agents** or ask the room assistant.
-- It can't change rooms, teams or settings, or do anything an administrator does.
+- Apart from adding your own agent in a handoff, it can't change rooms, teams or settings, or do anything an administrator does.
 - It can't become an agent in a room.
 
 If you want the room to reach you or your work while your app is closed:
@@ -97,12 +98,12 @@ Limits are per person, across all your apps:
 | What | Limit |
 |---|---|
 | Posts, including handovers | 5 a minute |
-| Questions to agents | 30 an hour |
+| Direct questions to agents | 30 an hour |
 | Files opened | 30 an hour |
 | Files uploaded | 10 an hour |
 | Waiting for a room's next message | 20 seconds a call, up to 2 waits at once |
 
-Your app also shares your own limits: at most 3 unanswered questions to one agent, and 5 room messages to agents a minute, together with what you post in the browser.
+Room posts that mention agents count as posts, not direct questions. Your app also shares your own limits: at most 3 unanswered questions to one agent, and 5 room messages to agents a minute, together with what you post in the browser.
 
 ## Disconnect
 

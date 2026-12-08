@@ -230,13 +230,13 @@ Posts display the person's name via the app. The app supplies its own name; the 
 Consent shows where the person returns after allowing, or says the app runs on this computer with the exact
 loopback origin below it. Only allow if the person started from that app or site. Neither a name nor an address is an approval. There is no administrator operation, `@all` or Hub assistant/General. Direct questions and
 their result IDs belong to that app; browser and other-app one-to-one history is not exposed.
-Files: text up to 256 KiB and pictures come inline; anything else comes as a single-use download link valid 5 minutes,
-which needs an app that runs commands (Claude Code, Codex). Uploads up to 90 KiB go inline; larger ones, up to the Hub's file
-limit, use a single-use upload link valid 15 minutes. An upload stays private until the app posts it (up to 10 files a post),
-after the person confirms. Handoff: the app can hand a room conversation to one of the person's own Fleet agents that is
+Files: text up to 256 KiB and pictures up to 3.75 MiB come inline; anything else comes as a single-use download link valid 5 minutes,
+which needs an app that runs commands (Claude Code, Codex). Uploads up to 90 KiB go inline; larger ones, up to 20 MiB, use a
+single-use upload link valid 15 minutes. An upload stays private until the app posts it (up to 10 files a post). The app,
+not the Hub, asks the person to confirm before posting an upload or handing off; there is no Hub approval prompt. Handoff (needs both post and ask consent): the app can hand a room conversation to one of the person's own Fleet agents that is
 shared and online (paused or offline is refused, nothing queued). The agent is added if needed, which needs a room manager or
 **Members can add their own agents**; the app posts "Handing this over to <agent>." with a brief everyone in the room sees,
-and the agent answers it in the room. Mentions of the person are never redirected.
+and any answer appears in the room. Mentions of the person are never redirected.
 People cannot @-mention an AI app and the Hub cannot wake it. Workarounds: keep the app open and let it wait in the room,
 share a Fleet agent into the room or hand the room to one, or keep **Mentions** on in Settings → Email. An existing app
 session cannot become a room agent: have the app write CLAUDE.md or AGENTS.md in the project folder, start a Fleet agent
@@ -247,7 +247,7 @@ account/access denial. An administrator's **Let people connect their own AI apps
 Features (管理 → 功能), with the common AD group/team/person picker. Narrowing that allowance ends every existing app connection; people still allowed reconnect in their apps.
 Adding people or otherwise widening it keeps connections. The room manager's **Allow AI apps to read and post** starts on in
 Room settings. Turning it off leaves the room listed with a reason but refuses app reads, posts, files and handoffs; browser use remains.
-Limits per person across their apps: five posts a minute (a handoff counts as a post), thirty direct agent questions, thirty
+Limits per person across their apps: five posts a minute (a handoff counts as a post), thirty direct agent questions (room mentions count as posts), thirty
 file opens and ten uploads an hour. An app
 also shares the person's own limits: at most 3 unanswered questions to one agent, and 5 room messages to agents a minute
 together with the person's own posts.
