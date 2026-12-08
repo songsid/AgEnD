@@ -81,6 +81,20 @@ describe("S-327: Go back in Settings → Version and update", () => {
     expect(toasts()).toContain("Started going back to v2.4.0.");
   });
 
+  it("S-334: a web sign-in file set aside: the confirmation says later sign-ins sign in again and sign-outs stay; otherwise it says nothing of sign-in", async () => {
+    for (const [changed, says] of [[["fleet.yaml", "web-sessions.json"], true], [["web-authority.json"], true], [["fleet.yaml", "instances"], false], [[], false]] as const) {
+      await p.unmount(); upd.updateStore.set({ info: null });
+      await mount(INFO(OFFER), r => (r.url === `/ui/update/go-back?attempt=${ID}` ? { body: CHANGES([...changed]) } : undefined));
+      goBackButton().click();
+      await vi.waitFor(() => expect(dialog()).not.toBeNull()); await settle(5);
+      const line = "Browsers that signed in after v2.4.1 was installed will need to sign in again. Sign-outs made since then stay in effect.";
+      if (says) expect(dialog().textContent).toContain(line); else expect(dialog().textContent).not.toContain("sign in again");
+      ([...dialog().querySelectorAll("button")] as any[]).find(b => b.textContent === "Cancel").click();
+      await vi.waitFor(() => expect(dialog()).toBeNull()); await settle(5);
+    }
+    expect(posts()).toHaveLength(0);
+  });
+
   it("Prism #4896 P2-1: more set aside than shown (go_back_changed): says so and asks again with the fresh list", async () => {
     let previews = 0;
     await mount(INFO(OFFER), r => (r.url === `/ui/update/go-back?attempt=${ID}` ? { body: CHANGES(++previews === 1 ? ["fleet.yaml"] : ["fleet.yaml", "new-thing"]) }

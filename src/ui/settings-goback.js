@@ -18,6 +18,7 @@ register("goback", {
     confirmMoved: "Changes made since then are moved aside, and AgEnD stops using them.",
     confirmNone: "Nothing has changed in AgEnD's data since then.",
     confirmRestart: "AgEnD restarts. Every Agent stops briefly and comes back on its own.",
+    confirmSignin: "Browsers that signed in after v{0} was installed will need to sign in again. Sign-outs made since then stay in effect.",
     setAside: "Moved aside ({0})",
     started: "Started going back to v{0}.", unavailable: "Go back isn't available any more.", failed: "Going back could not be started: {0}",
     why_stopping: "AgEnD is stopping.", why_unreadable: "what it would move aside can't be read.", why_unrecorded: "its progress couldn't be recorded.",
@@ -32,6 +33,7 @@ register("goback", {
     confirmMoved: "之後的變更會移到一旁，AgEnD 不再使用。",
     confirmNone: "在那之後，AgEnD 的資料都沒有變更。",
     confirmRestart: "AgEnD 會重新啟動，所有 Agent 會短暫停下，之後自動回來。",
+    confirmSignin: "安裝 v{0} 之後才登入的瀏覽器需要重新登入。在那之後的登出仍然有效。",
     setAside: "移到一旁的項目（{0}）",
     started: "已開始退回 v{0}。", unavailable: "已經不能退回了。", failed: "無法開始退回：{0}",
     why_stopping: "AgEnD 正在停止。", why_unreadable: "讀不到會移到一旁的項目。", why_unrecorded: "無法記錄進度。",
@@ -40,6 +42,9 @@ register("goback", {
     changed: "會移到一旁的項目有變動，請再確認一次。",
   },
 });
+
+/** The web sign-in files Go back filters (src/update-restore-web-signin.ts): one of them set aside means a sign-in changed. */
+const WEB_SIGNIN_FILES = ["web-sessions.json", "web-devices.json", "web-authorizations.json", "web-authority.json"];
 
 function when(ms) {
   try { return dateTimeText(ms, { dateStyle: "medium", timeStyle: "short" }, lang() === "zh-TW" ? "zh-TW" : "en-US"); } catch { return ""; }
@@ -89,10 +94,12 @@ export async function goBack(e, deps) {
     return { ok: false };
   }
   const changed = changes.changed.map(String);
+  // S-334: web sign-ins come back as they were before the update, minus any withdrawn since (update-restore-web-signin.ts).
+  const signins = changed.some(n => WEB_SIGNIN_FILES.includes(n));
   const yes = await confirmDialog({ title: t("goback.confirmTitle", changes.from), confirmLabel: t("goback.confirmGo", changes.from), danger: true,
     // The "moved aside" sentence only when something is (with nothing, it would contradict the next line).
     message: [t("goback.confirmBody", changes.from, whenWhole(changes.committedAt), e.version) + (changed.length ? (lang() === "zh-TW" ? "" : " ") + t("goback.confirmMoved") : ""),
-      changed.length ? null : t("goback.confirmNone"), t("goback.confirmRestart")].filter(Boolean).join("\n\n"),
+      changed.length ? null : t("goback.confirmNone"), signins ? t("goback.confirmSignin", e.version) : null, t("goback.confirmRestart")].filter(Boolean).join("\n\n"),
     more: changed.length ? { label: t("goback.setAside", changed.length), lines: changed } : null });
   if (!yes) return { ok: false };
   deps.setStarting(true);
