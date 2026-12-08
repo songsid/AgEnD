@@ -96,6 +96,8 @@
 .tr-phone-buttons { display: flex; flex-wrap: wrap; gap: 4px; }
 @media (pointer: coarse) and (max-height: 540px) {
   .tr-frame-dock .scene-frame { height: min(96dvh, 460px); }
+  /* A phone held sideways: never taller than the scrolling area under the page's header (--tr-fit, fitStage). */
+  .tr-frame .scene-frame { max-height: var(--tr-fit, none); }
   .tr-dock-compose .tr-input, .tr-dock-compose .btn { min-height: 34px; }
   .tr-face-advance { padding-inline-end: 82px; }
   .tr-face-measure { inset-inline-end: 82px; }

@@ -387,6 +387,37 @@ export function randomHex(bytes) {
   return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** A phone held sideways (test-room.css uses the same query): the page's header leaves little height under it. */
+export const SHORT_TOUCH = "(pointer: coarse) and (max-height: 540px)";
+
+/**
+ * While a scene runs, the height its stage may take (`--tr-fit` on `holder`, test-room.css): what the page's scrolling
+ * area under its header shows, kept as that area changes. On a phone held sideways the stage is drawn at most that tall
+ * and brought to the top of that area once, so the whole scene is in view below the header, with no scrolling. Elsewhere
+ * the value is set but not used. The returned function undoes it.
+ */
+export function fitStage(holder, win = globalThis) {
+  if (!holder?.style || typeof win.getComputedStyle !== "function") return () => {};
+  let scroller = holder.parentElement;
+  while (scroller && !/^(auto|scroll)$/.test(win.getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+  const measure = () => {
+    const height = scroller ? scroller.clientHeight : (win.visualViewport?.height ?? win.innerHeight);
+    if (Number.isFinite(height) && height > 0) holder.style.setProperty("--tr-fit", `${Math.floor(height)}px`);
+    else holder.style.removeProperty("--tr-fit");
+  };
+  measure();
+  // The scrolling area's own size changes are watched; with none (or no ResizeObserver), the window's.
+  const observer = scroller && typeof win.ResizeObserver === "function" ? new win.ResizeObserver(measure) : null;
+  observer?.observe(scroller);
+  if (!observer) win.addEventListener?.("resize", measure);
+  if (win.matchMedia?.(SHORT_TOUCH)?.matches) holder.scrollIntoView?.({ block: "start" });
+  return () => {
+    observer?.disconnect();
+    if (!observer) win.removeEventListener?.("resize", measure);
+    holder.style.removeProperty("--tr-fit");
+  };
+}
+
 /** The preview's address for the Test Room: { origin, bootId } as the server gave it, else null. */
 export function previewOf(v) {
   return isPlainObject(v) && typeof v.bootId === "string" && typeof v.origin === "string" ? { origin: v.origin, bootId: v.bootId } : null;
@@ -1200,6 +1231,7 @@ export function TestRoomView({ org, app }) {
   useEffect(() => { if (focus) void talk.open(focus); }, [focus]);
   useEffect(() => { if (acts.length === 0) return undefined; const h = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(h); }, [acts.length]);
   useEffect(() => () => { runRef.current?.stop(); }, []);
+  useEffect(() => (status.kind === "running" ? fitStage(holder.current) : undefined), [status.kind]);
 
   const sc = scenes?.find((x) => x.id === picked) || null;
   const running = status.kind === "running";
