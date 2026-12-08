@@ -1669,7 +1669,7 @@ const dangerPromptUnknown = (pane: string): boolean => {
 
 /** This text is code-owned and intentionally never includes the command. */
 export const CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE =
-  "[system:dangerous-command-blocked]\nThe previous command was classified as dangerous and was automatically denied. Do not retry it. Use a safe form instead (for example `${VAR:?}` validation, a literal path, or skip the destructive operation).";
+  "[system:dangerous-command-blocked]\nAgEnD's safety guard automatically denied your last dangerous command. The person did not decline it, and it did not run. Do not retry it in another form: a literal path is denied as well. If the files still need to go, move them to the trash or recycle bin instead, or ask the person to run the command themselves.";
 
 /**
  * Entries for one two-option confirm dialog (trust, Bypass Permissions): one per

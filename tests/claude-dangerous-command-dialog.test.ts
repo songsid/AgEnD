@@ -181,24 +181,88 @@ describe("runtime dangerous-command self-heal", () => {
     } finally { daemon.freezeRuntimeMonitors(); }
   });
 
-  it.each(["transcript input", "managed input", "respawn"])("drops the notice after %s", async (event) => {
+  // M-4268 (field, 12-08 22:08): Claude took a queued user message the moment the No interrupted the turn. The transcript
+  // read right after the keys saw that prompt and the notice was retired without a log line: the agent saw only
+  // "user doesn't want to proceed" and told the person they had stopped it.
+  const newerPrompt = (daemon: any, text = "[user:p@web#1] queued while the command was pending") => claudeTranscriptRecord({
+    type: "user",
+    isSidechain: false,
+    timestamp: new Date().toISOString(),
+    message: { role: "user", content: [{ type: "text", text }] },
+  }, (...record) => { if (record[0] === "user_prompt") daemon.noteClaudePrompt(record[1]); });
+
+  it("delivers the notice once when Claude takes a queued message at the denial (first scan)", async () => {
+    vi.useFakeTimers();
+    const { daemon, keys, logger } = makeDaemon();
+    daemon.transcriptMonitor = {
+      pollIncrement: vi.fn(async () => {
+        if (daemon.transcriptMonitor.pollIncrement.mock.calls.length === 1) {
+          newerPrompt(daemon, "[Request interrupted by user for tool use]");
+          newerPrompt(daemon);
+        }
+        return true;
+      }),
+      stop: vi.fn(),
+    };
+    daemon.startErrorMonitor();
+    try {
+      await vi.advanceTimersByTimeAsync(5_500);
+      expect(keys).toEqual(["Down", "Enter"]);
+      expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
+      expect(daemon.submitSystemPaste.mock.calls[0][0]).toContain("[system:dangerous-command-blocked]");
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
+      expect(keys).toEqual(["Down", "Enter"]);
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.anything(), "Safety dialog notice dropped");
+    } finally { daemon.freezeRuntimeMonitors(); }
+  });
+
+  it.each(["transcript input", "managed input"])("still delivers the notice once after %s", async (event) => {
     vi.useFakeTimers();
     const { daemon, keys } = repaintAfterDenial();
     try {
       await vi.advanceTimersByTimeAsync(5_500);
-      if (event === "transcript input") {
-        claudeTranscriptRecord({
-          type: "user",
-          isSidechain: false,
-          timestamp: new Date().toISOString(),
-          message: { role: "user", content: [{ type: "text", text: "A newer request" }] },
-        }, (...record) => { if (record[0] === "user_prompt") daemon.noteClaudePrompt(record[1]); });
-      }
+      expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
+      if (event === "transcript input") newerPrompt(daemon, "A newer request");
       if (event === "managed input") daemon.rememberPaste("New request", daemon.spawnGeneration);
-      if (event === "respawn") daemon.spawnGeneration++;
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(daemon.submitSystemPaste).toHaveBeenCalledOnce();
+      expect(keys).toEqual(["Down", "Enter"]);
+    } finally { daemon.freezeRuntimeMonitors(); }
+  });
+
+  it("waits while the box holds a draft, then delivers the notice once", async () => {
+    vi.useFakeTimers();
+    const { daemon, keys, state, tmux, logger, submitSystemPaste } = repaintAfterDenial();
+    daemon.submitSystemPaste = submitSystemPaste;
+    daemon.confirmSubmitted = vi.fn(async () => "submitted");
+    let pastes = 0;
+    tmux.pasteBuffer = vi.fn(async (text = "") => { pastes++; state.pane = READY.replace("❯", `❯ ${text.replaceAll("\n", "\n  ")}`); return true; });
+    try {
+      await vi.advanceTimersByTimeAsync(5_500);
+      state.pane = READY.replace("❯", "❯ the person is typing");
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(pastes).toBe(0);
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.objectContaining({ reason: "composer-not-empty" }), expect.any(String));
+      state.pane = READY;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(pastes).toBe(1);
+      expect(keys).toEqual(["Down", "Enter", "Enter"]);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(pastes).toBe(1);
+    } finally { daemon.freezeRuntimeMonitors(); }
+  });
+
+  it("drops the notice after a respawn, and says so in the log", async () => {
+    vi.useFakeTimers();
+    const { daemon, keys, logger } = repaintAfterDenial();
+    try {
+      await vi.advanceTimersByTimeAsync(5_500);
+      daemon.spawnGeneration++;
       await vi.advanceTimersByTimeAsync(10_000);
       expect(daemon.submitSystemPaste).not.toHaveBeenCalled();
       expect(keys).toEqual(["Down", "Enter"]);
+      expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({ reason: "pane-replaced" }), "Safety dialog notice dropped");
     } finally { daemon.freezeRuntimeMonitors(); }
   });
 
