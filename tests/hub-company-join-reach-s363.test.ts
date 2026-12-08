@@ -111,6 +111,14 @@ describe("the member port", () => {
     expect(await g.controller.resume(pending.operationId, g.authority)).toMatchObject({ state: "awaiting-sign-in", operationId: pending.operationId });
   }, 30_000);
 
+  it("a redirect on the member port (a network sign-in page there) is still the member port not reached", async () => {
+    const r = await hub(), f = fleet(r);
+    net.to = await listen(httpsServer({ key: readFileSync(join(r.home, "hub/keys/tls-key.pem")), cert: readFileSync(join(r.home, "hub/keys/tls-cert.pem")) },
+      (_q, s) => { s.writeHead(302, { Location: "https://portal.example.test/", "Content-Type": "text/html" }); s.end(); }));
+    expect(await f.controller.start(startInput(r.webOrigin), f.authority)).toMatchObject({ state: "held", reason: "member-unreachable" });
+    expect(heldLine(f)).toMatchObject({ kind: "member-unreachable" });
+  }, 30_000);
+
   it("another certificate after the push holds member-certificate-recover", async () => {
     const r = await hub(), f = fleet(r);
     const pending = await f.controller.start(startInput(r.webOrigin), f.authority);
