@@ -71,8 +71,8 @@ describe("the web chat's upload limits (Settings → Web dashboard)", () => {
     expect(plain.button("Use the defaults")).toBeUndefined();
   });
 
-  it("\"Use the defaults\" sends null for both", async () => {
-    const f = await fixture("en", { upload_max_file_mb: 500, upload_max_total_mb: 500 });
+  it("\"Use the defaults\" sends null for both (no question: nothing over 50 MB was allowed)", async () => {
+    const f = await fixture("en", { upload_max_file_mb: 20, upload_max_total_mb: 40 });
     fire(f.button("Use the defaults"), "click");
     await until(() => f.puts.length === 1);
     expect(f.puts).toEqual([{ upload_max_file_mb: null, upload_max_total_mb: null }]);
@@ -83,6 +83,49 @@ describe("the web chat's upload limits (Settings → Web dashboard)", () => {
     const module = await import("/ui/js/settings-upload-limits.js");
     await f.pg.mount(h(module.UploadLimitsSetting, { web: {}, onSaved: () => {} })); await settle(6);
     expect([f.file.value, f.total.value, f.submit.disabled]).toEqual(["50", "100", true]);
+  });
+
+  it.each([
+    ["the file limit", { upload_max_file_mb: 200, upload_max_total_mb: 300 }, "file", "100", "100", { upload_max_file_mb: 100, upload_max_total_mb: 300 }],
+    ["the limit for a message, under the file's", { upload_max_file_mb: 200, upload_max_total_mb: 300 }, "total", "80", "80", { upload_max_file_mb: 80, upload_max_total_mb: 80 }],
+  ])("Prism on #4963: lowering %s asks first, naming which files stop opening; Cancel sends nothing, the confirmation saves", async (_what, web, which, value, mb, body) => {
+    const f = await fixture("en", web);
+    if (which === "total") await f.type(f.file, value);
+    await f.type(which === "file" ? f.file : f.total, value);
+    fire(f.pg.root.querySelector("form")!, "submit"); await settle(6);
+    const says = `Files over ${mb} MB already in the chat stop opening there, now or after AgEnD restarts. The files themselves stay on disk.`;
+    expect([f.pg.root.textContent.includes("Lower the upload limit?"), f.pg.root.textContent.includes(says), f.puts]).toEqual([true, true, []]);
+    fire(f.button("Cancel"), "click"); await settle(6);
+    expect([f.pg.root.textContent.includes("Lower the upload limit?"), f.puts]).toEqual([false, []]);
+    fire(f.pg.root.querySelector("form")!, "submit"); await settle(6);
+    fire(f.button("Lower and save"), "click");
+    await until(() => f.puts.length === 1);
+    expect(f.puts).toEqual([body]);
+  });
+
+  it("Prism on #4963: \"Use the defaults\" from a higher limit asks first (files over 50 MB)", async () => {
+    const f = await fixture("zh-TW", { upload_max_file_mb: 200, upload_max_total_mb: 300 });
+    fire(f.button("改回預設值"), "click"); await settle(6);
+    expect([f.pg.root.textContent.includes("聊天中已有、超過 50 MB 的檔案，現在或 AgEnD 重新啟動後就無法在聊天中開啟。檔案本身仍會保留在磁碟上。"), f.puts]).toEqual([true, []]);
+    fire(f.button("降低並儲存"), "click");
+    await until(() => f.puts.length === 1);
+    expect(f.puts).toEqual([{ upload_max_file_mb: null, upload_max_total_mb: null }]);
+  });
+
+  it("no question when nothing already served is affected: raising, or lowering within 50 MB", async () => {
+    const f = await fixture("en", { upload_max_file_mb: 50, upload_max_total_mb: 100 });
+    await f.type(f.file, "20");
+    fire(f.pg.root.querySelector("form")!, "submit");
+    await until(() => f.puts.length === 1);
+    expect([f.puts, f.pg.root.textContent.includes("Lower the upload limit?")]).toEqual([[{ upload_max_file_mb: 20, upload_max_total_mb: 100 }], false]);
+  });
+
+  it("no question when the file limit only comes down to the message's, which already applied (200 / 120 → 120 / 120)", async () => {
+    const f = await fixture("en", { upload_max_file_mb: 200, upload_max_total_mb: 120 });
+    await f.type(f.file, "120");
+    fire(f.pg.root.querySelector("form")!, "submit");
+    await until(() => f.puts.length === 1);
+    expect([f.puts, f.pg.root.textContent.includes("Lower the upload limit?")]).toEqual([[{ upload_max_file_mb: 120, upload_max_total_mb: 120 }], false]);
   });
 
   it("a refused write says so", async () => {

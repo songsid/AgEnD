@@ -216,7 +216,8 @@ only acknowledges ("OK", "thanks") with an emoji under the person's bubble inste
 reload, also on the message's Discord/Telegram copy when the fleet posted one; it counts as the turn's answer.
 
 **Files.** 📎, drag and drop ("Drop files to attach them") or paste. Up to 5 files, 50 MB each, 100 MB per message
-(`web.upload_max_file_mb` / `web.upload_max_total_mb`, 1–500; over a public link at most 95 MB per file). The type is
+(`web.upload_max_file_mb` / `web.upload_max_total_mb`, 1–500, in **Settings → Web dashboard → Chat uploads**; over a public
+link at most 95 MB per file; lowering asks first, as files already in the chat above it stop opening). The type is
 read from the bytes: PNG/JPEG/GIF/WebP are photos, PDF a document, UTF-8 a text file; anything else (archives,
 binaries, `.html`/`.svg` and other markup) is stored as **download-only**. The agent receives the path in its
 workspace `inbox/`; an unused upload is deleted after 30 minutes.
@@ -1009,7 +1010,7 @@ Alpha (#3570): the section opens on an **overview** — who is signed in (sign a
 Shown read-only ("Set in fleet.yaml"): `web.allowed_hosts`, `view_access`, `preview`, `preview_port`,
 `preview_origin`, `preview_on_public_link`, `usage_panel`, `search` (`retention_days`: unset and 0 = no age limit,
 300,000-row cap), `provider_secrets`, `upload_max_file_mb`,
-`upload_max_total_mb`, `web_terminal.bind`, `web_terminal.tunnel`.
+`upload_max_total_mb` (changed in Web dashboard → Chat uploads), `web_terminal.bind`, `web_terminal.tunnel`.
 
 **Advanced** — on top, **Version and update** (「版本與更新」): **Current version**, **Update line**, **Latest**,
 **Last checked**, **Check for updates**, the update card with its buttons, **Updates on this machine**, **Don't update
