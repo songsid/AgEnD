@@ -28179,7 +28179,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private keepAliveRefreshInUse(backend: string, profile: string | null): boolean {
     if (backend !== "codex") return false;
     if (!versionAtLeast(this.backendAvailabilityRows().find(row => row.backend === "codex")?.version, CODEX_RELOADS_LOGIN_ON_401)) return false;
-    const pid = usageProviderIdForBackend("codex");
+    const pid = usageProviderIdForBackend(backend);
     if (!pid || !usageReadsRejected(profile ? `${pid}:${profile}` : pid)) return false;
     const users = this.keepAliveUsers(backend, profile);
     return Array.isArray(users) && users.every(name => this.keepAliveAgentIdle(name));
