@@ -25,7 +25,7 @@ export type DangerGuardHit = { rule: "find-delete" | "cd-variable" | "too-deep" 
 export function analyzeShellCommand(source: unknown, depth = 0): DangerGuardHit | null {
   if (typeof source !== "string") return null;
   if (depth > 8) return { rule: "too-deep" };
-  type Word = { text: string; lead: "none" | "unguarded" | "guarded" | "literal"; started: boolean };
+  type Word = { text: string; lead: "none" | "unguarded" | "guarded" | "literal"; started: boolean; sole?: string };
   const src = source, n = src.length;
   const nested: string[] = [];
   const commands: Word[][] = [];
@@ -34,7 +34,7 @@ export function analyzeShellCommand(source: unknown, depth = 0): DangerGuardHit 
   let skipNext = false; // the word after a redirection operator is its target, not an argument
   const heredocs: { tag: string; strip: boolean }[] = [];
   const word = (): Word => { if (!w) w = { text: "", lead: "none", started: false }; return w; };
-  const lit = (s: string) => { const x = word(); if (!x.started) { x.started = true; x.lead = "literal"; } x.text += s; };
+  const lit = (s: string) => { const x = word(); if (!x.started) { x.started = true; x.lead = "literal"; } x.sole = undefined; x.text += s; };
   const endWord = () => {
     if (w) { if (skipNext) skipNext = false; else words.push(w); w = null; }
   };
@@ -71,7 +71,8 @@ export function analyzeShellCommand(source: unknown, depth = 0): DangerGuardHit 
   };
   const expansion = (kind: "unguarded" | "guarded" | "literal", raw: string) => {
     const x = word();
-    if (!x.started) { x.started = true; x.lead = kind; }
+    // "sole": the word is exactly one expansion and nothing else (quotes aside), e.g. `$HOME` or `"$HOME"`.
+    if (!x.started) { x.started = true; x.lead = kind; x.sole = raw; } else x.sole = undefined;
     x.text += raw;
   };
   // Reads a "$…" at i; returns the index after it.
@@ -217,7 +218,10 @@ export function analyzeShellCommand(source: unknown, depth = 0): DangerGuardHit 
       let k = 1;
       while (k < cmd.length && /^(?:-[LPe@]*|--)$/.test(cmd[k]!.text) && cmd[k]!.lead === "literal") { const t = cmd[k]!.text; k++; if (t === "--") break; }
       const target = cmd[k];
-      if (target && target.lead === "unguarded") cdHit = true;
+      // Leader 12-09 (rule 00e0086b): a bare `cd $HOME` / `cd $PWD` has no harm path (an empty cd goes home anyway).
+      // A subpath such as "$HOME/x" is still denied without :?.
+      const bare = target?.sole === "$HOME" || target?.sole === "${HOME}" || target?.sole === "$PWD" || target?.sole === "${PWD}";
+      if (target && target.lead === "unguarded" && !bare) cdHit = true;
     }
     if (SHELLS.has(name)) {
       for (let k = 1; k < cmd.length; k++) {
@@ -295,7 +299,10 @@ export function writeClaudeDangerGuard(instanceDir: string, execPath = process.e
   Record<string, unknown> | undefined {
   const scriptPath = join(instanceDir, "danger-guard.js"), logPath = join(instanceDir, "danger-guard.log");
   try {
-    writeFileSync(scriptPath, claudeDangerGuardScript(logPath), { mode: 0o755 });
+    // Run as `node <script>`, so no exec bit; a temp file and a rename, so Claude never reads a half-written script.
+    const temp = `${scriptPath}.${process.pid}.tmp`;
+    writeFileSync(temp, claudeDangerGuardScript(logPath), { mode: 0o644 });
+    renameSync(temp, scriptPath);
   } catch (e) {
     try {
       try { if (statSync(logPath).size > LOG_CAP) renameSync(logPath, logPath + ".1"); } catch { /* none yet */ }

@@ -4,7 +4,7 @@
  * breaks the agent (any failure allows and logs). Only decisions are tested here: no command is ever run.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -85,7 +85,12 @@ describe("2. denied: cd on a variable that may be empty", () => {
     "bash -c 'cd $Q; ls'",
     "x=$(cd $Q && pwd)",
     "for d in a b; do cd $d; done",
-    "cd $HOME",
+    "cd $HOME/x",
+    "cd \"$HOME/x\"",
+    "cd \"$HOME\"/x",
+    "cd $HOME$X",
+    "cd $PWD/..",
+    "cd $HOME_DIR",
     // Prism #4988: unset-only forms keep a set-but-empty value; a fallback that may itself be empty.
     "cd ${Q-/tmp}",
     "cd ${Q=/tmp}",
@@ -94,6 +99,9 @@ describe("2. denied: cd on a variable that may be empty", () => {
     "cd ${Q:-\"$R\"}",
     "cd ${Q:-''}",
     "cd ${Q:+/tmp}",
+    // Fable #4988: a fallback of whitespace is not a path.
+    "cd ${Q:- }",
+    "cd ${Q:-\\ }",
     // Prism #4988: $! is empty before any background job.
     "cd $!",
     "cd ${!}",
@@ -142,6 +150,12 @@ describe("3. allowed", () => {
     "find . -regex '.*-delete' -type f",
     "find . -fprintf out -delete",
     "cd ${Q:=/tmp}",
+    // Leader 12-09: the bare $HOME / $PWD forms have no harm path.
+    "cd $HOME",
+    "cd \"$HOME\"",
+    "cd ${HOME}",
+    "cd $PWD",
+    "cd \"$PWD\" && ls",
     "cd \"${Q:-/tmp/work}\"",
   ])("%s", (cmd) => { expect(rule(cmd)).toBeNull(); });
 
@@ -249,6 +263,11 @@ describe("4. the hook program", () => {
     expect(existsSync(join(dir, "danger-guard.log")) ? readFileSync(join(dir, "danger-guard.log"), "utf8") : "").not.toMatch(/guard error/);
   }, 90_000);
 
+  it("the script is written whole: no temp file is left behind", () => {
+    install();
+    expect(readdirSync(dir).filter(f => f.endsWith(".tmp"))).toEqual([]);
+  });
+
   it("an unwritable instance dir: no hook entry, no throw", () => {
     expect(writeClaudeDangerGuard(join(dir, "missing", "deeper"))).toBeUndefined();
   });
@@ -271,6 +290,7 @@ describe("5. writeConfig puts the hook in the instance's own --settings file onl
     expect(settings.statusLine).toBeDefined();
     expect(settings.hooks).toEqual({ PreToolUse: [{ matcher: "Bash", hooks: [expect.objectContaining({ type: "command", timeout: 10 })] }] });
     expect(existsSync(join(dir, "danger-guard.js"))).toBe(true);
+    expect(statSync(join(dir, "danger-guard.js")).mode & 0o111).toBe(0);
     expect(settings).not.toHaveProperty("disableAllHooks");
   });
 });
