@@ -644,8 +644,8 @@ describe("alpha.2 findings 3/4: a held attempt, a new Start and another session"
       expect(JSON.stringify(w.held.mock.calls)).not.toContain(w.metadata.hub.memberOrigin);
       w.controller.close();
     });
-  // #4977 r1 P2: after the push went through, the member port failing is not "nothing reached the Hub" — the Hub may have
-  // issued. The attempt is held as before ("unavailable"), and Recover stays (no member-unreachable, no cancel-and-start).
+  // #4977 r1 P2 / r2: after the push went through, the member port failing is not "nothing reached the Hub" — the Hub may
+  // have issued. The attempt is held with its own reason (the address named, Recover kept), never cancel-and-start.
   it.each(["status", "redeem"])("the member port failing on a later %s keeps the ordinary hold and recovery", async purpose => {
     const w = await world(), original = w.client.command.getMockImplementation()!;
     const first = await w.start(); expect(first).toMatchObject({ state: "awaiting-sign-in" });
@@ -653,8 +653,8 @@ describe("alpha.2 findings 3/4: a held attempt, a new Start and another session"
     let fail = true;
     w.client.command.mockImplementation(async (...args: any[]) => { if (args[1] === purpose && fail) throw new CompanyJoinReachError("member-unreachable"); return (original as any)(...args); });
     const held = await w.controller.status(first.operationId, w.session);
-    expect(held).toMatchObject({ state: "held", reason: "unavailable" });
-    expect(w.held).toHaveBeenCalledWith(expect.objectContaining({ reason: "unavailable", kind: "member-unreachable" }));
+    expect(held).toMatchObject({ state: "held", reason: "member-unreachable-recover", memberOrigin: w.metadata.hub.memberOrigin });
+    expect(w.held).toHaveBeenCalledWith(expect.objectContaining({ reason: "member-unreachable-recover", kind: "member-unreachable" }));
     fail = false; w.ready();
     expect(await w.controller.resume(first.operationId, w.authority)).not.toMatchObject({ reason: "member-unreachable" });
     w.controller.close();

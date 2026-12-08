@@ -482,8 +482,10 @@ export class CompanyJoinController {
     if (error instanceof CompanyBrowserHostnameConflict) return "separate-hostnames";
     if (error instanceof CompanyIdentityChanged) return "identity-changed";
     if (error instanceof CompanyJoinRemoteError) return error.code;
-    // Only there is "nothing reached the Hub" known; any later command (status, redeem, cancel…) keeps recovery as before.
-    if (error instanceof CompanyJoinReachError && error.kind === "member-unreachable") return initialPush ? "member-unreachable" : error.code;
+    // Only there is "nothing reached the Hub" known (cancel and start again); any later command (status, redeem, cancel…)
+    // keeps recovery as before.
+    // Later (#4977 r2): the address is still named, with Recover — the Hub may already hold the request.
+    if (error instanceof CompanyJoinReachError && error.kind === "member-unreachable") return initialPush ? "member-unreachable" : "member-unreachable-recover";
     if (error instanceof HubProtocolError) return error.code;
     return "unsaved";
   }

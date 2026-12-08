@@ -32,6 +32,14 @@ describe("S-362: a member port this computer cannot reach", () => {
     expect(p.root.textContent).not.toContain(lang === "en" ? "could not be confirmed" : "無法確認");
     expect(buttons(p)).not.toContain(recover); expect(buttons(p)).toContain(cancel);
   });
+  it.each([
+    ["en", "This Fleet can't reach hub.example.test:9443, the address the Hub uses to connect Fleets. The Hub may already have this request.", "Recover this connection"],
+    ["zh-TW", "這個 Fleet 連不上 hub.example.test:9443，這是 Hub 用來連接 Fleet 的位址。Hub 可能已經收到這次請求。", "恢復這次連接"],
+  ])("#4977 r2: after the push went out, the held card names the address AND keeps Recover (%s)", async (lang, text, recover) => {
+    const p = await heldCard(lang, { ...held, reason: "member-unreachable-recover" });
+    expect(p.root.textContent).toContain(text); expect(buttons(p)).toContain(recover);
+    expect(p.root.textContent).not.toContain(lang === "en" ? "start again" : "重新開始");
+  });
   it("any other held reason keeps its words and Recover (unchanged)", async () => {
     const p = await heldCard("en", { ...held, reason: "unavailable" });
     expect(p.root.textContent).not.toContain("hub.example.test:9443"); expect(buttons(p)).toContain("Recover this connection");
