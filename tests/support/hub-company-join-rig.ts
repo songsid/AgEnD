@@ -39,7 +39,7 @@ export interface JoinHttpResult {
 }
 
 /** Only dummy passwords. Mutable entries let tests change eligibility/membership across a held browser operation. */
-export async function companyJoinRig(directoryListening: (port: number) => void, options: { host?: string; certificates?: CompanyJoinCertificates; now?: () => number } = {}) {
+export async function companyJoinRig(directoryListening: (port: number) => void, options: { host?: string; certificates?: CompanyJoinCertificates; now?: () => number; log?: (level: "info" | "warn", message: string, meta?: Record<string, unknown>) => void } = {}) {
   const host = options.host ?? "hub.example.test";
   const now = options.now ?? (() => Date.now());
   if (options.certificates && options.certificates.host !== host) throw Error("Owned certificate hostname mismatch");
@@ -96,7 +96,7 @@ export async function companyJoinRig(directoryListening: (port: number) => void,
         deps = value; return httpEntry.createHubHttp(value, hubTxDatabase);
       } }) },
       createDirectory: (cfg, secrets) => directory = createHubDirectory({ ...cfg, caPem: dcCerts.ca }, secrets, { now }),
-      report: () => {}, log: () => {}, now,
+      report: () => {}, log: options.log ?? (() => {}), now,
     });
     let service = await create(config, () => !closed); cleanups.push(() => service.close());
     await service.start();

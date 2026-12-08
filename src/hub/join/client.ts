@@ -7,7 +7,9 @@ import type { LookupFunction } from "node:net";
 import type { KeyObject } from "node:crypto";
 import { z } from "zod";
 import { HubProtocolError, hash, epoch, parseStrictJson, validated } from "../validation.js";
-import { hubOrigin, pinnedHubAgent, HubTlsIdentityError, verifyHubCertificate } from "../tls.js";
+import { hubOrigin, pinnedHubAgent, pinnedConnectionTrace, HubTlsIdentityError, verifyHubCertificate } from "../tls.js";
+import { isIP } from "node:net";
+import { performance } from "node:perf_hooks";
 import { companyIdentityDigest, joinIdentitySchema, signJoinProof, validateJoinBinding, type JoinBinding, type JoinPurpose } from "./protocol.js";
 import { companyDescriptorSchema, verifyCompanyDescriptor } from "./descriptor.js";
 import { CompanyIdentityChanged } from "./trust.js";
@@ -36,74 +38,124 @@ export class CompanyJoinRemoteError extends Error {
 function browserRoots(): string[] | undefined {
   return typeof tls.getCACertificates === "function" ? [...tls.getCACertificates("default"), ...tls.getCACertificates("system")] : undefined;
 }
+/**
+ * M-4266: one Hub request, for the Fleet's join log: which request, where (host, port, the address it reached), how far it
+ * got and how long it took, and how it ended — the HTTP status and content type (and the Hub's own code), or why it failed
+ * (the socket's error code, "timeout", "redirect", "not-json"…). Never a header value, body, key, token or proof.
+ */
+export interface CompanyJoinRequestTrace {
+  operationId?: string; request: string; host: string; port: number; ip?: string; family?: string; phase: string; ms: number;
+  result: "ok" | "refused" | "failed"; status?: number; contentType?: string; hubCode?: string; error?: string; clockSkewS?: number;
+}
+const traceWord = (value: unknown, pattern = /^[A-Za-z0-9_.:-]{1,64}$/) => typeof value === "string" && pattern.test(value) ? value : undefined;
 export class CompanyJoinClient {
-  constructor(private readonly options: { ca?: tls.SecureContextOptions["ca"]; lookup?: LookupFunction; now?(): number } = {}) {}
-  private async json(origin: string, path: string, body: unknown | undefined, current: () => boolean, agent?: Agent, extraHeaders: Record<string, string> = {}): Promise<unknown> {
+  constructor(private readonly options: { ca?: tls.SecureContextOptions["ca"]; lookup?: LookupFunction; now?(): number; trace?(entry: CompanyJoinRequestTrace): void } = {}) {}
+  private async json(origin: string, path: string, body: unknown | undefined, current: () => boolean, agent?: Agent, extraHeaders: Record<string, string> = {},
+    traced: { request: string; operationId?: string } = { request: "other" }): Promise<unknown> {
     hubOrigin(origin); if (!current()) throw new HubProtocolError("stale");
     const bytes = body === undefined ? undefined : JSON.stringify(body);
     if (bytes !== undefined && Buffer.byteLength(bytes) > 24 * 1024) throw new HubProtocolError("invalid");
+    const target = new URL(origin), began = performance.now();
+    const trace: CompanyJoinRequestTrace = { ...(traced.operationId ? { operationId: traced.operationId } : {}), request: traced.request,
+      host: target.hostname, port: Number(target.port || 443), phase: agent ? "connect" : isIP(target.hostname.replace(/^\[|\]$/g, "")) ? "connect" : "dns", ms: 0, result: "failed" };
+    const report = (error: unknown, why?: string) => {
+      try {
+        if (!this.options.trace) return;
+        const pinned = agent && trace.phase !== "response" && trace.phase !== "body" ? pinnedConnectionTrace(agent) : undefined;
+        if (pinned) { trace.phase = pinned.phase; trace.ip ??= pinned.address; trace.family ??= pinned.family; }
+        trace.ms = Math.round(performance.now() - began);
+        if (error === undefined) trace.result = "ok";
+        else if (error instanceof CompanyJoinRemoteError && trace.status !== undefined) { trace.result = "refused"; trace.hubCode = error.code; }
+        else trace.error = why ?? (error instanceof HubTlsIdentityError || error instanceof CompanyIdentityChanged ? "pin-mismatch"
+          : traceWord(pinned?.code) ?? traceWord((error as NodeJS.ErrnoException)?.code) ?? (error instanceof HubProtocolError ? error.code : "error"));
+        this.options.trace({ ...trace });
+      } catch { /* diagnostics only */ }
+    };
     return new Promise((resolve, reject) => {
       let settled = false, req: ReturnType<typeof request> | undefined, response: IncomingMessage | undefined;
       let deadline: NodeJS.Timeout | undefined;
-      const finish = (error?: unknown, value?: unknown) => {
+      const finish = (error?: unknown, value?: unknown, why?: string) => {
         if (settled) return; settled = true; clearTimeout(deadline);
+        report(error, why);
         if (error !== undefined) reject(error); else resolve(value);
       };
-      const fail = (error: unknown) => {
-        if (settled) return; finish(error); response?.destroy(); req?.destroy();
+      const fail = (error: unknown, why?: string) => {
+        if (settled) return; finish(error, undefined, why); response?.destroy(); req?.destroy();
       };
       // Socket inactivity does not bound DNS, connect, or a response that keeps trickling bytes.
-      deadline = setTimeout(() => fail(new CompanyJoinReachError("unreachable")), HUB_LIMITS.rpcTimeout);
+      deadline = setTimeout(() => fail(new CompanyJoinReachError("unreachable"), "timeout"), HUB_LIMITS.rpcTimeout);
       deadline.unref();
       try {
         req = request(origin + path, { method: bytes === undefined ? "GET" : "POST", agent: agent ?? false,
           ...(agent ? {} : { ca: this.options.ca ?? browserRoots() }), minVersion: "TLSv1.2", lookup: this.options.lookup,
           headers: { Accept: "application/json", ...extraHeaders, ...(bytes === undefined ? {} : { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(bytes) }) } }, res => {
           response = res;
+          try {
+            trace.phase = "body"; trace.status = res.statusCode;
+            trace.contentType = traceWord(String(res.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase(), /^[a-z0-9.+-]{1,40}\/[a-z0-9.+-]{1,60}$/);
+            trace.ip ??= traceWord(res.socket?.remoteAddress); trace.family ??= traceWord(res.socket?.remoteFamily);
+            const date = Date.parse(String(res.headers.date ?? ""));
+            if (Number.isFinite(date)) trace.clockSkewS = Math.round((date - (this.options.now?.() ?? Date.now())) / 1000);
+          } catch { /* diagnostics only */ }
           const chunks: Buffer[] = []; let length = 0;
-          if (!current()) return fail(new HubProtocolError("stale"));
+          if (!current()) return fail(new HubProtocolError("stale"), "stale");
           // Never follow redirects (including to a different origin), accept cookies, or treat HTML as a machine result.
-          if ((res.statusCode ?? 0) >= 300 && (res.statusCode ?? 0) < 400 || res.headers["set-cookie"] !== undefined
+          const status = res.statusCode ?? 0;
+          if (status >= 300 && status < 400 || res.headers["set-cookie"] !== undefined
             || res.headers["content-encoding"] !== undefined || !/^application\/json(?:;|$)/i.test(String(res.headers["content-type"] ?? "")))
-            return fail(new CompanyJoinReachError("not-hub"));
+            return fail(new CompanyJoinReachError("not-hub"), status >= 300 && status < 400 ? "redirect" : res.headers["set-cookie"] !== undefined ? "set-cookie"
+              : res.headers["content-encoding"] !== undefined ? "encoded" : "not-json");
           res.on("data", part => {
             if (settled) return;
-            if (!current()) return fail(new HubProtocolError("stale"));
-            length += part.length; if (length > 48 * 1024) return fail(new HubProtocolError("unavailable")); chunks.push(Buffer.from(part));
+            if (!current()) return fail(new HubProtocolError("stale"), "stale");
+            length += part.length; if (length > 48 * 1024) return fail(new HubProtocolError("unavailable"), "too-large"); chunks.push(Buffer.from(part));
           });
-          res.on("error", () => fail(new HubProtocolError("unavailable")));
+          res.on("error", () => fail(new HubProtocolError("unavailable"), "cut-off"));
           res.on("end", () => {
             if (settled) return;
             try {
-              if (!current()) throw new HubProtocolError("stale");
-              const value = parseStrictJson(Buffer.concat(chunks), 48 * 1024);
+              if (!current()) return fail(new HubProtocolError("stale"), "stale");
+              let value: unknown;
+              try { value = parseStrictJson(Buffer.concat(chunks), 48 * 1024); } catch (error) { return fail(error, "bad-json"); }
               if (res.statusCode !== 200) {
                 const parsed = z.strictObject({ code: z.enum(["denied", "invalid", "stale", "conflict", "expired", "revoked", "not-found", "backpressure", "limit-reached", "incompatible", "unavailable", "uncertain"]) }).safeParse(value);
-                if (!parsed.success) throw new CompanyJoinReachError("not-hub", "invalid");
+                if (!parsed.success) return fail(new CompanyJoinReachError("not-hub", "invalid"), "not-hub-json");
                 throw new CompanyJoinRemoteError(parsed.data.code);
               }
               finish(undefined, value);
             } catch (error) { fail(error); }
           });
         });
-        req.setTimeout(HUB_LIMITS.rpcTimeout, () => fail(new CompanyJoinReachError("unreachable")));
+        req.setTimeout(HUB_LIMITS.rpcTimeout, () => fail(new CompanyJoinReachError("unreachable"), "timeout"));
         req.on("error", error => fail(error instanceof HubTlsIdentityError ? new CompanyIdentityChanged()
-          : new CompanyJoinReachError(CERT_ERRORS.has(String((error as NodeJS.ErrnoException).code)) ? "certificate" : "unreachable")));
-        if (!current()) { fail(new HubProtocolError("stale")); return; }
+          : new CompanyJoinReachError(CERT_ERRORS.has(String((error as NodeJS.ErrnoException).code)) ? "certificate" : "unreachable"),
+          error instanceof HubTlsIdentityError ? "pin-mismatch" : agent ? traceWord(pinnedConnectionTrace(agent)?.code) ?? traceWord((error as NodeJS.ErrnoException).code) : traceWord((error as NodeJS.ErrnoException).code)));
+        // M-4266: how far a direct (discovery) connection got, for the log; a pinned one says through pinnedConnectionTrace.
+        req.on("socket", socket => {
+          try {
+            if (agent) { trace.phase = "response"; return; }
+            // agent: false: always a new connection, though a lookup that failed at once may already have closed it.
+            socket.once("lookup", (_e: unknown, address: unknown, family: unknown) => { trace.phase = "connect"; trace.ip = traceWord(address); trace.family = traceWord(String(family ?? "")); });
+            socket.once("connect", () => { trace.phase = "tls"; trace.ip ??= traceWord(socket.remoteAddress); trace.family ??= traceWord(socket.remoteFamily); });
+            socket.once("secureConnect", () => { trace.phase = "response"; });
+          } catch { /* diagnostics only */ }
+        });
+        if (!current()) { fail(new HubProtocolError("stale"), "stale"); return; }
         req.end(bytes);
       } catch (error) { fail(error); }
     });
   }
 
   /** `display` (M-2921 / S1.1): ask for the display-only extras (`name`); a Hub that predates them answers without. */
-  async discover(origin: string, current: () => boolean, options: { display?: boolean; descriptor?: boolean; certificateFingerprint?: string } = {}): Promise<CompanyJoinMetadata> {
+  async discover(origin: string, current: () => boolean, options: { display?: boolean; descriptor?: boolean; certificateFingerprint?: string; operationId?: string } = {}): Promise<CompanyJoinMetadata> {
     const canonical = hubOrigin(origin);
     if (canonical !== origin) throw new HubProtocolError("invalid");
     const agent = options.certificateFingerprint === undefined ? undefined
       : pilotCertificateAgent(origin, options.certificateFingerprint, current, this.options.lookup, this.options.now);
     let raw: unknown;
     try { raw = await this.json(origin, "/hub/v1/join/metadata", undefined, current, agent,
-      { ...(options.display ? { "X-AgEnD-Join-Display": "1" } : {}), ...(options.descriptor ? { "X-AgEnD-Join-Descriptor": "1" } : {}) }); }
+      { ...(options.display ? { "X-AgEnD-Join-Display": "1" } : {}), ...(options.descriptor ? { "X-AgEnD-Join-Descriptor": "1" } : {}) },
+      { request: options.certificateFingerprint === undefined ? "metadata" : "metadata-pilot", ...(options.operationId ? { operationId: options.operationId } : {}) }); }
     finally { agent?.destroy(); }
     const base = options.display ? displayMetadataSchema : metadataSchema;
     const parsed = (options.descriptor ? base.extend(descriptorField) : base).safeParse(raw);
@@ -135,7 +187,7 @@ export class CompanyJoinClient {
       let challenge: { nonce: string; expiresAt: number };
       try {
         challenge = validated(z.strictObject({ nonce: hash, expiresAt: epoch }), await this.json(binding.hub.memberOrigin,
-          "/hub/v1/join/challenge", { binding, purpose }, current, agent));
+          "/hub/v1/join/challenge", { binding, purpose }, current, agent, {}, { request: `${purpose}.challenge`, operationId: binding.operationId }));
       } catch (error) {
         const unusable = error instanceof CompanyJoinReachError ? error.kind === "unreachable" || error.kind === "not-hub"
           : error instanceof HubProtocolError && error.constructor === HubProtocolError && (error.code === "unavailable" || error.code === "invalid");
@@ -144,7 +196,8 @@ export class CompanyJoinClient {
       const now = this.options.now?.() ?? Date.now();
       if (challenge.expiresAt <= now || challenge.expiresAt - now > 30_000 || !current()) throw new HubProtocolError("stale");
       const proof = signJoinProof(binding, purpose, challenge.nonce, challenge.expiresAt, payload, key);
-      return await this.json(binding.hub.memberOrigin, `/hub/v1/join/${purpose}`, { binding, payload, proof }, current, agent, options.display ? { "X-AgEnD-Join-Display": "1" } : {});
+      return await this.json(binding.hub.memberOrigin, `/hub/v1/join/${purpose}`, { binding, payload, proof }, current, agent, options.display ? { "X-AgEnD-Join-Display": "1" } : {},
+        { request: purpose, operationId: binding.operationId });
     } finally { agent.destroy(); }
   }
 }

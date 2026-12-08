@@ -126,6 +126,19 @@ function remoteJoinCode(error: unknown): string | null {
   const code = (error as { code?: unknown }).code;
   return typeof code === "string" && /^[a-z-]{1,64}$/.test(code) ? code : null;
 }
+/**
+ * M-4266: a refused company-join route, for the Fleet log (hub_company_join.route): the route, HTTP status and code only.
+ * A page that keeps polling with the same refusal is logged once a minute, not on every read.
+ */
+const loggedJoinRoutes = new Map<string, number>();
+function logJoinRoute(ctx: { logger: { warn(obj: object, msg: string): void } }, route: string, status: number, code: string): void {
+  try {
+    const key = `${route}:${status}:${code}`, now = performance.now(), last = loggedJoinRoutes.get(key);
+    if (last !== undefined && now - last < 60_000) return;
+    loggedJoinRoutes.set(key, now); if (loggedJoinRoutes.size > 64) loggedJoinRoutes.delete(loggedJoinRoutes.keys().next().value!);
+    ctx.logger.warn({ event: "hub_company_join.route", route, status, code: /^[A-Za-z0-9_-]{1,64}$/.test(code) ? code : "?" }, "Hub company join route refused");
+  } catch { /* logging only */ }
+}
 function linkNonAdmin(req: IncomingMessage, url: URL, ctx: { webToken?: string | null; webSessions?: import("./web-session.js").WebSessionStore | null }): boolean {
   return !!gatewayRequestContext(req) && !guestSettingsCaller(req, url, ctx);
 }
@@ -1388,17 +1401,17 @@ export function handleSettingsRequest(
   // #3423: an original private cookie session owns each company-join operation. No header token or Hub identity is Fleet authority.
   const companyRoute = path.match(/^\/api\/hub\/member\/company-join(?:\/(start|resume|cancel|bridge|repair-trust|probe|reconnect|remove))?$/);
   if (companyRoute) {
-    if (linkNonAdmin(req, url, ctx)) { json(res, 403, { error: "hub_member_not_over_public_link" }); return true; }   // M-3278: its admin may
-    if (!ctx.hubCompanyJoin || !ctx.hubCompanySession) { json(res, 404, { error: "unavailable" }); return true; }
+    const route = companyRoute[1] ?? "read";
+    const refuse = (status: number, error: string) => { logJoinRoute(ctx, route, status, error); json(res, status, { error }); return true; };
+    if (linkNonAdmin(req, url, ctx)) return refuse(403, "hub_member_not_over_public_link");   // M-3278: its admin may
+    if (!ctx.hubCompanyJoin || !ctx.hubCompanySession) return refuse(404, "unavailable");
     const step = companyRoute[1], execution = settingsRequestExecution(req);
     const authority = settingsRequestJoinAuthority(req);
     const confirmed = step === "start" || step === "resume" || step === "repair-trust" || step === "reconnect" || step === "remove";
     const session = confirmed ? authority?.session : ctx.hubCompanySession(req);
-    if (!session?.current()) { json(res, 403, { error: "private_session_required" }); return true; }
-    if (confirmed && (!isSettingsReplay(req) || !execution || !authority?.confirmedCurrent())) {
-      json(res, 403, { error: "admin_confirmation_required" }); return true;
-    }
-    if ((!step || step === "bridge") ? method !== "GET" : method !== "POST") { json(res, 405, { error: "method_not_allowed" }); return true; }
+    if (!session?.current()) return refuse(403, "private_session_required");
+    if (confirmed && (!isSettingsReplay(req) || !execution || !authority?.confirmedCurrent())) return refuse(403, "admin_confirmation_required");
+    if ((!step || step === "bridge") ? method !== "GET" : method !== "POST") return refuse(405, "method_not_allowed");
     void (async () => {
       try {
         execution?.assert();
@@ -1456,7 +1469,9 @@ export function handleSettingsRequest(
         // S-362: the Hub's own refusal (incompatible, not-found…) keeps its word instead of becoming "unavailable".
         const code = error instanceof CompanyBrowserHostnameConflict ? "separate-hostnames" : error instanceof CompanyIdentityChanged ? "identity-changed" : error instanceof HubProtocolError ? error.code
           : remoteJoinCode(error) ?? "unavailable";
-        json(res, code === "denied" || code === "revoked" ? 403 : code === "invalid" ? 400 : 409, { ok: false, error: code });
+        const status = code === "denied" || code === "revoked" ? 403 : code === "invalid" ? 400 : 409;
+        logJoinRoute(ctx, route, status, code);
+        json(res, status, { ok: false, error: code });
       }
     })();
     return true;

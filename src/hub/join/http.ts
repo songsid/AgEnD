@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { HubProtocolError, parseStrictJson, validated, hash, uuid } from "../validation.js";
 import { CompanyJoinLimit, CompanyJoinOfferPending, type HubCompanyJoin } from "./service.js";
+import { createLogLimiter } from "../log-lines.js";
 const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'" };
 const status: Record<string, number> = { denied: 403, invalid: 400, stale: 409, conflict: 409, expired: 410, revoked: 403,
@@ -13,10 +14,24 @@ export function companyFlowCookie(req: IncomingMessage, hubId: string, requestId
   if (rows.length !== 1) throw new HubProtocolError("denied");
   return validated(hash, rows[0]!.slice(name.length + 1));
 }
-export function sendCompanyJoinError(res: ServerResponse, error: unknown): void {
-  if (res.writableEnded || res.headersSent) return;
+export function sendCompanyJoinError(res: ServerResponse, error: unknown): { status: number; code: string } | null {
+  if (res.writableEnded || res.headersSent) return null;
   const code = error instanceof CompanyJoinOfferPending ? "offer-pending" : error instanceof CompanyJoinLimit ? "limit-reached" : error instanceof HubProtocolError ? error.code : "unavailable";
-  res.writeHead(error instanceof CompanyJoinOfferPending ? 409 : error instanceof CompanyJoinLimit ? 429 : status[code] ?? 503, headers); res.end(JSON.stringify({ code }));
+  const answer = error instanceof CompanyJoinOfferPending ? 409 : error instanceof CompanyJoinLimit ? 429 : status[code] ?? 503;
+  res.writeHead(answer, headers); res.end(JSON.stringify({ code }));
+  return { status: answer, code };
+}
+/** M-4266: the Hub's log of a join request it refused — step, status, code, the error's class and the Fleet's operation id. */
+export type CompanyJoinLog = (level: "info" | "warn", message: string, meta?: Record<string, unknown>) => void;
+const joinLogLimiters = new WeakMap<CompanyJoinLog, ReturnType<typeof createLogLimiter>>();
+/** One line per refusal; the same step, code and operation again within a minute is folded into the next line's `repeated`. */
+export function logCompanyJoinRefusal(log: CompanyJoinLog | undefined, meta: { step: string; status: number; code: string; error?: string; operationId?: string }): void {
+  if (!log) return;
+  try {
+    let limited = joinLogLimiters.get(log);
+    if (!limited) { limited = createLogLimiter((level, message, fields) => log(level, message, fields)); joinLogLimiters.set(log, limited); }
+    limited("warn", "Hub company join request refused", meta, `${meta.step}:${meta.code}:${meta.operationId ?? ""}`);
+  } catch { /* diagnostics only */ }
 }
 async function bytes(req: IncomingMessage, contentType: string, maximum = 24 * 1024): Promise<string> {
   if (String(req.headers["content-type"] ?? "").split(";")[0]!.toLowerCase() !== contentType || req.headers["content-encoding"] !== undefined)
@@ -33,10 +48,21 @@ async function bytes(req: IncomingMessage, contentType: string, maximum = 24 * 1
   try { return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)); } catch { throw new HubProtocolError("invalid"); }
 }
 /** Returns false for protected browser/admin routes; they stay inside createHubHttp's ordinary Origin/CSRF gate. */
-export function handleCompanyJoin(req: IncomingMessage, res: ServerResponse, service: HubCompanyJoin, surface: "browser" | "machine" = "browser"): boolean {
+export function handleCompanyJoin(req: IncomingMessage, res: ServerResponse, service: HubCompanyJoin, surface: "browser" | "machine" = "browser", log?: CompanyJoinLog): boolean {
   const path = req.url ?? "", machine = /^\/hub\/v1\/join\/(challenge|push|status|redeem|ack|cancel|tombstone)$/.exec(path);
+  // M-4266: the Fleet's operation id, once the body names one (a uuid; never anything else from the body).
+  let operationId: string | undefined;
+  const refused = (error: unknown) => {
+    const answer = sendCompanyJoinError(res, error);
+    if (!answer) return;
+    // A pending request the Hub keeps (an offer or a limit it waits on) is not a refusal of the request itself.
+    if (answer.code === "offer-pending") return;
+    logCompanyJoinRefusal(log, { step: machine?.[1] ?? (path === "/hub/join/open" ? "open" : path === "/hub/v1/join/metadata" ? "metadata" : "other"),
+      status: answer.status, code: answer.code, ...(error instanceof HubProtocolError || error instanceof CompanyJoinLimit ? {} : { error: error instanceof Error ? error.constructor.name : typeof error }),
+      ...(operationId ? { operationId } : {}) });
+  };
   if (surface === "browser" && path === "/join-info") {
-    if (req.method !== "GET") { sendCompanyJoinError(res, new HubProtocolError("invalid")); return true; }
+    if (req.method !== "GET") { refused(new HubProtocolError("invalid")); return true; }
     // Browsers preserve the public descriptor/invitation fragment across this fixed same-origin redirect.
     res.writeHead(303, { ...headers, Location: "/ui/hub?joinInfo=1" }); res.end(); return true;
   }
@@ -70,6 +96,7 @@ export function handleCompanyJoin(req: IncomingMessage, res: ServerResponse, ser
     if (req.headers.cookie !== undefined || req.headers.origin !== undefined || req.headers.authorization !== undefined)
       throw new HubProtocolError("denied");
     const body = parseStrictJson(await bytes(req, "application/json"), 24 * 1024);
+    try { const id = (body as { binding?: { operationId?: unknown } } | null)?.binding?.operationId; if (uuid.safeParse(id).success) operationId = id as string; } catch { /* diagnostics only */ }
     if (machine![1] === "challenge") {
       const b = validated(z.strictObject({ binding: z.unknown(), purpose: z.unknown() }), body);
       return send(service.challenge(b.binding, b.purpose));
@@ -87,6 +114,6 @@ export function handleCompanyJoin(req: IncomingMessage, res: ServerResponse, ser
       }
       case "ack": return send(await service.acknowledge(b.binding, b.proof, b.payload));
     }
-  })().catch(error => sendCompanyJoinError(res, error));
+  })().catch(refused);
   return true;
 }

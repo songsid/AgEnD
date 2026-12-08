@@ -3607,7 +3607,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (this.shuttingDown || incarnation !== this.settingsGeneration) throw Error("Fleet is stopping");
       const controller = new CompanyJoinController({ home: this.dataDir,
         pilotTrustEnabled: () => hubPilotTrustSettings(this.rawFleetConfig, RUNNING_AGEND_VERSION).enabled,
-        held: entry => this.logger.warn({ event: "hub_company_join.held", ...entry }, "Hub company join held"),
+        log: (event, fields) => { const warn = ["held", "expired", "ended"].includes(event) || fields.outcome === "refused" || fields.result === "failed" || fields.result === "refused" || fields.outcome === "kept";
+          this.logger[warn ? "warn" : "info"]({ event: `hub_company_join.${event}`, ...fields }, `Hub company join ${event}`); },
         snapshot: () => {
           const state = join(this.dataDir, "hub-member/state.json");
           return { membership: (this.rawFleetConfig as { hub_member?: { enabled?: unknown } })?.hub_member?.enabled === true,
@@ -6547,6 +6548,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       directAgentCreation: true,
       directHostInstall: true,
       directCompanyJoin: true,
+      companyJoinRefused: (route, status, code) => this.logger.warn({ event: "hub_company_join.route", route: /^[a-z-]{1,32}$/.test(route) ? route : "?", stage: "confirmation", status,
+        code: /^[A-Za-z0-9_-]{1,64}$/.test(code) ? code : "?" }, "Hub company join route refused"),
       companyJoinPolicy: req => this.settingsCompanyJoinAllowed(req),
       job: async id => {
         const settlement = this.settingsJobSettlements.get(id);

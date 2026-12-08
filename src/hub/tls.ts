@@ -108,22 +108,36 @@ export function readHubIdentityIfPresent(home: string): HubProvisionedIdentity |
 }
 
 /** SPKI is the trust anchor. Per-socket verification happens before HTTP can write any credential bytes. */
+/**
+ * M-4266: how far the agent's latest pinned connection got, for the join log only — never part of any decision: "connect"
+ * (DNS + TCP), "tls" (TCP up, handshake running), "verified"; the address it reached, and why it failed (the socket's error
+ * code, or "timeout"; a pin mismatch is HubTlsIdentityError itself).
+ */
+export interface PinnedConnectionTrace { phase: "connect" | "tls" | "verified"; address?: string; family?: string; code?: string }
+const connectionTraces = new WeakMap<object, PinnedConnectionTrace>();
+export function pinnedConnectionTrace(agent: object): PinnedConnectionTrace | undefined { return connectionTraces.get(agent); }
+const traceWord = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9_.:-]{1,64}$/.test(value) ? value : undefined;
 export function pinnedHubAgent(binding: { memberOrigin: string; spkiSha256: string }, current: () => boolean = () => true): import("node:https").Agent {
   const origin = hubOrigin(binding.memberOrigin), hostname = host(origin), pin = validated(hash, binding.spkiSha256);
   const agent = new HttpsAgent({ keepAlive: false });
   agent.createConnection = (options, callback) => {
     let finished = false;
+    const trace: PinnedConnectionTrace = { phase: "connect" }; connectionTraces.set(agent, trace);
     const finish = (error: Error | null, socket: import("node:tls").TLSSocket) => {
       if (finished) return; finished = true; if (error) socket?.destroy(); else socket?.setTimeout(0); callback?.(error, socket);
     };
     // Deliberately no process/global TLS change: only this owned socket uses manual pinned-key authentication.
     const socket = tlsConnect({ host: hostname, port: Number(new URL(origin).port || 443),
       servername: isIP(hostname) ? undefined : hostname, rejectUnauthorized: false, minVersion: "TLSv1.2" }, () => {
-      try { if (!current()) throw Error(); verifyHubCertificate(socket.getPeerCertificate().raw, origin, pin); finish(null, socket); }
+      try { if (!current()) throw Error(); verifyHubCertificate(socket.getPeerCertificate().raw, origin, pin); trace.phase = "verified"; finish(null, socket); }
       catch { finish(new HubTlsIdentityError(), socket); }
     });
-    socket.setTimeout(5_000, () => { finish(Error("Hub TLS connection unavailable"), socket); });
-    socket.once("error", () => finish(Error("Hub TLS connection unavailable"), socket));
+    try {
+      socket.once("lookup", (_error: unknown, address: unknown, family: unknown) => { trace.address = traceWord(address); trace.family = traceWord(String(family ?? "")); });
+      socket.once("connect", () => { trace.phase = "tls"; trace.address ??= traceWord(socket.remoteAddress); trace.family ??= traceWord(socket.remoteFamily); });
+    } catch { /* diagnostics only */ }
+    socket.setTimeout(5_000, () => { trace.code ??= "timeout"; finish(Error("Hub TLS connection unavailable"), socket); });
+    socket.once("error", error => { trace.code ??= traceWord((error as NodeJS.ErrnoException).code) ?? "error"; finish(Error("Hub TLS connection unavailable"), socket); });
     return undefined as unknown as import("node:stream").Duplex; // Agent receives the socket only through the verified callback.
   };
   return agent;
