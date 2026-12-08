@@ -1838,10 +1838,10 @@ export class CodexPaneDetectors {
   }
 
   /**
-   * M-4272: "Hooks need review" — a hook from the person's own Codex settings that their records don't trust (new or
-   * changed since they trusted it; trust they gave is carried over by carryHookTrust). Held, never answered: trusting
-   * is theirs to do in their own Codex, after which a restart starts clean. Ahead of the generic selection hold so the
-   * notice says what to do.
+   * M-4272: "Hooks need review" — a hook Codex would run that no record trusts here: new or changed in the person's
+   * settings, a project's hooks, or trust carryHookTrust could not carry (Windows, a skipped record). Held, never
+   * answered: reviewing is the person's, in their own Codex; the notice does not promise a restart clears it. Ahead of
+   * the generic selection hold so the notice says what to do.
    */
   private hooksReviewHoldDialog(): RuntimeDialog {
     return {

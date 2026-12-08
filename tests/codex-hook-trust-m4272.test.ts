@@ -92,6 +92,28 @@ describe("withCarriedHookTrust", () => {
     expect(r.carried).toEqual([`${INSTANCE}/hooks.json:post_tool_use:0:0`]);
   });
 
+  describe("records under both spellings of the person's path (Codex reads only one)", () => {
+    const two = [`${SHARED}/hooks.json`, "/real/.codex/hooks.json"];
+    const rec = (path: string, body: string) => `[hooks.state."${path}:post_tool_use:0:0"]\n${body}\n`;
+    it.each([
+      ["a different hash, given first", rec(two[0]!, 'trusted_hash = "sha256:old"') + rec(two[1]!, 'trusted_hash = "sha256:new"')],
+      ["a different hash, resolved first", rec(two[1]!, 'trusted_hash = "sha256:new"') + rec(two[0]!, 'trusted_hash = "sha256:old"')],
+      ["disabled under one, given first", rec(two[0]!, 'trusted_hash = "sha256:abc"\nenabled = false') + rec(two[1]!, 'trusted_hash = "sha256:abc"')],
+      ["disabled under one, resolved first", rec(two[1]!, 'trusted_hash = "sha256:abc"') + rec(two[0]!, 'trusted_hash = "sha256:abc"\nenabled = false')],
+    ])("carries nothing when they disagree: %s", (_name, content) => {
+      const r = withCarriedHookTrust(content, [jsonSource(HJ, two)]);
+      expect(r.content).toBe(content);
+      expect(r.skipped).toEqual(["post_tool_use:0:0 has records that disagree under two spellings of the path"]);
+    });
+    it("carries one record when they agree", () => {
+      const content = rec(two[0]!, 'trusted_hash = "sha256:abc"\nenabled = false') + rec(two[1]!, 'trusted_hash = "sha256:abc"\nenabled = false');
+      const r = withCarriedHookTrust(content, [jsonSource(HJ, two)]);
+      expect(r.skipped).toEqual([]);
+      expect(r.carried).toEqual([`${INSTANCE}/hooks.json:post_tool_use:0:0`]);
+      expect(state(r.content)[`${INSTANCE}/hooks.json:post_tool_use:0:0`]).toEqual({ trusted_hash: "sha256:abc", enabled: false });
+    });
+  });
+
   it.each([
     ["an inline state table", `[hooks]\nstate = { "${SHARED}/hooks.json:post_tool_use:0:0" = { trusted_hash = "sha256:abc" } }\n`,
       "config.toml layout does not allow appending the records"],
@@ -254,8 +276,9 @@ describe("Codex's \"Hooks need review\" screen", () => {
   }
 
   it.each([
-    ["en", [/Codex's "Hooks need review" screen/, /Run `\/hooks` in your own Codex/, /then restart worker/]],
-    ["zh-TW", [/Codex 的「Hooks need review」畫面/, /執行 `\/hooks`/, /再重新啟動 worker/]],
+    ["en", [/Codex's "Hooks need review" screen/, /Review it with `\/hooks` in your own Codex/, /open Codex in the same project folder/,
+      /then restart worker\. If the screen comes back, answer it in worker's pane\./]],
+    ["zh-TW", [/Codex 的「Hooks need review」畫面/, /用 `\/hooks` 檢查/, /請在同一個專案資料夾開啟 Codex/, /再重新啟動 worker。如果畫面再次出現，請到 worker 的窗格回答。/]],
   ] as const)("%s: the parked notice says what to do, not the generic hold", (lang, want) => {
     setLocale(lang);
     const d = first(backend.getStartupDialogs() as Entry[], pane)!;

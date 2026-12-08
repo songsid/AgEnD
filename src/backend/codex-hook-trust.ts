@@ -13,6 +13,8 @@
  *      a group they removed could otherwise land on a group AgEnD appends (the danger guard) and switch it off.
  *   2. AgEnD's own records are written after this and win.
  *   3. A carried key never replaces one already present.
+ *   4. Records for one hook under both spellings of the person's path (as given and resolved) are carried only when
+ *      they agree: Codex reads one of them, and AgEnD can't tell which.
  * hooks.json is carried only when the instance's hooks.json resolves to the person's file. ~/.codex is never written.
  */
 import { parse as parseToml } from "smol-toml";
@@ -53,20 +55,34 @@ export function withCarriedHookTrust(content: string, sources: HookSource[]):
     const hooks = isTable(parsed.hooks) ? parsed.hooks : undefined;
     const state = hooks && isTable(hooks.state) ? hooks.state : undefined;
     if (!state) return { content, carried: [], skipped: [] };
-    const records: Array<{ key: string; hash?: string; enabled?: false }> = [];
+    type Rec = { key: string; hash?: string; enabled?: false };
+    // Candidates per instance key: the person's file may carry records under both spellings of its path (as given and
+    // resolved). Codex reads only the one it names the file by, which AgEnD can't tell, so two that disagree are skipped.
+    const candidates = new Map<string, { id: string; recs: Rec[] }>();
     const skipped: string[] = [];
     for (const [key, value] of Object.entries(state)) {
       const m = /^(.*):([a-z_]+):(\d+):(\d+)$/.exec(key);
       const source = m ? sources.find(s => s.sharedPaths.includes(m[1]!)) : undefined;
       if (!m || !source) continue; // not one of the person's ~/.codex files: copied as it is, nothing to carry
-      const newKey = `${source.instancePath}:${m[2]}:${m[3]}:${m[4]}`;
-      if (!handlerExists(source.hooks, m[2]!, Number(m[3]), Number(m[4]))) { skipped.push(`${m[2]}:${m[3]}:${m[4]} is not in the file now`); continue; }
-      if (newKey in state || records.some(r => r.key === newKey)) { skipped.push(`${m[2]}:${m[3]}:${m[4]} already has a record`); continue; }
+      const id = `${m[2]}:${m[3]}:${m[4]}`, newKey = `${source.instancePath}:${id}`;
+      if (!handlerExists(source.hooks, m[2]!, Number(m[3]), Number(m[4]))) { skipped.push(`${id} is not in the file now`); continue; }
+      if (newKey in state) { skipped.push(`${id} already has a record`); continue; }
       if (!isTable(value)) continue;
       const hash = typeof value.trusted_hash === "string" ? value.trusted_hash : undefined;
       const enabled = value.enabled === false ? false as const : undefined;
       if (hash === undefined && enabled === undefined) continue;
-      records.push({ key: newKey, ...(hash !== undefined ? { hash } : {}), ...(enabled !== undefined ? { enabled } : {}) });
+      const entry = candidates.get(newKey) ?? { id, recs: [] };
+      entry.recs.push({ key: newKey, ...(hash !== undefined ? { hash } : {}), ...(enabled !== undefined ? { enabled } : {}) });
+      candidates.set(newKey, entry);
+    }
+    const records: Rec[] = [];
+    for (const { id, recs } of candidates.values()) {
+      const [first] = recs;
+      if (recs.some(r => r.hash !== first!.hash || r.enabled !== first!.enabled)) {
+        skipped.push(`${id} has records that disagree under two spellings of the path`);
+        continue;
+      }
+      records.push(first!);
     }
     if (!records.length) return { content, carried: [], skipped };
     const base = content.length && !content.endsWith("\n") ? `${content}\n` : content;
