@@ -1,0 +1,36 @@
+  line 3 of a long message
+  line 4 of a long message
+  line 5 of a long message
+  line 6 of a long message
+  line 7 of a long message
+  line 8 of a long message
+  line 9 of a long message
+  line 10 of a long message
+  line 11 of a long message
+  line 12 of a long message
+  line 13 of a long message
+  line 14 of a long message
+  line 15 of a long message
+  line 16 of a long message
+  line 17 of a long message
+  line 18 of a long message
+  line 19 of a long message
+  line 20 of a long message
+  line 21 of a long message
+  line 22 of a long message
+  line 23 of a long message
+  line 24 of a long message
+  line 25 of a long message
+  line 26 of a long message
+  line 27 of a long message
+  line 28 of a long message
+  line 29 of a long message
+  line 30 of a long message
+  (message_id: LONG-77 | chat_id: 1)
+
+  ok
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                                rig-model

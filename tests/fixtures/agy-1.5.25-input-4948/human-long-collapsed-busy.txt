@@ -1,0 +1,36 @@
+  (message_id: LONG-77 | chat_id: 1)
+
+  ok
+
+────────────────────────────────────────────────────────────
+> SLOW please
+
+  ok
+
+────────────────────────────────────────────────────────────
+> typed while busy
+
+  ok
+
+────────────────────────────────────────────────────────────
+> SLOW again
+  [agend-delivery-id:bbbbbbbb-2222-3333-4444-555555555555]
+  [user:rig@dc#1] queued body line
+  (message_id: Q-42 | chat_id: 1)
+
+  ok
+
+────────────────────────────────────────────────────────────
+> [hid:hmsg-0f0f0f0f-1111-2222-3333-444444444444]
+  [user:rig@dc#100000000000000001] please check the build
+  (message_id: 1500000000000000001)
+  (Answer with the reply tool; terminal text does not reach them.)
+⣷  Generating...
+└ Tip: When rejecting an edit, press tab to amend with feedback explaining why.
+▸ SLOW third
+▸ [hid:hmsg-0e0e0e0e-1111-2222-3333-444444444444]... (alt+m to send immediately)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> [Pasted text #1 +42 lines]
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Press up to edit queued messages                                                                             rig-model
+
