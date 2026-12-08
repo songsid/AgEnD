@@ -20,7 +20,7 @@ import { fire } from "./helpers/mini-dom.js";
 // @ts-expect-error — a JS module of the app, with no types
 import * as R from "../src/ui/fleet-test-room.js";
 // @ts-expect-error — a JS module of the app, with no types
-import { characterThread, pageEnd, SceneDockedDialogue } from "../src/ui/fleet-test-room-dialogue.js";
+import { characterThread, gestureOf, pageEnd, SceneDockedDialogue } from "../src/ui/fleet-test-room-dialogue.js";
 // @ts-expect-error — a JS module of the app, with no types
 import * as TK from "../src/ui/fleet-office-talk.js";
 // @ts-expect-error — a JS module of the app, with no types
@@ -1206,6 +1206,84 @@ describe("a character's conversation, rendered (talkCharacter)", () => {
     expect(p.root.textContent).not.toContain("Halt, who goes there?");
     await say({ key: "c", role: "agent", text: "Fresh bread today.", character: "clerk" });
     expect(p.root.textContent).toContain("Fresh bread today.");
+  });
+});
+
+describe("the phone dock draws an agent's message as the chat does (Markdown, escaped first)", () => {
+  let p: AppPage;
+  beforeAll(() => { p = page({ url: "http://127.0.0.1:19280/ui/fleet/org" }); });
+  afterAll(async () => { await p.unmount(); p.restore(); });
+  const phone = { mode: "phone", left: .4, top: .1, width: .4, height: .8, canWrite: true };
+  const mountPhone = async (msgs: unknown[], dock: Record<string, unknown> = {}) => {
+    const thread = { loaded: true, loading: false, error: false, msgs };
+    const talk = { thread: () => thread, open: async () => {}, subscribe: () => () => {}, recent: () => null };
+    await p.mount(h(SceneDockedDialogue, { talk, onSend: async () => true, onClose() {}, canAct: true,
+      dialogue: { agent: "atlas", name: "Atlas", token: 1, dock: { ...phone, ...dock } } }));
+    await settle(30);
+    return [...p.root.querySelectorAll(".tr-phone-bubble, .tr-phone-note")];
+  };
+
+  it("bold, a list and inline code are drawn; HTML in the text stays text", async () => {
+    const [, said] = await mountPhone([
+      { key: "1", role: "user", text: "hello" },
+      { key: "2", role: "agent", text: "**Ready** with `npm test`\n\n- first\n- second\n\n<img src=x onerror=alert(1)> <script>alert(1)</script>" },
+    ]);
+    const md = said.querySelector(".tr-md .md");
+    expect(md).not.toBeNull();
+    expect(md.querySelector("strong").textContent).toBe("Ready");
+    expect(md.querySelector("code").textContent).toBe("npm test");
+    expect(md.querySelectorAll("li").map((li: any) => li.textContent.trim())).toEqual(["first", "second"]);
+    expect(md.querySelector("img")).toBeNull();
+    expect(md.querySelector("script")).toBeNull();
+    expect(md.textContent).toContain("<img src=x onerror=alert(1)>");
+    expect(md.textContent).toContain("<script>alert(1)</script>");
+    expect(md.textContent).not.toContain("**");
+  });
+
+  it("the person's own message, the scene's offer lines and a report's summary stay plain text", async () => {
+    const bubbles = await mountPhone([{ key: "1", role: "user", text: "**mine** <b>bold?</b>" }],
+      { card: { key: "offer", lines: ["**an offer**"], accept: false }, });
+    expect(bubbles.map((b: any) => b.querySelector(".tr-md"))).toEqual([null, null]);
+    expect(bubbles[0].textContent).toContain("**mine** <b>bold?</b>");
+    expect(bubbles[1].textContent).toContain("**an offer**");
+  });
+
+  it("a gesture's sentence for the agent is shown as the narration, as in the dialogue, never in English as written", async () => {
+    const told = '(In the Test Room, the person did "Pat" to you.)';
+    const bubbles = await mountPhone([
+      { key: "1", role: "user", text: told }, { key: "2", role: "agent", text: "Thanks!" },
+      { key: "3", role: "user", text: "(In the Test Room, the person did \"Pat\" to you.) and more" },
+    ], { speaker: "Clerk" });
+    expect(bubbles).toHaveLength(3);
+    expect(bubbles[0].textContent.trim()).toBe("(You did “Pat” to Clerk.)");
+    expect(bubbles[2].textContent).toContain("and more");   // only the exact sentence is narration
+    for (const b of bubbles.slice(0, 2)) expect(b.textContent).not.toContain("In the Test Room");
+    expect(bubbles[0].className).toBe("tr-phone-note");
+    expect(bubbles[1].textContent).toContain("Thanks!");
+    expect(bubbles[1].querySelector(".tr-phone-speaker")).not.toBeNull();   // the agent's reply after it names its speaker
+    // The face box's history shows the same narration.
+    await p.mount(h(SceneDockedDialogue, { talk: { thread: () => ({ loaded: true, loading: false, error: false, msgs: [{ key: "1", role: "user", text: told }] }),
+      open: async () => {}, subscribe: () => () => {}, recent: () => null }, onSend: async () => true, onClose() {},
+      dialogue: { agent: "atlas", name: "Clerk", token: 2, dock: { mode: "face", left: .2, top: .7, width: .49, height: .2 } } }));
+    await settle(30);
+    fire(p.root.querySelector(".tr-face-tools button"), "click");
+    await settle(30);
+    const note = p.root.querySelector(".tr-dock-history li");
+    expect(note.textContent.trim()).toBe("(You did “Pat” to Clerk.)");
+    expect(p.root.textContent).not.toContain(told);
+    expect(gestureOf({ role: "agent", text: told })).toBeNull();
+    expect(gestureOf({ role: "user", text: told })).toBe("Pat");
+  });
+
+  it("the stylesheet keeps a drawn message inside the box: its own white space, wrapped code, a wide bubble for code and tables", () => {
+    const css = src("src/ui/shared/test-room.css");
+    for (const rule of [".tr-md { white-space: normal; min-width: 0; }", ".tr-md .msg { font-size: inherit; line-height: inherit; }",
+      ".tr-md .codeblock pre { white-space: pre-wrap; overflow-wrap: anywhere; }",
+      ".tr-phone-bubble:has(.tr-md pre, .tr-md table) { justify-self: stretch; }"]) expect(css).toContain(rule);
+    // This module writes no markup itself: chat-thread.js drawMarkdown does (web-csp-1268).
+    const dialogue = src("src/ui/fleet-test-room-dialogue.js");
+    expect(dialogue).toContain('import { drawMarkdown } from "/assets/chat-thread.js";');
+    expect(dialogue).not.toMatch(/innerHTML|dangerouslySetInnerHTML/);
   });
 });
 

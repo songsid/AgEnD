@@ -76,6 +76,7 @@
 .tr-dock-history header, .tr-phone-head { display: flex; align-items: center; justify-content: space-between; flex: none; }
 .tr-dock-history ol, .tr-phone-thread { min-height: 0; overflow: auto; padding: 4px; margin: 0; list-style: none; }
 .tr-dock-history li { padding: 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.tr-dock-history li.tr-dock-note { color: var(--text-2); }
 .tr-dock-phone {
   padding: 4px;
   background: var(--surface);
@@ -91,6 +92,13 @@
 .tr-phone-avatar { display: inline-grid; place-items: center; width: 25px; height: 25px; border-radius: 50%; background: var(--surface-2); overflow: hidden; }
 .tr-phone-text { background: var(--bg); border-radius: 7px; padding: 4px 7px; }
 .tr-phone-bubble.me .tr-phone-text { background: var(--accent-dim); }
+/* An agent's message drawn as Markdown (the chat's own look, .msg .md): the bubble's text size, normal white space
+   (the bubble keeps line breaks for plain text), and nothing wider than the box: a bubble with a code block or a table
+   takes the box's width, its code wraps, and a table scrolls inside it. */
+.tr-md { white-space: normal; min-width: 0; }
+.tr-md .msg { font-size: inherit; line-height: inherit; }
+.tr-md .codeblock pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tr-phone-bubble:has(.tr-md pre, .tr-md table) { justify-self: stretch; }
 .tr-phone-note { padding: 3px 6px; border-radius: 5px; background: var(--surface-2); }
 .tr-phone-story { display: grid; gap: 4px; background: var(--warn-bg); }
 .tr-phone-buttons { display: flex; flex-wrap: wrap; gap: 4px; }

@@ -17,7 +17,7 @@ import { safeMode } from "/assets/owner-css.js";
 import "/assets/preview.js";
 import { buildOrgView } from "./fleet-org.js";
 import { createTalk } from "./fleet-office-talk.js";
-import { characterThread, SceneDockedDialogue } from "./fleet-test-room-dialogue.js";
+import { characterThread, gestureOf, SceneDockedDialogue } from "./fleet-test-room-dialogue.js";
 import { parseDialogueDock, phoneActionAllowed } from "./test-room-dialogue-protocol.js";
 
 import { hasEnhancedDialogue, MAX_SCENE_SAVE_BYTES, MAX_SCENE_STATE_BYTES } from "./test-room-features.js";
@@ -958,9 +958,9 @@ const NAME_OF = (members, id) => { const m = members.find((x) => x.id === id); r
  * interaction's line (`of`: the web message id the agent was given) takes that message's place: the person sees the
  * narration in their language, never the sentence written for the agent.
  */
-// The sentence web-api.ts writes for the agent when the person makes a gesture. A copy that comes back from the chat's
-// history (after a reload) has no "line" event of this page to stand in for it, so it is drawn as the same narration.
-const AGENT_GESTURE = /^\(In the Test Room, the person did "([^"\n]{1,80})" to you\.\)$/;
+// The sentence web-api.ts writes for the agent when the person makes a gesture (gestureOf reads it). A copy that comes
+// back from the chat's history (after a reload) has no "line" event of this page to stand in for it, so it is drawn as
+// the same narration.
 
 export function transcriptRows(agent, msgs, log, narrate, dialogue) {
   const after = new Map(), tail = [], instead = new Map();
@@ -978,9 +978,9 @@ export function transcriptRows(agent, msgs, log, narrate, dialogue) {
   const rows = [];
   for (const m of msgs) {
     const own = m.role === "user" && m.messageId ? instead.get(m.messageId) : undefined;
-    const told = !own && narrate && m.role === "user" && typeof m.text === "string" ? AGENT_GESTURE.exec(m.text) : null;
+    const told = !own && narrate ? gestureOf(m) : null;
     if (own) for (const it of own) rows.push({ kind: "log", it });
-    else if (told) rows.push({ kind: "log", it: { kind: "line", agent, text: narrate(told[1]) } });
+    else if (told) rows.push({ kind: "log", it: { kind: "line", agent, text: narrate(told) } });
     else rows.push({ kind: "msg", m });
     for (const it of after.get(m.key) || []) rows.push({ kind: "log", it });
   }

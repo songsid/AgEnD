@@ -1,6 +1,8 @@
 // The dashboard renders these conversations outside the sandbox. Props from the scene contain presentation data only.
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
+import "/assets/chat-render.js";
+import { drawMarkdown } from "/assets/chat-thread.js";
 
 register("sceneDialogue", {
   en: {
@@ -10,6 +12,7 @@ register("sceneDialogue", {
     loadFailed: "Could not load messages.", thread: "Message thread", accept: "Accept", later: "Later", story: "Story",
     playStory: "Open story", seen: "Seen · available to replay", reportReady: "A report is available.",
     reportFull: "Read the full report", collect: "Collect report", collected: "Report collected", readOnly: "Read-only conversation.",
+    gesture: "(You did “{0}” to {1}.)",
   },
   "zh-TW": {
     phone: "與 {0} 的手機聊天", face: "與 {0} 對話", close: "關閉對話", history: "紀錄",
@@ -18,6 +21,7 @@ register("sceneDialogue", {
     loadFailed: "暫時無法讀取訊息。", thread: "訊息串", accept: "答應", later: "改天", story: "故事",
     playStory: "開啟故事", seen: "已看完・可重播", reportReady: "有一份新回報。",
     reportFull: "查看完整回報", collect: "收下回報", collected: "已收下回報", readOnly: "目前只能讀取訊息。",
+    gesture: "（你對{1}做了「{0}」）",
   },
 });
 const label = (key, ...values) => t(`sceneDialogue.${key}`, ...values);
@@ -67,7 +71,25 @@ export function pageEnd(chars, start, fits) {
   return low;
 }
 
-function messageLine(message) {
+// The sentence web-api.ts writes for the agent when the person makes a gesture in a scene. The person never reads it:
+// the dialogue, the phone and the history show the same narration in the page's language instead.
+const AGENT_GESTURE = /^\(In the Test Room, the person did "([^"\n]{1,80})" to you\.\)$/;
+/** The gesture a person's message tells the agent about (its label), or null for anything else. */
+export const gestureOf = message => message?.role === "user" && typeof message.text === "string" ? AGENT_GESTURE.exec(message.text)?.[1] ?? null : null;
+
+/**
+ * An agent's message as the chat draws it: the chat's own Markdown renderer (escaped first, no raw HTML), written by
+ * chat-thread.js drawMarkdown, so this file writes no markup itself (web-csp-1268).
+ */
+function AgentText({ text }) {
+  const box = useRef(null);
+  useLayoutEffect(() => { if (box.current) drawMarkdown(box.current, text); }, [text]);
+  return html`<div class="tr-md" ref=${box}></div>`;
+}
+
+/** A message's line. `rich`: an agent's own message (from the thread), drawn as Markdown; anything else stays plain text. */
+function messageLine(message, rich = false) {
+  if (rich && message.role === "agent") return html`<${AgentText} text=${message.text} />`;
   return html`<span>${message.text}${message.pending ? html` <small>(${label("pending")})</small>` :
     message.failed ? html` <small>(${label(message.reason === "character_busy" ? "busy" : "failed")})</small>` : null}</span>`;
 }
@@ -167,8 +189,10 @@ function FaceDialogue({ talk, dialogue, messages, input, onSend, onClose }) {
     }}>
       <header><strong>${label("history")}</strong><button type="button" class="btn btn-sm" autofocus
         aria-label=${label("closeHistory")} onClick=${() => history.current?.close()}>×</button></header>
-      <ol>${messages.length ? messages.map(message => html`<li key=${message.key}>
-        <strong>${message.role === "user" ? label("me") : dialogue.name}</strong> ${messageLine(message)}
+      <ol>${messages.length ? messages.map(message => gestureOf(message)
+        ? html`<li key=${message.key} class="tr-dock-note">${label("gesture", gestureOf(message), dialogue.name)}</li>`
+        : html`<li key=${message.key}>
+        <strong>${message.role === "user" ? label("me") : dialogue.name}</strong> ${messageLine(message, true)}
       </li>`) : html`<li>${label("empty")}</li>`}</ol>
     </dialog>` : null}
   `;
@@ -219,12 +243,16 @@ function PhoneDialogue({ dialogue, thread, input, onClose, onSend, onAction, rea
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
   }, [history.length, history.at(-1)?.key, card?.key, reply, card?.accept, card?.bond, card?.notice, report?.key, report?.pending, thread.loaded]);
 
-  const bubble = (message, i, group) => {
+  // `rich`: a message of the thread (the agent's own words, drawn as Markdown); the scene's offer lines and the report's
+  // summary are plain text.
+  const bubble = (message, i, group, rich = false) => {
+    const gesture = rich ? gestureOf(message) : null;
+    if (gesture) return html`<li key=${message.key} class="tr-phone-note">${label("gesture", gesture, speaker)}</li>`;
     const mine = message.role === "user";
     return html`<li key=${message.key} class=${mine ? "tr-phone-bubble me" : "tr-phone-bubble"}>
       ${!mine && group[i - 1]?.role !== message.role ? html`<div class="tr-phone-speaker"><${Avatar} name=${speaker} bitmap=${bitmap} /><strong>${speaker}</strong></div>` : null}
-      <div class="tr-phone-text">${messageLine(message)}</div>
-      ${message.fullText ? html`<details><summary>${label("reportFull")}</summary><p>${message.fullText}</p></details>` : null}
+      <div class="tr-phone-text">${messageLine(message, rich)}</div>
+      ${message.fullText ? html`<details><summary>${label("reportFull")}</summary>${messageLine({ role: "agent", text: message.fullText }, true)}</details>` : null}
     </li>`;
   };
   const action = (name, key) => event => onAction(name, key, event.isTrusted);
@@ -236,7 +264,7 @@ function PhoneDialogue({ dialogue, thread, input, onClose, onSend, onAction, rea
     <ol ref=${list} class="tr-phone-thread" aria-label=${label("thread")} tabindex="0">
       ${thread.loading && !history.length ? html`<li>${label("loading")}</li>` : null}
       ${thread.error ? html`<li>${label("loadFailed")}</li>` : null}
-      ${history.slice(0, split).map(bubble)}
+      ${history.slice(0, split).map((message, i, group) => bubble(message, i, group, true))}
       ${card ? html`
         ${offer.map(bubble)}
         ${card.appointment ? html`<li class="tr-phone-note">${card.appointment}</li>` : null}
@@ -251,7 +279,7 @@ function PhoneDialogue({ dialogue, thread, input, onClose, onSend, onAction, rea
         </li>` : null}
         ${card.notice ? html`<li class="tr-phone-note" role="status">${card.notice}</li>` : null}
       ` : null}
-      ${history.slice(split).map(bubble)}
+      ${history.slice(split).map((message, i, group) => bubble(message, i, group, true))}
       ${report ? html`
         ${bubble({ role: "agent", text: summary, key: report.key, fullText: original !== summary ? original : "" }, 0, [])}
         <li class="tr-phone-note">${report.pending
