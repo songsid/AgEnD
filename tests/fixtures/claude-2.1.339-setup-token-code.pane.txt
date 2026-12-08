@@ -1,0 +1,45 @@
+WelcometoClaudeCodev2.1.339
+..........................................................
+
+*█████▓▓░
+*███▓░░░
+░░░░░░███▓░
+░░░░░░░░░░░░░███▓░
+░░░░░░░░░░░░░░░░░░░*██▓░░▓
+░▓▓███▓▓░
+ *░░░░
+ ░░░░░░░░
+ ░░░░░░░░░░░░░░░░
+ █████████*
+██▄█████▄██*
+ █████████*
+.......████..........................................
+
+Thiswillguideyouthroughlong-lived(1-year)authtokensetupforyourClaudeaccount.Claudesubscriptionrequired.
+
+0q$p$p·Openingbrowsertosignin…
+✢
+*
+✶
+✻
+✽
+✻
+✶
+*
+✢
+·
+✢
+*
+✻
+✽
+✻
+✶
+*
+✢
+·
+Browser didn't open?Use the URLbelowtosignin(c to copy)
+
+https://claude.ai/oauth/authorize?SYNTHETICsetupTokenLinkSYNTHETICxxxxxxxxxxx
+
+Pastecodehereifprompted
+> 

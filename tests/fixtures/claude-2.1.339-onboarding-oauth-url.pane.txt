@@ -1,0 +1,50 @@
+Welcome to Claude Code v2.1.339
+..........................................................
+
+     *                                       █████▓▓░
+                                 *         ███▓░     ░░
+            ░░░░░░                        ███▓░
+    ░░░   ░░░░░░░░░░                      ███▓░
+   ░░░░░░░░░░░░░░░░░░░    *                ██▓░░      ▓
+                                             ░▓▓███▓▓░
+ *                                 ░░░░
+                                 ░░░░░░░░
+                               ░░░░░░░░░░░░░░░░
+       █████████                                        *
+      ██▄█████▄██                        *
+       █████████      *
+.......█ █   █ █..........................................
+
+ Browser didn't open? Use the URL below to sign in (c to copy)
+
+https://claude.ai/oauth/authorize?z-I3vIlQ7NlLbj5W3MH-XWlq0V6MDJirVUyzbmrqNuAJo
+
+ Hold Shift while selecting to use your terminal's native copy
+
+ Paste code here if prompted
+ >
+
+ Esc to go back
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
