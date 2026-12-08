@@ -4112,6 +4112,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private hubSelfUpdateOutcomeRecorded = false;
   private pendingHubFleetUpdates = new Map<string, string>();
   hubFleetUpdates(): import("./hub/member/updates.js").HubMemberUpdates | null { return this.hubUpdates; }
+  /** M-4267: the Hub's time minus this computer's (ms), measured on the member link while it is up; undefined otherwise. */
+  private hubClockRead: (() => number | undefined) | null = null;
+  hubClockOffsetMs(): number | undefined {
+    if (this.hubMemberLink !== "online") return undefined;
+    try { return this.hubClockRead?.() ?? undefined; } catch { return undefined; }
+  }
   /** `ownClaim` is this caller's launch, so that launch does not look busy to itself. The Hub queue passes its claim; the local card passes its own. */
   private hubUpdateIdle(ownClaim: { startedAt: number } | null = this.hubUpdateOwned?.claim ?? null): boolean {
     const updates = resolveUpdates(this.fleetConfig?.updates);
@@ -4734,6 +4740,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
             active: id => this.hubUpdateOwned?.id === id, outcome: row => this.hubUpdateOutcome(row), notify: n => this.recordHubUpdateNotice(n) },
           attachUpdates: updates => { this.hubUpdates = updates; },
           attachRecommendations: read => { this.hubRecommendationRead = read; },
+          attachClock: read => { this.hubClockRead = read; },
           recommendationChanged: () => this.hubRecommendationChanged(),
           attachPairingNotices: read => { this.hubPairingNotices = read; },
           // M-4097 P3: a committed hold change re-reads the holds (which pokes Needs you); else Needs you alone.

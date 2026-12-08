@@ -127,6 +127,7 @@ const enMessages = {
   "contactProposal.err_other": "Not proposed ({0}). Call contact_state to check the current state, or ask the admin to use the web dashboard's Permissions / Authorizations page.",
 
   "host_cli.install_confirm": "Install {0} on the AgEnD host",
+  "host_clock.sync": "Set this computer's clock now: {0}",
     "logs.capped_tail": "Capped at {0} lines; only the recent log tail is available here.",
     "config.general_missing": "no general_topic instance for connection \"{0}\" — messages there outside an agent’s topic have no dispatcher (in Settings → Agents, open an agent’s settings → Advanced, enable General topic (fleet dispatcher), and select this connection)",
   "general_location.offline": "General’s Windows PC is offline. AgEnD is still running here. Reconnect that PC, or switch General back to this host in Settings. Waiting requests are stopped: resend a failed one if it still matters, and check whether an uncertain one already ran before resending it.",
@@ -2302,6 +2303,7 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
   "contactProposal.err_other": "沒有提出（{0}）。請呼叫 contact_state 確認目前狀態，或請管理員使用網頁儀表板的「權限」／「授權」頁。",
 
   "host_cli.install_confirm": "在 AgEnD 主機上安裝 {0}",
+  "host_clock.sync": "立即校正這台電腦的時鐘：{0}",
     "logs.capped_tail": "最多顯示 {0} 行；這裡僅提供最近的日誌末段。",
     "config.general_missing": "連線「{0}」沒有 general_topic Agent，因此不在 Agent 主題裡的訊息沒有分派器（請到「設定 → Agent → 該 Agent 的設定 → 進階」，啟用「General topic（fleet 分派器）」並選擇這個連線）",
   "general_location.offline": "General 所在的 Windows 電腦已離線。AgEnD 仍在這台主機運作。請重新連線那台電腦，或到設定把 General 切回這台主機。等待中的請求已停止：顯示失敗且仍需要的，請再送一次；結果不明的，請先確認是否已執行，再決定是否重送。",

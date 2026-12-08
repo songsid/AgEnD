@@ -54,6 +54,7 @@ const NAMED: Record<string, string> = {
   "/api/settings/connectors/import": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
   "/api/settings/connectors/import/preview": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
   "/api/settings/connectors/import/reveal": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
+  "/api/settings/host-clock/sync": "M-4267 Sync time now: this computer only (it sets the clock as root; the route and its confirmation refuse the link)",
   "/api/settings/hub/directory": "the Hub host owner's surface: this computer only (M-3278)",
   "/api/settings/hub/member-address": "the Hub host owner's surface: this computer only (M-3278)",
   "/api/settings/hub/security-notices/directory": "the Hub host owner's surface: this computer only (M-3278)",

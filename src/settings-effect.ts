@@ -37,6 +37,7 @@ import { settingsFingerprint } from "./settings-transaction.js";
 import { parseHubBrowserCertificateApply, type HubBrowserCertificateProposal } from "./hub-browser-certificate-policy.js";
 import { parseHubRetention } from "./hub-retention-policy.js";
 import { parseHubMembership } from "./hub-membership-settings.js";
+import { clockPlan, hostClockSupported, realClockDeps } from "./host-clock.js";
 import { settingsSummary, summaryLine, summaryMessage, translatedSummary, type SettingsSummaryLine, type SettingsSummaryPresentation } from "./settings-summary.js";
 import { isConnectorMutation } from "./connector-settings.js";
 import { hostUpdateAckError, hostUpdatePlan } from "./web-host-install.js";
@@ -75,6 +76,8 @@ export interface SettingsEffectContext {
   connectorChange?(method: string, path: string, body: unknown, binding: string): { summary: SettingsSummaryLine[]; fingerprint: unknown };
 }
 /** The dashboard's host CLI installs (web-host-install.ts): the change this gate holds is "install <CLI>" — only its id is ever in the request. */
+/** M-4267: Settings' Sync time now (src/host-clock.ts). */
+export const HOST_CLOCK_SYNC_PATH = "/api/settings/host-clock/sync";
 export const HOST_CLI_PATHS: ReadonlySet<string> = new Set(["/ui/host-install", "/ui/host-update", "/ui/host-native-switch", "/ui/host-npm-remove"]);
 /**
  * AGEND-148 (Prism R3 on #3539): installing — and so Updating — an AI CLI on a paired Windows computer from the dashboard (runtime-api.ts). The Update button reuses this route, and Install
@@ -92,6 +95,7 @@ export function isSettingsMutation(method: string, path: string): boolean {
   if (method === "PUT" && path === "/api/settings/hub/retention") return true;
   if (method === "PUT" && (path === "/api/settings/hub/run" || path === "/api/settings/hub/preview")) return true;   // #3451 (M-2682)
   if (method === "POST" && path === "/api/settings/general-location") return true;
+  if (method === "POST" && path === HOST_CLOCK_SYNC_PATH) return true;   // M-4267: sets this computer's clock (as root)
   if (method === "POST" && path === "/api/hub/member/exposures") return true;      // S3c: an owner's publish/revise
   if (method === "POST" && path === "/api/hub/member/agents/changes") return true;   // M-4183 S-322: widening who may ask (G2)
   if (method === "POST" && /^\/api\/hub\/member\/pairing\/(?:connect|confirm|disconnect)$/.test(path)) return true;   // S3c PR B
@@ -183,6 +187,16 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     const diff=settingsChangeDiff({}, {}, {operation,force:true})!;
     const summary=[`Host alerts: Needs you ${next.needsYou?'on':'off'}; General ${next.general?'on':'off'}`,...Object.entries(next.rules).map(([key,r])=>`${key}: ${r.kind}; warning ${r.warning}; urgent ${r.urgent}; clear ${r.clear}; holds ${r.warningMs}/${r.urgentMs}/${r.clearMs} ms; samples ${r.warningSamples}/${r.urgentSamples}${r.kind==='memory'?`; critical only ${r.criticalOnly===true?'on':'off'}`:''}`)];
     return {diff:{...diff,fingerprint,summary,affectedConnections:[]}};
+  }
+  // M-4267: Sync time now runs one fixed command (src/host-clock.ts), never one from the request: its body is empty.
+  if (path === HOST_CLOCK_SYNC_PATH) {
+    const input = record(body);
+    if (method !== "POST" || Object.keys(input).length !== 0) throw new SettingsConfirmationError(400, "host_clock_args");
+    if (!hostClockSupported(process.platform)) throw new SettingsConfirmationError(404, "host_clock_unavailable");
+    const plan = clockPlan(realClockDeps());
+    const diff = settingsChangeDiff({}, {}, { operation, force: true })!;
+    return { diff: { ...diff, section: "access", fingerprint: settingsFingerprint([operation, plan.command]),
+      ...settingsSummary([translatedSummary("host_clock.sync", plan.command.replace(/^sudo /, ""))]), affectedConnections: [], authority: HUB_AUTHORITY } };
   }
   if (path === "/ui/host-install") {
     const input = record(body);

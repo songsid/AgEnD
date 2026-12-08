@@ -23,6 +23,7 @@ const CLI_WORDS = Object.keys(CLI_CAPS).flatMap((id) => [id, id.split("-")[0]]);
 const ROWS = [
   ["request.context", "access", "#request-context", null, null, ["contact", "approval", "request", "permissions"], ["聯絡", "核准", "請求", "權限"], L("Request-based contact approvals", "依請求核准聯絡")],
   ["host.monitoring", "notifications", "#host-monitoring", null, "monitoring.enabled", ["host", "health", "monitoring", "disk", "memory", "cpu", "agent footprint"], ["主機", "監測", "磁碟", "記憶體", "資源用量"], L("Host monitoring", "主機監測")],
+  ["host.clock", "notifications", "#host-clock", null, null, ["clock", "time", "time sync", "ntp", "hwclock", "skew"], ["時鐘", "時間", "校時"], L("This computer's clock", "這台電腦的時鐘")],   // M-4267
   ["general.location", "agent-defaults", "#general-location", null, null, ["general", "windows", "paired PC", "host", "location"], ["General", "Windows", "電腦", "主機", "執行位置"], L("Run General on", "General 執行位置")],
   // alpha.6 feedback (#2): "hub" found nothing — Settings → Hub's cards. Connect to a Hub is drawn once membership is on.
   ["hub.membership", "hub", "#hubMemberEnabled", null, "hub_member.enabled", ["hub", "team hub", "membership", "connect", "join", "pair", "share agents"], ["Hub", "團隊 Hub", "成員", "連線", "加入", "配對", "分享"], L("Allow this fleet to connect to a Hub", "允許這個 Fleet 連線至 Hub")],
@@ -173,6 +174,7 @@ export function searchSettings(query, schema = null) {
   for (const entry of SETTINGS_REGISTRY) {
     if (entry.id === "host.monitoring" && !hostMonitoringVisible(schema)) continue;
     if (entry.id === "request.context" && schema?.request_context_control !== true) continue;
+    if (entry.id === "host.clock" && (schema?.host_clock !== true || typeof document !== "undefined" && document.body?.dataset.publicLink === "1")) continue;
     const names = [settingLabel(entry, "en"), settingLabel(entry, "zh-TW")].map(fold);
     const keys = fold(entry.key || "");
     const words = [...(entry.words.en || []), ...(entry.words["zh-TW"] || [])].map(fold);

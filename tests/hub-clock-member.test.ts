@@ -32,6 +32,7 @@ async function harness(skew: number, clock?: { local: () => number; steady: () =
   const r = await hubRig({ serverCapabilities: [...HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, "fleet-update-v1", HUB_ROOM_ASKER_IDENTITY_CAPABILITY] }); rigs.push(r);
   const profile = await r.pair();
   let api: HubMemberExposureApi | null = null, reports: any, delivered: ((agent: string, cid: string) => void) | null = null, epoch = 0;
+  let clockRead: (() => number | undefined) | null = null;
   const inputs: HubRepresentativeDelivery[] = [], receipts: HubReceipt[] = [], links: string[] = [], logs: Array<{ level: string; label: string; meta?: Record<string, unknown> }> = [];
   const questions = new Map<string, HubQuestion>(), leases: string[] = [];
   r.setReceive(async (frame, link) => {
@@ -51,7 +52,7 @@ async function harness(skew: number, clock?: { local: () => number; steady: () =
     representative: { agentToken: name => sha256(name), readState: () => ({ process: "running", execution: "idle" }),
       deliver: async input => { if (!input.stillCurrent() || !await input.beforeInput()) return false; inputs.push(input); return true; },
       attachReports: fn => { reports = fn; }, attachQuestionDelivered: fn => { delivered = fn; } },
-    attachRoomAskers: () => {}, fleetInfo: { version: "2.3.5", runsAsService: true }, versionRegistry: async () => "found" as const,
+    attachClock: read => { clockRead = read; }, attachRoomAskers: () => {}, fleetInfo: { version: "2.3.5", runsAsService: true }, versionRegistry: async () => "found" as const,
     updates: { idle: () => false, canInstall: async () => false, launch: async () => false, notify: () => true }, attachExposures: value => { api = value; }, attachAttention: () => {}, pokeAttention: () => {},
     linkState: state => { links.push(state); }, notice: () => {}, report: () => {},
     log: (level, label, meta) => { logs.push({ level, label, ...(meta ? { meta } : {}) }); } });
@@ -78,7 +79,7 @@ async function harness(skew: number, clock?: { local: () => number; steady: () =
     await r.server.send(profile.fleetId, { v: 1, type: "room.ask", requestId: randomUUID(), linkEpoch: epoch, payload: { ...ask, askerIdentity: proof } });
     return { ask, proof };
   };
-  return { r, profile, inputs, receipts, logs, leases, links, question, roomAsk, reports: () => reports, delivered: () => delivered! };
+  return { r, profile, inputs, receipts, logs, leases, links, clockRead: () => clockRead, service, question, roomAsk, reports: () => reports, delivered: () => delivered! };
 }
 const clockLine = (h: Awaited<ReturnType<typeof harness>>) => h.logs.find(l => l.label === "Hub clock differs from this computer's");
 
@@ -169,4 +170,11 @@ it("the Hub clock: past a 1 s jump against the steady clock (a time sync, a susp
   local += 10_000; expect(clock.now()).toBe(local); expect(told).toBe(2);
   // Without a steady clock: the measurement alone.
   const plain = new HubClock(() => local); plain.measured(60_000); local += 90_000; expect(plain.now()).toBe(local + 60_000); expect(plain.check()).toBe(false);
+});
+
+it("M-4267: the member hands Settings its live Hub clock offset, and takes it back when it closes", async () => {
+  const h = await harness(-MIN);
+  expect(Math.abs(h.clockRead()!()! - MIN)).toBeLessThan(1_000);
+  h.service.fence(); await h.service.close(); services.splice(services.indexOf(h.service), 1);
+  expect(h.clockRead()).toBeNull();
 });

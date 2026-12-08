@@ -106,6 +106,8 @@ export interface HubMemberFactoryOptions {
   fleetInfo?: import("../types.js").HubFleetInfo;
   versionRegistry?: import("../published-version.js").PublishedVersionLookup;
   attachRecommendations?(read: (() => import("../recommendation-model.js").HubRecommendedUpdate | null) | null): void;
+  /** M-4267: reads the Hub clock offset measured on the link (src/hub/clock.ts HubClock.offsetMs); null when the member closes. */
+  attachClock?(read: (() => number | undefined) | null): void;
   recommendationChanged?(): void;
   home: string;
   components: HubMemberComponents;
@@ -518,7 +520,8 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
     const hubClock = new HubClock(now, options.steady ?? (options.now ? undefined : () => performance.now())), hubNow = () => hubClock.now();
     // A jump of this computer's clock is looked for every 2 s, not only on a lease: the link re-measures soon after a suspend.
     const clockWatch = setInterval(() => hubClock.check(), 2_000); clockWatch.unref();
-    teardown.add("Hub clock", () => clearInterval(clockWatch));
+    options.attachClock?.(() => hubClock.offsetMs);
+    teardown.add("Hub clock", () => { clearInterval(clockWatch); options.attachClock?.(null); });
     const fail = async (err: unknown): Promise<never> => {
       try {
         await teardown.run();
