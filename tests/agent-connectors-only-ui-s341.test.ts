@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 import { connectorsOnlyLive, connectorsOnlyStatus, writeConnectorsOnlyStatus } from "../src/agend-connectors-only.js";
+// @ts-expect-error — a JS module of the app, with no types
 import { agentForm, agentPatch, onlyAgendConnectorsOf } from "../src/ui/settings-model.js";
 
 const mounted: AppPage[] = [];
