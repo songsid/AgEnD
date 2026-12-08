@@ -475,6 +475,30 @@ describe("opt-in action declarations and scene events", () => {
     expect(f.call("mina", "scene_act", { action: "move", args: { place: "place-66" } })).toMatchObject({ error: "unknown_action" });
   });
 
+  it("passes object, map, object-list and null state to the agent only with the owner's objectState switch", () => {
+    const f = setup();
+    const manifest = { state: {
+      errand: { object: { fields: { location: { enum: ["shop", "park"] }, description: { text: 80 } } }, nullable: true },
+      bag: { map: { key: { enum: ["herb", "rope"] }, value: { int: [0, 9] }, maxEntries: 2 } },
+      quests: { array: { items: { object: { fields: { id: { text: 20 } } } }, maxLength: 2 } },
+      place: { enum: ["shop", "park"], nullable: true },
+    } };
+    const id = f.upload(f.alice, { manifest });
+    const sid = f.open(f.alice, id);
+    f.say(f.alice, sid, "mina", "object-state");
+    const data = { errand: { location: "shop", description: "Buy bread", extra: 1 }, bag: { herb: 2, pearl: 1 }, quests: [{ id: "q1" }], place: null };
+    f.room.reportState(f.alice, sid, data);
+    expect(JSON.parse(String(f.call("mina", "scene_actions").state)).data).toEqual({});
+    expect(f.store.setSettings(f.alice.person, id, { features: { objectState: true } }).ok).toBe(true);
+    f.clock.wall += 600;
+    f.room.reportState(f.alice, sid, data);
+    expect(JSON.parse(String(f.call("mina", "scene_actions").state)).data).toEqual({
+      errand: { location: "shop", description: "Buy bread" }, bag: { herb: 2 }, quests: [{ id: "q1" }], place: null,
+    });
+    expect(f.store.setSettings(f.alice.person, id, { features: { objectState: false } }).ok).toBe(true);
+    expect(JSON.parse(String(f.call("mina", "scene_actions").state)).data).toEqual({});
+  });
+
   it("sizes state in UTF-8 and rechecks persisted values after lowering the limit", () => {
     const f = setup();
     const id = f.upload(f.alice, { manifest: declarations });

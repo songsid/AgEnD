@@ -463,7 +463,7 @@ describe("opt-in scene action extensions over HTTP", () => {
       expect(uploaded).not.toHaveProperty("stateBytes");
       expect(uploaded).not.toHaveProperty("features");
       const settings = `/ui/scenes/${uploaded.id}/settings`;
-      for (const feature of ["actionReceipt", "liveActionState", "actionCancel", "arrayParams", "expandedEnums", "durationParam", "sceneEvents"]) {
+      for (const feature of ["actionReceipt", "liveActionState", "actionCancel", "arrayParams", "expandedEnums", "objectState", "durationParam", "sceneEvents"]) {
         expect(body(await invoke("PUT", settings, { features: { [feature]: true } })).features).toEqual({ [feature]: true });
         expect(body(await invoke("PUT", settings, { features: { [feature]: false } }))).not.toHaveProperty("features");
       }
