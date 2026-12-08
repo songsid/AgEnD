@@ -40,7 +40,7 @@ import { runWithRequestContextAdmission, type RequestContextContinuation, type R
 import { RequestContextPendingWork } from "./request-context-pending-work.js";
 import {requestDeliveryView,requestContextDisplayView} from "./request-context-view.js";
 import {captureRequestHubOutput} from "./request-hub-output.js";
-import {assertRequestContextOperation,assertRequestHubContactImage,requireRequestContextPolicy,requestContextInstructionMode,requestContextPolicyInstalled,requestContextInstalledMode,RequestContextPolicyError,type RequestContextPolicyPort} from "./request-context-policy.js";
+import {assertRequestContextOperation,assertRequestHubContactImage,requireRequestContextPolicy,requestContextInstructionMode,requestContextPolicyInstalled,requestContextInstalledMode,RequestContextPolicyError,type RequestContextPolicyPort,type RequestHubTeam} from "./request-context-policy.js";
 import { permitWebContinuation } from "./web-continuation.js";
 import type { RequestContactApiHost } from "./request-contact-api.js";
 import type { RequestContactPrincipal, RequestContactSnapshotV1 } from "./request-contact-types.js";
@@ -8154,7 +8154,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   private contactDeliveryCurrent(row: OutboxDelivery): boolean {
     const badge = row.payload.contactTicket as { id?: unknown } | undefined;
-    if (!badge) return true;
+    if (!badge) return this.hubTeamTaskCurrent(row);
     if (typeof badge.id !== "string") return false;
     const service = this.contactService(), ticket = service.host.store.get(badge.id);
     return !!ticket && ticket.deliveryId === row.deliveryId && ticket.source === row.sourceInstance && ticket.target === row.targetInstance
@@ -8192,13 +8192,42 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         reason: !service.origin(name) || service.origin(name)?.kind === "unknown" ? "unknown-origin" as const : "earlier-non-admin" as const, resetSupported: false as const } } : {}) };
   }
 
+  /** #4972: whether two instances share a Fleet team (fleet.yaml `teams.<name>.members`), read live on every call. */
+  instancesShareTeam(source:string,target:string):boolean{
+    const teams=this.fleetConfig?.teams,mine=instanceTeams(teams,source);
+    return mine.length>0&&instanceTeams(teams,target).some(team=>mine.includes(team));
+  }
+  /** #4975: a queued Hub task to a teammate meets the live team rule again before input, on both delivery paths
+   * (contactDeliveryCurrent). Null: not a Hub team task. Hub relays exist only once the relay is installed; from then
+   * on a failed lookup counts as stale, never as an ordinary row. */
+  private hubTeamTask(row:OutboxDelivery):{context:RequestContextV1;binding:import("./request-context-protocol.js").RequestOperationBindingV1}|null{
+    if(!this.requestContextRelay)return null;
+    const box=this.deliveryOutbox,operation=box?.requestContextForDelivery(row.deliveryId);if(!box||!operation)return null;
+    const context=box.requestContext(operation.binding.contextId),meta=row.payload.meta as Record<string,unknown>|undefined;
+    if(context?.ingress!=="hub"||operation.binding.verb!=="delegate_task"&&meta?.request_kind!=="task")return null;
+    return {context,binding:operation.binding};
+  }
+  /** #4975: cancel a claimed or queued Hub team task that is stale, before any continuation or input; true when cancelled. */
+  private cancelStaleHubTeamTask(row:OutboxDelivery):boolean{
+    if(row.payload.contactTicket||this.hubTeamTaskCurrent(row))return false;
+    return this.deliveryOutbox?.cancelUnsubmittedRequestTask(row.deliveryId,"The target left the shared agent's team before input")===true;
+  }
+  private hubTeamTaskCurrent(row:OutboxDelivery):boolean{
+    let task;try{task=this.hubTeamTask(row);}catch{return false;}
+    if(!task)return true;
+    try{return assertRequestHubContactImage(task.context,task.binding,row,this.requestHubTeam());}catch{return false;}
+  }
+  /** #4972: the live team answer for Hub turns: teams from fleet.yaml now, and the agent each Hub request reached. */
+  requestHubTeam():RequestHubTeam{
+    return {sameTeam:(source,target)=>this.instancesShareTeam(source,target),rootSource:root=>this.deliveryOutbox?.requestContext(root)?.source.instance};
+  }
   /** Identity-only read. This does not install/enable the same-card host. */
   requestContextPolicy?:RequestContextPolicyPort;
   requestContextRelay?:import("./request-context-relay.js").RequestContextRelayPort;
   /** L installs this explicitly; H defines no production switch. */
   makeRequestContextPolicy():RequestContextPolicyPort{return {assert:input=>{
     try{
-      const permit=assertRequestContextOperation(input);
+      const permit=assertRequestContextOperation({...input,hubTeam:this.requestHubTeam()});
       // Ordinary ingress is not administrator authority. Recheck the ORIGINAL actor for owner-only
       // tools on every call, including commit-point calls; demotion alone never adds a contact hold.
       if(permit.context&&toolsFor("coordinator").has(permit.tool)&&!toolsFor("worker").has(permit.tool)){
@@ -8706,6 +8735,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    */
   makeRequestContextContactHost(current:()=>boolean,rootRetired:(rootId:string)=>boolean,mode:()=>"active"|"draining"|"off"|null):import("./request-context-relay.js").RequestContextRelayHost {
     const incarnation=(name:string)=>{try{return current()?this.contactGeneration(name):null;}catch{return null;}};
+    const hubTeam=this.requestHubTeam();
     const person=(actor:RequestContextV1["initiatingActor"]):ContactPerson|null=>{
       if(actor.kind!=="person"||actor.platform==="hub")return null;
       if(actor.platform==="host")return actor.userId==="operator"?{platform:"host",adapterId:"host",userId:"operator",label:"Operator"}:null;
@@ -8727,10 +8757,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       sourceRestricted:root=>this.requestContextSourceRoomRestricted(root),
       rootRetired:root=>current()&&rootRetired(root),
       hubRelayAllowed:(context,binding,delivery)=>{
-        if(!current()||!assertRequestHubContactImage(context,binding,delivery))return false;
+        if(!current()||!assertRequestHubContactImage(context,binding,delivery,hubTeam))return false;
         const installed=mode();return installed==="active"||installed==="draining"||installed==="off"&&this.requestContextHubOwnerAllowsContact(context);
       },
       accepted:()=>{this.scheduleDeliveryOutboxPump();this.needsYou?.poke();},
+      hubTeam,
     };
   }
 
@@ -9906,6 +9937,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return boot.publication.continuation(parent.rootContextId,current);
   }
   private requestContextDeliveryAdmissionAllowed(row:OutboxDelivery):boolean {
+    // #4975: a stale Hub team task is claimed while draining only so dispatch cancels it before input (no continuation).
+    if(!row.payload.contactTicket&&!this.hubTeamTaskCurrent(row))return true;
     try{return this.requestContextAdmission?.available(this.requestContextDeliveryContinuation(row)??undefined)!==false;}catch{return false;}
   }
 
@@ -10042,6 +10075,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   ): Promise<void> {
     const outbox = this.deliveryOutbox;
     if (!outbox) return;
+    // #4975: before the continuation is built (it fences on the same check and would throw into a retry).
+    if (this.cancelStaleHubTeamTask(claimed)) return;
     if (isNativeExecInstance(this.fleetConfig?.instances[claimed.targetInstance])) {
       await this.dispatchNativeDurableDelivery(claimed);
       return;
@@ -10113,6 +10148,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (!sent) {
         if (payload.contactTicket && !this.contactDeliveryCurrent(claimed)) {
           outbox.cancelUnsubmittedContact(claimed.deliveryId, "Contact approval became stale before input");
+        } else {
+          this.cancelStaleHubTeamTask(claimed);
         }
         const current = outbox.get(claimed.deliveryId);
         if (current?.state === "delivering") {
@@ -10129,7 +10166,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           "Transport failed after the submission began; holding the lane for the daemon's verdict or its generation's reconciliation");
       } else if (latest?.state === "submission_started") {
         outbox.complete(claimed.deliveryId, claimed.targetDaemonBootId, claimed.attemptNo, "uncertain", reason);
-      } else {
+      } else if (!this.cancelStaleHubTeamTask(claimed)) {
         outbox.retryBeforeBegin(claimed.deliveryId, claimed.targetDaemonBootId, claimed.attemptNo, reason,
           Math.min(60_000, 1_000 * 2 ** Math.min(attempt - 1, 6)));
       }
@@ -10175,6 +10212,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const reason=error instanceof Error ? error.message : String(error);
       if (begun) outbox.complete(deliveryId,targetDaemonBootId,attemptNo,"uncertain",reason);
       else if (claimed.payload.contactTicket && !this.contactDeliveryCurrent(claimed)) outbox.cancelUnsubmittedContact(deliveryId, "Contact approval became stale before input");
+      else if (this.cancelStaleHubTeamTask(claimed)) { /* #4975: cancelled before input */ }
       else outbox.retryBeforeBegin(deliveryId,targetDaemonBootId,attemptNo,reason,5000);
       this.logger.warn({target,deliveryId,err:reason},"Windows durable delivery did not complete");
     }
