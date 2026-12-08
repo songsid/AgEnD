@@ -273,6 +273,21 @@ function isExpiredFailure(p: ProviderUsage): boolean {
 }
 
 /**
+ * M-4240 S2: whether the snapshot the fleet holds (at most STALE_MAX_MS old, never a fetch) reads this provider's login as
+ * rejected or expired — its error row, or the last known numbers kept with that error (`staleCause: "expired"`).
+ */
+export function usageReadsRejected(providerId: string, now: number = Date.now()): boolean {
+  if (!cache || now - cache.at > STALE_MAX_MS) return false;
+  const p = cache.payload.providers.find(x => x.id === providerId);
+  return !!p && readsRejected(p);
+}
+const readsRejected = (p: ProviderUsage): boolean => p.status === "error" ? isExpiredFailure(p) : p.stale === true && p.staleCause === "expired";
+/** M-4240 S2: the providers a snapshot reads as rejected or expired (the same rule as usageReadsRejected). */
+export function rejectedUsageProviderIds(payload: UsagePayload): string[] {
+  return payload.providers.filter(readsRejected).map(p => p.id);
+}
+
+/**
  * A metric of the last known numbers whose window has reset since they were read: its number is dropped (it was for
  * a window that has ended) and it says so. An expiry (`resetKind: "expiry"`) is not a reset and is left alone.
  */

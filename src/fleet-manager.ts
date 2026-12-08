@@ -90,7 +90,7 @@ import { buildFleetInstructions } from "./instructions.js";
 import { SubagentService } from "./subagent-service.js";
 import { QuotaNotices, type QuotaNoticePolicy } from "./usage/quota-notices.js";
 import { quotaNoticeRule } from "./quota-notice-config.js";
-import { onUsageSnapshot } from "./usage/usage-api.js";
+import { onUsageSnapshot, rejectedUsageProviderIds, usageReadsRejected } from "./usage/usage-api.js";
 import { supportsVerifiedKiroMigration, getCachedKiroCliCompatibility, kiroV1DbPath, kiroV2SessionsDir } from "./backend/kiro.js";
 import { listKiroV1Sessions, readKiroClassicLinks } from "./backend/kiro-identity.js";
 import { readKiroV1SavedModel } from "./backend/kiro-retired-model.js";
@@ -221,7 +221,7 @@ import { getEffectiveInstanceDefaults, loadFleetConfig, loadRawFleetConfig, load
 import { EventLog } from "./event-log.js";
 import { binaryProbe } from "./binary-probe.js";
 import { deletePlannedTopic, planInstanceTopicDelete, topicDestination, topicMustStay, type InstanceTopicPlan, type TopicDeleteOutcome, type TopicOwnership } from "./instance-topic-delete.js";
-import { AVAILABILITY_STALE_MS, BackendAvailabilityStore, structuredSignInReady, hostAvailabilityProbes, findExecutableIn, resolveBackendBinary, type AvailabilityProbes, type BackendAvailability } from "./backend-availability.js";
+import { AVAILABILITY_STALE_MS, BackendAvailabilityStore, structuredSignInReady, versionAtLeast, hostAvailabilityProbes, findExecutableIn, resolveBackendBinary, type AvailabilityProbes, type BackendAvailability } from "./backend-availability.js";
 import { classifySqliteOpenError } from "./sqlite-open-errors.js";
 import { OutboxOpenError } from "./outbox-open-error.js";
 import { AdapterWorld } from "./adapter-world.js";
@@ -1477,6 +1477,9 @@ interface RequestContextModes {
  current():boolean;
  publish(ready:()=>boolean):import("./request-context-installation.js").RequestContextInstallationState;
 }
+
+/** M-4240 S2: the codex version measured to reload a login refreshed on disk at its next 401 (scripts/manual/signin-keepalive/codex-reload.mjs). */
+const CODEX_RELOADS_LOGIN_ON_401 = "0.169.0";
 
 export class FleetManager implements FleetContext, LifecycleContext, ArchiverContext, StatuslineWatcherContext, OutboundContext, AgentEndpointContext {
   private decisionSnapshot: readonly ActiveDecisionRow[] = [];
@@ -11930,6 +11933,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return true;
   }
 
+  /** #4965 review F1: a keep-alive run refreshing this agent's in-use sign-in: its deliveries wait until the run ends. */
+  private async holdDeliveryForKeepAlive(instanceName: string): Promise<void> {
+    const run = this.keepAliveHeldAgents?.get(instanceName);
+    if (!run) return;
+    this.logger.info({ instanceName }, "Delivery held while Keep connection alive refreshes this agent's sign-in");
+    await run;
+  }
+
   private async holdDeliveryForStorm(instanceName: string, deliveryEpoch: number): Promise<void> {
     if (!this.stormWindow.isDeliveryHeld(instanceName)) return;
     this.logger.warn({ instanceName, deliveryEpoch }, "Delivery held during tmux server recovery");
@@ -11978,6 +11989,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     beforeInput?: () => Promise<boolean>,
   ): Promise<boolean> {
     if (this.requestContextAdmission && !await this.requestContextAdmission.wait(() => this.deliveryCurrent(instanceName, deliveryEpoch, stillCurrent),requestPayloadContinuations.get(payload))) return false;
+    // #4965 review F1: both delivery paths (idle-gated and direct) end here. A synchronous check first: no extra await on
+    // the ordinary path (and a fleet object built without this field, as some tests do, holds nothing).
+    if (this.keepAliveHeldAgents?.has(instanceName)) await this.holdDeliveryForKeepAlive(instanceName);
     if (!this.deliveryCurrent(instanceName, deliveryEpoch, stillCurrent)) return false;
     const queued = this.ipcWaitTails.get(instanceName);
     if (!queued) {
@@ -28056,7 +28070,25 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       claudeKeychain: process.platform === "darwin",
     });
   }
-  private startSignInKeepAlive(): void { this.keepAliveService().start(); }
+  private startSignInKeepAlive(): void {
+    this.keepAliveService().start();
+    // M-4240 S2: a Codex row that turns rejected or expired while its sign-in was last skipped as in use is looked at once
+    // now (not a day later): keepAliveRefreshInUse decides whether it may run. Once it ran, its outcome is no longer
+    // "in_use", so a row that stays rejected does not start it again until its daily look.
+    this.stopKeepAliveUsageObserver ??= onUsageSnapshot(payload => {
+      try {
+        const ka = this.signInKeepAlive; if (!ka) return;
+        const pid = usageProviderIdForBackend("codex"); if (!pid) return;
+        const rejected = new Set(rejectedUsageProviderIds(payload));
+        for (const e of ka.list()) {
+          if (e.backend !== "codex" || !e.enabled || e.record?.outcome !== "in_use") continue;
+          if (!rejected.has(e.profile ? `${pid}:${e.profile}` : pid)) continue;
+          ka.tick({ only: { backend: e.backend, profile: e.profile } }).catch(err => this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive look after a rejected usage read failed"));
+        }
+      } catch (err) { this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive look after a rejected usage read failed"); }
+    });
+  }
+  private stopKeepAliveUsageObserver: (() => void) | null = null;
 
   /**
    * #3292 review: which sign-in each host agent is starting or running on, recorded at its start (InstanceLifecycle
@@ -28067,6 +28099,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private readonly credentialLeases = new Map<string, { key: string; starting: boolean; backend?: string; profile?: string | null }>();
   /** #3292 review: Keep sign-in alive runs in flight, by sign-in: a start on that sign-in waits for its end. */
   private readonly keepAliveRenewing = new Map<string, Promise<void>>();
+  /** #4965 review F1: agents whose deliveries wait for a keep-alive run admitted on their in-use sign-in (name → the run's life). */
+  private readonly keepAliveHeldAgents = new Map<string, Promise<void>>();
   private credentialKey(backend: string, profile: string | null): string { return `${backend}\0${(profile ?? "").toLowerCase()}`; }
 
   /**
@@ -28127,12 +28161,20 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * to it (or the rooms cannot be read — none when there is no classicBot.yaml), or a sign-in for it is running. Codex
    * refresh tokens are single-use: a refresh beside a live user could spend the one it holds; and use keeps it alive.
    */
-  private keepAliveInUse(backend: string, profile: string | null): boolean {
+  private keepAliveInUse(backend: string, profile: string | null): boolean { return this.keepAliveUsers(backend, profile) !== null; }
+
+  /**
+   * M-4240 S2: who uses a sign-in, as keepAliveInUse reads it. null: nobody. The running agents' names when only running
+   * agents named by their launch or their own setting do. "other": anything else — a start or a sign-in under way, an agent
+   * whose setting cannot be read, a ClassicBot room bound to it (a room has no idle state to read), or rooms that cannot be read.
+   */
+  private keepAliveUsers(backend: string, profile: string | null): string[] | "other" | null {
     const key = this.credentialKey(backend, profile);
-    for (const o of this.credentialOrphans.values()) if (o.key === key) { this.recheckCredentialOrphans(); return true; }
+    for (const o of this.credentialOrphans.values()) if (o.key === key) { this.recheckCredentialOrphans(); return "other"; }
+    const agents: string[] = [];
     for (const [name, lease] of [...this.credentialLeases]) {
       if (!lease.starting && !this.daemons?.has(name)) { this.credentialLeases.delete(name); continue; }
-      if (lease.key === key) return true;
+      if (lease.key === key) { if (lease.starting) return "other"; agents.push(name); }
     }
     const same = (p: string | null | undefined) => profile === null ? !p : !!p && p.toLowerCase() === profile.toLowerCase();
     const defaults = this.fleetConfig?.defaults, defaultBackend = defaults?.backend ?? "claude-code";
@@ -28142,19 +28184,44 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       let snap: InstanceConfig | undefined;
       try { snap = daemon.getConfigSnapshot?.(); } catch { snap = undefined; }
       if (snap && isWindowsInstance(snap)) continue;
-      if (!snap) return true;
+      if (!snap) return "other";
       if ((snap.backend ?? defaultBackend) !== backend) continue;
       let own: string | null = null;
-      try { own = resolveCredentialProfile(snap.backend_options?.[backend]); } catch { return true; }
-      if (!own || same(own)) return true;
+      try { own = resolveCredentialProfile(snap.backend_options?.[backend]); } catch { return "other"; }
+      if (!own) { if (profile !== null) return "other"; agents.push(name); continue; }   // names no account: the default's; for a named one it may be on any
+      if (same(own)) agents.push(name);
     }
     const rooms = readClassicBindingsStrict(this.dataDir);
-    if (rooms.kind === "unknown") return true;
+    if (rooms.kind === "unknown") return "other";
     for (const b of rooms.kind === "ok" ? rooms.bindings : []) {
       const cli = b.backend ?? defaultBackend;
-      if (cli === backend && same(profileName(classicProfile(b.backend_options, defaults?.backend_options, cli)))) return true;
+      if (cli === backend && same(profileName(classicProfile(b.backend_options, defaults?.backend_options, cli)))) return "other";
     }
-    return (this.loginController?.signingIn(backend, profile) ?? false) || (profile !== null && (this.profileSignInsInstance?.signingIn(backend, profile) ?? false));   // #3212: the dashboard's structured sign-in of a named account counts too
+    if ((this.loginController?.signingIn(backend, profile) ?? false) || (profile !== null && (this.profileSignInsInstance?.signingIn(backend, profile) ?? false))) return "other";   // #3212: the dashboard's structured sign-in of a named account counts too
+    return agents.length ? agents : null;
+  }
+
+  /**
+   * M-4240 S2: a Codex sign-in in use may still be refreshed by keep-alive when its usage row reads the login rejected or
+   * expired, every user is a running agent that is idle, and the installed codex picks a refreshed login up from disk:
+   * measured on codex 0.169.0 (scripts/manual/signin-keepalive/codex-reload.mjs) — a running agent reloads auth.json on its
+   * next 401 and never spends the refresh token keep-alive used. Never Claude Code or Antigravity, never a row that reads OK.
+   */
+  private keepAliveRefreshInUse(backend: string, profile: string | null): boolean {
+    if (backend !== "codex") return false;
+    if (!versionAtLeast(this.backendAvailabilityRows().find(row => row.backend === "codex")?.version, CODEX_RELOADS_LOGIN_ON_401)) return false;
+    const pid = usageProviderIdForBackend(backend);
+    if (!pid || !usageReadsRejected(profile ? `${pid}:${profile}` : pid)) return false;
+    const users = this.keepAliveUsers(backend, profile);
+    return Array.isArray(users) && users.every(name => this.keepAliveAgentIdle(name));
+  }
+
+  /** M-4240 S2: an agent at rest — running, idle, no work lease, nothing on its way to it (the account switch's own rule). */
+  private keepAliveAgentIdle(name: string): boolean {
+    if (this.shuttingDown || this.lifecycle.hasWorkLease(name)) return false;
+    if (this.deliveryOutbox?.countForTarget(name, ["queued", "retry_wait", "delivering", "submission_started", "reconciliation_pending", "uncertain"])) return false;
+    const worker = this.queueWorkers.get(name); if (worker?.busy || worker?.inFlight) return false;
+    return this.daemons.has(name) && this.getInstanceExecutionState(name) === "idle";
   }
 
   /**
@@ -28162,9 +28229,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * sign-in marked as renewing (a start on it waits). The run's life is an account writer: a stop waits for it, and
    * sign-in admission reopens after a restart only once it has ended. `release()` only after its CLI has exited.
    */
-  private acquireKeepAliveRun(backend: string, profile: string | null): { release(): void } | "in_use" | "busy" {
+  private acquireKeepAliveRun(backend: string, profile: string | null): import("./signin-keepalive.js").KeepAliveHold | "in_use" | "busy" {
     if (backend==="claude-code"&&claudeSubscriptionSuppressed(this.dataDir,profile))return "in_use";
-    if (this.keepAliveInUse(backend, profile)) return "in_use";
+    // M-4240 S2: in use, admitted only by keepAliveRefreshInUse — its idle agents, judged once here, are held below.
+    let heldAgents: string[] = [];
+    if (this.keepAliveInUse(backend, profile)) {
+      if (!this.keepAliveRefreshInUse(backend, profile)) return "in_use";
+      const users = this.keepAliveUsers(backend, profile);
+      if (!Array.isArray(users)) return "in_use";
+      heldAgents = users;
+    }
     const claim = this.loginWindow.tryClaim("keepalive", backend);
     if (!claim) return "busy";
     const key = this.credentialKey(backend, profile);
@@ -28172,13 +28246,18 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const life = new Promise<void>(r => { finished = r; });
     this.keepAliveRenewing.set(key, life);
     this.accountWriters.add(life);
+    // #4965 review F1: a turn on one of them during the run could refresh with the token this run spends. Deliveries to
+    // them wait for the run (sendWhenConnected → holdDeliveryForKeepAlive), which its own timeout bounds.
+    for (const name of heldAgents) this.keepAliveHeldAgents.set(name, life);
     let released = false;
     return {
+      ...(heldAgents.length ? { rejected: true as const } : {}),   // admitted by keepAliveRefreshInUse: refresh whatever the file's dates say
       release: () => {
         if (released) return;
         released = true;
         this.loginWindow.release(claim);
         if (this.keepAliveRenewing.get(key) === life) this.keepAliveRenewing.delete(key);
+        for (const name of heldAgents) if (this.keepAliveHeldAgents.get(name) === life) this.keepAliveHeldAgents.delete(name);
         this.accountWriters.delete(life);
         finished();
       },
@@ -28938,6 +29017,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.loginWindow.close();
     // #3292 review: Keep sign-in alive stops asking for runs and stops its CLI; its run's life is an account writer,
     // waited for below like an account logout.
+    this.stopKeepAliveUsageObserver?.(); this.stopKeepAliveUsageObserver = null;
     void this.signInKeepAlive?.stop();
     // Completion semantics live INSIDE the sessions: each awaits its own
     // confirmed cleanup, every tmux op on that path has a hard per-op bound
