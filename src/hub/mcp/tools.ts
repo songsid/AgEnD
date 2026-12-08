@@ -97,7 +97,7 @@ export class HubMcpTools {
     return {...original,application:{id:p.appId,name:p.name},isCurrent:()=>original.isCurrent?.()===true&&this.policy.roomEnabled(id),
       isIdentityCurrent:(person,session)=>original.isIdentityCurrent?.(person,session)===true&&this.policy.roomEnabled(id)};
   }
-  private reserve(p:HubMcpPrincipal,ctx:HubRequestContext,actor:PersonKey,kind:"post"|"ask"|"upload",id:string,input:unknown,roomId:string):CallRow {
+  private reserve(p:HubMcpPrincipal,ctx:HubRequestContext,actor:PersonKey,kind:"post"|"ask"|"upload"|"handoff",id:string,input:unknown,roomId:string):CallRow {
     const digest=hash(JSON.stringify(input)),personId=personKeyString(actor);
     // The actual immutable person comes from the grant row, never tool arguments.
     return this.core.atomic(db=>{
@@ -105,7 +105,7 @@ export class HubMcpTools {
       const old=db.prepare("SELECT * FROM hub_mcp_calls WHERE app_id=? AND operation_id=?").get(p.appId,id) as CallRow|undefined;
       if(old){if(old.kind!==kind||old.digest!==digest||old.room_id!==roomId)throw new HubProtocolError("conflict");return old;}
       if((db.prepare("SELECT count(*) AS n FROM hub_mcp_calls WHERE app_id=?").get(p.appId) as {n:number}).n>=4096)throw new HubProtocolError("backpressure");
-      const now=this.core.now();this.spend(db,personId,kind);
+      const now=this.core.now();this.spend(db,personId,kind==="handoff"?"post":kind);
       db.prepare("INSERT INTO hub_mcp_calls VALUES(?,?,?,?,?,?,?)").run(p.appId,id,kind,digest,roomId,null,now);
       return {app_id:p.appId,operation_id:id,kind,digest,room_id:roomId,message_id:null,created_at:now};
     });
@@ -158,7 +158,7 @@ export class HubMcpTools {
       const rooms=await this.services.groups.list(p.context);
       return resultData({rooms:rooms.rooms.filter(r=>r.kind==="group").map(r=>({id:r.id,name:r.name,unread:r.unread,aiApps:this.policy.roomEnabled(r.id)}))});
     }
-    if(name==="hub_room_members"||name==="hub_room_read"||name==="hub_room_post"||name==="hub_file_read"||name==="hub_file_upload"||name==="hub_file_upload_begin") {
+    if(name==="hub_room_members"||name==="hub_room_read"||name==="hub_room_post"||name==="hub_file_read"||name==="hub_file_upload"||name==="hub_file_upload_begin"||name==="hub_room_handoff") {
       const room=await this.room(p.context,body.room as string),ctx=this.roomContext(p,room.id);
       if(!this.policy.roomEnabled(room.id))return {ok:false,code:"room-apps-off",message:"AI apps are turned off in this room."};
       if(name==="hub_room_members") {
@@ -166,6 +166,7 @@ export class HubMcpTools {
         if(ctx.isCurrent?.()!==true)throw new HubProtocolError("revoked");
         return resultData({roomId:room.id,members:detail.members.filter(m=>m.kind!=="assistant")});
       }
+      if(name==="hub_room_handoff")return this.handoff(p,ctx,personKey,room,body);
       if(name==="hub_file_read")return this.fileRead(p,ctx,personKey,room.id,body.file as string);
       if(name==="hub_file_upload"||name==="hub_file_upload_begin")return this.upload(p,ctx,personKey,room,name,body);
       if(name==="hub_room_read") {
@@ -366,6 +367,84 @@ export class HubMcpTools {
     catch(error){const refused=this.uploadRefused(p,link.operation_id,error);return refused;}
     return {ok:true as const,operationId:link.operation_id,status:"uploaded",file:{id:file.id,name:file.name,size:file.size,mime:file.mime},
       next:"Nothing is shared yet. Show the person the room, file name, size and type. Only after they confirm, share it with hub_room_post files:[id] (within an hour)."};
+  }
+  /**
+   * M-4254 S-360: hand the room conversation over to one of the person's own published Fleet agents. Prism #4980: the
+   * operation's existing binding decides first (its result again, or conflict), before any agent check. The join (under the
+   * room's own rule), the brief (posted by the person via the app, mentioning the agent), its delivery and this app's receipt
+   * then commit together (HubGroupRooms.handoff), the agent's presence checked again inside. Nothing waits: a refusal leaves
+   * nothing behind and gives the post budget back.
+   */
+  private async handoff(p:HubMcpPrincipal,ctx:HubRequestContext,personKey:PersonKey,room:{id:string;name:string},body:Record<string,unknown>) {
+    if(!p.scopes.includes("agents:ask"))throw new HubProtocolError("denied");
+    const operationId=body.operationId as string,brief=body.brief as string,input={agent:body.agent as string,brief};
+    return this.oneAtATime(`${p.appId}\u0000${operationId}`,async()=>{
+      const bound=this.core.atomic(db=>db.prepare("SELECT * FROM hub_mcp_calls WHERE app_id=? AND operation_id=?").get(p.appId,operationId) as CallRow|undefined);
+      if(bound&&(bound.kind!=="handoff"||bound.digest!==hash(JSON.stringify(input))||bound.room_id!==room.id))throw new HubProtocolError("conflict");
+      if(bound?.message_id)return this.handedOff(ctx,operationId,room,input.agent,bound.message_id);
+      if(/@all\b/iu.test(brief))return {ok:false,code:"all-refused",operationId,message:"Not handed off: AI apps can't mention all agents."};
+      // Fleet agents only: a personal agent is the person's own assistant, the same kind of thing as the app handing off.
+      // A frozen agent is not offered (Fable #4980); a paused one is, to say it is paused.
+      const fleet=(await this.services.catalog.visible(p.context)).mine.filter(e=>e.kind!=="personal"&&(e.state==="published"||e.state==="paused"));
+      const agent=fleet.find(e=>e.id===input.agent);
+      if(!agent)return fleet.some(e=>e.state==="published")
+        ?{ok:false,code:"not-your-agent",operationId,message:"Not handed off: that isn't one of your Fleet agents. Pick one from hub_agent_list with owner You."}
+        :{ok:false,code:"no-agents",operationId,message:"You have no agents on the Hub. Connect a Fleet and share an agent, then try again."};
+      const name=agent.displayName;
+      const refusal=(code:string,retryAt?:number)=>code==="agent-paused"?{ok:false,code,operationId,message:`Not handed off: ${name} is paused.`}
+        :code==="agent-offline"?{ok:false,code,operationId,message:`Not handed off: ${name} is offline. Its Fleet isn't connected to the Hub. Start that Fleet, or hand off to another of your agents.`}
+        :code==="agents-paced"?{ok:false,code,operationId,retryAt,message:"Not posted: messages to agents are limited to 5 a minute for each person. Wait and try again."}
+        :code==="not-delivered"?{ok:false,code,operationId,message:`Not handed off: ${name} can't take a question in this room right now. Try again later.`}
+        :{ok:false,code:"add-agent-denied",operationId,message:`Not handed off: ask a room manager to add ${name}, or to turn on Members can add their own agents.`};
+      // Checks before spending anything; each is made again inside the handoff's own transaction.
+      const presence=this.services.groups.agents.presence(agent.id).presence;
+      if(presence==="paused"||presence==="offline")return refusal(`agent-${presence}`);
+      const d=await this.services.groups.detail(ctx,room.id);
+      if(!d.members.some(m=>m.kind==="agent"&&m.id===agent.id)&&d.me.role!=="manager"&&!d.settings.membersCanAddOwnAgents)return refusal("add-agent-denied");
+      const row=this.reserve(p,ctx,personKey,"handoff",operationId,input,room.id);
+      try{await this.services.groups.handoff(ctx,room.id,agent.id,`Handing this over to ${name}.\n\n${brief}`,operationKey(p.appId,operationId),(db,postId)=>{
+        if(db.prepare("UPDATE hub_mcp_calls SET message_id=? WHERE app_id=? AND operation_id=? AND kind='handoff' AND message_id IS NULL").run(postId,p.appId,operationId).changes!==1)
+          throw new HubProtocolError("conflict");
+      });}
+      catch(error){
+        // Prism #4980: the receipt commits with the handoff, so its absence means nothing was committed (whatever refused).
+        const committed=this.core.atomic(db=>(db.prepare("SELECT message_id FROM hub_mcp_calls WHERE app_id=? AND operation_id=?").get(p.appId,operationId) as {message_id:string|null}|undefined)?.message_id);
+        if(committed)return this.handedOff(ctx,operationId,room,agent.id,committed);
+        // The operation goes, and its post budget is given back, so the same operation can be tried again.
+        this.core.atomic(db=>{
+          if(db.prepare("DELETE FROM hub_mcp_calls WHERE app_id=? AND operation_id=? AND message_id IS NULL").run(p.appId,operationId).changes)
+            db.prepare("UPDATE hub_mcp_budgets SET used=used-1 WHERE person=? AND kind='post' AND window=? AND used>0").run(personKeyString(personKey),Math.floor(row.created_at/60_000)*60_000);
+        });
+        if(error instanceof HubRoomRefusal&&["add-agent-denied","agent-offline","agent-paused","agents-paced","not-delivered"].includes(error.code))
+          return refusal(error.code,error.details.retryAt as number|undefined);
+        throw error;
+      }
+      const settled=this.core.atomic(db=>(db.prepare("SELECT message_id FROM hub_mcp_calls WHERE app_id=? AND operation_id=?").get(p.appId,operationId) as {message_id:string}).message_id);
+      return this.handedOff(ctx,operationId,room,agent.id,settled);
+    });
+  }
+  /**
+   * The committed handoff, as the room shows it now. Prism #4980: read through the person's current access (the app, the
+   * room's AI-app setting, membership), never the agent's presence, and the text says what its delivery's state means.
+   */
+  private async handedOff(ctx:HubRequestContext,operationId:string,room:{id:string;name:string},agent:string,messageId:string) {
+    const me=personKeyString(await ctx.requirePerson());
+    const row=this.core.atomic(db=>{
+      if(ctx.isCurrent?.()!==true)throw new HubProtocolError("revoked");
+      // Prism #4980: the post's own visibility for the person now (membership and its history floor), as a room read applies it.
+      const member=db.prepare("SELECT joined_sequence FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(room.id,me) as {joined_sequence:number}|undefined;
+      if(!member||!db.prepare("SELECT 1 FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=?")
+        .get(messageId,room.id,member.joined_sequence,member.joined_sequence))throw new HubProtocolError("not-found");
+      return {name:(db.prepare("SELECT display_name FROM hub_exposures WHERE id=?").get(agent) as {display_name:string}|undefined)?.display_name??"",
+        delivery:(db.prepare("SELECT state FROM hub_room_deliveries WHERE parent_id=? AND exposure_id=? ORDER BY created_at LIMIT 1").get(messageId,agent) as {state:string}|undefined)?.state??"closed"};
+    });
+    // Prism #4980: "sent" is the Hub's dispatch (it can still be sent again), and "answered" may be a reaction.
+    const n=row.name,next=row.delivery==="queued"?`The brief is waiting for ${n}. The Hub sends it when ${n}'s Fleet is ready. Any answer appears in the room (hub_room_read with wait).`
+      :row.delivery==="sent"?`The Hub sent the brief to ${n}'s Fleet. Any answer appears in the room (hub_room_read with wait), and people there can mention ${n} too.`
+      :row.delivery==="answered"?`${n} responded to the brief in the room, with an answer or a reaction (hub_room_read).`
+      :`The brief's question to ${n} closed without an answer. The brief stays in the room, and people there can mention ${n} again.`;
+    return {ok:true,operationId,status:"handed-off",room:{id:room.id,name:room.name},agent:{id:agent,name:n},messageId,
+      delivery:["queued","sent","answered"].includes(row.delivery)?row.delivery:"closed",next};
   }
   /** M-4254: the file behind a spent link, through the app's live grant and the room's current AI-app setting. */
   async linkFile(p:HubMcpPrincipal,roomId:string,fileId:string) {
