@@ -146,11 +146,17 @@ describe("M-4260 the waiting tab confirms its own connection", () => {
     expect(replace).toHaveBeenCalledWith("/api/hub/member/company-join/bridge?operationId=" + handoff);
     expect(p.root.textContent).not.toContain("did not start");
   });
-  it("a failed claim with no operation in its answer: unknown, not 'did not start', and this tab keeps checking", async () => {
+  // #4974 r2 P2: a claim confirmed and then out of time settles as expired (settings-confirmation.ts: the handler threw after
+  // the deadline); it may have run. Only an expiry while still pending carries no decider and proves it never ran.
+  it.each([
+    ["failed", { state: "failed", reason_code: "apply_failed", message: "" }],
+    ["expired after it was confirmed", { state: "expired", reason_code: "expired", message: "", decided_by_label: "Han" }],
+    ["expired with part of it applied and no operation", { state: "expired", reason_code: "partially_applied", message: "", decided_by_label: "Han" }],
+  ])("a claim %s with no operation in its answer: unknown, not 'did not start', and this tab keeps checking", async (_n, outcome) => {
     const c = clock(); let claim: any = view({ totp: "ready", confirm_digest: "d1" });
     server(() => claim);
     const p = await waitingTab();
-    claim = view({ state: "failed", can_withdraw: false, outcome: { state: "failed", reason_code: "apply_failed", message: "" } });
+    claim = view({ state: outcome.state, can_withdraw: false, outcome });
     await c.next(2000);
     expect(p.root.textContent).toContain("The wait for the confirmation has ended without a verified connection result.");
     expect(p.root.textContent).not.toContain("did not start"); expect(btn(p, "Start again")).toBeUndefined();

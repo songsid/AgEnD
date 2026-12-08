@@ -182,9 +182,11 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       setPending(null);
       // #4974 r1 P2: a settlement that did not apply may still have started the connection (partially_applied): follow it.
       if (claim.outcome?.result?.operation) { setView(claim.outcome.result.operation); return; }
-      // M-4260: the waiting tab says how its own claim ended. Rejected (withdrawn too) and expired never ran: sign-in did not
-      // start, and Start again goes back to Settings (this tab has no Start of its own). Any other end ran: unknown.
-      if (waiting) { setEnded(claim.state === "rejected" || claim.state === "expired" ? claim.outcome?.reason_code === "withdrawn" ? "withdrawn" : "ended" : "uncertain"); return; }
+      // M-4260: the waiting tab says how its own claim ended. Only a claim that provably never ran says sign-in did not start
+      // (Start again goes back to Settings, as this tab has no Start of its own): rejected (withdrawn too), or expired while
+      // still pending — that settlement carries no decider. #4974 r2 P2: an expiry after confirming may have run: unknown.
+      const unrun = claim.state === "rejected" || claim.state === "expired" && claim.outcome?.reason_code === "expired" && claim.outcome.decided_by_label === undefined;
+      if (waiting) { setEnded(!unrun ? "uncertain" : claim.outcome?.reason_code === "withdrawn" ? "withdrawn" : "ended"); return; }
       setError(jw("localExpired")); return;
     }
     if (pending?.id !== claim.id) setTimedOut(false);
