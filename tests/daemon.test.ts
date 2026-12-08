@@ -596,8 +596,11 @@ describe("Daemon backend-native input queue delivery", () => {
   });
 
   it("does not make Antigravity wait 30s for an unchanged periodic footer redraw", async () => {
-    const idlePane = "────────\n>\n────────\nContext 16% used";
-    const { backend, control, daemon, instanceDir, tmux } = makeDeliveryDaemon("antigravity", false, idlePane);
+    // #4948: agy's rules span the pane, and with its box reader a delivery is proven by the echo above the box after Enter.
+    const rule = "─".repeat(120);
+    const idlePane = `${rule}\n>\n${rule}\nContext 16% used`;
+    const afterPane = `${rule}\n> deliver despite cosmetic redraw\n\n  ok\n\n${idlePane}`;
+    const { backend, control, daemon, instanceDir, tmux } = makeDeliveryDaemon("antigravity", false, afterPane, idlePane);
     const machine = new PaneStateMachine(backend.getReadyPattern(), 600_000, 0, backend.getBusyPattern?.());
     machine.observe(idlePane, 500);
     (daemon as any).instanceStateMachine = machine;
