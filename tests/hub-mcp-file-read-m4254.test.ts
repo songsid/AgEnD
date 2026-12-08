@@ -52,7 +52,7 @@ async function world() {
     return file.id;
   };
   const reads = () => rig!.audits.filter(a => a.action === "file.read");
-  return { admin, browser, outsider, roomId, app, share, reads, form, advance: (ms: number) => { now += ms; } };
+  return { admin, browser, outsider, member, roomId, app, share, reads, form, advance: (ms: number) => { now += ms; } };
 }
 
 it("an app connected without files:read sees names only and is told to connect again; it can't widen itself on refresh", async () => {
@@ -134,4 +134,21 @@ it("allows 30 files an hour per person", async () => {
   expect(await a.call("hub_file_read", { room: w.roomId, file: fileId })).toMatchObject({ ok: false, code: "backpressure", message: "Not opened: 30 files an hour is the limit." });
   w.advance(60 * 60_000);                                            // the next hour (the old token has expired too)
   expect((await (await w.app()).call("hub_file_read", { room: w.roomId, file: fileId })).data.text).toBe("x");
+});
+
+it("#4970: removing the person from the room refuses the next read and a link issued before", async () => {
+  const w = await world(), a = await w.app(), text = await w.share("a.txt", "x"), pdf = await w.share("b.pdf", "%PDF-1.4");
+  const linked = await a.call("hub_file_read", { room: w.roomId, file: pdf }), url = rig!.base + new URL(linked.data.download.url).pathname;
+  const me = rig!.db.prepare("SELECT id FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(w.roomId, personKeyString(w.member)) as { id: string };
+  expect((await rig!.call(w.admin, "DELETE", `/hub/v1/rooms/${w.roomId}/members/${me.id}`)).status).toBe(200);
+  expect(await a.call("hub_file_read", { room: w.roomId, file: text })).toMatchObject({ ok: false, code: "not-found" });
+  expect((await fetch(url)).status).toBe(404);
+  expect(w.reads()).toEqual([]);
+});
+
+it("#4970: a person outside the room can't open its files by guessing the room or file id", async () => {
+  const w = await world(), fileId = await w.share("a.txt", "members only"), outsider = await w.app(HUB_MCP_SCOPES, w.outsider);
+  expect(await outsider.call("hub_file_read", { room: w.roomId, file: fileId })).toMatchObject({ ok: false, code: "not-found" });
+  expect(await outsider.call("hub_file_read", { room: "Project", file: fileId })).toMatchObject({ ok: false, code: "not-found" });
+  expect(w.reads()).toEqual([]);
 });
