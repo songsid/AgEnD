@@ -924,6 +924,21 @@ export class HubGroupRooms {
       try { const permit = await this.core.exposureGrant(g.exposure_id, g.id, personFromString(me), this.core.groupContext(ctx)); permit.assertCurrent(); directProofs.push(permit); canAsk.add(g.exposure_id); }
       catch { /* A room member may still read the room when a separate direct-chat allowance is held. */ }
     }
+    // M-4250: the owner of a published agent in this room may ask it with no grant, as New chat offers (#4728,
+    // canAskAsOwner): the same checks the owner chat's open() makes (eligible owner, group policy, exact exposure), and a
+    // paused, frozen or withdrawn agent, or one of a removed Fleet, is not offered.
+    const retired = new Set(this.core.deps.store.read().fleets.filter(f => f.status === "revoked").map(f => f.id));
+    const owned = this.core.atomic(db => (db.prepare(`SELECT m.subject FROM hub_room_members m JOIN hub_exposures e ON e.id=m.subject
+      WHERE m.room_id=? AND m.kind='agent' AND e.owner=?`).all(id, me) as { subject: string }[]).map(r => r.subject).filter(e => !canAsk.has(e)));
+    if (owned.length && await this.core.eligible(personFromString(me))) for (const exposureId of owned) {
+      try {
+        const permit = await this.core.groupExposure(exposureId, personFromString(me), this.core.groupContext(ctx));
+        const askable = this.core.atomic(db => { const row = readExposure(db, exposureId);
+          return !!row && row.owner === me && exposureOf(row).state === "published" && !(row.fleet_id !== null && retired.has(row.fleet_id)); });
+        if (!askable) continue;
+        permit.assertCurrent(); directProofs.push(permit); canAsk.add(exposureId);
+      } catch { /* Not offered: the owner chat's open() would refuse it too. */ }
+    }
     return this.core.atomic(db => {
       const own = this.member(db, id, me), room = this.room(db, id);
       // M-3533 R2a: each shared agent's look (its owner's catalog colour and emoji), each Fleet's catalog read once.
