@@ -5,10 +5,10 @@ import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
 import { appStore, useStore } from "/assets/app-store.js";
 import { Skeleton, ErrorState } from "/assets/ui-states.js";
-import { api, confirmedWrite, confirmWithCode } from "./settings-confirm.js";
+import { api, applyNow, attach, confirmedWrite, confirmWithCode } from "./settings-confirm.js";
 import { hj, joinError, joinResponseCode } from "./hub-company-join-strings.js";
 import { j1, probeMessage, waitingMessage, reasonMessage, leftOf } from "./hub-join-one-strings.js";
-import { confirmPlace, pendingView } from "./hub-confirm-place.js";
+import { confirmChat, confirmPlace, pendingView } from "./hub-confirm-place.js";
 import { classifyJoinInput, fromHandoffText, jc } from "./hub-join-code-input.js";
 // Own words: a new panel must also work with a cached older company-join dictionary.
 register("companyJoinWait", {
@@ -27,6 +27,10 @@ register("companyJoinWait", {
     reviewConfirmation: "Go to the confirm card",
     localExpired: "The wait for the confirmation has ended without a verified connection result. Check this request before starting another connection.",
     leaveWait: "Returning to Settings does not withdraw a submitted confirmation. Use Withdraw on its confirmation card to cancel it.",
+    applyLead: "You're signed in as an admin of this Fleet. Confirm here that it's really you connecting it. The Hub sign-in opens after that.",
+    applyGo: "Confirm and continue", applyRefused: "This page can't confirm it now. Go back to Settings → Hub and confirm there.",
+    claimEnded: "The confirmation ended without going through. The Hub sign-in did not start.",
+    startAgain: "Start again",
   },
   "zh-TW": {
     startHint: "請先貼上 Hub 連結。", nameHint: "請填入 Fleet 名稱以繼續。",
@@ -43,6 +47,10 @@ register("companyJoinWait", {
     reviewConfirmation: "前往確認卡",
     localExpired: "等候確認的時間已到，目前仍未確認這次連接的結果。請先檢查這次請求，再開始其他連接。",
     leaveWait: "返回設定不會撤回已送出的確認；若要取消，請在該確認卡按「撤回」。",
+    applyLead: "你已用這個 Fleet 的管理員身分登入。請在這裡確認是你本人要連接它，之後才會開啟 Hub 登入。",
+    applyGo: "確認並繼續", applyRefused: "這個頁面現在無法確認。請回到「設定 → Hub」在那裡確認。",
+    claimEnded: "這次確認已結束，沒有完成，所以沒有開始 Hub 登入。",
+    startAgain: "重新開始",
   },
 });
 const jw = (key, ...args) => t(`companyJoinWait.${key}`, ...args);
@@ -58,6 +66,9 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
   const [code, setCode] = useState(""), [codeBusy, setCodeBusy] = useState(false), [codeError, setCodeError] = useState(null);
   const [view, setView] = useState(undefined), [error, setError] = useState(null), [busy, setBusy] = useState(false), [pending, setPending] = useState(null), [identityChanged, setIdentityChanged] = useState(false);
   const [bound, setBound] = useState(false), [timedOut, setTimedOut] = useState(false), [notice, setNotice] = useState(null);
+  // M-4260: this waiting tab's own claim ended without applying ("withdrawn" or "ended"): it says so and offers Start again.
+  const [ended, setEnded] = useState(null), [applying, setApplying] = useState(false), [applyRefused, setApplyRefused] = useState(false);
+  const adopted = useRef(false);
   const waitDeadline = useRef(Date.now() + LOCAL_WAIT_MS), reading = useRef(null);
   const [form, setForm] = useState(() => {
     let address = ""; try { const candidate = new URLSearchParams(location.hash.slice(1)).get("join"); if (candidate && candidate.length <= 8192) address = candidate; } catch {}
@@ -141,13 +152,16 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       location.replace(root + "/bridge?operationId=" + encodeURIComponent(view.operationId)); return;
     }
     const active = waiting || view?.operationId && (["joining", "awaiting-sign-in", "durable"].includes(view.state) || view.state === "saved" && view.link !== "online");
-    if (!active || unmatched && timedOut) return;
+    if (!active || unmatched && timedOut || ended) return;
     // Re-arm after the physical read settles, even when its value is still null. A null state setter does not render.
     let stopped = false, timer;
-    const poll = async () => { await read(); if (!stopped) timer = setTimeout(poll, 1500); };
+    // M-4260: the waiting tab opens in the press, before its Start reaches the server, so Settings' one look on mount can
+    // miss the confirmation it waits for. Until this tab holds that claim, each round looks for this session's held changes
+    // again (attach follows a request once, whatever number of looks find it).
+    const poll = async () => { await read(); if (!stopped && waiting && !adopted.current) await attach(); if (!stopped) timer = setTimeout(poll, 1500); };
     timer = setTimeout(poll, 1500);
     return () => { stopped = true; clearTimeout(timer); };
-  }, [view?.operationId, view?.handoffId, view?.state, view?.link, waiting, unmatched, timedOut]);
+  }, [view?.operationId, view?.handoffId, view?.state, view?.link, waiting, unmatched, timedOut, ended]);
   const onPending = (id, change) => {
     setTimedOut(false);
     const remaining = Number(change?.remaining_ms);
@@ -161,12 +175,30 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
     const active = hubJoinChanges.filter(v => v.state === "pending" || v.state === "applying");
     const claim = matching[0] || (!handoff && !pending && active.length === 1 ? active[0] : null);
     if (!claim) return;
+    adopted.current = true;
     if (claim.state === "applied") { if (claim.outcome?.result?.operation) setView(claim.outcome.result.operation); setPending(null); return; }
-    if (claim.state !== "pending" && claim.state !== "applying") { setPending(null); setError(jw("localExpired")); return; }
-    setPending(old => ({ id: claim.id, inline: true, state: claim.state, totp: claim.totp,
+    if (claim.state !== "pending" && claim.state !== "applying") {
+      setPending(null);
+      // M-4260: the waiting tab says how its own claim ended, and starts again from Settings (it has no Start of its own).
+      if (waiting) { setEnded(claim.outcome?.reason_code === "withdrawn" ? "withdrawn" : "ended"); return; }
+      setError(jw("localExpired")); return;
+    }
+    setPending(old => ({ id: claim.id, inline: true, state: claim.state, totp: claim.totp, self: !!claim.applyNow,
       target: claim.hubJoin?.target || old?.target || submittedTarget.current,
       deadline: old?.id === claim.id ? old.deadline : Date.now() + Math.min(LOCAL_WAIT_MS, Math.max(0, Number(claim.remaining_ms) || 0)) }));
   }, [hubJoinChanges, pending?.id, waiting]);
+  // M-4260: Apply now for this connection, inline on whichever tab shows it; the server asks every check again.
+  const confirmHere = async () => {
+    if (applying || !pending?.self) return;
+    const gen = token.current, id = pending.id; setApplying(true); setApplyRefused(false);
+    try { const r = await applyNow(id); if (live.current && gen === token.current && !r?.ok) setApplyRefused(true); }
+    catch { if (live.current && gen === token.current) setApplyRefused(true); }
+    finally { if (live.current && gen === token.current) setApplying(false); }
+  };
+  const startAgain = () => {
+    let address = ""; try { address = new URLSearchParams(location.hash.slice(1)).get("target") || ""; } catch {}
+    location.assign("/settings/hub" + (address ? "#join=" + encodeURIComponent(address) : ""));
+  };
   const reviewConfirmation = () => {
     const cards = [...document.querySelectorAll(".pending-card[data-pending]")];
     const card = pending ? cards.find(el => el.getAttribute("data-pending") === pending.id) : document.querySelector(".pending-stack");
@@ -242,6 +274,9 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
   const cleared = kind.kind === "address" && probe?.address === kind.address && (probe.ok === true && !problem || !!trustCandidate);
   const target = (() => { try { return pending?.target || (view && (!waiting || view.handoffId === waiting) ? view.hubOrigin : "") || (waiting ? new URLSearchParams(location.hash.slice(1)).get("target") || "" : new URL(kind.address).origin); } catch { return ""; } })();
   const inlineWait = consentWait || pending?.inline;
+  // How this held connection is confirmed here: Apply now, the authenticator code, or (a card posted to General) where.
+  const chat = pending?.state === "pending" ? confirmChat(pendingView(shellState, pending.id)) : null;
+  const how = pending?.state !== "pending" ? null : pending.self ? "apply" : pending.totp === "ready" ? "code" : chat ? "chat" : "none";
   const retired = embedded && !bound && view?.state === "saved" && view.outcomeKnown;
   const canStart = !pending?.inline && !waiting && (retired || view === null || view && ["ended", "cancelled", "held"].includes(view.state) && !view.issued && view.outcomeKnown);
   // (alpha.2 finding 3: under a held attempt that issued nothing, a new Start is offered — the Fleet retires the held one
@@ -253,18 +288,25 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
     ${view === undefined && !waiting && !timedOut && !error ? html`<${Skeleton} variant="form" lines=${4} label=${hj("loading")} />` : null}
     ${error ? html`<${ErrorState} message=${error} onRetry=${read} />` : null}
     ${notice ? html`<p role="status" class="note">${notice}</p>` : null}
-    ${(pending || unmatched) && inlineWait ? html`<div role="status" class="company-local-wait">
-      <p class="note">${jw(timedOut ? "localExpired" : pending?.state === "pending" ? pending.totp === "ready" ? "codeNeeded" : "codeUnavailable" : "connecting")}</p>
+    ${ended ? html`<div role="status" class="company-local-wait company-wait-ended">
+      <p class="note">${jw(ended === "withdrawn" ? "localWithdrawn" : "claimEnded")}</p>
       ${target ? html`<p class="note">${jw("target", target)}</p>` : null}
-      ${pending?.state === "pending" && pending.totp === "ready" ? html`<form class="form hub-join-code" onSubmit=${submitCode}>
+      <div class="field-row"><button type="button" class="btn btn-primary" onClick=${startAgain}>${jw("startAgain")}</button></div>
+    </div>` : null}
+    ${(pending || unmatched) && inlineWait && !ended ? html`<div role="status" class="company-local-wait">
+      <p class="note">${timedOut ? jw("localExpired") : how === "apply" ? jw("applyLead") : how === "code" ? jw("codeNeeded") : how === "chat" ? confirmPlace("join", pendingView(shellState, pending.id)) : jw(how === "none" ? "codeUnavailable" : "connecting")}</p>
+      ${target ? html`<p class="note">${jw("target", target)}</p>` : null}
+      ${how === "apply" ? html`<div class="field-row hub-join-apply"><button type="button" class="btn btn-primary" disabled=${applying} onClick=${confirmHere}>${jw("applyGo")}</button></div>`
+      : how === "code" ? html`<form class="form hub-join-code" onSubmit=${submitCode}>
         <p class="note">${jw("codeLead")}</p><label class="field"><span>${jw("codeLabel")}</span><input value=${code} inputmode="numeric" autocomplete="one-time-code" maxlength="6" disabled=${codeBusy} onInput=${e => setCode(e.target.value)} /></label>
         <div class="field-row"><button type="submit" class="btn btn-primary" disabled=${codeBusy || !/^\d{6}$/.test(code)}>${jw("codeGo")}</button></div>
         ${codeError ? html`<p class="note" role="alert">${codeError}</p>` : null}
-      </form>` : pending?.state === "pending" ? html`<p class="note">${jw("codeUnavailable")}</p>` : null}
-      ${waiting ? html`<p class="note">${jw("codeInOriginal")}</p>` : null}
+      </form>` : null}
+      ${applyRefused && how !== null ? html`<p class="note" role="alert">${jw("applyRefused")}</p>` : null}
+      ${waiting && how !== "apply" && how !== "chat" ? html`<p class="note">${jw("codeInOriginal")}</p>` : null}
       ${timedOut ? html`<button type="button" class="btn" onClick=${read}>${hj("retry")}</button>` : null}
     </div>` : null}
-    ${(pending || unmatched) && !inlineWait ? html`<div role="status" class="company-local-wait">
+    ${(pending || unmatched) && !inlineWait && !ended ? html`<div role="status" class="company-local-wait">
       <p class="note">${timedOut ? jw("localExpired") : !pending && (view === undefined || error) ? jw("checking") : pending ? confirmPlace("join", pendingView(shellState, pending.id)) : jw("pending")}</p>
       <p class="note">${jw("pendingNext")}</p>
       <div class="field-row"><button type="button" class="btn btn-sm btn-primary" onClick=${reviewConfirmation}>${jw("reviewConfirmation")}</button>
@@ -296,6 +338,8 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       <div class="field-row">${view.state === "awaiting-sign-in" && !view.foreign ? html`<a class="btn btn-sm" href=${root + "/bridge?operationId=" + encodeURIComponent(view.operationId)} target="_blank" rel="noopener">${j1("reopen")}</a>` : null}${view.state === "held" && !["authority", "expired", "denied", "code-denied"].includes(view.reason) ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => action("resume")}>${hj("resume")}</button>` : null}
         ${!["saved", "cancelled", "ended"].includes(view.state) && (!view.foreign || view.state === "held") ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => action("cancel")}>${view.state === "awaiting-sign-in" ? j1("cancel") : hj("stop")}</button>` : null}
         ${view.state === "held" && !view.foreign && ["unknown", "uncertain"].includes(view.reason) ? html`<button type="button" class="btn btn-sm hub-join-check" disabled=${busy} onClick=${read}>${hj("retry")}</button>` : null}
+        ${waiting && view.handoffId === waiting && (["cancelled", "ended"].includes(view.state) || view.state === "held" && ["authority", "expired", "denied", "code-denied"].includes(view.reason))
+          ? html`<button type="button" class="btn btn-sm btn-primary hub-join-again" onClick=${startAgain}>${jw("startAgain")}</button>` : null}
         ${view.hubOrigin ? html`<a class="btn btn-sm" href=${view.hubOrigin + "/ui/hub"} target="_blank" rel="noopener noreferrer">${hj("inspect")}</a>` : null}</div>
     </div>` : null}
   </${Frame}>`;
