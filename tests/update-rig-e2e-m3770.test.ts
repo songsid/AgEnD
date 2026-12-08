@@ -50,7 +50,7 @@ function installPackage(pkgDir: string, binDir: string, version: string) {
   }
 }
 
-function rig(o: { busy?: boolean; unhealthy?: boolean } = {}) {
+function rig(o: { busy?: boolean; unhealthy?: boolean; trialExits?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "rig-"))); dirs.push(root);
   const home = join(root, "home"), prefix = join(root, "prefix"), binDir = join(prefix, "bin");
   const pkgDir = join(prefix, "lib", "node_modules", "@songsid", "agend");
@@ -63,7 +63,7 @@ function rig(o: { busy?: boolean; unhealthy?: boolean } = {}) {
   const startFleet = (label: string, env: Record<string, string> = {}) => {
     const err = openSync(join(root, `${label}.stderr`), "a");
     const child = spawn(process.execPath, ["--import", "tsx", STAND_IN, home, label], { cwd: REPO, detached: true, stdio: ["ignore", err, err],
-      env: { ...process.env, ...env, ...(label === "trial" && o.unhealthy ? { RIG_UNHEALTHY: "1" } : {}), ...(o.busy ? { RIG_BUSY: "1" } : {}) } });
+      env: { ...process.env, ...env, ...(label === "trial" && o.unhealthy ? { RIG_UNHEALTHY: "1" } : {}), ...(o.busy ? { RIG_BUSY: "1" } : {}), ...(label === "trial" && o.trialExits ? { RIG_TRIAL_EXIT: "1" } : {}) } });
     child.unref(); children.push(child); if (child.pid) everyPid.push(child.pid);
     return child;
   };
@@ -72,8 +72,7 @@ function rig(o: { busy?: boolean; unhealthy?: boolean } = {}) {
     spawnDetached: (command, args, env) => {
       const label = spawned.length === 0 ? "trial" : "old-again";
       spawned.push({ label, argv: [command, ...args], env });
-      startFleet(label, env);
-      return true;
+      return startFleet(label, env).pid ?? true;
     } };
   const processStart = admission.processStart(process.pid)!;
   const self = { pid: process.pid, start: { processStart } };
@@ -127,6 +126,21 @@ describe("M-3770 2.5 part 7: the scratch end-to-end rig (stand-in fleets, a deta
     until(() => r.events().some(e => e.startsWith("old-again up")));
     expect(readFleetLockRecord(r.home)?.role).toBe("fleet");
   });
+
+  it("S-313: a trial that exits at once — rolled back without waiting out the 60 s takeover bound", () => {
+    const r = rig({ trialExits: true });
+    const old = r.startFleet("old");
+    until(() => readFleetLockRecord(r.home)?.pid === old.pid);
+    const started = performance.now();
+    const out = runTransactionUpdate(r.input, r.env);
+    const took = performance.now() - started;
+    expect(out.ran && !out.result.ok && out.result.outcome, JSON.stringify(out)).toBe("rolled-back");
+    expect(out.ran && !out.result.ok && out.result.reason).toMatch(/the trial generation exited before it took fleet\.lock over/);
+    expect(took).toBeLessThan(45_000);                                // the takeover bound alone is 60 s
+    expect(r.version()).toBe("2.5.0");
+    expect(r.events()).toContain("trial trial exits at once");
+    until(() => r.events().some(e => e.startsWith("old-again up")));
+  }, 120_000);
 
   it("abandon: the old fleet is busy — nothing installed, the old fleet never stopped, the attempt closed abandoned", () => {
     const r = rig({ busy: true });

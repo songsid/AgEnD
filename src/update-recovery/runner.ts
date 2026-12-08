@@ -49,8 +49,8 @@ export interface RunnerDeps {
 export interface RecoveryHands {
   /** The manager for the attempt's recorded service. */
   manager(service: OwnedService): ServiceManager;
-  /** Wait for fleet.lock to hold a `fleet` record with this nonce: its pid, or null on timeout. */
-  waitTakeover(nonce: string): number | null;
+  /** Wait for fleet.lock to hold a `fleet` record with this nonce: its pid, or null on timeout (or once `exited`, S-313). */
+  waitTakeover(nonce: string, exited?: () => boolean): number | null;
   /** §4.4 with the attempt's exempt set (its updater, this runner). */
   proveWritersGone(exempt: Exempt): { ok: true } | { ok: false; reason: string };
   /** Abandon's hand-back: wait (bounded) until `done()` — the restarted old fleet acknowledged every held item. */
@@ -147,7 +147,7 @@ export function runRecovery(home: string, attemptId: string, d: RunnerDeps): num
         const hands = d.hands;
         const res = abandonAttempt(home, read.attempt, {
           self: { pid: d.pid, start }, liveness: d.liveness, isProcessAlive: pid => (d.liveness.exists ?? (() => true))(pid),
-          plistArgs: plistProgramArguments, manager, waitTakeover: nonce => hands.waitTakeover(nonce), io: d.io,
+          plistArgs: plistProgramArguments, manager, waitTakeover: (nonce, exited) => hands.waitTakeover(nonce, exited), io: d.io,
           handBack: a => hands.waitHandedBack(() => handedBack(home, a.id, d.io)),
         }, "the update stopped before its snapshot was taken");
         if (res.ok === false && res.outcome === "abandoned") { d.out(`AgEnD update attempt ${attemptId} is abandoned; the previous version runs again.`); return 0; }
@@ -165,7 +165,7 @@ export function runRecovery(home: string, attemptId: string, d: RunnerDeps): num
         const res = rollBack(home, read.attempt, {
           self, liveness: d.liveness, isProcessAlive: pid => (d.liveness.exists ?? (() => true))(pid),
           proveWritersGone: () => d.hands!.proveWritersGone({ updater: read.attempt.updater, runner: self, helpers: [] }),
-          plistArgs: plistProgramArguments, manager, waitTakeover: nonce => d.hands!.waitTakeover(nonce), io: d.io,
+          plistArgs: plistProgramArguments, manager, waitTakeover: (nonce, exited) => d.hands!.waitTakeover(nonce, exited), io: d.io,
         });
         if (res.ok) { d.out(`AgEnD update attempt ${attemptId} is rolled back; the previous version runs again.`); return 0; }
         return refuse(`${res.reason}${res.manual ? " Run `agend update --resolve`." : " Run the recovery again."}`);

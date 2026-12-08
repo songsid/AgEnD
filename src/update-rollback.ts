@@ -44,9 +44,11 @@ export interface RollbackDeps {
     reload(): boolean;
     /** reset-failed + start / kickstart (the pre-start step hands the fence's nonce on); a detached fleet is spawned with `handoff` in its environment. */
     start(handoff: { nonce: string; gen: GenerationName }): boolean;
+    /** S-313: the process `start` began is proven gone (it can't take fleet.lock over any more). Absent: never proven. */
+    exited?(): boolean;
   };
-  /** Wait for fleet.lock to hold a `fleet` record with this nonce; its pid, or null on timeout. */
-  waitTakeover(nonce: string): number | null;
+  /** Wait for fleet.lock to hold a `fleet` record with this nonce; its pid, or null on timeout — or sooner, once `exited`. */
+  waitTakeover(nonce: string, exited?: () => boolean): number | null;
   newNonce?(): string;
   io?: JournalIo;
 }
@@ -156,8 +158,11 @@ export function startGeneration(home: string, attempt: AttemptRecord, gen: Gener
   });
   if (!handed) return fail("fleet.lock isn't this attempt's fence any more");
   if (!d.manager.start({ nonce, gen })) return fail(`the service didn't start for the ${gen} generation; retry`, false);
-  const pid = d.waitTakeover(nonce);
-  if (pid === null) return fail(`the ${gen} generation didn't take fleet.lock over in time; retry`, false);
+  // S-313: a start whose process is already gone ends the wait now, not at its bound.
+  const exited = () => d.manager.exited?.() ?? false;
+  const pid = d.waitTakeover(nonce, exited);
+  if (pid === null) return fail(exited() ? `the ${gen} generation exited before it took fleet.lock over; retry`
+    : `the ${gen} generation didn't take fleet.lock over in time; retry`, false);
   return { ok: true, attempt: ackGeneration(home, a, nonce, pid, {}, io) };
 }
 

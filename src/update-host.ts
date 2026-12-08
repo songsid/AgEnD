@@ -35,8 +35,9 @@ export interface HostEnv {
   exists(pid: number): boolean;
   /** Send `signal` to `pid`; false when it couldn't be sent. */
   kill(pid: number, signal: NodeJS.Signals): boolean;
-  /** Start `command args` detached from this process, with `env` added; false when it couldn't be started. */
-  spawnDetached(command: string, args: string[], env: Record<string, string>): boolean;
+  /** Start `command args` detached from this process, with `env` added; false when it couldn't be started. Its pid when
+   *  known (S-313: the takeover wait ends once that process is gone), else true. */
+  spawnDetached(command: string, args: string[], env: Record<string, string>): boolean | number;
   /** The Node this updater runs on. */
   execPath: string;
   /** Remove `path` (true: removed or already gone). */
@@ -69,7 +70,7 @@ export function realHostEnv(): HostEnv {
       try {
         const child = spawn(command, args, { detached: true, stdio: "ignore", env: { ...process.env, ...env } });
         child.unref();
-        return true;
+        return child.pid ?? true;
       } catch { return false; }
     },
     execPath: process.execPath,
@@ -135,6 +136,7 @@ export const TAKEOVER_MS = 60_000, STOP_MS = FLEET_STOP_TIMEOUT_MS, POLL_MS = 25
 export function updaterManager(home: string, service: OwnedService | null, startArgv: () => string[] | null, x: HostEnv): RollbackDeps["manager"] {
   if (service) return serviceManager(service, { run: (c, a) => { const r = x.run(c, a); return { status: r.status, stdout: r.stdout }; }, uid: x.uid(), sleep: x.sleep, now: x.now });
   const fleetPid = () => { const rec = readFleetLockRecord(home); return rec?.role === "fleet" && x.exists(rec.pid) ? rec.pid : null; };
+  let started: number | null = null;
   return {
     // No service manager runs a detached fleet: it has no MainPID (stopTarget requires none — the rig found it).
     mainPid: () => null,
@@ -160,22 +162,35 @@ export function updaterManager(home: string, service: OwnedService | null, start
         if (Number.isSafeInteger(pid) && pid > 1 && x.exists(pid)) return false;
         if (!x.unlink(pidPath)) return false;
       }
-      return x.spawnDetached(argv[0]!, [...argv.slice(1), "fleet", "start"], { AGEND_UPDATE_HANDOFF: handoff.nonce, AGEND_FLEET_START_DIRECT: "1" });
+      const spawned = x.spawnDetached(argv[0]!, [...argv.slice(1), "fleet", "start"], { AGEND_UPDATE_HANDOFF: handoff.nonce, AGEND_FLEET_START_DIRECT: "1" });
+      started = typeof spawned === "number" ? spawned : null;
+      return spawned !== false;
     },
+    // S-313: the fleet this updater spawned is gone (exists() reads a zombie as gone): it can't take fleet.lock over.
+    exited: () => started !== null && !x.exists(started),
   };
 }
 
-/** Wait (bounded) for fleet.lock to hold a `fleet` record with this nonce: its pid, or null. */
-export function waitTakeover(home: string, x: HostEnv, timeoutMs = TAKEOVER_MS): (nonce: string) => number | null {
-  return nonce => {
-    const until = x.now() + timeoutMs;
-    for (;;) {
-      const rec = readFleetLockRecord(home);
-      if (rec?.role === "fleet" && rec.nonce === nonce) return rec.pid;
-      if (x.now() >= until) return null;
-      x.sleep(POLL_MS);
-    }
-  };
+/**
+ * Wait (bounded) for fleet.lock to hold a `fleet` record with this nonce: its pid, or null. S-313: `exited` (the manager's
+ * proof that the started process is gone) ends the wait early — after one more read, so a takeover just before the exit
+ * still counts.
+ */
+export function waitTakeover(home: string, x: HostEnv, timeoutMs = TAKEOVER_MS): (nonce: string, exited?: () => boolean) => number | null {
+  return (nonce, exited) => takeoverWait(home, nonce, { now: x.now, sleep: x.sleep, timeoutMs, exited });
+}
+
+/** The takeover poll, shared with the recovery runner's hands (recover.ts). */
+export function takeoverWait(home: string, nonce: string, d: { now(): number; sleep(ms: number): void; timeoutMs: number; exited?: () => boolean }): number | null {
+  const until = d.now() + d.timeoutMs;
+  const taken = () => { const rec = readFleetLockRecord(home); return rec?.role === "fleet" && rec.nonce === nonce ? rec.pid : null; };
+  for (;;) {
+    const pid = taken();
+    if (pid !== null) return pid;
+    if (d.exited?.()) return taken();
+    if (d.now() >= until) return null;
+    d.sleep(POLL_MS);
+  }
 }
 
 /** `runUpdate`'s `drain()`: the state lease taken exclusively (60 s), kept by the caller until the terminal write. */
