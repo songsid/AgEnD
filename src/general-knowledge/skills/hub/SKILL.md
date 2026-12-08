@@ -1024,6 +1024,17 @@ The old Personal agents page points to that section.
   older Hub or Fleet: the Hub administrator changes something under **Administration → Group permissions** and saves,
   then changes it back and saves again; the Fleets then reconnect by themselves. **Reconnect** or **Remove this
   connection** on the Fleet also works, but the Fleet joins as a new one and every shared agent must be shared again.
+- **A Fleet's connection to the Hub fails and the page does not say enough.** Ask the person to run this on the computer
+  running AgEnD and send the output:
+  `grep hub_company_join ~/.agend/daemon.log | tail -n 80`
+  Each step of a connection attempt is one line with the attempt's `operationId`: `start` (accepted, or refused with its `code`),
+  `request` (each Hub request: `host`, `port`, the `ip` it reached, `phase`, `ms`, then `status` and `contentType`, the
+  Hub's `hubCode`, or a network `error` such as `ECONNREFUSED`, `ENOTFOUND`, `timeout`, `pin-mismatch` or `redirect`;
+  `clockSkewS` is how far this computer's clock is from the Hub's), `status`, `redeem`, `saved`, `held`, `expired`,
+  `cancel` and `resume`. A `route` line is a Fleet API refusal (of Start, Recover, Cancel or a status read) and has no
+  `operationId`. The lines hold no keys, tokens, codes, names or email addresses. On the Hub's computer,
+  `grep 'Hub company join request refused' ~/.agend/daemon.log` shows the join requests the Hub refused (the same refusal
+  again within a minute is counted in `repeated`), with the attempt's `operationId` when the request could be read.
 - **Pages look half old after an upgrade.** A tab opened before the upgrade can mix old and new pages. Reload it once.
 - **"Only Hub administrators can see this"** on Administration: you are signed in, but not as a Hub administrator.
 

@@ -1551,7 +1551,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     try { url = new URL(req.url ?? "/", "http://hub.invalid"); } catch { return false; }
     const path = url.pathname, method = req.method ?? "GET";
     if(mcp.handle(req,res,url))return true;
-    if (deps.companyJoin && live() && handleCompanyJoin(req, res, deps.companyJoin)) return true;
+    if (deps.companyJoin && live() && handleCompanyJoin(req, res, deps.companyJoin, "browser", deps.log)) return true;
     if (path.startsWith("/hub/v1/")) {
       void api(req, res, path, url.searchParams).catch((e) => fail(res, e, method, path, req));
       return true;

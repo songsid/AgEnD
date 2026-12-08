@@ -41,13 +41,13 @@ async function world() {
     if (purpose === "cancel") { remote = "undeliverable"; return { ...status, state: remote }; }
     return status;
   }) };
-  const activate = vi.fn(), held = vi.fn();
-  const options = { home: directory, client, held, now: () => now, schedule: false as const, snapshot: () => ({ membership: enabled, binding: stamp === "replacement" ? "e".repeat(64) : (() => { try { return sha256(readFileSync(join(directory, "hub-member/state.json"), "utf8")); } catch { return null; } })() }),
+  const activate = vi.fn(), log = vi.fn();
+  const options = { home: directory, client, log, now: () => now, schedule: false as const, snapshot: () => ({ membership: enabled, binding: stamp === "replacement" ? "e".repeat(64) : (() => { try { return sha256(readFileSync(join(directory, "hub-member/state.json"), "utf8")); } catch { return null; } })() }),
     link: () => "offline" as const, activate,
     enableMembership: (current: () => boolean, accept: () => void) => { if (!current()) throw Error("lost"); if (settleFailure) throw Error("disk"); enabled = true; stamp = "enabled"; accept(); } };
   const controller = new CompanyJoinController(options);
   const start = () => controller.start({ address: hub.webOrigin, label: "My Fleet", fleetOrigin: "http://127.0.0.1:4444" }, authority);
-  return { directory, hubHome, metadata, calls, client, session, authority, controller, options, activate, held, start,
+  return { directory, hubHome, metadata, calls, client, session, authority, controller, options, activate, log, start,
     ready: () => { remote = "identity-approved"; }, lose: () => { alive = false; }, deny: () => { confirmed = false; }, replace: () => { stamp = "replacement"; },
     diskFailure: (value: boolean) => { settleFailure = value; }, obstruct: (r: string | null) => { obstruction = r; }, advance: (ms: number) => { now += ms; }, enabled: () => enabled };
 }
@@ -296,7 +296,7 @@ describe("M-2921 (Hub UX U1): an enrolment code, and what the connected card sho
     });
     const first = await w.start(); w.ready();
     expect(await w.controller.status(first.operationId, w.session)).toMatchObject({ state: "saved", issued: true });
-    expect((w.client.command.mock.calls as any[][]).find(c => c[1] === "redeem")?.[5]).toEqual({ display: true });
+    expect((w.client.command.mock.calls as any[][]).find(c => c[1] === "redeem")?.[5]).toEqual({ display: true, check: expect.any(Function) });
     expect(w.controller.display()).toEqual({ v: 1, webOrigin: w.metadata.hub.webOrigin, label: "My Fleet", hubName: "Acme Hub", ownerLabel: "王小明" });
     w.controller.close();
   });
@@ -544,7 +544,7 @@ describe("M-2921 (spec 1.3, O1): the connected card's reconnect and 「移除這
     const w = await memberMoved();
     expect(w.pinBefore).not.toBeNull();
     await reconnect(w);
-    expect((w.client.discover.mock.calls[0] as unknown[])[2]).toEqual({ descriptor: true });
+    expect((w.client.discover.mock.calls[0] as unknown[])[2]).toEqual({ descriptor: true, operationId: expect.any(String) });
     expect(w.pushes.length).toBe(w.pushesBefore + 1);                                           // past the identity check, to the Hub
     const pin = JSON.parse(w.store.pinBytes(w.old.webOrigin)!);
     expect(pin).toEqual({ v: 1, hub: w.metadata.hub, fingerprint: companyIdentityDigest(w.metadata.hub) });
@@ -640,8 +640,10 @@ describe("alpha.2 findings 3/4: a held attempt, a new Start and another session"
       const first = await w.controller.start({ address: w.metadata.hub.webOrigin, label: "Laptop", fleetOrigin: "http://127.0.0.1:4444" }, w.authority);
       expect(first).toMatchObject({ state: "held", reason, issued: false, memberOrigin: w.metadata.hub.memberOrigin, hubOrigin: w.metadata.hub.webOrigin });
       // The Fleet log says why (beta.3 logged only "applied"): reason, class and kind, nothing more.
-      expect(w.held).toHaveBeenCalledWith({ reason, error: "CompanyJoinReachError", kind: error.kind, code: "unavailable" });
-      expect(JSON.stringify(w.held.mock.calls)).not.toContain(w.metadata.hub.memberOrigin);
+      expect(w.log).toHaveBeenCalledWith("held", { operationId: first.operationId, reason, stage: "held", error: "CompanyJoinReachError", kind: error.kind, code: "unavailable" });
+      expect(JSON.stringify(w.log.mock.calls.filter(c => c[0] === "held"))).not.toContain(w.metadata.hub.memberOrigin);
+      // M-4266: and Start itself is logged accepted, with the state it left the attempt in.
+      expect(w.log).toHaveBeenCalledWith("start", { operationId: first.operationId, via: "start", outcome: "accepted", state: "held", reason });
       w.controller.close();
     });
   // #4977 r1 P2 / r2: after the push went through, the member port failing is not "nothing reached the Hub" — the Hub may
@@ -654,7 +656,7 @@ describe("alpha.2 findings 3/4: a held attempt, a new Start and another session"
     w.client.command.mockImplementation(async (...args: any[]) => { if (args[1] === purpose && fail) throw new CompanyJoinReachError("member-unreachable"); return (original as any)(...args); });
     const held = await w.controller.status(first.operationId, w.session);
     expect(held).toMatchObject({ state: "held", reason: "member-unreachable-recover", memberOrigin: w.metadata.hub.memberOrigin });
-    expect(w.held).toHaveBeenCalledWith(expect.objectContaining({ reason: "member-unreachable-recover", kind: "member-unreachable" }));
+    expect(w.log).toHaveBeenCalledWith("held", expect.objectContaining({ operationId: first.operationId, reason: "member-unreachable-recover", kind: "member-unreachable" }));
     fail = false; w.ready();
     expect(await w.controller.resume(first.operationId, w.authority)).not.toMatchObject({ reason: "member-unreachable" });
     w.controller.close();

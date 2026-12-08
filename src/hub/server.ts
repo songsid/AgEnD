@@ -32,7 +32,7 @@ import { HubProtocolError, parseStrictJson, validated } from "./validation.js";
 import { HubPairingService } from "./pairing.js";
 import { readHubMemberTls } from "./tls.js";
 import { personKeyString } from "./identity.js";
-import { handleCompanyJoin } from "./join/http.js";
+import { handleCompanyJoin, logCompanyJoinRefusal } from "./join/http.js";
 import type { HubCompanyJoin } from "./join/service.js";
 import { HubPublicationRefusal } from "./catalog.js";
 import { HUB_WEB_ORIGIN_CAPABILITY, type HubWebOriginStatement } from "./web-origin.js";
@@ -164,9 +164,13 @@ export class HubServer {
     }
     if (this.options.companyJoin && this.machine(req) && req.headers.authorization === undefined
       && req.method === "POST" && /^\/hub\/v1\/join\/(challenge|push|status|redeem|ack|cancel|tombstone)$/.test(req.url ?? "")) {
-      if (++this.accepting > HUB_LIMITS.pending) { this.accepting--; this.response(res, 429, { code: "backpressure" }); return; }
+      if (++this.accepting > HUB_LIMITS.pending) {
+        this.accepting--; this.response(res, 429, { code: "backpressure" });
+        logCompanyJoinRefusal(this.options.log, { step: /\/join\/([a-z]+)$/.exec(req.url ?? "")?.[1] ?? "other", status: 429, code: "backpressure" });
+        return;
+      }
       res.once("close", () => { this.accepting--; });
-      handleCompanyJoin(req, res, this.options.companyJoin, "machine"); return;
+      handleCompanyJoin(req, res, this.options.companyJoin, "machine", this.options.log); return;
     }
     if (!this.machine(req) || req.headers.authorization !== undefined || req.method !== "POST" || ![HUB_PATHS.pair, HUB_PATHS.claim].includes(req.url as typeof HUB_PATHS.pair)) { this.response(res, 404, { code: "not-found" }); return; }
     if (++this.accepting > HUB_LIMITS.pending) { this.accepting--; this.response(res, 429, { code: "backpressure" }); return; }

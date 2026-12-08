@@ -73,6 +73,8 @@ export class SettingsHttpConfirmation {
     directHostInstall?: boolean;
     /** Only Fleet company Start: a signed-in Fleet administrator folds consent into Start, subject to their code policy. */
     directCompanyJoin?: boolean;
+    /** M-4266: a company-join request this gate refused (its route, HTTP status and code), for the Fleet log. */
+    companyJoinRefused?(route: string, status: number, code: string): void;
     /** Fresh Fleet role and this admin’s own enforced-code policy, independent of message authority. */
     companyJoinPolicy?(req: IncomingMessage): boolean;
   }) {}
@@ -146,8 +148,12 @@ export class SettingsHttpConfirmation {
     // Runtime (M-2255), the Hub's settings and membership and General's location are proposed over the public link too, by
     // its admin session — the handlers ask for an admin as anywhere else; what may be confirmed there is the settings
     // role's (the leader's (a): a change that opens a link too, by Apply now or the code).
-    void this.prepare(req, res, url, next, installPrincipal).catch(err => json(res, err instanceof SettingsConfirmationError ? err.status : 409,
-      { error: err instanceof SettingsConfirmationError ? err.code : "settings_confirmation_unavailable" }));
+    void this.prepare(req, res, url, next, installPrincipal).catch(err => {
+      const status = err instanceof SettingsConfirmationError ? err.status : 409, error = err instanceof SettingsConfirmationError ? err.code : "settings_confirmation_unavailable";
+      // M-4266: a company join refused before it is even proposed (private_session_required…) is said in the Fleet log.
+      if (url.pathname.startsWith("/api/hub/member/company-join/")) { try { this.options.companyJoinRefused?.(url.pathname.slice("/api/hub/member/company-join/".length), status, error); } catch { /* logging only */ } }
+      json(res, status, { error });
+    });
     return true;
   }
   private async prepare(req: IncomingMessage, res: ServerResponse, url: URL, next: SettingsRequestHandler, installPrincipal?: SettingsPrincipal | null): Promise<void> {
