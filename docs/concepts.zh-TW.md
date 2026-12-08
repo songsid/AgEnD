@@ -149,9 +149,11 @@ AgEnD 電腦上的那個人。在純網頁艦隊裡，就是在這台電腦上�
 
 Claude Code 把某個 shell 指令標記為危險（例如它不會在無人看管時執行的 `rm -rf`）時，AgEnD 會在它的確認提示回答 No，然後以 `[system:dangerous-command-blocked]` 通知 Agent 一次：拒絕的是 AgEnD，不是使用者，而且指令沒有執行。把同一個刪除改寫成寫死的路徑，也可能一樣被拒絕。可行的做法：把檔案移到垃圾桶或資源回收筒（Linux 上用 trash-cli 的 `trash-put` 或 `gio trash`，Windows 或 WSL 的 `/mnt/` 磁碟用 Windows 資源回收筒），或請使用者自己執行。
 
-- 能做什麼：拒絕主 Agent 與 subagent 的危險指令。通知只送達一次，Agent 同時收到訊息時也一樣。
+AgEnD 也會在 Claude Code 執行每個 shell 指令前先檢查，因為 Claude Code 自己的檢查只涵蓋 `rm`。帶 `-delete` 或 `-exec rm` 的 `find`，以及對可能是空值的變數執行 `cd`（`cd $DIR`、`cd "$DIR"`），不論出現在指令的哪個位置都會被拒絕。`cd "${DIR:?}"`、寫死的路徑和一般的 `find` 都可以執行。Agent 會在結果裡讀到拒絕的是 AgEnD 的防護，不是使用者。這項檢查寫在這個 Agent 自己的 Claude 設定檔裡，使用者的 `~/.claude` 和專案設定都不會被改動，使用者自己的 hook 也照常執行。檢查本身出錯時，會讓指令照常執行，並記在這個 Agent 的 `danger-guard.log`。Codex、Grok 和 Kiro 的 Agent 目前還沒有這項檢查。
+
+- 能做什麼：拒絕主 Agent 與 subagent 的危險指令。通知只送達一次，Agent 同時收到訊息時也一樣。在 Claude Code 執行前拒絕 `find -delete` 和對可能是空值的變數執行 `cd`。
 - 不能做什麼：替 Agent 執行指令，或代使用者核准。
-- 程式碼：`src/backend/claude-code.ts`（`CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE`）、`src/daemon.ts`（`deliverPendingDialogNotice`）。
+- 程式碼：`src/backend/claude-code.ts`（`CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE`）、`src/daemon.ts`（`deliverPendingDialogNotice`）、`src/backend/claude-danger-guard.ts`。
 - 相關決議與議題：#4780、#4781、#4878。
 
 ## 依請求核准聯絡（設定 →「存取與安全」）

@@ -319,11 +319,22 @@ well. Forms that work: move the files to the trash or recycle bin (on Linux `tra
 from trash-cli or `gio trash`; on Windows or a WSL `/mnt/` drive, the Windows Recycle
 Bin), or ask the person to run the command themselves.
 
+AgEnD also checks each shell command before Claude Code runs it, because Claude Code's
+own check covers `rm` only. It denies `find` with `-delete` or `-exec rm`, and `cd` on a
+variable that may be empty (`cd $DIR`, `cd "$DIR"`), wherever they appear in the
+command. `cd "${DIR:?}"`, a literal path and an ordinary `find` are allowed. The agent
+reads in the result that AgEnD's guard denied the command, not the person. The check is
+in the instance's own Claude settings file, so the person's `~/.claude` and project
+settings stay untouched and their own hooks still run. If the check itself fails, it
+lets the command through and notes that in the instance's `danger-guard.log`. Codex,
+Grok and Kiro agents don't have this check yet.
+
 - Can: decline the main agent's and a subagent's dangerous command; deliver the notice
-  once, also when a message reaches the agent at the same moment.
+  once, also when a message reaches the agent at the same moment; deny `find -delete`
+  and `cd` on a variable that may be empty before Claude Code runs them.
 - Can't: run the command for the agent, or approve it on the person's behalf.
 - Code: `src/backend/claude-code.ts` (`CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE`);
-  `src/daemon.ts` (`deliverPendingDialogNotice`).
+  `src/daemon.ts` (`deliverPendingDialogNotice`); `src/backend/claude-danger-guard.ts`.
 - Refs: #4780, #4781, #4878.
 
 ## request-based contact approvals (Settings → Access & security)

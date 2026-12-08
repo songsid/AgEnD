@@ -8,6 +8,19 @@ createServer((req, res) => {
   let body = ""; req.on("data", c => body += c); req.on("end", () => {
     let j = {}; try { j = JSON.parse(body); } catch {}
     if (req.url.includes("count_tokens")) { res.writeHead(200, { "content-type": "application/json" }); return res.end('{"input_tokens":10}'); }
+    if (req.url.startsWith("/v1/responses")) { // Codex: the same steps through its shell tool
+      const tools = (j.tools || []).map(t => t.name || t.type), shell = tools.find(t => t === "exec_command") || tools.find(t => t === "shell");
+      const outs = (j.input || []).filter(i => i.type === "function_call_output" || i.type === "custom_tool_call_output"), last = outs.at(-1);
+      if (last) w({ step: outs.length, command: CMDS[outs.length - 1], result: typeof last.output === "string" ? last.output : JSON.stringify(last.output) });
+      const cmd = shell ? CMDS[outs.length] : undefined, id = `resp_${++n}`;
+      const item = cmd === undefined ? { type: "message", role: "assistant", id: `m_${id}`, content: [{ type: "output_text", text: "DONE" }] }
+        : { type: "function_call", id: `fc_${id}`, call_id: `call_${id}`, name: shell, arguments: JSON.stringify(shell === "exec_command" ? { cmd } : { command: ["bash", "-lc", cmd] }) };
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (const [t, d] of [["response.created", { response: { id } }], ["response.output_item.done", { item }],
+        ["response.completed", { response: { id, usage: { input_tokens: 5, input_tokens_details: null, output_tokens: 1, output_tokens_details: null, total_tokens: 6 } } }]])
+        res.write(`event: ${t}\ndata: ${JSON.stringify({ type: t, ...d })}\n\n`);
+      return res.end();
+    }
     if (!req.url.startsWith("/v1/messages")) { res.writeHead(404); return res.end("{}"); }
     const hasBash = (j.tools || []).some(t => t.name === "Bash");
     const results = (j.messages || []).flatMap(m => Array.isArray(m.content) ? m.content : []).filter(b => b.type === "tool_result");
