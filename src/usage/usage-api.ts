@@ -27,6 +27,7 @@ import { guestRequestOf } from "../web-guest-access.js";
 import { quotaHistoryOffForTests, recordQuotaReadings } from "./quota-history.js";
 import type { CapacityBasis, CapacityEstimate } from "./capacity.js";
 import type { UsageI18nRef } from "./providers.js";
+import { USAGE_KEYS_GENERATION, usageKeysGeneration, usageRefKnownTo } from "./key-generation.js";
 
 export interface UsageApiContext {
   readonly fleetConfig: FleetConfig | null;
@@ -743,39 +744,20 @@ function resetSuffix(resetsAt?: string | null): string {
   return text ? ` (${text})` : "";
 }
 
-/**
- * #4957: the usage keys a page knows grow over releases. A tab opened before an upgrade keeps the renderer and view
- * dictionary it had, and that renderer shows a reference it has no text for as the raw key. The current page reads
- * with `?keys=<USAGE_KEYS_GENERATION>`; any other read gets the references newer than its generation dropped, so the
- * old page shows the row's own text (error or hint) instead. A key added later goes here with the next generation,
- * and src/ui/shared/usage-dialog.js sends that number.
- */
-export const USAGE_KEYS_GENERATION = 1;
-const USAGE_KEY_GENERATION: ReadonlyMap<string, number> = new Map([
-  ["usage.error.codex_profile_token_expired", 1], ["usage.error.codex_profile_token_rejected", 1],
-]);
-function knownTo(ref: UsageI18nRef | undefined, generation: number): boolean {
-  return !ref || (USAGE_KEY_GENERATION.get(ref.key) ?? 0) <= generation;
-}
+export { USAGE_KEYS_GENERATION, usageKeysGeneration } from "./key-generation.js";
 /** The payload as a page of `generation` reads it: provider-level references it has no text for are dropped (a copy). */
 export function usagePayloadForKeys<T extends { providers: ProviderUsage[] }>(payload: T, generation: number): T {
   if (generation >= USAGE_KEYS_GENERATION) return payload;
-  if (payload.providers.every(p => knownTo(p.errorI18n, generation) && knownTo(p.hintI18n, generation))) return payload;
+  if (payload.providers.every(p => usageRefKnownTo(p.errorI18n, generation) && usageRefKnownTo(p.hintI18n, generation))) return payload;
   return {
     ...payload,
     providers: payload.providers.map(p => {
-      if (knownTo(p.errorI18n, generation) && knownTo(p.hintI18n, generation)) return p;
+      if (usageRefKnownTo(p.errorI18n, generation) && usageRefKnownTo(p.hintI18n, generation)) return p;
       const { errorI18n, hintI18n, ...rest } = p;
-      return { ...rest, ...(knownTo(errorI18n, generation) && errorI18n ? { errorI18n } : {}), ...(knownTo(hintI18n, generation) && hintI18n ? { hintI18n } : {}) };
+      return { ...rest, ...(usageRefKnownTo(errorI18n, generation) && errorI18n ? { errorI18n } : {}), ...(usageRefKnownTo(hintI18n, generation) && hintI18n ? { hintI18n } : {}) };
     }),
   };
 }
-/** The key generation a read says its page knows (`?keys=N`); none: 0, a page from before #4957. */
-export function usageKeysGeneration(url: URL): number {
-  const n = Number(url.searchParams.get("keys"));
-  return Number.isInteger(n) && n > 0 ? n : 0;
-}
-
 /** True if the path belongs to the usage feature (so the caller can skip the
  * global web-token gate and let this module answer, like isViewPath). */
 export function isUsagePath(path: string): boolean {

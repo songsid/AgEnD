@@ -4,6 +4,8 @@
  * not send it one: a read without `?keys=N` (a page from before #4957) gets the newer references dropped and shows the
  * row's own text. Both payload shapes: the error row (no numbers kept) and the last known numbers with the error as the hint.
  * The current page reads with `?keys=<USAGE_KEYS>` and keeps them; its renderer also falls back on a key it lacks.
+ * The second reader of the same snapshot, Settings → Accounts (/ui/accounts: a stale row's `usageStaleInfo`, drawn by
+ * usage-pool.js staleParts through the same usageText), gets the same treatment (#4957 review 6234158513).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -15,6 +17,7 @@ import {
 } from "../src/usage/usage-api.js";
 import type { ProviderUsage } from "../src/usage/providers.js";
 import { USAGE_I18N_KEYS } from "../src/usage/i18n-keys.js";
+import { accountUsage, accountsViewForKeys, type AccountsView } from "../src/accounts-view.js";
 import { installDom } from "./helpers/mini-dom.js";
 // @ts-expect-error — a plain-JS fixture
 import { oldUsageText } from "./fixtures/usage-text-before-4957.js";
@@ -116,5 +119,41 @@ describe("#4957: a tab from before the new usage keys still reads the row", () =
       expect(usageText("the row's own text", { key: "usage.error.from_a_newer_server" })).toBe("the row's own text");
       expect(usageText("fallback", { key: "usage.hint.no_quota" })).toBe("No quota information reported for this account.");
     } finally { dom.restore(); }
+  });
+
+  it("Settings → Accounts: a stale row's hint reference is dropped for an old page, kept for the current one", async () => {
+    vi.useFakeTimers({ now: Date.UTC(2030, 0, 1, 6, 0) });
+    const s = { next: good() };
+    setUsageFetcherForTests(async () => ({ fetchedAt: iso(Date.now()), providers: [s.next] }));
+    await getUsageSnapshot();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    s.next = rejected();
+    const provider = (await getUsageSnapshot()).providers[0]!;
+    vi.useRealTimers();
+    // What fleet-manager.ts accountsView does with the snapshot's row: the reference reaches usageStaleInfo.
+    const usage = accountUsage("codex", provider as never)!;
+    expect(usage.staleInfo?.hintI18n?.key).toBe("usage.error.codex_profile_token_rejected");
+    const row = { scope: { kind: "host" }, backend: "codex", profile: "work", usageGroups: usage.groups, usageStale: true, usageStaleInfo: usage.staleInfo };
+    const view = { clis: [{ backend: "codex", rows: [row] }] } as unknown as AccountsView;
+    const oldView = accountsViewForKeys(view, 0);
+    const info = oldView.clis[0]!.rows[0]!.usageStaleInfo!;
+    expect([info.hintI18n, info.hint, info.cause]).toEqual([undefined, rejected().error, "expired"]);
+    expect(view.clis[0]!.rows[0]!.usageStaleInfo!.hintI18n?.key, "the view itself is not changed").toBe("usage.error.codex_profile_token_rejected");
+    expect(accountsViewForKeys(view, USAGE_KEYS_GENERATION)).toBe(view);
+    const dom = installDom();
+    try {
+      const text = await oldPage();
+      // usage-pool.js staleParts: usageText(info.hint || "", info.hintI18n) — as the retained renderer runs it.
+      expect(text(info.hint || "", info.hintI18n)).toBe(rejected().error);
+      expect(text(usage.staleInfo!.hint || "", usage.staleInfo!.hintI18n)).toBe("view.usage.error.codex_profile_token_rejected");
+    } finally { dom.restore(); }
+    // The route filters by the read's generation, and the Accounts page sends the server's.
+    const api = readFileSync(join(process.cwd(), "src/web-api.ts"), "utf8");
+    expect(api).toContain("json(res, 200, accountsViewForKeys(view as AccountsView, usageKeysGeneration(url)));");
+    const page = readFileSync(join(process.cwd(), "src/ui/accounts-view.js"), "utf8");
+    expect(page).toMatch(new RegExp(`^const USAGE_KEYS = ${USAGE_KEYS_GENERATION};$`, "m"));
+    expect(page).toContain("fetch(`/ui/accounts?keys=${USAGE_KEYS}`");
+    const unchanged = { clis: [{ backend: "codex", rows: [{ ...row, usageStaleInfo: { cause: "expired", cachedAt: iso(0), hintI18n: { key: "usage.error.codex_token_expired" } } }] }] } as unknown as AccountsView;
+    expect(accountsViewForKeys(unchanged, 0)).toBe(unchanged);
   });
 });
