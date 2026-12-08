@@ -5,6 +5,8 @@
  * stays "in_use": a row that reads OK, a busy agent, an older or unknown codex, a start or sign-in under way, a ClassicBot
  * room, an agent that names no account on a named sign-in — and never Claude Code.
  * A rejected row whose sign-in was last skipped as in use is looked at once at the snapshot (not a day later).
+ * #4965 review: such a run refreshes whatever the file's dates say (a revoked token is still unexpired), and while it
+ * runs, deliveries to the idle agents it admitted wait (a turn could otherwise refresh with the token the run spends).
  * Real FleetManager methods; inert: scratch AGEND_HOME, no daemon process, no CLI.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -25,6 +27,7 @@ const home = mkdtempSync(join(tmpdir(), "agend-ka-m4240-home-"));
 process.env.AGEND_HOME = home;
 const { FleetManager } = await import("../src/fleet-manager.js");
 const { getUsageSnapshot, setUsageFetcherForTests, setUsageLastGoodFileForTests, usageProviderIdForBackend } = await import("../src/usage/usage-api.js");
+const { SignInKeepAlive } = await import("../src/signin-keepalive.js");
 
 let dir: string, fm: any;
 const CODEX = usageProviderIdForBackend("codex")!, CLAUDE = usageProviderIdForBackend("claude-code")!;
@@ -160,5 +163,55 @@ describe("M-4240 S2: a rejected row is looked at once at the snapshot when its s
     await usage({ id: CODEX, status: "ok" });
     expect(tick).not.toHaveBeenCalled();
     fm.stopKeepAliveUsageObserver?.(); fm.stopKeepAliveUsageObserver = null;
+  });
+});
+
+describe("#4965 review F1: while a run admitted on an in-use sign-in refreshes, deliveries to its idle agents wait", () => {
+  it("a delivery to an admitted agent waits until release(); an agent on another sign-in, and a run nobody uses, hold nothing", async () => {
+    running("gpt"); running("gptnew");
+    await usage(rejected(CODEX, "usage.error.token_rejected"));
+    const sent: string[] = [];
+    for (const name of ["gpt", "gptnew"]) fm.instanceIpcClients.set(name, { connected: true, send: (w: any) => { sent.push(`${name}:${w.text}`); return true; } });
+    try {
+      const h = acquire("codex", null);
+      expect(h).toMatchObject({ rejected: true });
+      const toHeld = fm.sendWhenConnected("gpt", { type: "fleet_inbound", text: "hi" });
+      const toOther = await fm.sendWhenConnected("gptnew", { type: "fleet_inbound", text: "other" });
+      await new Promise(r => setTimeout(r, 30));
+      expect([toOther, sent]).toEqual([true, ["gptnew:other"]]);
+      h.release();
+      expect(await toHeld).toBe(true);
+      expect(sent).toEqual(["gptnew:other", "gpt:hi"]);
+      // A run on a sign-in nobody uses: an ordinary hold — no `rejected`, no delivery held.
+      fm.daemons.clear(); sent.length = 0;
+      const plain = acquire("codex", null);
+      expect(typeof plain === "object" && "rejected" in plain).toBe(false);
+      running("gpt");
+      expect(await fm.sendWhenConnected("gpt", { type: "fleet_inbound", text: "free" })).toBe(true);
+      expect(sent).toEqual(["gpt:free"]);
+      plain.release();
+    } finally { fm.instanceIpcClients.delete("gpt"); fm.instanceIpcClients.delete("gptnew"); }
+  });
+});
+
+describe("#4965 review: a run admitted as rejected refreshes Codex whatever the file's dates say", () => {
+  it("not due by its dates: an ordinary run records not_needed; a rejected admission runs the refresh", async () => {
+    const DAY = 86_400_000, now = Date.now();
+    const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+    const outcome = async (hold: Record<string, unknown>) => {
+      const data = mkdtempSync(join(tmpdir(), "agend-ka-m4240-run-")), h = join(data, "credential-profiles", "codex", "work");
+      mkdirSync(h, { recursive: true });
+      writeFileSync(join(h, "auth.json"), JSON.stringify({ auth_mode: "chatgpt", last_refresh: new Date(now - DAY).toISOString(),
+        tokens: { access_token: `${b64({ alg: "none" })}.${b64({ exp: Math.floor((now + 5 * DAY) / 1000) })}.sig`, refresh_token: "r".repeat(32) } }));
+      const codexRefresh = vi.fn(async () => ({ answered: true, accountNull: true }));   // the server refused: sign in again
+      const ka = new SignInKeepAlive({ dataDir: data, now: () => now, log: () => {}, homeOf: () => h, acquire: () => ({ release() {}, ...hold }) as never, changed: () => {},
+        runners: { codexRefresh, claudeStatus: vi.fn(), claudeFallback: vi.fn(), antigravityModels: vi.fn() } as never });
+      ka.set("codex", "work", true);
+      await ka.tick({ force: true });
+      rmSync(data, { recursive: true, force: true });
+      return [ka.list()[0]!.record?.outcome, codexRefresh.mock.calls.length];
+    };
+    expect(await outcome({})).toEqual(["not_needed", 0]);
+    expect(await outcome({ rejected: true })).toEqual(["needs_sign_in", 1]);
   });
 });

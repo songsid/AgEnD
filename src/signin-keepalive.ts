@@ -341,6 +341,12 @@ export const realRunners: KeepAliveRunners = makeRunners({ claude: "claude", cod
 
 // ── The service ────────────────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * A run's hold. `rejected` (M-4240 S2): admitted because the sign-in's usage reads its login rejected or expired — a
+ * Codex run then refreshes even when the file's dates say it is not due (a token the server revoked is still unexpired).
+ */
+export interface KeepAliveHold { release(): void; rejected?: true }
+
 export interface KeepAliveDeps {
   dataDir: string;
   now?: () => number;
@@ -352,7 +358,7 @@ export interface KeepAliveDeps {
    * (or who does cannot be read) or a sign-in for it runs; "busy" when the shared login window is held; else a hold that
    * keeps the window, keeps agents from starting on this sign-in, and counts as an account writer until `release()`.
    */
-  acquire(backend: KeepAliveBackend, profile: string | null): { release(): void } | "in_use" | "busy";
+  acquire(backend: KeepAliveBackend, profile: string | null): KeepAliveHold | "in_use" | "busy";
   /** Something a page or Needs you shows changed. */
   changed(): void;
   runners?: KeepAliveRunners;
@@ -546,7 +552,7 @@ export class SignInKeepAlive {
         };
         this.inFlight = { key, controller };
         try {
-          record = await this.runOne(e, home, now, wanted, controller.signal, opts.force === true);
+          record = await this.runOne(e, home, now, wanted, controller.signal, opts.force === true, hold.rejected === true);
           wanted();
         } catch (err) {
           if (err instanceof Withdrawn) continue;                // withdrawn: nothing more, nothing recorded
@@ -576,11 +582,11 @@ export class SignInKeepAlive {
   }
 
   /** One sign-in's run, by its CLI (behaviour keyed by the registry's `host.keepAlive` ids: the compiler stops here when a CLI gains the capability). */
-  private runOne(e: KeepAliveEntry, home: string, now: number, wanted: (fallback?: boolean) => void, signal: AbortSignal, force: boolean): Promise<KeepAliveRecord> {
+  private runOne(e: KeepAliveEntry, home: string, now: number, wanted: (fallback?: boolean) => void, signal: AbortSignal, force: boolean, rejected = false): Promise<KeepAliveRecord> {
     switch (e.backend) {
       case "claude-code": return this.runClaude(e, home, now, wanted, signal);
       case "antigravity": return this.runAntigravity(e, home, now, wanted, signal, force);
-      case "codex": return this.runCodex(e, home, now, wanted, signal);
+      case "codex": return this.runCodex(e, home, now, wanted, signal, rejected);
     }
   }
 
@@ -634,7 +640,7 @@ export class SignInKeepAlive {
     return nextRecord(e.record, f.code === null ? "transient" : "not_renewed", now, dates(last));
   }
 
-  private async runCodex(e: KeepAliveEntry, home: string, now: number, wanted: () => void, signal: AbortSignal): Promise<KeepAliveRecord> {
+  private async runCodex(e: KeepAliveEntry, home: string, now: number, wanted: () => void, signal: AbortSignal, rejected = false): Promise<KeepAliveRecord> {
     const authJson = join(home, "auth.json");
     const before = readCodexMeta(authJson);
     const facts = (m: CodexMeta): Partial<KeepAliveRecord> => m.state === "ok" ? { ...(m.lastRefresh ? { lastRefresh: m.lastRefresh } : {}), ...(m.accessExp ? { expiresAt: m.accessExp } : {}), ...(m.planType ? { planType: m.planType } : {}) } : {};
@@ -645,7 +651,7 @@ export class SignInKeepAlive {
     // Only a real file is refreshed through the link (a link would be replaced by a copy elsewhere, or point anywhere).
     let st; try { st = lstatSync(authJson); } catch { return nextRecord(e.record, "transient", now); }
     if (!st.isFile()) return nextRecord(e.record, "unsupported", now, facts(before));
-    if (!codexDue(before, now)) return nextRecord(e.record, "not_needed", now, facts(before));
+    if (!rejected && !codexDue(before, now)) return nextRecord(e.record, "not_needed", now, facts(before));   // #4965 review: a rejected login is due whatever its dates
     wanted();
     const runHome = this.workDir("codex-home"), link = join(runHome, "auth.json");
     // The scratch home: this sign-in's auth.json linked in, codex told to keep it in that file (never a keyring).

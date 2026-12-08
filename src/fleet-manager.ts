@@ -11920,6 +11920,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return true;
   }
 
+  /** #4965 review F1: a keep-alive run refreshing this agent's in-use sign-in: its deliveries wait until the run ends. */
+  private async holdDeliveryForKeepAlive(instanceName: string): Promise<void> {
+    const run = this.keepAliveHeldAgents.get(instanceName);
+    if (!run) return;
+    this.logger.info({ instanceName }, "Delivery held while Keep connection alive refreshes this agent's sign-in");
+    await run;
+  }
+
   private async holdDeliveryForStorm(instanceName: string, deliveryEpoch: number): Promise<void> {
     if (!this.stormWindow.isDeliveryHeld(instanceName)) return;
     this.logger.warn({ instanceName, deliveryEpoch }, "Delivery held during tmux server recovery");
@@ -11968,6 +11976,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     beforeInput?: () => Promise<boolean>,
   ): Promise<boolean> {
     if (this.requestContextAdmission && !await this.requestContextAdmission.wait(() => this.deliveryCurrent(instanceName, deliveryEpoch, stillCurrent),requestPayloadContinuations.get(payload))) return false;
+    await this.holdDeliveryForKeepAlive(instanceName);   // #4965 review F1: both delivery paths (idle-gated and direct) end here
     if (!this.deliveryCurrent(instanceName, deliveryEpoch, stillCurrent)) return false;
     const queued = this.ipcWaitTails.get(instanceName);
     if (!queued) {
@@ -28070,6 +28079,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private readonly credentialLeases = new Map<string, { key: string; starting: boolean; backend?: string; profile?: string | null }>();
   /** #3292 review: Keep sign-in alive runs in flight, by sign-in: a start on that sign-in waits for its end. */
   private readonly keepAliveRenewing = new Map<string, Promise<void>>();
+  /** #4965 review F1: agents whose deliveries wait for a keep-alive run admitted on their in-use sign-in (name → the run's life). */
+  private readonly keepAliveHeldAgents = new Map<string, Promise<void>>();
   private credentialKey(backend: string, profile: string | null): string { return `${backend}\0${(profile ?? "").toLowerCase()}`; }
 
   /**
@@ -28198,9 +28209,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * sign-in marked as renewing (a start on it waits). The run's life is an account writer: a stop waits for it, and
    * sign-in admission reopens after a restart only once it has ended. `release()` only after its CLI has exited.
    */
-  private acquireKeepAliveRun(backend: string, profile: string | null): { release(): void } | "in_use" | "busy" {
+  private acquireKeepAliveRun(backend: string, profile: string | null): import("./signin-keepalive.js").KeepAliveHold | "in_use" | "busy" {
     if (backend==="claude-code"&&claudeSubscriptionSuppressed(this.dataDir,profile))return "in_use";
-    if (this.keepAliveInUse(backend, profile) && !this.keepAliveRefreshInUse(backend, profile)) return "in_use";
+    // M-4240 S2: in use, admitted only by keepAliveRefreshInUse — its idle agents, judged once here, are held below.
+    let heldAgents: string[] = [];
+    if (this.keepAliveInUse(backend, profile)) {
+      if (!this.keepAliveRefreshInUse(backend, profile)) return "in_use";
+      const users = this.keepAliveUsers(backend, profile);
+      if (!Array.isArray(users)) return "in_use";
+      heldAgents = users;
+    }
     const claim = this.loginWindow.tryClaim("keepalive", backend);
     if (!claim) return "busy";
     const key = this.credentialKey(backend, profile);
@@ -28208,13 +28226,18 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const life = new Promise<void>(r => { finished = r; });
     this.keepAliveRenewing.set(key, life);
     this.accountWriters.add(life);
+    // #4965 review F1: a turn on one of them during the run could refresh with the token this run spends. Deliveries to
+    // them wait for the run (sendWhenConnected → holdDeliveryForKeepAlive), which its own timeout bounds.
+    for (const name of heldAgents) this.keepAliveHeldAgents.set(name, life);
     let released = false;
     return {
+      ...(heldAgents.length ? { rejected: true as const } : {}),   // admitted by keepAliveRefreshInUse: refresh whatever the file's dates say
       release: () => {
         if (released) return;
         released = true;
         this.loginWindow.release(claim);
         if (this.keepAliveRenewing.get(key) === life) this.keepAliveRenewing.delete(key);
+        for (const name of heldAgents) if (this.keepAliveHeldAgents.get(name) === life) this.keepAliveHeldAgents.delete(name);
         this.accountWriters.delete(life);
         finished();
       },
