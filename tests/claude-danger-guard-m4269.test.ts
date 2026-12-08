@@ -94,6 +94,10 @@ describe("2. denied: cd on a variable that may be empty", () => {
     "cd ${Q:-\"$R\"}",
     "cd ${Q:-''}",
     "cd ${Q:+/tmp}",
+    // Prism #4988: $! is empty before any background job.
+    "cd $!",
+    "cd ${!}",
+    "cd \"$!\"",
   ])("%s", (cmd) => { expect(rule(cmd)).toBe("cd-variable"); });
 });
 

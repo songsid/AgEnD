@@ -65,7 +65,8 @@ export function analyzeShellCommand(source: unknown, depth = 0): DangerGuardHit 
     // a fallback that starts with a literal character can't itself be empty.
     const dflt = /^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+):[-=](.+)$/s.exec(body);
     if (dflt && /^[^$`"'\\\s]/.test(dflt[1]!)) return "guarded";
-    if (/^[#$!?-]$/.test(body)) return "guarded";
+    // $#, $$, $? and $- always expand to something; $! is empty until a background job has run.
+    if (/^[#$?-]$/.test(body)) return "guarded";
     return "unguarded";
   };
   const expansion = (kind: "unguarded" | "guarded" | "literal", raw: string) => {
