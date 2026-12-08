@@ -1939,7 +1939,7 @@ export class KiroBackend implements CliBackend {
    */
   async checkOnlyAgendConnectors(config: CliBackendConfig, cwd: string): Promise<ConnectorsOnlyStatus> {
     if (this.connectorsOnlyMode !== "agent") {
-      return connectorsOnlyStatus("kiro-cli", "not-applied", { detail: this.connectorsOnlyMode === "legacy"
+      return connectorsOnlyStatus("kiro-cli", "not-applied", { code: this.connectorsOnlyMode === "legacy" ? "kiro_shared" : "kiro_resume", detail: this.connectorsOnlyMode === "legacy"
         ? "this kiro-cli launch uses the shared MCP file, so its own servers load too."
         : "this resumed conversation keeps its saved Kiro agent, which uses the shared MCP file. It applies when the conversation runs as this agent." });
     }

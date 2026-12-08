@@ -111,7 +111,7 @@ describe("the Tools & modes row", () => {
     expect(pg.root.textContent).toContain("Wiki");
     expect((pg.root.querySelector("a") as any).getAttribute("href")).toBe("/settings/connectors");
     expect(pg.root.querySelector("[data-slot=only-agend-connectors]")).not.toBeNull();
-    const box = pg.root.querySelector("input[type=checkbox]") as any;
+    const box = pg.root.querySelector("#ag-mcp-hub") as any;   // S-341's switch is the row's first checkbox now
     box.checked = true; fire(box, "change"); await settle();
     expect(sets).toEqual([true]);
     expect(row.ONLY_HINT()).toContain("not even one tied to its working folder");

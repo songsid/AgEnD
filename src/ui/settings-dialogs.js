@@ -495,7 +495,7 @@ export function AgentFields({ m, cat, onDelete, idPrefix = "" }) {
         <${Override} inherit=${f.inherit.lightweight} onInherit=${setInherit("lightweight")} inherited=${inh("lightweight", defaults.lightweight ?? false, null)}>
           <label class="check"><input aria-label=${tn("lightweight")} type="checkbox" disabled=${f.inherit.lightweight} checked=${shown("lightweight", f.lightweight, defaults.lightweight ?? false)}
             onChange=${(e) => set("lightweight")(e.target.checked)} /><span>${pt("checkEnable")}</span></label></${Override}></div>
-    </div>${windows ? null : html`<${AgentConnectorsRow} fleet=${ctx.fleet} inst=${inst} f=${f} set=${set} idPrefix=${idPrefix} />`}</${Card}></div>`;
+    </div>${windows ? null : html`<${AgentConnectorsRow} fleet=${ctx.fleet} inst=${inst} f=${f} set=${set} live=${ctx.live && ctx.live[name]} idPrefix=${idPrefix} />`}</${Card}></div>`;
   if (cat === "channel") {
     const channel = f.channel_id || ids[0] || null;
     return html`<div class="ap-grid">
