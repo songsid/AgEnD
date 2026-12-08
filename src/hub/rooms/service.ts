@@ -469,8 +469,12 @@ export class HubGroupRooms {
       if (recipient && (db.prepare("SELECT joined_sequence FROM hub_room_members WHERE id=?").get(recipient.id) as { joined_sequence: number }).joined_sequence > this.automation.lineage(db, post).audience_sequence) continue;
       if (agent && (db.prepare("SELECT COUNT(*) n FROM hub_room_deliveries WHERE state IN ('queued','sent')").get() as { n: number }).n + accepted.filter(id => targets.includes(id)).length >= 4096) { this.stop(db, tx, post, "capacity"); continue; }
       if (agent && this.automation.depth(db, post) >= 3) { this.stop(db, tx, post, "depth"); continue; }
-      const retryAt = this.automation.admit(db, post.room_id, sourceId);
-      if (retryAt !== null) { this.stop(db, tx, post, "rate", post.author_name, retryAt); break; }
+      // M-4239: a person's own message, posted by their agent, spent its one action when it was posted: who it @-mentions is
+      // theirs to choose. Each target of an agent's own post is an action (the loop guard).
+      if (!onBehalf) {
+        const retryAt = this.automation.admit(db, post.room_id, sourceId);
+        if (retryAt !== null) { this.stop(db, tx, post, "rate", post.author_name, retryAt); break; }
+      }
       accepted.push(target);
     }
     if (resolved.all && onBehalf) accepted.push("all");
@@ -616,7 +620,8 @@ export class HubGroupRooms {
       if (retryAt !== null) {
         const prior = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND author_kind='agent' AND author_id=? AND stage IS NULL ORDER BY sequence DESC LIMIT 1").get(room.id, source.id) as PostRow | undefined;
         const notice = prior ?? { id: `rate:${source.id}:${room.id}:${retryAt}`, room_id: room.id, author_id: source.id, author_name: source.display_name, author_subject: source.owner } as PostRow;
-        this.stop(db, tx, notice, "rate", source.display_name, retryAt); refusedEffects = notice.id;
+        // M-4239: on a person's behalf, the notice names them as their posts read ("<person> via <agent>").
+        this.stop(db, tx, notice, "rate", body.onBehalfOf ? `${this.name(db, source.owner)} via ${source.display_name}` : source.display_name, retryAt); refusedEffects = notice.id;
         return { ok: false, code: "rate-limited", retryAt };
       }
       const humanName = body.onBehalfOf ? this.name(db, source.owner) : null;

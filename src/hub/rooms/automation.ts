@@ -48,7 +48,8 @@ export class RoomAutomation {
     db.prepare(`INSERT INTO hub_room_agent_depths VALUES(?,?,?) ON CONFLICT(root_id,exposure_id) DO UPDATE SET depth=MAX(depth,excluded.depth)`).run(l.root_id, exposure, depth);
     if (parent.author_kind === "agent") db.prepare("UPDATE hub_room_automation SET last_agent_ask=? WHERE room_id=?").run(this.now(), parent.room_id);
   }
-  /** One accepted post / routed target is one action; failed admission spends nothing. */
+  /** One accepted post / routed target of an agent's own post is one action (a person's post via their agent: the post
+   *  only, M-4239); failed admission spends nothing. */
   admit(db: DB, room: string, exposure: string): number | null {
     const now = this.now(); db.prepare("DELETE FROM hub_room_agent_actions WHERE at<=?").run(now - 60_000);
     const rows = db.prepare("SELECT exposure_id,at FROM hub_room_agent_actions WHERE room_id=? ORDER BY at").all(room) as { exposure_id: string; at: number }[];
