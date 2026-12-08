@@ -23,7 +23,7 @@ import { currentBinding } from "../src/hub/member/pairing-api.js";
 import { MEMBER_COMPONENTS } from "../src/hub/runtime.js";
 import { sha256 } from "../src/hub/identity.js";
 import { EventEmitter } from "node:events";
-import { handleSettingsRequest } from "../src/settings-api.js";
+import { handleSettingsRequest, logJoinRoute } from "../src/settings-api.js";
 import { CompanyJoinRemoteError } from "../src/hub/join/client.js";
 import { SettingsHttpConfirmation } from "../src/settings-http-confirmation.js";
 import { SettingsConfirmationStore } from "../src/settings-confirmation.js";
@@ -155,6 +155,15 @@ describe("M-4266 each failing Hub request names where and why", () => {
     const r = await hub(), { traces } = await member(r, r.memberOrigin, { spkiSha256: "a".repeat(64) });
     expect(traces[0]).toMatchObject({ request: "push.challenge", phase: "tls", result: "failed", error: "pin-mismatch", ip: "127.0.0.1" });
   });
+  it("a 200 answer that is not the expected shape: bad-shape, not ok (the challenge, and the Hub's metadata)", async () => {
+    const r = await hub();
+    const json = await listen(httpsServer(hubKey(r), (_q, s) => { s.writeHead(200, { "Content-Type": "application/json" }); s.end("{}"); }));
+    expect((await member(r, `https://hub.example.test:${json}`)).traces[0]).toMatchObject({ request: "push.challenge", status: 200, contentType: "application/json", result: "failed", error: "bad-shape" });
+    const web = await listen(httpsServer({ key: readFileSync(r.certs.key), cert: readFileSync(r.certs.cert) }, (_q, s) => { s.writeHead(200, { "Content-Type": "application/json" }); s.end("{}"); }));
+    const traces: CompanyJoinRequestTrace[] = [];
+    await new CompanyJoinClient({ ca: readFileSync(r.certs.caCert), lookup, trace: t => traces.push(t) }).discover(`https://hub.example.test:${web}`, () => true).catch(() => {});
+    expect(traces[0]).toMatchObject({ request: "metadata", status: 200, result: "failed", error: "bad-shape" });
+  });
   it("a TCP connection whose TLS handshake never finishes (MTU, a stuck middlebox): timeout in the tls phase", async () => {
     const r = await hub(), sockets: import("node:net").Socket[] = [];
     const port = await listen(tcpServer(socket => { sockets.push(socket); }));
@@ -191,6 +200,9 @@ describe("M-4266 the Hub logs a join request it refuses", () => {
     expect(lines[0]).toEqual({ level: "warn", message: "Hub company join request refused", meta: { step: "push", status: 400, code: "invalid" } });
     expect(lines[1]!.meta).toMatchObject({ step: "status", operationId, code: expect.any(String), status: refused.status });
     expect(JSON.stringify(hubLines)).not.toContain("Laptop"); expect(JSON.stringify(hubLines)).not.toContain("pppp");
+    // #4982 r1 P2: the fold is on fixed fields: new operation ids in an unauthenticated body open no new lines.
+    for (let i = 0; i < 5; i++) await r.call(null, "POST", "/hub/v1/join/status", { binding: { operationId: randomUUID() }, proof: "p".repeat(40), payload: {} }, { Origin: undefined });
+    expect(hubLines.filter(l => l.message === "Hub company join request refused")).toHaveLength(2);
   });
 });
 
@@ -219,6 +231,15 @@ describe("M-4266 refusals before the controller, and status polls", () => {
     const hub = route("/api/hub/member/company-join/probe", { address: "https://hub.example.test" }, { reject: new CompanyJoinRemoteError("incompatible") });
     expect(await hub.answer).toMatchObject({ status: 409, body: { error: "incompatible" } });
     expect(hub.logger.warn).toHaveBeenCalledWith({ event: "hub_company_join.route", route: "probe", status: 409, code: "incompatible" }, "Hub company join route refused");
+  });
+  it("the confirmation gate's refusals go through the same once-a-minute fold, apart from the route's", () => {
+    const logger = { warn: vi.fn() };
+    logJoinRoute({ logger }, "reconnect", 403, "private_session_required", "confirmation");
+    logJoinRoute({ logger }, "reconnect", 403, "private_session_required", "confirmation");
+    logJoinRoute({ logger }, "reconnect", 403, "private_session_required");
+    expect(logger.warn.mock.calls.map(c => c[0])).toEqual([
+      { event: "hub_company_join.route", route: "reconnect", stage: "confirmation", status: 403, code: "private_session_required" },
+      { event: "hub_company_join.route", route: "reconnect", status: 403, code: "private_session_required" }]);
   });
   it("Start refused at the confirmation gate (not a private admin session) is reported with its route and code", async () => {
     const store = new SettingsConfirmationStore({ audit: vi.fn(), notify: vi.fn() }); cleanup.push(() => store.close());

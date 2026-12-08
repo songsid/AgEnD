@@ -469,7 +469,7 @@ import { BrowserBackendSignIns } from "./browser-backend-signins.js";
 import { createStructuredSignInTransport } from "./structured-signin-transport.js";
 import { ONBOARDING_BACKENDS, ONBOARDING_BROWSER_BACKENDS, readPendingBackendSignIns } from "./backend-signin-pending.js";
 import { hostFacts, runtimeAccountsCapability, runtimeFacts } from "./cli-registry.js";
-import { handleSettingsRequest, switchClassicRoomProfile, switchClassicRoomBackend, type ClassicProfileSwitch, type RawConfigPatch } from "./settings-api.js";
+import { handleSettingsRequest, logJoinRoute, switchClassicRoomProfile, switchClassicRoomBackend, type ClassicProfileSwitch, type RawConfigPatch } from "./settings-api.js";
 import type { SettingsChangeAuthority } from "./settings-authority.js";
 import { setLocale, detectLocale, getLocale, t } from "./locale.js";
 import { remoteCardAction, remoteCardChoiceLabel, remoteCardOutcomeText, remoteCardPrompt, REMOTE_CARD_TEXT_MAX } from "./remote-card-prompt.js";
@@ -6548,8 +6548,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       directAgentCreation: true,
       directHostInstall: true,
       directCompanyJoin: true,
-      companyJoinRefused: (route, status, code) => this.logger.warn({ event: "hub_company_join.route", route: /^[a-z-]{1,32}$/.test(route) ? route : "?", stage: "confirmation", status,
-        code: /^[A-Za-z0-9_-]{1,64}$/.test(code) ? code : "?" }, "Hub company join route refused"),
+      companyJoinRefused: (route, status, code) => logJoinRoute(this, route, status, code, "confirmation"),
       companyJoinPolicy: req => this.settingsCompanyJoinAllowed(req),
       job: async id => {
         const settlement = this.settingsJobSettlements.get(id);

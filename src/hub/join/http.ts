@@ -24,13 +24,16 @@ export function sendCompanyJoinError(res: ServerResponse, error: unknown): { sta
 /** M-4266: the Hub's log of a join request it refused — step, status, code, the error's class and the Fleet's operation id. */
 export type CompanyJoinLog = (level: "info" | "warn", message: string, meta?: Record<string, unknown>) => void;
 const joinLogLimiters = new WeakMap<CompanyJoinLog, ReturnType<typeof createLogLimiter>>();
-/** One line per refusal; the same step, code and operation again within a minute is folded into the next line's `repeated`. */
+/**
+ * One line per refusal; the same step and code again within a minute is folded into the next line's `repeated`. #4982 r1 P2:
+ * the fold key is fixed fields only — the operation id comes from an unauthenticated body, so new ids must not open new lines.
+ */
 export function logCompanyJoinRefusal(log: CompanyJoinLog | undefined, meta: { step: string; status: number; code: string; error?: string; operationId?: string }): void {
   if (!log) return;
   try {
     let limited = joinLogLimiters.get(log);
     if (!limited) { limited = createLogLimiter((level, message, fields) => log(level, message, fields)); joinLogLimiters.set(log, limited); }
-    limited("warn", "Hub company join request refused", meta, `${meta.step}:${meta.code}:${meta.operationId ?? ""}`);
+    limited("warn", "Hub company join request refused", meta, `${meta.step}:${meta.status}:${meta.code}`);
   } catch { /* diagnostics only */ }
 }
 async function bytes(req: IncomingMessage, contentType: string, maximum = 24 * 1024): Promise<string> {

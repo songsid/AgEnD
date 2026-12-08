@@ -131,12 +131,14 @@ function remoteJoinCode(error: unknown): string | null {
  * A page that keeps polling with the same refusal is logged once a minute, not on every read.
  */
 const loggedJoinRoutes = new Map<string, number>();
-function logJoinRoute(ctx: { logger: { warn(obj: object, msg: string): void } }, route: string, status: number, code: string): void {
+/** #4982 r1 P2: the confirmation gate's refusals (stage "confirmation") go through the same fold. Fixed fields only. */
+export function logJoinRoute(ctx: { logger: { warn(obj: object, msg: string): void } }, route: string, status: number, code: string, stage?: "confirmation"): void {
   try {
-    const key = `${route}:${status}:${code}`, now = performance.now(), last = loggedJoinRoutes.get(key);
+    const safeRoute = /^[a-z-]{1,32}$/.test(route) ? route : "?", safeCode = /^[A-Za-z0-9_-]{1,64}$/.test(code) ? code : "?";
+    const key = `${stage ?? "route"}:${safeRoute}:${status}:${safeCode}`, now = performance.now(), last = loggedJoinRoutes.get(key);
     if (last !== undefined && now - last < 60_000) return;
-    loggedJoinRoutes.set(key, now); if (loggedJoinRoutes.size > 64) loggedJoinRoutes.delete(loggedJoinRoutes.keys().next().value!);
-    ctx.logger.warn({ event: "hub_company_join.route", route, status, code: /^[A-Za-z0-9_-]{1,64}$/.test(code) ? code : "?" }, "Hub company join route refused");
+    loggedJoinRoutes.delete(key); loggedJoinRoutes.set(key, now); if (loggedJoinRoutes.size > 64) loggedJoinRoutes.delete(loggedJoinRoutes.keys().next().value!);
+    ctx.logger.warn({ event: "hub_company_join.route", route: safeRoute, ...(stage ? { stage } : {}), status, code: safeCode }, "Hub company join route refused");
   } catch { /* logging only */ }
 }
 function linkNonAdmin(req: IncomingMessage, url: URL, ctx: { webToken?: string | null; webSessions?: import("./web-session.js").WebSessionStore | null }): boolean {

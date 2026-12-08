@@ -47,11 +47,12 @@ export interface CompanyJoinRequestTrace {
   operationId?: string; request: string; host: string; port: number; ip?: string; family?: string; phase: string; ms: number;
   result: "ok" | "refused" | "failed"; status?: number; contentType?: string; hubCode?: string; error?: string; clockSkewS?: number;
 }
+const challengeSchema = z.strictObject({ nonce: hash, expiresAt: epoch });
 const traceWord = (value: unknown, pattern = /^[A-Za-z0-9_.:-]{1,64}$/) => typeof value === "string" && pattern.test(value) ? value : undefined;
 export class CompanyJoinClient {
   constructor(private readonly options: { ca?: tls.SecureContextOptions["ca"]; lookup?: LookupFunction; now?(): number; trace?(entry: CompanyJoinRequestTrace): void } = {}) {}
   private async json(origin: string, path: string, body: unknown | undefined, current: () => boolean, agent?: Agent, extraHeaders: Record<string, string> = {},
-    traced: { request: string; operationId?: string } = { request: "other" }): Promise<unknown> {
+    traced: { request: string; operationId?: string; check?(value: unknown): unknown } = { request: "other" }): Promise<unknown> {
     hubOrigin(origin); if (!current()) throw new HubProtocolError("stale");
     const bytes = body === undefined ? undefined : JSON.stringify(body);
     if (bytes !== undefined && Buffer.byteLength(bytes) > 24 * 1024) throw new HubProtocolError("invalid");
@@ -122,6 +123,8 @@ export class CompanyJoinClient {
                 if (!parsed.success) return fail(new CompanyJoinReachError("not-hub", "invalid"), "not-hub-json");
                 throw new CompanyJoinRemoteError(parsed.data.code);
               }
+              // #4982 r1 P3: an answer that is not the shape this request expects is said as such, not as "ok".
+              if (traced.check) { try { traced.check(value); } catch (error) { return fail(error, "bad-shape"); } }
               finish(undefined, value);
             } catch (error) { fail(error); }
           });
@@ -152,13 +155,14 @@ export class CompanyJoinClient {
     if (canonical !== origin) throw new HubProtocolError("invalid");
     const agent = options.certificateFingerprint === undefined ? undefined
       : pilotCertificateAgent(origin, options.certificateFingerprint, current, this.options.lookup, this.options.now);
+    const base = options.display ? displayMetadataSchema : metadataSchema, schema = options.descriptor ? base.extend(descriptorField) : base;
     let raw: unknown;
     try { raw = await this.json(origin, "/hub/v1/join/metadata", undefined, current, agent,
       { ...(options.display ? { "X-AgEnD-Join-Display": "1" } : {}), ...(options.descriptor ? { "X-AgEnD-Join-Descriptor": "1" } : {}) },
-      { request: options.certificateFingerprint === undefined ? "metadata" : "metadata-pilot", ...(options.operationId ? { operationId: options.operationId } : {}) }); }
+      { request: options.certificateFingerprint === undefined ? "metadata" : "metadata-pilot", ...(options.operationId ? { operationId: options.operationId } : {}),
+        check: value => { if (!schema.safeParse(value).success) throw new CompanyJoinReachError("not-hub", "invalid"); } }); }
     finally { agent?.destroy(); }
-    const base = options.display ? displayMetadataSchema : metadataSchema;
-    const parsed = (options.descriptor ? base.extend(descriptorField) : base).safeParse(raw);
+    const parsed = schema.safeParse(raw);
     if (!parsed.success) throw new CompanyJoinReachError("not-hub", "invalid");            // JSON, but not a Hub's metadata
     const value: CompanyJoinMetadata = parsed.data;
     if (value.hub.webOrigin !== origin || companyIdentityDigest(value.hub) !== value.identityDigest) throw new CompanyIdentityChanged();
@@ -186,8 +190,9 @@ export class CompanyJoinClient {
       // and a lost freshness keep their own meaning; nothing after the challenge (the purpose request) is reclassified.
       let challenge: { nonce: string; expiresAt: number };
       try {
-        challenge = validated(z.strictObject({ nonce: hash, expiresAt: epoch }), await this.json(binding.hub.memberOrigin,
-          "/hub/v1/join/challenge", { binding, purpose }, current, agent, {}, { request: `${purpose}.challenge`, operationId: binding.operationId }));
+        challenge = validated(challengeSchema, await this.json(binding.hub.memberOrigin,
+          "/hub/v1/join/challenge", { binding, purpose }, current, agent, {}, { request: `${purpose}.challenge`, operationId: binding.operationId,
+            check: value => validated(challengeSchema, value) }));
       } catch (error) {
         const unusable = error instanceof CompanyJoinReachError ? error.kind === "unreachable" || error.kind === "not-hub"
           : error instanceof HubProtocolError && error.constructor === HubProtocolError && (error.code === "unavailable" || error.code === "invalid");

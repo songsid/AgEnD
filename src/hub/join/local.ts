@@ -728,7 +728,7 @@ export class CompanyJoinController {
   close(): void { this.closed = true; ++this.generation; if (this.timer) clearTimeout(this.timer); }
 }
 
-/** M-4266: a log field's text: a bounded word, host name or address (no spaces, quotes, @ or slashes), else omitted. */
+/** M-4266: a log field's text: a bounded word, host name, address or content type (no spaces, quotes or @), else "?". */
 function logWord(value: unknown): string | undefined {
   return typeof value === "string" && /^[A-Za-z0-9_.:\[\]\/+-]{1,64}$/.test(value) ? value : undefined;
 }
