@@ -48,13 +48,15 @@ export class RoomAutomation {
     db.prepare(`INSERT INTO hub_room_agent_depths VALUES(?,?,?) ON CONFLICT(root_id,exposure_id) DO UPDATE SET depth=MAX(depth,excluded.depth)`).run(l.root_id, exposure, depth);
     if (parent.author_kind === "agent") db.prepare("UPDATE hub_room_automation SET last_agent_ask=? WHERE room_id=?").run(this.now(), parent.room_id);
   }
-  /** One accepted post / routed target is one action; failed admission spends nothing. */
-  admit(db: DB, room: string, exposure: string): number | null {
+  /** One accepted post / routed target is one action; failed admission spends nothing. `roomOnly` (M-4239): a target of a
+   *  person's post made by their agent — the room's 30 a minute bounds it, the agent's own five are its posts'. */
+  admit(db: DB, room: string, exposure: string, roomOnly = false): number | null {
     const now = this.now(); db.prepare("DELETE FROM hub_room_agent_actions WHERE at<=?").run(now - 60_000);
     const rows = db.prepare("SELECT exposure_id,at FROM hub_room_agent_actions WHERE room_id=? ORDER BY at").all(room) as { exposure_id: string; at: number }[];
-    const own = db.prepare("SELECT at FROM hub_room_agent_actions WHERE exposure_id=? ORDER BY at").all(exposure) as { at: number }[];
+    const own = roomOnly ? [] : db.prepare("SELECT at FROM hub_room_agent_actions WHERE exposure_id=? ORDER BY at").all(exposure) as { at: number }[];
     const retry = Math.max(rows.length >= 30 ? rows[rows.length - 30]!.at + 60_000 : 0, own.length >= 5 ? own[own.length - 5]!.at + 60_000 : 0);
     if (retry) return retry;
-    db.prepare("INSERT INTO hub_room_agent_actions(room_id,exposure_id,at) VALUES(?,?,?)").run(room, exposure, now); return null;
+    // A room-only action is kept under a key no exposure has, so it never counts toward an agent's own five.
+    db.prepare("INSERT INTO hub_room_agent_actions(room_id,exposure_id,at) VALUES(?,?,?)").run(room, roomOnly ? `on-behalf:${exposure}` : exposure, now); return null;
   }
 }
