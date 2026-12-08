@@ -153,7 +153,9 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       location.replace(root + "/bridge?operationId=" + encodeURIComponent(view.operationId)); return;
     }
     const active = waiting || view?.operationId && (["joining", "awaiting-sign-in", "durable"].includes(view.state) || view.state === "saved" && view.link !== "online");
-    if (!active || unmatched && timedOut || ended && ended !== "uncertain") return;
+    // #4974 r3 P2: a timed-out wait stops looking only for a claim this tab never saw. Once its own claim settled uncertain,
+    // the operation it may have started can still appear on a later read: keep reading the same handoff.
+    if (!active || unmatched && timedOut && ended !== "uncertain" || ended && ended !== "uncertain") return;
     // Re-arm after the physical read settles, even when its value is still null. A null state setter does not render.
     let stopped = false, timer;
     // M-4260: the waiting tab opens in the press, before its Start reaches the server, so Settings' one look on mount can

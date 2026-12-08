@@ -128,6 +128,7 @@ describe("M-4260 the waiting tab confirms its own connection", () => {
     await c.next(300000);
     expect(p.root.textContent).toContain("The wait for the confirmation has ended without a verified connection result.");
     expect(btn(p, "Start again")).toBeUndefined();
+    expect(c.count(1500)).toBe(0);   // #4974 r3: a claim this tab never saw keeps the timeout: no more status reads
     fire(btn(p, "Return to Fleet Settings"), "click"); expect(assign).toHaveBeenCalledWith("/settings/hub");
     const looks = () => calls.filter(x => x.path === "/api/settings/pending").length, before = looks();
     claim = view({ totp: "ready", confirm_digest: "d1" });
@@ -162,6 +163,24 @@ describe("M-4260 the waiting tab confirms its own connection", () => {
     expect(p.root.textContent).not.toContain("did not start"); expect(btn(p, "Start again")).toBeUndefined();
     expect(btn(p, "Check again")).toBeTruthy(); expect(btn(p, "Return to Fleet Settings")).toBeTruthy();
     expect(c.count(1500)).toBe(1);
+  });
+  // #4974 r3 P2: the wait times out, then this tab's claim settles uncertain, then the operation it started appears: the tab
+  // keeps reading the same handoff after the timeout and follows that operation to the Hub sign-in.
+  it("deadline, then an uncertain settlement, then the matching operation on a later read: this tab follows it", async () => {
+    const c = clock(), replace = vi.fn(); let claim: any = view({ totp: "ready", confirm_digest: "d1" }), visible = false;
+    server(() => claim, path => path.startsWith("/api/hub/member/company-join") && visible
+      ? response({ ok: true, operation: { operationId: handoff, handoffId: handoff, state: "awaiting-sign-in" } }) : undefined);
+    const p = await waitingTab(); (globalThis.location as any).replace = replace;
+    await c.next(300000);
+    expect(p.root.textContent).toContain("The wait for the confirmation has ended without a verified connection result.");
+    claim = view({ state: "failed", can_withdraw: false, outcome: { state: "failed", reason_code: "apply_failed", message: "" } });
+    await c.next(2000);
+    expect(p.root.textContent).not.toContain("did not start");
+    expect(c.count(1500)).toBe(1);   // still reading after the timeout
+    await c.next(1500); expect(replace).not.toHaveBeenCalled();
+    visible = true;
+    await c.next(1500);
+    expect(replace).toHaveBeenCalledWith("/api/hub/member/company-join/bridge?operationId=" + handoff);
   });
   it("a card posted to General names where to confirm instead of a code this tab cannot take", async () => {
     clock(); server(() => view({ confirmation: { kind: "chat", code: "x", where: [{ platform: "discord", connection: "discord" }] } }));
