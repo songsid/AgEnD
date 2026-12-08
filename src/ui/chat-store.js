@@ -14,9 +14,11 @@ import { register } from "/assets/app-i18n.js";
 
 // #4979: its own namespace (a tab kept open across an update keeps the release's chat dictionary).
 register("chatUpload", {
-  en: { fileChanged: "the file changed after it was attached — attach it again" },
-  "zh-TW": { fileChanged: "這個檔案在附加後有變更，請重新附加" },
+  en: { fileUnreadable: "the attached copy can't be read any more (the file was changed, moved or deleted, or access to it was lost) — choose Put back, remove this file, then attach the current one" },
+  "zh-TW": { fileUnreadable: "附加的這份檔案已無法讀取（檔案在附加後被變更、移動或刪除，或失去存取權限）。請按「放回輸入框」，移除這個檔案，再附加目前的檔案" },
 });
+/** #4979 review: the longest the one-byte read after a failed upload may take; past it, the connection's words. */
+const UNREADABLE_PROBE_MS = 2000;
 /** A message's identity on this page (ids restart with each fleet process; the boot makes them unique). */
 const msgKeyOf = (m) => `${m.boot}-${m.id}`;
 
@@ -350,10 +352,20 @@ export function createChatStore(deps) {
     const rows = out && out.length ? (s.msgs[name] || []).concat(out) : (s.msgs[name] || []);
     return s.resendBusy.size ? rows.map(m => s.resendBusy.has(msgKeyOf(m)) ? { ...m, resending: true } : m) : rows;
   }
-  /** #4979: whether the browser can no longer read a file the person attached (it changed on disk since). */
-  async function fileUnreadable(file) {
-    if (!file || typeof file.slice !== "function") return false;
-    try { await file.slice(0, 1).arrayBuffer(); return false; } catch { return true; }
+  /**
+   * #4979: whether the browser can no longer read a file the person attached (changed, moved or deleted on disk since,
+   * or access lost). Bounded (review P2): a read that does not settle in UNREADABLE_PROBE_MS counts as readable, so a
+   * failed upload always ends and the chat's later sends are not held behind it.
+   */
+  function fileUnreadable(file) {
+    if (!file || typeof file.slice !== "function") return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const timer = (deps.setTimeout || setTimeout)(() => resolve(false), UNREADABLE_PROBE_MS);
+      const settle = (v) => { try { clearTimeout(timer); } catch { /* a test's timer */ } resolve(v); };
+      let read;
+      try { read = Promise.resolve(file.slice(0, 1).arrayBuffer()); } catch { settle(true); return; }
+      read.then(() => settle(false), () => settle(true));
+    });
   }
   /** Upload one file, its progress told as it goes (XHR: fetch cannot report an upload's progress). */
   async function uploadFile(target, file, onProgress) {
@@ -383,9 +395,10 @@ export function createChatStore(deps) {
         if (xhr.status >= 200 && xhr.status < 300 && body && typeof body.id === "string") resolve(body);
         else reject(new Error(body && body.error ? `${file.name}: ${body.error}` : `${file.name}: upload failed (${xhr.status})`));
       };
-      // #4979: a browser does not send a file that changed after it was attached (saved again, synced); its request
-      // fails as a dropped connection would. Reading one byte of it tells the two apart.
-      const cutOff = () => { fileUnreadable(file).then((changedFile) => reject(new Error(`${file.name}: ${t(changedFile ? "chatUpload.fileChanged" : "chat.uploadNoConnection")}`))); };
+      // #4979: a browser does not send a file it can no longer read (changed after it was attached, moved, deleted); its
+      // request fails as a dropped connection would. Reading one byte of it tells the two apart. Retry sends the same
+      // copy, so the words point to Put back and attaching the current file.
+      const cutOff = () => { fileUnreadable(file).then((changedFile) => reject(new Error(`${file.name}: ${t(changedFile ? "chatUpload.fileUnreadable" : "chat.uploadNoConnection")}`))); };
       xhr.onerror = cutOff;
       xhr.onabort = cutOff;
       xhr.send(file);
