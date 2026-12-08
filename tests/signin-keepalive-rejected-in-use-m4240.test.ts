@@ -179,7 +179,9 @@ describe("#4965 review F1: while a run admitted on an in-use sign-in refreshes, 
       const toOther = await fm.sendWhenConnected("gptnew", { type: "fleet_inbound", text: "other" });
       await new Promise(r => setTimeout(r, 30));
       expect([toOther, sent]).toEqual([true, ["gptnew:other"]]);
+      expect([...fm.keepAliveHeldAgents.keys()]).toEqual(["gpt"]);
       h.release();
+      expect(fm.keepAliveHeldAgents.size, "released: nothing left held").toBe(0);
       expect(await toHeld).toBe(true);
       expect(sent).toEqual(["gptnew:other", "gpt:hi"]);
       // A run on a sign-in nobody uses: an ordinary hold — no `rejected`, no delivery held.
