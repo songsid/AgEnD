@@ -40,7 +40,7 @@ describe("M-2921: the Fleet's probe", () => {
     const r = await w.probe();
     expect(r).toEqual({ ok: true, hubName: "Acme Hub", webOrigin: "https://hub.example.test", companyJoin: true, identity: "new", separateHosts: true,
       suggestedLabel: probeLabel(), features: ["company-join-v1", "member-leave-v1"] });
-    expect(w.discover).toHaveBeenCalledWith("https://hub.example.test", expect.any(Function), { display: true });
+    expect(w.discover).toHaveBeenCalledWith("https://hub.example.test", expect.any(Function), { display: true, clock: expect.any(Function) });
   });
   it("an older Hub (no display name): hubName null, so the page shows the host", async () => {
     const w = await world();

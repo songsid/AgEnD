@@ -1030,11 +1030,15 @@ The old Personal agents page points to that section.
   Each step of a connection attempt is one line with the attempt's `operationId`: `start` (accepted, or refused with its `code`),
   `request` (each Hub request: `host`, `port`, the `ip` it reached, `phase`, `ms`, then `status` and `contentType`, the
   Hub's `hubCode`, or a network `error` such as `ECONNREFUSED`, `ENOTFOUND`, `timeout`, `pin-mismatch` or `redirect`;
-  `clockSkewS` is how far this computer's clock is from the Hub's), `status`, `redeem`, `saved`, `held`, `expired`,
+  `clockOffsetMs` is the Hub's time minus this computer's, in milliseconds, positive when this computer is behind; over
+  2 seconds the line is a warning), `status`, `redeem`, `saved`, `held`, `expired`,
   `cancel` and `resume`. A `route` line is a Fleet API refusal (of Start, Recover, Cancel or a status read) and has no
   `operationId`. The lines hold no keys, tokens, codes, names or email addresses. On the Hub's computer,
   `grep 'Hub company join request refused' ~/.agend/daemon.log` shows the join requests the Hub refused (the same refusal
   again within a minute is counted in `repeated`), with the attempt's `operationId` when the request could be read.
+- **"This computer's clock is N seconds behind the Hub" (or ahead of it).** A Fleet connects with its clock up to 5
+  minutes off from the Hub's; past that it stops before the Hub sign-in and says how far. Correct the computer's time,
+  then start again. On Linux or WSL, `sudo hwclock -s` sets it from the hardware clock.
 - **Pages look half old after an upgrade.** A tab opened before the upgrade can mix old and new pages. Reload it once.
 - **"Only Hub administrators can see this"** on Administration: you are signed in, but not as a Hub administrator.
 

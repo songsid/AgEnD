@@ -84,7 +84,7 @@ describe("M-4266 the Fleet's join log", () => {
     for (const t of requests(f.lines)) {
       const at = t.request === "metadata" ? web : member;
       expect(t).toMatchObject({ host: "hub.example.test", port: Number(at.port), ip: "127.0.0.1", result: "ok", status: 200, contentType: "application/json", phase: "body" });
-      expect(t.ms).toEqual(expect.any(Number)); expect(Math.abs(t.clockSkewS as number)).toBeLessThanOrEqual(2);
+      expect(t.ms).toEqual(expect.any(Number)); expect(Math.abs(t.clockOffsetMs as number)).toBeLessThanOrEqual(2_000);
     }
     expect(f.lines.filter(([e]) => e === "status").map(([, s]) => s.state)).toEqual(["identity-approved"]);
 
@@ -199,13 +199,13 @@ describe("M-4266 each failing Hub request names where and why", () => {
     await client.command(binding, "redeem", { verifier: randomBytes(32).toString("base64url") }, key.privateKey, () => true).catch(() => {});
     expect(traces.at(-1)).toMatchObject({ request: "redeem", result: "refused", status: 403, contentType: "application/json", hubCode: "denied", phase: "body" });
   });
-  it("a name that does not resolve (DNS in WSL): ENOTFOUND in the dns phase; a clock that is off: its skew in seconds", async () => {
+  it("a name that does not resolve (DNS in WSL): ENOTFOUND in the dns phase; a clock that is off: its offset in ms (the Hub's time minus this computer's)", async () => {
     const r = await hub(), traces: CompanyJoinRequestTrace[] = [];
     const none: LookupFunction = (host, _o, callback) => callback(Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: "ENOTFOUND" }), "", 4);
     await new CompanyJoinClient({ ca: readFileSync(r.certs.caCert), lookup: none, trace: t => traces.push(t) }).discover(r.webOrigin, () => true, { operationId: randomUUID() }).catch(() => {});
     expect(traces[0]).toMatchObject({ request: "metadata", host: "hub.example.test", phase: "dns", result: "failed", error: "ENOTFOUND" });
     await new CompanyJoinClient({ ca: readFileSync(r.certs.caCert), lookup, now: () => Date.now() - 300_000, trace: t => traces.push(t) }).discover(r.webOrigin, () => true).catch(() => {});
-    expect(traces[1]!.clockSkewS).toBeGreaterThanOrEqual(298);
+    expect(traces[1]!.clockOffsetMs).toBeGreaterThanOrEqual(299_000);
   });
 });
 
