@@ -51,7 +51,7 @@ it("refuses with the team text when the Fleet gives no team answer, and when the
  expect(()=>assertRequestContextOperation({instance:"leader",tool:"delegate_task",args:{target_instance:"dev",task:"x"},admission:f.leader})).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
  f.teams.core!.members=["dev"];
  expect(()=>f.call("delegate_task",{target_instance:"dev",task:"x"})).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.team);
- expect(REQUEST_CONTEXT_POLICY_COPY["zh-TW"].team).toBe("沒有變更：處理 Hub 請求時，只能把任務交給同一個團隊的 Agent。");
+ expect(REQUEST_CONTEXT_POLICY_COPY["zh-TW"].team).toBe("沒有變更：處理 Hub 請求時，只有被分享的 Agent 能交派任務，而且只能交給它自己的團隊。");
 });
 
 it("reads team membership at call time: a removed teammate is refused at once, at the call and at the gate", () => {
