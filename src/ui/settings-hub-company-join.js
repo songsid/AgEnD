@@ -125,7 +125,9 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
         if (!live.current || gen !== token.current) return;
         if (!result.ok) { setError(refusalMessage(result.body?.error) || joinError(result.body?.error)); return; }
         let operation = result.body.operation ?? null; const gone = expiredAttempt.current;
-        if (gone && (!operation || operation.operationId === gone.view.operationId)) operation = operation ? { ...operation, reason: "expired" } : gone.view;
+        // A fresh terminal view of that attempt (cancelled, ended, saved) wins over the remembered expiry (#4977 r5).
+        const settled = gone && operation?.operationId === gone.view.operationId && ["cancelled", "ended", "saved"].includes(operation.state);
+        if (gone && !settled && (!operation || operation.operationId === gone.view.operationId)) operation = operation ? { ...operation, reason: "expired" } : gone.view;
         else expiredAttempt.current = null;
         setView(operation); setBound(result.body.bound === true); setError(expiredAttempt.current ? expiredAttempt.current.message : null);
       } catch { if (live.current && gen === token.current) setError(hj("unknown")); }
@@ -228,7 +230,8 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       const result = step === "resume" ? await confirmedWrite(root + "/resume", options) : await api(root + "/cancel", { method: "POST", body: JSON.stringify(options.body) });
       if (!live.current || gen !== token.current) return;
       // #4977 r3: the refusal stays after the refresh (read() clears errors on success): a late Recover keeps its expiry words.
-      if (result.ok) setView(result.body.operation);
+      // #4977 r5: an answered Cancel (or Recover) is authoritative: the remembered expiry gives way to it.
+      if (result.ok) { expiredAttempt.current = null; setView(result.body.operation); }
       else {
         const code = refusalCode(result), message = refusalMessage(code) || joinError(code);
         if (step === "resume" && code === "expired") {

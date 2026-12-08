@@ -105,6 +105,31 @@ describe("S-362: a member port this computer cannot reach", () => {
     expect(p.root.textContent).toContain(EXPIRED); expect(buttons(p)).not.toContain("Recover this connection");
     expect(p.root.textContent).not.toContain("does not have permission");
   }, 15_000);
+  // #4977 r5: expired Recover on an attempt whose outcome is open (held, Cancel offered), then a successful Cancel, then polls:
+  // the cancellation stands — the old expiry is not put back, the held row is not brought back.
+  it.each(["discovery lists nothing", "discovery lists it cancelled", "cancelled in another tab"])("expired Recover, successful Cancel, more polls (%s): the cancellation stands", async after => {
+    let stage: "held" | "expired" | "cancelled" = "held"; const EXPIRED = "This connection request expired.";
+    const row = { ...held, handoffId: null, foreign: true, outcomeKnown: false, reason: "member-unreachable-recover" };
+    const answer = (operation: unknown) => ({ ok: true, status: 200, json: async () => ({ ok: true, operation }) });
+    vi.stubGlobal("fetch", vi.fn(async (path: string, init: any = {}) => {
+      if (init.method === "POST" && path.endsWith("/resume")) { stage = "expired"; return { ok: false, status: 409, json: async () => ({ ok: false, error: "expired" }) }; }
+      if (init.method === "POST" && path.endsWith("/cancel")) { stage = "cancelled"; return answer({ ...row, foreign: false, handoffId: id, state: "cancelled", reason: "cancelled" }); }
+      if (path.startsWith("/api/settings/pending")) return { ok: true, status: 200, json: async () => [] };
+      return answer(stage === "held" ? row : stage === "expired" ? { ...row, reason: "expired" } : after === "discovery lists nothing" ? null : { ...row, state: "cancelled", reason: "cancelled" });
+
+    }));
+    const p = page({ url: `http://127.0.0.1:19290/settings/hub?joinWait=${"1".repeat(8)}-2222-4333-8444-555555555555&joinConsent=1#target=https%3A%2F%2Fhub.example.test`, storage: { agend_lang: "en" } });
+    mounted.push(p); i18n.setLang("en");
+    await p.mount(h(fleet.CompanyJoinSettings, {})); await settle(12);
+    fire([...p.root.querySelectorAll("button")].find((b: any) => b.textContent === "Recover this connection") as any, "click"); await settle(16);
+    expect(p.root.textContent).toContain(EXPIRED); expect(buttons(p)).not.toContain("Recover this connection");
+    if (after === "cancelled in another tab") stage = "cancelled";   // discovery now answers it cancelled; this tab pressed nothing
+    else { fire([...p.root.querySelectorAll("button")].find((b: any) => b.textContent === "Cancel connection") as any, "click"); await settle(16); }
+    await new Promise(r => setTimeout(r, 3300)); await settle(16);   // two more polls
+    expect(p.root.textContent).not.toContain(EXPIRED); expect(buttons(p)).not.toContain("Recover this connection");
+    expect(buttons(p)).not.toContain("Cancel connection");
+    if (after !== "discovery lists nothing") expect(p.root.textContent).toContain("Connection cancelled");
+  }, 15_000);
   it("any other held reason keeps its words and Recover (unchanged)", async () => {
     const p = await heldCard("en", { ...held, reason: "unavailable" });
     expect(p.root.textContent).not.toContain("hub.example.test:9443"); expect(buttons(p)).toContain("Recover this connection");
