@@ -24,7 +24,7 @@ const jr = (key, ...args) => t(`joinRefusal.${key}`, ...args);
  * own codes are snake_case), else the answer's own `error`.
  */
 export function refusalCode(result) {
-  const detail = result?.confirmed?.outcome?.detail, match = typeof detail === "string" && /^apply_rejected: ([a-z_-]{1,64})$/.exec(detail);
+  const detail = result?.confirmed?.outcome?.detail, match = typeof detail === "string" && /^apply_rejected: ([a-z0-9_-]{1,64})$/.exec(detail);
   return match ? match[1] : result?.body?.error;
 }
 /** The words for a code this module knows (a held view's reason, or a refused request's code), else null. */

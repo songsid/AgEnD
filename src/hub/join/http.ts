@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { HubProtocolError, parseStrictJson, validated, hash, uuid } from "../validation.js";
 import { CompanyJoinLimit, CompanyJoinOfferPending, type HubCompanyJoin } from "./service.js";
+import { HUB_TIME_HEADER } from "../clock.js";
 import { createLogLimiter } from "../log-lines.js";
 const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'" };
@@ -70,7 +71,8 @@ export function handleCompanyJoin(req: IncomingMessage, res: ServerResponse, ser
     res.writeHead(303, { ...headers, Location: "/ui/hub?joinInfo=1" }); res.end(); return true;
   }
   if (surface === "machine" ? !machine : path !== "/hub/join/open" && path !== "/hub/v1/join/metadata") return false;
-  const send = (body: unknown) => { if (!res.writableEnded) { res.writeHead(200, headers); res.end(JSON.stringify(body)); } };
+  // The Hub's own time (epoch ms, the clock its join windows use) on every answer, so a Fleet judges them in the Hub's time.
+  const send = (body: unknown) => { if (!res.writableEnded) { res.writeHead(200, { ...headers, [HUB_TIME_HEADER]: String(service.time()) }); res.end(JSON.stringify(body)); } };
   void (async () => {
     if (path === "/hub/v1/join/metadata") {
       if (req.method !== "GET") throw new HubProtocolError("invalid");

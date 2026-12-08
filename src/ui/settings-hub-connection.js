@@ -8,6 +8,7 @@ import * as legacy from "./settings-hub-membership.js";
 import { j1 } from "./hub-join-one-strings.js";
 import { joinError } from "./hub-company-join-strings.js";
 import { refusalCode, refusalMessage } from "./settings-hub-join-refusal.js";
+import { clockMessage } from "./settings-hub-join-clock.js";
 register("hubConnection", {
   en: {
     rights: "Whether you can share agents or chat depends on what your Hub administrator allows; the Hub's home page shows yours.",
@@ -121,7 +122,7 @@ export function HubConnectionSettings({ onMode } = {}) {
       const r = await confirmedWrite("/api/hub/member/company-join/" + step, { body: { hubId, binding: p.binding, address, ...(handoffId ? { handoffId } : {}) }, label: j1(step === "reconnect" ? "reconnect" : "remove"),
         onPending: id => { if (life.current.live) setPending(id); } });
       if (!life.current.live) return;
-      if (!r.ok) { setCardError(refusalMessage(refusalCode(r)) || joinError(refusalCode(r))); return; }
+      if (!r.ok) { setCardError(clockMessage(refusalCode(r)) || refusalMessage(refusalCode(r)) || joinError(refusalCode(r))); return; }
       if (step === "remove") setCardNotice(j1("removed"));
       setView(null); await read();
     } catch { if (life.current.live) setCardError(joinError("unknown")); }

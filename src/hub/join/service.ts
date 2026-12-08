@@ -59,6 +59,8 @@ export class HubCompanyJoin {
       audit: (action, codeId, use, actor) => this.audit(action, use?.requestId ?? codeId, use?.owner ?? actor ?? this.options.administrator, use?.fleetId, codeId) });
   }
   private now(): number { return this.options.now?.() ?? Date.now(); }
+  /** The clock this service's windows use (a challenge's expiresAt…), stamped on its answers for the Fleet's offset. */
+  time(): number { return this.now(); }
   private check(): void { if (!this.options.current() || readHubSessionEpoch(this.options.db) !== this.directoryEpoch) throw new HubProtocolError("unavailable"); }
   private atomic<T>(work: () => T): T { this.check(); return this.options.db.transaction(() => { this.check(); const result = work(); this.check(); return result; }).immediate(); }
   private audit(action: string, requestId: string, owner?: PersonKey, fleetId?: string, codeId?: string): void {

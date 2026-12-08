@@ -122,6 +122,11 @@ function guestSettingsCaller(req: IncomingMessage, url: URL, ctx: { webToken?: s
 /** S-362: a company-join refusal from the Hub (CompanyJoinRemoteError, matched by name so the lazily loaded join client stays
  * out of this module), as a bounded wire code; anything else is null. */
 function remoteJoinCode(error: unknown): string | null {
+  // A clock too far from the Hub's (CompanyJoinClockError): `clock-behind-<s>` / `clock-ahead-<s>`, for the clock message.
+  if (error instanceof Error && error.name === "CompanyJoinClockError") {
+    const reason = (error as { reason?: unknown }).reason;
+    return typeof reason === "string" && /^clock-(?:behind|ahead)-[0-9]{1,9}$/.test(reason) ? reason : null;
+  }
   if (!(error instanceof Error) || error.name !== "CompanyJoinRemoteError") return null;
   const code = (error as { code?: unknown }).code;
   return typeof code === "string" && /^[a-z-]{1,64}$/.test(code) ? code : null;
@@ -1469,8 +1474,8 @@ export function handleSettingsRequest(
         }
       } catch (error) {
         // S-362: the Hub's own refusal (incompatible, not-found…) keeps its word instead of becoming "unavailable".
-        const code = error instanceof CompanyBrowserHostnameConflict ? "separate-hostnames" : error instanceof CompanyIdentityChanged ? "identity-changed" : error instanceof HubProtocolError ? error.code
-          : remoteJoinCode(error) ?? "unavailable";
+        const code = error instanceof CompanyBrowserHostnameConflict ? "separate-hostnames" : error instanceof CompanyIdentityChanged ? "identity-changed"
+          : remoteJoinCode(error) ?? (error instanceof HubProtocolError ? error.code : "unavailable");
         const status = code === "denied" || code === "revoked" ? 403 : code === "invalid" ? 400 : 409;
         logJoinRoute(ctx, route, status, code);
         json(res, status, { ok: false, error: code });
