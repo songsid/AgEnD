@@ -381,7 +381,7 @@ export class HubMcpTools {
     return this.oneAtATime(`${p.appId}\u0000${operationId}`,async()=>{
       const bound=this.core.atomic(db=>db.prepare("SELECT * FROM hub_mcp_calls WHERE app_id=? AND operation_id=?").get(p.appId,operationId) as CallRow|undefined);
       if(bound&&(bound.kind!=="handoff"||bound.digest!==hash(JSON.stringify(input))||bound.room_id!==room.id))throw new HubProtocolError("conflict");
-      if(bound?.message_id)return this.handedOff(operationId,room,input.agent,bound.message_id);
+      if(bound?.message_id)return this.handedOff(ctx,operationId,room,input.agent,bound.message_id);
       if(/@all\b/iu.test(brief))return {ok:false,code:"all-refused",operationId,message:"Not handed off: AI apps can't mention all agents."};
       // Fleet agents only: a personal agent is the person's own assistant, the same kind of thing as the app handing off.
       // A frozen agent is not offered (Fable #4980); a paused one is, to say it is paused.
@@ -407,25 +407,40 @@ export class HubMcpTools {
           throw new HubProtocolError("conflict");
       });}
       catch(error){
-        const known=error instanceof HubRoomRefusal&&["add-agent-denied","agent-offline","agent-paused","agents-paced","not-delivered"].includes(error.code);
-        if(!known)throw error;
-        // Nothing was committed: the operation goes, and its post budget is given back, so the same operation can be tried again.
+        // Prism #4980: the receipt commits with the handoff, so its absence means nothing was committed (whatever refused).
+        const committed=this.core.atomic(db=>(db.prepare("SELECT message_id FROM hub_mcp_calls WHERE app_id=? AND operation_id=?").get(p.appId,operationId) as {message_id:string|null}|undefined)?.message_id);
+        if(committed)return this.handedOff(ctx,operationId,room,agent.id,committed);
+        // The operation goes, and its post budget is given back, so the same operation can be tried again.
         this.core.atomic(db=>{
           if(db.prepare("DELETE FROM hub_mcp_calls WHERE app_id=? AND operation_id=? AND message_id IS NULL").run(p.appId,operationId).changes)
             db.prepare("UPDATE hub_mcp_budgets SET used=used-1 WHERE person=? AND kind='post' AND window=? AND used>0").run(personKeyString(personKey),Math.floor(row.created_at/60_000)*60_000);
         });
-        return refusal(error.code,error.details.retryAt as number|undefined);
+        if(error instanceof HubRoomRefusal&&["add-agent-denied","agent-offline","agent-paused","agents-paced","not-delivered"].includes(error.code))
+          return refusal(error.code,error.details.retryAt as number|undefined);
+        throw error;
       }
       const settled=this.core.atomic(db=>(db.prepare("SELECT message_id FROM hub_mcp_calls WHERE app_id=? AND operation_id=?").get(p.appId,operationId) as {message_id:string}).message_id);
-      return this.handedOff(operationId,room,agent.id,settled);
+      return this.handedOff(ctx,operationId,room,agent.id,settled);
     });
   }
-  /** The committed handoff, as its room shows it now: the agent, and whether its question is still waiting or was answered. */
-  private handedOff(operationId:string,room:{id:string;name:string},agent:string,messageId:string) {
-    const row=this.core.atomic(db=>({name:(db.prepare("SELECT display_name FROM hub_exposures WHERE id=?").get(agent) as {display_name:string}|undefined)?.display_name??"",
-      delivery:(db.prepare("SELECT state FROM hub_room_deliveries WHERE parent_id=? AND exposure_id=? ORDER BY created_at LIMIT 1").get(messageId,agent) as {state:string}|undefined)?.state??"unknown"}));
-    return {ok:true,operationId,status:"handed-off",room:{id:room.id,name:room.name},agent:{id:agent,name:row.name},messageId,delivery:row.delivery,
-      next:`The brief went to ${row.name}. Its answer appears in the room (hub_room_read with wait), and people there can mention it too.`};
+  /**
+   * The committed handoff, as the room shows it now. Prism #4980: read through the person's current access (the app, the
+   * room's AI-app setting, membership), never the agent's presence, and the text says what its delivery's state means.
+   */
+  private async handedOff(ctx:HubRequestContext,operationId:string,room:{id:string;name:string},agent:string,messageId:string) {
+    const me=personKeyString(await ctx.requirePerson());
+    const row=this.core.atomic(db=>{
+      if(ctx.isCurrent?.()!==true)throw new HubProtocolError("revoked");
+      if(!db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(room.id,me))throw new HubProtocolError("not-found");
+      return {name:(db.prepare("SELECT display_name FROM hub_exposures WHERE id=?").get(agent) as {display_name:string}|undefined)?.display_name??"",
+        delivery:(db.prepare("SELECT state FROM hub_room_deliveries WHERE parent_id=? AND exposure_id=? ORDER BY created_at LIMIT 1").get(messageId,agent) as {state:string}|undefined)?.state??"closed"};
+    });
+    const n=row.name,next=row.delivery==="queued"?`The brief is waiting for ${n}. The Hub gives it to ${n} as soon as its Fleet takes it, and the answer appears in the room (hub_room_read with wait).`
+      :row.delivery==="sent"?`${n} has the brief. Its answer appears in the room (hub_room_read with wait), and people there can mention it too.`
+      :row.delivery==="answered"?`${n} answered in the room (hub_room_read).`
+      :`The brief's question to ${n} closed without an answer. The brief stays in the room, and people there can mention ${n} again.`;
+    return {ok:true,operationId,status:"handed-off",room:{id:room.id,name:room.name},agent:{id:agent,name:n},messageId,
+      delivery:["queued","sent","answered"].includes(row.delivery)?row.delivery:"closed",next};
   }
   /** M-4254: the file behind a spent link, through the app's live grant and the room's current AI-app setting. */
   async linkFile(p:HubMcpPrincipal,roomId:string,fileId:string) {

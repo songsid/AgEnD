@@ -69,8 +69,8 @@ it("adds the person's Fleet agent, posts the brief in the room mentioning it, an
   await w.allowOwnAgents();
   const out = await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId });
   expect(out).toMatchObject({ ok: true, operationId, status: "handed-off", room: { id: w.roomId, name: "Project" }, agent: { id: e.id, name: "Example Helper" },
-    delivery: expect.stringMatching(/^(queued|sent)$/), next: "The brief went to Example Helper. Its answer appears in the room (hub_room_read with wait), and people there can mention it too." });
-  const { delivery: _d, ...same } = out;
+    delivery: expect.stringMatching(/^(queued|sent)$/), next: expect.stringMatching(/^(The brief is waiting for Example Helper\.|Example Helper has the brief\.)/) });
+  const { delivery: _d, next: _n, ...same } = out;
   expect(w.agentMembers()).toEqual([{ subject: e.id }]);
   const read = await a.call("hub_room_read", { room: w.roomId });
   const post = read.data.messages.find((m: { id: string }) => m.id === out.messageId);
@@ -149,7 +149,7 @@ it("needs a caller-held operationId", async () => {
 });
 
 const budget = () => rig!.db.prepare("SELECT COALESCE(SUM(used),0) AS n FROM hub_mcp_budgets WHERE kind='post'").get();
-/** Runs `change` while the handoff is past its preflight (its room read), before its transaction. */
+/** Runs `change` while the handoff is past its preflight (its room read), before its transaction; a replay reads no room detail, so there it runs at the replay's own room lookup. */
 const afterPreflight = (change: () => void) => {
   const real = HubGroupRooms.prototype.detail;
   vi.spyOn(HubGroupRooms.prototype, "detail").mockImplementationOnce(async function (this: HubGroupRooms, ...args: Parameters<HubGroupRooms["detail"]>) { const out = await real.apply(this, args); change(); return out; });
@@ -227,4 +227,52 @@ it("a brief the room does not deliver to the agent commits nothing (Prism #4980)
   expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId: randomUUID() }))
     .toMatchObject({ ok: false, code: "not-delivered", message: "Not handed off: Example Helper can't take a question in this room right now. Try again later." });
   expect(w.posts()).toEqual([]); expect(w.agentMembers()).toEqual([]); expect(budget()).toEqual({ n: 0 });
+});
+
+it("a replay says what the delivery's state means: waiting, delivered, answered or closed (Prism #4980)", async () => {
+  const w = await world(), { e, link } = await w.agent(), a = await w.app(), operationId = randomUUID(); await w.allowOwnAgents();
+  const input = { room: w.roomId, agent: e.id, brief: BRIEF, operationId };
+  const out = await a.call("hub_room_handoff", input);
+  const state = (v: string) => rig!.db.prepare("UPDATE hub_room_deliveries SET state=? WHERE parent_id=?").run(v, out.messageId);
+  link.alive = false;   // the replay never depends on the agent being online
+  state("queued"); expect(await a.call("hub_room_handoff", input)).toMatchObject({ delivery: "queued",
+    next: "The brief is waiting for Example Helper. The Hub gives it to Example Helper as soon as its Fleet takes it, and the answer appears in the room (hub_room_read with wait)." });
+  state("sent"); expect(await a.call("hub_room_handoff", input)).toMatchObject({ delivery: "sent",
+    next: "Example Helper has the brief. Its answer appears in the room (hub_room_read with wait), and people there can mention it too." });
+  state("answered"); expect(await a.call("hub_room_handoff", input)).toMatchObject({ delivery: "answered", next: "Example Helper answered in the room (hub_room_read)." });
+  state("retired"); expect(await a.call("hub_room_handoff", input)).toMatchObject({ delivery: "closed",
+    next: "The brief's question to Example Helper closed without an answer. The brief stays in the room, and people there can mention Example Helper again." });
+});
+
+it("a replay waiting behind the same operation reads only through current access: room AI apps off, or no longer a member (Prism #4980)", async () => {
+  const w = await world(), { e } = await w.agent(), a = await w.app(); await w.allowOwnAgents();
+  const me = rig!.db.prepare("SELECT id FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(w.roomId, personKeyString(w.member)) as { id: string };
+  const race = async (change: () => void) => {
+    const input = { room: w.roomId, agent: e.id, brief: BRIEF, operationId: randomUUID() }, real = HubGroupRooms.prototype.handoff;
+    let release!: () => void; const gate = new Promise<void>(y => { release = y; });
+    const held = vi.spyOn(HubGroupRooms.prototype, "handoff").mockImplementationOnce(async function (this: HubGroupRooms, ...args: Parameters<HubGroupRooms["handoff"]>) { const out = await real.apply(this, args); await gate; return out; });
+    const first = a.raw("hub_room_handoff", input);
+    for (let i = 0; i < 100 && !held.mock.calls.length; i++) await new Promise(y => setTimeout(y, 5));
+    const replay = a.raw("hub_room_handoff", input);   // waits in the operation's queue behind the first call
+    await new Promise(y => setTimeout(y, 50)); change(); release();
+    await first; return JSON.parse(((await replay).content as { text: string }[])[0]!.text);
+  };
+  expect((await race(() => rig!.db.prepare("INSERT INTO hub_mcp_room_policy(room_id,enabled) VALUES(?,0) ON CONFLICT(room_id) DO UPDATE SET enabled=0").run(w.roomId))).ok).toBe(false);
+  rig!.db.prepare("UPDATE hub_mcp_room_policy SET enabled=1 WHERE room_id=?").run(w.roomId);
+  expect(await race(() => rig!.db.prepare("DELETE FROM hub_room_members WHERE id=?").run(me.id))).toMatchObject({ ok: false, code: "not-found" });
+});
+
+it("any refusal after the reservation with no receipt gives the operation and budget back; a committed receipt survives a later failure (Prism #4980)", async () => {
+  const w = await world(), { e } = await w.agent(), a = await w.app(); await w.allowOwnAgents();
+  afterPreflight(() => rig!.db.prepare("UPDATE hub_group_rooms SET archived=1 WHERE id=?").run(w.roomId));
+  expect((await a.raw("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId: randomUUID() })).isError).toBe(true);
+  expect(w.posts()).toEqual([]); expect(w.agentMembers()).toEqual([]);
+  expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_mcp_calls").get()).toEqual({ n: 0 }); expect(budget()).toEqual({ n: 0 });
+  rig!.db.prepare("UPDATE hub_group_rooms SET archived=0 WHERE id=?").run(w.roomId);
+  const real = HubGroupRooms.prototype.handoff, operationId = randomUUID();
+  vi.spyOn(HubGroupRooms.prototype, "handoff").mockImplementationOnce(async function (this: HubGroupRooms, ...args: Parameters<HubGroupRooms["handoff"]>) { await real.apply(this, args); throw new Error("lost after commit"); });
+  const out = await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId });
+  expect(out).toMatchObject({ ok: true, status: "handed-off" });
+  expect(rig!.db.prepare("SELECT message_id FROM hub_mcp_calls WHERE operation_id=?").get(operationId)).toEqual({ message_id: out.messageId });
+  expect(w.posts()).toHaveLength(1); expect(budget()).toEqual({ n: 1 });
 });
