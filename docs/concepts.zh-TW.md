@@ -147,10 +147,10 @@ AgEnD 電腦上的那個人。在純網頁艦隊裡，就是在這台電腦上�
 
 ## 危險指令防護
 
-Claude Code 把某個 shell 指令標記為危險（例如它不會在無人看管時執行的 `rm -rf`）時，AgEnD 會在它的提問回答 No，然後以 `[system:dangerous-command-blocked]` 通知該 Agent 一次：拒絕的是 AgEnD，不是本人，而且指令沒有執行。把同一個刪除改寫成字面路徑，也可能一樣被拒絕。可行的做法：把檔案移到垃圾桶或資源回收筒（Linux 上用 trash-cli 的 `trash-put` 或 `gio trash`，Windows 或 WSL 的 `/mnt/` 磁碟用 Windows 資源回收筒），或請本人自己執行該指令。
+Claude Code 把某個 shell 指令標記為危險（例如它不會在無人看管時執行的 `rm -rf`）時，AgEnD 會在它的確認提示回答 No，然後以 `[system:dangerous-command-blocked]` 通知 Agent 一次：拒絕的是 AgEnD，不是使用者，而且指令沒有執行。把同一個刪除改寫成寫死的路徑，也可能一樣被拒絕。可行的做法：把檔案移到垃圾桶或資源回收筒（Linux 上用 trash-cli 的 `trash-put` 或 `gio trash`，Windows 或 WSL 的 `/mnt/` 磁碟用 Windows 資源回收筒），或請使用者自己執行。
 
 - 能做什麼：拒絕主 Agent 與 subagent 的危險指令。通知只送達一次，Agent 同時收到訊息時也一樣。
-- 不能做什麼：替 Agent 執行指令，或代本人核准。
+- 不能做什麼：替 Agent 執行指令，或代使用者核准。
 - 程式碼：`src/backend/claude-code.ts`（`CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE`）、`src/daemon.ts`（`deliverPendingDialogNotice`）。
 - 相關決議與議題：#4780、#4781、#4878。
 
