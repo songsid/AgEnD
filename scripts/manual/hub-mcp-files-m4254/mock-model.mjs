@@ -7,7 +7,17 @@ const FILES = (process.env.PLAN_FILES || "md,png,pdf").split(","), TOKEN_NAME = 
 const w = o => appendFileSync(log, JSON.stringify(o) + "\n");
 const summarize = c => typeof c === "string" ? [{ type: "text", head: c.slice(0, 600) }] : (c || []).map(b => b.type === "text" || b.type === "input_text" ? { type: b.type, head: String(b.text).slice(0, 600) }
   : b.type === "image" ? { type: "image", media: b.source?.media_type, bytes: b.source?.data?.length } : b.type === "input_image" ? { type: "input_image", url: String(b.image_url).slice(0, 40), bytes: String(b.image_url).length } : { type: b.type });
+const UPLOAD = process.env.PLAN === "upload", ids = [];
+function nextUpload(results, lastText) {
+  const id = /\\?"file\\?":\{\\?"id\\?":\\?"([0-9a-f-]{36})/.exec(lastText)?.[1]; if (id && !ids.includes(id)) ids.push(id);
+  if (results === 0) return { tool: "file", name: "hub_file_upload", args: { room: ready.roomId, name: "notes.md", base64: Buffer.from("# Notes\nRIGMARK-UPLOAD-INLINE\n").toString("base64") } };
+  if (results === 1) return { tool: "file", name: "hub_file_upload_begin", args: { room: ready.roomId, name: "big.pdf", size: Number(process.env.BIG_SIZE) } };
+  if (results === 2) { const m = /curl --fail[^"\\]+/.exec(lastText); return m ? { tool: "shell", cmd: m[0].replace("<the file>", "big.pdf") } : { text: "NO-CURL-FOUND" }; }
+  if (results === 3) return { tool: "file", name: "hub_room_post", args: { room: ready.roomId, text: "Sharing the notes and the report", files: ids } };
+  return { text: "DONE" };
+}
 function next(results, lastText) {
+  if (UPLOAD) return nextUpload(results, lastText);
   if (results < FILES.length) return { tool: "file", args: { room: ready.roomId, file: ready.files[FILES[results]] } };
   if (results === FILES.length) { const m = /curl --fail[^"\\]+/.exec(lastText); return m ? { tool: "shell", cmd: `${m[0]} && sha256sum hub-file-* && ls -l` } : { text: "NO-CURL-FOUND" }; }
   return { text: "DONE" };
@@ -18,7 +28,7 @@ createServer((req, res) => {
     let j = {}; try { j = JSON.parse(body); } catch {}
     const tools = (j.tools || []).map(t => t.name || t.type);
     if (req.url.startsWith("/v1/messages") && !req.url.includes("count_tokens")) {
-      const file = tools.find(t => t?.endsWith(TOKEN_NAME));
+      const fileFor = n => tools.find(t => t?.endsWith(n)), file = fileFor(TOKEN_NAME);
       const blocks = (j.messages || []).flatMap(m => Array.isArray(m.content) ? m.content : []).filter(b => b.type === "tool_result");
       const last = blocks.at(-1); if (last) w({ api: "messages", step: blocks.length, result: summarize(last.content), isError: last.is_error || false });
       const step = file ? next(blocks.length, last ? JSON.stringify(last.content) : "") : { text: "OK" };
@@ -27,7 +37,7 @@ createServer((req, res) => {
       res.writeHead(200, { "content-type": "text/event-stream" });
       ev("message_start", { message: { id, type: "message", role: "assistant", model: j.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 0 } } });
       if (step.text) { ev("content_block_start", { index: 0, content_block: { type: "text", text: "" } }); ev("content_block_delta", { index: 0, delta: { type: "text_delta", text: step.text } }); }
-      else { const name = step.tool === "file" ? file : "Bash", input = step.tool === "file" ? step.args : { command: step.cmd, description: "Fetch the file" };
+      else { const name = step.tool === "file" ? fileFor(step.name || TOKEN_NAME) : "Bash", input = step.tool === "file" ? step.args : { command: step.cmd, description: "Fetch the file" };
         ev("content_block_start", { index: 0, content_block: { type: "tool_use", id: `toolu_${n}`, name, input: {} } }); ev("content_block_delta", { index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(input) } }); }
       ev("content_block_stop", { index: 0 }); ev("message_delta", { delta: { stop_reason: step.text ? "end_turn" : "tool_use", stop_sequence: null }, usage: { output_tokens: 5 } }); ev("message_stop", {});
       return res.end();
@@ -41,7 +51,7 @@ createServer((req, res) => {
       if (!outs.length) w({ api: "responses", tools });
       const step = file ? next(outs.length, last ? JSON.stringify(last.output) : "") : { text: "OK" };
       const id = `resp_${++n}`, item = step.text ? { type: "message", role: "assistant", id: `m_${id}`, content: [{ type: "output_text", text: step.text }] }
-        : { type: "function_call", id: `fc_${id}`, call_id: `call_${id}`, name: step.tool === "file" ? file : shell, ...(step.tool === "file" && ns ? { namespace: ns.name } : {}),
+        : { type: "function_call", id: `fc_${id}`, call_id: `call_${id}`, name: step.tool === "file" ? (ns ? (step.name || TOKEN_NAME) : tools.find(t => t?.endsWith(step.name || TOKEN_NAME))) : shell, ...(step.tool === "file" && ns ? { namespace: ns.name } : {}),
             arguments: JSON.stringify(step.tool === "file" ? step.args : shell === "exec_command" ? { cmd: step.cmd } : { command: ["bash", "-lc", step.cmd] }) };
       res.writeHead(200, { "content-type": "text/event-stream" });
       for (const [t, d] of [["response.created", { response: { id } }], ["response.output_item.done", { item }],

@@ -24,7 +24,7 @@ const share = async (name: string, body: Buffer) => {
   const up = await fetch(r.base + `/hub/v1/rooms/${roomId}/files`, { method: "POST", body: new Uint8Array(body), headers: { Origin: origin, Cookie: person.cookie, "X-AgEnD-Hub-CSRF": person.csrf, "X-File-Name": name } });
   const id = ((await up.json()) as any).file.id; await must(r.call(person, "POST", `/hub/v1/rooms/${roomId}/messages`, { text: `Shared ${name}`, files: [id], idempotencyKey: randomUUID() })); return id;
 };
-const pdf = Buffer.from("%PDF-1.4\n% RIGMARK-PDF-BYTES\n");
+const pdf = Buffer.concat([Buffer.from("%PDF-1.4\n% RIGMARK-PDF-BYTES\n"), Buffer.alloc(Number(process.env.PDF_PAD || 0), 0x41)]);
 const files = { md: await share("plan.md", Buffer.from("# Plan\nRIGMARK-TEXT-INLINE ship on Tuesday.\n")), png: await share("dot.png", PNG), pdf: await share("report.pdf", pdf) };
 const app = async (scopes: string[]) => {
   const verifier = "v".repeat(43), redirect = "http://127.0.0.1:43123/cb";
@@ -36,6 +36,11 @@ const app = async (scopes: string[]) => {
   return ((await tok.json()) as any).access_token as string;
 };
 writeFileSync(at("ready.json"), JSON.stringify({ origin, roomId, files, pdfSha: createHash("sha256").update(pdf).digest("hex"),
-  token: await app(["rooms:read", "rooms:post", "agents:ask", "files:read"]), oldToken: await app(["rooms:read", "rooms:post", "agents:ask"]) }));
-setInterval(() => writeFileSync(at("audit.json"), JSON.stringify(r.db.prepare("SELECT action,code_id FROM hub_audit WHERE action='file.read'").all())), 300);
+  token: await app(["rooms:read", "rooms:post", "agents:ask", "files:read", "files:write"]), oldToken: await app(["rooms:read", "rooms:post", "agents:ask"]) }));
+setInterval(() => {
+  writeFileSync(at("audit.json"), JSON.stringify(r.db.prepare("SELECT action,code_id FROM hub_audit WHERE action IN ('file.read','file.upload')").all()));
+  // M-4254 upload walk: what the room shows (posts with files, made through an app).
+  writeFileSync(at("room.json"), JSON.stringify(r.db.prepare(`SELECT p.id AS post, a.name, a.size, a.mime, a.state, a.sha256, m.app_name FROM hub_attachments a
+    LEFT JOIN hub_room_posts p ON p.id=a.message_id LEFT JOIN hub_mcp_room_posts m ON m.post_id=a.message_id WHERE a.direction='question' ORDER BY a.created_at`).all()));
+}, 300);
 process.on("SIGTERM", async () => { server.close(); await r.close(); process.exit(0); });
