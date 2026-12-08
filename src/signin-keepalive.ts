@@ -16,7 +16,10 @@
  *   refreshed), the answer's account is null (the server refused the refresh token: sign in again), else a transient
  *   failure. It runs in a scratch CODEX_HOME whose `auth.json` is a link to the sign-in's own file (the same layout an
  *   agent's home uses), so the refresh lands in that file and nothing else is written beside it. Codex refresh tokens
- *   are single-use: a sign-in a running agent or room uses is never refreshed here (its use keeps it alive anyway).
+ *   are single-use: a sign-in a running agent or room uses is not refreshed here (its use keeps it alive anyway) — except
+ *   (M-4240 S2, decided in fleet-manager.ts keepAliveRefreshInUse) when its usage row reads the login rejected or expired,
+ *   every user is a running agent that is idle, and codex is ≥ 0.169.0: measured to reload a login refreshed on disk at
+ *   its next 401 and never spend the refresh token used here (scripts/manual/signin-keepalive/codex-reload.mjs).
  *
  * - Antigravity (AGEND-119): `agy models` renews the access token (an hour) by itself when it is within about five minutes of expiry or past it (measured with a planted copy of a token file: 8 minutes left
  *   → untouched, 3 minutes left → renewed to 60, expired → renewed to 60), and prints "Please sign in" with exit 1 when the login can no longer be used. Whether it renewed is read back from the token
