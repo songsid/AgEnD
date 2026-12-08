@@ -1,4 +1,5 @@
 import { prepareManagedClaudeLaunch, type ManagedClaudeLaunch, type ManagedClaudeBinding, type ManagedClaudeRuntime } from "../claude-credential-launch.js";
+import { writeClaudeDangerGuard } from "./claude-danger-guard.js";
 import { claudeUsageCreditsPrompt } from "./claude-usage-credits.js";
 import { staticBackendVersion } from "../backend-version-static.js";
 import { CLAUDE_MESSAGE_MARK, CLAUDE_MINIMUM_ERROR } from "../claude-model-minimum.js";
@@ -2500,6 +2501,10 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
         command: statusLineCommand,
       },
     };
+    // M-4269: AgEnD's own Bash guard (find -delete / -exec rm, cd on a variable that may be empty). This --settings
+    // file only: the person's ~/.claude and project settings are untouched, and their own hooks still run beside it.
+    const dangerGuard = writeClaudeDangerGuard(this.instanceDir);
+    if (dangerGuard) settings.hooks = dangerGuard;
     // The Bypass Permissions warning appears on a first run (and whenever the
     // user's own settings have not recorded the acceptance) for every launch
     // with --dangerously-skip-permissions. AgEnD passes that flag deliberately,
