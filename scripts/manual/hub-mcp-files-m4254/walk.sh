@@ -1,5 +1,6 @@
 #!/bin/sh
 # From the repo root: REPO=$PWD CLI=claude|codex [PLAN=upload] [WHICH=oldToken PLAN_FILES=md] unshare -rn sh scripts/manual/hub-mcp-files-m4254/walk.sh
+# PLAN=handoff: hand the room to the person's own Fleet agent (a scripted member link that answers), then read its answer (S-360).
 # PLAN=upload: upload inline, start a link upload, send it with curl --upload-file, then post both files (S-359).
 # Offline: real CLI binaries, a fake API key and a scripted model on loopback; no account, no live Hub. Claude Code runs with
 # ENABLE_TOOL_SEARCH=false so the MCP tool sits in the request (the mock does not drive ToolSearch).
@@ -25,7 +26,7 @@ if [ "$CLI" = claude ]; then
   printf '{"mcpServers":{"hub":{"type":"http","url":"https://127.0.0.1:18443/mcp","headers":{"Authorization":"Bearer %s"}}}}' "$TOKEN" > "$T/mcp.json"
   env $TRUST ENABLE_TOOL_SEARCH=false CLAUDE_CONFIG_DIR=$CFG ANTHROPIC_API_KEY=$KEY ANTHROPIC_BASE_URL=http://127.0.0.1:$P DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     timeout 180 claude -p "Open the room files." --output-format stream-json --verbose --mcp-config "$T/mcp.json" --strict-mcp-config \
-    --allowedTools "mcp__hub__hub_file_read" "mcp__hub__hub_file_upload" "mcp__hub__hub_file_upload_begin" "mcp__hub__hub_room_post" "Bash(curl:*)" > "$T/cli.jsonl" 2> "$T/cli.err"; echo "claude exit $?"
+    --allowedTools "mcp__hub__hub_file_read" "mcp__hub__hub_file_upload" "mcp__hub__hub_file_upload_begin" "mcp__hub__hub_room_post" "mcp__hub__hub_room_handoff" "mcp__hub__hub_room_read" "Bash(curl:*)" > "$T/cli.jsonl" 2> "$T/cli.err"; echo "claude exit $?"
 else
   H=$T/home; mkdir -p "$H"
   cat > "$H/config.toml" <<C
@@ -51,6 +52,7 @@ echo "=== mock.log"; cat "$MOCK_LOG"
 echo "=== work dir"; ls -l "$W"; for f in "$W"/hub-file-*; do [ -f "$f" ] && sha256sum "$f"; done
 echo "=== expected pdf sha"; node -e 'console.log(require(process.argv[1]).pdfSha)' "$T/ready.json"
 echo "=== audit (file.read/file.upload with app)"; cat "$T/audit.json"; echo; echo "=== room files"; node -e 'for (const f of require(process.argv[1])) console.log(JSON.stringify(f))' "$T/room.json"
+if [ "${PLAN:-}" = handoff ]; then echo "=== room agents"; cat "$T/members.json"; echo; echo "=== room posts"; node -e 'for (const p of require(process.argv[1])) console.log(JSON.stringify(p))' "$T/posts.json"; fi
 echo "=== cli.err tail"; tail -5 "$T/cli.err"; echo "=== mock.err"; cat "$T/mock.err"
 kill $MP $HP 2>/dev/null; wait 2>/dev/null
 echo "OUT=$T"

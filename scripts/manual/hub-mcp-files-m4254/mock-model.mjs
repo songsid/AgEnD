@@ -17,7 +17,17 @@ function nextUpload(results, lastText) {
   if (results === 3) return { tool: "file", name: "hub_room_post", args: { room: ready.roomId, text: "Sharing the notes and the report", files: ids } };
   return { text: "DONE" };
 }
+// S-360: hand the room to the person's Fleet agent, then wait in the room for its answer.
+const HANDOFF = process.env.PLAN === "handoff", HANDOFF_OP = randomUUID();
+function nextHandoff(results, lastText) {
+  if (results === 0) return { tool: "file", name: "hub_room_handoff", args: { room: ready.roomId, agent: ready.agentId, operationId: HANDOFF_OP,
+    brief: "RIGMARK-BRIEF We're choosing the Q3 vendor. Open: the price table is missing. Please collect the three quotes and summarise them here." } };
+  const since = /messageId\\?":\\?"([0-9a-f-]{36})/.exec(lastText)?.[1];
+  if (results === 1) return since ? { tool: "file", name: "hub_room_read", args: { room: ready.roomId, since, wait: 20 } } : { text: "NO-HANDOFF" };
+  return { text: lastText.includes("RIGMARK-AGENT-ANSWER") ? "DONE-SAW-ANSWER" : "DONE-NO-ANSWER" };
+}
 function next(results, lastText) {
+  if (HANDOFF) return nextHandoff(results, lastText);
   if (UPLOAD) return nextUpload(results, lastText);
   if (results < FILES.length) return { tool: "file", args: { room: ready.roomId, file: ready.files[FILES[results]] } };
   if (results === FILES.length) { const m = /curl --fail[^"\\]+/.exec(lastText); return m ? { tool: "shell", cmd: `${m[0]} && sha256sum hub-file-* && ls -l` } : { text: "NO-CURL-FOUND" }; }
