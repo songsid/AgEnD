@@ -87,7 +87,9 @@ export function webProgressOf(marker: (UpdateMarker & { progress: UpdateProgress
   if (!marker || marker.progress.operation === "full-restart") return null;
   const p = marker.progress;
   const settled = p.stage === "failed" || p.stage === "complete";
-  if (settled && !(now - marker.startedAt >= 0 && now - marker.startedAt < SETTLED_SHOWN_MS)) return null;
+  // S-312: aged from when the update went on after its idle wait (activeSince), else from its start.
+  const since = marker.activeSince ?? marker.startedAt;
+  if (settled && !(now - since >= 0 && now - since < SETTLED_SHOWN_MS)) return null;
   return {
     stage: p.stage,
     ...(p.failedStage ? { failed_stage: p.failedStage } : {}),

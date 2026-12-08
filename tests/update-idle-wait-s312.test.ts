@@ -15,6 +15,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askFleetIdle, fleetIdleAnswer, updateIdleRequest, waitForIdleFleet, type FleetIdleAnswer } from "../src/update-idle-wait.js";
 import type { BarrierSnapshot } from "../src/update-quiescence.js";
+import { cleanupWatchVerdict } from "../src/restart-progress.js";
+import { SETTLED_SHOWN_MS, webProgressOf } from "../src/web-update.js";
 import { beginFullRestartProgress, beginUpdateProgress, endUpdateWait, holdsUpdateWait, isUpdateInProgress, isUpdateUnderway, markUpdateInProgress, markUpdateWaiting, readUpdateProgress, UPDATE_MARKER_MAX_AGE_MS } from "../src/update-marker.js";
 
 const home = mkdtempSync(join(tmpdir(), "agend-s312-home-"));
@@ -218,6 +220,23 @@ describe("S-312 F2: the update's record while it waits", () => {
       expect(beginFullRestartProgress(d, { ...target, messageId: "r1" }, T0 + 2000)).toBe(true);
       expect(holdsUpdateWait(d, WAITER)).toBe(false);
     } finally { rmSync(d, { recursive: true, force: true }); }
+  });
+
+  it("F3: after a wait, the receipt is aged from when the update went on — the cleanup watch and the web's settled view", () => {
+    const t = { adapterId: "a", chatId: "c", messageId: "m-1" };
+    const startedAt = T0, now = T0 + 20 * MIN;
+    const marker = (cleanup: "pending" | "done", activeSince?: number) => ({ startedAt, pid: 1, ...(activeSince !== undefined ? { activeSince } : {}),
+      progress: { operation: "update", stage: "complete", target: t, cleanup, ...(cleanup === "done" ? { warning: "w", cleanupCommand: "sudo x" } : {}) } }) as never;
+    const receipt = { startedAt, messageId: "m-1", operation: "update" } as const;
+    expect(cleanupWatchVerdict(marker("pending", now - 2 * MIN), receipt, now)).toEqual({ action: "wait" });
+    expect(cleanupWatchVerdict(marker("done", now - 2 * MIN), receipt, now)).toEqual({ action: "append", warning: "w", cleanupCommand: "sudo x" });
+    expect(cleanupWatchVerdict(marker("pending", now - 16 * MIN), receipt, now)).toEqual({ action: "release" });
+    expect(cleanupWatchVerdict(marker("pending"), receipt, now)).toEqual({ action: "release" });   // no wait: today's rule
+    // The web keeps a settled update for a day from when it went on, so a long wait doesn't hide it at once.
+    const settled = (activeSince?: number) => ({ startedAt, pid: 1, ...(activeSince !== undefined ? { activeSince } : {}), progress: { operation: "update", stage: "failed", target: t } }) as never;
+    const late = T0 + SETTLED_SHOWN_MS + MIN;
+    expect(webProgressOf(settled(late - 5 * MIN), late)).toMatchObject({ stage: "failed", started_at: startedAt });
+    expect(webProgressOf(settled(), late)).toBeNull();
   });
 
   it("the wait marks the record once, at the first busy answer; a replaced record stops the wait", async () => {
