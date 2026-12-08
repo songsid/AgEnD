@@ -263,7 +263,7 @@ function isTransientFailure(p: ProviderUsage): boolean {
  */
 const EXPIRED_ERROR_KEYS = new Set<string>([
   "usage.error.token_rejected", "usage.error.claude_token_expired", "usage.error.codex_token_expired",
-  "usage.error.grok_expired", "usage.error.agy_no_refresh", "usage.error.agy_token_expired",
+  "usage.error.codex_profile_token_expired", "usage.error.codex_profile_token_rejected", "usage.error.grok_expired", "usage.error.agy_no_refresh", "usage.error.agy_token_expired",
   "usage.error.agy_login_expired", "usage.error.grok_auth_readonly", "usage.error.grok_no_refresh",
 ]);
 function isExpiredFailure(p: ProviderUsage): boolean {

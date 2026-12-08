@@ -1256,9 +1256,14 @@ export async function fetchCodexUsage(storeHome?: string): Promise<Omit<Provider
     return { status: "no-credentials", hint: "auth.json has no OAuth login (API-key-only auth cannot read usage).", hintI18n: i18n("usage.hint.codex_no_oauth"), metrics: [] };
   }
 
+  // M-4240: a named account's login lives in its own folder, which a bare `codex` (the default ~/.codex) never touches.
+  // Its fix is an agent on it (its next request refreshes the login, through the link into that folder), or Reconnect.
+  const profile = storeHome !== undefined;
   const exp = jwtExpiryMs(accessToken);
   if (exp && exp < Date.now()) {
-    return { status: "error", error: "Access token expired. Run `codex` once to refresh it.", errorI18n: i18n("usage.error.codex_token_expired"), metrics: [] };
+    return profile
+      ? { status: "error", error: "Access token expired. If an agent uses this account, send it a message to refresh the login; otherwise press Reconnect in Settings → Accounts.", errorI18n: i18n("usage.error.codex_profile_token_expired"), metrics: [] }
+      : { status: "error", error: "Access token expired. Run `codex` once to refresh it.", errorI18n: i18n("usage.error.codex_token_expired"), metrics: [] };
   }
 
   const headers: Record<string, string> = {
@@ -1275,7 +1280,9 @@ export async function fetchCodexUsage(storeHome?: string): Promise<Omit<Provider
     return { status: "error", error: "Could not reach chatgpt.com.", errorI18n: i18n("usage.error.unreachable", "chatgpt.com"), metrics: [] };
   }
   if (res.status === 401 || res.status === 403) {
-    return { status: "error", error: "Token rejected. Run `codex` once to refresh the login.", errorI18n: i18n("usage.error.token_rejected", "codex"), metrics: [] };
+    return profile
+      ? { status: "error", error: "Token rejected. If an agent uses this account, send it a message to refresh the login; otherwise press Reconnect in Settings → Accounts.", errorI18n: i18n("usage.error.codex_profile_token_rejected"), metrics: [] }
+      : { status: "error", error: "Token rejected. Run `codex` once to refresh the login.", errorI18n: i18n("usage.error.token_rejected", "codex"), metrics: [] };
   }
   if (!res.ok) return { status: "error", error: `Usage request failed (HTTP ${res.status}).`, errorI18n: i18n("usage.error.http", res.status), metrics: [] };
 
