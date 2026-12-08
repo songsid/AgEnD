@@ -70,7 +70,8 @@ export function withCarriedHookTrust(content: string, sources: HookSource[]):
       if (!isTable(value)) continue;
       const hash = typeof value.trusted_hash === "string" ? value.trusted_hash : undefined;
       const enabled = value.enabled === false ? false as const : undefined;
-      if (hash === undefined && enabled === undefined) continue;
+      // A record with neither (no hash, enabled by default) still counts in the comparison below: it is that spelling's
+      // decision. It is only left out when written.
       const entry = candidates.get(newKey) ?? { id, recs: [] };
       entry.recs.push({ key: newKey, ...(hash !== undefined ? { hash } : {}), ...(enabled !== undefined ? { enabled } : {}) });
       candidates.set(newKey, entry);
@@ -82,6 +83,7 @@ export function withCarriedHookTrust(content: string, sources: HookSource[]):
         skipped.push(`${id} has records that disagree under two spellings of the path`);
         continue;
       }
+      if (first!.hash === undefined && first!.enabled === undefined) continue; // nothing to write
       records.push(first!);
     }
     if (!records.length) return { content, carried: [], skipped };

@@ -100,10 +100,16 @@ describe("withCarriedHookTrust", () => {
       ["a different hash, resolved first", rec(two[1]!, 'trusted_hash = "sha256:new"') + rec(two[0]!, 'trusted_hash = "sha256:old"')],
       ["disabled under one, given first", rec(two[0]!, 'trusted_hash = "sha256:abc"\nenabled = false') + rec(two[1]!, 'trusted_hash = "sha256:abc"')],
       ["disabled under one, resolved first", rec(two[1]!, 'trusted_hash = "sha256:abc"') + rec(two[0]!, 'trusted_hash = "sha256:abc"\nenabled = false')],
+      ["a hash under one, a record without one under the other, given first", rec(two[0]!, 'trusted_hash = "sha256:abc"') + rec(two[1]!, "enabled = true")],
+      ["a hash under one, a record without one under the other, resolved first", rec(two[1]!, "enabled = true") + rec(two[0]!, 'trusted_hash = "sha256:abc"')],
     ])("carries nothing when they disagree: %s", (_name, content) => {
       const r = withCarriedHookTrust(content, [jsonSource(HJ, two)]);
       expect(r.content).toBe(content);
       expect(r.skipped).toEqual(["post_tool_use:0:0 has records that disagree under two spellings of the path"]);
+    });
+    it("writes nothing when the only records hold no decision (no hash, enabled by default)", () => {
+      const content = rec(two[0]!, "enabled = true") + rec(two[1]!, "enabled = true");
+      expect(withCarriedHookTrust(content, [jsonSource(HJ, two)])).toEqual({ content, carried: [], skipped: [] });
     });
     it("carries one record when they agree", () => {
       const content = rec(two[0]!, 'trusted_hash = "sha256:abc"\nenabled = false') + rec(two[1]!, 'trusted_hash = "sha256:abc"\nenabled = false');
