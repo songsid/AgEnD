@@ -192,8 +192,9 @@ describe("bringing a server in (C25)", () => {
     const text = JSON.stringify(preview);
     expect(text).not.toContain(SECRET);
     expect(preview).toMatchObject({ command: "npx", names_path: true, positions: [
-      { key: "arg:1", where: "arg", value: "wiki-mcp@1.2.3" }, { key: "arg:2", where: "arg", value: "./docs" },
+      { key: "arg:1", where: "arg", value: "wiki-mcp@1.2.3" }, { key: "arg:2", where: "arg" },
       { key: "env:WIKI_TOKEN", where: "env", key_like: true }, { key: "env:LOG_LEVEL", where: "env", value: "info" }] });
+    expect((preview as any).positions[1]).not.toHaveProperty("value");
     expect((preview as any).positions[2]).not.toHaveProperty("value");
     expect(r.settings.reveal("owner", preview.import_id, "arg:1")).toEqual({ value: "wiki-mcp@1.2.3" });
     expect(() => r.settings.reveal("intruder", preview.import_id, "env:WIKI_TOKEN")).toThrow(expect.objectContaining({ code: "import_expired" }));
