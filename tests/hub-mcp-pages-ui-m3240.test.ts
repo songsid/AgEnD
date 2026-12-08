@@ -21,8 +21,8 @@ async function mount(name="AppConsentPage",language="en",overrides:any={},props:
 it.each(["en","zh-TW"])("draws four selected consent scopes and the disabled later permission (%s)",async language=>{
  const{p}=await mount("AppConsentPage",language);const fields=[...p.root.querySelectorAll('input[type="checkbox"]')];expect(fields).toHaveLength(5);expect(fields.slice(0,4).every((x:any)=>x.checked&&!x.disabled)).toBe(true);expect(fields[4].checked).toBe(false);expect(fields[4].disabled).toBe(true);
  // M-4254: opening files is its own tick, and the consent says plainly where opened files go.
- expect(p.root.querySelector('[data-app-scope="files:read"]')!.parentElement!.textContent).toBe(language==="en"?"Open files in the rooms you can read":"開啟你能讀的房間裡的檔案");
- expect(p.root.textContent).toContain(language==="en"?"Files it opens are sent to your AI app and its provider.":"它開啟的檔案會傳給你的 AI App 與它的服務商。");
+ expect(p.root.querySelector('[data-app-scope="files:read"]')!.parentElement!.textContent).toBe(language==="en"?"Open files in those rooms":"開啟這些房間裡的檔案");
+ expect(p.root.textContent).toContain(language==="en"?"Files it opens go to your AI app and its provider too.":"它開啟的檔案也會交給你的 AI App 與它的服務商。");
  expect(p.root.textContent).toContain("Casey");expect(p.root.textContent).toContain(language==="en"?"provider":"服務商");expect(button(p,language==="en"?"Allow":"允許")).toBeTruthy();
 });
 it("sends only the chosen scopes and follows a validated callback, without a caller identity",async()=>{
