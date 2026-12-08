@@ -5939,3 +5939,14 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
 
 /* Keep Traditional Chinese clauses together in the same card on Needs you. */
 :lang(zh) .request-context-need p { word-break: keep-all; overflow-wrap: anywhere; }
+
+/* M-4243: a connector's setup steps (Settings → AgEnD connectors): one numbered row, the finished ones ticked, the next one marked. */
+.agend-connector-steps { display: flex; flex-direction: column; gap: var(--s-1); margin: var(--s-2) 0; }
+.agend-connector-steps ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-3); counter-reset: connector-step; }
+.agend-connector-steps li { display: inline-flex; align-items: center; gap: var(--s-1); counter-increment: connector-step; color: var(--text-2); font-size: var(--fs-sm); }
+.agend-connector-steps li::before { content: counter(connector-step); flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+  font-size: var(--fs-xs); font-weight: 600; border: 1px solid var(--border); }
+.agend-connector-steps li.done::before { content: "✓"; color: var(--ok); }
+.agend-connector-steps li.next { color: var(--text); font-weight: 600; }
+.agend-connector-steps li.next::before { background: var(--text); color: var(--bg); border-color: var(--text); }
+.agend-connector-steps .agend-connector-next { margin: 0; }

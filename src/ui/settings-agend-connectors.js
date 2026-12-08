@@ -30,6 +30,11 @@ register("agendConnectors", {
     runs: "Runs: {0}", address: "Address: {0}",
     test: "Test and read its tools", testing: "Testing…", found: "Tools found: {0}.",
     notTested: "Not tested yet. Test it to read its tools. Agents can use it after that.",
+    stepsTitle: "Setup steps", step1: "Add or bring in", step2: "Test and read its tools", step3: "Choose agents", step4: "Restart those agents",
+    stepDone: "Done", stepNext: "Next step",
+    nextTest: "Next: test it to read its tools.", nextReview: "Next: review its tool changes.", nextAgents: "Next: choose the agents that use it.",
+    nextRestart: "Next: restart {0} to load it.", setUp: "Set up. Used by {0}. After a change, restart them to load it.",
+    restartRemoved: "Also restart {0} to remove it.",
     echoed: "This server sent one of its keys back. AgEnD removed it from what was recorded.",
     changed: "Its tools changed", review: "Review", accept: "Accept the new tools",
     added: "Added: {0}", removedTools: "Removed: {0}", altered: "Changed: {0}",
@@ -75,6 +80,11 @@ register("agendConnectors", {
     runs: "執行：{0}", address: "網址：{0}",
     test: "測試並讀取工具", testing: "測試中…", found: "找到的工具：{0} 個。",
     notTested: "尚未測試。測試後會讀取它的工具，之後 Agent 才能使用。",
+    stepsTitle: "設定步驟", step1: "新增或匯入", step2: "測試並讀取工具", step3: "選擇 Agent", step4: "重新啟動這些 Agent",
+    stepDone: "已完成", stepNext: "下一步",
+    nextTest: "下一步：測試它，讀取它的工具。", nextReview: "下一步：檢視它的工具變更。", nextAgents: "下一步：選擇要使用它的 Agent。",
+    nextRestart: "下一步：重新啟動 {0} 來載入這個連接器。", setUp: "已設定完成。使用的 Agent：{0}。變更後要重新啟動它們才會生效。",
+    restartRemoved: "也要重新啟動 {0}，才會移除這個連接器。",
     echoed: "這個伺服器回傳了它的一個金鑰。AgEnD 已從記錄中移除。",
     changed: "工具有變動", review: "檢視", accept: "接受新的工具",
     added: "新增：{0}", removedTools: "移除：{0}", altered: "變更：{0}",
@@ -140,6 +150,9 @@ async function stageSecrets(entries) {
   return out;
 }
 
+/** What a server connects to (all but its name), to tell a change that needs a new test. */
+const connectionOf = (x) => JSON.stringify([x.type, x.command || "", x.args || [], x.env || {}, x.url || "", x.headers || {}, x.secret_env || [], x.secret_headers || []]);
+
 function ServerForm({ server, onDone, onCancel }) {
   const editing = !!server;
   const [id, setId] = useState(server ? server.id : "");
@@ -168,7 +181,8 @@ function ServerForm({ server, onDone, onCancel }) {
       const secrets = await stageSecrets(typed);
       const r = await confirmedWrite(`/api/settings/connectors/servers/${encodeURIComponent(id.trim())}`, { method: "PUT", label: ct(editing ? "edit" : "add"),
         body: { server: def, secrets } });
-      if (r.ok) onDone(); else setNote({ error: true, ...errorOf(r) });
+      // M-4243 (Prism on #4959): what it connects to (or a key) changed: its recorded tools are from before; test it again.
+      if (r.ok) onDone({ connection: !server || connectionOf(def) !== connectionOf(server) || typed.length > 0 }); else setNote({ error: true, ...errorOf(r) });
     } catch (r) { setNote({ error: true, ...errorOf(r) }); } finally { setBusy(false); }
   };
   const loopback = type === "http" && keys.length > 0 && /^http:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?:[:/]|$)/i.test(url.trim());
@@ -211,10 +225,12 @@ function AgentsChooser({ server, agents, onDone }) {
   const [busy, setBusy] = useState(false), [note, setNote] = useState(null);
   const save = async () => {
     setBusy(true); setNote(null);
+    const picked = mode === "all" ? agents.map((a) => a.name) : [...chosen];
     try {
       const r = await confirmedWrite(`/api/settings/connectors/servers/${encodeURIComponent(server.id)}/agents`, { method: "PUT", label: ct("saveAgents"), resendable: true,
-        body: { agents: mode === "all" ? agents.map((a) => a.name) : [...chosen], fleet_default: fleetDefault } });
-      if (r.ok) onDone(); else setNote({ error: true, ...errorOf(r) });
+        body: { agents: picked, fleet_default: fleetDefault } });
+      // Prism on #4959: busy until the Fleet is read again, so a second save never overlaps the first one's read.
+      if (r.ok) await onDone(picked); else setNote({ error: true, ...errorOf(r) });
     } catch { setNote({ error: true, text: ct("err_failed") }); } finally { setBusy(false); }
   };
   return html`<div class="field agend-connector-agents"><span class="label">${ct("agents")}</span>
@@ -227,15 +243,50 @@ function AgentsChooser({ server, agents, onDone }) {
     <button type="button" class="btn btn-sm" disabled=${busy} onClick=${save}>${ct("saveAgents")}</button></div>`;
 }
 
+/**
+ * M-4243: where a connector stands in its four setup steps (1 add or bring in, 2 test and read its tools, 3 choose agents,
+ * 4 restart those agents) and the step to do next (1-based; 0 when nothing is due). The Fleet doesn't know when an agent
+ * last loaded a change, so restarting is due only for the agents a change made on this card in this visit touched
+ * (`affected`), and is never marked done: with nothing due, the line says to restart after a change. Prism on #4959: a
+ * change to what it connects to needs a new test (`needsTest`); an agent taken off it is named too (`removed`): its
+ * restart is what stops it using the connector.
+ */
+export function connectorSteps(server, { affected = [], reviewing = false, needsTest = false } = {}) {
+  // A test that found other tools is reviewed next, also right after a change to what it connects to; the saved
+  // tools_changed may describe the earlier connection, so after such a change only a fresh test's counts (Prism on #4959).
+  const using = server.agents || [], review = !!server.tools && ((server.tools_changed === true && !needsTest) || reviewing), tested = !!server.tools && !needsTest, chosen = using.length > 0;
+  const load = affected.filter((n) => using.includes(n)), removed = affected.filter((n) => !using.includes(n));
+  const next = review || !tested ? 2 : !chosen ? 3 : load.length ? 4 : 0;
+  const line = review ? "nextReview" : !tested ? "nextTest" : !chosen ? "nextAgents" : load.length ? "nextRestart" : "setUp";
+  return { done: [true, tested && !review, tested && !review && chosen, false], next, line, load, removed };
+}
+
+function ConnectorSteps({ server, agents, affected, reviewing, needsTest }) {
+  const { done, next, line, load, removed } = connectorSteps(server, { affected, reviewing, needsTest });
+  const names = (list) => list.map((n) => agents.find((a) => a.name === n)?.display_name || n).join(", ");
+  return html`<div class="agend-connector-steps"><span class="label">${ct("stepsTitle")}</span>
+    <ol>${[1, 2, 3, 4].map((n) => html`<li key=${n} class=${done[n - 1] ? "done" : n === next ? "next" : ""} aria-current=${n === next ? "step" : null}>
+      ${done[n - 1] ? html`<span class="sr-only">${ct("stepDone")} </span>` : n === next ? html`<span class="sr-only">${ct("stepNext")} </span>` : null}${ct(`step${n}`)}</li>`)}</ol>
+    <p class="note agend-connector-next">${ct(line, names(line === "nextRestart" ? load : server.agents || []))}</p>
+    ${removed.length ? html`<p class="note agend-connector-removed">${ct("restartRemoved", names(removed))}</p>` : null}</div>`;
+}
+
 function ServerCard({ server, agents, reload }) {
   const [editing, setEditing] = useState(false);
   const [test, setTest] = useState(null), [busy, setBusy] = useState(false), [note, setNote] = useState(null);
+  // M-4243: the agents a change made on this card in this visit touched (its agents, settings or keys, its tools recorded
+  // or accepted: those using it then, and any taken off it), and whether what it connects to changed since its last test.
+  const [affected, setAffected] = useState([]), [needsTest, setNeedsTest] = useState(false);
+  // Prism on #4959: the agents just saved, until the Fleet's answer is read again (the card never names them from before).
+  const [savedAgents, setSavedAgents] = useState(null);
+  const touched = (names) => setAffected((a) => [...new Set([...a, ...names])]);
   const runTest = async () => {
     setBusy(true); setNote(null);
     try {
       const r = await api(`/api/settings/connectors/servers/${encodeURIComponent(server.id)}/test`, { method: "POST", body: "{}" });
       setTest(r.ok ? r.body : { failed: true, timeout: r.body && r.body.error === "test_timeout", ...(r.body && r.body.error === "tools_not_listable" ? { note: errorOf(r) } : {}) });
-      if (r.ok && r.body.recorded) reload();
+      if (r.ok && !r.body.changed) setNeedsTest(false);
+      if (r.ok && r.body.recorded) { touched(server.agents); reload(); }
     } catch { setTest({ failed: true }); } finally { setBusy(false); }
   };
   const accept = async () => {
@@ -243,7 +294,7 @@ function ServerCard({ server, agents, reload }) {
     try {
       const r = await confirmedWrite(`/api/settings/connectors/servers/${encodeURIComponent(server.id)}/review`, { method: "POST", label: ct("accept"), resendable: true,
         body: { hash: test.changed.hash } });
-      if (r.ok) { setTest(null); reload(); } else setNote({ error: true, ...errorOf(r) });
+      if (r.ok) { setTest(null); setNeedsTest(false); touched(server.agents); reload(); } else setNote({ error: true, ...errorOf(r) });
     } catch { setNote({ error: true, text: ct("err_failed") }); } finally { setBusy(false); }
   };
   const remove = async () => {
@@ -254,10 +305,11 @@ function ServerCard({ server, agents, reload }) {
       if (r.ok) reload(); else setNote({ error: true, ...errorOf(r) });
     } catch { setNote({ error: true, text: ct("err_failed") }); } finally { setBusy(false); }
   };
-  if (editing) return html`<${ServerForm} server=${server} onDone=${() => { setEditing(false); reload(); }} onCancel=${() => setEditing(false)} />`;
+  if (editing) return html`<${ServerForm} server=${server} onDone=${({ connection }) => { setEditing(false); if (connection) { setNeedsTest(true); setTest(null); } touched(server.agents); reload(); }} onCancel=${() => setEditing(false)} />`;
   const changed = test && test.changed;
   return html`<section class="card agend-connector" data-connector=${server.id}>
     <header class="agend-connector-head"><h3>${server.display_name || server.id}</h3><code>${server.id}</code></header>
+    <${ConnectorSteps} server=${savedAgents ? { ...server, agents: savedAgents } : server} agents=${agents} affected=${affected} needsTest=${needsTest} reviewing=${!!(test && test.changed)} />
     <p class="agend-connector-what">${server.type === "stdio" ? ct("runs", [server.command, ...(server.args || [])].join(" ")) : ct("address", server.url)}</p>
     ${server.type === "stdio" ? html`<p class="note agend-connector-pin">${ct("pinHint")}</p>` : null}
     ${server.secrets.length ? html`<ul class="agend-connector-secrets">${server.secrets.map((s) => html`<li key=${s.name}><code>${s.name}</code> ${s.saved ? ct("saved") : ct("notSaved")}</li>`)}</ul>` : null}
@@ -273,7 +325,7 @@ function ServerCard({ server, agents, reload }) {
       ${changed.removed.length ? html`<p>${ct("removedTools", changed.removed.join(", "))}</p>` : null}
       ${changed.altered.length ? html`<p>${ct("altered", changed.altered.join(", "))}</p>` : null}
       <button type="button" class="btn btn-sm" disabled=${busy} onClick=${accept}>${ct("accept")}</button></div>` : null}
-    <${AgentsChooser} key=${`${server.agents.join(",")}:${server.fleet_default}`} server=${server} agents=${agents} onDone=${reload} />
+    <${AgentsChooser} key=${`${server.agents.join(",")}:${server.fleet_default}`} server=${server} agents=${agents} onDone=${(picked) => { setSavedAgents(picked); touched([...server.agents, ...picked]); return Promise.resolve(reload()).finally(() => setSavedAgents(null)); }} />
     <${Feedback} note=${note} />
     <div class="row"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${runTest}>${busy ? ct("testing") : ct("test")}</button>
       <button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => setEditing(true)}>${ct("edit")}</button>
@@ -341,11 +393,19 @@ export function AgendConnectorsSection() {
 function LocalConnectorsSection() {
   const [data, setData] = useState(null), [failed, setFailed] = useState(false);
   const [mode, setMode] = useState(""), [notice, setNotice] = useState("");
-  const live = useRef(true);
-  const reload = () => api("/api/settings/connectors").then((r) => {
-    if (!live.current) return;
-    if (r.ok && r.body) { setData(r.body); setFailed(false); } else setFailed(true);
-  }, () => { if (live.current) setFailed(true); });
+  const live = useRef(true), asked = useRef(0), newest = useRef(null);
+  // Prism on #4959: only the newest read is shown (an older answer arriving later never undoes a newer one), and an
+  // older read settles with the newest, so a card waiting on its read sees the Fleet's state from after its change.
+  const reload = () => {
+    const n = ++asked.current;
+    const read = api("/api/settings/connectors").then((r) => {
+      if (n !== asked.current) return newest.current;
+      if (!live.current) return;
+      if (r.ok && r.body) { setData(r.body); setFailed(false); } else setFailed(true);
+    }, () => { if (n !== asked.current) return newest.current; if (live.current) setFailed(true); });
+    newest.current = read;
+    return read;
+  };
   useEffect(() => { live.current = true; reload(); return () => { live.current = false; }; }, []);
   return html`<div class="agend-connectors">
     <section class="card agend-connectors-intro"><p>${ct("hint")}</p><p class="note">${ct("restart")}</p>
