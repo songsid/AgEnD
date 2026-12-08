@@ -73,10 +73,10 @@ export type InstallableCli = NpmInstallableCli | DownloadInstallableCli;
 export interface ExpectedSigner { cn: string; o: string }
 export const INSTALLABLE_CLIS = Object.freeze({
   "claude-code": {
-    id: "claude-code", kind: "npm", spec: "@anthropic-ai/claude-code", version: "2.1.337",
+    id: "claude-code", kind: "npm", spec: "@anthropic-ai/claude-code", version: "2.1.339",
     integrity: {
-      "node_modules/@anthropic-ai/claude-code": "sha512-JuH7xI6IzMtpOGblBFQMN9kAWw9WHT5HV8qkg2ITNAjV/57NdLyGASQAfm01lNDl5tnRcP1DHnB+m+sVmQ4GCw==",
-      "node_modules/@anthropic-ai/claude-code-win32-x64": "sha512-UL6I9L06tdtIB0hULFTJjqzE0JMtvi03sNb0KVKTiqO/UrRKVsDlUEjSDZQ1Y5k9459i74V2GpXo9VtMZEAoaw==",
+      "node_modules/@anthropic-ai/claude-code": "sha512-lYAmjpsU3vAARnLJgFWvgambtzdeq67NW/d9n4qSPqDXytaaAN3DVhwa81gNUSKJr//rTyZCBrDjWeS5l7nLdQ==",
+      "node_modules/@anthropic-ai/claude-code-win32-x64": "sha512-BZ5RtOlV+DaKKbobTRzjmwg8UF6yjbiNXaPovkB7TvH3YsQoQiU/hjiLlwFWlPCc1mQiHxzcgiS/DUWo8FMYHQ==",
     },
     native: { path: "node_modules/@anthropic-ai/claude-code-win32-x64/claude.exe", signer: { cn: "Anthropic, PBC", o: "Anthropic, PBC" } },
   },
