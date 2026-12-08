@@ -309,6 +309,23 @@ not answer, unconfirmed deliveries.
   `src/daemon.ts:1564`, `:2071`, `:9888`.
 - Refs: —
 
+## dangerous-command guard
+
+When Claude Code flags a shell command as dangerous (for example an `rm -rf` it will
+not run unattended), AgEnD answers its prompt with No and then tells the agent once,
+with `[system:dangerous-command-blocked]`, that AgEnD denied it, not the person, and
+that it did not run. Rewriting the same delete with a literal path can be denied as
+well. Forms that work: move the files to the trash or recycle bin (on Linux `trash-put`
+from trash-cli or `gio trash`; on Windows or a WSL `/mnt/` drive, the Windows Recycle
+Bin), or ask the person to run the command themselves.
+
+- Can: decline the main agent's and a subagent's dangerous command; deliver the notice
+  once, also when a message reaches the agent at the same moment.
+- Can't: run the command for the agent, or approve it on the person's behalf.
+- Code: `src/backend/claude-code.ts` (`CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE`);
+  `src/daemon.ts` (`deliverPendingDialogNotice`).
+- Refs: #4780, #4781, #4878.
+
 ## request-based contact approvals (Settings → Access & security)
 
 The card **Request-based contact approvals** (依請求核准聯絡): one approval covers a request's onward contacts. In a
