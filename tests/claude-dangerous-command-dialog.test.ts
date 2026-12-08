@@ -244,12 +244,67 @@ describe("runtime dangerous-command self-heal", () => {
       await vi.advanceTimersByTimeAsync(15_000);
       expect(pastes).toBe(0);
       expect(logger.warn).not.toHaveBeenCalledWith(expect.objectContaining({ reason: "composer-not-empty" }), expect.any(String));
+      // M-4270: the wait is said once, not every scan.
+      expect(logger.info.mock.calls.filter(([, msg]) => msg === "Safety dialog notice waiting for an empty input box")).toHaveLength(1);
       state.pane = READY;
       await vi.advanceTimersByTimeAsync(10_000);
       expect(pastes).toBe(1);
+      expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ ageMs: expect.any(Number), submitted: true }), "Safety dialog notice delivered after a wait");
       expect(keys).toEqual(["Down", "Enter", "Enter"]);
       await vi.advanceTimersByTimeAsync(15_000);
       expect(pastes).toBe(1);
+    } finally { daemon.freezeRuntimeMonitors(); }
+  });
+
+  // M-4270 (Fable on #4986): a pane that stays busy fails every 5 s scan the same way: one warn per reason per notice.
+  it("warns once per reason while a busy pane holds the notice, then delivers it", async () => {
+    vi.useFakeTimers();
+    const { daemon, keys, state, tmux, logger, submitSystemPaste } = repaintAfterDenial();
+    daemon.submitSystemPaste = submitSystemPaste;
+    daemon.confirmSubmitted = vi.fn(async () => "submitted");
+    let pastes = 0;
+    tmux.pasteBuffer = vi.fn(async (text = "") => { pastes++; state.pane = READY.replace("❯", `❯ ${text.replaceAll("\n", "\n  ")}`); return true; });
+    const followUps = () => logger.warn.mock.calls.filter(([, msg]) => msg === "Safety dialog notice follow-up failed");
+    try {
+      await vi.advanceTimersByTimeAsync(5_500);
+      let busy = true;
+      tmux.capturePane.mockImplementation(async () => {
+        if (busy) daemon.instanceStateLastOutputAt = Date.now() + 1_000;
+        return state.pane;
+      });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(pastes).toBe(0);
+      expect(followUps()).toHaveLength(1);
+      expect(followUps()[0][0]).toEqual(expect.objectContaining({ reason: "capture-watermark", ageMs: expect.any(Number) }));
+      busy = false;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(pastes).toBe(1);
+      expect(keys).toEqual(["Down", "Enter", "Enter"]);
+      expect(followUps()).toHaveLength(1);
+      expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ submitted: true }), "Safety dialog notice delivered after a wait");
+    } finally { daemon.freezeRuntimeMonitors(); }
+  });
+
+  // #4995 review: a possibly-sent paste after an earlier paste-failed of the same reason still gets its own warn.
+  it("warns about a possibly-sent paste even after the same reason was logged", async () => {
+    vi.useFakeTimers();
+    const { daemon, logger, tmux, submitSystemPaste } = repaintAfterDenial();
+    let pasteCount = 0;
+    Object.assign(tmux, { lastInputWasNotSent: () => pasteCount === 1 });
+    tmux.pasteBuffer = vi.fn(async (_text = "", opts?: { guard?: () => boolean }) => {
+      if (opts?.guard && !opts.guard()) return false;
+      pasteCount++;
+      return false;
+    });
+    daemon.submitSystemPaste = submitSystemPaste;
+    const followUps = () => logger.warn.mock.calls.filter(([, msg]) => msg === "Safety dialog notice follow-up failed").map(([f]) => f);
+    try {
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(pasteCount).toBe(2);
+      expect(followUps()).toEqual([
+        expect.objectContaining({ reason: "paste-failed", mayHavePasted: false }),
+        expect.objectContaining({ reason: "paste-failed", mayHavePasted: true }),
+      ]);
     } finally { daemon.freezeRuntimeMonitors(); }
   });
 
