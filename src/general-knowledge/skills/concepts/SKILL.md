@@ -326,8 +326,8 @@ from trash-cli or `gio trash`; on Windows or a WSL `/mnt/` drive, the Windows Re
 Bin), or ask the person to run the command themselves.
 
 AgEnD also scans the command text a Claude Code or Codex agent hands to its shell tool
-before it runs, because Claude Code's own check covers `rm` only and a Codex agent that
-runs without approvals has none. The scan denies `find` with a
+before it runs, because Claude Code's own check covers `rm` only and Codex's own check
+covers forced `rm` only. The scan denies `find` with a
 `-delete` or `-exec rm` action, and `cd` on a variable that may be empty (`cd $DIR`,
 `cd "$DIR"`). It reads into `;` and `&&` chains, brackets, `$( )`, backticks, `bash -c`
 and `eval`, up to 8 levels deep. It doesn't inspect a script a shell reads from a
