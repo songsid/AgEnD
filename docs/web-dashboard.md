@@ -364,6 +364,7 @@ Everything waiting on you, from every bot's world, in one list: a fleet prompt (
 
 - **Needs you** in the sidebar (and a tab on a phone) shows how many things are waiting; the browser tab's title starts with `(N)`.
 - The list is grouped by agent, oldest first. A prompt has its own buttons; a delivery has **Acknowledge**; an agent paused for sign-in has **Sign in** when the dashboard can run its login (#2233); every item has **Open chat**.
+- **A dangerous command AgEnD declines itself** (Claude Code flagged it, for example an `rm -rf`) doesn't wait here: AgEnD answers No and tells the agent once that AgEnD denied it, not you, and suggests the trash or recycle bin, or asking you to run it. If an item shows **Dangerous command waiting**, AgEnD didn't recognize that prompt: answer No.
 - **Notify me on this device** shows a desktop notification when something new needs you while the tab is in the background (a terminal wait only once it has lasted 5 seconds). It is per browser, asks for permission when you turn it on, and needs a secure address: `127.0.0.1`/`localhost` or the HTTPS public link, not a plain-HTTP LAN address. It is not offered on phones: there, the Discord notification (a new post in General, and the optional DM) is the one to rely on.
 
 ## Search (Ctrl+K)
