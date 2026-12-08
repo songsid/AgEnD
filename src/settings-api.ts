@@ -127,6 +127,13 @@ function remoteJoinCode(error: unknown): string | null {
     const reason = (error as { reason?: unknown }).reason;
     return typeof reason === "string" && /^clock-(?:behind|ahead)-[0-9]{1,9}$/.test(reason) ? reason : null;
   }
+  // S-363: a Start that could not reach the Hub as itself (discovery: before anything was sent): `reach-<kind>`, the probe's words.
+  if (error instanceof Error && error.name === "CompanyJoinReachError") {
+    const kind = (error as { kind?: unknown }).kind;
+    return typeof kind === "string" && ["unreachable", "certificate", "not-hub", "redirect"].includes(kind) ? `reach-${kind}` : null;
+  }
+  // S-363: this computer could not write the attempt (its journal, the Hub's pin) before anything went to the Hub.
+  if (error instanceof Error && ["EACCES", "EPERM", "ENOSPC", "EROFS", "EDQUOT"].includes(String((error as NodeJS.ErrnoException).code))) return "local-write";
   if (!(error instanceof Error) || error.name !== "CompanyJoinRemoteError") return null;
   const code = (error as { code?: unknown }).code;
   return typeof code === "string" && /^[a-z-]{1,64}$/.test(code) ? code : null;

@@ -239,7 +239,7 @@ export class CompanyJoinController {
    */
   async probe(input: { address: string; fleetOrigin: string }, session: JoinLocalSession): Promise<
     | { ok: true; hubName: string | null; webOrigin: string; companyJoin: boolean; identity: "new" | "known" | "changed"; separateHosts: boolean; suggestedLabel: string; features: string[]; pilotTrusted?: boolean; clockOffsetMs?: number }
-    | { ok: false; reason: "unreachable" | "certificate" | "not-hub" | "limited"; selfSigned?: boolean; trust?: { fingerprint: string; previous: string | null; expiresAt: number } }
+    | { ok: false; reason: "unreachable" | "certificate" | "not-hub" | "redirect" | "limited"; selfSigned?: boolean; trust?: { fingerprint: string; previous: string | null; expiresAt: number } }
     | { ok: false; reason: "clock"; clockOffsetMs: number }> {
     const body = validated(z.strictObject({ address: z.string().max(8192), fleetOrigin: z.string().max(2048) }), input);
     canonicalFleetOrigin(body.fleetOrigin);
@@ -264,7 +264,8 @@ export class CompanyJoinController {
               ...certificate, previous: new CompanyCertificateTrust(this.options.home).read(address.webOrigin) } } : {}) };
           } catch { /* Expired, wrong-name and untrusted-chain failures retain the ordinary certificate message. */ }
         }
-        return { ok: false, reason: error.kind === "member-unreachable" ? "unreachable" : error.kind };   // discovery never reads the member port
+        // Discovery never reads the member port (its kinds are the challenge's); a redirect is named (S-363).
+        return { ok: false, reason: error.kind === "member-unreachable" || error.kind === "member-certificate" || error.kind === "hub-unavailable" ? "unreachable" : error.kind };
       }
       if (error instanceof CompanyJoinRemoteError && error.code === "incompatible")
         return { ok: true, hubName: null, webOrigin: address.webOrigin, companyJoin: false, identity: "new", separateHosts: separateHosts(body.fleetOrigin, address.webOrigin), suggestedLabel, features: [] };
@@ -424,7 +425,7 @@ export class CompanyJoinController {
       this.note("start", { operationId: view.operationId, via, outcome: "accepted", state: view.state, reason: view.reason });
       return view;
     } catch (error) {
-      this.note("start", { operationId, via, outcome: "refused", code: this.logCode(error) });
+      this.note("start", { operationId, via, outcome: "refused", code: this.logCode(error, true), kind: error instanceof CompanyJoinReachError ? error.kind : undefined });
       throw error;
     }
   }
@@ -436,7 +437,9 @@ export class CompanyJoinController {
       code: z.string().regex(ENROLMENT_CODE).optional(), trust: pilotTrustChoice.optional() }), input);
     canonicalFleetOrigin(body.fleetOrigin);
     const code = body.code ? normalEnrolmentCode(body.code) : undefined;
-    if (this.closed || this.starting || !authority.session.current() || !authority.confirmedCurrent()) throw new HubProtocolError("denied");
+    // S-363: a Start while another is still starting (a second tab, a double press) is that attempt's conflict, not a refusal of the account.
+    if (!this.closed && this.starting) throw new HubProtocolError("conflict");
+    if (this.closed || !authority.session.current() || !authority.confirmedCurrent()) throw new HubProtocolError("denied");
     this.assertUnbound();
     const priorId = currentLocalJoinId(this.options.home);
     if (priorId) {
@@ -447,7 +450,8 @@ export class CompanyJoinController {
           const retired = await this.retireRefused(prior, () => !this.closed && authority.session.current() && authority.confirmedCurrent());
           if (!retired) throw new HubProtocolError("conflict");
         } finally { this.starting = false; }
-        if (this.closed || this.starting || !authority.session.current() || !authority.confirmedCurrent()) throw new HubProtocolError("denied");
+        if (!this.closed && this.starting) throw new HubProtocolError("conflict");
+        if (this.closed || !authority.session.current() || !authority.confirmedCurrent()) throw new HubProtocolError("denied");
         this.assertUnbound();
       }
     }
@@ -543,13 +547,21 @@ export class CompanyJoinController {
     // keeps recovery as before.
     // Later (#4977 r2): the address is still named, with Recover — the Hub may already hold the request.
     if (error instanceof CompanyJoinReachError && error.kind === "member-unreachable") return initialPush ? "member-unreachable" : "member-unreachable-recover";
+    // S-363: the same for a member port answering with another certificate (TLS inspection) and the Hub's own 503 (restarting).
+    if (error instanceof CompanyJoinReachError && (error.kind === "member-certificate" || error.kind === "hub-unavailable")) return initialPush ? error.kind : `${error.kind}-recover`;
     if (error instanceof HubProtocolError) return error.code;
     return "unsaved";
   }
   /** M-4266: a refusal's word for the log: its reason, or an unexpected error's class instead of "unsaved". */
-  private logCode(error: unknown): string {
-    const r = this.reason(error);
-    return r === "unsaved" && error instanceof Error && !(error instanceof HubProtocolError) ? error.constructor.name : r;
+  /**
+   * S-363: a refused Start sent no purpose request (`initialPush`: its clock code has no -recover), and a local write that
+   * failed (the journal, the pin: EACCES, ENOSPC…) logs its errno, not just "Error".
+   */
+  private logCode(error: unknown, initialPush = false): string {
+    const r = this.reason(error, initialPush);
+    if (r !== "unsaved" || !(error instanceof Error) || error instanceof HubProtocolError) return r;
+    const errno = (error as NodeJS.ErrnoException).code;
+    return typeof errno === "string" && /^E[A-Z0-9]{1,15}$/.test(errno) ? errno : error.constructor.name;
   }
   private hold(op: Operation, error: unknown, initialPush = false): void {
     if (this.closed || this.active !== op || op.generation !== this.generation || ["cancelled", "ended", "active"].includes(op.record.stage)) return;
