@@ -745,7 +745,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
         return { fleetId, ...(fleet?.label ? { fleet: fleet.label } : {}), ...(login ? { owner: login } : {}) };
       };
       memberServer = new HubServer({
-        home: options.home,
+        home: options.home, now,
         displayName: settings.name,
         hubId: settings.hubId,
         memberOrigin: settings.memberOrigin,

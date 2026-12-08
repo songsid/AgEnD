@@ -29,6 +29,7 @@ import { HUB_RECOMMENDATION_CAPABILITY } from "./recommendation-model.js";
 import { HUB_DISPLAY_NAME_PATH, hubDisplayNameSchema } from "./display-name.js";
 import { HUB_FLEET_INFO_CAPABILITY, warnFleetDiagnostics } from "./fleet-info.js";
 import { HubProtocolError, parseStrictJson, validated } from "./validation.js";
+import { HUB_TIME_HEADER } from "./clock.js";
 import { HubPairingService } from "./pairing.js";
 import { readHubMemberTls } from "./tls.js";
 import { personKeyString } from "./identity.js";
@@ -90,6 +91,8 @@ export interface HubServerOptions {
   ready?(link: HubLinkContext): void;
   log?(level: "info" | "warn", message: string, meta?: Record<string, unknown>): void;
   home: string; hubId: string; memberOrigin: string; listen: { host: string; port: number }; pairing: HubPairingService;
+  /** The Hub's clock (its leases, envelopes and pairings use it), stamped as X-AgEnD-Hub-Time on answers and the link's upgrade. */
+  now?(): number;
   current(): boolean;
   /** S3/S5 authorize and atomically audit before returning a reply. Throwing never falls through to fleet tools. */
   receive(frame: Exclude<HubMemberFrame, { type: "hello" }>, context: HubLinkContext): Promise<HubServerFrame | void>;
@@ -126,6 +129,7 @@ export class HubServer {
   private handshakes = 0;
   constructor(private readonly options: HubServerOptions) { if (options.capabilities) assertHubLinkCapabilities(options.capabilities); }
   private current(): boolean { return !this.stopped && this.options.current(); }
+  private hubTime(): number { return Math.trunc(this.options.now?.() ?? Date.now()); }
   address(): AddressInfo | null { const x = this.server?.address(); return x && typeof x !== "string" ? x : null; }
   async start(): Promise<void> {
     if (!this.current() || this.server) throw new HubProtocolError("unavailable");
@@ -134,6 +138,8 @@ export class HubServer {
     const server = createServer({ key: material.keyPem, cert: material.certificatePem, minVersion: "TLSv1.2", maxHeaderSize: 8 * 1024 },
       (req, res) => { void this.http(req, res).catch(() => this.response(res, 503, { code: "unavailable" })); });
     this.server = server; this.wss = new WebSocketServer({ noServer: true, maxPayload: HUB_LIMITS.frame, perMessageDeflate: false });
+    // The Hub's time on the link's upgrade: a Fleet judges this Hub's leases and envelopes in it (src/hub/clock.ts).
+    this.wss.on("headers", headers => { try { headers.push(`X-AgEnD-Hub-Time: ${this.hubTime()}`); } catch { /* the Fleet's own clock */ } });
     server.requestTimeout = server.headersTimeout = 5_000; server.keepAliveTimeout = 5_000; server.maxHeadersCount = 16;
     server.on("connection", socket => { this.sockets.add(socket); socket.once("close", () => this.sockets.delete(socket)); if (this.sockets.size > 256) socket.destroy(); });
     server.on("upgrade", (req, socket, head) => { void this.upgrade(req, socket, head).catch(() => socket.destroy()); });
@@ -148,7 +154,7 @@ export class HubServer {
   }
   private response(res: ServerResponse, code: number, body: unknown): void {
     if (res.writableEnded || res.destroyed) return;
-    res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }); res.end(JSON.stringify(body));
+    res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", [HUB_TIME_HEADER]: String(this.hubTime()) }); res.end(JSON.stringify(body));
   }
   private async body(req: IncomingMessage): Promise<unknown> {
     if (req.headers["content-type"] !== "application/json" || req.headers["content-encoding"] !== undefined) throw new HubProtocolError();

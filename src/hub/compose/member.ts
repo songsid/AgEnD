@@ -71,6 +71,7 @@ import { createRoomStatePublisher, HubRoomAskAdapter, HUB_ROOM_ASK_MIGRATION, HU
   type AgentStateInput, type RoomAskLink, type RoomStateLink } from "../member/room-ask.js";
 import { HubRoomPostAdapter, isShareLapsed, verifyRoomPostJournal } from "../member/room-post.js";
 import { HubProtocolError } from "../validation.js";
+import { HubClock } from "../clock.js";
 
 /** The legacy location remains assigned to its first proven binding; later pairings get separate complete sets. */
 export function memberSet(hubId: string, profile?: Pick<HubMemberProfile, "fleetId" | "owner" | "issuerKeyId">): HubStateSet {
@@ -160,6 +161,8 @@ export interface HubMemberFactoryOptions {
   notice?(code: HubHoldCode, reason: ProviderSetupReason, detail: string): void;
   log(level: "info" | "warn", message: string, meta?: Record<string, unknown>): void;
   now?: () => number;
+  /** A clock no time sync steps, for the Hub's clock (src/hub/clock.ts). Default: performance.now with the real `now`, none with an injected one. */
+  steady?: () => number;
 }
 
 export interface HubRepresentativeHost {
@@ -403,9 +406,9 @@ export function createMemberReceive(deps: {
 /** Open at most two candidates. A partial/corrupt selected set never falls back to fresh state. */
 function openMemberState(options: {
   home: string; hubId: string; profile: HubMemberProfile; execution: Execution; exposureStore: Exposures;
-  views: HubViewSource; outbox: HubRestrictedOutbox; now(): number; current(): boolean;
+  views: HubViewSource; outbox: HubRestrictedOutbox; now(): number; hubNow?(): number; current(): boolean;
 }) {
-  const { home, hubId, profile, execution, exposureStore, now } = options;
+  const { home, hubId, profile, execution, exposureStore, now, hubNow } = options;
   const scoped = memberSet(hubId, profile);
   const candidates = inspectStateSet(home, scoped) === "complete" ? [scoped] : [memberSet(hubId), scoped];
   for (const set of candidates) {
@@ -427,7 +430,7 @@ function openMemberState(options: {
       const executionMeta = db.prepare("SELECT revision FROM hub_execution_meta WHERE singleton=1").get() as { revision: number } | undefined;
       if ((executionMeta?.revision ?? 0) !== executionFloor!.read()) throw new HubStateError("hub-state-mismatch", "the execution database and floor disagree");
       const audit = createHubAudit({ db, contentKey: readKey(home, set.keys[1]!), now });
-      const journal = new HubMemberJournal(db, { hubId, encryptionKey: readKey(home, set.keys[0]!), floor: journalFloor!, outbox: options.outbox, now });
+      const journal = new HubMemberJournal(db, { hubId, encryptionKey: readKey(home, set.keys[0]!), floor: journalFloor!, outbox: options.outbox, now, ...(hubNow ? { hubNow } : {}) });
       const exposures = new exposureStore.HubExposureStore(db, { floor: exposureFloor!, audit,
         binding: () => ({ owner: profile.owner, fleetId: profile.fleetId }), views: options.views.load(), now });
       if (state === "new") { journal.initialize(); exposures.initialize(); }
@@ -509,6 +512,13 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       }
     }
     const teardown = new Teardown();
+    // The Hub's clock as this Fleet sees it: measured on each link's upgrade; the Hub's leases, asker envelopes and room
+    // asker proofs are judged in it (src/hub/clock.ts). Local records (receipts, audit, waits) keep this computer's clock.
+    // A step of this computer's clock (a time sync) moves the measured offset with it, judged against the steady clock.
+    const hubClock = new HubClock(now, options.steady ?? (options.now ? undefined : () => performance.now())), hubNow = () => hubClock.now();
+    // A jump of this computer's clock is looked for every 2 s, not only on a lease: the link re-measures soon after a suspend.
+    const clockWatch = setInterval(() => hubClock.check(), 2_000); clockWatch.unref();
+    teardown.add("Hub clock", () => clearInterval(clockWatch));
     const fail = async (err: unknown): Promise<never> => {
       try {
         await teardown.run();
@@ -553,7 +563,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       const profileCurrent = () => current() && options.boundHub() === hubId
         && new HubMemberProfileStore(options.home, hubId).profileDigest() === profileDigest;
       const { db, journal, exposures, audit, roomKey, postKey, feedbackKey, roomBinding } = openMemberState({ home: options.home, hubId, profile, execution,
-        exposureStore: exposureMods.store, views, outbox: forwarding, now, current: profileCurrent });
+        exposureStore: exposureMods.store, views, outbox: forwarding, now, hubNow, current: profileCurrent });
       teardown.add("the member database", () => { clearHubReadStatements(db); db.close(); });
       if ((cfg as { execution?: { provider?: unknown } }).execution?.provider !== undefined) {
         options.log("info", "hub_member.execution.provider is ignored: P1 Hub answers come from the published agent (representative mode)");
@@ -700,7 +710,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         },deliver:input=>options.roomNotify?.(input)??Promise.resolve(false),held:id=>options.log("warn","Hub mention feedback delivery held",{notificationId:id}),
         ...(options.representative.updateHeld ? { updateHeld: options.representative.updateHeld } : {})});
       const receiveFeedback=feedback.receive.bind(feedback);
-      const askerStore=options.representative.readState ? new HubRoomAskerStore({home:options.home,binding:roomBinding,encryptionKey:roomKey,now,
+      const askerStore=options.representative.readState ? new HubRoomAskerStore({home:options.home,binding:roomBinding,encryptionKey:roomKey,now:hubNow,
         identity:{hubId,issuerKeyId:profile.issuerKeyId,issuerPublicKey:createPublicKey(profile.hub.issuerPublicKey),fleetId:profile.fleetId}}) : undefined;
       teardown.add("room author provenance",()=>askerStore?.close());
       const room = new HubRoomAskAdapter({ ...sharingGate, ownerGate, hubId,askerStore,db,now,attentionChanged:options.pokeAttention, bindingKey: roomBinding, encryptionKey: roomKey, current: roomCurrent,
@@ -869,7 +879,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
         exposure: (id) => exposures.exposure(id),
         fenceLocal: (messageId) => service.fence(messageId),
         hold: (messageId, reason) => options.log("warn", "Hub question held", { messageId, reason }),
-        now,
+        now: hubNow,
       });
       const reportedInfo = options.fleetInfo ? { ...options.fleetInfo } : undefined;
       const reportUpdateConsent = () => {
@@ -1060,7 +1070,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           reportLink(state);
           options.log("warn", "Hub link held", { code });
         },
-        now,
+        now, clock: hubClock,
       });
       teardown.add("the Hub connection", () => client?.close());
 

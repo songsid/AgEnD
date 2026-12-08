@@ -24,6 +24,7 @@ import { HUB_FLEET_INFO_CAPABILITY } from "./fleet-info.js";
 import { HubProtocolError } from "./validation.js";
 import { pinnedHubAgent, HubTlsIdentityError } from "./tls.js";
 import { verifyLease, LEASE_SKEW_ALLOWANCE_MS, sha256, canonicalArguments } from "./identity.js";
+import { hubTimeOf, HUB_CLOCK_LIMIT_MS, HUB_CLOCK_WARN_MS, type HubClock } from "./clock.js";
 import { HubMemberProfileStore, type HubMemberProfile } from "./profile.js";
 import { HUB_WEB_ORIGIN_CAPABILITY, type HubWebOriginStatement } from "./web-origin.js";
 import { HUB_MEMBER_RELOCATION_CAPABILITY } from "./member-origin.js";
@@ -72,6 +73,8 @@ export interface HubClientOptions {
   receive(frame: Exclude<HubServerFrame, { type: "welcome" }>, link: HubMemberLink): Promise<void>;
   hold(code: "unavailable" | "invalid" | "backpressure" | "replaced" | "revoked" | "key-changed" | "rejected"): void;
   now?: () => number; random?: () => number;
+  /** The Hub's clock as this Fleet sees it (src/hub/clock.ts): measured on each link's upgrade; leases are judged in it. */
+  clock?: HubClock;
   /** The optional features this member offers (tests use a smaller list to stand in for an older member). */
   capabilities?: readonly string[];
   /**
@@ -116,6 +119,13 @@ export class HubMemberClient implements HubMemberTransport {
     // M-3942: the hello carries at most 32 names (protocol.ts); a longer offer would fail every connect, so fail at mount.
     const hello = HUB_CAPABILITIES.length + (options.capabilities ?? HUB_OPTIONAL_CAPABILITIES).length;
     if (hello > HUB_HELLO_MAX) throw new Error(`Hub hello capabilities: ${hello} names, a Hub reads at most ${HUB_HELLO_MAX}`);
+    // This computer's clock jumped (a time sync, a suspend) since the upgrade measured the Hub's: end the link, so the next
+    // upgrade measures again. Until then this computer's own clock judges (src/hub/clock.ts).
+    options.clock?.onJump(() => {
+      const link = this.link; if (!link) return;
+      try { this.options.log?.("info", "Hub link reconnects to measure the Hub's clock again", { phase: "clock-jump" }); } catch { /* diagnostics only */ }
+      link.end("unavailable");
+    });
   }
   private current(): boolean { return !this.stopped && this.options.current(); }
   async start(): Promise<void> {
@@ -171,6 +181,16 @@ export class HubMemberClient implements HubMemberTransport {
       response.destroy(); ws.terminate();
     });
     ws.once("error", failed); ws.once("close", () => failed());
+    // The Hub's time on the upgrade (an older Hub sends none): the offset its leases and envelopes are judged with.
+    ws.once("upgrade", response => {
+      try {
+        const hub = hubTimeOf(response.headers), local = this.options.now?.() ?? Date.now();
+        if (!hub || !hub.exact || !this.current()) return;
+        const offsetMs = hub.at - local; this.options.clock?.measured(offsetMs);
+        if (Math.abs(offsetMs) > HUB_CLOCK_WARN_MS) this.options.log?.("warn", "Hub clock differs from this computer's", {
+          clockOffsetMs: Math.round(offsetMs), applied: Math.abs(offsetMs) <= HUB_CLOCK_LIMIT_MS });
+      } catch { /* this computer's own clock */ }
+    });
     ws.once("open", () => {
       if (!this.current()) { ws.terminate(); return; } this.opening = null; connected = true; this.connecting = false;
       let link!: HubSocket<HubServerFrame, HubMemberFrame>;
@@ -384,7 +404,7 @@ export class HubMemberClient implements HubMemberTransport {
             this.link?.end(error instanceof HubProtocolError && error.code === "backpressure" ? "backpressure" : "invalid"); return;
           }
           const delay = [1_000, 5_000][attempts - 1];
-          const now = this.options.now?.() ?? Date.now();
+          const now = this.hubNow();
           if (error.retryable && delay !== undefined && now + delay < question.payload.identity.expiresAt) {
             // Keep the same frame/operation and reserved count/bytes, but never block other questions during backoff.
             timer = setTimeout(() => { timer = undefined; if (current()) enqueue(); else finish(); }, delay);
@@ -436,20 +456,22 @@ export class HubMemberClient implements HubMemberTransport {
       return true;
     } catch { return false; }
   }
+  /** Now in the Hub's time: this computer's clock plus the offset measured on the link (none measured: this computer's). */
+  private hubNow(): number { return this.options.clock?.now() ?? this.options.now?.() ?? Date.now(); }
   async authorize(request: HubAuthorizationRequest): Promise<HubAuthorizationLease> {
     const view = this.view;
     if (!this.ready || !view?.current()) throw new HubAuthorizationError("unavailable", "unavailable");
     const result = await this.exchange({ v: 1, type: "authorize.request", requestId: randomUUID(), linkEpoch: this.epoch, payload: request }, "authorize.result", view);
     if (!view.current() || result.type !== "authorize.result") throw new HubAuthorizationError("stale", "stale");
     if (!result.payload.ok) throw new HubAuthorizationError("denied", result.payload.reasonCode);
-    const now = this.options.now?.() ?? Date.now();
+    const now = this.hubNow();
     try { return verifyLease(result.payload.lease, request, { linkEpoch: this.epoch, revocationVersion: this.revocation, now }); }
     catch {
       const expiresOffsetMs = result.payload.lease.expiresAt - now;
       if (expiresOffsetMs <= 0 || expiresOffsetMs > 5_000 + LEASE_SKEW_ALLOWANCE_MS) {
         try { this.options.log?.("warn", "Hub lease clock bound refused", {
           bound: expiresOffsetMs <= 0 ? "expired" : "future", expiresOffsetMs,
-          maximumFutureMs: 5_000 + LEASE_SKEW_ALLOWANCE_MS,
+          maximumFutureMs: 5_000 + LEASE_SKEW_ALLOWANCE_MS, ...(this.options.clock?.offsetMs !== undefined ? { clockOffsetMs: this.options.clock.offsetMs } : {}),
         }); } catch { /* Diagnostics cannot change the refusal. */ }
       }
       throw new HubAuthorizationError("stale", "stale");
