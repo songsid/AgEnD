@@ -521,6 +521,7 @@ describe("P4 on the real daemon: startup scan and runtime probe (Prism #3, #4)",
     const screen = { pane: initial };
     const keys: string[] = [];
     daemon.tmux = {
+      getWindowId: () => "@1",
       capturePane: vi.fn(async () => screen.pane),
       isWindowAlive: async () => true,
       sendSpecialKey: vi.fn(async (key: string) => { keys.push(key); screen.pane = onKey(key, screen.pane); return true; }),

@@ -77,12 +77,13 @@ describe("real daemon startup admission (mock pane only, no CLI)", () => {
     } as any, dir, false, new AntigravityBackend(dir, dir, dir), undefined, {child: () => logger} as any) as any;
     const state = {pane: initial, keys: [] as string[], literalKeys: [] as string[], afterCapture: (() => {}) as () => void, afterKey: (_key: string) => {}};
     daemon.tmux = {
+      getWindowId: () => "@2",
       capturePane: vi.fn(async () => { const pane = state.pane; state.afterCapture(); return pane; }),
       isWindowAlive: async () => true,
       sendSpecialKey: vi.fn(async (key: string) => {state.keys.push(key); state.afterKey(key); return true;}),
       sendKeys: vi.fn(async (key: string) => {state.literalKeys.push(key); state.keys.push(key); state.afterKey(key); return true;}),
     };
-    daemon.controlClient = {waitForIdle: async () => {}};
+    daemon.controlClient = {waitForIdle: vi.fn(async () => {})};
     return {daemon, state};
   }
   async function scan(daemon: any) {
@@ -104,6 +105,7 @@ describe("real daemon startup admission (mock pane only, no CLI)", () => {
     state.afterKey = key => { const [before, wanted, after] = expected[step++]!; expect(state.pane).toBe(before); expect(key).toBe(wanted); state.pane = after; };
     expect(await scan(daemon)).toBe(true);
     expect(step).toBe(expected.length);
+    expect(daemon.controlClient.waitForIdle.mock.calls.map(([id]: [string]) => id)).toEqual(expected.map(() => "@2"));
     expect(state.literalKeys).toEqual([]);
     expect(state.keys).toEqual(["Enter", "Enter", "Down", "Right", "Enter", "Enter"]);
   });
