@@ -197,3 +197,28 @@ it("an upload link stops working when the app's scopes are narrowed to exclude f
   expect((await put(link.upload.url, "x")).status).toBe(403);
   expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_attachments WHERE direction='question'").get()).toEqual({ n: 0 });
 });
+
+it("refuses a send before reading its bytes when the person left the room or the app's room access ended", async () => {
+  const w = await world(), a = await w.app(), read = vi.fn();
+  const real = HubMcpTools.prototype.linkUpload;
+  vi.spyOn(HubMcpTools.prototype, "linkUpload").mockImplementation(async function (this: HubMcpTools, p, link, body) { return real.call(this, p, link, () => { read(); return body(); }); });
+  const removed = await a.call("hub_file_upload_begin", { room: w.roomId, name: "b.txt", size: 1 });
+  const me = rig!.db.prepare("SELECT id FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(w.roomId, personKeyString(w.member)) as { id: string };
+  expect((await rig!.call(w.admin, "DELETE", `/hub/v1/rooms/${w.roomId}/members/${me.id}`)).status).toBe(200);
+  expect((await put(removed.upload.url, "x")).status).toBe(404);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("while a link's bytes are still being sent, the same operation gets no second link (Fable #4978 b)", async () => {
+  const w = await world(), a = await w.app(), begin = { room: w.roomId, name: "n.txt", size: 10, operationId: randomUUID() };
+  const first = await a.call("hub_file_upload_begin", begin);
+  let release!: () => void; const gate = new Promise<void>(y => { release = y; });
+  const real = HubMcpTools.prototype.linkUpload;
+  vi.spyOn(HubMcpTools.prototype, "linkUpload").mockImplementation(async function (this: HubMcpTools, ...args: Parameters<HubMcpTools["linkUpload"]>) { await gate; return real.apply(this, args); });
+  const held = put(first.upload.url, "0123456789");
+  for (let i = 0; i < 50 && !vi.mocked(HubMcpTools.prototype.linkUpload).mock.calls.length; i++) await new Promise(y => setTimeout(y, 10));
+  expect(await a.call("hub_file_upload_begin", begin)).toMatchObject({ ok: false, code: "still-sending" });
+  release(); const sent = await (await held).json() as { file: { id: string } };
+  expect(await a.call("hub_file_upload_begin", begin)).toMatchObject({ ok: true, status: "uploaded", file: { id: sent.file.id } });
+  expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_attachments WHERE direction='question'").get()).toEqual({ n: 1 });
+});

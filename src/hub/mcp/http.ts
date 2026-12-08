@@ -182,6 +182,7 @@ export class HubMcpDoor {
     if((this.uploads.get(link.app_id)??0)>=2)throw new HubProtocolError("backpressure");
     if(this.core.atomic(db=>db.prepare("DELETE FROM hub_mcp_upload_links WHERE token_hash=? AND expires_at>?").run(key,now).changes)!==1)throw new HubProtocolError("not-found");
     this.uploads.set(link.app_id,(this.uploads.get(link.app_id)??0)+1);
+    const sent=this.tools.uploadSending(link.app_id,link.operation_id);
     try {
       const p=await this.auth.linkPrincipal(link.app_id);
       const read=async()=>{const chunks:Buffer[]=[];let size=0;
@@ -192,6 +193,7 @@ export class HubMcpDoor {
       const result=await this.tools.linkUpload({...p,context:{...p.context,isCurrent:()=>p.context.isCurrent?.()===true&&this.live()&&!res.destroyed}},link,read);
       return json(res,result.ok?200:400,result);
     } finally {
+      sent();
       const n=(this.uploads.get(link.app_id)??1)-1;if(n)this.uploads.set(link.app_id,n);else this.uploads.delete(link.app_id);
     }
   }

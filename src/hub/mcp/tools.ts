@@ -62,6 +62,13 @@ export class HubMcpTools {
   constructor(private readonly core:HubCore,private readonly policy:HubMcpPolicy,private readonly services:HubMcpServices) {}
   /** Prism #4909: per app operation, the calls in flight (each waits for the one before it to settle, success or not). */
   private readonly operations=new Map<string,Promise<unknown>>();
+  /** Fable #4978 (b): upload operations whose spent link is still sending bytes; no new link for them until it settles. */
+  private readonly sending=new Set<string>();
+  /** Called by the upload door as it spends a link, before any await; the returned function ends the send. */
+  uploadSending(app:string,operation:string):()=>void {
+    const key=`${app}\u0000${operation}`;this.sending.add(key);
+    return ()=>{this.sending.delete(key);};
+  }
   private async oneAtATime<T>(key:string,work:()=>Promise<T>):Promise<T> {
     const before=this.operations.get(key)??Promise.resolve();
     const mine=before.catch(()=>{}).then(work);
@@ -295,6 +302,8 @@ export class HubMcpTools {
         this.core.atomic(db=>db.prepare("UPDATE hub_mcp_calls SET message_id=? WHERE app_id=? AND operation_id=?").run(file.id,p.appId,operationId));
         return this.uploaded(ctx,room,operationId,file.id);
       }
+      if(this.sending.has(`${p.appId}\u0000${operationId}`))return {ok:false,code:"still-sending",operationId,
+        message:"Not started again: this upload's file is still being sent. Wait for the send to finish, then call again with the same operationId and input."};
       await roomFile(()=>this.services.groups.uploadAdmit(ctx,room.id,body.size as number));
       const token=randomBytes(32).toString("base64url"),now=this.core.now(),expiresAt=now+HUB_UPLOAD_LINK_TTL;
       this.core.atomic(db=>{
@@ -336,7 +345,7 @@ export class HubMcpTools {
     let file;
     try{file=await roomFile(()=>this.services.groups.upload(ctx,link.room_id,link.name,bytes));}
     catch(error){const refused=this.uploadRefused(p,link.operation_id,error);return refused;}
-    this.core.atomic(db=>db.prepare("UPDATE hub_mcp_calls SET message_id=? WHERE app_id=? AND operation_id=? AND kind='upload'").run(file.id,p.appId,link.operation_id));
+    this.core.atomic(db=>db.prepare("UPDATE hub_mcp_calls SET message_id=? WHERE app_id=? AND operation_id=? AND kind='upload' AND message_id IS NULL").run(file.id,p.appId,link.operation_id));
     return {ok:true as const,operationId:link.operation_id,status:"uploaded",file:{id:file.id,name:file.name,size:file.size,mime:file.mime},
       next:"Nothing is shared yet. Show the person the room, file name, size and type. Only after they confirm, share it with hub_room_post files:[id] (within an hour)."};
   }
