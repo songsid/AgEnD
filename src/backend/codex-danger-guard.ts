@@ -10,6 +10,11 @@
  * The hash is Codex's (codex-rs hooks `version_for_toml` + `hook_hash`, verified against `hooks/list` currentHash on
  * 0.169 and 0.174): sha256 of the compact JSON, keys sorted, of
  * `{event_name: "pre_tool_use", matcher, hooks: [{type: "command", command, timeout, async: false}]}`.
+ *
+ * Not covered: a config with the hooks feature off (left out and logged), a managed policy that allows managed hooks
+ * only (requirements.toml; not visible here), and Windows (see installDangerGuard). The script reads Codex's input as
+ * `tool_name: "Bash"` with a string `tool_input.command` (0.169, 0.174); any other shape is allowed and logged
+ * ("Bash input without a command"), so a Codex that changes it fails open and the log shows it.
  */
 import { createHash } from "node:crypto";
 import { parse as parseToml } from "smol-toml";
@@ -38,6 +43,11 @@ export function withCodexDangerGuard(content: string, configPath: string, comman
   try {
     let before: Record<string, unknown>;
     try { before = parseToml(content) as Record<string, unknown>; } catch { return { skipped: "config.toml does not parse" }; }
+    // Codex runs no hook when the hooks feature is off (`hooks`, or the legacy `codex_hooks` when `hooks` is unset;
+    // checked on 0.174). The person's setting stays; the guard is left out and the log says so.
+    const features = isTable(before.features) ? before.features : {};
+    const enabled = "hooks" in features ? features.hooks : features.codex_hooks;
+    if (enabled === false) return { skipped: `hooks are turned off in config.toml ([features] ${"hooks" in features ? "hooks" : "codex_hooks"} = false)` };
     const hooks = before.hooks;
     if (hooks !== undefined && !isTable(hooks)) return { skipped: "hooks in config.toml is not a table" };
     const existing = isTable(hooks) ? hooks.PreToolUse : undefined;

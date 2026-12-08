@@ -337,8 +337,9 @@ untouched and their own hooks still run. For Codex it is in the instance's own
 untouched and no other hook is trusted by it. If the scan fails, or the command is nested deeper than it
 reads, the command goes through and the instance's `danger-guard.log` says so. If the
 check can't start at all, the command runs, and Claude Code also reports a hook error.
-Agents on other backends (Grok, Kiro, Antigravity), and Codex agents on Windows, don't
-have this check yet.
+Agents on other backends (Grok, Kiro, Antigravity) don't have this check yet. Nor do
+Codex agents on Windows, or Codex agents whose settings turn hooks off or allow only
+managed hooks. Where AgEnD can see that hooks are off, `danger-guard.log` says so.
 
 - Can: decline the main agent's and a subagent's dangerous command; deliver the notice
   once, also when a message reaches the agent at the same moment; deny `find -delete`

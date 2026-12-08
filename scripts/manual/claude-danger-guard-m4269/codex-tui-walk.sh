@@ -3,13 +3,15 @@
 # the real Codex TUI in a private tmux server inside unshare -rn (loopback only), against this folder's mock. One turn
 # asks for `cd $AGEND_RIG_EMPTY && pwd` then `cd /tmp && pwd`. Frames (startup, after the turn) land in $OUT/<label>/,
 # with AgEnD's pane readers' verdicts, so a startup hooks notice or a hook row that breaks readiness would show.
-# Usage: CODEX_BIN_DIR=<dir with codex> [GUARD_OFF=1] codex-tui-walk.sh <label>. Press f2 frames: <label>/*.f2.pane.txt. Never ~/.codex or the live tmux server; no network.
+# Usage: CODEX_BIN_DIR=<dir with codex> [GUARD_OFF=1] [USER_HOOKS=1] codex-tui-walk.sh <label>. Press f2 frames: <label>/*.f2.pane.txt. Never ~/.codex or the live tmux server; no network.
 set -uo pipefail
 LABEL="${1:?label}"; OUT="${OUT:-$HOME/.cache/rh-m4271}"; P="${PORT:-18738}"
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../../.." && pwd)"; GEN="$REPO/scripts/manual/codex-version-audit/gen-cmd.ts"
 RUN="$OUT/$LABEL"; SOCK="$OUT/$LABEL.sock"; AH="$OUT/$LABEL-a"; SH="$OUT/$LABEL-s"
 [ ! -e "$RUN" ] || { echo "$RUN exists" >&2; exit 1; }
 mkdir -p "$RUN/work"
+# USER_HOOKS=1: a nonempty shared hooks.json (linked into the instance home), for Codex's mixed-format warning.
+[ "${USER_HOOKS:-0}" = 1 ] && mkdir -p "$SH" && printf '{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"true"}]}]}}\n' > "$SH/hooks.json"
 CMD="$(cd "$REPO" && PATH="$CODEX_BIN_DIR:$PATH" AGEND_HOME="$AH" CODEX_HOME="$SH" npx tsx "$GEN" "$RUN/inst" "$RUN/work" "$P" fresh trust)" || exit 1
 echo "$CMD" > "$RUN/cmd.txt"
 # GUARD_OFF=1: the baseline — the same launch with AgEnD's hook block cut from the instance config.

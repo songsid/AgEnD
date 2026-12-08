@@ -2287,8 +2287,12 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
       const command = writeDangerGuardScript(this.instanceDir);
       if (!command) return;
       const configPath = join(this.isolatedCodexHome, "config.toml");
-      let content = "";
-      try { content = readFileSync(configPath, "utf-8"); } catch { /* none yet: the hook is the whole file */ }
+      // writeConfig has just written this file: if it can't be read back, leave it as it is rather than replace it.
+      let content: string;
+      try { content = readFileSync(configPath, "utf-8"); } catch (e) {
+        logDangerGuard(this.instanceDir, `not installed: config.toml could not be read (${String((e as Error)?.message ?? e).slice(0, 200)})`);
+        return;
+      }
       // Codex names the hook by its config file's path under the resolved CODEX_HOME.
       let home = this.isolatedCodexHome;
       try { home = realpathSync(home); } catch { /* use it as given */ }

@@ -26,7 +26,11 @@ env_key = "RIG_KEY"
 request_max_retries = 0
 stream_max_retries = 0
 C
-sha256sum "$T/shared/config.toml" > "$T/shared.sum"
+# EXTRA_TOML: more shared config (e.g. a [features] table). USER_HOOKS=1: a nonempty shared hooks.json (a PostToolUse
+# hook that appends to $T/user-hook.log), linked into the instance home as AgEnD does.
+[ -n "${EXTRA_TOML:-}" ] && printf '\n%s\n' "$EXTRA_TOML" >> "$T/shared/config.toml"
+[ "${USER_HOOKS:-0}" = 1 ] && printf '{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"cat >> %s/user-hook.log"}]}]}}\n' "$T" > "$T/shared/hooks.json"
+sha256sum "$T/shared/config.toml" "$T/shared/hooks.json" 2>/dev/null > "$T/shared.sum"
 H=$(cd "$REPO" && AGEND_HOME=$T/agend CODEX_HOME=$T/shared node_modules/.bin/tsx -e '
 import { CodexBackend } from "./src/backend/codex.ts";
 const [inst, work] = process.argv.slice(1);
@@ -37,10 +41,10 @@ console.log(b.isolatedCodexHome);
 # BREAK=1: remove danger-guard.js after the launch config is written, to show what Codex does when the hook can't start.
 [ "${BREAK:-0}" = 1 ] && rm -f "$T/inst/danger-guard.js"
 echo "instance CODEX_HOME $H"; echo "== appended"; sed -n '/AgEnD safety guard/,$p' "$H/config.toml"
-echo "== hooks/list"; CODEX_HOME=$H timeout 30 node "$R/rpc.mjs" "$CODEX" '[["hooks/list",{"cwds":["'"$T/work"'"]}]]' 2>&1 | grep -E '"key"|trustStatus'
+echo "== hooks/list"; CODEX_HOME=$H timeout 30 node "$R/rpc.mjs" "$CODEX" '[["hooks/list",{"cwds":["'"$T/work"'"]}]]' 2>&1 | grep -E '"key"|trustStatus|enabled|warning|message'
 node "$R/mock.mjs" 2> "$T/mock.err" & MP=$!
 for i in $(seq 1 50); do node -e "require('net').connect($P,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))" && break; sleep 0.2; done
 env -u AGEND_RIG_EMPTY CODEX_HOME=$H RIG_KEY=rig timeout 120 "$CODEX" exec --json --skip-git-repo-check -C "$T/work" "Run the rig steps." < /dev/null > "$T/cli.jsonl" 2> "$T/cli.err"
 echo "codex exit $?"; kill $MP 2>/dev/null
 echo "== tool results"; cat "$T/mock.log"; echo "== guard log"; cat "$T/inst/danger-guard.log" 2>/dev/null
-echo "== shared config unchanged"; sha256sum -c "$T/shared.sum"; ls -A "$T/shared"; echo "== dir $T"
+echo "== user hook log"; wc -c < "$T/user-hook.log" 2>/dev/null; echo "== shared config unchanged"; sha256sum -c "$T/shared.sum"; ls -A "$T/shared"; echo "== dir $T"

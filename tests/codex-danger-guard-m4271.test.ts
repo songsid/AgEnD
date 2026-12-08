@@ -6,7 +6,7 @@
  * No test here runs a delete: the guard is fed commands as JSON and only its answer is read.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
@@ -94,8 +94,16 @@ describe("withCodexDangerGuard", () => {
     ["an existing record for our key", `[hooks.state.${JSON.stringify(`${CONFIG}:pre_tool_use:0:0`)}]\ntrusted_hash = "sha256:00"\n`,
       "config.toml layout does not allow appending the hook"],
     ["an inline state table", "[hooks]\nstate = { }\n", "config.toml layout does not allow appending the hook"],
+    ["hooks turned off", "[features]\nhooks = false\n", "hooks are turned off in config.toml ([features] hooks = false)"],
+    ["hooks turned off by the legacy key", "[features]\ncodex_hooks = false\n", "hooks are turned off in config.toml ([features] codex_hooks = false)"],
+    ["hooks off, the legacy key on (hooks wins)", "[features]\nhooks = false\ncodex_hooks = true\n", "hooks are turned off in config.toml ([features] hooks = false)"],
   ])("leaves the guard out for %s", (_name, content, reason) => {
     expect(withCodexDangerGuard(content, CONFIG, CMD)).toEqual({ skipped: reason });
+  });
+
+  it("installs when hooks is on, whatever the legacy key says (hooks wins, as in Codex 0.174)", () => {
+    expect(appended("[features]\nhooks = true\ncodex_hooks = false\n").parsed.hooks.PreToolUse).toHaveLength(1);
+    expect(appended("[features]\ncodex_hooks = true\n").parsed.hooks.PreToolUse).toHaveLength(1);
   });
 
   it("never throws", () => {
@@ -105,12 +113,12 @@ describe("withCodexDangerGuard", () => {
 });
 
 /** A shared `~/.codex` (CODEX_HOME) and an instance, then the production writeConfig. */
-function launch(sharedConfig: string | null) {
+function launch(sharedConfig: string | null, hooksJson = '{"hooks":{}}\n') {
   process.env.AGEND_HOME = tempDir();
   const shared = join(tempDir(), "codex");
   mkdirSync(shared, { recursive: true });
   if (sharedConfig !== null) writeFileSync(join(shared, "config.toml"), sharedConfig);
-  writeFileSync(join(shared, "hooks.json"), '{"hooks":{}}\n');
+  writeFileSync(join(shared, "hooks.json"), hooksJson);
   process.env.CODEX_HOME = shared;
   const instanceDir = tempDir();
   const backend = new CodexBackend(instanceDir);
@@ -167,6 +175,42 @@ describe("CodexBackend.writeConfig installs the guard in the instance's CODEX_HO
     const parsed = parseToml(config) as any;
     expect(parsed.hooks.PreToolUse.map((g: any) => g.hooks[0].command)[0]).toBe("mine");
     expect(Object.keys(parsed.hooks.state)[0]).toMatch(/:pre_tool_use:1:0$/);
+  });
+
+  it("keeps a saved-off hooks feature, adds nothing and says why", () => {
+    const sharedConfig = 'model = "gpt-5.6"\n\n[features]\nhooks = false\n';
+    const { shared, instanceDir, config } = launch(sharedConfig);
+    const parsed = parseToml(config) as any;
+    expect(parsed.features.hooks).toBe(false);
+    expect(parsed.hooks).toBeUndefined();
+    expect(readFileSync(join(instanceDir, "danger-guard.log"), "utf8"))
+      .toMatch(/^\S+ not installed: hooks are turned off in config\.toml \(\[features\] hooks = false\)\n$/);
+    expect(readFileSync(join(shared, "config.toml"), "utf8")).toBe(sharedConfig);
+  });
+
+  it("leaves a nonempty hooks.json of the person's alone and still adds the guard in config.toml", () => {
+    const own = '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"mine"}]}]}}\n';
+    const { shared, home, instanceDir, config } = launch('model = "gpt-5.6"\n', own);
+    expect(readFileSync(join(shared, "hooks.json"), "utf8")).toBe(own);
+    expect(readFileSync(join(home, "hooks.json"), "utf8")).toBe(own);
+    const parsed = parseToml(config) as any;
+    // Codex numbers groups per source file, so the config.toml group is 0 whatever hooks.json holds.
+    expect(parsed.hooks.PreToolUse).toHaveLength(1);
+    expect(Object.keys(parsed.hooks.state)).toEqual([`${join(realpathSync(home), "config.toml")}:pre_tool_use:0:0`]);
+    expect(parsed.hooks.PreToolUse[0].hooks[0].command).toContain(join(instanceDir, "danger-guard.js"));
+  });
+
+  it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
+    "leaves the written config as it is when only the guard's read fails", () => {
+    const { instanceDir, home } = launch('model = "gpt-5.6"\n\n[mcp_servers.third_party]\ncommand = "third-party"\n');
+    const backend = new CodexBackend(instanceDir);
+    (backend as any).isolatedCodexHome = home;
+    const configPath = join(home, "config.toml");
+    writeFileSync(configPath, 'model = "gpt-5.6"\n\n[mcp_servers.third_party]\ncommand = "third-party"\n');
+    chmodSync(configPath, 0o000);
+    try { (backend as any).installDangerGuard("linux"); } finally { chmodSync(configPath, 0o600); }
+    expect(readFileSync(configPath, "utf8")).toBe('model = "gpt-5.6"\n\n[mcp_servers.third_party]\ncommand = "third-party"\n');
+    expect(readFileSync(join(instanceDir, "danger-guard.log"), "utf8")).toMatch(/not installed: config\.toml could not be read \(EACCES/);
   });
 
   it("starts without the guard, and says why, when the config can't take it", () => {
