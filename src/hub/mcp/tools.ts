@@ -362,7 +362,7 @@ export class HubMcpTools {
       const done=this.core.atomic(db=>db.prepare("SELECT message_id FROM hub_mcp_calls WHERE app_id=? AND operation_id=? AND kind='handoff' AND digest=? AND room_id=? AND message_id IS NOT NULL")
         .get(p.appId,operationId,hash(JSON.stringify(input)),room.id) as {message_id:string}|undefined);
       if(done)return this.handedOff(operationId,room,agent.id,name,done.message_id);
-      if(agent.state!=="published"||this.services.groups.agents.presence(agent.id).presence==="paused")
+      if(this.services.groups.agents.presence(agent.id).presence==="paused")
         return {ok:false,code:"agent-paused",operationId,message:`Not handed off: ${name} is paused.`};
       if(this.services.groups.agents.presence(agent.id).presence==="offline")
         return {ok:false,code:"agent-offline",operationId,message:`Not handed off: ${name} is offline. Its Fleet isn't connected to the Hub. Start that Fleet, or hand off to another of your agents.`};

@@ -62,7 +62,7 @@ async function world() {
 const BRIEF = "We're choosing the Q3 vendor. Open: the price table is missing. Please collect the three quotes and summarise them here.";
 
 it("adds the person's Fleet agent, posts the brief in the room mentioning it, and the agent gets it; a retry changes nothing", async () => {
-  const w = await world(), { e } = await w.agent(), a = await w.app(), operationId = randomUUID();
+  const w = await world(), { e, link } = await w.agent(), a = await w.app(), operationId = randomUUID();
   await w.allowOwnAgents();
   const out = await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId });
   expect(out).toMatchObject({ ok: true, operationId, status: "handed-off", room: { id: w.roomId, name: "Project" }, agent: { id: e.id, name: "Example Helper" } });
@@ -74,6 +74,8 @@ it("adds the person's Fleet agent, posts the brief in the room mentioning it, an
   await expect.poll(() => w.asks().filter(q => q.exposureId === e.id).length).toBe(1);
   expect(w.asks()[0]!.text).toContain(BRIEF);
   expect(rig!.audits.filter(x => x.action === "room.agent-added")).toMatchObject([{ roomId: w.roomId, exposureId: e.id, codeId: a.appId }]);
+  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId })).toEqual(out);
+  link.alive = false;   // a replay reports the handoff that happened, even once the agent went offline
   expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId })).toEqual(out);
   expect(w.posts()).toHaveLength(1); expect(w.agentMembers()).toHaveLength(1);
   expect((await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF + " Also.", operationId })).code).toBe("conflict");
@@ -109,6 +111,9 @@ it("refuses, with nothing added or posted: a member without the add right, offli
   expect(await call(personal)).toMatchObject({ ok: false, code: "not-your-agent" });
   const paused = await w.agent(w.member, "Paused Helper", true);
   expect(await call(paused.e.id)).toMatchObject({ ok: false, code: "agent-paused", message: "Not handed off: Paused Helper is paused." });
+  const gone = await w.agent(w.member, "Gone Helper");
+  await rig!.http.receive(rig!.frame("exposure.snapshot", { revision: 2, exposures: [] }, gone.link) as never, gone.link);
+  expect(await call(gone.e.id)).toMatchObject({ ok: false, code: "not-your-agent" });
   link.alive = false;
   expect(await call(e.id)).toMatchObject({ ok: false, code: "agent-offline",
     message: "Not handed off: Example Helper is offline. Its Fleet isn't connected to the Hub. Start that Fleet, or hand off to another of your agents." });
@@ -119,6 +124,7 @@ it("refuses, with nothing added or posted: a member without the add right, offli
   expect(await call(e.id)).toMatchObject({ ok: false, code: "room-apps-off" });
   expect(w.posts()).toEqual([]); expect(w.agentMembers()).toEqual([]); expect(w.asks()).toEqual([]);
   expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_mcp_calls").get()).toEqual({ n: 0 });
+  expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_mcp_budgets").get()).toEqual({ n: 0 });   // a refusal spends no post budget
 });
 
 it("needs both rooms:post and agents:ask", async () => {
