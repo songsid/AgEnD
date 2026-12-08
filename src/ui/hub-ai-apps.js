@@ -12,12 +12,12 @@ import { AdGroupsNote } from "./hub-ad-groups-note.js";
 register("hubAppsList",{en:{connected:"Connected apps"},"zh-TW":{connected:"已連接的 App"}});
 
 /* M-4254: opening room files, in its own namespace for the same reason. */
-register("hubAppFiles",{en:{read:"Open files in those rooms",egress:"Files it opens go to your AI app and its provider too."},
- "zh-TW":{read:"開啟這些房間裡的檔案",egress:"它開啟的檔案也會交給你的 AI App 與它的服務商。"}});
+register("hubAppFiles",{en:{read:"Open files in those rooms",write:"Add files to those rooms",egress:"Files it opens go to your AI app and its provider too."},
+ "zh-TW":{read:"開啟這些房間裡的檔案",write:"在這些房間加入檔案",egress:"它開啟的檔案也會交給你的 AI App 與它的服務商。"}});
 
-export const APP_SCOPES=Object.freeze(["rooms:read","rooms:post","agents:ask","files:read"]);
+export const APP_SCOPES=Object.freeze(["rooms:read","rooms:post","agents:ask","files:read","files:write"]);
 const keys={"rooms:read":"read","rooms:post":"post","agents:ask":"ask"};
-const scopeLabel=scope=>scope==="files:read"?t("hubAppFiles.read"):ha(keys[scope]);
+const scopeLabel=scope=>scope==="files:read"?t("hubAppFiles.read"):scope==="files:write"?t("hubAppFiles.write"):ha(keys[scope]);
 const styles=new WeakMap();
 export function linkHubAppsCss(doc=typeof document==="undefined"?null:document){
  if(!doc?.head)return Promise.resolve(false);if(styles.has(doc))return styles.get(doc);

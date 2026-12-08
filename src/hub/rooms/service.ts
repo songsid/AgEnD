@@ -1603,7 +1603,8 @@ export class HubGroupRooms {
       this.member(db, id, me); if (this.room(db, id).archived) throw new HubRoomRefusal(409, "archived");
       const ref = store.createUpload(db, { roomId: id, uploader: me, name, bytes });
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "file.upload", result: "allowed",
-        reasonCode: `question:${ref.size}:${ref.mime}:${ref.sha256}`, contentRef: this.core.deps.content.put(tx, { question: ref.name }), roomId: id });
+        reasonCode: `question:${ref.size}:${ref.mime}:${ref.sha256}`, contentRef: this.core.deps.content.put(tx, { question: ref.name }), roomId: id,
+        ...(ctx.application ? { codeId: ctx.application.id } : {}) });   // M-4254: an upload through an AI app names the app
       return groupFileView(id, ref);
     }, this.fence(ctx));
   }

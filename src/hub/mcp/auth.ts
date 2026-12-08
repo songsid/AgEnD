@@ -6,7 +6,7 @@ import { personFromString, type HubCore, type HubOperationPermit } from "../http
 import { HubProtocolError, plain, person as personSchema, validated } from "../validation.js";
 import type { HubRequestContext, PersonKey } from "../types.js";
 
-export const HUB_MCP_SCOPES = ["rooms:read", "rooms:post", "agents:ask", "files:read"] as const;
+export const HUB_MCP_SCOPES = ["rooms:read", "rooms:post", "agents:ask", "files:read", "files:write"] as const;
 export type HubMcpScope = typeof HUB_MCP_SCOPES[number];
 export const HUB_MCP_APP_IDLE = 30 * 24 * 60 * 60_000;
 export const HUB_MCP_ACCESS_TTL = 60 * 60_000;

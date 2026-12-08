@@ -17,7 +17,7 @@ import { HUB_PERSONAL_AGENTS_MIGRATION, HUB_PERSONAL_ANSWER_ONLY_MIGRATION } fro
 import {HUB_ROOM_BRIEF_MIGRATION} from "../rooms/brief.js";
 import { HUB_ROOM_CONTEXT_MIGRATION } from "../rooms/context-cursor.js";
 import { HUB_MCP_AUTH_MIGRATION } from "../mcp/auth-schema.js";
-import { HUB_MCP_DOOR_MIGRATION, HUB_MCP_FILE_LINKS_MIGRATION } from "../mcp/door-schema.js";
+import { HUB_MCP_DOOR_MIGRATION, HUB_MCP_FILE_LINKS_MIGRATION, HUB_MCP_UPLOAD_LINKS_MIGRATION } from "../mcp/door-schema.js";
 /**
  * AgEnD Hub P1, slice 3: S3's own tables in the Hub server DB (`hub/hub.sqlite`), as S5 `HubMigration`s (component
  * "s3-http"). Nothing migrates on import; S5 runs `up` inside its immediate migration transaction.
@@ -239,4 +239,5 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
       CREATE INDEX hub_room_post_delete_exposure ON hub_room_posts(author_id) WHERE author_kind='agent' AND deleted_at IS NULL;`);
   } }),
   HUB_MCP_FILE_LINKS_MIGRATION,
+  HUB_MCP_UPLOAD_LINKS_MIGRATION,
 ]);

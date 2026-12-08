@@ -26,3 +26,9 @@ export const HUB_MCP_FILE_LINKS_MIGRATION = Object.freeze({component:"s3-mcp-fil
     room_id TEXT NOT NULL REFERENCES hub_group_rooms(id), file_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
   CREATE INDEX hub_mcp_file_links_app ON hub_mcp_file_links(app_id);`);
 }});
+/** M-4254: single-use upload links (digest only; 15 minutes), tied to the app's upload operation (hub_mcp_calls kind 'upload'). */
+export const HUB_MCP_UPLOAD_LINKS_MIGRATION = Object.freeze({component:"s3-mcp-upload-links",version:1,up(db:Database.Database) {
+  db.exec(`CREATE TABLE hub_mcp_upload_links (token_hash TEXT PRIMARY KEY, app_id TEXT NOT NULL REFERENCES hub_mcp_apps(id),
+    operation_id TEXT NOT NULL, room_id TEXT NOT NULL REFERENCES hub_group_rooms(id), name TEXT NOT NULL, size INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+  CREATE INDEX hub_mcp_upload_links_app ON hub_mcp_upload_links(app_id,operation_id);`);
+}});
