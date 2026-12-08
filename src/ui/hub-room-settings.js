@@ -33,6 +33,11 @@ register("hubRoomSettingsRole", {
   en: { managersOnly: "Only room managers can change this. Ask a room manager." },
   "zh-TW": { managersOnly: "只有房間管理員可以變更這項設定。請房間管理員協助。" },
 });
+// M-4254: what the AI-app switch lets through, files included (the egress the room agrees to).
+register("hubRoomAiApps", {
+  en: { hint: "AI apps that members connect can read this room's messages and files, and post here. What they read goes to each app's provider." },
+  "zh-TW": { hint: "成員連接的 AI App 可以讀這個房間的訊息和檔案，也可以在這裡發言。它們讀到的內容會交給各 App 的服務商。" },
+});
 const isAgent = (m) => m.kind === "agent" || m.kind === "later";
 
 /** 離開房間 for anyone: → { ok } or { ok: false, text } (the last manager is told to hand the role on first). */
@@ -198,7 +203,7 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
       ${typeof settings.membersCanAddOwnAgents === "boolean" ? html`<div class="field"><label class="check"><input id="hubRoomMemberAgents" class="s-ui-toggle" type="checkbox" role="switch" checked=${memberAgents} disabled=${busy}
         onChange=${e => { const v = e.target.checked; setMemberAgents(v); void setRoom({ membersCanAddOwnAgents: v }, () => setMemberAgents(!v)); }} /><span>${hs("membersOwnAgents")}</span></label><p class="note">${hs("membersOwnAgentsHint")}</p></div>` : null}
       ${typeof settings.aiApps==="boolean"&&typeof client.setRoomAiApps==="function"?html`<label class="check"><input id="hubRoomAiApps" class="s-ui-toggle" type="checkbox" role="switch" checked=${aiApps} disabled=${busy}
-        onChange=${e=>{const value=e.target.checked;setAiApps(value);void act(()=>client.setRoomAiApps(aiAppsScope,roomId,value),()=>setAiApps(!value));}}/><span>${ha("roomSwitch")}</span></label>`:null}
+        onChange=${e=>{const value=e.target.checked;setAiApps(value);void act(()=>client.setRoomAiApps(aiAppsScope,roomId,value),()=>setAiApps(!value));}}/><span>${ha("roomSwitch")}</span></label><p class="note">${t("hubRoomAiApps.hint")}</p>`:null}
       <fieldset class="field"><legend>${hroom("newMembersSee")}</legend>
         ${[["since-join", hroom("historyAfter")], ["all", hroom("historyAll")]].map(([value, label]) => html`<label class="check" key=${value}><input type="radio" name="hubRoomHistory" value=${value} checked=${history === value} disabled=${busy}
           onChange=${() => { const old = history; setHistory(value); void setRoom({ historyForNew: value }, () => setHistory(old)); }} /><span>${label}</span></label>`)}

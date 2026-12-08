@@ -18,13 +18,16 @@ async function mount(name="AppConsentPage",language="en",overrides:any={},props:
  const link=p.document.querySelector('link[data-hub-apps-css="1"]');expect(link?.getAttribute("href")).toBe("/assets/hub-ai-apps.css");fire(link!,"load");await settle(20);
  return{p,client,returnTo,end:()=>{for(const fn of ended)fn();}};
 }
-it.each(["en","zh-TW"])("draws three selected consent scopes and the disabled later permission (%s)",async language=>{
- const{p}=await mount("AppConsentPage",language);const fields=[...p.root.querySelectorAll('input[type="checkbox"]')];expect(fields).toHaveLength(4);expect(fields.slice(0,3).every((x:any)=>x.checked&&!x.disabled)).toBe(true);expect(fields[3].checked).toBe(false);expect(fields[3].disabled).toBe(true);
+it.each(["en","zh-TW"])("draws four selected consent scopes and the disabled later permission (%s)",async language=>{
+ const{p}=await mount("AppConsentPage",language);const fields=[...p.root.querySelectorAll('input[type="checkbox"]')];expect(fields).toHaveLength(5);expect(fields.slice(0,4).every((x:any)=>x.checked&&!x.disabled)).toBe(true);expect(fields[4].checked).toBe(false);expect(fields[4].disabled).toBe(true);
+ // M-4254: opening files is its own tick, and the consent says plainly where opened files go.
+ expect(p.root.querySelector('[data-app-scope="files:read"]')!.parentElement!.textContent).toBe(language==="en"?"Open files in those rooms":"開啟這些房間裡的檔案");
+ expect(p.root.textContent).toContain(language==="en"?"Files it opens go to your AI app and its provider too.":"它開啟的檔案也會交給你的 AI App 與它的服務商。");
  expect(p.root.textContent).toContain("Casey");expect(p.root.textContent).toContain(language==="en"?"provider":"服務商");expect(button(p,language==="en"?"Allow":"允許")).toBeTruthy();
 });
 it("sends only the chosen scopes and follows a validated callback, without a caller identity",async()=>{
  const{p,client,returnTo}=await mount();const read=p.root.querySelector('[data-app-scope="rooms:read"]');read.checked=false;fire(read,"change");await settle(5);fire(button(p,"Allow"),"click");await settle(15);
- expect(client.saveAppConsent).toHaveBeenCalledExactlyOnceWith("owned-scope","owned",{scopes:["rooms:post","agents:ask"]});expect(returnTo).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:43123/callback?code=owned");
+ expect(client.saveAppConsent).toHaveBeenCalledExactlyOnceWith("owned-scope","owned",{scopes:["rooms:post","agents:ask","files:read"]});expect(returnTo).toHaveBeenCalledExactlyOnceWith("http://127.0.0.1:43123/callback?code=owned");
 });
 it("discloses an HTTPS app's return origin independently of its unverified name",async()=>{
  const{p}=await mount("AppConsentPage","en",{appConsent:vi.fn(async()=>({ok:true,name:"Claude Code",scopes:[...ui.APP_SCOPES],redirectOrigin:"https://other-app.example"}))});

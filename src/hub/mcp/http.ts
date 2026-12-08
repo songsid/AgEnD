@@ -3,7 +3,7 @@ import type {IncomingMessage,ServerResponse} from "node:http";
 import {StreamableHTTPServerTransport} from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {HubMcpAuth,HubMcpOAuthError,HUB_MCP_SCOPES} from "./auth.js";
 import {HubMcpPolicy} from "./policy.js";
-import {HubMcpTools,type HubMcpServices} from "./tools.js";
+import {HubMcpTools,hubFileLinkHash,type HubMcpServices} from "./tools.js";
 import {hubPersonMcp} from "./server.js";
 import type {HubCore} from "../http/core.js";
 import type {HubSessions} from "../sessions.js";
@@ -34,6 +34,8 @@ export class HubMcpDoor {
   private closed=false;private active=0;private readonly perApp=new Map<string,number>();
   private readonly transports=new Set<StreamableHTTPServerTransport>();
   private readonly buckets=new Map<string,{window:number;used:number}>();
+  /** M-4254: file-link fetches running per app (at most 2). */
+  private readonly fetches=new Map<string,number>();
   constructor(private readonly core:HubCore,private readonly sessions:HubSessions,services:HubMcpServices) {
     this.policy=new HubMcpPolicy(core,reason=>this.auth.revokePolicyGrants({kind:"all"},reason));this.auth=new HubMcpAuth(core,this.policy);this.tools=new HubMcpTools(core,this.policy,services);
   }
@@ -45,10 +47,12 @@ export class HubMcpDoor {
     this.buckets.set(key,{window,used:(old?.used??0)+1});
   }
   handle(req:IncomingMessage,res:ServerResponse,url:URL):boolean {
-    const owned=paths.has(url.pathname)||/^\/hub\/v1\/me\/ai-apps\/[a-f0-9-]{36}$/.test(url.pathname)||/^\/hub\/v1\/rooms\/[a-f0-9-]{36}\/ai-apps$/.test(url.pathname);
+    const owned=paths.has(url.pathname)||url.pathname.startsWith("/mcp/files/")||/^\/hub\/v1\/me\/ai-apps\/[a-f0-9-]{36}$/.test(url.pathname)||/^\/hub\/v1\/rooms\/[a-f0-9-]{36}\/ai-apps$/.test(url.pathname);
     if(!owned)return false;
     void this.route(req,res,url).catch(error=>{
       if(url.pathname==="/mcp"&&(error instanceof HubMcpOAuthError&&error.error!=="temporarily_unavailable"||error instanceof HubProtocolError&&["denied","revoked"].includes(error.code)))return json(res,401,{error:"invalid_token",message:"Sign in again."},{"WWW-Authenticate":`Bearer resource_metadata="${this.core.deps.config.webOrigin}/.well-known/oauth-protected-resource/mcp"`});
+      // M-4254: a file link whose app can no longer read is refused like any other ended access.
+      if(url.pathname.startsWith("/mcp/files/")&&error instanceof HubMcpOAuthError&&error.error!=="temporarily_unavailable")return json(res,403,{code:"denied"});
       if(error instanceof HubMcpOAuthError)return json(res,error.error==="temporarily_unavailable"?503:400,{error:error.error});
       const code=error instanceof HubProtocolError?error.code:"unavailable";
       json(res,code==="denied"||code==="revoked"?403:code==="backpressure"?429:code==="not-found"?404:code==="invalid"?400:503,{code});
@@ -79,6 +83,7 @@ export class HubMcpDoor {
       const result=grant_type==="authorization_code"?await this.auth.exchangeCode(params):grant_type==="refresh_token"?await this.auth.refresh(params):null;
       if(!result)throw new HubMcpOAuthError("invalid_request");return json(res,200,result);
     }
+    if(path.startsWith("/mcp/files/"))return this.fileLink(req,res,path.slice("/mcp/files/".length),method,url);
     if(path==="/mcp") {
       if(url.searchParams.size)throw new HubProtocolError("invalid");
       const authorization=req.headers.authorization,token=typeof authorization==="string"&&/^Bearer [A-Za-z0-9_-]{43}$/.test(authorization)?authorization.slice(7):null;
@@ -126,6 +131,34 @@ export class HubMcpDoor {
     const roomId=path.split("/")[4]!;
     if(method!=="PATCH"||url.searchParams.size)throw new HubProtocolError("invalid");const value=await body(req) as {enabled?:unknown};
     if(!value||Object.keys(value).length!==1)throw new HubProtocolError("invalid");return json(res,200,await this.policy.saveRoom(ctx,roomId,value.enabled));
+  }
+  /**
+   * M-4254: a single-use file link from hub_file_read. No bearer: the link is spent first, then the app it was issued to
+   * must still hold its grant, files:read and the room's AI-app setting, and the person must still see the file.
+   */
+  private async fileLink(req:IncomingMessage,res:ServerResponse,token:string,method:string,url:URL) {
+    if(method!=="GET"||url.searchParams.size)throw new HubProtocolError("invalid");
+    this.admission(req);
+    if(!/^[A-Za-z0-9_-]{43}$/.test(token))throw new HubProtocolError("not-found");
+    const key=hubFileLinkHash(token),now=this.core.now();
+    const link=this.core.atomic(db=>db.prepare("SELECT app_id,room_id,file_id,expires_at FROM hub_mcp_file_links WHERE token_hash=?").get(key) as
+      {app_id:string;room_id:string;file_id:string;expires_at:number}|undefined);
+    if(!link||link.expires_at<=now)throw new HubProtocolError("not-found");
+    if((this.fetches.get(link.app_id)??0)>=2)throw new HubProtocolError("backpressure");
+    if(this.core.atomic(db=>db.prepare("DELETE FROM hub_mcp_file_links WHERE token_hash=? AND expires_at>?").run(key,now).changes)!==1)throw new HubProtocolError("not-found");
+    this.fetches.set(link.app_id,(this.fetches.get(link.app_id)??0)+1);
+    try {
+      const p=await this.auth.linkPrincipal(link.app_id);
+      const file=await this.tools.linkFile({...p,context:{...p.context,isCurrent:()=>p.context.isCurrent?.()===true&&this.live()&&!res.destroyed}},link.room_id,link.file_id);
+      if(res.destroyed||res.writableEnded)return;
+      // The web download's headers: never executed or sniffed, always an attachment.
+      res.writeHead(200,{"Content-Type":file.mime,"Content-Length":String(file.bytes.length),"X-Content-Type-Options":"nosniff",
+        "Content-Security-Policy":"default-src 'none'; sandbox","Cache-Control":"no-store","Referrer-Policy":"no-referrer","Cross-Origin-Resource-Policy":"same-origin",
+        "Content-Disposition":`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`});
+      res.end(file.bytes);
+    } finally {
+      const n=(this.fetches.get(link.app_id)??1)-1;if(n)this.fetches.set(link.app_id,n);else this.fetches.delete(link.app_id);
+    }
   }
   async close(){this.closed=true;this.buckets.clear();await Promise.all([...this.transports].map(t=>t.close().catch(()=>{})));this.transports.clear();}
 }
