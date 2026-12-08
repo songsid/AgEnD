@@ -925,25 +925,32 @@ export class HubGroupRooms {
       catch { /* A room member may still read the room when a separate direct-chat allowance is held. */ }
     }
     // M-4250: the owner of a published agent in this room may ask it with no grant, as New chat offers (#4728,
-    // canAskAsOwner): the same checks the owner chat's open() makes (eligible owner, group policy, exact exposure), and a
-    // paused, frozen or withdrawn agent, or one of a removed Fleet, is not offered.
-    const retired = new Set(this.core.deps.store.read().fleets.filter(f => f.status === "revoked").map(f => f.id));
+    // canAskAsOwner), under the checks the owner chat's open() makes (eligible owner, group policy for the exact exposure).
+    // Each permit is only a hint here: the projection below rechecks it, and a stale one drops that agent's hint, never
+    // the room's reply (Prism #4968).
+    const ownerPermits = new Map<string, HubOperationPermit>();
     const owned = this.core.atomic(db => (db.prepare(`SELECT m.subject FROM hub_room_members m JOIN hub_exposures e ON e.id=m.subject
       WHERE m.room_id=? AND m.kind='agent' AND e.owner=?`).all(id, me) as { subject: string }[]).map(r => r.subject).filter(e => !canAsk.has(e)));
     if (owned.length && await this.core.eligible(personFromString(me))) for (const exposureId of owned) {
-      try {
-        const permit = await this.core.groupExposure(exposureId, personFromString(me), this.core.groupContext(ctx));
-        const askable = this.core.atomic(db => { const row = readExposure(db, exposureId);
-          return !!row && row.owner === me && exposureOf(row).state === "published" && !(row.fleet_id !== null && retired.has(row.fleet_id)); });
-        if (!askable) continue;
-        permit.assertCurrent(); directProofs.push(permit); canAsk.add(exposureId);
-      } catch { /* Not offered: the owner chat's open() would refuse it too. */ }
+      try { ownerPermits.set(exposureId, await this.core.groupExposure(exposureId, personFromString(me), this.core.groupContext(ctx))); }
+      catch { /* Not offered: the owner chat's open() would refuse it too. */ }
     }
     return this.core.atomic(db => {
       const own = this.member(db, id, me), room = this.room(db, id);
       // M-3533 R2a: each shared agent's look (its owner's catalog colour and emoji), each Fleet's catalog read once.
       const catalogs = new Map<string, Map<string, RoomOfficeLook> | null>();
       const transportState = this.core.deps.store.read();
+      // M-4250: the owner's hint as of this projection: still theirs, published (not paused, frozen or withdrawn), its
+      // Fleet not removed now, and its group-policy permit still current.
+      const removedFleets = new Set(transportState.fleets.filter(f => f.status === "revoked").map(f => f.id));
+      const ownerAsks = (exposureId: string): boolean => {
+        const permit = ownerPermits.get(exposureId); if (!permit) return false;
+        try {
+          const row = readExposure(db, exposureId);
+          if (!row || row.owner !== me || exposureOf(row).state !== "published" || (row.fleet_id !== null && removedFleets.has(row.fleet_id))) return false;
+          permit.assertCurrent(); return true;
+        } catch { return false; }
+      };
       const lookOf = (fleetId: string, exposureId: string) => {
         if (!catalogs.has(fleetId)) catalogs.set(fleetId, this.looks ? this.looks(fleetId, db, transportState) : null);
         return catalogs.get(fleetId)?.get(exposureId) ?? null;
@@ -952,7 +959,7 @@ export class HubGroupRooms {
         if (m.kind === "assistant") return { id: "assistant", kind: m.kind, name: "Hub assistant", role: m.role, presence: this.assistant.presence(id) };
         if (m.kind === "agent") { const e = readExposure(db, m.subject), look = memberLook(e?.fleet_id ? lookOf(e.fleet_id, m.subject) : null); return { id: m.subject, kind: m.kind, name: e?.display_name ?? m.subject, ...(look ? { look } : {}), ...agentIntro(db,m.subject), role: m.role,
           ...(e ? { agentKind: e.source_kind === "personal" ? "personal" as const : "fleet" as const } : {}),
-          ...(e?.answer_only===1?{answerOnly:true}:{}), owner: { name: this.name(db, m.owner_at_join ?? ""), ...(m.owner_at_join ? { id: m.owner_at_join } : {}), ...(m.owner_at_join === me ? { mine: true } : {}) }, ...this.agents.presence(m.subject, db), canAsk: canAsk.has(m.subject) }; }
+          ...(e?.answer_only===1?{answerOnly:true}:{}), owner: { name: this.name(db, m.owner_at_join ?? ""), ...(m.owner_at_join ? { id: m.owner_at_join } : {}), ...(m.owner_at_join === me ? { mine: true } : {}) }, ...this.agents.presence(m.subject, db), canAsk: canAsk.has(m.subject) || ownerAsks(m.subject) }; }
         return { id: m.id, kind: m.kind, name: this.name(db, m.subject), role: m.role,
           signedIn: !!db.prepare("SELECT 1 FROM hub_people WHERE person=?").get(m.subject),
           presence: db.prepare("SELECT 1 FROM hub_sessions WHERE person=? AND state='active' AND expires_at>?").get(m.subject, this.core.now()) ? "online" : "offline" };
