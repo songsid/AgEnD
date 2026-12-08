@@ -48,6 +48,7 @@ import { quotaLine, quotaLowLine, quotaPausedLine } from "../quota-notice.js";
 import { parse as parseToml } from "smol-toml";
 import { codexPolicyRecourseVisible, codexPolicyRecourseCard } from "./codex-policy-recourse.js";
 import { codexPrecaution } from "./codex-precaution.js";
+import { type HookSource, withCarriedHookTrust } from "./codex-hook-trust.js";
 import { selectionCard } from "../selection-card.js";
 /**
  * #2910 D4: a Codex selection AgEnD holds for a person (an approval, a trust variant, a model switch, a session picker),
@@ -1642,6 +1643,7 @@ export class CodexPaneDetectors {
       this.rateSwitchPickerDialog(),
       ...this.sessionHoldDialogs(),
       this.policyRecourseHoldDialog(),
+      this.hooksReviewHoldDialog(),
       this.unknownSelectionHoldDialog(),
     ];
   }
@@ -1833,6 +1835,27 @@ export class CodexPaneDetectors {
     };
   }
 
+  /**
+   * M-4272: "Hooks need review" — a hook from the person's own Codex settings that their records don't trust (new or
+   * changed since they trusted it; trust they gave is carried over by carryHookTrust). Held, never answered: trusting
+   * is theirs to do in their own Codex, after which a restart starts clean. Ahead of the generic selection hold so the
+   * notice says what to do.
+   */
+  private hooksReviewHoldDialog(): RuntimeDialog {
+    return {
+      pattern: /^\s*Hooks need review\s*$/m,
+      keys: [],
+      description: "Codex hooks need review — reviewed in the person's own Codex, then a restart",
+      holdOnly: true,
+      blocksDelivery: true,
+      inputBlocked: true,
+      humanOnly: true,
+      parkedAdvice: "codex-hooks-review",
+      isActive: pane => codexUnknownSelectionVisible(pane) && /^\s*Hooks need review\s*$/m.test(pane)
+        && /^\s*(?:[›❯>]\s+)?\d+\.\s+Trust all and continue\s*$/m.test(pane),
+    };
+  }
+
   private unknownSelectionHoldDialog(): RuntimeDialog {
     return {
       pattern: /^\s*[›❯>]\s+\S/m,
@@ -1871,6 +1894,7 @@ export class CodexPaneDetectors {
       this.workspaceLimitPromptDialog(),
       ...this.sessionHoldDialogs(),
       this.policyRecourseHoldDialog(),
+      this.hooksReviewHoldDialog(),
       this.unknownSelectionHoldDialog(),
     ];
   }
@@ -2211,6 +2235,7 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
     for (const [name, entry] of Object.entries(config.mcpServers)) {
       content += `\n${renderMcpServer(name, entry, config.instanceName)}`;
     }
+    content = this.carryHookTrust(content);
     atomicWritePrivate(join(this.isolatedCodexHome, "config.toml"), content);
 
     this.enableContextStatusLine();
@@ -2269,6 +2294,37 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
       ? (content.length && !content.endsWith("\n") ? `${content}\n${LINE}` : `${content}${LINE}`)
       : `${content.slice(0, firstSection)}${LINE}${content.slice(firstSection)}`;
     try { atomicWritePrivate(configPath, updated); } catch { /* best effort */ }
+  }
+
+  /**
+   * M-4272: the person's own hook trust from ~/.codex, re-keyed to this home's paths (see codex-hook-trust.ts), so a
+   * hook they trusted does not stop every launch on "Hooks need review". Never throws; skips are logged.
+   */
+  private carryHookTrust(content: string, platform: NodeJS.Platform = process.platform): string {
+    try {
+      // The keys hold resolved paths as Codex spells them; on Windows that spelling is not verified yet.
+      if (platform === "win32") return content;
+      const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
+      const shared = this.sharedCodexHome, home = real(this.isolatedCodexHome);
+      const paths = (file: string) => [...new Set([join(shared, file), join(real(shared), file)])];
+      let configHooks: unknown;
+      try { configHooks = (parseToml(content) as Record<string, unknown>).hooks; } catch { /* withCarriedHookTrust reports it */ }
+      const sources: HookSource[] = [{ sharedPaths: paths("config.toml"), instancePath: join(home, "config.toml"), hooks: configHooks }];
+      // hooks.json only when this home's file is the person's (the link prepareIsolatedHome made), so the hooks match.
+      const sharedJson = join(shared, "hooks.json"), ownJson = join(this.isolatedCodexHome, "hooks.json");
+      if (existsSync(sharedJson) && existsSync(ownJson) && real(sharedJson) === real(ownJson)) {
+        try {
+          const parsed = JSON.parse(readFileSync(sharedJson, "utf-8")) as { hooks?: unknown };
+          sources.push({ sharedPaths: paths("hooks.json"), instancePath: join(home, "hooks.json"), hooks: parsed?.hooks });
+        } catch { console.warn("[agend] Codex hook trust: ~/.codex/hooks.json does not parse; its trust is not carried"); }
+      }
+      const result = withCarriedHookTrust(content, sources);
+      if (result.skipped.length) console.warn(`[agend] Codex hook trust not carried: ${result.skipped.join("; ").slice(0, 400)}`);
+      return result.content;
+    } catch (e) {
+      console.warn(`[agend] Codex hook trust not carried: ${String((e as Error)?.message ?? e).slice(0, 200)}`);
+      return content;
+    }
   }
 
   /**

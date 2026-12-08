@@ -12,7 +12,8 @@ mkdirSync(instDir, { recursive: true }); mkdirSync(workDir, { recursive: true })
 // The shared home's config is what writeConfig copies into the instance home: point it at the mock.
 const shared = process.env.CODEX_HOME!;
 mkdirSync(shared, { recursive: true });
-writeFileSync(join(shared, "config.toml"), [
+// GEN_KEEP_SHARED=1: keep the shared config as it is (a second launch after a test edited it).
+if (process.env.GEN_KEEP_SHARED !== "1") writeFileSync(join(shared, "config.toml"), [
   `model = "mock-model"`, `model_provider = "mock"`,
   `[model_providers.mock]`, `name = "mock"`, `base_url = "http://127.0.0.1:${port}/v1"`,
   `wire_api = "responses"`, `requires_openai_auth = false`, ``,
