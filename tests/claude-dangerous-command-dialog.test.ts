@@ -285,6 +285,29 @@ describe("runtime dangerous-command self-heal", () => {
     } finally { daemon.freezeRuntimeMonitors(); }
   });
 
+  // #4995 review: a possibly-sent paste after an earlier paste-failed of the same reason still gets its own warn.
+  it("warns about a possibly-sent paste even after the same reason was logged", async () => {
+    vi.useFakeTimers();
+    const { daemon, logger, tmux, submitSystemPaste } = repaintAfterDenial();
+    let pasteCount = 0;
+    Object.assign(tmux, { lastInputWasNotSent: () => pasteCount === 1 });
+    tmux.pasteBuffer = vi.fn(async (_text = "", opts?: { guard?: () => boolean }) => {
+      if (opts?.guard && !opts.guard()) return false;
+      pasteCount++;
+      return false;
+    });
+    daemon.submitSystemPaste = submitSystemPaste;
+    const followUps = () => logger.warn.mock.calls.filter(([, msg]) => msg === "Safety dialog notice follow-up failed").map(([f]) => f);
+    try {
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(pasteCount).toBe(2);
+      expect(followUps()).toEqual([
+        expect.objectContaining({ reason: "paste-failed", mayHavePasted: false }),
+        expect.objectContaining({ reason: "paste-failed", mayHavePasted: true }),
+      ]);
+    } finally { daemon.freezeRuntimeMonitors(); }
+  });
+
   it("drops the notice after a respawn, and says so in the log", async () => {
     vi.useFakeTimers();
     const { daemon, keys, logger } = repaintAfterDenial();

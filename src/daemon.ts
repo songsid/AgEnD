@@ -5491,8 +5491,10 @@ export class Daemon extends EventEmitter {
     // M-4270: a busy pane fails every scan for the same reason: say it once per notice. The notice has no age bound, as
     // dropping it would leave the agent believing the person refused: a late delivery is logged with its age instead.
     const logOnce = (reason: string, fields: Record<string, unknown> = {}) => {
-      if (notice.loggedReasons.has(reason)) return;
-      notice.loggedReasons.add(reason);
+      // A paste that may have gone through is its own outcome: never folded into an earlier failure of the same reason.
+      const key = fields.mayHavePasted ? `${reason}:may-have-pasted` : reason;
+      if (notice.loggedReasons.has(key)) return;
+      notice.loggedReasons.add(key);
       if (reason === "composer-not-empty") {
         this.logger.info({ dialog: notice.dialog, reason, ageMs: ageMs() }, "Safety dialog notice waiting for an empty input box");
       } else {
