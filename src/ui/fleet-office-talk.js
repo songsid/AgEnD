@@ -77,6 +77,7 @@ export function createTalk({ fetch: f = (...a) => fetch(...a), rid = () => `ot${
     const r = { key: `${m.boot}-${m.id}`, role: m.role, text, ts: m.ts };
     if (typeof m.messageId === "string" && m.messageId) r.messageId = m.messageId;
     if (m.role === "user" && typeof m.clientId === "string" && m.clientId) r.clientId = m.clientId;   // the live copy's only
+    if (typeof m.character === "string" && m.character) r.character = m.character;   // a Test Room character's conversation
     return r;
   };
   /** The page's own sends that the server's copy now stands for (same messageId, or same clientId): gone. Whether any went. */
@@ -124,11 +125,15 @@ export function createTalk({ fetch: f = (...a) => fetch(...a), rid = () => `ot${
       const words = String(text || "").trim();
       if (!words) return false;
       const th = thread(name), clientId = rid(), mine = { key: `c-${clientId}`, role: "user", text: words, pending: true, clientId, local: true };
+      const character = extra && extra.scene && extra.scene.character;
+      if (typeof character === "string" && character) mine.character = character;
       th.msgs.push(mine); keep(th); changed(name);
       try {
         const body = { ...(extra || {}), instance: name, message: words, clientId };
         const r = await f("/ui/send", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         const d = await r.json().catch(() => ({}));
+        // talkCharacter: the one refusal the dialogue words (the agent is still answering another character).
+        if (d.error === "character_busy") mine.reason = "character_busy";
         if (!r.ok || d.error || d.sent === false) throw new Error(d.error || "send");
         mine.pending = false;
         if (typeof d.messageId === "string" && d.messageId) { mine.messageId = d.messageId; settle(th); }
@@ -147,7 +152,7 @@ export function createTalk({ fetch: f = (...a) => fetch(...a), rid = () => `ot${
       const i = m.role === "user" && m.clientId ? th.msgs.findIndex((x) => x.local && x.clientId === m.clientId) : -1;
       if (i >= 0) th.msgs[i] = r; else th.msgs.push(r);
       settle(th);
-      if (r.role === "agent") said.set(m.instance, { text: r.text, at: Date.now(), page: 0, pageAt: null, pages: 1, whole: false, wholeAt: null });
+      if (r.role === "agent") said.set(m.instance, { text: r.text, at: Date.now(), page: 0, pageAt: null, pages: 1, whole: false, wholeAt: null, ...(r.character ? { character: r.character } : {}) });
       keep(th); changed(m.instance);
     },
   };

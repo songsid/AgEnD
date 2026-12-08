@@ -25,7 +25,7 @@ import { OfficeActLimiter } from "./web-office-acts.js";
 export const SCENE_ACTION_LIMITS = {
   perTurn: 3, actsPerMinute: 6, actsPerHour: 60, readsPerMinute: 12, readsPerHour: 240,
   stateBytes: 2_048, stateTextMax: 160, argTextMax: 100, longMaxSeconds: 600,
-  declaredActions: 32, declaredState: 32, declaredInteractions: 16, parameters: 6, enumValues: 64, expandedEnumValues: 256, intAbs: 1_000_000,
+  declaredActions: 32, declaredState: 32, declaredInteractions: 16, declaredCharacters: 32, parameters: 6, enumValues: 64, expandedEnumValues: 256, intAbs: 1_000_000,
   objectFields: 16, objectDepth: 2, objectItems: 32, mapEntries: 64,
   label: 40,
 } as const;
@@ -67,8 +67,10 @@ export interface DeclaredAction {
   cancels: boolean;
 }
 export interface DeclaredInteraction { id: string; label: string }
+/** A character the scene shows for one of its agents: its id and the name the dashboard shows (and the agent is told). */
+export interface DeclaredCharacter { id: string; label: string }
 export type DeclaredEvent = { id: string; values: readonly string[] };
-export interface SceneManifest { events?: readonly DeclaredEvent[]; actions: readonly DeclaredAction[]; state: readonly StateField[]; interactions: readonly DeclaredInteraction[] }
+export interface SceneManifest { events?: readonly DeclaredEvent[]; actions: readonly DeclaredAction[]; state: readonly StateField[]; interactions: readonly DeclaredInteraction[]; characters?: readonly DeclaredCharacter[] }
 export type Refusal = { ok: false; error: string; message: string };
 export type ManifestResult = { ok: true; manifest: SceneManifest } | { ok: false; error: "scene_manifest"; detail: string };
 
@@ -202,12 +204,14 @@ function parseAction(raw: unknown, i: number): DeclaredAction | string {
 }
 
 /**
- * The manifest a person uploads with a scene: `{ actions?: [...], state?: {key: decl}, interactions?: [{id, label}] }`.
+ * The manifest a person uploads with a scene: `{ actions?: [...], state?: {key: decl}, interactions?: [{id, label}] }`, plus
+ * optional `events` and `characters: [{id, label}]` (the characters a conversation may be with; used only with the scene's
+ * talkCharacter switch on).
  * Checked whole at upload, and the parsed form is what call time checks against; any malformed part refuses all of it.
  */
 export function parseSceneManifest(raw: unknown): ManifestResult {
   const bad = (detail: string): ManifestResult => ({ ok: false, error: "scene_manifest", detail });
-  if (!isRecord(raw) || !hasOnly(raw, ["actions", "state", "interactions", "events"])) return bad("The manifest is an object with actions, state and interactions, plus optional events.");
+  if (!isRecord(raw) || !hasOnly(raw, ["actions", "state", "interactions", "events", "characters"])) return bad("The manifest is an object with actions, state and interactions, plus optional events and characters.");
   const { actions = [], state = {}, interactions = [] } = raw as Record<string, unknown>;
   if (!Array.isArray(actions) || actions.length > SCENE_ACTION_LIMITS.declaredActions) return bad(`actions: at most ${SCENE_ACTION_LIMITS.declaredActions}.`);
   if (!isRecord(state) || Object.keys(state).length > SCENE_ACTION_LIMITS.declaredState) return bad(`state: an object of at most ${SCENE_ACTION_LIMITS.declaredState} keys.`);
@@ -245,7 +249,21 @@ export function parseSceneManifest(raw: unknown): ManifestResult {
       events.push({ id: event.id, values: event.values });
     }
   }
-  return { ok: true, manifest: { actions: parsedActions, state: parsedState, interactions: parsedInteractions, ...(events ? { events } : {}) } };
+  let characters: DeclaredCharacter[] | undefined;
+  if (raw.characters !== undefined) {
+    if (!Array.isArray(raw.characters) || !raw.characters.length || raw.characters.length > SCENE_ACTION_LIMITS.declaredCharacters) {
+      return bad(`characters: 1–${SCENE_ACTION_LIMITS.declaredCharacters}.`);
+    }
+    characters = [];
+    for (const [i, x] of raw.characters.entries()) {
+      if (!isRecord(x) || !hasOnly(x, ["id", "label"]) || typeof x.id !== "string" || !ID.test(x.id) || !plainText(x.label, SCENE_ACTION_LIMITS.label)) {
+        return bad(`characters[${i}]: {id: [a-z0-9_-]{1,40}, label: plain text ≤ ${SCENE_ACTION_LIMITS.label}}.`);
+      }
+      if (characters.some(y => y.id === x.id)) return bad(`characters[${i}].id "${x.id}" is declared twice.`);
+      characters.push({ id: x.id, label: x.label as string });
+    }
+  }
+  return { ok: true, manifest: { actions: parsedActions, state: parsedState, interactions: parsedInteractions, ...(events ? { events } : {}), ...(characters ? { characters } : {}) } };
 }
 
 /** A declaration back in the manifest's own shape (`{enum}` | `{int}` | `{text}` | `{bool}` | `{array}` | `{object}` | `{map}`, with `persist` and `nullable`). */
@@ -269,7 +287,8 @@ export function actionJson(a: DeclaredAction): Record<string, unknown> {
 export function manifestJson(m: SceneManifest): Record<string, unknown> {
   const state: Record<string, unknown> = {};
   for (const f of m.state) state[f.key] = declJson(f);
-  return { actions: m.actions.map(actionJson), state, interactions: m.interactions.map(x => ({ id: x.id, label: x.label })), ...(m.events ? { events: m.events } : {}) };
+  return { actions: m.actions.map(actionJson), state, interactions: m.interactions.map(x => ({ id: x.id, label: x.label })), ...(m.events ? { events: m.events } : {}),
+    ...(m.characters ? { characters: m.characters.map(x => ({ id: x.id, label: x.label })) } : {}) };
 }
 
 /** The value passes its declaration, strictly: no undeclared object keys, no extra map entries (text at most `textMax` too). */

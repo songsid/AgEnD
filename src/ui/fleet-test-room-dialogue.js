@@ -6,7 +6,7 @@ register("sceneDialogue", {
   en: {
     phone: "Messages with {0}", face: "Conversation with {0}", close: "Close conversation", history: "History",
     closeHistory: "Close history", placeholder: "Write a message…", send: "Send", next: "Next part", reveal: "Show this part",
-    me: "You", pending: "Sending", failed: "Send failed", empty: "No messages yet.", loading: "Loading messages…",
+    me: "You", pending: "Sending", failed: "Send failed", busy: "Still answering another character — try again after that reply", empty: "No messages yet.", loading: "Loading messages…",
     loadFailed: "Could not load messages.", thread: "Message thread", accept: "Accept", later: "Later", story: "Story",
     playStory: "Open story", seen: "Seen · available to replay", reportReady: "A report is available.",
     reportFull: "Read the full report", collect: "Collect report", collected: "Report collected", readOnly: "Read-only conversation.",
@@ -14,7 +14,7 @@ register("sceneDialogue", {
   "zh-TW": {
     phone: "與 {0} 的手機聊天", face: "與 {0} 對話", close: "關閉對話", history: "紀錄",
     closeHistory: "關閉紀錄", placeholder: "輸入訊息…", send: "送出", next: "下一段", reveal: "顯示這一段全文",
-    me: "你", pending: "傳送中", failed: "傳送失敗", empty: "目前沒有訊息。", loading: "讀取訊息中…",
+    me: "你", pending: "傳送中", failed: "傳送失敗", busy: "對方還在回覆另一個角色，等回完再試", empty: "目前沒有訊息。", loading: "讀取訊息中…",
     loadFailed: "暫時無法讀取訊息。", thread: "訊息串", accept: "答應", later: "改天", story: "故事",
     playStory: "開啟故事", seen: "已看完・可重播", reportReady: "有一份新回報。",
     reportFull: "查看完整回報", collect: "收下回報", collected: "已收下回報", readOnly: "目前只能讀取訊息。",
@@ -69,7 +69,7 @@ export function pageEnd(chars, start, fits) {
 
 function messageLine(message) {
   return html`<span>${message.text}${message.pending ? html` <small>(${label("pending")})</small>` :
-    message.failed ? html` <small>(${label("failed")})</small>` : null}</span>`;
+    message.failed ? html` <small>(${label(message.reason === "character_busy" ? "busy" : "failed")})</small>` : null}</span>`;
 }
 
 function FaceDialogue({ talk, dialogue, messages, input, onSend, onClose }) {
@@ -85,6 +85,8 @@ function FaceDialogue({ talk, dialogue, messages, input, onSend, onClose }) {
     return talk.subscribe(agent => {
       const next = agent === dialogue.agent && talk.recent(agent);
       if (!next || next === last) return;
+      // talkCharacter: a reply in another of the agent's characters' conversations is not this one's.
+      if (dialogue.byCharacter && (next.character || "") !== (dialogue.character || "")) return;
       last = next;
       if (!next.text.trim()) return;
       if (read.current) {
@@ -262,6 +264,16 @@ function PhoneDialogue({ dialogue, thread, input, onClose, onSend, onAction, rea
   `;
 }
 
+/**
+ * talkCharacter: the part of an agent's thread that is this dialogue's character's conversation (messages recorded with
+ * that character; with none, those recorded with no character). Without the switch, the whole thread, as before.
+ */
+export function characterThread(thread, dialogue) {
+  if (!dialogue?.byCharacter) return thread;
+  const want = dialogue.character || "";
+  return { ...thread, msgs: thread.msgs.filter(m => (m.character || "") === want) };
+}
+
 export function SceneDockedDialogue({ dialogue, talk, readPicture, canAct, sceneCloses, onSend, onClose, onAction }) {
   const box = useRef(null), input = useRef(null), [, render] = useState(0);
   const { agent, dock } = dialogue;
@@ -274,7 +286,7 @@ export function SceneDockedDialogue({ dialogue, talk, readPicture, canAct, scene
     if (!box.current) return;
     for (const field of ["left", "top", "width", "height"]) box.current.style.setProperty(`--tr-dock-${field}`, `${dock[field] * 100}%`);
   }, [dock.left, dock.top, dock.width, dock.height]);
-  const phone = dock.mode === "phone", thread = talk.thread(agent);
+  const phone = dock.mode === "phone", thread = characterThread(talk.thread(agent), dialogue);
   const onKey = event => {
     if (event.key === "Escape" && !event.target.closest("dialog")) { event.preventDefault(); onClose(); }
   };

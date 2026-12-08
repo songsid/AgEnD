@@ -6096,6 +6096,19 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       } catch { return false; }
     });
   }
+  /**
+   * The character the current turn of `instance` is with, when one agent plays several characters in a Test Room scene:
+   * the one the person's message that started the turn was to (recorded with it only with the scene's talkCharacter
+   * switch on, web-api.ts), while that message is still the turn's (scenePersonTurn, as a scene lease). undefined: no
+   * person's turn is open; null: one is, and its message was to no character. web-api.ts refuses a message to another
+   * character while a turn is open (character_busy), so every reply of that turn belongs to the one it started with.
+   */
+  sceneTurnCharacter(instance: string): string | null | undefined {
+    const daemon = this.daemons.get(instance) as { scenePersonTurn?(): import("./scene-turns.js").ScenePersonTurn | null } | undefined;
+    let turn: import("./scene-turns.js").ScenePersonTurn | null = null;
+    try { turn = daemon?.scenePersonTurn?.() ?? null; } catch { return undefined; }
+    return turn ? this.webChatHistory.findByMessageId(instance, turn.messageId)?.character ?? null : undefined;
+  }
   /** #4657: an agent whose `scene` switch is now off (or that is gone) loses its leases and activities at once. */
   private testRoomSwitchesChanged(): void {
     const room = this.testRoomInstance;
@@ -19940,6 +19953,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // copies are done, and an instance's replies wait for the one before them: they reach the chat in order.
     const replyFiles = Array.isArray(args.files) ? (args.files as unknown[]).filter((f): f is string => typeof f === "string") : [];
     const ts = new Date().toISOString();
+    // A Test Room conversation with one of the agent's characters (the scene's talkCharacter switch): taken now, while the
+    // turn is the one the person's message to that character started — the dashboard keeps it in that conversation.
+    // A reply that quotes a kept message (reply_to) is in that message's conversation; else in the current turn's.
+    const character = (quotedRow ? quotedRow.character : this.sceneTurnCharacter(instanceName)) ?? undefined;
     // #1774: the instance this reply is for — removed while its files were being copied (a same-name replacement
     // registered meanwhile included), the reply is no longer its to show: no chat made again, none of the new one's
     // touched, and the copies made for it go. A replacement's own replies are its own.
@@ -19960,6 +19977,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         ...(post ? { posts: buttonsPost ? [post, buttonsPost] : [post] } : {}),   // #2281 (M-3491: and its buttons message)
         ...(quoted ? { replyTo: quoted } : {}),          // M-3491
         ...(typeof returned === "string" && returned ? { anchor: returned } : {}),   // AGEND-181: what the reply call returned
+        ...(character ? { character } : {}),
         ...(reserved !== undefined ? { reserved } : {}), // #1774
       });
     };
@@ -29696,12 +29714,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // #4567: and an open Test Room scene with agent signals on hears it too, for the agents in its room (times only).
       if (talked) this.testRoomInstance?.signalTalk(talked.instance, talked.kind, talked.at);
       // A chat message: record it, and send it WITH its id so a reconnecting stream can ask for what it missed.
-      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
+      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
       const recorded = this.webChatHistory.record({
         instance: String(m.instance ?? ""), sender: String(m.sender ?? ""), text: String(m.text ?? ""), ts: String(m.ts ?? new Date().toISOString()),
         attachments: Array.isArray(m.attachments) ? m.attachments as WebChatAttachment[] : undefined,
         messageId: typeof m.messageId === "string" ? m.messageId : undefined,
         anchor: typeof m.anchor === "string" ? m.anchor : undefined,
+        character: m.character,
         role: typeof m.role === "string" ? m.role : undefined,
         retryOwner: m.retryOwner,
         buttons: m.buttons,

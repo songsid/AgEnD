@@ -69,7 +69,7 @@ export type RoomEvent =
   | { type: "activity.end"; agent: string; action: string; reason: "done" | "cancel" | "timeout" | "agent" | "replaced" | "closed" }
   | { type: "read"; agent: string; text: string }
   | { type: "state.reset" }
-  | { type: "line"; agent: string; gesture: string; messageId: string }
+  | { type: "line"; agent: string; gesture: string; messageId: string; character?: string }
   | SignalEvent;
 /** Agent signals: who and when, never what (no text, no delivery or message id). `at` is wall-clock ms. */
 export type SignalEvent =
@@ -168,6 +168,11 @@ export class TestRoom {
     const s = typeof sid === "string" ? this.sessions.get(sid) : undefined;
     if (!s || s.person !== caller.person || s.handle !== caller.handle) return null;
     return this.current(s) ? s : null;
+  }
+  /** The scene of the caller's own current session, or null (its session ended, or it is not theirs). */
+  sceneOf(caller: RoomCaller, sid: unknown): SceneMeta | null {
+    const s = this.mine(caller, sid);
+    return s ? this.metaOf(s) : null;
   }
   private metaOf(s: Session): SceneMeta | null {
     const m = this.deps.store.meta(s.person, s.scene);
@@ -283,11 +288,16 @@ export class TestRoom {
     }) };
   }
 
-  /** Authorize a dashboard dialogue opening against the current scene session before loading its history. */
-  canOpenDialogue(caller: RoomCaller, sid: unknown, agent: unknown, mode: unknown): boolean {
+  /**
+   * Authorize a dashboard dialogue opening against the current scene session before loading its history. `character`
+   * (absent: none): one the scene's manifest declares, and only with its talkCharacter switch on.
+   */
+  canOpenDialogue(caller: RoomCaller, sid: unknown, agent: unknown, mode: unknown, character?: unknown): boolean {
     const session = this.mine(caller, sid);
-    const features = session && this.metaOf(session)?.features;
+    const meta = session && this.metaOf(session);
+    const features = meta?.features;
     if (!session || typeof agent !== "string" || !session.members.has(agent) || !this.deps.agentAllowed(agent)) return false;
+    if (character !== undefined && !(meta && this.character(meta, character))) return false;
     if (mode === "face") return features?.talkDock === true;
     if (mode === "phone") return features?.talkPhone === true;
     return mode === "plain" && hasEnhancedDialogue(features);
@@ -444,17 +454,28 @@ export class TestRoom {
     return { ok: true, scene: meta };
   }
 
+  /**
+   * Who the person is talking to, when one agent plays several characters in the scene: a character its manifest declares,
+   * only with the scene's talkCharacter switch on (off by default; then never one). Its declared label is what the agent is
+   * told and the dashboard shows; the id keeps the conversation's history apart from the agent's other characters.
+   */
+  character(scene: SceneMeta, id: unknown): { id: string; label: string } | null {
+    if (scene.features?.talkCharacter !== true || typeof id !== "string") return null;
+    return scene.manifest.characters?.find(c => c.id === id) ?? null;
+  }
+
   /** An interaction the host recorded from a real gesture: its declared label, and the host's own line for the dialogue. */
   interaction(scene: SceneMeta, id: unknown): { id: string; label: string } | null {
     return typeof id === "string" ? scene.manifest.interactions.find(i => i.id === id) ?? null : null;
   }
   /**
    * The host-drawn line for an interaction: the gesture's declared label (the page words it), and the web message id the
-   * agent was given — the page shows the line in that message's place, never the message itself.
+   * agent was given — the page shows the line in that message's place, never the message itself. With talkCharacter,
+   * the character the gesture was to (checked by web-api.ts): the page shows it in that character's conversation.
    */
-  line(caller: RoomCaller, sid: string, agent: string, gesture: string, messageId: string): void {
+  line(caller: RoomCaller, sid: string, agent: string, gesture: string, messageId: string, character?: string): void {
     const s = this.mine(caller, sid);
-    if (s) this.push(s.id, { type: "line", agent, gesture, messageId });
+    if (s) this.push(s.id, { type: "line", agent, gesture, messageId, ...(character ? { character } : {}) });
   }
 
   /**
