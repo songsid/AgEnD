@@ -68,7 +68,7 @@ register("companyJoin", {
 export const hj = (key, ...args) => t(`companyJoin.${key}`, ...args);
 /** A held Settings replay carries the handler's code in its bounded structured outcome, not its translated message. */
 export function joinResponseCode(result) {
-  const detail = result?.confirmed?.outcome?.detail, match = typeof detail === "string" && /^apply_rejected: ([a-z-]{1,64})$/.exec(detail);
+  const detail = result?.confirmed?.outcome?.detail, match = typeof detail === "string" && /^apply_rejected: ([a-z0-9-]{1,64})$/.exec(detail);
   return match ? match[1] : result?.body?.error;
 }
 export function joinError(code) {

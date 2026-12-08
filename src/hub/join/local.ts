@@ -536,7 +536,9 @@ export class CompanyJoinController {
     if (error instanceof CompanyBrowserHostnameConflict) return "separate-hostnames";
     if (error instanceof CompanyIdentityChanged) return "identity-changed";
     if (error instanceof CompanyJoinRemoteError) return error.code;
-    if (error instanceof CompanyJoinClockError) return error.reason;
+    // #4987 F1: as member-unreachable — the first push's challenge sent no proof (start again); a later command's clock
+    // (a clock that jumped while the Hub holds the request) keeps Recover once the time is corrected.
+    if (error instanceof CompanyJoinClockError) return initialPush ? error.reason : `${error.reason}-recover`;
     // Only there is "nothing reached the Hub" known (cancel and start again); any later command (status, redeem, cancel…)
     // keeps recovery as before.
     // Later (#4977 r2): the address is still named, with Recover — the Hub may already hold the request.

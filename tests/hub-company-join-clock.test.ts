@@ -26,6 +26,12 @@ import { pkceChallenge } from "../src/hub/join/protocol.js";
 import { MEMBER_COMPONENTS } from "../src/hub/runtime.js";
 import { sha256 } from "../src/hub/identity.js";
 import { hubTimeOf } from "../src/hub/clock.js";
+import { handleSettingsRequest } from "../src/settings-api.js";
+import { createSettingsReplay } from "../src/settings-request-capability.js";
+import { SettingsExecution } from "../src/settings-transaction.js";
+import { SettingsHttpConfirmation } from "../src/settings-http-confirmation.js";
+import { SettingsConfirmationStore } from "../src/settings-confirmation.js";
+import { EventEmitter } from "node:events";
 
 const cleanup: Array<() => void | Promise<void>> = [];
 beforeAll(async () => { await Promise.all([MEMBER_COMPONENTS.execution!(), MEMBER_COMPONENTS.exposures!()]); });
@@ -42,11 +48,11 @@ async function hub() {
   return r;
 }
 type Rig = Awaited<ReturnType<typeof hub>>;
-function fleet(r: Rig, skew: number) {
+function fleet(r: Rig, skew: number | (() => number)) {
   const home = mkdtempSync(join(tmpdir(), "company-join-clock-")); chmodSync(home, 0o700);
   cleanup.push(() => rmSync(home, { recursive: true, force: true }));
   let enabled = false;
-  const now = () => Date.now() + skew, lines: Array<{ event: string; fields: Record<string, unknown> }> = [];
+  const now = () => Date.now() + (typeof skew === "number" ? skew : skew()), lines: Array<{ event: string; fields: Record<string, unknown> }> = [];
   const session = { ownerKey: {}, sessionId: "b".repeat(64), authorityEpoch: 1, hostHere: true, current: () => true };
   const controller: CompanyJoinController = new CompanyJoinController({ home, schedule: false, now, log: (event, fields) => { lines.push({ event, fields }); },
     client: new CompanyJoinClient({ ca: readFileSync(r.certs.caCert), lookup, now, trace: entry => controller.traced(entry) }),
@@ -90,6 +96,58 @@ describe("a Fleet clock off from the Hub's: the join judges the Hub's windows in
     expect((refused as CompanyJoinClockError).reason).toBe(`clock-${way}-360`);
     expect(f.lines.map(l => l.fields.request)).not.toContain("push.challenge");                    // nothing reached the member port
   }, 30_000);
+
+  it("#4987 F1: a clock that jumps after the push holds the attempt as the clock with Recover; corrected, Recover completes the join", async () => {
+    const r = await hub(); let skew = 0;
+    const f = fleet(r, () => skew);
+    const pending = await f.controller.start(startInput(r), f.authority);
+    expect(pending).toMatchObject({ state: "awaiting-sign-in", reason: null });
+    skew = -6 * MIN;                                                    // WSL after sleep: 6 minutes behind, the Hub holds the request
+    expect(await f.controller.status(pending.operationId, f.session)).toMatchObject({ state: "held", reason: "clock-behind-360-recover" });
+    skew = 0;                                                           // sudo hwclock -s
+    expect(await f.controller.resume(pending.operationId, f.authority)).toMatchObject({ state: "awaiting-sign-in", operationId: pending.operationId });
+    const bridge = f.controller.bridge(pending.operationId, f.session);
+    const opened = await r.call(null, "POST", "/hub/join/open", new URLSearchParams({ requestId: bridge.requestId, state: bridge.state }).toString(),
+      { "Content-Type": "application/x-www-form-urlencoded", Origin: "http://127.0.0.1:4444" });
+    const carol = await r.signIn("carol"); carol.cookie += "; " + opened.cookie;
+    expect((await r.call(carol, "POST", "/hub/v1/join/approve", { requestId: bridge.requestId })).status).toBe(200);
+    await vi.waitFor(async () => expect(await f.controller.status(pending.operationId, f.session)).toMatchObject({ state: "saved", issued: true }), { timeout: 10_000, interval: 500 });
+  }, 30_000);
+
+  it.each([[360_400, "clock-behind-360"], [-301_600, "clock-ahead-302"]] as const)("#4987 F2: the Start route answers a clock refusal (%i ms) with its clock code, not stale", async (offsetMs, code) => {
+    const start = vi.fn(async () => { throw new CompanyJoinClockError(offsetMs); });
+    const execution = new SettingsExecution({ current: () => true, snapshot: () => null });
+    const session = { ownerKey: {}, sessionId: "s".repeat(64), authorityEpoch: 1, hostHere: true, current: () => true, fleetOrigin: "http://127.0.0.1:4444" };
+    const path = "/api/hub/member/company-join/start";
+    const req = createSettingsReplay({ method: "POST", url: path, binding: "owner", localAdmin: () => true, localSession: session, confirmedCurrent: () => true,
+      body: Buffer.from(JSON.stringify({ address: "https://hub.example.test", label: "Fleet", handoffId: randomUUID() })) }, execution);
+    const ctx: any = { logger: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() }, webToken: "fixture-token", webSessions: null,
+      fleetConfig: { defaults: {}, instances: {} }, getRawFleetConfig: () => ({}), hubCompanyJoin: async () => ({ start, display: () => null }),
+      hubMemberPairing: () => ({}), hubCompanySession: () => session };
+    const answer = await new Promise<{ status: number; body: any }>(resolve => {
+      let status = 0;
+      const res: any = { writeHead(n: number) { status = n; }, setHeader() {}, end(text: string) { resolve({ status, body: JSON.parse(text) }); } };
+      expect(handleSettingsRequest(req, res, new URL(path, "http://127.0.0.1"), ctx)).toBe(true);
+    });
+    execution.close();
+    expect(start).toHaveBeenCalledOnce();
+    expect(answer).toEqual({ status: 409, body: { ok: false, error: code } });
+  });
+
+  it("#4987 F2: through the confirmation gate, the held Start's outcome detail keeps the clock code with its digits", async () => {
+    const store = new SettingsConfirmationStore({ audit: vi.fn(), notify: vi.fn() }); cleanup.push(() => store.close());
+    const session = { ownerKey: {}, sessionId: "a".repeat(64), authorityEpoch: 1, hostHere: true, current: () => true };
+    const gate = new SettingsHttpConfirmation(store, { principal: () => ({ id: session.sessionId, label: "Host", source: "web_session", current: () => true, localAdmin: () => true, localSession: session }),
+      baseline: async () => ({ config: { defaults: {}, instances: {} } as any, classic: {}, fingerprint: "unchanged" }), snapshot: () => "constant", directCompanyJoin: true,
+      companyJoinPolicy: () => true, totp: { state: () => "ready", confirm: () => ({ error: "wrong" }) }, selfConfirm: vi.fn(() => null) } as any);
+    const req = new EventEmitter() as any; req.method = "POST"; req.url = "/api/hub/member/company-join/start"; req.headers = { cookie: "private", "idempotency-key": "clock-start" }; req.destroy = () => {};
+    const first = await new Promise<any>(resolve => {
+      const res = { destroyed: false, headersSent: false, setHeader: vi.fn(), writeHead() { this.headersSent = true; }, end(text: string) { resolve(JSON.parse(text)); } } as any;
+      gate.handle(req, res, new URL(req.url, "http://127.0.0.1:4444"), (_replay, output) => { output.writeHead(409); output.end(JSON.stringify({ ok: false, error: "clock-behind-312" })); return true; });
+      queueMicrotask(() => { req.emit("data", Buffer.from(JSON.stringify({ address: "https://hub.example.test", label: "My Fleet" }))); req.emit("end"); });
+    });
+    await vi.waitFor(() => expect(store.get(first.pending_change.id, session.sessionId)?.outcome).toMatchObject({ detail: "apply_rejected: clock-behind-312" }));
+  });
 
   it("the clock reason: whole seconds, the way it is off", () => {
     expect(new CompanyJoinClockError(312_400).reason).toBe("clock-behind-312");
@@ -141,6 +199,8 @@ describe("a Fleet clock off from the Hub's: the join judges the Hub's windows in
       ["the Hub's own time, a minute ahead (its header before a Date header 10 minutes off)", (now: number) => ({ hubTime: now + MIN, date: now - 10 * MIN, expiresAt: now + MIN + 30_000 })],
       ["the Hub's own time, a minute behind", (now: number) => ({ hubTime: now - MIN, expiresAt: now - MIN + 30_000 })],
       ["an older Hub's Date header, a minute behind", (now: number) => ({ date: now - MIN, expiresAt: now - MIN + 29_000 })],
+      // The Date header is whole seconds: a challenge 30.5 s from a whole-second Hub time is within the window plus that rounding.
+      ["an older Hub's Date header, 30.5 s from its whole-second time", (now: number) => { const at = Math.floor((now - MIN) / 1000) * 1000; return { date: at, expiresAt: at + 30_500 }; }],
     ] as const)("taken: a fresh challenge by %s", async (_n, answer) => {
       const r = await hub(), m = await member(r, answer);
       await expect(m.command()).resolves.toEqual({ reached: true });

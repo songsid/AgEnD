@@ -36,6 +36,13 @@ describe("the clock message", () => {
     expect(p.root.textContent).not.toContain(lang === "en" ? "could not be confirmed" : "無法確認");
     expect(buttons(p)).not.toContain(recover); expect(buttons(p)).toContain(cancel);
   });
+  it.each([
+    ["en", "This computer's clock is 360 seconds behind the Hub. The Hub may already have this request. Correct the time, then press Recover this connection. " + EN_HINT, "Recover this connection"],
+    ["zh-TW", "這台電腦的時間比 Hub 慢 360 秒。Hub 可能已經收到這次請求。請校正時間後，按「恢復這次連接」。 " + ZH_HINT, "恢復這次連接"],
+  ])("#4987 F1: a clock that jumped after the push went out (%s) says Recover, and Recover is offered", async (lang, text, recover) => {
+    const { p } = await mount(lang, () => response({ ok: true, operation: { ...held, reason: "clock-behind-360-recover" } }));
+    expect(p.root.textContent).toContain(text); expect(buttons(p)).toContain(recover);
+  });
   it("ahead, and a lookup past the limit: said before any sign-in, and Start is not sent", async () => {
     vi.stubGlobal("open", vi.fn());
     const { p, calls } = await mount("en", path => path.endsWith("/probe") ? response({ ok: false, reason: "clock", clockOffsetMs: -400_400 }) : response({ ok: true, operation: null }));
@@ -50,6 +57,7 @@ describe("the clock message", () => {
     for (const other of ["stale", "clock-sideways-3", "clock-behind-", { ok: false, reason: "unreachable" }, { ok: true, clockOffsetMs: 900_000 }, null])
       expect(clock.clockMessage(other)).toBeNull();
     expect(clock.isClockReason("clock-behind-312")).toBe(true); expect(clock.isClockReason("member-unreachable")).toBe(false);
+    expect(clock.isClockReason("clock-behind-312-recover")).toBe(false);
     // A held replay's outcome detail carries the code with its digits.
     expect(refusal.refusalCode({ confirmed: { outcome: { detail: "apply_rejected: clock-behind-312" } } })).toBe("clock-behind-312");
   });

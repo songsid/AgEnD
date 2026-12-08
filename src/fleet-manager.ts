@@ -470,7 +470,6 @@ import { createStructuredSignInTransport } from "./structured-signin-transport.j
 import { ONBOARDING_BACKENDS, ONBOARDING_BROWSER_BACKENDS, readPendingBackendSignIns } from "./backend-signin-pending.js";
 import { hostFacts, runtimeAccountsCapability, runtimeFacts } from "./cli-registry.js";
 import { handleSettingsRequest, logJoinRoute, switchClassicRoomProfile, switchClassicRoomBackend, type ClassicProfileSwitch, type RawConfigPatch } from "./settings-api.js";
-import { HUB_CLOCK_WARN_MS } from "./hub/clock.js";
 import type { SettingsChangeAuthority } from "./settings-authority.js";
 import { setLocale, detectLocale, getLocale, t } from "./locale.js";
 import { remoteCardAction, remoteCardChoiceLabel, remoteCardOutcomeText, remoteCardPrompt, REMOTE_CARD_TEXT_MAX } from "./remote-card-prompt.js";
@@ -3608,9 +3607,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (this.shuttingDown || incarnation !== this.settingsGeneration) throw Error("Fleet is stopping");
       const controller = new CompanyJoinController({ home: this.dataDir,
         pilotTrustEnabled: () => hubPilotTrustSettings(this.rawFleetConfig, RUNNING_AGEND_VERSION).enabled,
-        // A Hub answer whose time is more than HUB_CLOCK_WARN_MS from this computer's is a warning too (the clock to correct).
+        // A Hub answer whose time is more than 2 s from this computer's (HUB_CLOCK_WARN_MS in src/hub/clock.ts; FleetManager
+        // imports no Hub module statically) is a warning too: the clock to correct.
         log: (event, fields) => { const warn = ["held", "expired", "ended"].includes(event) || fields.outcome === "refused" || fields.result === "failed" || fields.result === "refused" || fields.outcome === "kept"
-          || typeof fields.clockOffsetMs === "number" && Math.abs(fields.clockOffsetMs) > HUB_CLOCK_WARN_MS;
+          || typeof fields.clockOffsetMs === "number" && Math.abs(fields.clockOffsetMs) > 2_000;
           this.logger[warn ? "warn" : "info"]({ event: `hub_company_join.${event}`, ...fields }, `Hub company join ${event}`); },
         snapshot: () => {
           const state = join(this.dataDir, "hub-member/state.json");
