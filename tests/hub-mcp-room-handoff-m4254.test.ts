@@ -77,6 +77,7 @@ it("adds the person's Fleet agent, posts the brief in the room mentioning it, an
   expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId })).toEqual(out);
   link.alive = false;   // a replay reports the handoff that happened, even once the agent went offline
   expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId })).toEqual(out);
+  link.alive = true;
   expect(w.posts()).toHaveLength(1); expect(w.agentMembers()).toHaveLength(1);
   expect((await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF + " Also.", operationId })).code).toBe("conflict");
 });
