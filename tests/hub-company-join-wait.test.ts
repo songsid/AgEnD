@@ -106,7 +106,8 @@ describe("company join local wait",()=>{
  });
  it("re-arms reads after repeated null frames and eventually observes this exact handoff without a reload",async()=>{
   const c=clock();let reads=0;const replace=vi.fn();
-  fetcher(()=>response({ok:true,operation:++reads>=4?{operationId:handoff,handoffId:handoff,state:"awaiting-sign-in"}:null}));
+  // M-4260: a waiting tab also looks for its held change each round; that list is empty here.
+  fetcher(path=>path==="/api/settings/pending"?response([]):response({ok:true,operation:++reads>=4?{operationId:handoff,handoffId:handoff,state:"awaiting-sign-in"}:null}));
   const p=await mount();(globalThis.location as any).replace=replace;
   await c.next(1500);await c.next(1500);await c.next(1500);
   expect(reads).toBeGreaterThanOrEqual(4);expect(replace).toHaveBeenCalledWith("/api/hub/member/company-join/bridge?operationId="+handoff);
@@ -115,6 +116,7 @@ describe("company join local wait",()=>{
  it.each(["cancelled", "ended"])("discovers matching B after older %s A, then pins only B",async state=>{
   const c=clock(),replace=vi.fn(),oldId="11111111-2222-4333-8444-555555555555";let discoveries=0;
   fetcher(path=>{
+   if(path==="/api/settings/pending")return response([]);
    if(path.endsWith("?operationId="+oldId))return response({error:"conflict"},409);
    if(path.endsWith("?operationId="+handoff))return response({ok:true,operation:{operationId:handoff,handoffId:handoff,state:"awaiting-sign-in"}});
    return response({ok:true,operation:++discoveries===1?{operationId:oldId,handoffId:"old",state}:{operationId:handoff,handoffId:handoff,state:"joining"}});
@@ -122,7 +124,7 @@ describe("company join local wait",()=>{
   await mount();(globalThis.location as any).replace=replace;
   await c.next(1500);expect(replace).not.toHaveBeenCalled();
   await c.next(1500);expect(replace).toHaveBeenCalledWith("/api/hub/member/company-join/bridge?operationId="+handoff);
-  expect(calls.map(x=>x.path)).toEqual(["/api/hub/member/company-join","/api/hub/member/company-join","/api/hub/member/company-join?operationId="+handoff]);
+  expect(calls.map(x=>x.path).filter(x=>x!=="/api/settings/pending")).toEqual(["/api/hub/member/company-join","/api/hub/member/company-join","/api/hub/member/company-join?operationId="+handoff]);
  });
  it("Check again discovers B after the local wait for unmatched A has expired, without a new Start",async()=>{
   const c=clock(),replace=vi.fn(),oldId="11111111-2222-4333-8444-555555555555";let ready=false;
