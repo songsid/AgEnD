@@ -68,7 +68,8 @@ it("keeps non-owners on grants only: a person grant offers it, its revocation ta
   expect(await w.canAsk(w.owner)).toBe(true);
 });
 
-// Prism #4968: each owner hint is rechecked when the reply is built; a stale one drops only that agent's hint.
+// Prism/Fable #4968: one asker permit (as the catalog's canAskAsOwner); each owner hint is rechecked when the reply is
+// built, and a stale one drops only that hint, never the reply.
 async function twoAgents() {
   r = await s3bRig();
   const member = r.addPerson("member", "Member"), owner = await r.signIn("admin");
@@ -85,66 +86,59 @@ async function twoAgents() {
   expect(room.status).toBe(200);
   const detail = () => r!.call(owner, "GET", `/hub/v1/rooms/${room.json.room.id}`);
   const asks = (json: any) => ids.map(id => json.members.find((x: { id: string }) => x.id === id).canAsk);
-  // While the second agent's group-policy check runs, `change` alters the agent checked first (whose permit is already held).
-  const fired = { n: 0, first: -1 };
-  const during = (change: (index: number) => void) => {
-    const seen: number[] = [];
+  const revokeFirstFleet = () => r!.store.mutate({ at: Date.now(), requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture.revoke", result: "completed" }, state => {
+    const fleet = state.fleets.find(f => f.id === fleets[0]); if (fleet) fleet.status = "revoked";
+  });
+  // Group policy is on; `change` runs while the owner's asker permit is being taken (after the room was read).
+  const fired = { n: 0 };
+  const during = (change: () => void, stale = false) => {
     r!.httpDeps.groups = {
-      asker: async () => ({ source: "legacy", assertCurrent() {} }),
-      check: async (target: { kind: string; id: string }) => {
-        const index = ids.indexOf(target.id);
-        if (target.kind === "exposure" && index >= 0 && !seen.includes(index)) {
-          seen.push(index); if (seen.length === 2) { fired.n++; fired.first = seen[0]!; change(seen[0]!); }
-        }
-        return { source: "legacy", assertCurrent() {} };
-      },
+      asker: async () => { fired.n++; change(); return { source: "legacy", assertCurrent() { if (stale) throw new HubProtocolError("stale"); } }; },
+      check: async () => ({ source: "legacy", assertCurrent() {} }),
     } as never;
   };
-  // The expected hints: false for the agent that was changed, true for the other.
-  const expected = () => ids.map((_, n) => n !== fired.first);
-  return { owner, fleets, ids, detail, asks, during, fired, expected };
+  return { owner, fleets, ids, detail, asks, during, fired, revokeFirstFleet };
 }
 
-it("drops only the earlier agent's hint when it is paused while a later agent is checked; the room still answers", async () => {
+it("drops only a paused agent's hint when it is paused after the room was read; the room still answers", async () => {
   const w = await twoAgents();
   expect(w.asks((await w.detail()).json)).toEqual([true, true]);
-  w.during(n => { r!.db.prepare("UPDATE hub_exposures SET sharing_paused=1 WHERE id=?").run(w.ids[n]); });
+  w.during(() => { r!.db.prepare("UPDATE hub_exposures SET sharing_paused=1 WHERE id=?").run(w.ids[0]); });
   const reply = await w.detail();
   expect(w.fired.n).toBe(1);
   expect(reply.status).toBe(200);
-  expect(w.asks(reply.json)).toEqual(w.expected());
+  expect(w.asks(reply.json)).toEqual([false, true]);
 });
 
-it("drops the hint when the agent's Fleet is removed, read when the reply is built, while its exposure row stays published", async () => {
+it("drops the hint when the agent's Fleet is removed after the room was read, while its exposure row stays published", async () => {
   const w = await twoAgents();
-  w.during(n => { r!.store.mutate({ at: Date.now(), requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture.revoke", result: "completed" }, state => {
-    const fleet = state.fleets.find(f => f.id === w.fleets[n]); if (fleet) fleet.status = "revoked";
-  }); });
+  w.during(() => { w.revokeFirstFleet(); });
   const reply = await w.detail();
   expect(w.fired.n).toBe(1);
   expect(reply.status).toBe(200);
-  expect(r!.db.prepare("SELECT state FROM hub_exposures WHERE id=?").get(w.ids[w.fired.first])).toEqual({ state: "published" });
-  expect(w.asks(reply.json)).toEqual(w.expected());
-  r!.httpDeps.groups = undefined as never;
-  expect(w.asks((await w.detail()).json)).toEqual(w.expected());
+  expect(r!.db.prepare("SELECT state FROM hub_exposures WHERE id=?").get(w.ids[0])).toEqual({ state: "published" });
+  expect(w.asks(reply.json)).toEqual([false, true]);
 });
 
-it("drops the hint when the Fleet is removed after a legacy (no group policy) permit was taken; the room still answers", async () => {
+it("drops the hint when the Fleet is removed after a legacy (no group policy) asker permit; the room still answers", async () => {
   const w = await twoAgents();
-  // Legacy permits recheck the exposure row only. Removing the first-checked agent's Fleet once the second permit is taken
-  // leaves its row published and its permit current: only the reply's own Fleet read can drop the hint.
-  const real = HubCore.prototype.groupExposure, order: string[] = [];
-  vi.spyOn(HubCore.prototype, "groupExposure").mockImplementation(async function (this: HubCore, ...args: Parameters<HubCore["groupExposure"]>) {
-    const permit = await real.apply(this, args); order.push(args[0]);
-    if (order.length === 2) r!.store.mutate({ at: Date.now(), requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture.revoke", result: "completed" }, state => {
-      const fleet = state.fleets.find(f => f.id === w.fleets[w.ids.indexOf(order[0]!)]); if (fleet) fleet.status = "revoked";
-    });
-    return permit;
+  // The legacy permit checks nothing of the agent: only the reply's own Fleet read can drop the hint.
+  const real = HubCore.prototype.groupAsker; let calls = 0;
+  vi.spyOn(HubCore.prototype, "groupAsker").mockImplementation(async function (this: HubCore, ...args: Parameters<HubCore["groupAsker"]>) {
+    const permit = await real.apply(this, args); calls++; w.revokeFirstFleet(); return permit;
   });
   const reply = await w.detail();
-  expect(order).toHaveLength(2);
+  expect(calls).toBe(1);
   expect(reply.status).toBe(200);
-  const removed = w.ids.indexOf(order[0]!);
-  expect(r!.db.prepare("SELECT state FROM hub_exposures WHERE id=?").get(w.ids[removed])).toEqual({ state: "published" });
-  expect(w.asks(reply.json)).toEqual(w.ids.map((_, n) => n !== removed));
+  expect(r!.db.prepare("SELECT state FROM hub_exposures WHERE id=?").get(w.ids[0])).toEqual({ state: "published" });
+  expect(w.asks(reply.json)).toEqual([false, true]);
+});
+
+it("drops every owner hint when the asker permit is stale by the time the reply is built (policy or session changed); the room still answers", async () => {
+  const w = await twoAgents();
+  w.during(() => {}, true);
+  const reply = await w.detail();
+  expect(w.fired.n).toBe(1);
+  expect(reply.status).toBe(200);
+  expect(w.asks(reply.json)).toEqual([false, false]);
 });

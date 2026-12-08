@@ -924,16 +924,16 @@ export class HubGroupRooms {
       try { const permit = await this.core.exposureGrant(g.exposure_id, g.id, personFromString(me), this.core.groupContext(ctx)); permit.assertCurrent(); directProofs.push(permit); canAsk.add(g.exposure_id); }
       catch { /* A room member may still read the room when a separate direct-chat allowance is held. */ }
     }
-    // M-4250: the owner of a published agent in this room may ask it with no grant, as New chat offers (#4728,
-    // canAskAsOwner), under the checks the owner chat's open() makes (eligible owner, group policy for the exact exposure).
-    // Each permit is only a hint here: the projection below rechecks it, and a stale one drops that agent's hint, never
-    // the room's reply (Prism #4968).
-    const ownerPermits = new Map<string, HubOperationPermit>();
-    const owned = this.core.atomic(db => (db.prepare(`SELECT m.subject FROM hub_room_members m JOIN hub_exposures e ON e.id=m.subject
-      WHERE m.room_id=? AND m.kind='agent' AND e.owner=?`).all(id, me) as { subject: string }[]).map(r => r.subject).filter(e => !canAsk.has(e)));
-    if (owned.length && await this.core.eligible(personFromString(me))) for (const exposureId of owned) {
-      try { ownerPermits.set(exposureId, await this.core.groupExposure(exposureId, personFromString(me), this.core.groupContext(ctx))); }
-      catch { /* Not offered: the owner chat's open() would refuse it too. */ }
+    // M-4250: the owner of a published agent in this room may ask it with no grant, as New chat offers (#4728): one
+    // groupAsker permit for all the viewer's own agents, as the catalog's canAskAsOwner (catalog.ts). Only a hint: the
+    // projection below rechecks it and each agent's row, a stale one drops the hint, never the reply (Prism #4968), and
+    // the owner chat's open() checks the exact exposure again.
+    let ownerPermit: HubOperationPermit | null = null;
+    const ownsAny = this.core.atomic(db => !!db.prepare(`SELECT 1 FROM hub_room_members m JOIN hub_exposures e ON e.id=m.subject
+      WHERE m.room_id=? AND m.kind='agent' AND e.owner=? LIMIT 1`).get(id, me));
+    if (ownsAny && await this.core.eligible(personFromString(me))) {
+      try { ownerPermit = await this.core.groupAsker(personFromString(me), this.core.groupContext(ctx)); }
+      catch { /* Not offered: group policy does not let this person ask. */ }
     }
     return this.core.atomic(db => {
       const own = this.member(db, id, me), room = this.room(db, id);
@@ -941,10 +941,10 @@ export class HubGroupRooms {
       const catalogs = new Map<string, Map<string, RoomOfficeLook> | null>();
       const transportState = this.core.deps.store.read();
       // M-4250: the owner's hint as of this projection: still theirs, published (not paused, frozen or withdrawn), its
-      // Fleet not removed now, and its group-policy permit still current.
+      // Fleet not removed now, and the asker permit still current.
       const removedFleets = new Set(transportState.fleets.filter(f => f.status === "revoked").map(f => f.id));
       const ownerAsks = (exposureId: string): boolean => {
-        const permit = ownerPermits.get(exposureId); if (!permit) return false;
+        const permit = ownerPermit; if (!permit) return false;
         try {
           const row = readExposure(db, exposureId);
           if (!row || row.owner !== me || exposureOf(row).state !== "published" || (row.fleet_id !== null && removedFleets.has(row.fleet_id))) return false;
