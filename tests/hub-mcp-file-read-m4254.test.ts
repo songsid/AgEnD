@@ -3,18 +3,18 @@
  * setting. Text and pictures come inline; anything else (or the rest of a long text) by a single-use, 5-minute link bound
  * to the app, re-checked when fetched. Every read is audited with the app.
  */
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { personKeyString } from "../src/hub/identity.js";
 import { HUB_MCP_SCOPES } from "../src/hub/mcp/auth.js";
-import { HUB_FILE_TEXT_INLINE } from "../src/hub/mcp/tools.js";
+import { HUB_FILE_LINKS_PER_APP, HUB_FILE_TEXT_INLINE, HubMcpTools } from "../src/hub/mcp/tools.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 
 let rig: Awaited<ReturnType<typeof s3bRig>> | undefined;
 const clients: Client[] = [];
-afterEach(async () => { for (const c of clients.splice(0)) await c.close(); await rig?.close(); rig = undefined; });
+afterEach(async () => { vi.restoreAllMocks(); for (const c of clients.splice(0)) await c.close(); await rig?.close(); rig = undefined; });
 const resource = "https://hub.example.test/mcp", redirect = "http://127.0.0.1:43123/callback", verifier = "v".repeat(43);
 const OLD_SCOPES = ["rooms:read", "rooms:post", "agents:ask"];
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 7)]);
@@ -161,4 +161,27 @@ it("a link stops working when the app's scopes are narrowed to exclude files:rea
   expect(narrowed.status).toBe(200);
   expect((await fetch(url)).status).toBe(403);
   expect(w.reads()).toEqual([]);
+});
+
+it("runs at most 2 link fetches per app at once; a third is refused without spending its link", async () => {
+  const w = await world(), a = await w.app(), pdf = await w.share("b.pdf", "%PDF-1.4");
+  const link = async () => rig!.base + new URL((await a.call("hub_file_read", { room: w.roomId, file: pdf })).data.download.url).pathname;
+  const urls = [await link(), await link(), await link()];
+  let release!: () => void; const gate = new Promise<void>(y => { release = y; });
+  const real = HubMcpTools.prototype.linkFile;
+  vi.spyOn(HubMcpTools.prototype, "linkFile").mockImplementation(async function (this: HubMcpTools, ...args: Parameters<HubMcpTools["linkFile"]>) { await gate; return real.apply(this, args); });
+  const held = [fetch(urls[0]!), fetch(urls[1]!)];
+  for (let i = 0; i < 50 && vi.mocked(HubMcpTools.prototype.linkFile).mock.calls.length < 2; i++) await new Promise(y => setTimeout(y, 10));
+  expect((await fetch(urls[2]!)).status).toBe(429);
+  release(); expect((await Promise.all(held)).map(r => r.status)).toEqual([200, 200]);
+  expect((await fetch(urls[2]!)).status).toBe(200);                  // the refused fetch did not spend it
+});
+
+it(`holds at most ${HUB_FILE_LINKS_PER_APP} open links per app`, async () => {
+  const w = await world(), a = await w.app(), pdf = await w.share("b.pdf", "%PDF-1.4");
+  const insert = rig!.db.prepare("INSERT INTO hub_mcp_file_links VALUES(?,?,?,?,?)"), until = Date.now() + 60_000;
+  for (let i = 0; i < HUB_FILE_LINKS_PER_APP; i++) insert.run(`seed-${i}`, a.appId, w.roomId, pdf, until);
+  expect(await a.call("hub_file_read", { room: w.roomId, file: pdf })).toMatchObject({ ok: false, code: "backpressure" });
+  rig!.db.prepare("DELETE FROM hub_mcp_file_links WHERE token_hash='seed-0'").run();
+  expect((await a.call("hub_file_read", { room: w.roomId, file: pdf })).data.download.singleUse).toBe(true);
 });
