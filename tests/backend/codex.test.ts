@@ -9,7 +9,7 @@ import { setLocale } from "../../src/locale.js";
 
 // Use unique temp directories per test run to avoid collisions when multiple
 // vitest processes run in parallel (issue #669)
-const TEST_DIR = mkdtempSync(join(tmpdir(), "ccd-test-codex-backend-"));
+const TEST_DIR = mkdtempSync(join(tmpdir(), "ccd-test-cx-backend-"));
 const WORK_DIR = mkdtempSync(join(tmpdir(), "ccd-test-codex-workdir-"));
 const SHARED_CODEX_HOME = mkdtempSync(join(tmpdir(), "ccd-test-codex-shared-home-"));
 
