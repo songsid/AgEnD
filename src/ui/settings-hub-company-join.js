@@ -115,7 +115,8 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
     const request = (async () => {
       // An older operation can be current while this handoff still awaits local confirmation.
       // Discover the current pointer until our handoff matches; only then retain its operation id.
-      const operationId = view?.operationId && (!waiting || view.handoffId === waiting) ? view.operationId : null;
+      // Another session's attempt (foreign) is read only through discovery: its explicit status needs that session (#4977 r3).
+      const operationId = view?.operationId && !view.foreign && (!waiting || view.handoffId === waiting) ? view.operationId : null;
       try { const result = await api(root + (operationId ? `?operationId=${encodeURIComponent(operationId)}` : ""));
         if (!live.current || gen !== token.current) return;
         if (!result.ok) { setError(refusalMessage(result.body?.error) || joinError(result.body?.error)); return; }
@@ -218,7 +219,9 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       const options = { body: { operationId: view.operationId }, label: hj("title") };
       const result = step === "resume" ? await confirmedWrite(root + "/resume", options) : await api(root + "/cancel", { method: "POST", body: JSON.stringify(options.body) });
       if (!live.current || gen !== token.current) return;
-      if (result.ok) setView(result.body.operation); else { setError((refusalMessage(refusalCode(result)) || joinError(refusalCode(result)))); await read(); }
+      // #4977 r3: the refusal stays after the refresh (read() clears errors on success): a late Recover keeps its expiry words.
+      if (result.ok) setView(result.body.operation);
+      else { const message = refusalMessage(refusalCode(result)) || joinError(refusalCode(result)); await read(); if (live.current && gen === token.current) setError(message); }
     } catch { if (live.current && gen === token.current) setError(hj("unknown")); }
     finally { if (live.current && gen === token.current) setBusy(false); }
   };

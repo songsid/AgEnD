@@ -659,6 +659,25 @@ describe("alpha.2 findings 3/4: a held attempt, a new Start and another session"
     expect(await w.controller.resume(first.operationId, w.authority)).not.toMatchObject({ reason: "member-unreachable" });
     w.controller.close();
   });
+  // #4977 r3: "expired" only for a row this session could recover; another session's pending attempt or a held row that is
+  // not the current one stays refused as before (denied), resuming nothing.
+  it.each(["another session's pending attempt", "another session's held row that is not the current one"])("Recover past the deadline on %s: denied", async which => {
+    const w = await world(), original = w.client.command.getMockImplementation()!, foreign = { ...w.authority, session: { ...w.session, ownerKey: {}, sessionId: "c".repeat(64) } };
+    const first = await w.start(); expect(first).toMatchObject({ state: "awaiting-sign-in" });
+    if (which.includes("held row")) {
+      w.client.command.mockImplementation(async (...args: any[]) => { if (args[1] === "status") throw new CompanyJoinReachError("member-unreachable"); return (original as any)(...args); });
+      await w.controller.status(first.operationId, w.session);
+      w.client.command.mockImplementation(original as any);
+      const second = await w.start(); expect(second.operationId).not.toBe(first.operationId);
+      saveLocalJoin(w.directory, { ...readLocalJoin(w.directory, first.operationId), stage: "held", reason: "member-unreachable-recover" }, () => true);
+      expect(currentLocalJoinId(w.directory)).toBe(second.operationId);
+    }
+    w.advance(600_000);
+    const calls = w.client.command.mock.calls.length;
+    await expect(w.controller.resume(first.operationId, foreign)).rejects.toMatchObject({ code: "denied" });
+    expect(w.client.command.mock.calls.length).toBe(calls);
+    w.controller.close();
+  });
   // #4977 (leader): opening a blocked port can take longer than the attempt's 10 minutes. Recover after that says "expired"
   // (its words name the next step), not a bare refusal — for this session and for another one (the member's 403).
   it.each([["this session", true], ["another session", true], ["this session", false]] as const)("Recover after the deadline from %s (outcome known: %s) answers expired, resumes nothing", async (who, known) => {

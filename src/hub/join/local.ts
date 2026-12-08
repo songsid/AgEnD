@@ -544,8 +544,11 @@ export class CompanyJoinController {
     if (!authority.confirmedCurrent()) throw new HubProtocolError("denied");
     // #4977: Recover after the attempt's 10 minutes (opening a blocked port can take longer) says "expired" — its words name
     // the next step — instead of a bare refusal (the member's 403). Nothing is resumed either way.
-    const late = readLocalJoin(this.options.home, id);
-    if (!["cancelled", "ended", "active"].includes(late.stage) && late.reason !== "authority" && this.now() >= late.deadline) throw new HubProtocolError("expired");
+    // Only for a row this session could recover: its own (not finished), or the current held one offered to any session (#4977 r3).
+    const late = readLocalJoin(this.options.home, id), session = authority.session;
+    const recoverable = late.sessionId === session.sessionId && late.authorityEpoch === session.authorityEpoch ? !["cancelled", "ended", "active"].includes(late.stage)
+      : currentLocalJoinId(this.options.home) === id && late.stage === "held";
+    if (recoverable && late.reason !== "authority" && this.now() >= late.deadline) throw new HubProtocolError("expired");
     this.adopt(id, authority.session, authority.session.hostHere);
     const r = readLocalJoin(this.options.home, id); this.own(r, authority.session);
     if (!authority.confirmedCurrent() || r.reason === "authority"
