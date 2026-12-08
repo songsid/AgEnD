@@ -867,6 +867,41 @@ export function claudeAutoModeGatewayActive(pane: string): boolean {
 }
 
 /**
+ * M-4238: 2.1.339 binds a conversation to the Claude account that started it (a `session-owner` row in the transcript).
+ * Sent under another account, it asks which account to use. Its option labels, from the 2.1.339 binary (the screen
+ * itself is not captured yet, so its title, order and default row are unknown):
+ *
+ *      Continue this session as <current account>
+ *      Continue, and don't ask again for <current account>
+ *      Change login
+ *      Exit Claude Code. You won't be asked again about sessions started as <account>
+ *
+ * Reportedly the cursor starts on Exit, so a stray Enter ends the agent. AgEnD never answers it: held for a person
+ * (Needs you), no delivery types into it and no AgEnD Enter reaches it. Recognised by at least two of those option rows
+ * (one a Continue row) near the bottom of the pane with no composer below them: a quote is followed by the real composer.
+ */
+const ACCOUNT_OWNER_OPTION = /^[ \t]*(?:[❯›>][ \t]*)?(?:\d+\.[ \t]+)?(Continue this session as \S|Continue, and don't ask again for \S|Change login\b|Exit Claude Code\. You won't be asked again about sessions started as\b)/;
+export const CLAUDE_ACCOUNT_OWNER_PATTERN = /Continue this session as |Continue, and don't ask again for /;
+export function claudeAccountOwnerDialogActive(pane: string): boolean {
+  const rows = claudeRows(pane).slice(-30);
+  const kinds = new Set<string>();
+  let last = -1;
+  rows.forEach((row, i) => {
+    const m = ACCOUNT_OWNER_OPTION.exec(row);
+    if (m) { kinds.add(m[1]!.slice(0, 12)); last = i; }
+  });
+  if (last < 0 || kinds.size < 2 || !(kinds.has("Continue thi") || kinds.has("Continue, an"))) return false;
+  return !rows.slice(last + 1).some(composerRow);
+}
+
+/**
+ * M-4238: Claude's own notice in the transcript when a message under another account was not sent
+ * ("This session belongs to another account, so nothing was sent. …" / "Nothing was sent: this session can't continue on
+ * your current sign-in. …"). Anchored to the start of a row so prose quoting it mid-sentence does not match.
+ */
+const CLAUDE_ACCOUNT_OWNER_NOT_SENT = /^[ \t]*(?:\S[ \t]+)?(?:This session belongs to another account, so nothing was sent\.|Nothing was sent: this session can't continue on your current sign-in\.)/m;
+
+/**
  * M-4111: 2.1.335 in Auto mode, at the first tool call its classifier checks, when the session cannot have the unbilled
  * server-side check (API billing; behind ANTHROPIC_BASE_URL the gateway's host is named):
  *
@@ -1777,6 +1812,11 @@ export class ClaudePaneDetectors {
       // it can never answer. The pause is lifted by /login's post-success
       // restart, and the lifecycle double-checks with the token-free probe first.
       { pattern: /Login expired|Not logged in|Please run \/login/i, type: "auth_error", action: "pause", message: "Claude login expired — needs re-login (/login)" },
+      // M-4238 (2.1.339): a message sent under another account than the conversation's own was not sent. A notice only:
+      // the account dialog itself is held for a person (claudeAccountOwnerDialogActive).
+      { pattern: CLAUDE_ACCOUNT_OWNER_NOT_SENT, type: "config_error", action: "notify",
+        message: "Claude Code didn't send the message: this conversation belongs to another Claude account. Open the agent's View to choose which account to use.",
+        notice: () => t("notice.claude_account_not_sent") },
       { pattern: /API Error: Authentication/i, type: "auth_error", action: "pause", message: "Authentication error" },
       // A bad /model choice previously failed silently (live-reported): the CLI
       // prints these and idles without answering. notify (not restart): the
@@ -2068,6 +2108,11 @@ export class ClaudePaneDetectors {
       ...CLAUDE_AUTO_MODE_NUDGE_ENTRIES,
       { pattern: CLAUDE_AUTO_MODE_GATEWAY_PATTERN, isActive: claudeAutoModeGatewayActive, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,
         description: "Claude Auto mode can't check actions (gateway) — waiting for a person, never auto-answered" },
+      // M-4238: 2.1.339's account dialog (this conversation belongs to another account). Never answered: its default row
+      // reportedly exits Claude Code. The parked notice says what the choices mean.
+      { pattern: CLAUDE_ACCOUNT_OWNER_PATTERN, isActive: claudeAccountOwnerDialogActive, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,
+        parkedAdvice: "claude-account-owner", remoteCard: claudeSelectionCard,
+        description: "Claude account dialog: this session belongs to another account" },
       // M-4111: 2.1.335's classifier-billing notice at a checked tool call. A person answers it from the card's buttons.
       { pattern: CLAUDE_CLASSIFIER_BILLING_PATTERN, isActive: claudeClassifierBillingActive, keys: [], holdOnly: true, blocksDelivery: true, inputBlocked: true,
         remoteCard: claudeClassifierBillingCard,
