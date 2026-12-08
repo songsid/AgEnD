@@ -3,7 +3,7 @@ import { ServerResponse as Response } from "node:http";
 import { readBoundedWebBody } from "./web-body.js";
 import { requestSessionBinding } from "./connection-secrets.js";
 import { cacheSettingsBody, createSettingsReplay, settingsRequestExecution } from "./settings-request-capability.js";
-import { prepareSettingsEffect, isSettingsMutation, isCliInstallPath, type SettingsEffectContext } from "./settings-effect.js";
+import { prepareSettingsEffect, isSettingsMutation, isCliInstallPath, HOST_CLOCK_SYNC_PATH, type SettingsEffectContext } from "./settings-effect.js";
 import { SettingsConfirmationStore, SettingsConfirmationError, type SettingsPendingView } from "./settings-confirmation.js";
 import { SettingsExecution, settingsFingerprint } from "./settings-transaction.js";
 import { gatewayRequestContext } from "./web-request-context.js";
@@ -181,6 +181,9 @@ export class SettingsHttpConfirmation {
     // M-4183 S-322 (G1): only an administrator proposes a change to who may ask this Fleet's shared agents — no summary
     // (it names this Fleet's agents) and no pending change for anyone else, before the route's own replay check.
     if (url.pathname === "/api/hub/member/agents/changes" && (!principal?.current() || localAdmin?.() !== true))
+      throw new SettingsConfirmationError(403, "admin_required");
+    // M-4267: Sync time now sets this computer's clock — an administrator on its own dashboard only, never over the public link.
+    if (url.pathname === HOST_CLOCK_SYNC_PATH && (principal?.source !== "web_session" || localAdmin?.() !== true))
       throw new SettingsConfirmationError(403, "admin_required");
     if (companyStart && (principal?.source !== "web_session" || localAdmin?.() !== true || !principal.localSession?.current()))
       throw new SettingsConfirmationError(403, "private_session_required");

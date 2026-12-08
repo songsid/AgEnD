@@ -27,7 +27,7 @@ const fakeFetch = async (path: string, init: { method?: string } = {}) => {
   if (path === "/api/settings/fleet/raw" && rawHold) { const held = rawHold; rawHold = null; await held; }
   const body = (() => {
     if (method !== "GET") return { ok: true };
-    if (path === "/api/settings/schema") return { ...schema, provider_secrets: true, host_monitoring: true, host_monitoring_page: monitoringPageAvailable };
+    if (path === "/api/settings/schema") return { ...schema, provider_secrets: true, host_monitoring: true, host_monitoring_page: monitoringPageAvailable, host_clock: true };
     if (path === "/api/settings/fleet/raw") return { defaults: { locale: "en" }, instances: {}, channels: [{ id: "main", type: "discord", bot_token_env: "T", group_id: "1" }], web: rawWeb };
     if (path === "/api/settings/classic") return { defaults: {}, channels: { "c1": { name: "ops", instanceName: "ops-t1", channelId: "1" } } };
     if (path === "/api/settings/provider-secrets") return [{ id: "openai", display_name: "OpenAI", verifier: "available", token_present: false }];
@@ -37,6 +37,8 @@ const fakeFetch = async (path: string, init: { method?: string } = {}) => {
     if (path === "/api/settings/web-authority") return { state: { enabled: true, loopbackOnly: false, epoch: 1 }, configured: {}, hours: { min: 1, max: 48, default: 48 }, lanHosts: [], authorized: [], ...(namedHost ? { namedHost } : {}) };
     if (path === "/api/settings/guests") return { enabled: false, chat: true, explicit: true, instances: [], connections: [], guests: [] };
     if (path === "/api/fleet") return { version: "2.4.0", instances: [] };
+    // M-4267: This computer's clock (Linux).
+    if (path === "/api/settings/host-clock?windows=1") return { platform: "linux", autoSync: { on: true, synchronized: true }, canSet: false, command: "sudo hwclock -s", syncing: false };
     if (path === "/ui/owner-css/state") return { active: null, pending: null, text: "", versions: [], assets: [], limits: { maxAssets: 16 } };
     // M-2738: an admin's page — Advanced draws its "Version and update" card (advanced.update).
     if (path === "/ui/update") return { admin: true, current: "2.4.0", offer: null, checked_at: null, check_failed: false, progress: null, now: Date.now() };

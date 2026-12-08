@@ -706,6 +706,7 @@ register("pendingHub", {
 register("pendingSummary", {
   en: {
     "host_cli.install_confirm": "Install {0} on the AgEnD host",
+    "host_clock.sync": "Set this computer's clock now: {0}",
     "host_cli.update": "Update {0} on the AgEnD computer to {1}, the release AgEnD has audited (the registry's update command, run unattended). Only this CLI changes, using AgEnD's own command.",
     "host_cli.update_latest": "Update {0} on the AgEnD computer to the LATEST release (not audited by AgEnD): the registry's update command for this CLI, run unattended; the CLI's own updater picks the release. Only this CLI changes, using AgEnD's own command.",
     "host_cli.native_switch": "Switch Claude Code on the AgEnD computer from its npm install to Claude's native install: run claude.ai/install.sh for {0}, the release AgEnD has audited (unattended). The npm copy stays until you remove it in a separate step.",
@@ -781,6 +782,7 @@ register("pendingSummary", {
   },
   "zh-TW": {
     "host_cli.install_confirm": "在 AgEnD 主機上安裝 {0}",
+    "host_clock.sync": "立即校正這台電腦的時鐘：{0}",
     "host_cli.update": "在 AgEnD 這台電腦上把 {0} 更新到 {1}（AgEnD 稽核過的版本），使用登錄表裡的更新指令（無人值守執行）。只會更新這個 CLI，使用 AgEnD 自己的指令。",
     "host_cli.update_latest": "在 AgEnD 這台電腦上把 {0} 更新到「最新版」（未經 AgEnD 稽核）：使用登錄表裡這個 CLI 的更新指令（無人值守執行），版本由 CLI 自己的更新器決定。只會更新這個 CLI，使用 AgEnD 自己的指令。",
     "host_cli.native_switch": "把 AgEnD 這台電腦上的 Claude Code 從 npm 安裝改成 Claude 的原生安裝：以 claude.ai/install.sh 安裝 {0}（AgEnD 稽核過的版本，無人值守執行）。npm 那份會留著，等你另外移除。",
@@ -857,6 +859,7 @@ register("pendingSummary", {
 });
 const pendingSummaryArguments = Object.fromEntries([
   ["host_cli.install_confirm", "s"],
+  ["host_clock.sync", "s"],
   ["host_cli.update", "ss"],
   ["host_cli.update_latest", "s"],
   ["host_cli.native_switch", "s"],
