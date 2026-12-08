@@ -277,8 +277,8 @@ describe("Codex's \"Hooks need review\" screen", () => {
 
   it.each([
     ["en", [/Codex's "Hooks need review" screen/, /Review it with `\/hooks` in your own Codex/, /open Codex in the same project folder/,
-      /then restart worker\. If the screen comes back, answer it in worker's pane\./]],
-    ["zh-TW", [/Codex 的「Hooks need review」畫面/, /用 `\/hooks` 檢查/, /請在同一個專案資料夾開啟 Codex/, /再重新啟動 worker。如果畫面再次出現，請到 worker 的窗格回答。/]],
+      /then restart worker\. If the screen comes back, answer it in worker's View tab\./]],
+    ["zh-TW", [/Codex 的「Hooks need review」畫面/, /用 `\/hooks` 檢查/, /請在同一個專案資料夾開啟 Codex/, /再重新啟動 worker。如果畫面再次出現，請到 worker 的「檢視」分頁回答。/]],
   ] as const)("%s: the parked notice says what to do, not the generic hold", (lang, want) => {
     setLocale(lang);
     const d = first(backend.getStartupDialogs() as Entry[], pane)!;
