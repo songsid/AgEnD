@@ -51,6 +51,8 @@ interface RoomCreationHint { wall: number; elapsed: number; provider: HubCore["d
 interface RoomRow { id: string; name: string; purpose:string; created_by: string; created_at: number; archived: number; all_mention: number; members_add_own_agents: number; history_for_new: "since-join" | "all"; assistant_for: string | null; office_enabled: number | null; office_style: string }
 interface MemberRow { id: string; room_id: string; kind: "person" | "agent" | "assistant"; subject: string; role: "manager" | "member"; joined_sequence: number; read_sequence: number; owner_at_join: string | null }
 type PostRow = RoomPostRow;
+/** M-4254 S-360: steps an AI app's handoff runs inside a room post's own transaction (HubGroupRooms.post). */
+type PostHooks = { before?: (db: DB, tx: HubTx, me: string) => void; after?: (db: DB, post: PostRow) => void; assertCurrent?: () => void };
 type UnreadMember = Pick<MemberRow, "id" | "subject" | "joined_sequence" | "read_sequence">;
 type UnreadSnapshot = UnreadMember & { count: number };
 type RoomListener = (event: RoomEvent, unread?: UnreadSnapshot) => void;
@@ -1009,8 +1011,7 @@ export class HubGroupRooms {
       const permit = await this.core.groupExposure(body.id, null, this.core.groupContext(ctx));
       this.core.atomic((db, tx) => {
         this.memberAgentAddition(db, id, me); this.addAgentMember(db, tx, id, body.id, me);
-        this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "room.agent-added", result: "completed", roomId: id, exposureId: body.id,
-          ...(ctx.application ? { codeId: ctx.application.id } : {}) });   // M-4254 S-360: added by an AI app's handoff
+        this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "room.agent-added", result: "completed", roomId: id, exposureId: body.id });
         this.memberAgentAddition(db, id, me);
       }, { assertCurrent: () => { this.fence(ctx).assertCurrent(); permit.assertCurrent(); } });
       this.emit({ type: "member.changed", roomId: id, data: { roomId: id } }); return { ok: true };
@@ -1137,7 +1138,12 @@ export class HubGroupRooms {
     }
   }
 
-  async post(ctx: HubRequestContext, id: string, input: unknown): Promise<RoomMessage> {
+  /**
+   * `hooks` (M-4254 S-360, an AI app's handoff): `before` runs in the post's transaction after its replay check and before
+   * mentions are routed; `after` once the post and its deliveries are written; `assertCurrent` joins the fence. A throw in
+   * either undoes the whole post.
+   */
+  async post(ctx: HubRequestContext, id: string, input: unknown, hooks?: PostHooks): Promise<RoomMessage> {
     const body = validated(postSchema, input), me = await this.who(ctx);
     const files = body.files ?? [];
     const digest = createHash("sha256").update(JSON.stringify(files.length ? { text: body.text, mentions: body.mentions, replyTo: body.replyTo ?? null, files }
@@ -1152,6 +1158,7 @@ export class HubGroupRooms {
       const old = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND author_subject=? AND idempotency_key=?").get(id, me, body.idempotencyKey) as PostRow | undefined;
       if (old) { if (old.digest !== digest || old.sequence < member.joined_sequence) throw new HubRoomRefusal(409, "conflict"); return old; }
       if (body.replyTo && !db.prepare("SELECT 1 FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(body.replyTo, id, member.joined_sequence)) throw new HubRoomRefusal(404, "not-found");
+      hooks?.before?.(db, tx, me);
       const refs = files.length ? this.store().pending(db, id, me, files) : [];
       // M-3298: an "@Name" a person types reminds that person (the room list's @, their page's ping). The Hub alone says who:
       // the people the text names, resolved as an agent post's are (agentMentions) — not oneself; an ambiguous name, code and
@@ -1175,15 +1182,47 @@ export class HubGroupRooms {
       this.agents.enqueue(db, tx, { ...post, mentions: JSON.stringify(body.mentions.filter(m => m !== "assistant")) }, member.id,
         ctx.application?{asker:me,name:`${post.author_name} via ${ctx.application.name}`,text:body.text}:undefined);
       if(!ctx.application)this.assistant.enqueue(db, tx, post, member.id, room.assistant_for !== null);
+      hooks?.after?.(db, post);
       counted = reachesAgents;
       added = true; return post;
-    }, this.fence(ctx));
+    }, hooks?.assertCurrent ? { assertCurrent: () => { this.fence(ctx).assertCurrent(); hooks.assertCurrent!(); } } : this.fence(ctx));
     // Prism #4909: counted only once it is committed (a failed fence or commit spends nothing), before any await.
     if (added && counted) this.agentPace.record(me);
     const message = this.projection(row);
     if (added) { this.emit({ type: "message.added", roomId: id, data: { roomId: id, message }, sequence: row.sequence, includeUnread: true }); }
     if (added) { this.agents.publishQueued(row.id); this.assistant.publishQueued(row.id); }
     this.agents.wake(); this.assistant.wake(); return message;
+  }
+  /**
+   * M-4254 S-360: an AI app hands the room to one of the person's own Fleet agents. One transaction: the agent joins (under
+   * the room's own rule, if not a member), it must be online and not paused at that moment, the brief is posted mentioning
+   * it, its delivery must be written, and `settle` records the app's receipt. Any refusal leaves nothing behind.
+   */
+  async handoff(ctx: HubRequestContext, id: string, exposureId: string, text: string, idempotencyKey: string, settle: (db: DB, postId: string) => void) {
+    const me = await this.who(ctx);
+    const permit = await this.core.groupExposure(exposureId, null, this.core.groupContext(ctx));
+    let joined = false;
+    const message = await this.post(ctx, id, { text, mentions: [exposureId], idempotencyKey }, { assertCurrent: () => permit.assertCurrent(),
+      before: (db, tx) => {
+        joined = false;
+        const presence = this.agents.presence(exposureId, db).presence;
+        if (presence === "offline" || presence === "paused") throw new HubRoomRefusal(409, presence === "offline" ? "agent-offline" : "agent-paused");
+        if (!db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=?").get(id, exposureId)) {
+          // Fable #4980: the add rule's own refusal is told apart from the post's (room setting, @all), which keep their own codes.
+          try { this.memberAgentAddition(db, id, me); this.addAgentMember(db, tx, id, exposureId, me); }
+          catch (error) { if (error instanceof HubRoomRefusal && error.status === 403) throw new HubRoomRefusal(403, "add-agent-denied"); throw error; }
+          this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: personFromString(me) }, action: "room.agent-added", result: "completed", roomId: id, exposureId,
+            ...(ctx.application ? { codeId: ctx.application.id } : {}) });
+          joined = true;
+        }
+      },
+      after: (db, post) => {
+        if (!db.prepare("SELECT 1 FROM hub_room_deliveries WHERE parent_id=? AND exposure_id=? AND state IN ('queued','sent')").get(post.id, exposureId))
+          throw new HubRoomRefusal(409, "not-delivered");
+        settle(db, post.id);
+      } });
+    if (joined) this.emit({ type: "member.changed", roomId: id, data: { roomId: id } });
+    return message;
   }
   /** A quiet, coalesced line after the third rejected app post; no question or agent delivery. */
   async appRateLimited(ctx:HubRequestContext,id:string):Promise<void> {

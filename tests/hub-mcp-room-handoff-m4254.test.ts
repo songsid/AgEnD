@@ -12,7 +12,8 @@ import { personKeyString } from "../src/hub/identity.js";
 import { HUB_MCP_SCOPES } from "../src/hub/mcp/auth.js";
 import { HUB_ROOM_HANDOFF_BRIEF } from "../src/hub/mcp/catalog.js";
 import type { HubExposure, PersonKey } from "../src/hub/types.js";
-import { HubGroupRooms, HubRoomRefusal } from "../src/hub/rooms/service.js";
+import { HubGroupRooms } from "../src/hub/rooms/service.js";
+import { HubRoomAgents } from "../src/hub/rooms/agents.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 
 let rig: Awaited<ReturnType<typeof s3bRig>> | undefined;
@@ -42,9 +43,10 @@ async function world() {
     expect(token.status).toBe(200); const credentials = await token.json() as { access_token: string };
     const client = new Client({ name: "rig", version: "1" }); clients.push(client);
     await client.connect(new StreamableHTTPClientTransport(new URL(rig!.base + "/mcp"), { requestInit: { headers: { Authorization: `Bearer ${credentials.access_token}` } } }));
-    const call = async (name: string, args: Record<string, unknown> = {}) => JSON.parse(((await client.callTool({ name, arguments: args })).content as { text: string }[])[0]!.text);
+    const raw = (name: string, args: Record<string, unknown> = {}) => client.callTool({ name, arguments: args });
+    const call = async (name: string, args: Record<string, unknown> = {}) => JSON.parse(((await raw(name, args)).content as { text: string }[])[0]!.text);
     const appId = (rig!.db.prepare("SELECT id FROM hub_mcp_apps WHERE client_id=?").get(clientId) as { id: string }).id;
-    return { call, appId };
+    return { call, raw, appId };
   };
   /** A Fleet agent of `owner`, published on a live link (online), unless `state` says otherwise. */
   const agent = async (owner: PersonKey = member, displayName = "Example Helper", paused = false) => {
@@ -66,18 +68,20 @@ it("adds the person's Fleet agent, posts the brief in the room mentioning it, an
   const w = await world(), { e, link } = await w.agent(), a = await w.app(), operationId = randomUUID();
   await w.allowOwnAgents();
   const out = await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId });
-  expect(out).toMatchObject({ ok: true, operationId, status: "handed-off", room: { id: w.roomId, name: "Project" }, agent: { id: e.id, name: "Example Helper" } });
+  expect(out).toMatchObject({ ok: true, operationId, status: "handed-off", room: { id: w.roomId, name: "Project" }, agent: { id: e.id, name: "Example Helper" },
+    delivery: expect.stringMatching(/^(queued|sent)$/), next: "The brief went to Example Helper. Its answer appears in the room (hub_room_read with wait), and people there can mention it too." });
+  const { delivery: _d, ...same } = out;
   expect(w.agentMembers()).toEqual([{ subject: e.id }]);
   const read = await a.call("hub_room_read", { room: w.roomId });
   const post = read.data.messages.find((m: { id: string }) => m.id === out.messageId);
-  expect(post).toMatchObject({ text: `Handing this over to @Example Helper.\n\n${BRIEF}`, mentions: [e.id] });
+  expect(post).toMatchObject({ text: `Handing this over to Example Helper.\n\n${BRIEF}`, mentions: [e.id] });
   expect(rig!.db.prepare("SELECT app_id FROM hub_mcp_room_posts WHERE post_id=?").get(out.messageId)).toEqual({ app_id: a.appId });
   await expect.poll(() => w.asks().filter(q => q.exposureId === e.id).length).toBe(1);
   expect(w.asks()[0]!.text).toContain(BRIEF);
   expect(rig!.audits.filter(x => x.action === "room.agent-added")).toMatchObject([{ roomId: w.roomId, exposureId: e.id, codeId: a.appId }]);
-  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId })).toEqual(out);
+  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId })).toMatchObject(same);
   link.alive = false;   // a replay reports the handoff that happened, even once the agent went offline
-  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId })).toEqual(out);
+  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId })).toMatchObject(same);
   link.alive = true;
   expect(w.posts()).toHaveLength(1); expect(w.agentMembers()).toHaveLength(1);
   expect((await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF + " Also.", operationId })).code).toBe("conflict");
@@ -144,10 +148,83 @@ it("needs a caller-held operationId", async () => {
   expect(w.posts()).toEqual([]); expect(w.agentMembers()).toEqual([]);
 });
 
-it("the add right lost between the check and the add refuses the same way, with nothing posted and the operation free", async () => {
+const budget = () => rig!.db.prepare("SELECT COALESCE(SUM(used),0) AS n FROM hub_mcp_budgets WHERE kind='post'").get();
+/** Runs `change` while the handoff is past its preflight (its room read), before its transaction. */
+const afterPreflight = (change: () => void) => {
+  const real = HubGroupRooms.prototype.detail;
+  vi.spyOn(HubGroupRooms.prototype, "detail").mockImplementationOnce(async function (this: HubGroupRooms, ...args: Parameters<HubGroupRooms["detail"]>) { const out = await real.apply(this, args); change(); return out; });
+};
+
+it("the add right lost after the preflight refuses with nothing committed, the budget given back, and the retry charges once (Prism #4980)", async () => {
   const w = await world(), { e } = await w.agent(), a = await w.app(), operationId = randomUUID(); await w.allowOwnAgents();
-  vi.spyOn(HubGroupRooms.prototype, "add").mockRejectedValueOnce(new HubRoomRefusal(403, "denied"));
+  afterPreflight(() => rig!.db.prepare("UPDATE hub_group_rooms SET members_add_own_agents=0 WHERE id=?").run(w.roomId));
   expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId })).toMatchObject({ ok: false, code: "add-agent-denied" });
-  expect(w.posts()).toEqual([]); expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_mcp_calls").get()).toEqual({ n: 0 });
+  expect(w.posts()).toEqual([]); expect(w.agentMembers()).toEqual([]);
+  expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_mcp_calls").get()).toEqual({ n: 0 }); expect(budget()).toEqual({ n: 0 });
+  await w.allowOwnAgents();
   expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId })).toMatchObject({ ok: true, status: "handed-off" });
+  expect(budget()).toEqual({ n: 1 });
+});
+
+it("the agent going offline or paused after the preflight is refused inside the commit: no join, no post, no delivery (Prism #4980)", async () => {
+  const w = await world(), { e, link } = await w.agent(), a = await w.app(); await w.allowOwnAgents();
+  afterPreflight(() => { link.alive = false; });
+  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId: randomUUID() })).toMatchObject({ ok: false, code: "agent-offline" });
+  link.alive = true;
+  afterPreflight(() => rig!.db.prepare("UPDATE hub_exposures SET sharing_paused=1 WHERE id=?").run(e.id));
+  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId: randomUUID() })).toMatchObject({ ok: false, code: "agent-paused" });
+  expect(w.posts()).toEqual([]); expect(w.agentMembers()).toEqual([]); expect(w.asks()).toEqual([]);
+  expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_room_deliveries").get()).toEqual({ n: 0 }); expect(budget()).toEqual({ n: 0 });
+});
+
+it("the person's agent pace refusing the post leaves the agent out of the room (Prism #4980)", async () => {
+  const w = await world(), { e } = await w.agent(), other = await w.agent(w.member, "Other Helper"), a = await w.app(); await w.allowOwnAgents();
+  expect((await rig!.call(w.browser, "POST", `/hub/v1/rooms/${w.roomId}/members`, { kind: "agent", id: other.e.id })).status).toBe(200);
+  for (let i = 0; i < 5; i++) expect((await rig!.call(w.browser, "POST", `/hub/v1/rooms/${w.roomId}/messages`, { text: `@Other Helper ${i}`, mentions: [other.e.id], idempotencyKey: randomUUID() })).status).toBe(200);
+  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId: randomUUID() })).toMatchObject({ ok: false, code: "agents-paced" });
+  expect(w.agentMembers()).toEqual([{ subject: other.e.id }]);
+  expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_room_posts WHERE room_id=? AND author_kind='system' AND author_name='Example Helper'").get(w.roomId)).toEqual({ n: 0 });
+  expect(budget()).toEqual({ n: 0 });
+});
+
+it("a failed receipt write commits nothing; the exact retry hands off once (Prism #4980)", async () => {
+  const w = await world(), { e } = await w.agent(), a = await w.app(), operationId = randomUUID(); await w.allowOwnAgents();
+  rig!.db.exec("CREATE TEMP TRIGGER fail_receipt BEFORE UPDATE OF message_id ON hub_mcp_calls BEGIN SELECT RAISE(ABORT,'receipt'); END");
+  const failed = await a.raw("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId }); expect(failed.isError).toBe(true);
+  rig!.db.exec("DROP TRIGGER fail_receipt");
+  expect(w.posts()).toEqual([]); expect(w.agentMembers()).toEqual([]);
+  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId })).toMatchObject({ ok: true, status: "handed-off" });
+  expect(w.posts()).toHaveLength(1); expect(w.agentMembers()).toHaveLength(1); expect(budget()).toEqual({ n: 1 });
+});
+
+it("a reused operationId with a different input is a conflict before any agent check (Prism #4980)", async () => {
+  const w = await world(), { e } = await w.agent(), off = await w.agent(w.member, "Offline Helper"), a = await w.app(), operationId = randomUUID(); await w.allowOwnAgents();
+  expect((await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId })).ok).toBe(true);
+  off.link.alive = false;
+  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: off.e.id, brief: BRIEF, operationId })).toMatchObject({ ok: false, code: "conflict" });
+  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: randomUUID(), brief: BRIEF, operationId })).toMatchObject({ ok: false, code: "conflict" });
+});
+
+it("an agent whose name reads like @all is handed off normally: the lead line names it without @ (Fable #4980 F1)", async () => {
+  const w = await world(), { e } = await w.agent(w.member, "All Hands"), a = await w.app(); await w.allowOwnAgents();
+  const out = await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId: randomUUID() });
+  expect(out).toMatchObject({ ok: true, status: "handed-off", agent: { name: "All Hands" } });
+  const post = (await a.call("hub_room_read", { room: w.roomId })).data.messages.find((m: { id: string }) => m.id === out.messageId);
+  expect(post).toMatchObject({ text: `Handing this over to All Hands.\n\n${BRIEF}`, mentions: [e.id] });
+  await expect.poll(() => w.asks().filter(q => q.exposureId === e.id).length).toBe(1);
+});
+
+it("a frozen agent is not offered (Fable #4980)", async () => {
+  const w = await world(), { e } = await w.agent(), a = await w.app(); await w.allowOwnAgents();
+  await rig!.fixtureFreeze(w.browser, e.id, 1);
+  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId: randomUUID() })).toMatchObject({ ok: false, code: expect.stringMatching(/^(not-your-agent|no-agents)$/) });
+  expect(w.posts()).toEqual([]); expect(w.agentMembers()).toEqual([]);
+});
+
+it("a brief the room does not deliver to the agent commits nothing (Prism #4980)", async () => {
+  const w = await world(), { e } = await w.agent(), a = await w.app(); await w.allowOwnAgents();
+  vi.spyOn(HubRoomAgents.prototype, "enqueue").mockImplementationOnce(() => {});
+  expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId: randomUUID() }))
+    .toMatchObject({ ok: false, code: "not-delivered", message: "Not handed off: Example Helper can't take a question in this room right now. Try again later." });
+  expect(w.posts()).toEqual([]); expect(w.agentMembers()).toEqual([]); expect(budget()).toEqual({ n: 0 });
 });
