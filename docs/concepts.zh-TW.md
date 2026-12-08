@@ -154,7 +154,7 @@ AgEnD 也會在 Claude Code 執行每個 shell 指令前先檢查，因為 Claud
 - 能做什麼：拒絕主 Agent 與 subagent 的危險指令。通知只送達一次，Agent 同時收到訊息時也一樣。在 Claude Code 執行前拒絕 `find -delete` 和對可能是空值的變數執行 `cd`。
 - 不能做什麼：替 Agent 執行指令，或代使用者核准。
 - 程式碼：`src/backend/claude-code.ts`（`CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE`）、`src/daemon.ts`（`deliverPendingDialogNotice`）、`src/backend/claude-danger-guard.ts`。
-- 相關決議與議題：#4780、#4781、#4878。
+- 相關決議與議題：#4780、#4781、#4878、#4988。
 
 ## 依請求核准聯絡（設定 →「存取與安全」）
 

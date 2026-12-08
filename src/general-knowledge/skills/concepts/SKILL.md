@@ -341,7 +341,7 @@ Grok and Kiro agents don't have this check yet.
 - Can't: run the command for the agent, or approve it on the person's behalf.
 - Code: `src/backend/claude-code.ts` (`CLAUDE_DANGEROUS_COMMAND_BLOCKED_NOTICE`);
   `src/daemon.ts` (`deliverPendingDialogNotice`); `src/backend/claude-danger-guard.ts`.
-- Refs: #4780, #4781, #4878.
+- Refs: #4780, #4781, #4878, #4988.
 
 ## request-based contact approvals (Settings → Access & security)
 
