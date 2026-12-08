@@ -66,7 +66,8 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
   const [code, setCode] = useState(""), [codeBusy, setCodeBusy] = useState(false), [codeError, setCodeError] = useState(null);
   const [view, setView] = useState(undefined), [error, setError] = useState(null), [busy, setBusy] = useState(false), [pending, setPending] = useState(null), [identityChanged, setIdentityChanged] = useState(false);
   const [bound, setBound] = useState(false), [timedOut, setTimedOut] = useState(false), [notice, setNotice] = useState(null);
-  // M-4260: this waiting tab's own claim ended without applying ("withdrawn" or "ended"): it says so and offers Start again.
+  // M-4260: how this waiting tab's own claim ended without applying: "withdrawn" or "ended" (it never ran: sign-in did not
+  // start; Start again), or "uncertain" (it ran and failed with no operation in its answer: whether sign-in started is unknown).
   const [ended, setEnded] = useState(null), [applying, setApplying] = useState(false), [applyRefused, setApplyRefused] = useState(false);
   const adopted = useRef(false);
   const waitDeadline = useRef(Date.now() + LOCAL_WAIT_MS), reading = useRef(null);
@@ -152,7 +153,7 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       location.replace(root + "/bridge?operationId=" + encodeURIComponent(view.operationId)); return;
     }
     const active = waiting || view?.operationId && (["joining", "awaiting-sign-in", "durable"].includes(view.state) || view.state === "saved" && view.link !== "online");
-    if (!active || unmatched && timedOut || ended) return;
+    if (!active || unmatched && timedOut || ended && ended !== "uncertain") return;
     // Re-arm after the physical read settles, even when its value is still null. A null state setter does not render.
     let stopped = false, timer;
     // M-4260: the waiting tab opens in the press, before its Start reaches the server, so Settings' one look on mount can
@@ -179,10 +180,14 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
     if (claim.state === "applied") { if (claim.outcome?.result?.operation) setView(claim.outcome.result.operation); setPending(null); return; }
     if (claim.state !== "pending" && claim.state !== "applying") {
       setPending(null);
-      // M-4260: the waiting tab says how its own claim ended, and starts again from Settings (it has no Start of its own).
-      if (waiting) { setEnded(claim.outcome?.reason_code === "withdrawn" ? "withdrawn" : "ended"); return; }
+      // #4974 r1 P2: a settlement that did not apply may still have started the connection (partially_applied): follow it.
+      if (claim.outcome?.result?.operation) { setView(claim.outcome.result.operation); return; }
+      // M-4260: the waiting tab says how its own claim ended. Rejected (withdrawn too) and expired never ran: sign-in did not
+      // start, and Start again goes back to Settings (this tab has no Start of its own). Any other end ran: unknown.
+      if (waiting) { setEnded(claim.state === "rejected" || claim.state === "expired" ? claim.outcome?.reason_code === "withdrawn" ? "withdrawn" : "ended" : "uncertain"); return; }
       setError(jw("localExpired")); return;
     }
+    if (pending?.id !== claim.id) setTimedOut(false);
     setPending(old => ({ id: claim.id, inline: true, state: claim.state, totp: claim.totp, self: !!claim.applyNow,
       target: claim.hubJoin?.target || old?.target || submittedTarget.current,
       deadline: old?.id === claim.id ? old.deadline : Date.now() + Math.min(LOCAL_WAIT_MS, Math.max(0, Number(claim.remaining_ms) || 0)) }));
@@ -195,6 +200,9 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
     catch { if (live.current && gen === token.current) setApplyRefused(true); }
     finally { if (live.current && gen === token.current) setApplying(false); }
   };
+  // #4974 r1 P2: a claim withdrawn before this tab's first look is never listed; Check again looks for it again too.
+  const recheck = async () => { await read(); if (waiting && !adopted.current) await attach(); };
+  const toSettings = () => location.assign("/settings/hub");
   const startAgain = () => {
     let address = ""; try { address = new URLSearchParams(location.hash.slice(1)).get("target") || ""; } catch {}
     location.assign("/settings/hub" + (address ? "#join=" + encodeURIComponent(address) : ""));
@@ -288,10 +296,12 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
     ${view === undefined && !waiting && !timedOut && !error ? html`<${Skeleton} variant="form" lines=${4} label=${hj("loading")} />` : null}
     ${error ? html`<${ErrorState} message=${error} onRetry=${read} />` : null}
     ${notice ? html`<p role="status" class="note">${notice}</p>` : null}
-    ${ended ? html`<div role="status" class="company-local-wait company-wait-ended">
-      <p class="note">${jw(ended === "withdrawn" ? "localWithdrawn" : "claimEnded")}</p>
+    ${ended && !(view && view.handoffId === waiting) ? html`<div role="status" class="company-local-wait company-wait-ended">
+      <p class="note">${jw(ended === "withdrawn" ? "localWithdrawn" : ended === "ended" ? "claimEnded" : "localExpired")}</p>
       ${target ? html`<p class="note">${jw("target", target)}</p>` : null}
-      <div class="field-row"><button type="button" class="btn btn-primary" onClick=${startAgain}>${jw("startAgain")}</button></div>
+      <div class="field-row">${ended === "uncertain" ? html`<button type="button" class="btn" onClick=${read}>${hj("retry")}</button>
+        <button type="button" class="btn" onClick=${toSettings}>${hj("return")}</button>`
+        : html`<button type="button" class="btn btn-primary" onClick=${startAgain}>${jw("startAgain")}</button>`}</div>
     </div>` : null}
     ${(pending || unmatched) && inlineWait && !ended ? html`<div role="status" class="company-local-wait">
       <p class="note">${timedOut ? jw("localExpired") : how === "apply" ? jw("applyLead") : how === "code" ? jw("codeNeeded") : how === "chat" ? confirmPlace("join", pendingView(shellState, pending.id)) : jw(how === "none" ? "codeUnavailable" : "connecting")}</p>
@@ -304,7 +314,8 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       </form>` : null}
       ${applyRefused && how !== null ? html`<p class="note" role="alert">${jw("applyRefused")}</p>` : null}
       ${waiting && how !== "apply" && how !== "chat" ? html`<p class="note">${jw("codeInOriginal")}</p>` : null}
-      ${timedOut ? html`<button type="button" class="btn" onClick=${read}>${hj("retry")}</button>` : null}
+      ${timedOut ? html`<div class="field-row"><button type="button" class="btn" onClick=${recheck}>${hj("retry")}</button>
+        ${waiting ? html`<button type="button" class="btn" onClick=${toSettings}>${hj("return")}</button>` : null}</div>` : null}
     </div>` : null}
     ${(pending || unmatched) && !inlineWait && !ended ? html`<div role="status" class="company-local-wait">
       <p class="note">${timedOut ? jw("localExpired") : !pending && (view === undefined || error) ? jw("checking") : pending ? confirmPlace("join", pendingView(shellState, pending.id)) : jw("pending")}</p>

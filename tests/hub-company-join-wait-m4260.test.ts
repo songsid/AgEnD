@@ -119,6 +119,44 @@ describe("M-4260 the waiting tab confirms its own connection", () => {
     if (offered) { fire(again, "click"); expect(assign).toHaveBeenCalledWith("/settings/hub#join=https%3A%2F%2Fhub.example.test"); }
     expect(calls.filter(x => x.init.method && x.init.method !== "GET")).toHaveLength(0);
   });
+  // #4974 r1 P2: a claim withdrawn before this tab's first look (or before a reload) is never listed: the timed-out wait
+  // looks again on Check again and goes back to Settings, and claims nothing about what happened.
+  it("a claim this tab never saw: the timed-out wait looks again and returns to Settings, without Start again", async () => {
+    const c = clock(), assign = vi.fn(); let claim: any = null;
+    server(() => claim);
+    const p = await waitingTab(); (globalThis.location as any).assign = assign;
+    await c.next(300000);
+    expect(p.root.textContent).toContain("The wait for the confirmation has ended without a verified connection result.");
+    expect(btn(p, "Start again")).toBeUndefined();
+    fire(btn(p, "Return to Fleet Settings"), "click"); expect(assign).toHaveBeenCalledWith("/settings/hub");
+    const looks = () => calls.filter(x => x.path === "/api/settings/pending").length, before = looks();
+    claim = view({ totp: "ready", confirm_digest: "d1" });
+    fire(btn(p, "Check again"), "click"); await settle(12);
+    expect(looks()).toBe(before + 1);
+    expect(p.root.querySelector(".hub-join-code")).toBeTruthy(); expect(p.root.textContent).not.toContain("The wait for the confirmation has ended");
+  });
+  // #4974 r1 P2: a settlement that did not apply may still have started the connection.
+  it("a failed claim whose answer carries the operation: this tab follows it to the Hub sign-in", async () => {
+    const c = clock(), replace = vi.fn(); let claim: any = view({ totp: "ready", confirm_digest: "d1" });
+    server(() => claim, path => path === "/api/hub/member/company-join" && claim.state === "failed"
+      ? response({ ok: true, operation: { operationId: handoff, handoffId: handoff, state: "awaiting-sign-in" } }) : undefined);
+    const p = await waitingTab(); (globalThis.location as any).replace = replace;
+    claim = view({ state: "failed", can_withdraw: false, outcome: { state: "failed", reason_code: "partially_applied", message: "", result: { ok: true, operation: { operationId: handoff, handoffId: handoff, state: "awaiting-sign-in" } } } });
+    await c.next(2000);
+    expect(replace).toHaveBeenCalledWith("/api/hub/member/company-join/bridge?operationId=" + handoff);
+    expect(p.root.textContent).not.toContain("did not start");
+  });
+  it("a failed claim with no operation in its answer: unknown, not 'did not start', and this tab keeps checking", async () => {
+    const c = clock(); let claim: any = view({ totp: "ready", confirm_digest: "d1" });
+    server(() => claim);
+    const p = await waitingTab();
+    claim = view({ state: "failed", can_withdraw: false, outcome: { state: "failed", reason_code: "apply_failed", message: "" } });
+    await c.next(2000);
+    expect(p.root.textContent).toContain("The wait for the confirmation has ended without a verified connection result.");
+    expect(p.root.textContent).not.toContain("did not start"); expect(btn(p, "Start again")).toBeUndefined();
+    expect(btn(p, "Check again")).toBeTruthy(); expect(btn(p, "Return to Fleet Settings")).toBeTruthy();
+    expect(c.count(1500)).toBe(1);
+  });
   it("a card posted to General names where to confirm instead of a code this tab cannot take", async () => {
     clock(); server(() => view({ confirmation: { kind: "chat", code: "x", where: [{ platform: "discord", connection: "discord" }] } }));
     const p = await waitingTab();
