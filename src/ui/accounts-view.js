@@ -139,6 +139,9 @@ export function listenAccountsEvent() {
   accountsEventOff = on("backend_login", () => { if (accountsStore.get().loaded) { void refreshAccounts({ fresh: true }); void refreshHostInstall(); } }) || (() => {});
 }
 let reading = null, started = 0, applied = 0;
+/** #4957: the usage key generation this page has text for — src/usage/key-generation.ts USAGE_KEYS_GENERATION (a test pins them equal). Its own
+ * constant, not an import: a tab that kept an older shared module would fail to link a new named import (#3321). */
+const USAGE_KEYS = 1;
 /**
  * Read GET /ui/accounts. A read already running is joined — unless `fresh` (#3291 review, Prism P2-4: after a write, the
  * view must come from a read that began after it): then a new read starts, and an older one that answers later never
@@ -149,7 +152,7 @@ export function refreshAccounts({ fresh = false } = {}) {
   if (reading && !fresh) return reading;
   const mine = ++started;
   const apply = (next) => { if (mine > applied) { applied = mine; accountsStore.set(next); return true; } return false; };
-  const p = fetch("/ui/accounts", { credentials: "same-origin", cache: "no-store" })
+  const p = fetch(`/ui/accounts?keys=${USAGE_KEYS}`, { credentials: "same-origin", cache: "no-store" })   // #4957: the usage keys this page has text for
     .then(async (r) => { const v = r.ok ? await r.json() : null; return apply({ loaded: true, failed: !v, view: v }) && !!v; })
     .catch(() => { apply({ loaded: true, failed: true, view: accountsStore.get().view }); return false; })
     .finally(() => { if (reading === p) reading = null; });

@@ -23,6 +23,7 @@ import type { AccountIdentity } from "./claude-auth-status.js";
 import { cliUpdateView, versionOf, type CliUpdateView } from "./cli-audited.js";
 import type { SignInTarget } from "./web-backend-login.js";
 import { isSharedCredentialProfile } from "./backend/credential-profile.js";
+import { USAGE_KEYS_GENERATION, usageRefKnownTo } from "./usage/key-generation.js";
 
 /** The CLIs the Accounts view shows, in its order (cli-registry.ts: `host.accountCard`). */
 export const ACCOUNT_CLIS = Object.freeze(hostIdsByRank("accountCard"));
@@ -387,6 +388,25 @@ export function accountUsage(backend: string, provider: { metrics?: ReadonlyArra
   }
   const staleInfo = provider.stale ? staleInfoOf(provider) : undefined;
   return groups.size ? { groups: [...groups.values()], ...(provider.stale ? { stale: true as const } : {}), ...(staleInfo ? { staleInfo } : {}) } : undefined;
+}
+
+/** #4957: the view as a page of key `generation` reads it (see usage/key-generation.ts): a stale row's reference that page has no
+ * text for is dropped, so it shows the row's own hint. A copy when anything is dropped; otherwise the view itself. */
+export function accountsViewForKeys(view: AccountsView, generation: number): AccountsView {
+  if (generation >= USAGE_KEYS_GENERATION) return view;
+  const unknown = (row: AccountRow) => !usageRefKnownTo(row.usageStaleInfo?.hintI18n, generation);
+  if (!view.clis.some(cli => cli.rows.some(unknown))) return view;
+  return {
+    ...view,
+    clis: view.clis.map(cli => !cli.rows.some(unknown) ? cli : {
+      ...cli,
+      rows: cli.rows.map(row => {
+        if (!unknown(row)) return row;
+        const { hintI18n: _dropped, ...info } = row.usageStaleInfo!;
+        return { ...row, usageStaleInfo: info };
+      }),
+    }),
+  };
 }
 
 /** The part of a stale usage row a page may show: its cause (one of the three words), when it was read (an ISO time) and what the read said (bounded text, and a reference into the panel's own words). */
