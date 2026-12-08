@@ -1,4 +1,4 @@
 ---
 section: Changed
 ---
-- Test Room pack sets now call the packs beside the shared pack per-character packs instead of per-student packs (#4964).
+- In Test Room pack sets, the packs beside the shared pack are now called **Per-character packs** instead of **Per-student packs** (#4964).
