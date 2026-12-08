@@ -43,7 +43,7 @@ export function hubEntryToMessages(entry, room, { me = "", reason = (code) => co
   // A closed poll's tally is already in its widget. Its automatic agent prompt was not typed by the asker.
   if (entry.pollResult !== true && entry.ownPost !== true) out.push({ boot: "hub", id, role: "user", sender: me, ts: iso(entry.askedAt) ?? iso(at),
     text: entry.expired && entry.question === undefined ? "" : String(entry.question ?? ""), ...(!noReply&&!deliveredLine?{delivery:stageMark(stage)}:{}),
-    ...files(entry.questionFiles), htmlFileCards: true, ...(entry.quote ? { quote: entry.quote } : {}) });
+    ...files(entry.questionFiles), ...(entry.questionFiles?.length ? { htmlFileCards: true } : {}), ...(entry.quote ? { quote: entry.quote } : {}) });
   if (entry.answer !== undefined) {
     out.push({ boot: "hub", id: id + 1, role: "agent", sender: (room && room.exposureName) || "", ts: iso(at), text: String(entry.answer),
       ...files(entry.answerFiles), ...(entry.buttons ? { buttons: entry.buttons } : {}) });

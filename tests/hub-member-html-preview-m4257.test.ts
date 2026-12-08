@@ -43,6 +43,12 @@ describe("which rows offer the card for their .html files", () => {
       answer: "ok", answerFiles: [file(F2)] }, { exposureName: "Notes" }, { me: "Me" });
     expect(rows.map((r: any) => [r.role, r.htmlFileCards === true, r.attachments?.length ?? 0])).toEqual([["user", true, 1], ["agent", false, 1]]);
   });
+  it("a row without files keeps its shape: no flag (a 1:1 question, a room post)", () => {
+    const [q] = store.hubEntryToMessages({ messageId: "q2", sequence: 2, askedAt: 1, receipt: { stage: "queued", at: 2 }, question: "hi" }, { exposureName: "Notes" }, { me: "Me" });
+    expect("htmlFileCards" in q).toBe(false);
+    const [m] = thread.toThreadMessages([{ id: "m9", roomId: ROOM, at: 1, author: { kind: "person", id: "p2", name: "Bea" }, text: "hi", mentions: [] }], { meId: "p1", ids: new Map() });
+    expect("htmlFileCards" in m).toBe(false);
+  });
 });
 
 describe("versions: a person's file and an agent's are never one page", () => {

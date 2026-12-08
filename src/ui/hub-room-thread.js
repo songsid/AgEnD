@@ -291,7 +291,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
       ...(kind === "person" && !mine && !author.via ? { person: true } : {}),   // Lumen (spec §3): someone else's words, a bubble on the left
       // M-4257 (#4971): a person's own .html file gets the same preview card as an agent's — untrusted, in the Hub's isolated
       // preview frame (no Hub cookie, page or other file; connect-src 'none'). Their ```html text stays code, as before.
-      ...(kind === "person" && !author.via ? { htmlFileCards: true } : {}),
+      ...(kind === "person" && !author.via && Array.isArray(m.files) && m.files.length ? { htmlFileCards: true } : {}),
       roomMessage: m.id, canModerate: kind !== "system" && (!m.stage || m.stage === "answered"),
       canDeleteAsOwner: m.canDeleteAsOwner === true, isAnswer: !!m.answerTo,
       ...(direct && kind === "agent" && m.id === `${quotedId}:answer`
