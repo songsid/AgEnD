@@ -471,25 +471,28 @@ export class CompanyJoinController {
         this.persist(op, { stage: "pending", deadline: Math.min(record.deadline, pushed.expiresAt) });
       } catch (error) {
         // alpha.2 finding 3: the Hub refusing the push of a join code is about the code (ended, mistyped) as much as the account.
-        this.hold(op, code && op.record.stage === "preparing" && error instanceof CompanyJoinRemoteError && error.code === "denied" ? new CompanyJoinRemoteError("code-denied") : error);
+        this.hold(op, code && op.record.stage === "preparing" && error instanceof CompanyJoinRemoteError && error.code === "denied" ? new CompanyJoinRemoteError("code-denied") : error,
+          op.record.stage === "preparing");
       }
       return this.view(op.record);
     } finally { this.starting = false; }
   }
-  private reason(error: unknown): string {
+  /** `initialPush`: the first push, which never sent its purpose request when its challenge failed (#4977 r1 P2). */
+  private reason(error: unknown, initialPush = false): string {
     if (error instanceof CompanyBrowserHostnameConflict) return "separate-hostnames";
     if (error instanceof CompanyIdentityChanged) return "identity-changed";
     if (error instanceof CompanyJoinRemoteError) return error.code;
-    if (error instanceof CompanyJoinReachError && error.kind === "member-unreachable") return "member-unreachable";
+    // Only there is "nothing reached the Hub" known; any later command (status, redeem, cancel…) keeps recovery as before.
+    if (error instanceof CompanyJoinReachError && error.kind === "member-unreachable") return initialPush ? "member-unreachable" : error.code;
     if (error instanceof HubProtocolError) return error.code;
     return "unsaved";
   }
-  private hold(op: Operation, error: unknown): void {
+  private hold(op: Operation, error: unknown, initialPush = false): void {
     if (this.closed || this.active !== op || op.generation !== this.generation || ["cancelled", "ended", "active"].includes(op.record.stage)) return;
     try { this.reconcileSettlement(op); } catch { /* Preserve the intent for a later exact recovery. */ }
     // Persist the fence even after authority loss. This only withdraws the existing operation; it never adds authority.
     const reason = !op.authority.session.current() || !op.authority.confirmedCurrent() || !sameSnapshot(op.record.snapshot, this.options.snapshot()) ? "authority"
-      : this.now() >= op.record.deadline ? "expired" : this.reason(error);
+      : this.now() >= op.record.deadline ? "expired" : this.reason(error, initialPush);
     try { this.persist(op, { stage: "held", reason }, () => !this.closed && this.active === op && op.generation === this.generation); }
     catch { op.record = { ...op.record, stage: "held", reason: "unsaved" }; }
     // S-362: a held attempt was silent in daemon.log ("applied" was its last line); say why, never failing the hold.

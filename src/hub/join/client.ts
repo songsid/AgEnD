@@ -128,13 +128,19 @@ export class CompanyJoinClient {
     validateJoinBinding(binding); if (!current()) throw new HubProtocolError("stale");
     const agent = pinnedHubAgent(binding.hub, current);
     try {
-      // S-362: the challenge is the first request to the member port, and it changes nothing at the Hub. Not reaching it
-      // (refused, reset, no answer; or something other than the Hub answering there, as a proxy's page) is said as such,
-      // with the address — not as an unknown result.
-      const challenge = validated(z.strictObject({ nonce: hash, expiresAt: epoch }), await this.json(binding.hub.memberOrigin,
-        "/hub/v1/join/challenge", { binding, purpose }, current, agent).catch((error: unknown) => {
-        throw error instanceof CompanyJoinReachError && (error.kind === "unreachable" || error.kind === "not-hub") ? new CompanyJoinReachError("member-unreachable") : error;
-      }));
+      // S-362: the challenge is the first request to the member port, and it changes nothing at the Hub. Not getting a
+      // usable challenge — refused, reset, no answer, something other than the Hub answering there (as a proxy's page),
+      // an answer cut off or not a challenge — is said as such (#4977 r1 P3). The Hub's own refusal, a changed identity
+      // and a lost freshness keep their own meaning; nothing after the challenge (the purpose request) is reclassified.
+      let challenge: { nonce: string; expiresAt: number };
+      try {
+        challenge = validated(z.strictObject({ nonce: hash, expiresAt: epoch }), await this.json(binding.hub.memberOrigin,
+          "/hub/v1/join/challenge", { binding, purpose }, current, agent));
+      } catch (error) {
+        const unusable = error instanceof CompanyJoinReachError ? error.kind === "unreachable" || error.kind === "not-hub"
+          : error instanceof HubProtocolError && error.constructor === HubProtocolError && (error.code === "unavailable" || error.code === "invalid");
+        throw unusable ? new CompanyJoinReachError("member-unreachable") : error;
+      }
       const now = this.options.now?.() ?? Date.now();
       if (challenge.expiresAt <= now || challenge.expiresAt - now > 30_000 || !current()) throw new HubProtocolError("stale");
       const proof = signJoinProof(binding, purpose, challenge.nonce, challenge.expiresAt, payload, key);

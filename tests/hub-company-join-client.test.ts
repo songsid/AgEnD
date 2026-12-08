@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import type { LookupFunction } from "node:net";
 import { companyJoinRig } from "./support/hub-company-join-rig.js";
-import { CompanyJoinClient, CompanyJoinReachError } from "../src/hub/join/client.js";
+import { CompanyJoinClient, CompanyJoinReachError, CompanyJoinRemoteError } from "../src/hub/join/client.js";
 import { createServer, type AddressInfo } from "node:net";
 import { pkceChallenge } from "../src/hub/join/protocol.js";
 import { sha256 } from "../src/hub/identity.js";
@@ -58,11 +58,23 @@ describe("company join Fleet transport", () => {
     // Something other than the Hub answering on the member port (a proxy's HTML page, with the Hub's own key so the pin holds).
     const { createServer: httpsServer } = await import("node:https"), { join } = await import("node:path");
     const html = httpsServer({ key: readFileSync(join(r.home, "hub/keys/tls-key.pem")), cert: readFileSync(join(r.home, "hub/keys/tls-cert.pem")) },
-      (_req, res) => { res.writeHead(200, { "Content-Type": "text/html" }); res.end("<html>blocked</html>"); });
+      (_req, res) => {
+        if (answer === "html") { res.writeHead(200, { "Content-Type": "text/html" }); res.end("<html>blocked</html>"); }
+        else if (answer === "not-a-challenge") { res.writeHead(200, { "Content-Type": "application/json" }); res.end("{}"); }
+        else { res.writeHead(403, { "Content-Type": "application/json" }); res.end(JSON.stringify({ code: "denied" })); }
+      });
+    let answer: "html" | "not-a-challenge" | "refusal" = "html";
     await new Promise<void>(resolve => html.listen(0, "127.0.0.1", resolve));
     try {
       const other = { ...binding, hub: { ...binding.hub, memberOrigin: `https://${new URL(metadata.hub.memberOrigin).hostname}:${(html.address() as AddressInfo).port}` } };
       await expect(client.command(other, "status", {}, key.privateKey, () => true)).rejects.toMatchObject({ kind: "member-unreachable", code: "unavailable" });
+      // #4977 r1 P3: a 200 JSON answer that is not a challenge is no usable challenge either…
+      answer = "not-a-challenge";
+      await expect(client.command(other, "status", {}, key.privateKey, () => true)).rejects.toMatchObject({ kind: "member-unreachable" });
+      // …while the Hub's own refusal of the challenge keeps its code (the Hub was reached).
+      answer = "refusal";
+      const refusal = await client.command(other, "status", {}, key.privateKey, () => true).catch((e: unknown) => e);
+      expect(refusal).toBeInstanceOf(CompanyJoinRemoteError); expect(refusal).toMatchObject({ code: "denied" });
     } finally { await new Promise(resolve => html.close(resolve)); }
     // The web port not answering stays "unreachable" (the probe's own E3).
     await expect(client.discover(`https://hub.example.test:${closed}`, () => true)).rejects.toMatchObject({ kind: "unreachable" });

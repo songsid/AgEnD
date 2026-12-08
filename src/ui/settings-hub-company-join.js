@@ -82,7 +82,9 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
     try { const r = await api(root + "/probe", { method: "POST", body: JSON.stringify({ address }) });
       if (!live.current || seq !== probeSeq.current || address !== current.current) return;
       // No answer at all (a network error, an older server): recorded as answered-without-a-word, which never blocks Start.
-      setProbe(r.ok ? { ...r.body, address } : r.body && r.body.ok === false && typeof r.body.reason === "string" ? { ...r.body, address } : { address, none: true });
+      // #4977 r1 P3: this Fleet's own refusal of the look (no private admin session) is said, not taken for no answer.
+      setProbe(r.ok ? { ...r.body, address } : r.body && r.body.ok === false && typeof r.body.reason === "string" ? { ...r.body, address }
+        : refusalMessage(r.body?.error) ? { address, refused: r.body.error } : { address, none: true });
     } catch { if (live.current && seq === probeSeq.current) setProbe({ address, none: true }); }
     finally { if (inflight.current === address) inflight.current = ""; if (live.current && seq === probeSeq.current) setProbing(false); }
   };
@@ -116,7 +118,7 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       const operationId = view?.operationId && (!waiting || view.handoffId === waiting) ? view.operationId : null;
       try { const result = await api(root + (operationId ? `?operationId=${encodeURIComponent(operationId)}` : ""));
         if (!live.current || gen !== token.current) return;
-        if (!result.ok) { setError(joinError(result.body?.error)); return; }
+        if (!result.ok) { setError(refusalMessage(result.body?.error) || joinError(result.body?.error)); return; }
         setView(result.body.operation ?? null); setBound(result.body.bound === true); setError(null);
       } catch { if (live.current && gen === token.current) setError(hj("unknown")); }
     })();
@@ -231,7 +233,7 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
     finally { if (live.current && gen === token.current) setCodeBusy(false); }
   };
   const fleetLabel = (form.label.trim() || probe?.suggestedLabel || hj("defaultFleet")).slice(0, 120);
-  const problem = kind.kind === "error" ? kind.error === "codeOnly" ? jc("codeOnly", kind.code) : j1(kind.error) : probe && !probe.none && probe.address === kind.address ? probeMessage(probe, host) : null;
+  const problem = kind.kind === "error" ? kind.error === "codeOnly" ? jc("codeOnly", kind.code) : j1(kind.error) : probe && !probe.none && probe.address === kind.address ? probe.refused ? refusalMessage(probe.refused) : probeMessage(probe, host) : null;
   // Start once the probe for exactly this address has answered without a problem. A probe that could not answer at all
   // (no reason: a network error, an older server) does not block Start: Start makes the same checks itself.
   const trustCandidate = probe?.address === kind.address ? pilotTrustCandidate(probe) : null;

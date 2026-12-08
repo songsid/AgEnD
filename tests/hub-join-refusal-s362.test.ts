@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
 let fleet: any, refusal: any, words: any, pairing: any, i18n: any;
 const mounted: AppPage[] = [], id = "0f1e2d3c-4b5a-4968-8776-655443322110";
 beforeAll(async () => {
@@ -52,6 +53,28 @@ describe("S-362: the Fleet's own refusals", () => {
   });
   it("codes this module does not know are left to the shared words", () => {
     for (const code of ["denied", "incompatible", "unavailable", undefined]) expect(refusal.refusalMessage(code)).toBeNull();
+  });
+});
+describe("#4977 r1 P3: the status read and the address probe say this Fleet's own refusal", () => {
+  const PRIVATE = "Connecting to a Hub needs an administrator signed in on this computer's own dashboard, not over a public link.";
+  async function mount(answer: (path: string) => { status: number; body: unknown }, url = "http://127.0.0.1:19290/settings/hub") {
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => { const a = answer(path); return { ok: a.status < 400, status: a.status, json: async () => a.body }; }));
+    const p = page({ url, storage: { agend_lang: "en" } }); mounted.push(p); i18n.setLang("en");
+    await p.mount(h(fleet.CompanyJoinSettings, {})); await settle(12); return p;
+  }
+  it.each([["the Settings tab", "http://127.0.0.1:19290/settings/hub"], ["the waiting tab", `http://127.0.0.1:19290/settings/hub?joinWait=${id}&joinConsent=1#target=https%3A%2F%2Fhub.example.test`]])(
+    "a refused status read on %s names it", async (_n, url) => {
+      const p = await mount(path => path.startsWith("/api/hub/member/company-join") ? { status: 403, body: { error: "private_session_required" } } : { status: 200, body: [] }, url);
+      expect(p.root.textContent).toContain(PRIVATE);
+      expect(p.root.textContent).not.toContain("could not be confirmed");
+    });
+  it("a refused address look names it and does not offer Start", async () => {
+    const p = await mount(path => path.endsWith("/probe") ? { status: 403, body: { error: "private_session_required" } } : { status: 200, body: { ok: true, operation: null } });
+    const input = p.root.querySelector("#hubCompanyAddress") as any;
+    input.value = "https://hub.example.test"; fire(input, "input"); await settle(4); fire(input, "blur"); await settle(12);
+    expect(p.root.querySelector("#hubCompanyLine")?.textContent).toContain(PRIVATE);
+    const go = [...p.root.querySelectorAll("button")].find((b: any) => b.textContent === "Sign in with organization account") as any;
+    expect(go?.disabled).toBe(true);
   });
 });
 describe("S-362: the pairing field", () => {
