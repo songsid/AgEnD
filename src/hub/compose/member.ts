@@ -516,6 +516,9 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
     // asker proofs are judged in it (src/hub/clock.ts). Local records (receipts, audit, waits) keep this computer's clock.
     // A step of this computer's clock (a time sync) moves the measured offset with it, judged against the steady clock.
     const hubClock = new HubClock(now, options.steady ?? (options.now ? undefined : () => performance.now())), hubNow = () => hubClock.now();
+    // A jump of this computer's clock is looked for every 2 s, not only on a lease: the link re-measures soon after a suspend.
+    const clockWatch = setInterval(() => hubClock.check(), 2_000); clockWatch.unref();
+    teardown.add("Hub clock", () => clearInterval(clockWatch));
     const fail = async (err: unknown): Promise<never> => {
       try {
         await teardown.run();

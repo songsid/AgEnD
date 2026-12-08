@@ -119,6 +119,13 @@ export class HubMemberClient implements HubMemberTransport {
     // M-3942: the hello carries at most 32 names (protocol.ts); a longer offer would fail every connect, so fail at mount.
     const hello = HUB_CAPABILITIES.length + (options.capabilities ?? HUB_OPTIONAL_CAPABILITIES).length;
     if (hello > HUB_HELLO_MAX) throw new Error(`Hub hello capabilities: ${hello} names, a Hub reads at most ${HUB_HELLO_MAX}`);
+    // This computer's clock jumped (a time sync, a suspend) since the upgrade measured the Hub's: end the link, so the next
+    // upgrade measures again. Until then this computer's own clock judges (src/hub/clock.ts).
+    options.clock?.onJump(() => {
+      const link = this.link; if (!link) return;
+      try { this.options.log?.("info", "Hub link reconnects to measure the Hub's clock again", { phase: "clock-jump" }); } catch { /* diagnostics only */ }
+      link.end("unavailable");
+    });
   }
   private current(): boolean { return !this.stopped && this.options.current(); }
   async start(): Promise<void> {

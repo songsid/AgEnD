@@ -78,7 +78,7 @@ async function harness(skew: number, clock?: { local: () => number; steady: () =
     await r.server.send(profile.fleetId, { v: 1, type: "room.ask", requestId: randomUUID(), linkEpoch: epoch, payload: { ...ask, askerIdentity: proof } });
     return { ask, proof };
   };
-  return { r, profile, inputs, receipts, logs, leases, question, roomAsk, reports: () => reports, delivered: () => delivered! };
+  return { r, profile, inputs, receipts, logs, leases, links, question, roomAsk, reports: () => reports, delivered: () => delivered! };
 }
 const clockLine = (h: Awaited<ReturnType<typeof harness>>) => h.logs.find(l => l.label === "Hub clock differs from this computer's");
 
@@ -97,19 +97,26 @@ it.each([-MIN, MIN])("%i ms off: the link measures the Hub's clock, and a questi
   expect(h.logs.map(l => l.label)).not.toContain("Hub lease clock bound refused");
 }, 20_000);
 
-it.each([-MIN, MIN])("%i ms off, then the clock is set right while the link stays up: the next question is still answered", async skew => {
-  let step = skew;
-  const h = await harness(0, { local: () => Date.now() + step, steady: () => performance.now() });
-  expect(Math.abs(Number(clockLine(h)!.meta!.clockOffsetMs) + skew)).toBeLessThan(1_000);
-  step = 0; // Sync time now: this computer's clock steps a minute; the link (and its measurement) stays.
-  const q = await h.question("asked after the clock was set right");
+it.each([
+  ["a time sync sets a clock a minute behind right", -MIN, 0, 0],
+  ["a time sync sets a clock a minute ahead right", MIN, 0, 0],
+  ["a 10 s suspend that the link survived (the steady clock stopped while asleep)", 0, 0, 10_000],
+])("%s while the link stays up: the link measures again, and the next question is answered", async (_name, skew, after, asleep) => {
+  let step = skew, pause = 0;
+  const h = await harness(0, { local: () => Date.now() + step, steady: () => performance.now() - pause });
+  const links = h.links.length;
+  step = after; pause = asleep;
+  await vi.waitFor(() => expect(h.logs).toContainEqual({ level: "info", label: "Hub link reconnects to measure the Hub's clock again", meta: { phase: "clock-jump" } }), { timeout: 5_000 });
+  await vi.waitFor(() => expect(h.links.slice(links)).toEqual(expect.arrayContaining(["offline", "online"])), { timeout: 10_000 });
+  await vi.waitFor(() => expect(h.links.at(-1)).toBe("online"));
+  const q = await h.question("asked after this computer's clock moved");
   await vi.waitFor(() => expect(h.inputs.some(i => i.acceptedHubRequest?.messageId === q.identity.messageId)).toBe(true), { timeout: 5_000 });
   const input = h.inputs.find(i => i.acceptedHubRequest?.messageId === q.identity.messageId)!;
   h.delivered()(input.agent, input.correlationId);
-  expect(await h.reports()({ caller: input.agent, correlationId: input.correlationId, text: "answered after the step" })).toMatchObject({ ok: true });
+  expect(await h.reports()({ caller: input.agent, correlationId: input.correlationId, text: "answered after the move" })).toMatchObject({ ok: true });
   await vi.waitFor(() => expect(h.receipts.some(v => v.messageId === q.identity.messageId && v.stage === "answered")).toBe(true));
   expect(h.logs.map(l => l.label)).not.toContain("Hub lease clock bound refused");
-}, 20_000);
+}, 30_000);
 
 it.each([0, -MIN, MIN])("%i ms off: a room ask with the Hub's asker proof reaches the agent, its asker verified", async skew => {
   const h = await harness(skew);
@@ -146,14 +153,20 @@ it("the Hub clock: an offset within 5 minutes is applied, one past it is recorde
   clock.measured(Number.NaN); expect(clock.offsetMs).toBe(300_001);
 });
 
-it("the Hub clock: a step of this computer's clock after the measurement moves the offset with it", () => {
-  let local = 1_000_000, steady = 50;
+it("the Hub clock: past a 1 s jump against the steady clock (a time sync, a suspend) its own clock judges, and the owner is told once", () => {
+  let local = 1_000_000, steady = 50, told = 0;
   const clock = new HubClock(() => local, () => steady);
+  clock.onJump(() => { told++; });
   clock.measured(60_000); expect(clock.now()).toBe(1_060_000);
   local += 1_000; steady += 1_000; expect(clock.now()).toBe(1_061_000); expect(clock.offsetMs).toBe(60_000);
-  local += 60_000; expect(clock.offsetMs).toBe(0); expect(clock.now()).toBe(1_061_000);
-  // Past the limit: recorded, not applied — until a clock set brings it back within.
-  clock.measured(400_000); expect(clock.now()).toBe(local);
-  local += 400_000; expect(clock.offsetMs).toBe(0); expect(clock.now()).toBe(local);
-  local -= 700_000; expect(clock.offsetMs).toBe(700_000); expect(clock.now()).toBe(local);
+  // Within 1 s: followed exactly, no jump.
+  local += 800; expect(clock.offsetMs).toBe(59_200); expect(clock.now()).toBe(local + 59_200); expect(clock.check()).toBe(false);
+  // A time sync's step: this computer's clock alone decides until measured again; the offset says the step's estimate.
+  local += 59_200; expect(clock.check()).toBe(true); expect(clock.now()).toBe(local); expect(clock.offsetMs).toBe(0); expect(told).toBe(1);
+  expect(clock.now()).toBe(local); expect(told).toBe(1);
+  clock.measured(0); expect(clock.check()).toBe(false); expect(clock.now()).toBe(local);
+  // A suspend: the steady clock stopped while this computer's went on.
+  local += 10_000; expect(clock.now()).toBe(local); expect(told).toBe(2);
+  // Without a steady clock: the measurement alone.
+  const plain = new HubClock(() => local); plain.measured(60_000); local += 90_000; expect(plain.now()).toBe(local + 60_000); expect(plain.check()).toBe(false);
 });

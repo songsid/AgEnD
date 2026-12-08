@@ -25,26 +25,43 @@ export function hubTimeOf(headers: IncomingHttpHeaders): { at: number; exact: bo
  * HUB_CLOCK_LIMIT_MS off either way still works — the windows themselves stay as strict as before, in the Hub's time. An
  * offset past the limit is not applied: this computer's own clock decides (and those windows refuse), as before.
  *
- * With a steady clock (one a time sync never steps, e.g. performance.now), a step of this computer's clock after the
- * measurement moves the offset with it: a clock set right while the link stays up is not then judged off by the step.
+ * With a steady clock (performance.now), this computer's clock moving against it since the measurement — a time sync
+ * stepping it, or a suspend (the steady clock stops while asleep) — is a discontinuity: past HUB_CLOCK_JUMP_MS the
+ * measurement no longer says how far the Hub is, so this computer's own clock decides (as before any measurement) and the
+ * owner is told once (`onJump`: the member link ends, and its next upgrade measures again). `check()` looks without a use.
  */
+export const HUB_CLOCK_JUMP_MS = 1_000;
 export class HubClock {
   private seen: number | undefined;
   private base = 0;
+  private told = false;
+  private jumped: (() => void) | undefined;
   constructor(private readonly local: () => number = Date.now, private readonly steady?: () => number) {}
   /** Records an offset (the Hub's time minus this computer's at the answer). */
   measured(offsetMs: number): void {
     if (!Number.isFinite(offsetMs)) return;
     this.seen = Math.round(offsetMs);
     this.base = this.steady ? this.local() - this.steady() : 0;
+    this.told = false;
   }
-  /** The offset now (ms): the last measurement less any step of this computer's clock since; undefined before any. */
-  get offsetMs(): number | undefined {
-    if (this.seen === undefined) return undefined;
-    return this.steady ? Math.round(this.seen - (this.local() - this.steady() - this.base)) : this.seen;
+  /** Told once per measurement when this computer's clock moved past HUB_CLOCK_JUMP_MS against the steady clock. */
+  onJump(fn: () => void): void { this.jumped = fn; }
+  /** How far this computer's clock moved against the steady clock since the measurement (ms); 0 without one. */
+  private moved(): number { return this.steady && this.seen !== undefined ? this.local() - this.steady() - this.base : 0; }
+  /** True when the measurement no longer holds (a jump since it); tells the owner the first time. */
+  check(): boolean {
+    if (Math.abs(this.moved()) <= HUB_CLOCK_JUMP_MS) return false;
+    if (!this.told) { this.told = true; try { this.jumped?.(); } catch { /* the clock still answers */ } }
+    return true;
   }
-  /** Now, in the Hub's time. */
+  /**
+   * The offset now (ms), for display: the last measurement less how far this computer's clock moved since (exact for a
+   * time sync's step); undefined before any.
+   */
+  get offsetMs(): number | undefined { return this.seen === undefined ? undefined : Math.round(this.seen - this.moved()); }
+  /** Now, in the Hub's time: past a jump (until measured again), or an offset past the limit, this computer's own. */
   now(): number {
+    if (this.check()) return this.local();
     const offset = this.offsetMs ?? 0;
     return this.local() + (Math.abs(offset) <= HUB_CLOCK_LIMIT_MS ? offset : 0);
   }
