@@ -163,7 +163,7 @@ import { join, dirname, basename, delimiter, isAbsolute, relative, resolve as re
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { getAgendHome, ensureWorkspaceGit } from "./paths.js";
-import { LegacyWindowHoldError } from "./tmux-legacy.js";
+import { dropFreshServerWindowIds, LegacyWindowHoldError } from "./tmux-legacy.js";
 import { planKiroReconciliation, applyKiroReconciliation, kiroReconciliationPrompt, type KiroReconciliation, type KiroReconcileDeps } from "./kiro-reconcile.js";
 import { applyKiroMigration, kiroMigrationPrompt, planKiroMigration, type KiroMigrateDeps, type KiroMigrationPlan } from "./kiro-migrate.js";
 import { fleetLabel } from "./fleet-label.js";
@@ -1944,6 +1944,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     TmuxManager.setHold(this.updateTrial?.detail ?? null);   // a trial's sign-in windows and daemons are refused too
     if (bundled) {
       const reason = await bundled.srv.reconcileServer({ agendHome: getAgendHome(), socket: bundled.socket, current: bundled.current,
+        onFreshServer: () => dropFreshServerWindowIds(getAgendHome(), join(this.dataDir, "instances"), bundled.socket),
         log: (msg, data) => this.logger.info(data ?? {}, msg) });
       if (reason) {
         this.tmuxHold = { key: `server:${Date.now()}`, detail: reason, since: Date.now() };

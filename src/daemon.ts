@@ -3998,21 +3998,7 @@ export class Daemon extends EventEmitter {
       log: (msg, data) => this.logger.info(data ?? {}, msg) });
     this.startupAdmission?.();
 
-    // Strategy A: always start fresh Claude window (MCP server has no reconnection)
-    // Kill any existing window from previous run
-    const windowIdFile = join(this.instanceDir, "window-id");
-    if (existsSync(windowIdFile)) {
-      const savedId = readFileSync(windowIdFile, "utf-8").trim();
-      if (savedId) {
-        const oldTmux = this.paneHost.bind(this.tmuxSessionName, savedId);
-        if (await oldTmux.isWindowAlive()) {
-          this.startupAdmission?.();
-          await this.checkpointSessionId(); this.startupAdmission?.();
-          await oldTmux.killWindow(); this.startupAdmission?.();
-          this.logger.info({ savedId }, "Killed old tmux window for fresh start");
-        }
-      }
-    }
+    await this.retireSavedTmuxWindow();
 
     const resumed = await this.spawnClaudeWindow(); this.startupAdmission?.();
     this.isNewSession = !resumed;
@@ -13601,6 +13587,21 @@ export class Daemon extends EventEmitter {
     return true;
   }
 
+  /** A checkpoint can take time. The kill must prove the same name again after it. */
+  private async retireSavedTmuxWindow(): Promise<void> {
+    const windowIdFile = join(this.instanceDir, "window-id");
+    if (!existsSync(windowIdFile)) return;
+    const savedId = readFileSync(windowIdFile, "utf-8").trim();
+    const oldWindow = new TmuxManager(this.tmuxSessionName, savedId);
+    if (!await oldWindow.isWindowNamed(this.name)) return;
+    this.startupAdmission?.();
+    await this.checkpointSessionId();
+    this.startupAdmission?.();
+    const killed = await oldWindow.killWindowIfNamed(this.name);
+    this.startupAdmission?.();
+    if (killed) this.logger.info({ savedId }, "Killed old tmux window for fresh start");
+  }
+
   /** Re-resolve this instance's tmux window by name (stale id after crash/respawn). */
   private async recoverWindow(): Promise<string | undefined> {
     const previousTmux = this.tmux;
@@ -16004,9 +16005,8 @@ export class Daemon extends EventEmitter {
             }
             // Wait for next screen to render — bounded by what is left of the budget.
             const renderWait = Math.max(0, Math.min(10_000, remaining()));
-            if (this.controlClient) {
-              const wid = this.nativePaneLifecycle ? ownerTmux!.getWindowId()
-                : readFileSync(join(this.instanceDir, "window-id"), "utf-8").trim();
+            const wid = owned() ? ownerTmux?.getWindowId?.() : undefined;
+            if (this.controlClient && wid) {
               await this.controlClient.waitForIdle(wid, renderWait);
             } else {
               await new Promise(r => setTimeout(r, Math.min(3_000, renderWait)));

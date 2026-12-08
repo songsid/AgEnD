@@ -176,6 +176,7 @@ describe("trust on the real startup scan (tmux stubbed, no CLI)", () => {
     const keys: string[] = [];
     let i = 0;
     daemon.tmux = {
+      getWindowId: () => "@1",
       capturePane: vi.fn(async () => panes[Math.min(i++, panes.length - 1)]),
       isWindowAlive: async () => true,
       sendSpecialKey: vi.fn(async (k: string) => { keys.push(k); return true; }),
