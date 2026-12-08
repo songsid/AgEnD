@@ -323,10 +323,12 @@ AgEnD also scans the command text an agent hands to Claude Code's Bash tool befo
 runs, because Claude Code's own check covers `rm` only. The scan denies `find` with a
 `-delete` or `-exec rm` action, and `cd` on a variable that may be empty (`cd $DIR`,
 `cd "$DIR"`). It reads into `;` and `&&` chains, brackets, `$( )`, backticks, `bash -c`
-and `eval`, up to 8 levels deep. Unquoted, an empty variable leaves `cd` with no target,
+and `eval`, up to 8 levels deep. It doesn't inspect a script a shell reads from a
+heredoc or here-string, or commands run by `trap`, `watch` or `parallel`. It also lets
+through `cd "$(…)"`, `cd /tmp/$X`, `find … | xargs rm` and `find … -exec sh -c 'rm …'`. Unquoted, an empty variable leaves `cd` with no target,
 so it goes to the home folder. Quoted, it gives `cd` an empty path, which leaves it where
-it was, or, when more path follows, a different place (`"$DIR/sub"` becomes `/sub`). `cd "${DIR:?}"`, a literal
-path and a `find` that only searches are allowed. The agent reads in the result that
+it was, or, when more path follows, a different place (`"$DIR/sub"` becomes `/sub`). `cd "${DIR:?}"`, a bare `cd "$HOME"` or `cd "$PWD"`, a literal path and a `find` that
+only searches are allowed. A path under them, such as `"$HOME/x"`, still needs `:?`. The agent reads in the result that
 AgEnD's guard denied the command, not the person. The check is in the instance's own
 Claude settings file, so the person's `~/.claude` and project settings stay untouched and
 their own hooks still run. If the scan fails, or the command is nested deeper than it
