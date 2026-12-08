@@ -4,6 +4,7 @@
  * hub-company-join-strings.js / hub-join-one-strings.js still has every new word.
  */
 import { register, t } from "/assets/app-i18n.js";
+import { reachMessage } from "./settings-hub-join-reach.js";
 register("joinRefusal", {
   en: {
     memberUnreachable: "This Fleet can't reach {0}, the address the Hub uses to connect Fleets. The Hub web page may still open while this port is blocked. Ask your network administrator to let this computer reach {0}, then press Cancel connection and start again.",
@@ -31,7 +32,9 @@ export function refusalCode(result) {
 export function refusalMessage(code, view) {
   return code === "member-unreachable" ? jr("memberUnreachable", hostOf(view?.memberOrigin))
     : code === "member-unreachable-recover" ? jr("memberUnreachableRecover", hostOf(view?.memberOrigin)) : code === "private_session_required" ? jr("privateSession")
-    : code === "admin_confirmation_required" ? jr("adminConfirmation") : null;
+    : code === "admin_confirmation_required" ? jr("adminConfirmation")
+    // S-363: the member port's own certificate and the Hub's 503 name the member address; a Start's reach refusal the typed one.
+    : reachMessage(code, hostOf(/^(?:member-|hub-)/.test(code ?? "") ? view?.memberOrigin : view?.address ?? view?.webOrigin));
 }
 /** host[:port] of an origin, to name it to the person (an unparsable one as given). */
 function hostOf(origin) {

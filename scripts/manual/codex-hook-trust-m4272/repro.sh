@@ -14,7 +14,7 @@ mkdir -p "$RUN/work" "$SH"
 printf '{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"true"}]}]}}\n' > "$SH/hooks.json"
 # gen-cmd writes the shared config (mock provider) and the instance; the trust record is added to the shared config after.
 CMD="$(cd "$REPO" && PATH="$CODEX_BIN_DIR:$PATH" AGEND_HOME="$AH" CODEX_HOME="$SH" npx tsx "$GEN" "$RUN/inst" "$RUN/work" "$P" fresh trust)" || exit 1
-list() { CODEX_HOME="$1" HOME="$RUN" timeout 30 unshare -rn node "$HERE/rpc.mjs" "$CODEX_BIN_DIR/codex" '[["hooks/list",{"cwds":["'"$RUN/work"'"]}]]' 2>/dev/null; }
+list() { CODEX_HOME="$1" HOME="$RUN" timeout 30 unshare -rn node "$HERE/../claude-danger-guard-m4269/rpc.mjs" "$CODEX_BIN_DIR/codex" '[["hooks/list",{"cwds":["'"$RUN/work"'"]}]]' 2>/dev/null; }
 read -r KEY HASH < <(list "$SH" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const k=s.match(/"key": "([^"]+)"/)[1],h=s.match(/"currentHash": "([^"]+)"/)[1];console.log(k,h)})')
 printf '\n[hooks.state."%s"]\ntrusted_hash = "%s"\n' "$KEY" "$HASH" >> "$SH/config.toml"
 # EDIT=1: the person edits the hook after trusting it (the record's hash no longer matches): both Codexes must prompt.
@@ -29,7 +29,7 @@ IH=$(ls -d "$AH"/cx/*); echo "instance: $(list "$IH" | grep -E '"key"|trustStatu
 echo "== carried"; sed -n '/hook trust from/,$p' "$IH/config.toml" | grep -E "^\[|=" | sed "s|$OUT|\$OUT|g"
 env -u TMUX unshare -rn bash -c "
   ip link set lo up
-  tmux -S '$SOCK' new-session -d -s mock -x 120 -y 20 'MOCK_PORT=$P MOCK_LOG=$RUN/mock.log CMDS='\''[\"pwd\"]'\'' exec node $HERE/mock.mjs'
+  tmux -S '$SOCK' new-session -d -s mock -x 120 -y 20 'MOCK_PORT=$P MOCK_LOG=$RUN/mock.log CMDS='\''[\"pwd\"]'\'' exec node $HERE/../claude-danger-guard-m4269/mock.mjs'
   sleep 1
   tmux -S '$SOCK' new-session -d -s plain -x 150 -y 45 -c '$RUN/work' 'CODEX_HOME=$SH HOME=$RUN $CODEX_BIN_DIR/codex --dangerously-bypass-approvals-and-sandbox; sleep 600'
   tmux -S '$SOCK' new-session -d -s agend -x 150 -y 45 -c '$RUN/work' 'PATH=$CODEX_BIN_DIR:\$PATH AGEND_HOME=$AH $CMD; sleep 600'

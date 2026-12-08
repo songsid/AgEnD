@@ -27,7 +27,14 @@ const descriptorField = { descriptor: companyDescriptorSchema.optional() };
  * before ("unavailable", or "invalid" for a body that is not a Hub's), so start/retry behave as they did.
  */
 export class CompanyJoinReachError extends HubProtocolError {
-  constructor(readonly kind: "unreachable" | "certificate" | "not-hub" | "member-unreachable", code: "unavailable" | "invalid" = "unavailable") { super(code); }
+  override readonly name = "CompanyJoinReachError";
+  /**
+   * S-363 (M-4266): "redirect" — a redirect answered instead of the Hub (a network sign-in page, a proxy); on the member
+   * port: "member-certificate" — a certificate that is not the pinned Hub's (TLS inspection), "hub-unavailable" — the Hub's
+   * own 503, restarting or updating.
+   */
+  constructor(readonly kind: "unreachable" | "certificate" | "not-hub" | "redirect" | "member-unreachable" | "member-certificate" | "hub-unavailable",
+    code: "unavailable" | "invalid" = "unavailable") { super(code); }
 }
 const CERT_ERRORS = new Set(["ERR_AGEND_PILOT_CERTIFICATE", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "SELF_SIGNED_CERT_IN_CHAIN",
   "DEPTH_ZERO_SELF_SIGNED_CERT", "CERT_HAS_EXPIRED", "CERT_NOT_YET_VALID", "ERR_TLS_CERT_ALTNAME_INVALID", "CERT_UNTRUSTED", "CERT_REVOKED", "HOSTNAME_MISMATCH"]);
@@ -121,7 +128,7 @@ export class CompanyJoinClient {
           const status = res.statusCode ?? 0;
           if (status >= 300 && status < 400 || res.headers["set-cookie"] !== undefined
             || res.headers["content-encoding"] !== undefined || !/^application\/json(?:;|$)/i.test(String(res.headers["content-type"] ?? "")))
-            return fail(new CompanyJoinReachError("not-hub"), status >= 300 && status < 400 ? "redirect" : res.headers["set-cookie"] !== undefined ? "set-cookie"
+            return fail(new CompanyJoinReachError(status >= 300 && status < 400 ? "redirect" : "not-hub"), status >= 300 && status < 400 ? "redirect" : res.headers["set-cookie"] !== undefined ? "set-cookie"
               : res.headers["content-encoding"] !== undefined ? "encoded" : "not-json");
           res.on("data", part => {
             if (settled) return;
@@ -223,7 +230,12 @@ export class CompanyJoinClient {
           "/hub/v1/join/challenge", { binding, purpose }, current, agent, {}, { request: `${purpose}.challenge`, operationId: binding.operationId,
             check: value => validated(challengeSchema, value), clock: (hub, offsetMs) => { clock = { exact: hub.exact, offsetMs }; } }));
       } catch (error) {
-        const unusable = error instanceof CompanyJoinReachError ? error.kind === "unreachable" || error.kind === "not-hub"
+        // S-363: the member port presenting another certificate right after the Hub's own metadata named its key is
+        // something between this computer and the Hub (TLS inspection, another server), not a changed Hub; the Hub's own
+        // 503 (restarting, updating) is said as such.
+        if (error instanceof CompanyIdentityChanged) throw new CompanyJoinReachError("member-certificate");
+        if (error instanceof CompanyJoinRemoteError && error.code === "unavailable") throw new CompanyJoinReachError("hub-unavailable");
+        const unusable = error instanceof CompanyJoinReachError ? error.kind === "unreachable" || error.kind === "not-hub" || error.kind === "redirect"
           : error instanceof HubProtocolError && error.constructor === HubProtocolError && (error.code === "unavailable" || error.code === "invalid");
         throw unusable ? new CompanyJoinReachError("member-unreachable") : error;
       }

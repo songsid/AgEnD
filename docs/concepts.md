@@ -319,8 +319,9 @@ well. Forms that work: move the files to the trash or recycle bin (on Linux `tra
 from trash-cli or `gio trash`; on Windows or a WSL `/mnt/` drive, the Windows Recycle
 Bin), or ask the person to run the command themselves.
 
-AgEnD also scans the command text an agent hands to Claude Code's Bash tool before it
-runs, because Claude Code's own check covers `rm` only. The scan denies `find` with a
+AgEnD also scans the command text a Claude Code or Codex agent hands to its shell tool
+before it runs, because Claude Code's own check covers `rm` only and Codex's own check
+covers forced `rm` only. The scan denies `find` with a
 `-delete` or `-exec rm` action, and `cd` on a variable that may be empty (`cd $DIR`,
 `cd "$DIR"`). It reads into `;` and `&&` chains, brackets, `$( )`, backticks, `bash -c`
 and `eval`, up to 8 levels deep. It doesn't inspect a script a shell reads from a
@@ -329,12 +330,16 @@ through `cd "$(…)"`, `cd /tmp/$X`, `find … | xargs rm` and `find … -exec s
 so it goes to the home folder. Quoted, it gives `cd` an empty path, which leaves it where
 it was, or, when more path follows, a different place (`"$DIR/sub"` becomes `/sub`). `cd "${DIR:?}"`, a bare `cd "$HOME"` or `cd "$PWD"`, a literal path and a `find` that
 only searches are allowed. A path under them, such as `"$HOME/x"`, still needs `:?`. The agent reads in the result that
-AgEnD's guard denied the command, not the person. The check is in the instance's own
-Claude settings file, so the person's `~/.claude` and project settings stay untouched and
-their own hooks still run. If the scan fails, or the command is nested deeper than it
+AgEnD's guard denied the command, not the person. For Claude Code the check is in the
+instance's own Claude settings file, so the person's `~/.claude` and project settings stay
+untouched and their own hooks still run. For Codex it is in the instance's own
+`config.toml`, with a trust record for that one hook, so the person's `~/.codex` stays
+untouched and no other hook is trusted by it. If the scan fails, or the command is nested deeper than it
 reads, the command goes through and the instance's `danger-guard.log` says so. If the
-check can't start at all, Claude Code runs the command and reports a hook error. Agents
-on other backends (Codex, Grok, Kiro, Antigravity) don't have this check yet.
+check can't start at all, the command runs, and Claude Code also reports a hook error.
+Agents on other backends (Grok, Kiro, Antigravity) don't have this check yet. Nor do
+Codex agents on Windows, or Codex agents whose settings turn hooks off or allow only
+managed hooks. Where AgEnD can see that hooks are off, `danger-guard.log` says so.
 
 - Can: decline the main agent's and a subagent's dangerous command; deliver the notice
   once, also when a message reaches the agent at the same moment; deny `find -delete`

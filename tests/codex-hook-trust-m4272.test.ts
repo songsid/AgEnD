@@ -173,19 +173,35 @@ describe("CodexBackend.writeConfig carries the person's hook trust", () => {
   it("does not carry hooks.json trust when the instance's hooks.json is not the person's file", () => {
     const { home, instance } = launch({ instanceHooksJson: '{"hooks":{}}\n' });
     expect(lstatSync(join(home, "hooks.json")).isSymbolicLink()).toBe(false);
-    expect(Object.keys(state(instance)).some(k => k.startsWith(realpathSync(home)))).toBe(false);
+    expect(Object.keys(state(instance)).some(k => k.startsWith(join(realpathSync(home), "hooks.json")))).toBe(false);
   });
 
   it("does not carry a record for a hook the person removed", () => {
     const { home, instance } = launch({ hooksJson: {} });
-    expect(Object.keys(state(instance)).some(k => k.startsWith(realpathSync(home)))).toBe(false);
+    expect(Object.keys(state(instance)).some(k => k.startsWith(join(realpathSync(home), "hooks.json")))).toBe(false);
+  });
+
+  it("a stale `enabled = false` at the danger guard's index (#4992) does not switch the guard off", () => {
+    process.env.AGEND_HOME = tempDir();
+    const shared = join(tempDir(), "codex");
+    mkdirSync(shared);
+    writeFileSync(join(shared, "config.toml"), `model = "m"\n\n[hooks.state."${realpathSync(shared)}/config.toml:pre_tool_use:0:0"]\nenabled = false\n`);
+    process.env.CODEX_HOME = shared;
+    const instanceDir = tempDir();
+    const backend = new CodexBackend(instanceDir);
+    backend.writeConfig({ workingDirectory: instanceDir, instanceDir, instanceName: "probe", mcpServers: {} } as never);
+    const home = (backend as any).isolatedCodexHome as string;
+    const parsed = parseToml(readFileSync(join(home, "config.toml"), "utf8")) as any;
+    expect(parsed.hooks.PreToolUse[0].hooks[0].command).toContain(join(instanceDir, "danger-guard.js"));
+    const guardKey = `${join(realpathSync(home), "config.toml")}:pre_tool_use:0:0`;
+    expect(Object.keys(parsed.hooks.state[guardKey])).toEqual(["trusted_hash"]);
   });
 
   it("is rebuilt, not stacked, at every launch", () => {
     const { backend, home } = launch();
     backend.writeConfig({ workingDirectory: home, instanceDir: home, instanceName: "probe", mcpServers: {} } as never);
     const keys = Object.keys(state(readFileSync(join(home, "config.toml"), "utf8")));
-    expect(keys.filter(k => k.startsWith(realpathSync(home)))).toHaveLength(1);
+    expect(keys.filter(k => k.startsWith(join(realpathSync(home), "hooks.json")))).toHaveLength(1);
   });
 
   it("carries nothing on Windows (the key's path form there is not verified)", () => {

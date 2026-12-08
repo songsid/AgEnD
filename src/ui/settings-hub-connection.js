@@ -122,7 +122,7 @@ export function HubConnectionSettings({ onMode } = {}) {
       const r = await confirmedWrite("/api/hub/member/company-join/" + step, { body: { hubId, binding: p.binding, address, ...(handoffId ? { handoffId } : {}) }, label: j1(step === "reconnect" ? "reconnect" : "remove"),
         onPending: id => { if (life.current.live) setPending(id); } });
       if (!life.current.live) return;
-      if (!r.ok) { setCardError(clockMessage(refusalCode(r)) || refusalMessage(refusalCode(r)) || joinError(refusalCode(r))); return; }
+      if (!r.ok) { setCardError(clockMessage(refusalCode(r)) || refusalMessage(refusalCode(r), { address }) || joinError(refusalCode(r))); return; }
       if (step === "remove") setCardNotice(j1("removed"));
       setView(null); await read();
     } catch { if (life.current.live) setCardError(joinError("unknown")); }
