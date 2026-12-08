@@ -1,0 +1,127 @@
+/**
+ * M-4243 part A (user 12-08: "I can't see what the setup steps are"): each connector card shows its four setup steps
+ * (add or bring in, test and read its tools, choose agents, restart those agents) and the next one to do. The Fleet
+ * doesn't know when an agent last loaded a change, so restarting is due only after a change made on that card in this
+ * visit, and is never marked done: with nothing due, the line says to restart after a change.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+
+const mounted: AppPage[] = [];
+afterEach(async () => { for (const pg of mounted.splice(0)) { await pg.unmount(); pg.restore(); } });
+const until = async (test: () => unknown) => { for (let i = 0; i < 120 && !test(); i++) await settle(3); };
+const server = (extra: Record<string, unknown> = {}) => ({ id: "wiki", type: "stdio", display_name: "Wiki", command: "npx", args: ["wiki-mcp@1.2.3"], secret_env: [],
+  secrets: [], tools: { names: ["search"], recorded_at: "2026-12-08T00:00:00Z", echoed_secret: false }, tools_changed: false, fleet_default: false,
+  agents: ["alpha", "beta"], loopback_http: false, ...extra });
+const AGENTS = [{ name: "alpha", display_name: "Alpha Writer", servers: ["wiki"], in_hub_answers: false }, { name: "beta", servers: ["wiki"], in_hub_answers: false }];
+
+async function fixture(language: string, srv: Record<string, unknown>, respond: (path: string) => { status?: number; body: unknown } | undefined = () => undefined) {
+  const pg = page({ url: "http://127.0.0.1:19280/settings/connectors", storage: { agend_tour_done: "1" } }); mounted.push(pg);
+  const calls: string[] = [];
+  (globalThis as any).fetch = async (path: string) => {
+    calls.push(path);
+    const r = respond(path) ?? { body: path === "/api/settings/connectors" ? { servers: [srv], agents: AGENTS } : { ok: true } };
+    return { ok: (r.status ?? 200) < 300, status: r.status ?? 200, headers: { get: () => "application/json" }, json: async () => r.body };
+  };
+  await import("/ui/js/settings-strings.js");
+  const i18n = await import("/assets/app-i18n.js"); i18n.setLang(language, { store: false });
+  const module = await import("/ui/js/settings-agend-connectors.js");
+  await pg.mount(h(module.AgendConnectorsSection, {})); await until(() => pg.root.querySelector(".agend-connector-steps"));
+  return { pg, calls, module };
+}
+const steps = (pg: AppPage) => Array.from(pg.root.querySelectorAll(".agend-connector-steps li")).map((li: any) => li.className || "-");
+const nextLine = (pg: AppPage) => (pg.root.querySelector(".agend-connector-next") as any).textContent as string;
+const button = (pg: AppPage, text: string) => Array.from(pg.root.querySelectorAll("button")).find((b: any) => b.textContent.trim() === text) as any;
+
+describe("M-4243: connectorSteps", () => {
+  it("each state's done steps, next step and line", async () => {
+    const { module } = await fixture("en", server());
+    const at = (srv: Record<string, unknown>, opts = {}) => module.connectorSteps(server(srv), opts);
+    expect(at({ tools: null })).toEqual({ done: [true, false, false, false], next: 2, line: "nextTest" });
+    expect(at({ tools_changed: true })).toEqual({ done: [true, false, false, false], next: 2, line: "nextReview" });
+    expect(at({}, { reviewing: true })).toEqual({ done: [true, false, false, false], next: 2, line: "nextReview" });
+    expect(at({ agents: [] })).toEqual({ done: [true, true, false, false], next: 3, line: "nextAgents" });
+    expect(at({ agents: [] }, { changedHere: true }), "choosing agents comes before restarting").toEqual({ done: [true, true, false, false], next: 3, line: "nextAgents" });
+    expect(at({}, { changedHere: true })).toEqual({ done: [true, true, true, false], next: 4, line: "nextRestart" });
+    expect(at({}), "never claims a restart happened").toEqual({ done: [true, true, true, false], next: 0, line: "setUp" });
+  });
+});
+
+describe("M-4243: the steps on a connector card", () => {
+  it("set up: steps 1-3 ticked, restart never ticked, the line says to restart after a change (agents by name)", async () => {
+    const { pg } = await fixture("en", server());
+    expect(pg.root.querySelector(".agend-connector-steps .label").textContent).toBe("Setup steps");
+    expect(steps(pg)).toEqual(["done", "done", "done", "-"]);
+    expect(pg.root.querySelector(".agend-connector-steps [aria-current]")).toBeNull();
+    expect(nextLine(pg)).toBe("Set up. Used by Alpha Writer, beta. After a change, restart them to load it.");
+    expect(pg.root.querySelector(".agend-connector-steps li").textContent).toBe("Done Add or bring in");
+  });
+
+  it("a tool change to review, then accepted here: review is next, then restarting those agents", async () => {
+    const changed = { ok: true, tools: [], recorded: false, changed: { hash: "a".repeat(64), added: ["delete_page"], removed: [], altered: [] } };
+    const { pg, calls } = await fixture("en", server(), (path) => path.endsWith("/test") ? { body: changed } : undefined);
+    fire(button(pg, "Test and read its tools"), "click"); await until(() => pg.root.textContent.includes("Added: delete_page"));
+    expect(steps(pg)).toEqual(["done", "next", "-", "-"]);
+    expect(nextLine(pg)).toBe("Next: review its tool changes.");
+    fire(button(pg, "Accept the new tools"), "click"); await until(() => calls.some((c) => c.endsWith("/review")));
+    await until(() => nextLine(pg).startsWith("Next: restart"));
+    expect(steps(pg)).toEqual(["done", "done", "done", "next"]);
+    expect(nextLine(pg)).toBe("Next: restart Alpha Writer, beta to load it.");
+    const current = pg.root.querySelector(".agend-connector-steps [aria-current=step]") as any;
+    expect(current.textContent).toBe("Next step Restart those agents");
+  });
+
+  it("agents chosen here: restarting them is next", async () => {
+    let view = server({ agents: [] });
+    const { pg } = await fixture("en", view, (path) => {
+      if (path === "/api/settings/connectors") return { body: { servers: [view], agents: AGENTS } };
+      if (path.endsWith("/agents")) { view = server({ agents: ["alpha"] }); return { body: { ok: true } }; }
+      return undefined;
+    });
+    expect(nextLine(pg)).toBe("Next: choose the agents that use it.");
+    const alpha = Array.from(pg.root.querySelectorAll(".agend-connector-agent-list input[type=checkbox]"))[0] as any;
+    alpha.checked = true; fire(alpha, "change"); await settle(5);
+    fire(button(pg, "Save choice"), "click"); await until(() => nextLine(pg).startsWith("Next: restart"));
+    expect(nextLine(pg)).toBe("Next: restart Alpha Writer to load it.");
+    expect(steps(pg)).toEqual(["done", "done", "done", "next"]);
+  });
+
+  it("its first test here records its tools: the agents already chosen restart to load them", async () => {
+    let view = server({ tools: null, agents: ["beta"] });
+    const { pg } = await fixture("en", view, (path) => {
+      if (path === "/api/settings/connectors") return { body: { servers: [view], agents: AGENTS } };
+      if (path.endsWith("/test")) { view = server({ agents: ["beta"] }); return { body: { ok: true, tools: [{ name: "search" }], recorded: true } }; }
+      return undefined;
+    });
+    expect(nextLine(pg)).toBe("Next: test it to read its tools.");
+    fire(button(pg, "Test and read its tools"), "click"); await until(() => nextLine(pg).startsWith("Next: restart"));
+    expect(nextLine(pg)).toBe("Next: restart beta to load it.");
+  });
+
+  it("not tested yet, in zh-TW: testing is next", async () => {
+    const { pg } = await fixture("zh-TW", server({ tools: null }));
+    expect(pg.root.querySelector(".agend-connector-steps .label").textContent).toBe("設定步驟");
+    expect(steps(pg)).toEqual(["done", "next", "-", "-"]);
+    expect(nextLine(pg)).toBe("下一步：測試它，讀取它的工具。");
+    expect(Array.from(pg.root.querySelectorAll(".agend-connector-steps li")).map((li: any) => li.textContent))
+      .toEqual(["已完成 新增或匯入", "下一步 測試並讀取工具", "選擇 Agent", "重新啟動這些 Agent"]);
+  });
+
+  it("no agents chosen: choosing them is next; the zh-TW lines for each state", async () => {
+    const { pg } = await fixture("zh-TW", server({ agents: [] }));
+    expect(steps(pg)).toEqual(["done", "done", "next", "-"]);
+    expect(nextLine(pg)).toBe("下一步：選擇要使用它的 Agent。");
+    const i18n = await import("/assets/app-i18n.js");
+    expect(i18n.t("agendConnectors.nextReview")).toBe("下一步：檢視它的工具變更。");
+    expect(i18n.t("agendConnectors.nextRestart", "A")).toBe("下一步：重新啟動 A 來載入這個連接器。");
+    expect(i18n.t("agendConnectors.setUp", "A")).toBe("已設定完成。使用的 Agent：A。變更後要重新啟動它們才會生效。");
+  });
+
+  it("styled: a numbered row, ticks for done, the next one filled", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../src/ui/shared/app.css", import.meta.url), "utf8");
+    expect(css).toContain(".agend-connector-steps li.done::before { content: \"✓\"");
+    expect(css).toContain(".agend-connector-steps li.next::before { background: var(--text)");
+  });
+});
