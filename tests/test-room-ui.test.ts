@@ -998,3 +998,52 @@ describe("docked dialogue bridge", () => {
     }
   });
 });
+
+describe("the stage on a phone held sideways (fitStage, test-room.css)", () => {
+  // A stand-in page: the scrolling area under the header (overflow auto) holds the stage; nothing else scrolls.
+  const setup = (touch: boolean) => {
+    const props = new Map<string, string>(), scrolled: unknown[] = [], listeners = new Set<() => void>();
+    let observed: (() => void) | null = null, disconnected = false;
+    const scroller: any = { clientHeight: 286, parentElement: null };
+    const card: any = { parentElement: scroller };
+    const holder: any = { parentElement: card, scrollIntoView: (o: unknown) => scrolled.push(o),
+      style: { setProperty: (k: string, v: string) => props.set(k, v), removeProperty: (k: string) => props.delete(k) } };
+    const win: any = {
+      getComputedStyle: (el: unknown) => ({ overflowY: el === scroller ? "auto" : "visible" }),
+      matchMedia: (q: string) => ({ matches: touch && q === R.SHORT_TOUCH }),
+      ResizeObserver: class { constructor(cb: () => void) { observed = cb; } observe() {} disconnect() { disconnected = true; } },
+      addEventListener: (_: string, fn: () => void) => listeners.add(fn), removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+    };
+    return { props, scrolled, listeners, scroller, holder, win, resize: () => observed?.(), disconnected: () => disconnected };
+  };
+
+  it("keeps --tr-fit at what the scrolling area shows, and brings the stage under the header only on a phone held sideways", () => {
+    const phone = setup(true);
+    const undo = R.fitStage(phone.holder, phone.win);
+    expect(phone.props.get("--tr-fit")).toBe("286px");
+    expect(phone.scrolled).toEqual([{ block: "start" }]);
+    phone.scroller.clientHeight = 250.6;   // the browser's own bars came back
+    phone.resize();
+    expect(phone.props.get("--tr-fit")).toBe("250px");
+    undo();
+    expect([phone.props.has("--tr-fit"), phone.listeners.size, phone.disconnected()]).toEqual([false, 0, true]);
+
+    const desk = setup(false);
+    R.fitStage(desk.holder, desk.win);
+    expect(desk.props.get("--tr-fit")).toBe("286px");   // set, but the stylesheet uses it only on a phone held sideways
+    expect(desk.scrolled).toEqual([]);
+    expect(R.fitStage(null)).toBeTypeOf("function");
+  });
+
+  it("the stylesheet caps the stage with it only on a phone held sideways; the desktop and upright sizes stay", () => {
+    const css = src("src/ui/shared/test-room.css");
+    const uses = [...css.matchAll(/var\(--tr-fit/g)].map(m => m.index!);
+    expect(uses).toHaveLength(1);
+    const query = css.lastIndexOf("@media", uses[0]);
+    expect(css.slice(query, css.indexOf("{", query)).trim()).toBe(`@media ${R.SHORT_TOUCH}`);
+    expect(css).toContain(".tr-frame .scene-frame { max-height: var(--tr-fit, none); }");
+    expect(css).toContain(".scene-frame { display: block; width: 100%; height: min(70vh, 560px);");
+    expect(css).toContain(".scene-frame { height: min(60vh, 420px); }");
+    expect(src("src/ui/fleet-test-room.js")).toContain('useEffect(() => (status.kind === "running" ? fitStage(holder.current) : undefined), [status.kind]);');
+  });
+});
