@@ -94,7 +94,8 @@ export class CompanyJoinController {
   private view(r: LocalJoinJournal) {
     const expired = this.expiredUnissued(r) && !["cancelled", "ended"].includes(r.stage);
     return { operationId: r.operationId, handoffId: r.handoffId, state: expired ? "ended" : r.stage === "active" ? "saved" : r.stage === "pending" ? "awaiting-sign-in" : r.stage === "preparing" ? "joining" : r.stage,
-      reason: expired ? "expired" : r.reason, hubOrigin: r.binding.hub.webOrigin, memberOrigin: r.binding.hub.memberOrigin, expiresAt: r.deadline, issued: r.issued, outcomeKnown: r.outcomeKnown,
+      // #4977: a held attempt past its deadline can no longer be recovered (resume answers "expired"): say so, not its old reason.
+      reason: expired || r.stage === "held" && this.now() >= r.deadline ? "expired" : r.reason, hubOrigin: r.binding.hub.webOrigin, memberOrigin: r.binding.hub.memberOrigin, expiresAt: r.deadline, issued: r.issued, outcomeKnown: r.outcomeKnown,
       fleetId: r.issued ? r.binding.fleetId : null, ...(r.stage === "active" ? { link: this.options.link() } : {}),
       waiting: r.stage === "pending" && !expired && this.active?.record.operationId === r.operationId ? this.active.waiting ?? null : null };
   }
@@ -541,6 +542,10 @@ export class CompanyJoinController {
   }
   async resume(id: string, authority: JoinLocalAuthority) {
     if (!authority.confirmedCurrent()) throw new HubProtocolError("denied");
+    // #4977: Recover after the attempt's 10 minutes (opening a blocked port can take longer) says "expired" — its words name
+    // the next step — instead of a bare refusal (the member's 403). Nothing is resumed either way.
+    const late = readLocalJoin(this.options.home, id);
+    if (!["cancelled", "ended", "active"].includes(late.stage) && late.reason !== "authority" && this.now() >= late.deadline) throw new HubProtocolError("expired");
     this.adopt(id, authority.session, authority.session.hostHere);
     const r = readLocalJoin(this.options.home, id); this.own(r, authority.session);
     if (!authority.confirmedCurrent() || r.reason === "authority"

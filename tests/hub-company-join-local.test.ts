@@ -9,7 +9,7 @@ import { parseCompanyAddress, signCompanyDescriptor } from "../src/hub/join/desc
 import { createPrivateKey } from "node:crypto";
 import { ENROLMENT_CODE, normalEnrolmentCode, CompanyJoinController } from "../src/hub/join/local.js";
 import { CompanyJoinRemoteError, CompanyJoinReachError } from "../src/hub/join/client.js";
-import { currentLocalJoinId, readLocalJoin } from "../src/hub/join/local-journal.js";
+import { currentLocalJoinId, readLocalJoin, saveLocalJoin } from "../src/hub/join/local-journal.js";
 import { currentBinding, createHubMemberPairingApi } from "../src/hub/member/pairing-api.js";
 import { provisionHubIdentity } from "../src/hub/tls.js";
 import { sha256, issuerKeyId } from "../src/hub/identity.js";
@@ -657,6 +657,22 @@ describe("alpha.2 findings 3/4: a held attempt, a new Start and another session"
     expect(w.held).toHaveBeenCalledWith(expect.objectContaining({ reason: "member-unreachable-recover", kind: "member-unreachable" }));
     fail = false; w.ready();
     expect(await w.controller.resume(first.operationId, w.authority)).not.toMatchObject({ reason: "member-unreachable" });
+    w.controller.close();
+  });
+  // #4977 (leader): opening a blocked port can take longer than the attempt's 10 minutes. Recover after that says "expired"
+  // (its words name the next step), not a bare refusal — for this session and for another one (the member's 403).
+  it.each([["this session", true], ["another session", true], ["this session", false]] as const)("Recover after the deadline from %s (outcome known: %s) answers expired, resumes nothing", async (who, known) => {
+    const w = await world(), original = w.client.command.getMockImplementation()!;
+    const first = await w.start();
+    w.client.command.mockImplementation(async (...args: any[]) => { if (args[1] === "status") throw new CompanyJoinReachError("member-unreachable"); return (original as any)(...args); });
+    expect(await w.controller.status(first.operationId, w.session)).toMatchObject({ state: "held", reason: "member-unreachable-recover" });
+    if (!known) saveLocalJoin(w.directory, { ...readLocalJoin(w.directory, first.operationId), outcomeKnown: false }, () => true);   // a lost reply
+    w.advance(600_000);
+    const session = who === "this session" ? w.session : { ...w.session, sessionId: "f".repeat(64) };
+    const calls = w.client.command.mock.calls.length;
+    await expect(w.controller.resume(first.operationId, { ...w.authority, session })).rejects.toMatchObject({ code: "expired" });
+    expect(w.client.command.mock.calls.length).toBe(calls);
+    expect(w.controller.current(w.session)).toMatchObject({ reason: "expired", outcomeKnown: known });   // the card no longer offers Recover
     w.controller.close();
   });
   it("an ended join code: the attempt is held with its own reason (code-denied), issued nothing", async () => {

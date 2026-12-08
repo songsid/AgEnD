@@ -7,13 +7,13 @@ import { register, t } from "/assets/app-i18n.js";
 register("joinRefusal", {
   en: {
     memberUnreachable: "This Fleet can't reach {0}, the address the Hub uses to connect Fleets. The Hub web page may still open while this port is blocked. Ask your network administrator to let this computer reach {0}, then press Cancel connection and start again.",
-    memberUnreachableRecover: "This Fleet can't reach {0}, the address the Hub uses to connect Fleets. The Hub may already have this request. When your network lets this computer reach {0}, press Recover this connection.",
+    memberUnreachableRecover: "This Fleet can't reach {0}, the address the Hub uses to connect Fleets. The Hub may already have this request. If it stays blocked, ask your network administrator to open it. Once this computer can reach {0}, press Recover this connection.",
     privateSession: "Connecting to a Hub needs an administrator signed in on this computer's own dashboard, not over a public link. Sign in there, then start again from Settings → Hub.",
     adminConfirmation: "The administrator confirmation didn't finish or has expired. Start again from Settings → Hub.",
   },
   "zh-TW": {
     memberUnreachable: "這個 Fleet 連不上 {0}，這是 Hub 用來連接 Fleet 的位址。這個連接埠被擋住時，Hub 網頁仍可能正常開啟。請網路管理員讓這台電腦能連到 {0}，再按「取消連接」並重新開始。",
-    memberUnreachableRecover: "這個 Fleet 連不上 {0}，這是 Hub 用來連接 Fleet 的位址。Hub 可能已經收到這次請求。等網路讓這台電腦能連到 {0} 後，請按「恢復這次連接」。",
+    memberUnreachableRecover: "這個 Fleet 連不上 {0}，這是 Hub 用來連接 Fleet 的位址。Hub 可能已經收到這次請求。如果一直連不上，請網路管理員開放。等這台電腦能連到 {0} 後，請按「恢復這次連接」。",
     privateSession: "連接 Hub 需要管理員在這台電腦自己的儀表板登入，透過公開連結不行。請在那裡登入，再從「設定 → Hub」重新開始。",
     adminConfirmation: "管理員確認沒有完成，或已經過期。請從「設定 → Hub」重新開始。",
   },

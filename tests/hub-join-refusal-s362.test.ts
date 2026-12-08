@@ -40,6 +40,27 @@ describe("S-362: a member port this computer cannot reach", () => {
     expect(p.root.textContent).toContain(text); expect(buttons(p)).toContain(recover);
     expect(p.root.textContent).not.toContain(lang === "en" ? "start again" : "重新開始");
   });
+  // #4977 (leader): opening a port can outlast the attempt's 10 minutes. Recover pressed late ends on the existing timed-out
+  // words (nothing created: Press again), or — when a lost reply leaves that unknown — the expired words naming what to check.
+  it.each([
+    [true, "This attempt timed out and nothing was created. Press again."],
+    [false, "This connection request expired. If a Fleet was already created, inspect or revoke that exact Fleet on the Hub before starting again."],
+  ])("Recover pressed after the deadline (outcome known: %s) ends on the expired words, not a refusal or unknown", async (known, words) => {
+    let ended = false; const posts: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (path: string, init: any = {}) => {
+      if (init.method === "POST") { posts.push(path); if (path.endsWith("/resume")) { ended = true; return { ok: false, status: 409, json: async () => ({ ok: false, error: "expired" }) }; } }
+      const operation = !ended ? { ...held, reason: "member-unreachable-recover", outcomeKnown: known }
+        : known ? { ...held, reason: "expired", state: "ended" } : { ...held, reason: "expired", outcomeKnown: false };
+      return { ok: true, status: 200, json: async () => path.startsWith("/api/settings/pending") ? [] : { ok: true, operation } };
+    }));
+    const p = page({ url: "http://127.0.0.1:19290/settings/hub", storage: { agend_lang: "en" } }); mounted.push(p); i18n.setLang("en");
+    await p.mount(h(fleet.CompanyJoinSettings, {})); await settle(12);
+    fire([...p.root.querySelectorAll("button")].find((b: any) => b.textContent === "Recover this connection") as any, "click"); await settle(16);
+    expect(posts.some(x => x.endsWith("/resume"))).toBe(true);
+    expect(p.root.textContent).toContain(words);
+    expect(p.root.textContent).not.toContain("does not have permission"); expect(p.root.textContent).not.toContain("could not be confirmed");
+    expect(buttons(p)).not.toContain("Recover this connection");
+  });
   it("any other held reason keeps its words and Recover (unchanged)", async () => {
     const p = await heldCard("en", { ...held, reason: "unavailable" });
     expect(p.root.textContent).not.toContain("hub.example.test:9443"); expect(buttons(p)).toContain("Recover this connection");
