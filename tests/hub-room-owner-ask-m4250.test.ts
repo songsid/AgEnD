@@ -6,6 +6,10 @@ import { HubProtocolError } from "../src/hub/validation.js";
 import { personKeyString } from "../src/hub/identity.js";
 import { ownerServiceFixture } from "./helpers/hub-owner-service-fixture.js";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
+import { groupPolicyMigration, createHubGroupPolicyStore, inspectHubGroupPolicyBinding } from "../src/hub/group-policy/store.js";
+import { HUB_GROUP_RESOURCES_MIGRATION } from "../src/hub/group-policy/resources.js";
+import { createHubGroupAuthorization } from "../src/hub/group-policy/authorization.js";
+import type { PersonKey } from "../src/hub/types.js";
 
 let r: Awaited<ReturnType<typeof s3bRig>> | undefined;
 afterEach(async () => { await r?.close(); r = undefined; vi.restoreAllMocks(); });
@@ -70,8 +74,8 @@ it("keeps non-owners on grants only: a person grant offers it, its revocation ta
 
 // Prism/Fable #4968: one asker permit (as the catalog's canAskAsOwner); each owner hint is rechecked when the reply is
 // built, and a stale one drops only that hint, never the reply.
-async function twoAgents() {
-  r = await s3bRig();
+async function twoAgents(opts: { realAudit?: boolean } = {}) {
+  r = await s3bRig(opts);
   const member = r.addPerson("member", "Member"), owner = await r.signIn("admin");
   const fleets = [randomUUID(), randomUUID()], ids: string[] = [randomUUID(), randomUUID()];
   r.store.mutate({ at: Date.now(), requestId: randomUUID(), actor: { kind: "local-host" }, action: "fixture.fleet", result: "completed" }, state => {
@@ -141,4 +145,29 @@ it("drops every owner hint when the asker permit is stale by the time the reply 
   expect(w.fired.n).toBe(1);
   expect(reply.status).toBe(200);
   expect(w.asks(reply.json)).toEqual([false, false]);
+});
+
+it("asserts the shared asker permit once per reply under a real enabled group policy, and follows that policy", async () => {
+  const w = await twoAgents({ realAudit: true }), group = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  groupPolicyMigration(r!.hubId, "corp", "generation-1").up(r!.db); HUB_GROUP_RESOURCES_MIGRATION.up(r!.db);
+  Object.assign(r!.directory, { groupPolicy: "ad-direct-guid", readPolicyGroups: async (person: PersonKey) => ({ kind: "complete", person, groups: [group], observedAt: Date.now() }) });
+  const current = () => true, context = { requestId: randomUUID(), current }, now = () => Date.now();
+  const policy = createHubGroupPolicyStore({ db: r!.db, hubId: r!.hubId, realm: "corp", generation: "generation-1", directory: r!.directory, audit: r!.auditStore!, current, now });
+  const allow = (capabilities: string[]) => policy.replace({ ...policy.read(), state: "enabled", groups: [{ group: { realm: "corp", objectId: group },
+    dn: "CN=Example,DC=example,DC=test", allow: capabilities as never, maxFleets: 2 }] }, r!.admin, context);
+  allow(["ask_agents"]);
+  r!.httpDeps.groups = createHubGroupAuthorization({ db: r!.db, administrator: r!.admin, policy: () => policy,
+    binding: () => inspectHubGroupPolicyBinding(r!.db, r!.hubId, "corp", "generation-1"), audit: r!.auditStore!, current, now,
+    version: () => r!.store.read().revocationVersion, advanceAuthorization: () => {}, refreshAuthorization: () => {} });
+  const real = HubCore.prototype.groupAsker; let asserted = 0, taken = 0;
+  vi.spyOn(HubCore.prototype, "groupAsker").mockImplementation(async function (this: HubCore, ...args: Parameters<HubCore["groupAsker"]>) {
+    const permit = await real.apply(this, args); taken++;
+    return { ...permit, assertCurrent: () => { asserted++; permit.assertCurrent(); } };
+  });
+  const reply = await w.detail();
+  expect(reply.status).toBe(200);
+  expect(w.asks(reply.json)).toEqual([true, true]);
+  expect([taken, asserted]).toEqual([1, 1]);
+  allow(["publish_agents"]);
+  expect(w.asks((await w.detail()).json)).toEqual([false, false]);
 });
