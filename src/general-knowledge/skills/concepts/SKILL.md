@@ -332,8 +332,8 @@ command. `cd "${DIR:?}"`, a literal path and an ordinary `find` are allowed. The
 reads in the result that AgEnD's guard denied the command, not the person. The check is
 in the instance's own Claude settings file, so the person's `~/.claude` and project
 settings stay untouched and their own hooks still run. If the check itself fails, it
-lets the command through and notes that in the instance's `danger-guard.log`. Codex,
-Grok and Kiro agents don't have this check yet.
+lets the command through and notes that in the instance's `danger-guard.log`. Agents on other
+backends (Codex, Grok, Kiro, Antigravity) don't have this check yet.
 
 - Can: decline the main agent's and a subagent's dangerous command; deliver the notice
   once, also when a message reaches the agent at the same moment; deny `find -delete`
