@@ -46,7 +46,7 @@ async function world() {
     return { call, raw, clientId, credentials, appId };
   };
   const share = async (name: string, body: Buffer | string, room = roomId, who = browser) => {
-    const up = await fetch(rig!.base + `/hub/v1/rooms/${room}/files`, { method: "POST", body, headers: { Origin: "https://hub.example.test", Cookie: who.cookie, "X-AgEnD-Hub-CSRF": who.csrf, "X-File-Name": name } });
+    const up = await fetch(rig!.base + `/hub/v1/rooms/${room}/files`, { method: "POST", body: typeof body === "string" ? body : new Uint8Array(body), headers: { Origin: "https://hub.example.test", Cookie: who.cookie, "X-AgEnD-Hub-CSRF": who.csrf, "X-File-Name": name } });
     expect(up.status).toBe(200); const file = (await up.json() as { file: { id: string } }).file;
     const posted = await rig!.call(who, "POST", `/hub/v1/rooms/${room}/messages`, { text: "", files: [file.id], idempotencyKey: randomUUID() }); expect(posted.status).toBe(200);
     return file.id;
