@@ -50,10 +50,10 @@ it.each([160, 257])("keeps and resolves %i packs in either asset mode with the s
     const legacyId = "fixture_pack_namespace";
     const atlas = "ui/atlas.png";
     for (let i = 0; i <= count; i++) {
-      const student = `student${i}`;
-      const id = i === 0 ? `${legacyId}-common` : `${legacyId}-char-${student}`;
+      const character = `character${i}`;
+      const id = i === 0 ? `${legacyId}-common` : `${legacyId}-char-${character}`;
       // Pack identifiers are at most 40 characters.
-      const file = i === 0 ? atlas : `chars/${student}/normal.png`;
+      const file = i === 0 ? atlas : `chars/${character}/normal.png`;
       const versionTag = `meta/build-${i.toString(16).padStart(16, "0")}.png`;
       const strip = (src: string) => ({ src, frames: 1, w: 1, h: 1, row: 0, col: 0, fps: 0 });
       const bundle = { manifest: { format: 1, id, characters: { default: { idle: strip(file), stand: strip(versionTag) } } },

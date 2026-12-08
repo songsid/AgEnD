@@ -73,8 +73,8 @@ register("testroom", {
     noAgents: "No agent can join yet. Turn on the agent’s Test Room switch in its settings (dashboard).",
     who: "Who is in the room", inRoom: "{0} in the room", startFirst: "Run the scene to talk to them here.",
     needName: "Give the scene a name.", needFiles: "Choose the scene file and the manifest.", badManifest: "The manifest file is not valid JSON.",
-    setsTitle: "Pack sets", setsHint: "A set is one shared pack plus per-student packs, each pinned to its current version.",
-    setName: "Set name", sharedPack: "Shared pack", studentPacks: "Per-student packs", createSet: "Create set", noSets: "No pack sets yet.",
+    setsTitle: "Pack sets", setsHint: "A set is one shared pack plus per-character packs, each pinned to its current version.",
+    setName: "Set name", sharedPack: "Shared pack", characterPacks: "Per-character packs", createSet: "Create set", noSets: "No pack sets yet.",
     noPacks: "No skin packs yet.", delSet: "Delete set", setOk: "OK", setBroken: "Problem: {0}", needShared: "Choose a shared pack.", needSetName: "Give the set a name.",
     repin: "Use the current versions", repinTitle: "Use the current versions of “{0}”?",
     repinChanged: "These packs were replaced since the set was saved. Their new contents have not been checked by you: {0}.", repinMember: "{0} ({1} → {2})",
@@ -144,8 +144,8 @@ register("testroom", {
     noAgents: "還沒有 Agent 可以加入。請到該 Agent 的設定（儀表板）打開「測試間」開關。",
     who: "誰在房間裡", inRoom: "房間裡有 {0} 位", startFirst: "開始場景後，就能在這裡跟他們說話。",
     needName: "請替場景取個名字。", needFiles: "請選擇場景檔和清單檔。", badManifest: "清單檔不是有效的 JSON。",
-    setsTitle: "外觀包組合", setsHint: "組合是一個共用外觀包，加上每位學生的外觀包，每個都固定在目前的版本。",
-    setName: "組合名稱", sharedPack: "共用外觀包", studentPacks: "每位學生的外觀包", createSet: "建立組合", noSets: "還沒有組合。",
+    setsTitle: "外觀包組合", setsHint: "組合是一個共用外觀包，加上每個角色的外觀包，每個都固定在目前的版本。",
+    setName: "組合名稱", sharedPack: "共用外觀包", characterPacks: "每個角色的外觀包", createSet: "建立組合", noSets: "還沒有組合。",
     noPacks: "還沒有外觀包。", delSet: "刪除組合", setOk: "正常", setBroken: "有問題：{0}", needShared: "請選擇共用外觀包。", needSetName: "請替組合取個名字。",
     repin: "改用目前的版本", repinTitle: "「{0}」要改用目前的版本嗎？",
     repinChanged: "這些外觀包在組合儲存後被換過，新內容你還沒看過：{0}。", repinMember: "{0}（{1} → {2}）",
@@ -330,12 +330,12 @@ export function agentsOf(v) {
     .map((a) => ({ name: a.name, display: str(a.display_name, NAME_MAX) ? a.display_name : a.name }));
 }
 
-/** A pack set's members: the shared pack first, then each student pack once, every one pinned at its sha. Null without a shared pack. */
-export function packSetMembers(shared, students) {
+/** A pack set's members: the shared pack first, then each character pack once, every one pinned at its sha. Null without a shared pack. */
+export function packSetMembers(shared, characters) {
   if (!shared || typeof shared.id !== "string") return null;
   const seen = new Set([shared.id]);
   const out = [{ pack: shared.id, sha: shared.sha }];
-  for (const p of students) {
+  for (const p of characters) {
     if (p && typeof p.id === "string" && !seen.has(p.id)) { seen.add(p.id); out.push({ pack: p.id, sha: p.sha }); }
   }
   return out;
@@ -1083,11 +1083,11 @@ function UploadForm({ busy, onUpload }) {
 }
 
 function PackSets({ packs, sets, onCreate, onDelete, onRepin }) {
-  const [name, setName] = useState(""), [shared, setShared] = useState(""), [students, setStudents] = useState([]);
-  const toggle = (id) => setStudents((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
+  const [name, setName] = useState(""), [shared, setShared] = useState(""), [characters, setCharacters] = useState([]);
+  const toggle = (id) => setCharacters((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
   const submit = (e) => {
     e.preventDefault();
-    onCreate(name.trim(), shared, students);
+    onCreate(name.trim(), shared, characters);
   };
   return html`<section class="card tr-sets" aria-label=${tr("setsTitle")}>
     <div class="s-group-head"><h3>${tr("setsTitle")}</h3></div>
@@ -1103,8 +1103,8 @@ function PackSets({ packs, sets, onCreate, onDelete, onRepin }) {
         <select value=${shared} onChange=${(e) => setShared(e.target.value)}>
           <option value="">—</option>${packs.map((p) => html`<option key=${p.id} value=${p.id}>${p.name}</option>`)}
         </select></label>
-      <fieldset class="tr-students"><legend>${tr("studentPacks")}</legend>
-        ${packs.filter((p) => p.id !== shared).map((p) => html`<label key=${p.id} class="check"><input type="checkbox" checked=${students.includes(p.id)} onChange=${() => toggle(p.id)} /> ${p.name}</label>`)}
+      <fieldset class="tr-characters"><legend>${tr("characterPacks")}</legend>
+        ${packs.filter((p) => p.id !== shared).map((p) => html`<label key=${p.id} class="check"><input type="checkbox" checked=${characters.includes(p.id)} onChange=${() => toggle(p.id)} /> ${p.name}</label>`)}
       </fieldset>
       <button type="submit" class="btn btn-primary btn-sm">${tr("createSet")}</button>
     </form>` : html`<p class="tr-hint">${tr("noPacks")}</p>`}
@@ -1345,11 +1345,11 @@ export function TestRoomView({ org, app }) {
     setScenes((list) => [...(list || []).filter((x) => x.id !== r.data.id), r.data]);
     setPicked(r.data.id);
   };
-  const createSet = async (name, sharedId, studentIds) => {
+  const createSet = async (name, sharedId, characterIds) => {
     if (!name) { note(tr("needSetName")); return; }
     const shared = packs.find((p) => p.id === sharedId);
     if (!shared) { note(tr("needShared")); return; }
-    const members = packSetMembers(shared, studentIds.map((id) => packs.find((p) => p.id === id)).filter(Boolean));
+    const members = packSetMembers(shared, characterIds.map((id) => packs.find((p) => p.id === id)).filter(Boolean));
     const r = await api("/ui/office-pack-sets", { method: "POST", body: JSON.stringify({ id: `set-${randomHex(6)}`, name, members }) });
     if (!r.ok) { note(errorTextOf(r.data, r.status)); return; }
     await load();

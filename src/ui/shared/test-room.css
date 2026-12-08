@@ -40,8 +40,8 @@
 .tr-input { flex: 1; min-width: 0; resize: vertical; font: inherit; }
 .tr-set-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .tr-set-list li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.tr-students { display: grid; gap: 4px; border: 0; padding: 0; margin: 0; }
-.tr-students legend { color: var(--text-2); font-size: var(--fs-sm); padding: 0; }
+.tr-characters { display: grid; gap: 4px; border: 0; padding: 0; margin: 0; }
+.tr-characters legend { color: var(--text-2); font-size: var(--fs-sm); padding: 0; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .tr-grid { grid-template-columns: minmax(0, 1fr); }
   .tr-msg { max-width: 100%; }

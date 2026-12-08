@@ -131,7 +131,7 @@ describe("helpers", () => {
       .toEqual([{ name: "atlas", display: "Atlas" }, { name: "pip", display: "pip" }]);
     expect(R.agentsOf(undefined)).toEqual([]);
   });
-  it("a pack set: the shared pack first, each student pack once, every member pinned at its sha; no shared pack, no set", () => {
+  it("a pack set: the shared pack first, each character pack once, every member pinned at its sha; no shared pack, no set", () => {
     const shared = { id: "class", sha: "a".repeat(8) };
     const kids = [{ id: "mika", sha: "b" }, { id: "class", sha: "a" }, { id: "mika", sha: "b" }, { id: "yona", sha: "c" }];
     expect(R.packSetMembers(shared, kids)).toEqual([
