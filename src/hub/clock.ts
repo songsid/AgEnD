@@ -24,19 +24,28 @@ export function hubTimeOf(headers: IncomingHttpHeaders): { at: number; exact: bo
  * link's upgrade). The Hub's leases, asker envelopes and room asker proofs are judged in it, so a Fleet clock up to
  * HUB_CLOCK_LIMIT_MS off either way still works — the windows themselves stay as strict as before, in the Hub's time. An
  * offset past the limit is not applied: this computer's own clock decides (and those windows refuse), as before.
+ *
+ * With a steady clock (one a time sync never steps, e.g. performance.now), a step of this computer's clock after the
+ * measurement moves the offset with it: a clock set right while the link stays up is not then judged off by the step.
  */
 export class HubClock {
-  private offset = 0;
   private seen: number | undefined;
-  constructor(private readonly local: () => number = Date.now) {}
+  private base = 0;
+  constructor(private readonly local: () => number = Date.now, private readonly steady?: () => number) {}
   /** Records an offset (the Hub's time minus this computer's at the answer). */
   measured(offsetMs: number): void {
     if (!Number.isFinite(offsetMs)) return;
     this.seen = Math.round(offsetMs);
-    this.offset = Math.abs(this.seen) <= HUB_CLOCK_LIMIT_MS ? this.seen : 0;
+    this.base = this.steady ? this.local() - this.steady() : 0;
   }
-  /** The last measured offset (ms), applied or not; undefined before any. */
-  get offsetMs(): number | undefined { return this.seen; }
+  /** The offset now (ms): the last measurement less any step of this computer's clock since; undefined before any. */
+  get offsetMs(): number | undefined {
+    if (this.seen === undefined) return undefined;
+    return this.steady ? Math.round(this.seen - (this.local() - this.steady() - this.base)) : this.seen;
+  }
   /** Now, in the Hub's time. */
-  now(): number { return this.local() + this.offset; }
+  now(): number {
+    const offset = this.offsetMs ?? 0;
+    return this.local() + (Math.abs(offset) <= HUB_CLOCK_LIMIT_MS ? offset : 0);
+  }
 }

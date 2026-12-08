@@ -28,7 +28,7 @@ const rigs: Awaited<ReturnType<typeof hubRig>>[] = [], services: HubMountedServi
 afterEach(async () => { for (const s of services.splice(0)) { s.fence(); await s.close(); } for (const r of rigs.splice(0)) await r.close(); vi.restoreAllMocks(); });
 
 /** A real Hub link (TLS/WSS) and a composed member whose clock is `skew` ms off the Hub's (the Hub: this process's clock). */
-async function harness(skew: number) {
+async function harness(skew: number, clock?: { local: () => number; steady: () => number }) {
   const r = await hubRig({ serverCapabilities: [...HUB_OPTIONAL_CAPABILITIES, HUB_ROOM_ASK_CAPABILITY, "fleet-update-v1", HUB_ROOM_ASKER_IDENTITY_CAPABILITY] }); rigs.push(r);
   const profile = await r.pair();
   let api: HubMemberExposureApi | null = null, reports: any, delivered: ((agent: string, cid: string) => void) | null = null, epoch = 0;
@@ -46,7 +46,7 @@ async function harness(skew: number) {
       revocationVersion: r.store.readVersion().revocationVersion, linkEpoch: link.linkEpoch, expiresAt: Date.now() + 4_000 } } }; }
     if (frame.type === "answer") return { ...common, type: "receipt", payload: { messageId: frame.payload.messageId, contentDigest: questions.get(frame.payload.messageId)!.identity.contentDigest, stage: "answered", sequence: 1, at: Date.now() } };
   });
-  const create = createHubMemberFactory({ home: r.memberHome, components: MEMBER_COMPONENTS, boundHub: () => r.identity.hubId, now: () => Date.now() + skew,
+  const create = createHubMemberFactory({ home: r.memberHome, components: MEMBER_COMPONENTS, boundHub: () => r.identity.hubId, ...(clock ? { now: clock.local, steady: clock.steady } : { now: () => Date.now() + skew }),
     agents: () => [{ name: "general", display: "General" }],
     representative: { agentToken: name => sha256(name), readState: () => ({ process: "running", execution: "idle" }),
       deliver: async input => { if (!input.stillCurrent() || !await input.beforeInput()) return false; inputs.push(input); return true; },
@@ -97,6 +97,20 @@ it.each([-MIN, MIN])("%i ms off: the link measures the Hub's clock, and a questi
   expect(h.logs.map(l => l.label)).not.toContain("Hub lease clock bound refused");
 }, 20_000);
 
+it.each([-MIN, MIN])("%i ms off, then the clock is set right while the link stays up: the next question is still answered", async skew => {
+  let step = skew;
+  const h = await harness(0, { local: () => Date.now() + step, steady: () => performance.now() });
+  expect(Math.abs(Number(clockLine(h)!.meta!.clockOffsetMs) + skew)).toBeLessThan(1_000);
+  step = 0; // Sync time now: this computer's clock steps a minute; the link (and its measurement) stays.
+  const q = await h.question("asked after the clock was set right");
+  await vi.waitFor(() => expect(h.inputs.some(i => i.acceptedHubRequest?.messageId === q.identity.messageId)).toBe(true), { timeout: 5_000 });
+  const input = h.inputs.find(i => i.acceptedHubRequest?.messageId === q.identity.messageId)!;
+  h.delivered()(input.agent, input.correlationId);
+  expect(await h.reports()({ caller: input.agent, correlationId: input.correlationId, text: "answered after the step" })).toMatchObject({ ok: true });
+  await vi.waitFor(() => expect(h.receipts.some(v => v.messageId === q.identity.messageId && v.stage === "answered")).toBe(true));
+  expect(h.logs.map(l => l.label)).not.toContain("Hub lease clock bound refused");
+}, 20_000);
+
 it.each([0, -MIN, MIN])("%i ms off: a room ask with the Hub's asker proof reaches the agent, its asker verified", async skew => {
   const h = await harness(skew);
   const { ask, proof } = await h.roomAsk();
@@ -130,4 +144,16 @@ it("the Hub clock: an offset within 5 minutes is applied, one past it is recorde
   clock.measured(-299_999); local += 1; expect(clock.now()).toBe(1_000_001 - 299_999);
   clock.measured(300_001); expect(clock.now()).toBe(1_000_001); expect(clock.offsetMs).toBe(300_001);
   clock.measured(Number.NaN); expect(clock.offsetMs).toBe(300_001);
+});
+
+it("the Hub clock: a step of this computer's clock after the measurement moves the offset with it", () => {
+  let local = 1_000_000, steady = 50;
+  const clock = new HubClock(() => local, () => steady);
+  clock.measured(60_000); expect(clock.now()).toBe(1_060_000);
+  local += 1_000; steady += 1_000; expect(clock.now()).toBe(1_061_000); expect(clock.offsetMs).toBe(60_000);
+  local += 60_000; expect(clock.offsetMs).toBe(0); expect(clock.now()).toBe(1_061_000);
+  // Past the limit: recorded, not applied — until a clock set brings it back within.
+  clock.measured(400_000); expect(clock.now()).toBe(local);
+  local += 400_000; expect(clock.offsetMs).toBe(0); expect(clock.now()).toBe(local);
+  local -= 700_000; expect(clock.offsetMs).toBe(700_000); expect(clock.now()).toBe(local);
 });

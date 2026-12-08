@@ -161,6 +161,8 @@ export interface HubMemberFactoryOptions {
   notice?(code: HubHoldCode, reason: ProviderSetupReason, detail: string): void;
   log(level: "info" | "warn", message: string, meta?: Record<string, unknown>): void;
   now?: () => number;
+  /** A clock no time sync steps, for the Hub's clock (src/hub/clock.ts). Default: performance.now with the real `now`, none with an injected one. */
+  steady?: () => number;
 }
 
 export interface HubRepresentativeHost {
@@ -512,7 +514,8 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
     const teardown = new Teardown();
     // The Hub's clock as this Fleet sees it: measured on each link's upgrade; the Hub's leases, asker envelopes and room
     // asker proofs are judged in it (src/hub/clock.ts). Local records (receipts, audit, waits) keep this computer's clock.
-    const hubClock = new HubClock(now), hubNow = () => hubClock.now();
+    // A step of this computer's clock (a time sync) moves the measured offset with it, judged against the steady clock.
+    const hubClock = new HubClock(now, options.steady ?? (options.now ? undefined : () => performance.now())), hubNow = () => hubClock.now();
     const fail = async (err: unknown): Promise<never> => {
       try {
         await teardown.run();
