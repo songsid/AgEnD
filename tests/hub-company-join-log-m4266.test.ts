@@ -22,6 +22,7 @@ import { HubMemberProfileStore } from "../src/hub/profile.js";
 import { currentBinding } from "../src/hub/member/pairing-api.js";
 import { MEMBER_COMPONENTS } from "../src/hub/runtime.js";
 import { sha256 } from "../src/hub/identity.js";
+import { HubProtocolError } from "../src/hub/validation.js";
 import { EventEmitter } from "node:events";
 import { handleSettingsRequest, logJoinRoute } from "../src/settings-api.js";
 import { CompanyJoinRemoteError } from "../src/hub/join/client.js";
@@ -163,6 +164,26 @@ describe("M-4266 each failing Hub request names where and why", () => {
     const traces: CompanyJoinRequestTrace[] = [];
     await new CompanyJoinClient({ ca: readFileSync(r.certs.caCert), lookup, trace: t => traces.push(t) }).discover(`https://hub.example.test:${web}`, () => true).catch(() => {});
     expect(traces[0]).toMatchObject({ request: "metadata", status: 200, result: "failed", error: "bad-shape" });
+  });
+  it("an invalid 200 answer to a purpose request: bad-shape in the log, and the same refusal for the caller as before", async () => {
+    const r = await hub(), hubKey2 = hubKey(r);
+    let nonce = 0;
+    const port = await listen(httpsServer(hubKey2, (q, s) => {
+      s.writeHead(200, { "Content-Type": "application/json" });
+      s.end(q.url === "/hub/v1/join/challenge" ? JSON.stringify({ nonce: (++nonce).toString(16).padStart(64, "0"), expiresAt: Date.now() + 20_000 }) : JSON.stringify({ state: "pending" }));
+    }));
+    const traces: CompanyJoinRequestTrace[] = [];
+    const client = new CompanyJoinClient({ ca: readFileSync(r.certs.caCert), lookup, trace: t => traces.push(t) });
+    const metadata = await client.discover(r.webOrigin, () => true);
+    const key = generateKeyPairSync("ed25519");
+    const binding = { hub: { ...metadata.hub, memberOrigin: `https://hub.example.test:${port}` }, publicKey: key.publicKey.export({ type: "spki", format: "pem" }).toString(),
+      fleetOrigin: "http://127.0.0.1:4444", requestId: randomUUID(), operationId: randomUUID(), fleetId: randomUUID(), verifierS256: pkceChallenge(randomBytes(32).toString("base64url")) };
+    const strict = (v: unknown) => { if ((v as any)?.issued === undefined) throw new HubProtocolError("invalid"); return v; };
+    const checked = await client.command(binding, "status", {}, key.privateKey, () => true, { check: strict }).catch((e: unknown) => e);
+    expect(checked).toBeInstanceOf(HubProtocolError); expect(checked).toMatchObject({ code: "invalid" });
+    expect(traces.at(-1)).toMatchObject({ request: "status", status: 200, result: "failed", error: "bad-shape" });
+    expect(await client.command(binding, "status", {}, key.privateKey, () => true)).toEqual({ state: "pending" });   // no check: as before
+    expect(traces.at(-1)).toMatchObject({ request: "status", result: "ok" });
   });
   it("a TCP connection whose TLS handshake never finishes (MTU, a stuck middlebox): timeout in the tls phase", async () => {
     const r = await hub(), sockets: import("node:net").Socket[] = [];

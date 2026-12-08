@@ -179,8 +179,12 @@ export class CompanyJoinClient {
   inspectCertificate(origin: string, current: () => boolean) {
     return presentedPilotCertificate(origin, current, this.options.lookup, this.options.now);
   }
-  /** `display` (M-2921 / S1.3): ask the Hub for its display-only extras in this answer (redeem: ownerLabel, hubName). */
-  async command(binding: JoinBinding, purpose: JoinPurpose, payload: unknown, key: KeyObject, current: () => boolean, options: { display?: boolean } = {}): Promise<unknown> {
+  /**
+   * `display` (M-2921 / S1.3): ask the Hub for its display-only extras in this answer (redeem: ownerLabel, hubName).
+   * `check` (#4982 r2): the caller's own shape check of the answer, run before the trace says ok; it throws what the caller's
+   * own validation would, so the outcome is unchanged — the log says `bad-shape` instead of ok.
+   */
+  async command(binding: JoinBinding, purpose: JoinPurpose, payload: unknown, key: KeyObject, current: () => boolean, options: { display?: boolean; check?(value: unknown): unknown } = {}): Promise<unknown> {
     validateJoinBinding(binding); if (!current()) throw new HubProtocolError("stale");
     const agent = pinnedHubAgent(binding.hub, current);
     try {
@@ -202,7 +206,7 @@ export class CompanyJoinClient {
       if (challenge.expiresAt <= now || challenge.expiresAt - now > 30_000 || !current()) throw new HubProtocolError("stale");
       const proof = signJoinProof(binding, purpose, challenge.nonce, challenge.expiresAt, payload, key);
       return await this.json(binding.hub.memberOrigin, `/hub/v1/join/${purpose}`, { binding, payload, proof }, current, agent, options.display ? { "X-AgEnD-Join-Display": "1" } : {},
-        { request: purpose, operationId: binding.operationId });
+        { request: purpose, operationId: binding.operationId, ...(options.check ? { check: options.check } : {}) });
     } finally { agent.destroy(); }
   }
 }

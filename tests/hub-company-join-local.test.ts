@@ -296,7 +296,7 @@ describe("M-2921 (Hub UX U1): an enrolment code, and what the connected card sho
     });
     const first = await w.start(); w.ready();
     expect(await w.controller.status(first.operationId, w.session)).toMatchObject({ state: "saved", issued: true });
-    expect((w.client.command.mock.calls as any[][]).find(c => c[1] === "redeem")?.[5]).toEqual({ display: true });
+    expect((w.client.command.mock.calls as any[][]).find(c => c[1] === "redeem")?.[5]).toEqual({ display: true, check: expect.any(Function) });
     expect(w.controller.display()).toEqual({ v: 1, webOrigin: w.metadata.hub.webOrigin, label: "My Fleet", hubName: "Acme Hub", ownerLabel: "王小明" });
     w.controller.close();
   });

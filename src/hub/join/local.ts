@@ -28,6 +28,8 @@ const deliveredSchema = remoteSchema.extend({ owner: person, credential: token, 
   // M-2921 / S1.3: display only, sent when asked for (X-AgEnD-Join-Display); a Hub that predates them sends neither.
   ownerLabel: z.string().max(200).optional(), hubName: z.string().max(200).optional() });
 const pushedSchema = z.strictObject({ requestId: uuid, expiresAt: epoch, browserAction: z.string().max(2048) });
+/** #4982 r2: the client's shape check for a remote-state answer (the same validation the caller runs after). */
+const remote = (value: unknown) => validated(remoteSchema, value);
 interface Options {
   home: string; client?: Pick<CompanyJoinClient, "discover" | "command"> & Partial<Pick<CompanyJoinClient, "inspectCertificate">>; now?(): number; schedule?: false;
   pilotTrustEnabled?(): boolean;
@@ -183,7 +185,7 @@ export class CompanyJoinController {
     if (prior.stage !== "held" || prior.issued || !prior.outcomeKnown) return false;
     let patch: Partial<LocalJoinJournal>;
     try {
-      const result = validated(remoteSchema, await this.client.command(prior.binding, "cancel", {}, createPrivateKey(prior.privateKey), current));
+      const result = validated(remoteSchema, await this.client.command(prior.binding, "cancel", {}, createPrivateKey(prior.privateKey), current, { check: remote }));
       if (result.issued) { this.note("retire", { operationId: prior.operationId, outcome: "kept", code: "issued" }); return false; }
       patch = { stage: "cancelled", reason: "superseded", outcomeKnown: true, remoteState: result.state };
     } catch (error) {
@@ -510,7 +512,7 @@ export class CompanyJoinController {
         const pushed = validated(pushedSchema, await this.client.command(record.binding, "push", { label: body.label, stateHash: sha256(browserState), invitation: address.invitation ?? null,
           ...(code ? { code } : {}),
           // S1.4: retire the old Fleet in the same issue — only when the Hub takes it (an older Hub's push is strict).
-          ...(supersedes && metadata.features.includes("join-supersedes-v1") ? { supersedes } : {}) }, key.privateKey, () => this.live(op)));
+          ...(supersedes && metadata.features.includes("join-supersedes-v1") ? { supersedes } : {}) }, key.privateKey, () => this.live(op), { check: v => validated(pushedSchema, v) }));
         if (pushed.requestId !== record.binding.requestId || pushed.browserAction !== metadata.hub.webOrigin + "/hub/join/open" || pushed.expiresAt <= this.now()) throw new HubProtocolError("denied");
         this.persist(op, { stage: "pending", deadline: Math.min(record.deadline, pushed.expiresAt) });
       } catch (error) {
@@ -582,7 +584,7 @@ export class CompanyJoinController {
     const op = this.restore(id, session);
     if (!op.record.outcomeKnown && ["held", "cancelled", "ended"].includes(op.record.stage)) {
       try {
-        const result = validated(remoteSchema, await this.client.command(op.record.binding, "tombstone", {}, createPrivateKey(op.record.privateKey), () => !this.closed && session.current()));
+        const result = validated(remoteSchema, await this.client.command(op.record.binding, "tombstone", {}, createPrivateKey(op.record.privateKey), () => !this.closed && session.current(), { check: remote }));
         this.persist(op, { issued: result.issued, outcomeKnown: true, remoteState: result.state }, () => !this.closed && session.current());
       } catch { /* Retain the unknown result; no fresh enrollment. */ }
     }
@@ -634,7 +636,7 @@ export class CompanyJoinController {
   private async step(op: Operation): Promise<void> {
     const current = () => this.live(op); if (!current()) throw new HubProtocolError("stale");
     const r = op.record, key = createPrivateKey(r.privateKey);
-    const status = validated(remoteSchema, await this.client.command(r.binding, "status", {}, key, current));
+    const status = validated(remoteSchema, await this.client.command(r.binding, "status", {}, key, current, { check: remote }));
     if (!current()) throw new HubProtocolError("stale");
     if (status.issued && (status.fleetId !== r.binding.fleetId || status.generation !== 1)) throw new HubProtocolError("denied");
     this.persist(op, { issued: status.issued, outcomeKnown: true, remoteState: status.state });
@@ -650,7 +652,7 @@ export class CompanyJoinController {
       return this.activate(op, current);
     }
     this.persist(op, { outcomeKnown: false }); // A dropped response may follow a completed Hub issuance.
-    const delivered = validated(deliveredSchema, await this.client.command(r.binding, "redeem", { verifier: r.verifier }, key, current, { display: true }));
+    const delivered = validated(deliveredSchema, await this.client.command(r.binding, "redeem", { verifier: r.verifier }, key, current, { display: true, check: v => validated(deliveredSchema, v) }));
     if (!current() || delivered.state !== "issued" || delivered.fleetId !== r.binding.fleetId || delivered.generation !== 1
       || companyIdentityDigest(delivered.hub) !== companyIdentityDigest(r.binding.hub)) throw new HubProtocolError("denied");
     this.persist(op, { issued: true, outcomeKnown: true, issuedHash: sha256(delivered.credential) });
@@ -682,7 +684,7 @@ export class CompanyJoinController {
     this.options.enableMembership(current, () => { if (!op.authority.session.current() || !op.authority.confirmedCurrent()) throw new HubProtocolError("stale"); op.record = { ...op.record, snapshot: this.options.snapshot() }; });
     this.persist(op, {});
     const ack = validated(remoteSchema, await this.client.command(r.binding, "ack", { verifier: r.verifier, credentialHash: sha256(profile.credential),
-      profileDigest: expectedDigest, journalCommitId: r.journalCommitId }, key, current));
+      profileDigest: expectedDigest, journalCommitId: r.journalCommitId }, key, current, { check: remote }));
     if (ack.state !== "acknowledged" || !current()) throw new HubProtocolError("stale");
     this.activate(op, current);
   }
@@ -705,7 +707,7 @@ export class CompanyJoinController {
     this.persist(op, { stage: "cancelled", reason: "cancelled" }, () => !this.closed && session.current());
     const current = () => !this.closed && session.current() && this.active === op && op.record.stage === "cancelled";
     try {
-      const result = validated(remoteSchema, await this.client.command(op.record.binding, "cancel", {}, createPrivateKey(op.record.privateKey), current));
+      const result = validated(remoteSchema, await this.client.command(op.record.binding, "cancel", {}, createPrivateKey(op.record.privateKey), current, { check: remote }));
       this.persist(op, { issued: result.issued, outcomeKnown: true, remoteState: result.state }, current);
       this.note("cancel", { operationId: id, outcome: "cancelled", remote: result.state, issued: result.issued });
     } catch (error) {
