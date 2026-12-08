@@ -15,6 +15,7 @@ register("agendConnectors", {
     title: "AgEnD connectors",
     hint: "Each connector is an MCP server. Set it up once here, and the agents you choose use it through AgEnD, which keeps its keys out of their AI tools' settings.",
     restart: "Changes apply when each agent restarts.",
+    localOnly: "AgEnD connectors can be viewed and changed only on the AgEnD computer's own dashboard.",
     empty: "No connectors yet.", add: "Add a connector", import: "Bring in from an AI tool's settings",
     id: "Short name", idHint: "Lowercase letters, digits and _, starting with a letter. Its tools are listed as name_tool.",
     displayName: "Display name", kind: "Kind", kindStdio: "Runs a command", kindHttp: "Web address",
@@ -59,6 +60,7 @@ register("agendConnectors", {
     title: "AgEnD 連接器",
     hint: "每個連接器都是一個 MCP 伺服器。在這裡設定一次，你選的 Agent 就會透過 AgEnD 使用它，AgEnD 不會把金鑰寫進各 AI 工具的設定。",
     restart: "變更會在各 Agent 重新啟動後生效。",
+    localOnly: "AgEnD 連接器只能在 AgEnD 電腦上的儀表板查看和變更。",
     empty: "還沒有連接器。", add: "新增連接器", import: "從 AI 工具的設定匯入",
     id: "簡稱", idHint: "使用小寫英文字母、數字和 _，並以字母開頭。它的工具會列為 名稱_工具。",
     displayName: "顯示名稱", kind: "類型", kindStdio: "執行指令", kindHttp: "網址",
@@ -325,7 +327,18 @@ function ImportFlow({ onDone, onCancel }) {
     <button type="button" class="btn" disabled=${busy} onClick=${onCancel}>${ct("cancel")}</button></section>`;
 }
 
+/** The public link never routes /api/settings/connectors (a stdio connector is a command run as the Fleet's account). */
+const overPublicLink = () => typeof document !== "undefined" && document.body?.dataset.publicLink === "1";
+
 export function AgendConnectorsSection() {
+  // Over the public link the routes are refused by design: say so in one line, with no request and no dead buttons.
+  if (overPublicLink()) return html`<div class="agend-connectors">
+    <section class="card agend-connectors-intro"><p>${ct("hint")}</p><p class="note agend-connectors-local-only" role="status">${ct("localOnly")}</p></section>
+  </div>`;
+  return html`<${LocalConnectorsSection} />`;
+}
+
+function LocalConnectorsSection() {
   const [data, setData] = useState(null), [failed, setFailed] = useState(false);
   const [mode, setMode] = useState(""), [notice, setNotice] = useState("");
   const live = useRef(true);

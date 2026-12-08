@@ -117,3 +117,24 @@ describe("the Tools & modes row", () => {
     expect(row.ONLY_HINT()).toContain("not even one tied to its working folder");
   });
 });
+
+describe("Settings → AgEnD connectors over the public link (live 2.4.4-beta.2)", () => {
+  it.each(["en", "zh-TW"])("says in one line that they are managed on the AgEnD computer, with no request, no error and no dead buttons (%s)", async (language) => {
+    const pg = page({ url: "https://link.example.invalid/settings/connectors", storage: { agend_tour_done: "1" } }); mounted.push(pg);
+    const calls: string[] = [];
+    (globalThis as any).fetch = async (path: string) => { calls.push(path); return { ok: false, status: 403, headers: { get: () => "application/json" }, json: async () => ({}) }; };
+    (globalThis as any).document.body.dataset.publicLink = "1";
+    await import("/ui/js/settings-strings.js");
+    const i18n = await import("/assets/app-i18n.js"); i18n.setLang(language, { store: false });
+    const module = await import("/ui/js/settings-agend-connectors.js");
+    await pg.mount(h(module.AgendConnectorsSection, {})); await settle(6);
+    const text = pg.root.textContent;
+    expect(text).toContain(language === "en"
+      ? "AgEnD connectors can be viewed and changed only on the AgEnD computer's own dashboard."
+      : "AgEnD 連接器只能在 AgEnD 電腦上的儀表板查看和變更。");
+    expect(text).not.toContain(language === "en" ? "That didn't work" : "操作失敗");
+    expect(pg.root.querySelectorAll("button").length).toBe(0);
+    expect(pg.root.querySelector("[role=alert]")).toBeNull();
+    expect(calls.filter(p => p.startsWith("/api/settings/connectors"))).toEqual([]);
+  });
+});
