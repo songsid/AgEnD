@@ -55,10 +55,10 @@ function HostClockCard() {
   const sync = async () => {
     if (busy) return; setBusy(true); setResult(null);
     try {
-      const r = await confirmedWrite('/api/settings/host-clock/sync', { body: {}, key: newKey('clock'), label: copy('sync') });
+      const r = await confirmedWrite('/api/settings/host-clock/sync', { body: { method: view.method }, key: newKey('clock'), label: copy('sync') });
       if (!live.current) return;
       if (r.body && typeof r.body.stepMs === 'number') setResult(r.body);
-      else if (!r.ok && r.body?.error) toast(r.body.error === 'not_permitted' ? copy('failed') : r.body.message || r.body.error, false);
+      else if (!r.ok && r.body?.error) toast(['not_permitted', 'changed', 'busy'].includes(r.body.error) ? copy('failed') : r.body.message || r.body.error, false);
       await read();
       // The Hub link measures the Hub's clock again after the clock moved: read once more when it has.
       setTimeout(() => { if (live.current) void read(); }, 5_000);

@@ -4,7 +4,8 @@
  *
  * Sync time now runs one fixed command, chosen here and never from the request: on WSL `hwclock -s` (WSL's hardware
  * clock follows Windows; a WSL clock that fell behind after sleep is set from it), on another Linux a restart of
- * systemd-timesyncd (an NTP sync now), or `hwclock -s` where timesyncd is not there. It runs only when this process may
+ * systemd-timesyncd (an NTP sync now) only when it is the active time service, else `hwclock -s`. The request names only
+ * which of the two the page was shown (`method`): a plan that changed since is refused, never run in its place. It runs only when this process may
  * set the clock: root, or CAP_SYS_TIME with the hardware clock readable for hwclock. Otherwise the row shows the command
  * to run with sudo. Linux only: native Windows and macOS have no row.
  */
@@ -72,15 +73,22 @@ export async function readAutoSync(deps: HostClockDeps): Promise<AutoSync | null
 }
 
 export interface ClockPlan { platform: "wsl" | "linux"; method: ClockMethod; canSet: boolean; command: string }
+/** The one command each method runs (with sudo in the page's copy-to-run line). */
+export const CLOCK_COMMANDS: Readonly<Record<ClockMethod, string>> = { hwclock: "hwclock -s", timesyncd: "systemctl restart systemd-timesyncd" };
+export const isClockMethod = (value: unknown): value is ClockMethod => value === "hwclock" || value === "timesyncd";
 const TIMESYNCD = ["/usr/lib/systemd/systemd-timesyncd", "/lib/systemd/systemd-timesyncd"];
 /** Which command Sync time now runs here, and whether this process may run it. */
-export function clockPlan(deps: HostClockDeps): ClockPlan {
+export async function clockPlan(deps: HostClockDeps): Promise<ClockPlan> {
   const wsl = detectWsl(deps.host).wsl;
-  const method: ClockMethod = !wsl && TIMESYNCD.some(path => deps.exists(path)) ? "timesyncd" : "hwclock";
+  // #4991 F1: timesyncd only when it is the running time service. Where chronyd (or another) keeps the time — chronyd's
+  // unit Conflicts= timesyncd — or after `timedatectl set-ntp false`, a restart would replace that service or undo the choice.
+  const timesyncd = !wsl && TIMESYNCD.some(path => deps.exists(path))
+    && (await deps.run("systemctl", ["is-active", "--quiet", "systemd-timesyncd"], 3_000)).ok;
+  const method: ClockMethod = timesyncd ? "timesyncd" : "hwclock";
   const root = deps.uid() === 0;
   // timesyncd is restarted through systemd (root); hwclock sets the clock (CAP_SYS_TIME) from the hardware clock it reads.
   const canSet = method === "timesyncd" ? root : (root || hasCapSysTime(deps.procStatus())) && deps.readable("/dev/rtc0");
-  return { platform: wsl ? "wsl" : "linux", method, canSet, command: method === "timesyncd" ? "sudo systemctl restart systemd-timesyncd" : "sudo hwclock -s" };
+  return { platform: wsl ? "wsl" : "linux", method, canSet, command: `sudo ${CLOCK_COMMANDS[method]}` };
 }
 
 const WINDOWS_TIME = "[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()";
@@ -100,7 +108,7 @@ export interface ClockSyncResult { ok: boolean; method: ClockMethod; stepMs: num
 export async function syncClock(deps: HostClockDeps, plan: ClockPlan): Promise<ClockSyncResult> {
   const base = deps.now() - deps.steady();
   let ok: boolean;
-  if (plan.method === "hwclock") ok = (await deps.run("hwclock", ["-s"], 10_000)).ok;
+  if (plan.method === "hwclock") ok = (await deps.run("hwclock", ["-s"], 10_000)).ok;   // CLOCK_COMMANDS
   else {
     ok = (await deps.run("systemctl", ["restart", "systemd-timesyncd"], 10_000)).ok;
     // A restarted timesyncd syncs at once; wait (bounded) for it to say so.

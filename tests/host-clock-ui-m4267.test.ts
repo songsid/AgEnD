@@ -15,7 +15,7 @@ import { searchSettings } from "../src/ui/settings-registry.js";
 
 const pages: AppPage[] = [], originalFetch = globalThis.fetch;
 afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } setLang("en"); globalThis.fetch = originalFetch; });
-const view = (over: Record<string, unknown> = {}) => ({ platform: "wsl", autoSync: { on: true, synchronized: true }, canSet: true, command: "sudo hwclock -s", syncing: false, hubMs: -3_200, windowsMs: 61_000, ...over });
+const view = (over: Record<string, unknown> = {}) => ({ platform: "wsl", autoSync: { on: true, synchronized: true }, method: "hwclock", canSet: true, command: "sudo hwclock -s", syncing: false, hubMs: -3_200, windowsMs: 61_000, ...over });
 function serve(status: Record<string, unknown>, sync?: { status: number; body: unknown }) {
   const calls: Array<{ url: string; method: string; body?: string }> = [];
   globalThis.fetch = vi.fn(async (url: string, init: any = {}) => {
@@ -66,7 +66,7 @@ describe("This computer's clock", () => {
     const p = await mount();
     fire(p.root.querySelector("[data-clock-sync]"), "click"); await settle(12);
     const post = calls.find(c => c.method === "POST")!;
-    expect(post).toMatchObject({ url: "/api/settings/host-clock/sync", body: "{}" });
+    expect(post).toMatchObject({ url: "/api/settings/host-clock/sync", body: JSON.stringify({ method: "hwclock" }) });
     const result = p.root.querySelector("[data-clock-result]")!;
     expect(result.textContent).toContain("Synced: the clock moved forward 61 s.");
     expect(result.textContent).toContain("Before: 61 s behind the Hub · 61 s behind Windows");

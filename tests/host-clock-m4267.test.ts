@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clockPlan, hasCapSysTime, readAutoSync, readWindowsOffset, realClockDeps, syncClock, type ClockRunner, type HostClockDeps } from "../src/host-clock.js";
+import { clockPlan, hasCapSysTime, readAutoSync, readWindowsOffset, syncClock, type ClockRunner, type HostClockDeps } from "../src/host-clock.js";
 import { handleSettingsRequest } from "../src/settings-api.js";
 import { HOST_CLOCK_SYNC_PATH, isSettingsMutation, prepareSettingsEffect } from "../src/settings-effect.js";
 import { SettingsConfirmationStore } from "../src/settings-confirmation.js";
@@ -24,11 +24,12 @@ import { SettingsExecution } from "../src/settings-transaction.js";
 
 const PS = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe";
 const CAP_SYS_TIME = "CapEff:\t0000000002000000\n", NO_CAPS = "CapEff:\t0000000000000000\n";
-interface Host { wsl?: boolean; uid?: number; status?: string; rtc?: boolean; timesyncd?: boolean; run?: ClockRunner; now?: () => number; steady?: () => number }
+interface Host { wsl?: boolean; uid?: number; status?: string; rtc?: boolean; timesyncd?: boolean; active?: boolean; run?: ClockRunner; now?: () => number; steady?: () => number }
 function deps(o: Host = {}): HostClockDeps & { calls: string[][] } {
   const calls: string[][] = [];
   const run: ClockRunner = o.run ?? (async (file, args) => {
     if (file === "timedatectl") return { ok: true, stdout: "NTP=yes\nNTPSynchronized=no\n" };
+    if (file === "systemctl" && args[0] === "is-active") return { ok: o.active !== false, stdout: "" };
     return { ok: true, stdout: "" };
   });
   return {
@@ -66,8 +67,16 @@ describe("this computer's clock (host-clock.ts)", () => {
     ["Linux with timesyncd, CAP_SYS_TIME only (a restart needs root)", { status: CAP_SYS_TIME, timesyncd: true }, "timesyncd", false, "sudo systemctl restart systemd-timesyncd"],
     ["Linux without timesyncd, root", { uid: 0 }, "hwclock", true, "sudo hwclock -s"],
     ["WSL with timesyncd: still the hardware clock (it follows Windows)", { wsl: true, uid: 0, timesyncd: true }, "hwclock", true, "sudo hwclock -s"],
-  ] as const)("%s", (_name, host, method, canSet, command) => {
-    expect(clockPlan(deps(host))).toMatchObject({ method, canSet, command });
+    // #4991 F1: chronyd keeps the time (its unit Conflicts= timesyncd), or `timedatectl set-ntp false`: never restart timesyncd.
+    ["Linux with timesyncd installed but not the active time service, root", { uid: 0, timesyncd: true, active: false }, "hwclock", true, "sudo hwclock -s"],
+  ] as const)("%s", async (_name, host, method, canSet, command) => {
+    expect(await clockPlan(deps(host))).toMatchObject({ method, canSet, command });
+  });
+  it("asks systemd whether timesyncd is the active time service only where it is installed, off WSL", async () => {
+    const active = ["systemctl", "is-active", "--quiet", "systemd-timesyncd"];
+    for (const [host, asked] of [[{ uid: 0, timesyncd: true }, true], [{ uid: 0 }, false], [{ wsl: true, uid: 0, timesyncd: true }, false]] as const) {
+      const d = deps(host); await clockPlan(d); expect(d.calls, JSON.stringify(host)).toEqual(asked ? [active] : []);
+    }
   });
   it("the Windows clock: one PowerShell read on WSL; none elsewhere; an odd answer is no answer", async () => {
     const plain = deps();
@@ -81,30 +90,32 @@ describe("this computer's clock (host-clock.ts)", () => {
   it("a sync runs the plan's one command and measures the step against the steady clock", async () => {
     let local = 1_000_000;
     const h = deps({ wsl: true, uid: 0, now: () => local, steady: () => 5, run: async file => { if (file === "hwclock") local += 61_000; return { ok: true, stdout: "" }; } });
-    expect(await syncClock(h, clockPlan(h))).toEqual({ ok: true, method: "hwclock", stepMs: 61_000 });
+    expect(await syncClock(h, await clockPlan(h))).toEqual({ ok: true, method: "hwclock", stepMs: 61_000 });
     expect(h.calls).toEqual([["hwclock", "-s"]]);
     let synced = false;
     const t = deps({ uid: 0, timesyncd: true, run: async (file, args) => {
-      if (file === "systemctl") { synced = true; return { ok: true, stdout: "" }; }
+      if (file === "systemctl") { if (args[0] === "restart") synced = true; return { ok: true, stdout: "" }; }
       return { ok: true, stdout: `NTP=yes\nNTPSynchronized=${synced ? "yes" : "no"}\n` };
     } });
-    expect(await syncClock(t, clockPlan(t))).toMatchObject({ ok: true, method: "timesyncd" });
+    const plan = await clockPlan(t); t.calls.length = 0;
+    expect(await syncClock(t, plan)).toMatchObject({ ok: true, method: "timesyncd" });
     expect(t.calls).toEqual([["systemctl", "restart", "systemd-timesyncd"], ["timedatectl", "show", "-p", "NTP", "-p", "NTPSynchronized"]]);
     const failed = deps({ wsl: true, uid: 0, run: async () => ({ ok: false, stdout: "" }) });
-    expect(await syncClock(failed, clockPlan(failed))).toMatchObject({ ok: false });
+    expect(await syncClock(failed, await clockPlan(failed))).toMatchObject({ ok: false });
   });
 });
 
-const token = "c".repeat(48), origin = "http://127.0.0.1:19280";
+const token = "c".repeat(48), origin = "http://127.0.0.1:19280", HW = { method: "hwclock" };
 const cleanup: Array<() => void> = []; afterEach(() => { for (const fn of cleanup.splice(0)) fn(); });
 function fixture(host: Host = { wsl: true, uid: 0 }, o: { tier?: "admin" | "read"; hubMs?: number } = {}) {
   const root = mkdtempSync(join(tmpdir(), "host-clock-")), configPath = join(root, "fleet.yaml"); writeFileSync(configPath, "instances: {}\n");
   const config: any = { instances: {}, defaults: {} }, sessions = new WebSessionStore(), session = sessions.create({ tier: o.tier ?? "admin", surface: "local", label: "Fixture admin", tokenEpoch: tokenEpoch(token) });
   const store = new SettingsConfirmationStore({ audit: vi.fn() }); cleanup.push(() => { store.close(); rmSync(root, { recursive: true, force: true }); });
   let local = 1_800_000_000_000, hubMs = o.hubMs;
-  const clock = deps({ ...host, now: () => local, steady: () => 0, run: host.run ?? (async (file) => {
+  const clock = deps({ ...host, now: () => local, steady: () => 0, run: host.run ?? (async (file, args) => {
     if (file === "timedatectl") return { ok: true, stdout: "NTP=yes\nNTPSynchronized=no\n" };
     if (file === PS) return { ok: true, stdout: String(1_800_000_000_000 + 30_000) };
+    if (file === "systemctl" && args[0] === "is-active") return { ok: host.active !== false, stdout: "" };
     // The clock jumped: the member link ends to measure the Hub's again (src/hub/clock.ts), so no live offset just now.
     if (file === "hwclock") { local += 61_000; hubMs = undefined; }
     return { ok: true, stdout: "" };
@@ -130,14 +141,23 @@ function fixture(host: Host = { wsl: true, uid: 0 }, o: { tier?: "admin" | "read
   return { request, confirm, clock, events, sessions, session };
 }
 
+/** A server-created Settings replay of the sync (as a confirmed change is applied), straight to the route. */
+function replay(h: ReturnType<typeof fixture>, body: unknown, localAdmin: () => boolean = () => true) {
+  const cap = new SettingsExecution({ current: () => true, snapshot: () => null }); cleanup.push(() => cap.close());
+  const req = createSettingsReplay({ method: "POST", url: HOST_CLOCK_SYNC_PATH, body: Buffer.from(JSON.stringify(body)), binding: "owned", localAdmin }, cap);
+  return new Promise<{ status: number; body: any }>(resolve => { let status = 0;
+    handleSettingsRequest(req, { writeHead(n: number) { status = n; }, end(raw: string) { resolve({ status, body: JSON.parse(raw) }); } } as never, new URL(HOST_CLOCK_SYNC_PATH, origin),
+      { logger: { info: vi.fn(), warn: vi.fn() }, hostClockDeps: () => h.clock, eventLog: { insert: vi.fn() } } as never); });
+}
+
 describe("the clock routes", () => {
   it("GET: auto sync, the Hub's and Windows' offsets, and whether Sync time now may run here", async () => {
     const h = fixture({ wsl: true, uid: 0 }, { hubMs: -2_400 });
-    expect((await h.request("GET", "/api/settings/host-clock?windows=1")).body).toEqual({ platform: "wsl", autoSync: { on: true, synchronized: false }, canSet: true,
+    expect((await h.request("GET", "/api/settings/host-clock?windows=1")).body).toEqual({ platform: "wsl", autoSync: { on: true, synchronized: false }, method: "hwclock", canSet: true,
       command: "sudo hwclock -s", syncing: false, hubMs: -2_400, windowsMs: 30_000 });
     // Windows is read only when the row asks (?windows=1); no Hub link: no Hub offset.
     const plain = fixture({ wsl: true });
-    expect((await plain.request("GET", "/api/settings/host-clock")).body).toEqual({ platform: "wsl", autoSync: { on: true, synchronized: false }, canSet: false,
+    expect((await plain.request("GET", "/api/settings/host-clock")).body).toEqual({ platform: "wsl", autoSync: { on: true, synchronized: false }, method: "hwclock", canSet: false,
       command: "sudo hwclock -s", syncing: false });
     expect(plain.clock.calls.some(c => c[0] === PS)).toBe(false);
   });
@@ -148,7 +168,7 @@ describe("the clock routes", () => {
   });
   it("Sync time now: held for confirmation, then runs hwclock -s once and answers the offsets before and after, logged", async () => {
     const h = fixture({ wsl: true, uid: 0 }, { hubMs: 61_400 });
-    const pending = await h.request("POST", HOST_CLOCK_SYNC_PATH, {});
+    const pending = await h.request("POST", HOST_CLOCK_SYNC_PATH, HW);
     expect(pending.status).toBe(202); expect(h.clock.calls.some(c => c[0] === "hwclock")).toBe(false);
     const decided = await h.confirm(pending.body.pending_change.id);
     expect(decided.state).toBe("applied");
@@ -158,19 +178,42 @@ describe("the clock routes", () => {
   });
   it("Sync time now: refused unless confirmed, by an administrator, on this computer's own dashboard", async () => {
     const h = fixture();
-    expect((await h.request("POST", HOST_CLOCK_SYNC_PATH, {}, { direct: true })).body).toEqual({ error: "admin_confirmation_required" });
-    expect((await h.request("POST", HOST_CLOCK_SYNC_PATH, {}, { gateway: true })).status).toBe(403);
+    expect((await h.request("POST", HOST_CLOCK_SYNC_PATH, HW, { direct: true })).body).toEqual({ error: "admin_confirmation_required" });
+    expect((await h.request("POST", HOST_CLOCK_SYNC_PATH, HW, { gateway: true })).status).toBe(403);
     // A body naming a command is not the sync's: the confirmation refuses it before anything is held.
     expect((await h.request("POST", HOST_CLOCK_SYNC_PATH, { command: "date -s 2001-01-01" })).status).toBe(400);
+    expect((await h.request("POST", HOST_CLOCK_SYNC_PATH, { method: "date -s 2001-01-01" })).status).toBe(400);
+    expect((await h.request("POST", HOST_CLOCK_SYNC_PATH, { ...HW, command: "date" })).status).toBe(400);
     // A read session is refused at the confirmation gate itself: nothing is held for another admin to confirm.
     const read = fixture(undefined, { tier: "read" });
-    expect(await read.request("POST", HOST_CLOCK_SYNC_PATH, {})).toMatchObject({ status: 403, body: { error: "admin_required" } });
+    expect(await read.request("POST", HOST_CLOCK_SYNC_PATH, HW)).toMatchObject({ status: 403, body: { error: "admin_required" } });
     for (const f of [h, read]) { expect(f.clock.calls.some(c => c[0] === "hwclock")).toBe(false); expect(f.events).toEqual([]); }
+  });
+  it("#4991 r1: only the confirmed command runs — a plan that changed since (timesyncd no longer the time service) is refused", async () => {
+    const h = fixture({ uid: 0, timesyncd: true, active: false });
+    expect(await replay(h, { method: "timesyncd" })).toEqual({ status: 409, body: { ok: false, error: "changed", command: "sudo hwclock -s" } });
+    expect(h.clock.calls.some(c => c[0] === "hwclock" || c[1] === "restart")).toBe(false);
+  });
+  it("one sync at a time: a second while the first runs is answered busy, and runs nothing", async () => {
+    let release!: () => void; const held = new Promise<void>(r => { release = r; });
+    const h = fixture({ wsl: true, uid: 0, run: async file => { if (file === "hwclock") await held; return { ok: true, stdout: file === "timedatectl" ? "NTP=yes\nNTPSynchronized=yes\n" : "" }; } });
+    const first = replay(h, HW);
+    await vi.waitFor(() => expect(h.clock.calls.some(c => c[0] === "hwclock")).toBe(true));
+    expect(await replay(h, HW)).toEqual({ status: 409, body: { ok: false, error: "busy" } });
+    release(); expect((await first).status).toBe(200);
+    expect(h.clock.calls.filter(c => c[0] === "hwclock")).toHaveLength(1);
+    expect((await replay(h, HW)).status).toBe(200);
+  });
+  it("an administrator who is no longer one by the time the body is read runs nothing", async () => {
+    const h = fixture({ wsl: true, uid: 0 });
+    let asked = 0;
+    expect(await replay(h, HW, () => asked++ === 0)).toEqual({ status: 403, body: { error: "admin_confirmation_required" } });
+    expect(asked).toBeGreaterThan(1); expect(h.clock.calls.some(c => c[0] === "hwclock")).toBe(false);
   });
   it("a replay for someone no longer a local administrator runs nothing", async () => {
     const cap = new SettingsExecution({ current: () => true, snapshot: () => null }); cleanup.push(() => cap.close());
     const h = fixture({ wsl: true, uid: 0 });
-    const req = createSettingsReplay({ method: "POST", url: HOST_CLOCK_SYNC_PATH, body: Buffer.from("{}"), binding: "owned", localAdmin: () => false }, cap);
+    const req = createSettingsReplay({ method: "POST", url: HOST_CLOCK_SYNC_PATH, body: Buffer.from(JSON.stringify(HW)), binding: "owned", localAdmin: () => false }, cap);
     const answer = await new Promise<{ status: number; body: any }>(resolve => { let status = 0;
       handleSettingsRequest(req, { writeHead(n: number) { status = n; }, end(raw: string) { resolve({ status, body: JSON.parse(raw) }); } } as never, new URL(HOST_CLOCK_SYNC_PATH, origin),
         { logger: { info: vi.fn(), warn: vi.fn() }, hostClockDeps: () => h.clock, eventLog: { insert: vi.fn() } } as never); });
@@ -180,7 +223,7 @@ describe("the clock routes", () => {
   it("Sync time now where this process may not set the clock: nothing runs, the command to run is answered", async () => {
     const cap = new SettingsExecution({ current: () => true, snapshot: () => null }); cleanup.push(() => cap.close());
     const h = fixture({ wsl: true });
-    const req = createSettingsReplay({ method: "POST", url: HOST_CLOCK_SYNC_PATH, body: Buffer.from("{}"), binding: "owned", localAdmin: () => true }, cap);
+    const req = createSettingsReplay({ method: "POST", url: HOST_CLOCK_SYNC_PATH, body: Buffer.from(JSON.stringify(HW)), binding: "owned", localAdmin: () => true }, cap);
     const answer = await new Promise<{ status: number; body: any }>(resolve => { let status = 0;
       handleSettingsRequest(req, { writeHead(n: number) { status = n; }, end(raw: string) { resolve({ status, body: JSON.parse(raw) }); } } as never, new URL(HOST_CLOCK_SYNC_PATH, origin),
         { logger: { info: vi.fn(), warn: vi.fn() }, hostClockDeps: () => h.clock, eventLog: { insert: vi.fn() } } as never); });
@@ -189,17 +232,21 @@ describe("the clock routes", () => {
   });
   it("a failed command is answered and logged as failed", async () => {
     const h = fixture({ wsl: true, uid: 0, run: async file => file === "hwclock" ? { ok: false, stdout: "" } : { ok: true, stdout: file === "timedatectl" ? "NTP=no\nNTPSynchronized=no\n" : "" } });
-    const decided = await h.confirm((await h.request("POST", HOST_CLOCK_SYNC_PATH, {})).body.pending_change.id);
+    const decided = await h.confirm((await h.request("POST", HOST_CLOCK_SYNC_PATH, HW)).body.pending_change.id);
     expect(decided.state).not.toBe("applied");
     expect(h.events).toEqual([["fleet", "host_clock_synced", { method: "hwclock", ok: false, stepMs: 0 }]]);
   });
-  it("is a held Settings change whose summary names this computer's command", () => {
+  it("is a held Settings change whose summary names the confirmed command", () => {
     expect(isSettingsMutation("POST", HOST_CLOCK_SYNC_PATH)).toBe(true);
-    const effect = prepareSettingsEffect("POST", HOST_CLOCK_SYNC_PATH, {}, { config: { instances: {} } as never, classic: {} });
-    const command = clockPlan(realClockDeps()).command.replace(/^sudo /, "");
-    expect(effect.diff?.summary).toEqual([`Set this computer's clock now: ${command}`]);
-    expect(effect.diff?.summary_i18n).toEqual([{ v: 1, fallback: `Set this computer's clock now: ${command}`, parts: [{ key: "host_clock.sync", args: [command] }] }]);
-    expect(() => prepareSettingsEffect("POST", HOST_CLOCK_SYNC_PATH, { method: "timesyncd" }, { config: { instances: {} } as never, classic: {} })).toThrow();
+    for (const [method, command] of [["hwclock", "hwclock -s"], ["timesyncd", "systemctl restart systemd-timesyncd"]]) {
+      const effect = prepareSettingsEffect("POST", HOST_CLOCK_SYNC_PATH, { method }, { config: { instances: {} } as never, classic: {} });
+      expect(effect.diff?.summary).toEqual([`Set this computer's clock now: ${command}`]);
+      expect(effect.diff?.summary_i18n).toEqual([{ v: 1, fallback: `Set this computer's clock now: ${command}`, parts: [{ key: "host_clock.sync", args: [command] }] }]);
+    }
+    const fingerprint = (method: string) => prepareSettingsEffect("POST", HOST_CLOCK_SYNC_PATH, { method }, { config: { instances: {} } as never, classic: {} }).diff?.fingerprint;
+    expect(fingerprint("hwclock")).not.toBe(fingerprint("timesyncd"));
+    for (const body of [{}, { method: "date" }, { method: "hwclock", extra: 1 }])
+      expect(() => prepareSettingsEffect("POST", HOST_CLOCK_SYNC_PATH, body, { config: { instances: {} } as never, classic: {} }), JSON.stringify(body)).toThrow();
   });
 });
 

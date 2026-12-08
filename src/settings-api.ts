@@ -167,10 +167,10 @@ function handleHostClock(req: IncomingMessage, res: ServerResponse, url: URL, ct
   if (url.pathname === "/api/settings/host-clock") {
     if (method !== "GET") { json(res, 405, { error: "method_not_allowed" }); return; }
     if (!guestSettingsCaller(req, url, ctx)) { json(res, 403, { error: "admin_required" }); return; }
-    const plan = clockPlan(deps);
     void (async () => {
+      const plan = await clockPlan(deps);
       const [autoSync, offset] = await Promise.all([readAutoSync(deps), offsets(plan.platform === "wsl" && url.searchParams.get("windows") === "1")]);
-      json(res, 200, { platform: plan.platform, autoSync, canSet: plan.canSet, command: plan.command, syncing: hostClockSyncing, ...offset });
+      json(res, 200, { platform: plan.platform, autoSync, method: plan.method, canSet: plan.canSet, command: plan.command, syncing: hostClockSyncing, ...offset });
     })().catch(() => json(res, 503, { error: "unavailable" }));
     return;
   }
@@ -178,14 +178,17 @@ function handleHostClock(req: IncomingMessage, res: ServerResponse, url: URL, ct
   const execution = settingsRequestExecution(req);
   let allowed = false; try { allowed = !!execution && isSettingsReplay(req) && settingsRequestLocalAdmin(req); } catch { /* stale */ }
   if (!allowed || !execution) { json(res, 403, { error: "admin_confirmation_required" }); return; }
-  readBody(req, 1024).then(async () => {
+  readBody(req, 1024).then(async bytes => {
     execution.assert();
     if (!settingsRequestLocalAdminCurrent(req)) { json(res, 403, { error: "admin_confirmation_required" }); return; }
-    const plan = clockPlan(deps);
-    if (!plan.canSet) { json(res, 409, { ok: false, error: "not_permitted", command: plan.command }); return; }
+    const confirmed = (JSON.parse(bytes.toString("utf8") || "{}") as { method?: unknown }).method;
     if (hostClockSyncing) { json(res, 409, { ok: false, error: "busy" }); return; }
     hostClockSyncing = true;
     try {
+      const plan = await clockPlan(deps);
+      // #4991 r1: only the command that was confirmed; a plan that changed since (another time service now) is refused.
+      if (plan.method !== confirmed) { json(res, 409, { ok: false, error: "changed", command: plan.command }); return; }
+      if (!plan.canSet) { json(res, 409, { ok: false, error: "not_permitted", command: plan.command }); return; }
       const wsl = plan.platform === "wsl", before = await offsets(wsl);
       const result = await syncClock(deps, plan);
       // The Hub's offset after: the one before less the step (the link measures it again once this computer's clock has

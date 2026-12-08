@@ -37,7 +37,7 @@ import { settingsFingerprint } from "./settings-transaction.js";
 import { parseHubBrowserCertificateApply, type HubBrowserCertificateProposal } from "./hub-browser-certificate-policy.js";
 import { parseHubRetention } from "./hub-retention-policy.js";
 import { parseHubMembership } from "./hub-membership-settings.js";
-import { clockPlan, hostClockSupported, realClockDeps } from "./host-clock.js";
+import { CLOCK_COMMANDS, hostClockSupported, isClockMethod } from "./host-clock.js";
 import { settingsSummary, summaryLine, summaryMessage, translatedSummary, type SettingsSummaryLine, type SettingsSummaryPresentation } from "./settings-summary.js";
 import { isConnectorMutation } from "./connector-settings.js";
 import { hostUpdateAckError, hostUpdatePlan } from "./web-host-install.js";
@@ -188,15 +188,15 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     const summary=[`Host alerts: Needs you ${next.needsYou?'on':'off'}; General ${next.general?'on':'off'}`,...Object.entries(next.rules).map(([key,r])=>`${key}: ${r.kind}; warning ${r.warning}; urgent ${r.urgent}; clear ${r.clear}; holds ${r.warningMs}/${r.urgentMs}/${r.clearMs} ms; samples ${r.warningSamples}/${r.urgentSamples}${r.kind==='memory'?`; critical only ${r.criticalOnly===true?'on':'off'}`:''}`)];
     return {diff:{...diff,fingerprint,summary,affectedConnections:[]}};
   }
-  // M-4267: Sync time now runs one fixed command (src/host-clock.ts), never one from the request: its body is empty.
+  // M-4267: Sync time now runs one of two fixed commands (src/host-clock.ts). The body names only which one the page was
+  // shown ({ method }); the route runs it only if this computer's plan is still that one (#4991 r1).
   if (path === HOST_CLOCK_SYNC_PATH) {
     const input = record(body);
-    if (method !== "POST" || Object.keys(input).length !== 0) throw new SettingsConfirmationError(400, "host_clock_args");
+    if (method !== "POST" || Object.keys(input).length !== 1 || !isClockMethod(input.method)) throw new SettingsConfirmationError(400, "host_clock_args");
     if (!hostClockSupported(process.platform)) throw new SettingsConfirmationError(404, "host_clock_unavailable");
-    const plan = clockPlan(realClockDeps());
     const diff = settingsChangeDiff({}, {}, { operation, force: true })!;
-    return { diff: { ...diff, section: "access", fingerprint: settingsFingerprint([operation, plan.command]),
-      ...settingsSummary([translatedSummary("host_clock.sync", plan.command.replace(/^sudo /, ""))]), affectedConnections: [], authority: HUB_AUTHORITY } };
+    return { diff: { ...diff, section: "access", fingerprint: settingsFingerprint([operation, input.method]),
+      ...settingsSummary([translatedSummary("host_clock.sync", CLOCK_COMMANDS[input.method])]), affectedConnections: [], authority: HUB_AUTHORITY } };
   }
   if (path === "/ui/host-install") {
     const input = record(body);
