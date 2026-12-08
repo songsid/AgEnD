@@ -60,6 +60,10 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
   const [view, setView] = useState(undefined), [error, setError] = useState(null), [busy, setBusy] = useState(false), [pending, setPending] = useState(null), [identityChanged, setIdentityChanged] = useState(false);
   const [bound, setBound] = useState(false), [timedOut, setTimedOut] = useState(false), [notice, setNotice] = useState(null);
   const waitDeadline = useRef(Date.now() + LOCAL_WAIT_MS), reading = useRef(null);
+  // #4977 r4: an attempt whose late Recover was refused as expired, as this page last showed it, and the refusal's words.
+  // Every later read keeps it expired (a slower poll answering held, or a discovery that no longer lists it) until another
+  // attempt is current or a new Start begins.
+  const expiredAttempt = useRef(null);
   const [form, setForm] = useState(() => {
     let address = ""; try { const candidate = new URLSearchParams(location.hash.slice(1)).get("join"); if (candidate && candidate.length <= 8192) address = candidate; } catch {}
     return { address, label: "" };
@@ -120,7 +124,10 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       try { const result = await api(root + (operationId ? `?operationId=${encodeURIComponent(operationId)}` : ""));
         if (!live.current || gen !== token.current) return;
         if (!result.ok) { setError(refusalMessage(result.body?.error) || joinError(result.body?.error)); return; }
-        setView(result.body.operation ?? null); setBound(result.body.bound === true); setError(null);
+        let operation = result.body.operation ?? null; const gone = expiredAttempt.current;
+        if (gone && (!operation || operation.operationId === gone.view.operationId)) operation = operation ? { ...operation, reason: "expired" } : gone.view;
+        else expiredAttempt.current = null;
+        setView(operation); setBound(result.body.bound === true); setError(expiredAttempt.current ? expiredAttempt.current.message : null);
       } catch { if (live.current && gen === token.current) setError(hj("unknown")); }
     })();
     reading.current = request;
@@ -183,6 +190,7 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
   const start = async (e, trust) => {
     e.preventDefault(); if (busy || (!trust && !ready) || trust && (trust !== trustCandidate || probing)) return;
     const gen = ++token.current; setBusy(true); setError(null); setNotice(null); setPending(null); setIdentityChanged(false); setCode(""); setCodeError(null);
+    expiredAttempt.current = null;
     if (trust) setTrustedStart(kind.address);
     const handoffId = crypto.randomUUID(); submittedHandoff.current = handoffId;
     // Open the Fleet-owned waiting page during the user gesture, with no opener or cross-origin messaging.
@@ -221,7 +229,17 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       if (!live.current || gen !== token.current) return;
       // #4977 r3: the refusal stays after the refresh (read() clears errors on success): a late Recover keeps its expiry words.
       if (result.ok) setView(result.body.operation);
-      else { const message = refusalMessage(refusalCode(result)) || joinError(refusalCode(result)); await read(); if (live.current && gen === token.current) setError(message); }
+      else {
+        const code = refusalCode(result), message = refusalMessage(code) || joinError(code);
+        if (step === "resume" && code === "expired") {
+          // Recover is retired at once (an older poll still in flight cannot bring it back): ended, unless a lost reply
+          // leaves the outcome open (then held, its expired words naming what to check).
+          const gone = { ...view, reason: "expired", state: view.outcomeKnown === false ? view.state : "ended" };
+          expiredAttempt.current = { view: gone, message };
+          setView(v => v?.operationId === gone.operationId ? { ...v, reason: "expired", state: gone.state } : v);
+        }
+        setError(message); await read(); if (live.current && gen === token.current) setError(message);
+      }
     } catch { if (live.current && gen === token.current) setError(hj("unknown")); }
     finally { if (live.current && gen === token.current) setBusy(false); }
   };

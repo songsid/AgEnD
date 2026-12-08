@@ -80,6 +80,31 @@ describe("S-362: a member port this computer cannot reach", () => {
     expect(buttons(p)).not.toContain("Recover this connection");
     expect(gets.filter(x => x.includes("operationId="))).toEqual([]);
   });
+  // #4977 r4: the joinWait tab polls. (1) Later discoveries that no longer list the attempt keep its expiry; (2) a poll already
+  // in flight when the refusal arrives, answering the old held row, does not bring Recover back.
+  it.each(["empty discoveries after", "a poll in flight answering held"])("the waiting tab keeps the expiry and no Recover: %s", async order => {
+    let ended = false, release: ((v: unknown) => void) | null = null; const EXPIRED = "This connection request expired.";
+    const row = { ...held, handoffId: null, foreign: true, reason: "member-unreachable-recover" };
+    const answer = (operation: unknown) => ({ ok: true, status: 200, json: async () => ({ ok: true, operation }) });
+    vi.stubGlobal("fetch", vi.fn(async (path: string, init: any = {}) => {
+      if (init.method === "POST") return path.endsWith("/resume") ? (ended = true, { ok: false, status: 409, json: async () => ({ ok: false, error: "expired" }) }) : answer(null);
+      if (path.startsWith("/api/settings/pending")) return { ok: true, status: 200, json: async () => [] };
+      if (order === "a poll in flight answering held" && !ended && release === null && hold) return new Promise(resolve => { release = resolve; });
+      return answer(ended ? null : row);
+    }));
+    let hold = false;
+    const p = page({ url: `http://127.0.0.1:19290/settings/hub?joinWait=${"1".repeat(8)}-2222-4333-8444-555555555555&joinConsent=1#target=https%3A%2F%2Fhub.example.test`, storage: { agend_lang: "en" } });
+    mounted.push(p); i18n.setLang("en");
+    await p.mount(h(fleet.CompanyJoinSettings, {})); await settle(12);
+    expect(buttons(p)).toContain("Recover this connection");
+    if (order === "a poll in flight answering held") { hold = true; await new Promise(r => setTimeout(r, 1700)); await settle(4); expect(release).not.toBeNull(); }
+    fire([...p.root.querySelectorAll("button")].find((b: any) => b.textContent === "Recover this connection") as any, "click"); await settle(16);
+    if (release) { (release as (v: unknown) => void)(answer(row)); await settle(16); }
+    expect(p.root.textContent).toContain(EXPIRED); expect(buttons(p)).not.toContain("Recover this connection");
+    await new Promise(r => setTimeout(r, 3300)); await settle(16);   // two more polls, each discovering nothing
+    expect(p.root.textContent).toContain(EXPIRED); expect(buttons(p)).not.toContain("Recover this connection");
+    expect(p.root.textContent).not.toContain("does not have permission");
+  }, 15_000);
   it("any other held reason keeps its words and Recover (unchanged)", async () => {
     const p = await heldCard("en", { ...held, reason: "unavailable" });
     expect(p.root.textContent).not.toContain("hub.example.test:9443"); expect(buttons(p)).toContain("Recover this connection");
