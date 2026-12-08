@@ -2,8 +2,7 @@
 // `agend fleet start` (a scratch-HOME fleet start has killed live tmux windows on this host). It takes fleet.lock exactly
 // as claimFleetSingleton does (fleetStartGate, then acquireFleetLock with the journal's single-use handoff claim), writes
 // fleet.pid, and answers the attempt's control mailbox the way a real fleet's pass would: barrier.arm (held, unless
-// RIG_BUSY, or for its first RIG_BUSY_TIMES asks), trial.prove (healthy, unless RIG_UNHEALTHY), the commit steps (done),
-// and an abandon's hand-back walk.
+// RIG_BUSY), trial.prove (healthy, unless RIG_UNHEALTHY), the commit steps (done), and an abandon's hand-back walk.
 // It records what it did in <home>/rig-events.log and stops cleanly on SIGTERM (fleet.lock and fleet.pid released).
 //   node --import tsx tests/support/update-rig-fleet.ts <home> <label>
 import { appendFileSync, unlinkSync, writeFileSync } from "node:fs";
@@ -38,18 +37,13 @@ const self = { nonce: lock.record.nonce, pid: process.pid };
 say(`up nonce=${self.nonce}`);
 
 const done = { status: "ok" as const, value: "done" };
-/** S-312: RIG_BUSY_TIMES=n answers the first n barrier.arm asks `busy` (the fleet becomes idle later). */
-let busyAnswers = 0;
 const timer = setInterval(() => {
   try {
     serveControl(home, {
       self, senderLive: sender => serviceLockSenderLive(home, sender, liveness),
       handlers: {
         "status": () => ({ status: "ok", value: self }),
-        "barrier.arm": () => {
-          const v = process.env.RIG_BUSY === "1" || busyAnswers++ < Number(process.env.RIG_BUSY_TIMES ?? 0) ? "busy" : "held";
-          say(`barrier ${v}`); return { status: "ok", value: v };
-        },
+        "barrier.arm": () => { const v = process.env.RIG_BUSY === "1" ? "busy" : "held"; say(`barrier ${v}`); return { status: "ok", value: v }; },
         "trial.prove": () => {
           const healthy = process.env.RIG_UNHEALTHY !== "1";
           say(`prove ${healthy ? "healthy" : "unhealthy"}`);

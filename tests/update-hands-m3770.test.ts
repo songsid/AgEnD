@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { barrierHand, commitHands, installHand, proveHand, refreshServiceDefinition, type InstallHandEnv, type RefreshEnv } from "../src/update-hands.js";
 import { serveControl, type ControlResult } from "../src/update-control.js";
-import { ackGeneration, advance, newAttemptId, openAttempt, planGeneration, writeCancel, type AttemptRecord } from "../src/update-journal.js";
+import { ackGeneration, advance, newAttemptId, openAttempt, planGeneration, type AttemptRecord } from "../src/update-journal.js";
 
 const PKG = "/p/lib/node_modules/@songsid/agend";
 const input = { name: "@songsid/agend", version: "2.5.1", packagePath: PKG, prefixToken: "f".repeat(32) };
@@ -86,52 +86,6 @@ describe("M-3770 2.5 wiring part 5: the mailbox hands", () => {
     const silent = serving(home, { nonce: "c".repeat(32), pid: 1 }, {});
     expect(barrierHand(home, OLDG, { ...silent, timeoutMs: 1000 })(attempt)).toMatchObject({ ok: false, reason: expect.stringMatching(/^the running fleet didn't answer request \d+ \(barrier\.arm\) in time$/) });
     expect(barrierHand(home, null, silent)(attempt)).toEqual({ ok: true });
-  });
-
-  it("S-312: busy waits and asks again (a new seq each time, the pause doubling up to its cap) until held, or until the wait runs out", () => {
-    const { home, attempt } = opened();
-    const answers = ["busy", "busy", "busy", "held"], seqs: number[] = [], sleeps: number[] = [], logs: string[] = [];
-    const base = serving(home, OLDG, { "barrier.arm": (req) => { seqs.push((req as { seq: number }).seq); return { status: "ok", value: answers.shift()! }; } });
-    const x = { ...base, sleep: (ms: number) => { if (ms !== base.pollMs) sleeps.push(ms); base.sleep(ms); }, log: (l: string) => logs.push(l) };
-    expect(barrierHand(home, OLDG, { ...x, idleWait: { maxMs: 3_600_000, firstPollMs: 1000, maxPollMs: 3000 } })(attempt)).toEqual({ ok: true });
-    expect(seqs).toEqual([1, 2, 3, 4]);
-    expect(sleeps).toEqual([1000, 2000, 3000]);
-    expect(logs).toEqual(["  … The fleet is busy. Waiting up to 1 hour for it to be idle."]);
-
-    // Always busy: abandoned once the wait is spent, never past it.
-    const late = opened();
-    let asks = 0, slept = 0;
-    const busy = serving(late.home, OLDG, { "barrier.arm": () => { asks += 1; return { status: "ok", value: "busy" }; } });
-    const y = { ...busy, sleep: (ms: number) => { if (ms !== busy.pollMs) slept += ms; busy.sleep(ms); } };
-    expect(barrierHand(late.home, OLDG, { ...y, idleWait: { maxMs: 10 * 60_000 } })(late.attempt)).toEqual({ ok: false, reason: "the fleet isn't idle" });
-    expect(slept).toBeLessThanOrEqual(10 * 60_000);
-    // Pauses of 1, 2, 4, 8, 16 s, then 30 s, until 10 min have passed (each ask itself takes one 250 ms poll here).
-    expect(asks).toBe(25);
-  });
-
-  it("S-312: during the wait, refused or a cancel ends it at once; no wait set is one look", () => {
-    const { home, attempt } = opened();
-    const answers = ["busy", "refused"];
-    let asks = 0;
-    const x = serving(home, OLDG, { "barrier.arm": () => { asks += 1; return { status: "ok", value: answers.shift()! }; } });
-    expect(barrierHand(home, OLDG, { ...x, idleWait: { maxMs: 60_000 } })(attempt)).toEqual({ ok: false, reason: "the fleet can't hold for the update (refused)" });
-    expect(asks).toBe(2);
-
-    const c = opened();
-    let cAsks = 0;
-    const y = serving(c.home, OLDG, { "barrier.arm": () => {
-      cAsks += 1;
-      if (cAsks === 2) writeCancel(c.home, c.attempt.id, { reason: "owner", by: "Han" });
-      return { status: "ok", value: "busy" };
-    } });
-    expect(barrierHand(c.home, OLDG, { ...y, idleWait: { maxMs: 60_000 } })(c.attempt)).toEqual({ ok: false, reason: "the update was cancelled while it waited for the fleet to be idle" });
-    expect(cAsks).toBe(2);
-
-    const one = opened();
-    let oneAsks = 0;
-    const z = serving(one.home, OLDG, { "barrier.arm": () => { oneAsks += 1; return { status: "ok", value: "busy" }; } });
-    expect(barrierHand(one.home, OLDG, { ...z, idleWait: { maxMs: 0 } })(one.attempt)).toEqual({ ok: false, reason: "the fleet isn't idle" });
-    expect(oneAsks).toBe(1);
   });
 
   it("prove and commit go to the trial generation the journal acknowledged; none acknowledged (or another pid) fails without asking", () => {

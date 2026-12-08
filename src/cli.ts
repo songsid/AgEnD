@@ -258,12 +258,24 @@ function openCliSchedulerDb(): SchedulerDb {
   return new SchedulerDb(join(DATA_DIR, "scheduler.db"));
 }
 
-/** S-312: the barrier's wait for an idle fleet — the host's `updates.maxIdleWait` (default 24 h), as Phase 1's idle wait. */
-async function updateIdleWait(): Promise<{ maxMs: number }> {
-  const [{ loadFleetConfig }, { resolveUpdates }] = await Promise.all([import("./config.js"), import("./update-settings.js")]);
-  let raw: import("./update-settings.js").UpdatesSettings | undefined;
-  try { raw = loadFleetConfig(FLEET_CONFIG_PATH).updates; } catch { /* the default */ }
-  return { maxMs: resolveUpdates(raw).maxIdleWait * 3_600_000 };
+/**
+ * S-312: before any lock or attempt, wait (nothing held) for the running fleet to be idle — up to `updates.maxIdleWait`.
+ * Every launch comes here: a typed `agend update`, and the fleet's own (web, card, idle queue, unattended) through
+ * launchInstalledUpdate. No fleet, or no answer: the update goes on as before. "timeout": it was still busy.
+ */
+async function waitForIdleFleetBeforeUpdate(): Promise<"idle" | "timeout" | "asIs"> {
+  const [{ loadFleetConfig }, { resolveUpdates }, { readFleetLockRecord }, w] = await Promise.all([
+    import("./config.js"), import("./update-settings.js"), import("./fleet-lock.js"), import("./update-idle-wait.js")]);
+  const rec = readFleetLockRecord(DATA_DIR);
+  if (rec?.role !== "fleet" || rec.pid === process.pid) return "asIs";
+  let port = 19280, raw: import("./update-settings.js").UpdatesSettings | undefined;
+  try { const fleet = loadFleetConfig(FLEET_CONFIG_PATH); port = fleet.health_port ?? 19280; raw = fleet.updates; } catch { /* the defaults */ }
+  let token = "";
+  try { token = readFileSync(join(DATA_DIR, "web.token"), "utf-8").trim(); } catch { /* no answer without it */ }
+  return w.waitForIdleFleet({
+    ask: () => w.askFleetIdle(port, token), sleep: ms => new Promise(r => setTimeout(r, ms)), now: () => performance.now(),
+    log: line => console.log(line), maxMs: resolveUpdates(raw).maxIdleWait * 3_600_000,
+  });
 }
 
 /**
@@ -309,13 +321,13 @@ async function goBackFromCli(committedId: string): Promise<void> {
   const fleetPid = readFleetLockRecord(DATA_DIR)?.pid ?? null;
   const launch = UPDATE_LAUNCH.receipt !== undefined && fleetPid !== null ? { receipt: UPDATE_LAUNCH.receipt, fleetPid } : undefined;
   const confirmed = Array.isArray(UPDATE_LAUNCH.setAside) ? { confirmedSetAside: UPDATE_LAUNCH.setAside } : {};
+  if (await waitForIdleFleetBeforeUpdate() === "timeout") { console.error("  ✗ Not gone back: the fleet isn't idle. Nothing was changed."); process.exitCode = 1; return; }
   const r = runGoBackUpdate({ home: DATA_DIR, committedId, service: service.owned, cliEntry: canonicalCliEntry(), ...confirmed, ...(launch ? { webReceipt: launch.receipt } : {}) }, {
     host: realHostEnv(), liveness, self, hex8: () => randomBytes(4).toString("hex"), date: () => new Date(),
     lockDeps: { ...liveness, pid: process.pid, newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) },
     installEnv: { run: (command, args, o) => { const x = spawnSync(command, args, { stdio: "inherit", env: o.env, cwd: o.cwd }); return { status: x.status, signal: x.signal }; } },
     proveWritersGone: () => hands.proveWritersGone({ updater: { pid: self.pid, start: self.start }, runner: null, helpers: [] }),
     waitHandedBack: done => hands.waitHandedBack(done),
-    idleWait: await updateIdleWait(),
     log: line => console.log(line),
     guard: realGoBackGuard,
     claimProgress: () => claimGoBackProgress(DATA_DIR, Date.now(), process.pid, launch),
@@ -2031,13 +2043,19 @@ program
         let installPrefix = npmPrefixFound;
         try { installPrefix = realpathSync(npmPrefixFound); } catch { /* the prefix lock says so */ }
         markUpdateInProgress(DATA_DIR, Date.now(), process.pid, { writerBound: true });        // "preparing" until the barrier holds; S-252
+        if (await waitForIdleFleetBeforeUpdate() === "timeout") {
+          const line = `  ✗ Not updated to v${targetVersion}: the fleet isn't idle — nothing was changed.`;
+          console.error(line);
+          setUpdateProgressStage(DATA_DIR, "failed", { error: line.trim() });
+          process.exitCode = 1;
+          return;
+        }
         const r = runTransactionUpdate({ home: DATA_DIR, target: { name: "@songsid/agend", version: targetVersion }, prefix: installPrefix, service: service.owned, cliEntry: canonicalCliEntry() }, {
           host: realHostEnv(), liveness, self, hex8: () => randomBytes(4).toString("hex"), date: () => new Date(),
           lockDeps: { ...liveness, pid: process.pid, newToken: () => randomBytes(16).toString("hex"), now: () => new Date(), log: (message: string) => console.log(message) },
           installEnv: { run: (command, args, o) => { const x = spawnSync(command, args, { stdio: "inherit", env: o.env, cwd: o.cwd }); return { status: x.status, signal: x.signal }; } },
           proveWritersGone: () => hands.proveWritersGone({ updater: { pid: self.pid, start: self.start }, runner: null, helpers: [] }),
           waitHandedBack: done => hands.waitHandedBack(done),
-          idleWait: await updateIdleWait(),
           progress: stage => { setUpdateProgressStage(DATA_DIR, stage, stage === "downloading" || stage === "installed" ? { version: targetVersion } : {}); },
           log: line => console.log(line),
         });

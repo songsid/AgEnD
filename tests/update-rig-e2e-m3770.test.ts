@@ -50,7 +50,7 @@ function installPackage(pkgDir: string, binDir: string, version: string) {
   }
 }
 
-function rig(o: { busy?: boolean; busyTimes?: number; unhealthy?: boolean } = {}) {
+function rig(o: { busy?: boolean; unhealthy?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "rig-"))); dirs.push(root);
   const home = join(root, "home"), prefix = join(root, "prefix"), binDir = join(prefix, "bin");
   const pkgDir = join(prefix, "lib", "node_modules", "@songsid", "agend");
@@ -63,7 +63,7 @@ function rig(o: { busy?: boolean; busyTimes?: number; unhealthy?: boolean } = {}
   const startFleet = (label: string, env: Record<string, string> = {}) => {
     const err = openSync(join(root, `${label}.stderr`), "a");
     const child = spawn(process.execPath, ["--import", "tsx", STAND_IN, home, label], { cwd: REPO, detached: true, stdio: ["ignore", err, err],
-      env: { ...process.env, ...env, ...(label === "trial" && o.unhealthy ? { RIG_UNHEALTHY: "1" } : {}), ...(o.busy ? { RIG_BUSY: "1" } : {}), ...(o.busyTimes ? { RIG_BUSY_TIMES: String(o.busyTimes) } : {}) } });
+      env: { ...process.env, ...env, ...(label === "trial" && o.unhealthy ? { RIG_UNHEALTHY: "1" } : {}), ...(o.busy ? { RIG_BUSY: "1" } : {}) } });
     child.unref(); children.push(child); if (child.pid) everyPid.push(child.pid);
     return child;
   };
@@ -126,19 +126,6 @@ describe("M-3770 2.5 part 7: the scratch end-to-end rig (stand-in fleets, a deta
     expect(r.spawned.map(s => s.label)).toEqual(["trial", "old-again"]);
     until(() => r.events().some(e => e.startsWith("old-again up")));
     expect(readFleetLockRecord(r.home)?.role).toBe("fleet");
-  });
-
-  it("S-312: the old fleet busy at first, idle later — the updater waits (unfenced), asks again, and the update goes through", () => {
-    const r = rig({ busyTimes: 2 });
-    const old = r.startFleet("old");
-    until(() => readFleetLockRecord(r.home)?.pid === old.pid);
-    const out = runTransactionUpdate(r.input, { ...r.env, idleWait: { maxMs: 30_000, firstPollMs: 100 } });
-    expect(out.ran && out.result.ok, JSON.stringify(out)).toBe(true);
-    expect(r.version()).toBe("2.5.1");
-    const barrier = r.events().filter(e => e.startsWith("old barrier"));
-    expect(barrier).toEqual(["old barrier busy", "old barrier busy", "old barrier held"]);
-    expect(readFileSync(join(r.root, "updater.log"), "utf8").match(/The fleet is busy/g)).toHaveLength(1);
-    expect(readCurrent(r.home).state).toBe("none");
   });
 
   it("abandon: the old fleet is busy — nothing installed, the old fleet never stopped, the attempt closed abandoned", () => {
