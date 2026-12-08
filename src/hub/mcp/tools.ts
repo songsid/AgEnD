@@ -431,13 +431,17 @@ export class HubMcpTools {
     const me=personKeyString(await ctx.requirePerson());
     const row=this.core.atomic(db=>{
       if(ctx.isCurrent?.()!==true)throw new HubProtocolError("revoked");
-      if(!db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(room.id,me))throw new HubProtocolError("not-found");
+      // Prism #4980: the post's own visibility for the person now (membership and its history floor), as a room read applies it.
+      const member=db.prepare("SELECT joined_sequence FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(room.id,me) as {joined_sequence:number}|undefined;
+      if(!member||!db.prepare("SELECT 1 FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=?")
+        .get(messageId,room.id,member.joined_sequence,member.joined_sequence))throw new HubProtocolError("not-found");
       return {name:(db.prepare("SELECT display_name FROM hub_exposures WHERE id=?").get(agent) as {display_name:string}|undefined)?.display_name??"",
         delivery:(db.prepare("SELECT state FROM hub_room_deliveries WHERE parent_id=? AND exposure_id=? ORDER BY created_at LIMIT 1").get(messageId,agent) as {state:string}|undefined)?.state??"closed"};
     });
-    const n=row.name,next=row.delivery==="queued"?`The brief is waiting for ${n}. The Hub gives it to ${n} as soon as its Fleet takes it, and the answer appears in the room (hub_room_read with wait).`
-      :row.delivery==="sent"?`${n} has the brief. Its answer appears in the room (hub_room_read with wait), and people there can mention it too.`
-      :row.delivery==="answered"?`${n} answered in the room (hub_room_read).`
+    // Prism #4980: "sent" is the Hub's dispatch (it can still be sent again), and "answered" may be a reaction.
+    const n=row.name,next=row.delivery==="queued"?`The brief is waiting for ${n}. The Hub sends it when ${n}'s Fleet is ready. Any answer appears in the room (hub_room_read with wait).`
+      :row.delivery==="sent"?`The Hub sent the brief to ${n}'s Fleet. Any answer appears in the room (hub_room_read with wait), and people there can mention ${n} too.`
+      :row.delivery==="answered"?`${n} responded to the brief in the room, with an answer or a reaction (hub_room_read).`
       :`The brief's question to ${n} closed without an answer. The brief stays in the room, and people there can mention ${n} again.`;
     return {ok:true,operationId,status:"handed-off",room:{id:room.id,name:room.name},agent:{id:agent,name:n},messageId,
       delivery:["queued","sent","answered"].includes(row.delivery)?row.delivery:"closed",next};

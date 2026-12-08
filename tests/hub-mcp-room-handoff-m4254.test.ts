@@ -69,7 +69,7 @@ it("adds the person's Fleet agent, posts the brief in the room mentioning it, an
   await w.allowOwnAgents();
   const out = await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId });
   expect(out).toMatchObject({ ok: true, operationId, status: "handed-off", room: { id: w.roomId, name: "Project" }, agent: { id: e.id, name: "Example Helper" },
-    delivery: expect.stringMatching(/^(queued|sent)$/), next: expect.stringMatching(/^(The brief is waiting for Example Helper\.|Example Helper has the brief\.)/) });
+    delivery: expect.stringMatching(/^(queued|sent)$/), next: expect.stringMatching(/^(The brief is waiting for Example Helper\.|The Hub sent the brief to Example Helper's Fleet\.)/) });
   const { delivery: _d, next: _n, ...same } = out;
   expect(w.agentMembers()).toEqual([{ subject: e.id }]);
   const read = await a.call("hub_room_read", { room: w.roomId });
@@ -237,10 +237,10 @@ it("a replay says what the delivery's state means: waiting, delivered, answered 
   const state = (v: string) => rig!.db.prepare("UPDATE hub_room_deliveries SET state=? WHERE parent_id=?").run(v, out.messageId);
   link.alive = false;   // the replay never depends on the agent being online
   state("queued"); expect(await a.call("hub_room_handoff", input)).toMatchObject({ delivery: "queued",
-    next: "The brief is waiting for Example Helper. The Hub gives it to Example Helper as soon as its Fleet takes it, and the answer appears in the room (hub_room_read with wait)." });
+    next: "The brief is waiting for Example Helper. The Hub sends it when Example Helper's Fleet is ready. Any answer appears in the room (hub_room_read with wait)." });
   state("sent"); expect(await a.call("hub_room_handoff", input)).toMatchObject({ delivery: "sent",
-    next: "Example Helper has the brief. Its answer appears in the room (hub_room_read with wait), and people there can mention it too." });
-  state("answered"); expect(await a.call("hub_room_handoff", input)).toMatchObject({ delivery: "answered", next: "Example Helper answered in the room (hub_room_read)." });
+    next: "The Hub sent the brief to Example Helper's Fleet. Any answer appears in the room (hub_room_read with wait), and people there can mention Example Helper too." });
+  state("answered"); expect(await a.call("hub_room_handoff", input)).toMatchObject({ delivery: "answered", next: "Example Helper responded to the brief in the room, with an answer or a reaction (hub_room_read)." });
   state("retired"); expect(await a.call("hub_room_handoff", input)).toMatchObject({ delivery: "closed",
     next: "The brief's question to Example Helper closed without an answer. The brief stays in the room, and people there can mention Example Helper again." });
 });
@@ -276,4 +276,13 @@ it("any refusal after the reservation with no receipt gives the operation and bu
   expect(out).toMatchObject({ ok: true, status: "handed-off" });
   expect(rig!.db.prepare("SELECT message_id FROM hub_mcp_calls WHERE operation_id=?").get(operationId)).toEqual({ message_id: out.messageId });
   expect(w.posts()).toHaveLength(1); expect(budget()).toEqual({ n: 1 });
+});
+
+it("a replay after the person left and rejoined (history since joining) no longer shows the earlier handoff (Prism #4980)", async () => {
+  const w = await world(), { e } = await w.agent(), a = await w.app(), input = { room: w.roomId, agent: e.id, brief: BRIEF, operationId: randomUUID() }; await w.allowOwnAgents();
+  expect((await a.call("hub_room_handoff", input)).ok).toBe(true);
+  const me = rig!.db.prepare("SELECT id FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=?").get(w.roomId, personKeyString(w.member)) as { id: string };
+  expect((await rig!.call(w.admin, "DELETE", `/hub/v1/rooms/${w.roomId}/members/${me.id}`)).status).toBe(200);
+  expect((await rig!.call(w.admin, "POST", `/hub/v1/rooms/${w.roomId}/members`, { kind: "person", id: personKeyString(w.member) })).status).toBe(200);
+  expect(await a.call("hub_room_handoff", input)).toMatchObject({ ok: false, code: "not-found" });
 });
