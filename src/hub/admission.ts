@@ -14,6 +14,7 @@ export interface HubAdmissionOptions {
   exposure(id: string): HubExposure | null;
   fenceLocal(messageId: string): void;
   hold(messageId: string, reason: "unavailable" | "denied" | "uncertain"): void;
+  /** Judges the Hub's asker envelope (its expiry, issuedAt): composed as the Hub's time (src/hub/clock.ts HubClock). */
   now?: () => number;
 }
 export class HubMemberAdmissionAdapter implements HubMemberAdmission {

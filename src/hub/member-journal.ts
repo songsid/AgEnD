@@ -37,6 +37,8 @@ const knownPage = z.strictObject({ afterMessageId: uuid.optional(), limit: pageL
 const receiptsPage = z.strictObject({ afterSequence: epoch.default(0), limit: pageLimit });
 export interface HubJournalOptions {
   hubId: string; encryptionKey: Buffer; floor: HubVersionFloor; outbox: HubRestrictedOutbox; now?: () => number;
+  /** Now in the Hub's time (src/hub/clock.ts HubClock): a lease is judged in it. Unset: `now`. */
+  hubNow?: () => number;
 }
 export function migrateHubMemberJournal(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS hub_member_meta(singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL, receipt_sequence INTEGER NOT NULL, revocation_version INTEGER NOT NULL);
@@ -187,7 +189,7 @@ export class HubMemberJournal {
     if (!fence.current() || request.messageId !== row.messageId || fence.revocationVersion < this.meta().revocation_version) throw new HubProtocolError("stale");
     const data = this.decrypt(row);
     if (request.exposureRevision !== data.question.identity.exposureRevision) throw new HubProtocolError("stale");
-    verifyLease(lease, request, { ...fence, now: this.now() }); return data;
+    verifyLease(lease, request, { ...fence, now: this.options.hubNow?.() ?? this.now() }); return data;
   }
   commitAdmission(question: HubQuestion, request: HubAuthorizationRequest, lease: HubAuthorizationLease, fence: { current(): boolean; linkEpoch: number; revocationVersion: number }): HubReceipt {
     return this.change(() => {

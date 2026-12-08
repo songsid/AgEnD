@@ -18,3 +18,25 @@ export function hubTimeOf(headers: IncomingHttpHeaders): { at: number; exact: bo
   const date = Date.parse(String(headers.date ?? ""));
   return Number.isFinite(date) && date > 0 ? { at: date, exact: false } : undefined;
 }
+
+/**
+ * This Fleet's view of a Hub's clock: its own clock plus the offset measured on the last contact with that Hub (the member
+ * link's upgrade). The Hub's leases, asker envelopes and room asker proofs are judged in it, so a Fleet clock up to
+ * HUB_CLOCK_LIMIT_MS off either way still works — the windows themselves stay as strict as before, in the Hub's time. An
+ * offset past the limit is not applied: this computer's own clock decides (and those windows refuse), as before.
+ */
+export class HubClock {
+  private offset = 0;
+  private seen: number | undefined;
+  constructor(private readonly local: () => number = Date.now) {}
+  /** Records an offset (the Hub's time minus this computer's at the answer). */
+  measured(offsetMs: number): void {
+    if (!Number.isFinite(offsetMs)) return;
+    this.seen = Math.round(offsetMs);
+    this.offset = Math.abs(this.seen) <= HUB_CLOCK_LIMIT_MS ? this.seen : 0;
+  }
+  /** The last measured offset (ms), applied or not; undefined before any. */
+  get offsetMs(): number | undefined { return this.seen; }
+  /** Now, in the Hub's time. */
+  now(): number { return this.local() + this.offset; }
+}
