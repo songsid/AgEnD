@@ -292,25 +292,38 @@ const quote = (s: string, platform: NodeJS.Platform) =>
   platform === "win32" ? `"${s.replace(/"/g, "\"\"")}"` : `'${s.replace(/'/g, "'\\''")}'`;
 
 /**
- * Writes danger-guard.js into the instance dir and returns the `hooks` entry for claude-settings.json.
- * Never throws: if the script can't be written, the instance starts without it and the log says why.
+ * Writes danger-guard.js into the instance dir and returns the command that runs it (`'<node>' '<script>'`).
+ * Shared by the Claude and Codex backends. Never throws: if the script can't be written, it returns undefined,
+ * the instance starts without the guard and danger-guard.log says why.
  */
-export function writeClaudeDangerGuard(instanceDir: string, execPath = process.execPath, platform: NodeJS.Platform = process.platform):
-  Record<string, unknown> | undefined {
+export function writeDangerGuardScript(instanceDir: string, execPath = process.execPath, platform: NodeJS.Platform = process.platform):
+  string | undefined {
   const scriptPath = join(instanceDir, "danger-guard.js"), logPath = join(instanceDir, "danger-guard.log");
   try {
-    // Run as `node <script>`, so no exec bit; a temp file and a rename, so Claude never reads a half-written script.
+    // Run as `node <script>`, so no exec bit; a temp file and a rename, so the CLI never reads a half-written script.
     const temp = `${scriptPath}.${process.pid}.tmp`;
     writeFileSync(temp, claudeDangerGuardScript(logPath), { mode: 0o644 });
     renameSync(temp, scriptPath);
   } catch (e) {
-    try {
-      try { if (statSync(logPath).size > LOG_CAP) renameSync(logPath, logPath + ".1"); } catch { /* none yet */ }
-      appendFileSync(logPath, `${new Date().toISOString()} not installed: ${String((e as Error)?.message ?? e).slice(0, 200)}\n`);
-    } catch { /* best effort */ }
+    logDangerGuard(instanceDir, `not installed: ${String((e as Error)?.message ?? e).slice(0, 200)}`);
     return undefined;
   }
-  return {
-    PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: `${quote(execPath, platform)} ${quote(scriptPath, platform)}`, timeout: 10 }] }],
-  };
+  return `${quote(execPath, platform)} ${quote(scriptPath, platform)}`;
+}
+
+/** One line in the instance's danger-guard.log (capped, one `.1` rollover). Never throws. */
+export function logDangerGuard(instanceDir: string, line: string): void {
+  const logPath = join(instanceDir, "danger-guard.log");
+  try {
+    try { if (statSync(logPath).size > LOG_CAP) renameSync(logPath, logPath + ".1"); } catch { /* none yet */ }
+    appendFileSync(logPath, `${new Date().toISOString()} ${line}\n`);
+  } catch { /* best effort */ }
+}
+
+/** Writes danger-guard.js and returns the `hooks` entry for claude-settings.json, or undefined (see writeDangerGuardScript). */
+export function writeClaudeDangerGuard(instanceDir: string, execPath = process.execPath, platform: NodeJS.Platform = process.platform):
+  Record<string, unknown> | undefined {
+  const command = writeDangerGuardScript(instanceDir, execPath, platform);
+  if (!command) return undefined;
+  return { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command, timeout: 10 }] }] };
 }

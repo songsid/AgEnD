@@ -48,6 +48,8 @@ import { quotaLine, quotaLowLine, quotaPausedLine } from "../quota-notice.js";
 import { parse as parseToml } from "smol-toml";
 import { codexPolicyRecourseVisible, codexPolicyRecourseCard } from "./codex-policy-recourse.js";
 import { codexPrecaution } from "./codex-precaution.js";
+import { logDangerGuard, writeDangerGuardScript } from "./claude-danger-guard.js";
+import { withCodexDangerGuard } from "./codex-danger-guard.js";
 import { selectionCard } from "../selection-card.js";
 /**
  * #2910 D4: a Codex selection AgEnD holds for a person (an approval, a trust variant, a model switch, a session picker),
@@ -2216,6 +2218,8 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
     this.enableContextStatusLine();
     this.disableStartupUpdateCheck();
     this.hideRateLimitModelNudge();
+    // Last, so the other edits never land inside the appended hook tables.
+    this.installDangerGuard();
 
     // Write fleet instructions into AGENTS.md (additive via marker block)
     if (config.instructions) {
@@ -2269,6 +2273,31 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
       ? (content.length && !content.endsWith("\n") ? `${content}\n${LINE}` : `${content}${LINE}`)
       : `${content.slice(0, firstSection)}${LINE}${content.slice(firstSection)}`;
     try { atomicWritePrivate(configPath, updated); } catch { /* best effort */ }
+  }
+
+  /**
+   * M-4271: AgEnD's dangerous-command guard as a trusted PreToolUse hook, in this instance's config.toml only
+   * (see codex-danger-guard.ts). Never throws: when it can't be added, the instance starts without it and
+   * danger-guard.log says why.
+   */
+  private installDangerGuard(platform: NodeJS.Platform = process.platform): void {
+    try {
+      // The trust key holds the resolved config path as Codex spells it; on Windows that spelling is not verified yet.
+      if (platform === "win32") { logDangerGuard(this.instanceDir, "not installed: not verified on Windows yet"); return; }
+      const command = writeDangerGuardScript(this.instanceDir);
+      if (!command) return;
+      const configPath = join(this.isolatedCodexHome, "config.toml");
+      let content = "";
+      try { content = readFileSync(configPath, "utf-8"); } catch { /* none yet: the hook is the whole file */ }
+      // Codex names the hook by its config file's path under the resolved CODEX_HOME.
+      let home = this.isolatedCodexHome;
+      try { home = realpathSync(home); } catch { /* use it as given */ }
+      const result = withCodexDangerGuard(content, join(home, "config.toml"), command);
+      if ("skipped" in result) { logDangerGuard(this.instanceDir, `not installed: ${result.skipped}`); return; }
+      atomicWritePrivate(configPath, result.content);
+    } catch (e) {
+      logDangerGuard(this.instanceDir, `not installed: ${String((e as Error)?.message ?? e).slice(0, 200)}`);
+    }
   }
 
   /**
