@@ -169,6 +169,11 @@ export class TestRoom {
     if (!s || s.person !== caller.person || s.handle !== caller.handle) return null;
     return this.current(s) ? s : null;
   }
+  /** The scene of the caller's own current session, or null (its session ended, or it is not theirs). */
+  sceneOf(caller: RoomCaller, sid: unknown): SceneMeta | null {
+    const s = this.mine(caller, sid);
+    return s ? this.metaOf(s) : null;
+  }
   private metaOf(s: Session): SceneMeta | null {
     const m = this.deps.store.meta(s.person, s.scene);
     return m && m.sha256 === s.sha256 ? m : null;
@@ -283,11 +288,16 @@ export class TestRoom {
     }) };
   }
 
-  /** Authorize a dashboard dialogue opening against the current scene session before loading its history. */
-  canOpenDialogue(caller: RoomCaller, sid: unknown, agent: unknown, mode: unknown): boolean {
+  /**
+   * Authorize a dashboard dialogue opening against the current scene session before loading its history. `character`
+   * (absent: none): one the scene's manifest declares, and only with its talkCharacter switch on.
+   */
+  canOpenDialogue(caller: RoomCaller, sid: unknown, agent: unknown, mode: unknown, character?: unknown): boolean {
     const session = this.mine(caller, sid);
-    const features = session && this.metaOf(session)?.features;
+    const meta = session && this.metaOf(session);
+    const features = meta?.features;
     if (!session || typeof agent !== "string" || !session.members.has(agent) || !this.deps.agentAllowed(agent)) return false;
+    if (character !== undefined && !(meta && this.character(meta, character))) return false;
     if (mode === "face") return features?.talkDock === true;
     if (mode === "phone") return features?.talkPhone === true;
     return mode === "plain" && hasEnhancedDialogue(features);
@@ -442,6 +452,16 @@ export class TestRoom {
     if (this.inputs.waitMs(caller.person) > 0) return { ok: false, status: 429, error: "rate_limited" };
     this.inputs.record(caller.person);
     return { ok: true, scene: meta };
+  }
+
+  /**
+   * Who the person is talking to, when one agent plays several characters in the scene: a character its manifest declares,
+   * only with the scene's talkCharacter switch on (off by default; then never one). Its declared label is what the agent is
+   * told and the dashboard shows; the id keeps the conversation's history apart from the agent's other characters.
+   */
+  character(scene: SceneMeta, id: unknown): { id: string; label: string } | null {
+    if (scene.features?.talkCharacter !== true || typeof id !== "string") return null;
+    return scene.manifest.characters?.find(c => c.id === id) ?? null;
   }
 
   /** An interaction the host recorded from a real gesture: its declared label, and the host's own line for the dialogue. */

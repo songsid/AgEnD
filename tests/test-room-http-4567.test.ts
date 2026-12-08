@@ -463,7 +463,7 @@ describe("opt-in scene action extensions over HTTP", () => {
       expect(uploaded).not.toHaveProperty("stateBytes");
       expect(uploaded).not.toHaveProperty("features");
       const settings = `/ui/scenes/${uploaded.id}/settings`;
-      for (const feature of ["actionReceipt", "liveActionState", "actionCancel", "arrayParams", "expandedEnums", "durationParam", "sceneEvents"]) {
+      for (const feature of ["actionReceipt", "liveActionState", "actionCancel", "arrayParams", "expandedEnums", "durationParam", "sceneEvents", "talkCharacter"]) {
         expect(body(await invoke("PUT", settings, { features: { [feature]: true } })).features).toEqual({ [feature]: true });
         expect(body(await invoke("PUT", settings, { features: { [feature]: false } }))).not.toHaveProperty("features");
       }
@@ -580,6 +580,78 @@ describe("scene dialogue admission", () => {
       expect((await invoke(path, { agent:"alpha", mode:"face" })).status).toBe(200);
       f.fm.fleetConfig.instances.alpha.scene_access = false;
       expect((await invoke(path, { agent:"alpha", mode:"face" })).status).toBe(403);
+    } finally { await f.stop(); }
+  }, 30_000);
+});
+
+describe("a conversation with one of an agent's characters (talkCharacter, off by default)", () => {
+  const CAST = { ...MANIFEST, characters: [{ id: "clerk", label: "Shop clerk" }, { id: "guard", label: "Gate guard" }] };
+  it("off: a send or dialogue naming a character is refused and a plain send is as before; on: the agent is told the character and both sides of its turn keep it", async () => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" });
+      const delivered: any[] = [];
+      f.fm.instanceIpcClients.set("alpha", { connected: true, send: (m: any) => { delivered.push(m); return true; } });
+      const invoke = (method: string, path: string, data: unknown) => raw(f.port, method, path, alice.write, JSON.stringify(data));
+      const uploaded = body(await invoke("POST", "/ui/scenes", { name: "Market", html: "<p>Market</p>", manifest: CAST }));
+      expect(uploaded.manifest.characters).toEqual(CAST.characters);
+      const settings = `/ui/scenes/${uploaded.id}/settings`;
+      await invoke("PUT", settings, { features: { talkPhone: true } });
+      const sid = body(await invoke("POST", "/ui/scene-sessions", { scene: uploaded.id, boot: BOOT, members: ["alpha"] })).session;
+      const dialogue = `/ui/scene-sessions/${sid}/dialogue`;
+      const send = (scene: Record<string, unknown>, message = "hello") => invoke("POST", "/ui/send", { instance: "alpha", message, scene: { session: sid, ...scene } });
+      const lastText = () => String(delivered.at(-1)?.content);
+
+      // Off: as before — no character anywhere, and one named is refused before anything is sent or counted.
+      expect((await invoke("POST", dialogue, { agent: "alpha", mode: "phone", character: "clerk" })).status).toBe(403);
+      expect((await invoke("POST", dialogue, { agent: "alpha", mode: "phone" })).status).toBe(200);
+      const refused = await send({ character: "clerk" });
+      expect([refused.status, body(refused).error]).toEqual([400, "character"]);
+      expect(delivered).toHaveLength(0);
+      const plain = await send({});
+      expect(plain.status, plain.body).toBe(200);
+      expect(lastText()).toContain('[App origin: Test Room "Market". ');
+      expect(lastText()).not.toContain("character");
+      expect(f.fm.webChatHistory.list("alpha", 10).at(-1)).not.toHaveProperty("character");
+
+      // On: a declared character only; the agent is told whom the person talks to; the row keeps its id.
+      await invoke("PUT", settings, { features: { talkCharacter: true } });
+      expect((await invoke("POST", dialogue, { agent: "alpha", mode: "phone", character: "clerk" })).status).toBe(200);
+      expect((await invoke("POST", dialogue, { agent: "alpha", mode: "phone", character: "thief" })).status).toBe(403);
+      const unknown = await send({ character: "thief" });
+      expect([unknown.status, body(unknown).error]).toEqual([400, "character"]);
+      const toClerk = await send({ character: "clerk" }, "how much is bread?");
+      expect(toClerk.status, toClerk.body).toBe(200);
+      expect(lastText()).toContain('[App origin: Test Room "Market", talking to "Shop clerk" (a character you play there). ');
+      const row = f.fm.webChatHistory.list("alpha", 10).at(-1);
+      expect(row).toMatchObject({ role: "user", text: "how much is bread?", character: "clerk" });
+      const history = body(await raw(f.port, "GET", "/ui/history?instance=alpha&limit=10", alice.read));
+      expect(history.messages.at(-1)).toMatchObject({ character: "clerk" });
+
+      // The agent's reply in the turn that message started is the clerk's too; a reply in no such turn is nobody's.
+      const turn = { messageId: body(toClerk).messageId, generation: 1, serial: 1 };
+      f.fm.daemons.set("alpha", { scenePersonTurn: () => turn });
+      await f.fm.afterReplyRouted("alpha", { text: "Two coins." });
+      expect(f.fm.webChatHistory.list("alpha", 10).at(-1)).toMatchObject({ role: "agent", text: "Two coins.", character: "clerk" });
+      f.fm.daemons.set("alpha", { scenePersonTurn: () => null });
+      await f.fm.afterReplyRouted("alpha", { text: "Anything else?" });
+      expect(f.fm.webChatHistory.list("alpha", 10).at(-1)).not.toHaveProperty("character");
+      f.fm.daemons.delete("alpha");
+
+      // Switched off again: as before.
+      await invoke("PUT", settings, { features: { talkCharacter: false } });
+      expect((await send({ character: "clerk" })).status).toBe(400);
+    } finally { await f.stop(); }
+  }, 30_000);
+
+  it("a manifest's characters are checked at upload", async () => {
+    const f = await fleet();
+    try {
+      const alice = f.session("admin", { adapterId: "dc", userId: "1" });
+      for (const characters of [[], [{ id: "Bad Id", label: "x" }], [{ id: "a", label: "<b>" }], [{ id: "a", label: "A" }, { id: "a", label: "B" }], [{ id: "a", label: "A", extra: 1 }]]) {
+        const r = await raw(f.port, "POST", "/ui/scenes", alice.write, JSON.stringify({ name: "Room", html: "<p>x</p>", manifest: { ...MANIFEST, characters } }));
+        expect([r.status, body(r).error]).toEqual([400, "scene_manifest"]);
+      }
     } finally { await f.stop(); }
   }, 30_000);
 });

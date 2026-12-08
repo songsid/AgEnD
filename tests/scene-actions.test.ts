@@ -259,3 +259,17 @@ describe("extended manifest declarations", () => {
     ]) expect(parseSceneManifest(raw).ok).toBe(false);
   });
 });
+
+describe("declared characters (one agent playing several characters in a scene)", () => {
+  it("are optional, checked, and round-trip through manifestJson", () => {
+    expect(parseSceneManifest({}).ok && "characters" in manifestOf({})).toBe(false);
+    const raw = { actions: [], state: {}, interactions: [], characters: [{ id: "clerk", label: "Shop clerk" }, { id: "guard-2", label: "Gate guard" }] };
+    const m = manifestOf(raw);
+    expect(m.characters).toEqual(raw.characters);
+    expect(manifestJson(m)).toEqual(raw);
+    for (const characters of [[], {}, [{ id: "clerk" }], [{ id: "Clerk", label: "x" }], [{ id: "a", label: "a\nb" }], [{ id: "a", label: "A" }, { id: "a", label: "B" }],
+      Array.from({ length: SCENE_ACTION_LIMITS.declaredCharacters + 1 }, (_, i) => ({ id: `c${i}`, label: "C" }))]) {
+      expect(parseSceneManifest({ characters }).ok).toBe(false);
+    }
+  });
+});

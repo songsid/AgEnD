@@ -17,7 +17,7 @@ import { safeMode } from "/assets/owner-css.js";
 import "/assets/preview.js";
 import { buildOrgView } from "./fleet-org.js";
 import { createTalk } from "./fleet-office-talk.js";
-import { SceneDockedDialogue } from "./fleet-test-room-dialogue.js";
+import { characterThread, SceneDockedDialogue } from "./fleet-test-room-dialogue.js";
 import { parseDialogueDock, phoneActionAllowed } from "./test-room-dialogue-protocol.js";
 
 import { hasEnhancedDialogue, MAX_SCENE_SAVE_BYTES, MAX_SCENE_STATE_BYTES } from "./test-room-features.js";
@@ -49,6 +49,7 @@ register("testroom", {
     dialoguePhases: "Notify the scene when a conversation opens, sends or closes",
     talkResult: "Return dialogue request results",
     talkPhoneActions: "Send phone card button clicks to the scene",
+    talkCharacter: "Keep conversations apart by the character an agent plays",
     multiPack: "Use the scene's pinned skin pack suite",
     assetCatalog: "Use a private scene asset library",
     sceneLibraryTitle: "Scene asset library",
@@ -119,6 +120,7 @@ register("testroom", {
     dialoguePhases: "回報對話開啟、送出與關閉",
     talkResult: "回報對話開啟結果",
     talkPhoneActions: "將手機卡片按鈕的點擊交給場景",
+    talkCharacter: "依 Agent 扮演的角色分開對話",
     multiPack: "使用場景指定版本的外觀套組",
     assetCatalog: "使用場景專用素材庫",
     sceneLibraryTitle: "場景素材庫",
@@ -215,11 +217,15 @@ const SCENE_MESSAGES = {
 export function parseSceneMessage(d, features = {}, saveEnabled = false, stateLimit = 0) {
   if (!isPlainObject(d) || d.v !== 1 || typeof d.type !== "string" || !Object.hasOwn(SCENE_MESSAGES, d.type)) return null;
   if (d.type === "talk.open" && (features.talkOpenId === true || hasEnhancedDialogue(features)) && Object.hasOwn(d, "id")) {
-    if (Object.keys(d).some(k => !["v", "type", "id", "req", "dock"].includes(k)) ||
-        !str(d.id, NAME_MAX) || (d.req !== undefined && !str(d.req, 64))) return null;
+    // talkCharacter: which of the agent's characters the conversation is with (an id the manifest declares; the view checks).
+    const keys = ["v", "type", "id", "req", "dock", ...(features.talkCharacter === true ? ["character"] : [])];
+    if (Object.keys(d).some(k => !keys.includes(k)) ||
+        !str(d.id, NAME_MAX) || (d.req !== undefined && !str(d.req, 64)) ||
+        (d.character !== undefined && (typeof d.character !== "string" || !ID_RE.test(d.character)))) return null;
     if (hasEnhancedDialogue(features)) {
       const dock = parseDialogueDock(d.dock, features);
-      return { type: "talk.open", agent: d.id, compatibility: true, req: d.req, dock, invalidDock: d.dock !== undefined && !dock };
+      return { type: "talk.open", agent: d.id, compatibility: true, req: d.req, dock, invalidDock: d.dock !== undefined && !dock,
+        ...(d.character !== undefined ? { character: d.character } : {}) };
     }
     // The normal Test Room dialogue owns its layout. Accept an optional face placement hint without using it.
     if (d.dock !== undefined && (!isPlainObject(d.dock) ||
@@ -437,6 +443,10 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
   const isVisible = () => globalThis.document?.visibilityState !== "hidden";
   const onVisibility = () => post({ type: "env", visible: isVisible() });
   const interactionIds = new Set((scene.manifest?.interactions || []).map((x) => x.id));
+  // talkCharacter: the characters the manifest declares (checked at upload), each with the name the dialogue shows.
+  const characters = (Array.isArray(scene.manifest?.characters) ? scene.manifest.characters : [])
+    .filter((c) => isPlainObject(c) && typeof c.id === "string" && ID_RE.test(c.id) && typeof c.label === "string" && c.label.trim())
+    .map((c) => ({ id: c.id, label: c.label.slice(0, 40) }));
   const frame = preview.mountScene(globalThis.document);
   const abort = new AbortController();
   const timers = { startup: 0, gate: 0, pause: 0 };
@@ -674,7 +684,7 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
   }
 
   const dialoguePhase = (dialogue, phase) => {
-    if (features.dialoguePhases === true) post({ type: "dialogue", id: dialogue.agent, phase });
+    if (features.dialoguePhases === true) post({ type: "dialogue", id: dialogue.agent, phase, ...(dialogue.character ? { character: dialogue.character } : {}) });
   };
 
   function closeDialogue(token, force = false) {
@@ -706,9 +716,14 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     };
     if (!session || !member || !roomIds.has(m.agent)) { answer("unknown"); return; }
     if (m.invalidDock) { answer("dock"); return; }
+    // talkCharacter: one of the characters the manifest declares (the server checks it again before any history or send).
+    const byCharacter = features.talkCharacter === true;
+    const character = m.character !== undefined ? characters.find(c => c.id === m.character) : null;
+    if (m.character !== undefined && !character) { answer("character"); return; }
     const mode = m.dock?.mode ?? "plain";
     const previous = activeDialogue;
-    if (previous?.agent === m.agent && (previous.dock?.mode ?? "plain") === mode) { answer("open", true); return; }
+    if (previous?.agent === m.agent && (previous.dock?.mode ?? "plain") === mode &&
+        (previous.character ?? null) === (character?.id ?? null)) { answer("open", true); return; }
     if (previous?.dock || openingDialogue) { answer("busy"); return; }
     // Consecutive taps in a focused iframe may share a browser activation window.
     const activeInFrame = globalThis.document?.activeElement === frame && gate.active?.() === true;
@@ -717,13 +732,14 @@ export function createRun({ scene, members, preview, fetch: f, mount, emit, gate
     const requested = {};
     openingDialogue = requested;
     try {
-      const r = await sessionPost("dialogue", { agent: m.agent, mode });
+      const r = await sessionPost("dialogue", { agent: m.agent, mode, ...(character ? { character: character.id } : {}) });
       const result = r.ok && (await r.json()).ok === true;
       if (stopped || openingDialogue !== requested) return;
       if (!result || !currentMembers.some(candidate => candidate.id === m.agent)) { answer("unknown"); return; }
       if (!isVisible()) { answer("gesture"); return; }
       if (previous && activeDialogue === previous) closeDialogue(previous.token, true);
-      activeDialogue = { agent: m.agent, name: member.name, dock: m.dock, token: ++dialogueSerial };
+      activeDialogue = { agent: m.agent, name: character?.label ?? member.name, dock: m.dock, token: ++dialogueSerial,
+        ...(byCharacter ? { byCharacter: true, character: character?.id ?? null } : {}) };
       if (!m.dock) emit({ type: "talk.open", agent: m.agent });
       emit({ type: "dialogue.view", dialogue: { ...activeDialogue } });
       dialoguePhase(activeDialogue, "open");
@@ -943,7 +959,7 @@ function SceneRow({ sc, on, pick }) {
 const sceneFeatureControls = [
   "startupContext", "startupSave", "memberUpdates", "visibilityUpdates", "talkOpenId", "assetBytes", "actionMessage",
   "actionReceipt", "liveActionState", "actionCancel", "arrayParams", "expandedEnums", "durationParam", "sceneEvents", "multiPack", "assetCatalog",
-  "talkDock", "talkPhone", "talkAnchor", "talkClose", "dialoguePhases", "talkResult", "talkPhoneActions",
+  "talkDock", "talkPhone", "talkAnchor", "talkClose", "dialoguePhases", "talkResult", "talkPhoneActions", "talkCharacter",
 ];
 
 function SceneSettings({ sc, packSets, busy, onActions, onSignals, onPackSet, onFeature, onSaveLimit, onStateLimit, onLibraryNote, onDelete }) {
@@ -1101,9 +1117,12 @@ function Stage({ sc, room, agents, status, acts, now, holder, canRun, onRun, onS
   </section>`;
 }
 
-function Dialogue({ members, focus, setFocus, talk, log, canWrite, draft, setDraft, onSend }) {
-  const msgs = focus ? talk.thread(focus).msgs : [];
-  const rows = focus ? transcriptRows(focus, msgs, log, (g) => tr("gestureLine", g, NAME_OF(members, focus))) : [];
+function Dialogue({ members, focus, setFocus, talk, log, canWrite, draft, setDraft, onSend, dialogue }) {
+  // talkCharacter: the open dialogue's character's conversation only (dialogue: its view when it is with `focus`).
+  const msgs = focus ? characterThread(talk.thread(focus), dialogue).msgs : [];
+  // The name shown for them: the character the dialogue is with (talkCharacter), else the agent's.
+  const who = focus ? (dialogue?.character && dialogue.name ? dialogue.name : NAME_OF(members, focus)) : "";
+  const rows = focus ? transcriptRows(focus, msgs, log, (g) => tr("gestureLine", g, who)) : [];
   const onKey = (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); onSend(); } };
   return html`<section class="card tr-dialogue" aria-label=${tr("dialogue")}>
     <div class="s-group-head"><h3>${tr("dialogue")}</h3></div>
@@ -1112,26 +1131,29 @@ function Dialogue({ members, focus, setFocus, talk, log, canWrite, draft, setDra
       : html`<p class="tr-hint">${tr("startFirst")}</p>`}
     <div class="tr-log" role="log" aria-live="polite">${rows.map((r, i) => (r.kind === "msg"
       ? html`<div key=${`m${i}`} class=${`tr-msg ${r.m.role === "user" ? "me" : "them"}${r.m.failed ? " failed" : ""}`}>
-          <span class="tr-who">${r.m.role === "user" ? tr("you") : NAME_OF(members, focus)}</span> <span class="tr-text">${r.m.text}</span></div>`
+          <span class="tr-who">${r.m.role === "user" ? tr("you") : who}</span> <span class="tr-text">${r.m.text}</span></div>`
       : r.it.kind === "line" ? html`<div key=${`l${i}`} class="tr-host" role="note">${r.it.text}</div>`
       : r.it.kind === "read" ? html`<details key=${`r${i}`} class="tr-read"><summary>${tr("readChip")}</summary><pre>${r.it.text}</pre></details>`
       : null))}</div>
     <form class="tr-compose" onSubmit=${(e) => { e.preventDefault(); onSend(); }}>
-      <textarea rows="1" class="tr-input" value=${draft} disabled=${!focus || !canWrite} aria-label=${focus ? tr("composer", NAME_OF(members, focus)) : tr("pickAgent")}
-        placeholder=${focus ? tr("composer", NAME_OF(members, focus)) : tr("pickAgent")} onInput=${(e) => setDraft(e.target.value)} onKeyDown=${onKey}></textarea>
+      <textarea rows="1" class="tr-input" value=${draft} disabled=${!focus || !canWrite} aria-label=${focus ? tr("composer", who) : tr("pickAgent")}
+        placeholder=${focus ? tr("composer", who) : tr("pickAgent")} onInput=${(e) => setDraft(e.target.value)} onKeyDown=${onKey}></textarea>
       <button type="submit" class="btn btn-primary btn-sm" disabled=${!focus || !canWrite || !draft.trim()}>${tr("send")}</button>
     </form>
   </section>`;
 }
 
+/** The scene part of a send from the Test Room: its session, and (talkCharacter) the character the dialogue is with. */
+export const sceneSendOf = (session, character) => ({ scene: { session, ...(character ? { character } : {}) } });
+
 /** The plain composer keeps its draft when the enhanced dialogue is still waiting for an earlier send. */
-export async function sendPlainSceneDraft({ talk, agent, draft, session, setDraft, begin }) {
+export async function sendPlainSceneDraft({ talk, agent, draft, session, setDraft, begin, character }) {
   const complete = begin();
   if (!complete) return false;
   let ok = false;
   setDraft("");
   try {
-    ok = await talk.send(agent, draft.trim(), { scene: { session } });
+    ok = await talk.send(agent, draft.trim(), sceneSendOf(session, character));
     return ok;
   } catch { return false; }
   finally {
@@ -1250,7 +1272,7 @@ export function TestRoomView({ org, app }) {
     const text = draft.trim(), sid = sessionRef.current;
     if (!text || !focus || !sid || !running || docked?.dock) return;
     if (docked?.agent === focus) {
-      void sendPlainSceneDraft({ talk, agent: focus, draft, session: sid, setDraft,
+      void sendPlainSceneDraft({ talk, agent: focus, draft, session: sid, setDraft, character: docked.character,
         begin: () => runRef.current?.beginDialogueSend(docked.token) });
     } else {
       setDraft("");
@@ -1263,7 +1285,7 @@ export function TestRoomView({ org, app }) {
     const complete = runRef.current?.beginDialogueSend(docked.token);
     if (!complete) return false;
     let ok = false;
-    try { ok = await talk.send(docked.agent, text, { scene: { session: sessionRef.current } }); return ok; }
+    try { ok = await talk.send(docked.agent, text, sceneSendOf(sessionRef.current, docked.character)); return ok; }
     finally { complete(ok); }
   };
   const pickDialogue = (agent) => {
@@ -1369,7 +1391,8 @@ export function TestRoomView({ org, app }) {
             onClose=${() => runRef.current?.closeDialogue(docked.token)}
             onAction=${(action, key, trusted) => runRef.current?.phoneAction(docked.token, action, key, trusted)} />` : null} />` : html`<section class="card tr-stage"><div ref=${holder} class="tr-frame"></div></section>`}
         <${Dialogue} members=${members} focus=${focus} setFocus=${pickDialogue} talk=${talk} log=${log} canWrite=${running && !docked?.dock}
-          draft=${draft} setDraft=${setDraft} onSend=${send} />
+          draft=${draft} setDraft=${setDraft} onSend=${send} dialogue=${docked?.agent === focus ? docked
+            : sc?.features?.talkCharacter === true ? { byCharacter: true, character: null } : null} />
         <${PackSets} packs=${packs} sets=${sets} onCreate=${createSet} onDelete=${deleteSet} onRepin=${repinSet} />
       </div>
     </div>

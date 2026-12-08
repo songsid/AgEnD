@@ -297,7 +297,9 @@ const SendMessageSchema = z.object({
    * from ([App origin: …]), and the turn may act in that scene. `interaction`: an in-game gesture the host page recorded
    * with a real user activation (header X-Agend-Scene-Gesture), sent as the host's own words instead of `message`.
    */
-  scene: z.object({ session: z.string().regex(/^[0-9a-f]{32}$/), interaction: z.string().regex(/^[a-z0-9_-]{1,40}$/).optional() }).strict().optional(),
+  scene: z.object({ session: z.string().regex(/^[0-9a-f]{32}$/), interaction: z.string().regex(/^[a-z0-9_-]{1,40}$/).optional(),
+    /** The character of the agent's the person is talking to (the scene's talkCharacter switch; one its manifest declares). */
+    character: z.string().regex(/^[a-z0-9_-]{1,40}$/).optional() }).strict().optional(),
 }).strict().refine(v => v.message.trim().length > 0 || (v.attachments?.length ?? 0) > 0 || !!v.scene?.interaction, { message: "a message or at least one file", path: ["message"] });
 
 /** An instance name that is safe as one path segment (no separator, no NUL, not a dot name). */
@@ -1617,7 +1619,7 @@ function handleTestRoom(req: IncomingMessage, res: ServerResponse, url: URL, ctx
       return;
     }
     if (what === "dialogue") {
-      const ok = room.canOpenDialogue(now, sid, body.agent, body.mode);
+      const ok = room.canOpenDialogue(now, sid, body.agent, body.mode, body.character);
       json(res, ok ? 200 : 403, { ok });
       return;
     }
@@ -5604,7 +5606,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       // #4567/#4657: from the person's own Test Room scene — their own current scene session, an agent that may be in a
       // Test Room, within their input limit; never a command. An interaction is the host's own words, and only with the
       // host page's gesture header (it sends one only after a real user activation in the visible, focused page).
-      let room: { caller: RoomCaller; sid: string; gesture?: string; origin: string } | null = null;
+      let room: { caller: RoomCaller; sid: string; gesture?: string; origin: string; character?: string } | null = null;
       let sent = given;
       if (fromScene) {
         const caller = testRoomCaller(req, new URL(req.url ?? "/", "http://localhost"), ctx);
@@ -5613,8 +5615,13 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
         if (attachments.length || replyTo) { json(res, 400, { error: "scene_text_only" }); return; }
         if (fromScene.interaction !== undefined && req.headers["x-agend-scene-gesture"] !== "1") { json(res, 403, { error: "gesture" }); return; }
         if (fromScene.interaction === undefined && /^\s*\//.test(given)) { json(res, 400, { error: "scene_no_commands" }); return; }
+        // Checked before the input is counted: a character the scene does not declare, or with its switch off, sends nothing.
+        const meta = fromScene.character === undefined ? null : ctx.testRoom.sceneOf(caller, fromScene.session);
+        const character = meta ? ctx.testRoom.character(meta, fromScene.character) : null;
+        if (fromScene.character !== undefined && !character) { json(res, meta ? 400 : 410, { error: meta ? "character" : "session_ended" }); return; }
         const admitted = ctx.testRoom.admitInput(caller, fromScene.session, instance);
         if (!admitted.ok) { json(res, admitted.status, { error: admitted.error }); return; }
+        const who = character ? { character: character.id } : {};
         if (fromScene.interaction !== undefined) {
           const gesture = ctx.testRoom.interaction(admitted.scene, fromScene.interaction);
           if (!gesture) { json(res, 400, { error: "interaction" }); return; }
@@ -5622,8 +5629,8 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
           // What the agent is told; the dialogue never shows it. In its place the page draws the host's own line, a narration
           // in the person's language ("（你對米娜做了「摸頭」）"), from the session's "line" event (test-room.ts), and a copy from
           // the history after a reload is matched by this exact sentence (AGENT_GESTURE in ui/fleet-test-room.js): keep them in step.
-          room = { caller, sid: fromScene.session, gesture: gesture.label, origin: testRoomOriginLine(admitted.scene.name, gesture.label) };
-        } else room = { caller, sid: fromScene.session, origin: testRoomOriginLine(admitted.scene.name) };
+          room = { caller, sid: fromScene.session, gesture: gesture.label, origin: testRoomOriginLine(admitted.scene.name, gesture.label, character?.label), ...who };
+        } else room = { caller, sid: fromScene.session, origin: testRoomOriginLine(admitted.scene.name, undefined, character?.label), ...who };
       }
       // #4145: this fleet's sign-in access token pasted here is hidden before it goes anywhere (the agent, the chat's
       // history, the topic's copy, the activity log), and taken back at once — a new one goes privately.
@@ -5855,7 +5862,7 @@ function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebAp
       ctx.eventLog?.logActivity("message", person.name, (message || `[${files.length} file(s)]`).slice(0, 200), instance);
       // #1920: the account that wrote it (a guest sees its own); channel-visible once its copy was sent (above).
       ctx.emitSseEvent("message", { instance, sender: person.name, role: "user", retryOwner: person.voterKey, text: message, ts, attachments: files.map(publicAttachment), messageId, ...(person.bound ? { from: person.voterKey } : {}),
-        ...(quoted ? { replyTo: webChatReplyRef(quoted) } : {}), ...(clientId ? { clientId } : {}) });
+        ...(quoted ? { replyTo: webChatReplyRef(quoted) } : {}), ...(clientId ? { clientId } : {}), ...(room?.character ? { character: room.character } : {}) });
       json(res, 200, { sent: true, messageId, ...(room?.gesture ? { gesture: room.gesture } : {}) });
     } catch {
       // A failure after the agent has it is no failed send: the page is told it went (a Retry would only find it).

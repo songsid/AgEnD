@@ -85,6 +85,8 @@ function FaceDialogue({ talk, dialogue, messages, input, onSend, onClose }) {
     return talk.subscribe(agent => {
       const next = agent === dialogue.agent && talk.recent(agent);
       if (!next || next === last) return;
+      // talkCharacter: a reply in another of the agent's characters' conversations is not this one's.
+      if (dialogue.byCharacter && (next.character || "") !== (dialogue.character || "")) return;
       last = next;
       if (!next.text.trim()) return;
       if (read.current) {
@@ -262,6 +264,16 @@ function PhoneDialogue({ dialogue, thread, input, onClose, onSend, onAction, rea
   `;
 }
 
+/**
+ * talkCharacter: the part of an agent's thread that is this dialogue's character's conversation (messages recorded with
+ * that character; with none, those recorded with no character). Without the switch, the whole thread, as before.
+ */
+export function characterThread(thread, dialogue) {
+  if (!dialogue?.byCharacter) return thread;
+  const want = dialogue.character || "";
+  return { ...thread, msgs: thread.msgs.filter(m => (m.character || "") === want) };
+}
+
 export function SceneDockedDialogue({ dialogue, talk, readPicture, canAct, sceneCloses, onSend, onClose, onAction }) {
   const box = useRef(null), input = useRef(null), [, render] = useState(0);
   const { agent, dock } = dialogue;
@@ -274,7 +286,7 @@ export function SceneDockedDialogue({ dialogue, talk, readPicture, canAct, scene
     if (!box.current) return;
     for (const field of ["left", "top", "width", "height"]) box.current.style.setProperty(`--tr-dock-${field}`, `${dock[field] * 100}%`);
   }, [dock.left, dock.top, dock.width, dock.height]);
-  const phone = dock.mode === "phone", thread = talk.thread(agent);
+  const phone = dock.mode === "phone", thread = characterThread(talk.thread(agent), dialogue);
   const onKey = event => {
     if (event.key === "Escape" && !event.target.closest("dialog")) { event.preventDefault(); onClose(); }
   };

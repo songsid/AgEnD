@@ -270,6 +270,18 @@ describe("files across a restart", () => {
     expect(rows.every(r => !("messageId" in r))).toBe(true);
     expect(rows[1]!.anchor).toBe("web-zz-1");
   });
+  it("a Test Room character id is kept across a restart on a person's message and an agent's reply only, and only a valid one", async () => {
+    const h = home();
+    const p1 = await processWith(h, "aa");
+    say(p1.hist, "alpha", "to the clerk", { character: "clerk" });
+    say(p1.hist, "alpha", "the clerk answers", { role: "agent", character: "clerk" });
+    say(p1.hist, "alpha", "status", { role: "status", character: "clerk" });
+    say(p1.hist, "alpha", "bad", { character: "Not An Id" });
+    say(p1.hist, "alpha", "plain");
+    await p1.s.flush();
+    const p2 = await processWith(h, "bb");
+    expect(p2.hist.list("alpha").map(m => m.character ?? null)).toEqual(["clerk", "clerk", null, null, null]);
+  });
   it("an id leaves with its message when it falls out of the window — before and after a restart", async () => {
     const h = home();
     const p1 = await processWith(h, "aa", ["alpha"], { perInstance: 2 });
