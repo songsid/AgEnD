@@ -505,7 +505,10 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       for (const k of ["presenceNote", "presenceReason"]) { if (d[k]) m[k] = d[k]; else delete m[k]; } } }),
     "member.changed": on(() => { void readDetail().then(changed); }),
     "pins.changed": on(() => { void readPins(); }),
-    "room.changed": on((d) => { detailEvent++; if (d.removed) st.removed = true; else if (d.room && st.detail) st.detail = { ...st.detail, room: { ...st.detail.room, ...d.room } }; }),
+    // M-4237: a group room's event carries its list row, not its settings (who may add agents, @all, history): the room is
+    // read again, after the event, so that read is the newest and a change saved here (or by another manager) is drawn.
+    "room.changed": on((d) => { detailEvent++; if (d.removed) st.removed = true; else if (d.room && st.detail) st.detail = { ...st.detail, room: { ...st.detail.room, ...d.room } };
+      if (!d.removed && (st.detail?.room?.kind ?? d.room?.kind) === "group") void readDetail().then(changed); }),
     // M-4023: the stream dropped and is back; what was sent meanwhile is read, not lost.
     reconnected: () => { void catchUp(); },
   }) : () => {};

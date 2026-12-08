@@ -87,7 +87,9 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
   const [name, setName] = useState(room.name ?? ""), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [allMention, setAllMention] = useState(settings.allMention !== false), [history, setHistory] = useState(settings.historyForNew === "all" ? "all" : "since-join");
   const [memberAgents, setMemberAgents] = useState(settings.membersCanAddOwnAgents === true);
-  useEffect(() => setMemberAgents(settings.membersCanAddOwnAgents === true), [detail]);
+  // M-4237: each control follows its saved value when that value changes, not each new copy of the room: a copy that
+  // still carries the old settings (the room's row refreshed by a live event) never undoes a switch just turned on.
+  useEffect(() => setMemberAgents(settings.membersCanAddOwnAgents === true), [settings.membersCanAddOwnAgents]);
   const [aiApps,setAiApps]=useState(settings.aiApps!==false);
   const [aiAppsScope]=useState(()=>client.aiAppsScope?.());
   const [offered, setOffered] = useState(assistant === true), [addPeople, setAddPeople] = useState([]), [addAgents, setAddAgents] = useState([]), [peopleNote, setPeopleNote] = useState("");
@@ -96,13 +98,16 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
   // M-3533 R1 (design §2.1b): Room office, on or off — managers only (this dialog is theirs), when the Hub serves it.
   const officeShown = typeof settings.office?.enabled === "boolean" && client.roomOfficeV1 === true;
   const [office, setOffice] = useState(settings.office?.enabled === true);
-  useEffect(() => { setName(room.name ?? ""); setAllMention(settings.allMention !== false); setHistory(settings.historyForNew === "all" ? "all" : "since-join"); setOffice(settings.office?.enabled === true); }, [detail]);
-  useEffect(()=>setAiApps(settings.aiApps!==false),[detail]);
+  useEffect(() => setName(room.name ?? ""), [room.name]);
+  useEffect(() => setAllMention(settings.allMention !== false), [settings.allMention]);
+  useEffect(() => setHistory(settings.historyForNew === "all" ? "all" : "since-join"), [settings.historyForNew]);
+  useEffect(() => setOffice(settings.office?.enabled === true), [settings.office?.enabled]);
+  useEffect(()=>setAiApps(settings.aiApps!==false),[settings.aiApps]);
   // M-3533 R1b (§2.1b): the office's style — the room styles, each with its seats from its own layout (the drawing's
   // fleet-office-skin.js, loaded with import() as the office tab does); picked here, saved once with Save style.
   const savedStyle = typeof settings.office?.style === "string" ? settings.office.style : "studio";
   const [style, setStyle] = useState(savedStyle), [styles, setStyles] = useState(null);
-  useEffect(() => { setStyle(savedStyle); }, [detail]);
+  useEffect(() => { setStyle(savedStyle); }, [savedStyle]);
   useEffect(() => {
     if (!officeShown) return;
     import("./fleet-office-skin.js").then((m) => { if (live.current) setStyles(m.ROOM_STYLES.map((id) => ({ id, seats: m.styleSeats(id) })).filter((x) => x.seats)); }, () => {});
@@ -123,6 +128,9 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
     else { undo?.(); if (!refused?.(r)) setError(r?.status === 409 && r.code === "last-manager" ? hroom("lastManager") : hs("saveFailed")); }
     return r;
   };
+  /** M-4237: one of the room's own settings; a refusal for my role says so (someone else made me a member meanwhile). */
+  const setRoom = (patch, undo) => act(() => client.updateRoom(roomId, patch), undo,
+    (r) => { if (r?.status !== 403 || r.code !== "denied") return false; setError(hs("managersOnly")); return true; });
   const savePurpose=()=>{
     if(!purposeSupported||purposeCount(purpose)>200||purpose===(room.purpose??""))return;
     void act(()=>client.updateRoom(roomId,{purpose}));
@@ -179,14 +187,14 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
       </form>
       ${purposeSupported?html`<form class="form hub-room-purpose-form" onSubmit=${e=>{e.preventDefault();savePurpose();}}><${RoomPurposeField} id="hubRoomSettingsPurpose" value=${purpose} onValue=${setPurpose} disabled=${busy} /><div class="field-row"><button type="submit" class="btn" disabled=${busy||purposeCount(purpose)>200||purpose===(room.purpose??"")}>${hs("save")}</button></div></form>`:null}
       <label class="check"><input id="hubRoomAllMention" class="s-ui-toggle" type="checkbox" role="switch" checked=${allMention} disabled=${busy}
-        onChange=${(e) => { const v = e.target.checked; setAllMention(v); void act(() => client.updateRoom(roomId, { allMention: v }), () => setAllMention(!v)); }} /><span>${hroom("membersCanAll")}</span></label>
+        onChange=${(e) => { const v = e.target.checked; setAllMention(v); void setRoom({ allMention: v }, () => setAllMention(!v)); }} /><span>${hroom("membersCanAll")}</span></label>
       ${typeof settings.membersCanAddOwnAgents === "boolean" ? html`<div class="field"><label class="check"><input id="hubRoomMemberAgents" class="s-ui-toggle" type="checkbox" role="switch" checked=${memberAgents} disabled=${busy}
-        onChange=${e => { const v = e.target.checked; setMemberAgents(v); void act(() => client.updateRoom(roomId, { membersCanAddOwnAgents: v }), () => setMemberAgents(!v)); }} /><span>${hs("membersOwnAgents")}</span></label><p class="note">${hs("membersOwnAgentsHint")}</p></div>` : null}
+        onChange=${e => { const v = e.target.checked; setMemberAgents(v); void setRoom({ membersCanAddOwnAgents: v }, () => setMemberAgents(!v)); }} /><span>${hs("membersOwnAgents")}</span></label><p class="note">${hs("membersOwnAgentsHint")}</p></div>` : null}
       ${typeof settings.aiApps==="boolean"&&typeof client.setRoomAiApps==="function"?html`<label class="check"><input id="hubRoomAiApps" class="s-ui-toggle" type="checkbox" role="switch" checked=${aiApps} disabled=${busy}
         onChange=${e=>{const value=e.target.checked;setAiApps(value);void act(()=>client.setRoomAiApps(aiAppsScope,roomId,value),()=>setAiApps(!value));}}/><span>${ha("roomSwitch")}</span></label>`:null}
       <fieldset class="field"><legend>${hroom("newMembersSee")}</legend>
         ${[["since-join", hroom("historyAfter")], ["all", hroom("historyAll")]].map(([value, label]) => html`<label class="check" key=${value}><input type="radio" name="hubRoomHistory" value=${value} checked=${history === value} disabled=${busy}
-          onChange=${() => { const old = history; setHistory(value); void act(() => client.updateRoom(roomId, { historyForNew: value }), () => setHistory(old)); }} /><span>${label}</span></label>`)}
+          onChange=${() => { const old = history; setHistory(value); void setRoom({ historyForNew: value }, () => setHistory(old)); }} /><span>${label}</span></label>`)}
       </fieldset>
     </section>
     <section class="form"><h4>${hroom("membersAndAgents")}</h4>
@@ -208,7 +216,7 @@ export function RoomSettings({ client = hubClient(), roomId, detail, onClose, on
     </section>
     ${officeShown ? html`<section class="form hub-room-office-settings"><h4>${hroom("officeSection")}</h4>
       <label class="check"><input id="hubRoomOffice" class="s-ui-toggle" type="checkbox" role="switch" checked=${office} disabled=${busy}
-        onChange=${(e) => { const v = e.target.checked; setOffice(v); void act(() => client.updateRoom(roomId, { office: { enabled: v } }), () => setOffice(!v)); }} /><span>${hroom("officeSetting")}</span></label>
+        onChange=${(e) => { const v = e.target.checked; setOffice(v); void setRoom({ office: { enabled: v } }, () => setOffice(!v)); }} /><span>${hroom("officeSetting")}</span></label>
       ${office && styles ? html`<${OfficeStyles} styles=${styles} value=${style} saved=${savedStyle} busy=${busy} members=${members} onPick=${setStyle}
         onSave=${() => { void act(() => client.updateRoom(roomId, { office: { style } })); }} />` : null}
     </section>` : null}
