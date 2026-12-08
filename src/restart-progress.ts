@@ -158,7 +158,8 @@ export function cleanupWatchVerdict(
   }
   // Age first: a recorded-but-undelivered warning still obeys the watch
   // limit (Prism c) — otherwise a permanently refusing adapter pins the tick.
-  if (now - receipt.startedAt > UPDATE_MARKER_MAX_AGE_MS) return { action: "release" };
+  // S-312 (Fable #4949 F3): an update that waited for an idle fleet is aged from when it went on (activeSince).
+  if (now - ((marker as UpdateMarker).activeSince ?? receipt.startedAt) > UPDATE_MARKER_MAX_AGE_MS) return { action: "release" };
   const progress = (marker as UpdateMarker & { progress: UpdateProgressState }).progress;
   if (progress.cleanup === "done") {
     return progress.warning

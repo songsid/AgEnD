@@ -172,6 +172,7 @@ import {
   beginUpdateProgress as persistUpdateProgress,
   clearUpdateMarker,
   isUpdateInProgress,
+  isUpdateUnderway,
   readUpdateProgress,
   sameUpdateMarker,
   setOwnUpdateProgressStage,
@@ -449,6 +450,7 @@ import { installedChannel, updateNoticeKey } from "./update-check.js";
 import { idleClaimOutcome, idleUpdateMessageId, UpdateOfferCard, updateAnswerLabel, updateOfferReply, type UpdateCardView } from "./update-card.js";
 import { preflightAllows, preflightBlocking, preflightRefusal, preflightWords, type UpdatePreflight } from "./update-readiness.js";
 import { boundLaunch, launchMarkerOf, ownLaunchMarker, UPDATE_CHAT_LAUNCH_ENV, UPDATE_LAUNCH_KEY_ENV, UPDATE_LAUNCH_RECEIPT_ENV, GO_BACK_SET_ASIDE_ENV, updatePreflightRequest } from "./update-selection-preflight.js";
+import { fleetIdleAnswer, updateIdleRequest } from "./update-idle-wait.js";
 import { inUpdatePause, resolveUpdates } from "./update-settings.js";
 import { resolveInstalledAgend, npmForRunningInstall } from "./update-dispatch.js";
 import { HUB_UPDATE_NOTICE_FILE, HUB_UPDATE_REMIND_MS, hubNoticeDue, hubNoticeKey, readHubNoticeState, writeHubNoticeState } from "./hub-update-notice.js";
@@ -10457,7 +10459,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * the package on disk while this daemon is still running and still watching.
    */
   isPlannedRestart(): boolean {
-    return this.shuttingDown || isUpdateInProgress(this.dataDir);
+    // S-312: an update still waiting for an idle fleet stops nothing yet, so it holds back no alert.
+    return this.shuttingDown || isUpdateUnderway(this.dataDir);
   }
 
   private finishStartup(bootUpdateMarker: UpdateMarkerIdentity | null = null): void {
@@ -15998,7 +16001,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // This check is synchronous with the marker write below. A second command
     // cannot slip through between them on Node's event loop and replace the
     // first command's delivery target or launch a competing restart helper.
-    if (this.shuttingDown || isUpdateInProgress(this.dataDir)) {
+    // S-312: an update still waiting for an idle fleet doesn't refuse it — the restart replaces that update's record, and
+    // the waiting updater stops when it sees that.
+    if (this.shuttingDown || isUpdateUnderway(this.dataDir)) {
       this.logger.warn({ adapterId: target.adapterId }, "Full restart refused because another planned restart is active");
       await fail(t("restart.full_busy"));
       return false;
@@ -33507,7 +33512,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const progress = readUpdateProgress(this.dataDir)?.progress;
     // Host CLI updates carry a generic marker with no chat progress target.
     const update = progress ? updateProgressOperation(progress) === "update"
-      && ["installed", "stopping", "starting"].includes(progress.stage) : isUpdateInProgress(this.dataDir);
+      && ["installed", "stopping", "starting"].includes(progress.stage) : isUpdateUnderway(this.dataDir);
     this.recordWorkingRestartIntent(update ? "update" : "manual_restart");
   }
 
@@ -36800,6 +36805,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           this.logger.warn({ err }, "Update pre-flight could not run for agend update");
           if (!res.headersSent) { res.writeHead(503, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: "preflight_unavailable" })); }
         });
+        return;
+      }
+
+      // S-312: `agend update` waits for an idle fleet before it opens an attempt. Read-only: the barrier's idle predicate on
+      // a fresh snapshot, no fence raised, nothing written. The same rule as /update/preflight (the host's header token).
+      if (req.method === "GET" && requestPath === "/update/idle") {
+        const asked = updateIdleRequest(gateVia, !!gatewayRequestContext(req));
+        if (!asked.ok) { res.writeHead(asked.status, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
+        res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+        res.end(JSON.stringify(fleetIdleAnswer(this.updateBarrierSnapshot(), this.updateRequestContextOn())));
         return;
       }
 
