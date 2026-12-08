@@ -451,17 +451,19 @@ export class HubGroupRooms {
       return e && e.owner === m.owner_at_join ? [{ ...m, name: e.display_name }] : [];
     }) as MentionMember[];
   }
-  private agentMentions(db: DB, tx: HubTx, post: PostRow): void {
+  /** Routes a post's @s; returns how many agents it reached. */
+  private agentMentions(db: DB, tx: HubTx, post: PostRow): number {
     const operation = db.prepare("SELECT exposure_id,receipt_id FROM hub_room_agent_operations WHERE post_id=?").get(post.id) as { exposure_id: string; receipt_id: string | null } | undefined;
     const sourceId = operation?.exposure_id ?? post.author_id, onBehalf = !!operation?.receipt_id;
     const source = db.prepare("SELECT * FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=? AND owner_at_join=?").get(post.room_id, sourceId, post.author_subject) as MemberRow | undefined;
-    if (!source) return;
+    if (!source) return 0;
     const members = this.mentionMembers(db, post.room_id);
     const resolved = resolveRoomMentions(this.core.deps.content.get(post.content_ref)?.question ?? "", members, onBehalf ? "" : sourceId), accepted: string[] = [],refusedPersonal:string[]=[];
     if (resolved.all && !onBehalf) this.stop(db, tx, post, "all");
     const targets = resolved.all && onBehalf ? members.filter(m => m.kind === "agent"
       && (readExposure(db,m.subject)?.source_kind!=="personal"||resolved.agents.includes(m.subject))).map(m => m.subject) : resolved.all ? [] : resolved.agents;
     for (const name of resolved.ambiguous) this.stop(db, tx, post, "ambiguous", name);
+    let paceChecked = false;
     for (const target of [...resolved.people, ...targets]) {
       const agent = targets.includes(target);
       if(agent&&readExposure(db,target)?.source_kind==="personal"&&!onBehalf){refusedPersonal.push(readExposure(db,target)!.display_name);continue;}
@@ -469,9 +471,14 @@ export class HubGroupRooms {
       if (recipient && (db.prepare("SELECT joined_sequence FROM hub_room_members WHERE id=?").get(recipient.id) as { joined_sequence: number }).joined_sequence > this.automation.lineage(db, post).audience_sequence) continue;
       if (agent && (db.prepare("SELECT COUNT(*) n FROM hub_room_deliveries WHERE state IN ('queued','sent')").get() as { n: number }).n + accepted.filter(id => targets.includes(id)).length >= 4096) { this.stop(db, tx, post, "capacity"); continue; }
       if (agent && this.automation.depth(db, post) >= 3) { this.stop(db, tx, post, "depth"); continue; }
-      // M-4239: a person's own message, posted by their agent, spent the agent's action (and the person's pace) when it was
-      // posted: who it @-mentions is theirs to choose, each target bounded by the room's 30 a minute only. Each target of an
-      // agent's own post is one of the agent's actions too (the loop guard).
+      // M-4239: a person's own message, posted by their agent, spent the agent's action when it was posted: who it
+      // @-mentions is theirs to choose, each target bounded by the room's 30 a minute only. Each target of an agent's own
+      // post is one of the agent's actions too (the loop guard). Prism on #4954: the first agent it would reach takes the
+      // person's M-4217 turn (shared with their browser and AI-app posts); it is charged only when one is reached.
+      if (agent && onBehalf && !paceChecked) {
+        paceChecked = true; const paced = this.agentPace.admit(post.author_subject);
+        if (paced !== null) { this.stop(db, tx, post, "rate", post.author_name, paced); break; }
+      }
       const retryAt = this.automation.admit(db, post.room_id, sourceId, onBehalf);
       if (retryAt !== null) { this.stop(db, tx, post, "rate", post.author_name, retryAt); break; }
       accepted.push(target);
@@ -480,6 +487,7 @@ export class HubGroupRooms {
     recordPersonalMentionRefusals(this.core,db,tx,post,sourceId,[...new Set(refusedPersonal)]);
     db.prepare("UPDATE hub_room_posts SET mentions=? WHERE id=?").run(JSON.stringify(accepted), post.id);
     this.agents.enqueue(db, tx, { ...post, mentions: JSON.stringify(accepted.filter(id => id !== "all")) }, source.id);
+    return accepted.filter(id => targets.includes(id)).length;
   }
   private agentEffects(id: string): void {
     this.agents.publishQueued(id);
@@ -615,12 +623,7 @@ export class HubGroupRooms {
       const membership = db.prepare("SELECT * FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=?").get(room.id, source.id) as MemberRow;
       if (body.onBehalfOf) { const all = resolveRoomMentions(body.text, [], "").all;
         if (all && !this.room(db, room.id).all_mention && !db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='person' AND subject=? AND role='manager'").get(room.id, source.owner)) return { ok: false, code: "denied" }; }
-      // M-4239 (Prism on #4954): a person's message posted by their agent that reaches an agent takes its turn in that
-      // person's M-4217 pace, shared with what they post from the browser or an AI app; then the agent's own admission.
-      let reaches = false;
-      if (body.onBehalfOf) { const m = resolveRoomMentions(body.text, this.mentionMembers(db, room.id), "");
-        reaches = m.agents.length > 0 || m.all && !!db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='agent' LIMIT 1").get(room.id); }
-      const retryAt = (reaches ? this.agentPace.admit(source.owner) : null) ?? this.automation.admit(db, room.id, source.id);
+      const retryAt = this.automation.admit(db, room.id, source.id);
       if (retryAt !== null) {
         const prior = db.prepare("SELECT * FROM hub_room_posts WHERE room_id=? AND author_kind='agent' AND author_id=? AND stage IS NULL ORDER BY sequence DESC LIMIT 1").get(room.id, source.id) as PostRow | undefined;
         const notice = prior ?? { id: `rate:${source.id}:${room.id}:${retryAt}`, room_id: room.id, author_id: source.id, author_name: source.display_name, author_subject: source.owner } as PostRow;
@@ -636,10 +639,10 @@ export class HubGroupRooms {
         membership.id, body.onBehalfOf?.receiptId ?? null, humanName, body.onBehalfOf ? source.display_name : null);
       if (body.onBehalfOf) this.automation.onBehalf(db, post, source.owner, body.onBehalfOf.receiptId, source.id); else this.automation.proactive(db, post);
       this.core.audit(tx, { requestId: post.id, actor: { kind: "person", person: link.owner }, action: "room.agent-post", result: "completed", roomId: room.id, messageId: post.id, exposureId: source.id, fleetId: link.fleetId, contentRef: post.content_ref });
-      this.agentMentions(db, tx, post); added = true; paced = reaches;
+      paced = this.agentMentions(db, tx, post) > 0 && !!body.onBehalfOf; added = true;
       return { ok: true, roomId: room.id, messageId: post.id, at: post.created_at };
     }, fence);
-    // Counted once committed (Prism #4909), as the browser's post is.
+    // M-4239: the person's turn, counted once committed (Prism #4909) and only when it reached an agent.
     if (added && paced) this.agentPace.record(source.owner);
     if (added && result.ok) {
       const row = this.core.atomic(db => db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(result.messageId) as PostRow);
