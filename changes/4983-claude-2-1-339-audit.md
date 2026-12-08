@@ -1,4 +1,4 @@
 ---
 section: Fixed
 ---
-- **Claude Code 2.1.339:** An agent that waits for your approval of a command or a connector tool is held in Needs you again. Claude Code 2.1.339 changed how those requests end, and AgEnD had read them as an idle agent.
+- **Claude Code 2.1.339: agents waiting for your approval show in Needs you again (#4983).** Claude Code 2.1.339 changed how command and MCP tool approval requests end, so AgEnD read those agents as idle. It now reads both versions.
