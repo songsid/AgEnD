@@ -284,3 +284,18 @@ it("a reissue held in admission while the old link's send settles returns that f
   expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_mcp_upload_links").get()).toEqual({ n: 0 });
   expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_attachments WHERE direction='question'").get()).toEqual({ n: 1 });
 });
+
+it("a link for an operation that already has its file takes no bytes and makes no second file (Prism #4978)", async () => {
+  const w = await world(), a = await w.app(), begin = { room: w.roomId, name: "n.txt", size: 10, operationId: randomUUID() };
+  const first = await a.call("hub_file_upload_begin", begin);
+  const stale = rig!.db.prepare("SELECT * FROM hub_mcp_upload_links").get() as Record<string, unknown>;
+  expect((await put(first.upload.url, "0123456789")).status).toBe(200);
+  // A second live link for the settled operation (the window the issue-time checks close), sent with its own token.
+  const token = "t".repeat(43), { hubFileLinkHash } = await import("../src/hub/mcp/tools.js");
+  rig!.db.prepare("INSERT INTO hub_mcp_upload_links VALUES(?,?,?,?,?,?,?)").run(hubFileLinkHash(token), stale.app_id, stale.operation_id, stale.room_id, stale.name, stale.size, stale.expires_at);
+  const read = vi.fn(), real = HubMcpTools.prototype.linkUpload;
+  vi.spyOn(HubMcpTools.prototype, "linkUpload").mockImplementation(async function (this: HubMcpTools, p, link, body) { return real.call(this, p, link, () => { read(); return body(); }); });
+  expect((await put(first.upload.url.replace(/[^/]+$/, token), "0123456789")).status).toBe(409);
+  expect(read).not.toHaveBeenCalled();
+  expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_attachments WHERE direction='question'").get()).toEqual({ n: 1 });
+});

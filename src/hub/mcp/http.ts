@@ -57,7 +57,7 @@ export class HubMcpDoor {
       if((url.pathname.startsWith("/mcp/files/")||url.pathname.startsWith("/mcp/uploads/"))&&error instanceof HubMcpOAuthError&&error.error!=="temporarily_unavailable")return json(res,403,{code:"denied"});
       if(error instanceof HubMcpOAuthError)return json(res,error.error==="temporarily_unavailable"?503:400,{error:error.error});
       const code=error instanceof HubProtocolError?error.code:"unavailable";
-      json(res,code==="denied"||code==="revoked"?403:code==="backpressure"?429:code==="not-found"?404:code==="invalid"?400:503,{code});
+      json(res,code==="denied"||code==="revoked"?403:code==="backpressure"?429:code==="not-found"?404:code==="invalid"?400:code==="conflict"?409:503,{code});
     });return true;
   }
   private async route(req:IncomingMessage,res:ServerResponse,url:URL) {
