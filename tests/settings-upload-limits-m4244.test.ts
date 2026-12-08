@@ -13,13 +13,20 @@ const mounted: AppPage[] = [];
 afterEach(async () => { for (const pg of mounted.splice(0)) { await pg.unmount(); pg.restore(); } });
 const until = async (test: () => unknown) => { for (let i = 0; i < 120 && !test(); i++) await settle(3); };
 
-async function fixture(language: string, web: Record<string, unknown> | undefined, opts: { refuse?: boolean } = {}) {
+async function fixture(language: string, web: Record<string, unknown> | undefined, opts: { refuse?: boolean; liveCeiling?: number } = {}) {
   const pg = page({ url: "http://127.0.0.1:19280/settings/web-dashboard", storage: { agend_tour_done: "1" } }); mounted.push(pg);
   const puts: any[] = [];
   let saves = 0;
   (globalThis as any).fetch = async (path: string, options: any = {}) => {
     const method = options.method || "GET", answer = (status: number, json: unknown) => ({ ok: status < 300, status, json: async () => json });
-    if (method === "PUT" && path === "/api/settings/fleet/web") { puts.push(JSON.parse(options.body)); return opts.refuse ? answer(400, { error: "invalid" }) : answer(200, { ok: true }); }
+    if (method === "PUT" && path === "/api/settings/fleet/web") {
+      const body = JSON.parse(options.body); puts.push(body);
+      // The live limits (another tab raised them): a lower ceiling than they give is refused without the confirmation.
+      if (opts.liveCeiling && !body.upload_confirm_lower && Math.max(50, Math.min(body.upload_max_file_mb ?? 50, body.upload_max_total_mb ?? 100)) < opts.liveCeiling) {
+        return answer(409, { ok: false, error: "confirm_lower", ceiling_mb: Math.max(50, Math.min(body.upload_max_file_mb ?? 50, body.upload_max_total_mb ?? 100)) });
+      }
+      return opts.refuse ? answer(400, { error: "invalid" }) : answer(200, { ok: true });
+    }
     return answer(404, { error: "not_found" });
   };
   const i18n = await import("/assets/app-i18n.js"); i18n.setLang(language, { store: false });
@@ -86,14 +93,14 @@ describe("the web chat's upload limits (Settings → Web dashboard)", () => {
   });
 
   it.each([
-    ["the file limit", { upload_max_file_mb: 200, upload_max_total_mb: 300 }, "file", "100", "100", { upload_max_file_mb: 100, upload_max_total_mb: 300 }],
-    ["the limit for a message, under the file's", { upload_max_file_mb: 200, upload_max_total_mb: 300 }, "total", "80", "80", { upload_max_file_mb: 80, upload_max_total_mb: 80 }],
+    ["the file limit", { upload_max_file_mb: 200, upload_max_total_mb: 300 }, "file", "100", "100", { upload_max_file_mb: 100, upload_max_total_mb: 300, upload_confirm_lower: true }],
+    ["the limit for a message, under the file's", { upload_max_file_mb: 200, upload_max_total_mb: 300 }, "total", "80", "80", { upload_max_file_mb: 80, upload_max_total_mb: 80, upload_confirm_lower: true }],
   ])("Prism on #4963: lowering %s asks first, naming which files stop opening; Cancel sends nothing, the confirmation saves", async (_what, web, which, value, mb, body) => {
     const f = await fixture("en", web);
     if (which === "total") await f.type(f.file, value);
     await f.type(which === "file" ? f.file : f.total, value);
     fire(f.pg.root.querySelector("form")!, "submit"); await settle(6);
-    const says = `Files over ${mb} MB already in the chat stop opening there, now or after AgEnD restarts. The files themselves stay on disk.`;
+    const says = `Files over ${mb} MB already in the chat may stop opening there, including after AgEnD restarts. The files themselves are kept.`;
     expect([f.pg.root.textContent.includes("Lower the upload limit?"), f.pg.root.textContent.includes(says), f.puts]).toEqual([true, true, []]);
     fire(f.button("Cancel"), "click"); await settle(6);
     expect([f.pg.root.textContent.includes("Lower the upload limit?"), f.puts]).toEqual([false, []]);
@@ -106,10 +113,10 @@ describe("the web chat's upload limits (Settings → Web dashboard)", () => {
   it("Prism on #4963: \"Use the defaults\" from a higher limit asks first (files over 50 MB)", async () => {
     const f = await fixture("zh-TW", { upload_max_file_mb: 200, upload_max_total_mb: 300 });
     fire(f.button("改回預設值"), "click"); await settle(6);
-    expect([f.pg.root.textContent.includes("聊天中已有、超過 50 MB 的檔案，現在或 AgEnD 重新啟動後就無法在聊天中開啟。檔案本身仍會保留在磁碟上。"), f.puts]).toEqual([true, []]);
+    expect([f.pg.root.textContent.includes("聊天中已有、超過 50 MB 的檔案可能會無法在聊天中開啟，AgEnD 重新啟動後也一樣。檔案本身會保留。"), f.puts]).toEqual([true, []]);
     fire(f.button("降低並儲存"), "click");
     await until(() => f.puts.length === 1);
-    expect(f.puts).toEqual([{ upload_max_file_mb: null, upload_max_total_mb: null }]);
+    expect(f.puts).toEqual([{ upload_max_file_mb: null, upload_max_total_mb: null, upload_confirm_lower: true }]);
   });
 
   it("no question when nothing already served is affected: raising, or lowering within 50 MB", async () => {
@@ -126,6 +133,18 @@ describe("the web chat's upload limits (Settings → Web dashboard)", () => {
     fire(f.pg.root.querySelector("form")!, "submit");
     await until(() => f.puts.length === 1);
     expect([f.puts, f.pg.root.textContent.includes("Lower the upload limit?")]).toEqual([[{ upload_max_file_mb: 120, upload_max_total_mb: 120 }], false]);
+  });
+
+  it("Prism on #4963: a tab that loaded older limits (50 MB) saving 100 MB while 200 MB is live: the server's refusal is asked about, with its number, then sent confirmed", async () => {
+    const f = await fixture("en", {}, { liveCeiling: 200 });
+    await f.type(f.file, "100"); await f.type(f.total, "100");
+    fire(f.pg.root.querySelector("form")!, "submit");
+    await until(() => f.pg.root.textContent.includes("Files over 100 MB already in the chat may stop opening there"));
+    expect(f.puts).toEqual([{ upload_max_file_mb: 100, upload_max_total_mb: 100 }]);
+    fire(f.button("Lower and save"), "click");
+    await until(() => f.puts.length === 2);
+    expect(f.puts[1]).toEqual({ upload_max_file_mb: 100, upload_max_total_mb: 100, upload_confirm_lower: true });
+    await until(() => f.pg.root.textContent.includes("Saved."));
   });
 
   it("a refused write says so", async () => {

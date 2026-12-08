@@ -20,6 +20,7 @@ import { noteSettingsWrite, settingsUndo, undoSettingsPaths, type SettingsExecut
 import { readBoundedWebBody } from "./web-body.js";
 import { gatewayRequestContext } from "./web-request-context.js";
 import { applyAppearanceChanges, applyGuestsPatch, applyVerifiedAuthorityPatch, guestsConversionFailure, guestsPreconditionFailure, parseAppearanceSettingsBody, parseWebSettingsBody } from "./web-settings-patch.js";
+import { mbText, servedCeilingBytes, uploadLimits } from "./web-upload.js";
 import { APPEARANCE_BOUNDS, APPEARANCE_DEFAULTS, effectiveAppearanceLimits } from "./web-appearance-limits.js";
 import { permitWebContinuation } from "./web-continuation.js";
 import { isConnectorMutation } from "./connector-settings.js";
@@ -1889,6 +1890,16 @@ export function handleSettingsRequest(
       }
       // M-4244: the web chat's upload limits (null: back to the default); read on every upload, so the next one uses them.
       if (parsed.uploads) {
+        // Prism on #4963: lowering the ceiling of files already served (judged on the live config, not the page's) waits
+        // for the page's confirmation, which named the new ceiling; refused with it otherwise, before anything is written.
+        const next = { ...web };
+        for (const [key, mb] of [["upload_max_file_mb", parsed.uploads.fileMb], ["upload_max_total_mb", parsed.uploads.totalMb]] as const) {
+          if (mb === null) delete next[key]; else if (mb !== undefined) next[key] = mb;
+        }
+        const ceiling = servedCeilingBytes(uploadLimits(next));
+        if (ceiling < servedCeilingBytes(uploadLimits(cfg.web)) && !parsed.uploads.confirmLower) {
+          return json(res, 409, { ok: false, error: "confirm_lower", ceiling_mb: Number(mbText(ceiling)) });
+        }
         for (const [key, mb] of [["upload_max_file_mb", parsed.uploads.fileMb], ["upload_max_total_mb", parsed.uploads.totalMb]] as const) {
           if (mb === undefined) continue;
           if (mb === null) { delete web[key]; changes.push({ path: ["web", key], value: undefined, remove: true }); }

@@ -5,7 +5,9 @@
 // public link one file stays at 95 MB whatever is set (the quick tunnel's limit), and the card says so.
 // Prism on #4963: files already in the chat are served back up to the larger of 50 MB and the file limit in effect
 // (WebFileLedger.maxServedBytes), checked when a message's files are restored. So a change that lowers that ceiling
-// (a smaller file limit, a smaller limit for a message, or the defaults) asks first, naming the new ceiling.
+// (a smaller file limit, a smaller limit for a message, or the defaults) asks first, naming the new ceiling, and is sent
+// with `upload_confirm_lower`. The server judges it again on the live limits: a page that loaded older ones is refused
+// (409 confirm_lower, with the ceiling), and the card then asks with the server's number.
 // Its words live here (a file of its own: an open tab may hold an older settings-strings.js; this URL is new).
 import { html, useEffect, useState } from "/assets/app-html.js";
 import { register, t } from "/assets/app-i18n.js";
@@ -25,7 +27,7 @@ register("uploadLimits", {
     useDefaults: "Use the defaults",
     failed: "The limits could not be saved. Reload and try again.",
     lowerTitle: "Lower the upload limit?",
-    lowerBody: "Files over {0} MB already in the chat stop opening there, now or after AgEnD restarts. The files themselves stay on disk.",
+    lowerBody: "Files over {0} MB already in the chat may stop opening there, including after AgEnD restarts. The files themselves are kept.",
     lowerConfirm: "Lower and save", cancel: "Cancel",
   },
   "zh-TW": {
@@ -40,7 +42,7 @@ register("uploadLimits", {
     useDefaults: "改回預設值",
     failed: "無法儲存上限。請重新整理後再試。",
     lowerTitle: "要降低上傳上限嗎？",
-    lowerBody: "聊天中已有、超過 {0} MB 的檔案，現在或 AgEnD 重新啟動後就無法在聊天中開啟。檔案本身仍會保留在磁碟上。",
+    lowerBody: "聊天中已有、超過 {0} MB 的檔案可能會無法在聊天中開啟，AgEnD 重新啟動後也一樣。檔案本身會保留。",
     lowerConfirm: "降低並儲存", cancel: "取消",
   },
 });
@@ -67,7 +69,9 @@ export function UploadLimitsSetting({ web, onSaved }) {
     setBusy(true); setMsg("");
     try {
       const r = await confirmedWrite("/api/settings/fleet/web", { method: "PUT", label: copy("title"), body });
-      if (r.ok) { setMsg(copy("saved")); if (onSaved) await onSaved(); } else setMsg(copy("failed"));
+      if (r.ok) { setMsg(copy("saved")); if (onSaved) await onSaved(); }
+      else if (r.status === 409 && r.body && r.body.error === "confirm_lower" && !body.upload_confirm_lower) setAsk({ body, ceiling: r.body.ceiling_mb });
+      else setMsg(copy("failed"));
     } catch { setMsg(copy("failed")); } finally { setBusy(false); }
   };
   // A change that lowers the ceiling of files already served asks first (Prism on #4963).
@@ -98,7 +102,7 @@ export function UploadLimitsSetting({ web, onSaved }) {
     ${msg ? html`<p role="status">${msg}</p>` : null}
     ${ask ? html`<${Dialog} title=${copy("lowerTitle")} busy=${busy} onClose=${() => setAsk(null)}
       actions=${html`<button class="btn" type="button" disabled=${busy} onClick=${() => setAsk(null)}>${copy("cancel")}</button>
-        <button class="btn danger" type="button" disabled=${busy} onClick=${() => { const a = ask; setAsk(null); void write(a.body); }}>${copy("lowerConfirm")}</button>`}>
+        <button class="btn danger" type="button" disabled=${busy} onClick=${() => { const a = ask; setAsk(null); void write({ ...a.body, upload_confirm_lower: true }); }}>${copy("lowerConfirm")}</button>`}>
       <p>${copy("lowerBody", String(ask.ceiling))}</p>
     </${Dialog}>` : null}
   </section>`;

@@ -217,7 +217,7 @@ reload, also on the message's Discord/Telegram copy when the fleet posted one; i
 
 **Files.** 📎, drag and drop ("Drop files to attach them") or paste. Up to 5 files, 50 MB each, 100 MB per message
 (`web.upload_max_file_mb` / `web.upload_max_total_mb`, 1–500, in **Settings → Web dashboard → Chat uploads**; over a public
-link at most 95 MB per file; lowering asks first, as files already in the chat above it stop opening). The type is
+link at most 95 MB per file; lowering asks first, as files already in the chat above it may stop opening). The type is
 read from the bytes: PNG/JPEG/GIF/WebP are photos, PDF a document, UTF-8 a text file; anything else (archives,
 binaries, `.html`/`.svg` and other markup) is stored as **download-only**. The agent receives the path in its
 workspace `inbox/`; an unused upload is deleted after 30 minutes.

@@ -498,11 +498,30 @@ describe("M-4244: the web chat's upload limits — editable in Settings → Web 
     expect([h.raw().web, [h.config.web.upload_max_file_mb, h.config.web.upload_max_total_mb]]).toEqual([{ upload_max_file_mb: 200, upload_max_total_mb: 300 }, [200, 300]]);
     expect(uploadLimits(h.config.web)).toMatchObject({ maxFileBytes: 200 * 1024 * 1024, maxTotalBytes: 300 * 1024 * 1024 });
     expect(validateFleetConfig(h.config as any).errors).toEqual([]);
-    expect((await h.request({ upload_max_file_mb: null }, { key: "k-2" })).status).toBe(200);
+    expect((await h.request({ upload_max_file_mb: null, upload_confirm_lower: true }, { key: "k-2" })).status).toBe(200);
     expect([h.raw().web, h.config.web.upload_max_file_mb]).toEqual([{ upload_max_total_mb: 300 }, undefined]);
     expect((await h.request({ upload_max_total_mb: null }, { key: "k-3" })).status).toBe(200);
     expect([h.raw().web?.upload_max_file_mb, h.raw().web?.upload_max_total_mb, uploadLimits(h.config.web).maxFileBytes]).toEqual([undefined, undefined, 50 * 1024 * 1024]);
   });
+  it("Prism on #4963: lowering the live ceiling of served files is refused without the page's confirmation, naming the new ceiling; nothing written", async () => {
+    const h = harness({ web: { upload_max_file_mb: 200, upload_max_total_mb: 300 } });
+    const refused = async (body: Record<string, unknown>, key: string) => {
+      const r = await h.request(body, { key });
+      return [r.status, r.body.error, r.body.ceiling_mb, h.raw().web];
+    };
+    const saved = { upload_max_file_mb: 200, upload_max_total_mb: 300 };
+    expect(await refused({ upload_max_file_mb: 100 }, "k-1"), "a lower file limit").toEqual([409, "confirm_lower", 100, saved]);
+    expect(await refused({ upload_max_total_mb: 80 }, "k-2"), "a lower total under the file's").toEqual([409, "confirm_lower", 80, saved]);
+    expect(await refused({ upload_max_file_mb: null, upload_max_total_mb: null }, "k-3"), "back to the defaults").toEqual([409, "confirm_lower", 50, saved]);
+    expect(h.save.mock.calls.length).toBe(0);
+    expect((await h.request({ upload_max_total_mb: 400 }, { key: "k-4" })).status, "raising needs nothing").toBe(200);
+    expect((await h.request({ upload_max_file_mb: 100, upload_confirm_lower: true }, { key: "k-5" })).status).toBe(200);
+    expect(h.raw().web).toEqual({ upload_max_file_mb: 100, upload_max_total_mb: 400 });
+    expect((await h.request({ upload_max_file_mb: null, upload_max_total_mb: 40, upload_confirm_lower: true }, { key: "k-6" })).status).toBe(200);
+    expect((await h.request({ upload_max_total_mb: 30 }, { key: "k-7" })).status, "within 50 MB the ceiling stays 50: nothing to confirm").toBe(200);
+    expect(parseWebSettingsBody({ upload_max_file_mb: 10, upload_confirm_lower: "yes" })).toHaveProperty("error");
+  });
+
   it("Prism on #4963: an attachment already in the chat above a lowered limit stops opening when restored (the card asks first); the file stays", async () => {
     const h = harness({});
     const inbox = join(mkdtempSync(join(tmpdir(), "agend-test-4244-")), "inbox"); roots.push(dirname(inbox));
@@ -513,7 +532,7 @@ describe("M-4244: the web chat's upload limits — editable in Settings → Web 
     expect(ledger.restoreServed({ id, path }, "alpha", inbox), "at the defaults: over 50 MB, not served").toBeNull();
     expect((await h.request({ upload_max_file_mb: 200, upload_max_total_mb: 300 })).status).toBe(200);
     expect(ledger.restoreServed({ id, path }, "alpha", inbox)?.size, "raised to 200 MB: served").toBe(120 * 1024 * 1024);
-    expect((await h.request({ upload_max_file_mb: 100 }, { key: "k-2" })).status).toBe(200);
+    expect((await h.request({ upload_max_file_mb: 100, upload_confirm_lower: true }, { key: "k-2" })).status).toBe(200);
     expect(ledger.restoreServed({ id: "b".repeat(32), path }, "alpha", inbox), "lowered to 100 MB: no longer served").toBeNull();
     expect(statSync(path).size, "the file itself stays").toBe(120 * 1024 * 1024);
   });
