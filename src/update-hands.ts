@@ -10,7 +10,7 @@
 import { join, parse } from "node:path";
 import { MIN_UPDATE_TX, updateTxOf } from "./update-phase.js";
 import { askFleet, commitHandsOverMailbox, nextControlSeq, proveTrial, type CommitAskDeps } from "./update-control.js";
-import { defaultJournalIo, readCurrent, type AttemptRecord, type JournalIo } from "./update-journal.js";
+import { attemptDir, defaultJournalIo, readCurrent, type AttemptRecord, type JournalIo } from "./update-journal.js";
 import type { CommitHands } from "./update-forward.js";
 
 type Check = { ok: true } | { ok: false; reason: string };
@@ -81,22 +81,59 @@ function trialGeneration(home: string, attemptId: string, io: JournalIo): { nonc
 }
 
 /**
+ * S-312 (design #4480 §3.3 step 2): how long the barrier waits for an idle fleet. A `busy` answer is not the end: the fence
+ * is already down again (the fleet lowers it before it answers), so nothing is held while this waits, and the updater asks
+ * again — a new seq each time — after a pause that doubles from `firstPollMs` up to `maxPollMs`. Past `maxMs` (the host's
+ * `updates.maxIdleWait`) the attempt is abandoned, as before. `maxMs` 0 is one look.
+ */
+export interface IdleWait { maxMs: number; firstPollMs?: number; maxPollMs?: number }
+export const IDLE_WAIT_FIRST_POLL_MS = 1_000;
+export const IDLE_WAIT_MAX_POLL_MS = 30_000;
+
+/**
  * `runUpdate`'s `barrier` (§2.3, part 2): ask the old fleet — the generation that held fleet.lock when the attempt
  * opened — to fence and check again, while the attempt is still `opened`. Only `held` from that fleet (its nonce and
- * pid) is ok; busy, refused, stale or no answer abandons (a timeout is never success). No old fleet: nothing to fence.
+ * pid) is ok. `busy` waits and asks again within `idleWait` (S-312), then abandons; refused, stale or no answer abandons
+ * at once (a timeout is never success); so does a cancel written during the wait. No old fleet: nothing to fence.
  */
-export function barrierHand(home: string, oldFleet: { nonce: string; pid: number } | null, x: MailboxHandEnv & { timeoutMs?: number }): (attempt: AttemptRecord) => Check {
+export function barrierHand(home: string, oldFleet: { nonce: string; pid: number } | null, x: MailboxHandEnv & { timeoutMs?: number; idleWait?: IdleWait }): (attempt: AttemptRecord) => Check {
   return attempt => {
     if (!oldFleet) return { ok: true };
-    const asked = askFleet(home, { seq: nextControlSeq(home, attempt.id), op: "barrier.arm", attemptId: attempt.id, stage: attempt.stage, to: { nonce: oldFleet.nonce }, from: x.from },
-      { timeoutMs: x.timeoutMs ?? 30_000, pollMs: x.pollMs, sleep: x.sleep, now: x.now });
-    if (!asked.ok) return { ok: false, reason: `the running fleet ${asked.reason.replace(/^the fleet /, "")}` };
-    const { response } = asked;
-    if (response.by.pid !== oldFleet.pid) return { ok: false, reason: `the barrier's answer came from pid ${response.by.pid}, not the running fleet's ${oldFleet.pid}` };
-    if (response.result.status !== "ok") return { ok: false, reason: `the running fleet refused the barrier (${response.result.status}): ${response.result.why}` };
-    if (response.result.value === "held") return { ok: true };
-    return { ok: false, reason: response.result.value === "busy" ? "the fleet isn't idle" : `the fleet can't hold for the update (${String(response.result.value)})` };
+    const io = x.io ?? defaultJournalIo;
+    const maxMs = Math.max(0, x.idleWait?.maxMs ?? 0), maxPoll = x.idleWait?.maxPollMs ?? IDLE_WAIT_MAX_POLL_MS;
+    let pause = x.idleWait?.firstPollMs ?? IDLE_WAIT_FIRST_POLL_MS, waiting = false;
+    const start = x.now();
+    for (;;) {
+      const answer = armOnce(home, oldFleet, attempt, x);
+      if (answer !== "busy") return answer;
+      const left = maxMs - (x.now() - start);
+      if (left <= 0) return { ok: false, reason: "the fleet isn't idle" };
+      if (io.read(join(attemptDir(home, attempt.id), "cancel")) !== null) return { ok: false, reason: "the update was cancelled while it waited for the fleet to be idle" };
+      if (!waiting) { waiting = true; x.log?.(`  … The fleet is busy. Waiting up to ${waitWords(maxMs)} for it to be idle.`); }
+      x.sleep(Math.min(pause, left));
+      pause = Math.min(pause * 2, maxPoll);
+    }
   };
+}
+
+/** One `barrier.arm`: a Check, or "busy" (the fleet answered and its fence is down again). */
+function armOnce(home: string, oldFleet: { nonce: string; pid: number }, attempt: AttemptRecord, x: MailboxHandEnv & { timeoutMs?: number }): Check | "busy" {
+  const asked = askFleet(home, { seq: nextControlSeq(home, attempt.id), op: "barrier.arm", attemptId: attempt.id, stage: attempt.stage, to: { nonce: oldFleet.nonce }, from: x.from },
+    { timeoutMs: x.timeoutMs ?? 30_000, pollMs: x.pollMs, sleep: x.sleep, now: x.now });
+  if (!asked.ok) return { ok: false, reason: `the running fleet ${asked.reason.replace(/^the fleet /, "")}` };
+  const { response } = asked;
+  if (response.by.pid !== oldFleet.pid) return { ok: false, reason: `the barrier's answer came from pid ${response.by.pid}, not the running fleet's ${oldFleet.pid}` };
+  if (response.result.status !== "ok") return { ok: false, reason: `the running fleet refused the barrier (${response.result.status}): ${response.result.why}` };
+  if (response.result.value === "held") return { ok: true };
+  if (response.result.value === "busy") return "busy";
+  return { ok: false, reason: `the fleet can't hold for the update (${String(response.result.value)})` };
+}
+
+function waitWords(ms: number): string {
+  const h = ms / 3_600_000;
+  if (h >= 1 && Number.isInteger(h)) return `${h} ${h === 1 ? "hour" : "hours"}`;
+  const m = Math.max(1, Math.round(ms / 60_000));
+  return `${m} ${m === 1 ? "minute" : "minutes"}`;
 }
 
 /** `runUpdate`'s `prove(trialPid)` (§5, part 3): the trial generation the journal acknowledged with that pid. */

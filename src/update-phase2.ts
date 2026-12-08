@@ -19,7 +19,7 @@ import { acquireServiceLock } from "./service-lock.js";
 import type { Lease } from "./state-lease.js";
 import { defaultJournalIo, newAttemptId, openAttempt, readAttemptRecord, type JournalIo, type LivenessDeps, type ProcessStartRecord } from "./update-journal.js";
 import { runUpdate, type UpdateDeps, type UpdateResult } from "./update-forward.js";
-import { barrierHand, commitHands, installHand, proveHand, refreshServiceDefinition, type InstallHandEnv, type RefreshOutcome } from "./update-hands.js";
+import { barrierHand, commitHands, type IdleWait, installHand, proveHand, refreshServiceDefinition, type InstallHandEnv, type RefreshOutcome } from "./update-hands.js";
 import { drainHand, kitSources, liveHand, updaterManager, waitTakeover, type HostEnv } from "./update-host.js";
 import { handedBack } from "./update-recovery/runner.js";
 import { readGoBackOffer, runGoBack, type GoBackGuard } from "./update-goback.js";
@@ -56,6 +56,8 @@ export interface Phase2Env {
   takeLease?: Parameters<typeof drainHand>[2];
   /** The proof's bound (default 90 s; the rig's is shorter). */
   proveMs?: number;
+  /** S-312: how long the barrier waits for an idle fleet (the CLI passes `updates.maxIdleWait`). None: one look. */
+  idleWait?: IdleWait;
   /**
    * The update receipt's stage (Fable part 5 (d)), in today's words: stopping (the old fleet), downloading (the
    * install), installed, starting (the trial, its proof and the commit — minutes, with the fleet's own hold notice).
@@ -116,7 +118,7 @@ export function runTransactionUpdate(i: Phase2Input, x: Phase2Env): Phase2Result
       // A detached fleet starts as the transaction proved it: the live tuple's Node and entry (Fable part 5 F1).
       manager: updaterManager(i.home, i.service, () => { const t = live().tuple; return t.state === "complete" ? [t.tuple.interpreter, t.tuple.entry] : null; }, x.host),
       waitTakeover: waitTakeover(i.home, x.host),
-      barrier: a => { const b = barrierHand(i.home, oldFleet, mailbox)(a); if (b.ok) x.progress?.("stopping"); return b; },
+      barrier: a => { const b = barrierHand(i.home, oldFleet, { ...mailbox, idleWait: x.idleWait })(a); if (b.ok) x.progress?.("stopping"); return b; },
       drain: drainHand(i.home, l => { lease = l; }, x.takeLease),
       kit: kitSources(i.cliEntry, x.host),
       install: () => {
@@ -258,7 +260,7 @@ export function runGoBackUpdate(i: GoBackInput, x: Phase2Env & {
       plistArgs: plistProgramArguments,
       manager: updaterManager(i.home, i.service, () => { const t = live().tuple; return t.state === "complete" ? [t.tuple.interpreter, t.tuple.entry] : null; }, x.host),
       waitTakeover: waitTakeover(i.home, x.host),
-      barrier: a => { const b = barrierHand(i.home, oldFleet, mailbox)(a); if (b.ok) x.progress?.("stopping"); return b; },
+      barrier: a => { const b = barrierHand(i.home, oldFleet, { ...mailbox, idleWait: x.idleWait })(a); if (b.ok) x.progress?.("stopping"); return b; },
       drain: drainHand(i.home, l => { lease = l; }, x.takeLease),
       kit: kitSources(i.cliEntry, x.host),
       live,

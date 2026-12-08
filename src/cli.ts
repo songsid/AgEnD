@@ -258,6 +258,14 @@ function openCliSchedulerDb(): SchedulerDb {
   return new SchedulerDb(join(DATA_DIR, "scheduler.db"));
 }
 
+/** S-312: the barrier's wait for an idle fleet — the host's `updates.maxIdleWait` (default 24 h), as Phase 1's idle wait. */
+async function updateIdleWait(): Promise<{ maxMs: number }> {
+  const [{ loadFleetConfig }, { resolveUpdates }] = await Promise.all([import("./config.js"), import("./update-settings.js")]);
+  let raw: import("./update-settings.js").UpdatesSettings | undefined;
+  try { raw = loadFleetConfig(FLEET_CONFIG_PATH).updates; } catch { /* the default */ }
+  return { maxMs: resolveUpdates(raw).maxIdleWait * 3_600_000 };
+}
+
 /**
  * M-3770 2.5: the service a Phase 2 update drives — a systemd unit (the user's, else the system's) as the transaction
  * records it, a launchd job (kind only: launchd keeps Phase 1 until S-260), or none (a detached fleet).
@@ -307,6 +315,7 @@ async function goBackFromCli(committedId: string): Promise<void> {
     installEnv: { run: (command, args, o) => { const x = spawnSync(command, args, { stdio: "inherit", env: o.env, cwd: o.cwd }); return { status: x.status, signal: x.signal }; } },
     proveWritersGone: () => hands.proveWritersGone({ updater: { pid: self.pid, start: self.start }, runner: null, helpers: [] }),
     waitHandedBack: done => hands.waitHandedBack(done),
+    idleWait: await updateIdleWait(),
     log: line => console.log(line),
     guard: realGoBackGuard,
     claimProgress: () => claimGoBackProgress(DATA_DIR, Date.now(), process.pid, launch),
@@ -2028,6 +2037,7 @@ program
           installEnv: { run: (command, args, o) => { const x = spawnSync(command, args, { stdio: "inherit", env: o.env, cwd: o.cwd }); return { status: x.status, signal: x.signal }; } },
           proveWritersGone: () => hands.proveWritersGone({ updater: { pid: self.pid, start: self.start }, runner: null, helpers: [] }),
           waitHandedBack: done => hands.waitHandedBack(done),
+          idleWait: await updateIdleWait(),
           progress: stage => { setUpdateProgressStage(DATA_DIR, stage, stage === "downloading" || stage === "installed" ? { version: targetVersion } : {}); },
           log: line => console.log(line),
         });
