@@ -8,7 +8,7 @@ import { signCompanyInvitation } from "../src/hub/join/invitation.js";
 import { parseCompanyAddress, signCompanyDescriptor } from "../src/hub/join/descriptor.js";
 import { createPrivateKey } from "node:crypto";
 import { ENROLMENT_CODE, normalEnrolmentCode, CompanyJoinController } from "../src/hub/join/local.js";
-import { CompanyJoinRemoteError, CompanyJoinReachError } from "../src/hub/join/client.js";
+import { CompanyJoinClockError, CompanyJoinRemoteError, CompanyJoinReachError } from "../src/hub/join/client.js";
 import { currentLocalJoinId, readLocalJoin, saveLocalJoin } from "../src/hub/join/local-journal.js";
 import { currentBinding, createHubMemberPairingApi } from "../src/hub/member/pairing-api.js";
 import { provisionHubIdentity } from "../src/hub/tls.js";
@@ -646,6 +646,17 @@ describe("alpha.2 findings 3/4: a held attempt, a new Start and another session"
       expect(w.log).toHaveBeenCalledWith("start", { operationId: first.operationId, via: "start", outcome: "accepted", state: "held", reason });
       w.controller.close();
     });
+  // #4987 r1 F1: a clock refusal on the first push's challenge sent no proof — start again (no -recover); on a later
+  // command the Hub may hold the request — -recover, so Recover stays (the jump case: tests/hub-company-join-clock.test.ts).
+  it.each([["push", 360_400, "clock-behind-360"], ["status", -301_600, "clock-ahead-302-recover"]] as const)("a clock refusal on %s (%i ms): held as %s", async (purpose, offsetMs, reason) => {
+    const w = await world(), original = w.client.command.getMockImplementation()!;
+    w.client.command.mockImplementation(async (...args: any[]) => { if (args[1] === purpose) throw new CompanyJoinClockError(offsetMs); return (original as any)(...args); });
+    const first = await w.controller.start({ address: w.metadata.hub.webOrigin, label: "Laptop", fleetOrigin: "http://127.0.0.1:4444" }, w.authority);
+    const held = purpose === "push" ? first : await w.controller.status(first.operationId, w.session);
+    expect(held).toMatchObject({ state: "held", reason, issued: false });
+    expect(w.log).toHaveBeenCalledWith("held", expect.objectContaining({ operationId: first.operationId, reason, error: "CompanyJoinClockError" }));
+    w.controller.close();
+  });
   // #4977 r1 P2 / r2: after the push went through, the member port failing is not "nothing reached the Hub" — the Hub may
   // have issued. The attempt is held with its own reason (the address named, Recover kept), never cancel-and-start.
   it.each(["status", "redeem"])("the member port failing on a later %s keeps the ordinary hold and recovery", async purpose => {
