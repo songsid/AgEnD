@@ -973,13 +973,21 @@ function claudeAccountCopyEntries(instanceDir: () => string | null): StartupDial
     const s = live(pane)?.state;
     return s !== undefined && s.step === step && s.cursor !== null && cursors.includes(s.cursor);
   };
-  const base = { pattern: CLAUDE_ACCOUNT_OWNER_PATTERN, blocksDelivery: true, inputBlocked: true } as const;
+  // #4958 review F1: each step is its own one-shot claim (verifyAfterKeys + autoResolutionKey). The question shows while
+  // Claude is still loading the carried transcript, so a frame can lag behind a key: without a claim the same frame got
+  // the same key again — a second Down wraps the list onto Exit, a second Enter on Copy lands on Go Back.
+  const base = { pattern: CLAUDE_ACCOUNT_OWNER_PATTERN, blocksDelivery: true, inputBlocked: true, verifyAfterKeys: true } as const;
   return [
-    { ...base, isActive: at("choose", ["exit", "change"]), keys: ["Down"], description: "Claude account question after AgEnD's own profile switch — moving to \"Copy to … and continue\"" },
-    { ...base, isActive: at("choose", ["copy"]), keys: ["Enter"], description: "Claude account question after AgEnD's own profile switch — choosing \"Copy to … and continue\"" },
-    { ...base, isActive: at("confirm", ["back"]), keys: ["Up"], description: "Claude account copy confirmation after AgEnD's own profile switch — moving to Continue" },
+    { ...base, isActive: at("choose", ["exit"]), keys: ["Down"], autoResolutionKey: "claude-account-copy-from-exit",
+      description: "Claude account question after AgEnD's own profile switch — moving from Exit toward \"Copy to … and continue\"" },
+    { ...base, isActive: at("choose", ["change"]), keys: ["Down"], autoResolutionKey: "claude-account-copy-from-change",
+      description: "Claude account question after AgEnD's own profile switch — moving from Change login to \"Copy to … and continue\"" },
+    { ...base, isActive: at("choose", ["copy"]), keys: ["Enter"], autoResolutionKey: "claude-account-copy-choose",
+      description: "Claude account question after AgEnD's own profile switch — choosing \"Copy to … and continue\"" },
+    { ...base, isActive: at("confirm", ["back"]), keys: ["Up"], autoResolutionKey: "claude-account-copy-to-continue",
+      description: "Claude account copy confirmation after AgEnD's own profile switch — moving to Continue" },
     {
-      ...base, isActive: at("confirm", ["continue"]), keys: ["Enter"],
+      ...base, isActive: at("confirm", ["continue"]), keys: ["Enter"], autoResolutionKey: "claude-account-copy-confirm",
       description: "Claude account copy confirmation after AgEnD's own profile switch — confirming the copy",
       answerLog: {
         event: "claude_account_copied",

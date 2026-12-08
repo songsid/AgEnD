@@ -190,3 +190,87 @@ describe("M-4238 the switch record", () => {
     expect(existsSync(join(instanceDir, CLAUDE_ACCOUNT_SWITCH_FILE))).toBe(false);
   });
 });
+
+/**
+ * #4958 review F1: the real Daemon and backend on a stub tmux. A frame that lags behind a key (Claude is loading the
+ * carried transcript) is the same screen scanned again: it must not get the key twice. Each step is its own claim.
+ */
+describe("M-4238 one key per screen through the real daemon", () => {
+  const NEXT: Record<string, string> = { "dialog|Down": "down1", "down1|Down": "down2", "down2|Enter": "confirm", "confirm|Up": "confirm-up", "confirm-up|Enter": "copied" };
+  function rig(opts: { advance: boolean }) {
+    const dir = scratch();
+    writeFileSync(join(dir, "window-id"), "@9");
+    writeFileSync(join(dir, CLAUDE_ACCOUNT_SWITCH_FILE), JSON.stringify({ from: "profile-a", to: "profile-b", account: ACCOUNT, at: Date.now() }));
+    const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const daemon: any = new Daemon("worker", {
+      working_directory: dir, backend: "claude-code", log_level: "silent",
+      restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 },
+      context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 },
+      hang_detector: { enabled: false, timeout_minutes: 10, idle_debounce_ms: 10 },
+    } as any, dir, false, new ClaudeCodeBackend(dir) as any, undefined, { child: () => logger } as any);
+    const state = { screen: "dialog" };
+    const keys: string[] = [];
+    daemon.tmux = {
+      capturePane: vi.fn(async () => fixture(state.screen)),
+      isWindowAlive: vi.fn(async () => true),
+      sendSpecialKey: vi.fn(async (key: string) => {
+        keys.push(key);
+        if (opts.advance) state.screen = NEXT[`${state.screen}|${key}`] ?? `unexpected ${key} on ${state.screen}`;
+        return true;
+      }),
+      sendKeys: vi.fn(async () => true), pasteText: vi.fn(async () => true), pasteBuffer: vi.fn(async () => true),
+      getWindowId: () => "@9", getLastPasteError: () => null, isLastPasteFailureRecoverable: () => true, getLastSendSpecialKeyError: () => null,
+    };
+    daemon.controlClient = { isIdle: () => true, waitUntilIdle: async () => true, waitForIdle: async () => true };
+    daemon.submitSystemPaste = vi.fn(async () => true);
+    vi.spyOn(daemon, "paneLiveness").mockResolvedValue("alive");
+    const logged: unknown[] = [];
+    daemon.on("dialog_answer_logged", (e: unknown) => logged.push(e));
+    return { daemon, dir, state, keys, logged };
+  }
+  async function startupScan(daemon: any, budgetMs: number) {
+    let verdict: boolean | undefined;
+    const done = daemon.dismissDialogsUntilReady(budgetMs, 250).then((v: boolean) => { verdict = v; });
+    for (let i = 0; i < (budgetMs + 4_000) / 100 && verdict === undefined; i++) await vi.advanceTimersByTimeAsync(100);
+    await done;
+    return verdict;
+  }
+  afterEach(() => vi.useRealTimers());
+
+  it("startup: the screen never moves (a lagging frame) — one Down, never a second", async () => {
+    vi.useFakeTimers();
+    const { daemon, keys } = rig({ advance: false });
+    await startupScan(daemon, 15_000);
+    expect(keys).toEqual(["Down"]);
+  });
+
+  it("runtime: the same frame on every poll — one Down, never a second", async () => {
+    vi.useFakeTimers();
+    const { daemon, keys } = rig({ advance: false });
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(60_000);
+    daemon.freezeRuntimeMonitors();
+    expect(keys).toEqual(["Down"]);
+  });
+
+  it("startup: the captured walk gets exactly Down, Down, Enter, Up, Enter; logged once, record spent", async () => {
+    vi.useFakeTimers();
+    const { daemon, dir, state, keys, logged } = rig({ advance: true });
+    await startupScan(daemon, 30_000);
+    expect(keys).toEqual(["Down", "Down", "Enter", "Up", "Enter"]);
+    expect(state.screen).toBe("copied");
+    expect(logged).toEqual([{ name: "worker", event: "claude_account_copied", detail: { from: "profile-a", to: "profile-b", account: ACCOUNT } }]);
+    expect(existsSync(join(dir, CLAUDE_ACCOUNT_SWITCH_FILE))).toBe(false);
+  });
+
+  it("runtime: the captured walk gets exactly Down, Down, Enter, Up, Enter", async () => {
+    vi.useFakeTimers();
+    const { daemon, state, keys, logged } = rig({ advance: true });
+    daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(90_000);
+    daemon.freezeRuntimeMonitors();
+    expect(keys).toEqual(["Down", "Down", "Enter", "Up", "Enter"]);
+    expect(state.screen).toBe("copied");
+    expect(logged).toHaveLength(1);
+  });
+});
