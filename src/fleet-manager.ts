@@ -3607,6 +3607,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (this.shuttingDown || incarnation !== this.settingsGeneration) throw Error("Fleet is stopping");
       const controller = new CompanyJoinController({ home: this.dataDir,
         pilotTrustEnabled: () => hubPilotTrustSettings(this.rawFleetConfig, RUNNING_AGEND_VERSION).enabled,
+        held: entry => this.logger.warn({ event: "hub_company_join.held", ...entry }, "Hub company join held"),
         snapshot: () => {
           const state = join(this.dataDir, "hub-member/state.json");
           return { membership: (this.rawFleetConfig as { hub_member?: { enabled?: unknown } })?.hub_member?.enabled === true,

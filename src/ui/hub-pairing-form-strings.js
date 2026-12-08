@@ -38,7 +38,9 @@ export function pairingCodeState(raw) {
   const text = String(raw ?? "").trim();
   if (!text) return "";
   if (/^[a-f0-9]{12}$/.test(pairingCodeNormal(text))) return "ok";
-  return JOIN_CODE.test(text) ? "join" : "shape";
+  // S-362: the Hub address box's whole input (an address, a space, a join code) pasted here is a join code too.
+  const parts = text.split(/\s+/);
+  return JOIN_CODE.test(text) || parts.length === 2 && JOIN_CODE.test(parts[1]) ? "join" : "shape";
 }
 /** The specific words for a confirmed connect that failed, from the replay's own reason ("apply_rejected: <error>"), or null. */
 export function pairingFailure(outcome) {

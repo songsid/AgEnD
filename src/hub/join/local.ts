@@ -31,6 +31,8 @@ const pushedSchema = z.strictObject({ requestId: uuid, expiresAt: epoch, browser
 interface Options {
   home: string; client?: Pick<CompanyJoinClient, "discover" | "command"> & Partial<Pick<CompanyJoinClient, "inspectCertificate">>; now?(): number; schedule?: false;
   pilotTrustEnabled?(): boolean;
+  /** S-362: an attempt held, for the Fleet log — its reason and the error's class, kind and code (no address, key or body). */
+  held?(entry: { reason: string; error: string; kind?: string; code?: string }): void;
   /** Relevant membership/binding incarnation only; unrelated Settings edits do not revoke consent. */
   snapshot(): JoinLocalSnapshot;
   /** Synchronous, already-confirmed internal patch. accept() captures ONLY that owned write, before yielding. */
@@ -92,7 +94,8 @@ export class CompanyJoinController {
   private view(r: LocalJoinJournal) {
     const expired = this.expiredUnissued(r) && !["cancelled", "ended"].includes(r.stage);
     return { operationId: r.operationId, handoffId: r.handoffId, state: expired ? "ended" : r.stage === "active" ? "saved" : r.stage === "pending" ? "awaiting-sign-in" : r.stage === "preparing" ? "joining" : r.stage,
-      reason: expired ? "expired" : r.reason, hubOrigin: r.binding.hub.webOrigin, expiresAt: r.deadline, issued: r.issued, outcomeKnown: r.outcomeKnown,
+      // #4977: a held attempt past its deadline can no longer be recovered (resume answers "expired"): say so, not its old reason.
+      reason: expired || r.stage === "held" && this.now() >= r.deadline ? "expired" : r.reason, hubOrigin: r.binding.hub.webOrigin, memberOrigin: r.binding.hub.memberOrigin, expiresAt: r.deadline, issued: r.issued, outcomeKnown: r.outcomeKnown,
       fleetId: r.issued ? r.binding.fleetId : null, ...(r.stage === "active" ? { link: this.options.link() } : {}),
       waiting: r.stage === "pending" && !expired && this.active?.record.operationId === r.operationId ? this.active.waiting ?? null : null };
   }
@@ -222,7 +225,7 @@ export class CompanyJoinController {
               ...certificate, previous: new CompanyCertificateTrust(this.options.home).read(address.webOrigin) } } : {}) };
           } catch { /* Expired, wrong-name and untrusted-chain failures retain the ordinary certificate message. */ }
         }
-        return { ok: false, reason: error.kind };
+        return { ok: false, reason: error.kind === "member-unreachable" ? "unreachable" : error.kind };   // discovery never reads the member port
       }
       if (error instanceof CompanyJoinRemoteError && error.code === "incompatible")
         return { ok: true, hubName: null, webOrigin: address.webOrigin, companyJoin: false, identity: "new", separateHosts: separateHosts(body.fleetOrigin, address.webOrigin), suggestedLabel, features: [] };
@@ -469,26 +472,38 @@ export class CompanyJoinController {
         this.persist(op, { stage: "pending", deadline: Math.min(record.deadline, pushed.expiresAt) });
       } catch (error) {
         // alpha.2 finding 3: the Hub refusing the push of a join code is about the code (ended, mistyped) as much as the account.
-        this.hold(op, code && op.record.stage === "preparing" && error instanceof CompanyJoinRemoteError && error.code === "denied" ? new CompanyJoinRemoteError("code-denied") : error);
+        this.hold(op, code && op.record.stage === "preparing" && error instanceof CompanyJoinRemoteError && error.code === "denied" ? new CompanyJoinRemoteError("code-denied") : error,
+          op.record.stage === "preparing");
       }
       return this.view(op.record);
     } finally { this.starting = false; }
   }
-  private reason(error: unknown): string {
+  /** `initialPush`: the first push, which never sent its purpose request when its challenge failed (#4977 r1 P2). */
+  private reason(error: unknown, initialPush = false): string {
     if (error instanceof CompanyBrowserHostnameConflict) return "separate-hostnames";
     if (error instanceof CompanyIdentityChanged) return "identity-changed";
     if (error instanceof CompanyJoinRemoteError) return error.code;
+    // Only there is "nothing reached the Hub" known (cancel and start again); any later command (status, redeem, cancel…)
+    // keeps recovery as before.
+    // Later (#4977 r2): the address is still named, with Recover — the Hub may already hold the request.
+    if (error instanceof CompanyJoinReachError && error.kind === "member-unreachable") return initialPush ? "member-unreachable" : "member-unreachable-recover";
     if (error instanceof HubProtocolError) return error.code;
     return "unsaved";
   }
-  private hold(op: Operation, error: unknown): void {
+  private hold(op: Operation, error: unknown, initialPush = false): void {
     if (this.closed || this.active !== op || op.generation !== this.generation || ["cancelled", "ended", "active"].includes(op.record.stage)) return;
     try { this.reconcileSettlement(op); } catch { /* Preserve the intent for a later exact recovery. */ }
     // Persist the fence even after authority loss. This only withdraws the existing operation; it never adds authority.
     const reason = !op.authority.session.current() || !op.authority.confirmedCurrent() || !sameSnapshot(op.record.snapshot, this.options.snapshot()) ? "authority"
-      : this.now() >= op.record.deadline ? "expired" : this.reason(error);
+      : this.now() >= op.record.deadline ? "expired" : this.reason(error, initialPush);
     try { this.persist(op, { stage: "held", reason }, () => !this.closed && this.active === op && op.generation === this.generation); }
     catch { op.record = { ...op.record, stage: "held", reason: "unsaved" }; }
+    // S-362: a held attempt was silent in daemon.log ("applied" was its last line); say why, never failing the hold.
+    try {
+      const e = error as { name?: unknown; kind?: unknown; code?: unknown } | null, word = (v: unknown) => typeof v === "string" && /^[A-Za-z_-]{1,64}$/.test(v) ? v : undefined;
+      this.options.held?.({ reason: op.record.reason ?? reason, error: (error instanceof Error && word(error.constructor.name)) || typeof error,
+        ...(word(e?.kind) ? { kind: word(e?.kind) } : {}), ...(word(e?.code) ? { code: word(e?.code) } : {}) });
+    } catch { /* logging only */ }
   }
   private restore(id: string, session: JoinLocalSession): Operation {
     const r = readLocalJoin(this.options.home, id); this.own(r, session);
@@ -527,6 +542,13 @@ export class CompanyJoinController {
   }
   async resume(id: string, authority: JoinLocalAuthority) {
     if (!authority.confirmedCurrent()) throw new HubProtocolError("denied");
+    // #4977: Recover after the attempt's 10 minutes (opening a blocked port can take longer) says "expired" — its words name
+    // the next step — instead of a bare refusal (the member's 403). Nothing is resumed either way.
+    // Only for a row this session could recover: its own (not finished), or the current held one offered to any session (#4977 r3).
+    const late = readLocalJoin(this.options.home, id), session = authority.session;
+    const recoverable = late.sessionId === session.sessionId && late.authorityEpoch === session.authorityEpoch ? !["cancelled", "ended", "active"].includes(late.stage)
+      : currentLocalJoinId(this.options.home) === id && late.stage === "held";
+    if (recoverable && late.reason !== "authority" && this.now() >= late.deadline) throw new HubProtocolError("expired");
     this.adopt(id, authority.session, authority.session.hostHere);
     const r = readLocalJoin(this.options.home, id); this.own(r, authority.session);
     if (!authority.confirmedCurrent() || r.reason === "authority"

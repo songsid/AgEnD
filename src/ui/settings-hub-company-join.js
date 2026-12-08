@@ -6,7 +6,8 @@ import { register, t } from "/assets/app-i18n.js";
 import { appStore, useStore } from "/assets/app-store.js";
 import { Skeleton, ErrorState } from "/assets/ui-states.js";
 import { api, confirmedWrite, confirmWithCode } from "./settings-confirm.js";
-import { hj, joinError, joinResponseCode } from "./hub-company-join-strings.js";
+import { hj, joinError } from "./hub-company-join-strings.js";
+import { refusalCode, refusalMessage } from "./settings-hub-join-refusal.js";
 import { j1, probeMessage, waitingMessage, reasonMessage, leftOf } from "./hub-join-one-strings.js";
 import { confirmPlace, pendingView } from "./hub-confirm-place.js";
 import { classifyJoinInput, fromHandoffText, jc } from "./hub-join-code-input.js";
@@ -59,6 +60,10 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
   const [view, setView] = useState(undefined), [error, setError] = useState(null), [busy, setBusy] = useState(false), [pending, setPending] = useState(null), [identityChanged, setIdentityChanged] = useState(false);
   const [bound, setBound] = useState(false), [timedOut, setTimedOut] = useState(false), [notice, setNotice] = useState(null);
   const waitDeadline = useRef(Date.now() + LOCAL_WAIT_MS), reading = useRef(null);
+  // #4977 r4: an attempt whose late Recover was refused as expired, as this page last showed it, and the refusal's words.
+  // Every later read keeps it expired (a slower poll answering held, or a discovery that no longer lists it) until another
+  // attempt is current or a new Start begins.
+  const expiredAttempt = useRef(null);
   const [form, setForm] = useState(() => {
     let address = ""; try { const candidate = new URLSearchParams(location.hash.slice(1)).get("join"); if (candidate && candidate.length <= 8192) address = candidate; } catch {}
     return { address, label: "" };
@@ -81,7 +86,9 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
     try { const r = await api(root + "/probe", { method: "POST", body: JSON.stringify({ address }) });
       if (!live.current || seq !== probeSeq.current || address !== current.current) return;
       // No answer at all (a network error, an older server): recorded as answered-without-a-word, which never blocks Start.
-      setProbe(r.ok ? { ...r.body, address } : r.body && r.body.ok === false && typeof r.body.reason === "string" ? { ...r.body, address } : { address, none: true });
+      // #4977 r1 P3: this Fleet's own refusal of the look (no private admin session) is said, not taken for no answer.
+      setProbe(r.ok ? { ...r.body, address } : r.body && r.body.ok === false && typeof r.body.reason === "string" ? { ...r.body, address }
+        : refusalMessage(r.body?.error) ? { address, refused: r.body.error } : { address, none: true });
     } catch { if (live.current && seq === probeSeq.current) setProbe({ address, none: true }); }
     finally { if (inflight.current === address) inflight.current = ""; if (live.current && seq === probeSeq.current) setProbing(false); }
   };
@@ -112,11 +119,17 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
     const request = (async () => {
       // An older operation can be current while this handoff still awaits local confirmation.
       // Discover the current pointer until our handoff matches; only then retain its operation id.
-      const operationId = view?.operationId && (!waiting || view.handoffId === waiting) ? view.operationId : null;
+      // Another session's attempt (foreign) is read only through discovery: its explicit status needs that session (#4977 r3).
+      const operationId = view?.operationId && !view.foreign && (!waiting || view.handoffId === waiting) ? view.operationId : null;
       try { const result = await api(root + (operationId ? `?operationId=${encodeURIComponent(operationId)}` : ""));
         if (!live.current || gen !== token.current) return;
-        if (!result.ok) { setError(joinError(result.body?.error)); return; }
-        setView(result.body.operation ?? null); setBound(result.body.bound === true); setError(null);
+        if (!result.ok) { setError(refusalMessage(result.body?.error) || joinError(result.body?.error)); return; }
+        let operation = result.body.operation ?? null; const gone = expiredAttempt.current;
+        // A fresh terminal view of that attempt (cancelled, ended, saved) wins over the remembered expiry (#4977 r5).
+        const settled = gone && operation?.operationId === gone.view.operationId && ["cancelled", "ended", "saved"].includes(operation.state);
+        if (gone && !settled && (!operation || operation.operationId === gone.view.operationId)) operation = operation ? { ...operation, reason: "expired" } : gone.view;
+        else expiredAttempt.current = null;
+        setView(operation); setBound(result.body.bound === true); setError(expiredAttempt.current ? expiredAttempt.current.message : null);
       } catch { if (live.current && gen === token.current) setError(hj("unknown")); }
     })();
     reading.current = request;
@@ -179,6 +192,7 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
   const start = async (e, trust) => {
     e.preventDefault(); if (busy || (!trust && !ready) || trust && (trust !== trustCandidate || probing)) return;
     const gen = ++token.current; setBusy(true); setError(null); setNotice(null); setPending(null); setIdentityChanged(false); setCode(""); setCodeError(null);
+    expiredAttempt.current = null;
     if (trust) setTrustedStart(kind.address);
     const handoffId = crypto.randomUUID(); submittedHandoff.current = handoffId;
     // Open the Fleet-owned waiting page during the user gesture, with no opener or cross-origin messaging.
@@ -191,7 +205,7 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       if (!live.current || gen !== token.current) return;
       if (!result.ok || !result.body?.operation) { if (trust) setTrustedStart(null); await read();
         if (result.confirmed?.state === "rejected" && result.confirmed.outcome?.reason_code === "withdrawn") { setError(null); setNotice(jw("localWithdrawn")); return; }
-        const code = joinResponseCode(result); setError(result.confirmed?.state === "expired" ? jw("localExpired") : code === "conflict" ? jc("blocked") : joinError(code)); setIdentityChanged(code === "identity-changed"); return; }
+        const code = refusalCode(result); setError(result.confirmed?.state === "expired" ? jw("localExpired") : code === "conflict" ? jc("blocked") : refusalMessage(code) || joinError(code)); setIdentityChanged(code === "identity-changed"); return; }
       const operation = result.body.operation; setView(operation); setError(null);
 
     } catch { if (live.current && gen === token.current) { if (trust) setTrustedStart(null); setError(hj("unknown")); } }
@@ -204,7 +218,7 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       const result = await confirmedWrite(root + "/repair-trust", { body: { address: repaired }, label: hj("repair"), onPending: (id, change) => { if (live.current && gen === token.current) onPending(id, change); } });
       if (!live.current || gen !== token.current) return;
       // Look the repaired address up again — only while it is still the one in the input (moved on: that address's own look stands).
-      if (result.ok) { setIdentityChanged(false); setError(null); if (current.current === repaired) { setProbe(null); void runProbe(repaired, true); } } else setError(joinError(joinResponseCode(result)));
+      if (result.ok) { setIdentityChanged(false); setError(null); if (current.current === repaired) { setProbe(null); void runProbe(repaired, true); } } else setError((refusalMessage(refusalCode(result)) || joinError(refusalCode(result))));
     } catch { if (live.current && gen === token.current) setError(hj("unknown")); }
     finally { if (live.current && gen === token.current) { setBusy(false); setPending(null); } }
   };
@@ -215,7 +229,20 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
       const options = { body: { operationId: view.operationId }, label: hj("title") };
       const result = step === "resume" ? await confirmedWrite(root + "/resume", options) : await api(root + "/cancel", { method: "POST", body: JSON.stringify(options.body) });
       if (!live.current || gen !== token.current) return;
-      if (result.ok) setView(result.body.operation); else { setError(joinError(joinResponseCode(result))); await read(); }
+      // #4977 r3: the refusal stays after the refresh (read() clears errors on success): a late Recover keeps its expiry words.
+      // #4977 r5: an answered Cancel (or Recover) is authoritative: the remembered expiry gives way to it.
+      if (result.ok) { expiredAttempt.current = null; setView(result.body.operation); }
+      else {
+        const code = refusalCode(result), message = refusalMessage(code) || joinError(code);
+        if (step === "resume" && code === "expired") {
+          // Recover is retired at once (an older poll still in flight cannot bring it back): ended, unless a lost reply
+          // leaves the outcome open (then held, its expired words naming what to check).
+          const gone = { ...view, reason: "expired", state: view.outcomeKnown === false ? view.state : "ended" };
+          expiredAttempt.current = { view: gone, message };
+          setView(v => v?.operationId === gone.operationId ? { ...v, reason: "expired", state: gone.state } : v);
+        }
+        setError(message); await read(); if (live.current && gen === token.current) setError(message);
+      }
     } catch { if (live.current && gen === token.current) setError(hj("unknown")); }
     finally { if (live.current && gen === token.current) setBusy(false); }
   };
@@ -230,7 +257,7 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
     finally { if (live.current && gen === token.current) setCodeBusy(false); }
   };
   const fleetLabel = (form.label.trim() || probe?.suggestedLabel || hj("defaultFleet")).slice(0, 120);
-  const problem = kind.kind === "error" ? kind.error === "codeOnly" ? jc("codeOnly", kind.code) : j1(kind.error) : probe && !probe.none && probe.address === kind.address ? probeMessage(probe, host) : null;
+  const problem = kind.kind === "error" ? kind.error === "codeOnly" ? jc("codeOnly", kind.code) : j1(kind.error) : probe && !probe.none && probe.address === kind.address ? probe.refused ? refusalMessage(probe.refused) : probeMessage(probe, host) : null;
   // Start once the probe for exactly this address has answered without a problem. A probe that could not answer at all
   // (no reason: a network error, an older server) does not block Start: Start makes the same checks itself.
   const trustCandidate = probe?.address === kind.address ? pilotTrustCandidate(probe) : null;
@@ -290,10 +317,10 @@ export function CompanyJoinSettings({ onSaved, memberEnabled = false, embedded =
     ${view && !retired && (!waiting || view.handoffId === waiting || blocking) ? html`<div role="status" class=${view.foreign ? "hub-join-foreign" : undefined}><strong>${hj(view.state === "saved" ? view.link === "online" ? "saved" : "joining" : view.state === "awaiting-sign-in" ? "awaiting" : view.state === "cancelled" ? "cancelled" : view.state === "held" || view.state === "ended" ? "held" : "joining")}</strong>
       ${view.state === "awaiting-sign-in" ? html`<p class="note hub-join-opened">${j1("opened", probe?.ok && probe.hubName || (() => { try { return new URL(view.hubOrigin).host; } catch { return view.hubOrigin || ""; } })())}${Number.isFinite(view.expiresAt) ? html` <span class="hub-join-left">${j1("left", leftOf(view.expiresAt, now))}</span>` : null}</p>` : null}
       ${view.state === "awaiting-sign-in" && waitingMessage(view.waiting) ? html`<p class="note" role="alert">${waitingMessage(view.waiting)}</p>` : null}
-      ${view.state === "saved" ? html`<p class="note">${hj(view.link === "online" ? "fleetDone" : "offline")}</p>` : view.reason && view.reason !== "cancelled" ? html`<p class="note">${view.reason === "code-denied" ? jc("codeDenied") : reasonMessage(view) || joinError(view.reason)}</p>` : null}
+      ${view.state === "saved" ? html`<p class="note">${hj(view.link === "online" ? "fleetDone" : "offline")}</p>` : view.reason && view.reason !== "cancelled" ? html`<p class="note">${view.reason === "code-denied" ? jc("codeDenied") : reasonMessage(view) || refusalMessage(view.reason, view) || joinError(view.reason)}</p>` : null}
       ${view.foreign ? html`<p class="note">${jc(view.state === "held" ? "foreignHeld" : "foreignBusy", Number.isFinite(view.expiresAt) ? leftOf(view.expiresAt, now) : "")}</p>` : null}
       ${view.issued && view.state !== "saved" ? html`<p class="note">${hj("issued")}</p>` : null}
-      <div class="field-row">${view.state === "awaiting-sign-in" && !view.foreign ? html`<a class="btn btn-sm" href=${root + "/bridge?operationId=" + encodeURIComponent(view.operationId)} target="_blank" rel="noopener">${j1("reopen")}</a>` : null}${view.state === "held" && !["authority", "expired", "denied", "code-denied"].includes(view.reason) ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => action("resume")}>${hj("resume")}</button>` : null}
+      <div class="field-row">${view.state === "awaiting-sign-in" && !view.foreign ? html`<a class="btn btn-sm" href=${root + "/bridge?operationId=" + encodeURIComponent(view.operationId)} target="_blank" rel="noopener">${j1("reopen")}</a>` : null}${view.state === "held" && !["authority", "expired", "denied", "code-denied", "member-unreachable"].includes(view.reason) ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => action("resume")}>${hj("resume")}</button>` : null}
         ${!["saved", "cancelled", "ended"].includes(view.state) && (!view.foreign || view.state === "held") ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => action("cancel")}>${view.state === "awaiting-sign-in" ? j1("cancel") : hj("stop")}</button>` : null}
         ${view.state === "held" && !view.foreign && ["unknown", "uncertain"].includes(view.reason) ? html`<button type="button" class="btn btn-sm hub-join-check" disabled=${busy} onClick=${read}>${hj("retry")}</button>` : null}
         ${view.hubOrigin ? html`<a class="btn btn-sm" href=${view.hubOrigin + "/ui/hub"} target="_blank" rel="noopener noreferrer">${hj("inspect")}</a>` : null}</div>

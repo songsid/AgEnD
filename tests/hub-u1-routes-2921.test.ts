@@ -7,6 +7,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { handleSettingsRequest } from "../src/settings-api.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
+import { CompanyJoinRemoteError } from "../src/hub/join/client.js";
 
 function call(path: string, body: unknown, o: { session?: boolean; gateway?: boolean } = {}) {
   const req: any = Object.assign(new EventEmitter(), { method: "POST", url: path, headers: { "content-type": "application/json" } });
@@ -28,6 +29,17 @@ describe("M-2921: the probe, reconnect and remove routes", () => {
     const r = call("/api/hub/member/company-join/probe", { address: "https://hub.example.test" });
     expect(await r.answer).toEqual({ status: 200, body: { ok: true, hubName: "Acme Hub" } });
     expect(r.controller.probe).toHaveBeenCalledWith({ address: "https://hub.example.test", fleetOrigin: "http://127.0.0.1:4444" }, expect.anything());
+  });
+  // S-362: the Hub's own refusal keeps its word through the route (it was "unavailable": 「目前無法確認結果」), bounded.
+  it.each([
+    ["the Hub's refusal", new CompanyJoinRemoteError("incompatible"), 409, "incompatible"],
+    ["a refusal of the account", new CompanyJoinRemoteError("denied"), 403, "denied"],
+    ["a code outside the wire shape", new CompanyJoinRemoteError("Not_A Code"), 409, "unavailable"],
+    ["a look-alike that is not an Error", { name: "CompanyJoinRemoteError", code: "incompatible" }, 409, "unavailable"],
+  ] as const)("%s comes back as %s", async (_n, error, status, code) => {
+    const r = call("/api/hub/member/company-join/probe", { address: "https://hub.example.test" });
+    r.controller.probe.mockRejectedValueOnce(error);
+    expect(await r.answer).toEqual({ status, body: { ok: false, error: code } });
   });
   it.each([[{ session: false }, 403], [{ gateway: true }, 403]] as const)("probe refused %j", async (o, status) => {
     const r = call("/api/hub/member/company-join/probe", { address: "https://hub.example.test" }, o);

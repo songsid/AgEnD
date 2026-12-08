@@ -119,6 +119,13 @@ function guestSettingsCaller(req: IncomingMessage, url: URL, ctx: { webToken?: s
  * reaches Settings). The link's admin session is answered as on the local dashboard; this keeps the link's old refusal
  * for everyone else where a route has no admin check of its own.
  */
+/** S-362: a company-join refusal from the Hub (CompanyJoinRemoteError, matched by name so the lazily loaded join client stays
+ * out of this module), as a bounded wire code; anything else is null. */
+function remoteJoinCode(error: unknown): string | null {
+  if (!(error instanceof Error) || error.name !== "CompanyJoinRemoteError") return null;
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" && /^[a-z-]{1,64}$/.test(code) ? code : null;
+}
 function linkNonAdmin(req: IncomingMessage, url: URL, ctx: { webToken?: string | null; webSessions?: import("./web-session.js").WebSessionStore | null }): boolean {
   return !!gatewayRequestContext(req) && !guestSettingsCaller(req, url, ctx);
 }
@@ -1446,7 +1453,9 @@ export function handleSettingsRequest(
           json(res, 200, { ok: true, operation: step === "resume" ? await api.resume(id, authority!) : await api.cancel(id, session) });
         }
       } catch (error) {
-        const code = error instanceof CompanyBrowserHostnameConflict ? "separate-hostnames" : error instanceof CompanyIdentityChanged ? "identity-changed" : error instanceof HubProtocolError ? error.code : "unavailable";
+        // S-362: the Hub's own refusal (incompatible, not-found…) keeps its word instead of becoming "unavailable".
+        const code = error instanceof CompanyBrowserHostnameConflict ? "separate-hostnames" : error instanceof CompanyIdentityChanged ? "identity-changed" : error instanceof HubProtocolError ? error.code
+          : remoteJoinCode(error) ?? "unavailable";
         json(res, code === "denied" || code === "revoked" ? 403 : code === "invalid" ? 400 : 409, { ok: false, error: code });
       }
     })();
