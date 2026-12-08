@@ -385,7 +385,6 @@ export function randomHex(bytes) {
   return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** The preview's address for the Test Room: { origin, bootId } as the server gave it, else null. */
 /** A phone held sideways (test-room.css uses the same query): the page's header leaves little height under it. */
 export const SHORT_TOUCH = "(pointer: coarse) and (max-height: 540px)";
 
@@ -405,17 +404,19 @@ export function fitStage(holder, win = globalThis) {
     else holder.style.removeProperty("--tr-fit");
   };
   measure();
-  const observer = typeof win.ResizeObserver === "function" ? new win.ResizeObserver(measure) : null;
-  if (scroller) observer?.observe(scroller);
-  win.addEventListener?.("resize", measure);
+  // The scrolling area's own size changes are watched; with none (or no ResizeObserver), the window's.
+  const observer = scroller && typeof win.ResizeObserver === "function" ? new win.ResizeObserver(measure) : null;
+  observer?.observe(scroller);
+  if (!observer) win.addEventListener?.("resize", measure);
   if (win.matchMedia?.(SHORT_TOUCH)?.matches) holder.scrollIntoView?.({ block: "start" });
   return () => {
     observer?.disconnect();
-    win.removeEventListener?.("resize", measure);
+    if (!observer) win.removeEventListener?.("resize", measure);
     holder.style.removeProperty("--tr-fit");
   };
 }
 
+/** The preview's address for the Test Room: { origin, bootId } as the server gave it, else null. */
 export function previewOf(v) {
   return isPlainObject(v) && typeof v.bootId === "string" && typeof v.origin === "string" ? { origin: v.origin, bootId: v.bootId } : null;
 }

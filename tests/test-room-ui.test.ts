@@ -1022,11 +1022,24 @@ describe("the stage on a phone held sideways (fitStage, test-room.css)", () => {
     const undo = R.fitStage(phone.holder, phone.win);
     expect(phone.props.get("--tr-fit")).toBe("286px");
     expect(phone.scrolled).toEqual([{ block: "start" }]);
+    expect(phone.listeners.size).toBe(0);   // the scrolling area is observed; the window is not
     phone.scroller.clientHeight = 250.6;   // the browser's own bars came back
     phone.resize();
     expect(phone.props.get("--tr-fit")).toBe("250px");
     undo();
-    expect([phone.props.has("--tr-fit"), phone.listeners.size, phone.disconnected()]).toEqual([false, 0, true]);
+    expect([phone.props.has("--tr-fit"), phone.disconnected()]).toEqual([false, true]);
+
+    // No scrolling area: the window's height, kept on its resizes.
+    const bare = setup(true);
+    bare.holder.parentElement = null;
+    Object.assign(bare.win, { innerHeight: 390, visualViewport: { height: 371.5 } });
+    const undoBare = R.fitStage(bare.holder, bare.win);
+    expect([bare.props.get("--tr-fit"), bare.listeners.size]).toEqual(["371px", 1]);
+    bare.win.visualViewport.height = 300;
+    for (const fn of bare.listeners) fn();
+    expect(bare.props.get("--tr-fit")).toBe("300px");
+    undoBare();
+    expect(bare.listeners.size).toBe(0);
 
     const desk = setup(false);
     R.fitStage(desk.holder, desk.win);
