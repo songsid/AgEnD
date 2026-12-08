@@ -193,6 +193,7 @@ it("a failed receipt write commits nothing; the exact retry hands off once (Pris
   const failed = await a.raw("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId }); expect(failed.isError).toBe(true);
   rig!.db.exec("DROP TRIGGER fail_receipt");
   expect(w.posts()).toEqual([]); expect(w.agentMembers()).toEqual([]);
+  expect(rig!.db.prepare("SELECT count(*) AS n FROM hub_mcp_calls").get()).toEqual({ n: 0 }); expect(budget()).toEqual({ n: 0 });
   expect(await a.call("hub_room_handoff", { room: w.roomId, agent: e.id, brief: BRIEF, operationId })).toMatchObject({ ok: true, status: "handed-off" });
   expect(w.posts()).toHaveLength(1); expect(w.agentMembers()).toHaveLength(1); expect(budget()).toEqual({ n: 1 });
 });
