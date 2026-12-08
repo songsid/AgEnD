@@ -211,6 +211,43 @@ describe("the store: each file shows its own upload progress", () => {
     await again;
     expect([e.outgoing.state, calls.at(-1)!.body.attachments]).toEqual(["sent", ["1".repeat(32), "2".repeat(32)]]);
   });
+  it("#4979: a file that changed after it was attached says so (attach it again); a dropped connection still says check the connection", async () => {
+    const made: any[] = [];
+    const { s, calls } = await store((path) => (path === "/ui/send" ? { body: { sent: true, messageId: "m1" } } : { body: {} }), { XMLHttpRequest: fakeXhr(made) });
+    // As Chromium does: once the file on disk changed, reading the attached File rejects (NotReadableError).
+    const blob = (readable: boolean) => ({ arrayBuffer: () => (readable ? Promise.resolve(new ArrayBuffer(1)) : Promise.reject(new DOMException("changed", "NotReadableError"))) });
+    const changed = { ...file("Workbook B.xlsx", 17_988_643, ""), slice: () => blob(false) };
+    const steady = { ...file("Workbook A.xlsx", 11_048_903, ""), slice: () => blob(true) };
+    s.state.pendingFiles.w = [steady, changed];
+    const going = s.send("w");
+    await flush(); await flush();
+    made[0].answer(200, { id: "1".repeat(32) });
+    await flush(); await flush();
+    made[1].onerror();
+    await going;
+    const [e] = s.state.outgoing.w;
+    expect([e.outgoing.state, e.files.map((f: any) => f.state), calls.some((c) => c.path === "/ui/send")]).toEqual(["failed", ["done", "failed"], false]);
+    expect(e.outgoing.error).toBe("Workbook B.xlsx: the file changed after it was attached — attach it again");
+    // Retry sends the same File: the browser refuses it again (an abort reads the same), and the words stay.
+    const again = s.retryOutgoing("w", e.clientId);
+    await flush(); await flush();
+    made[2].onabort();
+    await again;
+    expect([e.outgoing.state, e.outgoing.error]).toEqual(["failed", "Workbook B.xlsx: the file changed after it was attached — attach it again"]);
+    // The file is readable: the connection dropped, as before.
+    const net = await store(() => ({ body: {} }), { XMLHttpRequest: fakeXhr(made) });
+    net.s.state.pendingFiles.w = [{ ...steady }];
+    const lost = net.s.send("w");
+    await flush(); await flush();
+    made.at(-1).onerror();
+    await lost;
+    expect(net.s.state.outgoing.w[0].outgoing.error).toBe("Workbook A.xlsx: the upload was cut off — check the connection");
+  });
+  it("#4979: zh-TW words for a changed file", async () => {
+    const t = await i18n("zh-TW");
+    expect(t("chatUpload.fileChanged")).toBe("這個檔案在附加後有變更，請重新附加");
+    await i18n("en");
+  });
   it("a 401 on an upload ends the session as fetch's would (AgendAuth.unauthorized)", async () => {
     const made: any[] = [];
     const unauthorized = vi.fn();

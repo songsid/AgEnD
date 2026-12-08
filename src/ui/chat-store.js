@@ -10,6 +10,13 @@
 import "/assets/chat-render.js";
 import { createLiveAgentReplies } from "./chat-live-replies.js";
 import { usageCreditsActions } from "./usage-credits-card.js";
+import { register } from "/assets/app-i18n.js";
+
+// #4979: its own namespace (a tab kept open across an update keeps the release's chat dictionary).
+register("chatUpload", {
+  en: { fileChanged: "the file changed after it was attached — attach it again" },
+  "zh-TW": { fileChanged: "這個檔案在附加後有變更，請重新附加" },
+});
 /** A message's identity on this page (ids restart with each fleet process; the boot makes them unique). */
 const msgKeyOf = (m) => `${m.boot}-${m.id}`;
 
@@ -343,6 +350,11 @@ export function createChatStore(deps) {
     const rows = out && out.length ? (s.msgs[name] || []).concat(out) : (s.msgs[name] || []);
     return s.resendBusy.size ? rows.map(m => s.resendBusy.has(msgKeyOf(m)) ? { ...m, resending: true } : m) : rows;
   }
+  /** #4979: whether the browser can no longer read a file the person attached (it changed on disk since). */
+  async function fileUnreadable(file) {
+    if (!file || typeof file.slice !== "function") return false;
+    try { await file.slice(0, 1).arrayBuffer(); return false; } catch { return true; }
+  }
   /** Upload one file, its progress told as it goes (XHR: fetch cannot report an upload's progress). */
   async function uploadFile(target, file, onProgress) {
     const url = `/ui/upload?instance=${encodeURIComponent(target)}`;
@@ -371,8 +383,11 @@ export function createChatStore(deps) {
         if (xhr.status >= 200 && xhr.status < 300 && body && typeof body.id === "string") resolve(body);
         else reject(new Error(body && body.error ? `${file.name}: ${body.error}` : `${file.name}: upload failed (${xhr.status})`));
       };
-      xhr.onerror = () => reject(new Error(`${file.name}: ${t("chat.uploadNoConnection")}`));
-      xhr.onabort = () => reject(new Error(`${file.name}: ${t("chat.uploadNoConnection")}`));
+      // #4979: a browser does not send a file that changed after it was attached (saved again, synced); its request
+      // fails as a dropped connection would. Reading one byte of it tells the two apart.
+      const cutOff = () => { fileUnreadable(file).then((changedFile) => reject(new Error(`${file.name}: ${t(changedFile ? "chatUpload.fileChanged" : "chat.uploadNoConnection")}`))); };
+      xhr.onerror = cutOff;
+      xhr.onabort = cutOff;
       xhr.send(file);
     });
   }
