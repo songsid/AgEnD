@@ -1510,6 +1510,12 @@ export class InstanceLifecycle {
       this.notifyParked(name, "dialog_parked", text, category ? t("fleet.interaction_parked", place, category) : t("fleet.dialog_parked", place, data.description));
     }, this.ctx.logger, `daemon.dialog_parked[${name}]`));
 
+    // M-4238: an answer AgEnD made that a person would want to see (Claude's account question after AgEnD's own profile
+    // switch): a line on the agent's Log tab, nothing in the channel.
+    daemon.on("dialog_answer_logged", safeHandler((data: { name: string; event: string; detail: Record<string, unknown> }) => {
+      this.ctx.eventLog?.insert(name, data.event, data.detail);
+    }, this.ctx.logger, `daemon.dialog_answer_logged[${name}]`));
+
     // #2897: the held dialog is gone (closed, answered, auto-answered) — its notices go with it.
     daemon.on("dialog_unparked", safeHandler(() => this.ctx.resolveParkedNotice?.(name), this.ctx.logger, `daemon.dialog_unparked[${name}]`));
 

@@ -1,0 +1,45 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;246mv2.1.339[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;246mOpus 5.5 with high effort · Claude Team[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;246m~/work[39m
+
+
+[38;5;246m[48;5;237m❯ [38;5;231mReply with just: ok[39m
+
+[38;5;231m[49m●[39m ok
+
+[38;5;246m✻[39m [38;5;246mChurned for 0s · done 11:33 AM[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[38;5;220m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;220mCopy this session to new-user@example.test (Example Org)?[0m
+
+  Continuing this conversation in a new account shares its history, including the files that Claude read, with that account. Its
+  organization's admins may be able to read it.
+
+    Continue
+  [38;5;153m❯[39m [38;5;153mGo Back[39m
+
+
+  [38;5;246mEnter to confirm · Esc to cancel[39m
