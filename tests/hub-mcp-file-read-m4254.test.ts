@@ -76,9 +76,10 @@ it("reads a text file inline, quoted, and audits the read with the app", async (
 });
 
 it("cuts a long text at 256 KiB on a character boundary and links the whole file, fetched once", async () => {
-  const w = await world(), a = await w.app(), body = "é".repeat(HUB_FILE_TEXT_INLINE), fileId = await w.share("long.txt", body);
+  // A 3-byte character, so the 256 KiB cut falls inside one.
+  const w = await world(), a = await w.app(), body = "中".repeat(HUB_FILE_TEXT_INLINE / 2), fileId = await w.share("long.txt", body);
   const read = await a.call("hub_file_read", { room: w.roomId, file: fileId });
-  expect(read.data.truncated).toBe(true); expect(read.data.text).toBe("é".repeat(HUB_FILE_TEXT_INLINE / 2));
+  expect(read.data.truncated).toBe(true); expect(read.data.text).toBe("中".repeat(Math.floor(HUB_FILE_TEXT_INLINE / 3)));
   const { url, curl, singleUse } = read.data.download;
   expect(singleUse).toBe(true); expect(url).toMatch(/^https:\/\/hub\.example\.test\/mcp\/files\/[A-Za-z0-9_-]{43}$/);
   expect(curl).toBe(`curl --fail --silent --show-error --output hub-file-${fileId}.txt ${url}`);
@@ -150,5 +151,14 @@ it("#4970: a person outside the room can't open its files by guessing the room o
   const w = await world(), fileId = await w.share("a.txt", "members only"), outsider = await w.app(HUB_MCP_SCOPES, w.outsider);
   expect(await outsider.call("hub_file_read", { room: w.roomId, file: fileId })).toMatchObject({ ok: false, code: "not-found" });
   expect(await outsider.call("hub_file_read", { room: "Project", file: fileId })).toMatchObject({ ok: false, code: "not-found" });
+  expect(w.reads()).toEqual([]);
+});
+
+it("a link stops working when the app's scopes are narrowed to exclude files:read", async () => {
+  const w = await world(), a = await w.app(), pdf = await w.share("b.pdf", "%PDF-1.4");
+  const linked = await a.call("hub_file_read", { room: w.roomId, file: pdf }), url = rig!.base + new URL(linked.data.download.url).pathname;
+  const narrowed = await w.form("/mcp/oauth/token", { grant_type: "refresh_token", client_id: a.clientId, refresh_token: a.credentials.refresh_token, resource, scope: "rooms:read" });
+  expect(narrowed.status).toBe(200);
+  expect((await fetch(url)).status).toBe(403);
   expect(w.reads()).toEqual([]);
 });
