@@ -22,7 +22,7 @@ describe("M-4243: importValueClass", () => {
   it("plain: numbers and switch words, flags, packages and versions, https addresses of lowercase words", () => {
     for (const v of ["-y", "0", "8080", "true", "off", "stdio", "--stdio", "--read-only-mode", "--headless", "--port=8080", "@modelcontextprotocol/server-github",
       "@playwright/mcp@latest", "@scope/name@1.2.3", "mcp-server-fetch@1.2.3", "mcp-server-time==0.6.2", "name==1.2", "https://mcp.example.invalid/sse",
-      "https://api.example.invalid/v1/mcp"]) expect(importValueClass(v), v).toBe("plain");
+      "https://api.example.invalid/v1/mcp", "https://mcp.example.invalid/2025-03-26/server-name/sse"]) expect(importValueClass(v), v).toBe("plain");
   });
   it("key: known key shapes, long letter-and-digit runs, a flag or address carrying one", () => {
     for (const v of [GH, SK, `Bearer ${"x".repeat(4)}`, "abcd1234efgh5678ijkl", `--api-key=${SK}`, HOOK, ["eyJhbGciOi", "eyJzdWIi", "sig"].join("."),
@@ -44,11 +44,19 @@ describe("M-4243: importValueClass", () => {
       "a1b2c3d4e5f6g7h8@1.0.0", "@a1b2c3d4e5f6g7h8/x@1.0.0",
       "--password=1234567", "--api-key=true", "-AbCdEfGhIj", "--Hunter_Pass"]) expect(importValueClass(v), v).not.toBe("plain");
   });
+  it("Fable on #4961 r2: an address part that reads as a token, and a PIN, OTP or PW, are hidden", () => {
+    for (const v of ["https://a.example.invalid/k/a1b2c3d4e5f6", "https://a.example.invalid/hook/k3j9x2m7q1", `https://a.example.invalid/services/${"abcdefghijklmnopqrstuvwx"}`,
+      "https://a1b2c3d4e5f6.example.invalid/sse", "https://a.example.invalid/x/abcdefghijklmnopq"]) expect(importValueClass(v), v).toBeNull();
+    for (const [name, v] of [["PIN", "123456"], ["DB_PW", "482913"], ["OTP_CODE", "654321"], ["--pin", "1234"], ["user-pw", "true"]]) expect(importValueClass(v, name), `${name}=${v}`).toBeNull();
+    expect(importValueClass("--pin=1234"), "a --pin flag's value").toBeNull();
+  });
+
   it("Fable on #4961: a value named as secret is never plain, whatever it looks like", () => {
     for (const name of ["GITHUB_TOKEN", "API_KEY", "PASSWORD", "Authorization", "X-Session", "cookie", "--client-secret", "--pwd", "PRIVATE_DIR", "CREDENTIALS"]) {
       for (const v of ["0", "true", "-y", "@scope/name@1.2.3", "https://mcp.example.invalid/sse"]) expect(importValueClass(v, name), `${name}=${v}`).toBeNull();
     }
     expect(importValueClass("0", "DEBUG")).toBe("plain");
+    expect(importValueClass("8080", "SPINNER_PORT"), "pin inside a word is not a PIN").toBe("plain");
     expect(importValueClass(SK, "API_KEY"), "a key shape still says so").toBe("key");
   });
 });

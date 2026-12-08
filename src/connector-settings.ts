@@ -70,7 +70,7 @@ function keyLike(value: string): boolean {
   return /^[\w+/=.~-]{16,}$/.test(value) && /[A-Za-z]/.test(value) && /\d/.test(value);
 }
 /** Fable on #4961: a value whose name (its variable, header, query name, or the flag before it) says it is secret. */
-const SECRET_NAME = /key|token|secret|pass|pwd|auth|cred|session|cookie|private|signature/i;
+const SECRET_NAME = /key|token|secret|pass|pwd|auth|cred|session|cookie|private|signature|(?:^|[_-])(?:pin|otp|pw)(?:$|[_-])/i;
 /** Short values that are settings, not secrets: a number, a switch word, a transport or log level. */
 const SHORT_PLAIN = /^(?:\d{1,7}|true|false|yes|no|on|off|none|null|auto|stdio|sse|http|debug|info|warn|warning|error|trace)$/i;
 /** `-y`, `--stdio`, `--read-only-mode`: a one-letter flag, or a lowercase word flag. */
@@ -83,8 +83,15 @@ const PACKAGE = new RegExp(`^(?:@${PACKAGE_NAME}/${PACKAGE_NAME}(?:@${VERSION})?
 function plainPackage(value: string): boolean {
   return PACKAGE.test(value) && !value.replace(/(?:@|==)[^@/]*$/, "").split("/").some(part => keyLike(part.replace(/^@/, "")));
 }
-/** A part of an address's host or path that reads as words: lowercase, no part longer than a word. */
-const WORDS = /^[a-z0-9]{1,24}(?:[-_.][a-z0-9]{1,24})*$/;
+/**
+ * A part of an address's host or path that reads as words: lowercase pieces joined by - _ or ., none longer than 16
+ * characters, and none of 8 or more mixing letters and digits (Fable on #4961: /k/a1b2c3d4e5f6 is a token, not a word).
+ * v1, mcp, sse, 2025-03-26 and server-name read as words.
+ */
+function words(part: string): boolean {
+  return /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/.test(part)
+    && part.split(/[-_.]/).every(piece => piece.length <= 16 && !(piece.length >= 8 && /[a-z]/.test(piece) && /\d/.test(piece)));
+}
 
 /**
  * M-4243: how the import preview treats one found value. "plain": shown and Plain from the start — a number or switch
@@ -109,7 +116,7 @@ export function importValueClass(value: string, name = ""): "plain" | "key" | nu
       if (parts.some(part => keyLike(decodeURIComponent(part)))) return "key";
       // The host as written: the parsed hostname is lowercased.
       const host = value.slice("https://".length).split(/[/?#]/)[0]!.replace(/:\d{1,5}$/, "");
-      return host.split(".").every(label => WORDS.test(label)) && parts.every(part => WORDS.test(part)) ? "plain" : null;
+      return host.split(".").every(words) && parts.every(words) ? "plain" : null;
     } catch { return null; }
   }
   return null;
