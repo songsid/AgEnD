@@ -16,12 +16,12 @@ const server = (extra: Record<string, unknown> = {}) => ({ id: "wiki", type: "st
   agents: ["alpha", "beta"], loopback_http: false, ...extra });
 const AGENTS = [{ name: "alpha", display_name: "Alpha Writer", servers: ["wiki"], in_hub_answers: false }, { name: "beta", servers: ["wiki"], in_hub_answers: false }];
 
-async function fixture(language: string, srv: Record<string, unknown>, respond: (path: string, options?: any) => { status?: number; body: unknown } | undefined = () => undefined) {
+async function fixture(language: string, srv: Record<string, unknown>, respond: (path: string, options?: any) => { status?: number; body: unknown } | undefined | Promise<{ status?: number; body: unknown } | undefined> = () => undefined) {
   const pg = page({ url: "http://127.0.0.1:19280/settings/connectors", storage: { agend_tour_done: "1" } }); mounted.push(pg);
   const calls: string[] = [];
   (globalThis as any).fetch = async (path: string, options: any = {}) => {
     calls.push(path);
-    const r = respond(path, options) ?? { body: path === "/api/settings/connectors" ? { servers: [srv], agents: AGENTS } : { ok: true } };
+    const r = (await respond(path, options)) ?? { body: path === "/api/settings/connectors" ? { servers: [srv], agents: AGENTS } : { ok: true } };
     return { ok: (r.status ?? 200) < 300, status: r.status ?? 200, headers: { get: () => "application/json" }, json: async () => r.body };
   };
   await import("/ui/js/settings-strings.js");
@@ -154,15 +154,41 @@ describe("M-4243: the steps on a connector card", () => {
       if (path.endsWith("/test")) return { body: changed };
       return undefined;
     });
+    // A test of the earlier connection found other tools; then what it connects to is changed before they are reviewed.
+    fire(button(pg, "Test and read its tools"), "click"); await until(() => pg.root.textContent.includes("Added: write"));
+    expect(nextLine(pg)).toBe("Next: review its tool changes.");
     fire(button(pg, "Change"), "click"); await until(() => Array.from(pg.root.querySelectorAll("input[type=text]")).some((i: any) => i.value === "npx"));
     const command = Array.from(pg.root.querySelectorAll("input[type=text]")).find((i: any) => i.value === "npx") as any;
     command.value = "uvx"; fire(command, "input"); await settle(5);
     fire(pg.root.querySelector("form.agend-connector-form")!, "submit");
     await until(() => pg.root.querySelector(".agend-connector-steps") && nextLine(pg) === "Next: test it to read its tools.");
-    fire(button(pg, "Test and read its tools"), "click"); await until(() => nextLine(pg) === "Next: review its tool changes.");
+    expect(pg.root.textContent, "the earlier connection's test result is gone").not.toContain("Added: write");
+    fire(button(pg, "Test and read its tools"), "click"); await until(() => pg.root.textContent.includes("Added: write"));
+    expect(nextLine(pg), "the fresh test's changes are reviewed next").toBe("Next: review its tool changes.");
+    expect(steps(pg)).toEqual(["done", "next", "-", "-"]);
     fire(button(pg, "Accept the new tools"), "click"); await until(() => calls.some((c) => c.endsWith("/review")));
     await until(() => nextLine(pg).startsWith("Next: restart"));
     expect(nextLine(pg)).toBe("Next: restart Alpha Writer, beta to load it.");
+  });
+
+  it("Prism on #4959: while the Fleet is read again after a save, the card already goes by the saved agents", async () => {
+    let view = server({ agents: [] }), hold: (() => void) | null = null;
+    const { pg } = await fixture("en", view, (path) => {
+      if (path === "/api/settings/connectors") {
+        const body = { servers: [view], agents: AGENTS };
+        return hold === null ? { body } : new Promise((done) => { const go = hold!; hold = () => { go(); done({ body }); }; });
+      }
+      if (path.endsWith("/agents")) { hold = () => {}; view = server({ agents: ["alpha"] }); return { body: { ok: true } }; }
+      return undefined;
+    });
+    const alpha = Array.from(pg.root.querySelectorAll(".agend-connector-agent-list input[type=checkbox]"))[0] as any;
+    alpha.checked = true; fire(alpha, "change"); await settle(5);
+    fire(button(pg, "Save choice"), "click"); await until(() => nextLine(pg).startsWith("Next: restart"));
+    expect(nextLine(pg), "before the read answers").toBe("Next: restart Alpha Writer to load it.");
+    expect(removedLine(pg)).toBeUndefined();
+    const release = hold as unknown as () => void; hold = null; release(); await settle(10);
+    expect(nextLine(pg)).toBe("Next: restart Alpha Writer to load it.");
+    expect(removedLine(pg)).toBeUndefined();
   });
 
   it("only its name changed in the edit form: no new test is asked for", async () => {

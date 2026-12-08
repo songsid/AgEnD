@@ -249,10 +249,11 @@ function AgentsChooser({ server, agents, onDone }) {
  * restart is what stops it using the connector.
  */
 export function connectorSteps(server, { affected = [], reviewing = false, needsTest = false } = {}) {
-  const using = server.agents || [], tested = !!server.tools && !needsTest, review = tested && (server.tools_changed === true || reviewing), chosen = using.length > 0;
+  // A test that found other tools is reviewed next, also right after a change to what it connects to (Prism on #4959).
+  const using = server.agents || [], review = !!server.tools && (server.tools_changed === true || reviewing), tested = !!server.tools && !needsTest, chosen = using.length > 0;
   const load = affected.filter((n) => using.includes(n)), removed = affected.filter((n) => !using.includes(n));
-  const next = !tested || review ? 2 : !chosen ? 3 : load.length ? 4 : 0;
-  const line = !tested ? "nextTest" : review ? "nextReview" : !chosen ? "nextAgents" : load.length ? "nextRestart" : "setUp";
+  const next = review || !tested ? 2 : !chosen ? 3 : load.length ? 4 : 0;
+  const line = review ? "nextReview" : !tested ? "nextTest" : !chosen ? "nextAgents" : load.length ? "nextRestart" : "setUp";
   return { done: [true, tested && !review, tested && !review && chosen, false], next, line, load, removed };
 }
 
@@ -272,6 +273,8 @@ function ServerCard({ server, agents, reload }) {
   // M-4243: the agents a change made on this card in this visit touched (its agents, settings or keys, its tools recorded
   // or accepted: those using it then, and any taken off it), and whether what it connects to changed since its last test.
   const [affected, setAffected] = useState([]), [needsTest, setNeedsTest] = useState(false);
+  // Prism on #4959: the agents just saved, until the Fleet's answer is read again (the card never names them from before).
+  const [savedAgents, setSavedAgents] = useState(null);
   const touched = (names) => setAffected((a) => [...new Set([...a, ...names])]);
   const runTest = async () => {
     setBusy(true); setNote(null);
@@ -298,11 +301,11 @@ function ServerCard({ server, agents, reload }) {
       if (r.ok) reload(); else setNote({ error: true, ...errorOf(r) });
     } catch { setNote({ error: true, text: ct("err_failed") }); } finally { setBusy(false); }
   };
-  if (editing) return html`<${ServerForm} server=${server} onDone=${({ connection }) => { setEditing(false); if (connection) setNeedsTest(true); touched(server.agents); reload(); }} onCancel=${() => setEditing(false)} />`;
+  if (editing) return html`<${ServerForm} server=${server} onDone=${({ connection }) => { setEditing(false); if (connection) { setNeedsTest(true); setTest(null); } touched(server.agents); reload(); }} onCancel=${() => setEditing(false)} />`;
   const changed = test && test.changed;
   return html`<section class="card agend-connector" data-connector=${server.id}>
     <header class="agend-connector-head"><h3>${server.display_name || server.id}</h3><code>${server.id}</code></header>
-    <${ConnectorSteps} server=${server} agents=${agents} affected=${affected} needsTest=${needsTest} reviewing=${!!(test && test.changed)} />
+    <${ConnectorSteps} server=${savedAgents ? { ...server, agents: savedAgents } : server} agents=${agents} affected=${affected} needsTest=${needsTest} reviewing=${!!(test && test.changed)} />
     <p class="agend-connector-what">${server.type === "stdio" ? ct("runs", [server.command, ...(server.args || [])].join(" ")) : ct("address", server.url)}</p>
     ${server.type === "stdio" ? html`<p class="note agend-connector-pin">${ct("pinHint")}</p>` : null}
     ${server.secrets.length ? html`<ul class="agend-connector-secrets">${server.secrets.map((s) => html`<li key=${s.name}><code>${s.name}</code> ${s.saved ? ct("saved") : ct("notSaved")}</li>`)}</ul>` : null}
@@ -318,7 +321,7 @@ function ServerCard({ server, agents, reload }) {
       ${changed.removed.length ? html`<p>${ct("removedTools", changed.removed.join(", "))}</p>` : null}
       ${changed.altered.length ? html`<p>${ct("altered", changed.altered.join(", "))}</p>` : null}
       <button type="button" class="btn btn-sm" disabled=${busy} onClick=${accept}>${ct("accept")}</button></div>` : null}
-    <${AgentsChooser} key=${`${server.agents.join(",")}:${server.fleet_default}`} server=${server} agents=${agents} onDone=${(picked) => { touched([...server.agents, ...picked]); reload(); }} />
+    <${AgentsChooser} key=${`${server.agents.join(",")}:${server.fleet_default}`} server=${server} agents=${agents} onDone=${(picked) => { setSavedAgents(picked); touched([...server.agents, ...picked]); Promise.resolve(reload()).finally(() => setSavedAgents(null)); }} />
     <${Feedback} note=${note} />
     <div class="row"><button type="button" class="btn btn-sm" disabled=${busy} onClick=${runTest}>${busy ? ct("testing") : ct("test")}</button>
       <button type="button" class="btn btn-sm" disabled=${busy} onClick=${() => setEditing(true)}>${ct("edit")}</button>
