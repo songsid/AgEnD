@@ -3,7 +3,8 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, ra
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { CompanyJoinClient, CompanyJoinRemoteError, CompanyJoinReachError, type CompanyJoinRequestTrace } from "./client.js";
+import { CompanyJoinClient, CompanyJoinClockError, CompanyJoinRemoteError, CompanyJoinReachError, type CompanyJoinRequestTrace } from "./client.js";
+import { HUB_CLOCK_WARN_MS } from "../clock.js";
 import { CompanyCertificateTrust, pilotTrustChoice, type PilotTrustChoice } from "./certificate-trust.js";
 import { hostname } from "node:os";
 import { readDisplay, saveStartDisplay, settleDisplay, type CompanyDisplay } from "./display.js";
@@ -83,7 +84,8 @@ export class CompanyJoinController {
   /** M-4266: a Hub request's trace (client.ts). A status poll every ~1.5 s is logged when its outcome changes, not each time. */
   traced(entry: CompanyJoinRequestTrace): void {
     if (entry.request === "status" || entry.request === "status.challenge") {
-      const id = `${entry.operationId ?? ""}:${entry.request}`, key = [entry.result, entry.status, entry.error, entry.hubCode, entry.ip, entry.phase].join("|");
+      const id = `${entry.operationId ?? ""}:${entry.request}`, key = [entry.result, entry.status, entry.error, entry.hubCode, entry.ip, entry.phase,
+        Math.abs(entry.clockOffsetMs ?? 0) > HUB_CLOCK_WARN_MS].join("|");
       if (this.polls.get(id) === key) return;
       this.polls.delete(id); this.polls.set(id, key);
       if (this.polls.size > 64) this.polls.delete(this.polls.keys().next().value!);
@@ -91,8 +93,9 @@ export class CompanyJoinController {
     this.note("request", { ...entry });
   }
   private pilotEnabled() { return this.options.pilotTrustEnabled?.() === true; }
-  private async discover(origin: string, current: () => boolean, display = false, choice?: PilotTrustChoice, descriptor = false, operationId?: string) {
-    const extras = { ...(display ? { display: true } : {}), ...(descriptor ? { descriptor: true } : {}), ...(operationId ? { operationId } : {}) };
+  private async discover(origin: string, current: () => boolean, display = false, choice?: PilotTrustChoice, descriptor = false, operationId?: string,
+    clock?: (offsetMs: number) => void) {
+    const extras = { ...(display ? { display: true } : {}), ...(descriptor ? { descriptor: true } : {}), ...(operationId ? { operationId } : {}), ...(clock ? { clock } : {}) };
     try { return { metadata: await this.client.discover(origin, current, extras), pilot: false }; }
     catch (error) {
       if (!(error instanceof CompanyJoinReachError) || error.kind !== "certificate" || !this.pilotEnabled()) throw error;
@@ -231,10 +234,13 @@ export class CompanyJoinController {
    * minute. Answers the display name (an older Hub: null, and the page shows the host), whether the Hub takes company
    * joins, how its identity compares with the saved pin, whether the two host names differ, and this computer's name as
    * the suggested Fleet label. A Hub that cannot be read: { ok: false, reason: unreachable | certificate | not-hub }.
+   * `clockOffsetMs`: the Hub's time minus this computer's, when its answer said; past the limit, { ok: false, reason: clock }
+   * — said before any sign-in, with how far this computer's clock is off.
    */
   async probe(input: { address: string; fleetOrigin: string }, session: JoinLocalSession): Promise<
-    | { ok: true; hubName: string | null; webOrigin: string; companyJoin: boolean; identity: "new" | "known" | "changed"; separateHosts: boolean; suggestedLabel: string; features: string[]; pilotTrusted?: boolean }
-    | { ok: false; reason: "unreachable" | "certificate" | "not-hub" | "limited"; selfSigned?: boolean; trust?: { fingerprint: string; previous: string | null; expiresAt: number } }> {
+    | { ok: true; hubName: string | null; webOrigin: string; companyJoin: boolean; identity: "new" | "known" | "changed"; separateHosts: boolean; suggestedLabel: string; features: string[]; pilotTrusted?: boolean; clockOffsetMs?: number }
+    | { ok: false; reason: "unreachable" | "certificate" | "not-hub" | "limited"; selfSigned?: boolean; trust?: { fingerprint: string; previous: string | null; expiresAt: number } }
+    | { ok: false; reason: "clock"; clockOffsetMs: number }> {
     const body = validated(z.strictObject({ address: z.string().max(8192), fleetOrigin: z.string().max(2048) }), input);
     canonicalFleetOrigin(body.fleetOrigin);
     if (this.closed || !session.current()) throw new HubProtocolError("denied");
@@ -245,9 +251,10 @@ export class CompanyJoinController {
     const address = parseCompanyAddress(body.address);
     const current = () => !this.closed && session.current();
     const suggestedLabel = probeLabel();
-    let metadata, pilot = false;
-    try { ({ metadata, pilot } = await this.discover(address.webOrigin, current, true)); }
+    let metadata, pilot = false, clockOffsetMs: number | undefined;
+    try { ({ metadata, pilot } = await this.discover(address.webOrigin, current, true, undefined, false, undefined, ms => { clockOffsetMs = ms; })); }
     catch (error) {
+      if (error instanceof CompanyJoinClockError) return { ok: false, reason: "clock", clockOffsetMs: error.offsetMs };
       if (error instanceof CompanyJoinReachError) {
         if (error.kind === "certificate" && this.client.inspectCertificate) {
           try {
@@ -275,7 +282,8 @@ export class CompanyJoinController {
     const fingerprint = companyIdentityDigest(metadata.hub);
     const identity = address.expected !== null && address.expected !== fingerprint ? "changed" : new CompanyTrustStore(this.options.home).peek(metadata.hub, existing);
     return { ok: true, hubName: metadata.name ?? null, webOrigin: metadata.hub.webOrigin, companyJoin: true, identity,
-      separateHosts: separateHosts(body.fleetOrigin, metadata.hub.webOrigin), suggestedLabel, features: [...metadata.features], ...(pilot ? { pilotTrusted: true } : {}) };
+      separateHosts: separateHosts(body.fleetOrigin, metadata.hub.webOrigin), suggestedLabel, features: [...metadata.features], ...(pilot ? { pilotTrusted: true } : {}),
+      ...(clockOffsetMs !== undefined ? { clockOffsetMs } : {}) };
   }
   /** M-2921: what the connected card shows about the current Hub connection (display only), or null. */
   display(): CompanyDisplay | null {
@@ -528,6 +536,9 @@ export class CompanyJoinController {
     if (error instanceof CompanyBrowserHostnameConflict) return "separate-hostnames";
     if (error instanceof CompanyIdentityChanged) return "identity-changed";
     if (error instanceof CompanyJoinRemoteError) return error.code;
+    // #4987 F1: as member-unreachable — the first push's challenge sent no proof (start again); a later command's clock
+    // (a clock that jumped while the Hub holds the request) keeps Recover once the time is corrected.
+    if (error instanceof CompanyJoinClockError) return initialPush ? error.reason : `${error.reason}-recover`;
     // Only there is "nothing reached the Hub" known (cancel and start again); any later command (status, redeem, cancel…)
     // keeps recovery as before.
     // Later (#4977 r2): the address is still named, with Recover — the Hub may already hold the request.

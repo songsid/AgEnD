@@ -9,6 +9,7 @@ import { z } from "zod";
 import { HubProtocolError, hash, epoch, parseStrictJson, validated } from "../validation.js";
 import { hubOrigin, pinnedHubAgent, pinnedConnectionTrace, HubTlsIdentityError, verifyHubCertificate } from "../tls.js";
 import { isIP } from "node:net";
+import { hubTimeOf, HUB_CLOCK_LIMIT_MS } from "../clock.js";
 import { performance } from "node:perf_hooks";
 import { companyIdentityDigest, joinIdentitySchema, signJoinProof, validateJoinBinding, type JoinBinding, type JoinPurpose } from "./protocol.js";
 import { companyDescriptorSchema, verifyCompanyDescriptor } from "./descriptor.js";
@@ -30,6 +31,19 @@ export class CompanyJoinReachError extends HubProtocolError {
 }
 const CERT_ERRORS = new Set(["ERR_AGEND_PILOT_CERTIFICATE", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "SELF_SIGNED_CERT_IN_CHAIN",
   "DEPTH_ZERO_SELF_SIGNED_CERT", "CERT_HAS_EXPIRED", "CERT_NOT_YET_VALID", "ERR_TLS_CERT_ALTNAME_INVALID", "CERT_UNTRUSTED", "CERT_REVOKED", "HOSTNAME_MISMATCH"]);
+/**
+ * This computer's clock is further from the Hub's than a join tolerates (HUB_CLOCK_LIMIT_MS). `offsetMs`: the Hub's time
+ * minus this computer's, positive when this computer is behind. Held and refused as `clock-behind-<s>` / `clock-ahead-<s>`.
+ */
+export class CompanyJoinClockError extends HubProtocolError {
+  override readonly name = "CompanyJoinClockError";
+  constructor(readonly offsetMs: number) { super("stale"); }
+  get reason(): string { return `clock-${this.offsetMs > 0 ? "behind" : "ahead"}-${Math.min(999_999_999, Math.round(Math.abs(this.offsetMs) / 1000))}`; }
+}
+/** A measured offset past the limit is refused; within it, the join judges the Hub's windows in the Hub's time. */
+function checkClock(offsetMs: number | undefined): void {
+  if (offsetMs !== undefined && Math.abs(offsetMs) > HUB_CLOCK_LIMIT_MS) throw new CompanyJoinClockError(offsetMs);
+}
 export class CompanyJoinRemoteError extends Error {
   override readonly name = "CompanyJoinRemoteError";
   constructor(readonly code: string) { super("Hub join refused"); }
@@ -45,14 +59,14 @@ function browserRoots(): string[] | undefined {
  */
 export interface CompanyJoinRequestTrace {
   operationId?: string; request: string; host: string; port: number; ip?: string; family?: string; phase: string; ms: number;
-  result: "ok" | "refused" | "failed"; status?: number; contentType?: string; hubCode?: string; error?: string; clockSkewS?: number;
+  result: "ok" | "refused" | "failed"; status?: number; contentType?: string; hubCode?: string; error?: string; clockOffsetMs?: number;
 }
 const challengeSchema = z.strictObject({ nonce: hash, expiresAt: epoch });
 const traceWord = (value: unknown, pattern = /^[A-Za-z0-9_.:-]{1,64}$/) => typeof value === "string" && pattern.test(value) ? value : undefined;
 export class CompanyJoinClient {
   constructor(private readonly options: { ca?: tls.SecureContextOptions["ca"]; lookup?: LookupFunction; now?(): number; trace?(entry: CompanyJoinRequestTrace): void } = {}) {}
   private async json(origin: string, path: string, body: unknown | undefined, current: () => boolean, agent?: Agent, extraHeaders: Record<string, string> = {},
-    traced: { request: string; operationId?: string; check?(value: unknown): unknown } = { request: "other" }): Promise<unknown> {
+    traced: { request: string; operationId?: string; check?(value: unknown): unknown; clock?(hub: { at: number; exact: boolean }, offsetMs: number): void } = { request: "other" }): Promise<unknown> {
     hubOrigin(origin); if (!current()) throw new HubProtocolError("stale");
     const bytes = body === undefined ? undefined : JSON.stringify(body);
     if (bytes !== undefined && Buffer.byteLength(bytes) > 24 * 1024) throw new HubProtocolError("invalid");
@@ -95,9 +109,12 @@ export class CompanyJoinClient {
             trace.phase = "body"; trace.status = res.statusCode;
             trace.contentType = traceWord(String(res.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase(), /^[a-z0-9.+-]{1,40}\/[a-z0-9.+-]{1,60}$/);
             trace.ip ??= traceWord(res.socket?.remoteAddress); trace.family ??= traceWord(res.socket?.remoteFamily);
-            const date = Date.parse(String(res.headers.date ?? ""));
-            if (Number.isFinite(date)) trace.clockSkewS = Math.round((date - (this.options.now?.() ?? Date.now())) / 1000);
           } catch { /* diagnostics only */ }
+          // The Hub's time when it answered, against this computer's now (the join step log's clockOffsetMs).
+          try {
+            const hub = hubTimeOf(res.headers);
+            if (hub) { const offsetMs = hub.at - (this.options.now?.() ?? Date.now()); trace.clockOffsetMs = offsetMs; traced.clock?.(hub, offsetMs); }
+          } catch { /* none: this computer's own clock */ }
           const chunks: Buffer[] = []; let length = 0;
           if (!current()) return fail(new HubProtocolError("stale"), "stale");
           // Never follow redirects (including to a different origin), accept cookies, or treat HTML as a machine result.
@@ -149,18 +166,23 @@ export class CompanyJoinClient {
     });
   }
 
-  /** `display` (M-2921 / S1.1): ask for the display-only extras (`name`); a Hub that predates them answers without. */
-  async discover(origin: string, current: () => boolean, options: { display?: boolean; descriptor?: boolean; certificateFingerprint?: string; operationId?: string } = {}): Promise<CompanyJoinMetadata> {
+  /**
+   * `display` (M-2921 / S1.1): ask for the display-only extras (`name`); a Hub that predates them answers without.
+   * `clock`: told the measured offset (the Hub's time minus this computer's), when the answer carried the Hub's time.
+   */
+  async discover(origin: string, current: () => boolean, options: { display?: boolean; descriptor?: boolean; certificateFingerprint?: string; operationId?: string;
+    clock?(offsetMs: number): void } = {}): Promise<CompanyJoinMetadata> {
     const canonical = hubOrigin(origin);
     if (canonical !== origin) throw new HubProtocolError("invalid");
     const agent = options.certificateFingerprint === undefined ? undefined
       : pilotCertificateAgent(origin, options.certificateFingerprint, current, this.options.lookup, this.options.now);
     const base = options.display ? displayMetadataSchema : metadataSchema, schema = options.descriptor ? base.extend(descriptorField) : base;
-    let raw: unknown;
+    let raw: unknown, offsetMs: number | undefined;
     try { raw = await this.json(origin, "/hub/v1/join/metadata", undefined, current, agent,
       { ...(options.display ? { "X-AgEnD-Join-Display": "1" } : {}), ...(options.descriptor ? { "X-AgEnD-Join-Descriptor": "1" } : {}) },
       { request: options.certificateFingerprint === undefined ? "metadata" : "metadata-pilot", ...(options.operationId ? { operationId: options.operationId } : {}),
-        check: value => { if (!schema.safeParse(value).success) throw new CompanyJoinReachError("not-hub", "invalid"); } }); }
+        check: value => { if (!schema.safeParse(value).success) throw new CompanyJoinReachError("not-hub", "invalid"); },
+        clock: (_hub, ms) => { offsetMs = ms; } }); }
     finally { agent?.destroy(); }
     const parsed = schema.safeParse(raw);
     if (!parsed.success) throw new CompanyJoinReachError("not-hub", "invalid");            // JSON, but not a Hub's metadata
@@ -171,7 +193,10 @@ export class CompanyJoinClient {
       try { verifyCompanyDescriptor(value.descriptor); } catch { throw new CompanyIdentityChanged(); }
       if (value.descriptor.fingerprint !== value.identityDigest) throw new CompanyIdentityChanged();
     }
-    verifyHubCertificate(value.certificatePem, value.hub.memberOrigin, value.hub.spkiSha256, this.options.now?.() ?? Date.now());
+    // This Hub's own answer: its clock is the one its join windows and its member certificate's dates are judged by.
+    if (offsetMs !== undefined) { try { options.clock?.(offsetMs); } catch { /* the caller's display only */ } }
+    checkClock(offsetMs);
+    verifyHubCertificate(value.certificatePem, value.hub.memberOrigin, value.hub.spkiSha256, (this.options.now?.() ?? Date.now()) + (offsetMs ?? 0));
     if (!current()) throw new HubProtocolError("stale");
     if (!value.features.includes("company-join-v1")) throw new CompanyJoinRemoteError("incompatible");
     return value;
@@ -192,18 +217,24 @@ export class CompanyJoinClient {
       // usable challenge — refused, reset, no answer, something other than the Hub answering there (as a proxy's page),
       // an answer cut off or not a challenge — is said as such (#4977 r1 P3). The Hub's own refusal, a changed identity
       // and a lost freshness keep their own meaning; nothing after the challenge (the purpose request) is reclassified.
-      let challenge: { nonce: string; expiresAt: number };
+      let challenge: { nonce: string; expiresAt: number }, clock: { exact: boolean; offsetMs: number } | undefined;
       try {
         challenge = validated(challengeSchema, await this.json(binding.hub.memberOrigin,
           "/hub/v1/join/challenge", { binding, purpose }, current, agent, {}, { request: `${purpose}.challenge`, operationId: binding.operationId,
-            check: value => validated(challengeSchema, value) }));
+            check: value => validated(challengeSchema, value), clock: (hub, offsetMs) => { clock = { exact: hub.exact, offsetMs }; } }));
       } catch (error) {
         const unusable = error instanceof CompanyJoinReachError ? error.kind === "unreachable" || error.kind === "not-hub"
           : error instanceof HubProtocolError && error.constructor === HubProtocolError && (error.code === "unavailable" || error.code === "invalid");
         throw unusable ? new CompanyJoinReachError("member-unreachable") : error;
       }
-      const now = this.options.now?.() ?? Date.now();
-      if (challenge.expiresAt <= now || challenge.expiresAt - now > 30_000 || !current()) throw new HubProtocolError("stale");
+      // The challenge's 30 s window is judged in the Hub's time — this computer's now plus the offset measured on this very
+      // answer — never this computer's own: a Fleet clock even a fraction of a second behind the Hub's refused every fresh
+      // challenge ("stale", held as 「目前無法確認結果」), and one 30 s ahead did too. The window stays 30 s; the Date
+      // header (an older Hub) is whole seconds, so up to 1 s more. A clock past HUB_CLOCK_LIMIT_MS is refused as such.
+      // No Hub time in the answer at all: this computer's clock, as before.
+      checkClock(clock?.offsetMs);
+      const now = (this.options.now?.() ?? Date.now()) + (clock?.offsetMs ?? 0), slack = clock && !clock.exact ? 1_000 : 0;
+      if (challenge.expiresAt <= now || challenge.expiresAt - now > 30_000 + slack || !current()) throw new HubProtocolError("stale");
       const proof = signJoinProof(binding, purpose, challenge.nonce, challenge.expiresAt, payload, key);
       return await this.json(binding.hub.memberOrigin, `/hub/v1/join/${purpose}`, { binding, payload, proof }, current, agent, options.display ? { "X-AgEnD-Join-Display": "1" } : {},
         { request: purpose, operationId: binding.operationId, ...(options.check ? { check: options.check } : {}) });
