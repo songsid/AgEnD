@@ -288,7 +288,7 @@ import { applyInstanceConfigPatch, outboundHandlers, type OutboundContext } from
 import { CreateScheduleArgs, UpdateScheduleArgs } from "./outbound-schemas.js";
 import { HUB_REPORT_TARGET } from "./hub-report-target.js";
 import { backendArgs, backendStep, joinBackendArgs, modelNameCarried, planDisplay, type BackendCommandDeps, type BackendStep } from "./backend-command.js";
-import { DeliveryOutbox, DEFAULT_REPLY_OBLIGATION_TTL_MS, isSilentScheduleDelivery, type ClaimedOutboxDelivery, type OutboxDelivery, type DeliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusItem, type NoticeProgress } from "./delivery-outbox.js";
+import { DeliveryOutbox, DEFAULT_REPLY_OBLIGATION_TTL_MS, DELIVERY_ON_ITS_WAY_STATES, isSilentScheduleDelivery, type ClaimedOutboxDelivery, type OutboxDelivery, type DeliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusItem, type NoticeProgress } from "./delivery-outbox.js";
 
 // The target Daemon can legitimately wait 30 minutes for a busy pane before
 // deciding to defer before submission. This is an alert threshold only: the
@@ -1484,6 +1484,8 @@ interface RequestContextModes {
 
 /** M-4240 S2: the codex version measured to reload a login refreshed on disk at its next 401 (scripts/manual/signin-keepalive/codex-reload.mjs). */
 const CODEX_RELOADS_LOGIN_ON_401 = "0.169.0";
+/** M-4295: how often a rejected Codex row may look at its in-use sign-in again after a look was refused (agents busy). */
+const KEEPALIVE_REJECTED_LOOK_MS = 10 * 60_000;
 
 export class FleetManager implements FleetContext, LifecycleContext, ArchiverContext, StatuslineWatcherContext, OutboundContext, AgentEndpointContext {
   private decisionSnapshot: readonly ActiveDecisionRow[] = [];
@@ -3149,7 +3151,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         });}finally{windowPins.delete(name);}
       }),
       idle:name=>{
-        if(this.shuttingDown||this.lifecycle.hasWorkLease(name)||this.deliveryOutbox?.countForTarget(name,["queued","retry_wait","delivering","submission_started","reconciliation_pending","uncertain"]))return false;
+        if(this.shuttingDown||this.lifecycle.hasWorkLease(name)||this.deliveryOutbox?.countForTarget(name,DELIVERY_ON_ITS_WAY_STATES))return false;
         const config=this.fleetConfig?.instances[name];if(!config)return false;
         if(isWindowsInstance(config)){
           try{const agent=this.nativeInstanceRuntime().get(name);if(!agent||agent.blocked||agent.activeId&&!isNativePaneInstance(config))return false;}catch{return false;}
@@ -28265,20 +28267,30 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // M-4240 S2: a Codex row that turns rejected or expired while its sign-in was last skipped as in use is looked at once
     // now (not a day later): keepAliveRefreshInUse decides whether it may run. Once it ran, its outcome is no longer
     // "in_use", so a row that stays rejected does not start it again until its daily look.
+    // M-4295: a look that keepAliveRefreshInUse refuses leaves the outcome "in_use", and snapshots come about once a
+    // minute: one look per sign-in per KEEPALIVE_REJECTED_LOOK_MS while its row stays rejected, not one per snapshot.
     this.stopKeepAliveUsageObserver ??= onUsageSnapshot(payload => {
       try {
         const ka = this.signInKeepAlive; if (!ka) return;
         const pid = usageProviderIdForBackend("codex"); if (!pid) return;
         const rejected = new Set(rejectedUsageProviderIds(payload));
+        const now = performance.now();
         for (const e of ka.list()) {
-          if (e.backend !== "codex" || !e.enabled || e.record?.outcome !== "in_use") continue;
-          if (!rejected.has(e.profile ? `${pid}:${e.profile}` : pid)) continue;
+          if (e.backend !== "codex") continue;
+          const key = this.credentialKey(e.backend, e.profile);
+          if (!rejected.has(e.profile ? `${pid}:${e.profile}` : pid)) { this.keepAliveRejectedLooks.delete(key); continue; }
+          if (!e.enabled || e.record?.outcome !== "in_use") continue;
+          const last = this.keepAliveRejectedLooks.get(key);
+          if (last !== undefined && now - last < KEEPALIVE_REJECTED_LOOK_MS) continue;
+          this.keepAliveRejectedLooks.set(key, now);
           ka.tick({ only: { backend: e.backend, profile: e.profile } }).catch(err => this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive look after a rejected usage read failed"));
         }
       } catch (err) { this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive look after a rejected usage read failed"); }
     });
   }
   private stopKeepAliveUsageObserver: (() => void) | null = null;
+  /** M-4295: when (performance.now()) the observer last looked at a rejected in-use sign-in, by credentialKey. */
+  private readonly keepAliveRejectedLooks = new Map<string, number>();
 
   /**
    * #3292 review: which sign-in each host agent is starting or running on, recorded at its start (InstanceLifecycle
@@ -28409,7 +28421,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** M-4240 S2: an agent at rest — running, idle, no work lease, nothing on its way to it (the account switch's own rule). */
   private keepAliveAgentIdle(name: string): boolean {
     if (this.shuttingDown || this.lifecycle.hasWorkLease(name)) return false;
-    if (this.deliveryOutbox?.countForTarget(name, ["queued", "retry_wait", "delivering", "submission_started", "reconciliation_pending", "uncertain"])) return false;
+    if (this.deliveryOutbox?.countForTarget(name, DELIVERY_ON_ITS_WAY_STATES)) return false;
     const worker = this.queueWorkers.get(name); if (worker?.busy || worker?.inFlight) return false;
     return this.daemons.has(name) && this.getInstanceExecutionState(name) === "idle";
   }
