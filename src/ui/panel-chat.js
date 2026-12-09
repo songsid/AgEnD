@@ -64,6 +64,26 @@ import { colorMenuItem } from "/assets/identity-color.js";
 import { brokenPictures, cardFoldable, IdentityCard, useCard } from "/assets/identity-card.js";
 import { AgentWidget, instanceBinds, widgetFor } from "/assets/agent-widget.js";
 import { assetUrl } from "/assets/asset-url.js";
+
+// M-4302 P2 (docs/design/agent-secrets.md §4.2): an agent's ask for a secret, drawn under its reply by chat-thread.js.
+// The person asked answers in a masked field (the server checks it is them); everyone else, and an ask made in Discord,
+// reads who it waits for. The value is read from the field at Save and sent once — never kept or put in a message.
+register("secretAsk", {
+  en: {
+    group: "Ask for a secret", value: "Secret value for {0}", save: "Save", forWho: "Only {0} can answer.",
+    waitDiscord: "Waiting for {0} to answer in Discord.", saved: "{0} saved \"{1}\".", ended: "This ask ended.",
+    done: "Saved. The agent was told where it is.", e_not_for_you: "This ask is for someone else.", e_gone: "This ask has ended.",
+    e_invalid_value: "The value must be 1 to 4,000 characters.", e_not_verified: "Only a verified administrator can answer.",
+    e_failed: "Couldn't save the secret. Try again.",
+  },
+  "zh-TW": {
+    group: "索取機密", value: "{0} 的機密內容", save: "儲存", forWho: "只有 {0} 可以回覆。",
+    waitDiscord: "等待 {0} 在 Discord 回覆。", saved: "{0} 已儲存「{1}」。", ended: "這次索取已結束。",
+    done: "已儲存，並已告訴 Agent 檔案位置。", e_not_for_you: "這次索取的對象是其他人。", e_gone: "這次索取已結束。",
+    e_invalid_value: "內容須為 1 到 4,000 個字元。", e_not_verified: "只有已驗證的管理員可以回覆。",
+    e_failed: "無法儲存機密，請再試一次。",
+  },
+});
 // #1629 r4 §1: the identity card under the chat's header — hidden by default; shown or not is this device's choice.
 // #2217 (the user, 2026-10-19): no row of its own; its picture and bio can be folded away (the banner stays) — this
 // device's choice too, kept the same way. The user (2026-10-20): no control on the card — one card button in the header
@@ -810,6 +830,7 @@ function threadEntry(name, doc) {
     onEmpty: (v) => e.sink?.setEmpty(v && store.allHidden(name) ? "hidden" : v),
     setPreviewOptIn, copyText, download: downloadHtml, toggleWrap,
     clickReplyButton: (id, index) => store.clickReplyButton(name, id, index),      // #1266
+    answerSecretRequest: guestPage() ? undefined : (id, value) => store.answerSecretRequest(name, id, value),   // M-4302 P2
     contactBadge: (x) => { installBadgeRefresh(); return contactBadgeHtml(x); },   // M-3339: 聯絡申請 #R… / 已准轉交 #R… (kept current)
     canResend: (message) => store.canResend(name, message),
     resendMessage: (key) => store.resendMessage(name, key),

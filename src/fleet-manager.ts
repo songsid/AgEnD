@@ -158,6 +158,10 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { freemem, totalmem, homedir, hostname } from "node:os";
 import { effectiveCpuCount } from "./cpu-quota.js";
 import { access, realpath } from "node:fs/promises";
+import { lstat as lstatAsync } from "node:fs/promises";
+import { workspaceRoot } from "./agent-workspace.js";
+import { AgentSecretError, SECRETS_DIR, agentSecretAnsweredLine, saveAgentSecret, validSecretName } from "./agent-secrets.js";
+import { SecretRequests, secretRequestView, type SecretRequest, type SecretRequestView } from "./secret-requests.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { Worker } from "node:worker_threads";
 import { ProbeWorkerPool, type ProbeWorker } from "./probe-worker-pool.js";
@@ -7960,6 +7964,133 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       chatId: set.chatId, threadId: set.threadId || undefined, adapterId: set.adapterId === "web" ? undefined : set.adapterId,
     });
     return true;
+  }
+
+  // ── M-4302 P2 (docs/design/agent-secrets.md §4): an agent asks a person for a secret ──
+
+  private secretRequestsStore: SecretRequests | null = null;
+  /** A reply's ask, for the web chat's copy of that reply (afterReplyRouted), by the reply's own arguments object. */
+  private readonly secretAskViews = new WeakMap<object, SecretRequestView & { where: "web" | "discord" }>();
+  /** What each open ask's message said above its line, for the edit that ends it (the line is replaced, never the text). */
+  private readonly secretAskTexts = new Map<string, { text: string; where: "web" | "discord" }>();
+  secretRequests(): SecretRequests {
+    return this.secretRequestsStore ??= new SecretRequests({ onExpired: (r) => { void this.endSecretRequest(r).catch(() => {}); } });
+  }
+
+  /** The agent's folder (realpath) its secrets are kept in, or null: none here (Windows, another computer, gone). */
+  private async secretRoot(instance: string): Promise<string | null> {
+    const cfg = this.fleetConfig?.instances && Object.hasOwn(this.fleetConfig.instances, instance) ? this.fleetConfig.instances[instance] : undefined;
+    if (!cfg || cfg.runtime === "windows" || (cfg as { machine_id?: unknown }).machine_id) return null;
+    try { return (await workspaceRoot(String(cfg.working_directory ?? "").replace(/^~(?=$|\/)/, process.env.HOME ?? "~"), getAgendHome())).root; }
+    catch { return null; }
+  }
+
+  /**
+   * §4.1: `reply { secret_request: { name, for } }` checked and made an ask, before anything is sent. `for` is the person
+   * as their message's header names them (`name@dc#ID`, `name@web#ID`). Discord: a button only they can use opens a
+   * form; the web chat: a masked field shown with the reply. Telegram waits for P3. Returns the ask and the text to
+   * send (the agent's, then the ask's line), or the reply's error.
+   */
+  private async prepareSecretRequest(instance: string, args: Record<string, unknown>, outAdapter: { type?: unknown; id?: unknown }, threadId: string | undefined)
+    : Promise<{ error: string } | { request: SecretRequest; text: string; button: { id: string; label: string } | null }> {
+    const raw = args.secret_request;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "secret_request must be { name, for }" };
+    if (args.buttons !== undefined || args.poll !== undefined || args.stickers !== undefined) return { error: "secret_request can't be combined with buttons, a poll or stickers" };
+    const { name, for: forRaw } = raw as { name?: unknown; for?: unknown };
+    if (!validSecretName(name)) return { error: "secret_request name: up to 64 letters, numbers, dots, dashes or underscores, starting with a letter or number" };
+    const who = typeof forRaw === "string" ? /^(.{1,80})@(dc|tg|web(?::[vg])?)#([^\s#@]{1,64})$/.exec(forRaw.trim()) : null;
+    if (!who) return { error: "secret_request for: the person as their message header names them, e.g. \"Ann@dc#123456789\" or \"Ann@web#ann\"" };
+    const [, personName, platform, userId] = who as unknown as [string, string, string, string];
+    if (platform === "tg") return { error: "secret_request isn't available on Telegram yet: ask them to use Send a secret in the web chat" };
+    const where: "web" | "discord" = platform === "dc" ? "discord" : "web";
+    let adapterId = "web";
+    if (where === "discord") {
+      if (outAdapter.type !== "discord" || typeof outAdapter.id !== "string") return { error: "secret_request for a Discord person goes in a Discord chat" };
+      adapterId = outAdapter.id;
+      if (!this.mayAnswerReplyButtons(instance, adapterId, userId)) return { error: `secret_request: ${personName} can't talk to you here, so they can't be asked` };
+    }
+    const root = await this.secretRoot(instance);
+    if (!root) return { error: "secret_request: this agent can't keep secrets here (a Windows agent or another computer)" };
+    const replaces = !!(await lstatAsync(join(root, SECRETS_DIR, name)).catch(() => null));
+    const made = this.secretRequests().create({ instance, name, replaces, person: { adapterId, userId, name: personName },
+      place: { adapterId, chatId: String(args.chat_id ?? ""), ...(threadId ? { threadId } : {}) } });
+    if ("refused" in made) return { error: made.refused === "pending"
+      ? `secret_request: ${personName} hasn't answered your last ask yet; wait for it (it ends after 15 minutes)`
+      : "secret_request: at most 5 asks an hour; try again later" };
+    const agentText = String(args.text ?? "");
+    const line = t("secret.ask_card", instance, personName, name) + (replaces ? ` ${t("secret.ask_replaces", name)}` : "")
+      + (where === "web" && outAdapter.type ? ` ${t("secret.ask_on_web")}` : "");
+    this.secretAskTexts.set(made.id, { text: agentText, where });
+    return { request: made, text: agentText ? `${agentText}\n\n${line}` : line,
+      button: where === "discord" ? { id: `sr:${made.id}`, label: t("secret.ask_button") } : null };
+  }
+
+  /**
+   * §4.1: an answer to ask `id` — from its person only, once; the value goes to the saver and nowhere else. The agent
+   * is told the saved line (a system notice in the ask's chat), and the ask's card says it was answered.
+   */
+  async answerSecretRequest(id: string, actor: { adapterId: string; userId: string }, value: unknown)
+    : Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" }> {
+    const store = this.secretRequests();
+    const r = store.claim(id, actor);
+    if ("refused" in r) return { refused: r.refused };
+    let path: string;
+    try {
+      const root = await this.secretRoot(r.instance);
+      if (!root) throw new AgentSecretError("folder");
+      path = (await saveAgentSecret(root, r.name, value, { replace: true })).path;
+    } catch (err) {
+      store.release(id);
+      const code = err instanceof AgentSecretError ? err.code : "write";
+      return { refused: code === "invalid_value" || code === "folder" ? code : "write" };
+    }
+    if (!store.settle(id)) return { refused: "gone" };
+    this.admitPollResults({ instance: r.instance, adapterId: r.place.adapterId, chatId: r.place.chatId, threadId: r.place.threadId ?? "" }, `secret:${r.id}`,
+      agentSecretAnsweredLine(r.person.name, r.name, path));
+    await this.endSecretRequest(r).catch(() => {});
+    return { ok: true, name: r.name };
+  }
+
+  /** The ask ended (answered or expired): its card says so; an expired one is told to the agent. */
+  private async endSecretRequest(r: SecretRequest): Promise<void> {
+    const kept = this.secretAskTexts.get(r.id);
+    this.secretAskTexts.delete(r.id);
+    if (r.state === "expired") {
+      this.admitPollResults({ instance: r.instance, adapterId: r.place.adapterId, chatId: r.place.chatId, threadId: r.place.threadId ?? "" }, `secret:${r.id}`,
+        `🔒 ${r.person.name} didn't answer your ask for the secret "${r.name}" within 15 minutes.`);
+    }
+    this.emitSseEvent("secret_request", { instance: r.instance, request: { ...secretRequestView(r), where: kept?.where ?? (r.place.adapterId === "web" ? "web" : "discord") } });
+    if (r.place.adapterId === "web" || !r.messageId) return;
+    const adapter = this.worlds.get(r.place.adapterId)?.adapter ?? (r.place.adapterId === this.getPrimaryAdapterId() ? this.adapter : null);
+    const line = r.state === "saved" ? t("secret.ask_saved", r.person.name, r.name) : t("secret.ask_expired", r.name);
+    await adapter?.editMessageRemoveButtons?.(r.place.chatId, r.messageId, kept?.text ? `${kept.text}\n\n${line}` : line, r.place.threadId);
+  }
+
+  /**
+   * §4.3: a Discord click on an ask's button (before anything acknowledged it: the form must be the click's first
+   * answer). The person it is for gets the form; anyone else is told privately whose it is.
+   */
+  private onSecretRequestClick(adapterId: string, e: { id: string; userId: string; showModal(title: string, label: string): void; notice(text: string): void }): void {
+    const r = this.secretRequests().check(e.id, { adapterId, userId: e.userId });
+    if ("refused" in r) { e.notice(r.refused === "not_for_you" && r.request ? t("secret.ask_not_yours", r.request.person.name) : t("secret.ask_gone")); return; }
+    e.showModal(t("secret.ask_form_title", r.instance), r.name);
+  }
+  /** §4.3: the form's answer. Its value goes to answerSecretRequest and nowhere else (never a log, never an event). */
+  private async onSecretRequestSubmit(adapterId: string, e: { id: string; userId: string; value: string; done(text: string): void }): Promise<void> {
+    const asked = this.secretRequests().get(e.id)?.person.name ?? "";
+    const out = await this.answerSecretRequest(e.id, { adapterId, userId: e.userId }, e.value);
+    e.done("ok" in out ? t("secret.ask_done", out.name) : out.refused === "not_for_you" && asked ? t("secret.ask_not_yours", asked) : out.refused !== "invalid_value" && out.refused !== "folder" && out.refused !== "write" ? t("secret.ask_gone")
+      : out.refused === "invalid_value" ? t("secret.ask_bad_value") : t("secret.ask_failed"));
+  }
+  private bindSecretRequestEvents(adapter: { on(event: string, fn: (...a: never[]) => void): unknown }, adapterId: string, isCurrentAdapter: () => boolean): void {
+    adapter.on("secret_request_click", ((e: Parameters<FleetManager["onSecretRequestClick"]>[1]) => {
+      if (!isCurrentAdapter()) return;
+      try { this.onSecretRequestClick(adapterId, e); } catch { /* the click shows Discord's own failure */ }
+    }) as never);
+    adapter.on("secret_request_submit", ((e: Parameters<FleetManager["onSecretRequestSubmit"]>[1]) => {
+      if (!isCurrentAdapter()) { e.done(t("secret.ask_gone")); return; }
+      void this.onSecretRequestSubmit(adapterId, e).catch(() => { try { e.done(t("secret.ask_failed")); } catch { /* gone */ } });
+    }) as never);
   }
 
   /**
@@ -18031,6 +18162,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     adapter.on("callback_query", safeHandler(async (data: AdapterCallbackData) => {
       await this.receiveAdapterCallback(data, adapterId, adapter, isCurrentAdapter);
     }, this.logger, "adapter.callback_query"));
+    this.bindSecretRequestEvents(adapter as never, adapterId, isCurrentAdapter);   // M-4302 P2
     adapter.on("missed_offline", (ev: MissedOfflineInbound) => {
       if (!isCurrentAdapter()) return;
       this.recordMissedOffline(ev);
@@ -18182,6 +18314,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     adapter.on("callback_query", safeHandler(async (data: AdapterCallbackData) => {
       await this.receiveAdapterCallback(data, adapterId, adapter, isCurrentAdapter);
     }, this.logger, `adapter[${adapterId}].callback_query`));
+    this.bindSecretRequestEvents(adapter as never, adapterId, isCurrentAdapter);   // M-4302 P2
     adapter.on("missed_offline", (ev: MissedOfflineInbound) => {
       if (!isCurrentAdapter()) return;
       this.recordMissedOffline(ev);
@@ -20116,6 +20249,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         ticket.subscribe(respond);
         return;
       }
+      // M-4302 P2: an ask for a secret, made now (a joined duplicate above never asks twice); its line is the reply's
+      // last, and on Discord its button rides the reply. Refused: the reply's error, nothing sent.
+      let secretAsk: { id: string; button: { id: string; label: string } | null } | null = null;
+      if (args.secret_request !== undefined) {
+        const asked = await this.prepareSecretRequest(instanceName, args, outAdapter as never, threadId);
+        if ("error" in asked) { ticket.complete(null, `reply: ${asked.error}`); respond(null, `reply: ${asked.error}`); return; }
+        args.text = asked.text;
+        secretAsk = { id: asked.request.id, button: asked.button };
+        this.secretAskViews.set(args, { ...secretRequestView(asked.request), where: asked.button ? "discord" : "web" });
+      }
       // #1266: the buttons' set, before the send (a click cannot match it until the message is known). Where buttons
       // cannot be shown, the choices go into the text instead.
       let replySet: { id: string; callbacks: Array<{ id: string; label: string }>; poll?: PollRender } | null = null;
@@ -20132,6 +20275,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const replyIdentity = sentBy;                                          // #1774: taken at the handler's entry
       const original = respond;
       const respondAndRecord = (result: unknown, error?: string) => {
+        if (secretAsk) {
+          const sent = result as { messageId?: string; buttonsMessageId?: string } | null;
+          const carrying = sent?.buttonsMessageId ?? sent?.messageId;
+          if (!error && (carrying || !secretAsk.button)) { if (carrying) this.secretRequests().bind(secretAsk.id, carrying); }
+          else { this.secretRequests().discard(secretAsk.id); this.secretAskTexts.delete(secretAsk.id); }
+        }
         let buttonsView: ReplyButtonsView | null = null;
         if (replySet) {
           const sent = result as { messageId?: string; buttonsMessageId?: string } | null;
@@ -20186,10 +20335,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           String(args.chat_id ?? ""), String(args.thread_id ?? threadId ?? ""));
         if (native) args.reply_to = native;
       }
-      if (routeToolCall(outAdapter, tool, args, threadId, respondAndRecord, { ...restrictedExtras, ...(replySet ? { replyButtons: replySet.callbacks, ...(replySet.poll ? { replyPoll: replySet.poll } : {}) } : {}) })) {
+      if (routeToolCall(outAdapter, tool, args, threadId, respondAndRecord, { ...restrictedExtras, ...(replySet ? { replyButtons: replySet.callbacks, ...(replySet.poll ? { replyPoll: replySet.poll } : {}) } : {}),
+        ...(secretAsk?.button ? { replyButtons: [secretAsk.button] } : {}) })) {
         return;
       }
       if (replySet) this.replyButtonsCtl?.discard(replySet.id);
+      if (secretAsk) { this.secretRequests().discard(secretAsk.id); this.secretAskTexts.delete(secretAsk.id); }
       // routeToolCall knows "reply"; not handling it means the world changed.
       ticket.complete(null, "reply not handled");
       original(null, "reply not handled");
@@ -20329,6 +20480,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         ts,
         ...(attachments.length ? { attachments } : {}),
         ...(buttons ? { buttons } : {}),                 // #1266
+        ...(this.secretAskViews.get(args) ? { secretRequest: this.secretAskViews.get(args) } : {}),   // M-4302 P2
         ...(replyPreviews(args.previews)?.length ? { previews: replyPreviews(args.previews) } : {}),
         ...(inChannel ? { channel: true } : {}),         // #1920 §5.2
         ...(post ? { posts: buttonsPost ? [post, buttonsPost] : [post] } : {}),   // #2281 (M-3491: and its buttons message)
@@ -30286,7 +30438,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // #4567: and an open Test Room scene with agent signals on hears it too, for the agents in its room (times only).
       if (talked) this.testRoomInstance?.signalTalk(talked.instance, talked.kind, talked.at);
       // A chat message: record it, and send it WITH its id so a reconnecting stream can ask for what it missed.
-      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
+      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
       const recorded = this.webChatHistory.record({
         instance: String(m.instance ?? ""), sender: String(m.sender ?? ""), text: String(m.text ?? ""), ts: String(m.ts ?? new Date().toISOString()),
         attachments: Array.isArray(m.attachments) ? m.attachments as WebChatAttachment[] : undefined,
@@ -30296,6 +30448,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         role: typeof m.role === "string" ? m.role : undefined,
         retryOwner: m.retryOwner,
         buttons: m.buttons,
+        secretRequest: m.secretRequest,
         previews: m.previews,
         click: m.click,
         links: m.links,
@@ -30321,6 +30474,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (event === "reply_buttons" && data && typeof data === "object") {
       const u = data as { instance?: unknown; buttons?: unknown };
       this.webChatHistory.updateButtons(String(u.instance ?? ""), u.buttons);
+    }
+    // M-4302 P2: an ask for a secret ended — the history shows it too.
+    if (event === "secret_request" && data && typeof data === "object") {
+      const u = data as { instance?: unknown; request?: unknown };
+      this.webChatHistory.updateSecretRequest(String(u.instance ?? ""), u.request);
     }
     broadcastSseEvent(this.sseClients, event, data, onError);
   }

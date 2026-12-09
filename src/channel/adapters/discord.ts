@@ -23,6 +23,9 @@ import {
   ChannelType,
   PermissionFlagsBits,
   MessageFlags,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
   MessageType,
   MessageReferenceType,
   Events,
@@ -155,6 +158,10 @@ export function buttonRows(choices: ReadonlyArray<{ id: string; label: string }>
   }
   return rows;
 }
+
+/** M-4302 P2: an ask-for-a-secret's button, and its form (the ask's id follows each prefix). */
+export const SECRET_ASK_BUTTON_PREFIX = "sr:";
+export const SECRET_ASK_MODAL_PREFIX = "srm:";
 
 /** #1823: the deadline line under a poll's text, and how a closed poll's line is found again. */
 function discordPollLine(deadline: number): string {
@@ -783,6 +790,39 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
         // otherwise leave it unacknowledged and Discord shows "interaction failed /
         // expired" right away. deferUpdate is a no-op edit, safe even if we then
         // decide not to act on it.
+        // M-4302 P2 (docs/design/agent-secrets.md §4.3): an agent's ask for a secret. Its button opens a form, which must
+        // be the click's first answer — so before the deferUpdate below. The fleet decides (in memory, at once) whether
+        // the clicker is the person asked; anyone else is told privately. The form's answer is taken here and handed
+        // only to the fleet's listener: never logged, never serialized (no field, component or value in any line).
+        if (interaction.isButton() && typeof interaction.customId === "string" && interaction.customId.startsWith(SECRET_ASK_BUTTON_PREFIX)) {
+          const id = interaction.customId.slice(SECRET_ASK_BUTTON_PREFIX.length);
+          let answered = false;
+          const heard = this.emitFromClient(client, generation, "secret_request_click", {
+            id, userId: interaction.user.id,
+            showModal: (title: string, label: string) => {
+              answered = true;
+              void interaction.showModal(new ModalBuilder().setCustomId(`${SECRET_ASK_MODAL_PREFIX}${id}`).setTitle(title.slice(0, 45))
+                .addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(new TextInputBuilder().setCustomId("value")
+                  .setLabel(label.slice(0, 45)).setStyle(TextInputStyle.Short).setRequired(true).setMinLength(1).setMaxLength(4000))))
+                .catch(() => { /* expired: Discord says the click failed */ });
+            },
+            notice: (text: string) => {
+              answered = true;
+              void interaction.reply({ content: text, flags: MessageFlags.Ephemeral }).catch(() => {});
+            },
+          });
+          if (!heard || !answered) { try { await interaction.deferUpdate(); } catch { /* expired */ } }
+          return;
+        }
+        if (typeof interaction.isModalSubmit === "function" && interaction.isModalSubmit() && typeof interaction.customId === "string" && interaction.customId.startsWith(SECRET_ASK_MODAL_PREFIX)) {
+          const id = interaction.customId.slice(SECRET_ASK_MODAL_PREFIX.length);
+          try { await interaction.deferReply({ flags: MessageFlags.Ephemeral }); } catch { return; }
+          let value = "";
+          try { value = interaction.fields.getTextInputValue("value"); } catch { value = ""; }
+          const done = (text: string) => { void interaction.editReply({ content: text }).catch(() => {}); };
+          if (!this.emitFromClient(client, generation, "secret_request_submit", { id, userId: interaction.user.id, value, done })) done(t("secret.ask_gone"));
+          return;
+        }
         if (interaction.isButton()) {
           try { await interaction.deferUpdate(); } catch { /* already acknowledged / unknown interaction */ }
           // Act on buttons from the primary guild or a known open channel, and

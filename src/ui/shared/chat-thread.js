@@ -188,6 +188,8 @@ export function createThread(list, scroller, opts) {
   const cardRefresh = new WeakMap(); // card node → re-read availability (weak: a card that left takes its source with it)
   const cardDrop = new WeakMap();    // card node → drop the HTML read it is waiting on (the chat left: park)
   const tr = opts.t, trf = opts.tf;
+  // M-4302 P2: an ask's strings are its consumer's (panel-chat.js registers "secretAsk"); a Hub thread never shows one.
+  const sa = (key, ...args) => trf(`secretAsk.${key}`, ...args);
   const stopIn = (node) => (P() ? P().stopIn(node) : []);
   /** #1770: write a message node's time label for now; unchanged text is not touched. */
   function timeLabel(node) {
@@ -218,7 +220,7 @@ export function createThread(list, scroller, opts) {
     // M-4127: a short note about my own message, right under it where the resend line goes (a Hub 1:1's "why it waits").
     const ownNote = u && typeof x.statusNote === "string" && x.statusNote ? `<div class="msg-note" role="status">${escAttr(x.statusNote)}</div>` : "";
     const tools = u ? "" : `<div data-trust="thread-control" class="msg-tools"><button type="button" class="chip-btn icon-only" data-act="copyMsg" data-arg="${escAttr(msgKey(x))}" title="${escAttr(tr("chat.copyMessage"))}" aria-label="${escAttr(tr("chat.copyMessage"))}">${COPY}</button></div>`;
-    const buttons = x.role === "agent" ? replyButtonsHtml(x.buttons) : "";
+    const buttons = x.role === "agent" ? replyButtonsHtml(x.buttons) + secretAskHtml(x.secretRequest) : "";
     // A person's click on a reply button shows as the button's label, never the line the agent was given (its value).
     const clicked = x.role === "user" && x.click && typeof x.click.label === "string";
     // #2272: reply to it — a hover strip at its top right (phones: swipe left or long-press; R on a focused message).
@@ -395,6 +397,23 @@ export function createThread(list, scroller, opts) {
     // M-3127: a Hub room's buttons say whose they are (`b.note`, "Only Alex can answer"); the Fleet sets none.
     const note = b.state === "chosen" ? trf("chat.rbChosen", b.by || "") : b.state === "expired" ? tr("chat.rbExpired") : typeof b.note === "string" ? b.note : "";
     return `<div data-trust="reply" class="rb-row" role="group" aria-label="${escAttr(tr("chat.rbGroup"))}">${items}${note ? `<span class="rb-note">${escAttr(note)}</span>` : ""}</div>`;
+  }
+  /**
+   * M-4302 P2: an agent's ask for a secret. Open and asked here (the web chat): a masked field and Save, for whoever
+   * this page is — the server answers only the person asked. Asked in Discord: who it waits for. Ended: how.
+   */
+  function secretAskHtml(r) {
+    if (!r || typeof r.id !== "string" || !/^[0-9a-f]{32}$/.test(r.id) || typeof r.name !== "string") return "";
+    const who = typeof r.for === "string" ? r.for : "";
+    let inner;
+    if (r.state === "saved") inner = `<span class="rb-note">${escAttr(sa("saved", who, r.name))}</span>`;
+    else if (r.state === "expired") inner = `<span class="rb-note">${escAttr(sa("ended"))}</span>`;
+    else if (r.where === "discord") inner = `<span class="rb-note">${escAttr(sa("waitDiscord", who))}</span>`;
+    else if (!opts.answerSecretRequest) inner = `<span class="rb-note">${escAttr(sa("forWho", who))}</span>`;
+    else inner = `<input type="password" class="sr-value" autocomplete="off" data-1p-ignore="true" data-lpignore="true" maxlength="4000" aria-label="${escAttr(sa("value", r.name))}" />`
+      + `<button type="button" class="btn btn-sm" data-act="secretAnswer" data-arg="${escAttr(r.id)}">${escAttr(sa("save"))}</button>`
+      + `<span class="rb-note sr-status" role="status">${escAttr(sa("forWho", who))}</span>`;
+    return `<div data-trust="reply" class="rb-row secret-ask" role="group" aria-label="${escAttr(sa("group"))}">${inner}</div>`;
   }
   /**
    * #1823: a poll. Anyone here may click while it is open; the page marks its own vote (opts.pollMine), which no one else
@@ -1082,6 +1101,19 @@ export function createThread(list, scroller, opts) {
     else if (act === "replyButton") {
       const m = /^([0-9a-f]{32}):(\d{1,2})$/.exec(el.dataset.arg || "");
       if (m && opts.clickReplyButton) opts.clickReplyButton(m[1], Number(m[2]));
+    } else if (act === "secretAnswer") {
+      // M-4302 P2: the value is read here, sent, and the field emptied — it is never kept on this page.
+      const row = el.closest(".secret-ask"), field = row && row.querySelector(".sr-value"), status = row && row.querySelector(".sr-status");
+      if (!field || !opts.answerSecretRequest || !/^[0-9a-f]{32}$/.test(el.dataset.arg || "")) return;
+      const value = field.value;
+      if (!value) { field.focus(); return; }
+      el.disabled = true;
+      void Promise.resolve(opts.answerSecretRequest(el.dataset.arg, value)).then((r) => {
+        const ok = !!r && r.ok === true;
+        if (ok) field.value = "";
+        const code = r && typeof r.error === "string" ? r.error.replace(/^secret_request_|^secret_/, "") : "failed";
+        if (status) status.textContent = ok ? sa("done") : sa(["not_for_you", "gone", "invalid_value", "not_verified"].includes(code) ? `e_${code}` : "e_failed");
+      }).catch(() => { if (status) status.textContent = sa("e_failed"); }).finally(() => { el.disabled = false; });
     } else if (act === "showButtons") { const x = msgs.find(y => y.buttons && y.buttons.id === el.dataset.arg); if (x) reveal(msgKey(x)); }
     else if (act === "reply") { const x = msgs.find(y => msgKey(y) === el.dataset.arg); if (x) opts.startReply?.(x); }
     else if (act === "reactPick") openPicker(el);

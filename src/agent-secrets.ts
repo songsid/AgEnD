@@ -49,7 +49,8 @@ export function validSecretValue(value: unknown): value is string {
 }
 
 const ownUid = (): number | null => (typeof process.getuid === "function" ? process.getuid() : null);
-const ownerOnly = (st: { uid: number; mode: number }) => { const uid = ownUid(); return (uid === null || st.uid === uid) && (st.mode & 0o077) === 0; };
+/** A stat that is this user's and open to no one else (exported for its test: a loose mode cannot be made on every disk). */
+export const ownerOnly = (st: { uid: number; mode: number }, uid: number | null = ownUid()): boolean => (uid === null || st.uid === uid) && (st.mode & 0o077) === 0;
 
 /** A new file at `path` holding `data`, 0600, never through a link; false when the name is taken. */
 async function writeNew(path: string, data: string): Promise<boolean> {
@@ -165,9 +166,15 @@ export async function deleteAgentSecret(root: string, name: unknown): Promise<vo
   await unlink(path).catch(() => { throw new AgentSecretError("write"); });
 }
 
+/** A path as one shell word in single quotes (a `'` in it closed, escaped and reopened). */
+export function shellQuoted(path: string): string { return `'${path.replace(/'/g, `'\\''`)}'`; }
 /** The one line the agent is given (§1): its name and path, never the value. */
 export function agentSecretSavedLine(person: string, name: string, path: string): string {
-  return `🔒 ${person} saved the secret "${name}" for you at ${path}. Use it from the file, for example "$(cat '${path}')" in a command. Don't print it, echo it or put it in a message.`;
+  return `🔒 ${person} saved the secret "${name}" for you at ${path}. Use it from the file, for example "$(cat ${shellQuoted(path)})" in a command. Don't print it, echo it or put it in a message.`;
+}
+/** §4.1: the line an agent is given when the person it asked saved the secret. */
+export function agentSecretAnsweredLine(person: string, name: string, path: string): string {
+  return `🔒 ${person} saved the secret "${name}" you asked for at ${path}. Use it from the file, for example "$(cat ${shellQuoted(path)})" in a command. Don't print it, echo it or put it in a message.`;
 }
 export function agentSecretDeletedLine(person: string, name: string): string {
   return `🔒 ${person} deleted the secret "${name}".`;
