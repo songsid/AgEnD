@@ -206,6 +206,25 @@ describe("Prism P2-1: after a fleet restart the turn state is unknown until the 
   }));
 });
 
+describe("M-4279 a Hub turn that left background work running", () => {
+  it("its end closes the window but settles nothing; background_ended settles it; a reconnect passes the waiting question on", withDir(async dir => {
+    const fm = new FleetManager(dir);
+    try {
+      const ended: unknown[][] = [];
+      (fm as any).hubQuestionEnded = (...a: unknown[]) => ended.push(a);
+      (fm as any).hubTurnSignal("worker", { type: "hub_question_input", correlationId: "hub-b", contactLimit: true });
+      (fm as any).hubTurnSignal("worker", { type: "hub_question_turn_ended", correlationId: "hub-b", background: true });
+      expect(fm.hubContactRestricted("worker")).toBe(false);
+      expect(ended).toEqual([]);
+      (fm as any).hubTurnSignal("worker", { type: "hub_question_turn_state", correlationId: null, background: "hub-b" });
+      (fm as any).hubTurnSignal("worker", { type: "hub_question_turn_state", correlationId: null, background: "not-hub" });
+      (fm as any).hubTurnSignal("worker", { type: "hub_question_background_ended", correlationId: "hub-b" });
+      (fm as any).hubTurnSignal("worker", { type: "hub_question_turn_ended", correlationId: "hub-c" });
+      expect(ended).toEqual([["worker", null, "hub-b"], ["worker", null, undefined], ["worker", "hub-b", undefined], ["worker", "hub-c", undefined]]);
+    } finally { await (fm as any).hubContactWindows?.drain(); fm.stormWindow.shutdown(); }
+  }));
+});
+
 describe("HubContactWindows fails closed (M-3660)", () => {
   it("a window that cannot be saved still holds in memory", withDir(async dir => {
     const windows = new HubContactWindows(join(dir, "missing-dir", "w.json"), () => 0);

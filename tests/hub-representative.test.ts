@@ -32,7 +32,7 @@ import { HubAuthorizationError } from "../src/hub/client.js";
 import { HUB_NO_REPLY_RECEIPT_CAPABILITY } from "../src/hub/receipt-reason.js";
 import { createHubMemberHandshake } from "../src/hub/member-reconciliation.js";
 import { HUB_BEGIN_RETRY_MS } from "../src/hub/representative.js";
-import { HUB_ANSWER_HELD, HUB_ANSWER_USED } from "../src/hub-report-target.js";
+import { HUB_ANSWER_HELD, HUB_ANSWER_TURN_ENDED, HUB_ANSWER_USED } from "../src/hub-report-target.js";
 
 const dbs: Database.Database[] = [];
 const reps: HubRepresentativeExecution[] = [];
@@ -1109,6 +1109,22 @@ it("M3938 no-reply reflection preserves its existing reason and duplicate end em
  const sequence=f.journal.reconcile(0,[{messageId:q.identity.messageId,contentDigest:q.identity.contentDigest}])[0]!.sequence;
  expect(f.journal.confirmDelivery(q.identity.messageId)).toBeNull();
  f.rep.turnEnded("rep",cid);expect(f.journal.reconcile(0,[{messageId:q.identity.messageId,contentDigest:q.identity.contentDigest}])[0]!.sequence).toBe(sequence);
+});
+
+it("M4279 a turn that ended unanswered is refused with its own reason and never listed in Needs you",async()=>{
+ const f=fixture();f.publish();const q=f.question();await f.admission.admit(q);await until(()=>f.state(q.identity.messageId)?.state==="delivered","IPC accepted");
+ const cid=f.deliveries[0]!.correlationId;f.rep.turnEnded("rep",cid);
+ expect(f.state(q.identity.messageId)?.state).toBe("held");
+ expect(f.rep.attentionItems()).toEqual([]);
+ expect(await f.rep.report({correlationId:cid,caller:"rep",text:"late"})).toEqual({ok:false,message:HUB_ANSWER_TURN_ENDED});
+});
+
+it("M4279 a question still waiting on its turn's background work is not closed by a turn-state reconcile; its answer goes",async()=>{
+ const f=fixture();f.publish();const q=f.question();await f.admission.admit(q);await until(()=>f.state(q.identity.messageId)?.state==="delivered","IPC accepted");
+ const cid=f.deliveries[0]!.correlationId;
+ f.rep.turnEnded("rep",null,cid);
+ expect(f.state(q.identity.messageId)?.state).toBe("delivered");
+ expect(await f.rep.report({correlationId:cid,caller:"rep",text:"Answered after the subagent"})).toMatchObject({ok:true});
 });
 
 it("M3949 a no-reply receipt crosses the real codecs without blocking later questions on the same link",async()=>{

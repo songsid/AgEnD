@@ -8014,11 +8014,46 @@ export class Daemon extends EventEmitter {
       this.logger.warn({ err }, "Hub answer turn end could not be saved; a restart reads it as a turn that ends at its first idle edge");
     }
   }
+  /**
+   * M-4279: the async subagents a Hub answer turn launched (Claude's "Async agent launched", by tool_use id). The turn may
+   * end before they do — an agent hands a screenshot to a subagent and yields — and that end must not settle the question
+   * as unanswered: the fleet is told `background` and keeps it answerable. The first turn end after they all finished
+   * settles it (hub_question_background_ended), as do a new CLI, the next Hub question, or HUB_BACKGROUND_MAX_MS.
+   * Deliveries are not held for it: the answer turn itself ends as before. In memory only (a new daemon ends it).
+   */
+  private hubBackground: { correlationId: string; running: Set<string>; deferred: boolean; timer: ReturnType<typeof setTimeout> | null; doneAt: number; pending?: boolean } | null = null;
+  static readonly HUB_BACKGROUND_MAX_MS = 15 * 60_000;
+  private noteHubBackground(phase: "started" | "ended", call: string): void {
+    if (phase === "ended") {
+      const bg = this.hubBackground;
+      if (bg?.running.delete(call) && bg.running.size === 0) bg.doneAt = performance.now();
+      return;
+    }
+    // A launch inside the answer turn, or in a later turn while the question still waits on earlier background work.
+    const cid = this.hubAnswerTurn?.correlationId ?? (this.hubBackground?.deferred ? this.hubBackground.correlationId : undefined);
+    if (!cid) return;
+    if (this.hubBackground?.correlationId !== cid) {
+      this.settleHubBackground("next-question");
+      this.hubBackground = { correlationId: cid, running: new Set(), deferred: false, timer: null, doneAt: 0 };
+    }
+    this.hubBackground!.running.add(call);
+  }
+  /** The question's background wait is over: if its turn already ended, the fleet may now settle it as unanswered. */
+  private settleHubBackground(reason: "follow-up-turn" | "launch" | "next-question" | "cap"): void {
+    const bg = this.hubBackground;
+    if (!bg) return;
+    if (bg.timer) clearTimeout(bg.timer);
+    this.hubBackground = null;
+    if (!bg.deferred) return;
+    this.logger.info({ correlationId: bg.correlationId, reason, stillRunning: bg.running.size }, "Hub question's background work settled");
+    this.broadcastFleetMessage({ type: "hub_question_background_ended", correlationId: bg.correlationId });
+  }
   private hubAnswerTurnBegins(correlationId: string | undefined, contactLimit = true, answerOnly = false): void {
     if (correlationId !== undefined && this.hubAnswerTurn?.correlationId === correlationId) return; // a retried write
     this.resolveUnknownHubAnswerTurn();   // written into the idle pane: whatever might have run is over
     this.endHubAnswerTurn();
     if (correlationId === undefined) return;
+    this.settleHubBackground("next-question");   // a new Hub question supersedes the wait (not any other input)
     // Throws when the turn cannot be recorded: the question is then not written, and its delivery fails (reported).
     this.setHubAnswerTurn({ correlationId, contactLimit, answerOnly, sawWorking: false, restored: false, startedAt: Date.now() });
     this.broadcastFleetMessage({ type: "hub_question_input", correlationId, contactLimit });
@@ -8033,7 +8068,15 @@ export class Daemon extends EventEmitter {
     const turn = this.hubAnswerTurn;
     if (!turn || expectedCid!==undefined&&turn.correlationId!==expectedCid) return;
     this.setHubAnswerTurn(null);
-    this.broadcastFleetMessage({ type: "hub_question_turn_ended", correlationId: turn.correlationId });
+    // M-4279: the turn left async subagents running: the question stays answerable until they finish (see hubBackground).
+    const bg = this.hubBackground, background = bg?.correlationId === turn.correlationId && (bg.running.size > 0 || bg.pending === true);
+    if (bg && background) {
+      bg.deferred = true;
+      bg.timer ??= setTimeout(() => this.settleHubBackground("cap"), Daemon.HUB_BACKGROUND_MAX_MS);
+      bg.timer.unref?.();
+      this.logger.info({ correlationId: turn.correlationId, running: bg.running.size }, "Hub answer turn ended with background work running: the question stays answerable");
+    } else if (bg?.correlationId === turn.correlationId) this.settleHubBackground("follow-up-turn");
+    this.broadcastFleetMessage({ type: "hub_question_turn_ended", correlationId: turn.correlationId, ...(background ? { background: true } : {}) });
   }
   /**
    * Lumen #4420 R2-A: a turn taken up from the record outlives nothing but the pane it ran in. A launch that starts a new
@@ -8041,6 +8084,7 @@ export class Daemon extends EventEmitter {
    */
   private settleHubAnswerTurnAtLaunch(reattached: boolean): void {
     if (reattached) return;
+    this.settleHubBackground("launch");                  // a new CLI: the old one's subagents are gone
     if (this.hubAnswerTurn?.restored) this.endHubAnswerTurn();
     this.resolveUnknownHubAnswerTurn();
   }
@@ -8048,7 +8092,8 @@ export class Daemon extends EventEmitter {
   private hubAnswerTurnStateMessage(): Record<string, unknown> {
     const turn = this.hubAnswerTurn;
     if (!turn && this.hubAnswerTurnUnknown) return { type: "hub_question_turn_state", correlationId: null, unknown: true };
-    return { type: "hub_question_turn_state", correlationId: turn?.correlationId ?? null, ...(turn ? { contactLimit: turn.contactLimit } : {}) };
+    return { type: "hub_question_turn_state", correlationId: turn?.correlationId ?? null, ...(turn ? { contactLimit: turn.contactLimit } : {}),
+      ...(this.hubBackground?.deferred ? { background: this.hubBackground.correlationId } : {}) };
   }
 
   /** M-3239: Claude's and Codex's transcripts tell each tool call and answer; their pane's spinner alone is not a turn. */
@@ -8079,6 +8124,7 @@ export class Daemon extends EventEmitter {
     if (this.hubAnswerTurn?.restored) this.endHubAnswerTurn();
     if (this.turnEndTimer) return;
     const roomGeneration=this.roomConversationState?this.roomConversationGeneration():null,roomInputEpoch=this.hubRoomInputEpoch;
+    const idleAt = performance.now();
     this.turnEndTimer = setTimeout(() => {
       this.turnEndTimer = null;                                        // a working edge before this cancels it: the turn went on
       const turn = this.turnWatch.end();
@@ -8091,8 +8137,17 @@ export class Daemon extends EventEmitter {
       // or, taken up again after a daemon restart, on the first idle edge.
       const hubTurn = this.hubAnswerTurn;
       const guardedHub=this.turnReplyGuard?.snapshot()?.target?.hubRoute;
-      if (hubTurn?.sawWorking && (realWork || hubTurn.restored || hubTurn.failed) && guardedHub?.correlationId!==hubTurn.correlationId) this.endHubAnswerTurn();
+      if (hubTurn?.sawWorking && (realWork || hubTurn.restored || hubTurn.failed) && guardedHub?.correlationId!==hubTurn.correlationId) {
+        // M-4279: a subagent that finished after this idle edge (inside the settle wait) starts a turn of its own next.
+        const bg = this.hubBackground;
+        if (bg?.correlationId === hubTurn.correlationId && bg.doneAt > idleAt) bg.pending = true;
+        this.endHubAnswerTurn();
+      }
       else if (!hubTurn) this.resolveUnknownHubAnswerTurn();   // an unreadable record: the pane is idle now, nothing runs
+      // M-4279: a turn that really worked after the question's background work all finished (its notification came in).
+      // The idle edge must come after the last notification: the yielding turn's own edge settles nothing.
+      const bg = this.hubBackground;
+      if (!hubTurn && realWork && bg?.deferred && bg.running.size === 0 && idleAt > bg.doneAt) this.settleHubBackground("follow-up-turn");
       if(!guardedHub&&turn&&realWork&&roomGeneration&&roomGeneration===this.roomConversationGeneration()&&roomInputEpoch===this.hubRoomInputEpoch)
         this.broadcastFleetMessage({type:"hub_room_turn_ended",generation:roomGeneration,turn:`${this.hubRoomTurnBoot}:${++this.hubRoomTurnSequence}`});
       if (!turn || turn.messaged || !turn.text.trim() || !this.turnEvidence()) return;
@@ -8249,6 +8304,7 @@ export class Daemon extends EventEmitter {
     monitor.on("tool_use", (name: string, input: unknown) => { if (mine()) { this.hubRoomTranscriptActivity++;this.turnWatch.tool(name, input, Date.now()); this.reportTurnActivity(); } });
     monitor.on("tool_result", () => { if (mine()) { this.hubRoomTranscriptActivity++;this.turnWatch.result(Date.now()); this.reportTurnActivity(); } });
     monitor.on("assistant_text", (text: string) => { if (mine()) { this.hubRoomTranscriptActivity++;this.turnWatch.text(text, Date.now()); this.reportTurnActivity(); } });
+    monitor.on("background_task", (phase: "started" | "ended", call: string) => { if (mine()) this.noteHubBackground(phase, call); });
     return monitor;
   }
 

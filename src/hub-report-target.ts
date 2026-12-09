@@ -11,6 +11,8 @@ export type HubReportOutcome = { ok: true; message: string; confirmed?:Readonly<
 export const HUB_ANSWER_USED = "Not sent: this Hub question already has its answer. Each Hub question takes exactly one answer, and the asker sees more from you only after they write again. Put everything in your one answer.";
 export const HUB_ANSWER_SENDING = "Not sent: your answer to this Hub question is already being sent. Each Hub question takes exactly one answer.";
 export const HUB_ANSWER_HELD = "Not sent: this Hub question is on hold in this Fleet (its owner sees it under Needs you), so it takes no answer now. The asker can write again.";
+/** M-4279: the question was closed because the agent's turn ended without an answer (no owner hold; the asker was told). */
+export const HUB_ANSWER_TURN_ENDED = "Not sent: your turn ended without an answer, so this Hub question was closed. The asker was told they can ask again.";
 /** M-3637: a hub-… correlation id that is not a live Hub question for this agent (or no Hub connection runs here). */
 export const HUB_ANSWER_UNKNOWN = "Not sent: this correlation_id is not a live Hub question for you. Answer a Hub question with the correlation_id it gave you; each takes exactly one answer, and the asker sees more only after they write again.";
 

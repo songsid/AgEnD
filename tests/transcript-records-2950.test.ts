@@ -42,3 +42,18 @@ it('native checkpoints stay typed and never invoke the local statusline/path res
  const seen=vi.fn();monitor.on('turns',seen);expect(await monitor.reconciliationRuntimeCheckpoint()).toEqual(ref);expect(seen).toHaveBeenCalledExactlyOnceWith([{kind:'start',turnId:'checkpoint-start'}]);expect(await monitor.reconciliationCheckpoint()).toBeNull();expect(monitor.currentPath()).toBeNull();expect(local).not.toHaveBeenCalled();
  hold=true;const pending=monitor.reconciliationRuntimeCheckpoint();monitor.stop();resolve!(ref);expect(await pending).toBeNull();
 });
+
+it('M-4279 Claude background task edges: an async Agent launch and the notification naming its call; nothing else',()=>{
+ const records:TranscriptRecordEvent[]=[],emit=(...event:TranscriptRecordEvent)=>{records.push(event);};
+ const bg=()=>records.filter(r=>r[0]==='background_task');
+ claudeTranscriptRecord({type:'user',isSidechain:false,message:{role:'user',content:[{type:'tool_result',tool_use_id:'toolu_A',content:[{type:'text',text:'Async agent launched successfully.\nagentId: ae62 (internal ID)'}]}]}},emit);
+ claudeTranscriptRecord({type:'user',isSidechain:false,message:{role:'user',content:[{type:'tool_result',tool_use_id:'toolu_S',content:'done: the answer'}]}},emit);   // a foreground Agent
+ claudeTranscriptRecord({type:'user',isSidechain:true,message:{role:'user',content:[{type:'tool_result',tool_use_id:'toolu_C',content:'Async agent launched successfully.'}]}},emit);   // a child's own
+ expect(bg()).toEqual([['background_task','started','toolu_A']]);
+ const note=(id:string,extra='')=>`<task-notification>\n<task-id>ae62</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>${extra}\n</task-notification>`;
+ claudeTranscriptRecord({type:'attachment',isSidechain:false,attachment:{type:'queued_command',commandMode:'task-notification',origin:{kind:'task-notification',producer:'session-task'},prompt:note('toolu_A')}},emit);
+ claudeTranscriptRecord({type:'user',isSidechain:false,origin:{kind:'task-notification',producer:'session-task'},promptSource:'system',message:{role:'user',content:note('toolu_B')}},emit);
+ claudeTranscriptRecord({type:'user',isSidechain:false,origin:{kind:'task-notification',producer:'session-task'},message:{role:'user',content:note('toolu_W','<summary>Agent is waiting on its own background work</summary>')}},emit);
+ claudeTranscriptRecord({type:'user',isSidechain:false,origin:{kind:'human'},message:{role:'user',content:note('toolu_H')}},emit);   // pasted text, not a notification
+ expect(bg()).toEqual([['background_task','started','toolu_A'],['background_task','ended','toolu_A'],['background_task','ended','toolu_B']]);
+});
