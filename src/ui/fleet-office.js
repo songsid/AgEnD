@@ -366,8 +366,11 @@ export const WORK_HOLD_MS = 3_000;
  * 30 min a CLI blinks a footer notice (Claude Code's "Checking for updates…") for about a second, the pane reads as
  * work, and the whole office walked to its desks and back. `seen` (name → { shown, since }) carries over between calls:
  * pass back `next`. `wakeAt`: when the first held one is due (`now`'s clock), else null. Nothing held: `view` itself.
+ * `confirmedAt`: when the states in `view` were last known true. Live edges: `now`. A polling page: the last frame's
+ * time, so a working sample is shown only once a frame read after the hold still says working (#5008 review: a 5 s
+ * poll can catch a 1 s blip, and a timer must not promote that stale sample before the next poll says idle).
  */
-export function steadyWorking(view, seen, now, hold = WORK_HOLD_MS) {
+export function steadyWorking(view, seen, now, hold = WORK_HOLD_MS, confirmedAt = now) {
   if (!view) return { view, next: seen, wakeAt: null };
   const next = new Map();
   let wakeAt = null, held = false;
@@ -377,7 +380,7 @@ export function steadyWorking(view, seen, now, hold = WORK_HOLD_MS) {
     // First sight, or not working: as it is. Already shown working: stays.
     if (n.state !== "working" || !was || was.shown === "working") { next.set(n.name, { shown: n.state, since: null }); return n; }
     const since = was.since ?? now;
-    if (now - since >= hold) { next.set(n.name, { shown: "working", since: null }); return n; }
+    if (now - since >= hold && confirmedAt - since >= hold) { next.set(n.name, { shown: "working", since: null }); return n; }
     next.set(n.name, { shown: was.shown, since });
     wakeAt = Math.min(wakeAt ?? Infinity, since + hold);
     held = true;
@@ -1191,18 +1194,31 @@ export function Office({ view: given, traffic, q = "", lease, onOpen, assetUrl, 
   // The names this browser gives people: each node's nickname replaced here, so the tags, the card and the dialogue follow.
   const [renames, setRenames] = useState(() => store.renames());
   // M-4277 (`holdBlips`, the Fleet office): a working stretch shorter than WORK_HOLD_MS walks nobody to the desk.
-  const seenWork = useRef(new Map());
+  // Live edges: a timer shows the held work once it is due. Polling (the dashboard's fallback, a share page): only a
+  // frame read after the hold confirms it — a new `view`, or a status frame that changed nothing (#5008 review).
+  const seenWork = useRef(new Map()), workSampleAt = useRef(0), workGiven = useRef(null);
   const [workTick, setWorkTick] = useState(0);
   const steady = useMemo(() => {
-    if (!holdBlips) return { view: given, wakeAt: null };
-    const r = steadyWorking(given, seenWork.current, performance.now());
+    if (!holdBlips) return { view: given, wakeAt: null, live: false };
+    const at = performance.now();
+    if (workGiven.current !== given) { workGiven.current = given; workSampleAt.current = at; }
+    const live = stream !== false && appStore.get().connection === "live";
+    const r = steadyWorking(given, seenWork.current, at, WORK_HOLD_MS, live ? at : workSampleAt.current);
     seenWork.current = r.next;
-    return r;
+    return { ...r, live };
   }, [given, holdBlips, workTick]);
   useEffect(() => {
     if (steady.wakeAt == null) return undefined;
-    const id = setTimeout(() => setWorkTick((n) => n + 1), Math.max(0, steady.wakeAt - performance.now()) + 20);
-    return () => clearTimeout(id);
+    if (steady.live) {
+      const id = setTimeout(() => setWorkTick((n) => n + 1), Math.max(0, steady.wakeAt - performance.now()) + 20);
+      return () => clearTimeout(id);
+    }
+    const sub = streamOn();
+    if (!sub) return undefined;                          // a share page: its next read brings a new `view`
+    let id = null;
+    // After the store has taken the frame (its own listener runs first): a frame saying idle has already changed `view`.
+    const off = sub("status", () => { clearTimeout(id); id = setTimeout(() => { workSampleAt.current = performance.now(); setWorkTick((n) => n + 1); }, 0); });
+    return () => { clearTimeout(id); off?.(); };
   }, [steady]);
   const view = useMemo(() => renamedView(steady.view, renames), [steady.view, renames]);
   // Bedtime (#2568), when it is on here: the idle sleep from NIGHT.FROM to NIGHT.TO on this device's clock (read every NIGHT.TICK).

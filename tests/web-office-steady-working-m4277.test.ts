@@ -77,6 +77,22 @@ describe("steadyWorking (M-4277)", () => {
     expect(stateIn(b.view, "quill")).toBe("paused");
   });
 
+  // #5008 review: polling pages confirm with a frame read after the hold (confirmedAt), never with the timer alone.
+  it("polling: a working sample is shown only when a frame read after the hold still says working", () => {
+    const H = O.WORK_HOLD_MS;
+    let seen = new Map();
+    const step = (t: number, states: Record<string, string>, confirmedAt: number) => {
+      const r = O.steadyWorking(view(states), seen, t, H, confirmedAt); seen = r.next; return stateIn(r.view, "atlas");
+    };
+    expect(step(0, {}, 0)).toBe("idle");
+    expect(step(5_000, { atlas: "working" }, 5_000)).toBe("idle");        // one poll caught a blip
+    expect(step(8_100, { atlas: "working" }, 5_000)).toBe("idle");        // the timer: the sample is 3.1 s stale
+    expect(step(10_000, {}, 10_000)).toBe("idle");                        // the next poll says idle: never shown
+    expect(step(15_000, { atlas: "working" }, 15_000)).toBe("idle");
+    expect(step(18_100, { atlas: "working" }, 15_000)).toBe("idle");
+    expect(step(20_000, { atlas: "working" }, 20_000)).toBe("working");   // a frame after the hold confirms it
+  });
+
   it("only the Fleet office and its share page pass holdBlips; the Hub room office does not", () => {
     const src = (f: string) => readFileSync(new URL(`../src/ui/${f}`, import.meta.url), "utf8");
     expect(src("fleet-canvas.js")).toMatch(/<\$\{Office\}[^`]*holdBlips=\$\{true\}/);

@@ -861,13 +861,42 @@ describe("the Office canvas on the page", () => {
         expect(mid()[1]).toBeCloseTo(m0[1], 6);
         expect(p.root.querySelectorAll(".oo-mini-dot.st-working")).toHaveLength(1);
         // M-4277: a stop shows at once; atlas turning working is held WORK_HOLD_MS (a CLI's footer blink walks nobody).
-        app.appStore.set({ ...STORE, exec: { atlas: "working" } }); await settle(6);
+        app.appStore.set({ ...STORE, connection: "live", exec: { atlas: "working" } }); await settle(6);
         expect(p.root.querySelectorAll(".oo-mini-dot.st-working")).toHaveLength(0);
         await new Promise((r) => setTimeout(r, 3_100)); await settle(6);   // held long enough: now shown working
         expect(p.root.querySelectorAll(".oo-mini-dot.st-working")).toHaveLength(1);
         expect(cls()).toBe("oo fs immersive");
       } finally { delete proto.clientWidth; p.root.querySelector(".oo-stage").clientHeight = 0; }
     });
+    // #5008 review (M-4277): on a polling page a 5 s poll can catch a 1 s blip; the hold's timer must not promote that
+    // stale sample. Only a frame read after the hold that still says working shows it.
+    it("polling: a single working sample between idle frames never shows; sustained work shows on the first frame after the hold", async () => {
+      const subs = new Set<any>();
+      const streamOn = (ev: string, cb: any) => { if (ev !== "status") return () => {}; subs.add(cb); return () => subs.delete(cb); };
+      // As the app does: the store takes the frame first (a frame that changes nothing sets nothing), then the listeners.
+      const frame = async (exec?: Record<string, string>) => {
+        if (exec) app.appStore.set((s: any) => ({ ...s, exec }));
+        for (const cb of [...subs]) cb({});
+        await new Promise((r) => setTimeout(r, 20)); await settle(6);
+      };
+      const working = () => p.root.querySelectorAll(".oo-mini-dot.st-working").length;
+      const wait = async (ms: number) => { await new Promise((r) => setTimeout(r, ms)); await settle(6); };
+      app.appStore.set({ ...STORE, exec: {}, connection: "polling", streamOn });
+      studio(); await office();
+      try {
+        expect(working()).toBe(0);
+        await frame({ atlas: "working" });                                 // one poll caught the blip
+        await wait(3_100);
+        expect(working()).toBe(0);                                         // the timer does not promote a stale sample
+        await frame({});                                                   // the next poll: idle
+        expect(working()).toBe(0);
+        await frame({ atlas: "working" });                                 // real work starts
+        await wait(3_100);
+        expect(working()).toBe(0);
+        await frame();                                                     // the next poll still says working (unchanged)
+        expect(working()).toBe(1);
+      } finally { app.appStore.set({ ...STORE, connection: "connecting", streamOn: undefined }); }
+    }, 15_000);
     it("a desk's chat leaves fullscreen first", async () => {
       studio(); await office();
       fsBtn().click(); await settle(4);
