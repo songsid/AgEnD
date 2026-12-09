@@ -1,0 +1,494 @@
+{
+  "files": [
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/idle.pane.txt",
+      "sha256": "e391081da9bad345057870ed6c1d3dce9860670140840120651f942d6ddb9f09",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/01-launch/00004-1261ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/turn-idle.pane.txt",
+      "sha256": "9cec9ef3ac9203a181a95797c3da3f7c55370972d4f09e94684155aa87a9cb9f",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/02-turn-ok/00006-253ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/busy.pane.txt",
+      "sha256": "73bde7e843796584aecf570e77ac0b1eab3f9162efdb6164a986bd54ccae6e7a",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/03-turn-slow/00001-25ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/near-suppressed.pane.txt",
+      "sha256": "9b39355d1d8fb65de29d3b0fec6d2b9860cfc754f6c116bd3060d22b9a55cc2d",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/04-near-limit/00003-99ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/usage.pane.txt",
+      "sha256": "35f2c211792b6f45c1b70aec1dc968db87db523212e7947bb27d071e12990ea6",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/05-usage-limit/00002-66ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/ws-credits.pane.txt",
+      "sha256": "0abd62cf5a227cbb345b024d8208120bd33fe1e1302a46e7f1a2d324bd559029",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/05b-ws-credits/00003-107ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/ws-credits-dismissed.pane.txt",
+      "sha256": "4b7f7c936ece7b957f9b918cc6471ce0620376f06aeaa09a3c01d44e1eb25afa",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/05b2-ws-credits-esc/00001-8ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/ws-spend.pane.txt",
+      "sha256": "133f04efbb97eb2b840e0b6e345ffa62243a83b4aeee0ebe309bae18045d4963",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/05c-ws-spend/00003-78ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/ws-spend-dismissed.pane.txt",
+      "sha256": "e822083831f8e3d4d46cebade5ef31dd6f89d64513db64d2d0c01f613d3192d0",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/05c2-ws-spend-esc/00002-36ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/e401.pane.txt",
+      "sha256": "dfe7b293a380890a6938b673631793a50545fb2ac535c6e89676741d2690966c",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/06-e401/00013-6508ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/e500.pane.txt",
+      "sha256": "aa2dc3e999d405b0edbad65f06ee5a8ecf14c074f583360a4009d89a3b65623e",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/07-e500/00031-24402ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/capacity.pane.txt",
+      "sha256": "0fb524f319f8141cf2ad3a8346d3a4b3441886eb02cb2bb63bb56a4741483fcd",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/08-capacity/00002-45ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/model-not-found.pane.txt",
+      "sha256": "d5938f52d0b2bc9a3bff2dd82961989fe8087582d0ea5248ba6d868200986c83",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/08b-model-not-found/00002-51ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/compact.pane.txt",
+      "sha256": "15ac09e3ac5c0f6cd84d2044177a7d657d65563730faeb49cae2f7598bd67006",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/09-compact-args/00003-88ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/resume-loading.pane.txt",
+      "sha256": "15f0c4704770c4eacaecb350d7861c5f92a109771b769f4ff4d45a3aa29d33c4",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/11-resume/00001-444ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/resumed.pane.txt",
+      "sha256": "8548b03204f6d0667ef3da760b9bb8221b84ae3ed8256d44c874441b097c4aa0",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/11-resume/00003-804ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/resumed-turn.pane.txt",
+      "sha256": "3dc7f995b08154a8b73f708b6bc5dd0b60974809ff6de4cb6ba25d64b92609dc",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/12-turn-after-resume/00003-77ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/app-server-killed.pane.txt",
+      "sha256": "3dc7f995b08154a8b73f708b6bc5dd0b60974809ff6de4cb6ba25d64b92609dc",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/13-app-server-killed/00001-5ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/trust.pane.txt",
+      "sha256": "0ece25822f2bce298f864828487870c9f51b0afeb2d174746fc159625dbeb153",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/30-trust-git/00002-1620ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/plain-dir.pane.txt",
+      "sha256": "00add6cd8f68d6a4e8287f1acd6d2918d546f23df98fcd86854ed8d391a41403",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/31-trust-plain/00004-1112ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/rate-picker.pane.txt",
+      "sha256": "94dab678b390638323a63e07050bc9246d1aa99d6f7dd2b0c4fa6a1e00b76e2e",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/33-picker/00004-157ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/rate-dismissed.pane.txt",
+      "sha256": "8a6347c2657bac2da8fee41e091591bc2673d46a265da01d01a387699b4d9b1c",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/34-picker-escaped/00002-39ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/rate-picker-80.pane.txt",
+      "sha256": "ae1129adfc879e08c5b94f5041f8dc95a75dfba3b29bff9a98231124c04694d9",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/36-picker80/00003-86ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/approval-prompt.pane.txt",
+      "sha256": "a799c454cf67c8bde81e130bf3f2f29d61f6eace8eef2ee74c19597c865ed628",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/a02-u-escalation/00004-1012ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/approval-escaped.pane.txt",
+      "sha256": "f3da7102af84822ad2787f1f16b102b9c96dc941c23f4648e23ca00005a66466",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/a03-u-escaped/00002-42ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/approval-bypass.pane.txt",
+      "sha256": "52c43eedff5eb43a287947a04e979a536c81b8efd66851b9fd1ac1a5cd08da61",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/a32-b-escalation/00004-140ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/new-worktree-picker.pane.txt",
+      "sha256": "d45cb3ba50d80cdcb564e6c9270653b0122b86f9ad84767ca9429f519c1ed6d9",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/n00-after-new/00001-4ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/status-ask.pane.txt",
+      "sha256": "12bc4e0c0388430b45dde4a6a1fee7073f9508717c990266c9dd28a3818af1cc",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/s01-fresh-ask/00001-4ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/status-approve-for-me.pane.txt",
+      "sha256": "dcd007def22e0770832088b5164396fb735e294be773569fbf04495c48206c88",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/s03-fresh-ask-c-auto/00001-6ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/status-resume-no-pin.pane.txt",
+      "sha256": "678e6fdb29e0a6697496c5d20af51445c3fcb594b80de82df7a8a4b64f5c662d",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/s04-resume-no-pin/00001-5ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/status-resume-pin-user.pane.txt",
+      "sha256": "de239c0a06b8f9c2b4ad6189b8b5e484f57b2bce89c72a89e8e30703c4c85be4",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/s06-resume-pin-user/00001-5ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/status-new.pane.txt",
+      "sha256": "c8fa551dc544a886650fa36634f821242266cb15c1960787ec920b986e4b7144",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/n01-resume-no-pin-new/00001-7ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/status-bypass.pane.txt",
+      "sha256": "dd851018d4db0b3d227b9b31c6504a25f4fcd9acedcec01682e78c0cd65fcefc",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "run-01740/cap/s07-bypass-config-auto/00001-4ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/update-picker-150.pane.txt",
+      "sha256": "f6ce65745a1cfc82ac6d6ee9909db0f4c47855df80e8fa1193b737f146c802b0",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "cap/upd-0.174.0-on-150x45.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01740/update-picker-80.pane.txt",
+      "sha256": "e5c37ca8294a4d06af763c573fb98fa70f6aa91b3c638503d94512c7fb92693b",
+      "version": "0.174.0",
+      "kind": "baseline",
+      "source": "cap/upd-0.174.0-on-80x24.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/idle.pane.txt",
+      "sha256": "96652b2e10444af2168281da4df9fbc1f9fe1b6fd28fbc1d2f65c6d829a7da96",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/01-launch/00005-1250ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/turn-idle.pane.txt",
+      "sha256": "e2ebe159ef97b3fd7638d3a86f14eb3c4f1c263f4742b3389bf6b1ab2f7c6c01",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/02-turn-ok/00004-233ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/busy.pane.txt",
+      "sha256": "90e8f2719705687dfd86be8158c7f3370d1478fa1f17153b16a584e646c15a6f",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/03-turn-slow/00002-72ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/near-suppressed.pane.txt",
+      "sha256": "a68f09af21b72c4e5d62f0a3ba2f2bc4881ca8e60e9c8fb139e994104dcddafc",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/04-near-limit/00002-88ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/usage.pane.txt",
+      "sha256": "7bac1580b06db347dd9de0dbd129817c726acd2693ffa48565e8667386644c0c",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/05-usage-limit/00002-104ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/ws-credits.pane.txt",
+      "sha256": "0abd62cf5a227cbb345b024d8208120bd33fe1e1302a46e7f1a2d324bd559029",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/05b-ws-credits/00003-123ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/ws-credits-dismissed.pane.txt",
+      "sha256": "2006840bf4b63e9b381ef243e8205c2000cffb053600f8c61691f4197ebf54cd",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/05b2-ws-credits-esc/00002-38ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/ws-spend.pane.txt",
+      "sha256": "133f04efbb97eb2b840e0b6e345ffa62243a83b4aeee0ebe309bae18045d4963",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/05c-ws-spend/00003-76ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/ws-spend-dismissed.pane.txt",
+      "sha256": "e79f684cf4f51ebdd3906403264f065b3f91ed949d4020ca4dee082b0bc18248",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/05c2-ws-spend-esc/00002-36ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/e401.pane.txt",
+      "sha256": "93508ccd15928a4d7b62c42ff459a5e5095501947535296463bfb29d563b7fff",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/06-e401/00012-6162ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/e500.pane.txt",
+      "sha256": "22dfeb878e2bee96e4833a05fdae362b6b676f1ffc06f59e7594e2e8cf24a53b",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/07-e500/00032-24347ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/capacity.pane.txt",
+      "sha256": "1c32a86b62847c82ae5ca02e6ecf397ba22e8f7f0a1519a9ae16d9504378876a",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/08-capacity/00002-51ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/model-not-found.pane.txt",
+      "sha256": "5513b2e51a4e9cfbd573198d6abeeeb648c14ad93f0833cff07b534533f46173",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/08b-model-not-found/00002-43ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/compact.pane.txt",
+      "sha256": "2d9e4aef7cd66b082461c17829a46a533637e38f9bc23d55f20fb0f8d77ed707",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/09-compact-args/00003-87ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/resume-loading.pane.txt",
+      "sha256": "b5727f8425e6c2d921473b6e4f0f9f1d67549f666193954c31f08ec5cd89cc89",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/11-resume/00001-418ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/resumed.pane.txt",
+      "sha256": "cb9a4d0f7bab8b3963c0abf3719e783e5a874148c0dbb3352e883a9a25a1802d",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/11-resume/00004-775ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/resumed-turn.pane.txt",
+      "sha256": "bb3477f343cf86aa23aaa098f04ed6adf26c3783ae26c00a1223d57c7195fabd",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/12-turn-after-resume/00004-120ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/app-server-killed.pane.txt",
+      "sha256": "bb3477f343cf86aa23aaa098f04ed6adf26c3783ae26c00a1223d57c7195fabd",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/13-app-server-killed/00001-8ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/trust.pane.txt",
+      "sha256": "0ece25822f2bce298f864828487870c9f51b0afeb2d174746fc159625dbeb153",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/30-trust-git/00003-987ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/plain-dir.pane.txt",
+      "sha256": "a59bfd42010a11e29f5f42ccf13474978a16e40adccc91067a890a69792a726e",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/31-trust-plain/00003-881ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/rate-picker.pane.txt",
+      "sha256": "c7a73318d8912c2db1cdfaee36f55034012f4aaff25c6a9b32882794f4d87f11",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/33-picker/00003-81ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/rate-dismissed.pane.txt",
+      "sha256": "16955da9c6232582045e8c8dda5378ebf84dc2858450df0ccefbadab6eb04929",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/34-picker-escaped/00001-6ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/rate-picker-80.pane.txt",
+      "sha256": "eecdf414b08837868491682e7aff8d3d20d6641f8892159167bd684cbc1ace42",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/36-picker80/00003-78ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/approval-prompt.pane.txt",
+      "sha256": "ad016710606f147fcdc94ae78baa3e54ff8f98c7e1df009af31786ff2cb62092",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/a02-u-escalation/00004-994ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/approval-escaped.pane.txt",
+      "sha256": "e9e17d56d565501d22b38cff8d40367594e511d77ed9b07ea41e71e901d106d0",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/a03-u-escaped/00002-36ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/approval-bypass.pane.txt",
+      "sha256": "5363d9ff6c0183d42f6d2a5ac154cf7f46098ae0da6110f40a6dd9bf05a3512d",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/a32-b-escalation/00004-145ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/new-worktree-picker.pane.txt",
+      "sha256": "6ad8f1c40a7d218d9565e6d26a2d739a2f74394246b44257b47cc42b52578928",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/n00-after-new/00001-6ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/status-ask.pane.txt",
+      "sha256": "ac3e648d80460eccd4ca3939c38f8d8effd79442bddb3ed85c7899efedeff8a4",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/s01-fresh-ask/00001-5ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/status-approve-for-me.pane.txt",
+      "sha256": "36de176af712f93f0e39d370d93dff496179b36fa79ddb0ab8baa8631f1d29ae",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/s03-fresh-ask-c-auto/00001-6ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/status-resume-no-pin.pane.txt",
+      "sha256": "d56af06600dc319c2e6b50400a4b43c5f6fa0847484ab367ccb0a02a9cc4c2b4",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/s04-resume-no-pin/00001-6ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/status-resume-pin-user.pane.txt",
+      "sha256": "399fe4e68a6c2435ed4e9373d0afb8547cace7a4f3ebc036c26ffdc14f45a5d2",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/s06-resume-pin-user/00001-4ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/status-new.pane.txt",
+      "sha256": "28265d520969dfe4bc650990a692444a7a1379aeeeb34b45220458e2548c685e",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/n01-resume-no-pin-new/00001-5ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/status-bypass.pane.txt",
+      "sha256": "aa22b2c880f339c1bde4caccf4d8b2ddd8d347a38e36b94e94d0dfc81c285780",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "run-01750/cap/s07-bypass-config-auto/00001-4ms.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/update-picker-150.pane.txt",
+      "sha256": "86a45063f5bc910112f1b83d8092a46c759bd9484b6d53170d103e5eb802030f",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "cap/upd-0.175.0-on-150x45.txt"
+    },
+    {
+      "path": "tests/fixtures/codex-audit-0175/01750/update-picker-80.pane.txt",
+      "sha256": "b7bb2a023026e3b42761525743235c0e74367cdc059c2e0334c7e42b21136db2",
+      "version": "0.175.0",
+      "kind": "audited",
+      "source": "cap/upd-0.175.0-on-80x24.txt"
+    }
+  ]
+}
