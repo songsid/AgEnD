@@ -346,6 +346,58 @@ describe("#2599 shared browser controls", () => {
     expect(reqs.some(r => r.url === "/ui/browser-backend-signins" && r.body?.operation === "cancel")).toBe(true);
     expect(shell.shellStore.get().dialog.Component).toBe(S.SignInDialog);
   });
+  it("M-4274: an open dialog selects its CLI once; a later poll without it (dismissed in Needs you) does not add it back", async () => {
+    let snapshot: any = { selected: ["codex"], pending: ["codex"], skipped: [], states: { codex: "invalid" }, login: null, ready: false };
+    answer = r => {
+      if (r.url !== "/ui/browser-backend-signins") return {};
+      if (r.body?.operation === "add") snapshot = { ...snapshot, selected: [...snapshot.selected, ...r.body.backends], pending: [...snapshot.pending, ...r.body.backends] };
+      return snapshot;
+    };
+    await p.mount(h(S.BrowserSignInDialog, { backend: "kiro-cli" })); await settle(8);
+    expect(reqs.filter(r => r.body?.operation === "add").map(r => r.body.backends)).toEqual([["kiro-cli"]]);
+    snapshot = { ...snapshot, selected: ["codex"], pending: ["codex"] };   // dismissed in another tab
+    await new Promise(r => setTimeout(r, 2300)); await settle(4);
+    expect(reqs.filter(r => r.method === "GET" && r.url === "/ui/browser-backend-signins").length).toBeGreaterThan(1);
+    expect(reqs.filter(r => r.body?.operation === "add" || r.body?.operation === "select")).toHaveLength(1);
+  });
+  it("M-4274: the installer's list is selected once too; a later poll without one of them does not add it back", async () => {
+    let snapshot: any = { selected: [], pending: [], skipped: [], states: {}, login: null, ready: false };
+    answer = r => {
+      if (r.url !== "/ui/browser-backend-signins") return {};
+      if (r.body?.operation === "add") snapshot = { ...snapshot, selected: [...snapshot.selected, ...r.body.backends], pending: [...snapshot.pending, ...r.body.backends] };
+      return snapshot;
+    };
+    await p.mount(h(S.BrowserSignInDialog, { backends: ["codex", "kiro-cli"] })); await settle(8);
+    expect(reqs.filter(r => r.body?.operation === "add").map(r => r.body.backends)).toEqual([["codex", "kiro-cli"]]);
+    snapshot = { ...snapshot, selected: ["codex"], pending: ["codex"] };   // kiro-cli dismissed in another tab
+    await new Promise(r => setTimeout(r, 2300)); await settle(4);
+    expect(reqs.filter(r => r.body?.operation === "add" || r.body?.operation === "select")).toHaveLength(1);
+  });
+  it("M-4274 review 3: with only part of the installer's list selected, a CLI already seen and dismissed meanwhile is not asked for again", async () => {
+    let snapshot: any = { selected: ["codex"], pending: ["codex"], skipped: [], states: {}, login: null, ready: false }, failFirst = true;
+    answer = r => {
+      if (r.url !== "/ui/browser-backend-signins") return {};
+      if (r.body?.operation === "add") {
+        if (failFirst) { failFirst = false; snapshot = { ...snapshot, selected: [], pending: [] }; return { __status: 503, error: "signin_failed" }; }   // codex dismissed meanwhile
+        snapshot = { ...snapshot, selected: [...snapshot.selected, ...r.body.backends], pending: [...snapshot.pending, ...r.body.backends] };
+      }
+      return snapshot;
+    };
+    await p.mount(h(S.BrowserSignInDialog, { backends: ["codex", "kiro-cli"] })); await settle(8);
+    await new Promise(r => setTimeout(r, 2300)); await settle(4);
+    const adds = reqs.filter(r => r.body?.operation === "add").map(r => r.body.backends);
+    expect(adds[0]).toEqual(["kiro-cli"]); expect(adds.length).toBeGreaterThan(1);   // the failed one is asked for again
+    expect(adds.flat()).not.toContain("codex");
+    expect(snapshot.selected).toEqual(["kiro-cli"]);
+  });
+  it("M-4274: a refused selection shows the cards' own error line in the dialog, not an empty dialog", async () => {
+    const snapshot = { selected: ["codex"], pending: ["codex"], skipped: [], states: { codex: "invalid" }, login: null, ready: false };
+    answer = r => r.url !== "/ui/browser-backend-signins" ? {} : r.body ? { __status: 409, error: "invalid_signin_checklist" } : snapshot;
+    await p.mount(h(S.BrowserSignInDialog, { backend: "kiro-cli" })); await settle(8);
+    expect(reqs.some(r => r.body?.operation === "add")).toBe(true);
+    const alert = p.root.querySelector("[role=alert]");
+    expect(alert?.textContent).toBe("Could not connect the account. Check status, retry, or connect later.");
+  });
   it("a backend-only Needs you item opens sign-in without inventing an agent/chat link", async () => {
     app.appStore.set({ instances: [], needs: [{ id: "backend:codex", type: "backend", instance: "", reason: "backend_signin", detail: "codex", since: Date.now(), signIn: { backend: "codex" } }] });
     await p.mount(h(N.NeedsPanel, { route: { panel: "needs" }, navKey: "needs:|1|en" })); await settle(6);
@@ -376,11 +428,13 @@ describe("#2599 installer dashboard handoff", () => {
     let snapshot = { selected: ["kiro-cli"], pending: ["kiro-cli"], skipped: [], states: { "kiro-cli": "invalid", codex: "invalid", antigravity: "console_only" }, console: ["antigravity"], login: null, ready: false };
     answer = r => {
       if (r.url !== "/ui/browser-backend-signins") return {};
-      if (r.body?.operation === "select") snapshot = { ...snapshot, selected: r.body.backends, pending: r.body.backends };
+      if (r.body?.operation === "add") { const selected = [...snapshot.selected, ...r.body.backends]; snapshot = { ...snapshot, selected, pending: selected }; }
       return snapshot;
     };
     await p.mount(h(S.BrowserSignInDialog, { backends: ["codex", "antigravity"] })); await settle(12);
-    expect(reqs.filter(r => r.body?.operation === "select").map(r => r.body.backends)).toEqual([["kiro-cli", "codex", "antigravity"]]);
+    // M-4274: only the missing ones, added server-side to what is selected now.
+    expect(reqs.filter(r => r.body?.operation === "add").map(r => r.body.backends)).toEqual([["codex", "antigravity"]]);
+    expect(reqs.some(r => r.body?.operation === "select")).toBe(false);
     expect(reqs.filter(r => ["start", "input", "cancel"].includes(r.body?.operation))).toEqual([]);
     expect(text()).toContain("Antigravity (console fallback)");
     // The installer's list (several backends, `backends`) is not the single-account dialog: "Sign in later" and "Check connections" stay, as the checklist needs them.

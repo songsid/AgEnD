@@ -24,6 +24,8 @@ export interface BrowserBackendSignInDeps {
   accountsPage?: boolean;
   lock?: LoginWindowLock;
   changed?(event: { backend: StructuredBackend; phase: string; reason?: string }, owner: object, launched: boolean): void;
+  /** M-4274: the saved checklist lost a CLI (dismiss): what reads it (Needs you) reads it again. */
+  checklistChanged?(): void;
 }
 export interface BrowserBackendSignInSnapshot {
   selected: OnboardingBackend[];
@@ -181,6 +183,40 @@ export class BrowserBackendSignIns {
     if (!this.current(owner)) throw new Error("signin_session_expired");
     this.skipped.add(backend as OnboardingBackend); this.persist();
     return this.snapshot(owner);
+  }
+  /**
+   * M-4274: the person won't use this CLI. Unlike skip (this page only), it leaves the saved checklist, `selected` and `pending` both, so Needs you
+   * stops asking after a restart too. Signing it in later from Settings → Accounts selects it again (that dialog adds what it signs in).
+   */
+  async dismiss(owner: object, backend: string): Promise<BrowserBackendSignInSnapshot> {
+    if (!this.current(owner) || !this.record.selected.includes(backend as OnboardingBackend)) throw new Error("invalid_signin_checklist");
+    if (this.run?.backend === backend) await this.cancel(owner);
+    if (!this.current(owner)) throw new Error("signin_session_expired");
+    if (!this.record.selected.includes(backend as OnboardingBackend)) throw new Error("invalid_signin_checklist");   // gone while its sign-in ended
+    // Another sign-in of this CLI started while the last one was ending: it is not dismissed under a running writer.
+    if (this.run?.backend === backend && !this.terminal(this.run)) throw new Error("signin_busy");
+    const selected = this.record.selected.filter(b => b !== backend);
+    // Before the first scan, pending in memory is every selected CLI (probes decide): the file keeps what it said about the others, and so does
+    // this list from now on, so a later add or select before the scan ends does not write the provisional one back.
+    const saved = this.refreshed ? null : readPendingBackendSignIns(this.deps.dataDir);
+    const pending = saved ? selected.filter(b => !saved.selected.includes(b) || saved.pending.includes(b)) : this.record.pending.filter(b => b !== backend);
+    // Written first: a write that fails changes nothing, here or on disk, and the person can try again.
+    writePendingBackendSignIns(this.deps.dataDir, { version: 1, selected, pending });
+    this.checklistRevision++;   // a scan in flight read the old list: it must not write the backend back
+    this.record = { version: 1, selected, pending };
+    delete this.states[backend as OnboardingBackend]; this.skipped.delete(backend as OnboardingBackend);
+    this.deps.checklistChanged?.();
+    return this.snapshot(owner);
+  }
+  /**
+   * M-4274: Settings → Accounts' Sign in dialog adds the CLIs it signs in to what is selected NOW, so a tab that read the list before another tab's
+   * dismiss cannot put that CLI back by sending its whole old list.
+   */
+  async add(owner: object, values: unknown): Promise<BrowserBackendSignInSnapshot> {
+    if (!this.current(owner)) throw new Error("signin_session_expired");
+    const added = onboardingBackends(values);
+    if (!added) throw new Error("invalid_signin_checklist");
+    return this.select(owner, [...new Set([...this.record.selected, ...added])]);
   }
   /** False means a credential writer may still exist: the caller must not hand over. */
   async close(): Promise<boolean> {

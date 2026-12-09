@@ -312,14 +312,19 @@ export function BrowserSignInDialog({ backend, profile, backends, onClose }) {
   const single = !backends;
   useEffect(() => {
     let cards, last = "";
+    const seen = new Set();   // M-4274: the CLIs this dialog has seen selected
     // Ridge #3321 S01: "Sign in again" asks in the dashboard's own confirmation (its title names the CLI), not the browser's.
     const ask = (message, cli) => confirmDialog({ title: t("signin.reloginTitle", cli), message, confirmLabel: t("signin.reloginGo") });
     cards = mountStructuredSignIns(root.current, { endpoint, lang, ask, dashboard: true, codeHint: b => !!capsOf(b)?.codeHint, ...(single ? { dialog: true, focus: backend, footerCancel: true } : {}), started: id => { run.current = id; },
       // The dialog was closed while its start was still in flight and the server made the run after all: nobody sees it, so it is ended here — by its id, so no other run is touched.
       abandoned: id => { if (profile || single) void post(endpoint, { operation: "cancel", id }).then(() => refreshSignIn()); }, changed: next => {
+      // M-4274: opening this dialog selects its CLI(s); each one, once the server has it, is never added again by a later poll that lacks it
+      // (dismissed in Needs you meanwhile). One not yet seen is asked for again (a first add that failed).
       if (!profile) {
-        if (backends) { if (backends.some(b => !next.selected.includes(b))) void cards.addBackends(backends); }
-        else if (!next.selected.includes(backend)) void cards.addBackend(backend);
+        const wanted = backends || [backend];
+        for (const b of wanted) if (next.selected.includes(b)) seen.add(b);
+        const missing = wanted.filter(b => !seen.has(b));
+        if (missing.length) void cards.addBackends(missing);
       }
       if (single) { const l = next.login && next.login.backend === backend ? next.login : null; setRunning(!!l && l.phase !== "done" && !(l.phase === "failed" && l.reason)); }
       const signature = JSON.stringify([next.login, next.pending]);

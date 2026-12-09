@@ -113,3 +113,44 @@ it("AGEND-215: cancel {operation, backend} ends the run only when it is on that 
   expect((await h.call(h.admin.headers, { operation: "cancel", backend: "codex" })).status).toBe(200);
   expect(h.service.activeBackend).toBeNull(); expect(h.transport.close).toHaveBeenCalledOnce();
 });
+it("M-4274: dismiss takes a checklist CLI out of the saved file; it needs an admin session and a CLI on the checklist", async () => {
+  const h = await rig();
+  expect((await h.call(h.session("read").headers, { operation: "dismiss", backend: "antigravity" })).status).toBe(403);
+  for (const backend of ["grok", "codex; sh"]) expect((await h.call(h.admin.headers, { operation: "dismiss", backend })).status, backend).toBe(400);
+  const off = await h.call(h.admin.headers, { operation: "dismiss", backend: "kiro-cli" });
+  expect(off.status).toBe(409); expect(off.body).toEqual({ error: "invalid_signin_checklist" });
+  const done = await h.call(h.admin.headers, { operation: "dismiss", backend: "antigravity" });
+  expect(done.status).toBe(200); expect(done.body.selected).toEqual(["codex"]); expect(done.body.pending).toEqual(["codex"]);
+  expect(readPendingBackendSignIns(h.dir)).toEqual({ version: 1, selected: ["codex"], pending: ["codex"] });
+  expect(h.transport.start).not.toHaveBeenCalled();
+});
+it("M-4274: add puts CLIs on top of what is selected now; an empty or unknown list is refused", async () => {
+  const h = await rig();
+  expect((await h.call(h.admin.headers, { operation: "dismiss", backend: "antigravity" })).status).toBe(200);
+  for (const backends of [[], ["grok"], "codex"]) expect((await h.call(h.admin.headers, { operation: "add", backends })).status, JSON.stringify(backends)).toBe(400);
+  const added = await h.call(h.admin.headers, { operation: "add", backends: ["kiro-cli"] });
+  expect(added.status).toBe(200); expect(added.body.selected).toEqual(["codex", "kiro-cli"]);
+  expect(readPendingBackendSignIns(h.dir).selected).toEqual(["codex", "kiro-cli"]); expect(h.transport.start).not.toHaveBeenCalled();
+});
+it("M-4274: an old page's whole-list select changes nothing (not after a restart either): a dismissed CLI stays out until a deliberate add", async () => {
+  const h = await rig();
+  expect((await h.call(h.admin.headers, { operation: "dismiss", backend: "antigravity" })).status).toBe(200);
+  // A new service on the same folder: what a restart serves to a page that is still open.
+  const fresh = new BrowserBackendSignIns({ dataDir: h.dir, lock: h.lock, current: () => true, installed: h.installed, checkAuth: async () => "invalid", transport: () => h.transport });
+  h.getter.mockReturnValue(fresh);
+  // Naming a CLI that is not selected: refused, so the old page shows its own error line instead of an empty dialog. It re-posts each
+  // second while that dialog is open: the refusal reads no file and runs no scan.
+  await h.call(h.admin.headers); const scans = h.installed.mock.calls.length;
+  for (let i = 0; i < 3; i++) {
+    const stale = await h.call(h.admin.headers, { operation: "select", backends: ["codex", "antigravity", "kiro-cli"] });
+    expect(stale.status).toBe(409); expect(stale.body).toEqual({ error: "invalid_signin_checklist" });
+  }
+  expect(h.installed.mock.calls.length).toBe(scans);
+  for (const backends of [["codex"], []]) {
+    const same = await h.call(h.admin.headers, { operation: "select", backends });
+    expect(same.status).toBe(200); expect(same.body.selected).toEqual(["codex"]);
+  }
+  expect(readPendingBackendSignIns(h.dir).selected).toEqual(["codex"]);
+  expect((await h.call(h.admin.headers, { operation: "add", backends: ["antigravity"] })).body.selected).toEqual(["codex", "antigravity"]);
+  await fresh.close();
+});

@@ -1979,14 +1979,27 @@ function handleBrowserBackendSignIns(req: IncomingMessage, res: ServerResponse, 
           z.strictObject({ kind: z.enum(["code", "start_url", "region"]), value: z.string().max(4096) }),
         ]) }),
         z.strictObject({ operation: z.literal("skip"), backend: z.enum(ONBOARDING_BACKENDS as unknown as [typeof ONBOARDING_BACKENDS[number], ...typeof ONBOARDING_BACKENDS]) }),
+        // M-4274: Settings → Accounts' dialog adds to the CLIs selected now (a stale tab's whole list would undo another tab's dismiss).
+        z.strictObject({ operation: z.literal("add"), backends: z.array(z.enum(ONBOARDING_BACKENDS as unknown as [typeof ONBOARDING_BACKENDS[number], ...typeof ONBOARDING_BACKENDS])).min(1).max(ONBOARDING_BACKENDS.length) }),
+        // M-4274: Needs you's "won't use": the CLI leaves the saved checklist (skip only hides it on this page).
+        z.strictObject({ operation: z.literal("dismiss"), backend: z.enum(ONBOARDING_BACKENDS as unknown as [typeof ONBOARDING_BACKENDS[number], ...typeof ONBOARDING_BACKENDS]) }),
         z.strictObject({ operation: z.literal("cancel"), id: z.string().regex(/^[0-9a-f]{32}$/).optional(), backend: z.enum(ONBOARDING_BACKENDS as unknown as [typeof ONBOARDING_BACKENDS[number], ...typeof ONBOARDING_BACKENDS]).optional() }), z.strictObject({ operation: z.literal("refresh") }),
       ]).safeParse(body);
       if (!parsed.success) { json(res, 400, { error: "invalid_signin_action" }); return; }
       const action = parsed.data;
-      if (action.operation === "select") result = await service.select(owner, action.backends);
+      // M-4274: only a page loaded before `add` existed sends `select`: its whole list, again on every poll while its dialog is open, so it cannot tell
+      // a deliberate choice from a CLI dismissed since. It changes nothing: one naming a CLI not selected is refused (that page shows its own error
+      // line; it signs a new CLI in after a reload). It keeps re-posting each second while that dialog is open, so the refusal reads memory only:
+      // no file, no scan.
+      if (action.operation === "select") {
+        if (action.backends.some(backend => !service.snapshot(owner).selected.includes(backend))) throw new Error("invalid_signin_checklist");
+        result = await service.refresh(owner);
+      }
       else if (action.operation === "start") result = await service.begin(owner, action.backend, action.relogin === true);
       else if (action.operation === "input") result = await service.input(owner, action.id, action.revision, action.action);
       else if (action.operation === "skip") result = await service.skip(owner, action.backend);
+      else if (action.operation === "add") result = await service.add(owner, action.backends);
+      else if (action.operation === "dismiss") result = await service.dismiss(owner, action.backend);
       else if (action.operation === "cancel") result = await service.cancel(owner, action.id, action.backend);
       else result = await service.refresh(owner, true);
     }
