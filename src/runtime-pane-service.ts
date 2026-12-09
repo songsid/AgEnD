@@ -38,6 +38,7 @@ export async function startPaneService(options: PaneServiceOptions): Promise<{ d
   } else await protectPaneDirectory(options.directory);
   const bootId = randomUUID(), token = randomBytes(32).toString("hex");
   const systemBootId = await readPaneSystemBootId();
+  if (options.localStartup && !systemBootId) throw Error("Local pane startup Windows boot is unconfirmed");
   const unlock = new RuntimeClientStore(options.directory).lock(bootId, systemBootId);
   let requestContextNegotiated = false;
   let current: WebSocket | null = null, generation = 0, onlineUntil = 0, limit = 4, closing = false, leaseEpoch = "";
@@ -63,6 +64,7 @@ export async function startPaneService(options: PaneServiceOptions): Promise<{ d
   const activity = new RuntimeUpdateActivity();
   const mcpPending = new Map<string, { epoch: string; socket: WebSocket; accept(value: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout }>();
   const cancelMcp = (): void => { for (const row of mcpPending.values()) { clearTimeout(row.timer); row.reject(Error("Pane MCP connection changed")); } mcpPending.clear(); };
+  let mounted = !options.localStartup;
   let port = 0, descriptor: PaneHostDescriptor | undefined, closePromise: Promise<void> | undefined;
   relay = new PaneMcpRelay({ ...(options.requestContextProtocol === 1 ? { requestContextProtocol: 1 as const } : {}), secret: token, endpoint: () => `http://127.0.0.1:${port}/agent`,
     owned: owner => !closing && owner.hostBootId === bootId && host.owns(owner),
@@ -91,7 +93,7 @@ export async function startPaneService(options: PaneServiceOptions): Promise<{ d
   };
   server.on("upgrade", (req, socket, head) => {
     const supplied = req.headers.authorization;
-    if (closing || req.method !== "GET" || req.url !== "/pane/v1" || req.headers.origin || req.headers.cookie
+    if (!mounted || closing || req.method !== "GET" || req.url !== "/pane/v1" || req.headers.origin || req.headers.cookie
       || typeof supplied !== "string" || Buffer.byteLength(supplied) !== 71
       || !timingSafeEqual(Buffer.from(supplied), Buffer.from(`Bearer ${token}`))) { socket.destroy(); return; }
     wss.handleUpgrade(req, socket, head, peer => wss.emit("connection", peer));
@@ -175,9 +177,10 @@ export async function startPaneService(options: PaneServiceOptions): Promise<{ d
     await new Promise<void>((accept, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => { server.removeListener("error", reject); accept(); }); });
     const address = server.address(); if (!address || typeof address === "string") throw Error("Pane host listen failed");
     port = address.port;
-    if (options.localStartup) await updateLocalPaneStartup("MountStart", options.localStartup);
     descriptor = { version: 1, scope: options.scope, hostBootId: bootId, ...(systemBootId ? { systemBootId } : {}), pid: process.pid, port: address.port, token };
     savePaneHostDescriptor(options.directory, descriptor);
+    if (options.localStartup) await updateLocalPaneStartup("MountStart", options.localStartup);
+    mounted = true;
     return { descriptor, close: closeService };
   } catch (error) {
     if (descriptor) await closeService().catch(() => {});

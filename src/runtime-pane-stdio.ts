@@ -22,8 +22,9 @@ export function serveLocalPaneRelay(input:Readable,output:Writable,open:(options
    // The coordinator supplies an opaque installation digest, never a user-chosen path.
    // Keep the path short for PS5.1 Job exit receipts; the descriptor still verifies the full digest.
    const connect = async () => {
-    const layout = expectedLayout === undefined ? { layout: "legacy" as const } : await readLocalPaneLayout(value.scope);
-    if (expectedLayout !== undefined && expectedLayout !== (layout.layout === "private" ? layout.generation : "legacy"))
+    const guarded = expectedLayout !== undefined && expectedLayout !== "legacy";
+    const layout = guarded ? await readLocalPaneLayout(value.scope) : { layout: "legacy" as const };
+    if (guarded && expectedLayout !== (layout.layout === "private" ? layout.generation : "legacy-guarded"))
      throw Error("Local pane staging selection changed");
     if (!current()) throw Error("Local pane initialization expired");
     const directory = layout.layout === "private" ? layout.state
@@ -57,7 +58,7 @@ export function serveLocalPaneRelay(input:Readable,output:Writable,open:(options
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const expected = process.argv[2];
- if(process.platform!=="win32" || process.argv.length!==3 || !/^(legacy|[a-f0-9]{32})$/.test(expected))
+ if(process.platform!=="win32" || process.argv.length!==3 || !/^(legacy(?:-guarded)?|[a-f0-9]{32})$/.test(expected))
   throw Error("Local pane relay requires a verified Windows staging selection");
  serveLocalPaneRelay(process.stdin,process.stdout,undefined,expected);
 }

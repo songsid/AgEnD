@@ -14,13 +14,13 @@ export async function readLocalPaneLayout(scope: string): Promise<LocalPaneLayou
   return localPaneLayout("Read", scope);
 }
 
-export async function updateLocalPaneStartup(action: "ReserveStart" | "ValidateStart" | "MountStart", proof: LocalPaneStartup) {
-  const value = await localPaneLayout(action, proof.scope, proof);
+export async function updateLocalPaneStartup(action: "ReserveStart" | "ValidateStart" | "MountStart" | "ReleaseStart", proof: LocalPaneStartup, childPid?: number) {
+  const value = await localPaneLayout(action, proof.scope, proof, childPid);
   if (value.layout !== "private" || value.generation !== proof.generation) throw Error("Local pane startup selection changed");
   return value;
 }
 
-async function localPaneLayout(action: string, scope: string, proof?: LocalPaneStartup): Promise<LocalPaneLayout> {
+async function localPaneLayout(action: string, scope: string, proof?: LocalPaneStartup, childPid?: number): Promise<LocalPaneLayout> {
   if (process.platform !== "win32" || !/^[a-f0-9]{64}$/.test(scope)
       || proof && (!id.test(proof.generation) || !id.test(proof.operation))) throw Error("Invalid local pane layout request");
   const powershell = join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -28,6 +28,7 @@ async function localPaneLayout(action: string, scope: string, proof?: LocalPaneS
   const { stdout } = await exec(powershell, [
     "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Scope", scope, "-Action", action,
     ...(proof ? ["-Generation", proof.generation, "-Operation", proof.operation] : []),
+    ...(childPid ? ["-ChildPid", String(childPid)] : []),
   ], { env: nativeCliEnvironment(), encoding: "utf8", timeout: 75_000, maxBuffer: 8192, windowsHide: true, shell: false });
   const value: unknown = JSON.parse(String(stdout).trim());
   if (!value || typeof value !== "object") throw Error("Local pane layout is unconfirmed");

@@ -1,7 +1,8 @@
 param(
  [Parameter(Mandatory=$true)][string]$Archive,
  [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$Sha256,
- [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$Scope
+ [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$Scope,
+ [switch]$LayoutFloor
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -22,7 +23,7 @@ function Private-Directory([string]$Path) {
  }
  $directory.SetAccessControl($acl)
 }
-$layout = & (Join-Path $PSScriptRoot 'local-pane-layout.ps1') -Scope $Scope -Action Read | ConvertFrom-Json
+$layout = if ($LayoutFloor) { & (Join-Path $PSScriptRoot 'local-pane-layout.ps1') -Scope $Scope -Action Read | ConvertFrom-Json } else { @{layout='legacy'} }
 if ($layout.layout -ceq 'private') {
  $privacy = Join-Path $PSScriptRoot 'runtime-pane-private.ps1'
  $parent = Join-Path ([IO.Path]::GetDirectoryName($layout.state)) 'b'

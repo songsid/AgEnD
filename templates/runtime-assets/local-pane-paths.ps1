@@ -35,6 +35,16 @@ namespace AgEnD {
   [return: MarshalAs(UnmanagedType.Bool)]
   private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out FileInformation information);
 
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+  [return: MarshalAs(UnmanagedType.Bool)]
+  private static extern bool MoveFileExW(string from, string to, uint flags);
+
+  public static void PublishFile(string from, string to) {
+   // The caller holds the verified control lock and flushed the same-directory temporary file.
+   if (!MoveFileExW(from, to, 0x01 | 0x08))
+    throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot publish the local pane selection");
+  }
+
   [DllImport("userenv.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
   [return: MarshalAs(UnmanagedType.Bool)]
   private static extern bool GetUserProfileDirectoryW(IntPtr token, StringBuilder path, ref uint capacity);
@@ -143,27 +153,6 @@ namespace AgEnD {
    int code = Marshal.GetLastWin32Error();
    if (code == 2 || code == 3) return false;
    throw new Win32Exception(code, "Windows path presence is unconfirmed");
-  }
-
-  // Corroborates process inventory. The old lock is never created, parsed, or removed.
-  public static SafeFileHandle OpenExistingLegacyLock(string hostDirectory) {
-   if (ExistingDirectory(hostDirectory) == null)
-    throw new InvalidOperationException("Legacy pane host directory is absent");
-   var path = Path.Combine(hostDirectory, "runtime.lock");
-   var handle = CreateFileW(path, 0x80, 0, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
-   if (handle.IsInvalid) {
-    int code = Marshal.GetLastWin32Error();
-    handle.Dispose();
-    throw new Win32Exception(code, "Legacy pane lock is unavailable");
-   }
-   try {
-    FileAttributeTagInfo information;
-    if (!GetFileInformationByHandleEx(handle, 9, out information, (uint)Marshal.SizeOf(typeof(FileAttributeTagInfo))))
-     throw new Win32Exception(Marshal.GetLastWin32Error(), "Legacy pane lock identity is unavailable");
-    if ((information.Attributes & (DirectoryAttribute | ReparseAttribute)) != 0)
-     throw new InvalidOperationException("Legacy pane lock is not a regular file");
-    return handle;
-   } catch { handle.Dispose(); throw; }
   }
 
   private static bool Contains(string parent, string child) {

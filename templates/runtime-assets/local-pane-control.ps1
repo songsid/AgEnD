@@ -25,7 +25,16 @@ function Open-LocalPaneControl([string]$Scope) {
  $controlIdentity = [AgEnD.LocalPanePaths]::IdentityOfExistingDirectory($control)
  $lockIdentity = [AgEnD.LocalPanePaths]::IdentityOfExistingDirectory($controlRoot)
  $lockPath = Join-Path $controlRoot 'selector.lock'
- $lock = [IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+ $lockDeadline = [DateTime]::UtcNow.AddSeconds(2)
+ $lock = $null
+ while (-not $lock) {
+  try { $lock = [IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None) }
+  catch {
+   $failure = $_.Exception.GetBaseException()
+   if ($failure -isnot [IO.IOException] -or ($failure.HResult -band 0xffff) -notin @(32,33) -or [DateTime]::UtcNow -ge $lockDeadline) { throw }
+   Start-Sleep -Milliseconds 40
+  }
+ }
  try {
   Assert-LocalPaneControlIdentity $controlRoot $lockIdentity
   Assert-LocalPaneControlIdentity $control $controlIdentity
@@ -42,11 +51,28 @@ function Assert-LocalPaneControlIdentity([string]$Path,[string]$Identity) {
  }
 }
 
+function Read-LocalPaneBoot {
+ $boot = [string](Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 10).LastBootUpTime.ToUniversalTime().Ticks
+ if ($boot -cnotmatch '^\d{17,20}$') { throw 'local_pane_legacy_exit_unconfirmed' }
+ $sha = [Security.Cryptography.SHA256]::Create()
+ try {
+  return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes('agend-windows-boot-v1:' + $boot))).Replace('-','').ToLowerInvariant()
+ } finally { $sha.Dispose() }
+}
+
+function Read-LocalPaneStartupArtifact([string]$Path) {
+ $info = Get-Item -LiteralPath $Path -Force
+ if ($info.PSIsContainer -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $info.Length -gt 4096) {
+  throw 'local_pane_layout_transition_unconfirmed'
+ }
+ return [IO.File]::ReadAllText($Path) | ConvertFrom-Json
+}
+
 function Assert-LocalPaneSelectionRecord($Control,$Record) {
  if ($Record -isnot [pscustomobject]) { throw 'Invalid local pane selection' }
  $fields = @($Record.PSObject.Properties.Name | Sort-Object -CaseSensitive)
  $expected = 'generation,layout,phase,root,scope,version'
- if ($Record.phase -ceq 'spawning') { $expected = 'generation,layout,operation,phase,root,scope,version' }
+ if ($Record.phase -ceq 'spawning') { $expected = 'boot,generation,layout,operation,phase,root,scope,version' }
  if ($Record.phase -ceq 'selecting') { $expected = 'boot,generation,layout,phase,root,scope,version' }
  if (($fields -join ',') -cne $expected -or
      $Record.version -isnot [ValueType] -or $Record.version -ne 1 -or
@@ -54,7 +80,8 @@ function Assert-LocalPaneSelectionRecord($Control,$Record) {
      $Record.root -isnot [string] -or $Record.root -cne $Control.RootIdentity -or
      $Record.generation -isnot [string] -or $Record.generation -cnotmatch '^[a-f0-9]{32}$' -or
      $Record.layout -cnotin @('legacy','private') -or $Record.phase -cnotin @('stable','selecting','spawning') -or
-     ($Record.phase -ceq 'selecting' -and ($Record.layout -cne 'legacy' -or $Record.boot -isnot [string] -or $Record.boot -cnotmatch '^\d{17,20}$')) -or
+     ($Record.phase -ceq 'selecting' -and $Record.layout -cne 'legacy') -or
+     ($Record.phase -cne 'stable' -and ($Record.boot -isnot [string] -or $Record.boot -cnotmatch '^[a-f0-9]{64}$')) -or
      ($Record.phase -ceq 'spawning' -and ($Record.operation -isnot [string] -or $Record.operation -cnotmatch '^[a-f0-9]{32}$'))) {
   throw 'Invalid local pane selection'
  }
@@ -90,16 +117,26 @@ function Write-LocalPaneSelection($Control,$Record) {
   try { $stream.Write($bytes,0,$bytes.Length); $stream.Flush($true) }
   finally { $stream.Dispose() }
   Assert-LocalPaneControlIdentity $Control.Control $Control.ControlIdentity
-  if ([IO.File]::Exists($destination)) { [IO.File]::Replace($temporary,$destination,$null) }
-  else { [IO.File]::Move($temporary,$destination) }
+  [AgEnD.LocalPanePaths]::PublishFile($temporary,$destination)
  } finally { [IO.File]::Delete($temporary) }
 }
 
 
 # The caller holds the verified control handle during this state transition.
-function Invoke-LocalPaneLayout($Selection,[string]$Action,[string]$Generation,[string]$Operation) {
- $record = Read-LocalPaneSelection $selection
- $state = Join-Path (Join-Path (Join-Path $selection.Root 's') $selection.Scope) 'state'
+function Invoke-LocalPaneLayout($Selection,[string]$Action,[string]$Generation,[string]$Operation,[int]$ChildPid=0) {
+ $record = Read-LocalPaneSelection $Selection
+ $state = Join-Path (Join-Path (Join-Path $Selection.Root 's') $Selection.Scope) 'state'
+ $paneHost = Join-Path $state 'pane-host'
+ $boot = $null
+ if ($record -and ($record.phase -ceq 'spawning' -or $Action -ceq 'ReserveStart')) { $boot = Read-LocalPaneBoot }
+ if ($record -and $record.phase -ceq 'spawning' -and $record.boot -cne $boot) {
+  # A real change of Windows boot retires all processes from this reservation.
+  # Leave any prior-boot receipts and locks to the ordinary owned recovery.
+  $record.phase = 'stable'
+  $record.PSObject.Properties.Remove('operation')
+  $record.PSObject.Properties.Remove('boot')
+  Write-LocalPaneSelection $Selection $record
+ }
  switch ($Action) {
   'Read' {
    if ($record -and $record.phase -cne 'stable') { throw 'local_pane_layout_transition_unconfirmed' }
@@ -107,18 +144,45 @@ function Invoke-LocalPaneLayout($Selection,[string]$Action,[string]$Generation,[
   'ReserveStart' {
    if (-not $record -or $record.layout -cne 'private' -or $record.phase -cne 'stable' -or
        $record.generation -cne $Generation -or -not $Operation) { throw 'local_pane_layout_transition_unconfirmed' }
-   # A concurrent host can finish mounting after the caller saw no descriptor.
-   # Recheck its exact namespace under the same reservation lock.
-   $paneHost = Join-Path $state 'pane-host'
+   # The descriptor may have appeared after the caller's first look. Only
+   # positively older Windows-boot artifacts are eligible for owned recovery.
    & $LocalPanePrivacyScript -Directory $paneHost -RuntimeProfile
    foreach ($file in @('host.json','runtime.lock')) {
-    if ([AgEnD.LocalPanePaths]::KnownPathExists((Join-Path $paneHost $file))) {
-     throw 'local_pane_layout_transition_unconfirmed'
+    $path = Join-Path $paneHost $file
+    if ([AgEnD.LocalPanePaths]::KnownPathExists($path)) {
+     $old = Read-LocalPaneStartupArtifact $path
+     if ($old.systemBootId -cnotmatch '^[a-f0-9]{64}$' -or $old.systemBootId -ceq $boot) {
+      throw 'local_pane_layout_transition_unconfirmed'
+     }
     }
    }
    $record.phase = 'spawning'
    $record | Add-Member -NotePropertyName operation -NotePropertyValue $Operation
-   Write-LocalPaneSelection $selection $record
+   $record | Add-Member -NotePropertyName boot -NotePropertyValue $boot
+   Write-LocalPaneSelection $Selection $record
+  }
+  'ReleaseStart' {
+   if ($record -and $record.phase -ceq 'spawning' -and $record.generation -ceq $Generation -and $record.operation -ceq $Operation) {
+    # Only the reserving relay sends this after its own child exit. If another
+    # writer appeared, or any artifact is unverified, leave the reservation held.
+    & $LocalPanePrivacyScript -Directory $paneHost -RuntimeProfile
+    $owned = @()
+    foreach ($file in @('host.json','runtime.lock')) {
+     $path = Join-Path $paneHost $file
+     if ([AgEnD.LocalPanePaths]::KnownPathExists($path)) {
+      $old = Read-LocalPaneStartupArtifact $path
+      if ($ChildPid -le 0 -or $old.pid -ne $ChildPid -or $old.systemBootId -cne $boot) {
+       throw 'local_pane_layout_transition_unconfirmed'
+      }
+      $owned += $path
+     }
+    }
+    foreach ($path in $owned) { [IO.File]::Delete($path) }
+    $record.phase = 'stable'
+    $record.PSObject.Properties.Remove('operation')
+    $record.PSObject.Properties.Remove('boot')
+    Write-LocalPaneSelection $Selection $record
+   }
   }
   { $_ -in @('ValidateStart','MountStart') } {
    if (-not $record -or $record.layout -cne 'private' -or $record.phase -cne 'spawning' -or
@@ -126,14 +190,15 @@ function Invoke-LocalPaneLayout($Selection,[string]$Action,[string]$Generation,[
    if ($Action -eq 'MountStart') {
     $record.phase = 'stable'
     $record.PSObject.Properties.Remove('operation')
-    Write-LocalPaneSelection $selection $record
+    $record.PSObject.Properties.Remove('boot')
+    Write-LocalPaneSelection $Selection $record
    }
   }
  }
 
  if (-not $record -or $record.layout -ceq 'legacy') {
-  [Console]::WriteLine('{"layout":"legacy"}')
+  '{"layout":"legacy"}'
  } else {
   @{layout='private'; generation=$record.generation; state=$state} | ConvertTo-Json -Compress
  }
- }
+}

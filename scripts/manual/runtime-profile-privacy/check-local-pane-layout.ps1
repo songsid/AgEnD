@@ -33,6 +33,9 @@ foreach ($workspace in @("$ScratchProfile.","$ScratchProfile ",("\\?\" + $Scratc
 }
 Assert-LayoutFixture (-not [AgEnD.LocalPanePaths]::WorkspaceOverlaps($ScratchProfile,$root,("$root-sibling"))) 'A sibling workspace falsely overlapped'
 
+$script:fixtureBoot = '1' * 64
+function Read-LocalPaneBoot { return $script:fixtureBoot }
+
 $scope = 'a' * 64
 $generation = 'b' * 32
 $first = 'c' * 32
@@ -55,16 +58,21 @@ try {
  Assert-LayoutHeld { Invoke-LocalPaneLayout $selection 'Read' } 'Discovery treated a spawning host as ready'
  Invoke-LocalPaneLayout $selection 'ValidateStart' $generation $first | Out-Null
  $paneHost = Join-Path $reserved.state 'pane-host'
- $legacyLockPath = Join-Path $paneHost 'runtime.lock'
- $failed = $false
- try { [AgEnD.LocalPanePaths]::OpenExistingLegacyLock($paneHost).Dispose() }
- catch {
-  $errorCode = $_.Exception.GetBaseException()
-  if ($errorCode -isnot [ComponentModel.Win32Exception] -or $errorCode.NativeErrorCode -ne 2) { throw }
-  $failed = $true
- }
- Assert-LayoutFixture ($failed -and -not [IO.File]::Exists($legacyLockPath)) 'The missing lock was accepted or created'
- [IO.File]::WriteAllText($legacyLockPath,'Synthetic owned lock')
+ $runtimeLockPath = Join-Path $paneHost 'runtime.lock'
+ Assert-LayoutFixture (-not [IO.File]::Exists($runtimeLockPath)) 'The empty fixture acquired a lock unexpectedly'
+ [IO.File]::WriteAllText($runtimeLockPath,(@{pid=321;systemBootId=$fixtureBoot} | ConvertTo-Json -Compress))
+ Invoke-LocalPaneLayout $selection 'ReleaseStart' $generation $second 321 | Out-Null
+ Assert-LayoutHeld { Invoke-LocalPaneLayout $selection 'Read' } 'A different operation released the reservation'
+ Assert-LayoutHeld { Invoke-LocalPaneLayout $selection 'ReleaseStart' $generation $first 123 } 'A different child released the reservation'
+ Invoke-LocalPaneLayout $selection 'ReleaseStart' $generation $first 321 | Out-Null
+ Assert-LayoutFixture (-not [IO.File]::Exists($runtimeLockPath)) 'The exited child lock was retained after exact release'
+ Invoke-LocalPaneLayout $selection 'ReserveStart' $generation $second | Out-Null
+ [IO.File]::WriteAllText($runtimeLockPath,(@{pid=456;systemBootId=$fixtureBoot} | ConvertTo-Json -Compress))
+ $script:fixtureBoot = '2' * 64
+ Invoke-LocalPaneLayout $selection 'Read' | Out-Null
+ Invoke-LocalPaneLayout $selection 'ReserveStart' $generation $first | Out-Null
+ Assert-LayoutFixture ([IO.File]::Exists($runtimeLockPath)) 'Reservation recovery removed a previous-boot artifact'
+ [IO.File]::WriteAllText($runtimeLockPath,(@{pid=654;systemBootId=$fixtureBoot} | ConvertTo-Json -Compress))
  Invoke-LocalPaneLayout $selection 'MountStart' $generation $first | Out-Null
  Assert-LayoutHeld { Invoke-LocalPaneLayout $selection 'ReserveStart' $generation $second } 'A second startup ignored the mounted host lock'
  Assert-LayoutFixture ((Read-LocalPaneSelection $selection).phase -ceq 'stable') 'The exact mount did not publish a stable root'
