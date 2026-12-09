@@ -1,4 +1,5 @@
 import { HUB_EMAIL_MIGRATION } from "../email/schema.js";
+import { HUB_SESSION_ORIGIN_MIGRATION } from "../web-aliases.js";
 import {HUB_ROOM_HISTORY_MIGRATION} from "../rooms/history.js";
 import { HUB_ROOM_AGENT_DISCOVERY_MIGRATION } from "../room-agent-discovery-model.js";
 import { HUB_LAPSE_EVIDENCE_MIGRATION } from "../lapse-carry.js";
@@ -240,4 +241,5 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   } }),
   HUB_MCP_FILE_LINKS_MIGRATION,
   HUB_MCP_UPLOAD_LINKS_MIGRATION,
+  HUB_SESSION_ORIGIN_MIGRATION,   // M-4300
 ]);

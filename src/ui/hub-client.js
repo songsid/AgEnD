@@ -307,7 +307,7 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     if (r.status === 401 && mine === generation) { retireReads(); csrf = null; codeNotices = false; roomsLive = false; teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
     if (!r.ok) return { ok: false, status: r.status, code: (json && typeof json.code === "string" && json.code) || "failed", retryAfter: Number(r.headers.get("Retry-After")) || 0,
       ...(method === "POST" && path === "/hub/v1/admin/enrolment-codes" && r.status === 429 && json?.code === "backpressure"
-        && ["live-code-limit", "hourly-code-limit"].includes(json.reason) ? { reason: json.reason } : {}), ...roomRefusal(json), ...hubUpdateRefusal(method, path, json) };
+        && ["live-code-limit", "hourly-code-limit"].includes(json.reason) ? { reason: json.reason } : {}), ...roomRefusal(json), ...hubUpdateRefusal(method, path, json), ...addressRefusal(json) };
     return { ok: true, ...(json && typeof json === "object" ? json : {}) };
   }
   const id = (v) => encodeURIComponent(String(v));
@@ -322,6 +322,11 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
   const hubUpdateRefusal = (method, path, json) => method !== "POST" || path !== "/hub/v1/admin/hub-update/answer" || !json || typeof json !== "object" ? {}
     : { ...(["pinned", "nothing_offered", "not_installable"].includes(json.error) ? { error: json.error } : {}),
       ...(json.code === "preflight" && json.preflight && typeof json.preflight === "object" ? { preflight: json.preflight } : {}) };
+  // M-4300: a page address the Hub does not accept is told the Hub's own address (a bare https origin, else nothing).
+  const addressRefusal = (json) => {
+    if (json?.code !== "cross-site" || typeof json.webOrigin !== "string") return {};
+    try { const u = new URL(json.webOrigin); return u.protocol === "https:" && u.origin === json.webOrigin ? { webOrigin: json.webOrigin } : {}; } catch { return {}; }
+  };
   const roomRefusal = (json) => json?.code === "people-limit" && Number.isSafeInteger(json.people)
     ? { people: json.people, limit: Number.isSafeInteger(json.limit) ? json.limit : 100 }
     : json?.code === "group-unavailable" && typeof json.group === "string" ? { group: json.group }

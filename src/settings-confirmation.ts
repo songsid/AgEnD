@@ -38,6 +38,18 @@ export interface SettingsChangeOutcome {
  * General's chat is not connected; the General has no topic yet; or posting the card failed.
  */
 export type SettingsNoCardReason = "no_chat" | "cross_platform" | "no_general" | "chat_disconnected" | "no_topic" | "post_failed";
+/**
+ * M-4294: a change's outcome in words, in the Fleet's language — its own outcome message, else its state's. Never the raw
+ * state code: a notice once read "結果：applied".
+ */
+const STATE_TEXT: Readonly<Record<SettingsChangeState, string>> = Object.freeze({
+  pending: "settings_confirm.result.pending", applying: "settings_confirm.applying", applied: "settings_confirm.result.applied",
+  rejected: "settings_confirm.result.rejected", expired: "settings_confirm.result.expired", stale: "settings_confirm.result.settings_changed",
+  failed: "settings_confirm.result.apply_failed",
+});
+export function settingsOutcomeText(view: { state: SettingsChangeState; outcome?: { message: string } | null }): string {
+  return view.outcome?.message ?? t(STATE_TEXT[view.state] ?? "settings_confirm.result.apply_failed");
+}
 export interface SettingsPendingView {
   id: string;
   state: SettingsChangeState;

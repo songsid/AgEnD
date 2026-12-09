@@ -513,7 +513,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       }
       if (method === "POST") {
         const b = await body();
-        const out = await sessions.signIn(b.login, b.password);
+        const out = await sessions.signIn(b.login, b.password, req.headers.origin);
         const { csrf: token, ...view } = out.view;
         const roleCtx = deps.roleAdmin ? sessions.context({headers:{cookie:`${hubCookieName(deps.config.hubId)}=${out.token}`}} as IncomingMessage) : null;
         const roleView = roleCtx ? await guard(() => deps.roleAdmin!.presentation(roleCtx)) : {};
@@ -1528,7 +1528,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     if (e instanceof CompanyJoinOfferPending) return send(res, 409, { code: "offer-pending" });
     if (e instanceof CompanyJoinLimit) return send(res, 429, { code: "limit-reached" });
     if (e instanceof SignedOut) return send(res, 401, { code: "signed-out" });
-    if (e instanceof HttpError) return send(res, e.status, { code: e.code });
+    // M-4300: a refused page address is told which address this Hub accepts (the page knows it already: no new fact).
+    if (e instanceof HttpError) return send(res, e.status, { code: e.code, ...(e.code === "cross-site" ? { webOrigin: deps.config.webOrigin } : {}) });
     if (e instanceof HubSharingPaused) return send(res, 409, { code: "sharing-paused" });
     // M-4225: Extend never shortens; a length that ends no later than the grant does now is this answer, as on owner-manage-v1.
     if (e instanceof HubGrantNotLonger) return send(res, 409, { code: "not-longer" });

@@ -60,6 +60,7 @@ import {
 } from "./backend/credential-profile.js";
 import { shellQuote } from "./backend/types.js";
 import { getAgendHome } from "./paths.js";
+import { claudeUsageSigninEnv, ensureClaudeUsageSigninDir } from "./usage/claude-usage-signin.js";
 import { t } from "./locale.js";
 import type { LoginWindowClaim } from "./login-window-lock.js";
 import {
@@ -207,6 +208,11 @@ export interface LoginStartOptions {
    * login — the same command with the profile's variable, the same canonical path the launch uses.
    */
   profile?: string;
+  /**
+   * M-4298: with `profile`, sign in that profile's usage-only Claude login (claude-usage-signin.ts) — its own config dir,
+   * never the profile's runner dir; the profile's agents are neither held nor restarted by it.
+   */
+  usage?: true;
 }
 
 /**
@@ -287,6 +293,8 @@ interface ActiveLogin {
   backend: string;
   /** #1699 part 2: the credential profile being signed in; absent for the backend's default login. */
   profile?: string;
+  /** M-4298: the profile's usage-only sign-in: not the profile's own login (agents neither held nor restarted). */
+  usage?: true;
   /** What the user reads for this login: the backend, or "<backend> profile `<name>`". */
   shown: string;
   chat: LoginChat;
@@ -372,7 +380,7 @@ export class LoginController {
     if (this.pendingTunnelStart?.backend === backend) return true;
     const a = this.active;
     // One account on a case-insensitive disk whatever the spelling (#3291 review, Prism P2-3).
-    return !!a && a.backend === backend && (a.profile ?? "").toLowerCase() === (profile ?? "").toLowerCase();
+    return !!a && a.usage !== true && a.backend === backend && (a.profile ?? "").toLowerCase() === (profile ?? "").toLowerCase();
   }
 
   /**
@@ -409,6 +417,8 @@ export class LoginController {
       if ("refusal" in admitted) return admitted.refusal;
       opts = { ...opts, profile: admitted.profile };
     }
+    // M-4298: a usage sign-in is a Claude Code profile's, from the dashboard only.
+    if (opts.usage && (backend !== "claude-code" || opts.profile === undefined || !chat.web)) return t("login.usage_unsupported");
     if (!this.admitRate(chat.userId)) {
       this.audit("rate_limited", { backend, requester: chat.userId });
       return t("login.web_rate_limited", String(START_RATE_LIMIT), String(START_RATE_WINDOW_MS / 60_000));
@@ -468,9 +478,14 @@ export class LoginController {
     // #1699 part 2: the profile's own home, prepared as a launch prepares it (links, seeded settings, a symlinked home
     // refused); the probe and the command both carry its variable. `shown` names it wherever the user reads `backend`.
     const profile = opts.profile;
-    const env = profile ? credentialProfileEnv(getAgendHome(), backend, profile) ?? undefined : undefined;
-    const shown = profile ? t("login.profile_label", backend, profile) : backend;
-    if (profile) {
+    // M-4298: the usage sign-in's own dir, made here (0700); nothing of the profile's runner dir is prepared or read.
+    const usage = opts.usage === true && profile !== undefined;
+    let usageDir: string | null = null;
+    if (usage) { try { usageDir = ensureClaudeUsageSigninDir(getAgendHome(), profile); } catch { usageDir = null; } }
+    if (usage && !usageDir) return t("login.failed", t("login.usage_label", profile), t("login.usage_dir_unusable"));
+    const env = usageDir ? claudeUsageSigninEnv(usageDir) : profile ? credentialProfileEnv(getAgendHome(), backend, profile) ?? undefined : undefined;
+    const shown = usage ? t("login.usage_label", profile) : profile ? t("login.profile_label", backend, profile) : backend;
+    if (profile && !usage) {
       try {
         prepareCredentialProfileHome(credentialHomeSpec(backend)!, credentialProfileHome(getAgendHome(), backend, profile));
       } catch (err) {
@@ -587,7 +602,7 @@ export class LoginController {
 
     const logger = this.deps.logger;
     const entry: ActiveLogin = {
-      claim, tunnelReservation, session: null as unknown as WebTerminalSession, http: null, backend, profile, shown, chat,
+      claim, tunnelReservation, session: null as unknown as WebTerminalSession, http: null, backend, profile, ...(usage ? { usage: true as const } : {}), shown, chat,
       requesterUserId: userId, url: "", tokenDelivered: false, silent: false, tunnel: null, cloudflaredPath,
     };
     const events: WebTerminalEvents = {
@@ -739,7 +754,7 @@ export class LoginController {
    */
   async cancelAccount(backend: string, profile: string): Promise<boolean> {
     const entry = this.active;
-    if (!entry || entry.backend !== backend || !entry.profile || entry.profile.toLowerCase() !== profile.toLowerCase()) return false;
+    if (!entry || entry.usage === true || entry.backend !== backend || !entry.profile || entry.profile.toLowerCase() !== profile.toLowerCase()) return false;
     await entry.session.cancel("cancelled");
     return true;
   }
@@ -1178,7 +1193,7 @@ export class LoginController {
     }
   }
 
-  private async reportDone(chat: LoginChat, entry: Pick<ActiveLogin, "backend" | "profile" | "shown">, result: WebTerminalResult): Promise<void> {
+  private async reportDone(chat: LoginChat, entry: Pick<ActiveLogin, "backend" | "profile" | "usage" | "shown">, result: WebTerminalResult): Promise<void> {
     const backend = entry.shown;
     const send = (text: string) =>
       chat.adapter.sendText(chat.chatId, text, { threadId: chat.threadId }).catch(() => { /* chat gone */ });
@@ -1189,7 +1204,8 @@ export class LoginController {
       // wait for the whole recovery first, so a slow restart meant the user was
       // told nothing at all — and concluded the login itself had hung.
       await send(t("login.completed", backend));
-      await announcePostLoginRecovery(backend, () => (entry.profile
+      // M-4298: a usage sign-in runs no agent: nothing to bring back.
+      if (entry.usage !== true) await announcePostLoginRecovery(backend, () => (entry.profile
         ? this.deps.recoverBackendInstances(entry.backend, entry.profile)
         : this.deps.recoverBackendInstances(entry.backend)), send, POST_LOGIN_RECOVERY_DEADLINE_MS,
         chat.web?.recovered ? (outcome) => chat.web?.recovered?.(outcome) : undefined,

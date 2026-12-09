@@ -15,6 +15,7 @@ import { performance } from "node:perf_hooks";
 import type { HubInitHostOwner } from "./hub/init/types.js";
 import { t } from "./locale.js";
 import { settingsDisplay } from "./settings-change.js";
+import { settingsOutcomeText } from "./settings-confirmation.js";
 
 /** A summary line: a locale key and its arguments, translated when the Notice is posted. */
 export interface HubLinkNoticeLine { key: string; args?: string[] }
@@ -75,7 +76,7 @@ export class HubLinkNoticeBook {
  */
 export function hubLinkNoticeText(entry: HubLinkNoticeEntry, who: string): string {
   const lines = entry.lines.map(line => t(line.key, ...(line.args ?? []).map(arg => settingsDisplay(arg)))).join("\n");
-  const text = t("settings_confirm.remote_notice", who, t(`settings_confirm.remote_kind_${entry.kind}`), lines, "applied");
+  const text = t("settings_confirm.remote_notice", who, t(`settings_confirm.remote_kind_${entry.kind}`), lines, settingsOutcomeText({ state: "applied" }));
   // M-4308: no line to show (an address commit whose origin was missing) leaves no blank row where the lines go.
   return lines ? text : text.replace("\n\n", "\n");
 }

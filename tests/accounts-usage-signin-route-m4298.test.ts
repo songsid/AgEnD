@@ -1,0 +1,79 @@
+/**
+ * M-4298: POST /ui/accounts/claude-usage — a setup-token profile's usage-only sign-in: `{ profile, keepAlive }` sets its
+ * Keep sign-in alive switch, `{ profile, disconnect: true }` signs it out and removes it. Dispatched before the accounts
+ * prefix (whose `POST /ui/accounts/<backend>` would read "claude-usage" as a backend); Keep sign-in alive's own gate: the
+ * signed-in admin session only (never the CLI's token, a read or guest session, no CSRF). The sign-in window's check
+ * carries `usage` only with a profile.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createServer, request, type Server } from "node:http";
+import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
+import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
+
+describe("POST /ui/accounts/claude-usage", () => {
+  const servers: Server[] = [];
+  afterEach(async () => { for (const s of servers.splice(0)) await new Promise<void>(r => s.close(() => r())); });
+  async function fixture() {
+    const token = "usage-signin-scratch-token";
+    const sessions = new WebSessionStore({});
+    const add = vi.fn(() => ({ ok: true } as any));
+    const keep = vi.fn((_p: string, _e: boolean, _by: string) => true);
+    const disconnect = vi.fn(async (_p: string, _by: string) => true);
+    const check = vi.fn(async () => ({ message: "x" }));
+    const ctx = { webToken: token, webSessions: sessions, addAccountProfile: add, setUsageSigninKeepAlive: keep, disconnectUsageSignin: disconnect,
+      webBackendLogins: { check, view: () => null } } as unknown as WebApiContext;
+    const server = createServer((req, res) => { if (!handleWebRequest(req, res, new URL(req.url!, "http://localhost"), ctx)) { res.writeHead(404); res.end(); } });
+    servers.push(server);
+    await new Promise<void>(r => server.listen(0, "127.0.0.1", r));
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const session = (tier: "admin" | "read" | "guest" = "admin") => {
+      const made = sessions.create({ tier, surface: "local", label: "Firefox on Linux", tokenEpoch: tokenEpoch(token), ...(tier === "guest" ? { owner: { adapterId: "discord", userId: "g1" } } : {}) });
+      return { cookie: `agend_session=${made.sessionId}`, origin, "x-agend-csrf": csrfTokenFor(made.sessionId), "content-type": "application/json" } as Record<string, string>;
+    };
+    const call = (method: string, headers: Record<string, string>, body?: unknown, path = "/ui/accounts/claude-usage") => new Promise<{ status: number; body: any }>((resolve, reject) => {
+      const data = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
+      const r = request(`${origin}${path}`, { method, headers: { ...headers, ...(data ? { "content-length": String(data.length) } : {}) } }, res => {
+        const chunks: Buffer[] = []; res.on("data", c => chunks.push(c));
+        res.on("end", () => { const raw = Buffer.concat(chunks).toString(); resolve({ status: res.statusCode!, body: raw ? JSON.parse(raw) : null }); });
+      });
+      r.on("error", reject); r.end(data);
+    });
+    return { add, keep, disconnect, check, token, origin, session, call };
+  }
+
+  it("the admin session sets the switch and disconnects — never + Add account", async () => {
+    const f = await fixture();
+    expect(await f.call("POST", f.session(), { profile: "work", keepAlive: false })).toEqual({ status: 200, body: { ok: true } });
+    expect(f.keep).toHaveBeenCalledWith("work", false, "Firefox on Linux");
+    expect(await f.call("POST", f.session(), { profile: "work", disconnect: true })).toEqual({ status: 200, body: { ok: true } });
+    expect(f.disconnect).toHaveBeenCalledWith("work", "Firefox on Linux");
+    f.disconnect.mockResolvedValueOnce(false);
+    expect(await f.call("POST", f.session(), { profile: "work", disconnect: true })).toEqual({ status: 404, body: { error: "usage_signin_not_found" } });
+    expect(f.add).not.toHaveBeenCalled();
+  });
+  it("no session, the CLI's token, a read or guest session, no CSRF header, another method: refused, nothing called", async () => {
+    const f = await fixture(), body = { profile: "work", disconnect: true };
+    expect((await f.call("POST", { origin: f.origin, "content-type": "application/json" }, body)).status).toBe(401);
+    expect(await f.call("POST", { "x-agend-token": f.token, origin: f.origin, "content-type": "application/json" }, body)).toMatchObject({ status: 403, body: { error: "accounts_need_a_local_admin" } });
+    for (const tier of ["read", "guest"] as const) expect((await f.call("POST", f.session(tier), body)).status, tier).toBe(403);
+    const { "x-agend-csrf": _c, ...noCsrf } = f.session();
+    expect((await f.call("POST", noCsrf, body)).status).toBe(401);
+    expect((await f.call("GET", f.session())).status).toBe(405);
+    expect([f.keep.mock.calls.length, f.disconnect.mock.calls.length, f.add.mock.calls.length]).toEqual([0, 0, 0]);
+  });
+  it("a strict body", async () => {
+    const f = await fixture(), a = f.session();
+    for (const bad of [{ profile: "work" }, { profile: "work", keepAlive: "no" }, { profile: "work", disconnect: false }, { profile: "work", keepAlive: true, disconnect: true }, { keepAlive: true }, { profile: "", keepAlive: true }]) {
+      expect((await f.call("POST", a, bad)).status, JSON.stringify(bad)).toBe(400);
+    }
+    expect([f.keep.mock.calls.length, f.disconnect.mock.calls.length]).toEqual([0, 0]);
+  });
+  it("the sign-in window's check carries `usage` only with a profile", async () => {
+    const f = await fixture(), a = f.session();
+    expect((await f.call("POST", a, { backend: "claude-code", profile: "work", usage: true }, "/ui/backend-login/check")).status).toBe(200);
+    expect(f.check).toHaveBeenLastCalledWith(expect.objectContaining({ label: "Firefox on Linux" }), "claude-code", "work", true);
+    expect((await f.call("POST", a, { backend: "claude-code", usage: true }, "/ui/backend-login/check")).status).toBe(400);
+    expect((await f.call("POST", a, { backend: "claude-code", profile: "work", usage: false }, "/ui/backend-login/check")).status).toBe(400);
+    expect(f.check).toHaveBeenCalledTimes(1);
+  });
+});

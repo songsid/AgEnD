@@ -109,7 +109,7 @@ import { hubPilotTrustSettings } from "./hub-pilot-trust-settings.js";
 import { hubMembershipSettings } from "./hub-membership-settings.js";
 import { prepareSettingsEffect } from "./settings-effect.js";
 import { settingsDisplay } from "./settings-change.js";
-import { SettingsConfirmationError, SettingsConfirmationStore, settingsSourceLabel, type SettingsPendingView, type SettingsNoCardReason } from "./settings-confirmation.js";
+import { SettingsConfirmationError, SettingsConfirmationStore, settingsOutcomeText, settingsSourceLabel, type SettingsPendingView, type SettingsNoCardReason } from "./settings-confirmation.js";
 import { SettingsHttpConfirmation, type SettingsSelfConfirmation } from "./settings-http-confirmation.js";
 import { SettingsControlServer } from "./settings-control.js";
 import { SettingsRouteLifetime } from "./settings-route-lifetime.js";
@@ -512,7 +512,8 @@ import { isSetupComplete, markSetupComplete } from "./setup-marker.js";
 import { reapLeftoverTunnels } from "./tunnel/lease.js";
 import { buildToolPermissionsNotice } from "./tool-permissions-notice.js";
 import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-hub.js";
-import { SignInKeepAlive, isKeepAliveBackend, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
+import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
+import { disconnectUsageSignin, keepUsageSigninsAlive, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
 import type { InstanceInput, PromptInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
@@ -3609,6 +3610,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         withDecision:(work,current)=>runtime.withWebAddressDecision(work,current),running:hub=>runtime.serverHealth(hub)==="ready",settle:()=>this.applyHubSwitches()});
     }
     return this.hubWebAddressControl;
+  }
+  /** M-4300: Settings → Hub → Hub address → "Also accept these addresses": the writer's v5 op, then the Hub mounts again. */
+  async hubWebAliases():Promise<import("./hub/settings-web-aliases-http.js").HubWebAliasesControl>{
+    await this.hubRuntimeCreated();
+    const writer=this.hubSettingsWriter?.webAliases;
+    if(this.shuttingDown||!writer)throw Error("The Hub is unavailable");
+    return {readHub:()=>(this.getRawFleetConfig() as {hub?:unknown}|null)?.hub,writer,settle:()=>this.applyHubSwitches()};
   }
   private hubMemberAddressControl:import("./hub/settings-member-address-control.js").HubMemberAddressControl|null=null;
   async hubMemberAddress():Promise<import("./hub/settings-member-address-control.js").HubMemberAddressControl>{
@@ -6763,7 +6771,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * shows. Never throttled, and never silent. It names the change as the card showed it (redacted), who confirmed and how.
    */
   private postSettingsRemoteNotice(view: SettingsPendingView, kind: "link" | "secret" | "command", who: string): void {
-    const outcome = view.outcome ? view.outcome.message : view.state;
+    const outcome = settingsOutcomeText(view);
     const text = t("settings_confirm.remote_notice", who, t(`settings_confirm.remote_kind_${kind}`), view.summary.join("\n"), outcome);
     this.postFleetSecurityNotice(text, view.id);
   }
@@ -7184,7 +7192,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * in, plain text, no mentions. Information only: nothing waits on it.
    */
   private async settingsWebConfirmedNotice(view: SettingsPendingView, affected: readonly string[], who: string, platform: "telegram" | "discord"): Promise<void> {
-    const outcome = view.outcome ? view.outcome.message : view.state;
+    const outcome = settingsOutcomeText(view);
     const text = [t("settings_confirm.web_confirmed", who), t("settings_confirm.source", settingsSourceLabel(view.source)),
       t("settings_confirm.requester", view.requested_by), ...view.summary, t("settings_confirm.outcome", outcome)].join("\n");
     for (const { adapterId, adapter, chatId, topic } of this.settingsNoticeGenerals(affected, platform)) {
@@ -28279,6 +28287,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if(row.backend!=="claude-code"||row.scope.kind!=="host")continue;
       try{const selected=readClaudeCredentialSelection(this.dataDir,row.profile);if(selected)row.credential=selected;}
       catch{row.credentialUnavailable=true;}
+      // M-4298: a setup-token profile's usage-only sign-in line.
+      if(!row.credentialUnavailable&&row.profile&&this.usageSigninOffered(row.profile)){try{row.usageSignin=usageSigninView(this.dataDir,row.profile);}catch{/* the row without it */}}
       if(row.credentialUnavailable||row.credential?.source==="managed"){
         delete row.identity;delete row.usageGroups;delete row.usageStale;delete row.usageStaleInfo;delete row.keepAlive;delete row.reconnect;
         row.state=row.credential?.kind||row.credentialUnavailable?"unknown":"not_signed_in";
@@ -28367,6 +28377,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
   private startSignInKeepAlive(): void {
     this.keepAliveService().start();
+    this.startUsageSigninKeeper();
     // M-4240 S2: a Codex row that turns rejected or expired while its sign-in was last skipped as in use is looked at once
     // now (not a day later): keepAliveRefreshInUse decides whether it may run. Once it ran, its outcome is no longer
     // "in_use", so a row that stays rejected does not start it again until its daily look.
@@ -28630,6 +28641,40 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   /** #3292: Settings → Accounts → Keep sign-in alive (POST /ui/accounts/keep-alive). `by`: the session's label, for the fleet log. */
+  /**
+   * M-4298: Keep sign-in alive for the usage-only Claude sign-ins (on unless turned off): about once an hour, a due one not
+   * renewed in the last 23 hours gets `claude auth status` in its own dir — never a runner's dir, never a model request.
+   */
+  private usageSigninKeeper: ReturnType<typeof setTimeout> | null = null;
+  private readonly usageSigninStatus: UsageSigninStatusRunner = dir => keepAliveRunners.claudeStatus(dir, dir, AbortSignal.timeout(60_000));
+  private startUsageSigninKeeper(): void {
+    if (this.usageSigninKeeper || process.platform === "darwin") return;
+    const tick = (delay: number) => {
+      this.usageSigninKeeper = setTimeout(() => {
+        void keepUsageSigninsAlive(this.dataDir, this.usageSigninStatus)
+          .catch(err => this.logger.debug({ err: (err as Error).message }, "Usage sign-in keep-alive pass failed"))
+          .finally(() => { if (this.usageSigninKeeper) tick(60 * 60_000); });
+      }, delay);
+      this.usageSigninKeeper.unref?.();
+    };
+    tick(3 * 60_000);
+  }
+
+  /** M-4298: Settings → Accounts, a usage sign-in's Keep sign-in alive switch. */
+  setUsageSigninKeepAlive(profile: string, enabled: boolean, by: string): boolean {
+    if (!this.usageSigninOffered(profile)) return false;
+    setUsageSigninKeepAlive(this.dataDir, profile, enabled);
+    this.logger.info({ profile, enabled, by }, "Usage sign-in keep-alive changed from Settings → Accounts");
+    return true;
+  }
+
+  /** M-4298: Settings → Accounts, a usage sign-in's Disconnect: `claude auth logout` in its dir, then the dir goes. Agents are untouched. */
+  async disconnectUsageSignin(profile: string, by: string): Promise<boolean> {
+    const done = await disconnectUsageSignin(this.dataDir, profile, dir => keepAliveRunners.claudeLogout!(dir, dir, AbortSignal.timeout(60_000)));
+    if (done) { this.logger.info({ profile, by }, "Usage sign-in disconnected from Settings → Accounts"); this.forgetSignInIdentities(); }
+    return done;
+  }
+
   setAccountKeepAlive(backend: unknown, profile: unknown, enabled: unknown, fallback: unknown, by: string): KeepAliveSetResult {
     const r = this.keepAliveService().set(backend, profile, enabled, fallback);
     if (r.ok) this.logger.info({ backend, profile: profile ?? "(default)", enabled, by }, "Keep sign-in alive changed from Settings → Accounts");
@@ -29053,8 +29098,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     if (!opts.skipAuthCheck) this.recordLoginFlow(wanted, "login", chat.userId);
     const backend=LOGIN_BACKEND_ALIASES[backendArg.toLowerCase()]??backendArg.toLowerCase();
+    // M-4298: a usage sign-in is offered only beside a profile whose agents run on a setup-token.
+    if(opts.usage)return this.usageSigninOffered(opts.profile??null)?this.webLogin.start(backendArg, chat, opts):t("login.usage_unsupported");
     if(backend==="claude-code"&&claudeSubscriptionSuppressed(this.dataDir,opts.profile??null))return t("login.managed_credentials");
     return this.webLogin.start(backendArg, chat, opts);
+  }
+
+  /** M-4298: may this profile have a usage-only sign-in? A setup-token profile's, on Linux or Windows (macOS keeps the login in the Keychain). */
+  usageSigninOffered(profile: string | null): boolean {
+    if (!profile || process.platform === "darwin") return false;
+    try { const m = readClaudeCredentialSelection(this.dataDir, profile); return m?.source === "managed" && m.kind === "setup-token"; } catch { return false; }
   }
 
   /**
@@ -29369,6 +29422,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // waited for below like an account logout.
     this.stopKeepAliveUsageObserver?.(); this.stopKeepAliveUsageObserver = null;
     void this.signInKeepAlive?.stop();
+    if (this.usageSigninKeeper) { clearTimeout(this.usageSigninKeeper); this.usageSigninKeeper = null; }
     // Completion semantics live INSIDE the sessions: each awaits its own
     // confirmed cleanup, every tmux op on that path has a hard per-op bound
     // (web: abort ≤10 s + kill ≤31 s; legacy: create/list/kill ≤10 s each,
