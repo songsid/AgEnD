@@ -212,6 +212,39 @@ describe("M-3770 2.5: Go back, end to end on a scratch world", () => {
     expect(runs).toEqual([pending]);
   });
 
+  it("S-368: an admin removed from fleet.yaml after the update stays removed after Go back; the rest of fleet.yaml is the old one", () => {
+    const w = committed({}, undefined, home => {
+      writeFileSync(join(home, "fleet.yaml"), "version: old\nchannel:\n  type: telegram\n  access:\n    mode: open\n    allowed_users: [owner, lost-laptop]\n");
+    });
+    writeFileSync(join(w.home, "fleet.yaml"), "version: new\nchannel:\n  type: telegram\n  access:\n    mode: locked\n    allowed_users: [owner]\n");
+    const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard: guardOf([true, true, true]).guard });
+    expect(r.ok, r.ok ? "" : r.reason).toBe(true);
+    expect(readFileSync(join(w.home, "fleet.yaml"), "utf8")).toBe("version: old\nchannel:\n  type: telegram\n  access:\n    mode: locked\n    allowed_users: [ owner ]\n");
+    expect(JSON.parse(readFileSync(join(attemptDir(w.home, GB), "go-back", "fleet-access.json"), "utf8"))).toEqual({ ok: true, changed: ["channel.allowed_users", "channel.mode"] });
+  });
+
+  it("S-368: the access-filtered fleet.yaml can't be written: the Go back's install fails and rolls back (never the plain restore)", () => {
+    const w = committed({}, undefined, home => { writeFileSync(join(home, "fleet.yaml"), "version: old\nchannel:\n  access:\n    allowed_users: [owner, lost-laptop]\n"); });
+    const now = "version: new\nchannel:\n  access:\n    allowed_users: [owner]\n";
+    writeFileSync(join(w.home, "fleet.yaml"), now);
+    const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard: guardOf([true, true, true]).guard, fleetAccessWrite: () => { throw new Error("EROFS"); } });
+    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining("who may use this fleet can't be kept as it is now: fleet.yaml can't be written: EROFS") });
+    expect(readFileSync(join(w.home, "fleet.yaml"), "utf8")).toBe(now);   // rolled back to the current version's
+  });
+
+  it("S-368: a current fleet.yaml that can't be compared refuses Go back before anything moves", () => {
+    const w = committed({}, undefined, home => { writeFileSync(join(home, "fleet.yaml"), "version: old\nchannel:\n  access:\n    allowed_users: [owner]\n"); });
+    writeFileSync(join(w.home, "fleet.yaml"), "version: new\nchannel: [unclosed\n");
+    const before = treeHash(w.home);
+    const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard: guardOf([true, true, true]).guard });
+    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining("who may use this fleet can't be compared") });
+    expect(readFileSync(join(w.home, "fleet.yaml"), "utf8")).toBe("version: new\nchannel: [unclosed\n");
+    // Only the Go back's own journal is new; every other file of the home is as it was, byte for byte (fleet.lock is the
+    // runtime lock the rolled-back fleet takes again, outside the snapshot).
+    const outside = (t: Record<string, string>) => Object.fromEntries(Object.entries(t).filter(([k]) => !k.startsWith(".update-journal/") && k !== "fleet.lock"));
+    expect(outside(treeHash(w.home))).toEqual(outside(before));
+  });
+
   it("refuses a pre-lease package before changing a disabled Hub's retained authority", () => {
     const w = committed();
     const floor = join(w.home, "hub", "floors", "transport");
