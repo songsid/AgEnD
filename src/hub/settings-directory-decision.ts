@@ -16,6 +16,7 @@ import { advanceHubSessionEpoch, readHubSessionEpoch } from "./session-epoch.js"
 import { canonicalArguments, sha256 } from "./identity.js";
 import { parseCanonicalPolicy, validateCanonicalPolicyBytes, rebindCanonicalPolicy, type HubCanonicalPolicy } from "./roles/read.js";
 import { epoch, hash, identifier, person, uuid, validated, parseStrictJson, HubProtocolError } from "./validation.js";
+import { hostAuditActor } from "./audit/host-actor.js";
 
 const imageSchema = z.strictObject({ configDigest: hash, configSha: hash, directorySha: hash, manifestSha: hash, bindSecretSha: hash });
 export type HubDirectorySettingsImage = z.infer<typeof imageSchema>;
@@ -137,7 +138,7 @@ export function createHubDirectorySettingsDecision(deps: HubDirectoryDecisionDep
   function assertExpected(expected: z.infer<typeof expectationSchema>) {
     if (!same(inspect(), expected)) throw new HubProtocolError("conflict");
   }
-  function decide(raw: HubDirectoryDecisionRequest, assertProof: () => void | number, compensation?: HubDirectorySettingsOperation, rotation?: HubDirectorySessionRotation): HubDirectorySettingsOperation {
+  function decide(raw: HubDirectoryDecisionRequest, assertProof: () => void | number, compensation?: HubDirectorySettingsOperation, rotation?: HubDirectorySessionRotation, link?: { readonly who: string }): HubDirectorySettingsOperation {
     // Parse clones nested inputs before invoking any caller/audit callback. No mutable request may be published later.
     const input = validated(requestSchema, raw);
     if (compensation && input.recovery) throw new HubProtocolError("invalid"); // No recursively authorized restoration.
@@ -174,7 +175,7 @@ export function createHubDirectorySettingsDecision(deps: HubDirectoryDecisionDep
       const notice = validated(noticeSchema, { v: 1, id: randomUUID(), operationId: input.id, kind: saved.kind, phase: "applying",
         actor: input.actor, at: input.at, changes: input.changes, recipients: input.recipients });
       transport.mutate({ at: input.at, requestId: input.actor.requestId,
-        actor: input.actor.kind === "host-owner" ? { kind: "local-host" } : { kind: "person", person: input.actor.person },
+        actor: input.actor.kind === "host-owner" ? hostAuditActor(link) : { kind: "person", person: input.actor.person },
         action: `settings.${saved.kind}-committed`, result: "completed", reasonCode: input.receiptSha }, (state, owningDb) => {
         if (owningDb !== db || !db.inTransaction) throw new HubProtocolError("invalid");
         assertExpected(input.expected);
@@ -262,7 +263,7 @@ export function createHubDirectorySettingsDecision(deps: HubDirectoryDecisionDep
     },
     /** Internal source projection for the exact synchronous proof; absent outside that callback (including after an await). */
     proofBasis() { return proofBasis ? structuredClone(proofBasis) : null; },
-    decide(raw: HubDirectoryDecisionRequest, assertProof: () => void | number, rotation?: HubDirectorySessionRotation) { return decide(raw, assertProof, undefined, rotation); },
+    decide(raw: HubDirectoryDecisionRequest, assertProof: () => void | number, rotation?: HubDirectorySessionRotation, link?: { readonly who: string }) { return decide(raw, assertProof, undefined, rotation, link); },
     /** A new operation restoring ONLY original content; current policy/denies/revokes/provenance are never rewound. */
     compensate(originalId: string, raw: HubDirectoryDecisionRequest, assertPreauthorizedIntent: () => void | number) {
       const original = operation(db, validated(uuid, originalId));

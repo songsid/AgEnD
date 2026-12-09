@@ -74,6 +74,41 @@ function rig(options: { home?: string; hubId?: string } = {}) {
 }
 afterEach(() => { for (const close of cleanup.splice(0)) close(); });
 
+describe("M-4301: the Hub audit names a host change made over the fixed link", () => {
+  const hostRequest = (r: ReturnType<typeof rig>) => r.request({ actor: { kind: "host-owner", sessionId: "host-session", requestId: randomUUID() } as never,
+    recipients: [{ kind: "host", sink: "owner-needs-you" }] as never });
+  const committedActor = (r: ReturnType<typeof rig>) =>
+    JSON.parse((r.db.prepare("SELECT actor FROM hub_audit WHERE action='settings.directory-committed'").get() as { actor: string }).actor);
+  it("over the link: local-host via link with the session's label; on the computer: plain local-host; the chain still verifies", async () => {
+    const { actorId } = await import("../src/hub/roles/admin-control.js");
+    for (const link of [{ who: "Alex" }, undefined]) {
+      const r = rig();
+      r.decision.decide(hostRequest(r), () => {}, undefined, link);
+      const actor = committedActor(r);
+      expect(actor).toEqual(link ? { kind: "local-host", via: "link", who: "Alex" } : { kind: "local-host" });
+      const audit = createHubAudit({ db: r.db, contentKey: r.contentKey, now: () => 1000 });
+      expect(audit.verifyChain()).toMatchObject({ ok: true });
+      // The admin view's reader takes the row as the host (it strips what it does not show), never "unknown".
+      const raw = (r.db.prepare("SELECT actor FROM hub_audit WHERE action='settings.directory-committed'").get() as { actor: string }).actor;
+      expect(actorId(raw)).toBe("local-host");
+    }
+  });
+  it("its compensation (recovery: no live request, so no link) is audited as plain local-host", () => {
+    const r = rig(), input = hostRequest(r);
+    const first = r.decision.decide(input, () => {}, undefined, { who: "Alex" });
+    r.decision.compensate(first.id, r.request({ before: after, after: before, generation: "generation-old", actor: first.actor, changes: first.changes, recipients: first.recipients }), () => {});
+    const rows = r.db.prepare("SELECT action, actor FROM hub_audit WHERE action LIKE 'settings.directory%' ORDER BY sequence").all() as { action: string; actor: string }[];
+    expect(rows.map(row => [row.action, JSON.parse(row.actor)])).toEqual([
+      ["settings.directory-committed", { kind: "local-host", via: "link", who: "Alex" }],
+      ["settings.directory-compensation-committed", { kind: "local-host" }]]);
+  });
+  it("a Hub administrator's change never carries the link (only a host-owner one does)", () => {
+    const r = rig();
+    r.decision.decide(r.request(), () => {}, undefined, { who: "Alex" });
+    expect(committedActor(r)).toEqual({ kind: "person", person: expect.any(Object) });
+  });
+});
+
 describe("one durable directory decision", () => {
   it("M3878 inspect validates changed malformed bytes after a good memo", () => {
     const r = rig(); r.decision.inspect();
@@ -615,6 +650,49 @@ describe("directory decision/material mount barrier (internal, not composed)", (
   });
 });
 
+
+it("M-4301: the link travels from the proof's context through the shared writer to the audit (host owner only)", async () => {
+  for (const overLink of [{ who: "Alex" }, undefined]) {
+    const r = await writerRig(), writer = r.writer(), mounted = createHubDirectoryMountBarrier({ home: r.home, hub: r.readHub(), decision: r.decision, current: () => true });
+    const person = { key: admin, login: "admin", dn: "CN=Admin,DC=example,DC=test", groups: [] };
+    const directory: HubDirectory = { realm: admin.realm, signIn: async () => ({ ok: true, person }),
+      checkEligibility: async () => ({ eligible: true, person }), close: async () => {} };
+    const proof = createHubDirectorySettingsProof({
+      source() {
+        const stamp = mounted.capture(), ownBasis = r.decision.proofBasis();
+        return { directory, config: { ...r.readHub().directory, profile: "ad" as const }, bindPassword: r.secret(), administrator: admin,
+          groups: collectPolicyDirectoryGroups(ownBasis?.policy ?? r.policy()), ...stamp, current: mounted.current };
+      },
+      withDirectoryRead: async (_person, work) => work(), createDirectory: () => directory,
+      writer: () => writer.directory!, probeTls: async () => "a".repeat(64), now: () => 1000,
+    });
+    const ctx = { actor: { kind: "host-owner" as const, sessionId: "host-session", requestId: randomUUID() }, current: () => true, ...(overLink ? { overLink } : {}) };
+    const prepared = await proof.prepare(r.candidate(), ctx);
+    await proof.apply(prepared.ref, { confirmation: prepared.trust!.challenge }, ctx);
+    const row = r.db.prepare("SELECT actor FROM hub_audit WHERE action='settings.directory-committed'").get() as { actor: string };
+    expect(JSON.parse(row.actor)).toEqual(overLink ? { kind: "local-host", via: "link", who: "Alex" } : { kind: "local-host" });
+    proof.close();
+  }
+  // A Hub administrator's save (signed in with their own account) is never marked as the link's, even with a link in its context.
+  const r = await writerRig(), writer = r.writer(), mounted = createHubDirectoryMountBarrier({ home: r.home, hub: r.readHub(), decision: r.decision, current: () => true });
+  const person = { key: admin, login: "admin", dn: "CN=Admin,DC=example,DC=test", groups: [] };
+  const directory: HubDirectory = { realm: admin.realm, signIn: async () => ({ ok: true, person }), checkEligibility: async () => ({ eligible: true, person }), close: async () => {} };
+  const proof = createHubDirectorySettingsProof({
+    source() {
+      const stamp = mounted.capture(), ownBasis = r.decision.proofBasis();
+      return { directory, config: { ...r.readHub().directory, profile: "ad" as const }, bindPassword: r.secret(), administrator: admin,
+        groups: collectPolicyDirectoryGroups(ownBasis?.policy ?? r.policy()), ...stamp, current: mounted.current };
+    },
+    withDirectoryRead: async (_person, work) => work(), createDirectory: () => directory,
+    writer: () => writer.directory!, probeTls: async () => "a".repeat(64), now: () => 1000,
+  });
+  const ctx = { actor: r.actor, current: () => true, overLink: { who: "Alex" } };
+  const prepared = await proof.prepare(r.candidate(), ctx);
+  await proof.apply(prepared.ref, { confirmation: prepared.trust!.challenge, credentials: { login: "admin", password: "dummy-person-password" } }, ctx);
+  const row = r.db.prepare("SELECT actor FROM hub_audit WHERE action='settings.directory-committed'").get() as { actor: string };
+  expect(JSON.parse(row.actor)).toMatchObject({ kind: "person" });
+  proof.close();
+});
 
 it.each(["own", "before-policy-change", "audit-change"])("a real proof-source image accepts only its own transition (%s)", async mode => {
   const r = await writerRig(), writer = r.writer(), mounted = createHubDirectoryMountBarrier({ home: r.home, hub: r.readHub(), decision: r.decision, current: () => true });

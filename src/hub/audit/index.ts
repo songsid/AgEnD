@@ -53,6 +53,14 @@ export const HUB_AUDIT_MIGRATION: HubMigration = Object.freeze({
 const GENESIS = "0".repeat(64);
 const RESULTS = new Set(["allowed", "denied", "held", "completed"]);
 const ACTION = /^[a-z][a-z0-9.-]{0,127}$/;
+/** M-4301: the AgEnD computer's own actor, or the same over the fixed link with its session's label — nothing else. */
+const validHostActor = (actor: { kind: "local-host"; via?: unknown; who?: unknown }): boolean => {
+  const keys = Object.keys(actor).sort().join(",");
+  if (keys === "kind") return true;
+  return keys === "kind,via,who" && actor.via === "link" && typeof actor.who === "string"
+    && actor.who.length > 0 && actor.who.length <= HUB_AUDIT_LINK_WHO_MAX && !/[\u0000-\u001f\u007f]/.test(actor.who);
+};
+export const HUB_AUDIT_LINK_WHO_MAX = 128;
 const DAY_MS = 86_400_000;
 
 export class HubAuditAccessError extends Error {
@@ -204,6 +212,7 @@ export function createHubAudit(options: HubAuditOptions): HubAuditStore {
     if (!RESULTS.has(record.result)) throw new Error("Hub audit: invalid result");
     if (!Number.isSafeInteger(record.at) || !Number.isSafeInteger(record.policyVersion) || record.policyVersion < 0) throw new Error("Hub audit: invalid time or policy version");
     if (!record.actor || !["person", "local-host", "member"].includes(record.actor.kind)) throw new Error("Hub audit: invalid actor");
+    if (record.actor.kind === "local-host" && !validHostActor(record.actor)) throw new Error("Hub audit: invalid actor");
     const prev = head();
     const row: Omit<AuditRow, "hash"> = {
       sequence: prev.sequence + 1,

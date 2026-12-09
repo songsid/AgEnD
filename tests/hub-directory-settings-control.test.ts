@@ -35,6 +35,18 @@ function fixture() {
 }
 
 describe("shared AD settings control", () => {
+  it("M-4301: a host owner's save over the fixed link hands its label to the writer, through control, save and proof", async () => {
+    for (const overLink of [{ who: "Alex" }, undefined]) {
+      const r = fixture();
+      try {
+        const context: HubDirectoryProofContext = { actor: { kind: "host-owner", sessionId: "host-session", requestId: randomUUID() }, current: () => true, ...(overLink ? { overLink } : {}) };
+        const draft = await r.control.prepare(r.request(), context);
+        await expect(r.control.apply({ ref: draft.ref, confirmation: draft.trust!.challenge }, context)).rejects.toMatchObject({ code: "stale" });
+        expect(r.commit).toHaveBeenCalledOnce();
+        expect(r.commit.mock.calls[0]![5]).toEqual(overLink);
+      } finally { await r.control.close(); }
+    }
+  });
   it("returns editable connection values but never the bind password or its reference", async () => {
     const r = fixture();
     try {

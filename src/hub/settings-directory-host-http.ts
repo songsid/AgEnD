@@ -35,7 +35,8 @@ export function handleHubDirectoryHostSettingsHttp(req: IncomingMessage, res: Se
   const closed = () => { if (!res.writableEnded) abort.abort(); };
   res.once("close", closed);
   const current = () => !abort.signal.aborted && ownerCurrent() === true;
-  const context = { actor: { kind: "host-owner" as const, sessionId: owner.sessionId, requestId: owner.requestId }, current, signal: abort.signal };
+  const context = { actor: { kind: "host-owner" as const, sessionId: owner.sessionId, requestId: owner.requestId }, current, signal: abort.signal,
+    ...(owner.overLink ? { overLink: owner.overLink } : {}) };
   void (async () => {
     if (!current()) throw new HubProtocolError("revoked");
     let input: unknown;

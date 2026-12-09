@@ -130,7 +130,8 @@ interface PreparedDirectory {
 export interface HubDirectorySettingsWriter {
   /** Internal only: caller proves old-directory recent auth/D3, same immutable candidate admin, GUIDs and trust consent. */
   prepare(candidate: HubDirectorySettingsCandidate, actor: DirectoryActor, current: () => boolean, adminPermit?: HubManagementPermit): { ref: string; expiresAt: number };
-  commit(ref: string, actor: DirectoryActor, current: () => boolean, rotation?: HubDirectorySessionRotation, recoveryDeadline?: number): { receiptId: string; directoryEpoch: number };
+  /** `link`: M-4301, a host-owner change over the fixed link (the Hub audit names it; never stored in the operation). */
+  commit(ref: string, actor: DirectoryActor, current: () => boolean, rotation?: HubDirectorySessionRotation, recoveryDeadline?: number, link?: { readonly who: string }): { receiptId: string; directoryEpoch: number };
   /** Only the exact prior-content intent preauthorized by the original operation; never an old session/role.
    * An optional orchestration deadline is checked by the writer's final clock, not just before an await. */
   compensate(originalId: string, currentIntent: (original: HubDirectorySettingsOperation) => boolean, expiresAt?: number): { receiptId: string; directoryEpoch: number };
@@ -311,7 +312,7 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
     // Keep the exact private preimages for the original operation's bounded forward compensation, never an old DB.
     return { receiptId: op.id, directoryEpoch: op.directoryEpoch };
   };
-  const installDirectory = (p: PreparedDirectory, current: () => boolean, original?: HubDirectorySettingsOperation, rotation?: HubDirectorySessionRotation) => {
+  const installDirectory = (p: PreparedDirectory, current: () => boolean, original?: HubDirectorySettingsOperation, rotation?: HubDirectorySessionRotation, link?: { readonly who: string }) => {
     const checkTime = () => {
       const t = now();
       if (!Number.isSafeInteger(t) || t < p.createdAt || t >= p.expiresAt) throw new HubSettingsError("denied");
@@ -351,7 +352,7 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
       return checkTime(); // the session participant shares this FINAL writer-owned sample
     };
     try {
-      if (original) decision().compensate(original.id, request, decisionCheck); else decision().decide(request, decisionCheck, rotation);
+      if (original) decision().compensate(original.id, request, decisionCheck); else decision().decide(request, decisionCheck, rotation, link);
     } catch (error) {
       try { if (!decision().lookup(id)) removeDirectoryPreparation(id); } catch { /* uncertainty keeps the index and private material */ }
       throw error;
@@ -392,14 +393,14 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
       preparedDirectory.set(ref, { ...metadata, before, expected, next: structuredClone(next), secret, generation, createdAt: t, expiresAt, ...(adminPermit ? { adminPermit } : {}) });
       return { ref, expiresAt };
     },
-    commit(ref, actor, current, rotation, recoveryDeadline) {
+    commit(ref, actor, current, rotation, recoveryDeadline, link) {
       const p = preparedDirectory.get(ref); preparedDirectory.delete(ref);
       if (!p) throw new HubSettingsError("expired");
       const fresh = parseHubDirectoryDecisionMetadata({ actor, changes: p.changes, recipients: p.recipients });
       if (!same({ ...p.actor, requestId: undefined }, { ...fresh.actor, requestId: undefined })) throw new HubSettingsError("denied");
       if (recoveryDeadline !== undefined && (!Number.isSafeInteger(recoveryDeadline) || recoveryDeadline <= p.createdAt)) throw new HubSettingsError("invalid");
       const expiresAt = recoveryDeadline === undefined ? p.expiresAt : Math.min(p.expiresAt, recoveryDeadline);
-      return installDirectory({ ...p, actor: fresh.actor, expiresAt, ...(recoveryDeadline === undefined ? {} : { recoveryDeadline: expiresAt }) }, current, undefined, rotation);
+      return installDirectory({ ...p, actor: fresh.actor, expiresAt, ...(recoveryDeadline === undefined ? {} : { recoveryDeadline: expiresAt }) }, current, undefined, rotation, link);
     },
     compensate(originalId, currentIntent, expiresAt) {
       const d = decision(), original = d.operation(originalId);

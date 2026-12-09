@@ -15,6 +15,8 @@ export interface HubWebAddressContext {
     ownerKey: object;
     authorityEpoch: number;
     current(): boolean;
+    /** M-4301: the fixed link's admin session, for the Hub audit only (never stored in the operation). */
+    overLink?: { readonly who: string };
 }
 const ref = z.strictObject({ ref: z.string().regex(/^[A-Za-z0-9_-]{32}$/) });
 const obj = (x: unknown): Record<string, unknown> => x && typeof x === "object" && !Array.isArray(x) ? x as Record<string, unknown> : {};
@@ -108,7 +110,7 @@ export function createHubWebAddressControl(deps: {
             proof({ ...ctx, current });
             let result: ReturnType<NonNullable<HubSettingsWriter["webAddress"]>["commit"]>;
             try {
-                result = await deps.withDecision(() => writer().commit(input.ref, ctx.actor, current), current);
+                result = await deps.withDecision(() => writer().commit(input.ref, ctx.actor, current, ctx.overLink), current);
             }
             catch (error) {
                 if (deps.writer.pending())
