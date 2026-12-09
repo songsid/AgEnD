@@ -174,7 +174,7 @@ describe("step ③ behind a firewall: the tunnel's own configuration proves the 
     for (const status of [403, 302, 429]) {
       const r = await start(PROOF, [{ status, cf: true }]);
       expect([r.kind, r.checkedVia], String(status)).toEqual([undefined, "tunnel-config"]);
-      expect(r.handle!.selfProbe).toMatch(new RegExp(`^HTTP ${status} \\(\\d+ answered, \\d+ from Cloudflare\\)$`));
+      expect(r.handle!.selfProbe).toMatch(new RegExp(`^HTTP ${status} \\((\\d+) answered, \\1 from Cloudflare\\)$`));
     }
   });
   it("M-4278: with no proof, an answer still fails with the reason it has today", async () => {
@@ -224,7 +224,7 @@ describe("M-4278: the wider proof, and why it didn't prove it", () => {
     // Fable's probes (unanchored, a later segment, a suffix, a prefix of ours), RE2-only syntax, and doubt of any kind.
     for (const refused of ["/events", "^/ui/.+", "\\.js$", "^/assets/.", "^/view/.", "blog", "\\A/ui", "[[:alpha:]]", "^/(?i)UI",
       "^/", "^/$", "^/ui", "^/signin", "^/api/", "^/auth", "^/view", "^/sw\\.js", "^/favicon", "^/a", "^/u/", "^/s", "^/settings", "^/stop/",
-      "^/dujie|ui", "^/dujie(/a|b)", "^/dujie.*", "^/dujie?", "^/du[j]ie", "^\\/dujie", ".*", "(", "x".repeat(1025)]) {
+      "^/dujie|ui", "^/dujie(/a|b)", "^/dujie.*", "^/dujie?", "^/du[j]ie", "^\\/dujie", ".*", "(", `^/dujie${"x".repeat(1030)}`]) {
       expect(before(refused), refused).toBe("path");
     }
     // Passed over, it still needs a rule for the rest: a path rule alone is no route for the link.
