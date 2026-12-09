@@ -42,6 +42,8 @@ interface QueuedHandoffBase {
   holder: string;
   createdAt: number;
   redeliveries: number;
+  /** M-4293: a message a sign-in failure swallowed: when it first arrived. Redelivered with a note, or past 24 h not at all. */
+  signInHeldAt?: number;
 }
 /** A local CLI's record: the transcript file and its offset before the paste. */
 export interface LocalQueuedHandoff extends QueuedHandoffBase { path: string; offset: number; runtime?: never }
@@ -62,7 +64,8 @@ function isEntry(v: unknown): v is QueuedHandoff {
     && (local || runtime)
     && typeof e.content === "string" && (e.wire === undefined || typeof e.wire === "string") && !!e.meta && typeof e.meta === "object" && !Array.isArray(e.meta)
     && Object.values(e.meta as object).every(x => typeof x === "string")
-    && typeof e.holder === "string" && typeof e.createdAt === "number" && Number.isSafeInteger(e.redeliveries);
+    && typeof e.holder === "string" && typeof e.createdAt === "number" && Number.isSafeInteger(e.redeliveries)
+    && (e.signInHeldAt === undefined || (Number.isSafeInteger(e.signInHeldAt) && (e.signInHeldAt as number) > 0));
 }
 
 export class QueuedHandoffStore {

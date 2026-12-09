@@ -320,6 +320,24 @@ export function steerInboundEnvelope(inbound: string): string {
   return marker ? marker[0] + banner + inbound.slice(marker[0].length) : banner + inbound;
 }
 
+/**
+ * M-4293: a message a CLI swallowed when its sign-in had ended, sent again after the sign-in. The agent is told it is
+ * late, when it first arrived (UTC), and — for a person's message — that its receipt belonged to the first delivery.
+ * After the leading delivery marker, like the steer banner, so the marker still leads the paste.
+ */
+export function signInRedeliveryEnvelope(inbound: string, firstAt: number, fromPerson: boolean): string {
+  const when = new Date(firstAt).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const banner = fromPerson
+    ? `[SENT AGAIN — this first arrived at ${when} while the AI account was signed out, so it was not handled then. It is late. Its receipt was for the first delivery; treat it as a past request, not a fresh go-ahead.]\n`
+    : `[SENT AGAIN — this first arrived at ${when} while the AI account was signed out, so it was not handled then. It is late.]\n`;
+  const marker = inbound.match(/^\[(?:agend-(?:delivery|human)-id|hid):[^\]\r\n]+\](?:\r?\n| )/);
+  if (!marker) return inbound.startsWith("[SENT AGAIN — ") ? inbound : banner + inbound;
+  // A message swallowed again keeps its one note (the wire kept for it already carries it).
+  if (inbound.slice(marker[0].length).startsWith("[SENT AGAIN — ")) return inbound;
+  const lead = marker[0].endsWith(" ") ? marker[0].slice(0, -1) + "\n" : marker[0];
+  return lead + banner + inbound.slice(marker[0].length);
+}
+
 export const BTW_INBOUND_PREFIX = "[BTW — side question from the user. Answer it separately without changing or interrupting the CURRENT work.]\n";
 /** A retained side question keeps its durable marker leading for strict restart proof. Ordinary BTW bytes stay unchanged. */
 export function btwInboundEnvelope(inbound: string, deliveryId?: string): string {
