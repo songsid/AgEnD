@@ -85,3 +85,5 @@ Levels:
 3. (the product) 每次都先問我
 
 `recommended`: 2
+
+To answer the questions themselves, load the hub-answering skill.
