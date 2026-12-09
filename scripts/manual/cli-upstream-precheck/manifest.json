@@ -1894,7 +1894,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/codex.ts",
-     "line": 58,
+     "line": 61,
      "symbol": "codexSelectionCard"
     },
     {
@@ -1902,7 +1902,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/codex.ts",
-     "line": 58,
+     "line": 61,
      "symbol": "codexSelectionCard"
     },
     {
@@ -1910,7 +1910,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/codex.ts",
-     "line": 58,
+     "line": 61,
      "symbol": "codexSelectionCard"
     },
     {
@@ -1918,7 +1918,7 @@
      "kind": "template",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 68,
+     "line": 71,
      "symbol": "CODEX_CONTEXT_ITEM"
     },
     {
@@ -1926,7 +1926,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/codex.ts",
-     "line": 349,
+     "line": 352,
      "symbol": "CODEX_TRUST_CANCEL_FOOTER.Quit"
     },
     {
@@ -1934,7 +1934,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/codex.ts",
-     "line": 349,
+     "line": 352,
      "symbol": "CODEX_TRUST_CANCEL_FOOTER.Quit"
     },
     {
@@ -1942,7 +1942,7 @@
      "kind": "string",
      "surface": "trust",
      "file": "src/backend/codex.ts",
-     "line": 351,
+     "line": 354,
      "symbol": "CODEX_TRUST_CANCEL_FOOTER.Back to Agent Command Center"
     },
     {
@@ -1950,7 +1950,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/codex.ts",
-     "line": 351,
+     "line": 354,
      "symbol": "CODEX_TRUST_CANCEL_FOOTER.Back to Agent Command Center"
     },
     {
@@ -1958,7 +1958,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/codex.ts",
-     "line": 351,
+     "line": 354,
      "symbol": "CODEX_TRUST_CANCEL_FOOTER.Back to Agent Command Center"
     },
     {
@@ -1966,7 +1966,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/codex.ts",
-     "line": 363,
+     "line": 366,
      "symbol": "codexTrustPromptState"
     },
     {
@@ -1974,7 +1974,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/codex.ts",
-     "line": 366,
+     "line": 369,
      "symbol": "codexTrustPromptState.question"
     },
     {
@@ -1982,7 +1982,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/codex.ts",
-     "line": 377,
+     "line": 380,
      "symbol": "codexTrustPromptState.hasRootNote"
     },
     {
@@ -1990,7 +1990,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/codex.ts",
-     "line": 377,
+     "line": 380,
      "symbol": "codexTrustPromptState.hasRootNote"
     },
     {
@@ -1998,7 +1998,7 @@
      "kind": "string",
      "surface": "trust",
      "file": "src/backend/codex.ts",
-     "line": 398,
+     "line": 401,
      "symbol": "codexTrustPromptState.safeChoice"
     },
     {
@@ -2006,7 +2006,7 @@
      "kind": "string",
      "surface": "trust",
      "file": "src/backend/codex.ts",
-     "line": 401,
+     "line": 404,
      "symbol": "codexTrustPromptState.known"
     },
     {
@@ -2014,7 +2014,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/codex.ts",
-     "line": 429,
+     "line": 432,
      "symbol": "codexTrustVariantActive.question"
     },
     {
@@ -2022,7 +2022,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 469,
+     "line": 472,
      "symbol": "USAGE_LIMIT_ESC_HINT"
     },
     {
@@ -2030,7 +2030,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 473,
+     "line": 476,
      "symbol": "USAGE_LIMIT_CONTINUE"
     },
     {
@@ -2038,7 +2038,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 527,
+     "line": 530,
      "symbol": "codexRateSwitchVisible"
     },
     {
@@ -2046,7 +2046,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 527,
+     "line": 530,
      "symbol": "codexRateSwitchVisible"
     },
     {
@@ -2054,7 +2054,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 527,
+     "line": 530,
      "symbol": "codexRateSwitchVisible"
     },
     {
@@ -2062,7 +2062,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 536,
+     "line": 539,
      "symbol": "codexRateSwitchVisible"
     },
     {
@@ -2070,7 +2070,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 585,
+     "line": 588,
      "symbol": "codexRateSwitchPickerVisible"
     },
     {
@@ -2078,7 +2078,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 586,
+     "line": 589,
      "symbol": "codexRateSwitchPickerVisible"
     },
     {
@@ -2086,7 +2086,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 587,
+     "line": 590,
      "symbol": "codexRateSwitchPickerVisible"
     },
     {
@@ -2094,7 +2094,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 588,
+     "line": 591,
      "symbol": "codexRateSwitchPickerVisible"
     },
     {
@@ -2102,7 +2102,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 618,
+     "line": 621,
      "symbol": "WORKSPACE_LIMIT_PROMPTS"
     },
     {
@@ -2110,7 +2110,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 618,
+     "line": 621,
      "symbol": "WORKSPACE_LIMIT_PROMPTS"
     },
     {
@@ -2118,7 +2118,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 619,
+     "line": 622,
      "symbol": "WORKSPACE_LIMIT_PROMPTS"
     },
     {
@@ -2126,7 +2126,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 619,
+     "line": 622,
      "symbol": "WORKSPACE_LIMIT_PROMPTS"
     },
     {
@@ -2134,7 +2134,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 631,
+     "line": 634,
      "symbol": "codexWorkspaceLimitPromptVisible"
     },
     {
@@ -2142,7 +2142,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 632,
+     "line": 635,
      "symbol": "codexWorkspaceLimitPromptVisible"
     },
     {
@@ -2150,7 +2150,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/codex.ts",
-     "line": 661,
+     "line": 664,
      "symbol": "codexUnknownSelectionVisible"
     },
     {
@@ -2158,7 +2158,7 @@
      "kind": "template",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 681,
+     "line": 684,
      "symbol": "CODEX_EXHAUSTED_429_ROW"
     },
     {
@@ -2166,7 +2166,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 681,
+     "line": 684,
      "symbol": "CODEX_EXHAUSTED_429_ROW"
     },
     {
@@ -2174,7 +2174,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 738,
+     "line": 741,
      "symbol": "CODEX_DISCONNECT_ROW"
     },
     {
@@ -2182,7 +2182,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 738,
+     "line": 741,
      "symbol": "CODEX_DISCONNECT_ROW"
     },
     {
@@ -2190,7 +2190,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/codex.ts",
-     "line": 758,
+     "line": 761,
      "symbol": "CODEX_RECONNECT_FOOTER"
     },
     {
@@ -2198,7 +2198,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/codex.ts",
-     "line": 758,
+     "line": 761,
      "symbol": "CODEX_RECONNECT_FOOTER"
     },
     {
@@ -2206,7 +2206,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 760,
+     "line": 763,
      "symbol": "CODEX_RECONNECT_GAVE_UP_ITEM"
     },
     {
@@ -2214,7 +2214,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 760,
+     "line": 763,
      "symbol": "CODEX_RECONNECT_GAVE_UP_ITEM"
     },
     {
@@ -2222,7 +2222,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 760,
+     "line": 763,
      "symbol": "CODEX_RECONNECT_GAVE_UP_ITEM"
     },
     {
@@ -2230,7 +2230,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/codex.ts",
-     "line": 796,
+     "line": 799,
      "symbol": "CODEX_SESSION_LOCK_FOOTER"
     },
     {
@@ -2238,7 +2238,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/codex.ts",
-     "line": 796,
+     "line": 799,
      "symbol": "CODEX_SESSION_LOCK_FOOTER"
     },
     {
@@ -2246,7 +2246,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/codex.ts",
-     "line": 796,
+     "line": 799,
      "symbol": "CODEX_SESSION_LOCK_FOOTER"
     },
     {
@@ -2254,7 +2254,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/codex.ts",
-     "line": 797,
+     "line": 800,
      "symbol": "CODEX_RESUME_CWD_FOOTER"
     },
     {
@@ -2262,7 +2262,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/codex.ts",
-     "line": 812,
+     "line": 815,
      "symbol": "codexSessionLockVisible"
     },
     {
@@ -2270,7 +2270,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/codex.ts",
-     "line": 813,
+     "line": 816,
      "symbol": "codexSessionLockVisible"
     },
     {
@@ -2278,7 +2278,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/codex.ts",
-     "line": 833,
+     "line": 836,
      "symbol": "codexResumeCwdPickerVisible.header"
     },
     {
@@ -2286,7 +2286,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/codex.ts",
-     "line": 836,
+     "line": 839,
      "symbol": "codexResumeCwdPickerVisible"
     },
     {
@@ -2294,15 +2294,39 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/codex.ts",
-     "line": 837,
+     "line": 840,
      "symbol": "codexResumeCwdPickerVisible"
+    },
+    {
+     "text": "enter continue · esc skip",
+     "kind": "regex",
+     "surface": "dialog",
+     "file": "src/backend/codex.ts",
+     "line": 851,
+     "symbol": "codexUpdatePromptScreenVisible"
+    },
+    {
+     "text": "Update available",
+     "kind": "regex",
+     "surface": "dialog",
+     "file": "src/backend/codex.ts",
+     "line": 865,
+     "symbol": "codexUpdatePromptScreenVisible"
+    },
+    {
+     "text": "Release notes: https://github.com/openai/codex/releases/latest",
+     "kind": "regex",
+     "surface": "dialog",
+     "file": "src/backend/codex.ts",
+     "line": 866,
+     "symbol": "codexUpdatePromptScreenVisible"
     },
     {
      "text": "1. Update now",
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/codex.ts",
-     "line": 848,
+     "line": 877,
      "symbol": "codexUpdatePickerVisible"
     },
     {
@@ -2310,7 +2334,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/codex.ts",
-     "line": 852,
+     "line": 881,
      "symbol": "codexUpdatePickerVisible.second"
     },
     {
@@ -2318,23 +2342,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/codex.ts",
-     "line": 855,
-     "symbol": "codexUpdatePickerVisible"
-    },
-    {
-     "text": "Update available",
-     "kind": "regex",
-     "surface": "dialog",
-     "file": "src/backend/codex.ts",
-     "line": 858,
-     "symbol": "codexUpdatePickerVisible"
-    },
-    {
-     "text": "Release notes: https://github.com/openai/codex/releases/latest",
-     "kind": "regex",
-     "surface": "dialog",
-     "file": "src/backend/codex.ts",
-     "line": 859,
+     "line": 884,
      "symbol": "codexUpdatePickerVisible"
     },
     {
@@ -2342,7 +2350,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 920,
+     "line": 949,
      "symbol": "CODEX_LIVE_STATUS_ROW"
     },
     {
@@ -2350,7 +2358,7 @@
      "kind": "template",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 947,
+     "line": 976,
      "symbol": "CODEX_STATUS_LINE_VALUE_PATTERNS.model-with-reasoning"
     },
     {
@@ -2358,7 +2366,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 958,
+     "line": 987,
      "symbol": "CODEX_STATUS_LINE_VALUE_PATTERNS.branch-changes"
     },
     {
@@ -2366,7 +2374,7 @@
      "kind": "template",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 962,
+     "line": 991,
      "symbol": "CODEX_STATUS_LINE_VALUE_PATTERNS.context-window-size"
     },
     {
@@ -2374,7 +2382,7 @@
      "kind": "template",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 964,
+     "line": 993,
      "symbol": "CODEX_STATUS_LINE_VALUE_PATTERNS.weekly-limit"
     },
     {
@@ -2382,7 +2390,7 @@
      "kind": "template",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 965,
+     "line": 994,
      "symbol": "CODEX_STATUS_LINE_VALUE_PATTERNS.used-tokens"
     },
     {
@@ -2390,7 +2398,7 @@
      "kind": "template",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 966,
+     "line": 995,
      "symbol": "CODEX_STATUS_LINE_VALUE_PATTERNS.total-input-tokens"
     },
     {
@@ -2398,7 +2406,7 @@
      "kind": "template",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 967,
+     "line": 996,
      "symbol": "CODEX_STATUS_LINE_VALUE_PATTERNS.total-output-tokens"
     },
     {
@@ -2406,7 +2414,7 @@
      "kind": "template",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 970,
+     "line": 999,
      "symbol": "CODEX_STATUS_LINE_VALUE_PATTERNS.fast-mode"
     },
     {
@@ -2414,7 +2422,7 @@
      "kind": "template",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 971,
+     "line": 1000,
      "symbol": "CODEX_STATUS_LINE_VALUE_PATTERNS.raw-output"
     },
     {
@@ -2422,7 +2430,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/codex.ts",
-     "line": 998,
+     "line": 1027,
      "symbol": "codexBoxedResumeLoading.loading"
     },
     {
@@ -2430,7 +2438,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/codex.ts",
-     "line": 1004,
+     "line": 1033,
      "symbol": "codexBoxedResumeLoading.resume"
     },
     {
@@ -2438,7 +2446,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/codex.ts",
-     "line": 1036,
+     "line": 1065,
      "symbol": "codexUnboxedResumeLoading"
     },
     {
@@ -2446,7 +2454,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 1385,
+     "line": 1414,
      "symbol": "CodexPaneDetectors.isStableUnknownLayoutIdlePane"
     },
     {
@@ -2454,7 +2462,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1409,
+     "line": 1438,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2462,7 +2470,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1409,
+     "line": 1438,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2470,7 +2478,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1409,
+     "line": 1438,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2478,7 +2486,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1409,
+     "line": 1438,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2486,7 +2494,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1409,
+     "line": 1438,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2494,7 +2502,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1415,
+     "line": 1444,
      "symbol": "CodexPaneDetectors.getErrorPatterns.notice"
     },
     {
@@ -2502,7 +2510,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1422,
+     "line": 1451,
      "symbol": "CodexPaneDetectors.getErrorPatterns.type"
     },
     {
@@ -2510,7 +2518,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1423,
+     "line": 1452,
      "symbol": "CodexPaneDetectors.getErrorPatterns.action"
     },
     {
@@ -2518,7 +2526,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1434,
+     "line": 1463,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2526,7 +2534,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1434,
+     "line": 1463,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2534,7 +2542,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1434,
+     "line": 1463,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2542,7 +2550,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1434,
+     "line": 1463,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2550,7 +2558,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1434,
+     "line": 1463,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2558,7 +2566,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1445,
+     "line": 1474,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2566,7 +2574,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1449,
+     "line": 1478,
      "symbol": "CodexPaneDetectors.getErrorPatterns.type"
     },
     {
@@ -2574,7 +2582,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1461,
+     "line": 1490,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2582,7 +2590,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1461,
+     "line": 1490,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2590,7 +2598,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1461,
+     "line": 1490,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2598,7 +2606,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1461,
+     "line": 1490,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2606,7 +2614,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1461,
+     "line": 1490,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2614,7 +2622,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1464,
+     "line": 1493,
      "symbol": "CodexPaneDetectors.getErrorPatterns.type"
     },
     {
@@ -2622,7 +2630,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1471,
+     "line": 1500,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2630,7 +2638,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1506,
+     "line": 1535,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2638,7 +2646,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1522,
+     "line": 1551,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2646,7 +2654,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1522,
+     "line": 1551,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2654,7 +2662,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1522,
+     "line": 1551,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2662,7 +2670,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1523,
+     "line": 1552,
      "symbol": "CodexPaneDetectors.getErrorPatterns.type"
     },
     {
@@ -2670,7 +2678,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1546,
+     "line": 1575,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2678,7 +2686,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1575,
+     "line": 1604,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2686,7 +2694,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1575,
+     "line": 1604,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2694,7 +2702,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1579,
+     "line": 1608,
      "symbol": "CodexPaneDetectors.getErrorPatterns.notice"
     },
     {
@@ -2702,7 +2710,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1584,
+     "line": 1613,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2710,7 +2718,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1584,
+     "line": 1613,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2718,7 +2726,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1584,
+     "line": 1613,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2726,7 +2734,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1593,
+     "line": 1622,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2734,7 +2742,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1593,
+     "line": 1622,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2742,7 +2750,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1597,
+     "line": 1626,
      "symbol": "CodexPaneDetectors.getErrorPatterns.notice"
     },
     {
@@ -2750,7 +2758,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1613,
+     "line": 1642,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2758,7 +2766,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1613,
+     "line": 1642,
      "symbol": "CodexPaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -2766,7 +2774,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/codex.ts",
-     "line": 1734,
+     "line": 1763,
      "symbol": "CodexPaneDetectors.rateSwitchPickerDialog.pattern"
     },
     {
@@ -2774,7 +2782,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/codex.ts",
-     "line": 1748,
+     "line": 1778,
      "symbol": "CodexPaneDetectors.updatePickerDialog.pattern"
     },
     {
@@ -2782,7 +2790,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/codex.ts",
-     "line": 1815,
+     "line": 1845,
      "symbol": "CodexPaneDetectors.precautionHoldDialog.pattern"
     },
     {
@@ -2790,7 +2798,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/backend/codex.ts",
-     "line": 1818,
+     "line": 1848,
      "symbol": "CodexPaneDetectors.precautionHoldDialog.interactionKind"
     },
     {
@@ -2798,7 +2806,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/codex.ts",
-     "line": 1827,
+     "line": 1857,
      "symbol": "CodexPaneDetectors.policyRecourseHoldDialog.pattern"
     },
     {
@@ -2806,7 +2814,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/backend/codex.ts",
-     "line": 1830,
+     "line": 1860,
      "symbol": "CodexPaneDetectors.policyRecourseHoldDialog.interactionKind"
     },
     {
@@ -2814,7 +2822,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/codex.ts",
-     "line": 1846,
+     "line": 1876,
      "symbol": "CodexPaneDetectors.hooksReviewHoldDialog.pattern"
     },
     {
@@ -2822,7 +2830,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/codex.ts",
-     "line": 1855,
+     "line": 1885,
      "symbol": "CodexPaneDetectors.hooksReviewHoldDialog.isActive"
     },
     {
@@ -2830,7 +2838,7 @@
      "kind": "template",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2007,
+     "line": 2037,
      "symbol": "CodexBackend.resolveShortHome"
     },
     {
@@ -2838,7 +2846,7 @@
      "kind": "template",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2017,
+     "line": 2047,
      "symbol": "CodexBackend.resolveShortHome"
     },
     {
@@ -2846,7 +2854,7 @@
      "kind": "template",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2018,
+     "line": 2048,
      "symbol": "CodexBackend.resolveShortHome"
     },
     {
@@ -2854,7 +2862,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2089,
+     "line": 2119,
      "symbol": "CodexBackend.checkOnlyAgendConnectors.unread"
     },
     {
@@ -2862,7 +2870,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2099,
+     "line": 2129,
      "symbol": "CodexBackend.checkOnlyAgendConnectors.detail"
     },
     {
@@ -2870,7 +2878,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2282,
+     "line": 2319,
      "symbol": "CodexBackend.disableStartupUpdateCheck.existing"
     },
     {
@@ -2878,7 +2886,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2284,
+     "line": 2321,
      "symbol": "CodexBackend.disableStartupUpdateCheck.updated"
     },
     {
@@ -2886,7 +2894,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2291,
+     "line": 2328,
      "symbol": "CodexBackend.disableStartupUpdateCheck.LINE"
     },
     {
@@ -2894,7 +2902,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 2379,
+     "line": 2445,
      "symbol": "CodexBackend.enableContextStatusLine"
     },
     {
@@ -2902,7 +2910,7 @@
      "kind": "template",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 2389,
+     "line": 2455,
      "symbol": "CodexBackend.enableContextStatusLine"
     },
     {
@@ -2910,7 +2918,7 @@
      "kind": "template",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 2409,
+     "line": 2475,
      "symbol": "CodexBackend.enableContextStatusLine.reason"
     },
     {
@@ -2918,7 +2926,7 @@
      "kind": "string",
      "surface": "idle-busy",
      "file": "src/backend/codex.ts",
-     "line": 2409,
+     "line": 2475,
      "symbol": "CodexBackend.enableContextStatusLine.reason"
     },
     {
@@ -2926,7 +2934,7 @@
      "kind": "string",
      "surface": "resume",
      "file": "src/backend/codex.ts",
-     "line": 2462,
+     "line": 2528,
      "symbol": "CodexBackend.SHARED_SESSION_DIRS"
     },
     {
@@ -2934,7 +2942,7 @@
      "kind": "template",
      "surface": "other",
      "file": "src/backend/codex.ts",
-     "line": 2752,
+     "line": 2818,
      "symbol": "CodexBackend.plannedCommand"
     },
     {
@@ -2966,7 +2974,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/daemon.ts",
-     "line": 6454,
+     "line": 6473,
      "symbol": "Daemon.isCodexResumeScreen"
     },
     {
@@ -3122,7 +3130,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15846,
+     "line": 15921,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3130,7 +3138,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15847,
+     "line": 15922,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3138,7 +3146,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15847,
+     "line": 15922,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3146,7 +3154,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15847,
+     "line": 15922,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3154,7 +3162,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15847,
+     "line": 15922,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3162,7 +3170,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15847,
+     "line": 15922,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3170,7 +3178,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15847,
+     "line": 15922,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3178,7 +3186,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15848,
+     "line": 15923,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3186,7 +3194,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15950,
+     "line": 16025,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -3194,7 +3202,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16081,
+     "line": 16156,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -3202,7 +3210,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16081,
+     "line": 16156,
      "symbol": "Daemon.dismissDialogsUntilReady"
     }
    ]

@@ -1,0 +1,26 @@
+
+  >_ OpenAI Codex (v0.174.0)
+     ~/audit/work-p3
+
+  Tip: In the agent command center, use a to archive the selected thread.
+
+
+› hello
+
+
+• ok
+
+  Worked for <1s • 21:35
+
+
+  >_ Session status                                                                                                                         v0.174.0
+
+   Overview   Configuration   Session
+
+  Model:               mock-model (reasoning none, summaries auto)
+  Model provider:      mock
+  Directory:           ~/audit/work-p3
+  Permissions:         Workspace (Approve for me)
+  Agents.md:           <none>
+
+  ←/→ tabs · ↑/↓/j/k select · c copy all · esc close

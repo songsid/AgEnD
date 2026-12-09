@@ -20,6 +20,7 @@ import {
 import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { execFile } from "../child-process.js";
+import { CODEX_HUMAN_REVIEWER } from "../windows-cli-providers.js";
 import { CONNECTORS_ONLY_LIST_TIMEOUT_MS, codexListedServers, codexServerKey, connectorsOnlyStatus, type ConnectorsOnlyStatus } from "../agend-connectors-only.js";
 import { promisify } from "node:util";
 import { basename, dirname, join, resolve } from "node:path";
@@ -840,11 +841,37 @@ function codexResumeCwdPickerVisible(pane: string): boolean {
     && !block.some(row => /^[›>]\s+Ask Codex to do anything\b/.test(row) || isCodexContextFooter(row));
 }
 
+/**
+ * M-4286: the installer picker as Codex has drawn it since at least 0.174 (`update_prompt.rs`, the same in 0.175; the
+ * real screen captured offline from a cached `version.json`): `Update available · <from> → <to>`, the release-notes
+ * row, the three options with one cursor, and a footer that names Escape as skip. Every row is checked; a different
+ * Enter-only menu never matches.
+ */
+function codexUpdatePromptScreenVisible(rows: string[], last: number): boolean {
+  if (!/^\s*enter continue · esc skip\s*$/.test(rows[last])) return false;
+  let third = last - 1;
+  while (third >= 0 && rows[third].trim() === "") third--;
+  const option = (row: string | undefined, n: number, label: string) => new RegExp(`^\\s*(?:[›❯>]\\s+)?${n}\\.\\s+${label}`).exec(row ?? "");
+  if (third < 2 || !option(rows[third], 3, "Skip until next version\\s*$") || !option(rows[third - 1], 2, "Skip\\s*$")) return false;
+  // Option 1 names the installer command and may wrap at a narrow width: a bounded continuation, never another option.
+  let first = third - 2;
+  while (first > third - 6 && first >= 0 && !option(rows[first], 1, "Update now\\b")) {
+    if (!/^\s+\S/.test(rows[first]) || /^\s*[›❯>]?\s*\d+\./.test(rows[first])) return false;
+    first--;
+  }
+  if (first < 0 || !option(rows[first], 1, "Update now\\b")) return false;
+  if ([rows[first], rows[third - 1], rows[third]].filter(row => /^\s*[›❯>]\s/.test(row)).length !== 1) return false;
+  const intro = rows.slice(Math.max(0, first - 6), first);
+  return intro.some(row => /^\s*Update available · \S+ → \S+\s*$/.test(row))
+    && intro.some(row => /^\s*Release notes: https:\/\/github\.com\/openai\/codex\/releases\/latest\s*$/.test(row));
+}
+
 /** Only the complete, current Codex installer picker may receive Escape. */
 function codexUpdatePickerVisible(pane: string): boolean {
   const rows = codexPaneRows(pane);
   let last = rows.length - 1;
   while (last >= 0 && rows[last].trim() === "") last--;
+  if (last >= 0 && codexUpdatePromptScreenVisible(rows, last)) return true;
   if (last < 0 || !/^\s*Press enter to continue\s*$/.test(rows[last])) return false;
   for (let first = last - 3; first >= Math.max(0, last - 9); first--) {
     if (!/^\s*[›❯>]\s+1\.\s+Update now\b/.test(rows[first])) continue;
@@ -1747,7 +1774,8 @@ export class CodexPaneDetectors {
       // Defense in depth for config written by older AgEnD versions or a Codex
       // regression. Match the release URL as well as the banner so ordinary
       // agent prose cannot trigger a keypress.
-      pattern: /Update available![\s\S]{0,200}Release notes: https:\/\/github\.com\/openai\/codex\/releases/m,
+      // `Update available!` up to 0.153-era layouts, `Update available · <from> → <to>` since (M-4286).
+      pattern: /Update available(?:!| · )[\s\S]{0,200}Release notes: https:\/\/github\.com\/openai\/codex\/releases/m,
       keys: ["Escape"],
       description: "Codex startup update-available picker",
       // A delivery must never land on this screen. Its selected option is
@@ -2109,9 +2137,14 @@ export class CodexBackend extends CodexPaneDetectors implements CliBackend {
     this.credentialProfile = this.readProfile(config);
     // #2886: `--full-auto` is gone from codex (no supported version, 0.155 on, accepts it: the instance never started);
     // spelled out, it was a workspace-write sandbox that asks for approval on request.
+    // M-4286: an AgEnD instance that asks for approval asks the person. Codex keeps a thread's approvals reviewer and a
+    // resume brings it back (a thread once set to "Approve for me" resumed with automatic review on 0.174 and 0.175
+    // alike), and 0.175 documents `auto_review` as the default for eligible OpenAI sessions. Pin the human reviewer on
+    // every launch, fresh and resume; /new takes the same launch value. A managed requirement that forbids `user` still
+    // wins (codex keeps its own choice, measured: no launch failure). Bypass never consults a reviewer.
     const approvalFlag = config.skipPermissions !== false
       ? "--dangerously-bypass-approvals-and-sandbox"
-      : "--sandbox workspace-write --ask-for-approval on-request";
+      : `--sandbox workspace-write --ask-for-approval on-request -c ${shellQuote(CODEX_HUMAN_REVIEWER)}`;
 
     // #984: never trust `codex resume --last` to pick this instance's session.
     // Codex 0.157 scopes it to the git REPOSITORY, so in a worktree it resumes
