@@ -10,10 +10,11 @@ import { SettingsBaselines } from "../src/settings-baseline.js";
 import { handleSettingsRequest, type SettingsApiContext } from "../src/settings-api.js";
 import { prepareSettingsEffect } from "../src/settings-effect.js";
 import { noteSettingsWrite } from "../src/settings-transaction.js";
+import { bindGatewayRequest } from "../src/web-request-context.js";
 
 const roots: string[] = [], stores: SettingsConfirmationStore[] = [];
 afterEach(() => { for (const store of stores.splice(0)) store.close(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
-function harness(options: { localAdmin?: boolean; source?: "web_session" | "public_link" } = {}) {
+function harness(options: { localAdmin?: boolean; source?: "web_session" | "public_link"; namedLink?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "agend-test-confirm-")); roots.push(root);
   const path = join(root, "fleet.yaml");
   const config: any = { defaults: {}, instances: {}, channels: [{ id: "dc", type: "discord", mode: "topic", bot_token_env: "DISCORD_TOKEN", group_id: "100",
@@ -34,6 +35,9 @@ function harness(options: { localAdmin?: boolean; source?: "web_session" | "publ
     return new Promise<{ status: number; body: any }>((resolve, reject) => {
       const req = new EventEmitter() as any;
       req.method = method; req.url = target; req.headers = { "idempotency-key": key, ...(cookie ? { cookie: "opaque" } : {}) };
+      if (options.namedLink !== undefined) {
+        bindGatewayRequest(req, { surface: "gateway", exposureId: "e".repeat(32), expectedOrigin: "https://link.example", isCurrent: () => true, named: options.namedLink });
+      }
       req.destroy = () => undefined;
       let status = 0;
       const res = { headersSent: false, destroyed: false, writeHead(code: number) { status = code; this.headersSent = true; }, setHeader: vi.fn(),
@@ -188,6 +192,17 @@ it("refuses a linked session even with claimed admin privileges and a caller-sel
   const path = "/api/settings/local-pane-root";
   expect((await linked.request("POST", path, {})).status).toBe(403);
   expect((await local.request("POST", path, { path: "C:\\arbitrary" })).status).toBe(400);
+});
+
+it.each([false, true])("withholds the private-folder button status on a linked dashboard (named=%s)", async namedLink => {
+  const local = harness({ localAdmin: true });
+  const linked = harness({ localAdmin: true, source: "public_link", namedLink });
+  local.ctx.localPaneRootStatus = () => null;
+  linked.ctx.localPaneRootStatus = vi.fn(() => null);
+  const path = "/api/settings/local-pane-root";
+  expect(await local.request("GET", path)).toEqual({ status: 200, body: { state: null } });
+  expect(await linked.request("GET", path)).toEqual({ status: 403, body: { error: "not_over_public_link" } });
+  expect(linked.ctx.localPaneRootStatus).not.toHaveBeenCalled();
 });
 
 it("leaves the local private-folder action available after a confirmed switch is held", async () => {
