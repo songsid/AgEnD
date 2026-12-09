@@ -93,3 +93,37 @@ it("FleetManager: the host-health answer carries the remembered version only whe
   fm.wslVersionWatch = new WslVersionWatch({ run: async () => REAL_ZH_TW, setTimer: () => ({}) }); fm.wslVersionWatch.start(); await flush();
   expect(fm.hostHealthSnapshot().wslUpdate).toBeUndefined();
 });
+
+it("review: the number comes whole from the line that names WSL itself (never WSLg's, kernel's or Windows')", () => {
+  expect(parseWslVersion("Version de WSL : 2.0.14.0\r\nVersion du noyau : 5.15.133.1-1\r\n")).toBe("2.0.14.0");
+  expect(parseWslVersion("Versión de WSL: 2.6.1.0\r\n")).toBe("2.6.1.0");
+  expect(parseWslVersion("Kernel version: 6.6.87.2-1\r\nWSL version: 3.0.1.0\r\n")).toBe("3.0.1.0");
+  for (const text of [
+    "WSLg version: 1.0.79\r\nMSRDC version: 1.2.7391\r\nWindows version: 10.0.26100.4652\r\n",   // components only
+    "WSL version: 2.6.123456.0\r\n",   // an overlong part is not cut down to a match
+    "WSL version: 2.6.1.0.5\r\n",      // five parts
+    "WSL version: v2.6\r\nKernel version: 6.6.87.2-1\r\n",   // the WSL line has none: another line's number is never borrowed
+  ]) expect(parseWslVersion(text), text).toBeNull();
+});
+
+it("review: output without a WSL version (exit 0) keeps the last version read", async () => {
+  let out = utf16("WSL version: 2.6.1.0\r\n"); let tick!: () => void; const warn = vi.fn();
+  const watch = new WslVersionWatch({ run: async () => out, setTimer: fn => { tick = fn; return {}; }, warn });
+  watch.start(); await flush(); expect(watch.update()).toEqual({ version: "2.6.1.0" });
+  out = utf16("WSLg version: 1.0.79\r\n"); tick(); await flush();
+  expect(watch.update()).toEqual({ version: "2.6.1.0" }); expect(warn).toHaveBeenCalledOnce();
+});
+
+it("review: stop retires a read in flight; a start while it is pending reads again at once", async () => {
+  const pending: Array<(b: Buffer) => void> = [];
+  const run = vi.fn(() => new Promise<Buffer>(r => { pending.push(r); }));
+  const watch = new WslVersionWatch({ run, setTimer: () => ({}), clearTimer: () => {} });
+  watch.start(); expect(run).toHaveBeenCalledTimes(1);
+  watch.stop();
+  pending[0]!(utf16("WSL version: 2.6.1.0\r\n")); await flush();
+  expect(watch.update()).toBeNull();   // answered after stop: published nowhere
+  watch.start(); watch.stop(); watch.start();
+  expect(run).toHaveBeenCalledTimes(3);   // each new run reads at once, whatever is still in flight
+  pending[1]!(utf16("WSL version: 2.5.0.0\r\n")); await flush(); expect(watch.update()).toBeNull();   // an earlier run's answer
+  pending[2]!(utf16("WSL version: 2.6.3.0\r\n")); await flush(); expect(watch.update()).toEqual({ version: "2.6.3.0" });
+});

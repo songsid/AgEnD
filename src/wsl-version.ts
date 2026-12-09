@@ -18,11 +18,15 @@ export function decodeWslOutput(bytes: Buffer): string {
 }
 
 /**
- * The WSL version from `wsl.exe --version`: its first line names it (in the Windows display language: "WSL version: 2.6.1.0",
- * "WSL 版本: 2.6.1.0"), before the kernel's and the others, so the first dotted number of three or four parts is the one.
+ * The WSL version from `wsl.exe --version`. Each line is a label in the Windows display language and a number, and the label
+ * may come either side of the name ("WSL version: 2.6.1.0", "WSL 版本： 2.6.1.0", "Version de WSL : 2.0.14.0"), so the line is
+ * the first that names WSL as a word of its own (never "WSLg"), and its number counts only whole: three or four parts of up
+ * to five digits, with no other digit or dot touching it. Anything else is no answer.
  */
 export function parseWslVersion(text: string): string | null {
-  return /(?<![\d.])(\d{1,5}\.\d{1,5}\.\d{1,5}(?:\.\d{1,5})?)/.exec(text)?.[1] ?? null;
+  const line = text.split(/\r?\n/).find(l => /(?<![A-Za-z0-9])WSL(?![A-Za-z0-9])/.test(l));
+  const found = line ? /(?<![\d.])\d+(?:\.\d+){2,3}(?![\d.])/.exec(line)?.[0] : undefined;
+  return found && found.split(".").every(part => part.length <= 5) ? found : null;
 }
 
 /** True when `version` is before 3.0.1 (a fourth part does not matter: 3.0.1.0 is 3.0.1). */
@@ -45,33 +49,40 @@ const SYSTEM_WSL = "/mnt/c/Windows/System32/wsl.exe";
 const defaultRun = async (): Promise<Buffer> =>
   (await promisify(execFile)(existsSync(SYSTEM_WSL) ? SYSTEM_WSL : "wsl.exe", ["--version"], { encoding: "buffer", timeout: 10_000, windowsHide: true, maxBuffer: 64 * 1024 })).stdout as Buffer;
 
-/** Reads at start, then every 24 h; `update()` is what the page shows (the last answer read, or nothing). */
+/** Reads at start, then every 24 h; `update()` is what the page shows (the last WSL version read, or nothing). */
 export class WslVersionWatch {
   private version: string | null = null;
   private timer: unknown = null;
-  private reading = false;
+  /** Bumped by start and stop: a read answers only for the run that started it. */
+  private generation = 0;
+  /** The run whose read is in flight (one at a time per run; a new run reads at once). */
+  private reading: number | null = null;
   private started = false;
   constructor(private readonly deps: WslVersionDeps = { run: defaultRun }) {}
   start(): void {
     if (this.started) return;
     this.started = true;
-    void this.read();
+    const run = ++this.generation;
+    void this.read(run);
     const set = this.deps.setTimer ?? ((fn, ms) => setInterval(fn, ms));
-    const timer = set(() => { void this.read(); }, DAY_MS);
+    const timer = set(() => { void this.read(run); }, DAY_MS);
     if (typeof timer === "object" && timer?.unref) timer.unref();
     this.timer = timer;
   }
   stop(): void {
     if (this.timer !== null) (this.deps.clearTimer ?? (t => clearInterval(t as ReturnType<typeof setInterval>)))(this.timer);
-    this.timer = null; this.started = false;
+    this.timer = null; this.started = false; this.generation++;   // a read still in flight answers for nobody
   }
-  private async read(): Promise<void> {
-    if (this.reading) return;
-    this.reading = true;
-    try { this.version = parseWslVersion(decodeWslOutput(await this.deps.run())); }
-    // An older WSL without --version, or interop off: nothing new is known, so the last answer stands (none at first: no notice).
-    catch { this.deps.warn?.("WSL version could not be read"); }
-    finally { this.reading = false; }
+  private async read(run: number): Promise<void> {
+    if (this.reading === run) return;
+    this.reading = run;
+    try {
+      const version = parseWslVersion(decodeWslOutput(await this.deps.run()));
+      // Only a WSL version replaces the last one: an older WSL without --version, interop off, or output without that line tells nothing new.
+      if (run === this.generation && version) this.version = version;
+      else if (!version) this.deps.warn?.("WSL version could not be read");
+    } catch { this.deps.warn?.("WSL version could not be read"); }
+    finally { if (this.reading === run) this.reading = null; }
   }
   /** The notice's facts: the version, only when it is before 3.0.1. */
   update(): { version: string } | null {
