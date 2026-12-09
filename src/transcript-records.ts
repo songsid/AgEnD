@@ -12,7 +12,8 @@ export type TranscriptRecordEvent =
   | ["codex_model_status", "unavailable" | "available", string | undefined]
   | ["claude_session_refused", string, number]
   | ["workspace_follow", FollowObservation]
-  | ["model_observation", ClaudeModelRecord, undefined, boolean];
+  | ["model_observation", ClaudeModelRecord, undefined, boolean]
+  | ["background_task", "started" | "ended", string];
 export interface CodexRecordState { appliedModel?: string; openTurnId: string; openTurn: string | null; turnKnown: boolean }
 const CODE_MODE_HOST_SPAWN_FAILED = /^failed to spawn code-mode host (\/[^\n]*)\/bin\/codex-code-mode-host: No such file or directory \(os error 2\)$/;
 
@@ -107,8 +108,35 @@ export function isClaudeInterruptRecord(entry: any): boolean {
     && /^\[Request interrupted by user(?: for tool use)?\]$/.test(message.content[0].text);
 }
 
+/** M-4279: Claude's reply to an Agent call that runs on in the background (its main turn may end before it does). */
+const ASYNC_AGENT_LAUNCHED = /^Async agent launched successfully\b/;
+/** A child that stopped only to wait on background work of its own: it has not finished (Claude Code 2.1.326, M-3270). */
+const TASK_WAITING = /\bis waiting on its own background work\b/i;
+const TASK_TOOL_USE = /<tool-use-id>([\w-]{1,160})<\/tool-use-id>/;
+/** The text of a tool result (a string, or its text blocks). */
+function toolResultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  return Array.isArray(content) ? content.map((b: any) => (b?.type === "text" && typeof b.text === "string" ? b.text : "")).join("") : "";
+}
+/**
+ * M-4279: a background task's end, as the parent's transcript tells it — the task notification naming the call that
+ * launched it: a system prompt (the parent was idle) or the queued command a busy turn took in. Null for anything else.
+ */
+export function claudeTaskNotificationCall(entry: any): string | null {
+  if (!entry || entry.isSidechain === true) return null;
+  const a = entry.attachment;
+  const text = entry.type === "user" && entry.origin?.kind === "task-notification" && entry.origin?.producer === "session-task"
+    && typeof entry.message?.content === "string" ? entry.message.content
+    : entry.type === "attachment" && a?.type === "queued_command" && a.commandMode === "task-notification"
+      && a.origin?.kind === "task-notification" && a.origin?.producer === "session-task" && typeof a.prompt === "string" ? a.prompt : null;
+  if (text === null || !text.startsWith("<task-notification>") || TASK_WAITING.test(text)) return null;
+  return TASK_TOOL_USE.exec(text)?.[1] ?? null;
+}
+
 export function claudeTranscriptRecord(entry: any, emit: (...event: TranscriptRecordEvent) => void): void {
     for (const observation of claudeFollowRecords(entry)) emit("workspace_follow", observation);
+    const ended = claudeTaskNotificationCall(entry);
+    if (ended) emit("background_task", "ended", ended);
     // #2834: Claude's own status notes (e.g. its usage-limit auto-continue) — a system record, not model output.
     if (entry.type === "system" && entry.subtype === "informational" && typeof entry.content === "string") {
       const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
@@ -157,6 +185,9 @@ export function claudeTranscriptRecord(entry: any, emit: (...event: TranscriptRe
         emit("tool_use", block.name ?? "unknown", block.input ?? {});
       } else if (block.type === "tool_result") {
         emit("tool_result", block.tool_use_id ?? "unknown", block.content);
+        if (entry.isSidechain !== true && typeof block.tool_use_id === "string" && ASYNC_AGENT_LAUNCHED.test(toolResultText(block.content).trimStart())) {
+          emit("background_task", "started", block.tool_use_id);
+        }
       } else if (block.type === "text" && msg.role === "assistant" && block.text?.trim()) {
         emit("assistant_text", block.text);
       }

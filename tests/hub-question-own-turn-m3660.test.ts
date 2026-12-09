@@ -383,6 +383,108 @@ describe("a Hub question is a turn of its own (M-3660)", () => {
 });
 
 
+describe("M-4279 a Hub answer turn that launched async subagents", () => {
+  const launch = (d: any, call: string) => d.noteHubBackground("started", call);
+  const finish = (d: any, call: string) => d.noteHubBackground("ended", call);
+  const ask = async (r: ReturnType<typeof rig>) => {
+    r.setQuiet(true);
+    const cid = `hub-${randomUUID()}`;
+    r.d.pushChannelMessage("A Hub question", r.hub(cid));
+    await vi.advanceTimersByTimeAsync(3_000);
+    return cid;
+  };
+  const msgs = (spy: any) => spy.mock.calls.map((c: any[]) => c[0]).filter((m: any) => /^hub_question_(turn_ended|background_ended)$/.test(m.type));
+
+  it("its turn's end keeps the question open; the next input does not close it; the first turn that works after the subagent finished does", async () => {
+    const r = rig(), { d, work, human } = r;
+    const cid = await ask(r);
+    d.noteTurnEdge("working"); d.hubRoomTranscriptActivity++;
+    launch(d, "toolu_a");
+    d.noteTurnEdge("idle");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(msgs(d.broadcastFleetMessage)).toEqual([{ type: "hub_question_turn_ended", correlationId: cid, background: true }]);
+    d.pushChannelMessage("an owner's message", human("m-2"));       // the 12/9 case: the next delivery into the idle pane
+    await vi.advanceTimersByTimeAsync(3_000);
+    work(); await vi.advanceTimersByTimeAsync(10_000);              // a turn that ends while the subagent still runs
+    expect(msgs(d.broadcastFleetMessage)).toHaveLength(1);
+    finish(d, "toolu_a");                                            // its notification arrives
+    await vi.advanceTimersByTimeAsync(1_000);
+    work(); await vi.advanceTimersByTimeAsync(10_000);               // the follow-up turn ends with no answer
+    expect(msgs(d.broadcastFleetMessage).slice(1)).toEqual([{ type: "hub_question_background_ended", correlationId: cid }]);
+  });
+
+  it("a turn without background work ends the question as before; a subagent that finished inside the turn changes nothing", async () => {
+    const r = rig(), { d } = r;
+    const cid = await ask(r);
+    d.noteTurnEdge("working"); d.hubRoomTranscriptActivity++;
+    launch(d, "toolu_b"); finish(d, "toolu_b");
+    d.noteTurnEdge("idle");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(msgs(d.broadcastFleetMessage)).toEqual([{ type: "hub_question_turn_ended", correlationId: cid }]);
+    expect(d.hubBackground).toBeNull();
+  });
+
+  it("a subagent whose notification lands inside the idle settle wait still keeps the question open for the turn it starts", async () => {
+    const r = rig(), { d, work } = r;
+    const cid = await ask(r);
+    d.noteTurnEdge("working"); d.hubRoomTranscriptActivity++; launch(d, "toolu_f");
+    d.noteTurnEdge("idle");
+    await vi.advanceTimersByTimeAsync(200);
+    finish(d, "toolu_f");                                           // before the settle timer fires
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(msgs(d.broadcastFleetMessage)).toEqual([{ type: "hub_question_turn_ended", correlationId: cid, background: true }]);
+    work(); await vi.advanceTimersByTimeAsync(10_000);
+    expect(msgs(d.broadcastFleetMessage).slice(1)).toEqual([{ type: "hub_question_background_ended", correlationId: cid }]);
+  });
+
+  it("a later turn whose settle wait the notification lands in settles nothing (that notification starts the turn that may answer)", async () => {
+    const r = rig(), { d, work } = r;
+    const cid = await ask(r);
+    d.noteTurnEdge("working"); d.hubRoomTranscriptActivity++; launch(d, "toolu_g"); d.noteTurnEdge("idle");
+    await vi.advanceTimersByTimeAsync(10_000);
+    d.noteTurnEdge("working"); d.hubRoomTranscriptActivity++; d.noteTurnEdge("idle");   // some other turn goes idle
+    await vi.advanceTimersByTimeAsync(200);
+    finish(d, "toolu_g");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(msgs(d.broadcastFleetMessage)).toHaveLength(1);
+    work(); await vi.advanceTimersByTimeAsync(10_000);
+    expect(msgs(d.broadcastFleetMessage).slice(1)).toEqual([{ type: "hub_question_background_ended", correlationId: cid }]);
+  });
+
+  it("the next Hub question written supersedes the wait", async () => {
+    const r = rig(), { d } = r;
+    const cid = await ask(r);
+    d.noteTurnEdge("working"); d.hubRoomTranscriptActivity++; launch(d, "toolu_h"); d.noteTurnEdge("idle");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await ask(r);
+    expect(msgs(d.broadcastFleetMessage).slice(1)).toEqual([{ type: "hub_question_background_ended", correlationId: cid }]);
+  });
+
+  it("a launch outside any Hub question is ignored; the wait ends at the cap, at a new CLI, or at the next Hub question", async () => {
+    const r = rig(), { d } = r;
+    launch(d, "toolu_x");
+    expect(d.hubBackground).toBeNull();
+    const cid = await ask(r);
+    d.noteTurnEdge("working"); d.hubRoomTranscriptActivity++; launch(d, "toolu_c"); d.noteTurnEdge("idle");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    expect(msgs(d.broadcastFleetMessage).slice(1)).toEqual([{ type: "hub_question_background_ended", correlationId: cid }]);
+    const cid2 = await ask(r);
+    d.noteTurnEdge("working"); d.hubRoomTranscriptActivity++; launch(d, "toolu_d"); d.noteTurnEdge("idle");
+    await vi.advanceTimersByTimeAsync(10_000);
+    d.settleHubAnswerTurnAtLaunch(false);
+    expect(msgs(d.broadcastFleetMessage).slice(-1)).toEqual([{ type: "hub_question_background_ended", correlationId: cid2 }]);
+  });
+
+  it("the fleet's reconnect state names the question still waiting", async () => {
+    const r = rig(), { d } = r;
+    const cid = await ask(r);
+    d.noteTurnEdge("working"); d.hubRoomTranscriptActivity++; launch(d, "toolu_e"); d.noteTurnEdge("idle");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(d.hubAnswerTurnStateMessage()).toMatchObject({ type: "hub_question_turn_state", correlationId: null, background: cid });
+  });
+});
+
 it("M3935 an API error with no text ends the first Hub turn at idle and releases a second Hub input",async()=>{
  const {d,events,hub,setQuiet}=rig();setQuiet(true);
  const first=`hub-${randomUUID()}`,second=`hub-${randomUUID()}`;
