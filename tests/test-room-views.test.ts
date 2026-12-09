@@ -129,7 +129,12 @@ describe("the stylesheet and the strings", () => {
     expect(css).toMatch(/\.tr-view-focus \.tr-stage\.is-busy \{[^}]*height: calc\(var\(--tr-fit/);
   });
   it("full sizes the running stage to the screen and keeps a scene's own dialogue panel only when the scene does not draw it", () => {
-    expect(css).toMatch(/\.tr-view-full \.tr-stage\.is-busy \{[^}]*height: calc\(100dvh/);
+    expect(css).toMatch(/\.tr-view-full \.tr-stage\.is-busy \{[^}]*height: 100dvh;/);
+    // A screen narrower than 16:10 has height to spare: the page's dialogue goes under the stage, which keeps the width.
+    const narrow = css.slice(css.indexOf("@media (max-aspect-ratio: 8/5)"));
+    expect(narrow).toMatch(/^@media \(max-aspect-ratio: 8\/5\) \{\s*\.tr-view-full \.tr-main \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+    // Focus and full: a slim bar, no card padding around the scene.
+    expect(css).toContain(".tr-view-focus .tr-stage.is-busy, .tr-view-full .tr-stage.is-busy { gap: 4px; padding: 4px; margin-bottom: 0; }");
     expect(css).toContain(".tr-talk-docked .tr-dialogue");
     expect(css).toContain(".tr-view-full .tr-reset");
   });

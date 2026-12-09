@@ -136,14 +136,28 @@
 .tr-view-full .tr-stage.is-busy .scene-frame { flex: 1 1 0; height: auto; max-height: none; min-height: 0; }
 /* Full: the page is the full-screen element; the stage takes the screen and the stage's bar stays one thin row.
    A scene that does not draw its dialogue keeps the page's dialogue beside it (under it on a narrow screen). */
-.tr-page.tr-view-full { display: block; box-sizing: border-box; padding: var(--s-1); background: var(--bg); color: var(--text); overflow: auto; }
+.tr-page.tr-view-full { display: block; box-sizing: border-box; padding: 0; background: var(--bg); color: var(--text); overflow: auto; }
+/* Focus and full: the stage's bar is one slim row and the stage loses its card padding, so the scene gets the height
+   (on a phone held sideways a scene's own dialogs need every pixel). */
+.tr-view-focus .tr-stage.is-busy, .tr-view-full .tr-stage.is-busy { gap: 4px; padding: 4px; margin-bottom: 0; }
+.tr-view-full .tr-stage.is-busy { border: 0; border-radius: 0; }
+.tr-view-focus .tr-stage.is-busy .tr-stage-head, .tr-view-full .tr-stage.is-busy .tr-stage-head { flex-wrap: nowrap; gap: 6px; min-width: 0; }
+.tr-view-focus .tr-stage.is-busy .tr-stage-head > strong, .tr-view-full .tr-stage.is-busy .tr-stage-head > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-view-focus .tr-stage.is-busy .tr-actions, .tr-view-full .tr-stage.is-busy .tr-actions { flex-wrap: nowrap; }
 .tr-view-full > .tr-hint,
 .tr-view-full .tr-scenes,
 .tr-view-full .tr-sets { display: none; }
-.tr-view-full .tr-main { grid-template-columns: minmax(0, 1fr) min(24rem, 32vw); align-items: stretch; }
+.tr-view-full .tr-main { grid-template-columns: minmax(0, 1fr) min(24rem, 32vw); align-items: stretch; gap: 0; }
 .tr-view-full.tr-talk-docked .tr-main { grid-template-columns: minmax(0, 1fr); }
-.tr-view-full .tr-stage.is-busy { display: flex; flex-direction: column; box-sizing: border-box; height: calc(100dvh - 2 * var(--s-1)); }
-.tr-view-full .tr-dialogue { max-height: calc(100dvh - 2 * var(--s-1)); overflow: auto; box-sizing: border-box; }
+.tr-view-full .tr-stage.is-busy { display: flex; flex-direction: column; box-sizing: border-box; height: 100dvh; }
+.tr-view-full .tr-dialogue { max-height: 100dvh; overflow: auto; box-sizing: border-box; }
+/* A screen not much wider than a landscape scene (narrower than 16:10) has height to spare, not width: there the page's
+   dialogue goes under the stage, which keeps the full width. */
+@media (max-aspect-ratio: 8/5) {
+  .tr-view-full .tr-main { grid-template-columns: minmax(0, 1fr); }
+  .tr-view-full:not(.tr-talk-docked) .tr-stage.is-busy { height: 66dvh; }
+  .tr-view-full .tr-dialogue { max-height: calc(34dvh - var(--s-5)); }
+}
 .tr-view-full .tr-dialogue .tr-log { max-height: none; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
   .tr-view-full .tr-main { grid-template-columns: minmax(0, 1fr); }
