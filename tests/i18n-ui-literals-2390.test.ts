@@ -41,6 +41,7 @@ const ALLOWED = new Map<string, string>([
   ["panel-windows-cli.js\tplaceholder\tJ:\\Project\\Game", "an example Windows path"],
   ["panel-windows-cli.js\ttitle\tWindows CLI", "the runtime product name and CLI acronym"],
   ["settings-shortcuts.js\ttext\tEscape", "the keyboard key's printed name"],
+  ["settings-host-monitoring.js\ttext\twsl --update", "a Windows command, typed as written (M-4276's WSL update notice)"],
 ]);
 
 const parse = (code: string, at = "inline.js") => ts.createSourceFile(at, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
