@@ -189,9 +189,10 @@ function isPublicPrivilegedRoute(method: string, path: string): boolean {
 export function isPublicConnectorsRoute(method: string, path: string): boolean {
   if (method === "GET" && (path === "/api/settings/connectors" || path === "/api/settings/connectors/import")) return true;
   if (method === "POST" && /^\/api\/settings\/connectors\/(?:stage|import\/preview|import\/reveal)$/.test(path)) return true;
-  const server = /^\/api\/settings\/connectors\/servers\/[^/]+(\/agents|\/review|\/test)?$/.exec(path);
+  // The suffix is captured without its slash: the link-firewall pin (#5010) reads any quoted slash-word as a top-level segment.
+  const server = /^\/api\/settings\/connectors\/servers\/[^/]+(?:\/(agents|review|test))?$/.exec(path);
   if (!server) return false;
-  return server[1] === "/agents" ? method === "PUT" : server[1] === "/review" || server[1] === "/test" ? method === "POST" : method === "PUT" || method === "DELETE";
+  return server[1] === "agents" ? method === "PUT" : server[1] === "review" || server[1] === "test" ? method === "POST" : method === "PUT" || method === "DELETE";
 }
 function isPublicSettingsRoute(method: string, path: string): boolean {
   if (isPublicConnectorsRoute(method, path)) return true;

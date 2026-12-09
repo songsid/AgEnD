@@ -345,3 +345,42 @@ describe("M-4291 (the leader): the security Notice shows the command itself", ()
     }
   });
 });
+
+describe("M-4291 (Fable on #5020): the keys a stdio command reads, and the check after the work", () => {
+  const S = "/api/settings/connectors/servers";
+  it("a key typed for an unchanged stdio server is a stdio-command change (the Notice is the owner's signal)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "m4291-key-")); dirs.push(dir);
+    const server = { type: "stdio", command: "npx", args: ["wiki-mcp@1.2.3"], secret_env: ["WIKI_TOKEN"] };
+    const fleetConfig = { defaults: {}, instances: {}, mcp_servers: { wiki: { ...server } } } as any;
+    const connectors = new ConnectorSettings({ dataDir: dir, config: () => fleetConfig, raw: () => ({}) as any, secrets: new ConnectorSecrets(dir) });
+    const typed = connectors.stage("owner", "syn-not-a-real-value-0123");
+    expect(connectors.plan("PUT", `${S}/wiki`, { server }, "owner").stdioCommand).toBeUndefined();   // the same server, no key: not one
+    expect(connectors.plan("PUT", `${S}/wiki`, { server, secrets: { WIKI_TOKEN: typed.staged_id } }, "owner").stdioCommand).toBe(true);
+  });
+  it("a stdio server brought in with a key is one (an import is always a new server)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "m4291-imp-")); dirs.push(dir);
+    const imported = { key: "claude:user:wiki", source: "claude", scope: "user", name: "wiki", kind: "stdio", command: "npx",
+      args: ["wiki-mcp@1.2.3"], env: { WIKI_API_KEY: "syn-not-a-real-value-0123", DEBUG: "0" } };
+    const fleetConfig = { defaults: {}, instances: {}, mcp_servers: {} } as any;
+    const connectors = new ConnectorSettings({ dataDir: dir, config: () => fleetConfig, raw: () => ({}) as any, secrets: new ConnectorSecrets(dir), imports: () => [imported] } as never);
+    const preview = connectors.preview("owner", imported.key) as any;
+    const plain = preview.positions.filter((p: any) => typeof p.value === "string").map((p: any) => p.key);
+    const plan = connectors.plan("PUT", `${S}/wiki`, { import_id: preview.import_id, plain }, "owner");
+    const { settingsSummary } = await import("../src/settings-summary.js");
+    const { settingsDisplay } = await import("../src/settings-change.js");
+    expect(settingsSummary(plan.summary).summary.join("\n")).toContain(settingsDisplay("WIKI_API_KEY"));   // brought in as a key
+    expect(plan.stdioCommand).toBe(true);
+    // and an import onto a saved server is refused before any plan: the reason `!exists` covers every import
+    fleetConfig.mcp_servers.wiki = { type: "stdio", command: "npx", args: ["wiki-mcp@1.2.3"] };
+    const again = connectors.preview("owner", imported.key) as any;
+    expect(() => connectors.plan("PUT", `${S}/wiki`, { import_id: again.import_id, plain }, "owner")).toThrow(expect.objectContaining({ status: 409, code: "server_exists" }));
+  });
+  it("a role that lapses while a Test runs: 403 connectors_local_only, the answer withheld", async () => {
+    const h = harness();
+    let lapsed = false; h.ctx.connectorsOverLink = () => !lapsed;
+    vi.spyOn(h.connectors, "test").mockImplementation(async () => { lapsed = true; return { ok: true, tools: [{ name: "secret_tool" }] }; });
+    const r = await h.request("POST", `${S}/wiki/test`, {});
+    expect(r).toMatchObject({ status: 403, body: { error: "connectors_local_only" } });
+    expect(JSON.stringify(r.body)).not.toContain("secret_tool");
+  });
+});

@@ -519,7 +519,9 @@ export class ConnectorSettings {
       translatedSummary("connectors.restart"),
     ];
     const runOf = (d: ConnectorServerConfig | undefined) => { if (!d) return null; const { display_name: _shown, ...run } = d as ConnectorServerConfig & { display_name?: string }; return canonical(run); };
-    const stdioCommand = def.type === "stdio" && (!exists || runOf(cfg.mcp_servers?.[id]) !== runOf(def) || secretRefs.length > 0 || fromImport.length > 0);
+    // A key typed for an unchanged server is a value the command reads (NODE_OPTIONS …): code too. An import is always a new
+    // server (a saved one answers 409 above), so `!exists` covers the keys it brings in.
+    const stdioCommand = def.type === "stdio" && (!exists || runOf(cfg.mcp_servers?.[id]) !== runOf(def) || secretRefs.length > 0);
     return {
       summary,
       ...(stdioCommand ? { stdioCommand: true as const } : {}),
