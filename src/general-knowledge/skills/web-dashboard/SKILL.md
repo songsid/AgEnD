@@ -603,7 +603,7 @@ as the host's own words, shown as a host-drawn line). An interaction needs a rea
 other agents, Hub questions, the ordinary chat and other people's turns get `no_lease`. 3 accepted actions a turn; 6
 calls a minute and 12 reads a minute per agent, refusals counted; the person's messages and interactions there 12 a
 minute. A long action runs on the host's timer with a host-drawn **Cancel**; its end starts no turn. The chip over the
-scene expands to the exact state text the agent read; state kept between visits has **Reset**. A scene may draw its
+scene expands to the exact state text the agent read; state kept between visits has **Reset**. The stage's bar has three views: **Normal**, **Focus** (the scene fills the Fleet panel; the scene list, settings, intro and Fleet bars hide) and **Full screen** (only the scene; Esc or Normal leaves it; offered only where the browser allows full screen). Switching never reloads the scene. A scene may draw its
 pictures from a **pack set** (`GET`/`POST /ui/office-pack-sets`, `DELETE /ui/office-pack-sets/<id>`: one shared pack
 plus per-character packs at saved versions, checked when saved and on every use — a replaced member's files are
 unavailable; a set that is no longer ok has **Use the current versions**, `GET`/`POST /ui/office-pack-sets/<id>/repin`,

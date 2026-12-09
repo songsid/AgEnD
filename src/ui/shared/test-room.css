@@ -110,3 +110,58 @@
   .tr-face-advance { padding-inline-end: 82px; }
   .tr-face-measure { inset-inline-end: 82px; }
 }
+
+/* The three views (fleet-test-room.js viewClass). Only classes change between them, never the tree, so the scene's
+   frame is not moved (a moved frame loads again) and the run keeps its state.
+   Focus: the stage fills the Fleet panel's content area. The page's intro, the scene list with its settings, the pack
+   sets, the Fleet panel's header and tabs and the canvas's bar (the counts and the view switch) are hidden; the stage
+   keeps its own bar (the scene's name, Stop and the views), the activity chips, any notes and, unless the scene draws
+   its dialogue itself, the dialogue under it. "Who is in the room" shows only while no run is going. */
+.p-fleet:has(.tr-view-focus) > .panel-head,
+.p-fleet:has(.tr-view-focus) > .fleet-tabs-row,
+.oc:has(> .tr-view-focus) > .oc-bar { display: none; }
+.p-fleet .panel-body > .col:has(.tr-view-focus) { max-width: none; padding: var(--s-2) var(--s-3); }
+.tr-view-focus > .tr-hint,
+.tr-view-focus .tr-scenes,
+.tr-view-focus .tr-sets,
+.tr-talk-docked .tr-dialogue,
+.tr-view-full .tr-reset,
+.tr-view-focus .tr-stage.is-busy .tr-people,
+.tr-view-full .tr-stage.is-busy .tr-people { display: none; }
+.tr-view-focus .tr-grid, .tr-view-full .tr-grid { grid-template-columns: minmax(0, 1fr); }
+.tr-view-focus .tr-stage.is-busy { display: flex; flex-direction: column; box-sizing: border-box; height: calc(var(--tr-fit, 100dvh) - 2 * var(--s-2)); }
+.tr-view-focus .tr-stage.is-busy > .tr-frame,
+.tr-view-full .tr-stage.is-busy > .tr-frame { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.tr-view-focus .tr-stage.is-busy .scene-frame,
+.tr-view-full .tr-stage.is-busy .scene-frame { flex: 1 1 0; height: auto; max-height: none; min-height: 0; }
+/* Full: the page is the full-screen element; the stage takes the screen and the stage's bar stays one thin row.
+   A scene that does not draw its dialogue keeps the page's dialogue beside it (under it on a narrow screen). */
+.tr-page.tr-view-full { display: block; box-sizing: border-box; padding: 0; background: var(--bg); color: var(--text); overflow: auto; }
+/* Focus and full: the stage's bar is one slim row and the stage loses its card padding, so the scene gets the height
+   (on a phone held sideways a scene's own dialogs need every pixel). */
+.tr-view-focus .tr-stage.is-busy, .tr-view-full .tr-stage.is-busy { gap: 4px; padding: 4px; margin-bottom: 0; }
+.tr-view-full .tr-stage.is-busy { border: 0; border-radius: 0; }
+/* The bar stays one row while it fits; on a narrow screen or with larger text its controls wrap to a second row, so
+   Stop and every view button (Normal above all) stay on screen. */
+.tr-view-focus .tr-stage.is-busy .tr-stage-head, .tr-view-full .tr-stage.is-busy .tr-stage-head { gap: 4px 6px; min-width: 0; }
+.tr-view-focus .tr-stage.is-busy .tr-stage-head > strong, .tr-view-full .tr-stage.is-busy .tr-stage-head > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-view-full > .tr-hint,
+.tr-view-full .tr-scenes,
+.tr-view-full .tr-sets { display: none; }
+.tr-view-full .tr-main { grid-template-columns: minmax(0, 1fr) min(24rem, 32vw); align-items: stretch; gap: 0; }
+.tr-view-full.tr-talk-docked .tr-main { grid-template-columns: minmax(0, 1fr); }
+.tr-view-full .tr-stage.is-busy { display: flex; flex-direction: column; box-sizing: border-box; height: 100dvh; }
+.tr-view-full .tr-dialogue { max-height: 100dvh; overflow: auto; box-sizing: border-box; }
+/* A screen not much wider than a landscape scene (narrower than 16:10) has height to spare, not width: there the page's
+   dialogue goes under the stage, which keeps the full width. */
+@media (max-aspect-ratio: 8/5) {
+  .tr-view-full .tr-main { grid-template-columns: minmax(0, 1fr); }
+  .tr-view-full:not(.tr-talk-docked) .tr-stage.is-busy { height: 66dvh; }
+  .tr-view-full .tr-dialogue { max-height: calc(34dvh - var(--s-5)); }
+}
+.tr-view-full .tr-dialogue .tr-log { max-height: none; }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .tr-view-full .tr-main { grid-template-columns: minmax(0, 1fr); }
+  .tr-view-full .tr-dialogue { max-height: none; }
+}
+.tr-views { flex-wrap: wrap; }
