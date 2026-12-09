@@ -33,6 +33,8 @@ const dirs: string[] = [];
 const scratch = () => { const d = mkdtempSync(join(tmpdir(), "agend-4302-")); dirs.push(d); return d; };
 const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (err) { return err instanceof AgentSecretError ? err.code : `other:${(err as Error).message}`; } };
 const mode = (p: string) => lstatSync(p).mode & 0o777;
+/** A saver's temp file name for secret "a" (`.a.<16 hex>.tmp`), the hex one digit repeated: plainly not a key. */
+const tempName = (digit: string) => `.a.${digit.repeat(16)}.tmp`;
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); logged.length = 0; });
 
 describe("§1 the saver", () => {
@@ -96,7 +98,7 @@ describe("§1 the saver", () => {
   it("temp files a dead save left are removed after an hour; a fresh one stays", async () => {
     const root = scratch();
     await saveAgentSecret(root, "a", "1");
-    const old = join(root, SECRETS_DIR, ".a.0123456789abcdef.tmp"), fresh = join(root, SECRETS_DIR, ".a.fedcba9876543210.tmp");
+    const old = join(root, SECRETS_DIR, tempName("0")), fresh = join(root, SECRETS_DIR, tempName("1"));
     writeFileSync(old, "x"); writeFileSync(fresh, "y");
     const then = new Date(Date.now() - 2 * 3600_000); utimesSync(old, then, then);
     await saveAgentSecret(root, "b", "2");
@@ -106,7 +108,7 @@ describe("§1 the saver", () => {
   it("the list has names and times only — no dotfiles, temps or folders; delete removes one", async () => {
     const root = scratch();
     await saveAgentSecret(root, "b", "2"); await saveAgentSecret(root, "a", "1");
-    writeFileSync(join(root, SECRETS_DIR, ".a.0123456789abcdef.tmp"), "x");
+    writeFileSync(join(root, SECRETS_DIR, tempName("0")), "x");
     mkdirSync(join(root, SECRETS_DIR, "dir"));
     const list = await listAgentSecrets(root);
     expect(list.map((s) => s.name)).toEqual(["a", "b"]);
