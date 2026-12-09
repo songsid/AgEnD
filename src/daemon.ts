@@ -8382,6 +8382,21 @@ export class Daemon extends EventEmitter {
         this.unavailableCodexModel = { model, since: Date.now(), generation };
       }
     });
+    monitor.on("codex_reviewer_override", (reviewer: string) => {
+      if ((monitor !== this.transcriptMonitor && monitor !== this.roomModelMonitor)
+          || generation !== this.spawnGeneration || this.runtimeMonitorsFrozen || this.startupAborted) return;
+      this.noteCodexReviewerOverride(reviewer);
+    });
+  }
+
+  /** M-4299: once per launch, tell the person that a managed setting sends this agent's approvals to automatic review. */
+  private codexReviewerNoticeEpoch: string | null = null;
+  private noteCodexReviewerOverride(reviewer: string): void {
+    const epoch = `${this.spawnGeneration}:${this.launchAttempt}`;
+    if (this.codexReviewerNoticeEpoch === epoch) return;
+    this.codexReviewerNoticeEpoch = epoch;
+    this.logger.warn({ reviewer }, "Codex approvals reviewer overridden by a managed setting");
+    this.emit("backend_launch_warning", { name: this.name, message: t("codex.reviewer_overridden") });
   }
 
   private async startRoomModelMonitor(): Promise<void> {
