@@ -10,17 +10,25 @@ import type { HubMigration } from "./db.js";
 
 export const HUB_WEB_ALIASES_MAX = 4;   // the Hub address plus four: five in all (leader 12/10)
 
-export type HubWebAliasProblem = "not-a-list" | "too-many" | "invalid" | "trailing-dot" | "duplicate" | "hub-address" | "member-address";
+export type HubWebAliasProblem = "not-a-list" | "too-many" | "invalid" | "trailing-dot" | "duplicate" | "hub-address" | "member-address" | "preview-address";
 
 export class HubWebAliasError extends Error {
   constructor(readonly problem: HubWebAliasProblem, readonly alias?: string) { super(`hub.webAliases: ${problem}${alias ? ` (${alias})` : ""}`); }
 }
 
+/** The HTML-preview origin a Hub at `webOrigin` serves (its host on `hub.web.preview_port`), or null when previews are off. */
+export function hubPreviewOriginOf(webOrigin: unknown, web: unknown): string | null {
+  const port = web && typeof web === "object" && !Array.isArray(web) ? (web as Record<string, unknown>).preview_port : undefined;
+  if (typeof webOrigin !== "string" || typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+  try { const u = new URL(webOrigin); u.port = String(port); return u.origin; } catch { return null; }
+}
+
 /**
- * The aliases as the Hub keeps them: each a bare HTTPS origin written as `URL.origin`, none the Hub address or the
- * member address, no repeats, at most HUB_WEB_ALIASES_MAX. Absent is an empty list. Throws HubWebAliasError.
+ * The aliases as the Hub keeps them: each a bare HTTPS origin written as `URL.origin`, none the Hub address, the
+ * member address or the preview origin, no repeats, at most HUB_WEB_ALIASES_MAX. Absent is an empty list. Throws
+ * HubWebAliasError.
  */
-export function parseHubWebAliases(input: unknown, webOrigin: string, memberOrigin: string): string[] {
+export function parseHubWebAliases(input: unknown, webOrigin: string, memberOrigin: string, previewOrigin: string | null = null): string[] {
   if (input === undefined) return [];
   if (!Array.isArray(input)) throw new HubWebAliasError("not-a-list");
   if (input.length > HUB_WEB_ALIASES_MAX) throw new HubWebAliasError("too-many");
@@ -32,6 +40,7 @@ export function parseHubWebAliases(input: unknown, webOrigin: string, memberOrig
     const origin = url.origin;
     if (origin === webOrigin) throw new HubWebAliasError("hub-address", origin);
     if (origin === memberOrigin) throw new HubWebAliasError("member-address", origin);
+    if (origin === previewOrigin) throw new HubWebAliasError("preview-address", origin);
     if (out.includes(origin)) throw new HubWebAliasError("duplicate", origin);
     out.push(origin);
   }

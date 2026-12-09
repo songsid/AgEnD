@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { listenProblems, originProblems } from "./init/initializer.js";
 import { hubPreviewSettings } from "./preview.js";
+import { hubPreviewOriginOf } from "./web-aliases.js";
 export class HubWebAddressError extends Error {
     constructor(readonly code: "invalid" | "port_conflict" | "port_in_use" | "certificate" | "unavailable" | "stale" | "denied" | "busy" | "joining" | "expired" | "unchanged" | "recovery", readonly retryAt?: number) {
         super(code);
@@ -35,7 +36,8 @@ export function parseHubWebAddressCandidate(raw: unknown, currentHub: unknown): 
     if (p.origin === new URL(hub.memberOrigin).origin || p.listen.port === member.data.port)
         throw new HubWebAddressError("port_conflict");
     // M-4300: an address already among the Hub's other addresses is taken off that list first (one address, one role).
-    if (Array.isArray(hub.webAliases) && hub.webAliases.includes(p.origin))
+    // and the new address's preview origin can't be one of them either (the next mount would refuse the list).
+    if (Array.isArray(hub.webAliases) && (hub.webAliases.includes(p.origin) || hub.webAliases.includes(hubPreviewOriginOf(p.origin, hub.web))))
         throw new HubWebAddressError("invalid");
     try {
         hubPreviewSettings({ web: hub.web, webOrigin: p.origin, memberOrigin: hub.memberOrigin,

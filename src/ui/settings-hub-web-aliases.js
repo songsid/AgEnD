@@ -20,6 +20,7 @@ register("hubWebAliases", {
     e_duplicate: "That address is already in the list.",
     e_hub_address: "That's already the Hub address.",
     e_member_address: "That's the Fleet connection address. Use a hostname that serves the Hub's pages.",
+    e_preview_address: "That's the Hub's own preview address. Use a hostname that serves the Hub's pages.",
     e_too_many: "This Hub accepts up to {0} other addresses. Remove one first.",
     e_changed: "The Hub's settings changed in the meantime. Try again.",
     e_unavailable: "That didn't save. Try again.",
@@ -34,6 +35,7 @@ register("hubWebAliases", {
     e_duplicate: "清單裡已經有這個位址。",
     e_hub_address: "這已經是 Hub 位址。",
     e_member_address: "這是 Fleet 連接位址。請改用提供 Hub 頁面的主機名稱。",
+    e_preview_address: "這是 Hub 自己的預覽位址。請改用提供 Hub 頁面的主機名稱。",
     e_too_many: "這個 Hub 最多接受 {0} 個其他位址。請先移除一個。",
     e_changed: "Hub 的設定在這段期間有變動。請再試一次。",
     e_unavailable: "沒有儲存成功。請再試一次。",
@@ -58,6 +60,7 @@ export function aliasError(r, max) {
     if (r.problem === "duplicate") return copy("e_duplicate");
     if (r.problem === "hub-address") return copy("e_hub_address");
     if (r.problem === "member-address") return copy("e_member_address");
+    if (r.problem === "preview-address") return copy("e_preview_address");
     if (r.problem === "too-many") return copy("e_too_many", max);
     return copy("e_invalid");
   }

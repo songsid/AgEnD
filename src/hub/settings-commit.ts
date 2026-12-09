@@ -28,7 +28,7 @@
  * - Directory-v2 preserves rename v1. Its ONLY decision is settings-directory-decision.ts's root SQL COMMIT (including
  *   floor/version, binding, sessions, audit and complete security notices). Its file phase is recovery progress only.
  */
-import { parseHubWebAliases, HubWebAliasError } from "./web-aliases.js";
+import { parseHubWebAliases, HubWebAliasError, hubPreviewOriginOf } from "./web-aliases.js";
 import { HubOwnerLeaseError, withHubSettingsWrite } from "./owner-lease.js";
 import { assertHubManagementAttestation, type HubManagementPermit } from "./roles/authority.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -456,7 +456,7 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
       if (!currentProof(current)) throw new HubSettingsError("denied");
       const old = image();
       let aliases: string[];
-      try { aliases = parseHubWebAliases(input, String(old.hub.webOrigin), String(old.hub.memberOrigin)); }
+      try { aliases = parseHubWebAliases(input, String(old.hub.webOrigin), String(old.hub.memberOrigin), hubPreviewOriginOf(old.hub.webOrigin, old.hub.web)); }
       catch (err) { throw new HubSettingsError("invalid", err instanceof HubWebAliasError ? err.problem : "invalid"); }
       const from = aliasesOf(old.hub);
       if (canonical(aliases) === canonical(from)) throw new HubSettingsError("unchanged");

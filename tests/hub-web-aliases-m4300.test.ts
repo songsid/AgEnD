@@ -12,7 +12,10 @@ import { provisionHubIdentity } from "../src/hub/tls.js";
 import { sealHubInitialization, verifyHubInitialization } from "../src/hub/initialization.js";
 import { hubPlanDigest } from "../src/hub/init/plan-digest.js";
 import { createHubSettingsWriter, HubSettingsError, SETTINGS_JOURNAL, type HubSettingsWriterDeps } from "../src/hub/settings-commit.js";
-import { hubAcceptsOrigin, HubWebAliasError, HUB_WEB_ALIASES_MAX, parseHubWebAliases } from "../src/hub/web-aliases.js";
+import { hubAcceptsOrigin, HubWebAliasError, HUB_WEB_ALIASES_MAX, hubPreviewOriginOf, parseHubWebAliases } from "../src/hub/web-aliases.js";
+import { parseHubMemberAddressCandidate } from "../src/hub/settings-member-address-policy.js";
+import { handleHubWebAliasesHttp } from "../src/hub/settings-web-aliases-http.js";
+import { EventEmitter } from "node:events";
 import { parseHubWebAddressCandidate } from "../src/hub/settings-web-address-policy.js";
 import { roleAuthorityWorld } from "./support/hub-role-authority-rig.js";
 
@@ -38,6 +41,13 @@ describe("the list's rules", () => {
     expect(problem([WEB])).toBe("hub-address");
     expect(problem([MEMBER])).toBe("member-address");
   });
+  it("the Hub's preview origin can't be an alias (Fable #5024)", () => {
+    const preview = hubPreviewOriginOf(WEB, { preview_port: 8445 });
+    expect(preview).toBe("https://hub.example.test:8445");
+    expect(hubPreviewOriginOf(WEB, {})).toBeNull();
+    expect(() => parseHubWebAliases([preview], WEB, MEMBER, preview)).toThrow(/preview-address/);
+    expect(parseHubWebAliases([preview], WEB, MEMBER, null)).toEqual([preview]);   // previews off: the port is free
+  });
   it("the same-origin check accepts the Hub address and the listed ones only", () => {
     const config = { webOrigin: WEB, webAliases: [CF] };
     expect(hubAcceptsOrigin(WEB, config)).toBe(true);
@@ -54,6 +64,17 @@ describe("the list's rules", () => {
     const candidate = () => ({ origin: alias, listen: { host: "127.0.0.1", port: 19444 }, certificate: { mode: "generate" } });
     expect(parseHubWebAddressCandidate(candidate(), { ...hub, webAliases: [] }).origin).toBe(alias);   // the same candidate passes otherwise
     expect(() => parseHubWebAddressCandidate(candidate(), hub)).toThrow("invalid");
+    // nor one whose preview origin (its host on the preview port) is listed
+    const previewOfNew = "https://new.example.test:18445";
+    expect(() => parseHubWebAddressCandidate(candidate(), { ...hub, webAliases: [previewOfNew] })).toThrow("invalid");
+  });
+  it("the member address can't be moved onto one of the other addresses (Fable #5024: the next mount would refuse the list)", () => {
+    const alias = "https://new.example.test:19444";
+    const hub = { webOrigin: "https://hub.example.test:18444", memberOrigin: "https://members.example.test:18443",
+      webListen: { host: "127.0.0.1", port: 18444 }, memberListen: { host: "127.0.0.1", port: 18443 }, web: { preview_port: 18445 } };
+    const input = { origin: alias, listen: { host: "127.0.0.1", port: 19444 } };
+    expect(parseHubMemberAddressCandidate(input, hub).origin).toBe(alias);                 // passes when it isn't listed
+    expect(() => parseHubMemberAddressCandidate(input, { ...hub, webAliases: [alias] })).toThrow("invalid");
   });
 });
 
@@ -109,6 +130,7 @@ describe("the sealed writer's web-aliases op (v5)", () => {
     expect(code(() => w.webAliases.prepare([WEB], owner(), yes))).toEqual(["invalid", "hub-address"]);
     expect(code(() => w.webAliases.prepare(["http://x.example.org"], owner(), yes))).toEqual(["invalid", "invalid"]);
     expect(code(() => w.webAliases.prepare([], owner(), yes))?.[0]).toBe("unchanged");
+    expect(code(() => w.webAliases.prepare(["https://hub.example.test:8445"], owner(), yes))).toEqual(["invalid", "preview-address"]);
   });
   it("commit needs the session that prepared it, still holding its authority, and the settings it was prepared against", () => {
     const w = writer();
@@ -178,5 +200,27 @@ describe("sessions remember the alias they signed in at", () => {
     expect(w.sessions.session(atAlias.token)).toBeNull();
     expect(w.sessions.session(atOther.token)).not.toBeNull();
     expect(w.sessions.session(atHub.token)).not.toBeNull();
+  });
+});
+
+describe("the route is the host owner's only", () => {
+  const call = async (owner: () => unknown) => {
+    let opened = 0;
+    const req = Object.assign(new EventEmitter(), { method: "GET", headers: {} });
+    const res = Object.assign(new EventEmitter(), { destroyed: false, writableEnded: false, status: 0, body: "",
+      writeHead(status: number) { this.status = status; return this; }, end(body: string) { this.body = body; this.writableEnded = true; } });
+    const handled = handleHubWebAliasesHttp(req as never, res as never, new URL("http://127.0.0.1/api/settings/hub/web-aliases"), {
+      hubSetupSession: owner as never, hubWebAliases: async () => { opened++; throw Error("must not be reached"); } });
+    await new Promise(r => setTimeout(r, 5));
+    return { handled, status: res.status, body: JSON.parse(res.body || "{}"), opened };
+  };
+  it("no host session, or a check that throws, is refused 403 before the list is opened", async () => {
+    for (const owner of [() => null, () => { throw Error("not this computer's owner"); }]) {
+      expect(await call(owner)).toEqual({ handled: true, status: 403, body: { ok: false, code: "host_session_required" }, opened: 0 });
+    }
+  });
+  it("an owner whose session is no longer current is refused before the list is opened", async () => {
+    const owner = { sessionId: "s1", requestId: "r1", ownerKey: "k", authorityEpoch: 1, current: () => false };
+    expect(await call(() => owner)).toMatchObject({ status: 403, body: { code: "denied" }, opened: 0 });
   });
 });

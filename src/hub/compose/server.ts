@@ -287,7 +287,7 @@ export function settingsOf(cfg: Record<string, unknown>): ServerSettings {
   const webListen = listen(cfg.webListen, "webListen"), memberListen = listen(cfg.memberListen, "memberListen");
   const preview = hubPreviewSettings({ web: cfg.web, webOrigin: cfg.webOrigin as string, memberOrigin: cfg.memberOrigin as string, webListen, memberListen });
   let webAliases: string[];
-  try { webAliases = parseHubWebAliases(cfg.webAliases, cfg.webOrigin as string, cfg.memberOrigin as string); }
+  try { webAliases = parseHubWebAliases(cfg.webAliases, cfg.webOrigin as string, cfg.memberOrigin as string, preview?.origin ?? null); }
   catch (err) { throw new HubStateError("hub-unsealed", err instanceof HubWebAliasError ? err.message : "hub.webAliases is invalid"); }
   return {
     hubId: cfg.hubId as string,
