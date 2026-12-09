@@ -7,6 +7,7 @@ import { parseStrictJson } from "./validation.js";
 import { HubMemberAddressError } from "./settings-member-address-policy.js";
 import type { HubMemberAddressControl } from "./settings-member-address-control.js";
 import type { HubLinkNoticeDeps } from "../hub-link-notice.js";
+import { noticeAddress } from "./link-notice-address.js";
 export interface HubMemberAddressHttpDeps extends HubLinkNoticeDeps {
     hubSetupSession?(req: IncomingMessage): HubInitHostOwner | null;
     hubMemberAddress?(): Promise<HubMemberAddressControl>;
@@ -80,10 +81,10 @@ export function handleHubMemberAddressHttp(req: IncomingMessage, res: ServerResp
         // control answers, so a closed connection or a lapse after the commit still posts it.
         if (action === "/prepare")
             deps.hubLinkNotices?.prepared(source, (result as { ref?: unknown }).ref, { kind: "link",
-                lines: [{ key: "hub_link_notice.member_address", args: [String((input as { origin?: unknown } | undefined)?.origin ?? "")] }] });
+                lines: noticeAddress("hub_link_notice.member_address", (input as { origin?: unknown } | undefined)?.origin) });
         else if (action === "/commit")
             deps.hubLinkNotices?.committed(source, (input as { ref?: unknown }).ref,
-                { kind: "link", lines: [{ key: "hub_link_notice.member_address", args: [String((result as { origin?: unknown }).origin ?? "")] }] });
+                { kind: "link", lines: noticeAddress("hub_link_notice.member_address", (result as { origin?: unknown }).origin) });
         if (!current())
             throw new HubMemberAddressError("denied");
         send(res, 200, result);

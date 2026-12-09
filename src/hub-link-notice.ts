@@ -75,7 +75,9 @@ export class HubLinkNoticeBook {
  */
 export function hubLinkNoticeText(entry: HubLinkNoticeEntry, who: string): string {
   const lines = entry.lines.map(line => t(line.key, ...(line.args ?? []).map(arg => settingsDisplay(arg)))).join("\n");
-  return t("settings_confirm.remote_notice", who, t(`settings_confirm.remote_kind_${entry.kind}`), lines, "applied");
+  const text = t("settings_confirm.remote_notice", who, t(`settings_confirm.remote_kind_${entry.kind}`), lines, "applied");
+  // M-4308: no line to show (an address commit whose origin was missing) leaves no blank row where the lines go.
+  return lines ? text : text.replace("\n\n", "\n");
 }
 
 /** What a request's owner may hold: the book, when the Fleet runs one. */

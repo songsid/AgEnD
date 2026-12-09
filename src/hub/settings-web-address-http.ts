@@ -7,6 +7,7 @@ import { parseStrictJson } from "./validation.js";
 import { HubWebAddressError } from "./settings-web-address-policy.js";
 import type { HubWebAddressControl } from "./settings-web-address-control.js";
 import type { HubLinkNoticeDeps } from "../hub-link-notice.js";
+import { noticeAddress } from "./link-notice-address.js";
 export interface HubWebAddressHttpDeps extends HubLinkNoticeDeps {
     hubSetupSession?(req: IncomingMessage): HubInitHostOwner | null;
     hubWebAddress?(): Promise<HubWebAddressControl>;
@@ -77,11 +78,11 @@ export function handleHubWebAddressHttp(req: IncomingMessage, res: ServerRespons
         const asked = input as { origin?: unknown; certificate?: { mode?: unknown } } | undefined;
         if (action === "/prepare")
             deps.hubLinkNotices?.prepared(source, (result as { ref?: unknown }).ref, { kind: "link", lines: [
-                { key: "hub_link_notice.web_address", args: [String(asked?.origin ?? "")] },
+                ...noticeAddress("hub_link_notice.web_address", asked?.origin),
                 ...(asked?.certificate?.mode === "import" ? [{ key: "hub_link_notice.web_address_key" }] : [])] });
         else if (action === "/commit")
             deps.hubLinkNotices?.committed(source, (input as { ref?: unknown }).ref,
-                { kind: "link", lines: [{ key: "hub_link_notice.web_address", args: [String((result as { origin?: unknown }).origin ?? "")] }] });
+                { kind: "link", lines: noticeAddress("hub_link_notice.web_address", (result as { origin?: unknown }).origin) });
         if (!current())
             throw new HubWebAddressError("denied");
         send(res, 200, result);

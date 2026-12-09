@@ -171,6 +171,16 @@ describe("M-4292: the security Notice for a change made over the link", () => {
     book.committed(link, "unknown", always);
     expect(posted).toEqual([{ e: always, who: "Alex" }]);
   });
+  it("M-4308: a Notice with no line has no blank row where the lines go, EN and zh-TW", () => {
+    setLocale("en");
+    const en = hubLinkNoticeText({ kind: "link", lines: [] }, "Alex");
+    expect(en).not.toMatch(/\n\n|changed to/);
+    expect(en).toContain("from another device by Alex.\nOutcome: applied\nIf this was not you");
+    setLocale("zh-TW");
+    const zh = hubLinkNoticeText({ kind: "link", lines: [] }, "Alex");
+    expect(zh).not.toMatch(/\n\n|已改為/);
+    expect(zh).toMatch(/設定變更。\n結果：/);
+  });
   it("its words: the kind, the field (never a value), the address shown as a value, EN and zh-TW", () => {
     setLocale("en");
     expect(hubLinkNoticeText({ kind: "secret", lines: [{ key: "hub_link_notice.directory_secret" }] }, "Alex"))
@@ -230,6 +240,30 @@ describe("M-4292: each surface tells the book what a change typed or moved", () 
     await drive(handleHubMemberAddressHttp, deps, "POST", "/api/settings/hub/member-address/prepare", { origin: "https://member.example.org", listen: { host: "0.0.0.0", port: 9443 } });
     await drive(handleHubMemberAddressHttp, deps, "POST", "/api/settings/hub/member-address/commit", { ref: REF });
     expect(posted).toEqual([{ kind: "link", keys: ["hub_link_notice.member_address"], args: ["https://member.example.org"], who: "Alex" }]);
+  });
+  it("M-4308: an address commit whose answer has no address posts the Notice without an address line (never 「已改為 。」)", async () => {
+    const commitOnly = async (handler: any, depKey: string, path: string, answer: unknown) => {
+      const { posted, o, book } = setup(true);
+      const control = { prepare: async () => ({ ok: true, ref: REF }), commit: async () => answer };
+      await drive(handler, { hubSetupSession: () => o, [depKey]: async () => control, hubLinkNotices: book }, "POST", path, { ref: REF });
+      return posted;
+    };
+    const web = (answer: unknown) => commitOnly(handleHubWebAddressHttp, "hubWebAddress", "/api/settings/hub/web-address/commit", answer);
+    const member = (answer: unknown) => commitOnly(handleHubMemberAddressHttp, "hubMemberAddress", "/api/settings/hub/member-address/commit", answer);
+    for (const answer of [{ ok: true }, { ok: true, origin: "" }, { ok: true, origin: "   " }, { ok: true, origin: 7 }]) {
+      expect(await web(answer), JSON.stringify(answer)).toEqual([{ kind: "link", keys: [], args: [], who: "Alex" }]);
+      expect(await member(answer), JSON.stringify(answer)).toEqual([{ kind: "link", keys: [], args: [], who: "Alex" }]);
+    }
+    expect(await web({ ok: true, origin: "https://hub.example.org" })).toEqual([{ kind: "link", keys: ["hub_link_notice.web_address"], args: ["https://hub.example.org"], who: "Alex" }]);
+    expect(await member({ ok: true, origin: "https://member.example.org" })).toEqual([{ kind: "link", keys: ["hub_link_notice.member_address"], args: ["https://member.example.org"], who: "Alex" }]);
+  });
+  it("M-4308: a prepare with a blank address remembers no address line", async () => {
+    const { posted, o, book } = setup(true);
+    const control = { prepare: async () => ({ ok: true, ref: REF }), commit: async () => ({ ok: true }) };
+    const deps = { hubSetupSession: () => o, hubMemberAddress: async () => control, hubLinkNotices: book };
+    await drive(handleHubMemberAddressHttp, deps, "POST", "/api/settings/hub/member-address/prepare", { origin: " ", listen: { host: "0.0.0.0", port: 9443 } });
+    await drive(handleHubMemberAddressHttp, deps, "POST", "/api/settings/hub/member-address/commit", { ref: REF });
+    expect(posted).toEqual([{ kind: "link", keys: [], args: [], who: "Alex" }]);
   });
   it("Directory: a service account password typed, once saved; a change without one, a cancel, and a restored save: nothing", async () => {
     const run = async (prepareBody: unknown, save: unknown, end: "save" | "cancel") => {
