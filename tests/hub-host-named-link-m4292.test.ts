@@ -254,6 +254,24 @@ describe("M-4292: each surface tells the book what a change typed or moved", () 
     await drive(handleHubWebInitHttp, deps, "POST", "/api/settings/hub/setup/commit", { ref: REF });
     expect(posted).toEqual([{ kind: "secret", keys: ["hub_link_notice.setup_secret", "hub_link_notice.setup_browser_key"], args: [], who: "Alex" }]);
   });
+  it("M-4301: a commit over the link with nothing remembered posts its own fallback (web, member, setup); on the computer, nothing", async () => {
+    for (const overLink of [true, false]) {
+      const commitOnly = async (handler: any, depKey: string, path: string, answer: unknown) => {
+        const { posted, o, book } = setup(overLink);
+        const control = { prepare: async () => ({ ok: true, ref: REF }), commit: async () => answer };
+        await drive(handler, { hubSetupSession: () => o, [depKey]: async () => control, hubLinkNotices: book }, "POST", path, { ref: REF });
+        return posted;
+      };
+      const who = overLink ? [] : null;
+      const web = await commitOnly(handleHubWebAddressHttp, "hubWebAddress", "/api/settings/hub/web-address/commit", { ok: true, origin: "https://n.example.org" });
+      const member = await commitOnly(handleHubMemberAddressHttp, "hubMemberAddress", "/api/settings/hub/member-address/commit", { ok: true, origin: "https://m.example.org" });
+      const hub = await commitOnly(handleHubWebInitHttp, "hubSetup", "/api/settings/hub/setup/commit", { ok: true });
+      if (who === null) { expect([web, member, hub]).toEqual([[], [], []]); continue; }
+      expect(web).toEqual([{ kind: "link", keys: ["hub_link_notice.web_address"], args: ["https://n.example.org"], who: "Alex" }]);
+      expect(member).toEqual([{ kind: "link", keys: ["hub_link_notice.member_address"], args: ["https://m.example.org"], who: "Alex" }]);
+      expect(hub).toEqual([{ kind: "secret", keys: ["hub_link_notice.setup_secret"], args: [], who: "Alex" }]);
+    }
+  });
   it("a commit whose connection closes, or whose owner lapses, after it succeeded still posts (Fable on #5023)", async () => {
     for (const card of ["web", "member", "directory", "setup"] as const) {
       const { posted, book } = setup(true);
