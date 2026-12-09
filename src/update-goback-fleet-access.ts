@@ -32,7 +32,9 @@ type Access = { node: YAMLMap; users: string[] | null; mode?: Mode };
 function readDoc(path: string, label: string): Document {
   let text: string;
   try { text = readFileSync(path, "utf8"); } catch { throw new Unsure(`${label} can't be read`); }
-  const doc = parseDocument(text);
+  // Fable #5002: an unquoted 18–19-digit snowflake is past a double's precision, so ids are compared and written as
+  // bigints; as doubles, neighbours would compare equal and the rewrite would round every one of them.
+  const doc = parseDocument(text, { intAsBigInt: true });
   if (doc.errors.length) throw new Unsure(`${label} doesn't parse`);
   return doc;
 }
@@ -67,10 +69,10 @@ function accessOf(doc: Document, label: string): Map<string, Access> {
     const list = access.get("allowed_users", true);
     let users: string[] | null = null;
     if (list !== undefined && list !== null) {
-      if (!isSeq(list) || list.items.some(i => !isScalar(i) || (typeof i.value !== "string" && typeof i.value !== "number"))) {
+      if (!isSeq(list) || list.items.some(i => !isScalar(i) || !["string", "number", "bigint"].includes(typeof i.value))) {
         throw new Unsure(`${label}'s ${key} allowed_users isn't a list of ids`);
       }
-      users = list.items.map(i => String((i as { value: string | number }).value));
+      users = list.items.map(i => String((i as { value: string | number | bigint }).value));
     }
     const mode = access.get("mode");
     if (mode !== undefined && mode !== null && !MODES.includes(mode as Mode)) throw new Unsure(`${label}'s ${key} access mode is unknown`);
@@ -96,7 +98,7 @@ function plan(restoredPath: string, currentPath: string): { doc: Document; chang
       const allowed = new Set(c?.users ?? []);
       const list = r.node.get("allowed_users", true) as unknown as import("yaml").YAMLSeq;
       const before = list.items.length;
-      list.items = list.items.filter(i => allowed.has(String((i as { value: string | number }).value)));
+      list.items = list.items.filter(i => allowed.has(String((i as { value: string | number | bigint }).value)));
       if (list.items.length !== before) changed.push(`${key}.allowed_users`);
     }
     const mode = keptMode(r.mode, c?.mode);

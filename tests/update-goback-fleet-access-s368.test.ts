@@ -30,6 +30,13 @@ describe("S-368: fleet.yaml's access after Go back", () => {
     expect(r.yaml().channel.access.allowed_users).toEqual([111, "222"]);
   });
 
+  it("unquoted 18–19-digit snowflakes are compared and written exactly (Fable #5002: as doubles neighbours collide and the rewrite rounds them)", () => {
+    const r = rig("channel:\n  access:\n    mode: open\n    allowed_users: [123456789012345678, 123456789012345679, 1234567890123456789]\n",
+      "channel:\n  access:\n    mode: locked\n    allowed_users: [123456789012345678, 1234567890123456789]\n");
+    expect(keepWithdrawnFleetAccess(r.home, r.aside)).toEqual({ ok: true, changed: ["channel.allowed_users", "channel.mode"] });
+    expect(r.text()).toContain("allowed_users: [ 123456789012345678, 1234567890123456789 ]");
+  });
+
   it("only allowed_users and mode change: the comments, the token env and every other key stay as they were", () => {
     const r = rig(single(["a", "b"]), single(["a"]));
     keepWithdrawnFleetAccess(r.home, r.aside);
