@@ -101,6 +101,8 @@ export interface SettingsChangeProposal {
   opensLink?: true;
   /** M-4291: a stdio command proposed over the public link: confirmed only by the General/DM card or on the AgEnD computer. */
   hostOrCardOnly?: true;
+  /** M-4291 (Fable): it adds or changes a stdio command, wherever proposed: a confirmation off the AgEnD computer posts a Notice. */
+  stdioCommand?: true;
   /** Session, token epoch, exposure and fleet lifecycle; never extends expiry. */
   current(): boolean;
   /** Recheck the original configuration before admitting the effect. */
@@ -235,6 +237,8 @@ export class SettingsConfirmationStore {
   opensLink(id: string): boolean { return this.records.get(id)?.proposal?.opensLink === true; }
   /** M-4291: no browser off the AgEnD computer confirms it (no Apply now, no code): the General/DM card, or the host. */
   hostOrCardOnly(id: string): boolean { return this.records.get(id)?.proposal?.hostOrCardOnly === true; }
+  /** M-4291: the change adds or changes a stdio command (see SettingsChangeDiff.stdioCommand). */
+  runsCommand(id: string): boolean { return this.records.get(id)?.proposal?.stdioCommand === true; }
   /** Capture the private policy while pending; its live session fence remains usable after successful replay. */
   codePolicy(id: string): SettingsChangeProposal["codePolicy"] | null {
     this.prune(); const entry = this.records.get(id), proof = entry?.proposal?.codePolicy;

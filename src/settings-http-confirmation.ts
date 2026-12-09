@@ -232,6 +232,7 @@ export class SettingsHttpConfirmation {
       ...(effect.diff.opensLink ? { opensLink: true as const } : {}),
       // M-4291 (the leader's B): a stdio command proposed over the public link waits for the General/DM card or the host.
       ...(effect.diff.stdioCommand && gatewayRequestContext(req) ? { hostOrCardOnly: true as const } : {}),
+      ...(effect.diff.stdioCommand ? { stdioCommand: true as const } : {}),
       bytes: raw.length, remainingMs: effect.proof?.remainingMs,
       current: () => principal.current(), snapshot: () => this.options.snapshot(),
       unchanged: async () => (await this.options.baseline()).fingerprint === baseline.fingerprint && settingsFingerprint(this.options.snapshot()) === snapshot,

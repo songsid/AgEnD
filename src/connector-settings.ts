@@ -315,10 +315,15 @@ export class ConnectorSettings {
     return def;
   }
 
+  /** M-4291 (Fable): the servers being tested now — one test per server at a time (each starts its command). */
+  private readonly testing = new Set<string>();
   /** Start a saved server once and read its tools. The first list is recorded; a changed one waits for review. */
   async test(id: string): Promise<Record<string, unknown>> {
     const def = this.saved(id);
-    const raw = await this.readLive(id, def);
+    if (this.testing.has(id)) throw new ConnectorSettingsError(409, "test_running");
+    this.testing.add(id);
+    let raw: unknown[];
+    try { raw = await this.readLive(id, def); } finally { this.testing.delete(id); }
     const values = this.secrets.valuesFor(id);
     let live;
     try { live = liveConnectorTools(raw, values); } catch { throw new ConnectorSettingsError(502, "test_bad_tools"); }

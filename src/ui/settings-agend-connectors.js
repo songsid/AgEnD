@@ -57,6 +57,7 @@ register("agendConnectors", {
     err_staged_secret_expired: "A key you typed expired before the change was confirmed. Type it again.",
     err_import_expired: "This import expired. Start it again.",
     err_server_exists: "A connector with this name already exists.",
+    err_test_running: "A test of this connector is already running. Wait for it to finish.",
     err_tools_not_listable: "Some of its tools can't be listed:",
     err_tools_changed_again: "Its tools changed again. Test it once more.",
     err_secret_value_invalid: "A key is one line of 8 characters or more, without spaces around it.",
@@ -108,6 +109,7 @@ register("agendConnectors", {
     err_staged_secret_expired: "你輸入的金鑰在變更確認前已過期，請重新輸入。",
     err_import_expired: "這次匯入已過期，請重新開始。",
     err_server_exists: "已有同名的連接器。",
+    err_test_running: "這個連接器正在測試中，請等它完成。",
     err_tools_not_listable: "它有些工具無法列出：",
     err_tools_changed_again: "工具又變動了，請再測試一次。",
     err_secret_value_invalid: "金鑰是一行、至少 8 個字元，且前後沒有空白。",
@@ -117,7 +119,7 @@ register("agendConnectors", {
 const ct = (key, ...args) => t(`agendConnectors.${key}`, ...args);
 const SOURCES = { claude: "Claude Code", codex: "Codex", kiro: "Kiro", muse: "Muse" };
 const ERRORS = new Set(["import_query_opaque", "import_arg_opaque", "import_userinfo", "import_http_secret", "import_value_not_secret", "staged_secret_expired",
-  "import_expired", "server_exists", "tools_not_listable", "tools_changed_again", "secret_value_invalid"]);
+  "import_expired", "server_exists", "tools_not_listable", "tools_changed_again", "secret_value_invalid", "test_running"]);
 /** A refused request in words, with the paths or tool names the server listed (never a value). */
 function errorOf(r) {
   const code = r && r.body && r.body.error;

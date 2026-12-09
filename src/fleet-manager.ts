@@ -6708,9 +6708,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * AGEND-122 (upstream R1): a change that opens a link, or one that changes a secret, confirmed from another device always
    * posts a Notice — the audit trail alone is not what the owner sees. Null: not one of those, or confirmed on this computer.
    */
-  private settingsRemoteNoticeKind(store: SettingsConfirmationStore, id: string, onHost: boolean): "link" | "secret" | null {
+  private settingsRemoteNoticeKind(store: SettingsConfirmationStore, id: string, onHost: boolean): "link" | "secret" | "command" | null {
     if (onHost) return null;
     if (store.opensLink(id)) return "link";
+    // M-4291 (Fable): a stdio command added or changed is code run as the Fleet's account — never silent off this computer,
+    // a web-only fleet's too. The summary names the command line, its plain environment and its key names.
+    if (store.runsCommand(id)) return "command";
     return store.inspect(id)?.section === "secret" ? "secret" : null;
   }
   /**
@@ -6718,7 +6721,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * target (notifyFleetError) — and when nothing could be posted there, the web Notices, which a chat fleet's dashboard then
    * shows. Never throttled, and never silent. It names the change as the card showed it (redacted), who confirmed and how.
    */
-  private postSettingsRemoteNotice(view: SettingsPendingView, kind: "link" | "secret", who: string): void {
+  private postSettingsRemoteNotice(view: SettingsPendingView, kind: "link" | "secret" | "command", who: string): void {
     const outcome = view.outcome ? view.outcome.message : view.state;
     const text = t("settings_confirm.remote_notice", who, t(`settings_confirm.remote_kind_${kind}`), view.summary.join("\n"), outcome);
     this.postFleetSecurityNotice(text, view.id);

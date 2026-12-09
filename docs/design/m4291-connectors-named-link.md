@@ -47,11 +47,16 @@ Status: decided (the leader chose B on 2026-12-09) and built in this PR.
 - HTTP servers, renaming, the agents choice, removal and the tools review follow A: they are confirmed as other Fleet changes over the link are.
 - #3352 F1's rule (Hub-outward changes never confirmed by the asker's own browser) is only a comment in `settings-effect.ts` today: AGEND-122 made those changes "confirmed as any change is", and `opensLink` only picks the Notice. So `hostOrCardOnly` is the one field this adds to the held change. No other mechanism is new: the card, the store and the replay are the existing ones.
 
+### 3b. Fable's early look (added to this PR)
+- **Never silent:** a stdio command change confirmed off the AgEnD computer posts the never-silent Notice. That covers Apply now from a LAN page, or any non-host confirmation that is allowed. The Notice goes through `postSettingsRemoteNotice`, kind `command` ("runs a command on the AgEnD computer"), on a web-only fleet too. The held change records `stdioCommand` wherever it was proposed, and its summary names the command line, the plain environment and the key names.
+- **One test per server at a time:** Test starts the saved command, so a second Test while one runs answers `409 test_running`.
+- **The card's authority:** the replay is the server's own request with no link context, so a General card confirming a change proposed over the link still applies after the asker's role has lapsed. Apply now keeps asking `current()` at execution.
+
 ### 4. The tab
 - `settings-agend-connectors.js` no longer decides from `dataset.publicLink` alone. It asks `GET /api/settings/connectors`.
 - On `403 connectors_local_only`, or on a `404` over a link, it shows the #4950 line as today: no buttons and no error.
 - On `200` it shows the full tab. A change answers `pending_confirmation`, and the page shows the pending-change notice it already uses for other Settings changes.
-- No new strings: a marked change's page shows the existing "press Confirm on the card in General" line.
+- A marked change's page shows the existing "press Confirm on the card in General" line. New strings: the Notice kind `settings_confirm.remote_kind_command` and the tab's `err_test_running`.
 
 ### 5. Audit and tests
 - Link-parity audit: the connectors entries change from "this computer only" to "fixed link, verified admin; the temporary link refuses".
@@ -67,5 +72,5 @@ Status: decided (the leader chose B on 2026-12-09) and built in this PR.
 
 ## Not changed
 - The temporary link, guests, and read sessions.
-- Import reveal (a plaintext value from a local MCP config) is a read for a verified admin over the fixed link, like the secrets view under 7933bf90.
+- Import reveal shows a plaintext value from another AI tool's MCP config, read from the host's home and every agent workspace (`findImportableConnectors`). Those are third-party credentials AgEnD never stored, so 7933bf90's secrets view is not their basis. The basis (Fable's early look) is that a verified admin over the fixed link can already reach the host through the agents, which run shell as the same account. Reveal stays one position at a time and bound to the session that asked.
 - `/api/settings/connector` (the agent's connector, singular), already on the link.
