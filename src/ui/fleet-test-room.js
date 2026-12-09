@@ -1261,7 +1261,7 @@ export function TestRoomView({ org, app }) {
   const [, bump] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [view, setView] = useState("normal");
-  const runRef = useRef(null), holder = useRef(null), seq = useRef(0), sessionRef = useRef(""), pageRef = useRef(null), before = useRef("normal"), viewTurn = useRef(0);
+  const runRef = useRef(null), holder = useRef(null), seq = useRef(0), sessionRef = useRef(""), pageRef = useRef(null), before = useRef("normal"), wanted = useRef("normal"), switching = useRef(null);
   const talk = useMemo(() => createTalk(), []);
   const nodes = useMemo(() => {
     const v = buildOrgView(org, app);
@@ -1314,31 +1314,51 @@ export function TestRoomView({ org, app }) {
     return () => doc.removeEventListener("fullscreenchange", changed);
   }, []);
   useEffect(() => () => { const doc = globalThis.document; if (ownsFull(doc)) void doc.exitFullscreen?.()?.catch?.(() => {}); }, []);
-  // Each choice takes a turn; a full screen request still waiting when a later choice is made is out of date: if it
-  // completes, full screen is left again, and the later choice stands.
-  const pickView = async (next) => {
-    const doc = globalThis.document;
-    if (!VIEWS.includes(next)) return;
-    const turn = ++viewTurn.current;
-    if (next === "full") {
-      if (ownsFull(doc)) { setView("full"); return; }
-      if (!fullScreenAvailable(doc) || !pageRef.current) return;
-      if (view !== "full") before.current = view;
-      try { await pageRef.current.requestFullscreen(); } catch { return; }
-      if (turn !== viewTurn.current) { if (ownsFull(doc)) void doc.exitFullscreen?.()?.catch?.(() => {}); return; }
-      if (ownsFull(doc)) setView("full");
-      return;
-    }
-    before.current = next;
-    if (ownsFull(doc)) {
-      // A refused exit leaves the page full screen, and the view stays full.
-      try { await doc.exitFullscreen(); } catch { /* still full screen */ }
-      if (turn !== viewTurn.current) return;
-      if (ownsFull(doc)) { setView("full"); return; }
-    }
+  // The latest choice wins. While the browser is still entering or leaving full screen (`switching`), a choice is only
+  // remembered; when that transition settles, the page is brought to the latest choice: full screen left or asked for
+  // again (the browser may refuse a request it no longer counts as the person's own, and then the view stays as it is).
+  // A choice that leaves full screen shows at once only when no exit is needed; otherwise the view stays full until the
+  // browser has left it, and a refused exit keeps it full.
+  const showView = (next) => {
     setView(next);
     // Focus: the stage starts at the top of the panel.
-    if (next === "focus" && next !== view) pageRef.current?.scrollIntoView?.({ block: "start" });
+    if (next === "focus") pageRef.current?.scrollIntoView?.({ block: "start" });
+  };
+  const enterFull = async () => {
+    const doc = globalThis.document;
+    if (!fullScreenAvailable(doc) || !pageRef.current) { wanted.current = before.current; return; }
+    switching.current = "enter";
+    try { await pageRef.current.requestFullscreen(); } catch { switching.current = null; if (wanted.current === "full") wanted.current = before.current; return; }
+    switching.current = null;
+    settleView();
+  };
+  const leaveFull = async () => {
+    const doc = globalThis.document;
+    switching.current = "exit";
+    try { await doc.exitFullscreen(); } catch { /* refused: still full screen */ }
+    switching.current = null;
+    if (ownsFull(doc) && wanted.current !== "full") { wanted.current = "full"; setView("full"); return; }
+    settleView();
+  };
+  // After a transition: bring the page to the latest choice (each step needs a new choice to start another).
+  const settleView = () => {
+    const doc = globalThis.document, want = wanted.current;
+    if (want === "full") { if (ownsFull(doc)) setView("full"); else void enterFull(); return; }
+    if (ownsFull(doc)) { void leaveFull(); return; }
+    showView(want);
+  };
+  const pickView = (next) => {
+    const doc = globalThis.document;
+    if (!VIEWS.includes(next)) return;
+    if (next === "full" && !switching.current && !ownsFull(doc) && (!fullScreenAvailable(doc) || !pageRef.current)) return;
+    if (next === "full" && !switching.current && !ownsFull(doc) && view !== "full") before.current = view;
+    if (next !== "full") before.current = next;
+    wanted.current = next;
+    // Entering is still pending: a view other than full shows at once; the request, when it completes, is undone.
+    if (switching.current) { if (switching.current === "enter" && next !== "full") showView(next); return; }
+    if (next === "full") { if (ownsFull(doc)) setView("full"); else void enterFull(); return; }
+    if (ownsFull(doc)) { void leaveFull(); return; }
+    if (next !== view) showView(next);
   };
 
   const sc = scenes?.find((x) => x.id === picked) || null;

@@ -188,6 +188,89 @@ describe("on the page: switching views keeps the stage's frame", () => {
     }
   });
 
+  it("the latest choice wins while full screen is still being entered or left", async () => {
+    const doc: any = p.document;
+    doc.fullscreenEnabled = true;
+    doc.fullscreenElement = null;
+    const proto = Object.getPrototypeOf(doc.documentElement);
+    // Both directions held until the test lets them settle, as a browser's animation does.
+    let entering: (() => void) | null = null, leaving: (() => void) | null = null, refuseEntry = false;
+    const asked: unknown[] = [];
+    let exits = 0;
+    proto.requestFullscreen = function (this: unknown) {
+      asked.push(this);
+      if (refuseEntry) return Promise.reject(new TypeError("not allowed"));
+      return new Promise<void>((resolve) => { entering = () => { doc.fullscreenElement = this; fire(doc, "fullscreenchange"); resolve(); }; });
+    };
+    doc.exitFullscreen = () => {
+      exits++;
+      return new Promise<void>((resolve) => { leaving = () => { doc.fullscreenElement = null; fire(doc, "fullscreenchange"); resolve(); }; });
+    };
+    const done = async (step: () => void) => { step(); await settle(30); };
+    try {
+      await p.unmount();
+      const app = { ready: true, instances: [{ name: "atlas", state: "idle" }], needs: [], awaiting: {} };
+      await p.mount(h(R.TestRoomView, { org: { instances: { atlas: {} } }, app }));
+      await settle(30);
+      fire(p.root.querySelector(".tr-scene"), "click");
+      await settle(30);
+      const root = p.root.querySelector(".tr-page") as any;
+      const click = async (label: string) => {
+        fire([...p.root.querySelectorAll(".tr-views button")].find((b: any) => b.textContent === label) as any, "click");
+        await settle(20);
+      };
+
+      // Repeated Full screen during a pending entry: one request, never undone, and the view ends full.
+      await click("Full screen");
+      await click("Full screen");
+      expect(asked.length).toBe(1);
+      await done(() => entering!());
+      expect(exits).toBe(0);
+      expect(doc.fullscreenElement).toBe(root);
+      expect(root.className).toBe("tr-page tr-view-full");
+
+      // Full screen → Normal → Full screen before the exit settles: when it settles, full screen is asked for again.
+      await click("Normal");
+      expect(exits).toBe(1);
+      expect(root.className).toBe("tr-page tr-view-full");   // still full until the browser has left it
+      await click("Full screen");
+      expect(asked.length).toBe(1);                          // nothing asked while the page is still full screen
+      await done(() => leaving!());
+      expect(asked.length).toBe(2);
+      await done(() => entering!());
+      expect(doc.fullscreenElement).toBe(root);
+      expect(root.className).toBe("tr-page tr-view-full");
+
+      // Pending entry, then Focus, then Full screen again: the request stands (no exit) and the view ends full.
+      await click("Normal");
+      await done(() => leaving!());
+      expect(root.className).toBe("tr-page tr-view-normal");
+      const exitsBefore = exits;
+      await click("Full screen");
+      await click("Focus");
+      expect(root.className).toBe("tr-page tr-view-focus");
+      await click("Full screen");
+      await done(() => entering!());
+      expect(exits).toBe(exitsBefore);
+      expect(root.className).toBe("tr-page tr-view-full");
+
+      // Full screen → Focus → Full screen during the exit, and the browser refuses the new request (no activation
+      // left): the view stays where the exit left it, Focus.
+      await click("Focus");
+      await click("Full screen");
+      refuseEntry = true;
+      await done(() => leaving!());
+      expect(doc.fullscreenElement).toBeNull();
+      expect(root.className).toBe("tr-page tr-view-focus");
+      refuseEntry = false;
+      // A later choice still works.
+      await click("Normal");
+      expect(root.className).toBe("tr-page tr-view-normal");
+    } finally {
+      delete proto.requestFullscreen;
+    }
+  });
+
   it("without full screen in the browser (a phone that cannot), only Normal and Focus are offered", async () => {
     const doc: any = p.document;
     doc.fullscreenEnabled = false;
