@@ -1,0 +1,36 @@
+
+  Muse Code 1.4.25
+
+❯ ask me
+
+◆ Request user input Parts — running (1s)
+
+  Which parts should change?
+
+  ⟩ 1. [x] Detectors only
+    2. [ ] Detectors and docs
+    3. [ ] None of the above   Optionally, add details in notes (tab).
+    4. Submit answer (1 checked)
+
+  Enter to toggle · Submit row to continue · ↑/↓ to move · Tab for an optional note · Esc to interrupt
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  mock-model · high · /home/u/work · Launch overrides
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

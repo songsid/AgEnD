@@ -154,9 +154,11 @@ export async function answerRemoteCard(
       if (!text) return { outcome: "refused", reason: "an empty answer" };
       if (!question.freeText) return { outcome: "refused", reason: "this question takes no typed answer" };
       if (question.page !== "options") return { outcome: "refused", reason: `the card is on its ${question.page} page` };
+      if (question.typeOnRow && !await walk(question.options.length, "options")) return { outcome: "stopped", step: "moving to the typed-answer row" };
       const pasted = await io.locked(async () => {
         const card = await current();
         if (!ours(card) || card.kind !== "question" || card.page !== "options") return false;
+        if (question.typeOnRow && card.cursor !== card.options.length) return false;
         return io.paste(text);
       });
       if (!pasted) return { outcome: "stopped", step: "typing the answer" };

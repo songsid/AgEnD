@@ -1,0 +1,16 @@
+◇ Request user input Scope — running (1s)
+  Which scope should the audit cover? This sentence makes the question long enough to wrap over several rows of a short
+  …
+  pane. This sentence makes the question long enough to wrap over several rows of a short pane. This sentence makes the
+  question long enough to wrap over several rows of a short pane. This sentence makes the question long enough to wrap
+  over several rows of a short pane.
+  ⟩ 1. Detectors only
+    2. Detectors and docs
+    3. Docs only
+    4. None of the above             Optionally, add details in notes (tab).
+    5. Tell Muse what to do instead  Type a direct instruction instead of answering.
+  Enter to select · ↑/↓ to move · Tab for an optional note · Esc to interrupt
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
