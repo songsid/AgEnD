@@ -165,6 +165,8 @@ export interface InstanceInput {
   /** Process-local login hold, including General/busy agents before a pause completes. */
   claudeSessionRefused?: { since: number; detail: string } | null;
   staleAuth?: { since: number } | null;
+  /** M-4293: Claude recorded that this agent's sign-in ended and no pause holds it (General): detail names the login. */
+  signInLost?: { since: number; detail: string } | null;
   pausedAt?: number | null;
   /** "crashed" with the time the fleet first saw it so (§3.3). */
   crashedAt?: number | null;
@@ -333,6 +335,12 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
     if (inst.staleAuth || inst.pauseReason === "stale_auth") {
       items.push({ id: `stale-auth:${inst.name}:${inst.staleAuth?.since ?? inst.pausedAt ?? 0}`, type: "instance", instance: inst.name,
         reason: "stale_auth", detail: "", since: inst.staleAuth?.since ?? inst.pausedAt ?? 0 });
+    }
+    // M-4293: the sign-in ended where no pause landed (General cannot pause): the same Connect account, on the agent.
+    if (inst.signInLost && inst.pauseReason !== "auth") {
+      items.push({ id: `signin-lost:${inst.name}:${inst.signInLost.since}`, type: "instance", instance: inst.name, reason: "backend_signin",
+        detail: oneLine(inst.signInLost.detail), since: inst.signInLost.since,
+        ...(inst.signIn ? { signIn: { backend: inst.signIn.backend, ...(inst.signIn.profile ? { profile: inst.signIn.profile } : {}) } } : {}) });
     }
     if (inst.pauseReason === "auth") {
       items.push({ id: `auth:${inst.name}:${inst.pausedAt ?? 0}`, type: "instance", instance: inst.name, reason: "auth_paused", detail: "", since: inst.pausedAt ?? 0,

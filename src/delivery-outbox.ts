@@ -56,6 +56,8 @@ export interface DaemonDeliveryPort {
   get?(deliveryId: string): { state: OutboxState } | undefined;
   /** #1201: the CLI's transcript shows this attempt's delivery consumed (see DeliveryOutbox.markConsumed). */
   markConsumed?(deliveryId: string, targetBootId: string, attemptNo: number, via: ConsumedVia, evidence: string): MarkConsumedResult;
+  /** M-4293: a delivered message the CLI swallowed (its sign-in had ended) and could not send again in time. */
+  markNotDelivered?(deliveryId: string, targetInstance: string, reason: string): boolean;
 }
 
 /** #1201: how the CLI took the delivery — as its own turn, or absorbed into the running turn at a tool boundary. */
@@ -2234,6 +2236,29 @@ export class DeliveryOutbox extends EventEmitter {
    *
    * Fenced like complete(): the row must still be on this boot's attempt.
    */
+  /**
+   * M-4293: this instance's CLI took the delivery but its sign-in had ended, so nothing was done with it, and it could
+   * not be sent again within the age limit: delivered → failed, with the sender's notice. Only this target's own
+   * delivered row moves; any other state (already failed, cancelled, another target) is left as it is.
+   */
+  markNotDelivered(deliveryId: string, targetInstance: string, reason: string): boolean {
+    const now = new Date().toISOString();
+    const text = reason.slice(0, 300);
+    const changed = this.db.transaction((): boolean => {
+      const row = this.db.prepare("SELECT * FROM deliveries WHERE delivery_id=?").get(deliveryId) as OutboxRow | undefined;
+      if (!row || row.target_instance !== targetInstance || row.state !== "delivered") return false;
+      const moved = this.db.prepare(`
+        UPDATE deliveries SET state='failed',updated_at=?,finished_at=?,last_error=?
+        WHERE delivery_id=? AND target_instance=? AND state='delivered'
+      `).run(now, now, text, deliveryId, targetInstance);
+      if (moved.changes !== 1) return false;
+      this.insertFailureNotice(row, "failed", text, now);
+      return true;
+    })();
+    if (changed) this.emit("state", { deliveryId, state: "failed" });
+    return changed;
+  }
+
   markConsumed(deliveryId: string, targetBootId: string, attemptNo: number, via: ConsumedVia, evidence: string): MarkConsumedResult {
     const now = new Date().toISOString();
     const transaction = this.db.transaction((): { result: MarkConsumedResult; cancelledNotice: string | null } => {

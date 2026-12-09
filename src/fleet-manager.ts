@@ -9699,6 +9699,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** #1641: why a target is not taking queued work right now, or null when nothing known holds it. */
   private deliveryWaitingReason(target: string): string | null {
     if (this.sessionOomStopped(target)) return this.sessionOomStopReason(target);
+    const signIn = this.signInLostHold(target);
+    if (signIn) return signIn;
     if (this.lifecycle.isPaused(target)) return t("delivery.hold_state", "paused");
     return this.daemons.get(target)?.notAcceptingReason?.() ?? null;
   }
@@ -13555,7 +13557,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       warmCap: () => this.fleetConfig?.defaults?.warm_cap ?? 0,
       warmOverflow: () => this.fleetConfig?.defaults?.warm_overflow ?? DEFAULT_WARM_OVERFLOW,
       wokeAt: target => this.lifecycle.wokeAtFor(target),
-      notAcceptingReason: target => this.sessionOomStopped(target) ? this.sessionOomStopReason(target) : this.daemons.get(target)?.notAcceptingReason?.() ?? null,
+      notAcceptingReason: target => this.sessionOomStopped(target) ? this.sessionOomStopReason(target) : this.signInLostHold(target) ?? this.daemons.get(target)?.notAcceptingReason?.() ?? null,
       notifyTarget: (target, text) => { this.notifyInstanceTopic(target, text); },
       notifySender: (source, text) => { this.notifyInstanceTopic(source, text); },
       kickPump: () => this.scheduleDeliveryOutboxPump(),
@@ -24269,6 +24271,36 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   /** An instance's interaction observation, pause or wake changed (relayed by the lifecycle): recompute now, not at the tick. */
+  /** M-4293: the login an agent signs in with, as the sign-in notices name it. */
+  private signInLabel(name: string): string {
+    const backend = this.backendNameForInstance(name), profile = this.credentialProfileOf(name, backend);
+    return profile ? t("login.profile_label", backend, profile) : backend;
+  }
+
+  /** M-4293: why this agent takes nothing now because Claude recorded its sign-in ended, or null. */
+  signInLostHold(name: string): string | null {
+    return this.daemons.get(name)?.claudeSignInLostIssue?.() ? t("delivery.hold_signin_lost", this.signInLabel(name)) : null;
+  }
+
+  /**
+   * M-4293: a message kept for after this agent's sign-in. Its sender learns it once: an agent by a notice that waits for
+   * it, a person by ⏳ on the message and one line in the agent's topic per sign-in episode.
+   */
+  onSignInHeld(name: string, held: { first: boolean; swallowed: boolean; fromInstance?: string; deliveryId?: string; status?: { chatId: string; messageId: string; threadId?: string } }): void {
+    const label = this.signInLabel(name);
+    if (held.fromInstance) {
+      try {
+        this.ensureDeliveryOutbox();
+        this.deliveryOutbox!.admitSystemNotice(held.fromInstance, `signin-held:${name}:${held.deliveryId ?? randomUUID()}`,
+          t(held.swallowed ? "delivery.signin_swallowed_agent" : "delivery.signin_held_agent", name, label, held.deliveryId ?? "-"));
+      } catch (err) { this.logger.warn({ err, name }, "Could not tell the sender its message waits for the sign-in"); }
+      return;
+    }
+    if (!held.status) return;
+    this.reactMessageStatus(name, held.status.chatId, held.status.messageId, "queued", held.status.threadId);
+    if (held.first) this.notifyInstanceTopic(name, t("delivery.signin_held_person", name, label));
+  }
+
   onAttentionChanged(name: string): void {
     this.needsPauseCache.delete(name);
     this.needsYou?.poke();
@@ -24619,6 +24651,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         this.needsPauseCache.delete(name);
       }
       const refusedSession = this.daemons.get(name)?.claudeSessionIssue?.();
+      // M-4293: Claude's own record that this CLI's sign-in ended. A pause for it lists its own item (auth_paused).
+      const signInLost = pauseReason === "auth" ? null : this.daemons.get(name)?.claudeSignInLostIssue?.() ?? null;
+      const signInTarget = pauseReason === "auth" || signInLost ? this.signInFor(name) : null;
       out.push({
         name, state: p.state ?? undefined,
         interaction: p.interaction ? { kind: p.interaction.kind, owner: wait?.owner ?? null, episode: p.interaction.episode, since: p.interaction.since } : null,
@@ -24633,7 +24668,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         claudeSessionRefused: refusedSession ? { ...refusedSession, detail: t("needs.reason.claude_session_refused") } : null,
         staleAuth: this.daemons.get(name)?.staleAuthIssue?.() ?? null,
         crashedAt: crashed ? (this.needsCrashedAt.get(name) ?? null) : null,
-        signIn: pauseReason === "auth" ? this.signInFor(name) : null,
+        signIn: signInTarget,
+        signInLost: signInLost ? { since: signInLost.since, detail: (() => {
+          const backend = this.backendNameForInstance(name), profile = this.credentialProfileOf(name, backend);
+          return profile ? t("login.profile_label", backend, profile) : backend;
+        })() } : null,
         modelSwitch: this.modelObservationForInstance(name)?.active ?? null,
         modelUnavailable: this.daemons.get(name)?.codexModelIssue?.() ?? null,
         usageHold: this.daemons.get(name)?.usageHold?.() ?? null,

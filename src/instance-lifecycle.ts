@@ -294,6 +294,8 @@ export interface LifecycleContext {
   retireRemoteCard?(name: string, identity: string | null): void;
   /** #1386: an instance's interaction observation, pause or wake changed ("Needs you" recomputes at once, not at its tick). */
   onAttentionChanged?(name: string): void;
+  /** M-4293: a message kept for after this agent's sign-in (swallowed by the ended login, or held before any write). */
+  onSignInHeld?(name: string, held: { first: boolean; swallowed: boolean; fromInstance?: string; deliveryId?: string; status?: { chatId: string; messageId: string; threadId?: string } }): void;
   /** M-3749: a Claude launch found (or no longer has) MCP servers missing after a profile switch: tell the agent once. */
   onMcpMissing?(name: string, missing: import("./backend/claude-mcp-carry.js").McpMissing | null): void;
   /** #3647: supervision gave up on the instance (crash loop, supervision ended): it will not come back by itself. */
@@ -1536,6 +1538,11 @@ export class InstanceLifecycle {
     // #2822: a usage-limit hold began or ended — Needs you lists it while it lasts.
     daemon.on("model_observation", () => this.ctx.onAttentionChanged?.(name));
     daemon.on("usage_hold", () => this.ctx.onAttentionChanged?.(name));
+    // M-4293: Claude's sign-in ended (or works again) — Needs you offers Connect account while it holds.
+    daemon.on("signin_lost", () => this.ctx.onAttentionChanged?.(name));
+    daemon.on("signin_held", safeHandler((data: { first: boolean; swallowed: boolean; fromInstance?: string; deliveryId?: string; status?: { chatId: string; messageId: string; threadId?: string } }) => {
+      this.ctx.onSignInHeld?.(name, data);
+    }, this.ctx.logger, `daemon.signin_held[${name}]`));
     daemon.on("mcp_missing", (data: { missing: import("./backend/claude-mcp-carry.js").McpMissing | null }) => {
       try { this.ctx.onMcpMissing?.(name, data?.missing ?? null); } catch (err) { this.ctx.logger.warn({ err, name }, "MCP-missing notice failed"); }
       this.ctx.onAttentionChanged?.(name);
