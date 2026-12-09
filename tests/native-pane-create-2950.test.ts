@@ -12,7 +12,7 @@ function fixture(){
  const store=new WindowsAgents(root,bridge),runtime=new FleetWindowsRuntime({owner:{dataDir:root},fleet:()=>fleet,save,emit,stopping:()=>false},{store,bridge});let valid=true,world=true,epoch=0;
  const execution=new SettingsExecution({current:()=>valid,snapshot:()=>fleet});clean.push(()=>execution.close());
  const create=vi.fn(async()=>123),remove=vi.fn(async()=>{}),topic=vi.fn(()=>({current:()=>world,create,remove}));
- const host:NativePaneCreateHost={fleet:()=>fleet,runtime,topic,epoch:()=>epoch,start:vi.fn(async(_name,_cfg,current)=>{if(!current())throw Error('stale');}),close:vi.fn(async()=>true),routes:vi.fn(),warn:vi.fn()};
+ const host:NativePaneCreateHost={fleet:()=>fleet,runtime,topic,prepareLocal:vi.fn(async()=>{}),epoch:()=>epoch,start:vi.fn(async(_name,_cfg,current)=>{if(!current())throw Error('stale');}),close:vi.fn(async()=>true),routes:vi.fn(),warn:vi.fn()};
  const profile={name:'Pane',cli:'claude-code',cwd:'C:\\scratch',sandbox:'read-only'};
  return{fleet,store,runtime,save,bridge,execution,host,profile,create,remove,topic,expire:()=>{valid=false;},replaceWorld:()=>{world=false;},advance:()=>{epoch++;}};
 }
@@ -30,6 +30,25 @@ it('approval names the adapter and exact effect-owner connection; an exec approv
 it('the approved topic, adapter and channel commit together before ordinary persistent start',async()=>{
  const f=fixture(),result=await createNativePane(f.host,f.profile,undefined,()=>true,f.execution);
  expect(f.fleet.instances[result.name]).toMatchObject({native_adapter:'pane',topic_id:123,channel_id:'chosen',runtime:'windows'});expect(f.store.get(result.agent.id).fleet_instance).toBe(result.name);expect(f.host.start).toHaveBeenCalledExactlyOnceWith(result.name,f.fleet.instances[result.name],expect.any(Function));expect(f.execution.completed).toBe(true);expect(f.remove).not.toHaveBeenCalled();expect(f.bridge.start).not.toHaveBeenCalled();
+});
+it('refuses local pane creation before allocating a topic, workspace or config when preflight fails',async()=>{
+ const f=fixture();
+ vi.mocked(f.host.prepareLocal).mockRejectedValue(new Error('local_pane_profile_privacy'));
+ const {cwd,...withoutWorkspace}=f.profile;
+ const workspace=vi.spyOn(f.bridge,'prepareWorkspace');
+ await expect(createNativePane(f.host,withoutWorkspace,undefined,()=>true,f.execution)).rejects.toThrow('local_pane_profile_privacy');
+ expect(f.create).not.toHaveBeenCalled();
+ expect(workspace).not.toHaveBeenCalled();
+ expect(f.save).not.toHaveBeenCalled();
+ expect(f.host.start).not.toHaveBeenCalled();
+ expect(f.store.list()).toEqual([]);
+});
+it('rechecks the approved destination and actor after local pane preflight',async()=>{
+ const f=fixture();
+ vi.mocked(f.host.prepareLocal).mockImplementation(async()=>{f.expire();});
+ await expect(createNativePane(f.host,f.profile,undefined,()=>true,f.execution)).rejects.toThrow('authority or topic destination changed');
+ expect(f.create).not.toHaveBeenCalled();
+ expect(f.save).not.toHaveBeenCalled();
 });
 it('a web-only pane starts without fabricating a topic or connection',async()=>{
  const f=fixture();f.fleet.channels=[]; // Start a new baseline after changing the fixture configuration.

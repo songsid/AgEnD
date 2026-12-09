@@ -14,6 +14,7 @@ export interface LocalPaneOptions {
  launch():Promise<ChildProcess>;mcp(body:PaneMcpBody,current:()=>boolean,stamp?:RequestContextCallStamp):Promise<unknown>;
  /** S-35: the relay's own stderr (bounded) — it was discarded, so a relay that exited at once left no trace. */
  diagnostic?(text:string):void;
+ privacyRefused?(details:{depth:number;mask:number;sid:string}):void;
 }
 export class LocalPaneEndpoint implements NativeMachineEndpoint {
  private static readonly physicalRelays=new Map<string,Set<LocalPaneEndpoint>>();
@@ -65,8 +66,13 @@ export class LocalPaneEndpoint implements NativeMachineEndpoint {
    let told=0;child.stderr?.setEncoding?.("utf8");child.stderr?.on("data",(part:string|Buffer)=>{if(told>=8_192||!this.options.diagnostic)return;const text=String(part).replace(/[\p{Cc}\p{Cf}]+/gu," ").trim().slice(0,8_192-told);told+=text.length;if(text)try{this.options.diagnostic(text);}catch{/* a diagnostic never affects the relay */}});
    child.stdout?.on("data",(bytes:Buffer)=>{try{framer.feed(bytes,raw=>{
     const value=paneStdioOutput(raw);if(value.epoch!==this.attachment)throw Error("Local pane relay epoch differs");
+    if(!ready&&value.type==="privacy-refused"){
+     clearTimeout(timer);
+     try{this.options.privacyRefused?.({depth:value.depth,mask:value.mask,sid:value.sid});}catch{/* logging never affects the refusal */}
+     reject(Error("local_pane_profile_privacy"));this.stop();return;
+    }
     if(!ready){if(value.type!=="hello")throw Error("Local pane relay not ready");if(value.requestContextProtocol!==undefined&&this.options.requestContextProtocol!==1)throw Error("Originating-call protocol not negotiated");this.requestContextProtocol=value.requestContextProtocol===1;this.hostBootId=value.hostBootId;ready=true;clearTimeout(timer);this.connected=true;this.lastLease=performance.now();this.lease();this.interval=setInterval(()=>this.lease(),5000);this.interval.unref();resolve();return;}
-    if(value.type==="hello")throw Error("Duplicate local pane hello");
+    if(value.type==="hello"||value.type==="privacy-refused")throw Error("Unexpected local pane startup frame");
     if(value.type==="output"){for(const listener of this.listeners)listener({type:"pane",machineId:"local",pane:value.snapshot});return;}
     if(value.type==="response"){const row=this.pending.get(value.id);if(!row)return;this.pending.delete(value.id);clearTimeout(row.timer);if(value.ok)row.resolve(value.result);else row.reject(Error("Local pane operation unconfirmed; inspect its owned receipt"));return;}
     if(value.requestContext!==undefined&&!this.requestContextProtocol||this.requestContextProtocol&&value.requestContext===undefined)throw Error("Originating-call protocol not negotiated or stamp missing");

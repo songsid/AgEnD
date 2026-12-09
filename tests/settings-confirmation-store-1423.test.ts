@@ -67,6 +67,18 @@ describe("#1423 pending confirmation owner (no fleet or adapter)", () => {
     const ok = proposal({ key: "ok-key" }); const okView = store.propose(ok).view;
     expect((await store.decide(okView.id, "confirm", admin())).outcome?.detail).toBeUndefined();
   });
+  it.each(["local_pane_profile_privacy","apply_rejected: local_pane_profile_privacy"])("shows a safe reason on confirmed Windows creation: %s", async error => {
+    const p = proposal({ apply: async () => { throw new Error(error); } });
+    const { view } = store.propose(p);
+    const done = await store.decide(view.id, "confirm", admin());
+    expect(done.outcome).toMatchObject({
+      state: "failed",
+      reason_code: "local_pane_profile_privacy",
+      message: expect.stringContaining("another Windows account can change the folder"),
+    });
+    expect(done.outcome?.detail).toBeUndefined();
+    expect(audit).toHaveBeenCalledWith("failed", expect.objectContaining({ id: view.id, reason_code: "local_pane_profile_privacy" }));
+  });
   it("an unauthorised click leaves the pending operation available for the real admin", async () => {
     const p = proposal(); const { view } = store.propose(p);
     const refused = await store.decide(view.id, "confirm", { label: "user", current: () => false }).catch(error => error);

@@ -3134,6 +3134,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       config:name=>Object.hasOwn(this.fleetConfig?.instances??{},name)?this.fleetConfig!.instances[name]:undefined,
       defaults:()=>this.fleetConfig?.defaults,
       generation:()=>[this.managerBootId,this.settingsGeneration],
+      prepareLocal:async current=>{await this.localNativePaneEndpoint(current);},
       epoch:name=>this.lifecycle.epochOf(name),
       backendState:(name,backend)=>!isWindowsInstance(this.fleetConfig?.instances[name])?this.backendAvailabilityFor(name).find(row=>row.backend===backend)?.state:undefined,
       transition:(name,run)=>this.lifecycle.runTransition(name,async transition=>{
@@ -3276,7 +3277,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const result = nativeCliVersionState(cli, version);
     return { ...(result.version ? { native_cli_version: result.version } : {}), native_cli_verification: result.state };
   }
-  private async localNativePaneEndpoint(): Promise<import("./local-pane-endpoint.js").LocalPaneEndpoint> {
+  private async localNativePaneEndpoint(launchCurrent:()=>boolean=()=>true): Promise<import("./local-pane-endpoint.js").LocalPaneEndpoint> {
     if(this.requestContextNativeRetiring)throw Error("Native factory replacement is holding new work");
     const graph=this.requestContextNativeGraph||this.requestContextBoot?this.currentRequestContextNativeGraph():null;
     const admit = (): void => { if(graph&&this.currentRequestContextNativeGraph()!==graph)throw Error("Request-context native factory owner changed");if (this.shuttingDown || this.localPaneDrain || !localWindowsCliEnabled()) throw Error("Local Windows runtime is switched off or draining"); };
@@ -3288,8 +3289,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       ]); admit(); this.localPaneRelay?.stop(); this.localPaneInventory = inventory;
       const relay = await LocalPaneEndpoint.open({ scope: localPaneScope(this.dataDir), ...(graph?{requestContextProtocol:1 as const}:{}), admit, maxAgents: maxAgentsPerMachine,
         diagnostic: text => this.logger.warn({ stderr: text }, "Local Windows pane relay wrote to stderr"),
+        privacyRefused: fields => this.logger.warn(fields, "Local Windows pane profile permissions refused"),
         version: provider => inventory.clis.find(row => row.id === provider && row.runnable)?.version ?? null,
-        launch: () => launchLocalPaneRelay(this.dataDir, admit),
+        launch: () => launchLocalPaneRelay(this.dataDir, () => {
+          admit();
+          if(!launchCurrent())throw Error("Native creation authority expired before starting the local pane relay");
+        }),
         mcp: async (body, current, stamp) => stamp ? (await this.nativePanes()).handle("local", body, current, stamp) : (await this.nativePanes()).handle("local", body, current),
       });
       try { admit(); this.localPaneRelay = graph?this.ownRequestContextNativeFactory(relay,graph):relay; return relay; } catch (error) { relay.stop(); throw error; }
