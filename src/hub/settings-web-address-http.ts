@@ -69,17 +69,21 @@ export function handleHubWebAddressHttp(req: IncomingMessage, res: ServerRespons
         const control = await deps.hubWebAddress!();
         if (!current())
             throw new HubWebAddressError("denied");
+        // M-4292: over the fixed link, the committed address (and an imported private key) posts the security Notice. The
+        // book is told as soon as the control answers — a closed connection or a lapse after the commit still posts it.
+        if (action === "/prepare" && deps.hubLinkNotices && !deps.hubLinkNotices.hasRoom(source))
+            throw new HubWebAddressError("busy");
         const result = !action ? await control.read(ctx) : action === "/prepare" ? await control.prepare(input, ctx) : await control.commit(input, ctx);
-        if (!current())
-            throw new HubWebAddressError("denied");
-        // M-4292: over the fixed link, the committed address (and an imported private key) posts the security Notice.
         const asked = input as { origin?: unknown; certificate?: { mode?: unknown } } | undefined;
         if (action === "/prepare")
             deps.hubLinkNotices?.prepared(source, (result as { ref?: unknown }).ref, { kind: "link", lines: [
                 { key: "hub_link_notice.web_address", args: [String(asked?.origin ?? "")] },
                 ...(asked?.certificate?.mode === "import" ? [{ key: "hub_link_notice.web_address_key" }] : [])] });
         else if (action === "/commit")
-            deps.hubLinkNotices?.committed(source, (input as { ref?: unknown }).ref);
+            deps.hubLinkNotices?.committed(source, (input as { ref?: unknown }).ref,
+                { kind: "link", lines: [{ key: "hub_link_notice.web_address", args: [String((result as { origin?: unknown }).origin ?? "")] }] });
+        if (!current())
+            throw new HubWebAddressError("denied");
         send(res, 200, result);
     })().catch(error => {
         const code = error instanceof HubWebAddressError ? error.code : error instanceof z.ZodError ? "invalid" : "unavailable";

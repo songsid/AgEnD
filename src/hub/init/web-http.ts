@@ -78,6 +78,8 @@ export function handleHubWebInitHttp(req: IncomingMessage, res: ServerResponse, 
     const control = await create();
     if (!owner.current())
       throw new HubWebInitError("denied");
+    if (action === "/prepare" && deps.hubLinkNotices && !deps.hubLinkNotices.hasRoom(held))
+      throw new HubWebInitError("busy");
     let result: unknown;
     if (!action)
       result = await control.inspect(owner);
@@ -100,19 +102,22 @@ export function handleHubWebInitHttp(req: IncomingMessage, res: ServerResponse, 
         .refine(b => (b.bindDn === undefined) === (b.bindPassword === undefined)).parse(input);
       result = await control.fetchCa(b.ref, b.fingerprint, owner, b.bindDn && b.bindPassword ? { bindDn: b.bindDn, password: b.bindPassword } : undefined);
     }
-    if (!owner.current())
-      throw new HubWebInitError("denied");
-    // M-4292: over the fixed link, the service account password (and a browser certificate's private key) typed into the
-    // setup post the security Notice once the Hub is created.
-    const asked = input as { bindPassword?: unknown; browserTls?: unknown } | undefined;
+    // M-4292: over the fixed link, the setup posts the security Notice once the Hub is created: the service account password
+    // (always typed: the setup requires it), a browser certificate's private key, and the two addresses it opens. Told as
+    // soon as the control answers, so a closed connection or a lapse after the commit still posts it.
+    const asked = input as { bindPassword?: unknown; browserTls?: unknown; webOrigin?: unknown; memberOrigin?: unknown } | undefined;
     if (action === "/prepare")
       deps.hubLinkNotices?.prepared(held, (result as { ref?: unknown }).ref, { kind: "secret", lines: [
         ...(asked?.bindPassword !== undefined ? [{ key: "hub_link_notice.setup_secret" }] : []),
-        ...(asked?.browserTls !== undefined ? [{ key: "hub_link_notice.setup_browser_key" }] : [])] });
+        ...(asked?.browserTls !== undefined ? [{ key: "hub_link_notice.setup_browser_key" }] : []),
+        ...(typeof asked?.webOrigin === "string" ? [{ key: "hub_link_notice.web_address", args: [asked.webOrigin] }] : []),
+        ...(typeof asked?.memberOrigin === "string" ? [{ key: "hub_link_notice.member_address", args: [asked.memberOrigin] }] : [])] });
     else if (action === "/commit")
-      deps.hubLinkNotices?.committed(held, (input as { ref?: unknown }).ref);
+      deps.hubLinkNotices?.committed(held, (input as { ref?: unknown }).ref, { kind: "secret", lines: [{ key: "hub_link_notice.setup_secret" }] });
     else if (action === "/cancel")
       deps.hubLinkNotices?.forget(held, (input as { ref?: unknown }).ref);
+    if (!owner.current())
+      throw new HubWebInitError("denied");
     send(res, 200, result);
   })().catch(error => {
     const code = error instanceof HubWebInitError ? error.code : error instanceof z.ZodError ? "invalid" : "unavailable";

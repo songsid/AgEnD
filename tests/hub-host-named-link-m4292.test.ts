@@ -138,17 +138,38 @@ describe("M-4292: the security Notice for a change made over the link", () => {
     book.prepared(link, "ref4", entry); book.committed(link, "ref4"); book.committed(link, "ref4");
     expect(posted).toEqual([{ entry, who: "Alex" }]);
   });
-  it("an entry older than its time is dropped; a failing sink never fails the change", () => {
-    let now = 0;
+  it("nothing is evicted (Fable on #5023): a full session is refused its next prepare instead; others are not", () => {
     const posted: any[] = [];
-    const book = new HubLinkNoticeBook(e => posted.push(e), () => now);
-    book.prepared(link, "old", { kind: "link", lines: [{ key: "x" }] });
+    const book = new HubLinkNoticeBook(e => posted.push(e));
+    const entry = { kind: "link" as const, lines: [{ key: "x" }] };
+    book.prepared(link, "A", entry);
+    for (let i = 0; i < 31; i++) { expect(book.hasRoom(link)).toBe(true); book.prepared(link, `r${i}`, entry); }
+    expect(book.hasRoom(link)).toBe(false);
+    expect(book.hasRoom({ ...link, sessionId: "s2" })).toBe(true);
+    expect(book.hasRoom(host as never)).toBe(true);
+    book.committed(link, "A");
+    expect(posted).toHaveLength(1);
+    expect(book.hasRoom(link)).toBe(true);
+  });
+  it("an old entry is purged when room is asked; a failing sink never fails the change", () => {
+    let now = 0;
+    const book = new HubLinkNoticeBook(() => {}, () => now);
+    for (let i = 0; i < 32; i++) book.prepared(link, `r${i}`, { kind: "link", lines: [{ key: "x" }] });
+    expect(book.hasRoom(link)).toBe(false);
     now = 31 * 60_000;
-    book.committed(link, "old");
-    expect(posted).toEqual([]);
+    expect(book.hasRoom(link)).toBe(true);
     const throwing = new HubLinkNoticeBook(() => { throw Error("down"); });
     throwing.prepared(link, "r", { kind: "link", lines: [{ key: "x" }] });
     expect(() => throwing.committed(link, "r")).not.toThrow();
+  });
+  it("an address commit with nothing remembered still posts over the link (its own answer's address); never on the computer", () => {
+    const posted: any[] = [];
+    const book = new HubLinkNoticeBook((e, who) => posted.push({ e, who }));
+    const always = { kind: "link" as const, lines: [{ key: "hub_link_notice.web_address", args: ["https://hub.example.org"] }] };
+    book.committed(host as never, "unknown", always);
+    expect(posted).toEqual([]);
+    book.committed(link, "unknown", always);
+    expect(posted).toEqual([{ e: always, who: "Alex" }]);
   });
   it("its words: the kind, the field (never a value), the address shown as a value, EN and zh-TW", () => {
     setLocale("en");
@@ -232,6 +253,49 @@ describe("M-4292: each surface tells the book what a change typed or moved", () 
     await drive(handleHubWebInitHttp, deps, "POST", "/api/settings/hub/setup/prepare", { bindPassword: "syn-not-real", browserTls: { certPem: "c", keyPem: "k" } });
     await drive(handleHubWebInitHttp, deps, "POST", "/api/settings/hub/setup/commit", { ref: REF });
     expect(posted).toEqual([{ kind: "secret", keys: ["hub_link_notice.setup_secret", "hub_link_notice.setup_browser_key"], args: [], who: "Alex" }]);
+  });
+  it("a commit whose connection closes, or whose owner lapses, after it succeeded still posts (Fable on #5023)", async () => {
+    for (const card of ["web", "member", "directory", "setup"] as const) {
+      const { posted, book } = setup(true);
+      let live = true;
+      const o = { ...owner(true), current: () => live };
+      const done = async () => { live = false; return card === "directory" ? { ok: true, state: "saved" } : { ok: true, origin: "https://n.example.org" }; };
+      const control: any = { prepare: async () => ({ ok: true, v: 1, ref: REF }), commit: done, apply: done };
+      const deps: any = { hubSetupSession: () => o, hubLinkNotices: book, hubWebAddress: async () => control, hubMemberAddress: async () => control,
+        hubDirectorySettings: async () => control, hubSetup: async () => control };
+      const [handler, base, end, body] = card === "web" ? [handleHubWebAddressHttp, "/api/settings/hub/web-address", "commit", { origin: "https://n.example.org", certificate: { mode: "generate" } }]
+        : card === "member" ? [handleHubMemberAddressHttp, "/api/settings/hub/member-address", "commit", { origin: "https://n.example.org" }]
+        : card === "directory" ? [handleHubDirectoryHostSettingsHttp, "/api/settings/hub/directory", "save", { directory: {}, bindPassword: "syn-not-real" }]
+        : [handleHubWebInitHttp, "/api/settings/hub/setup", "commit", { bindPassword: "syn-not-real" }];
+      await drive(handler as never, deps, "POST", `${base}/prepare`, body);
+      const r = await drive(handler as never, deps, "POST", `${base}/${end}`, { ref: REF });
+      expect([card, r.status]).toEqual([card, 403]);
+      expect([card, posted.length]).toEqual([card, 1]);
+    }
+  });
+  it("a session over the link with no room left: its prepare is refused before the control is asked", async () => {
+    for (const card of ["web", "member", "directory", "setup"] as const) {
+      const { o, book } = setup(true);
+      for (let i = 0; i < 32; i++) book.prepared(o, `r${i}`, { kind: "link", lines: [{ key: "x" }] });
+      const prepare = vi.fn(async () => ({ ok: true, ref: REF }));
+      const control: any = { prepare };
+      const deps: any = { hubSetupSession: () => o, hubLinkNotices: book, hubWebAddress: async () => control, hubMemberAddress: async () => control,
+        hubDirectorySettings: async () => control, hubSetup: async () => control };
+      const [handler, path] = card === "web" ? [handleHubWebAddressHttp, "/api/settings/hub/web-address/prepare"] : card === "member" ? [handleHubMemberAddressHttp, "/api/settings/hub/member-address/prepare"]
+        : card === "directory" ? [handleHubDirectoryHostSettingsHttp, "/api/settings/hub/directory/prepare"] : [handleHubWebInitHttp, "/api/settings/hub/setup/prepare"];
+      const r = await drive(handler as never, deps, "POST", path as string, { origin: "https://n.example.org" });
+      expect([card, r.status >= 400 && r.status < 500 && r.status !== 403]).toEqual([card, true]);
+      expect(prepare).not.toHaveBeenCalled();
+    }
+  });
+  it("Hub setup over the link names the two addresses it opens", async () => {
+    const { posted, o, book } = setup(true);
+    const control = { prepare: async () => ({ v: 1, ref: REF }), commit: async () => ({ ok: true }) };
+    const deps = { hubSetupSession: () => o, hubSetup: async () => control, hubLinkNotices: book };
+    await drive(handleHubWebInitHttp, deps, "POST", "/api/settings/hub/setup/prepare", { bindPassword: "syn-not-real", webOrigin: "https://hub.example.org", memberOrigin: "https://member.example.org" });
+    await drive(handleHubWebInitHttp, deps, "POST", "/api/settings/hub/setup/commit", { ref: REF });
+    expect(posted).toEqual([{ kind: "secret", keys: ["hub_link_notice.setup_secret", "hub_link_notice.web_address", "hub_link_notice.member_address"],
+      args: ["https://hub.example.org", "https://member.example.org"], who: "Alex" }]);
   });
   it("Hub setup: the owner lapsing during the work withholds the answer (asked again before it is sent)", async () => {
     let live = true;

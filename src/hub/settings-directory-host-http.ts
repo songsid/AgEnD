@@ -48,18 +48,20 @@ export function handleHubDirectoryHostSettingsHttp(req: IncomingMessage, res: Se
     if (!current()) throw new HubProtocolError("revoked");
     const control = await create();
     if (!current()) throw new HubProtocolError("revoked");
+    if (action === "/prepare" && deps.hubLinkNotices && !deps.hubLinkNotices.hasRoom(source)) throw new HubProtocolError("backpressure");
     const result = !action ? control.read(context) : action === "/prepare" ? await control.prepare(input, context)
       : action === "/test" ? await control.test(input, context) : action === "/cancel" ? control.cancel(input, context)
       : action === "/ca/inspect" ? await control.inspectCa(input, context) : action === "/ca/fetch" ? await control.fetchCa(input, context)
       : await control.apply(input, context); // The fleet listener survives the Hub remount; no Hub cookie or response transfer.
-    if (!current()) throw new HubProtocolError("revoked");
     const restored = action === "/save" && "state" in result && result.state === "restored";
-    // M-4292: over the fixed link, a service account password typed in /prepare posts the security Notice once saved.
+    // M-4292: over the fixed link, a service account password typed in /prepare posts the security Notice once saved — told
+    // as soon as the control answers, so a closed connection or a lapse after the save still posts it.
     const ref = (input as { ref?: unknown } | undefined)?.ref;
     if (action === "/prepare" && (input as { bindPassword?: unknown }).bindPassword !== undefined)
       deps.hubLinkNotices?.prepared(source, (result as { ref?: unknown }).ref, { kind: "secret", lines: [{ key: "hub_link_notice.directory_secret" }] });
     else if (action === "/save" && !restored) deps.hubLinkNotices?.committed(source, ref);
     else if (action === "/cancel" || restored) deps.hubLinkNotices?.forget(source, ref);
+    if (!current()) throw new HubProtocolError("revoked");
     send(res, restored ? 503 : 200, result);
   })().catch(error => {
     const refusal = directorySettingsRefusal(error);

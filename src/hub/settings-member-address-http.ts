@@ -69,19 +69,23 @@ export function handleHubMemberAddressHttp(req: IncomingMessage, res: ServerResp
         }
         if (!current())
             throw new HubMemberAddressError("denied");
+        if (action === "/prepare" && deps.hubLinkNotices && !deps.hubLinkNotices.hasRoom(source))
+            throw new HubMemberAddressError("busy");
         const control = await deps.hubMemberAddress!();
         if (!current())
             throw new HubMemberAddressError("denied");
         const result = !action ? await control.read(ctx) : list ? await control.notices(ctx, before === null ? undefined : Number(before))
             : noticeAck ? await control.acknowledge(noticeAck[1]!, ctx) : action === "/prepare" ? await control.prepare(input, ctx) : await control.commit(input, ctx);
-        if (!current())
-            throw new HubMemberAddressError("denied");
-        // M-4292: over the fixed link, the committed Fleet connection address posts the security Notice.
+        // M-4292: over the fixed link, the committed Fleet connection address posts the security Notice — told as soon as the
+        // control answers, so a closed connection or a lapse after the commit still posts it.
         if (action === "/prepare")
             deps.hubLinkNotices?.prepared(source, (result as { ref?: unknown }).ref, { kind: "link",
                 lines: [{ key: "hub_link_notice.member_address", args: [String((input as { origin?: unknown } | undefined)?.origin ?? "")] }] });
         else if (action === "/commit")
-            deps.hubLinkNotices?.committed(source, (input as { ref?: unknown }).ref);
+            deps.hubLinkNotices?.committed(source, (input as { ref?: unknown }).ref,
+                { kind: "link", lines: [{ key: "hub_link_notice.member_address", args: [String((result as { origin?: unknown }).origin ?? "")] }] });
+        if (!current())
+            throw new HubMemberAddressError("denied");
         send(res, 200, result);
     })().catch(error => {
         const code = error instanceof HubMemberAddressError ? error.code : error instanceof z.ZodError ? "invalid" : "unavailable";
