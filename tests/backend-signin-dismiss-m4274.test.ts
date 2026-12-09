@@ -140,3 +140,12 @@ it("review: a stale tab's add cannot bring back a CLI another tab dismissed", as
   expect(readPendingBackendSignIns(dir).selected).toEqual(["codex", "claude-code"]);
   await expect(h.c.add(h.owner, ["grok"])).rejects.toThrow("invalid_signin_checklist");
 });
+
+it("review: before the first scan, a CLI selected here but not yet in the file stays pending", async () => {
+  const dir = temp(); writePendingBackendSignIns(dir, { version: 1, selected: ["codex", "kiro-cli"], pending: ["kiro-cli"] });
+  const owner = {}, c = new BrowserBackendSignIns({ dataDir: dir, selected: ["codex", "kiro-cli", "claude-code"], current: who => who === owner,
+    installed: async () => [], checkAuth: async () => "invalid", transport: () => ({}) as any });
+  closers.push(() => c.close());
+  await c.dismiss(owner, "kiro-cli");
+  expect(readPendingBackendSignIns(dir)).toEqual({ version: 1, selected: ["codex", "claude-code"], pending: ["claude-code"] });
+});
