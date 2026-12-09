@@ -127,3 +127,14 @@ it("review: stop retires a read in flight; a start while it is pending reads aga
   pending[1]!(utf16("WSL version: 2.5.0.0\r\n")); await flush(); expect(watch.update()).toBeNull();   // an earlier run's answer
   pending[2]!(utf16("WSL version: 2.6.3.0\r\n")); await flush(); expect(watch.update()).toEqual({ version: "2.6.3.0" });
 });
+
+it("review: an earlier run's read ending does not let the current run start a second read beside its own", async () => {
+  const pending: Array<(b: Buffer) => void> = [], ticks: Array<() => void> = [];
+  const run = vi.fn(() => new Promise<Buffer>(r => { pending.push(r); }));
+  const watch = new WslVersionWatch({ run, setTimer: fn => { ticks.push(fn); return {}; }, clearTimer: () => {} });
+  watch.start(); watch.stop(); watch.start();
+  expect(run).toHaveBeenCalledTimes(2);
+  pending[0]!(utf16("WSL version: 2.5.0.0\r\n")); await flush();   // the stopped run's read ends
+  ticks[1]!(); expect(run).toHaveBeenCalledTimes(2);   // the current run's own read is still in flight
+  pending[1]!(utf16("WSL version: 2.6.3.0\r\n")); await flush(); expect(watch.update()).toEqual({ version: "2.6.3.0" });
+});
