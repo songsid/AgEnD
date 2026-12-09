@@ -25,7 +25,7 @@ describe("hostAuditActor", () => {
   });
   it("a label the audit would refuse is made one it keeps, so the 'via link' fact is never lost", () => {
     expect(hostAuditActor({ who: "A\u0000l\nex" })).toEqual({ kind: "local-host", via: "link", who: "A l ex" });
-    expect(hostAuditActor({ who: "x".repeat(500) }).who).toHaveLength(HUB_AUDIT_LINK_WHO_MAX);
+    expect((hostAuditActor({ who: "x".repeat(500) }) as { who?: string }).who).toHaveLength(HUB_AUDIT_LINK_WHO_MAX);
     expect(hostAuditActor({ who: " \n " })).toEqual({ kind: "local-host", via: "link", who: "?" });
     const s = store();
     for (const who of ["A\u0000l\nex", "x".repeat(500), " \n "]) expect(() => s.write(hostAuditActor({ who }))).not.toThrow();

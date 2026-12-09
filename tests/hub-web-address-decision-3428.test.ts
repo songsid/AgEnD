@@ -62,7 +62,7 @@ describe("#3428 authoritative web-address SQL", () => {
         for (const link of [{ who: "Alex" }, undefined]) {
             const r = rig();
             r.decision.commit(r.request(), () => true, link);
-            const actor = (r.audit.appendInTransaction.mock.calls.at(-1)![0] as { actor: unknown }).actor;
+            const actor = (r.audit.appendInTransaction.mock.calls.at(-1)![0] as unknown as { actor: unknown }).actor;
             expect(actor).toEqual(link ? { kind: "local-host", via: "link", who: "Alex" } : { kind: "local-host" });
         }
     });
