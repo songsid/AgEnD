@@ -88,6 +88,11 @@ export interface HubInitHostOwner {
   authorityEpoch: number;
   requestId: string;
   current(): boolean;
+  /**
+   * M-4292: the fixed link's verified admin, not the AgEnD computer's own session. Its changes that type a secret or move
+   * an address post the never-silent security Notice naming `who` (hub-link-notice.ts). Absent on the AgEnD computer.
+   */
+  overLink?: { readonly who: string };
 }
 /** Durable provenance contains hashes/ids only, never the session record, cookie, callback or service password. */
 export interface HubInitConfirmationProvenance {

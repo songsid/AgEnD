@@ -3,7 +3,7 @@ import { html } from "/assets/app-html.js";
 import { DirectoryNotices } from "./hub-directory-notices.js";
 const PREFIX = "/api/settings/hub/security-notices/directory";
 export function hostDirectoryNoticesOffered(doc = typeof document !== "undefined" ? document : null) {
-  return doc?.body?.dataset.hubDirectoryNotices === "1" && doc.body.dataset.publicLink !== "1" && doc.body.dataset.hub !== "hub";
+  return doc?.body?.dataset.hubDirectoryNotices === "1" && doc.body.dataset.hub !== "hub";
 }
 export function createHostDirectoryNoticeClient({ fetchImpl = (...args) => fetch(...args) } = {}) {
   const call = async (path, method = "GET") => {

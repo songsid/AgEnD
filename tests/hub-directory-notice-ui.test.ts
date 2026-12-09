@@ -104,11 +104,11 @@ describe("capability skew and private API adapters", () => {
     expect(ui.directoryNoticesOffered(s, { ...c, directorySecurityNoticesV1: false })).toBe(false);
     expect(ui.directoryNoticesOffered(s, { ...c, acknowledgeDirectorySecurityNotice: undefined })).toBe(false);
   });
-  it("uses only a local host display mark, never Hub or public-link marks", async () => {
+  it("uses only the host display mark (the server's, over the fixed link too: M-4292), never a Hub mark", async () => {
     const p = page(); pages.push(p); const body = p.document.body;
     expect(host.hostDirectoryNoticesOffered()).toBe(false);
     body.dataset.hubDirectoryNotices = "1"; expect(host.hostDirectoryNoticesOffered()).toBe(true);
-    body.dataset.publicLink = "1"; expect(host.hostDirectoryNoticesOffered()).toBe(false);
+    body.dataset.publicLink = "1"; expect(host.hostDirectoryNoticesOffered()).toBe(true);   // marked for the link's verified admin
     delete body.dataset.publicLink; body.dataset.hub = "hub"; expect(host.hostDirectoryNoticesOffered()).toBe(false);
   });
   it("the Hub client uses its CSRF-bound same-origin API and exact older anchor", async () => {

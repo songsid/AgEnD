@@ -145,9 +145,10 @@ describe("AD editor's mounted presentation",()=>{
       expect(c.saveDirectorySettings).not.toHaveBeenCalled();expect(p.root.querySelector("dialog")).toBeNull();expect(p.root.textContent).toContain("certificate changed");
     }finally{certs.cleanup();}
   });
-  it("host adapter is absent on a retained, public or Hub shell",()=>{
-    for(const dataset of [{},{hubDirectorySettings:"1",publicLink:"1"},{hubDirectorySettings:"1",hub:"hub"}])expect(host.hubDirectoryMarked({body:{dataset}})).toBe(false);
+  it("host adapter is absent on a retained or Hub shell; the server's mark alone decides over the fixed link (M-4292)",()=>{
+    for(const dataset of [{},{publicLink:"1"},{hubDirectorySettings:"1",hub:"hub"}])expect(host.hubDirectoryMarked({body:{dataset}})).toBe(false);
     expect(host.hubDirectoryMarked({body:{dataset:{hubDirectorySettings:"1"}}})).toBe(true);
+    expect(host.hubDirectoryMarked({body:{dataset:{hubDirectorySettings:"1",publicLink:"1"}}})).toBe(true);
   });
 
 });
