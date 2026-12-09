@@ -40,6 +40,7 @@ import { isCredentialProfileName } from "./backend/credential-profile.js";
 import { hostIds, type HostCliWith } from "./cli-registry.js";
 import { readAntigravityStoreMeta, type AntigravityStoreMeta } from "./antigravity-store.js";
 import { credentialProfileLaunch } from "./backend/credential-profile.js";
+import { USAGE_SIGNIN_ARGS } from "./usage/claude-usage-signin.js";
 
 /** The CLIs that have a "Keep sign-in alive" run (cli-registry.ts: `host.keepAlive`). */
 export const KEEPALIVE_BACKENDS: readonly KeepAliveBackend[] = Object.freeze(hostIds("keepAlive") as KeepAliveBackend[]);
@@ -281,6 +282,8 @@ export interface KeepAliveRunners {
   claudeStatus(configDir: string | null, cwd: string, signal: AbortSignal): Promise<ClaudeStatusRun>;
   /** The opt-in fallback: one tiny `claude -p` on the smallest model, no tools, no MCP, no settings, no saved session. */
   claudeFallback(configDir: string | null, cwd: string, signal: AbortSignal): Promise<{ code: number | null }>;
+  /** M-4298: `claude auth logout` in a usage-only sign-in's own dir (its Disconnect). Absent from a test's fake runners. */
+  claudeLogout?(configDir: string, cwd: string, signal: AbortSignal): Promise<{ code: number | null }>;
   /** `codex app-server` → initialize → `account/read {refreshToken:true}`, CODEX_HOME = `runHome`. */
   codexRefresh(runHome: string, signal: AbortSignal): Promise<CodexRefreshRun>;
   /** `agy [--app_data_dir <folder>] models` (a named account's launch: its arguments and the variables that keep its sign-in in its own file; none for the default sign-in). Lists models; no prompt, no model call. */
@@ -344,6 +347,11 @@ export function makeRunners(bin: { claude: string; codex: string; agy?: string }
     const parsed = parseClaudeAuthStatus(r.stdout);
     const m = /"loginExpiresAt"\s*:\s*"([0-9TZ:.+-]{10,40})"/.exec(r.stdout), at = m ? Date.parse(m[1]) : NaN;
     return { code: r.code, loggedIn: parsed.loggedIn, ...(Number.isFinite(at) ? { loginExpiresAt: at } : {}) };
+  },
+  // M-4298: Disconnect of a usage-only sign-in (its own dir only): `claude auth logout`, nothing else.
+  async claudeLogout(configDir, cwd, signal) {
+    const r = await runCli(bin.claude, [...USAGE_SIGNIN_ARGS.logout], { env: runEnv({ CLAUDE_CONFIG_DIR: configDir }), cwd, timeoutMs: CLAUDE_TIMEOUT_MS, signal });
+    return { code: r.code };
   },
   async claudeFallback(configDir, cwd, signal) {
     const r = await runCli(bin.claude, ["-p", "Reply with the single word OK.", "--model", "haiku", "--max-turns", "1", "--tools", "", "--strict-mcp-config",

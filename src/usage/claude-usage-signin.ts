@@ -1,0 +1,263 @@
+/**
+ * M-4298: a usage-only Claude sign-in beside a setup-token profile.
+ *
+ * A profile whose agents run on a setup-token cannot read `api/oauth/usage` (a setup-token's own `/usage` says "Other
+ * limits and usage credits aren't shown for this sign-in"), so its per-model limits (Fable) stay out of sight. This is a
+ * second, separate OAuth grant, in a config dir of its own, used to read usage and nothing else:
+ *
+ * - **Where:** `<AGEND_HOME>/credential-profiles/claude-code-usage/<profile>/` (0700). Never the runner's dir, never the
+ *   credential vault. No agent's launch ever names it.
+ * - **What runs in it:** `claude auth login` (the dashboard's sign-in window), `claude auth status --json` (the refresh)
+ *   and `claude auth logout` (Disconnect) — and the usage reader's GET of `api/oauth/usage`. Nothing else, ever: no model
+ *   request, no tiny-call fallback (tests pin every use of this module's dir).
+ * - **Refresh never beside a runner:** only `auth status` in this dir; it rotates this grant's own tokens. A setup-token
+ *   has no refresh, so the two never meet.
+ * - **Same seat:** a setup-token carries no account ids, so the seat is judged by fingerprint: the weekly reset instants
+ *   equal and the weekly percentages within 2 points, judged only when both readings are fresh and one is above 0.
+ */
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { isCredentialProfileName } from "../backend/credential-profile.js";
+
+const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+/** The keeper's renewal cadence for one sign-in, as Keep sign-in alive's (signin-keepalive.ts RUN_EVERY_MS). */
+export const USAGE_SIGNIN_RUN_EVERY_MS = 23 * HOUR;
+/** The usage reader refreshes when the access token is this close to its end (the CLI's own window). */
+export const USAGE_SIGNIN_REFRESH_WINDOW_MS = 5 * MIN;
+/** "Sign in again" shows this long before the sign-in's stored end (the CLI's own "expires in N days" window). */
+export const USAGE_SIGNIN_ENDS_SOON_MS = 3 * DAY;
+/** The agents' statusline reading counts as fresh this long (statusline-usage.ts STATUSLINE_MAX_AGE_MS). */
+export const USAGE_SIGNIN_STATUSLINE_FRESH_MS = 60 * MIN;
+const SETTINGS_FILE = "claude-usage-signin.json";
+
+/** The only argument lists this module's dir is ever run with, besides the sign-in window's `claude auth login`. */
+export const USAGE_SIGNIN_ARGS = Object.freeze({
+  status: Object.freeze(["auth", "status", "--json"]),
+  logout: Object.freeze(["auth", "logout"]),
+});
+
+/** The folder that holds every usage sign-in. */
+export function claudeUsageSigninRoot(agendHome: string): string {
+  return join(resolve(agendHome), "credential-profiles", "claude-code-usage");
+}
+
+/** A profile's usage sign-in dir, or null for a name that is not a credential profile's. */
+export function claudeUsageSigninDir(agendHome: string, profile: string): string | null {
+  if (!isCredentialProfileName(profile)) return null;
+  return join(claudeUsageSigninRoot(agendHome), profile);
+}
+
+/** The dir, made (0700) if it is missing. Refused (null) when anything on its path is a link or not a folder. */
+export function ensureClaudeUsageSigninDir(agendHome: string, profile: string): string | null {
+  const dir = claudeUsageSigninDir(agendHome, profile);
+  if (!dir) return null;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const p of [dir, dirname(dir)]) { const s = lstatSync(p); if (s.isSymbolicLink() || !s.isDirectory()) return null; }
+  return dir;
+}
+
+/** The environment a run in the dir gets on top of the runner's own: the dir, and nothing else. */
+export function claudeUsageSigninEnv(dir: string): { CLAUDE_CONFIG_DIR: string } {
+  return { CLAUDE_CONFIG_DIR: dir };
+}
+
+/** Profiles that have a usage sign-in dir (one level, no recursion). */
+export function claudeUsageSigninProfiles(agendHome: string): string[] {
+  let names: string[];
+  try { names = readdirSync(claudeUsageSigninRoot(agendHome)); } catch { return []; }
+  return names.filter(name => isCredentialProfileName(name)).sort();
+}
+
+// ── The stored login, as dates ─────────────────────────────────────────────────────────────────────────────────
+
+export interface UsageSigninLogin {
+  state: "missing" | "ok" | "ended";
+  expiresAt?: number;
+  /** The stored end of the sign-in (`refreshTokenExpiresAt`): the server may hold it there. */
+  endsAt?: number;
+  plan?: string;
+}
+
+/** The dir's `.credentials.json`, as dates — never its tokens. "ended": the CLI blanked it after a refused refresh. */
+export function readUsageSigninLogin(dir: string): UsageSigninLogin {
+  let o: Record<string, unknown> | null = null;
+  try { o = (JSON.parse(readFileSync(join(dir, ".credentials.json"), "utf8")) as { claudeAiOauth?: Record<string, unknown> })?.claudeAiOauth ?? null; }
+  catch { return { state: "missing" }; }
+  if (!o || typeof o !== "object") return { state: "missing" };
+  const num = (v: unknown) => typeof v === "number" && Number.isFinite(v) ? v : undefined;
+  const expiresAt = num(o.expiresAt), endsAt = num(o.refreshTokenExpiresAt);
+  const plan = typeof o.subscriptionType === "string" && /^[a-z0-9_-]{1,32}$/i.test(o.subscriptionType) ? o.subscriptionType.toLowerCase() : undefined;
+  const blank = expiresAt === 0 || typeof o.accessToken !== "string" || !o.accessToken || typeof o.refreshToken !== "string" || !o.refreshToken;
+  return { state: blank ? "ended" : "ok", ...(expiresAt !== undefined ? { expiresAt } : {}), ...(endsAt !== undefined ? { endsAt } : {}), ...(plan ? { plan } : {}) };
+}
+
+// ── Settings: Keep sign-in alive (on unless turned off) and the last renewal ───────────────────────────────────
+
+export type UsageSigninOutcome = "refreshed" | "not_needed" | "needs_sign_in" | "transient";
+interface Stored { keepAlive?: boolean; lastAt?: number; lastOutcome?: UsageSigninOutcome }
+const OUTCOMES: ReadonlySet<string> = new Set(["refreshed", "not_needed", "needs_sign_in", "transient"]);
+
+function readSettings(dataDir: string): Map<string, Stored> {
+  const out = new Map<string, Stored>();
+  let raw: unknown;
+  try { raw = JSON.parse(readFileSync(join(dataDir, SETTINGS_FILE), "utf8")); } catch { return out; }
+  const profiles = (raw as { profiles?: unknown })?.profiles;
+  if (!profiles || typeof profiles !== "object" || Array.isArray(profiles)) return out;
+  for (const [name, v] of Object.entries(profiles as Record<string, unknown>)) {
+    if (!isCredentialProfileName(name) || !v || typeof v !== "object") continue;
+    const s = v as Record<string, unknown>;
+    out.set(name, {
+      ...(typeof s.keepAlive === "boolean" ? { keepAlive: s.keepAlive } : {}),
+      ...(typeof s.lastAt === "number" && Number.isFinite(s.lastAt) ? { lastAt: s.lastAt } : {}),
+      ...(typeof s.lastOutcome === "string" && OUTCOMES.has(s.lastOutcome) ? { lastOutcome: s.lastOutcome as UsageSigninOutcome } : {}),
+    });
+  }
+  return out;
+}
+function writeSettings(dataDir: string, all: Map<string, Stored>): void {
+  const profiles: Record<string, Stored> = Object.create(null);
+  for (const [name, s] of all) profiles[name] = s;
+  const path = join(dataDir, SETTINGS_FILE), tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ v: 1, profiles }, null, 1) + "\n", { mode: 0o600 });
+  renameSync(tmp, path);
+}
+function updateSettings(dataDir: string, profile: string, change: (s: Stored) => Stored | null): void {
+  const all = readSettings(dataDir), next = change(all.get(profile) ?? {});
+  if (next) all.set(profile, next); else all.delete(profile);
+  writeSettings(dataDir, all);
+}
+
+/** Keep sign-in alive for this usage sign-in: on unless the person turned it off. */
+export function usageSigninKeepAlive(dataDir: string, profile: string): boolean {
+  return readSettings(dataDir).get(profile)?.keepAlive !== false;
+}
+export function setUsageSigninKeepAlive(dataDir: string, profile: string, enabled: boolean): void {
+  updateSettings(dataDir, profile, s => ({ ...s, keepAlive: enabled }));
+}
+
+// ── Same seat ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface WeeklyReading { usedPercent: number; resetsAtMs: number | null; observedAtMs: number }
+export type SeatVerdict = "same" | "different" | "unknown";
+
+/**
+ * The leader's rule (12-10): reset instants equal (to the minute) and weekly % within 2 points. Judged only when both
+ * readings are fresh and at least one is above 0; otherwise "unknown", and nothing is shown.
+ */
+export function judgeSeat(api: WeeklyReading | null, agents: WeeklyReading | null, now: number): SeatVerdict {
+  if (!api || !agents || api.resetsAtMs === null || agents.resetsAtMs === null) return "unknown";
+  if (now - api.observedAtMs > USAGE_SIGNIN_STATUSLINE_FRESH_MS || now - agents.observedAtMs > USAGE_SIGNIN_STATUSLINE_FRESH_MS) return "unknown";
+  if (!(api.usedPercent > 0 || agents.usedPercent > 0)) return "unknown";
+  return Math.abs(api.resetsAtMs - agents.resetsAtMs) < MIN && Math.abs(api.usedPercent - agents.usedPercent) <= 2 ? "same" : "different";
+}
+
+/** The last verdict per profile, as the usage reader found it (memory only: a restart judges again). */
+const seats = new Map<string, SeatVerdict>();
+export function rememberSeat(profile: string, verdict: SeatVerdict): void { seats.set(profile, verdict); }
+export function lastSeat(profile: string): SeatVerdict { return seats.get(profile) ?? "unknown"; }
+
+// ── Refresh: `claude auth status` in the usage dir, one at a time per profile ──────────────────────────────────
+
+/** Runs `claude auth status --json` with `CLAUDE_CONFIG_DIR` = the dir (keep-alive's runner; code null: it did not finish). */
+export type UsageSigninStatusRunner = (dir: string) => Promise<{ code: number | null }>;
+const running = new Map<string, Promise<UsageSigninOutcome>>();
+
+/** Renew the usage sign-in once (joined when one already runs for the profile), and record the outcome. */
+export function refreshUsageSignin(dataDir: string, profile: string, run: UsageSigninStatusRunner, now: () => number = Date.now): Promise<UsageSigninOutcome> {
+  const dir = claudeUsageSigninDir(dataDir, profile);
+  if (!dir) return Promise.resolve("needs_sign_in");
+  const live = running.get(dir);
+  if (live) return live;
+  const p = (async (): Promise<UsageSigninOutcome> => {
+    const before = readUsageSigninLogin(dir);
+    if (before.state !== "ok") return "needs_sign_in";
+    let code: number | null = null;
+    try { code = (await run(dir)).code; } catch { code = null; }
+    const after = readUsageSigninLogin(dir);
+    // Judged from the file, as keep-alive does: the CLI answers loggedIn even after it blanked a refused login.
+    if (after.state === "ended") return "needs_sign_in";
+    if (after.state === "ok" && (after.expiresAt ?? 0) > (before.expiresAt ?? 0)) return "refreshed";
+    if (code === null) return "transient";
+    return after.state === "ok" && (after.expiresAt ?? 0) > now() + USAGE_SIGNIN_REFRESH_WINDOW_MS ? "not_needed" : "transient";
+  })().then(outcome => {
+    try { updateSettings(dataDir, profile, s => ({ ...s, lastAt: now(), lastOutcome: outcome })); } catch { /* the outcome stands */ }
+    return outcome;
+  }).finally(() => running.delete(dir));
+  running.set(dir, p);
+  return p;
+}
+
+/** Is the access token at (or within 5 minutes of) its end? */
+export function usageSigninDue(login: UsageSigninLogin, now: number): boolean {
+  return login.state === "ok" && (login.expiresAt === undefined || login.expiresAt <= now + USAGE_SIGNIN_REFRESH_WINDOW_MS);
+}
+
+/**
+ * Keep sign-in alive's pass over every usage sign-in (on unless turned off): one whose access token is due and that was
+ * not renewed in the last 23 hours is renewed. It never runs in any dir but a usage sign-in's.
+ */
+export async function keepUsageSigninsAlive(dataDir: string, run: UsageSigninStatusRunner, now: () => number = Date.now): Promise<void> {
+  const settings = readSettings(dataDir);
+  for (const profile of claudeUsageSigninProfiles(dataDir)) {
+    const s = settings.get(profile);
+    if (s?.keepAlive === false) continue;
+    if (s?.lastAt !== undefined && now() - s.lastAt < USAGE_SIGNIN_RUN_EVERY_MS) continue;
+    const dir = claudeUsageSigninDir(dataDir, profile)!;
+    if (!usageSigninDue(readUsageSigninLogin(dir), now())) continue;
+    await refreshUsageSignin(dataDir, profile, run, now);
+  }
+}
+
+// ── Disconnect ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Runs `claude auth logout` with `CLAUDE_CONFIG_DIR` = the dir. */
+export type UsageSigninLogoutRunner = (dir: string) => Promise<unknown>;
+
+/** Sign the usage sign-in out, then remove its dir and its settings. The agents' setup-token is never touched. */
+export async function disconnectUsageSignin(dataDir: string, profile: string, logout: UsageSigninLogoutRunner): Promise<boolean> {
+  const dir = claudeUsageSigninDir(dataDir, profile);
+  if (!dir || !existsSync(dir)) return false;
+  // Only this module's own dir, by its exact shape: <root>/<profile>, both real folders (a linked root or dir is never followed).
+  if (dirname(dir) !== claudeUsageSigninRoot(dataDir) || basename(dir) !== profile) return false;
+  for (const p of [dirname(dir), dir]) { const s = lstatSync(p); if (s.isSymbolicLink() || !s.isDirectory()) return false; }
+  try { await logout(dir); } catch { /* the folder goes anyway: the grant in it can no longer be used */ }
+  rmSync(dir, { recursive: true, force: true });
+  try { updateSettings(dataDir, profile, () => null); } catch { /* nothing kept */ }
+  return true;
+}
+
+// ── The Accounts card's line ───────────────────────────────────────────────────────────────────────────────────
+
+export interface UsageSigninView {
+  connected: boolean;
+  /** The stored login says it is over (blanked after a refused refresh): sign in again. */
+  ended?: true;
+  plan?: string;
+  /** The stored end of the sign-in, ISO. */
+  endsAt?: string;
+  /** Within 3 days of `endsAt`. */
+  endsSoon?: true;
+  keepAlive: boolean;
+  lastAt?: string;
+  lastOutcome?: UsageSigninOutcome;
+  /** "different": the usage sign-in looks like another account; Usage shows the agents' own numbers. */
+  seat?: "different";
+}
+
+export function usageSigninView(dataDir: string, profile: string, now: number = Date.now()): UsageSigninView {
+  const dir = claudeUsageSigninDir(dataDir, profile);
+  const s = readSettings(dataDir).get(profile) ?? {};
+  const keepAlive = s.keepAlive !== false;
+  const login = dir ? readUsageSigninLogin(dir) : { state: "missing" as const };
+  if (login.state === "missing") return { connected: false, keepAlive };
+  const ended = login.state === "ended" || s.lastOutcome === "needs_sign_in";
+  return {
+    connected: !ended, ...(ended ? { ended: true as const } : {}), keepAlive,
+    ...(login.plan ? { plan: login.plan } : {}),
+    ...(login.endsAt !== undefined ? { endsAt: new Date(login.endsAt).toISOString() } : {}),
+    ...(!ended && login.endsAt !== undefined && login.endsAt - now <= USAGE_SIGNIN_ENDS_SOON_MS ? { endsSoon: true as const } : {}),
+    ...(s.lastAt !== undefined ? { lastAt: new Date(s.lastAt).toISOString() } : {}),
+    ...(s.lastOutcome ? { lastOutcome: s.lastOutcome } : {}),
+    ...(!ended && lastSeat(profile) === "different" ? { seat: "different" as const } : {}),
+  };
+}

@@ -81,6 +81,8 @@ export interface AccountUsage { groups: AccountUsageGroup[]; stale?: true; stale
 export interface AccountRow {
   credential?: ClaudeCredentialMetadata;
   credentialUnavailable?: boolean;
+  /** M-4298: a setup-token profile's usage-only sign-in (claude-usage-signin.ts): its state, never a token. */
+  usageSignin?: import("./usage/claude-usage-signin.js").UsageSigninView;
   scope: AccountScope;
   /** AGEND-124: the computer's OWN login row of a CLI whose Runtime signs it out (Antigravity): the Sign out button is offered on it (never on Claude Code's, #3212 Q3). Only on such a row. */
   signOutOwn?: true;
