@@ -168,6 +168,7 @@ import { planKiroReconciliation, applyKiroReconciliation, kiroReconciliationProm
 import { applyKiroMigration, kiroMigrationPrompt, planKiroMigration, type KiroMigrateDeps, type KiroMigrationPlan } from "./kiro-migrate.js";
 import { fleetLabel } from "./fleet-label.js";
 import {
+  beginClaimedUpdateProgress,
   beginFullRestartProgress as persistFullRestartProgress,
   beginUpdateProgress as persistUpdateProgress,
   clearUpdateMarker,
@@ -3717,6 +3718,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const advice = pin ? this.hubRecommendationFor(pin) : null;
     if (!pin || !advice) { await this.retireNonceButtons(entry, messageId, t("hub_update.changed")); return true; }
     const by = data.userId ?? "";
+    // S-315 (Prism #5000 P2-1): another update holds the machine: said on the notice, nothing started.
+    if (this.chatUpdateBusy()) { await this.retireNonceButtons(entry, messageId, t("update.failure.busy")); return true; }
     await this.retireNonceButtons(entry, messageId, t("update.progress.preparing", 0));
     // S-315: a chat launch that claims the machine when it is free (a key, so selection may choose Phase 2).
     await this.launchChatUpdate(`hub-recommended /update by ${adapterId}:${by}`,
@@ -11005,6 +11008,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     const refused = this.refuseImmediateUpdate();
     if (refused) { await data.respond(refused); return; }
+    // S-315 (Prism #5000 P2-1): another update holds the machine: said, and nothing posted as this one's progress.
+    if (this.chatUpdateBusy()) { await data.respond(t("update.failure.busy")); return; }
     const messageId = await data.respond(t("update.progress.preparing", 0));
     await this.refreshUpdateOffer({ forRun: true });   // M-3964: the run's label is what it installs (M-4041: no card)
     const adapter = this.adapters.get(adapterId) ?? this.adapter;
@@ -11021,31 +11026,40 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   /**
-   * S-315: a chat /update's launch (slash, typed, the Hub notice's Update now). With its progress message and the machine
-   * free (no claim held, no update in progress) it takes the claim and writes its own "preparing" marker for it — as a
-   * web press does, its chat target marked `launch: "claimed"` — so its updater gets a launch key and selection may choose
-   * Phase 2. Otherwise it launches as before: no claim, its marker (if any) a plain chat one, marked a chat launch (Phase
-   * 1). The claim is released when the launched process ends (as a web press's) or the launch doesn't start.
+   * S-315 (Prism #5000 P2-1): another update holds the machine — a claim (web, idle, Hub or chat) or a marker in
+   * progress. A chat /update then says so and starts nothing: the active receipt is never touched.
+   */
+  chatUpdateBusy(): boolean {
+    return !!this.webUpdateOwned || isUpdateInProgress(this.dataDir);
+  }
+
+  /**
+   * S-315: a chat /update's launch (slash, typed, the Hub notice's Update now). Its callers have asked chatUpdateBusy()
+   * before posting its progress message; asked again here, synchronously with the claim, a busy machine only edits that
+   * message (Prism #5000 P2-1). With its message, it takes the claim and writes its own receipt in one write (P3) — its chat
+   * target marked `launch: "claimed"` — so its updater gets a launch key and selection may choose Phase 2; every failure
+   * after that lands only on that receipt (P2-2, as a Go back's). With no message (a slash whose reply wasn't posted) on a
+   * free machine it launches as before: no claim, no receipt, marked a chat launch. The claim is released when the
+   * launched process ends or the launch doesn't start.
    */
   async launchChatUpdate(origin: string, place: { adapter: ChannelAdapter; chatId: string; threadId?: string; messageId: string } | null,
     stillAllowed: () => boolean, pin?: string): Promise<void> {
     // Synchronous from the check to the claim: no second start slips in between on the event loop.
-    const free = !!place && !this.shuttingDown && !this.webUpdateOwned && !isUpdateInProgress(this.dataDir);
-    if (!free || !place) {
-      if (place) this.beginUpdateProgress(place.adapter, place.chatId, place.threadId, place.messageId);
-      await this.launchInstalledUpdate(origin, null, stillAllowed, pin);
+    if (this.chatUpdateBusy()) {
+      this.logger.info({ origin }, "Chat /update not started: another update holds the machine");
+      if (place) await this.sayOnChatUpdate(place, t("update.failure.busy"));
       return;
     }
+    if (!place) { await this.launchInstalledUpdate(origin, null, stillAllowed, pin); return; }
     const claim = { startedAt: Date.now(), chat: true as const };
     this.webUpdateOwned = claim;
     const release = () => { if (this.webUpdateOwned === claim) this.webUpdateOwned = null; };
     const version = pin ?? this.updateCheckState?.offer?.version;
     const target = { adapterId: place.adapter.id, chatId: place.chatId, ...(place.threadId ? { threadId: place.threadId } : {}), messageId: place.messageId, launch: "claimed" as const };
-    if (!persistUpdateProgress(this.dataDir, target, claim.startedAt) || !setUpdateProgressStage(this.dataDir, "preparing", version ? { version } : {})) {
-      // Its marker can't be written: launched as before, unclaimed (the progress monitor and the failure path stay the chat's).
+    if (!beginClaimedUpdateProgress(this.dataDir, target, claim.startedAt, version)) {
       release();
-      this.beginUpdateProgress(place.adapter, place.chatId, place.threadId, place.messageId);
-      await this.launchInstalledUpdate(origin, null, stillAllowed, pin);
+      this.logger.error("Chat /update not started: its progress could not be recorded");
+      await this.sayOnChatUpdate(place, t("update.failure.launch"));
       return;
     }
     this.lastUpdateProgressText = null;
@@ -11055,7 +11069,18 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (!child) { release(); return; }
       child.once("exit", release);
       child.once("error", release);
-    } catch (err) { release(); throw err; }
+    } catch (err) {
+      // A spawn that threw (E2BIG, …): its own receipt says so, never a successor's (Prism #5000 P2-2).
+      setOwnUpdateProgressStage(this.dataDir, claim.startedAt, "failed", { error: t("update.failure.launch") });
+      release();
+      this.logger.error({ err }, "Chat /update launch failed");
+    }
+  }
+
+  /** S-315: a chat /update's own message says `text` (its progress line, edited); best effort. */
+  private async sayOnChatUpdate(place: { adapter: ChannelAdapter; chatId: string; threadId?: string; messageId: string }, text: string): Promise<void> {
+    try { await place.adapter.editMessage(place.chatId, place.messageId, text, place.threadId); }
+    catch (err) { this.logger.warn({ err }, "Chat /update message could not be edited"); }
   }
 
   /**
@@ -11067,7 +11092,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const { spawn } = await import("./child-process.js");
     // Prism #4896 P2-2: a Go back's failures land only on its own receipt (the claim's startedAt, by this fleet), never on
     // a successor's record published since — early refusals and the launch watcher's late exit alike.
-    const fail = goBack && claim ? (message: string) => { setOwnUpdateProgressStage(this.dataDir, claim.startedAt, "failed", { error: message }); }
+    // S-315 (Prism #5000 P2-2): a claimed chat /update's the same way.
+    const fail = (goBack || claim?.chat) && claim ? (message: string) => { setOwnUpdateProgressStage(this.dataDir, claim.startedAt, "failed", { error: message }); }
       : (message: string) => this.failUpdateProgress(message);
     // S-252 (Prism #4854 r2/r3): `claim` — the one the calling launch made (web, claimed idle/Hub), null for a chat
     // /update — and its own marker as they are now, proved unchanged before the key. Never inferred from webUpdateOwned.
@@ -11108,7 +11134,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       process.pid, () => randomBytes(16).toString("hex")) : null;
     if (claim) this.updateLaunch = own;
     // Prism #4896 P2-2: a Go back runs only on the receipt it was bound to; lost (replaced, or no longer this claim's), nothing starts.
-    if (goBack && !own) {
+    // S-315 (Prism #5000 P2-2): a claimed chat /update that lost its receipt neither runs today's updater over the successor's.
+    if ((goBack || claim?.chat) && !own) {
       if (logFd) closeSync(logFd.fd);
       fail(t("update.failure.launch"));
       return null;
@@ -11118,8 +11145,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     try {
     child = spawn(launch.command, launch.args, {
       detached: true, stdio: ["ignore", logFd ? logFd.fd : "ignore", logFd ? logFd.fd : "ignore"],
-      // S-315: a chat launch with no key (unclaimed, or its claim's marker changed) is marked a chat launch (Phase 1).
-      env: { ...withOrigin(origin), ...(own ? { [UPDATE_LAUNCH_KEY_ENV]: own.key } : {}), ...(own || (claim && !("chat" in claim)) ? {} : { [UPDATE_CHAT_LAUNCH_ENV]: "1" }),
+      env: { ...withOrigin(origin), ...(own ? { [UPDATE_LAUNCH_KEY_ENV]: own.key } : {}), ...(claim ? {} : { [UPDATE_CHAT_LAUNCH_ENV]: "1" }),
         // S-327 PR B: a Go back's updater recognises the receipt this launch wrote (named here, proven bound above) and never writes it.
         ...(goBack && own ? { [UPDATE_LAUNCH_RECEIPT_ENV]: String(own.markerStartedAt), [GO_BACK_SET_ASIDE_ENV]: JSON.stringify(goBack.setAside) } : {}) },
     });

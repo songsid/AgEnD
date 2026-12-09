@@ -1775,13 +1775,20 @@ export class TopicCommands {
       return;
     }
 
+    // S-315 (Prism #5000 P2-1): another update holds the machine: said, and nothing posted as this one's progress.
+    if (this.ctx.chatUpdateBusy?.()) {
+      await adapter.sendText(chatId, t("update.failure.busy"), { threadId });
+      return;
+    }
     const sent = await adapter.sendText(chatId, t("update.progress.preparing", 0), { threadId });
     await this.ctx.refreshUpdateOffer?.({ forRun: true });   // M-3964: the run's label is what it installs; M-4041: no card under it
     const allowed = () => this.ctx.hasFleetAdmins(msg.adapterId) && this.ctx.isFleetAdmin(msg.userId, msg.adapterId) && !this.ctx.isFleetStopping();
     const place = { adapter, chatId, ...(threadId ? { threadId } : {}), messageId: sent.messageId };
     if (!allowed() || !this.ctx.launchChatUpdate) {
-      this.ctx.beginUpdateProgress?.(adapter, chatId, threadId, sent.messageId);
-      this.ctx.failUpdateProgress?.(t(allowed() ? "update.failure.launch" : "not_authorized"));
+      // Prism #5000 P2-1: refused here (the right lost during the re-check, or no fleet launch), it says so on its own
+      // message — no receipt is written, so an update another start published meanwhile is never touched.
+      try { await adapter.editMessage(chatId, sent.messageId, t(allowed() ? "update.failure.launch" : "not_authorized"), threadId); }
+      catch { /* best effort: the refusal is the absence of a launch */ }
       return;
     }
     this.ctx.beginUpdateRun?.();

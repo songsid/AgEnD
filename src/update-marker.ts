@@ -240,6 +240,19 @@ export function beginUpdateProgress(dataDir: string, target: UpdateProgressTarge
 }
 
 /**
+ * S-315 (Prism #5000 P3): a claimed chat /update's receipt, whole in its one write — "preparing" and the version with
+ * it — so no follow-up write rereads the shared marker and lands on a successor. False: it could not be written.
+ */
+export function beginClaimedUpdateProgress(dataDir: string, target: UpdateProgressTarget, startedAt: number, version?: string): boolean {
+  forgetGoBackResult(dataDir);   // S-329: a new update makes the last Go back's line stale
+  return writeMarker(dataDir, {
+    startedAt,
+    pid: process.pid,
+    progress: { operation: "update", stage: "preparing", target, ...(version ? { version } : {}) },
+  });
+}
+
+/**
  * Persist `/restart full` before launching the reload helper. Unlike update,
  * failure is returned to the caller: an untracked process reload must not start.
  */

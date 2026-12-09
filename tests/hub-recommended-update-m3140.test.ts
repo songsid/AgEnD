@@ -177,7 +177,7 @@ describe("M-3140: General's notice and its 7-day reminder", () => {
     const f = await fleet();
     try {
       const alerts: any[] = [];
-      const adapter = { notifyAlert: vi.fn(async (_chat: string, alert: any) => { alerts.push(alert); return { chatId: "-100", threadId: "7", messageId: "m1" }; }), editMessage: vi.fn(async () => {}) };
+      const adapter = { id: "tg", notifyAlert: vi.fn(async (_chat: string, alert: any) => { alerts.push(alert); return { chatId: "-100", threadId: "7", messageId: "m1" }; }), editMessage: vi.fn(async () => {}) };
       vi.spyOn(f.fm, "webOnlyPromptPlace").mockReturnValue(false);
       vi.spyOn(f.fm, "findGeneralInstance").mockReturnValue("general");
       vi.spyOn(f.fm, "getInstanceAdapterId").mockReturnValue("tg");
