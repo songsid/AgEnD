@@ -5160,9 +5160,18 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       this.logger.warn({ err, agent }, "Hub contact window could not be saved; it holds until this fleet restarts or it expires");
     });
   }
-  /** M-3660: that answer turn is over (its idle edge, or the next turn's write): the window closes, whatever came of it. */
-  private hubQuestionTurnEnded(agent: string, correlationId: string): void {
+  /**
+   * M-3660: that answer turn is over (its idle edge, or the next turn's write): the window closes, whatever came of it.
+   * M-4279 `background`: the turn left async subagents running: the question stays answerable until the daemon says
+   * hub_question_background_ended.
+   */
+  private hubQuestionTurnEnded(agent: string, correlationId: string, background = false): void {
     if (this.hubAnswerTurns.get(agent) === correlationId) this.hubAnswerTurns.set(agent, null);
+    // Fable #5011 F1: the subagent and the turn that writes the answer keep the question's contact limit (until answered).
+    if (!background) this.hubQuestionSettledEnd(agent, correlationId);
+  }
+  /** M-4279: the question is no longer being answered: the member side settles it and its contact window closes. */
+  private hubQuestionSettledEnd(agent: string, correlationId: string): void {
     this.notifyHubQuestionEnded(agent, correlationId);
     void this.contactWindows().answered(agent, correlationId).catch(err => {
       this.logger.warn({ err, agent }, "Hub contact window could not be closed; it will expire");
@@ -5173,20 +5182,22 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * hub_question_turn_ended (a stale connection, a fleet or daemon restart) is made good here: with no turn running every
    * window of the agent ends; with one, that one holds and the rest end.
    */
-  private hubQuestionTurnState(agent: string, correlationId: string | null, contactLimit = true): void {
-    void this.contactWindows().closeAgent(agent, correlationId ?? undefined).catch(err => {
+  private hubQuestionTurnState(agent: string, correlationId: string | null, contactLimit = true, background: string | null = null): void {
+    void this.contactWindows().closeAgent(agent, correlationId ?? background ?? undefined).catch(err => {
       this.logger.warn({ err, agent }, "Hub contact windows could not be reconciled; they will expire");
     });
     if (correlationId) this.hubQuestionInput(agent, correlationId, contactLimit);
-    else { this.hubAnswerTurns.set(agent, null); this.notifyHubQuestionEnded(agent,null); }
+    else { this.hubAnswerTurns.set(agent, null); this.notifyHubQuestionEnded(agent, null, background ?? undefined); }   // M-4279: not the one still waiting
   }
   /** M-3660: a daemon's Hub turn signal (from its current connection). "unknown" (an unreadable turn record) changes nothing. */
   private hubTurnSignal(agent: string, msg: Record<string, unknown>): void {
     const cid = typeof msg.correlationId === "string" && /^hub-[A-Za-z0-9-]+$/.test(msg.correlationId) ? msg.correlationId : null;
-    if (msg.type === "hub_question_turn_state") { if (msg.unknown !== true && (cid || msg.correlationId === null)) this.hubQuestionTurnState(agent, cid, msg.contactLimit !== false); }
+    const background = typeof msg.background === "string" && /^hub-[A-Za-z0-9-]+$/.test(msg.background) ? msg.background : null;
+    if (msg.type === "hub_question_turn_state") { if (msg.unknown !== true && (cid || msg.correlationId === null)) this.hubQuestionTurnState(agent, cid, msg.contactLimit !== false, background); }
     else if(cid&&msg.type==="hub_question_delivered")this.hubQuestionDelivered?.(agent,cid);
     else if (cid && msg.type === "hub_question_input") this.hubQuestionInput(agent, cid, msg.contactLimit !== false);
-    else if (cid && msg.type === "hub_question_turn_ended") this.hubQuestionTurnEnded(agent, cid);
+    else if (cid && msg.type === "hub_question_turn_ended") this.hubQuestionTurnEnded(agent, cid, msg.background === true);
+    else if (cid && msg.type === "hub_question_background_ended") this.hubQuestionSettledEnd(agent, cid);   // M-4279
   }
   /** M-3660: the agent's daemon has told this fleet its current turn, and it is not this question (unknown is never "none"). */
   private hubAnswerTurnKnownNone(agent: string, correlationId: string): boolean {
@@ -5198,12 +5209,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return settled ? (agent, correlationId) => this.hubAnswerTurnKnownNone(agent, correlationId) && settled(agent, correlationId) : undefined;
   }
   /** M-3660: the member side's "this question is no longer being answered" reader (null: no member service attached). */
-  private notifyHubQuestionEnded(agent: string, correlationId: string | null): void {
-    try { this.hubQuestionEnded?.(agent,correlationId); }
+  private notifyHubQuestionEnded(agent: string, correlationId: string | null, except?: string): void {
+    try { this.hubQuestionEnded?.(agent,correlationId,except); }
     catch (err) { this.logger?.warn({err}, "Hub unanswered completion receipt held"); }
   }
   private hubQuestionDelivered: ((agent:string,correlationId:string)=>void)|null=null;
-  private hubQuestionEnded: ((agent: string, correlationId: string | null) => void) | null = null;
+  private hubQuestionEnded: ((agent: string, correlationId: string | null, except?: string) => void) | null = null;
   private hubQuestionSettled: ((agent: string, correlationId: string) => boolean) | null = null;
   hubContactRestricted(agent: string): boolean { return this.contactWindows().restricted(agent, this.hubSettledOutsideTurn()); }
   hubContactQuestion(agent: string): string | null { return this.contactWindows().restrictingQuestion(agent, this.hubSettledOutsideTurn()); }
@@ -15102,10 +15113,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         healthPort: this.fleetConfig?.health_port ?? 19280,
         ensureBinary: async signal => (await ensureCloudflared({ dataDir: this.dataDir, pinnedOnly: true, signal })).path,
         liveMarker: values => this.publicWebLink?.liveNamedMarker(values) ?? null,
+        liveCheckedViaTunnel: values => this.publicWebLink?.liveNamedCheckedViaTunnel(values) ?? false,
         reserve: namedTestLane(this.getTunnelLane()),
         current: input.current,
       });
-      this.logger[result.cleanup ? "warn" : "info"]({ steps: result.steps.map(s => `${s.step}:${s.code}`), typedToken: !!typed, ...(result.cleanup ? { cleanup: result.cleanup } : {}) },
+      this.logger[result.cleanup ? "warn" : "info"]({ steps: result.steps.map(s => `${s.step}:${s.code}${s.warn ? " (warning)" : ""}`), ...(result.routeProof ? { routeProof: result.routeProof } : {}), typedToken: !!typed, ...(result.cleanup ? { cleanup: result.cleanup } : {}) },
         result.cleanup ? "Named link test: the test connector's stop could not be proven; the tunnel lane stays held" : "Named link test");
       return result;
     } finally { this.namedLinkTestRunning = false; }
@@ -18165,7 +18177,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           this.cacheInstanceProgress(name, (msg.progress as string) || null);
         } else if(msg.type==="hub_room_turn_ended"){
           if(this.instanceIpcClients.get(name)===ipc&&typeof msg.generation==="string"&&typeof msg.turn==="string")void this.hubRoomOwed?.turnEnded(name,msg.generation,msg.turn).catch(err=>this.logger.warn({err},"Hub room completion notice held"));
-        } else if (msg.type === "hub_question_input" || msg.type === "hub_question_turn_ended" || msg.type === "hub_question_turn_state" || msg.type === "hub_question_delivered") {
+        } else if (msg.type === "hub_question_input" || msg.type === "hub_question_turn_ended" || msg.type === "hub_question_turn_state" || msg.type === "hub_question_delivered" || msg.type === "hub_question_background_ended") {
           // M-3660: only the instance's current daemon speaks for its pane's turns.
           if (this.instanceIpcClients.get(name) === ipc) this.hubTurnSignal(name, msg);
         } else if (msg.type === "hub_room_input") {
