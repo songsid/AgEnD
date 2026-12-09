@@ -34,7 +34,7 @@ function ms(t: string | null): number {
 }
 
 /**
- * After restoreHome: `home` holds the restored scheduler.db, `asideDir` the current one. Changes only the restored
+ * After the home restore: `home` holds the restored scheduler.db, `asideDir` the current one. Changes only the restored
  * database. Idempotent: run again, it changes nothing.
  */
 export function carrySchedulerRuns(home: string, asideDir: string): SchedulerCarry {
