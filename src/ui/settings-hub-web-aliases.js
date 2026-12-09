@@ -99,7 +99,7 @@ export function HubWebAliasesSettings({ client: given = null } = {}) {
       <button type="button" class="btn" disabled=${busy} onClick=${() => save(view.aliases.filter((x) => x !== a))}>${copy("remove")}</button></li>`)}</ul>`
       : html`<p class="note">${copy("none")}</p>`}
     ${view.aliases.length < max ? html`<form class="s-row" onSubmit=${add}>
-      <input class="field" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label=${copy("label")} placeholder=${copy("placeholder")}
+      <input class="field" type="text" inputmode="url" autocomplete="off" spellcheck=${false} aria-label=${copy("label")} placeholder=${copy("placeholder")}
         value=${typed} disabled=${busy} onInput=${(e) => setTyped(e.currentTarget.value)} />
       <button type="submit" class="btn" disabled=${busy || !typed.trim()}>${copy("add")}</button></form>` : null}
     <small class="note">${copy("limit", max)}</small>
