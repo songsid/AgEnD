@@ -322,6 +322,21 @@ describe("M-4278 (the user, 12/9): ⑤ that can't reach, while the tunnel's conf
     const old = await rig(unreachable);
     expect(codes(await runNamedLinkTest(input(old.port), old.deps)).at(-1)).toBe("reach:✗self-unreachable");
   });
+  it("Fable #5010 F1: Cloudflare's own edge saying the hostname goes elsewhere fails as before, proof or not; its 403 or redirect warns", async () => {
+    const cf = (status: number, body = "") => ({ fetchPage: async () => ({ status, contentType: "text/html", body, fromCloudflare: true }) });
+    for (const [answer, expected] of [[cf(404), "reach:✗route-missing"], [cf(502), "reach:✗wrong-service"], [cf(530), "reach:✗wrong-service"],
+      [cf(200, "<p>another fleet</p>"), "reach:✗other-page"], [cf(403), "reach:✓config-proven"], [cf(302), "reach:✓config-proven"]] as const) {
+      const proof = vi.fn(() => "ok");
+      const h = await rig({ ...answer, start: async () => ({ ok: true as const, routeProof: proof }) });
+      expect(codes(await runNamedLinkTest(input(h.port), h.deps)).at(-1)).toBe(expected);
+    }
+    // The open link: Cloudflare serving another page there fails; a block page on the way warns.
+    for (const [answer, expected] of [[cf(200, "<p>another fleet</p>"), "reach:✗other-page"], [blockPage, "reach:✓config-proven"],
+      [{ fetchPage: async () => ({ status: 200, contentType: "text/html", body: "<p>blocked</p>" }) }, "reach:✓config-proven"]] as const) {
+      const h = await rig({ ...answer, liveMarker: () => "marker-of-the-open-link", liveCheckedViaTunnel: () => true });
+      expect(codes(await runNamedLinkTest(input(h.port), h.deps)).at(-1)).toBe(expected);
+    }
+  });
   it("the reach passing needs no proof (not asked)", async () => {
     const proof = vi.fn(() => "no-config");
     const h = await rig({ start: async () => ({ ok: true as const, routeProof: proof }) });

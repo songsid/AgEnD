@@ -87,7 +87,7 @@ class Child extends EventEmitter {
   say(text: string) { this.stderr.emit("data", Buffer.from(text)); }
 }
 const coded = (code: string) => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(code), { code }) });
-type Attempt = "reset" | "dns" | "hang" | "page" | 403 | 404 | 502 | "other-page";
+type Attempt = "reset" | "dns" | "hang" | "page" | 403 | 404 | 502 | "other-page" | { status: number; cf: true; body?: string };
 
 /**
  * A named start whose connector says `log` once the first probe is made (an array: one output chunk each, in order), and
@@ -107,6 +107,7 @@ async function start(log: string | string[], attempts: Attempt[], opts: { fallba
     if (a === "hang") return new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(Object.assign(new Error("This operation was aborted"), { name: "AbortError", code: "ABORT_ERR" })), { once: true }));
     if (a === "page") return { status: 200, contentType: "text/html; charset=utf-8", body: "<html><body>m4214</body></html>" };
     if (a === "other-page") return { status: 200, contentType: "text/html", body: "<html>someone else</html>" };
+    if (typeof a === "object") return { status: a.status, contentType: "text/html", body: a.body ?? "", fromCloudflare: true };
     return { status: a, contentType: "text/html", body: "" };
   };
   const p = new CloudflaredProvider({ binaryName: binary, named: { hostname: HOST, token: TOKEN }, spawnProcess: (() => child) as never,
@@ -143,7 +144,7 @@ describe("step ③ behind a firewall: the tunnel's own configuration proves the 
     const r = await start(PROOF, ["page"]);
     expect([r.kind, r.checkedVia, r.attempts]).toEqual([undefined, "page", 1]);
   });
-  it("M-4278 (the user, 12/9): an answer that isn't the page (a block page, 403, 404, 502) no longer decides: the configuration does", async () => {
+  it("M-4278 (the user, 12/9): an answer that isn't the page and isn't Cloudflare's (a block page, 403, 404, 502) no longer decides: the configuration does", async () => {
     for (const answered of [404, 502, 403, "other-page"] as const) {
       for (const seq of [[answered], [answered, "reset"], ["reset", "reset", "reset", answered, "reset"]] as Attempt[][]) {
         const on = await start(PROOF, seq);
@@ -156,6 +157,25 @@ describe("step ③ behind a firewall: the tunnel's own configuration proves the 
     expect((await start(PROOF, [404], { fallback: false })).kind).toBe("named-route-missing");
     expect((await start(PROOF, [502], { fallback: false })).kind).toBe("named-origin-unreachable");
     expect((await start(PROOF, ["other-page"], { fallback: false })).kind).toBe("named-hostname-mismatch");
+  });
+  it("Fable #5010 F1: Cloudflare's own edge saying the hostname goes elsewhere (another page, 404, 502, 530) still decides, proof or not", async () => {
+    const cf = (status: number, body?: string) => ({ status, cf: true as const, ...(body ? { body } : {}) });
+    for (const [answer, kind] of [[cf(200, "<html>another fleet</html>"), "named-hostname-mismatch"], [cf(404), "named-route-missing"],
+      [cf(502), "named-origin-unreachable"], [cf(530), "readiness-failed"]] as const) {
+      expect((await start(PROOF, [answer])).kind, String(answer.status)).toBe(kind);
+      // Later attempts may change the reason (as they did before #4907); the link never opens.
+      for (const seq of [[answer, "reset"], ["reset", "reset", "reset", answer, "reset"]] as Attempt[][]) {
+        const r = await start(PROOF, seq);
+        expect([r.handle, !!r.kind], `${answer.status} ${seq.length}`).toEqual([undefined, true]);
+      }
+    }
+  });
+  it("Fable #5010 F1: Cloudflare's other answers (a 403 challenge, a redirect) leave it to the configuration; the log counts them", async () => {
+    for (const status of [403, 302, 429]) {
+      const r = await start(PROOF, [{ status, cf: true }]);
+      expect([r.kind, r.checkedVia], String(status)).toEqual([undefined, "tunnel-config"]);
+      expect(r.handle!.selfProbe).toMatch(new RegExp(`^HTTP ${status} \\(\\d+ answered, \\d+ from Cloudflare\\)$`));
+    }
   });
   it("M-4278: with no proof, an answer still fails with the reason it has today", async () => {
     const elsewhere = REGISTERED + configLine([{ hostname: HOST, service: "http://127.0.0.1:19283" }]);
@@ -188,7 +208,7 @@ describe("step ③ behind a firewall: the tunnel's own configuration proves the 
 });
 
 describe("M-4278: the wider proof, and why it didn't prove it", () => {
-  it("path rules as cloudflared matches them: one catching none of the link's paths is passed over; one catching any refuses", () => {
+  it("path rules (Fable #5010 F2): passed over only when provably outside every path the link serves; anything else refuses", () => {
     // The structure of the colleague's routes (public-link-5-1209), names replaced: another hostname, then a path rule
     // for this hostname to another service, then this hostname to AgEnD.
     const colleague = [
@@ -197,19 +217,47 @@ describe("M-4278: the wider proof, and why it didn't prove it", () => {
       { hostname: "www.example.test", service: "http://localhost:19282" },
     ];
     expect(ingressRouteProof(rules(colleague), "www.example.test", "19282")).toBe("ok");
-    for (const path of ["/", "/signin", "/ui", "/api", "/view", "/assets/", "/auth"]) {
-      const pattern = `^${path.replace(/\//g, "\\/")}`;
-      expect(ingressRouteProof(rules([{ hostname: HOST, path: pattern, service: "http://127.0.0.1:4300" }, ...HERE]), HOST, String(PORT)), pattern).toBe("path");
+    const before = (path: string) => ingressRouteProof(rules([{ hostname: HOST, path, service: "http://127.0.0.1:4300" }, ...HERE]), HOST, String(PORT));
+    for (const outside of ["^/dujie(/.*)?$", "^/dujie", "^/dujie/", "^/dujie$", "^/blog(/.*)?$", "^/docs(?:/.*)?$", "^/x\\.php$", "^/ui2$", "^/shop\\/cart"]) {
+      expect(before(outside), outside).toBe("ok");
     }
-    for (const catching of ["api", "^/ui/", "sign", ".*", "(", "^/(?i)UI"]) {
-      expect(ingressRouteProof(rules([{ hostname: HOST, path: catching, service: `http://127.0.0.1:${PORT}` }, ...HERE]), HOST, String(PORT)), catching).toBe("path");
-    }
-    for (const elsewhere of ["^/dujie", "^/blog(/.*)?$", "\\.php$", "^/ui2$"]) {
-      expect(ingressRouteProof(rules([{ hostname: HOST, path: elsewhere, service: "http://127.0.0.1:4300" }, ...HERE]), HOST, String(PORT)), elsewhere).toBe("ok");
+    // Fable's probes (unanchored, a later segment, a suffix, a prefix of ours), RE2-only syntax, and doubt of any kind.
+    for (const refused of ["/events", "^/ui/.+", "\\.js$", "^/assets/.", "^/view/.", "blog", "\\A/ui", "[[:alpha:]]", "^/(?i)UI",
+      "^/", "^/$", "^/ui", "^/signin", "^/api/", "^/auth", "^/view", "^/sw\\.js", "^/favicon", "^/a", "^/u/", "^/s", "^/settings", "^/stop/",
+      "^/dujie|ui", "^/dujie(/a|b)", "^/dujie.*", "^/dujie?", "^/du[j]ie", "^\\/dujie", ".*", "(", "x".repeat(1025)]) {
+      expect(before(refused), refused).toBe("path");
     }
     // Passed over, it still needs a rule for the rest: a path rule alone is no route for the link.
     expect(ingressRouteProof(rules([{ hostname: HOST, path: "^/dujie", service: `http://127.0.0.1:${PORT}` }]), HOST, String(PORT))).toBe("no-rule");
-    expect(ingressRouteProof(rules([{ hostname: HOST, path: "x".repeat(1025), service: "http://127.0.0.1:4300" }, ...HERE]), HOST, String(PORT))).toBe("path");
+  });
+  it("the link's top-level segments are pinned to what the public gateway serves", async () => {
+    const { PUBLIC_LINK_SEGMENTS } = await import("../src/tunnel/named-diagnostics.js");
+    const { isPublicWebRoute } = await import("../src/public-web-gateway.js");
+    const { readFileSync } = await import("node:fs");
+    const read = (f: string) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
+    const gateway = read("public-web-gateway.ts"), route = gateway.slice(gateway.indexOf("export function isPublicWebRoute"), gateway.indexOf("export function createPublicWebGateway"));
+    const sources = [route, read("web-icons.ts").slice(0, read("web-icons.ts").indexOf("export function isWebIconPath")), read("web-shell-routes.ts")];
+    const found = new Set<string>();
+    for (const text of sources) {
+      for (const m of text.matchAll(/["'`]\/([A-Za-z0-9._~-]+)/g)) found.add(m[1]!);
+      for (const m of text.matchAll(/\^\\\/([A-Za-z0-9_~-]+)/g)) found.add(m[1]!);
+    }
+    expect(found.size).toBeGreaterThan(5);
+    // Two words the scan reads that aren't routes of the link: a comment naming a protocol kept off it, and the suffix
+    // a helper appends under /api/hub/member/agents. Both are checked as not served below.
+    const notRoutes = ["runtime", "changes"];
+    expect([...found].filter(seg => !PUBLIC_LINK_SEGMENTS.includes(seg) && !notRoutes.includes(seg)).sort()).toEqual([]);
+    // Every listed segment is one the gateway or the Hub's icons serve something under (none is stale).
+    for (const seg of PUBLIC_LINK_SEGMENTS) expect([...found], seg).toContain(seg);
+    expect([isPublicWebRoute("GET", "/settings"), isPublicWebRoute("POST", "/stop/dev")]).toEqual([true, true]);
+    // And what it doesn't list, it doesn't serve.
+    for (const seg of ["dujie", "blog", "events", "docs", "x.php", ...notRoutes]) for (const method of ["GET", "POST"]) {
+      expect(isPublicWebRoute(method, `/${seg}`) || isPublicWebRoute(method, `/${seg}/x`) || isPublicWebRoute(method, `/${seg}/v1/x`), seg).toBe(false);
+    }
+  });
+  it("0.0.0.0 counts as this machine, except on Windows (Fable #5010)", () => {
+    const zero = rules([{ hostname: HOST, service: `http://0.0.0.0:${PORT}` }]);
+    expect([ingressRouteProof(zero, HOST, String(PORT), "linux"), ingressRouteProof(zero, HOST, String(PORT), "win32")]).toEqual(["ok", "service"]);
   });
   it("the colleague's routes open the link through the configuration", async () => {
     const colleague = [
@@ -236,9 +284,9 @@ describe("M-4278: the wider proof, and why it didn't prove it", () => {
     const none = await start(REGISTERED, ["reset"]);
     expect(none.message).toMatch(/ \[route proof: no-config; this machine's own request: no answer ×\d+\]$/);
     expect((await start(REGISTERED + configLine([{ hostname: HOST, service: "http://127.0.0.1:19283" }]), [403])).message)
-      .toMatch(/\[route proof: service; this machine's own request: HTTP 403 \(\d+ answered\)\]$/);
+      .toMatch(/\[route proof: service; this machine's own request: HTTP 403 \(\d+ answered, 0 from Cloudflare\)\]$/);
     expect((await start(REGISTERED + configLine([{ hostname: HOST, service: "http://127.0.0.1:19283" }]), [403, "reset"])).message)
-      .toMatch(/\[route proof: service; this machine's own request: HTTP 403 \(1 answered\), no answer ×\d+\]$/);
+      .toMatch(/\[route proof: service; this machine's own request: HTTP 403 \(1 answered, 0 from Cloudflare\), no answer ×\d+\]$/);
     expect((await start(configLine(HERE), ["reset"])).message).toContain("[route proof: not-registered;");
     for (const r of [none]) expect(r.message).not.toContain(TOKEN);
     // Without the fallback, the message is the fixed one as before.
@@ -252,7 +300,7 @@ describe("M-4278: the wider proof, and why it didn't prove it", () => {
   });
   it("opened through the configuration: the handle says what this machine's requests got", async () => {
     const r = await start(REGISTERED + configLine(HERE), [403, "reset"]);
-    expect(r.handle!.selfProbe).toMatch(/^HTTP 403 \(1 answered\), no answer ×\d+$/);
+    expect(r.handle!.selfProbe).toMatch(/^HTTP 403 \(1 answered, 0 from Cloudflare\), no answer ×\d+$/);
     expect((await start(REGISTERED + configLine(HERE), ["page"])).handle!.selfProbe).toBeUndefined();
   });
 });

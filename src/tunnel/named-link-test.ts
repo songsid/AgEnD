@@ -25,7 +25,7 @@ import { randomBytes } from "node:crypto";
 import { lookup, Resolver } from "node:dns/promises";
 import { publicTunnelHostname, normalizePublicTunnelToken } from "../public-tunnel-config.js";
 import { CloudflaredProvider, type CloudflaredOptions, type CloudflaredProtocol } from "./cloudflared.js";
-import { classifyNamedTunnelProbeError } from "./named-diagnostics.js";
+import { classifyNamedTunnelProbeError, cloudflareAnswerDecides } from "./named-diagnostics.js";
 import { fetchViaPublicResolver, fetchViaSystemResolver, isPublicIPv4, PUBLIC_RESOLVERS, type ProbeResponse } from "./public-fetch.js";
 import type { TunnelPurposeLane } from "./purpose-lane.js";
 import type { TunnelProvider } from "./types.js";
@@ -119,11 +119,15 @@ export async function runNamedLinkTest(input: NamedTestInput, deps: NamedLinkTes
   const steps: NamedTestStepResult[] = [];
   const pass = (step: NamedTestStep, code: NamedTestCode = "ok") => { steps.push({ step, ok: true, code }); };
   const fail = (step: NamedTestStep, code: NamedTestCode): NamedTestResult => { steps.push({ step, ok: false, code }); return { steps, hostname, port }; };
-  /** M-4278: ⑤ didn't reach; the tunnel's configuration proving the route makes it a warning, the same case /web opens. */
-  const reached = (reach: NamedTestCode, proof: () => string | undefined): NamedTestResult => {
-    if (reach === "ok") { pass("reach"); return { steps, hostname, port }; }
+  /**
+   * M-4278: ⑤ didn't reach; the tunnel's configuration proving the route makes it a warning, the same case /web opens
+   * (and, Fable #5010 F1, the same exception: Cloudflare's own edge saying the hostname goes elsewhere fails as before).
+   */
+  const reached = (reach: { code: NamedTestCode; edgeDecided: boolean }, proof: () => string | undefined): NamedTestResult => {
+    if (reach.code === "ok") { pass("reach"); return { steps, hostname, port }; }
+    if (reach.edgeDecided) return fail("reach", reach.code);
     const routeProof = proof();
-    if (routeProof !== "ok") return { ...fail("reach", reach), ...(routeProof ? { routeProof } : {}) };
+    if (routeProof !== "ok") return { ...fail("reach", reach.code), ...(routeProof ? { routeProof } : {}) };
     steps.push({ step: "reach", ok: true, code: "config-proven", warn: true });
     return { steps, hostname, port, routeProof };
   };
@@ -255,11 +259,14 @@ async function resolveStep(hostname: string, deps: NamedLinkTestDeps): Promise<N
   catch (err) { return (err as NodeJS.ErrnoException)?.code === "ENOTFOUND" ? "dns-missing" : "dns-failed"; }
 }
 
-/** ⑤: retried until the budget ends (the edge takes a moment to learn a new connector); the last answer decides. */
-async function reachStep(url: string, expected: string, live: boolean, deps: NamedLinkTestDeps, signal: AbortSignal): Promise<NamedTestCode> {
+/**
+ * ⑤: retried until the budget ends (the edge takes a moment to learn a new connector); the last answer decides.
+ * M-4278: `edgeDecided`, Cloudflare's own edge answered that the hostname goes elsewhere (cloudflareAnswerDecides).
+ */
+async function reachStep(url: string, expected: string, live: boolean, deps: NamedLinkTestDeps, signal: AbortSignal): Promise<{ code: NamedTestCode; edgeDecided: boolean }> {
   const fetchPage = deps.fetchPage ?? ((u: string, s: AbortSignal) => fetchViaPublicResolver(u, s, { fallback: (v, t) => fetchViaSystemResolver(v, t) }));
   const deadline = performance.now() + (deps.reachMs ?? NAMED_TEST_REACH_MS);
-  let last: NamedTestCode = "reach-failed";
+  let last: NamedTestCode = "reach-failed", edgeDecided = false;
   while (!signal.aborted && performance.now() < deadline) {
     const attempt = new AbortController();
     const stop = () => attempt.abort();
@@ -267,10 +274,11 @@ async function reachStep(url: string, expected: string, live: boolean, deps: Nam
     const timer = setTimeout(stop, Math.max(1, Math.min(5_000, deadline - performance.now())));
     try {
       const res = await within(fetchPage(url, attempt.signal), attempt.signal);
-      if (res.status === 200 && res.body.includes(expected)) return "ok";
+      if (res.status === 200 && res.body.includes(expected)) return { code: "ok", edgeDecided };
+      if (cloudflareAnswerDecides(res)) edgeDecided = true;
       last = res.status === 200 ? "other-page" : res.status === 404 ? "route-missing" : WRONG_SERVICE_STATUSES.has(res.status) ? "wrong-service" : "reach-failed";
       // The open link's page may be served by another of the tunnel's connectors; any 200 there is its page.
-      if (live && res.status === 200) return "other-page";
+      if (live && res.status === 200) return { code: "other-page", edgeDecided };
     } catch (err) {
       if (err !== DEADLINE) {
         const kind = classifyNamedTunnelProbeError(err, "");
@@ -282,7 +290,7 @@ async function reachStep(url: string, expected: string, live: boolean, deps: Nam
     }
     await new Promise(r => setTimeout(r, deps.retryMs ?? 1_000));
   }
-  return last;
+  return { code: last, edgeDecided };
 }
 
 /**
@@ -358,7 +366,7 @@ export async function runPreviewRouteTest(input: { hostname: string | null; link
     steps.push({ step: "dns", ok: true, code: "ok" });
     step = "reach";
     const reach = await within(reachStep(`https://${hostname}/frame`, JSON.stringify(input.bootId), false, full, abort.signal), abort.signal);
-    return done("reach", reach as PreviewRouteCode);
+    return done("reach", reach.code as PreviewRouteCode);
   } catch (err) {
     return done(step, err === DEADLINE ? "timeout" : step === "dns" ? "dns-failed" : "reach-failed");
   } finally { clearTimeout(hard); }

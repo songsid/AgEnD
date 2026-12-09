@@ -83,23 +83,34 @@ export function latestNamedIngress(output: string): readonly NamedIngressRule[] 
  * M-4214: the rule cloudflared would use for `hostname` (its first match, as cloudflared picks it) is exactly that
  * hostname (M-4278, leader 12/9: or a wildcard such as `*.example.com` reached first), with no path, sending everything
  * to this machine's origin on `port` over plain http (127.0.0.1, localhost, or 0.0.0.0, which cloudflared on the same
- * machine connects to locally). A catch-all reached first, another port or any other service is not proof.
- * M-4278 (leader 12/9, a colleague's routes): path rules are matched the way cloudflared does (its Go regexp, unanchored,
- * against the request path). One for this hostname that catches none of the paths the link serves is passed over, as
- * cloudflared would for them; one that catches any of them refuses (a partly routed dashboard isn't a working link), and
- * so does one that can't be read here.
+ * machine connects to locally; not on Windows, Fable #5010). A catch-all reached first, another port or any other service is not proof.
+ * M-4278 (leader 12/9, a colleague's routes; Fable #5010 F2): a path rule for this hostname is passed over only when its
+ * pattern provably never matches a path the link serves: `^/` and a literal that none of the link's top-level segments
+ * (PUBLIC_LINK_SEGMENTS) starts with, followed by `/`, `$`, a group, or nothing, and no `|` anywhere. Anything else refuses, so the pattern is read as text and never compiled here (no RE2
+ * vs JavaScript differences). A partly routed dashboard isn't a working link.
  * Why not, as a closed word for daemon.log (never shown, nothing from the configuration itself).
  */
 export type IngressRouteProof = "ok" | "no-rule" | "other-rule-first" | "path" | "service";
-/** M-4278: the paths the public link serves (its pages, the UI, the API, sign-in, assets, the viewer). */
-export const PUBLIC_LINK_PATHS: readonly string[] = ["/", "/signin", "/signin/authenticator", "/ui", "/ui/", "/api", "/api/", "/auth", "/assets/", "/view"];
-function pathCatchesLink(pattern: string): boolean {
-  if (pattern.length > 1024) return true;
-  let re: RegExp;
-  try { re = new RegExp(pattern); } catch { return true; }
-  return PUBLIC_LINK_PATHS.some(path => re.test(path));
+/**
+ * M-4278: the first path segment of everything the public link serves (public-web-gateway.ts isPublicWebRoute, the
+ * shell's /ui pages, web-icons.ts): pinned against them by a test. The root page `/` has none.
+ */
+export const PUBLIC_LINK_SEGMENTS: readonly string[] = ["signin", "ui", "view", "auth", "api", "assets", "settings", "stop",
+  "apple-touch-icon.png", "favicon.ico", "favicon.svg", "icon-192.png", "icon-512.png", "icon-maskable-192.png",
+  "icon-maskable-512.png", "manifest.webmanifest", "sw.js"];
+/** `^/`, a literal segment (letters, digits, `_~-`, an escaped dot), then what follows it. */
+const LITERAL_FIRST_SEGMENT = /^\^\/((?:[A-Za-z0-9_~-]|\\\.)+)(.*)$/s;
+const SEGMENT_ENDS = ["/", "\\/", "$", "(/", "(\\/", "(?:/", "(?:\\/"];
+/** The rule's path pattern can't match any path the link serves (true), or that isn't certain (false). */
+function pathMissesLink(pattern: string): boolean {
+  if (pattern.length > 1024 || pattern.includes("|")) return false;
+  const m = LITERAL_FIRST_SEGMENT.exec(pattern);
+  if (!m) return false;
+  const literal = m[1]!.replaceAll("\\.", "."), rest = m[2]!;
+  // Whatever follows (an optional group, a path), a request it matches has a first segment starting with the literal.
+  return (rest === "" || SEGMENT_ENDS.some(end => rest.startsWith(end))) && !PUBLIC_LINK_SEGMENTS.some(s => s.startsWith(literal));
 }
-export function ingressRouteProof(rules: readonly NamedIngressRule[], hostname: string, port: string): IngressRouteProof {
+export function ingressRouteProof(rules: readonly NamedIngressRule[], hostname: string, port: string, platform: NodeJS.Platform = process.platform): IngressRouteProof {
   const host = hostname.toLowerCase();
   const matches = (rule: NamedIngressRule): boolean => {
     const h = rule.hostname.toLowerCase();
@@ -109,17 +120,27 @@ export function ingressRouteProof(rules: readonly NamedIngressRule[], hostname: 
   for (const rule of rules) {
     if (!matches(rule)) continue;
     if (!rule.path) { first = rule; break; }
-    if (pathCatchesLink(rule.path)) return "path";
+    if (!pathMissesLink(rule.path)) return "path";
   }
   if (!first) return "no-rule";
   const firstHost = first.hostname.toLowerCase();
   if (firstHost !== host && !firstHost.startsWith("*.")) return "other-rule-first";
   let service: URL;
   try { service = new URL(first.service); } catch { return "service"; }
-  return service.protocol === "http:" && (service.hostname === "127.0.0.1" || service.hostname === "localhost" || service.hostname === "0.0.0.0")
+  return service.protocol === "http:" && (service.hostname === "127.0.0.1" || service.hostname === "localhost" || (service.hostname === "0.0.0.0" && platform !== "win32"))
     && (service.port || "80") === port && (service.pathname === "/" || service.pathname === "")
     && !service.search && !service.hash && !service.username && !service.password ? "ok" : "service";
 }
 export function ingressRoutesTo(rules: readonly NamedIngressRule[], hostname: string, port: string): boolean {
   return ingressRouteProof(rules, hostname, port) === "ok";
+}
+
+/**
+ * M-4278 (Fable #5010 F1): an answer from Cloudflare's own edge (a `cf-ray` header) that is another page (200), no route
+ * (404) or an origin or connector failure (5xx, 530 included) says where the hostname really goes: it decides as it did
+ * before the tunnel-config fallback, which then can't open the link. No answer, an answer not from Cloudflare (a block
+ * page), and Cloudflare's other answers (a 403 challenge, a redirect) leave it to the configuration.
+ */
+export function cloudflareAnswerDecides(res: { status: number; fromCloudflare?: boolean }): boolean {
+  return !!res.fromCloudflare && (res.status === 200 || res.status === 404 || res.status >= 500);
 }

@@ -20,7 +20,7 @@ import { access } from "node:fs/promises";
 import { delimiter, isAbsolute, join } from "node:path";
 import { probeProcess } from "../web-terminal.js";
 import { fetchViaPublicResolver, fetchViaSystemResolver, type ProbeResponse } from "./public-fetch.js";
-import { classifyNamedTunnelOutput, classifyNamedTunnelProbeError, ingressRouteProof, latestNamedIngress, namedTunnelFailureMessage, type IngressRouteProof, type NamedIngressRule, type NamedTunnelFailureKind } from "./named-diagnostics.js";
+import { classifyNamedTunnelOutput, classifyNamedTunnelProbeError, cloudflareAnswerDecides, ingressRouteProof, latestNamedIngress, namedTunnelFailureMessage, type IngressRouteProof, type NamedIngressRule, type NamedTunnelFailureKind } from "./named-diagnostics.js";
 import {
   TunnelStartError,
   TUNNEL_STARTUP_DEADLINE_MS,
@@ -170,9 +170,9 @@ const TUNNEL_CONFIG_GRACE_MS = 10_000;
 const TUNNEL_CONFIG_MIN_ATTEMPTS = 3;
 
 /** M-4278: what this machine's own readiness requests got, for daemon.log only (counts and a status code, nothing else). */
-interface SelfProbe { answers: number; lastStatus: number | null; silent: number }
+interface SelfProbe { answers: number; fromCloudflare: number; lastStatus: number | null; silent: number }
 function selfProbeSummary(p: SelfProbe): string {
-  const parts = [...(p.answers ? [`HTTP ${p.lastStatus} (${p.answers} answered)`] : []), ...(p.silent ? [`no answer ×${p.silent}`] : [])];
+  const parts = [...(p.answers ? [`HTTP ${p.lastStatus} (${p.answers} answered, ${p.fromCloudflare} from Cloudflare)`] : []), ...(p.silent ? [`no answer ×${p.silent}`] : [])];
   return parts.length ? parts.join(", ") : "no attempt";
 }
 /** M-4278: why the tunnel's configuration does or doesn't prove the route, as a closed word (daemon.log only). */
@@ -224,7 +224,7 @@ export interface CloudflaredOptions {
    * filter on this network), the tunnel may be proven another way: the connector registered, its output names no
    * failure, and the configuration Cloudflare gave it routes this hostname to this origin (ingressRouteProof).
    * M-4278 (the user, 12/9): whatever the probe got instead (no answer, a block page, any answer that is not this page),
-   * after the grace. The handle then says `checkedVia: "tunnel-config"`. With `registeredOnly` (Test connection), the
+   * after the grace, unless Cloudflare's own edge answered that the hostname goes elsewhere (Fable #5010 F1). The handle then says `checkedVia: "tunnel-config"`. With `registeredOnly` (Test connection), the
    * handle keeps reading the configuration after registration, for `routeProof`.
    */
   tunnelConfigFallback?: boolean;
@@ -333,7 +333,7 @@ export class CloudflaredProvider implements TunnelProvider {
 
     const state = new CloudflaredHandle(child, this.opts);
     let namedReadinessFailure: NamedTunnelFailureKind | undefined;
-    const selfProbe: SelfProbe = { answers: 0, lastStatus: null, silent: 0 };
+    const selfProbe: SelfProbe = { answers: 0, fromCloudflare: 0, lastStatus: null, silent: 0 };
     let probed = false;
     try {
       const base = namedBase ?? await state.awaitUrl(deadline, ctx.signal, now);
@@ -391,7 +391,7 @@ export class CloudflaredProvider implements TunnelProvider {
 
   private async probeReady(pageUrl: string, ctx: TunnelStartContext, deadline: number, now: () => number, isDead: () => boolean, checkOutput: () => void,
     namedFailure: (kind: NamedTunnelFailureKind) => void, tunnelProof?: () => boolean,
-    selfProbe: SelfProbe = { answers: 0, lastStatus: null, silent: 0 }): Promise<"page" | "tunnel-config"> {
+    selfProbe: SelfProbe = { answers: 0, fromCloudflare: 0, lastStatus: null, silent: 0 }): Promise<"page" | "tunnel-config"> {
     const fetchPage = this.opts.fetchPage ?? ((url: string, signal: AbortSignal) => fetchViaPublicResolver(url, signal, {
       resolvers: this.opts.publicResolvers,
       resolve4: this.opts.resolve4,
@@ -401,10 +401,11 @@ export class CloudflaredProvider implements TunnelProvider {
     let lastDetail = "no attempt completed";
     // M-4214, M-4278 (the user, 12/9): an attempt that didn't get the page (no answer, a block page, any other answer)
     // counts toward the fallback to the tunnel's own configuration, which may decide only after a grace that lets a
-    // slow first page arrive. `selfProbe` only counts them, for the log.
+    // slow first page arrive. Fable #5010 F1: Cloudflare's own edge saying the hostname goes elsewhere (another page,
+    // no route, a failed origin) still decides as before (cloudflareAnswerDecides). `selfProbe` only counts, for the log.
     const startedAt = now();
-    let attempts = 0;
-    const fallBack = () => !!tunnelProof && attempts >= TUNNEL_CONFIG_MIN_ATTEMPTS && tunnelProof();
+    let attempts = 0, edgeDecided = false;
+    const fallBack = () => !!tunnelProof && !edgeDecided && attempts >= TUNNEL_CONFIG_MIN_ATTEMPTS && tunnelProof();
     while (now() < deadline) {
       checkOutput();
       if (ctx.signal.aborted) throw new TunnelStartError("cancelled", "cancelled during readiness probe");
@@ -415,9 +416,11 @@ export class CloudflaredProvider implements TunnelProvider {
       try {
         const res = await fetchPage(pageUrl, attempt.signal);
         selfProbe.answers++; selfProbe.lastStatus = res.status;
+        if (res.fromCloudflare) selfProbe.fromCloudflare++;
         if (res.status === 200 && res.contentType.startsWith("text/html") && res.body.includes(ctx.readinessMarker)) {
           return "page";
         }
+        if (cloudflareAnswerDecides(res)) edgeDecided = true;
         if (this.opts.named) {
           if (res.status === 404) namedFailure("named-route-missing");
           else if (res.status === 502) namedFailure("named-origin-unreachable");
