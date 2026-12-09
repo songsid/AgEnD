@@ -40,7 +40,7 @@ import { runWithRequestContextAdmission, type RequestContextContinuation, type R
 import { RequestContextPendingWork } from "./request-context-pending-work.js";
 import {requestDeliveryView,requestContextDisplayView} from "./request-context-view.js";
 import {captureRequestHubOutput} from "./request-hub-output.js";
-import {assertRequestContextOperation,assertRequestHubContactImage,requireRequestContextPolicy,requestContextInstructionMode,requestContextPolicyInstalled,requestContextInstalledMode,RequestContextPolicyError,type RequestContextPolicyPort,type RequestHubTeam} from "./request-context-policy.js";
+import {assertRequestContextOperation,assertRequestHubContactImage,hubTurnFloorCode,requireRequestContextPolicy,requestContextInstructionMode,requestContextPolicyInstalled,requestContextInstalledMode,RequestContextPolicyError,type RequestContextPolicyPort,type RequestHubTeam} from "./request-context-policy.js";
 import { permitWebContinuation } from "./web-continuation.js";
 import type { RequestContactApiHost } from "./request-contact-api.js";
 import type { RequestContactPrincipal, RequestContactSnapshotV1 } from "./request-contact-types.js";
@@ -5217,6 +5217,23 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private hubQuestionEnded: ((agent: string, correlationId: string | null, except?: string) => void) | null = null;
   private hubQuestionSettled: ((agent: string, correlationId: string) => boolean) | null = null;
   hubContactRestricted(agent: string): boolean { return this.contactWindows().restricted(agent, this.hubSettledOutsideTurn()); }
+  /**
+   * M-4283 (H1): while the agent answers a Hub question (as its daemon says) or within that question's contact window, a
+   * call gets the Hub rules (hubTurnFloorCode, deny by default), whether or not the request-context policy is installed.
+   * A window that can't be read counts as open (as C7 does). One exception: once the daemon says its current turn is
+   * another one, the agent can still answer its own chat while the question only waits — never from the answer turn.
+   */
+  hubTurnFloor(agent: string, tool: string, args: Record<string, unknown>): string | null {
+    const code = hubTurnFloorCode(tool, args);
+    if (!code) return null;
+    const turn = this.hubAnswerTurns.get(agent);
+    let open: boolean;
+    try { open = typeof turn === "string" || this.hubContactRestricted(agent); } catch { open = true; }
+    if (!open) return null;
+    if (turn === null && ["reply", "edit_message", "react"].includes(tool)) return null;
+    this.logger.warn({ instance: agent, tool, code }, "hub-turn floor: refused");
+    return new RequestContextPolicyError(code).message;
+  }
   hubContactQuestion(agent: string): string | null { return this.contactWindows().restrictingQuestion(agent, this.hubSettledOutsideTurn()); }
   /**
    * M-3313 (#4145 for the Hub): what a Hub question or room notification hands the agent, with this fleet's sign-in
@@ -18164,7 +18181,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           // handler without passing through the outbound path — which is how
           // `update_decision`, a coordinator-only tool, kept a way through.
           const typed = this.checkToolPermission("ipc-typed", name, toolForIpcType(msg.type)!);
-          if (typed.allowed) {
+          const floor = typed.allowed ? this.hubTurnFloor(name, toolForIpcType(msg.type)!, (msg.payload ?? {}) as Record<string, unknown>) : null;   // M-4283
+          if (floor) this.refuseTypedIpc(name, msg, floor);
+          else if (typed.allowed) {
             const run = () => this.dispatchTypedIpc(name, msg);
             await (this.requestContextPendingWork ? this.requestContextPendingWork.run(name, run) : run());
           }
@@ -19748,6 +19767,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       respond(null, permitted.message);
       return;
     }
+    // M-4283 (H1): a Hub answer turn's floor, before and whether or not the request-context policy below runs.
+    const floor = this.hubTurnFloor(instanceName, tool === "hub_room_status" ? "hub_room_list" : tool, args);
+    if (floor) { respond(null, floor); return; }
 
     try{if(this.requestContextPolicy)requireRequestContextPolicy(this,instanceName,tool==="hub_room_status"?"hub_room_list":tool,args,originatingCall?.admission,originatingCall?.replyRoute,tool===CONNECTOR_CALL_TOOL&&this.fleetConfig?.instances[instanceName]?.mcp_servers_in_hub_answers===true);}catch(error){respond(null,(error as Error).message);return;}
     if (tool === CONNECTOR_CALL_TOOL) { void this.connectorCall(instanceName, args, respond); return; }

@@ -84,6 +84,7 @@ function fleetSink(){
  const manager:any=Object.assign(Object.create(FleetManager.prototype),{
   requestContextCallOf:()=>({id:"owned-call",admission,replyRoute,current:()=>live}),requestContextPolicy:{assert:assertRequestContextOperation},
   touchActivity:()=>{},setTopicIcon:()=>{},webChatIdentity:()=>({generation:1}),hubRoomReplyWarning:()=>undefined,
+  hubAnswerTurns:new Map(),hubContactRestricted:()=>false, // M-4283: the real Hub-turn floor, outside any Hub answer
   instanceIpcClients:new Map([["worker",{send:(frame:any)=>{frames.push(frame);return true;}}]]),checkToolPermission:()=>({allowed:true}),
   classicHubPrivateBlocked:()=>false,worlds:new Map([["fixture",world]]),isWebOnlyFleet:()=>false,restrictedClassicRouting:()=>null,
   fleetConfig:{instances:{worker:{topic_id:"guest-b-thread"}}},getAdapterForInstance:()=>({sendText:wrong}),adapter:{sendText:wrong},getInstanceAdapterId:()=>"wrong",

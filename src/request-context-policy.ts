@@ -45,6 +45,26 @@ const hasForward=(args:Record<string,unknown>):boolean=>{
  const values=[args.forwards,(args.meta&&typeof args.meta==="object"?(args.meta as Record<string,unknown>).forwards:undefined),args.receiptId,args.receipt_id];
  return values.some(value=>value!==undefined&&value!==null&&(Array.isArray(value)?value.length>0:typeof value==="string"?value.length>0:true));
 };
+const isSteer=(args:Record<string,unknown>):boolean=>args.steer!==undefined&&args.steer!==false||args.requestedKind==="steer"||args.kind==="steer"||args.type==="steer";
+/**
+ * M-4283 (H1, Fable F1): what a Hub answer turn may do, whether or not the request-context policy is installed — the
+ * policy's own Hub rules (the derivative codes, then hubOperation) wherever they need no request context, so the same
+ * words. Like hubOperation it denies by default; null lets the call through to its own checks and, when installed, the
+ * policy. Without a context two checks stay with their handlers: hub_room_history's room and hub_room_post's audience.
+ */
+export function hubTurnFloorCode(rawTool:string,rawArgs:Record<string,unknown>):RequestContextPolicyCode|null {
+ const expanded=expandCompositeCall(rawTool,rawArgs);if("error"in expanded)return "invalid";
+ const {name:tool,args}=expanded,read=READS.has(tool)||tool==="task"&&TASK_READS.has(String(args.action));
+ if(DERIVATIVES.has(tool)||tool==="task"&&!read)return tool==="task"?"tasks":tool.endsWith("_schedule")?"schedules":["create_instance","deploy_template"].includes(tool)?"agents":tool==="create_team"?"teams":"decisions";
+ if(tool===CONNECTOR_CALL_TOOL)return null; // C7: connectorPermission decides, policy or not
+ if(HUB_PRIVATE_READS.has(tool))return "fleet";
+ if(tool==="broadcast")return "broadcast";
+ if(CONTACTS.has(tool))return hasForward(args)?"forwards":isSteer(args)?"steer":null;
+ if(read)return null;
+ if(tool==="hub_room_post")return hasForward(args)?"forwards":null;
+ if(tool==="react"&&typeof args.message_id==="string"&&/^hub-room-[a-f0-9-]{36}$/.test(args.message_id))return null; // its owner checks the question
+ return "settings";
+}
 /** Uses canonical server tool/action plus D's immutable lease; never looks up a later active turn. */
 export function assertRequestContextOperation(input:RequestContextOperation,locale:Locale=getLocale()):RequestContextOperationPermit {
  const refuse=(code:RequestContextPolicyCode):never=>{throw new RequestContextPolicyError(code,locale);};
