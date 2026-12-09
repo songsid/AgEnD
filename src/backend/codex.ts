@@ -848,22 +848,30 @@ function codexResumeCwdPickerVisible(pane: string): boolean {
  * Enter-only menu never matches.
  */
 function codexUpdatePromptScreenVisible(rows: string[], last: number): boolean {
+  // One contiguous block, read upward from the footer: blank rows only between its parts, nothing else in it.
   if (!/^\s*enter continue · esc skip\s*$/.test(rows[last])) return false;
-  let third = last - 1;
-  while (third >= 0 && rows[third].trim() === "") third--;
-  const option = (row: string | undefined, n: number, label: string) => new RegExp(`^\\s*(?:[›❯>]\\s+)?${n}\\.\\s+${label}`).exec(row ?? "");
-  if (third < 2 || !option(rows[third], 3, "Skip until next version\\s*$") || !option(rows[third - 1], 2, "Skip\\s*$")) return false;
-  // Option 1 names the installer command and may wrap at a narrow width: a bounded continuation, never another option.
+  const blanksAbove = (i: number) => { let j = i; while (j >= 0 && rows[j].trim() === "") j--; return j; };
+  const cursor = /^\s*[›❯>]\s/;
+  const option = (row: string | undefined, n: number) => new RegExp(`^\\s*(?:[›❯>]\\s+)?${n}\\.\\s+(.*?)\\s*$`).exec(row ?? "")?.[1];
+  const third = blanksAbove(last - 1);
+  if (third < 2 || option(rows[third], 3) !== "Skip until next version" || option(rows[third - 1], 2) !== "Skip") return false;
+  // Option 1 names the installer command and may wrap at a narrow width: its row plus at most four indented
+  // continuation rows with no option number, read together as exactly that one option (a cursor there is the block's
+  // second cursor, refused below).
   let first = third - 2;
-  while (first > third - 6 && first >= 0 && !option(rows[first], 1, "Update now\\b")) {
-    if (!/^\s+\S/.test(rows[first]) || /^\s*[›❯>]?\s*\d+\./.test(rows[first])) return false;
+  const continuation: string[] = [];
+  while (first >= 0 && option(rows[first], 1) === undefined) {
+    if (continuation.length === 4 || !/^\s+\S/.test(rows[first]) || /^\s*\d+\./.test(rows[first])) return false;
+    continuation.unshift(rows[first].trim());
     first--;
   }
-  if (first < 0 || !option(rows[first], 1, "Update now\\b")) return false;
-  if ([rows[first], rows[third - 1], rows[third]].filter(row => /^\s*[›❯>]\s/.test(row)).length !== 1) return false;
-  const intro = rows.slice(Math.max(0, first - 6), first);
-  return intro.some(row => /^\s*Update available · \S+ → \S+\s*$/.test(row))
-    && intro.some(row => /^\s*Release notes: https:\/\/github\.com\/openai\/codex\/releases\/latest\s*$/.test(row));
+  if (first < 0 || ![option(rows[first], 1), ...continuation].join(" ").match(/^Update now \(runs `[^`]+`\)$/)) return false;
+  // Exactly one cursor in the whole block; only an option row can carry it (the other rows' patterns exclude one).
+  if (rows.slice(first, last + 1).filter(row => cursor.test(row)).length !== 1) return false;
+  // Directly above option 1 (blank rows only): the release-notes row, and directly above that the header.
+  const notes = blanksAbove(first - 1);
+  return notes >= 1 && /^\s*Release notes: https:\/\/github\.com\/openai\/codex\/releases\/latest\s*$/.test(rows[notes])
+    && /^\s*Update available · \S+ → \S+\s*$/.test(rows[notes - 1]);
 }
 
 /** Only the complete, current Codex installer picker may receive Escape. */
