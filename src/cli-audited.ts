@@ -27,7 +27,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 2.1.336: December 4 watch, audited on the maintainer ledger (M-4157); no detector change: the watch's one hard hit was claude-api skill prose ("rate limit header names and C# exception classes"), not screen text.
   // 2.1.337: isolated audit (M-4172, #4846): the new ∷ notice mark and the borderless sign-in code field are read (tests/claude-2.1.337-screens.test.ts, tests/claude-2.1.337-notice-mark-m4172.test.ts).
   // 2.1.339: isolated audit (M-4263, #4983): the swapped "Tab to amend · Esc to cancel" footer is read on Bash and MCP tool approvals; a prompt held behind unsent composer text is not a dialog (tests/claude-2.1.339-screens.test.ts, tests/claude-2.1.339-prompt-footer-m4263.test.ts).
-  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336", "2.1.337", "2.1.339"]),
+  // 2.1.340: isolated audit (M-4285, #5018): the mv prompt under accept-edits is held for a person (tests/claude-2.1.340-screens.test.ts).
+  "claude-code": Object.freeze(["2.1.316", "2.1.318", "2.1.319", "2.1.325", "2.1.326", "2.1.327", "2.1.328", "2.1.329", "2.1.330", "2.1.331", "2.1.332", "2.1.333", "2.1.334", "2.1.335", "2.1.336", "2.1.337", "2.1.339", "2.1.340"]),
   // 0.165.0: native persistent-pane acceptance (#2954 / #3001 / #3219). 0.166.0: upstream watch audit. 0.167.0: tests/codex-0167-audit.test.ts. 0.169.0: tests/codex-0169-audit.test.ts (#3830).
   // 0.170.0: isolated mock-backed audit (M-3337, tests/codex-0170-audit.test.ts); no detector change.
   // 0.171.0: isolated mock-backed audit (M-3476, #4287, tests/codex-0171-audit.test.ts); no detector change.
