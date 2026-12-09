@@ -86,7 +86,7 @@ describe("H1: what the floor refuses", () => {
       catch (error) { if (error instanceof RequestContextPolicyError) return error.reason; throw error; }
     };
     const tools = new Set<string>([...TOOLS.map(t => t.name), ...Object.values(TOOL_PROFILES).flat(), ...Object.values(IPC_TYPE_TOOLS), ...Object.values(EARLY_AGENT_OP_TOOLS),
-      ...COMPOSITE_TOOLS.flatMap(c => Object.values(c.actions)), "hub_room_status"]);
+      ...COMPOSITE_TOOLS.flatMap(c => [c.name, ...Object.values(c.actions)]), "hub_room_status"]);
     expect(tools.size).toBeGreaterThan(80);
     const variants = (tool: string): Array<Record<string, unknown>> => [
       { room }, { target_instance: "agend-hub", correlation_id: "c", room }, { target_instance: "peer", forwards: ["x"] }, { target_instance: "peer", steer: true },
