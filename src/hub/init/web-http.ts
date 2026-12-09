@@ -6,6 +6,7 @@ import type { HubWebInitializer } from "./web.js";
 import { HubWebInitError } from "./web-error.js";
 import { parseStrictJson } from "../validation.js";
 import type { HubLinkNoticeDeps } from "../../hub-link-notice.js";
+import { noticeAddress } from "../link-notice-address.js";
 const prefix = "/api/settings/hub/setup";
 const ref = z.string().regex(/^[A-Za-z0-9_-]{32}$/), withRef = z.strictObject({ ref });
 export interface HubWebInitHttpDeps extends HubLinkNoticeDeps {
@@ -110,8 +111,8 @@ export function handleHubWebInitHttp(req: IncomingMessage, res: ServerResponse, 
       deps.hubLinkNotices?.prepared(held, (result as { ref?: unknown }).ref, { kind: "secret", lines: [
         ...(asked?.bindPassword !== undefined ? [{ key: "hub_link_notice.setup_secret" }] : []),
         ...(asked?.browserTls !== undefined ? [{ key: "hub_link_notice.setup_browser_key" }] : []),
-        ...(typeof asked?.webOrigin === "string" ? [{ key: "hub_link_notice.web_address", args: [asked.webOrigin] }] : []),
-        ...(typeof asked?.memberOrigin === "string" ? [{ key: "hub_link_notice.member_address", args: [asked.memberOrigin] }] : [])] });
+        ...noticeAddress("hub_link_notice.web_address", asked?.webOrigin),
+        ...noticeAddress("hub_link_notice.member_address", asked?.memberOrigin)] });
     else if (action === "/commit")
       deps.hubLinkNotices?.committed(held, (input as { ref?: unknown }).ref, { kind: "secret", lines: [{ key: "hub_link_notice.setup_secret" }] });
     else if (action === "/cancel")
