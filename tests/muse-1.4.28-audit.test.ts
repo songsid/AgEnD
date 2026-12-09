@@ -86,6 +86,7 @@ for (const control of [false, true]) describe(`Muse ${control ? "1.4.25 control"
     "question-multi", "question-multi-toggled", "question-two-first", "question-two-second", "question-two-review",
     "question-note-open", "question-note-typed", "question-preview", "question-wrapped-80", "question-wrapped-80-last",
     "question-wrapped-80-typed", "clarify-row-cursor", "clarify-row-typed-no-enter",
+    "question-short-16", "question-short-12", "question-narrow-60", "question-narrow-70", "question-multi-80",
   ])("%s: a live question holds every delivery and is never idle", name => {
     const text = pane(name, control);
     expect(museQuestionActive(text)).toBe(true);
@@ -103,8 +104,47 @@ for (const control of [false, true]) describe(`Muse ${control ? "1.4.25 control"
     }
   });
 
+  it.each(["transcript-quote", "transcript-fence"])("%s: a reply quoting the dialog next to the free composer is not a question (#5017 review)", name => {
+    const text = pane(name, control);
+    expect(text).toContain("Enter to select · ↑/↓ to move · Tab for an optional note · Esc to interrupt");
+    expect(museQuestionActive(text)).toBe(false);
+    expect(readMuseQuestionCard(text)).toBeNull();
+    expect(dialogs(text)).toEqual([]);
+    expect(backend.isPeriodicRedrawIdlePane(text)).toBe(true);
+  });
+
+  it("a short pane drops the status bar and keeps the running row and the hints: held; a question cut with … is no card", () => {
+    for (const name of ["question-short-16", "question-short-12"]) {
+      const text = pane(name, control);
+      expect(text).not.toContain("mock-model · high");
+      if (/^ {2}…$/m.test(text)) expect(readMuseQuestionCard(text)).toBeNull();
+    }
+    expect(pane("question-short-12", control)).toMatch(/^ {2}…$/m);
+  });
+
+  it("the question clipped above the viewport, or its hints split, still holds (#5017 review); the card needs the running row", () => {
+    const text = pane("question-single", control);
+    const clipped = text.slice(text.indexOf("  Which scope"));
+    expect(museQuestionActive(clipped)).toBe(true);
+    expect(backend.isPeriodicRedrawIdlePane(clipped)).toBe(false);
+    expect(readMuseQuestionCard(clipped)).toBeNull();
+    expect(museQuestionIdentity(clipped)).toBe("muse-question\n(clipped)");
+    for (const name of ["question-narrow-60", "question-narrow-70", "question-multi-80"]) {
+      expect(pane(name, control)).toMatch(/^ {2}Enter to (?:select|toggle) · /m);
+      expect(pane(name, control)).not.toMatch(/^ {2}Enter to (?:select|toggle) · .*Esc to interrupt$/m);   // split over rows
+    }
+  });
+
+  it("narrow panes: wrapped hints are dropped and the card is the same question", () => {
+    for (const name of ["question-narrow-60", "question-narrow-70"]) {
+      const card = readMuseQuestionCard(pane(name, control))!;
+      expect(card).toMatchObject({ question: "Which scope should the audit cover?", page: "options", cursor: 0, freeText: !control, noSkip: true });
+      expect(card.options.map(o => o.title)).toEqual(["Detectors only", "Detectors and docs", "None of the above"]);
+    }
+  });
+
   it("several questions, multiple choice, a preview or a note stay held for the pane, with no card", () => {
-    for (const name of ["question-multi", "question-multi-toggled", "question-two-first", "question-two-second", "question-two-review", "question-note-open", "question-note-typed", "question-preview"]) {
+    for (const name of ["question-multi", "question-multi-toggled", "question-multi-80", "question-two-first", "question-two-second", "question-two-review", "question-note-open", "question-note-typed", "question-preview"]) {
       expect(readMuseQuestionCard(pane(name, control))).toBeNull();
     }
   });
@@ -113,7 +153,7 @@ for (const control of [false, true]) describe(`Muse ${control ? "1.4.25 control"
     const first = readMuseQuestionCard(pane("question-single", control))!;
     expect(first).toMatchObject({
       kind: "question", title: "Question", question: "Which scope should the audit cover?", page: "options", cursor: 0, typed: null,
-      freeText: !control,
+      freeText: !control, noSkip: true,
     });
     expect(first.options.map(o => o.title)).toEqual(["Detectors only", "Detectors and docs", "None of the above"]);
     expect(first.options.every(o => o.description === null && !o.recommended)).toBe(true);

@@ -319,7 +319,7 @@ function museFreeComposerLayout(rows: readonly string[], busyPattern: RegExp): b
   // echoes submitted messages with it.
   if (above.some(r => /^\s*›\s+\S/.test(r))) return false;
   // M-4287: a live structured question above the box owns the keys: the empty box under it is not idle.
-  return museQuestionRows(rows.join("\n")) === null;
+  return museQuestionScreen(rows.join("\n")) === null;
 }
 
 /**
@@ -667,28 +667,53 @@ export function museLocalWorkQuitActive(pane: string): boolean {
  * (2s)`, its spinner glyph rotating; the question headers are comma-joined. Once answered the row is replaced by
  * `Structured user input answered — …` / `… clarified: …`, and an interrupted one by `Questions 0/1 answered`.
  */
-const MUSE_QUESTION_RUNNING = /^\S Request user input \S.* — running \(/;
+const MUSE_QUESTION_RUNNING = /^[◇◆◈♦◊] Request user input [^—\n]+ — running \(\d+(?:\.\d+)?[hms](?: ?\d+(?:\.\d+)?[hms])*\)\s*$/;
 /** The runtime dialog's pre-filter (museQuestionActive decides). */
-export const MUSE_QUESTION_PATTERN = /Request user input \S.* — running \(/;
-/** The question page's key hints (single choice `Enter to select`, multiple choice `Enter to toggle · Submit row …`). */
-const MUSE_QUESTION_FOOTER = /^ {2}Enter to (?:select|toggle) · .*Esc to interrupt\s*$/;
-/** The review page, after the last of several questions: its hints are its first row. */
-const MUSE_QUESTION_REVIEW = /^ {2}Review answers before submit · Enter to edit or submit · /;
+export const MUSE_QUESTION_PATTERN = /Enter to (?:select|toggle) · |Review answers before submit · /;
+/** The question page's key hints, its rows joined (a narrow pane wraps them): single or multiple choice. */
+const MUSE_QUESTION_FOOTER = /^Enter to (?:select|toggle) · .* · Esc to interrupt$/;
+const MUSE_QUESTION_SINGLE_FOOTER = "Enter to select · ↑/↓ to move · Tab for an optional note · Esc to interrupt";
+/** The review page, after the last of several questions: its hints are its first row; its last row is Interrupt turn. */
+const MUSE_QUESTION_REVIEW = /^ {2}Review answers before submit · Enter to edit or submit · ↑\/↓ to move · Esc to go back\s*$/;
+const MUSE_QUESTION_REVIEW_LAST = /^ {2}[⟩ ] Interrupt turn\s*$/;
+/**
+ * The row every question page has: muse's own "None of the above" with its hint in its own column — two or more ASCII
+ * spaces after the label, or (narrow) the hint on the next row, deeper. A reply quoting the dialog cannot draw that
+ * column: markdown collapses the spaces (tests/fixtures/muse-1.4.28/transcript-quote) and a code block indents every
+ * row (transcript-fence). This is the question's provenance, not the running row: a short pane may clip the top.
+ */
+const MUSE_QUESTION_NONE_WIDE = /^ {2}[⟩ ] \d+\. (?:\[[ x]\] )?None of the above {2,}Optionally, add details/;
+const MUSE_QUESTION_NONE_NARROW = /^ {2}[⟩ ] \d+\. (?:\[[ x]\] )?None of the above\s*$/;
+const MUSE_QUESTION_NONE_HINT_ROW = /^ {5,}Optionally, add details/;
 /** No question page is taller than this (three questions' worth of wrapped rows plus a preview box). */
 const MUSE_QUESTION_MAX_ROWS = 80;
 
+interface MuseQuestionScreen {
+  /** The rows from the running row (or the top of the pane, when a short pane clipped it) to the key hints. */
+  rows: string[];
+  /** The running row, or null when it is above the viewport. */
+  running: string | null;
+  /** The key hints, their rows joined; "" on the review page. */
+  footer: string;
+  width: number;
+}
+
 /**
- * M-4287: the live question's rows — from its running row down to the composer's top separator — or null. The
- * question sits ABOVE muse's live composer (which stays empty: keys go to the question), so it is anchored to that
- * composer: the bottom of the pane must be the input box and status bar, and nothing between the running row and the
- * box may be a separator or an echoed `❯` prompt (that would make the question history).
+ * M-4287: the live question above muse's live composer, or null. The composer stays empty while a question is shown
+ * (keys go to the question), so the bottom of the pane must be the input box and the status bar, and directly above the
+ * box the question's key hints (or the review page); above them, within the same block (no separator, no echoed `❯`
+ * prompt), muse's own None-of-the-above row in its column. The running row is read when it is on screen.
  */
-function museQuestionRows(pane: string): { rows: string[]; width: number } | null {
+function museQuestionScreen(pane: string): MuseQuestionScreen | null {
   if (pane.length > 256_000) return null;
   const screen = pane.replace(/\r/g, "").split("\n").map(stripSgr);
   while (screen.length && !screen[screen.length - 1]!.trim()) screen.pop();
-  if (museInputBox(screen.join("\n"), MUSE_BUSY) === null) return null;
-  const bottom = museBottomSeparator(screen);
+  // The live box over the status bar — or, in a short pane, where muse drops the status bar
+  // (tests/fixtures/muse-1.4.28/question-short-*), the bare box as the pane's last three rows.
+  const last = screen.length - 1;
+  const bare = last >= 2 && MUSE_SEPARATOR.test(screen[last]!) && /^❯\s*$/.test(screen[last - 1]!) && MUSE_SEPARATOR.test(screen[last - 2]!);
+  if (!bare && museInputBox(screen.join("\n"), MUSE_BUSY) === null) return null;
+  const bottom = bare ? last : museBottomSeparator(screen);
   let prompt = -1;
   for (let i = bottom - 1; i >= 1; i--) {
     if (MUSE_SEPARATOR.test(screen[i]!)) return null;
@@ -696,14 +721,34 @@ function museQuestionRows(pane: string): { rows: string[]; width: number } | nul
   }
   const top = prompt - 1;
   if (prompt < 1 || !MUSE_SEPARATOR.test(screen[top]!)) return null;
-  for (let i = top - 1, n = 0; i >= 0 && n < MUSE_QUESTION_MAX_ROWS; i--, n++) {
+  // The block above the box: up to the running row, or the top of the pane; a separator or an echoed prompt first
+  // means what is there is history.
+  let start = -1, running: string | null = null;
+  for (let i = top - 1, n = 0; n < MUSE_QUESTION_MAX_ROWS; i--, n++) {
+    if (i < 0) { start = 0; break; }
     const row = screen[i]!;
     if (MUSE_SEPARATOR.test(row) || /^❯(?:\s|$)/.test(row)) return null;
-    if (!MUSE_QUESTION_RUNNING.test(row)) continue;
-    const rows = screen.slice(i, top);
-    while (rows.length > 1 && !rows[rows.length - 1]!.trim()) rows.pop();
-    const live = MUSE_QUESTION_FOOTER.test(rows[rows.length - 1]!) || rows.some(r => MUSE_QUESTION_REVIEW.test(r));
-    return live ? { rows, width: screen[top]!.trimEnd().length } : null;
+    if (MUSE_QUESTION_RUNNING.test(row)) { start = i; running = row; break; }
+  }
+  if (start < 0) return null;
+  const rows = screen.slice(start, top);
+  while (rows.length && !rows[rows.length - 1]!.trim()) rows.pop();
+  const width = screen[top]!.trimEnd().length;
+  const filled = rows.map((row, index) => ({ row, index })).filter(entry => entry.row.trim());
+  // The review page: its hints row first under the running row, Interrupt turn last. Short: it is never clipped.
+  if (running !== null && filled.length >= 3 && MUSE_QUESTION_REVIEW.test(filled[1]!.row) && MUSE_QUESTION_REVIEW_LAST.test(filled[filled.length - 1]!.row)) {
+    return { rows, running, footer: "", width };
+  }
+  // The key hints: the last one to three filled rows, each at the page's indent, joined.
+  for (let k = 1; k <= 3 && k < filled.length; k++) {
+    const tail = filled.slice(-k);
+    if (!tail.every(entry => /^ {2}\S/.test(entry.row))) break;
+    const footer = tail.map(entry => entry.row.trim()).join(" ");
+    if (!MUSE_QUESTION_FOOTER.test(footer)) continue;
+    const above = rows.slice(0, tail[0]!.index);
+    const none = above.some((row, i) => MUSE_QUESTION_NONE_WIDE.test(row)
+      || (MUSE_QUESTION_NONE_NARROW.test(row) && MUSE_QUESTION_NONE_HINT_ROW.test(above[i + 1] ?? "")));
+    return none ? { rows: [...above], running, footer, width } : null;
   }
   return null;
 }
@@ -711,49 +756,48 @@ function museQuestionRows(pane: string): { rows: string[]; width: number } | nul
 /**
  * M-4287: muse is asking the agent's structured question. On 1.4.25 and 1.4.28 alike, a delivery's Enter picks the
  * option under the cursor and the delivered text is lost (tests/fixtures/muse-1.4.28/question-delivered*), so every
- * page of it — one or several questions, single or multiple choice, review, a note, Clarify, a preview — holds.
+ * page of it — one or several questions, single or multiple choice, review, a note, Clarify, a preview, a short or
+ * narrow pane — holds.
  */
 export function museQuestionActive(pane: string): boolean {
-  return museQuestionRows(pane) !== null;
+  return museQuestionScreen(pane) !== null;
 }
 
-/** M-4287: the held question's identity: the card's when it is one, else its headers (the timer is not part of it). */
+/** M-4287: the held question's identity: the card's when it is one, else its running row's headers (no timer). */
 export function museQuestionIdentity(pane: string): string | null {
   const card = readMuseQuestionCard(pane);
   if (card) return card.identity;
-  const live = museQuestionRows(pane);
-  return live ? `muse-question\n${live.rows[0]!.replace(/^\S /, "").replace(/ — running \(.*$/, "")}` : null;
+  const live = museQuestionScreen(pane);
+  if (!live) return null;
+  return `muse-question\n${live.running === null ? "(clipped)" : live.running.replace(/^\S /, "").replace(/ — running \(.*$/, "")}`;
 }
 
 const MUSE_QUESTION_OPTION = /^ {2}(⟩| ) (\d+)\. (\S.*)$/;
-const MUSE_QUESTION_CONTINUATION = /^ {7}\S/;
+const MUSE_QUESTION_CONTINUATION = /^ {7,}\S/;
 const MUSE_QUESTION_NONE_HINT = "Optionally, add details in notes (tab).";
 const MUSE_QUESTION_INSTRUCTION = "Tell Muse what to do instead";
 const MUSE_QUESTION_INSTRUCTION_HINT = "Type a direct instruction instead of answering.";
 const MUSE_QUESTION_CLARIFY = /^ {4}Clarify: (.*)$/;
 const MUSE_QUESTION_CLARIFY_CONTINUATION = /^ {4}\S/;
-const MUSE_QUESTION_SINGLE_FOOTER = /^ {2}Enter to select · ↑\/↓ to move · Tab for an optional note · Esc to interrupt\s*$/;
 
 /**
- * M-4287: the live question read as a card a person can answer from the chat — only its plainest page: one question,
- * single choice, no preview box, no note being written (`tests/fixtures/muse-1.4.28/question-*`). Every other page
- * stays held for the pane (museQuestionActive). The options are the model's own plus muse's "None of the above"; on
- * 1.4.28 the "Tell Muse what to do instead" row is the card's typed answer, reached only with the cursor on it
- * (`typeOnRow`): typing there opens `Clarify: <text>▌`, the freetext page, and Enter sends it. A narrow pane puts a
- * built-in row's hint, or the rest of a long label, on the next row (7-space indent): a hint is dropped, a label joined.
+ * M-4287: the live question read as a card a person can answer from the chat — only its plainest page: the running row
+ * on screen, one question, single choice, the whole question shown (no `…`), no preview box, no note being written
+ * (`tests/fixtures/muse-1.4.28/question-*`). Every other page stays held for the pane (museQuestionActive). The options
+ * are the model's own plus muse's "None of the above"; on 1.4.28 the "Tell Muse what to do instead" row is the card's
+ * typed answer, reached only with the cursor on it (`typeOnRow`): typing there opens `Clarify: <text>▌`, the freetext
+ * page, and Enter sends it. A narrow pane puts a built-in row's hint, or the rest of a long label, on further rows (7
+ * or more spaces in): a hint is dropped, a label joined. Esc is never offered: muse's Esc interrupts the whole turn.
  */
 export function readMuseQuestionCard(pane: string): RemoteQuestionCard | null {
-  const live = museQuestionRows(pane);
-  if (!live) return null;
-  const [running, ...body] = live.rows;
-  const footer = body.pop();
-  if (!footer || !MUSE_QUESTION_SINGLE_FOOTER.test(footer)) return null;
-  const header = running!.replace(/^\S Request user input /, "").replace(/ — running \(.*$/, "").trim();
+  const live = museQuestionScreen(pane);
+  if (!live || live.running === null || live.footer !== MUSE_QUESTION_SINGLE_FOOTER) return null;
+  const header = live.running.replace(/^\S Request user input /, "").replace(/ — running \(.*$/, "").trim();
   if (!header || header.includes(",")) return null;   // several questions: the pane's own pages
   const question: string[] = [];
   const rows: Array<{ title: string; cursor: boolean }> = [];
   let clarify: string[] | null = null;
-  for (const row of body) {
+  for (const row of live.rows.slice(1)) {
     if (!row.trim()) continue;   // muse spaces the running row, the question, the options and the hints apart
     const option = MUSE_QUESTION_OPTION.exec(row);
     if (clarify !== null) {
@@ -762,8 +806,8 @@ export function readMuseQuestionCard(pane: string): RemoteQuestionCard | null {
     } else if (option && Number(option[2]) === rows.length + 1) {
       rows.push({ title: option[3]!, cursor: option[1] === "⟩" });
     } else if (rows.length === 0) {
-      // The question (2-space indent) — anything else above the options (a preview box) is a page this reader skips.
-      if (!/^ {2}\S/.test(row) || /^ {2}[┌│└]/.test(row)) return null;
+      // The question (2-space indent). A preview box, or the `…` of a question a short pane cut, is the pane's.
+      if (!/^ {2}\S/.test(row) || /^ {2}[┌│└]/.test(row) || row.trim() === "…") return null;
       question.push(row.slice(2));
     } else if (MUSE_QUESTION_CLARIFY.test(row)) {
       clarify = [MUSE_QUESTION_CLARIFY.exec(row)![1]!];
@@ -774,20 +818,16 @@ export function readMuseQuestionCard(pane: string): RemoteQuestionCard | null {
     }
   }
   if (question.length === 0 || rows.length < 3) return null;
-  const strip = (title: string, hint: string) => {
-    const t = title.trim();
-    return t.endsWith(hint) ? t.slice(0, -hint.length).trimEnd() : t;
-  };
-  const last = rows[rows.length - 1]!;
-  const freeText = last.title.trim().endsWith(MUSE_QUESTION_INSTRUCTION_HINT) && strip(last.title, MUSE_QUESTION_INSTRUCTION_HINT) === MUSE_QUESTION_INSTRUCTION;
+  const squash = (text: string) => text.replace(/ +/g, " ").trim();
+  const hinted = (title: string, label: string, hint: string) => squash(title) === `${label} ${hint}`;
+  const freeText = hinted(rows[rows.length - 1]!.title, MUSE_QUESTION_INSTRUCTION, MUSE_QUESTION_INSTRUCTION_HINT);
   const choices = freeText ? rows.slice(0, -1) : rows;
-  const none = choices[choices.length - 1]!;
-  if (strip(none.title, MUSE_QUESTION_NONE_HINT) !== "None of the above" || !none.title.trim().endsWith(MUSE_QUESTION_NONE_HINT)) return null;
+  if (!hinted(choices[choices.length - 1]!.title, "None of the above", MUSE_QUESTION_NONE_HINT)) return null;
   if (clarify !== null && !freeText) return null;
   const at = rows.findIndex(row => row.cursor);
   if (at < 0 || rows.filter(row => row.cursor).length !== 1) return null;
   const options: RemoteCardOption[] = choices.map((row, index) => ({
-    n: index + 1, title: index === choices.length - 1 ? "None of the above" : row.title.trim(), recommended: false, description: null,
+    n: index + 1, title: index === choices.length - 1 ? "None of the above" : squash(row.title), recommended: false, description: null,
   }));
   let typed: string | null = null;
   if (clarify !== null) {
@@ -800,7 +840,7 @@ export function readMuseQuestionCard(pane: string): RemoteQuestionCard | null {
   return {
     kind: "question", identity: `muse-question\n${header}\n${question.join("\n")}\n${titles}\n${freeText ? "instruction" : ""}`,
     title: "Question", question: question.join("\n").trim(), page: typed !== null ? "freetext" : "options", options, freeText,
-    cursor: typed !== null ? null : at, typed, rowWidth: live.width, ...(freeText ? { typeOnRow: true as const } : {}),
+    cursor: typed !== null ? null : at, typed, rowWidth: live.width, noSkip: true, ...(freeText ? { typeOnRow: true as const } : {}),
   };
 }
 

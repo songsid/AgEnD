@@ -53,13 +53,18 @@ on that row opens `Clarify: …▌`, and Enter sends it as the answer.
      (`Enter to select|toggle · … · Esc to interrupt`) or the review page header;
    - no separator and no echoed `❯` prompt row appear in between.
 
-   The idle proof refuses the same frame. The hold does not depend on reading the
+   The idle proof refuses the same frame.
+
+   #5017 review: the provenance is muse's own None-of-the-above row with its hint in its own column. That means two or more ASCII spaces, or the hint on the next, deeper row. A reply quoting the dialog cannot draw that column: markdown collapses the spaces, and a code block indents every row (real captures `transcript-*`).
+   - The running row is optional for the hold, so a pane that clips the top still holds.
+   - The key hints may wrap over up to three rows.
+   - In a short pane muse drops the status bar; the bare box at the bottom anchors the question there. The hold does not depend on reading the
    options, so every page is held: single choice, multiple choice, several
    questions, review, a note, Clarify and preview.
 2. **Card:** `readMuseQuestionCard(pane)` reads the single-question,
    single-choice page as a question card. The options are the model's options
    plus "None of the above". The 1.4.28 instruction row becomes the card's
-   typed answer (`freeText`, cursor `options.length`). A Clarify row being
+   typed answer (`freeText`, cursor `options.length`). The card needs the running row and the whole question (no `…`), and it sets `noSkip`, because muse's Esc interrupts the turn. A Clarify row being
    edited (`▌`) is the `freetext` page. The built-in description texts are
    dropped, and a wrapped label is joined. Any other shape returns no card and
    stays held for the pane: several questions, multiple choice, a preview box, a

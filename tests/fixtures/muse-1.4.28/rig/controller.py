@@ -37,7 +37,7 @@ def paste(s):
 def mode(s,args=None):
  (A/'mockmode').write_text(s)
  if args is not None:(A/'mockargs').write_text(json.dumps(args))
-def start(label,args,key=True,width=120):
+def start(label,args,key=True,width=120,height=36):
  global H,launch_seq
  launch_seq+=1
  tm('kill-session','-t','m',check=False)
@@ -47,7 +47,7 @@ def start(label,args,key=True,width=120):
  command=shlex.join(['env','-i',*[k+'='+v for k,v in env.items()],'/audit-muse',*args])
  gate='launch-'+str(launch_seq)
  command=shlex.join(['tmux','-S',S,'wait-for',gate])+'; exec '+command
- tm('new-session','-d','-s','m','-x',str(width),'-y','36','-c',str(W),command)
+ tm('new-session','-d','-s','m','-x',str(width),'-y',str(height),'-c',str(W),command)
  tm('set-option','-t','m','remain-on-exit','on')
  tm('wait-for','-S',gate)
 def idle():return wait(lambda s: 'Muse Code' in s and '\n❯\n' in s and ('mock-model' in s or 'echo' in s) and 'Thinking (' not in s,'idle')
@@ -146,6 +146,28 @@ try:
    res[label]={'rc':p.returncode,'out':p.stdout.strip()[-1500:],'err':p.stderr.strip()[-1500:]}
    time.sleep(3);cap(label)
   (O/'accept.json').write_text(json.dumps(res,indent=1))
+  raise SystemExit(0)
+
+ if os.environ.get('AUDIT_PHASE')=='r2':
+  # #5017 review: a reply quoting a question next to the free composer; a question clipped by a short pane; footers
+  # wrapped by narrow panes.
+  QUOTE="Request user input Scope \u2014 running (1s)\n\nWhich scope should the audit cover?\n\n\u27e9 1. Detectors only\n  2. Detectors and docs\n  3. None of the above             Optionally, add details in notes (tab).\n  4. Tell Muse what to do instead  Type a direct instruction instead of answering.\n\nEnter to select \u00b7 \u2191/\u2193 to move \u00b7 Tab for an optional note \u00b7 Esc to interrupt"
+  FENCE="Here is the dialog:\n\n```\n\u25c7 Request user input Scope \u2014 running (1s)\n\n  Which scope should the audit cover?\n\n  \u27e9 1. Detectors only\n    2. Detectors and docs\n    3. None of the above             Optionally, add details in notes (tab).\n\n  Enter to select \u00b7 \u2191/\u2193 to move \u00b7 Tab for an optional note \u00b7 Esc to interrupt\n```"
+  for label,text in [('transcript-quote',QUOTE),('transcript-fence',FENCE)]:
+   (A/'mocktext').write_text(text);mode('text')
+   start(label,META+PROD);idle();paste('quote it');wait(lambda s:'Enter to select' in s and 'Thinking (' not in s and 'Working (' not in s,label,25);time.sleep(2);cap(label)
+  (A/'mocktext').unlink()
+  (A/'mocktool').write_text('request_user_input')
+  long={'id':'scope','header':'Scope','question':'Which scope should the audit cover? '+'This sentence makes the question long enough to wrap over several rows of a short pane. '*4,'options':[{'label':'Detectors only'},{'label':'Detectors and docs'},{'label':'Docs only'}]}
+  mode('tool',{'questions':[long]})
+  for h in (16,12):
+   start('short'+str(h),META+PROD,True,120,h);idle();paste('ask me');wait(lambda s:'to move' in s,'short'+str(h),25);time.sleep(1);cap('question-short-'+str(h))
+  q={'id':'scope','header':'Scope','question':'Which scope should the audit cover?','options':[{'label':'Detectors only'},{'label':'Detectors and docs'}]}
+  for w in (60,70):
+   mode('tool',{'questions':[q]})
+   start('narrow'+str(w),META+PROD,True,w);idle();paste('ask me');wait(lambda s:'Which scope' in s and 'to move' in s,'narrow'+str(w),25);time.sleep(1);cap('question-narrow-'+str(w))
+  mode('tool',{'questions':[{**q,'selection':{'mode':'multiple','min_selections':1,'max_selections':2}}]})
+  start('multi80',META+PROD,True,80);idle();paste('ask me');wait(lambda s:'Which scope' in s and 'Submit' in s,'multi80',25);time.sleep(1);cap('question-multi-80')
   raise SystemExit(0)
  if os.environ.get('AUDIT_PHASE')=='full':
   start('echo',['--provider','echo',*PROD,'--echo-delay-ms','1600'],False);idle();cap('echo-idle')

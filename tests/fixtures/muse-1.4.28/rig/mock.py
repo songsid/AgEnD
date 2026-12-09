@@ -62,7 +62,7 @@ class H(BaseHTTPRequestHandler):
             ev("response.output_item.done", {"output_index": 0, "item": item})
             out = [item]
         else:
-            text = "mock reply ok"
+            text = open("/home/u/audit/mocktext").read() if os.path.exists("/home/u/audit/mocktext") else "mock reply ok"
             # 1.4.15 audit: the post-turn tip picker ("You are picking one optional feature tip") gets the id in /home/u/audit/tipid.
             try:
                 last = [x for x in req.get("input", []) if isinstance(x, dict) and x.get("role") == "user"][-1]

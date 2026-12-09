@@ -27,6 +27,10 @@ Phases (`AUDIT_PHASE`):
 - **`clarify`:** typing on the instruction row, Clarify and Esc, two questions with their review page, and a note.
 - **`q80`:** an 80-column question with a wrapped question and label.
 - **`preview`:** a preview box, and a toggled multiple choice.
+- **`r2`** (#5017 review):
+  - replies quoting the dialog next to the free composer (`transcript-quote`, `transcript-fence`);
+  - 16- and 12-row panes (`question-short-*`: Muse keeps the running row and hints, cuts the question with `…` and drops the status bar);
+  - 60- and 70-column single choice and 80-column multiple choice (`question-narrow-*`, `question-multi-80`: the hints and the built-in hints wrap).
 - **`accept`** (`bash rig/run-accept.sh <binary> <output> <checkout> <node-prefix>`): the acceptance run.
   - It also mounts node and an AgEnD checkout read-only, so `rig/accept.mjs` drives the real Muse with AgEnD's own `readMuseQuestionCard` and `answerRemoteCard`.
   - Results are in `accept.json`. Each `accept-*` capture is the pane three seconds after the answer.
@@ -47,8 +51,9 @@ row opens `Clarify: <text>▌`, and Enter sends it as the answer (`clarify-*`,
 `accept-text`).
 
 The fix (docs/design/muse-1.4.28-audit.md) has three parts:
+- **Provenance:** a question is recognised by muse's own None-of-the-above row with its hint in its own column (two or more spaces, or the hint on the next, deeper row), under key hints directly above the live box. A reply quoting the dialog cannot draw that column: markdown collapses it, and a code block indents every row (`transcript-*`). The running row is not required for the hold, so a clipped top still holds.
 - **Hold:** every live question page is held (holdOnly, blocksDelivery and inputBlocked, with no keys), and the idle proof refuses it.
-- **Card:** the plainest page (one question, single choice) is a chat card. On 1.4.28 the instruction row is the card's typed answer, reached by walking the cursor to it.
+- **Card:** the plainest page (running row on screen, one question, single choice, nothing cut with `…`) is a chat card, with no Esc button (Muse's Esc interrupts the turn). On 1.4.28 the instruction row is the card's typed answer, reached by walking the cursor to it.
 - **Acceptance:** AgEnD's answer path answered the real question by option, by "None of the above" and (1.4.28) by typed instruction. On 1.4.25 a typed answer is refused, and the question stays held.
 
 **Otherwise unchanged:**
