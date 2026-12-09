@@ -8,7 +8,8 @@
  *   2. A one-shot (`at`) in the restored database but gone from the current one fired (it is consumed on its run) or
  *      was deleted after the update: it is removed, so it never fires twice.
  *   3. Everything else stays as the snapshot had it — definitions, edits, and a cron schedule deleted after the
- *      update (Go back reverts configuration; a recurring schedule's next occurrence isn't a repeat).
+ *      update (Go back reverts configuration). S-367 (Fable): such a schedule's last run is set to the Go back's time,
+ *      so its startup catch-up can't repeat an occurrence it may have delivered before it was deleted.
  * Not an authority: when the current database is missing or can't be read, the plain restore stands (today's
  * behaviour) and the reason is returned for the log. Runs in Go back's install step, never in the recovery bundle
  * (update-restore.ts stays built-ins only).
@@ -24,7 +25,7 @@ interface Row { id: string; at: string | null; last_triggered_at: string | null;
 interface RunRow { id: number; schedule_id: string; triggered_at: string; status: string; detail: string | null }
 
 export type SchedulerCarry =
-  | { ok: true; advanced: string[]; removedOneShots: string[]; runsAdded: number }
+  | { ok: true; advanced: string[]; removedOneShots: string[]; runsAdded: number; stampedDeleted: string[] }
   | { ok: false; reason: string };
 
 /** SQLite's datetime('now') has no zone (UTC); ISO strings do. NaN when unreadable. */
@@ -37,9 +38,9 @@ function ms(t: string | null): number {
  * After the home restore: `home` holds the restored scheduler.db, `asideDir` the current one. Changes only the restored
  * database. Idempotent: run again, it changes nothing.
  */
-export function carrySchedulerRuns(home: string, asideDir: string): SchedulerCarry {
+export function carrySchedulerRuns(home: string, asideDir: string, goBackTime: number = Date.now()): SchedulerCarry {
   const restoredPath = join(home, SCHEDULER_DB), currentPath = join(asideDir, SCHEDULER_DB);
-  if (!existsSync(restoredPath)) return { ok: true, advanced: [], removedOneShots: [], runsAdded: 0 };
+  if (!existsSync(restoredPath)) return { ok: true, advanced: [], removedOneShots: [], runsAdded: 0, stampedDeleted: [] };
   if (!existsSync(currentPath)) return { ok: false, reason: "the current scheduler.db wasn't set aside" };
 
   // A private copy of the current database (with its sidecars): opened writable so SQLite can replay its WAL, and
@@ -62,7 +63,8 @@ export function carrySchedulerRuns(home: string, asideDir: string): SchedulerCar
     }
     const now = new Map(schedules.map(s => [s.id, s]));
 
-    const advanced: string[] = [], removedOneShots: string[] = [];
+    const advanced: string[] = [], removedOneShots: string[] = [], stampedDeleted: string[] = [];
+    const goBackAt = new Date(goBackTime).toISOString().slice(0, 19).replace("T", " ");   // SQLite's datetime('now') shape
     let runsAdded = 0;
     try {
     restored = new Database(restoredPath, { fileMustExist: true });
@@ -73,6 +75,11 @@ export function carrySchedulerRuns(home: string, asideDir: string): SchedulerCar
         const c = now.get(r.id);
         if (!c) {
           if (r.at) { db.prepare("DELETE FROM schedules WHERE id = ?").run(r.id); removedOneShots.push(r.id); }
+          // A recurring one deleted since: back as configuration, its catch-up starting from now (never moved backwards).
+          else if (Number.isNaN(ms(r.last_triggered_at)) || ms(r.last_triggered_at) < ms(goBackAt)) {
+            db.prepare("UPDATE schedules SET last_triggered_at = ? WHERE id = ?").run(goBackAt, r.id);
+            stampedDeleted.push(r.id);
+          }
           continue;
         }
         const later = ms(c.last_triggered_at), was = ms(r.last_triggered_at);
@@ -92,7 +99,7 @@ export function carrySchedulerRuns(home: string, asideDir: string): SchedulerCar
       // One transaction: on a failure nothing of it landed, and the plain restore stands.
       return { ok: false, reason: `the restored scheduler.db can't be updated (${(err as Error).message})` };
     }
-    return { ok: true, advanced, removedOneShots, runsAdded };
+    return { ok: true, advanced, removedOneShots, runsAdded, stampedDeleted };
   } finally {
     // Cleanup never changes the answer: the restored database's transaction has already committed or rolled back.
     try { current?.close(); } catch { /* closing a read copy */ }
