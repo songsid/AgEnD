@@ -207,20 +207,32 @@ describe("Prism P2-1: after a fleet restart the turn state is unknown until the 
 });
 
 describe("M-4279 a Hub turn that left background work running", () => {
-  it("its end closes the window but settles nothing; background_ended settles it; a reconnect passes the waiting question on", withDir(async dir => {
+  it("its end settles nothing and keeps the contact limit (Fable #5011 F1); background_ended settles it; a reconnect keeps the waiting question", withDir(async dir => {
     const fm = new FleetManager(dir);
     try {
       const ended: unknown[][] = [];
       (fm as any).hubQuestionEnded = (...a: unknown[]) => ended.push(a);
       (fm as any).hubTurnSignal("worker", { type: "hub_question_input", correlationId: "hub-b", contactLimit: true });
       (fm as any).hubTurnSignal("worker", { type: "hub_question_turn_ended", correlationId: "hub-b", background: true });
-      expect(fm.hubContactRestricted("worker")).toBe(false);
+      await (fm as any).hubContactWindows?.drain();
+      expect(fm.hubContactQuestion("worker")).toBe("hub-b");     // the subagent and the answering turn stay limited
       expect(ended).toEqual([]);
       (fm as any).hubTurnSignal("worker", { type: "hub_question_turn_state", correlationId: null, background: "hub-b" });
+      await (fm as any).hubContactWindows?.drain();
+      expect(fm.hubContactQuestion("worker")).toBe("hub-b");     // a reconnect keeps it
       (fm as any).hubTurnSignal("worker", { type: "hub_question_turn_state", correlationId: null, background: "not-hub" });
+      await (fm as any).hubContactWindows?.drain();
+      expect(fm.hubContactRestricted("worker")).toBe(false);     // malformed background: no exception, the reconcile closes all
+      (fm as any).hubTurnSignal("worker", { type: "hub_question_input", correlationId: "hub-b", contactLimit: true });
+      (fm as any).hubTurnSignal("worker", { type: "hub_question_turn_ended", correlationId: "hub-b", background: true });
+      await (fm as any).hubContactWindows?.drain();
+      expect(fm.hubContactRestricted("worker")).toBe(true);
       (fm as any).hubTurnSignal("worker", { type: "hub_question_background_ended", correlationId: "hub-b" });
+      await (fm as any).hubContactWindows?.drain();
+      expect(fm.hubContactRestricted("worker")).toBe(false);
       (fm as any).hubTurnSignal("worker", { type: "hub_question_turn_ended", correlationId: "hub-c" });
       expect(ended).toEqual([["worker", null, "hub-b"], ["worker", null, undefined], ["worker", "hub-b", undefined], ["worker", "hub-c", undefined]]);
+      expect(fm.hubContactRestricted("worker")).toBe(false);
     } finally { await (fm as any).hubContactWindows?.drain(); fm.stormWindow.shutdown(); }
   }));
 });

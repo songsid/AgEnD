@@ -5167,7 +5167,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    */
   private hubQuestionTurnEnded(agent: string, correlationId: string, background = false): void {
     if (this.hubAnswerTurns.get(agent) === correlationId) this.hubAnswerTurns.set(agent, null);
-    if (!background) this.notifyHubQuestionEnded(agent, correlationId);
+    // Fable #5011 F1: the subagent and the turn that writes the answer keep the question's contact limit (until answered).
+    if (!background) this.hubQuestionSettledEnd(agent, correlationId);
+  }
+  /** M-4279: the question is no longer being answered: the member side settles it and its contact window closes. */
+  private hubQuestionSettledEnd(agent: string, correlationId: string): void {
+    this.notifyHubQuestionEnded(agent, correlationId);
     void this.contactWindows().answered(agent, correlationId).catch(err => {
       this.logger.warn({ err, agent }, "Hub contact window could not be closed; it will expire");
     });
@@ -5178,7 +5183,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * window of the agent ends; with one, that one holds and the rest end.
    */
   private hubQuestionTurnState(agent: string, correlationId: string | null, contactLimit = true, background: string | null = null): void {
-    void this.contactWindows().closeAgent(agent, correlationId ?? undefined).catch(err => {
+    void this.contactWindows().closeAgent(agent, correlationId ?? background ?? undefined).catch(err => {
       this.logger.warn({ err, agent }, "Hub contact windows could not be reconciled; they will expire");
     });
     if (correlationId) this.hubQuestionInput(agent, correlationId, contactLimit);
@@ -5192,7 +5197,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     else if(cid&&msg.type==="hub_question_delivered")this.hubQuestionDelivered?.(agent,cid);
     else if (cid && msg.type === "hub_question_input") this.hubQuestionInput(agent, cid, msg.contactLimit !== false);
     else if (cid && msg.type === "hub_question_turn_ended") this.hubQuestionTurnEnded(agent, cid, msg.background === true);
-    else if (cid && msg.type === "hub_question_background_ended") this.notifyHubQuestionEnded(agent, cid);   // M-4279
+    else if (cid && msg.type === "hub_question_background_ended") this.hubQuestionSettledEnd(agent, cid);   // M-4279
   }
   /** M-3660: the agent's daemon has told this fleet its current turn, and it is not this question (unknown is never "none"). */
   private hubAnswerTurnKnownNone(agent: string, correlationId: string): boolean {
