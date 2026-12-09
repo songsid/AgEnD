@@ -68,6 +68,22 @@ import { composerCaret, insertQuote, installQuoteSelection, showCaret } from "/a
 import { installTableSelection } from "/assets/chat-table-select.js";
 import { assetUrl } from "/assets/asset-url.js";
 import { dateTimeText, timeText } from "/assets/clock-text.js";
+// M-4300: a sign-in refused because this page's address is not one the Hub accepts — said as such, never "wrong password".
+// Its own words here (no shared strings module); {0} this page's address, {1} the Hub's.
+register("hubAddressRefusal", {
+  en: {
+    named: "This page's address ({0}) isn't one this Hub accepts, so sign-in was refused before your password was checked. Open the Hub at {1}, or ask the Hub's administrator to add this address under Settings → Hub → Hub address.",
+    plain: "This page's address ({0}) isn't one this Hub accepts, so sign-in was refused before your password was checked. Open the Hub at its own address, or ask the Hub's administrator to add this address under Settings → Hub → Hub address.",
+  },
+  "zh-TW": {
+    named: "這個頁面的位址（{0}）不是這個 Hub 接受的位址，所以在檢查密碼之前就拒絕了登入。請用 {1} 開啟 Hub，或請 Hub 管理員在「設定 → Hub → Hub 位址」加入這個位址。",
+    plain: "這個頁面的位址（{0}）不是這個 Hub 接受的位址，所以在檢查密碼之前就拒絕了登入。請用 Hub 自己的位址開啟，或請 Hub 管理員在「設定 → Hub → Hub 位址」加入這個位址。",
+  },
+});
+const addressRefusalText = (hubOrigin) => {
+  const page = typeof location !== "undefined" ? location.origin : "";
+  return hubOrigin && hubOrigin !== page ? t("hubAddressRefusal.named", page, hubOrigin) : t("hubAddressRefusal.plain", page);
+};
 register("hubAccess", {
   en: { tag: "Access needs checking", refused: "Asking was refused. Check your access before trying again.", check: "Check access", limited: "Asking was refused; the previous access information needs checking." },
   "zh-TW": { tag: "需要確認權限", refused: "提問遭到拒絕。請先重新檢查權限，再試一次。", check: "重新檢查權限", limited: "提問遭到拒絕，先前的權限資訊需要重新確認。" },
@@ -549,7 +565,8 @@ function HubSignIn() {
     }
     setBusy(false);
     setForm((f) => ({ ...f, password: "" }));
-    setMsg(r.code === "backpressure" ? hw("errBusyHub") : r.code === "unavailable" ? hw("errDirectory") : hw("errSignIn"));
+    setMsg(r.code === "backpressure" ? hw("errBusyHub") : r.code === "unavailable" ? hw("errDirectory")
+      : r.code === "cross-site" ? addressRefusalText(r.webOrigin) : hw("errSignIn"));
   };
   return html`<main class="hub-signin-page"><section class="hub-signin hub-signin-card" aria-labelledby="hubSignInTitle">
     <div class="hub-signin-brand"><strong>${t("hubShell.brand")}</strong>${name ? html`<span>${name}</span>` : null}</div>

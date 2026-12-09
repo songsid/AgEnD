@@ -14,6 +14,7 @@
  * - Local-host repair sign-in is reserved: P1 refuses it (requireAdmin is the configured administrator's current
  *   directory identity).
  */
+import { hubAcceptsOrigin } from "./web-aliases.js";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { HubProtocolError } from "./validation.js";
@@ -90,7 +91,8 @@ export class HubSessions {
   isAdmin(person: PersonKey): boolean { return personKeyString(person) === personKeyString(this.core.deps.config.administrator); }
 
   /** Directory sign-in → a new session. Errors are generic to the browser ("denied"), bounded to the audit. */
-  async signIn(login: unknown, password: unknown): Promise<{ token: string; view: HubSessionView; maxAgeMs: number }> {
+  /** `origin`: the page's address the sign-in came from (already checked same-origin); one of the Hub's other addresses is kept on the session (M-4300). */
+  async signIn(login: unknown, password: unknown, origin?: unknown): Promise<{ token: string; view: HubSessionView; maxAgeMs: number }> {
     this.core.atomic(() => undefined); // refuse an old mount before sending credentials to its directory
     if (typeof login !== "string" || typeof password !== "string" || !login.trim() || !password
       || login.length > LOGIN_MAX || password.length > PASSWORD_MAX) throw new HubProtocolError("invalid");
@@ -142,6 +144,9 @@ export class HubSessions {
       db.prepare("INSERT INTO hub_sessions(token_hash, id, person, created_at, seen_at, expires_at, state, directory_epoch) VALUES(?,?,?,?,?,?,'active',?)")
         .run(digest(token), sessionId, id, now, now, now + absoluteMs, this.core.directoryEpoch);
       db.prepare("INSERT INTO hub_session_authentication VALUES(?,?,?)").run(sessionId, this.core.directoryEpoch, now);
+      if (typeof origin === "string" && origin !== this.core.deps.config.webOrigin && hubAcceptsOrigin(origin, this.core.deps.config)) {
+        db.prepare("INSERT INTO hub_session_origins(session_id, origin) VALUES(?,?)").run(sessionId, origin);
+      }
       this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "person", person }, action: "session.signed-in", result: "completed" });
       if (firstAdmin) this.core.audit(tx, { requestId: randomUUID(), actor: { kind: "person", person }, action: "administrator.claimed", result: "completed" });
       return absoluteMs;
@@ -167,9 +172,14 @@ export class HubSessions {
     if (!token) return null;
     const now = this.core.now();
     try { return this.core.atomic((db) => {
-      const row = db.prepare(`SELECT s.id, s.person, s.created_at, s.seen_at, s.expires_at, s.state, s.directory_epoch, p.realm, p.object_id, p.display_name, p.login_label
-        FROM hub_sessions s JOIN hub_people p ON p.person = s.person WHERE s.token_hash = ?`).get(digest(token)) as SessionRow | undefined;
+      const row = db.prepare(`SELECT s.id, s.person, s.created_at, s.seen_at, s.expires_at, s.state, s.directory_epoch, p.realm, p.object_id, p.display_name, p.login_label, o.origin
+        FROM hub_sessions s JOIN hub_people p ON p.person = s.person LEFT JOIN hub_session_origins o ON o.session_id = s.id WHERE s.token_hash = ?`).get(digest(token)) as (SessionRow & { origin: string | null }) | undefined;
       if (!row || row.state !== "active" || row.directory_epoch !== this.core.directoryEpoch) return null;
+      // M-4300: signed in at one of the Hub's other addresses that is no longer listed: that session ends.
+      if (row.origin !== null && !hubAcceptsOrigin(row.origin, this.core.deps.config)) {
+        db.prepare("UPDATE hub_sessions SET state='ended' WHERE id=?").run(row.id);
+        return null;
+      }
       // M-3592: the administrator's limits now. A lower absolute limit ends a session signed in before it (by its sign-in
       // time); a higher one never lengthens one (its expires_at was set at sign-in).
       const limits = hubSessionLimits(db);
@@ -215,8 +225,8 @@ export class HubSessions {
 
   /** Same origin and the session's CSRF token: what every mutation needs (constant-time compare). */
   sameOrigin(req: IncomingMessage): boolean {
-    const origin = req.headers.origin;
-    if (origin !== this.core.deps.config.webOrigin) return false;
+    // M-4300: the Hub address or one of the other addresses its host owner listed (hub.webAliases), exactly.
+    if (!hubAcceptsOrigin(req.headers.origin, this.core.deps.config)) return false;
     const site = req.headers["sec-fetch-site"];
     return site === undefined || site === "same-origin";
   }

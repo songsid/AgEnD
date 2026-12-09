@@ -47,6 +47,7 @@ const NAMED: Record<string, string> = {
   "/api/settings/connections/x/binding": "base of …/binding/verify and …/binding/apply: routed",
   "/api/settings/connections/x/secret": "base of …/secret/verify and …/secret/apply: routed",
   "/api/settings/host-clock/sync": "M-4267 Sync time now: this computer only (it sets the clock as root; the route and its confirmation refuse the link)",
+  "/api/settings/hub/web-aliases": "the Hub host owner's surface: this computer only for now; the fixed link follows with its own review (M-4300)",
   "/api/settings/instances/x/x": "…/instances/<name>/<pause|wake>: routed",
   "/api/settings/secrets/x": "base of …/secrets/<id>/verify and …/apply: routed",
   "/auth": "a prefix",

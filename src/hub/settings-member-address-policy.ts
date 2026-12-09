@@ -16,6 +16,8 @@ export function parseHubMemberAddressCandidate(raw: unknown, currentHub: unknown
   if (originProblems("memberOrigin", p.data.origin).length || listenProblems("memberListen", p.data.listen).length || new URL(p.data.origin).hostname.endsWith(".")) throw new HubMemberAddressError("invalid");
   p.data.origin = new URL(p.data.origin).origin;
   if (p.data.origin === new URL(hub.webOrigin).origin || p.data.listen.port === web.data.port) throw new HubMemberAddressError("port_conflict");
+  // M-4300 (Fable #5024): one of the Hub's other browser addresses can't become the member address (the next mount would refuse the list).
+  if (Array.isArray(hub.webAliases) && hub.webAliases.includes(p.data.origin)) throw new HubMemberAddressError("invalid");
   try { hubPreviewSettings({ web: hub.web, webOrigin: hub.webOrigin, memberOrigin: p.data.origin, webListen: web.data, memberListen: p.data.listen }); }
   catch { throw new HubMemberAddressError("port_conflict"); }
   return p.data;
