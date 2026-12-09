@@ -46,6 +46,12 @@ export interface UpdateProgressTarget {
   chatId: string;
   threadId?: string;
   messageId: string;
+  /**
+   * S-315: "claimed" — a chat /update that took the machine's claim and wrote this marker for it (FleetManager
+   * launchChatUpdate), so its updater gets a launch key like a web press. Absent on any other chat message's marker.
+   * Recognition only, never proof: the launch key does that. Older readers ignore it.
+   */
+  launch?: "claimed";
 }
 
 export interface UpdateProgressState {

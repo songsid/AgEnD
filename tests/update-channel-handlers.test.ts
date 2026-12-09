@@ -12,6 +12,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const spawned = vi.hoisted(() => [] as Array<{ cmd: string; args: string[] }>);
+/** S-315: each spawn's environment and the child it got (to end it), beside `spawned` (kept to cmd and args). */
+const launches = vi.hoisted(() => [] as Array<{ env: Record<string, string | undefined>; child: import("node:events").EventEmitter }>);
 const registry = vi.hoisted(() => ({ tags: {} as Record<string, string>, views: [] as string[], prefix: null as string | null }));
 // M-3770: the launch's pre-flight (#4480 §4) is proven on a real install; here the machine is one that may update itself.
 vi.mock("../src/update-readiness.js", async importOriginal => {
@@ -22,9 +24,11 @@ vi.mock("node:child_process", async importOriginal => {
   const real = await importOriginal<typeof import("node:child_process")>();
   return {
     ...real,
-    spawn: ((cmd: string, args: string[]) => {
+    spawn: ((cmd: string, args: string[], opts?: { env?: Record<string, string | undefined> }) => {
       spawned.push({ cmd, args });
-      return Object.assign(new EventEmitter(), { unref: () => {}, pid: 0 });
+      const child = Object.assign(new EventEmitter(), { unref: () => {}, pid: 0 });
+      launches.push({ env: opts?.env ?? {}, child });
+      return child;
     }) as never,
     // `npm view <spec> version`, answered from `registry.tags`.
     execFile: ((cmd: string, args: string[], _opts: unknown, cb: (err: Error | null, out?: { stdout: string; stderr: string }) => void) => {
@@ -76,12 +80,13 @@ vi.mock("../src/update-launch.js", async importOriginal => {
 import { FleetManager } from "../src/fleet-manager.js";
 import { TopicCommands } from "../src/topic-commands.js";
 import { DELAYED_UPDATE_SCRIPT } from "../src/update-dispatch.js";
-import { clearUpdateMarker, readUpdateProgress } from "../src/update-marker.js";
+import { beginUpdateProgress as beginUpdateMarker, clearUpdateMarker, readUpdateProgress } from "../src/update-marker.js";
+import { UPDATE_CHAT_LAUNCH_ENV, UPDATE_LAUNCH_KEY_ENV } from "../src/update-selection-preflight.js";
 import { ReplyTargetGoneError, StrictReplyRefusedError } from "../src/channel/message-edit-errors.js";
 
 const dirs: string[] = [];
 const scratch = () => { const d = mkdtempSync(join(tmpdir(), "agend-update-channel-")); dirs.push(d); return d; };
-afterEach(() => { spawned.length = 0; registry.tags = {}; registry.views = []; registry.prefix = null; installed.version = "2.1.11-beta.2"; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { spawned.length = 0; launches.length = 0; registry.tags = {}; registry.views = []; registry.prefix = null; installed.version = "2.1.11-beta.2"; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 /** A global install the way npm lays it out: the package, and `<prefix>/bin/agend` linking to its bin. */
 function globalInstall(opts: { linkElsewhere?: boolean; name?: string; manifest?: string } = {}): string {
@@ -99,6 +104,17 @@ function globalInstall(opts: { linkElsewhere?: boolean; name?: string; manifest?
 }
 /** No channel flag: the installed CLI picks its channel; the path is data (positional), never spliced. */
 const PLAIN = (prefix: string) => ["-c", DELAYED_UPDATE_SCRIPT, "sh", join(prefix, "bin", "agend")];
+
+/** S-315: typed /update launches through the fleet (FleetManager.launchChatUpdate); `over` stubs the fleet's own hooks. */
+function fleetLaunch(over: Record<string, unknown> = {}) {
+  const fm = new FleetManager(scratch());
+  Object.assign(fm, over);
+  return {
+    fm,
+    launchChatUpdate: (...a: unknown[]) => (fm as any).launchChatUpdate(...a),
+    stop: () => { const t = (fm as any).updateProgressTimer; if (t) clearInterval(t); fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); },
+  };
+}
 
 describe("a chat /update runs the installed `agend update`, by absolute path", () => {
   it("the command carries no channel flag", () => {
@@ -120,6 +136,7 @@ describe("a chat /update runs the installed `agend update`, by absolute path", (
     const prefix = globalInstall();
     const sendText = vi.fn().mockResolvedValue({ messageId: "p1", chatId: "chat", threadId: "1" });
     const adapter = { id: "telegram-main", type: "telegram", sendText };
+    const fleet = fleetLaunch();
     const commands = new TopicCommands({
       adapter, adapters: new Map([["telegram-main", adapter]]),
       fleetConfig: { channel: { access: { allowed_users: ["admin"] } } },
@@ -128,12 +145,15 @@ describe("a chat /update runs the installed `agend update`, by absolute path", (
       // M-3964: the run looks again before it is labelled.
       // M-4041: as a run's re-check (forRun), which holds the update card until the run has begun.
       refreshUpdateOffer: async (o?: { forRun?: boolean }) => { order.push(o?.forRun ? "refresh:forRun" : "refresh"); }, beginUpdateRun: () => { order.push("begin"); },
+      launchChatUpdate: fleet.launchChatUpdate,
     } as any);
     const order: string[] = [];
     const msg = { text: "/update now", chatId: "chat", threadId: "1", messageId: "m", userId: "admin", adapterId: "telegram-main", username: "op", timestamp: new Date() } as any;
-    expect(await commands.handleGeneralCommand(msg)).toBe(true);
-    expect(spawned).toEqual([{ cmd: "sh", args: PLAIN(prefix) }]);
-    expect(order).toEqual(["refresh:forRun", "begin"]);
+    try {
+      expect(await commands.handleGeneralCommand(msg)).toBe(true);
+      expect(spawned).toEqual([{ cmd: "sh", args: PLAIN(prefix) }]);
+      expect(order).toEqual(["refresh:forRun", "begin"]);
+    } finally { fleet.stop(); }
   });
 
   it("bare /update and a bare slash do not launch", async () => {
@@ -193,16 +213,118 @@ describe("a chat /update runs the installed `agend update`, by absolute path", (
     const failed: string[] = [];
     const sendText = vi.fn().mockResolvedValue({ messageId: "p1", chatId: "chat", threadId: "1" });
     const adapter = { id: "telegram-main", type: "telegram", sendText };
+    const fleet = fleetLaunch({ failUpdateProgress: (m: string) => { failed.push(m); } });
     const commands = new TopicCommands({
       adapter, adapters: new Map([["telegram-main", adapter]]),
       fleetConfig: { channel: { access: { allowed_users: ["admin"] } } },
       hasFleetAdmins: () => true, isFleetAdmin: (u: string) => u === "admin", isFleetStopping: () => false,
-      dataDir: scratch(), failUpdateProgress: (m: string) => { failed.push(m); },
+      dataDir: scratch(), failUpdateProgress: (m: string) => { failed.push(m); }, launchChatUpdate: fleet.launchChatUpdate,
     } as any);
     const msg = { text: "/update now", chatId: "chat", threadId: "1", messageId: "m", userId: "admin", adapterId: "telegram-main", username: "op", timestamp: new Date() } as any;
-    expect(await commands.handleGeneralCommand(msg)).toBe(true);
-    expect(spawned).toEqual([]);
-    expect(failed).toEqual([expect.stringContaining("not the installed package's")]);
+    try {
+      expect(await commands.handleGeneralCommand(msg)).toBe(true);
+      expect(spawned).toEqual([]);
+      expect(failed).toEqual([expect.stringContaining("not the installed package's")]);
+    } finally { fleet.stop(); }
+  });
+});
+
+// S-315: a chat /update claims the machine when it is free, so its updater gets the launch key (Phase 2 may be selected);
+// a busy machine keeps today's launch (no key, a chat launch). Through the real FleetManager and the real marker.
+describe("S-315: a chat /update's updater is bound to a claim when the machine is free", () => {
+  function typed(fleet: ReturnType<typeof fleetLaunch>, dataDir: string) {
+    const sendText = vi.fn().mockResolvedValue({ messageId: "p1", chatId: "chat", threadId: "1" });
+    const adapter = { id: "telegram-main", type: "telegram", sendText };
+    const commands = new TopicCommands({
+      adapter, adapters: new Map([["telegram-main", adapter]]), fleetConfig: { channel: { access: { allowed_users: ["admin"] } } },
+      hasFleetAdmins: () => true, isFleetAdmin: (u: string) => u === "admin", isFleetStopping: () => false, dataDir,
+      launchChatUpdate: fleet.launchChatUpdate,
+    } as any);
+    return commands.handleGeneralCommand({ text: "/update now", chatId: "chat", threadId: "1", messageId: "m", userId: "admin", adapterId: "telegram-main", username: "op", timestamp: new Date() } as any);
+  }
+
+  it("typed /update on a free machine: its own claimed marker, a key in the updater's environment and no chat mark; the claim ends with the launch", async () => {
+    globalInstall();
+    const fleet = fleetLaunch(); const fm = fleet.fm;
+    try {
+      expect(await typed(fleet, scratch())).toBe(true);
+      expect(launches).toHaveLength(1);
+      const env = launches[0]!.env;
+      expect(env[UPDATE_LAUNCH_KEY_ENV]).toMatch(/^[0-9a-f]{32}$/);
+      expect(env[UPDATE_CHAT_LAUNCH_ENV]).toBeUndefined();
+      const claim = (fm as any).webUpdateOwned;
+      expect(claim).toMatchObject({ chat: true });
+      expect((fm as any).updateLaunch).toMatchObject({ key: env[UPDATE_LAUNCH_KEY_ENV], claim, markerStartedAt: claim.startedAt });
+      const marker = readUpdateProgress(fm.dataDir);
+      expect(marker).toMatchObject({ startedAt: claim.startedAt, pid: process.pid, progress: { stage: "preparing", target: { adapterId: "telegram-main", chatId: "chat", threadId: "1", messageId: "p1", launch: "claimed" } } });
+      launches[0]!.child.emit("exit", 0);
+      expect((fm as any).webUpdateOwned).toBeNull();
+    } finally { fleet.stop(); }
+  });
+
+  it("slash /update now with its progress message: bound the same way", async () => {
+    globalInstall();
+    const fleet = fleetLaunch({ fleetAdminGate: () => "ok", refreshUpdateOffer: async () => {} }); const fm = fleet.fm;
+    (fm as any).adapters.set("discord-main", { id: "discord-main", type: "discord", editMessage: vi.fn(async () => {}) });
+    try {
+      await (fm as any).handleUpdateSlash({ command: "update", channelId: "c1", userId: "admin", options: { now: true }, respond: vi.fn().mockResolvedValue("prog1") }, "discord-main");
+      expect(launches).toHaveLength(1);
+      expect(launches[0]!.env[UPDATE_LAUNCH_KEY_ENV]).toMatch(/^[0-9a-f]{32}$/);
+      expect(launches[0]!.env[UPDATE_CHAT_LAUNCH_ENV]).toBeUndefined();
+      expect(readUpdateProgress(fm.dataDir)?.progress.target).toMatchObject({ messageId: "prog1", launch: "claimed" });
+    } finally { fleet.stop(); }
+  });
+
+  it("a busy machine (another launch holds the claim): today's launch — no key, a chat launch, the other claim untouched", async () => {
+    globalInstall();
+    const fleet = fleetLaunch(); const fm = fleet.fm;
+    const other = { startedAt: Date.now() - 1000 };
+    (fm as any).webUpdateOwned = other;
+    try {
+      expect(await typed(fleet, scratch())).toBe(true);
+      expect(launches).toHaveLength(1);
+      expect(launches[0]!.env[UPDATE_LAUNCH_KEY_ENV]).toBeUndefined();
+      expect(launches[0]!.env[UPDATE_CHAT_LAUNCH_ENV]).toBe("1");
+      expect((fm as any).webUpdateOwned).toBe(other);
+      expect(readUpdateProgress(fm.dataDir)?.progress.target.launch).toBeUndefined();
+    } finally { fleet.stop(); }
+  });
+
+  it("no progress message (the slash's reply wasn't posted): no claim, as before", async () => {
+    globalInstall();
+    const fleet = fleetLaunch({ fleetAdminGate: () => "ok", refreshUpdateOffer: async () => {} }); const fm = fleet.fm;
+    try {
+      await (fm as any).handleUpdateSlash({ command: "update", channelId: "c1", userId: "admin", options: { now: true }, respond: vi.fn().mockResolvedValue(undefined) }, "discord-main");
+      expect(launches[0]!.env[UPDATE_LAUNCH_KEY_ENV]).toBeUndefined();
+      expect(launches[0]!.env[UPDATE_CHAT_LAUNCH_ENV]).toBe("1");
+      expect((fm as any).webUpdateOwned).toBeNull();
+    } finally { fleet.stop(); }
+  });
+
+  it("a claim whose marker another update replaced before the spawn: no key, marked a chat launch (today's updater)", async () => {
+    globalInstall();
+    let dataDir = "";
+    // The gate runs between the claim's entry snapshot and the spawn: another update's marker lands there.
+    const fleet = fleetLaunch({ updatePreflightGate: async () => { beginUpdateMarker(dataDir, { adapterId: "x", chatId: "y", messageId: "z" }, Date.now() + 5000); return null; } });
+    dataDir = fleet.fm.dataDir;
+    try {
+      expect(await typed(fleet, scratch())).toBe(true);
+      expect(launches).toHaveLength(1);
+      expect(launches[0]!.env[UPDATE_LAUNCH_KEY_ENV]).toBeUndefined();
+      expect(launches[0]!.env[UPDATE_CHAT_LAUNCH_ENV]).toBe("1");
+    } finally { fleet.stop(); }
+  });
+
+  it("a launch that doesn't start (the pre-flight refuses) releases the claim", async () => {
+    globalInstall();
+    const failed: string[] = [];
+    const fleet = fleetLaunch({ failUpdateProgress: (m: string) => { failed.push(m); }, updatePreflightGate: async () => "refused here" }); const fm = fleet.fm;
+    try {
+      expect(await typed(fleet, scratch())).toBe(true);
+      expect(launches).toHaveLength(0);
+      expect(failed).toEqual(["refused here"]);
+      expect((fm as any).webUpdateOwned).toBeNull();
+    } finally { fleet.stop(); }
   });
 });
 
@@ -212,18 +334,22 @@ describe("M-3770 (#4480 §4.2): chat /update proves the machine's pre-flight at 
     const failed: string[] = [], asked: string[] = [];
     const sendText = vi.fn().mockResolvedValue({ messageId: "p1", chatId: "chat", threadId: "1" });
     const adapter = { id: "telegram-main", type: "telegram", sendText };
+    // S-315: the gate is the fleet's own (launchInstalledUpdate asks it), as for slash /update.
+    const fleet = fleetLaunch({ failUpdateProgress: (m: string) => { failed.push(m); },
+      updatePreflightGate: async (origin: string) => { asked.push(origin); return "This machine can't be updated from here: AgEnD runs in a container; update the image. Nothing was changed."; } });
     const commands = new TopicCommands({
       adapter, adapters: new Map([["telegram-main", adapter]]),
       fleetConfig: { channel: { access: { allowed_users: ["admin"] } } },
       hasFleetAdmins: () => true, isFleetAdmin: (u: string) => u === "admin", isFleetStopping: () => false,
-      dataDir: scratch(), failUpdateProgress: (m: string) => { failed.push(m); },
-      updatePreflightGate: async (origin: string) => { asked.push(origin); return "This machine can't be updated from here: AgEnD runs in a container; update the image. Nothing was changed."; },
+      dataDir: scratch(), failUpdateProgress: (m: string) => { failed.push(m); }, launchChatUpdate: fleet.launchChatUpdate,
     } as any);
     const msg = { text: "/update now", chatId: "chat", threadId: "1", messageId: "m", userId: "admin", adapterId: "telegram-main", username: "op", timestamp: new Date() } as any;
-    expect(await commands.handleGeneralCommand(msg)).toBe(true);
-    expect(asked).toEqual(["press"]);
-    expect(spawned).toEqual([]);
-    expect(failed).toEqual(["This machine can't be updated from here: AgEnD runs in a container; update the image. Nothing was changed."]);
+    try {
+      expect(await commands.handleGeneralCommand(msg)).toBe(true);
+      expect(asked).toEqual(["press"]);
+      expect(spawned).toEqual([]);
+      expect(failed).toEqual(["This machine can't be updated from here: AgEnD runs in a container; update the image. Nothing was changed."]);
+    } finally { fleet.stop(); }
   });
 });
 

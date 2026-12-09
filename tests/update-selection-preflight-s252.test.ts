@@ -146,12 +146,14 @@ describe("S-252 (Prism #4854): a fleet's own launch, through its real marker and
     return (server.address() as { port: number }).port;
   }
 
-  function launched() {
+  function launched(chat = false) {
     const home = mkdtempSync(join(tmpdir(), "agend-s252-launch-"));
     cleanup.push(() => rmSync(home, { recursive: true, force: true }));
-    // Exactly as the fleet's launch writes it (launchClaimedUpdate / the web press): its marker, then "preparing".
+    // Exactly as the fleet's launch writes it (launchClaimedUpdate / the web press; S-315: launchChatUpdate's chat target
+    // marked claimed): its marker, then "preparing".
     const startedAt = Date.now();
-    expect(beginUpdateProgress(home, webUpdateTarget(startedAt), startedAt)).toBe(true);
+    const target = chat ? { adapterId: "telegram-main", chatId: "c", threadId: "1", messageId: "p1", launch: "claimed" as const } : webUpdateTarget(startedAt);
+    expect(beginUpdateProgress(home, target, startedAt)).toBe(true);
     expect(setUpdateProgressStage(home, "preparing", { version: "2.5.1" })).toBe(true);
     const claim = { startedAt };
     return { home, claim, launch: { key: "k".repeat(32), claim, markerStartedAt: startedAt } as OwnLaunch };
@@ -174,6 +176,13 @@ describe("S-252 (Prism #4854): a fleet's own launch, through its real marker and
     expect((await phaseFor(port, "x".repeat(32))).choice).toMatchObject({ phase: 1 });          // a wrong key
   });
 
+  it("S-315: a chat /update that claimed (its chat target marked claimed) selects Phase 2 with its key, the same as a web press", async () => {
+    const { home, claim, launch } = launched(true);
+    const port = await launchingFleet(home, "tok", () => launch, () => claim);
+    expect((await phaseFor(port, launch.key)).choice).toEqual({ phase: 2, why: "both versions speak the update transaction" });
+    expect((await phaseFor(port, undefined)).choice).toMatchObject({ phase: 1 });
+  });
+
   it("the exemption holds only for that launch: a released claim, another launch's marker, a held lock or an open journal still refuse", async () => {
     const released = launched();
     expect((await phaseFor(await launchingFleet(released.home, "tok", () => released.launch, () => null), released.launch.key)).choice).toMatchObject({ phase: 1 });
@@ -190,7 +199,7 @@ describe("S-252 (Prism #4854): a fleet's own launch, through its real marker and
 
   it("the fleet hands the key to its updater only, in the environment; the updater reads it once and passes it on to nothing", () => {
     const fm = readFileSync(join(process.cwd(), "src", "fleet-manager.ts"), "utf8");
-    expect(fm).toMatch(/env: \{ \.\.\.withOrigin\(origin\), \.\.\.\(own \? \{ \[UPDATE_LAUNCH_KEY_ENV\]: own\.key \} : \{\}\), \.\.\.\(claim \? \{\} : \{ \[UPDATE_CHAT_LAUNCH_ENV\]: "1" \}\),\n[^\n]*\n\s*\.\.\.\(goBack && own \? \{ \[UPDATE_LAUNCH_RECEIPT_ENV\]: String\(own\.markerStartedAt\), \[GO_BACK_SET_ASIDE_ENV\]: JSON\.stringify\(goBack\.setAside\) \} : \{\}\) \}/);
+    expect(fm).toMatch(/env: \{ \.\.\.withOrigin\(origin\), \.\.\.\(own \? \{ \[UPDATE_LAUNCH_KEY_ENV\]: own\.key \} : \{\}\), \.\.\.\(own \|\| \(claim && !\("chat" in claim\)\) \? \{\} : \{ \[UPDATE_CHAT_LAUNCH_ENV\]: "1" \}\),\n[^\n]*\n\s*\.\.\.\(goBack && own \? \{ \[UPDATE_LAUNCH_RECEIPT_ENV\]: String\(own\.markerStartedAt\), \[GO_BACK_SET_ASIDE_ENV\]: JSON\.stringify\(goBack\.setAside\) \} : \{\}\) \}/);
     expect(fm).toMatch(/ownLaunchMarker\(req\.headers\["x-agend-update-launch"\], this\.updateLaunch, this\.webUpdateOwned\)/);
     const cli = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");
     expect(cli).not.toContain("AGEND_UPDATE_LAUNCH_KEY");                                       // read nowhere else
@@ -258,7 +267,7 @@ describe("S-252 (Prism #4854 r2): the key is bound at the launch, leaves the env
     expect(await phase()).toMatchObject({ phase: 1 });
   });
 
-  it("a chat /update (slash, typed, the Hub notice's Update now) passes no claim: no key, marked a chat launch, Phase 1 even with no marker", async () => {
+  it("an unclaimed chat /update (S-315: the machine was busy, or no progress message) gets no key and is marked a chat launch, Phase 1 even with no marker", async () => {
     const h = home();
     beginUpdateProgress(h, { adapterId: "discord", chatId: "c1", threadId: "t1", messageId: "m1" });
     expect(boundLaunch(snap(h, null), snap(h, null), SELF, key)).toBeNull();
@@ -271,21 +280,27 @@ describe("S-252 (Prism #4854 r2): the key is bound at the launch, leaves the env
     expect(takeUpdateLaunch(env)).toEqual({ key: "z".repeat(32), chat: true });
     expect(env).toEqual({});
     expect(takeUpdateLaunch({})).toEqual({ key: undefined, chat: false });
-    // The source: chat callers pass null, claimed callers their own claim; a chat launch never replaces the claimed
-    // launch's record; typed /update is marked too; agend update asks nothing for a chat launch (marker or not).
+    // The source (S-315): every chat /update goes through launchChatUpdate, which claims only a free machine (checked
+    // synchronously with the claim) and otherwise passes null; claimed callers pass their own claim; an unclaimed chat
+    // launch never replaces the claimed launch's record; agend update asks nothing for a chat launch (marker or not).
     const fm = readFileSync(join(process.cwd(), "src", "fleet-manager.ts"), "utf8");
-    expect(fm).toContain("this.launchInstalledUpdate(`slash /update by ${adapterId}:${data.userId}`, null,");
-    expect(fm).toContain("this.launchInstalledUpdate(`hub-recommended /update by ${adapterId}:${by}`, null,");
+    expect(fm).toContain("await this.launchChatUpdate(`slash /update by ${adapterId}:${data.userId}`,");
+    expect(fm).toContain("await this.launchChatUpdate(`hub-recommended /update by ${adapterId}:${by}`,");
+    expect(fm).toContain("const free = !!place && !this.shuttingDown && !this.webUpdateOwned && !isUpdateInProgress(this.dataDir);");
+    expect(fm.match(/await this\.launchInstalledUpdate\(origin, null, stillAllowed, pin\);/g)).toHaveLength(2);
+    expect(fm).toContain("const child = await this.launchInstalledUpdate(origin, claim, () => this.webUpdateOwned === claim && stillAllowed(), pin);");
     expect(fm).toContain("this.launchInstalledUpdate(input.origin, claim,");
     expect(fm).toContain("this.launchInstalledUpdate(origin, claim, () =>");
     expect(fm).toContain("this.launchInstalledUpdate(`web go-back by ${person}`, claim,");   // S-327 PR B: a web Go back carries the claim
-    expect(fm.match(/this\.launchInstalledUpdate\(/g)).toHaveLength(5);
+    expect(fm.match(/this\.launchInstalledUpdate\(/g)).toHaveLength(6);
     expect(fm).toMatch(/const atEntry = \{ claim, marker: launchMarkerOf\(readUpdateProgress\(this\.dataDir\)\) \};\n[^\n]*\n\s*const refused = await this\.updatePreflightGate\(kind\);/);
     expect(fm).toMatch(/const own = claim \? boundLaunch\(atEntry, \{ claim: this\.webUpdateOwned, marker: launchMarkerOf\(readUpdateProgress\(this\.dataDir\)\) \},\s*process\.pid,/);
     expect(fm).toContain("if (claim) this.updateLaunch = own;");
+    // Typed /update launches through the fleet: no spawn, no key or chat mark of its own.
     const tc = readFileSync(join(process.cwd(), "src", "topic-commands.ts"), "utf8");
     expect(tc).not.toContain("LAUNCH_KEY");
-    expect(tc).toMatch(/until S-315[^\n]*\n\s*const child = spawn\(launch\.command, launch\.args, \{\n[^\n]*env: \{ \.\.\.withOrigin\(origin\), \[UPDATE_CHAT_LAUNCH_ENV\]: "1" \},\n/);
+    expect(tc).not.toContain("UPDATE_CHAT_LAUNCH_ENV");
+    expect(tc).toContain("await this.ctx.launchChatUpdate(`command /update by ${msg.adapterId}:${msg.userId}`, place, allowed);");
     const cli = readFileSync(join(process.cwd(), "src", "cli.ts"), "utf8");
     expect(cli).toContain("if (switchedOn && targetVersion && !UPDATE_LAUNCH.chat) {");
   });

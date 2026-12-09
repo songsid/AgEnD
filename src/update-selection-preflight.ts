@@ -81,14 +81,16 @@ export function updatePreflightRequest(via: "session" | "header-token" | null, t
 export interface OwnLaunch { key: string; claim: object; markerStartedAt: number }
 
 /**
- * Which launch a progress marker is (S-252): its `startedAt`, the process that last wrote it, its stage, and whether it
- * targets the web surface (a web press's or a claimed idle/Hub launch's — never a chat message's).
+ * Which launch a progress marker is (S-252): its `startedAt`, the process that last wrote it, its stage, and whether a
+ * claimed launch wrote it (`web`): the web surface (a web press's or a claimed idle/Hub launch's), or, S-315, a chat
+ * /update's that took the claim (its target marked `launch: "claimed"`) — never any other chat message's.
  */
 export interface LaunchMarker { startedAt: number; pid: number; stage: string | undefined; web: boolean }
 
 /** The identity of a marker read from disk (update-marker.ts readUpdateProgress), or null. */
 export function launchMarkerOf(m: { startedAt: number; pid?: number; progress?: { stage?: string; target?: import("./update-marker.js").UpdateProgressTarget } } | null | undefined): LaunchMarker | null {
-  return m && typeof m.pid === "number" ? { startedAt: m.startedAt, pid: m.pid, stage: m.progress?.stage, web: isWebUpdateTarget(m.progress?.target) } : null;
+  const target = m?.progress?.target;
+  return m && typeof m.pid === "number" ? { startedAt: m.startedAt, pid: m.pid, stage: m.progress?.stage, web: isWebUpdateTarget(target) || target?.launch === "claimed" } : null;
 }
 
 /**
@@ -108,7 +110,8 @@ export interface LaunchSnapshot { claim: { startedAt: number } | null; marker: L
  * another update to the readiness check, and selection keeps today's updater). Prism #4854 r2/r3: `claim` is the one the
  * calling launch made (passed in, never inferred); it and its own marker (the claim's `startedAt`, the fleet's pid,
  * "preparing") are proved when the launch begins and again just before the key is issued.
- * A launch without a claim (chat /update, typed or slash, and the Hub notice's Update now) gets no key.
+ * A launch without a claim gets no key. S-315: a chat /update (typed, slash, the Hub notice's Update now) takes a claim
+ * when the machine is free (FleetManager launchChatUpdate); one that couldn't launches unclaimed, as before.
  */
 export function boundLaunch(atEntry: LaunchSnapshot, atSpawn: LaunchSnapshot, self: number, newKey: () => string): OwnLaunch | null {
   const claim = atEntry.claim;
@@ -118,7 +121,7 @@ export function boundLaunch(atEntry: LaunchSnapshot, atSpawn: LaunchSnapshot, se
 
 /** The launch key's environment variable: read once at `agend update`'s entry and removed before anything is spawned. */
 export const UPDATE_LAUNCH_KEY_ENV = "AGEND_UPDATE_LAUNCH_KEY";
-/** Set by the fleet on a chat /update's updater (slash, typed, the Hub notice): it keeps today's updater (S-315). */
+/** Set by the fleet on a chat /update's updater that holds no key (it couldn't claim, or its marker changed): it keeps today's updater. */
 export const UPDATE_CHAT_LAUNCH_ENV = "AGEND_UPDATE_CHAT_LAUNCH";
 
 /**

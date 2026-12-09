@@ -827,11 +827,11 @@ describe("M-4001: a slash /update's card and /update now's progress share one ad
       expect(f.fm.readUpdateChatCard()).toMatchObject({ chatId: GUILD, threadId: CHANNEL, messageId: "card1" });
       // /update now: its progress message is recorded at the same address.
       vi.spyOn(f.fm, "refuseImmediateUpdate").mockReturnValue(null);
-      const progress = vi.spyOn(f.fm, "beginUpdateProgress").mockImplementation(() => {});
+      // S-315: the launch takes the progress message's address (it writes the claimed marker there, or begins a plain one).
+      const launch = vi.spyOn(f.fm, "launchChatUpdate").mockResolvedValue(undefined);
       vi.spyOn(f.fm, "beginUpdateRun").mockImplementation(() => {});
-      vi.spyOn(f.fm, "launchInstalledUpdate").mockResolvedValue(undefined);
       await f.fm.handleUpdateSlash({ command: "update", guildId: GUILD, channelId: CHANNEL, userId: "1", options: { now: true }, respond: vi.fn(async () => "prog1") }, "discord-main");
-      expect(progress).toHaveBeenCalledWith(discord, GUILD, CHANNEL, "prog1");
+      expect(launch.mock.calls[0]?.[1]).toEqual({ adapter: discord, chatId: GUILD, threadId: CHANNEL, messageId: "prog1" });
     } finally { await f.stop(); }
   });
 });

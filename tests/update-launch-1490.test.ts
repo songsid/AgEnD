@@ -139,7 +139,7 @@ beforeEach(() => {
 afterEach(() => {
   setLocale("en");
   vi.restoreAllMocks();
-  for (const fm of managers.splice(0)) { fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); }
+  for (const fm of managers.splice(0)) { const t = (fm as any).updateProgressTimer; if (t) clearInterval(t); fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); }
   for (const p of dirs.splice(0)) rmSync(p, { recursive: true, force: true });
 });
 
@@ -151,8 +151,12 @@ async function handler(platform: "discord" | "telegram", admin = () => true) {
     await (fm as any).handleUpdateSlash({ channelId: "general", userId: "admin", options: { now: true }, respond: vi.fn().mockResolvedValue(undefined) }, "discord-main");
   } else {
     const adapter = { id: "telegram-main", type: "telegram", sendText: vi.fn().mockResolvedValue({ messageId: "m" }) };
+    // S-315: typed /update launches through the fleet (its launchChatUpdate), with the same failure sink.
+    const fm = new FleetManager(scratch()); managers.push(fm);
+    Object.assign(fm, { failUpdateProgress: failed });
     const commands = new TopicCommands({ adapter, adapters: new Map([[adapter.id, adapter]]), dataDir: scratch(),
-      hasFleetAdmins: () => true, isFleetAdmin: admin, isFleetStopping: () => false, failUpdateProgress: failed, fleetConfig: { channel: {} } } as any);
+      hasFleetAdmins: () => true, isFleetAdmin: admin, isFleetStopping: () => false, failUpdateProgress: failed, fleetConfig: { channel: {} },
+      launchChatUpdate: (...a: unknown[]) => (fm as any).launchChatUpdate(...a) } as any);
     await (commands as any).handleUpdateCommand({ text: "/update now", chatId: "group", threadId: "1", userId: "admin", adapterId: adapter.id });
   }
   return failed;

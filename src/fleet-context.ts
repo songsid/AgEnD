@@ -142,6 +142,12 @@ export interface FleetContext {
   /** Persist and edit one `/update` message across the fleet process restart. */
   beginUpdateProgress?(adapter: import("./channel/types.js").ChannelAdapter, chatId: string, threadId: string | undefined, messageId: string): void;
   failUpdateProgress?(message: string): void;
+  /**
+   * S-315: launch a chat /update's updater through the fleet — it claims the machine when free, so its updater gets a
+   * launch key (Phase 2 may be chosen); otherwise unclaimed, as before. `place` is its progress message (null: none).
+   */
+  launchChatUpdate?(origin: string, place: { adapter: import("./channel/types.js").ChannelAdapter; chatId: string; threadId?: string; messageId: string } | null,
+    stillAllowed: () => boolean, pin?: string): Promise<void>;
   /** M-3770 (#4480 §4.2): the pre-flight proven again at launch; the refusal in words, or null to go ahead. */
   updatePreflightGate?(origin: "press" | "unattended"): Promise<string | null>;
   /** Persist `/restart full`, wait for idle, then launch the environment-aware service restart. */
