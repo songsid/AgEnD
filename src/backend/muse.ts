@@ -667,14 +667,16 @@ export function museLocalWorkQuitActive(pane: string): boolean {
  * (2s)`, its spinner glyph rotating; the question headers are comma-joined. Once answered the row is replaced by
  * `Structured user input answered — …` / `… clarified: …`, and an interrupted one by `Questions 0/1 answered`.
  */
-const MUSE_QUESTION_RUNNING = /^[◇◆◈♦◊] Request user input [^—\n]+ — running \(\d+(?:\.\d+)?[hms](?: ?\d+(?:\.\d+)?[hms])*\)\s*$/;
+const MUSE_QUESTION_RUNNING = /^[◇◆◈♦◊] Request user input \S.* — running \(\d+(?:\.\d+)?[hms](?: ?\d+(?:\.\d+)?[hms])*\)\s*$/;
+/** A running row's start: muse cuts long headers with `…` on one row, but a row split over two is joined (#5017 review). */
+const MUSE_QUESTION_RUNNING_START = /^[◇◆◈♦◊] Request user input /;
 /** The runtime dialog's pre-filter (museQuestionActive decides). */
 export const MUSE_QUESTION_PATTERN = /Enter to (?:select|toggle) · |Review answers before submit · /;
 /** The question page's key hints, its rows joined (a narrow pane wraps them): single or multiple choice. */
 const MUSE_QUESTION_FOOTER = /^Enter to (?:select|toggle) · .* · Esc to interrupt$/;
 const MUSE_QUESTION_SINGLE_FOOTER = "Enter to select · ↑/↓ to move · Tab for an optional note · Esc to interrupt";
 /** The review page, after the last of several questions: its hints are its first row; its last row is Interrupt turn. */
-const MUSE_QUESTION_REVIEW = /^ {2}Review answers before submit · Enter to edit or submit · ↑\/↓ to move · Esc to go back\s*$/;
+const MUSE_QUESTION_REVIEW = /^Review answers before submit · Enter to edit or submit · ↑\/↓ to move · Esc to go back$/;
 const MUSE_QUESTION_REVIEW_LAST = /^ {2}[⟩ ] Interrupt turn\s*$/;
 /**
  * The row every question page has: muse's own "None of the above" with its hint in its own column — two or more ASCII
@@ -682,17 +684,19 @@ const MUSE_QUESTION_REVIEW_LAST = /^ {2}[⟩ ] Interrupt turn\s*$/;
  * column: markdown collapses the spaces (tests/fixtures/muse-1.4.28/transcript-quote) and a code block indents every
  * row (transcript-fence). This is the question's provenance, not the running row: a short pane may clip the top.
  */
-const MUSE_QUESTION_NONE_WIDE = /^ {2}[⟩ ] \d+\. (?:\[[ x]\] )?None of the above {2,}Optionally, add details/;
+const MUSE_QUESTION_NONE_WIDE = /^ {2}[⟩ ] \d+\. (?:\[[ x]\] )?None of the above {2,}Optionally\b/;
 const MUSE_QUESTION_NONE_NARROW = /^ {2}[⟩ ] \d+\. (?:\[[ x]\] )?None of the above\s*$/;
-const MUSE_QUESTION_NONE_HINT_ROW = /^ {5,}Optionally, add details/;
+const MUSE_QUESTION_NONE_HINT_ROW = /^ {5,}Optionally\b/;
 /** No question page is taller than this (three questions' worth of wrapped rows plus a preview box). */
 const MUSE_QUESTION_MAX_ROWS = 80;
 
 interface MuseQuestionScreen {
   /** The rows from the running row (or the top of the pane, when a short pane clipped it) to the key hints. */
   rows: string[];
-  /** The running row, or null when it is above the viewport. */
+  /** The running row (a split one joined), or null when it is not on screen. */
   running: string | null;
+  /** How many rows of `rows` the running row takes (0, 1 or 2). */
+  runningRows: number;
   /** The key hints, their rows joined; "" on the review page. */
   footer: string;
   width: number;
@@ -723,21 +727,32 @@ function museQuestionScreen(pane: string): MuseQuestionScreen | null {
   if (prompt < 1 || !MUSE_SEPARATOR.test(screen[top]!)) return null;
   // The block above the box: up to the running row, or the top of the pane; a separator or an echoed prompt first
   // means what is there is history.
-  let start = -1, running: string | null = null;
+  // The running row is read when it is there (one row, or one split over two); without it — clipped by a short pane,
+  // or a shape not seen yet — the block runs from the echoed prompt or the top, and the None row decides alone.
+  let start = -1, running: string | null = null, runningRows = 0;
   for (let i = top - 1, n = 0; n < MUSE_QUESTION_MAX_ROWS; i--, n++) {
     if (i < 0) { start = 0; break; }
     const row = screen[i]!;
-    if (MUSE_SEPARATOR.test(row) || /^❯(?:\s|$)/.test(row)) return null;
-    if (MUSE_QUESTION_RUNNING.test(row)) { start = i; running = row; break; }
+    if (MUSE_SEPARATOR.test(row) || /^❯(?:\s|$)/.test(row)) { start = i + 1; break; }
+    if (!MUSE_QUESTION_RUNNING_START.test(row)) continue;
+    const two = `${row.trimEnd()} ${(screen[i + 1] ?? "").trim()}`;
+    if (MUSE_QUESTION_RUNNING.test(row)) { start = i; running = row; runningRows = 1; break; }
+    if (i + 1 < top && MUSE_QUESTION_RUNNING.test(two)) { start = i; running = two; runningRows = 2; break; }
   }
-  if (start < 0) return null;
+  if (start < 0 || start >= top) return null;
   const rows = screen.slice(start, top);
   while (rows.length && !rows[rows.length - 1]!.trim()) rows.pop();
   const width = screen[top]!.trimEnd().length;
   const filled = rows.map((row, index) => ({ row, index })).filter(entry => entry.row.trim());
-  // The review page: its hints row first under the running row, Interrupt turn last. Short: it is never clipped.
-  if (running !== null && filled.length >= 3 && MUSE_QUESTION_REVIEW.test(filled[1]!.row) && MUSE_QUESTION_REVIEW_LAST.test(filled[filled.length - 1]!.row)) {
-    return { rows, running, footer: "", width };
+  // The review page: its hints first under the running row (wrapped over up to three rows, joined), Interrupt turn
+  // last. It has no None row, so it needs the running row.
+  if (running !== null && filled.length >= 3 && MUSE_QUESTION_REVIEW_LAST.test(filled[filled.length - 1]!.row)) {
+    const first = runningRows;
+    for (let k = 1; k <= 3 && first + k < filled.length; k++) {
+      const hints = filled.slice(first, first + k);
+      if (!hints.every(entry => /^ {2}\S/.test(entry.row))) break;
+      if (MUSE_QUESTION_REVIEW.test(hints.map(entry => entry.row.trim()).join(" "))) return { rows, running, runningRows, footer: "", width };
+    }
   }
   // The key hints: the last one to three filled rows, each at the page's indent, joined.
   for (let k = 1; k <= 3 && k < filled.length; k++) {
@@ -748,7 +763,7 @@ function museQuestionScreen(pane: string): MuseQuestionScreen | null {
     const above = rows.slice(0, tail[0]!.index);
     const none = above.some((row, i) => MUSE_QUESTION_NONE_WIDE.test(row)
       || (MUSE_QUESTION_NONE_NARROW.test(row) && MUSE_QUESTION_NONE_HINT_ROW.test(above[i + 1] ?? "")));
-    return none ? { rows: [...above], running, footer, width } : null;
+    return none ? { rows: [...above], running, runningRows, footer, width } : null;
   }
   return null;
 }
@@ -797,7 +812,7 @@ export function readMuseQuestionCard(pane: string): RemoteQuestionCard | null {
   const question: string[] = [];
   const rows: Array<{ title: string; cursor: boolean }> = [];
   let clarify: string[] | null = null;
-  for (const row of live.rows.slice(1)) {
+  for (const row of live.rows.slice(live.runningRows)) {
     if (!row.trim()) continue;   // muse spaces the running row, the question, the options and the hints apart
     const option = MUSE_QUESTION_OPTION.exec(row);
     if (clarify !== null) {

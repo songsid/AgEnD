@@ -169,6 +169,19 @@ try:
   mode('tool',{'questions':[{**q,'selection':{'mode':'multiple','min_selections':1,'max_selections':2}}]})
   start('multi80',META+PROD,True,80);idle();paste('ask me');wait(lambda s:'Which scope' in s and 'Submit' in s,'multi80',25);time.sleep(1);cap('question-multi-80')
   raise SystemExit(0)
+
+ if os.environ.get('AUDIT_PHASE')=='r3':
+  # #5017 review round 2: em dashes in the headers, a running row wrapped by a narrow pane, wrapped review hints.
+  (A/'mocktool').write_text('request_user_input')
+  q1={'id':'scope','header':'Scope — one','question':'Which scope should the audit cover?','options':[{'label':'Detectors only'},{'label':'Detectors and docs'}]}
+  q2={'id':'tone','header':'Tone — two','question':'Which tone should the docs use?','options':[{'label':'Plain'},{'label':'Formal'}]}
+  mode('tool',{'questions':[q1]})
+  start('dash',META+PROD);idle();paste('ask me');wait(lambda s:'Which scope' in s and 'to move' in s,'dash',25);time.sleep(1);cap('question-header-dash')
+  for w in (50,80):
+   mode('tool',{'questions':[q1,q2]})
+   start('wrap'+str(w),META+PROD,True,w);idle();paste('ask me');wait(lambda s:'Which scope' in s and 'to move' in s,'wrap'+str(w),25);time.sleep(1);cap('question-two-header-wrap-'+str(w))
+   keys('Enter');time.sleep(1.5);keys('Enter');time.sleep(1.5);cap('question-two-review-'+str(w))
+  raise SystemExit(0)
  if os.environ.get('AUDIT_PHASE')=='full':
   start('echo',['--provider','echo',*PROD,'--echo-delay-ms','1600'],False);idle();cap('echo-idle')
   paste('hello echo');has('Thinking');cap('echo-busy');has('hello echo');wait(lambda s:'Thinking (' not in s and '◆' in s,'echo-done');cap('echo-done')

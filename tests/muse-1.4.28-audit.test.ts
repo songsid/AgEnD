@@ -87,6 +87,7 @@ for (const control of [false, true]) describe(`Muse ${control ? "1.4.25 control"
     "question-note-open", "question-note-typed", "question-preview", "question-wrapped-80", "question-wrapped-80-last",
     "question-wrapped-80-typed", "clarify-row-cursor", "clarify-row-typed-no-enter",
     "question-short-16", "question-short-12", "question-narrow-60", "question-narrow-70", "question-multi-80",
+    "question-header-dash", "question-two-header-wrap-50", "question-two-header-wrap-80", "question-two-review-50", "question-two-review-80",
   ])("%s: a live question holds every delivery and is never idle", name => {
     const text = pane(name, control);
     expect(museQuestionActive(text)).toBe(true);
@@ -133,6 +134,30 @@ for (const control of [false, true]) describe(`Muse ${control ? "1.4.25 control"
       expect(pane(name, control)).toMatch(/^ {2}Enter to (?:select|toggle) · /m);
       expect(pane(name, control)).not.toMatch(/^ {2}Enter to (?:select|toggle) · .*Esc to interrupt$/m);   // split over rows
     }
+  });
+
+  it("#5017 review r2: em dashes in the header, a cut header, wrapped review hints, a running row split over two rows", () => {
+    const dash = readMuseQuestionCard(pane("question-header-dash", control))!;
+    expect(dash.options.map(o => o.title)).toEqual(["Detectors only", "Detectors and docs", "None of the above"]);
+    expect(pane("question-two-header-wrap-50", control)).toContain("Request user input Scope — one, … — running (");
+    expect(pane("question-two-review-80", control)).toMatch(/^ {2}Review answers before submit · Enter to edit or submit · ↑\/↓ to move · Esc to$/m);
+    // Not a shape muse was seen to draw (it cuts long headers with …), held all the same: the running row split in two.
+    const split = pane("question-header-dash", control).replace(/^(◇ Request user input Scope — one) (— running \(\d+s\))$/m, "$1\n  $2");
+    expect(split).not.toBe(pane("question-header-dash", control));
+    expect(museQuestionActive(split)).toBe(true);
+    expect(readMuseQuestionCard(split)).toMatchObject({ question: "Which scope should the audit cover?", identity: dash.identity });
+    // …and the review page with its running row split: still held (it has no None row, so it needs that row).
+    const review = pane("question-two-review-80", control).replace(/^(◈ Request user input Scope — one, Tone — two) (— running \(\d+s\))$/m, "$1\n  $2");
+    expect(review).not.toBe(pane("question-two-review-80", control));
+    expect(museQuestionActive(review)).toBe(true);
+    expect(backend.isPeriodicRedrawIdlePane(review)).toBe(false);
+  });
+
+  it("the running row unreadable (not drawn as muse draws it): the None row and the hints still hold", () => {
+    const text = pane("question-single", control).replace(/^◇ Request user input .*$/m, "◇ Request user input Scope — runn");
+    expect(text).not.toBe(pane("question-single", control));
+    expect(museQuestionActive(text)).toBe(true);
+    expect(readMuseQuestionCard(text)).toBeNull();
   });
 
   it("narrow panes: wrapped hints are dropped and the card is the same question", () => {

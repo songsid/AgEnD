@@ -58,7 +58,13 @@ on that row opens `Clarify: …▌`, and Enter sends it as the answer.
    #5017 review: the provenance is muse's own None-of-the-above row with its hint in its own column. That means two or more ASCII spaces, or the hint on the next, deeper row. A reply quoting the dialog cannot draw that column: markdown collapses the spaces, and a code block indents every row (real captures `transcript-*`).
    - The running row is optional for the hold, so a pane that clips the top still holds.
    - The key hints may wrap over up to three rows.
-   - In a short pane muse drops the status bar; the bare box at the bottom anchors the question there. The hold does not depend on reading the
+   - In a short pane muse drops the status bar; the bare box at the bottom anchors the question there.
+
+   Round 2:
+   - The running row is matched by its final ` — running (<timer>)`, so headers may contain em dashes. Muse cuts long headers with `…`, and a row split over two is joined.
+   - Without a readable running row, the block runs from the echoed prompt and the None row decides alone.
+   - The None row's hint may break right after "Optionally".
+   - The review page (no None row, so it needs the running row) joins its hints over up to three rows. The hold does not depend on reading the
    options, so every page is held: single choice, multiple choice, several
    questions, review, a note, Clarify and preview.
 2. **Card:** `readMuseQuestionCard(pane)` reads the single-question,

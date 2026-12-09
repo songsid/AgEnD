@@ -1,0 +1,36 @@
+
+  Muse Code 1.4.25
+
+❯ ask me
+
+◆ Request user input Scope — one, … — running (4s)
+
+  Review answers before submit · Enter to edit or
+  submit · ↑/↓ to move · Esc to go back
+    Scope — one: Detectors only
+    Tone — two: Plain
+  ⟩ Submit answers
+    Interrupt turn
+
+──────────────────────────────────────────────────
+❯
+──────────────────────────────────────────────────
+  mock-model · high · /h/u/work · Launch overrides
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -31,6 +31,10 @@ Phases (`AUDIT_PHASE`):
   - replies quoting the dialog next to the free composer (`transcript-quote`, `transcript-fence`);
   - 16- and 12-row panes (`question-short-*`: Muse keeps the running row and hints, cuts the question with `…` and drops the status bar);
   - 60- and 70-column single choice and 80-column multiple choice (`question-narrow-*`, `question-multi-80`: the hints and the built-in hints wrap).
+- **`r3`** (#5017 review, round 2):
+  - an em dash inside a question header (`question-header-dash`);
+  - two dash headers at 50 and 80 columns: muse cuts the running row's headers with `…` on one row, and the hints wrap over three rows (`question-two-header-wrap-*`);
+  - the review page with its hints wrapped (`question-two-review-*`).
 - **`accept`** (`bash rig/run-accept.sh <binary> <output> <checkout> <node-prefix>`): the acceptance run.
   - It also mounts node and an AgEnD checkout read-only, so `rig/accept.mjs` drives the real Muse with AgEnD's own `readMuseQuestionCard` and `answerRemoteCard`.
   - Results are in `accept.json`. Each `accept-*` capture is the pane three seconds after the answer.
