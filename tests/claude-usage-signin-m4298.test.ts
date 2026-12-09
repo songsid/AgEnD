@@ -248,7 +248,7 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
   it.skipIf(process.platform === "darwin")("M-4310: a refused token (401) starts a renewal but the read never waits for it", async () => {
     const r = rig(44); login(r.usageDir);
     const f = stubApi({}, 401);
-    const run = vi.fn(() => new Promise<{ code: number }>(() => {}));
+    const run = vi.fn((_dir: string) => new Promise<{ code: number }>(() => {}));
     setUsageSigninStatusRunnerForTests(run);
     const started = performance.now();
     expect(meters(await fetchClaudeUsage(undefined, { profile: "work" }))).toEqual(["Session 12", "Weekly 44"]);
