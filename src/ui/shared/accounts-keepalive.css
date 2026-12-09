@@ -10,6 +10,8 @@
 /* The ⓘ sits against the switch it explains; the backup-renewal switch is on the same line, with its own ⓘ. */
 .s-account-keepalive > .s-tipwrap { margin-left: calc(-1 * var(--s-2)); }
 .s-account-keepalive .s-keepalive-fallback { display: flex; align-items: center; gap: var(--s-2); }
+/* M-4296: in use, the standby sentence and its idle look take their own lines under the switch. */
+.s-account-keepalive .s-keepalive-standby, .s-account-keepalive .s-keepalive-idle-look, .s-account-keepalive .s-keepalive-takeover { flex-basis: 100%; }
 
 /* AGEND-250 (UI gate, rule 7): on a phone the switch is tapped through its label, which is --tap high, and the ⓘ is a --tap box whose 18px circle is drawn inside it (the gate measures the element's own box, so the circle is a pseudo-element). */
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {

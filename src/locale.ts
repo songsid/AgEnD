@@ -568,6 +568,7 @@ const enMessages = {
     // #3292: Keep sign-in alive. {0}: the CLI, {1}: the account (a profile's name, or "default sign-in"), {2}: a date.
     "keepalive.default_name": "default sign-in",
     "keepalive.needs_sign_in": "{0} · {1}: needs to sign in again (keeping it alive failed)",
+    "keepalive.ended_in_use": "{0} · {1}: the sign-in ended while its agents were idle. Messages to them wait until the account is connected again.",
     "keepalive.not_renewed": "{0} · {1}: the daily check did not renew this sign-in, so it will lapse when next used. Sign in again, or allow the small fallback request in Settings → Accounts",
     "keepalive.transient": "{0} · {1}: keeping this sign-in alive has failed since {2} (network or service); it is tried again each day",
     "needs.reason.config_invalid": "Configuration file needs attention",
@@ -2754,6 +2755,7 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
     "needs.reason.backend_signin": "需要連接 AI 帳號",
     "keepalive.default_name": "預設登入",
     "keepalive.needs_sign_in": "{0} · {1}：需要重新登入（保持登入失敗）",
+    "keepalive.ended_in_use": "{0} · {1}：它的 Agent 閒置時，這個登入已經結束。傳給它們的訊息會等待，帳號重新連接後送達。",
     "keepalive.not_renewed": "{0} · {1}：每日檢查沒有續期這個登入，下次使用時就會失效。請重新登入，或在 設定 → 帳號 允許那一次小額的備援請求",
     "keepalive.transient": "{0} · {1}：自 {2} 起保持登入一直失敗（網路或服務問題）；每天會再試一次",
     "needs.reason.config_invalid": "設定檔需要處理",
