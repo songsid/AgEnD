@@ -6593,6 +6593,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       selfConfirm: (req, id) => this.settingsSelfConfirmation(store, req, id),
       totp: { state: (req, id) => this.settingsTotpState(store, req, id), confirm: (req, id, code, digest) => this.settingsTotpConfirm(store, req, id, code, digest) },
       remote: req => this.settingsPageIsRemote(req),
+      connectorsOverLink: req => this.connectorsOverLink(req),
       directCreationPolicy: req => this.settingsDirectCreationAllowed(req),
       directAgentCreation: true,
       directHostInstall: true,
@@ -19658,6 +19659,19 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     });
   }
   private connectorSettings: ConnectorSettings | null = null;
+  /**
+   * M-4291 (decision 7933bf90): whether a request over the public link may use Settings → AgEnD connectors — on the fixed
+   * (named) link only, by a verified admin (the settings role: an admin session of the current token epoch, web authority
+   * on with the fixed-link option, an admin account or the web-only owner, not "Only this computer can authorize"). Asked
+   * afresh at each call. Never throws: a failed check is a refusal.
+   */
+  connectorsOverLink(req: IncomingMessage): boolean {
+    try {
+      if (gatewayRequestContext(req)?.named !== true) return false;
+      const { role } = this.settingsRole(req);
+      return role.ok;
+    } catch { return false; }
+  }
   /** S-340: Settings → AgEnD connectors (settings-api.ts reads it from this context). */
   connectors(): ConnectorSettings | null {
     if (!this.fleetConfig) return null;

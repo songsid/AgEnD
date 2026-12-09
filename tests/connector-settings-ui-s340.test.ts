@@ -118,23 +118,45 @@ describe("the Tools & modes row", () => {
   });
 });
 
-describe("Settings → AgEnD connectors over the public link (live 2.4.4-beta.2)", () => {
-  it.each(["en", "zh-TW"])("says in one line that they are managed on the AgEnD computer, with no request, no error and no dead buttons (%s)", async (language) => {
+describe("Settings → AgEnD connectors over the public link (M-4291: the server decides)", () => {
+  const overLink = async (language: string, answer: { status: number; body: unknown }) => {
     const pg = page({ url: "https://link.example.invalid/settings/connectors", storage: { agend_tour_done: "1" } }); mounted.push(pg);
     const calls: string[] = [];
-    (globalThis as any).fetch = async (path: string) => { calls.push(path); return { ok: false, status: 403, headers: { get: () => "application/json" }, json: async () => ({}) }; };
+    (globalThis as any).fetch = async (path: string) => { calls.push(path);
+      return { ok: answer.status < 300, status: answer.status, headers: { get: () => "application/json" }, json: async () => answer.body }; };
     (globalThis as any).document.body.dataset.publicLink = "1";
     await import("/ui/js/settings-strings.js");
     const i18n = await import("/assets/app-i18n.js"); i18n.setLang(language, { store: false });
     const module = await import("/ui/js/settings-agend-connectors.js");
     await pg.mount(h(module.AgendConnectorsSection, {})); await settle(6);
-    const text = pg.root.textContent;
-    expect(text).toContain(language === "en"
-      ? "AgEnD connectors can be viewed and changed only on the AgEnD computer's own dashboard."
-      : "AgEnD 連接器只能在 AgEnD 電腦上的儀表板查看和變更。");
-    expect(text).not.toContain(language === "en" ? "That didn't work" : "操作失敗");
-    expect(pg.root.querySelectorAll("button").length).toBe(0);
-    expect(pg.root.querySelector("[role=alert]")).toBeNull();
-    expect(calls.filter(p => p.startsWith("/api/settings/connectors"))).toEqual([]);
+    return { pg, calls };
+  };
+  const refusals = [
+    ["the temporary link (404)", { status: 404, body: { error: "not found" } }],
+    ["not a verified admin on the fixed link (403 connectors_local_only)", { status: 403, body: { error: "connectors_local_only" } }],
+  ] as const;
+  for (const [what, answer] of refusals) {
+    it.each(["en", "zh-TW"])(`${what}: says in one line that they are managed on the AgEnD computer, with no error and no dead buttons (%s)`, async (language) => {
+      const { pg, calls } = await overLink(language, answer);
+      const text = pg.root.textContent;
+      expect(text).toContain(language === "en"
+        ? "AgEnD connectors can be viewed and changed only on the AgEnD computer's own dashboard."
+        : "AgEnD 連接器只能在 AgEnD 電腦上的儀表板查看和變更。");
+      expect(text).not.toContain(language === "en" ? "That didn't work" : "操作失敗");
+      expect(pg.root.querySelectorAll("button").length).toBe(0);
+      expect(pg.root.querySelector("[role=alert]")).toBeNull();
+      expect(calls.filter(p => p.startsWith("/api/settings/connectors"))).toEqual(["/api/settings/connectors"]);
+    });
+  }
+  it("a verified admin on the fixed link gets the full tab: the list, Add and Import", async () => {
+    const { pg } = await overLink("en", { status: 200, body: { servers: [], agents: [] } });
+    expect(pg.root.textContent).not.toContain("only on the AgEnD computer's own dashboard");
+    const buttons = [...pg.root.querySelectorAll("button")].filter((b: any) => !b.disabled);
+    expect(buttons.length).toBeGreaterThanOrEqual(2);
+  });
+  it("another refusal over the link (e.g. 403 admin_required) is an error, not the local-only line", async () => {
+    const { pg } = await overLink("en", { status: 403, body: { error: "admin_required" } });
+    expect(pg.root.textContent).not.toContain("only on the AgEnD computer's own dashboard");
+    expect(pg.root.querySelector("[role=alert]")).not.toBeNull();
   });
 });

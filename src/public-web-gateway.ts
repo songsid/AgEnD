@@ -181,7 +181,20 @@ function isPublicPrivilegedRoute(method: string, path: string): boolean {
   if (method === "POST" && /^\/ui\/instances\/[^/]+\/(?:messages|cancel|recover|recover-pane|new-conversation)$/.test(path)) return true;
   return false;
 }
+/**
+ * M-4291 (decision 7933bf90): Settings → AgEnD connectors, for a verified admin on the fixed (named) link. The gateway passes
+ * these on the fixed link only (below; the temporary link answers 404, as #4946 had it everywhere), and the handler admits a
+ * verified admin only (settings-api.ts, connectorsOverLink). A stdio connector is a command run as the Fleet's account.
+ */
+export function isPublicConnectorsRoute(method: string, path: string): boolean {
+  if (method === "GET" && (path === "/api/settings/connectors" || path === "/api/settings/connectors/import")) return true;
+  if (method === "POST" && /^\/api\/settings\/connectors\/(?:stage|import\/preview|import\/reveal)$/.test(path)) return true;
+  const server = /^\/api\/settings\/connectors\/servers\/[^/]+(\/agents|\/review|\/test)?$/.exec(path);
+  if (!server) return false;
+  return server[1] === "/agents" ? method === "PUT" : server[1] === "/review" || server[1] === "/test" ? method === "POST" : method === "PUT" || method === "DELETE";
+}
 function isPublicSettingsRoute(method: string, path: string): boolean {
+  if (isPublicConnectorsRoute(method, path)) return true;
   // M-3278 (decision 7933bf90, part 4): secrets and the fixed link's token, the Hub's settings and membership, Runtime's
   // switches and General's location, for the link's admin session (each handler refuses anyone else over the link).
   if (isPublicPrivilegedSettingsRoute(method, path)) return true;
@@ -306,6 +319,8 @@ export function createPublicWebGateway(opts: {
       const named = !!opts.hostname && publicTunnelHostname(opts.hostname) === host;
       // M-3278 (part 5): the live stream only on the fixed link (a quick tunnel buffers it); the handler admits an admin only.
       if (url.pathname === "/ui/events" && !named) return reject(res, 404);
+      // M-4291: AgEnD connectors only on the fixed link; the temporary link refuses them as before.
+      if (!named && isPublicConnectorsRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);
       bindGatewayRequest(req, { surface: "gateway", named, exposureId: opts.exposureId, expectedOrigin: `https://${host}`, isCurrent: () => opts.isCurrent() && opts.isOpen() });
       opts.dispatch(req, res);
     } catch {
