@@ -11,7 +11,7 @@ import { loadFleetConfig } from "./config.js";
 import { validateFleetConfig } from "./config-validator.js";
 import type { RawConfigPatch } from "./settings-api.js";
 import { changedOutside, detachForWrite } from "./yaml-shared-nodes.js";
-import { keepUnsafeIntegers } from "./fleet-yaml-stringify.js";
+import { keepUnsafeIntegers, setParsedScalar } from "./fleet-yaml-stringify.js";
 
 function sameLeaf(before: unknown, after: unknown): boolean {
   if (Object.is(before, after)) return true;
@@ -68,7 +68,7 @@ export function applyFleetYamlPatches(configPath: string, patches: RawConfigPatc
     writes.push([...patch.path]);
     const currentNode = document.getIn(patch.path, true);
     if (isScalar(currentNode) && (patch.value === null || typeof patch.value !== "object")) {
-      currentNode.value = patch.value;
+      setParsedScalar(currentNode, patch.value);
     } else {
       document.setIn(patch.path, patch.value !== null && typeof patch.value === "object"
         ? document.createNode(patch.value)

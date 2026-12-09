@@ -8,7 +8,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseDocument } from "yaml";
 import { applyFleetYamlPatches } from "../src/fleet-yaml-patch.js";
-import { keepUnsafeIntegers, stringifyFleetYaml } from "../src/fleet-yaml-stringify.js";
+import { keepUnsafeIntegers, setParsedScalar, stringifyFleetYaml } from "../src/fleet-yaml-stringify.js";
+import { detachForWrite } from "../src/yaml-shared-nodes.js";
+import { isScalar } from "yaml";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -45,6 +47,40 @@ describe("S-369: fleet.yaml writers keep unquoted snowflake ids", () => {
     expect(idsLine(out)).toBe("    allowed_users: [ 123456789012345678, 123456789012345679, -1234567890123456789 ]");
     expect(out).not.toContain("description");
     expect(typeof (doc.getIn(["channel", "access", "allowed_users", 0]))).toBe("number");
+  });
+
+  it("Prism #5004 P2: the splice repaints a flow mapping a key was added to with its ids as written", () => {
+    const src = "instances:\n  a: { working_directory: /tmp/a, owner: 123456789012345678 }\n";
+    const doc = parseDocument(src, { keepSourceTokens: true });
+    doc.setIn(["instances", "a", "description"], "x");
+    const out = stringifyFleetYaml(doc, src);
+    expect(out).toContain("owner: 123456789012345678");
+    expect(out).toContain("description: x");
+  });
+
+  it("Prism #5004 P2: an untouched alias materialized by editing its anchor keeps its digits", () => {
+    const src = "x: &id 123456789012345678\ny: *id\n";
+    const doc = parseDocument(src, { keepSourceTokens: true });
+    detachForWrite(doc, ["x"]);
+    const node = doc.getIn(["x"], true);
+    if (!isScalar(node)) throw new Error("not a scalar");
+    setParsedScalar(node, "changed");
+    expect(stringifyFleetYaml(doc, src)).toBe("x: &id changed\ny: 123456789012345678\n");
+  });
+
+  it("Prism #5004 P3: two writes to one id that end on the original's rounded double write that value, not the old digits", () => {
+    const p = file("channel:\n  access:\n    allowed_users: [9007199254740993]\n");
+    applyFleetYamlPatches(p, [{ path: ["channel", "access", "allowed_users", 0], value: 42 },
+      { path: ["channel", "access", "allowed_users", 0], value: 9_007_199_254_740_992 }] as never);
+    expect(idsLine(readFileSync(p, "utf8"))).toBe("    allowed_users: [ 9007199254740992 ]");
+  });
+
+  it("keepUnsafeIntegers never brings back digits for a value changed without retiring its source", () => {
+    const doc = parseDocument("a: 123456789012345678\n");
+    const node = doc.get("a", true);
+    if (!isScalar(node)) throw new Error("not a scalar");
+    node.value = 9_007_199_254_740_996;                            // set directly: the old source text stays on the node
+    expect(keepUnsafeIntegers(doc).toString()).toBe("a: 9007199254740996\n");
   });
 
   it("keepUnsafeIntegers changes only unsafe decimal integers: safe ones, quoted ids and exponents render as before", () => {
