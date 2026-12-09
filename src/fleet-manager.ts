@@ -198,7 +198,7 @@ import { MemoryPressure, type MemoryPressureSnapshot } from "./memory-pressure.j
 import { replyDedupText, ReplyDeduper } from "./reply-dedup.js";
 import { isMap, isScalar, parseDocument } from "yaml";
 import { changedOutside, detachForWrite } from "./yaml-shared-nodes.js";
-import { stringifyFleetYaml } from "./fleet-yaml-stringify.js";
+import { setParsedScalar, stringifyFleetYaml } from "./fleet-yaml-stringify.js";
 import { tmuxExecHelper } from "./tmux-exec-helper.js";
 import { kiroLogGate } from "./kiro-log-gate.js";
 
@@ -22066,7 +22066,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       this.writingFleetDocument(document, path);
       const currentNode = document.getIn(path, true);
       if (isScalar(currentNode) && (after === null || typeof after !== "object")) {
-        currentNode.value = after;
+        setParsedScalar(currentNode, after);
       } else {
         // Use a YAML collection node for newly-added objects. Passing the raw
         // object creates a scalar wrapper: it serializes, but nested hasIn /
