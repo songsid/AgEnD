@@ -10,6 +10,7 @@ export type TranscriptRecordEvent =
   | ["assistant_text", string] | ["model_answer"] | ["system_informational", string, number | null]
   | ["api_error", string, number | null, number | null, string | null] | ["user_prompt", ClaudePromptObservation?]
   | ["codex_model_status", "unavailable" | "available", string | undefined]
+  | ["codex_reviewer_override", string]
   | ["claude_session_refused", string, number]
   | ["workspace_follow", FollowObservation]
   | ["model_observation", ClaudeModelRecord, undefined, boolean]
@@ -22,6 +23,20 @@ export function codexCodeModeHostMissingRoot(output: unknown): string | null {
   return typeof output === "string" ? CODE_MODE_HOST_SPAWN_FAILED.exec(output)?.[1] ?? null : null;
 }
 
+/**
+ * M-4299: the reviewer Codex actually routes on-request approvals to, when it is not the person. AgEnD launches every
+ * on-request Codex with `approvals_reviewer="user"` (CODEX_HUMAN_REVIEWER); a managed requirement (requirements.toml,
+ * cloud or MDM) can still resolve it to automatic review. `thread_settings_applied` records the effective reviewer
+ * (`approvals_reviewer`) next to the one asked for (`requested_approvals_reviewer`, 0.174+), measured on 0.174 and 0.175.
+ * Bypass launches record `approval_policy: "never"` and are never reported.
+ */
+export function codexReviewerOverride(settings: unknown): string | null {
+  const s = settings as { approval_policy?: unknown; approvals_reviewer?: unknown } | null | undefined;
+  const reviewer = s?.approvals_reviewer;
+  if (s?.approval_policy !== "on-request" || typeof reviewer !== "string" || !/^[a-z_]{1,40}$/.test(reviewer)) return null;
+  return reviewer === "user" ? null : reviewer;
+}
+
 export function codexTurnRecord(entry: Record<string, unknown>, state: CodexRecordState, turns: TranscriptTurnEvent[], records?: TranscriptRecordEvent[]): boolean {
     const p = entry.payload as Record<string, unknown> | undefined;
     if (!p) return false;
@@ -29,6 +44,8 @@ export function codexTurnRecord(entry: Record<string, unknown>, state: CodexReco
       if (p.type === "thread_settings_applied") {
         const model = (p.thread_settings as { model?: unknown } | undefined)?.model;
         state.appliedModel = typeof model === "string" && /^[a-zA-Z0-9._:/-]{1,160}$/.test(model) ? model : undefined;
+        const reviewer = codexReviewerOverride(p.thread_settings);
+        if (reviewer) records?.push(["codex_reviewer_override", reviewer]);
       }
       if (p.type === "task_complete") {
         const info = (p.error as { codex_error_info?: unknown } | null)?.codex_error_info;
