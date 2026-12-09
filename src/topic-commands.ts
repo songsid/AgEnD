@@ -4,10 +4,9 @@ import { sanitizeInstanceName } from "./instance-names.js";
 import { LOGIN_BACKEND_ALIASES } from "./login-flows.js";
 import { measureSyncWork } from "./sync-work-attribution.js";
 import { LOOPBACK_HOST_NAMES } from "./web-host-guard.js";
-import { closeSync, readFileSync, existsSync, statSync } from "node:fs";
+import { readFileSync, existsSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { exec, spawn } from "./child-process.js";
-import { UPDATE_CHAT_LAUNCH_ENV } from "./update-selection-preflight.js";
 import { promisify } from "node:util";
 import { join, basename } from "node:path";
 import { homedir, release } from "node:os";
@@ -38,9 +37,7 @@ import { isGeneralInstance } from "./general-instance.js";
 import { instanceSupportsSteer } from "./steer-capability.js";
 import { compareSemver } from "./update-check.js";
 import { SYSINFO_BACKEND_IDS, type BackendCliVersionSnapshot, type SysInfoBackendId } from "./backend/types.js";
-import { recordInternalRequest, withOrigin } from "./fleet-control-audit.js";
-import { resolveInstalledAgend } from "./update-dispatch.js";
-import { joinSentences, resolveUpdateLaunch, openUpdateLog, updateLogPath, watchUpdateLaunch } from "./update-launch.js";
+import { recordInternalRequest } from "./fleet-control-audit.js";
 import { selfCommand } from "./cli-entry.js";
 import { GENERAL_POINTING_REFUSALS, placeSuffix } from "./topic-link.js";
 
@@ -1778,44 +1775,27 @@ export class TopicCommands {
       return;
     }
 
+    // S-315 (Prism #5000 P2-1): another update holds the machine: said, and nothing posted as this one's progress.
+    if (this.ctx.chatUpdateBusy?.()) {
+      await adapter.sendText(chatId, t("update.failure.busy"), { threadId });
+      return;
+    }
     const sent = await adapter.sendText(chatId, t("update.progress.preparing", 0), { threadId });
-    this.ctx.beginUpdateProgress?.(adapter, chatId, threadId, sent.messageId);
-
-    // The CLI picks the channel from the installed version it replaces; see UPDATE_COMMAND. #1450 C5: the INSTALLED
-    // agend, verified by identity, by absolute path — or a refusal, never whatever `agend` is first on PATH.
-    // M-3770 (#4480 §4): the machine's pre-flight, proven again now, before the installed agend is resolved or run.
-    const preflightRefusal = await this.ctx.updatePreflightGate?.("press");
-    if (preflightRefusal) { this.ctx.failUpdateProgress?.(preflightRefusal); return; }
-    const installed = await resolveInstalledAgend();
-    if (!installed.ok) {
-      this.ctx.failUpdateProgress?.(joinSentences(t("update.failure.shell"), t("update.failure.installed", installed.reason)));
-      return;
-    }
-    const { spawn } = await import("./child-process.js");
-    const origin = `command /update by ${msg.adapterId}:${msg.userId}`;
-    recordInternalRequest(this.ctx.dataDir, "update", origin);
-    const launch = await resolveUpdateLaunch(installed.agend, undefined, installed.npmDir);
-    if (!launch.ok) {
-      this.ctx.failUpdateProgress?.(joinSentences(t("update.failure.shell"), t("update.failure.independent", launch.reason)));
-      return;
-    }
     await this.ctx.refreshUpdateOffer?.({ forRun: true });   // M-3964: the run's label is what it installs; M-4041: no card under it
-    if (!this.ctx.hasFleetAdmins(msg.adapterId) || !this.ctx.isFleetAdmin(msg.userId, msg.adapterId) || this.ctx.isFleetStopping()) {
-      this.ctx.failUpdateProgress?.(t("not_authorized"));
+    const allowed = () => this.ctx.hasFleetAdmins(msg.adapterId) && this.ctx.isFleetAdmin(msg.userId, msg.adapterId) && !this.ctx.isFleetStopping();
+    const place = { adapter, chatId, ...(threadId ? { threadId } : {}), messageId: sent.messageId };
+    if (!allowed() || !this.ctx.launchChatUpdate) {
+      // Prism #5000 P2-1: refused here (the right lost during the re-check, or no fleet launch), it says so on its own
+      // message — no receipt is written, so an update another start published meanwhile is never touched.
+      try { await adapter.editMessage(chatId, sent.messageId, t(allowed() ? "update.failure.launch" : "not_authorized"), threadId); }
+      catch { /* best effort: the refusal is the absence of a launch */ }
       return;
     }
     this.ctx.beginUpdateRun?.();
-    const logPath = updateLogPath(this.ctx.dataDir);
-    const ts = new Date().toISOString();
-    const logFd = openUpdateLog(logPath, `--- /update ${ts} ---`);
-    // S-252 (Prism #4854 r2/r3): typed /update launches with no claim and no launch key, marked as a chat launch: it keeps
-    // today's updater (Phase 1), deliberately, until S-315 — with or without its progress marker.
-    const child = spawn(launch.command, launch.args, {
-      detached: true, stdio: ["ignore", logFd ? logFd.fd : "ignore", logFd ? logFd.fd : "ignore"], env: { ...withOrigin(origin), [UPDATE_CHAT_LAUNCH_ENV]: "1" },
-    });
-    if (logFd) closeSync(logFd.fd);
-    watchUpdateLaunch(child, message => this.ctx.failUpdateProgress?.(message), logFd ? logPath : undefined, logFd?.offset, installed.agend);
-    child.unref();
+    // S-315: through the fleet, as slash /update and the Hub notice: it claims the machine when free (a launch key, so
+    // selection may choose Phase 2), proves the pre-flight again, resolves the INSTALLED agend (#1450 C5: verified, by
+    // absolute path, never whatever `agend` is first on PATH) and launches it independently with its log.
+    await this.ctx.launchChatUpdate(`command /update by ${msg.adapterId}:${msg.userId}`, place, allowed);
   }
 
   /** #1302: `/visibility [full|summary|hidden]` in the General topic. */

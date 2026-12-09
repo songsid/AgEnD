@@ -54,11 +54,16 @@ async function slash(): Promise<void> {
 async function general(): Promise<void> {
   const sendText = vi.fn().mockResolvedValue({ messageId: "p1", chatId: "chat", threadId: "1" });
   const adapter = { id: "telegram-main", type: "telegram", sendText };
+  // S-315: typed /update launches through the fleet.
+  const fm = new FleetManager(scratch());
   const commands = new TopicCommands({
     adapter, adapters: new Map([["telegram-main", adapter]]), fleetConfig: { channel: { access: { allowed_users: ["admin"] } } },
     hasFleetAdmins: () => true, isFleetAdmin: (u: string) => u === "admin", isFleetStopping: () => false, dataDir: scratch(),
+    launchChatUpdate: (...a: unknown[]) => (fm as any).launchChatUpdate(...a),
   } as any);
-  expect(await commands.handleGeneralCommand({ text: "/update now", chatId: "chat", threadId: "1", messageId: "m", userId: "admin", adapterId: "telegram-main", username: "op", timestamp: new Date() } as any)).toBe(true);
+  try {
+    expect(await commands.handleGeneralCommand({ text: "/update now", chatId: "chat", threadId: "1", messageId: "m", userId: "admin", adapterId: "telegram-main", username: "op", timestamp: new Date() } as any)).toBe(true);
+  } finally { const t = (fm as any).updateProgressTimer; if (t) clearInterval(t); fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); }
 }
 
 describe("#3440 F2: each /update caller carries the proved npm's directory into the launch", () => {

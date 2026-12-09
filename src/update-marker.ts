@@ -46,6 +46,12 @@ export interface UpdateProgressTarget {
   chatId: string;
   threadId?: string;
   messageId: string;
+  /**
+   * S-315: "claimed" — a chat /update that took the machine's claim and wrote this marker for it (FleetManager
+   * launchChatUpdate), so its updater gets a launch key like a web press. Absent on any other chat message's marker.
+   * Recognition only, never proof: the launch key does that. Older readers ignore it.
+   */
+  launch?: "claimed";
 }
 
 export interface UpdateProgressState {
@@ -234,6 +240,19 @@ export function beginUpdateProgress(dataDir: string, target: UpdateProgressTarge
 }
 
 /**
+ * S-315 (Prism #5000 P3): a claimed chat /update's receipt, whole in its one write — "preparing" and the version with
+ * it — so no follow-up write rereads the shared marker and lands on a successor. False: it could not be written.
+ */
+export function beginClaimedUpdateProgress(dataDir: string, target: UpdateProgressTarget, startedAt: number, version?: string): boolean {
+  forgetGoBackResult(dataDir);   // S-329: a new update makes the last Go back's line stale
+  return writeMarker(dataDir, {
+    startedAt,
+    pid: process.pid,
+    progress: { operation: "update", stage: "preparing", target, ...(version ? { version } : {}) },
+  });
+}
+
+/**
  * Persist `/restart full` before launching the reload helper. Unlike update,
  * failure is returned to the caller: an untracked process reload must not start.
  */
@@ -290,15 +309,19 @@ export function setUpdateProgressStage(
  * Prism #4896 P2-2: setUpdateProgressStage, only on the receipt started at `startedAt` by this process — a launch's late
  * failure never lands on a successor's record. False: not that receipt (left untouched), or it could not be written.
  */
-export function setOwnUpdateProgressStage(dataDir: string, startedAt: number, stage: "failed", details: { error: string }): boolean {
+export function setOwnUpdateProgressStage(dataDir: string, startedAt: number, stage: "failed", details: { error: string },
+  /** S-315 (Prism #5000 r2): the launched updater's pid — the same receipt once that updater took it over (its pid written
+   *  with the receipt's startedAt kept) is still this launch's; a completed one is never failed. */
+  opts: { updaterPid?: number } = {}): boolean {
   const marker = readMarker(dataDir);
-  if (!marker?.progress || marker.startedAt !== startedAt || marker.pid !== process.pid) return false;
+  const writer = marker?.pid === process.pid || (opts.updaterPid !== undefined && marker?.pid === opts.updaterPid);
+  if (!marker?.progress || marker.startedAt !== startedAt || !writer || marker.progress.stage === "complete") return false;
   const previous = marker.progress.stage;
   const progress: UpdateProgressState = { ...marker.progress, stage, error: details.error.replace(/\s+/g, " ").trim().slice(0, 300),
     failedStage: previous === "failed" ? marker.progress.failedStage ?? previous : previous };
   // Written under the receipt's own name: the shared marker is never rewritten here (a successor's stays as it is).
   try {
-    atomicWriteFileSync(outcomePath(dataDir, startedAt, process.pid), JSON.stringify({ startedAt, pid: process.pid, progress }), { mode: 0o600 });
+    atomicWriteFileSync(outcomePath(dataDir, startedAt, marker.pid), JSON.stringify({ startedAt, pid: marker.pid, progress }), { mode: 0o600 });
     return true;
   } catch { return false; }
 }

@@ -96,7 +96,7 @@ import { canonicalCliEntry, selfCommand } from "./cli-entry.js";
 import { DIRECT_FLEET_START_ENV, redirectsToService, serviceRunsHome, startedByServiceManager } from "./service-owner.js";
 import { handOff, shouldHandOff } from "./launchd-handoff.js";
 
-// S-252 (Prism #4854 r2): the key a fleet hands the `agend update` it launched, and its mark on a chat /update's,
+// S-252 (Prism #4854 r2): the key a fleet hands the `agend update` it launched, and its mark on an unclaimed chat /update's,
 // taken out of this process's environment before any command or hook runs — so no npm or other subprocess, on any path,
 // inherits them. Only update's selection reads them (the key: the fleet's /update/preflight header).
 const UPDATE_LAUNCH = takeUpdateLaunch();
@@ -2006,8 +2006,9 @@ program
       // S-252: the readiness check is the running fleet's own (P2 and P3 judge the fleet, not this updater), or this
       // process's with no fleet on this home. Asked only with the switch on and a known target.
       let readiness: import("./update-selection-preflight.js").SelectionPreflight | null = null;
-      // S-315 (Prism #4854 r3): a chat /update (slash, typed, the Hub notice) keeps today's updater — nothing is asked,
-      // whether or not its progress marker was written.
+      // Prism #4854 r3: an unclaimed chat /update (the fleet marks it: the machine was busy, it had no progress message,
+      // or its marker changed before the spawn) keeps today's updater — nothing is asked, marker or not. S-315: one that
+      // claimed has the key instead, and is asked like a web press.
       if (switchedOn && targetVersion && !UPDATE_LAUNCH.chat) {
         const [sel, rd, { readFleetLockRecord }, { loadFleetConfig }] = await Promise.all([import("./update-selection-preflight.js"), import("./update-readiness.js"), import("./fleet-lock.js"), import("./config.js")]);
         let port = 19280;
@@ -2037,7 +2038,7 @@ program
       });
       // With the switch on, say why today's updater runs (a readiness check that had no answer says that too).
       if (switchedOn && "phase" in choice && choice.phase === 1) {
-        console.log(`  ℹ Today's updater runs: ${UPDATE_LAUNCH.chat ? "a chat /update keeps it for now" : readiness?.source === "none" ? readiness.reason : choice.why}.`);
+        console.log(`  ℹ Today's updater runs: ${UPDATE_LAUNCH.chat ? "a chat /update that couldn't claim the machine keeps it" : readiness?.source === "none" ? readiness.reason : choice.why}.`);
       }
       if ("refuse" in choice) {
         console.error(`\n  ✗ Not updated: ${choice.why}\n`);

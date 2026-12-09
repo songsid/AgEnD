@@ -44,6 +44,13 @@ import { TopicCommands } from "../src/topic-commands.js";
 import { defaultUpdateLaunchDeps, inServiceCgroup, resolveUpdateLaunch, serviceManagerOf, watchUpdateLaunch, type UpdateLaunchDeps } from "../src/update-launch.js";
 import { DELAYED_UPDATE_SCRIPT, resolveInstalledAgend } from "../src/update-dispatch.js";
 import { setLocale } from "../src/locale.js";
+import { readUpdateProgress } from "../src/update-marker.js";
+
+/** S-315 (Prism #5000 P2-2): a claimed chat launch's failure is on its own receipt; collected with the shared sink's. */
+function receiptFailure(dataDir: string, failed: (m: string) => void): void {
+  const p = readUpdateProgress(dataDir)?.progress;
+  if (p?.stage === "failed" && p.target.launch === "claimed" && p.error) failed(p.error);
+}
 
 const nativeNonce = defaultUpdateLaunchDeps.nonce;
 const nativeCgroup = defaultUpdateLaunchDeps.cgroup;
@@ -139,7 +146,7 @@ beforeEach(() => {
 afterEach(() => {
   setLocale("en");
   vi.restoreAllMocks();
-  for (const fm of managers.splice(0)) { fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); }
+  for (const fm of managers.splice(0)) { const t = (fm as any).updateProgressTimer; if (t) clearInterval(t); fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); }
   for (const p of dirs.splice(0)) rmSync(p, { recursive: true, force: true });
 });
 
@@ -148,14 +155,24 @@ async function handler(platform: "discord" | "telegram", admin = () => true) {
   if (platform === "discord") {
     const fm = new FleetManager(scratch()); managers.push(fm);
     Object.assign(fm, { fleetAdminGate: () => admin() ? "ok" : "denied", failUpdateProgress: failed, refreshUpdateOffer: async () => {} });   // M-3964: Update now looks again first; never the real npm here
-    await (fm as any).handleUpdateSlash({ channelId: "general", userId: "admin", options: { now: true }, respond: vi.fn().mockResolvedValue(undefined) }, "discord-main");
+    fm.adapters.set("discord-main", { id: "discord-main", type: "discord", editMessage: vi.fn(async () => {}) } as any);
+    // Its reply posted: a refusal is on its own receipt (S-315), collected below with the shared sink's.
+    await (fm as any).handleUpdateSlash({ channelId: "general", userId: "admin", options: { now: true }, respond: vi.fn().mockResolvedValue("m") }, "discord-main");
+    receiptFailure(fm.dataDir, failed);
+    Object.assign(failed, { settle: () => receiptFailure(fm.dataDir, failed) });
   } else {
     const adapter = { id: "telegram-main", type: "telegram", sendText: vi.fn().mockResolvedValue({ messageId: "m" }) };
+    // S-315: typed /update launches through the fleet (its launchChatUpdate), with the same failure sink.
+    const fm = new FleetManager(scratch()); managers.push(fm);
+    Object.assign(fm, { failUpdateProgress: failed });
     const commands = new TopicCommands({ adapter, adapters: new Map([[adapter.id, adapter]]), dataDir: scratch(),
-      hasFleetAdmins: () => true, isFleetAdmin: admin, isFleetStopping: () => false, failUpdateProgress: failed, fleetConfig: { channel: {} } } as any);
+      hasFleetAdmins: () => true, isFleetAdmin: admin, isFleetStopping: () => false, failUpdateProgress: failed, fleetConfig: { channel: {} },
+      launchChatUpdate: (...a: unknown[]) => (fm as any).launchChatUpdate(...a) } as any);
     await (commands as any).handleUpdateCommand({ text: "/update now", chatId: "group", threadId: "1", userId: "admin", adapterId: adapter.id });
+    receiptFailure(fm.dataDir, failed);
+    Object.assign(failed, { settle: () => receiptFailure(fm.dataDir, failed) });   // a late failure, after the updater exits
   }
-  return failed;
+  return failed as typeof failed & { settle?: () => void };
 }
 
 describe.each(["en", "zh-TW"] as const)("#1854 real entry failure copy in %s", language => {
@@ -204,7 +221,7 @@ describe.each(["discord", "telegram"] as const)("real %s update entry", platform
     const failed = await handler(platform); expect(effects).toHaveLength(0); expect(failed).toHaveBeenCalledOnce();
   });
   it("scope refusal cannot fall back to the fleet cgroup", async () => {
-    const failed = await handler(platform); effects[0].child.emit("exit", 1, null);
+    const failed = await handler(platform); effects[0].child.emit("exit", 1, null); failed.settle?.();
     expect(failed).toHaveBeenCalledOnce(); expect(effects).toHaveLength(1);
     expect(failed.mock.calls[0][0]).toContain("AgEnD could not finish the update automatically. Once the cause is fixed, try the update again.");
   });
@@ -235,9 +252,12 @@ function fleetHandler(platform: "discord" | "telegram") {
   // There are no login windows/listeners in this fixture. Keep those native teardown boundaries inert too.
   vi.spyOn(fm as any, "shutdownLoginWindows").mockResolvedValue(undefined);
   vi.spyOn(fm as any, "stopPreviewListener").mockReturnValue(undefined);
-  const run = () => platform === "discord"
-    ? (fm as any).handleUpdateSlash({ channelId: "general", userId: "admin", options: { now: true }, respond: vi.fn().mockResolvedValue("m") }, adapter.id)
-    : (fm as any).topicCommands.handleUpdateCommand({ text: "/update now", chatId: "group", threadId: "1", userId: "admin", adapterId: adapter.id });
+  const run = async () => {
+    await (platform === "discord"
+      ? (fm as any).handleUpdateSlash({ channelId: "general", userId: "admin", options: { now: true }, respond: vi.fn().mockResolvedValue("m") }, adapter.id)
+      : (fm as any).topicCommands.handleUpdateCommand({ text: "/update now", chatId: "group", threadId: "1", userId: "admin", adapterId: adapter.id }));
+    receiptFailure(fm.dataDir, failed);
+  };
   return { fm, config, adapter, failed, run };
 }
 

@@ -276,10 +276,10 @@ describe("Discord slash and component placement", () => {
       vi.spyOn(fm, "refuseImmediateUpdate").mockReturnValue(null);
       vi.spyOn(fm, "refreshUpdateOffer").mockResolvedValue(undefined);
       vi.spyOn(fm, "beginUpdateRun").mockImplementation(() => {});
-      vi.spyOn(fm, "launchInstalledUpdate").mockResolvedValue(null);
-      const progress = vi.spyOn(fm, "beginUpdateProgress").mockImplementation(() => {});
+      // S-315: the launch takes the progress message's address (the claimed marker, or a plain one when busy).
+      const launch = vi.spyOn(fm, "launchChatUpdate").mockResolvedValue(undefined);
       await fm.handleUpdateSlash({ ...update, options: { now: true } }, adapter.id);
-      expect(progress).toHaveBeenCalledWith(adapter, GUILD, channelId, "600000000000000005");
+      expect(launch.mock.calls[0]?.[1]).toEqual({ adapter, chatId: GUILD, threadId: channelId, messageId: "600000000000000005" });
       const event = (name: string) => commands.find(c => c.command === name);
       vi.spyOn(fm, "isModelAdmin").mockReturnValue(true);
       vi.spyOn(fm, "isFleetAdmin").mockReturnValue(true);
