@@ -102,8 +102,8 @@ Details & settings → Workspace gets a "Secrets" block that reads and writes on
 
 `reply` takes `secret_request: { name, for }`.
 
-- `for` is the person as their message header names them: `name@dc#ID`, or `name@web#ID` (`@web:v` / `@web:g` are
-  accepted as `@web`). `@tg` is refused until P3. `text` is still required: it is shown above the ask's line.
+- `for` is the person as their message header names them: `name@dc#ID`, `name@tg#ID` (§4.4), or `name@web#ID`
+  (`@web:v` / `@web:g` are accepted as `@web`). `text` is still required: it is shown above the ask's line.
 - It can't be combined with `buttons`, `poll` or `stickers`.
 - A Discord person must be someone who may already talk to this agent there (a fleet admin or an allowlisted user,
   never a fleet bot; a ClassicBot room gives its members no exception), and the reply must go to Discord. Otherwise the call is refused with a plain-language reply error.
@@ -156,23 +156,33 @@ Details & settings → Workspace gets a "Secrets" block that reads and writes on
 
 ### 4.4 Telegram (P3)
 
-Telegram has no modal and no masked input in chat.
+Telegram has no modal and no masked input in chat, so the value is sent in the person's private chat with the bot.
 
-- **Group chat.** The card's URL button opens `https://t.me/<bot>?start=sr_<id>` (the start parameter allows `A–Z a–z
-  0–9 _ -`, up to 64 characters). Anyone can see the id. It grants nothing on its own, because the redemption checks
-  the Telegram user id.
-- **In the DM.** `/start sr_<id>` from `for` asks: "Send the value for "<name>" as your next message. I'll delete it
-  once it's saved."
-  - The capture takes only the person's next plain-text private message that doesn't start with `/`, within 10
-    minutes. The prompt has a Cancel button, and any command ends the capture, so an unrelated message is never saved.
-  - The update is taken before every observer, logger and echo: the raw-update and debug logs in the adapter, then
-    `handleInboundMessage`'s own logging, screening, indexing and delivery. This is the same place as the #4145
-    login-token screen, moved up to the adapter's first sight of the update.
-  - The value goes to the saver, then the bot calls `deleteMessage` on it (bots may delete incoming private messages
-    within 48 hours) and confirms.
+- **Who.** `for` is `name@tg#ID`, and the reply must go to Telegram. The person passes the same check as on Discord: a
+  fleet admin or someone the bot's connection lets speak, never a fleet bot, with no ClassicBot-room exception.
+- **In a group.** The reply's **Enter secret** is a URL button to `https://t.me/<bot>?start=sr_<id>` (the start
+  parameter allows `A–Z a–z 0–9 _ -`, up to 64 characters). Anyone can see the id. It grants nothing on its own,
+  because starting checks the Telegram user id against the ask's person. If the bot's username isn't known yet, the
+  reply is refused with a plain error.
+- **In the person's private chat.** The reply's button is a callback (`sr:<id>`) that starts the same way.
+- **Starting.** `/start sr_<id>` (or the button) from that person, in their private chat, gets: "Send the value for
+  "<name>" as your next message. I'll delete it once it's saved." with a Cancel button (`srx:<id>`). Anyone else is
+  told whose ask it is. The deep link is taken by the adapter and never becomes a message.
+- **The capture.** It takes only the person's next plain-text private message that doesn't start with `/`, within
+  10 minutes.
+  - A command ends it ("Stopped waiting for "<name>". Nothing was saved.") and then goes on as usual. Cancel ends it
+    the same way. The ask itself stays open until its 15 minutes are up, so the person can start again.
+  - Anything else (a photo, a sticker) goes on as usual, and the capture stays.
+  - The capture also ends when the ask ends (answered elsewhere, or expired).
+  - The update is taken in the adapter's first middleware, right after the update-id dedup and the bot's own-message
+    skip: before the downtime handling, every handler and `handleInboundMessage` (its logging, screening, search index
+    and delivery). It is never emitted as a message.
+  - The value goes to the saver (`answerSecretRequest`, the same exact-person check as the other paths). Then the bot
+    calls `deleteMessage` on it (bots may delete incoming private messages within 48 hours) and confirms.
   - If the delete fails, the confirmation asks the person to delete the message themselves.
   - Telegram keeps the message on its servers until it is deleted.
-- **A request made in the DM itself.** The button is a callback that asks directly.
+  - A capture lives in the adapter's memory only. After a restart nothing is captured, and the next message is
+    ordinary.
 - **Alternative.** A Telegram Mini App form with a real masked input, served over the named link. It needs a
   published HTTPS web link and `initData` validation, so it waits for demand.
 

@@ -161,7 +161,7 @@ import { access, realpath } from "node:fs/promises";
 import { lstat as lstatAsync } from "node:fs/promises";
 import { workspaceRoot } from "./agent-workspace.js";
 import { AgentSecretError, SECRETS_DIR, agentSecretAnsweredLine, saveAgentSecret, validSecretName } from "./agent-secrets.js";
-import { SecretRequests, secretRequestView, type SecretRequest, type SecretRequestView } from "./secret-requests.js";
+import { SecretRequests, secretRequestView, type SecretAskWhere, type SecretRequest, type SecretRequestView } from "./secret-requests.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { Worker } from "node:worker_threads";
 import { ProbeWorkerPool, type ProbeWorker } from "./probe-worker-pool.js";
@@ -7970,9 +7970,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   private secretRequestsStore: SecretRequests | null = null;
   /** A reply's ask, for the web chat's copy of that reply (afterReplyRouted), by the reply's own arguments object. */
-  private readonly secretAskViews = new WeakMap<object, SecretRequestView & { where: "web" | "discord" }>();
+  private readonly secretAskViews = new WeakMap<object, SecretRequestView & { where: SecretAskWhere }>();
   /** What each open ask's message said above its line, for the edit that ends it (the line is replaced, never the text). */
-  private readonly secretAskTexts = new Map<string, { text: string; where: "web" | "discord" }>();
+  private readonly secretAskTexts = new Map<string, { text: string; where: SecretAskWhere }>();
   secretRequests(): SecretRequests {
     return this.secretRequestsStore ??= new SecretRequests({ onExpired: (r) => { void this.endSecretRequest(r).catch(() => {}); } });
   }
@@ -7992,7 +7992,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * send (the agent's, then the ask's line), or the reply's error.
    */
   private async prepareSecretRequest(instance: string, args: Record<string, unknown>, outAdapter: { type?: unknown; id?: unknown }, threadId: string | undefined)
-    : Promise<{ error: string } | { request: SecretRequest; text: string; button: { id: string; label: string } | null }> {
+    : Promise<{ error: string } | { request: SecretRequest; text: string; where: SecretAskWhere; button: { id: string; label: string } | null; urlButton: { label: string; url: string } | null }> {
     const raw = args.secret_request;
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "secret_request must be { name, for }" };
     if (args.buttons !== undefined || args.poll !== undefined || args.stickers !== undefined) return { error: "secret_request can't be combined with buttons, a poll or stickers" };
@@ -8001,13 +8001,23 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const who = typeof forRaw === "string" ? /^(.{1,80})@(dc|tg|web(?::[vg])?)#([^\s#@]{1,64})$/.exec(forRaw.trim()) : null;
     if (!who) return { error: "secret_request for: the person as their message header names them, e.g. \"Ann@dc#123456789\" or \"Ann@web#ann\"" };
     const [, personName, platform, userId] = who as unknown as [string, string, string, string];
-    if (platform === "tg") return { error: "secret_request isn't available on Telegram yet: ask them to use Send a secret in the web chat" };
-    const where: "web" | "discord" = platform === "dc" ? "discord" : "web";
+    const where: SecretAskWhere = platform === "dc" ? "discord" : platform === "tg" ? "telegram" : "web";
     let adapterId = "web";
-    if (where === "discord") {
-      if (outAdapter.type !== "discord" || typeof outAdapter.id !== "string") return { error: "secret_request for a Discord person goes in a Discord chat" };
+    let botUsername: string | null = null;
+    if (where !== "web") {
+      if (outAdapter.type !== where || typeof outAdapter.id !== "string") {
+        return { error: where === "discord" ? "secret_request for a Discord person goes in a Discord chat" : "secret_request for a Telegram person goes in a Telegram chat" };
+      }
       adapterId = outAdapter.id;
       if (!this.mayBeAskedForSecret(adapterId, userId)) return { error: `secret_request: ${personName} can't talk to you here, so they can't be asked` };
+    }
+    // §4.4: on Telegram the value is sent privately — a group's button opens the person's private chat with this bot
+    // (`/start sr_<id>`, so its username is needed); in that private chat itself the button asks there directly.
+    const tgPrivate = where === "telegram" && String(args.chat_id ?? "") === userId;
+    if (where === "telegram" && !tgPrivate) {
+      const username = this.worlds.get(adapterId)?.botUsername;
+      if (!username || !/^[A-Za-z0-9_]{5,32}$/.test(username)) return { error: "secret_request: this Telegram bot's username isn't known yet; try again in a minute" };
+      botUsername = username;
     }
     const root = await this.secretRoot(instance);
     if (!root) return { error: "secret_request: this agent can't keep secrets here (a Windows agent or another computer)" };
@@ -8021,8 +8031,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const line = t("secret.ask_card", instance, personName, name) + (replaces ? ` ${t("secret.ask_replaces", name)}` : "")
       + (where === "web" && outAdapter.type ? ` ${t("secret.ask_on_web")}` : "");
     this.secretAskTexts.set(made.id, { text: agentText, where });
-    return { request: made, text: agentText ? `${agentText}\n\n${line}` : line,
-      button: where === "discord" ? { id: `sr:${made.id}`, label: t("secret.ask_button") } : null };
+    return { request: made, text: agentText ? `${agentText}\n\n${line}` : line, where,
+      button: where === "discord" || tgPrivate ? { id: `sr:${made.id}`, label: t("secret.ask_button") } : null,
+      urlButton: botUsername ? { label: t("secret.ask_button"), url: `https://t.me/${botUsername}?start=sr_${made.id}` } : null };
   }
 
   /**
@@ -8059,7 +8070,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       this.admitPollResults({ instance: r.instance, adapterId: r.place.adapterId, chatId: r.place.chatId, threadId: r.place.threadId ?? "" }, `secret:${r.id}`,
         `🔒 ${r.person.name} didn't answer your ask for the secret "${r.name}" within 15 minutes.`);
     }
-    this.emitSseEvent("secret_request", { instance: r.instance, request: { ...secretRequestView(r), where: kept?.where ?? (r.place.adapterId === "web" ? "web" : "discord") } });
+    const personAdapter = r.person.adapterId === "web" ? null : this.worlds.get(r.person.adapterId)?.adapter as { disarmSecretCapture?(id: string): void } | undefined;
+    try { personAdapter?.disarmSecretCapture?.(r.id); } catch { /* the capture also ends by its own deadline */ }
+    this.emitSseEvent("secret_request", { instance: r.instance, request: { ...secretRequestView(r), where: kept?.where ?? (r.place.adapterId === "web" ? "web" : this.worlds.get(r.place.adapterId)?.adapter.type === "telegram" ? "telegram" : "discord") } });
     if (r.place.adapterId === "web" || !r.messageId) return;
     const adapter = this.worlds.get(r.place.adapterId)?.adapter ?? (r.place.adapterId === this.getPrimaryAdapterId() ? this.adapter : null);
     const line = r.state === "saved" ? t("secret.ask_saved", r.person.name, r.name) : t("secret.ask_expired", r.name);
@@ -8076,11 +8089,23 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     e.showModal(t("secret.ask_form_title", r.instance), r.name);
   }
   /** §4.3: the form's answer. Its value goes to answerSecretRequest and nowhere else (never a log, never an event). */
-  private async onSecretRequestSubmit(adapterId: string, e: { id: string; userId: string; value: string; done(text: string): void }): Promise<void> {
+  private async onSecretRequestSubmit(adapterId: string, e: { id: string; userId: string; value: string; done(text: string, ifNotDeleted?: string): void }): Promise<void> {
     const asked = this.secretRequests().get(e.id)?.person.name ?? "";
     const out = await this.answerSecretRequest(e.id, { adapterId, userId: e.userId }, e.value);
+    // Telegram (§4.4) deletes the person's message after the save; the second text is added when it could not.
     e.done("ok" in out ? t("secret.ask_done", out.name) : out.refused === "not_for_you" && asked ? t("secret.ask_not_yours", asked) : out.refused !== "invalid_value" && out.refused !== "folder" && out.refused !== "write" ? t("secret.ask_gone")
-      : out.refused === "invalid_value" ? t("secret.ask_bad_value") : t("secret.ask_failed"));
+      : out.refused === "invalid_value" ? t("secret.ask_bad_value") : t("secret.ask_failed"), t("secret.tg_delete_yourself"));
+  }
+  /** §4.4: someone opened ask `id` in their Telegram private chat (its link or its button). Its person is asked for the value. */
+  private onSecretRequestStart(adapterId: string, e: { id: string; userId: string; begin(prompt: string, cancelLabel: string): void; notice(text: string): void }): void {
+    const r = this.secretRequests().check(e.id, { adapterId, userId: e.userId });
+    if ("refused" in r) { e.notice(r.refused === "not_for_you" && r.request ? t("secret.ask_not_yours", r.request.person.name) : t("secret.ask_gone")); return; }
+    e.begin(t("secret.tg_prompt", r.name), t("secret.tg_cancel"));
+  }
+  /** §4.4: a capture ended unanswered (Cancel, or a command): the person is told nothing was saved; the ask stays open. */
+  private onSecretCaptureEnd(e: { id: string; userId: string; notice(text: string): void }): void {
+    const r = this.secretRequests().get(e.id);
+    if (r) e.notice(t("secret.tg_stopped", r.name));
   }
   private bindSecretRequestEvents(adapter: { on(event: string, fn: (...a: never[]) => void): unknown }, adapterId: string, isCurrentAdapter: () => boolean): void {
     adapter.on("secret_request_click", ((e: Parameters<FleetManager["onSecretRequestClick"]>[1]) => {
@@ -8088,8 +8113,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       try { this.onSecretRequestClick(adapterId, e); } catch { /* the click shows Discord's own failure */ }
     }) as never);
     adapter.on("secret_request_submit", ((e: Parameters<FleetManager["onSecretRequestSubmit"]>[1]) => {
-      if (!isCurrentAdapter()) { e.done(t("secret.ask_gone")); return; }
-      void this.onSecretRequestSubmit(adapterId, e).catch(() => { try { e.done(t("secret.ask_failed")); } catch { /* gone */ } });
+      if (!isCurrentAdapter()) { e.done(t("secret.ask_gone"), t("secret.tg_delete_yourself")); return; }
+      void this.onSecretRequestSubmit(adapterId, e).catch(() => { try { e.done(t("secret.ask_failed"), t("secret.tg_delete_yourself")); } catch { /* gone */ } });
+    }) as never);
+    adapter.on("secret_request_start", ((e: Parameters<FleetManager["onSecretRequestStart"]>[1]) => {
+      if (!isCurrentAdapter()) { e.notice(t("secret.ask_gone")); return; }
+      try { this.onSecretRequestStart(adapterId, e); } catch { try { e.notice(t("secret.ask_failed")); } catch { /* gone */ } }
+    }) as never);
+    adapter.on("secret_capture_end", ((e: Parameters<FleetManager["onSecretCaptureEnd"]>[0]) => {
+      try { this.onSecretCaptureEnd(e); } catch { /* nothing was saved either way */ }
     }) as never);
   }
 
@@ -20262,13 +20294,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       }
       // M-4302 P2: an ask for a secret, made now (a joined duplicate above never asks twice); its line is the reply's
       // last, and on Discord its button rides the reply. Refused: the reply's error, nothing sent.
-      let secretAsk: { id: string; button: { id: string; label: string } | null } | null = null;
+      let secretAsk: { id: string; button: { id: string; label: string } | null; urlButton: { label: string; url: string } | null } | null = null;
       if (args.secret_request !== undefined) {
         const asked = await this.prepareSecretRequest(instanceName, args, outAdapter as never, threadId);
         if ("error" in asked) { ticket.complete(null, `reply: ${asked.error}`); respond(null, `reply: ${asked.error}`); return; }
         args.text = asked.text;
-        secretAsk = { id: asked.request.id, button: asked.button };
-        this.secretAskViews.set(args, { ...secretRequestView(asked.request), where: asked.button ? "discord" : "web" });
+        secretAsk = { id: asked.request.id, button: asked.button, urlButton: asked.urlButton };
+        this.secretAskViews.set(args, { ...secretRequestView(asked.request), where: asked.where });
       }
       // #1266: the buttons' set, before the send (a click cannot match it until the message is known). Where buttons
       // cannot be shown, the choices go into the text instead.
@@ -20289,7 +20321,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         if (secretAsk) {
           const sent = result as { messageId?: string; buttonsMessageId?: string } | null;
           const carrying = sent?.buttonsMessageId ?? sent?.messageId;
-          if (!error && (carrying || !secretAsk.button)) { if (carrying) this.secretRequests().bind(secretAsk.id, carrying); }
+          if (!error && (carrying || !(secretAsk.button || secretAsk.urlButton))) { if (carrying) this.secretRequests().bind(secretAsk.id, carrying); }
           else { this.secretRequests().discard(secretAsk.id); this.secretAskTexts.delete(secretAsk.id); }
         }
         let buttonsView: ReplyButtonsView | null = null;
@@ -20347,7 +20379,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         if (native) args.reply_to = native;
       }
       if (routeToolCall(outAdapter, tool, args, threadId, respondAndRecord, { ...restrictedExtras, ...(replySet ? { replyButtons: replySet.callbacks, ...(replySet.poll ? { replyPoll: replySet.poll } : {}) } : {}),
-        ...(secretAsk?.button ? { replyButtons: [secretAsk.button] } : {}) })) {
+        ...(secretAsk?.button ? { replyButtons: [secretAsk.button] } : {}), ...(secretAsk?.urlButton ? { urlButtons: [secretAsk.urlButton] } : {}) })) {
         return;
       }
       if (replySet) this.replyButtonsCtl?.discard(replySet.id);

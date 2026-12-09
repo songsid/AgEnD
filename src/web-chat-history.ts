@@ -112,14 +112,14 @@ function webChatButtons(raw: unknown): WebChatButtons | undefined {
  * M-4302 P2 (docs/design/agent-secrets.md §4.2): an agent reply's ask for a secret, as the page shows it — never a value.
  * Live only, like buttons: not written to web-chat.json (an ask belongs to the process that made it).
  */
-export interface WebChatSecretRequest { id: string; name: string; for: string; replaces: boolean; state: "open" | "saved" | "expired"; where: "web" | "discord" }
+export interface WebChatSecretRequest { id: string; name: string; for: string; replaces: boolean; state: "open" | "saved" | "expired"; where: "web" | "discord" | "telegram" }
 export function webChatSecretRequest(raw: unknown): WebChatSecretRequest | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const r = raw as Record<string, unknown>;
   if (typeof r.id !== "string" || !/^[0-9a-f]{32}$/.test(r.id) || typeof r.name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(r.name)) return undefined;
   if (typeof r.for !== "string" || !r.for) return undefined;
   return { id: r.id, name: r.name, for: r.for.slice(0, 80), replaces: r.replaces === true,
-    state: r.state === "saved" || r.state === "expired" ? r.state : "open", where: r.where === "discord" ? "discord" : "web" };
+    state: r.state === "saved" || r.state === "expired" ? r.state : "open", where: r.where === "discord" || r.where === "telegram" ? r.where : "web" };
 }
 
 /** Retry ownership is assigned by the accepted server path, never by a message body. */

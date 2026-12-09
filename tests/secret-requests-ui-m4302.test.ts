@@ -68,6 +68,13 @@ describe("an ask for a secret in the web chat", () => {
     expect(f.q(".secret-ask").textContent).toBe("Waiting for Ann to answer in Discord.");
     f.th.dispose(true);
   });
+  it("asked in Telegram (P3): who it waits for, no field", async () => {
+    const f = await thread({ answer: async () => ({ ok: true }) });
+    f.th.render([reply(ask({ where: "telegram" }))]);
+    expect(f.q(".sr-value")).toBeNull();
+    expect(f.q(".secret-ask").textContent).toBe("Waiting for Ann to answer in Telegram.");
+    f.th.dispose(true);
+  });
   it("a page that can't answer (a guest's): who it waits for, no field", async () => {
     const g = await thread();
     g.th.render([reply(ask())]);
