@@ -152,6 +152,8 @@ function itemReason(item) {
 export const claims = createStore({ acks: {}, prompts: {} });
 /** M-3632: one held Hub question's hold, as Try again claims it (a re-hold of the same question has a newer `since`). */
 export const hubRetryKey = (item) => `${item.id}@${item.since}`;
+/** M-4274: "Not using it" on one installer-selected CLI's item: its claim lives while the item is listed. */
+const dismissKeyOf = (item) => `signin-dismiss:${item.id}`;
 const chatOwner = () => appStore.get().chatOwner || null;
 let handedTo = null;
 appStore.subscribe((st) => {
@@ -166,7 +168,7 @@ appStore.subscribe((st) => {
     }
   }
   const items = Array.isArray(st.needs) ? st.needs : [];
-  const listed = new Set([...items.map((i) => i.id), ...items.filter((i) => i.hubRetry).map(hubRetryKey)]), nonces = new Set(items.map((i) => i.nonce).filter(Boolean));
+  const listed = new Set([...items.map((i) => i.id), ...items.filter((i) => i.hubRetry).map(hubRetryKey), ...items.filter((i) => i.signInChecklist).map(dismissKeyOf)]), nonces = new Set(items.map((i) => i.nonce).filter(Boolean));
   const c = claims.get();
   const acks = Object.fromEntries(Object.entries(c.acks).filter(([id, v]) => v === "busy" || listed.has(id)));
   const prompts = Object.fromEntries(Object.entries(c.prompts).filter(([n, v]) => v === "busy" || v === "handoff" || nonces.has(n)));
@@ -342,7 +344,7 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
     toast((body && (body.message || body.error)) || t("app.failed"), !!(res && res.ok));
   };
   // M-4274: a CLI chosen at install that the person won't use leaves the saved checklist (Settings → Accounts can still connect it).
-  const dismissKey = `signin-dismiss:${item.id}`, dismissAck = c.acks[dismissKey];
+  const dismissKey = dismissKeyOf(item), dismissAck = c.acks[dismissKey];
   const dismissSignIn = async () => {
     const backend = item.signInChecklist && item.signInChecklist.backend;
     if (!backend || claims.get().acks[dismissKey]) return;

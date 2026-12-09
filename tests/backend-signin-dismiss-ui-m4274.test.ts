@@ -56,3 +56,19 @@ it("two clicks, both confirmed: one dismiss is posted", async () => {
   for (const q of [...confirmation.confirmStore.get().queue]) { confirmation.answerConfirm(q.id, true); await settle(); }
   expect(fetch).toHaveBeenCalledTimes(1); release(); await settle(4);
 });
+
+it("review: the button stays claimed through unrelated store updates until Needs you drops the item", async () => {
+  (globalThis as any).fetch = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
+  await p.unmount(); i18n.setLang("en"); panel.claims.set({ acks: {}, prompts: {} });
+  const listed = item({ signInChecklist: { backend: "kiro-cli" } });
+  app.appStore.set({ ready: true, needsLoaded: true, proposals: [], instances: [], needs: [listed] });
+  await p.mount(h(panel.NeedsPanel, { route: { panel: "needs" }, navKey: "needs:m4274:claim" })); await settle(4);
+  const button = () => buttons().find(b => b.textContent.trim() === "Not using it");
+  fire(button(), "click"); await settle();
+  confirmation.answerConfirm(confirmation.confirmStore.get().queue[0].id, true); await settle(4);
+  expect(button().disabled).toBe(true);
+  app.appStore.set({ ...app.appStore.get(), needs: [listed, item({ id: "other", detail: "codex" })] }); await settle(4);   // an unrelated update
+  expect(button().disabled).toBe(true);
+  app.appStore.set({ ...app.appStore.get(), needs: [] }); await settle(4);
+  expect(Object.keys(panel.claims.get().acks)).toEqual([]);
+});

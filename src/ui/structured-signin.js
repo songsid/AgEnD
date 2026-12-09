@@ -261,10 +261,11 @@ export function mountStructuredSignIns(root, { endpoint, fetcher = fetch, change
   render(); void poll();
   return {
     addBackends(backends) {
+      // M-4274: only the missing ones, added to what the server has selected now (this tab's list may be older than another tab's dismiss).
       if (view && Array.isArray(backends) && backends.every(b => NAMES[b]) && backends.some(b => !view.selected.includes(b)))
-        return perform({ operation: "select", backends: [...new Set([...view.selected, ...backends])] });
+        return perform({ operation: "add", backends: [...new Set(backends.filter(b => !view.selected.includes(b)))] });
     },
-    addBackend(backend) { if (view && NAMES[backend] && !view.selected.includes(backend)) return perform({ operation: "select", backends: [...view.selected, backend] }); },
+    addBackend(backend) { if (view && NAMES[backend] && !view.selected.includes(backend)) return perform({ operation: "add", backends: [backend] }); },
     /** Draw it again in the page's language now (it also follows on its next poll). */
     relabel() { render(); },
     /** M-3238: the dialog's own "Cancel connecting" (its footer), for the sign-in these cards show. */

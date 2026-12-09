@@ -124,3 +124,11 @@ it("M-4274: dismiss takes a checklist CLI out of the saved file; it needs an adm
   expect(readPendingBackendSignIns(h.dir)).toEqual({ version: 1, selected: ["codex"], pending: ["codex"] });
   expect(h.transport.start).not.toHaveBeenCalled();
 });
+it("M-4274: add puts CLIs on top of what is selected now; an empty or unknown list is refused", async () => {
+  const h = await rig();
+  expect((await h.call(h.admin.headers, { operation: "dismiss", backend: "antigravity" })).status).toBe(200);
+  for (const backends of [[], ["grok"], "codex"]) expect((await h.call(h.admin.headers, { operation: "add", backends })).status, JSON.stringify(backends)).toBe(400);
+  const added = await h.call(h.admin.headers, { operation: "add", backends: ["kiro-cli"] });
+  expect(added.status).toBe(200); expect(added.body.selected).toEqual(["codex", "kiro-cli"]);
+  expect(readPendingBackendSignIns(h.dir).selected).toEqual(["codex", "kiro-cli"]); expect(h.transport.start).not.toHaveBeenCalled();
+});

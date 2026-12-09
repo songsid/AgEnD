@@ -376,11 +376,13 @@ describe("#2599 installer dashboard handoff", () => {
     let snapshot = { selected: ["kiro-cli"], pending: ["kiro-cli"], skipped: [], states: { "kiro-cli": "invalid", codex: "invalid", antigravity: "console_only" }, console: ["antigravity"], login: null, ready: false };
     answer = r => {
       if (r.url !== "/ui/browser-backend-signins") return {};
-      if (r.body?.operation === "select") snapshot = { ...snapshot, selected: r.body.backends, pending: r.body.backends };
+      if (r.body?.operation === "add") { const selected = [...snapshot.selected, ...r.body.backends]; snapshot = { ...snapshot, selected, pending: selected }; }
       return snapshot;
     };
     await p.mount(h(S.BrowserSignInDialog, { backends: ["codex", "antigravity"] })); await settle(12);
-    expect(reqs.filter(r => r.body?.operation === "select").map(r => r.body.backends)).toEqual([["kiro-cli", "codex", "antigravity"]]);
+    // M-4274: only the missing ones, added server-side to what is selected now.
+    expect(reqs.filter(r => r.body?.operation === "add").map(r => r.body.backends)).toEqual([["codex", "antigravity"]]);
+    expect(reqs.some(r => r.body?.operation === "select")).toBe(false);
     expect(reqs.filter(r => ["start", "input", "cancel"].includes(r.body?.operation))).toEqual([]);
     expect(text()).toContain("Antigravity (console fallback)");
     // The installer's list (several backends, `backends`) is not the single-account dialog: "Sign in later" and "Check connections" stay, as the checklist needs them.

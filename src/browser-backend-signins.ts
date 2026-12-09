@@ -192,11 +192,27 @@ export class BrowserBackendSignIns {
     if (!this.current(owner) || !this.record.selected.includes(backend as OnboardingBackend)) throw new Error("invalid_signin_checklist");
     if (this.run?.backend === backend) await this.cancel(owner);
     if (!this.current(owner)) throw new Error("signin_session_expired");
+    if (!this.record.selected.includes(backend as OnboardingBackend)) throw new Error("invalid_signin_checklist");   // gone while its sign-in ended
+    const selected = this.record.selected.filter(b => b !== backend), pending = this.record.pending.filter(b => b !== backend);
+    // Before the first scan, pending in memory is every selected CLI (probes decide): the file keeps what it said about the others.
+    const saved = this.refreshed ? null : readPendingBackendSignIns(this.deps.dataDir);
+    // Written first: a write that fails changes nothing, here or on disk, and the person can try again.
+    writePendingBackendSignIns(this.deps.dataDir, { version: 1, selected, pending: saved ? selected.filter(b => !saved.selected.includes(b) || saved.pending.includes(b)) : pending });
     this.checklistRevision++;   // a scan in flight read the old list: it must not write the backend back
-    this.record = { version: 1, selected: this.record.selected.filter(b => b !== backend), pending: this.record.pending.filter(b => b !== backend) };
+    this.record = { version: 1, selected, pending };
     delete this.states[backend as OnboardingBackend]; this.skipped.delete(backend as OnboardingBackend);
-    this.persist(); this.deps.checklistChanged?.();
+    this.deps.checklistChanged?.();
     return this.snapshot(owner);
+  }
+  /**
+   * M-4274: Settings → Accounts' Sign in dialog adds the CLIs it signs in to what is selected NOW, so a tab that read the list before another tab's
+   * dismiss cannot put that CLI back by sending its whole old list.
+   */
+  async add(owner: object, values: unknown): Promise<BrowserBackendSignInSnapshot> {
+    if (!this.current(owner)) throw new Error("signin_session_expired");
+    const added = onboardingBackends(values);
+    if (!added) throw new Error("invalid_signin_checklist");
+    return this.select(owner, [...new Set([...this.record.selected, ...added])]);
   }
   /** False means a credential writer may still exist: the caller must not hand over. */
   async close(): Promise<boolean> {

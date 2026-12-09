@@ -4,7 +4,7 @@
  * Controller, route, FleetManager (unstarted; every native/auth/recovery effect stubbed) and the Needs you button.
  */
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BrowserBackendSignIns } from "../src/browser-backend-signins.js";
@@ -108,4 +108,35 @@ it("FleetManager: dismiss empties Needs you at once and after a restart", async 
   expect(poke).toHaveBeenCalled(); expect(first.fm.needsYouBackendSignIns()).toEqual([]);
   const second = boot(); expect(second.fm.needsYouBackendSignIns()).toEqual([]);
   second.fm.startNeedsYou(); expect(second.fm.needsYouItems().filter((i: any) => i.reason === "backend_signin")).toEqual([]);
+});
+
+it("review: a dismiss before the first scan keeps what the file said about the other CLIs (a connected one stays out of Needs you)", async () => {
+  const dir = temp(); writePendingBackendSignIns(dir, { version: 1, selected: ["codex", "kiro-cli", "claude-code"], pending: ["kiro-cli", "claude-code"] });
+  const h = rig(dir);   // no refresh yet: in memory every selected CLI is provisionally pending
+  await h.c.dismiss(h.owner, "kiro-cli");
+  expect(readPendingBackendSignIns(dir)).toEqual({ version: 1, selected: ["codex", "claude-code"], pending: ["claude-code"] });
+  expect(h.checkAuth).not.toHaveBeenCalled();
+});
+
+it("review: a failed write changes nothing, and the person can try again", async () => {
+  if (process.getuid?.() === 0) return;   // root writes through a read-only folder
+  const dir = temp(); writePendingBackendSignIns(dir, { version: 1, selected: ["codex", "kiro-cli"], pending: ["codex", "kiro-cli"] });
+  const h = rig(dir); await h.c.refresh(h.owner);
+  chmodSync(dir, 0o500);
+  try { await expect(h.c.dismiss(h.owner, "kiro-cli")).rejects.toThrow(); }
+  finally { chmodSync(dir, 0o700); }
+  expect(readPendingBackendSignIns(dir).selected).toEqual(["codex", "kiro-cli"]);
+  expect(h.c.snapshot(h.owner).selected).toEqual(["codex", "kiro-cli"]); expect(h.changed).not.toHaveBeenCalled();
+  expect((await h.c.dismiss(h.owner, "kiro-cli")).selected).toEqual(["codex"]);
+  expect(readPendingBackendSignIns(dir)).toEqual({ version: 1, selected: ["codex"], pending: ["codex"] });
+});
+
+it("review: a stale tab's add cannot bring back a CLI another tab dismissed", async () => {
+  const dir = temp(); writePendingBackendSignIns(dir, { version: 1, selected: ["codex", "kiro-cli"], pending: ["codex", "kiro-cli"] });
+  const h = rig(dir); await h.c.refresh(h.owner);
+  await h.c.dismiss(h.owner, "kiro-cli");   // tab A
+  const view = await h.c.add(h.owner, ["claude-code"]);   // tab B, which still lists kiro-cli, signs in Claude Code
+  expect(view.selected).toEqual(["codex", "claude-code"]);
+  expect(readPendingBackendSignIns(dir).selected).toEqual(["codex", "claude-code"]);
+  await expect(h.c.add(h.owner, ["grok"])).rejects.toThrow("invalid_signin_checklist");
 });
