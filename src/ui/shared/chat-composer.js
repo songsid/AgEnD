@@ -97,9 +97,10 @@ export const touchScreen = () => typeof matchMedia === "function" && matchMedia(
  * `attach`: { title, onFiles(fileList) } or null (no Attach). `stop`: accepted from older callers and not drawn (M-2904).
  * `send`: { hidden, disabled, label, onClick } — keep it shown (disabled when there is nothing to send) so the box keeps one width. `controls` / `expanded` / `activeDescendant`: the box's palette ARIA.
  * `held`: the box is drawn in its place but takes nothing yet (read-only); `attach.disabled` holds Attach's place the same way.
+ * `secret` (M-4302): { title, onClick } — "Send a secret" beside Attach, or null (none).
  */
 export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown, onPaste, attach = null, stop, send,
-  controls, expanded = false, activeDescendant, ids = {}, tools = null, held = false }) {
+  controls, expanded = false, activeDescendant, ids = {}, tools = null, held = false, secret = null }) {
   const own = useRef(null), input = inputRef || own, fileIn = useRef(null);
   const composing = useRef(false);
   // A render while composing (another part of the page changed) gives the box what it holds, so it never writes it.
@@ -132,6 +133,7 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
       ${attach ? html`<button id=${ids.attachBtn || "attachBtn"} type="button" class="icon-btn" title=${attach.title} aria-label=${attach.title} disabled=${attach.disabled === true} onClick=${() => fileIn.current && fileIn.current.click()}><${Icon} name="attach" /></button>
       <input ref=${fileIn} type="file" multiple hidden
         onChange=${(e) => { attach.onFiles(e.target.files); e.target.value = ""; }} />` : null}
+      ${secret ? html`<button type="button" class="icon-btn composer-secret" title=${secret.title} aria-label=${secret.title} onClick=${secret.onClick}><${Icon} name="key" /></button>` : null}
       ${/* #2478: the placeholder is drawn beside the box, one line ending in "…" — a textarea's own placeholder is clipped,
           never ellipsized, and a long name wrapped it to two lines. The box keeps the words as its accessible name. Its own
           placeholder is one space: :placeholder-shown hides the drawn one (app.css) the moment the box holds text, an
