@@ -29,7 +29,11 @@ const RESOLVE_TIMEOUT_MS = 3_000;
 /** The probe wants a page, not a download. Exactly this many bytes are accepted; one more is refused. */
 export const MAX_PROBE_BODY = 256 * 1024;
 
-export interface ProbeResponse { status: number; contentType: string; body: string }
+export interface ProbeResponse {
+  status: number; contentType: string; body: string;
+  /** M-4278 (Fable #5010 F1): Cloudflare's edge answered (a `cf-ray` header), not something on the way (a block page). */
+  fromCloudflare?: boolean;
+}
 
 export interface PublicFetchDeps {
   /** Public resolver addresses; empty disables the public path entirely. */
@@ -101,10 +105,11 @@ function requestAt(address: string, target: URL, signal: AbortSignal, request: t
     const req = request(options, res => {
       const status = res.statusCode ?? 0;
       const contentType = String(res.headers["content-type"] ?? "");
+      const edge = typeof res.headers["cf-ray"] === "string" && res.headers["cf-ray"] !== "" ? { fromCloudflare: true } : {};
       res.on("error", reject);
       // Only a 200 can be the page. Any other body is discarded as it arrives, not collected.
       if (status !== 200) {
-        res.on("end", () => resolve({ status, contentType, body: "" }));
+        res.on("end", () => resolve({ status, contentType, body: "", ...edge }));
         res.resume();
         return;
       }
@@ -115,7 +120,7 @@ function requestAt(address: string, target: URL, signal: AbortSignal, request: t
         if (size > MAX_PROBE_BODY) { req.destroy(new Error("probe response too large")); return; }
         chunks.push(chunk);
       });
-      res.on("end", () => resolve({ status, contentType, body: Buffer.concat(chunks).toString("utf8") }));
+      res.on("end", () => resolve({ status, contentType, body: Buffer.concat(chunks).toString("utf8"), ...edge }));
     });
     req.on("error", reject);
     req.end();
@@ -136,11 +141,12 @@ export async function fetchViaSystemResolver(
 ): Promise<ProbeResponse> {
   const res = await fetchImpl(url, { signal, redirect: "manual", cache: "no-store" });
   const contentType = res.headers.get("content-type") ?? "";
+  const edge = res.headers.get("cf-ray") ? { fromCloudflare: true } : {};
   if (res.status !== 200) {
     await res.body?.cancel().catch(() => { /* nothing to read */ });
-    return { status: res.status, contentType, body: "" };
+    return { status: res.status, contentType, body: "", ...edge };
   }
-  return { status: 200, contentType, body: await readBoundedText(res.body) };
+  return { status: 200, contentType, body: await readBoundedText(res.body), ...edge };
 }
 
 async function readBoundedText(body: ReadableStream<Uint8Array> | null): Promise<string> {

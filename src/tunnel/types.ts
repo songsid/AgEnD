@@ -109,6 +109,13 @@ export interface TunnelHandle {
    * Cloudflare routes the hostname to this origin instead (CloudflaredOptions.tunnelConfigFallback). Absent: `page`.
    */
   readonly checkedVia?: "page" | "tunnel-config";
+  /** M-4278: with `tunnel-config`, what this machine's own requests got instead (counts and a status code, log only). */
+  readonly selfProbe?: string;
+  /**
+   * M-4278: a named connector's own configuration routes `hostname` to `port` here ("ok"), or a closed word for why not.
+   * Absent on providers that can't tell.
+   */
+  routeProof?(hostname: string, port: string): string;
   readonly pid: number | null;
   /** The strong fingerprint recorded at spawn, for proving death later. */
   readonly identity: string | null;

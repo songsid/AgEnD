@@ -122,6 +122,8 @@ interface Exposure {
   timer?: ReturnType<typeof setTimeout>;
   unsubscribe?: () => void;
   url?: string;
+  /** M-4278: ⑤ was proven by the tunnel's configuration (this machine couldn't open the page): Test connection warns instead. */
+  checkedViaTunnel?: boolean;
   requests: number;
   delivered: boolean;
   /** The shared start's steps (①–⑤); each request adds its own ⑥. */
@@ -269,13 +271,20 @@ export class PublicWebLink {
    * connection then checks this link as it is, starting nothing beside it). Null otherwise.
    */
   liveNamedMarker(values: { hostname: string; port: number; token: string; protocol: string }): string | null {
+    return this.liveNamed(values)?.gateway?.readinessMarker ?? null;
+  }
+  /** M-4278: the open named link on exactly these values opened through its tunnel's configuration (Test connection warns). */
+  liveNamedCheckedViaTunnel(values: { hostname: string; port: number; token: string; protocol: string }): boolean {
+    return this.liveNamed(values)?.checkedViaTunnel === true;
+  }
+  private liveNamed(values: { hostname: string; port: number; token: string; protocol: string }): Exposure | null {
     const e = this.entry;
     if (!e || e.phase !== "open" || !e.gateway || !this.current(e)) return null;
     let named: ReturnType<typeof namedPublicLinkSettings>;
     try { named = namedPublicLinkSettings(this.deps.web()); } catch { return null; }
     // #2907 review: the protocol too — a test of other values (QUIC against an open http2 link) is not this link's.
     return named && named.hostname === values.hostname && named.port === values.port && named.token === values.token
-      && publicLinkSettings(this.deps.web()).protocol === values.protocol ? e.gateway.readinessMarker : null;
+      && publicLinkSettings(this.deps.web()).protocol === values.protocol ? e : null;
   }
   status(): { state: string; expiresAt?: number; remainingSeconds?: number; noExpiry?: true } {
     const e = this.entry;
@@ -439,8 +448,10 @@ export class PublicWebLink {
       gateway.setHost(published.host);
       e.url = published.href;
       if (result.handle.checkedVia === "tunnel-config") {
+        e.checkedViaTunnel = true;
         e.progress.checkedThroughTunnel();
-        this.deps.log("address checked through the tunnel's configuration (this machine's network did not answer)", e.id);
+        this.deps.log("address checked through the tunnel's configuration (this machine couldn't open the page)", e.id,
+          result.handle.selfProbe ? `this machine's own request: ${result.handle.selfProbe}` : undefined);
       }
       e.unsubscribe = result.handle.onUnexpectedExit(() => { void this.close("tunnel exited", e.id); });
       if (!this.current(e)) throw new Error("closed");
@@ -455,7 +466,10 @@ export class PublicWebLink {
       // deliver's finally joins close after this promise settles; no self-await.
       e.abort.abort(); e.gateway?.setHost(null); e.gateway?.close();
       // #1767: the reason and what the step said, so the next one is diagnosable from daemon.log.
-      this.deps.log(`startup failed: ${reason}`, e.id, namedMode ? namedTunnelFailureMessage(reason) ?? "Named tunnel failed; check the connector token, hostname, published application route and network." : logDetail(err instanceof StartFailure ? err.detail : (err as Error)?.message));
+      // M-4278: a named start's own message (closed words, with why the tunnel's configuration didn't prove the route).
+      const namedText = namedTunnelFailureMessage(reason);
+      const namedDetail = namedText && err instanceof StartFailure && err.detail?.startsWith(namedText) ? logDetail(err.detail) : undefined;
+      this.deps.log(`startup failed: ${reason}`, e.id, namedMode ? namedDetail ?? namedText ?? "Named tunnel failed; check the connector token, hostname, published application route and network." : logDetail(err instanceof StartFailure ? err.detail : (err as Error)?.message));
       throw new Error("public link unavailable");
     }
   }

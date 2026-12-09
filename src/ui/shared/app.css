@@ -1527,6 +1527,7 @@ img.amb-p { object-fit: contain; }
 .named-test-steps .nt-mark { display: inline-block; width: 1.2em; font-weight: var(--fw-semibold); }
 .named-test-steps .nt-ok .nt-mark { color: var(--ok); }
 .named-test-steps .nt-fail .nt-mark { color: var(--danger); }
+.named-test-steps .nt-warn .nt-mark { color: var(--warn); }
 .named-test-steps .nt-skip { color: var(--text-3); }
 .s-guests .guest-names { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 2px var(--s-3); max-height: 220px; overflow: auto;
   padding: var(--s-1) 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }

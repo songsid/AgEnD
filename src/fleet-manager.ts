@@ -15102,10 +15102,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         healthPort: this.fleetConfig?.health_port ?? 19280,
         ensureBinary: async signal => (await ensureCloudflared({ dataDir: this.dataDir, pinnedOnly: true, signal })).path,
         liveMarker: values => this.publicWebLink?.liveNamedMarker(values) ?? null,
+        liveCheckedViaTunnel: values => this.publicWebLink?.liveNamedCheckedViaTunnel(values) ?? false,
         reserve: namedTestLane(this.getTunnelLane()),
         current: input.current,
       });
-      this.logger[result.cleanup ? "warn" : "info"]({ steps: result.steps.map(s => `${s.step}:${s.code}`), typedToken: !!typed, ...(result.cleanup ? { cleanup: result.cleanup } : {}) },
+      this.logger[result.cleanup ? "warn" : "info"]({ steps: result.steps.map(s => `${s.step}:${s.code}${s.warn ? " (warning)" : ""}`), ...(result.routeProof ? { routeProof: result.routeProof } : {}), typedToken: !!typed, ...(result.cleanup ? { cleanup: result.cleanup } : {}) },
         result.cleanup ? "Named link test: the test connector's stop could not be proven; the tunnel lane stays held" : "Named link test");
       return result;
     } finally { this.namedLinkTestRunning = false; }
