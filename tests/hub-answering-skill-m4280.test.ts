@@ -59,7 +59,7 @@ describe("hub-answering skill (M-4280)", () => {
     expect(schemas).toMatch(/at most 10; 20 MB each, 50 MB in all/);
     expect(skill).toContain("at most 10, 20 MB each, 50 MB in all");
     expect(schemas).toMatch(/receipt_id[\s\S]{0,200}Group posts for your Fleet admin/);
-    expect(skill).toContain("A one-to-one post needs no `receipt_id`");
+    expect(skill).toContain("A one-to-one post takes no `receipt_id`");
   });
 
   it("the hub and hub-sharing-policy skills point to it", () => {
