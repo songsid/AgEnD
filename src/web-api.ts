@@ -1987,8 +1987,9 @@ function handleBrowserBackendSignIns(req: IncomingMessage, res: ServerResponse, 
       ]).safeParse(body);
       if (!parsed.success) { json(res, 400, { error: "invalid_signin_action" }); return; }
       const action = parsed.data;
-      // M-4274: only an old page sends `select` (its whole list, see add's `legacy`); it adds, and never brings back a dismissed CLI.
-      if (action.operation === "select") result = await service.add(owner, action.backends, true);
+      // M-4274: only a page loaded before `add` existed sends `select`: its whole list, again on every poll while its dialog is open, so it cannot tell
+      // a deliberate choice from a CLI dismissed since. It changes nothing (the current view); that page signs a new CLI in after a reload.
+      if (action.operation === "select") result = await service.refresh(owner);
       else if (action.operation === "start") result = await service.begin(owner, action.backend, action.relogin === true);
       else if (action.operation === "input") result = await service.input(owner, action.id, action.revision, action.action);
       else if (action.operation === "skip") result = await service.skip(owner, action.backend);

@@ -174,13 +174,11 @@ it("review 2: a sign-in of the CLI that starts again while the last one ends sto
   expect(readPendingBackendSignIns(dir).selected).toEqual(["codex", "kiro-cli"]); expect(h.changed).not.toHaveBeenCalled();
 });
 
-it("review 2: an old page's whole-list select adds what it names but never a CLI dismissed here; opening Sign in (add) does bring it back", async () => {
+it("review 3: opening Sign in for a dismissed CLI (add) brings it back, also after a restart", async () => {
   const dir = temp(); writePendingBackendSignIns(dir, { version: 1, selected: ["codex", "kiro-cli"], pending: ["codex", "kiro-cli"] });
   const h = rig(dir); await h.c.refresh(h.owner);
   await h.c.dismiss(h.owner, "kiro-cli");
-  expect((await h.c.add(h.owner, ["codex", "kiro-cli"], true)).selected).toEqual(["codex"]);   // its poll, dialog open on kiro-cli
-  expect((await h.c.add(h.owner, ["codex", "kiro-cli", "claude-code"], true)).selected).toEqual(["codex", "claude-code"]);
-  expect(readPendingBackendSignIns(dir).selected).toEqual(["codex", "claude-code"]);
-  expect((await h.c.add(h.owner, ["kiro-cli"])).selected).toEqual(["codex", "claude-code", "kiro-cli"]);
-  expect((await h.c.add(h.owner, ["kiro-cli"], true)).selected).toContain("kiro-cli");
+  const after = rig(dir);
+  expect((await after.c.add(after.owner, ["kiro-cli"])).selected).toEqual(["codex", "kiro-cli"]);
+  expect(readPendingBackendSignIns(dir).selected).toEqual(["codex", "kiro-cli"]);
 });

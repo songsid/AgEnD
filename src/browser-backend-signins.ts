@@ -44,8 +44,6 @@ type Run = { owner: object; backend: StructuredBackend; session: StructuredSignI
 export class BrowserBackendSignIns {
   private record: PendingBackendSignIns;
   private readonly skipped = new Set<OnboardingBackend>();
-  /** M-4274: dismissed while this host runs; only a deliberate `add` (Settings → Accounts opening its Sign in) brings one back, never an old page's whole-list `select`. */
-  private readonly dismissed = new Set<OnboardingBackend>();
   private readonly states: BrowserBackendSignInSnapshot["states"] = {};
   private readonly lock: LoginWindowLock;
   private run: Run | null = null;
@@ -206,22 +204,19 @@ export class BrowserBackendSignIns {
     writePendingBackendSignIns(this.deps.dataDir, { version: 1, selected, pending });
     this.checklistRevision++;   // a scan in flight read the old list: it must not write the backend back
     this.record = { version: 1, selected, pending };
-    this.dismissed.add(backend as OnboardingBackend);
     delete this.states[backend as OnboardingBackend]; this.skipped.delete(backend as OnboardingBackend);
     this.deps.checklistChanged?.();
     return this.snapshot(owner);
   }
   /**
    * M-4274: Settings → Accounts' Sign in dialog adds the CLIs it signs in to what is selected NOW, so a tab that read the list before another tab's
-   * dismiss cannot put that CLI back by sending its whole old list. `legacy`: the dashboard's `select` from a page loaded before `add` existed (it
-   * sends its whole list, and again on every poll while its dialog is open): it adds too, but never a CLI dismissed here.
+   * dismiss cannot put that CLI back by sending its whole old list.
    */
-  async add(owner: object, values: unknown, legacy = false): Promise<BrowserBackendSignInSnapshot> {
+  async add(owner: object, values: unknown): Promise<BrowserBackendSignInSnapshot> {
     if (!this.current(owner)) throw new Error("signin_session_expired");
     const added = onboardingBackends(values);
     if (!added) throw new Error("invalid_signin_checklist");
-    if (!legacy) for (const backend of added) this.dismissed.delete(backend);
-    return this.select(owner, [...new Set([...this.record.selected, ...added.filter(backend => !this.dismissed.has(backend))])]);
+    return this.select(owner, [...new Set([...this.record.selected, ...added])]);
   }
   /** False means a credential writer may still exist: the caller must not hand over. */
   async close(): Promise<boolean> {

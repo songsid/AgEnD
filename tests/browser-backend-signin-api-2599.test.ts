@@ -132,12 +132,17 @@ it("M-4274: add puts CLIs on top of what is selected now; an empty or unknown li
   expect(added.status).toBe(200); expect(added.body.selected).toEqual(["codex", "kiro-cli"]);
   expect(readPendingBackendSignIns(h.dir).selected).toEqual(["codex", "kiro-cli"]); expect(h.transport.start).not.toHaveBeenCalled();
 });
-it("M-4274: an old page's select adds (it never drops a CLI), and leaves out one dismissed here", async () => {
+it("M-4274: an old page's whole-list select changes nothing (not after a restart either): a dismissed CLI stays out until a deliberate add", async () => {
   const h = await rig();
   expect((await h.call(h.admin.headers, { operation: "dismiss", backend: "antigravity" })).status).toBe(200);
-  const stale = await h.call(h.admin.headers, { operation: "select", backends: ["codex", "antigravity", "kiro-cli"] });
-  expect(stale.status).toBe(200); expect(stale.body.selected).toEqual(["codex", "kiro-cli"]);
-  const shrink = await h.call(h.admin.headers, { operation: "select", backends: [] });
-  expect(shrink.status).toBe(200); expect(shrink.body.selected).toEqual(["codex", "kiro-cli"]);
-  expect(readPendingBackendSignIns(h.dir).selected).toEqual(["codex", "kiro-cli"]);
+  // A new service on the same folder: what a restart serves to a page that is still open.
+  const fresh = new BrowserBackendSignIns({ dataDir: h.dir, lock: h.lock, current: () => true, installed: h.installed, checkAuth: async () => "invalid", transport: () => h.transport });
+  h.getter.mockReturnValue(fresh);
+  for (const backends of [["codex", "antigravity", "kiro-cli"], []]) {
+    const stale = await h.call(h.admin.headers, { operation: "select", backends });
+    expect(stale.status).toBe(200); expect(stale.body.selected).toEqual(["codex"]);
+  }
+  expect(readPendingBackendSignIns(h.dir).selected).toEqual(["codex"]);
+  expect((await h.call(h.admin.headers, { operation: "add", backends: ["antigravity"] })).body.selected).toEqual(["codex", "antigravity"]);
+  await fresh.close();
 });

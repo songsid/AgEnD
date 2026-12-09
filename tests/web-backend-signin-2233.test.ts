@@ -373,6 +373,23 @@ describe("#2599 shared browser controls", () => {
     await new Promise(r => setTimeout(r, 2300)); await settle(4);
     expect(reqs.filter(r => r.body?.operation === "add" || r.body?.operation === "select")).toHaveLength(1);
   });
+  it("M-4274 review 3: with only part of the installer's list selected, a CLI already seen and dismissed meanwhile is not asked for again", async () => {
+    let snapshot: any = { selected: ["codex"], pending: ["codex"], skipped: [], states: {}, login: null, ready: false }, failFirst = true;
+    answer = r => {
+      if (r.url !== "/ui/browser-backend-signins") return {};
+      if (r.body?.operation === "add") {
+        if (failFirst) { failFirst = false; snapshot = { ...snapshot, selected: [], pending: [] }; return { __status: 503, error: "signin_failed" }; }   // codex dismissed meanwhile
+        snapshot = { ...snapshot, selected: [...snapshot.selected, ...r.body.backends], pending: [...snapshot.pending, ...r.body.backends] };
+      }
+      return snapshot;
+    };
+    await p.mount(h(S.BrowserSignInDialog, { backends: ["codex", "kiro-cli"] })); await settle(8);
+    await new Promise(r => setTimeout(r, 2300)); await settle(4);
+    const adds = reqs.filter(r => r.body?.operation === "add").map(r => r.body.backends);
+    expect(adds[0]).toEqual(["kiro-cli"]); expect(adds.length).toBeGreaterThan(1);   // the failed one is asked for again
+    expect(adds.flat()).not.toContain("codex");
+    expect(snapshot.selected).toEqual(["kiro-cli"]);
+  });
   it("a backend-only Needs you item opens sign-in without inventing an agent/chat link", async () => {
     app.appStore.set({ instances: [], needs: [{ id: "backend:codex", type: "backend", instance: "", reason: "backend_signin", detail: "codex", since: Date.now(), signIn: { backend: "codex" } }] });
     await p.mount(h(N.NeedsPanel, { route: { panel: "needs" }, navKey: "needs:|1|en" })); await settle(6);
