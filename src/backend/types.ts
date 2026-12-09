@@ -416,6 +416,11 @@ export interface RemoteQuestionCard {
    * own options say every choice there is (selection-card.ts).
    */
   noSkip?: true;
+  /**
+   * M-4287: typing reaches the typed answer only with the cursor on its row (Muse's "Tell Muse what to do instead"):
+   * a typed answer first walks there. Elsewhere any typed character starts it (Kiro, Claude).
+   */
+  typeOnRow?: true;
   /** Legacy CLI-dialog marker (#2910 D4). #3334 also posts it in chat, with owning-adapter fleet-admin authority. */
   webOnly?: true;
   /** Safety decisions require a signed-in human; script-token prompt clicks cannot answer them. */

@@ -36,7 +36,10 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 0.173.0: isolated mock-backed audit (M-4090, tests/codex-0173-audit.test.ts); no detector change.
   // 0.174.0: isolated mock-backed audit (M-4156, tests/codex-0174-audit.test.ts); the composer is ruled (`────` rows the
   // Codex readers drop), and a failed reconnect shows a `^r reconnect` footer instead of a status row.
-  codex: Object.freeze(["0.165.0", "0.166.0", "0.167.0", "0.169.0", "0.170.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0"]),
+  // 0.175.0: isolated mock-backed audit (M-4286, tests/codex-0175-audit.test.ts); no screen change. AgEnD now pins the
+  // human approvals reviewer on its on-request launches (a resumed thread kept "Approve for me"), and the installer
+  // picker matcher reads the `Update available · a → b` layout Codex has drawn since at least 0.174.
+  codex: Object.freeze(["0.165.0", "0.166.0", "0.167.0", "0.169.0", "0.170.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0", "0.175.0"]),
   // tests/kiro-*-audit.test.ts: 2.29.0 … 3.1.0. 3.3.0: no detector change (M-3072, #3831), on the maintainer's ledger.
   // 3.5.0: its chat.defaultModel warning is excluded from model_error (M-3398, tests/kiro-model-unavailable.test.ts).
   // 3.6.0: no detector change; it deleted the dead Classic (v1) harness (M-3752, tests/kiro-3.6.0-audit.test.ts).
@@ -70,7 +73,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // tests/muse-1.4.*-audit.test.ts. Keep builds for the audited 1.4.23-R8977.1 (M-3290), 1.4.24-R9131.1 (M-3396) and 1.4.25-R9361.1 (M-3550, maintainer's ledger);
   // another build of the same x.y.z is not that audited release. Older entries keep their numbers (1.4.14 was R7309.1,
   // 1.4.15 was R8339.1, 1.4.20 was R8619.1; fixtures retain the exact provenance).
-  muse: Object.freeze(["1.4.4", "1.4.6", "1.4.7", "1.4.11", "1.4.12", "1.4.13", "1.4.14", "1.4.15", "1.4.20", "1.4.23-R8977.1", "1.4.24-R9131.1", "1.4.25-R9361.1"]),
+  // 1.4.28-R10562.1: December 9 watch; isolated live audit against 1.4.25-R9361.1, structured questions held and answerable from the chat (M-4287, #5017).
+  muse: Object.freeze(["1.4.4", "1.4.6", "1.4.7", "1.4.11", "1.4.12", "1.4.13", "1.4.14", "1.4.15", "1.4.20", "1.4.23-R8977.1", "1.4.24-R9131.1", "1.4.25-R9361.1", "1.4.28-R10562.1"]),
   // tests/fixtures/opencode-1.18.34-*; 1.19.5 and 1.19.6 on the maintainer's ledger (1.19.6 shipped in M-3477).
   opencode: Object.freeze(["1.18.34", "1.19.5", "1.19.6"]),
 });

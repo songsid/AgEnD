@@ -10,13 +10,14 @@ import { readPaneSystemBootId } from "./runtime-pane-boot.js";
 import { nativeCliEnvironment } from "./windows-cli-worker.js";
 import { runtimeJobDigest } from "./runtime-client-store.js";
 import { RuntimePaneStore } from "./runtime-pane-store.js";
-import { protectPaneDirectory, readPaneHostDescriptor, type PaneHostDescriptor } from "./runtime-pane-private.js";
+import { protectPaneDirectory, readPaneHostDescriptor, verifyLocalPaneAncestors, type PaneHostDescriptor } from "./runtime-pane-private.js";
 import { validateRuntimePaneRequest, validateRuntimePaneSnapshot, validateRuntimePaneShutdown, type RuntimePaneSnapshot } from "./runtime-pane-protocol.js";
 import type {} from "./runtime-pane-service.js";
 import { validatePaneMcpBody, type PaneMcpBody } from "./runtime-pane-mcp-protocol.js";
 import { PANE_HOST_DIRECTORY } from "./runtime-pane-store.js";
 export interface PaneLinkOptions {
   requestContextProtocol?: 1;
+  localStartupDiagnostics?: true;
   directory: string;
   server: string;
   machineId: string;
@@ -55,6 +56,7 @@ export class RuntimePaneLink {
       try { process.kill(descriptor.pid, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") live = false; }
     }
     if (!live) {
+      if (options.localStartupDiagnostics) await verifyLocalPaneAncestors(directory);
       const child = spawn(process.execPath, [fileURLToPath(new URL("./runtime-pane-service.js", import.meta.url)), directory, scope, ...(options.credentialRoot ? [options.credentialRoot] : []), ...(options.requestContextProtocol === 1 ? ["--request-context-call-v1"] : [])], {
         detached: true, windowsHide: true, stdio: "ignore", shell: false, env: nativeCliEnvironment(),
       });

@@ -17,6 +17,24 @@ export async function protectPaneDirectory(directory: string): Promise<void> {
   ], { env: nativeCliEnvironment(), windowsHide: true, timeout: 30_000, maxBuffer: 4096 });
   else chmodSync(directory, 0o700);
 }
+export class LocalPanePrivacyRefusal extends Error {
+  constructor(readonly details: { depth: number; mask: number; sid: string }) {
+    super("local_pane_profile_privacy");
+  }
+}
+export async function verifyLocalPaneAncestors(directory: string): Promise<void> {
+  try {
+    await promisify(execFile)(join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), [
+      "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+      fileURLToPath(new URL("./runtime-pane-private.ps1", import.meta.url)), "-Directory", directory, "-RuntimeProfile", "-LocalPanePreflight",
+    ], { env: nativeCliEnvironment(), windowsHide: true, timeout: 30_000, maxBuffer: 4096 });
+  } catch (error) {
+    const failure = error as { code?: unknown; stdout?: unknown } | null;
+    const match = failure?.code === 1 && /^AGEND_LOCAL_PANE_PROFILE_PRIVACY (\d{1,4}) (\d{1,10}) (S-1(?:-\d{1,10}){1,15})$/.exec(String(failure.stdout).trim());
+    if (match) throw new LocalPanePrivacyRefusal({ depth: Number(match[1]), mask: Number(match[2]), sid: match[3] });
+    throw error;
+  }
+}
 const ancestorAclRights = [
   [0x00000002, "WriteData (WD)"],
   [0x00000010, "WriteExtendedAttributes (WEA)"],

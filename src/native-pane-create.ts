@@ -8,6 +8,7 @@ export interface NativePaneCreateHost {
  fleet():FleetConfig|null;
  runtime:FleetWindowsRuntime;
  topic(target:Target):{current():boolean;create(name:string):Promise<number|string>;remove(id:number|string):Promise<void>};
+ prepareLocal(current:()=>boolean):Promise<void>;
  epoch(name:string):number;
  start(name:string,config:InstanceConfig,current:()=>boolean):Promise<void>;
  close(name:string,config:InstanceConfig,epoch:number):Promise<boolean>;
@@ -21,6 +22,7 @@ export async function createNativePane(host:NativePaneCreateHost,profile:Record<
  const check=()=>{if(!current())throw Error('Native pane creation authority or topic destination changed');};
  check();let topicId:number|string|undefined,created:Awaited<ReturnType<FleetWindowsRuntime['create']>>|undefined,config:InstanceConfig|undefined,epoch:number|undefined;
  try{
+  if(!profile.machineId){await host.prepareLocal(current);check();}
   if(topic){topicId=await topic.create(String(profile.name));check();}
   // Complete only after the ordinary persistent Daemon is published, not at the profile commit point.
   created=await host.runtime.create(profile,current,{mutate:effect=>execution.mutate(effect),complete:()=>{}},
