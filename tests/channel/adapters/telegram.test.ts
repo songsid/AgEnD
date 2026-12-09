@@ -404,7 +404,9 @@ describe("TelegramAdapter", () => {
     const ctx = {
       beginUpdateProgress: vi.fn(), updatePreflightGate: vi.fn(async () => "fixture stops before launch"),
       requestFullRestart, adapter, dataDir: tmpDir, fleetConfig: { instances: { worker: {} } },
-      isFleetAdmin: () => true, hasFleetAdmins: () => true,
+      isFleetAdmin: () => true, hasFleetAdmins: () => true, isFleetStopping: () => false,
+      // S-315: typed /update now launches through the fleet, with its place (the fleet's own launch is stubbed here).
+      chatUpdateBusy: () => false, launchChatUpdate: vi.fn(async () => {}),
       promptModelMenu: vi.fn(), promptEffortMenu: vi.fn(), promptClearConfirmation: vi.fn(),
       runBackendCommand: vi.fn(), promptLoginBackends: vi.fn(), startLoginSession: vi.fn(),
       cancelLoginSession: vi.fn(), showUpdateCard: vi.fn((_place: { chatId: string; threadId?: string }) => null), promptTip: vi.fn(() => "posted"),
@@ -422,7 +424,8 @@ describe("TelegramAdapter", () => {
     }
     const update = message.mock.calls.map(([msg]) => msg).find(msg => msg.text === "/update");
     expect(await dispatch.handleGeneralCommand({ ...update, text: "/update now" })).toBe(true);
-    expect(ctx.beginUpdateProgress).toHaveBeenCalledWith(adapter, chat, thread, "8240");
+    expect(ctx.launchChatUpdate).toHaveBeenCalledWith(expect.any(String),
+      { adapter, chatId: chat, ...(thread ? { threadId: thread } : {}), messageId: "8240" }, expect.any(Function));
     expect(requestFullRestart).toHaveBeenCalledWith(adapter, chat, thread, "8240");
     expect(ctx.showUpdateCard).toHaveBeenCalledTimes(1);
     const [cardPlace] = ctx.showUpdateCard.mock.calls[0]!;
