@@ -2031,6 +2031,11 @@ export class Daemon extends EventEmitter {
 
   /** M-4293: a redelivery after sign-in older than this is not sent again; it is marked not delivered. */
   static readonly SIGNIN_HELD_MAX_AGE_MS = 24 * 60 * 60_000;
+  /** M-4293: a sign-in failure recorded this long after a submission is not that submission's. */
+  static readonly SIGNIN_SWALLOW_WINDOW_MS = 5 * 60_000;
+  /** M-4293: while the hold lasts, kept messages are checked this often for the 24-hour limit. */
+  static readonly SIGNIN_HELD_SWEEP_MS = 10 * 60_000;
+  private signInHeldSweep: ReturnType<typeof setInterval> | null = null;
 
   private staleAuth: { generation: number; since: number } | null = null;
   /** One login-screen auth report per spawn — the screen persists across polls. */
@@ -2553,10 +2558,13 @@ export class Daemon extends EventEmitter {
       this.claudeSignInLost = { generation, since: Date.now() };
       this.logger.warn("Claude recorded that its sign-in ended — deliveries wait until the account is connected again");
       this.emit("signin_lost", { name: this.name, lost: true });
+      this.armSignInHeldSweep();
     }
     this.authFailureUnresolved = true;
     const idle = this.lastIdleSubmission;
-    if (!idle || idle.generation !== generation || idle.heldAs || (at !== null && at < idle.at - 5_000)) return;
+    // The record belongs to that submission: written from 5 s before it (clock skew) to 5 min after it.
+    if (!idle || idle.generation !== generation || idle.heldAs
+      || (at !== null && (at < idle.at - 5_000 || at > idle.at + Daemon.SIGNIN_SWALLOW_WINDOW_MS))) return;
     const id = this.keepForSignIn(idle, true);
     if (id) idle.heldAs = id;
   }
@@ -2606,6 +2614,46 @@ export class Daemon extends EventEmitter {
    * M-4293: the model answered in this same CLI (a /login in its own pane): the sign-in works again. The hold ends, and
    * a message this CLI kept is sent again now (the next CLI would never come for it).
    */
+  /**
+   * M-4293: the 24-hour promise holds while nobody reconnects: what this CLI kept is checked on a timer, not only when a
+   * new CLI or an answer comes. Records a gone CLI left are the next CLI's reconciliation's.
+   */
+  private armSignInHeldSweep(): void {
+    if (this.signInHeldSweep) return;
+    this.signInHeldSweep = setInterval(() => this.sweepSignInHeld(), Daemon.SIGNIN_HELD_SWEEP_MS);
+    this.signInHeldSweep.unref?.();
+  }
+
+  private disarmSignInHeldSweep(): void {
+    if (this.signInHeldSweep) { clearInterval(this.signInHeldSweep); this.signInHeldSweep = null; }
+  }
+
+  /** M-4293: this CLI's kept messages past 24 hours are marked not delivered (their senders told). */
+  private sweepSignInHeld(): void {
+    let mine: QueuedHandoff[];
+    try { mine = this.handoffStore().list().filter(e => e.signInHeldAt !== undefined && e.holder === this.handoffHolder()); }
+    catch (err) { this.logger.warn({ err }, "Could not read the queued hand-off records"); return; }
+    for (const entry of mine) if (Date.now() - entry.signInHeldAt! > Daemon.SIGNIN_HELD_MAX_AGE_MS) this.expireSignInHeld(entry, "age");
+    if (!this.claudeSignInLostIssue() && !mine.length) this.disarmSignInHeldSweep();
+  }
+
+  /**
+   * M-4293: a kept message that is not sent again: its delivery (when it had one) moves to not delivered — Needs you
+   * lists it and its sender is told — and the record is settled. `age`: past 24 hours; `limit`: sent again too often;
+   * `unverifiable`: after the sign-in its transcript could not be read, so sending it could send it twice.
+   */
+  private expireSignInHeld(entry: QueuedHandoff, why: "age" | "limit" | "unverifiable"): void {
+    const deliveryId = entry.meta.delivery_id;
+    if (deliveryId) {
+      const reason = why === "age" ? "not delivered: the AI account was signed out, and it was not connected again within 24 hours"
+        : why === "limit" ? "not delivered: it was sent again after each sign-in, but the AI account was still signed out each time"
+          : "not delivered: the AI account was signed out, and after it was connected again AgEnD couldn't tell whether the agent had already seen it, so it wasn't sent again to avoid a duplicate";
+      try { this.deliveryOutbox?.markNotDelivered?.(deliveryId, this.name, reason); }
+      catch (err) { this.logger.warn({ err, deliveryId }, "Could not mark a kept message not delivered"); }
+    }
+    this.settleQueuedHandoff(entry, why === "unverifiable" ? "unverifiable" : "not-taken", `signin-held-${why}`);
+  }
+
   private endClaudeSignInLost(): void {
     if (!this.claudeSignInLostIssue()) return;
     this.claudeSignInLost = null;
@@ -2621,16 +2669,8 @@ export class Daemon extends EventEmitter {
   /** M-4293: one kept message, sent again with its note — or, once too old, marked not delivered. */
   private redeliverSignInHeld(entry: QueuedHandoff, holder: string, epoch: number): "redelivered" | "expired" | "skipped" {
     const firstAt = entry.signInHeldAt ?? entry.createdAt;
-    if (Date.now() - firstAt > Daemon.SIGNIN_HELD_MAX_AGE_MS || entry.redeliveries >= QUEUED_HANDOFF_MAX_REDELIVERIES) {
-      // Its delivery was recorded as delivered when the CLI took it: now it is not, and Needs you lists it.
-      const deliveryId = entry.meta.delivery_id;
-      if (deliveryId) {
-        try { this.deliveryOutbox?.markNotDelivered?.(deliveryId, this.name, "not delivered: the AI account was signed out, and it was not connected again within 24 hours"); }
-        catch (err) { this.logger.warn({ err, deliveryId }, "Could not mark a kept message not delivered"); }
-      }
-      this.settleQueuedHandoff(entry, "not-taken", "signin-held-expired");
-      return "expired";
-    }
+    if (Date.now() - firstAt > Daemon.SIGNIN_HELD_MAX_AGE_MS) { this.expireSignInHeld(entry, "age"); return "expired"; }
+    if (entry.redeliveries >= QUEUED_HANDOFF_MAX_REDELIVERIES) { this.expireSignInHeld(entry, "limit"); return "expired"; }
     const next: QueuedHandoff = { ...entry, holder, redeliveries: entry.redeliveries + 1 };
     try { this.handoffStore().put(next); }
     catch (err) { this.logger.warn({ err, handoff: entry.id }, "Could not update a queued hand-off record; not redelivered now"); return "skipped"; }
@@ -2662,10 +2702,17 @@ export class Daemon extends EventEmitter {
   }
 
   /** #2822: Claude produced output (text or a tool call): the model answers again, so a hold ends. */
-  private noteClaudeOutput(): void {
-    ++this.transcriptEventSeq;
+  /**
+   * M-4293: the model answered in the main conversation (never a sidechain, a subagent or a synthetic record): what AgEnD
+   * submitted was taken up, and a sign-in that had ended works again.
+   */
+  private noteClaudeAnswer(): void {
     this.lastIdleSubmission = null;
     this.endClaudeSignInLost();
+  }
+
+  private noteClaudeOutput(): void {
+    ++this.transcriptEventSeq;
     if (!this.usageLimitHold) return;
     this.logger.info({ model: this.usageLimitHold.model }, "Usage-limit hold cleared — Claude answered again");
     this.usageLimitHold = null;
@@ -3697,7 +3744,8 @@ export class Daemon extends EventEmitter {
       if (markerConsumed(kind as TranscriptMarkerKind)) { taken++; this.settleQueuedHandoff(entry, "taken", `restart-transcript:${kind}`); continue; }
       // M-4293: a message a sign-in failure swallowed: its checkpoint is after that failure, so "not taken" is read from
       // there. Sent again with its note — or, once too old, marked not delivered.
-      if (entry.signInHeldAt !== undefined && kind !== "unavailable") {
+      if (entry.signInHeldAt !== undefined) {
+        if (kind === "unavailable") { unverifiable++; this.expireSignInHeld(entry, "unverifiable"); continue; }
         if (this.redeliverSignInHeld(entry, holder, epoch) === "redelivered") redelivered++; else unverifiable++;
         continue;
       }
@@ -4248,6 +4296,7 @@ export class Daemon extends EventEmitter {
         this.noteClaudeApiError(text, status, errorKind, at));
       this.transcriptMonitor.on("system_informational", (text: string, at: number | null) => this.noteClaudeInformational(text, at));
       this.transcriptMonitor.on("user_prompt", (prompt?: ClaudePromptObservation) => this.noteClaudePrompt(prompt));
+      this.transcriptMonitor.on("model_answer", () => this.noteClaudeAnswer());
       this.transcriptMonitor.on("assistant_text", (text: string) => {
         this.noteClaudeOutput();
         this.logger.debug({ text: text.slice(0, 200) }, "Claude response");
@@ -9325,6 +9374,7 @@ export class Daemon extends EventEmitter {
   /** Stop every runtime poller/watcher while preserving IPC and daemon state. */
   private freezeRuntimeMonitors(): void {
     this.cancelCapacityNudge("the instance was stopped, paused or respawned");
+    this.disarmSignInHeldSweep();   // M-4293: what it kept is the next CLI's reconciliation's
     this.runtimeMonitorsFrozen = true;
     if (this.pendingDialogNotice) this.logger.warn({ dialog: this.pendingDialogNotice.dialog, reason: "monitors-stopped" }, "Safety dialog notice dropped");
     this.pendingDialogNotice = null;

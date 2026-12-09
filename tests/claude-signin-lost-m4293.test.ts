@@ -37,6 +37,11 @@ const RECORD = (timestamp: string) => ({
   sessionId: "s", version: "2.1.340",
 });
 const PANE = readFileSync(join(__dirname, "fixtures", "claude-2.1.340-login-time-limit-m4293.pane.txt"), "utf8");
+/** The model's own answer in the main conversation, and records that are not one. */
+const ANSWER = { type: "assistant", isSidechain: false, message: { role: "assistant", model: "claude-opus-4-5", content: [{ type: "text", text: "Done." }] } };
+const SIDECHAIN = { ...ANSWER, isSidechain: true };
+const SUBAGENT = { ...ANSWER, agentId: "a-1" };
+const SYNTHETIC = { ...ANSWER, message: { ...ANSWER.message, model: "<synthetic>" } };
 const MARKER = "[agend-delivery-id:d-1]";
 const WIRE = `${MARKER}\n[from:AgEnD Leader (agend-leader)] Please delete the two test instances.`;
 const META = { delivery_id: "d-1", from_instance: "agend-leader", correlation_id: "c-1", chat_id: "", message_id: "x-1" };
@@ -52,6 +57,7 @@ function wired() {
   daemon.transcriptMonitor = monitor;
   monitor.on("api_error", (text: string, status: number | null, at: number | null, kind: string | null) => daemon.noteClaudeApiError(text, status, kind, at));
   monitor.on("assistant_text", () => daemon.noteClaudeOutput());
+  monitor.on("model_answer", () => daemon.noteClaudeAnswer());
   const events: Record<string, any[]> = { signin_lost: [], signin_held: [], pty_error: [], message_failed: [], message_queued: [] };
   for (const name of Object.keys(events)) daemon.on(name, (e: any) => events[name]!.push(e));
   const store = new QueuedHandoffStore(dir);
@@ -110,10 +116,24 @@ describe("M-4293: Claude's record holds the agent until a new CLI or an answer",
     expect(a.daemon.claudeSignInLostIssue()).toBeNull();
     const b = wired();
     b.record(RECORD(new Date().toISOString()));
-    b.monitor.emit("assistant_text", "Done.");
+    b.record(ANSWER);
     expect(b.daemon.claudeSignInLostIssue()).toBeNull();
     expect(b.daemon.authFailureUnresolved).toBe(false);
     expect(b.events.signin_lost).toEqual([{ name: "general", lost: true }, { name: "general", lost: false }]);
+  });
+
+  it("Fable A: a sidechain's, a subagent's or a synthetic record is no answer: the hold and the kept message stay", () => {
+    const { daemon, record, store, submit } = wired();
+    submit();
+    record(RECORD(new Date().toISOString()));
+    const pushed: string[] = [];
+    daemon.pushChannelMessage = (c: string) => { pushed.push(c); };
+    for (const r of [SIDECHAIN, SUBAGENT, SYNTHETIC, { ...ANSWER, message: { ...ANSWER.message, content: [{ type: "text", text: "  " }] } }]) record(r);
+    expect(daemon.claudeSignInLostIssue()).not.toBeNull();
+    expect(pushed).toEqual([]);
+    expect(store.list()).toHaveLength(1);
+    record({ ...ANSWER, message: { ...ANSWER.message, content: [{ type: "tool_use", name: "Bash", input: {} }] } });
+    expect(daemon.claudeSignInLostIssue(), "a main-chain tool call is an answer").toBeNull();
   });
 
   it("a record written before this CLI started (read on a resume) is history, not this CLI's sign-in", () => {
@@ -143,10 +163,19 @@ describe("M-4293: the message it swallowed is kept for after the sign-in", () =>
     expect(events.signin_held).toEqual([{ name: "general", first: true, swallowed: true, fromInstance: "agend-leader", deliveryId: "d-1" }]);
   });
 
+  it("the record belongs to the submission only from 5 s before it to 5 min after it", () => {
+    for (const [offset, kept] of [[-6_000, false], [-4_000, true], [4 * 60_000, true], [6 * 60_000, false]] as const) {
+      const { daemon, store, submit } = wired();
+      submit();
+      daemon.noteClaudeApiError(TEXT, null, "authentication_failed", daemon.lastIdleSubmission.at + offset);
+      expect(store.list().length, `record at ${offset} ms`).toBe(kept ? 1 : 0);
+    }
+  });
+
   it("nothing is kept when output answered the submission first, or when no submission is outstanding", () => {
     const a = wired();
     a.submit();
-    a.monitor.emit("assistant_text", "On it.");
+    a.record(ANSWER);
     a.record(RECORD(new Date().toISOString()));
     expect(a.store.list()).toEqual([]);
     const b = wired();
@@ -248,7 +277,7 @@ describe("M-4293: after the sign-in — sent again once, with its note; past 24 
     w.record(RECORD(new Date().toISOString()));
     const pushed: string[] = [];
     w.daemon.pushChannelMessage = (content: string) => { pushed.push(content); };
-    w.monitor.emit("assistant_text", "Signed in.");
+    w.record(ANSWER);
     expect(pushed).toEqual(["Please delete the two test instances."]);
   });
 
@@ -261,6 +290,75 @@ describe("M-4293: after the sign-in — sent again once, with its note; past 24 
     const person = signInRedeliveryEnvelope("[hid:hmsg-1] [user:han@dc#1] go", at, true);
     expect(person).toMatch(/^\[hid:hmsg-1\]\n\[SENT AGAIN — [^\n]*not a fresh go-ahead\.\]\n\[user:han@dc#1\] go$/);
     expect(signInRedeliveryEnvelope(agent, at, false)).toBe(agent);
+  });
+});
+
+describe("M-4293 (Fable 2): the 24-hour promise holds while nobody reconnects", () => {
+  it("the hold arms a sweep; past 24 h this CLI's kept message is marked not delivered and the record goes; a stop disarms it", () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-09T14:39:44Z"), toFake: ["Date"] });
+    const w = wired();
+    w.submit();
+    w.record(RECORD(new Date().toISOString()));
+    expect(w.daemon.signInHeldSweep).not.toBeNull();
+    const notDelivered: unknown[][] = [];
+    w.daemon.deliveryOutbox = { markNotDelivered: (...a: unknown[]) => { notDelivered.push(a); return true; } };
+    vi.setSystemTime(Date.parse("2026-12-10T14:00:00Z"));
+    w.daemon.sweepSignInHeld();
+    expect(notDelivered, "not yet 24 h").toEqual([]);
+    vi.setSystemTime(Date.parse("2026-12-10T14:40:00Z"));
+    w.daemon.sweepSignInHeld();
+    expect(notDelivered).toEqual([["d-1", "general", "not delivered: the AI account was signed out, and it was not connected again within 24 hours"]]);
+    expect(w.store.list()).toEqual([]);
+    w.daemon.freezeRuntimeMonitors();
+    expect(w.daemon.signInHeldSweep).toBeNull();
+  });
+
+  it("after the sign-in, a kept message whose transcript cannot be read is marked not delivered — never sent, never silent", async () => {
+    const w = wired();
+    w.submit();
+    w.record(RECORD(new Date().toISOString()));
+    rmSync(w.transcript);
+    w.daemon.spawnGeneration++;
+    const pushed: unknown[] = [], notDelivered: unknown[][] = [];
+    w.daemon.pushChannelMessage = (...a: unknown[]) => { pushed.push(a); };
+    w.daemon.deliveryOutbox = { markNotDelivered: (...a: unknown[]) => { notDelivered.push(a); return true; } };
+    await w.daemon.reconcileQueuedHandoffs();
+    expect(pushed).toEqual([]);
+    expect(notDelivered).toEqual([["d-1", "general", "not delivered: the AI account was signed out, and after it was connected again AgEnD couldn't tell whether the agent had already seen it, so it wasn't sent again to avoid a duplicate"]]);
+    expect(w.store.list()).toEqual([]);
+  });
+
+  it("sent again too often (still signed out each time): not delivered, with its own reason", async () => {
+    const w = wired();
+    w.submit();
+    w.record(RECORD(new Date().toISOString()));
+    const entry = w.store.list()[0]!;
+    w.store.put({ ...entry, redeliveries: 3 });
+    w.daemon.spawnGeneration++;
+    const notDelivered: unknown[][] = [];
+    w.daemon.pushChannelMessage = () => { throw new Error("not sent"); };
+    w.daemon.deliveryOutbox = { markNotDelivered: (...a: unknown[]) => { notDelivered.push(a); return true; } };
+    await w.daemon.reconcileQueuedHandoffs();
+    expect(notDelivered).toEqual([["d-1", "general", "not delivered: it was sent again after each sign-in, but the AI account was still signed out each time"]]);
+  });
+});
+
+describe("M-4293 (Fable 1): the redelivered wire the daemon writes carries the note", () => {
+  it("pushChannelMessage of a kept message writes its own wire with the note after the marker", async () => {
+    const w = wired();
+    w.submit();
+    w.record(RECORD(new Date().toISOString()));
+    w.daemon.spawnGeneration++;
+    const written: string[] = [];
+    w.daemon.deliverMessage = async (formatted: string) => { written.push(formatted); return false; };
+    w.daemon.tmux = { getWindowId: () => "@w" };   // a pane to write to (the write itself is stubbed above)
+    w.daemon.durableDeliveryAttempt = () => null;   // the outbox attempt bookkeeping is not what this pins
+    const real = Daemon.prototype as any;
+    w.daemon.pushChannelMessage = real.pushChannelMessage.bind(w.daemon);
+    await w.daemon.reconcileQueuedHandoffs();
+    await w.daemon.pasteLock;
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatch(/^\[agend-delivery-id:d-1\]\n\[SENT AGAIN — this first arrived at \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ while the AI account was signed out, so it was not handled then\. It is late\.\]\n\[from:AgEnD Leader/);
   });
 });
 
