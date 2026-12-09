@@ -165,7 +165,7 @@ it("a Classic projection preserves an own __proto__ request field as visible dat
 
 it("holds the private pane folder selection for the local admin and presents an authorized restart step", async () => {
   const h = harness({ localAdmin: true });
-  h.ctx.selectLocalPaneRoot = vi.fn(async (current, execution) => {
+  h.ctx.selectLocalPaneRoot = vi.fn<NonNullable<SettingsApiContext["selectLocalPaneRoot"]>>(async (current, execution) => {
     expect(current()).toBe(true);
     execution.complete();
     return { state: "restart-required" };
