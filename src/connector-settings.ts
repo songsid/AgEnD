@@ -133,7 +133,7 @@ export interface ConnectorPlan {
   /**
    * M-4291: this saves a stdio server whose run differs from the saved one — a new one, a change to anything but its
    * display name (command, arguments, environment …), or a key value typed or brought in — arbitrary code run as the
-   * Fleet's account. Proposed over the public link, only the General/DM card or the AgEnD computer confirms it.
+   * Fleet's account. Confirmed off the AgEnD computer, it posts the never-silent security Notice with its summary.
    */
   stdioCommand?: true;
 }
