@@ -109,7 +109,7 @@ import { hubPilotTrustSettings } from "./hub-pilot-trust-settings.js";
 import { hubMembershipSettings } from "./hub-membership-settings.js";
 import { prepareSettingsEffect } from "./settings-effect.js";
 import { settingsDisplay } from "./settings-change.js";
-import { SettingsConfirmationError, SettingsConfirmationStore, settingsSourceLabel, type SettingsPendingView, type SettingsNoCardReason } from "./settings-confirmation.js";
+import { SettingsConfirmationError, SettingsConfirmationStore, settingsOutcomeText, settingsSourceLabel, type SettingsPendingView, type SettingsNoCardReason } from "./settings-confirmation.js";
 import { SettingsHttpConfirmation, type SettingsSelfConfirmation } from "./settings-http-confirmation.js";
 import { SettingsControlServer } from "./settings-control.js";
 import { SettingsRouteLifetime } from "./settings-route-lifetime.js";
@@ -6771,7 +6771,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * shows. Never throttled, and never silent. It names the change as the card showed it (redacted), who confirmed and how.
    */
   private postSettingsRemoteNotice(view: SettingsPendingView, kind: "link" | "secret" | "command", who: string): void {
-    const outcome = view.outcome ? view.outcome.message : view.state;
+    const outcome = settingsOutcomeText(view);
     const text = t("settings_confirm.remote_notice", who, t(`settings_confirm.remote_kind_${kind}`), view.summary.join("\n"), outcome);
     this.postFleetSecurityNotice(text, view.id);
   }
@@ -7192,7 +7192,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * in, plain text, no mentions. Information only: nothing waits on it.
    */
   private async settingsWebConfirmedNotice(view: SettingsPendingView, affected: readonly string[], who: string, platform: "telegram" | "discord"): Promise<void> {
-    const outcome = view.outcome ? view.outcome.message : view.state;
+    const outcome = settingsOutcomeText(view);
     const text = [t("settings_confirm.web_confirmed", who), t("settings_confirm.source", settingsSourceLabel(view.source)),
       t("settings_confirm.requester", view.requested_by), ...view.summary, t("settings_confirm.outcome", outcome)].join("\n");
     for (const { adapterId, adapter, chatId, topic } of this.settingsNoticeGenerals(affected, platform)) {

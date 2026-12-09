@@ -174,12 +174,17 @@ describe("M-4292: the security Notice for a change made over the link", () => {
   it("its words: the kind, the field (never a value), the address shown as a value, EN and zh-TW", () => {
     setLocale("en");
     expect(hubLinkNoticeText({ kind: "secret", lines: [{ key: "hub_link_notice.directory_secret" }] }, "Alex"))
-      .toBe("🔔 A Settings change that changes a secret was confirmed from another device by Alex.\nHub directory: its service account password was changed.\nOutcome: applied\nIf this was not you, sign that browser out of the dashboard.");
+      .toBe("🔔 A Settings change that changes a secret was confirmed from another device by Alex.\nHub directory: its service account password was changed.\nOutcome: Change applied.\nIf this was not you, sign that browser out of the dashboard.");
     expect(hubLinkNoticeText({ kind: "link", lines: [{ key: "hub_link_notice.web_address", args: ["https://hub.example.org/@x"] }] }, "Alex"))
       .toContain("Hub address: changed to https://hub.example.org/\\[at\\]x.");   // shown as the card shows a value
     setLocale("zh-TW");
     expect(hubLinkNoticeText({ kind: "secret", lines: [{ key: "hub_link_notice.setup_secret" }, { key: "hub_link_notice.setup_browser_key" }] }, "Alex"))
       .toContain("Hub 設定：已設定目錄的服務帳號密碼。\nHub 設定：已匯入瀏覽器憑證與私鑰。");
+    // M-4294: the outcome in the reader's language, never the raw state ("結果：applied").
+    const zh = hubLinkNoticeText({ kind: "secret", lines: [{ key: "hub_link_notice.setup_secret" }] }, "Alex");
+    expect(zh).toContain("：變更已套用。");
+    expect(zh).not.toMatch(/applied/);
+    setLocale("en");
   });
 });
 

@@ -86,7 +86,7 @@ import {
 } from "./service-restart-selection.js";
 import { getTmuxSession, loadRawFleetConfig } from "./config.js";
 import { detectLocale, setLocale, getLocale, t } from "./locale.js";
-import { settingsSourceLabel } from "./settings-confirmation.js";
+import { settingsOutcomeText, settingsSourceLabel } from "./settings-confirmation.js";
 import { DeliveryOutbox, deliveryStatusSelector, type DeliveryStatusSelector } from "./delivery-outbox.js";
 import { DeliveryStatusArgs } from "./outbound-schemas.js";
 import type { CpuProfile } from "./cpu-profile.js";
@@ -477,7 +477,7 @@ settingsCommand.command("confirm <id>").option("--yes", "Explicit noninteractive
         try { confirmed = (await input.question(t("settings_confirm.cli_question"))).trim().toLowerCase() === "y"; } finally { input.close(); }
       }
       const result = await requestSettingsConfirmation(DATA_DIR, { action: confirmed ? "confirm" : "reject", ticket: inspected.ticket });
-      console.log(result.pending_change.outcome?.message ?? result.pending_change.state);
+      console.log(settingsOutcomeText(result.pending_change));
       // S-35: the reason a confirmed change failed, on its own line.
       if (result.pending_change.outcome?.detail) console.log(`  ${result.pending_change.outcome.detail}`);
       if (result.pending_change.state !== "applied" && confirmed) process.exitCode = 1;
@@ -488,7 +488,7 @@ settingsCommand.command("reject <id>").description("Reject a pending Settings ch
     const inspected = await requestSettingsConfirmation(DATA_DIR, { action: "inspect", id }) as SettingsInspection;
     console.log([t("settings_confirm.source", settingsSourceLabel(inspected.pending_change.source)), t("settings_confirm.requester", inspected.pending_change.requested_by), ...inspected.pending_change.summary].join("\n"));
     const result = await requestSettingsConfirmation(DATA_DIR, { action: "reject", ticket: inspected.ticket });
-    console.log(result.pending_change.outcome?.message ?? result.pending_change.state);
+    console.log(settingsOutcomeText(result.pending_change));
   } catch (err) { console.error((err as Error).message); process.exitCode = 1; }
 });
 
