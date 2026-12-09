@@ -83,7 +83,8 @@ describe("M-3770 §5.5: the restore", () => {
     expect(readFileSync(join(r, "new-dir", "x", "y"), "utf8")).toBe("new");
     expect(readFileSync(join(r, "new-file.json"), "utf8")).toBe("new");
     expect(existsSync(join(r, "instances", "a", "output.log"))).toBe(false);
-    expect(readFileSync(join(attempt, RESTORE_LOG), "utf8").trim().split("\n").at(-1)).toBe(JSON.stringify({ step: "verified" }));
+    // S-334: after `verified`, the web sign-in step (no withdrawn sign-in comes back) is the last line.
+    expect(readFileSync(join(attempt, RESTORE_LOG), "utf8").trim().split("\n").slice(-2)).toEqual([JSON.stringify({ step: "verified" }), JSON.stringify({ step: "web-signin" })]);
     // A retry after `verified` changes nothing.
     const before = state(home);
     expect(restoreHome(home, attempt, gone)).toEqual({ ok: true });
