@@ -390,6 +390,14 @@ describe("#2599 shared browser controls", () => {
     expect(adds.flat()).not.toContain("codex");
     expect(snapshot.selected).toEqual(["kiro-cli"]);
   });
+  it("M-4274: a refused selection shows the cards' own error line in the dialog, not an empty dialog", async () => {
+    const snapshot = { selected: ["codex"], pending: ["codex"], skipped: [], states: { codex: "invalid" }, login: null, ready: false };
+    answer = r => r.url !== "/ui/browser-backend-signins" ? {} : r.body ? { __status: 409, error: "invalid_signin_checklist" } : snapshot;
+    await p.mount(h(S.BrowserSignInDialog, { backend: "kiro-cli" })); await settle(8);
+    expect(reqs.some(r => r.body?.operation === "add")).toBe(true);
+    const alert = p.root.querySelector("[role=alert]");
+    expect(alert?.textContent).toBe("Could not connect the account. Check status, retry, or connect later.");
+  });
   it("a backend-only Needs you item opens sign-in without inventing an agent/chat link", async () => {
     app.appStore.set({ instances: [], needs: [{ id: "backend:codex", type: "backend", instance: "", reason: "backend_signin", detail: "codex", since: Date.now(), signIn: { backend: "codex" } }] });
     await p.mount(h(N.NeedsPanel, { route: { panel: "needs" }, navKey: "needs:|1|en" })); await settle(6);

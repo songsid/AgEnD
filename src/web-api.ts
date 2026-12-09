@@ -1988,8 +1988,13 @@ function handleBrowserBackendSignIns(req: IncomingMessage, res: ServerResponse, 
       if (!parsed.success) { json(res, 400, { error: "invalid_signin_action" }); return; }
       const action = parsed.data;
       // M-4274: only a page loaded before `add` existed sends `select`: its whole list, again on every poll while its dialog is open, so it cannot tell
-      // a deliberate choice from a CLI dismissed since. It changes nothing (the current view); that page signs a new CLI in after a reload.
-      if (action.operation === "select") result = await service.refresh(owner);
+      // a deliberate choice from a CLI dismissed since. It changes nothing: one naming a CLI not selected is refused (that page shows its own error
+      // line; it signs a new CLI in after a reload). It keeps re-posting each second while that dialog is open, so the refusal reads memory only:
+      // no file, no scan.
+      if (action.operation === "select") {
+        if (action.backends.some(backend => !service.snapshot(owner).selected.includes(backend))) throw new Error("invalid_signin_checklist");
+        result = await service.refresh(owner);
+      }
       else if (action.operation === "start") result = await service.begin(owner, action.backend, action.relogin === true);
       else if (action.operation === "input") result = await service.input(owner, action.id, action.revision, action.action);
       else if (action.operation === "skip") result = await service.skip(owner, action.backend);

@@ -138,9 +138,17 @@ it("M-4274: an old page's whole-list select changes nothing (not after a restart
   // A new service on the same folder: what a restart serves to a page that is still open.
   const fresh = new BrowserBackendSignIns({ dataDir: h.dir, lock: h.lock, current: () => true, installed: h.installed, checkAuth: async () => "invalid", transport: () => h.transport });
   h.getter.mockReturnValue(fresh);
-  for (const backends of [["codex", "antigravity", "kiro-cli"], []]) {
-    const stale = await h.call(h.admin.headers, { operation: "select", backends });
-    expect(stale.status).toBe(200); expect(stale.body.selected).toEqual(["codex"]);
+  // Naming a CLI that is not selected: refused, so the old page shows its own error line instead of an empty dialog. It re-posts each
+  // second while that dialog is open: the refusal reads no file and runs no scan.
+  await h.call(h.admin.headers); const scans = h.installed.mock.calls.length;
+  for (let i = 0; i < 3; i++) {
+    const stale = await h.call(h.admin.headers, { operation: "select", backends: ["codex", "antigravity", "kiro-cli"] });
+    expect(stale.status).toBe(409); expect(stale.body).toEqual({ error: "invalid_signin_checklist" });
+  }
+  expect(h.installed.mock.calls.length).toBe(scans);
+  for (const backends of [["codex"], []]) {
+    const same = await h.call(h.admin.headers, { operation: "select", backends });
+    expect(same.status).toBe(200); expect(same.body.selected).toEqual(["codex"]);
   }
   expect(readPendingBackendSignIns(h.dir).selected).toEqual(["codex"]);
   expect((await h.call(h.admin.headers, { operation: "add", backends: ["antigravity"] })).body.selected).toEqual(["codex", "antigravity"]);
