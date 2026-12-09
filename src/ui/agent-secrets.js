@@ -40,7 +40,7 @@ register("agentSecrets", {
     e_invalid_name: "Use up to 64 letters, numbers, dots, dashes or underscores, starting with a letter or number.",
     e_invalid_value: "The value must be 1 to 4,000 characters.",
     e_not_supported: "Secrets aren't available for this agent.",
-    e_folder: "The agent's .agend-secrets folder can't be used. AgEnD must have made it, and only you may read it.",
+    e_folder: "The agent's .agend-secrets folder can't be used: it must be created by AgEnD and readable only by you.",
     e_failed: "Couldn't save the secret. Try again.",
   },
   "zh-TW": {
