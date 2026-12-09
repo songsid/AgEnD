@@ -152,14 +152,19 @@ describe("Codex installer picker (M-4286)", () => {
     ["two cursors", (p: string) => p.replace("  2. Skip", "› 2. Skip")],
     ["no cursor", (p: string) => p.replace("› 1. Update now", "  1. Update now")],
     ["quoted above the composer", (p: string) => `${p}\n› Ask Codex to do anything\n`],
+    ["an unindented row inside the options", (p: string) => p.replace("  2. Skip", "agent text\n  2. Skip")],
+    ["option 1 wrapped past four rows", (p: string) => p.replace("› 1. Update now (runs `npm install -g @openai/codex`)", "› 1. Update now (runs\n  `npm\n  install\n  -g\n  @openai/\n  codex`)")],
   ])("does not press Escape on a near miss: %s", (_name, mutate) => {
     const pane = mutate(real);
     expect(pane).not.toBe(real);
     expect(updateDialog().isActive!(pane)).toBe(false);
   });
 
-  it("a wrapped installer row (narrow pane) still reads as option 1", () => {
-    const wrapped = real.replace("› 1. Update now (runs `npm install -g @openai/codex`)", "› 1. Update now (runs `npm install -g\n  @openai/codex`)");
+  it.each([1, 4])("a wrapped installer row (narrow pane, %i continuation rows) still reads as option 1", rows => {
+    const tail = ["`npm", "install", "-g", "@openai/codex`)"];
+    const head = "› 1. Update now (runs" + (rows === 1 ? " " + tail.slice(0, 3).join(" ") : "");
+    const body = rows === 1 ? [tail[3]] : tail;
+    const wrapped = real.replace("› 1. Update now (runs `npm install -g @openai/codex`)", [head, ...body.map(t => `  ${t}`)].join("\n"));
     expect(wrapped).not.toBe(real);
     expect(updateDialog().isActive!(wrapped)).toBe(true);
   });
