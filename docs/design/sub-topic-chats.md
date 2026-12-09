@@ -22,10 +22,10 @@ This design is the other half the user asked for: a helper a person can step int
 | # | Decision | Proposed |
 |---|---|---|
 | D1 | What a child is | A normal AgEnD instance with `parent` set. Not a second conversation inside the parent's pane: one pane runs one CLI conversation, and the child must run while the parent works. |
-| D2 | Who starts one | The person (web, Discord, Telegram), or the agent proposes and the person confirms with one click. An agent never starts one alone. |
+| D2 | Who starts one | The person (web, Discord), or the agent proposes and the person confirms with one click. An agent never starts one alone. |
 | D3 | Authority | Parent's backend, model, AI account, tool set and `project_roots`, never above. Depth 1: a child can't start sub-topics or create agents. Never shared on the Hub. |
 | D4 | Context | The parent's summary plus the brief, written into the child's first message. No session fork in the first build (§6). |
-| D5 | Surfaces | Web: nested under the parent. Discord: a thread under the parent's channel. Telegram: its own forum topic (Telegram topics can't nest). |
+| D5 | Surfaces | Web: nested under the parent. Discord: a thread under the parent's channel. Telegram: none, so sub-topics don't flood Telegram with topics (user decision 12/10). |
 | D6 | End | The person closes it, which runs one conclusion turn that goes back to the parent. Or it archives after idle, with no conclusion turn. The record stays and can be reopened. |
 | D7 | Folder | Same folder for a discussion; its own worktree when it will change files. Chosen at start (§8). |
 | D8 | Caps | 3 open per agent, 10 open per Fleet, 20 archived per agent. Running children count under `warm_cap`. |
@@ -63,7 +63,7 @@ hand under the agent's channel (Discord's "Create Thread") also becomes a sub-to
 first message by starting a child bound to that thread, as if `/subtopic` had been used with the thread's name. Today
 such a thread's messages are dropped without a word.
 
-**From Telegram.** `/subtopic <title>` in the agent's topic.
+**Telegram.** No `/subtopic`: the feature is absent on Telegram (§7).
 
 **Proposed by the agent.** A new tool, `propose_sub_topic { title, brief, summary, edits }`, posts a card in the
 parent's chat with Start and Not now. Only a person's click starts the child; the click is the go-ahead, verified as
@@ -150,9 +150,12 @@ near its compaction limit, and could inherit state from a turn that was answerin
 
 ### Telegram
 
-- Topics can't nest, so the child gets its own forum topic named "<parent> › <title>" (128 characters max).
-- Archive closes it with `closeForumTopic`, and reopen uses `reopenForumTopic`; both exist.
-- The `TopicArchiver`'s 24-hour close applies to the child as to any agent.
+No sub-topics on Telegram (user decision 12/10): the user doesn't want Telegram flooded with topics.
+
+- No `/subtopic` command. An agent's proposal card shows in its web chat only, not in its Telegram topic.
+- A child opens no Telegram topic. Its messages are not mirrored to the parent's Telegram topic.
+- A person who uses the agent on Telegram and also opens the web sees and uses the agent's sub-topics there, as on
+  a web-only Fleet.
 
 ### Web-only Fleets
 
@@ -243,7 +246,7 @@ Agent wall-clock for one dev agent, including reviews:
 |---|---|---|
 | 0 | `created_by`, creator may delete, clean-only worktree removal | ~0.5 day |
 | 1 | Child instances on the web: `parent`, start from the web and by proposal, handoff, Close with conclusion, idle archive, reopen, caps, depth, restart reconcile, sidebar nesting, usage attribution by session id | ~2 days |
-| 2 | Discord threads (create, route, archive, reopen, the permission and its notice) and Telegram topics; `/subtopic` | ~1 day |
+| 2 | Discord threads (create, route, archive, reopen, the permission and its notice); `/subtopic` | ~1 day |
 | 3 | Editing children: worktree, the uncommitted-changes card | ~0.5 day |
 | 4 | Org chart, Office, usage and cost-guard roll-up, history moved into the parent's archive | ~1 day |
 
@@ -254,7 +257,7 @@ About five agent-days over five PRs. Phase 1 alone is useful: web sub-chats with
 1. **Folder:** a discussion child in the parent's folder by default, with "It will change files" for a worktree. Or
    a worktree for every child in a git repo, which is safer but slower to start and without installed
    dependencies?
-2. **Telegram:** its own topic per child (proposed), or web and Discord only?
+2. **Telegram:** decided 12/10: web and Discord only; on Telegram the feature is absent (§7).
 3. **Defaults:** 3 open per agent, 10 per Fleet, archive after 24 hours idle, delete 30 days after archiving.
 4. **Discord threads made by hand** in an agent's channel become sub-topics automatically (proposed), or only
    through `/subtopic`?
