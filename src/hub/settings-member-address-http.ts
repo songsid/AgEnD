@@ -6,7 +6,8 @@ import { readBoundedWebBody } from "../web-body.js";
 import { parseStrictJson } from "./validation.js";
 import { HubMemberAddressError } from "./settings-member-address-policy.js";
 import type { HubMemberAddressControl } from "./settings-member-address-control.js";
-export interface HubMemberAddressHttpDeps {
+import type { HubLinkNoticeDeps } from "./link-host-notice.js";
+export interface HubMemberAddressHttpDeps extends HubLinkNoticeDeps {
     hubSetupSession?(req: IncomingMessage): HubInitHostOwner | null;
     hubMemberAddress?(): Promise<HubMemberAddressControl>;
 }
@@ -75,6 +76,12 @@ export function handleHubMemberAddressHttp(req: IncomingMessage, res: ServerResp
             : noticeAck ? await control.acknowledge(noticeAck[1]!, ctx) : action === "/prepare" ? await control.prepare(input, ctx) : await control.commit(input, ctx);
         if (!current())
             throw new HubMemberAddressError("denied");
+        // M-4292: over the fixed link, the committed Fleet connection address posts the security Notice.
+        if (action === "/prepare")
+            deps.hubLinkNotices?.prepared(source, (result as { ref?: unknown }).ref, { kind: "link",
+                lines: [{ key: "hub_link_notice.member_address", args: [String((input as { origin?: unknown } | undefined)?.origin ?? "")] }] });
+        else if (action === "/commit")
+            deps.hubLinkNotices?.committed(source, (input as { ref?: unknown }).ref);
         send(res, 200, result);
     })().catch(error => {
         const code = error instanceof HubMemberAddressError ? error.code : error instanceof z.ZodError ? "invalid" : "unavailable";

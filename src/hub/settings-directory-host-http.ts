@@ -2,11 +2,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { HubInitHostOwner } from "./init/types.js";
 import type { HubDirectorySettingsControl } from "./settings-directory-control.js";
+import type { HubLinkNoticeDeps } from "./link-host-notice.js";
 import { directorySettingsRefusal } from "./settings-directory-http.js";
 import { HubProtocolError, parseStrictJson } from "./validation.js";
 import { readBoundedWebBody } from "../web-body.js";
 
-export interface HubDirectoryHostSettingsHttpDeps {
+export interface HubDirectoryHostSettingsHttpDeps extends HubLinkNoticeDeps {
   hubSetupSession?(req: IncomingMessage): HubInitHostOwner | null;
   hubDirectorySettings?(): Promise<HubDirectorySettingsControl>;
 }
@@ -29,6 +30,7 @@ export function handleHubDirectoryHostSettingsHttp(req: IncomingMessage, res: Se
     send(res, url.search ? 400 : 405, { ok: false, code: "invalid" }); return true;
   }
   const create = deps.hubDirectorySettings.bind(deps), ownerCurrent = owner.current.bind(owner);
+  const source: HubInitHostOwner = owner;
   const abort = new AbortController();
   const closed = () => { if (!res.writableEnded) abort.abort(); };
   res.once("close", closed);
@@ -51,7 +53,14 @@ export function handleHubDirectoryHostSettingsHttp(req: IncomingMessage, res: Se
       : action === "/ca/inspect" ? await control.inspectCa(input, context) : action === "/ca/fetch" ? await control.fetchCa(input, context)
       : await control.apply(input, context); // The fleet listener survives the Hub remount; no Hub cookie or response transfer.
     if (!current()) throw new HubProtocolError("revoked");
-    send(res, action === "/save" && "state" in result && result.state === "restored" ? 503 : 200, result);
+    const restored = action === "/save" && "state" in result && result.state === "restored";
+    // M-4292: over the fixed link, a service account password typed in /prepare posts the security Notice once saved.
+    const ref = (input as { ref?: unknown } | undefined)?.ref;
+    if (action === "/prepare" && (input as { bindPassword?: unknown }).bindPassword !== undefined)
+      deps.hubLinkNotices?.prepared(source, (result as { ref?: unknown }).ref, { kind: "secret", lines: [{ key: "hub_link_notice.directory_secret" }] });
+    else if (action === "/save" && !restored) deps.hubLinkNotices?.committed(source, ref);
+    else if (action === "/cancel" || restored) deps.hubLinkNotices?.forget(source, ref);
+    send(res, restored ? 503 : 200, result);
   })().catch(error => {
     const refusal = directorySettingsRefusal(error);
     send(res, refusal.status, { ok: false, code: refusal.code });

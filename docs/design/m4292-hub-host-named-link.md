@@ -1,6 +1,6 @@
 # M-4292: Settings → Hub host surfaces over the fixed public link, for a verified admin
 
-Status: design for review. The build follows in this PR.
+Status: approved by the leader (2026-12-09) and built in this PR.
 
 ## What the user asked for
 Settings → Hub should be fully adjustable over the fixed domain (user, 12/9). Today these are the host owner's surfaces and
@@ -27,7 +27,8 @@ the host marker. This change makes them show.
   - the fixed link (`gatewayRequestContext(req).named === true`);
   - `settingsRole(req).ok`, the same verified-admin evaluation as `connectorsOverLink` (admin tier, current token
     epoch, web authority on, the link option on, an admin account or the web-only owner);
-  - the request's `Origin` equal to the fixed link's origin for anything but GET, as the host path asks of its own origin.
+  - the session's own authorization (`authorizeSession`): on the gateway the `Origin` must be the fixed link's own, and a
+    write must carry its CSRF proof, as for every other route.
 
   It returns the same `HubInitHostOwner` shape: `ownerKey` is the session record and `current()` re-asks all three. Every
   handler already re-asks `current()` before the body, after it, after the control's work and before answering, so a
@@ -53,16 +54,17 @@ the host marker. This change makes them show.
 - `/save`'s sign-in password only proves the admin can still sign in to the directory. It is checked and dropped, never
   stored, so it posts no Notice.
 
-## Two things the leader should decide
-1. **Address changes over the link.** A Hub address or Fleet connection address commit decides who can reach the Hub.
-   Should it post the Notice too, with the existing kind `link` ("opens a public link")? I recommend yes: it is the same
-   never-silent idea, one line per commit, and adds no new kind.
-2. **The directory CA fetch.** `/ca/fetch` makes the AgEnD computer connect to the directory server the admin names.
-   Over the link that is the same reach the admin already has through the agents (#4946 reasoning, Fable on #5020), so
-   I propose serving it with no extra step. The alternative is to keep `/ca/fetch` local-only and accept a pasted CA
-   over the link.
+## The leader's decisions
+1. **Address changes over the link post the Notice too,** with the existing kind `link` ("opens a public link"). The line
+   names the new address: "Hub address: changed to …" or "Fleet connection address: changed to …".
+2. **The directory CA fetch is served over the link as is:** it has the same reach the admin already has through the agents.
 
-## Tests (planned)
+## Built
+- `HubLinkNoticeBook` (`src/hub/link-host-notice.ts`) remembers a prepare made over the link by session and reference. It
+  posts once, after that session's successful commit, and forgets a cancel or a restored save.
+- An owner made by the link gate carries `overLink: { who }`. The page markers over a gateway need it too.
+
+## Tests
 - Gateway: every route on the fixed link with its method only; the temporary host gets 404 before dispatch; the
   firewall pin is unchanged.
 - `hubSetupSession`: the link admin is admitted; the temporary link, a role that says no, a read session, a guest and a
@@ -76,11 +78,13 @@ the host marker. This change makes them show.
 - Mutations of each guard, as in #5020.
 
 ## Strings (to the leader)
-- Notice summary lines (EN / zh-TW), proposed:
-  - "Hub directory: its bind password was changed." / 「Hub 目錄：繫結密碼已變更。」
-  - "Hub setup: the directory bind password was set." / 「Hub 設定：已設定目錄繫結密碼。」
-  - "Hub setup: a browser certificate and its private key were imported." / 「Hub 設定：已匯入瀏覽器憑證與其私密金鑰。」
-  - "Hub address: a certificate and its private key were imported." / 「Hub 位址：已匯入憑證與其私密金鑰。」
+- Notice summary lines (EN / zh-TW):
+  - "Hub directory: its service account password was changed." / 「Hub 目錄：服務帳號密碼已變更。」
+  - "Hub setup: the directory's service account password was set." / 「Hub 設定：已設定目錄的服務帳號密碼。」
+  - "Hub setup: a browser certificate and its private key were imported." / 「Hub 設定：已匯入瀏覽器憑證與私鑰。」
+  - "Hub address: a certificate and its private key were imported." / 「Hub 位址：已匯入憑證與私鑰。」
+  - "Hub address: changed to {0}." / 「Hub 位址：已改為 {0}。」
+  - "Fleet connection address: changed to {0}." / 「Fleet 連接位址：已改為 {0}。」
 - The tab needs no new line: the cards are the existing ones.
 
 ## Not changed

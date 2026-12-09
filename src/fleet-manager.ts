@@ -120,6 +120,7 @@ import { settingsFingerprint, SettingsExecution, SettingsExecutionError, setting
 import { performance } from "node:perf_hooks";
 import { withSpawnHoldReply } from "./spawn-hold-reply.js";
 import { gatewayRequestContext } from "./web-request-context.js";
+import { HubLinkNoticeBook, hubLinkNoticeText } from "./hub/link-host-notice.js";
 import { createPublicWebGateway, PUBLIC_GATEWAY_RECEIVE_MS } from "./public-web-gateway.js";
 import { handleWebIconRequest, useAppIconStore } from "./web-icons.js";
 import { AppIconStore } from "./web-app-icon.js";
@@ -3552,7 +3553,43 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   hubSetupSession(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null {
     const token=this.webToken,sessions=this.webSessions,epoch=this.webAuthorityState().epoch;
     return hubInitializationSession(req,{token,sessions,config:this.fleetConfig,epoch,current:()=>!this.shuttingDown
-      &&token===this.webToken&&sessions===this.webSessions&&epoch===this.webAuthorityState().epoch});
+      &&token===this.webToken&&sessions===this.webSessions&&epoch===this.webAuthorityState().epoch})??this.hubLinkHostSession(req);
+  }
+  /**
+   * M-4292: a Hub host change made over the fixed link that typed a secret or moved an address posts the never-silent
+   * security Notice once it is committed (link-host-notice.ts), a web-only fleet's too. Lines name the field, never a value.
+   */
+  readonly hubLinkNotices=new HubLinkNoticeBook((entry,who)=>this.postFleetSecurityNotice(hubLinkNoticeText(entry,who)));
+  /**
+   * M-4292 (user 12/9, decision 7933bf90): the Hub host surfaces for the fixed link's verified admin — the same rule as
+   * connectors (M-4291): the named link only (never the temporary one), `settingsRole` ok (admin tier, current token epoch,
+   * web authority and the link option on, an admin account or the web-only owner), no header token; the session's own
+   * authorization (authorizeSession) holds the link's Origin and a write's CSRF proof. `current()` asks it again each time.
+   */
+  hubLinkHostSession(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null {
+    try {
+      const link=gatewayRequestContext(req);
+      // The named link itself is asked by current(), below, as at every later step.
+      if(!link||req.headers["x-agend-token"]!==undefined||req.headers.authorization!==undefined)return null;
+      // The link's Origin and a write's CSRF proof: authorizeSession's (isSameOriginRequest, passesCookieWriteChecks).
+      const auth=authorizeSession(req,this.webToken,this.webSessions,{touch:false});
+      if(auth.kind!=="ok")return null;
+      const record=auth.session,first=this.settingsRole(req);
+      if(!first.role.ok)return null;   // current() asks the role and the session's handle again
+      const actor=first.role.actor,token=this.webToken,sessions=this.webSessions,epoch=this.webAuthorityState().epoch;
+      const current=():boolean=>{
+        try{
+          if(this.shuttingDown||token!==this.webToken||sessions!==this.webSessions||epoch!==this.webAuthorityState().epoch)return false;
+          if(gatewayRequestContext(req)?.named!==true||!link.isCurrent())return false;
+          const now=this.settingsRole(req);
+          return now.role.ok&&now.handle===record.handle&&now.role.actor.user_id===actor.user_id&&now.role.actor.adapter_id===actor.adapter_id;
+        }catch{return false;}
+      };
+      if(!current())return null;
+      const who=first.role.account?this.webPerson({adapterId:actor.adapter_id,userId:actor.user_id}).name:t("settings_confirm.host_operator_label");
+      return Object.freeze({kind:"host-session" as const,ownerKey:record,sessionId:record.idHash,authorityEpoch:epoch,requestId:randomUUID(),current,
+        overLink:Object.freeze({who})});
+    } catch { return null; }
   }
   private hubWebAddressControl:import("./hub/settings-web-address-control.js").HubWebAddressControl|null=null;
   async hubWebAddress():Promise<import("./hub/settings-web-address-control.js").HubWebAddressControl>{

@@ -5,9 +5,10 @@ import type { HubInitHostOwner } from "./types.js";
 import type { HubWebInitializer } from "./web.js";
 import { HubWebInitError } from "./web-error.js";
 import { parseStrictJson } from "../validation.js";
+import type { HubLinkNoticeDeps } from "../link-host-notice.js";
 const prefix = "/api/settings/hub/setup";
 const ref = z.string().regex(/^[A-Za-z0-9_-]{32}$/), withRef = z.strictObject({ ref });
-export interface HubWebInitHttpDeps {
+export interface HubWebInitHttpDeps extends HubLinkNoticeDeps {
   hubSetupSession?(req: IncomingMessage): HubInitHostOwner | null;
   hubSetup?(): Promise<HubWebInitializer>;
 }
@@ -67,6 +68,7 @@ export function handleHubWebInitHttp(req: IncomingMessage, res: ServerResponse, 
   res.once("close", () => { if (!res.writableEnded)
     disconnected = true; });
   const owner: HubInitHostOwner = { ...source, current: () => !disconnected && source.current() };
+  const held: HubInitHostOwner = source;
   void (async () => {
     if (!owner.current())
       throw new HubWebInitError("denied");
@@ -98,6 +100,19 @@ export function handleHubWebInitHttp(req: IncomingMessage, res: ServerResponse, 
         .refine(b => (b.bindDn === undefined) === (b.bindPassword === undefined)).parse(input);
       result = await control.fetchCa(b.ref, b.fingerprint, owner, b.bindDn && b.bindPassword ? { bindDn: b.bindDn, password: b.bindPassword } : undefined);
     }
+    if (!owner.current())
+      throw new HubWebInitError("denied");
+    // M-4292: over the fixed link, the service account password (and a browser certificate's private key) typed into the
+    // setup post the security Notice once the Hub is created.
+    const asked = input as { bindPassword?: unknown; browserTls?: unknown } | undefined;
+    if (action === "/prepare")
+      deps.hubLinkNotices?.prepared(held, (result as { ref?: unknown }).ref, { kind: "secret", lines: [
+        ...(asked?.bindPassword !== undefined ? [{ key: "hub_link_notice.setup_secret" }] : []),
+        ...(asked?.browserTls !== undefined ? [{ key: "hub_link_notice.setup_browser_key" }] : [])] });
+    else if (action === "/commit")
+      deps.hubLinkNotices?.committed(held, (input as { ref?: unknown }).ref);
+    else if (action === "/cancel")
+      deps.hubLinkNotices?.forget(held, (input as { ref?: unknown }).ref);
     send(res, 200, result);
   })().catch(error => {
     const code = error instanceof HubWebInitError ? error.code : error instanceof z.ZodError ? "invalid" : "unavailable";
