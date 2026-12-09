@@ -5354,6 +5354,14 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .s-hub-section .hub-web-aliases :is(input, .btn) { min-height: var(--tap); }
   .s-hub-section .hub-web-aliases input { font-size: var(--fs-md); }
 }
+/* M-4302: the send-a-secret dialog (the value field with its show/hide beside it) and the agent page's list of secrets. */
+.secret-dialog .field input { display: block; width: 100%; max-width: 100%; min-width: 0; }
+.secret-dialog .secret-value { display: flex; align-items: center; gap: var(--s-2); }
+.secret-dialog .secret-value input { flex: 1 1 auto; }
+.agent-secrets .agent-secrets-list { list-style: none; margin: 0 0 var(--s-3); padding: 0; display: grid; gap: var(--s-2); }
+.agent-secrets .agent-secrets-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-3); min-width: 0; }
+.agent-secrets .agent-secrets-list .mono { overflow-wrap: anywhere; min-width: 0; }
+.agent-secrets .note { overflow-wrap: anywhere; text-wrap-style: pretty; }
 /* M-4300: Settings → Hub → Also accept these addresses. One address per row with its Remove; the field fills the row. */
 .hub-web-aliases .hub-alias-list { list-style: none; margin: 0 0 var(--s-3); padding: 0; display: grid; gap: var(--s-2); }
 .hub-web-aliases .hub-alias-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-width: 0; }

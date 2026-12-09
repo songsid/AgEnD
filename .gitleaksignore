@@ -251,3 +251,8 @@ d95a7b66b22356af46420f14661ae933100118c7:docs/evidence/request-contact-gate-s225
 8c5dd281340134b4ed2e9d7e7526f6a8aca96db9:docs/evidence/hub-head-decode-m3932/source-binding.json:discord-api-token:382
 8c5dd281340134b4ed2e9d7e7526f6a8aca96db9:docs/evidence/hub-head-decode-m3932/source-binding.json:discord-api-token:812
 8c5dd281340134b4ed2e9d7e7526f6a8aca96db9:docs/evidence/hub-head-decode-m3932/source-binding.json:discord-api-token:840
+
+# PR #5037 (M-4302): fake temp-file names (".a.<16 hex>.tmp", the hex "0123456789abcdef" / "fedcba9876543210") in a test that
+# commit 752482b6 added; the per-commit scan keeps seeing them there. Not credentials; the current tree uses repeated-digit names.
+752482b60d6f3c7f16cf9d581698c758d96b1b49:tests/agent-secrets-m4302.test.ts:generic-api-key:99
+752482b60d6f3c7f16cf9d581698c758d96b1b49:tests/agent-secrets-m4302.test.ts:generic-api-key:109

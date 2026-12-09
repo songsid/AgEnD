@@ -93,6 +93,7 @@ import { PAGE_SHARE_LIMITS, htmlFences, htmlTitle } from "./page-share.js";
 import { attachmentDelivery, createPartFile, displayName, fileTooLargeText, INLINE_MIME, isFileId, MEDIA_RANGE_MAX, publicAttachment, removeQuietly, UPLOAD_LIMITS, UPLOAD_MAX_MS, UPLOAD_STALL_MS, UploadSniffer, uploadLimits, wellFormed, type ServedFile, type UploadEntry, type WebFileLedger } from "./web-upload.js";
 import { getAgendHome } from "./paths.js";
 import { workspaceChanges, workspaceFile, workspaceFileDiff, workspaceImage, workspaceList, workspaceRoot, WorkspaceError } from "./agent-workspace.js";
+import { AgentSecretError, SECRETS_DIR, agentSecretDeletedLine, agentSecretSavedLine, deleteAgentSecret, listAgentSecrets, saveAgentSecret } from "./agent-secrets.js";
 import { readReplyPreview, ReplyPreviewError } from "./reply-preview-files.js";
 import { REMOTE_PREVIEW_REFUSAL } from "./reply-preview-spec.js";
 import { resolveFollowSteps, type FollowStep } from "./workspace-follow.js";
@@ -3617,6 +3618,12 @@ export function handleWebRequest(
     return true;
   }
 
+  // M-4302 (docs/design/agent-secrets.md §2–§3): a secret for an agent — its own route, never /ui/send or its retry queue.
+  if ((method === "GET" && path === "/ui/secrets") || (method === "POST" && (path === "/ui/secrets" || path === "/ui/secrets/delete"))) {
+    handleAgentSecrets(req, res, url, ctx, path === "/ui/secrets/delete" ? "delete" : method === "GET" ? "list" : "save");
+    return true;
+  }
+
   // M-3293 (#4119): "Tell" — an Office pat or feed, for the agent's next real message (never a turn, never a wake). The
   // Office is an admin's (decision 7933bf90: over the public link too), as the archive's reads: a guest (no Office) or a
   // read-only session is refused; a registered instance; a person (a session revoked meanwhile: 401).
@@ -5631,6 +5638,97 @@ async function handleResendMessage(req: IncomingMessage, res: ServerResponse, ct
     ctx.logger.error({ instance, err: error }, "Web resend handoff failed");
     json(res, 503, { ...webDeliveryFailure(error), message: row });
   }
+}
+
+/** M-4302 §2: a secret's body — a name and up to 4000 characters, with room for JSON escapes; nothing bigger is read. */
+const SECRET_BODY_MAX = 16 * 1024;
+/** M-4302 §2: a page's repeat of a save (its answer lost) is that save, for ten minutes — never a second "exists". */
+const SECRET_REPEAT_MS = 10 * 60_000;
+const secretSavesByServer = new WeakMap<WebApiContext, Map<string, { at: number; answer: Promise<[number, Record<string, unknown>]> }>>();
+/**
+ * M-4302 (docs/design/agent-secrets.md §2–§3): list, save or delete an agent's secrets. Who: a web-verified admin
+ * session (on this computer, the LAN, or a link the policy lets verify) — never a guest, an unverified session, the CLI's
+ * header token or a non-admin. The value is read once from a body of at most 16 KiB and goes only to the saver: never
+ * into an answer, a log, the chat's history, the channel, the search index or the receipt. The agent gets one line
+ * (its name and path), delivered as the person, the line being all any of those keep.
+ */
+function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, op: "list" | "save" | "delete"): void {
+  const arrival = webAuthorityOf(req, url, ctx);
+  const answer = (status: number, body: Record<string, unknown>) => { if (!res.headersSent && !res.destroyed) json(res, status, body); };
+  void (async () => {
+    let body: Record<string, unknown> = {};
+    if (op !== "list") {
+      // Any failure here is answered with a fixed word: the body (the value) is never logged, echoed or kept.
+      let raw: unknown;
+      try { raw = JSON.parse((await readBoundedWebBody(req, SECRET_BODY_MAX)).toString("utf8")); }
+      catch { answer(400, { error: "invalid_body" }); return; }
+      if (!permitWebContinuation(req, res, ctx)) return;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) { answer(400, { error: "invalid_body" }); return; }
+      body = raw as Record<string, unknown>;
+    }
+    const instance = op === "list" ? url.searchParams.get("instance") ?? "" : body.instance;
+    if (typeof instance !== "string" || !instance) { answer(400, { error: "instance required" }); return; }
+    if (guestRequestOf(req)) { answer(403, { error: "secret_not_allowed" }); return; }
+    const cfg = ctx.fleetConfig?.instances && Object.hasOwn(ctx.fleetConfig.instances, instance) ? ctx.fleetConfig.instances[instance] : undefined;
+    if (!cfg) { answer(404, { error: "not_found" }); return; }
+    // §5: a Windows agent's folder has no owner-only mode, and a remote machine's folder is not here.
+    if (cfg.runtime === "windows" || (cfg as { machine_id?: unknown }).machine_id) { answer(404, { error: "secret_not_supported" }); return; }
+    const { authority } = op === "list" ? webAuthorityOf(req, url, ctx, instance) : confirmAfterBody(arrival, webAuthorityOf(req, url, ctx, instance));
+    if (authority.kind !== "web-verified") { answer(403, { error: "secret_not_verified" }); return; }
+    const person = webPersonOf(req, url, ctx);
+    if (!person) { answer(401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
+    let root: string;
+    try { root = (await workspaceRoot(String(cfg.working_directory ?? "").replace(/^~(?=$|\/)/, process.env.HOME ?? "~"), getAgendHome())).root; }
+    catch { answer(404, { error: "secret_no_folder" }); return; }
+    if (op === "list") { answer(200, { secrets: await listAgentSecrets(root), folder: join(root, SECRETS_DIR) }); return; }
+    const refused = (err: unknown) => {
+      const code = err instanceof AgentSecretError ? err.code : "write";
+      return [code === "exists" ? 409 : code === "not_found" ? 404 : code === "invalid_name" || code === "invalid_value" ? 400 : 500, { error: `secret_${code}` }] as [number, Record<string, unknown>];
+    };
+    const tell = async (line: string): Promise<boolean> => {
+      // The same delivery and the same receipt as a web chat message, holding only the line.
+      const syncAdapter = ctx.getAdapterForInstance ? ctx.getAdapterForInstance(instance) : ctx.adapter;
+      const groupId = ctx.getGroupIdForInstance?.(instance) ?? String(ctx.fleetConfig?.channel?.group_id ?? "");
+      const topicId = cfg.topic_id;
+      const ts = new Date().toISOString(), messageId = newWebMessageId();
+      const payload = { type: "fleet_inbound", content: line, targetSession: instance,
+        meta: { chat_id: groupId ? String(groupId) : "", message_id: messageId, user: person.name, user_id: person.userId, ts,
+          thread_id: topicId != null ? String(topicId) : "", source: "web", adapter_id: syncAdapter?.id } };
+      let delivered: boolean | void = false;
+      try {
+        delivered = ctx.deliverHumanToInstance
+          ? await ctx.deliverHumanToInstance(instance, payload, webHumanOrigin(false, authority, webIdentityOf(req, url, ctx), false, webSessionHandleOf(req, url, ctx)), line, { stillCurrent: () => true })
+          : await ctx.deliverToInstance(instance, payload, { stillCurrent: () => true });
+      } catch { delivered = false; }
+      ctx.eventLog?.logActivity("message", person.name, line.slice(0, 200), instance);
+      ctx.emitSseEvent("message", { instance, sender: person.name, role: "user", text: line, ts, messageId, ...(person.bound ? { from: person.voterKey } : {}) });
+      return delivered !== false;
+    };
+    if (op === "delete") {
+      try { await deleteAgentSecret(root, body.name); } catch (err) { answer(...refused(err)); return; }
+      const told = await tell(agentSecretDeletedLine(person.name, body.name as string));
+      answer(200, { deleted: true, told }); return;
+    }
+    const clientId = typeof body.clientId === "string" && body.clientId.length <= 100 ? body.clientId : "";
+    let secretSaves = secretSavesByServer.get(ctx);
+    if (!secretSaves) secretSavesByServer.set(ctx, secretSaves = new Map());
+    const now = Date.now();
+    for (const [k, v] of secretSaves) if (now - v.at > SECRET_REPEAT_MS) secretSaves.delete(k);
+    const key = clientId ? `${person.key}\0${instance}\0${clientId}` : "";
+    const seen = key ? secretSaves.get(key) : undefined;
+    if (seen) { const [status, out] = await seen.answer; answer(status, out); return; }
+    const value = body.value; body.value = undefined;
+    const save = (async (): Promise<[number, Record<string, unknown>]> => {
+      let saved: { name: string; path: string };
+      try { saved = await saveAgentSecret(root, body.name, value, { replace: body.replace === true }); } catch (err) { return refused(err); }
+      const told = await tell(agentSecretSavedLine(person.name, saved.name, saved.path));
+      return [200, { saved: true, name: saved.name, path: saved.path, told }];
+    })();
+    if (key) secretSaves.set(key, { at: now, answer: save });
+    const [status, out] = await save;
+    if (key && status !== 200) secretSaves.delete(key);
+    answer(status, out);
+  })().catch(() => answer(500, { error: "secret_write" }));
 }
 
 function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebApiContext): void {

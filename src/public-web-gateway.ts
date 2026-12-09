@@ -54,6 +54,10 @@ export function isPublicWebRoute(method: string, path: string): boolean {
   // card (POST, a session write: CSRF and §3 in the handler). The server answers why not while the link's option is off.
   if ((method === "GET" || method === "POST") && path === "/ui/authorization") return true;
   if (method === "DELETE" && /^\/auth\/sessions(?:\/[0-9a-f]{16})?$/.test(path)) return true;
+  // M-4302 (docs/design/agent-secrets.md §2): an agent's secrets — list, save, delete. The handler asks for web-verified
+  // authority on every request (a guest, an unverified session or a non-admin is answered 403); over the link as here,
+  // so a verified admin there is never pushed to paste a token into the chat instead.
+  if ((method === "GET" && path === "/ui/secrets") || (method === "POST" && (path === "/ui/secrets" || path === "/ui/secrets/delete"))) return true;
   if (reads && /^\/api\/(pane|profile|avatar)\/[^/]+$/.test(path)) return true;
   // #1665: the sidebar's order is a host preference now; the old fleet-wide /api/sort-order write, which the page no
   // longer makes, is not offered on the public link either. #4084: a guest saves its own preferences here too (#2855:
