@@ -1,5 +1,6 @@
-param([Parameter(Mandatory=$true)][string]$Directory, [switch]$RuntimeProfile, [switch]$Installer)
+param([Parameter(Mandatory=$true)][string]$Directory, [switch]$RuntimeProfile, [switch]$Installer, [switch]$LocalPanePreflight)
 $ErrorActionPreference = 'Stop'
+if ($LocalPanePreflight -and -not $RuntimeProfile) { throw 'Local pane preflight requires Runtime profile validation' }
 # Existing Runtime profiles are verification-only: a parent DACL rewrite can alter unrelated descendants.
 # The creation overload supplies the private DACL to newly created directories, not after their creation.
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -24,6 +25,10 @@ if ($RuntimeProfile) {
   if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Runtime profile contains a reparse point' }
  }
  function Refuse-Principal([string]$sid,[string]$message,[int]$distance = -1,[int]$mask = 0) {
+  if ($LocalPanePreflight -and $distance -ge 0 -and $mask -gt 0) {
+   [Console]::Out.WriteLine(('AGEND_LOCAL_PANE_PROFILE_PRIVACY {0} {1} {2}' -f $distance,$mask,$sid))
+   throw $message
+  }
   $name = $sid
   try {
    $resolved = [Security.Principal.SecurityIdentifier]::new($sid).Translate([Security.Principal.NTAccount]).Value
@@ -275,6 +280,9 @@ namespace AgEnD {
   if ($device) { $verifiedDevice = $device }
   $distance++
  }
+ # This check runs before the detached host starts. The host still validates
+ # the complete profile before taking its lock.
+ if ($LocalPanePreflight) { return }
  while ($missing.Count -gt 0) {
   $created = [IO.DirectoryInfo]::new($missing.Pop())
   $privateAcl = New-PrivateAcl

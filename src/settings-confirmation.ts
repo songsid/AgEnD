@@ -323,6 +323,11 @@ export class SettingsConfirmationStore {
         this.finish(entry, "failed", "request_context_blocked", t("settings_confirm.result.request_context_blocked"), actor.label);
         return this.snapshot(entry);
       }
+      if (entry.view.state === "applying" && !this.closed && this.now() < entry.deadline
+        && !receipt && (detail === "local_pane_profile_privacy" || detail === "apply_rejected: local_pane_profile_privacy")) {
+        this.finish(entry, "failed", "local_pane_profile_privacy", t("settings_confirm.result.local_pane_profile_privacy"), actor.label);
+        return this.snapshot(entry);
+      }
       if (entry.view.state === "applying" && receipt) {
         this.finish(entry, this.closed ? "stale" : this.now() >= entry.deadline ? "expired" : "failed", "partially_applied", t("settings_confirm.result.partially_applied"), actor.label, receipt.result, detail);
         return this.snapshot(entry);
@@ -337,7 +342,7 @@ export class SettingsConfirmationStore {
     entry.view.outcome = { state, reason_code: reason, message, decided_at: this.wall(), ...(actor ? { decided_by_label: this.display(actor) } : {}),
       ...(detail ? { detail } : {}), ...(result !== undefined ? { result } : {}) };
     entry.proposal?.discard?.(); entry.proposal = undefined;
-    this.audit(state === "rejected" && reason === "withdrawn" ? "withdrawn" : state, entry, detail ? { detail } : {});
+    this.audit(state === "rejected" && reason === "withdrawn" ? "withdrawn" : state, entry, { reason_code: reason, ...(detail ? { detail } : {}) });
     this.changed(entry);
   }
   close(): void {
