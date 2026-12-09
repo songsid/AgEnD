@@ -22,8 +22,9 @@ import { readAttemptPreimage, restorePackage, restoreUnit, type Substeps } from 
 import { verifyRecoveryKit } from "./update-recovery/kit.js";
 import { REPLACED_DIR, restoreHome } from "./update-restore.js";
 import { carrySchedulerRuns } from "./update-goback-scheduler.js";
+import { accessPlanRefusal, keepWithdrawnFleetAccess } from "./update-goback-fleet-access.js";
 import { cacheRetainedUnavailable, readRetained, type RetainedEntry } from "./update-retained.js";
-import { readManifest, SNAPSHOT_MANIFEST } from "./update-snapshot-manifest.js";
+import { readManifest, SNAPSHOT_DIR, SNAPSHOT_MANIFEST } from "./update-snapshot-manifest.js";
 import { SIDECARS, walkScope } from "./update-snapshot.js";
 import { hasHubServerState, isHubServerStatePath } from "./hub/server-state-paths.js";
 import { takeHubOwnerLease } from "./hub/owner-lease.js";
@@ -281,6 +282,8 @@ export interface GoBackDeps extends Omit<UpdateDeps, "install" | "beforeInstall"
    * refused when the final snapshot of now would set aside anything beyond it (or can't be compared). Absent: the CLI's.
    */
   confirmedSetAside?: readonly string[];
+  /** S-368: how the access-filtered fleet.yaml is written (tests make it fail; absent: the atomic owner-only write). */
+  fleetAccessWrite?: (path: string, data: string) => void;
 }
 
 /**
@@ -321,6 +324,9 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
     beforeInstall: () => {
       const reason = hubGoBackRefusal(home, kept.snapshotDir);
       if (reason) return { ok: false, reason };
+      // S-368: fleet.yaml's access can't fail closed by removal: Go back goes on only when it can be compared.
+      const access = accessPlanRefusal(join(kept.snapshotDir, SNAPSHOT_DIR), home);
+      if (access) return { ok: false, reason: access };
       const target = goBackAllowed(home, retained, kept.snapshotDir, d.guard);
       // Prism #4874: the guard's own false about the retained image is permanent, as before opening: cache it so the
       // offer stops showing that image. A read or verification failure isn't (not cached; the offer stays).
@@ -344,6 +350,11 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
       // Not an authority: a failure leaves the plain restore, and its reason is kept beside the work for the record.
       const carried = carrySchedulerRuns(home, join(work, REPLACED_DIR));
       try { writeFileSync(join(work, "scheduler-carry.json"), JSON.stringify(carried) + "\n", { mode: 0o600 }); } catch { /* a trace only */ }
+      // S-368: no fleet admin, allowed user or looser mode withdrawn from fleet.yaml since comes back. An authority: a
+      // failure fails the install (rolled back), never the plain restore.
+      const access = keepWithdrawnFleetAccess(home, join(work, REPLACED_DIR), d.fleetAccessWrite);
+      if (!access.ok) return { ok: false, reason: `who may use this fleet can't be kept as it is now: ${access.reason}` };
+      try { writeFileSync(join(work, "fleet-access.json"), JSON.stringify(access) + "\n", { mode: 0o600 }); } catch { /* a trace only */ }
       const record = readAttemptRecord(home, goBackId, io);
       const id = record && identityOf(record);
       if (!record || !id) return { ok: false, reason: "the Go back's own record can't be read" };
