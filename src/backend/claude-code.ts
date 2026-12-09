@@ -1321,6 +1321,9 @@ export function claudeBashPermissionActive(pane: string): boolean {
   // mode" row, and No is option 3. With it: four, No is option 4.
   const auto = options.length === 4;
   if (!auto && options.length !== 3) return false;
+  // Three options carry no auto-mode row to mark them as Bash's: the shell title must be the current card's own, below its
+  // opening rule, never one borrowed from above it, and the card no MCP/Tool use one (#5031 review).
+  if (!auto && !claudeShellCommandCardProven(pane)) return false;
   return /^[ \t]*[❯›]?[ \t]*1\.[ \t]+Yes$/.test(options[0])
     // M-4285: or a command-prefix rule ("Yes, and don’t ask again for: mv *"), which 2.1.340 shows for every `mv` under
     // acceptEdits (a mode AgEnD keeps from the person's own settings, M-4112).

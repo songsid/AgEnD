@@ -410,6 +410,15 @@ describe("M-4290: the Bash permission prompt with auto mode off (three options, 
     // Exactly three: a longer list whose last row happens to read "3. No" is not this card.
     expect(claudeBashPermissionActive(three.replace("   3. No\n", "   3. No\n   4. Yes\n   3. No\n"))).toBe(false);
   });
+  it("the shell title must be the current card's own: one above the card's opening rule is never borrowed (#5031 review)", () => {
+    const rule = three.split("\n").find(row => /^─{20,}$/.test(row))!;
+    // Prism's mixed frame: the Bash title moved above the rule, the current card titled Tool use.
+    const mixed = three.replace(`${rule}\n Bash command\n`, ` Bash command\n${rule}\n Tool use\n`);
+    expect(mixed).not.toBe(three);
+    expect(claudeBashPermissionActive(mixed)).toBe(false);
+    // An MCP card under a Bash title from an earlier frame neither.
+    expect(claudeBashPermissionActive(three.replace(`${rule}\n Bash command\n`, ` Bash command\n${rule}\n Tool use\n   agend - reply (MCP)\n`))).toBe(false);
+  });
   it("four options still need the auto-mode row third and No fourth", () => {
     const four = three.replace("   3. No\n", "   3. Yes, and switch to auto mode · auto mode handles these prompts for you\n   4. No\n");
     expect(claudeBashPermissionActive(four)).toBe(true);
