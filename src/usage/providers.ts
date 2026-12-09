@@ -505,12 +505,15 @@ export function tokenStatuslineUsage(reading:StatuslineRateLimits,now:number=Dat
  * M-4298: how a usage sign-in's `claude auth status --json` is run (keep-alive's own runner: that command only, in the
  * usage dir, with no competing credential in its environment). A test seam.
  */
-let usageSigninStatus: UsageSigninStatusRunner = async dir => {
+// Inside a usage read: bounded like any single fetch (#720), so the provider deadline still holds. The hourly keep-alive
+// (FleetManager's own runner) is outside that deadline and keeps its longer one.
+const readUsageSigninStatus: UsageSigninStatusRunner = async dir => {
  const { realRunners } = await import("../signin-keepalive.js");
- return realRunners.claudeStatus(dir, dir, AbortSignal.timeout(60_000));
+ return realRunners.claudeStatus(dir, dir, AbortSignal.timeout(LONGEST_SINGLE_FETCH_MS));
 };
+let usageSigninStatus: UsageSigninStatusRunner = readUsageSigninStatus;
 export function setUsageSigninStatusRunnerForTests(run: UsageSigninStatusRunner | null): void {
- usageSigninStatus = run ?? (async dir => { const { realRunners } = await import("../signin-keepalive.js"); return realRunners.claudeStatus(dir, dir, AbortSignal.timeout(60_000)); });
+ usageSigninStatus = run ?? readUsageSigninStatus;
 }
 /** A usage sign-in whose numbers may still be shown: signed in, and not judged another account's. */
 function usageSigninReadable(profile:string):boolean{

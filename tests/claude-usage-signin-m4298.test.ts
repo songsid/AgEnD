@@ -281,8 +281,11 @@ describe("pinned: the usage dir is used for auth login/status/logout and the usa
     const reader = providers.slice(providers.indexOf("async function usageSigninUsage("), providers.indexOf("export async function fetchClaudeUsage("));
     expect(reader).toContain("claudeApiUsage(");
     expect(reader).not.toMatch(/execFile|spawn|claudeFallback/);
-    const status = providers.slice(providers.indexOf("let usageSigninStatus"), providers.indexOf("function usageSigninReadable"));
-    expect([...status.matchAll(/realRunners\.(\w+)/g)].map(m => m[1])).toEqual(["claudeStatus", "claudeStatus"]);
+    const status = providers.slice(providers.indexOf("const readUsageSigninStatus"), providers.indexOf("function usageSigninReadable"));
+    expect(status).toContain("let usageSigninStatus: UsageSigninStatusRunner = readUsageSigninStatus;");
+    expect([...status.matchAll(/realRunners\.(\w+)/g)].map(m => m[1])).toEqual(["claudeStatus"]);
+    // Inside a usage read it is bounded like any single fetch (#720), never the keep-alive's longer wait.
+    expect(status).toContain("AbortSignal.timeout(LONGEST_SINGLE_FETCH_MS)");
     const login = src("login-controller.ts");
     expect([...login.matchAll(/claudeUsageSigninEnv\(/g)]).toHaveLength(1);
   });
