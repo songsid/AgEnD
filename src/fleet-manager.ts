@@ -179,6 +179,7 @@ import {
   setOwnUpdateProgressStage,
   setUpdateProgressStage,
   updateMarkerIdentity,
+  updateMarkerState,
   updateProgressOperation,
   updateReceiptOf,
   type UpdateMarker,
@@ -11164,20 +11165,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       fail(t("update.failure.launch"));
       return null;
     }
-    // Prism #5000 r3: a receiptless chat /update, at its last point before the spawn. Another updater's marker published
-    // meanwhile (in progress, or still owing its cleanup): nothing starts and it stays as it is. A settled one (its update
-    // over) goes, as any new start replaces it — today's updater would otherwise carry its progress onto that message.
-    if (claim?.receiptless) {
-      const settled = readUpdateProgress(this.dataDir);
-      if (isUpdateInProgress(this.dataDir) || settled?.progress.cleanup === "pending") {
-        if (logFd) closeSync(logFd.fd);
-        fail(t("update.failure.busy"));
-        return null;
-      }
-      if (settled) {
-        const seen = updateMarkerIdentity(this.dataDir);
-        if (seen && seen.startedAt === settled.startedAt) clearUpdateMarker(this.dataDir);
-      }
+    // Prism #5000 r3/r4: a receiptless chat /update starts only with no marker at all, at its last point before the spawn.
+    // Any marker (another updater's, a settled one today's updater would carry onto its old message, one unreadable) is
+    // left exactly as it is, and nothing starts.
+    if (claim?.receiptless && updateMarkerState(this.dataDir) !== "absent") {
+      if (logFd) closeSync(logFd.fd);
+      fail(t("update.failure.busy"));
+      return null;
     }
     let child: import("node:child_process").ChildProcess;
     // Fable #4896 P3: a spawn that throws (E2BIG, …) still closes this run's log copy; the caller's handler fails the receipt.

@@ -493,24 +493,33 @@ describe("S-315: a chat /update's updater is bound to a claim when the machine i
     } finally { fleet.stop(); }
   });
 
-  it("Prism #5000 r3: a no-message request never carries a settled chat message forward: a failed one is cleared before its updater starts; one still owing its cleanup holds it back", async () => {
+  it.each([
+    ["a failed one", (d: string) => { beginUpdateMarker(d, { adapterId: "x", chatId: "y", messageId: "old" }, Date.now() - 60_000); setUpdateProgressStage(d, "failed", { error: "earlier" }); }],
+    ["a complete one", (d: string) => { beginUpdateMarker(d, { adapterId: "x", chatId: "y", messageId: "old" }, Date.now() - 60_000); setUpdateProgressStage(d, "complete", { version: "2.9.0" }); }],
+    ["one still owing its cleanup", (d: string) => { beginUpdateMarker(d, { adapterId: "x", chatId: "y", messageId: "old" }, Date.now() - 60_000); setUpdateProgressStage(d, "complete", { version: "2.9.0", cleanup: "pending" }); }],
+    ["an unreadable one", (d: string) => { writeFileSync(join(d, "update-in-progress.json"), "{not json"); }],
+  ] as const)("Prism #5000 r4: a no-message request with a marker on disk (%s) starts nothing and leaves it byte for byte", async (_n, arrange) => {
     globalInstall();
     const fleet = fleetLaunch(); const fm = fleet.fm;
     try {
-      beginUpdateMarker(fm.dataDir, { adapterId: "x", chatId: "y", messageId: "old" }, Date.now() - 60_000);
-      setUpdateProgressStage(fm.dataDir, "failed", { error: "earlier" });
-      await (fm as any).launchChatUpdate("no message", null, () => true);
-      expect(launches).toHaveLength(1);
-      expect(readUpdateProgress(fm.dataDir)).toBeNull();   // its updater finds no message to adopt
-      launches[0]!.child.emit("exit", 0);
-
-      launches.length = 0;
-      beginUpdateMarker(fm.dataDir, { adapterId: "x", chatId: "y", messageId: "old" }, Date.now() - 60_000);
-      setUpdateProgressStage(fm.dataDir, "complete", { version: "2.9.0", cleanup: "pending" });
-      const owed = markerBytes(fm.dataDir);
+      arrange(fm.dataDir);
+      const before = markerBytes(fm.dataDir);
       await (fm as any).launchChatUpdate("no message", null, () => true);
       expect(launches).toHaveLength(0);
-      expect(markerBytes(fm.dataDir)).toBe(owed);
+      expect(markerBytes(fm.dataDir)).toBe(before);
+      expect((fm as any).webUpdateOwned).toBeNull();
+    } finally { fleet.stop(); }
+  });
+
+  it("Prism #5000 r4: a no-message request with no marker on disk launches (no key, a chat launch)", async () => {
+    globalInstall();
+    const fleet = fleetLaunch(); const fm = fleet.fm;
+    try {
+      await (fm as any).launchChatUpdate("no message", null, () => true);
+      expect(launches).toHaveLength(1);
+      expect(launches[0]!.env[UPDATE_LAUNCH_KEY_ENV]).toBeUndefined();
+      expect(launches[0]!.env[UPDATE_CHAT_LAUNCH_ENV]).toBe("1");
+      launches[0]!.child.emit("exit", 0);
     } finally { fleet.stop(); }
   });
 
