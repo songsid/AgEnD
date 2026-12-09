@@ -11,6 +11,7 @@ import { canonicalArguments } from "./identity.js";
 import { HubWebAddressError, hubWebAddressBoundary } from "./settings-web-address-policy.js";
 import { retireCompanyJoinForWebAddress, CompanyJoinWindowError } from "./join/store.js";
 import { HubProtocolError } from "./validation.js";
+import { hostAuditActor } from "./audit/host-actor.js";
 const hash = z.string().regex(/^[0-9a-f]{64}$/), id = z.string().uuid(), revision = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const actor = z.strictObject({ kind: z.literal("host-owner"), sessionId: z.string().min(1).max(256), requestId: z.string().min(1).max(256) });
 export type HubWebAddressActor = z.infer<typeof actor>;
@@ -157,7 +158,7 @@ export function createHubWebAddressDecision(options: {
             readHubWebAddressHead(db);
             return db.prepare("SELECT 1 FROM hub_web_address_operations WHERE id=?").get(opId) ? readOperation(db, opId) : null;
         },
-        commit(raw: HubWebAddressOperation, current: () => boolean): HubWebAddressOperation {
+        commit(raw: HubWebAddressOperation, current: () => boolean, link?: { readonly who: string }): HubWebAddressOperation {
             // Invalidation is hygiene; exact fresh SQL bytes remain the correctness boundary.
             headDecode.clear();
             try {
@@ -176,7 +177,7 @@ export function createHubWebAddressDecision(options: {
                 proof();
                 assertExpected(input.expected);
                 const result: unknown = options.audit.appendInTransaction({ id: input.id, sequence: input.revision, at: input.at,
-                    requestId: input.actor.requestId, actor: { kind: "local-host" }, action: "hub.web-address.changed", result: "completed", policyVersion: input.revision }, db);
+                    requestId: input.actor.requestId, actor: hostAuditActor(link), action: "hub.web-address.changed", result: "completed", policyVersion: input.revision }, db);
                 if (result && typeof (result as PromiseLike<unknown>).then === "function") {
                     void Promise.resolve(result).catch(() => { });
                     throw new HubWebAddressError("unavailable");

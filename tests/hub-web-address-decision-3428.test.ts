@@ -58,6 +58,14 @@ function rig() {
     return { db, home, decision, audit, request, clock, records, addJoin, addOffer };
 }
 describe("#3428 authoritative web-address SQL", () => {
+    it("M-4301: committed over the fixed link, the audit actor is local-host via link with the session's label; otherwise plain local-host", () => {
+        for (const link of [{ who: "Alex" }, undefined]) {
+            const r = rig();
+            r.decision.commit(r.request(), () => true, link);
+            const actor = (r.audit.appendInTransaction.mock.calls.at(-1)![0] as { actor: unknown }).actor;
+            expect(actor).toEqual(link ? { kind: "local-host", via: "link", who: "Alex" } : { kind: "local-host" });
+        }
+    });
     it("M3932 prepares the operation read once while observing changed operation bytes", () => {
         const r = rig(), op = r.request(); r.decision.commit(op, () => true);
         clearHubReadStatements(r.db);

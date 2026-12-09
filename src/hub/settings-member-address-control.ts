@@ -16,6 +16,8 @@ export interface HubMemberAddressContext {
     ownerKey: object;
     authorityEpoch: number;
     current(): boolean;
+    /** M-4301: the fixed link's admin session, for the Hub audit only (never stored in the operation). */
+    overLink?: { readonly who: string };
 }
 const ref = z.strictObject({ ref: z.string().regex(/^[A-Za-z0-9_-]{32}$/) });
 const obj = (x: unknown): Record<string, unknown> => x && typeof x === "object" && !Array.isArray(x) ? x as Record<string, unknown> : {};
@@ -158,7 +160,7 @@ export function createHubMemberAddressControl(deps: {
                 // built); one lost after this, up to the decision's last boundary, aborts the change (stale).
                 ({ result, relocation } = await deps.withDecision(() => {
                     const k = followed ? keep(followed) : undefined;
-                    return { result: writer().commit(input.ref, ctx.actor, current, k?.relocation, k?.held), relocation: k?.relocation };
+                    return { result: writer().commit(input.ref, ctx.actor, current, k?.relocation, k?.held, ctx.overLink), relocation: k?.relocation };
                 }, current));
             }
             catch (error) {

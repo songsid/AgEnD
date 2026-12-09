@@ -51,7 +51,8 @@ export function createHubDirectorySaveCoordinator(options: HubDirectorySaveDeps)
   const fence = () => { stopped = true; deps.proof.close(); void response?.discard().catch(() => {}); };
   async function run(ref: string, raw: Parameters<HubDirectorySettingsProof["apply"]>[1], inputContext: HubDirectoryProofContext,
     delivery?: HubDirectorySaveDelivery): Promise<HubDirectorySaveResult> {
-    const context = { actor: structuredClone(inputContext.actor), current: inputContext.current, signal: inputContext.signal,adminPermit:inputContext.adminPermit };
+    const context = { actor: structuredClone(inputContext.actor), current: inputContext.current, signal: inputContext.signal,adminPermit:inputContext.adminPermit,
+      ...(inputContext.overLink ? { overLink: { who: inputContext.overLink.who } } : {}) };
     const input = { confirmation: raw.confirmation, ...(raw.credentials ? { credentials: { ...raw.credentials } } : {}) };
     const capture = delivery?.capture, rotation = delivery?.rotation, reauthenticate = delivery?.reauthenticateAfterSave === true;
     const old = deps.mounted();

@@ -52,7 +52,7 @@ export function handleHubMemberAddressHttp(req: IncomingMessage, res: ServerResp
     });
     const current = () => !closed && source.current() === true;
     const ctx = { actor: { kind: "host-owner" as const, sessionId: source.sessionId, requestId: source.requestId },
-        ownerKey: source.ownerKey, authorityEpoch: source.authorityEpoch, current };
+        ownerKey: source.ownerKey, authorityEpoch: source.authorityEpoch, current, ...(source.overLink ? { overLink: source.overLink } : {}) };
     void (async () => {
         if (!current())
             throw new HubMemberAddressError("denied");
