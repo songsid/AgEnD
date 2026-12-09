@@ -1,0 +1,141 @@
+/**
+ * The Test Room's three views (src/ui/fleet-test-room.js, test-room.css): normal, focus (the scene fills the panel;
+ * the scene list, settings, intro and the Fleet bars are hidden) and full (the browser's full screen, the scene alone).
+ * - viewClass / fullScreenAvailable: the root's class for a view; full screen offered only where it can be asked for.
+ * - on the page: switching views changes classes only, so the stage's frame is the same element in the same place
+ *   (a moved frame would load again); full screen is asked for on the page's root, and Esc (the browser ending it)
+ *   brings back the view the person left.
+ * - the stylesheet hides what each view hides and sizes the running stage; the strings exist in both languages.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { page, settle, h, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+// @ts-expect-error — a JS module of the app, with no types
+import * as R from "../src/ui/fleet-test-room.js";
+
+const src = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
+
+describe("viewClass and fullScreenAvailable", () => {
+  it("names the view on the page's root; an unknown view is normal; a scene drawing its own dialogue drops the panel only outside normal", () => {
+    expect(R.VIEWS).toEqual(["normal", "focus", "full"]);
+    expect(R.viewClass("normal", false)).toBe("tr-page tr-view-normal");
+    expect(R.viewClass("focus", false)).toBe("tr-page tr-view-focus");
+    expect(R.viewClass("full", true)).toBe("tr-page tr-view-full tr-talk-docked");
+    expect(R.viewClass("normal", true)).toBe("tr-page tr-view-normal");
+    expect(R.viewClass("huge", false)).toBe("tr-page tr-view-normal");
+  });
+  it("offers full screen only when the document allows it and an element can ask", () => {
+    expect(R.fullScreenAvailable({ fullscreenEnabled: true, documentElement: { requestFullscreen() {} } })).toBe(true);
+    expect(R.fullScreenAvailable({ fullscreenEnabled: false, documentElement: { requestFullscreen() {} } })).toBe(false);
+    expect(R.fullScreenAvailable({ fullscreenEnabled: true, documentElement: {} })).toBe(false);
+    expect(R.fullScreenAvailable(undefined)).toBe(false);
+  });
+});
+
+describe("on the page: switching views keeps the stage's frame", () => {
+  let p: AppPage;
+  const realFetch = globalThis.fetch;
+  beforeAll(() => { p = page({ url: "http://127.0.0.1:19280/ui/fleet/org" }); });
+  afterAll(async () => { await p.unmount(); p.restore(); (globalThis as any).fetch = realFetch; });
+
+  it("normal → focus → full → Esc → normal: only the root's class changes; the frame stays the same element", async () => {
+    const answers: Record<string, unknown> = {
+      "/ui/scenes": { scenes: [{ id: "a1b2c3d4e5f6", name: "Demo room", bytes: 10, sha256: "f".repeat(64), updatedAt: 1, actions: false, packSet: null,
+        manifest: { actions: [], state: [], interactions: [] }, persists: true }],
+        limits: {}, packSets: [], agents: [{ name: "atlas", display_name: "Atlas" }], preview: { origin: "https://p.example", bootId: "b".repeat(32) } },
+      "/ui/office-skins": { packs: [] }, "/ui/office-pack-sets": { sets: [] },
+    };
+    (globalThis as any).fetch = async (url: string) => ({ ok: true, status: 200, json: async () => answers[url] ?? {} });
+    // Full screen as a browser offers it: the root asks, the document reports it and says when it ends.
+    const doc: any = p.document;
+    doc.fullscreenEnabled = true;
+    doc.fullscreenElement = null;
+    const asked: unknown[] = [];
+    const proto = Object.getPrototypeOf(doc.documentElement);
+    proto.requestFullscreen = async function (this: unknown) { asked.push(this); doc.fullscreenElement = this; fire(doc, "fullscreenchange"); };
+    doc.exitFullscreen = async () => { doc.fullscreenElement = null; fire(doc, "fullscreenchange"); };
+    try {
+      const app = { ready: true, instances: [{ name: "atlas", state: "idle" }], needs: [], awaiting: {} };
+      await p.mount(h(R.TestRoomView, { org: { instances: { atlas: {} } }, app }));
+      await settle(30);
+      fire(p.root.querySelector(".tr-scene"), "click");
+      await settle(30);
+      const root = p.root.querySelector(".tr-page") as any;
+      const holder = p.root.querySelector(".tr-stage .tr-frame") as any;
+      const frame = doc.createElement("iframe");
+      holder.appendChild(frame);   // where a run mounts the scene's frame
+      const views = () => [...p.root.querySelectorAll(".tr-views button")].map((b: any) => [b.textContent, b.getAttribute("aria-pressed")]);
+      expect(views()).toEqual([["Normal", "true"], ["Focus", "false"], ["Full screen", "false"]]);
+      expect(root.className).toBe("tr-page tr-view-normal");
+
+      const click = async (label: string) => {
+        fire([...p.root.querySelectorAll(".tr-views button")].find((b: any) => b.textContent === label) as any, "click");
+        await settle(20);
+      };
+      await click("Focus");
+      expect(p.root.querySelector(".tr-page")).toBe(root);
+      expect(root.className).toBe("tr-page tr-view-focus");
+      expect(p.root.querySelector(".tr-stage .tr-frame")).toBe(holder);
+      expect(frame.parentNode).toBe(holder);
+      // Settings stay on the page (hidden by the stylesheet), so nothing is lost when the person comes back.
+      expect(p.root.querySelector(".tr-scenes")).not.toBeNull();
+
+      await click("Full screen");
+      expect(asked).toEqual([root]);
+      expect(root.className).toBe("tr-page tr-view-full");
+      expect(frame.parentNode).toBe(holder);
+
+      // Esc: the browser ends full screen; the page goes back to the view the person left (focus).
+      doc.fullscreenElement = null;
+      fire(doc, "fullscreenchange");
+      await settle(20);
+      expect(root.className).toBe("tr-page tr-view-focus");
+
+      await click("Full screen");
+      await click("Normal");          // the button leaves full screen too
+      expect(doc.fullscreenElement).toBeNull();
+      expect(root.className).toBe("tr-page tr-view-normal");
+      expect(p.root.querySelector(".tr-stage .tr-frame")).toBe(holder);
+      expect(frame.parentNode).toBe(holder);
+      expect(p.root.textContent).not.toContain("undefined");
+    } finally {
+      delete proto.requestFullscreen;
+    }
+  });
+
+  it("without full screen in the browser (a phone that cannot), only Normal and Focus are offered", async () => {
+    const doc: any = p.document;
+    doc.fullscreenEnabled = false;
+    await p.unmount();
+    const app = { ready: true, instances: [{ name: "atlas", state: "idle" }], needs: [], awaiting: {} };
+    await p.mount(h(R.TestRoomView, { org: { instances: { atlas: {} } }, app }));
+    await settle(30);
+    fire(p.root.querySelector(".tr-scene"), "click");
+    await settle(30);
+    expect([...p.root.querySelectorAll(".tr-views button")].map((b: any) => b.textContent)).toEqual(["Normal", "Focus"]);
+  });
+});
+
+describe("the stylesheet and the strings", () => {
+  const css = src("src/ui/shared/test-room.css");
+  const js = src("src/ui/fleet-test-room.js");
+  it("focus hides the Fleet panel's header and tabs, the canvas's bar, the intro, the scene list and the pack sets; the running stage takes the panel's height", () => {
+    expect(css).toContain(".p-fleet:has(.tr-view-focus) > .panel-head");
+    expect(css).toContain(".p-fleet:has(.tr-view-focus) > .fleet-tabs-row");
+    expect(css).toContain(".oc:has(> .tr-view-focus) > .oc-bar");
+    for (const sel of [".tr-view-focus > .tr-hint", ".tr-view-focus .tr-scenes", ".tr-view-focus .tr-sets"]) expect(css).toContain(sel);
+    expect(css).toMatch(/\.tr-view-focus \.tr-stage\.is-busy \{[^}]*height: calc\(var\(--tr-fit/);
+  });
+  it("full sizes the running stage to the screen and keeps a scene's own dialogue panel only when the scene does not draw it", () => {
+    expect(css).toMatch(/\.tr-view-full \.tr-stage\.is-busy \{[^}]*height: calc\(100dvh/);
+    expect(css).toContain(".tr-talk-docked .tr-dialogue");
+    expect(css).toContain(".tr-view-full .tr-reset");
+  });
+  it("the views' names and hints, in English and Traditional Chinese", () => {
+    for (const s of ['viewNormal: "Normal"', 'viewFocus: "Focus"', 'viewFull: "Full screen"', 'viewNormal: "一般"', 'viewFocus: "放大"', 'viewFull: "全螢幕"']) expect(js).toContain(s);
+    expect(js.match(/viewFocusHint:/g)?.length).toBe(2);
+    expect(js.match(/viewFullHint:/g)?.length).toBe(2);
+  });
+});

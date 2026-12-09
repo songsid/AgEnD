@@ -84,6 +84,9 @@ register("testroom", {
     activityChip: "{0}: {1} · {2} left", cancel: "Cancel", resetSaved: "Reset saved state",
     resetConfirm: "Reset the saved state of this scene for everyone? Open scenes start again from the beginning.", resetDone: "The saved state was reset.",
     composer: "Say something to {0}…", send: "Send", notes: "Notes", dismiss: "Dismiss",
+    view: "View", viewNormal: "Normal", viewFocus: "Focus", viewFull: "Full screen",
+    viewFocusHint: "The scene fills the page; the scene list, settings and Fleet bars are hidden.",
+    viewFullHint: "Only the scene, on the whole screen. Esc or Normal leaves it.",
     running: "Running", starting: "Starting the scene…", ended: "The scene session ended.", stopped: "Stopped.",
     startupTimeout: "The scene did not say it was ready within 10 seconds.", lost: "The connection to the scene was lost.",
     sceneError: "The scene reported: {0}", failed: "Could not do that ({0}).", previewOff: "Previews are not available here.",
@@ -158,6 +161,9 @@ register("testroom", {
     activityChip: "{0}：{1} · 剩 {2}", cancel: "取消", resetSaved: "重設已儲存的狀態",
     resetConfirm: "要重設這個場景大家已儲存的狀態嗎？開著的場景會從頭開始。", resetDone: "已重設儲存的狀態。",
     composer: "對 {0} 說…", send: "送出", notes: "註記", dismiss: "關閉",
+    view: "檢視", viewNormal: "一般", viewFocus: "放大", viewFull: "全螢幕",
+    viewFocusHint: "場景佔滿頁面，藏起場景清單、設定和 Fleet 列。",
+    viewFullHint: "整個螢幕只顯示場景。按 Esc 或「一般」離開。",
     running: "執行中", starting: "場景啟動中…", ended: "場景已結束。", stopped: "已停止。",
     startupTimeout: "場景 10 秒內沒有回報已準備好。", lost: "和場景的連線中斷了。",
     sceneError: "場景回報：{0}", failed: "沒辦到（{0}）。", previewOff: "這裡無法使用預覽。",
@@ -426,6 +432,23 @@ export function fitStage(holder, win = globalThis) {
     if (!observer) win.removeEventListener?.("resize", measure);
     holder.style.removeProperty("--tr-fit");
   };
+}
+
+/** The Test Room's three views: normal (the page as it is), focus (the scene fills the panel; the scene list, the
+ * settings, the page's intro and the Fleet bars are hidden) and full (the browser's full screen, the scene alone). */
+export const VIEWS = ["normal", "focus", "full"];
+
+/** Whether the page may offer full screen: an element that can ask for it in a document that allows it. */
+export function fullScreenAvailable(doc = globalThis.document) {
+  return !!(doc && doc.fullscreenEnabled === true && typeof doc.documentElement?.requestFullscreen === "function");
+}
+
+/** The class of the page's root for a view: switching views only changes classes, never the tree, so the scene's
+ * frame stays where it is (moving a frame would load it again) and the run keeps its state. `docksTalk`: the scene
+ * draws both kinds of dialogue itself, so the page's dialogue panel can go in focus and full. */
+export function viewClass(view, docksTalk) {
+  const v = VIEWS.includes(view) ? view : "normal";
+  return `tr-page tr-view-${v}${docksTalk && v !== "normal" ? " tr-talk-docked" : ""}`;
 }
 
 /** The preview's address for the Test Room: { origin, bootId } as the server gave it, else null. */
@@ -1140,16 +1163,23 @@ function PackSets({ packs, sets, onCreate, onDelete, onRepin }) {
   </section>`;
 }
 
-function Stage({ sc, room, agents, status, acts, now, holder, canRun, onRun, onStop, onToggleAgent, onCancel, onReset, members, overlay }) {
+function ViewSwitch({ view, onView, full }) {
+  const btn = (v) => html`<button type="button" class=${`btn btn-sm${view === v ? " btn-primary" : ""}`} aria-pressed=${view === v ? "true" : "false"}
+    title=${v === "focus" ? tr("viewFocusHint") : v === "full" ? tr("viewFullHint") : undefined} onClick=${() => onView(v)}>${tr(v === "normal" ? "viewNormal" : v === "focus" ? "viewFocus" : "viewFull")}</button>`;
+  return html`<div class="seg-inline tr-views" role="group" aria-label=${tr("view")}>${btn("normal")}${btn("focus")}${full ? btn("full") : null}</div>`;
+}
+
+function Stage({ sc, room, agents, status, acts, now, holder, canRun, onRun, onStop, onToggleAgent, onCancel, onReset, members, overlay, view, onView, full }) {
   const running = status.kind === "running", busy = status.kind === "starting" || running;
-  return html`<section class="card tr-stage" aria-label=${sc.name}>
+  return html`<section class=${`card tr-stage${busy ? " is-busy" : ""}`} aria-label=${sc.name}>
     <div class="tr-stage-head">
       <strong>${sc.name}</strong>
       <span class=${`tr-status st-${status.kind}`} role="status">${status.kind === "idle" ? "" : status.kind === "running" ? tr("running") : status.kind === "starting" ? tr("starting") : status.note || tr("stopped")}</span>
       <div class="tr-actions">
         ${busy ? html`<button type="button" class="btn btn-sm" onClick=${onStop}>${tr("stop")}</button>`
           : html`<button type="button" class="btn btn-primary btn-sm" disabled=${!canRun} onClick=${onRun}>${tr("run")}</button>`}
-        ${sc.persists ? html`<button type="button" class="btn btn-sm" disabled=${busy} onClick=${onReset}>${tr("resetSaved")}</button>` : null}
+        ${sc.persists ? html`<button type="button" class="btn btn-sm tr-reset" disabled=${busy} onClick=${onReset}>${tr("resetSaved")}</button>` : null}
+        <${ViewSwitch} view=${view} onView=${onView} full=${full} />
       </div>
     </div>
     <fieldset class="tr-people" disabled=${busy}><legend>${tr("who")}</legend>
@@ -1228,7 +1258,8 @@ export function TestRoomView({ org, app }) {
   const [draft, setDraft] = useState("");
   const [, bump] = useState(0);
   const [now, setNow] = useState(() => Date.now());
-  const runRef = useRef(null), holder = useRef(null), seq = useRef(0), sessionRef = useRef("");
+  const [view, setView] = useState("normal");
+  const runRef = useRef(null), holder = useRef(null), seq = useRef(0), sessionRef = useRef(""), pageRef = useRef(null), before = useRef("normal");
   const talk = useMemo(() => createTalk(), []);
   const nodes = useMemo(() => {
     const v = buildOrgView(org, app);
@@ -1267,9 +1298,35 @@ export function TestRoomView({ org, app }) {
   useEffect(() => { if (acts.length === 0) return undefined; const h = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(h); }, [acts.length]);
   useEffect(() => () => { runRef.current?.stop(); }, []);
   useEffect(() => (status.kind === "running" ? fitStage(holder.current) : undefined), [status.kind]);
+  // Full screen ends by Esc (or the browser) as well as by a button: the view the person left goes back.
+  useEffect(() => {
+    const doc = globalThis.document;
+    if (!doc?.addEventListener) return undefined;
+    const changed = () => { if (!doc.fullscreenElement) setView((v) => (v === "full" ? before.current : v)); };
+    doc.addEventListener("fullscreenchange", changed);
+    return () => doc.removeEventListener("fullscreenchange", changed);
+  }, []);
+  useEffect(() => () => { const doc = globalThis.document; if (doc?.fullscreenElement && doc.fullscreenElement === pageRef.current) void doc.exitFullscreen?.(); }, []);
+  const pickView = async (next) => {
+    const doc = globalThis.document;
+    if (!VIEWS.includes(next) || next === view) return;
+    if (next === "full") {
+      if (!fullScreenAvailable(doc) || !pageRef.current) return;
+      before.current = view;
+      try { await pageRef.current.requestFullscreen(); } catch { return; }
+      setView("full");
+      return;
+    }
+    if (view === "full" && doc?.fullscreenElement) { before.current = next; try { await doc.exitFullscreen(); } catch { /* the change event decides */ } }
+    setView(next);
+    // Focus: the stage starts at the top of the panel.
+    if (next === "focus") pageRef.current?.scrollIntoView?.({ block: "start" });
+  };
 
   const sc = scenes?.find((x) => x.id === picked) || null;
   const running = status.kind === "running";
+  // With no scene on the stage there is nothing to enlarge: back to the normal page.
+  useEffect(() => { if (!sc && view === "focus") setView("normal"); }, [sc, view]);
   const members = room.map((name) => ({ id: name, name: agents.find((a) => a.name === name)?.display || name, state: stateOf(name) }));
   const liveRoom = room.filter((name) => agents.some((a) => a.name === name));
   const liveMembers = members.filter(m => liveRoom.includes(m.id));
@@ -1413,7 +1470,8 @@ export function TestRoomView({ org, app }) {
   };
 
   if (scenes === null) return html`<p class="tr-hint">…</p>`;
-  return html`<div class="tr-page">
+  const docksTalk = sc?.features?.talkDock === true && sc?.features?.talkPhone === true;
+  return html`<div ref=${pageRef} class=${viewClass(view, docksTalk)}>
     <p class="tr-hint">${tr("intro")}</p>
     <${ErrorList} notes=${notes} onDismiss=${dismiss} />
     <div class="tr-grid">
@@ -1432,6 +1490,7 @@ export function TestRoomView({ org, app }) {
       <div class="tr-main">
         ${sc ? html`<${Stage} sc=${sc} room=${room} agents=${agents} status=${status} acts=${acts} now=${now} holder=${holder}
           canRun=${liveRoom.length > 0 && !busy} onRun=${start} onStop=${stop} onCancel=${cancel} onReset=${reset}
+          view=${view} onView=${pickView} full=${fullScreenAvailable()}
           onToggleAgent=${(name) => setRoom((r) => (r.includes(name) ? r.filter((x) => x !== name) : [...r, name]))}
           members=${members} overlay=${docked?.dock ? html`<${SceneDockedDialogue} key=${docked.token} dialogue=${docked} talk=${talk}
             readPicture=${name => runRef.current?.dialoguePicture(docked.token, name)}

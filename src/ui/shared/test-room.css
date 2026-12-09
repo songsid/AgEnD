@@ -110,3 +110,43 @@
   .tr-face-advance { padding-inline-end: 82px; }
   .tr-face-measure { inset-inline-end: 82px; }
 }
+
+/* The three views (fleet-test-room.js viewClass). Only classes change between them, never the tree, so the scene's
+   frame is not moved (a moved frame loads again) and the run keeps its state.
+   Focus: the stage fills the Fleet panel's content area. The page's intro, the scene list with its settings, the pack
+   sets, the Fleet panel's header and tabs and the canvas's bar (the counts and the view switch) are hidden; the stage
+   keeps its own bar (the scene's name, Stop and the views), the activity chips, any notes and, unless the scene draws
+   its dialogue itself, the dialogue under it. "Who is in the room" shows only while no run is going. */
+.p-fleet:has(.tr-view-focus) > .panel-head,
+.p-fleet:has(.tr-view-focus) > .fleet-tabs-row,
+.oc:has(> .tr-view-focus) > .oc-bar { display: none; }
+.p-fleet .panel-body > .col:has(.tr-view-focus) { max-width: none; padding: var(--s-2) var(--s-3); }
+.tr-view-focus > .tr-hint,
+.tr-view-focus .tr-scenes,
+.tr-view-focus .tr-sets,
+.tr-talk-docked .tr-dialogue,
+.tr-view-full .tr-reset,
+.tr-view-focus .tr-stage.is-busy .tr-people,
+.tr-view-full .tr-stage.is-busy .tr-people { display: none; }
+.tr-view-focus .tr-grid, .tr-view-full .tr-grid { grid-template-columns: minmax(0, 1fr); }
+.tr-view-focus .tr-stage.is-busy { display: flex; flex-direction: column; box-sizing: border-box; height: calc(var(--tr-fit, 100dvh) - 2 * var(--s-2)); }
+.tr-view-focus .tr-stage.is-busy > .tr-frame,
+.tr-view-full .tr-stage.is-busy > .tr-frame { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+.tr-view-focus .tr-stage.is-busy .scene-frame,
+.tr-view-full .tr-stage.is-busy .scene-frame { flex: 1 1 0; height: auto; max-height: none; min-height: 0; }
+/* Full: the page is the full-screen element; the stage takes the screen and the stage's bar stays one thin row.
+   A scene that does not draw its dialogue keeps the page's dialogue beside it (under it on a narrow screen). */
+.tr-page.tr-view-full { display: block; box-sizing: border-box; padding: var(--s-1); background: var(--bg); color: var(--text); overflow: auto; }
+.tr-view-full > .tr-hint,
+.tr-view-full .tr-scenes,
+.tr-view-full .tr-sets { display: none; }
+.tr-view-full .tr-main { grid-template-columns: minmax(0, 1fr) min(24rem, 32vw); align-items: stretch; }
+.tr-view-full.tr-talk-docked .tr-main { grid-template-columns: minmax(0, 1fr); }
+.tr-view-full .tr-stage.is-busy { display: flex; flex-direction: column; box-sizing: border-box; height: calc(100dvh - 2 * var(--s-1)); }
+.tr-view-full .tr-dialogue { max-height: calc(100dvh - 2 * var(--s-1)); overflow: auto; box-sizing: border-box; }
+.tr-view-full .tr-dialogue .tr-log { max-height: none; }
+@media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) {
+  .tr-view-full .tr-main { grid-template-columns: minmax(0, 1fr); }
+  .tr-view-full .tr-dialogue { max-height: none; }
+}
+.tr-views { flex-wrap: nowrap; }

@@ -1338,7 +1338,9 @@ describe("the stage on a phone held sideways (fitStage, test-room.css)", () => {
 
   it("the stylesheet caps the stage with it only on a phone held sideways; the desktop and upright sizes stay", () => {
     const css = src("src/ui/shared/test-room.css");
-    const uses = [...css.matchAll(/var\(--tr-fit/g)].map(m => m.index!);
+    // The Focus view (test-room-views.test.ts) sizes its running stage by the same height; every other use is the phone's.
+    const uses = [...css.matchAll(/var\(--tr-fit/g)].map(m => m.index!)
+      .filter(i => !css.slice(css.lastIndexOf("\n", i), i).startsWith("\n.tr-view-focus "));
     expect(uses).toHaveLength(1);
     const query = css.lastIndexOf("@media", uses[0]);
     expect(css.slice(query, css.indexOf("{", query)).trim()).toBe(`@media ${R.SHORT_TOUCH}`);
