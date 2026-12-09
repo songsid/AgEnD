@@ -141,9 +141,10 @@
    (on a phone held sideways a scene's own dialogs need every pixel). */
 .tr-view-focus .tr-stage.is-busy, .tr-view-full .tr-stage.is-busy { gap: 4px; padding: 4px; margin-bottom: 0; }
 .tr-view-full .tr-stage.is-busy { border: 0; border-radius: 0; }
-.tr-view-focus .tr-stage.is-busy .tr-stage-head, .tr-view-full .tr-stage.is-busy .tr-stage-head { flex-wrap: nowrap; gap: 6px; min-width: 0; }
+/* The bar stays one row while it fits; on a narrow screen or with larger text its controls wrap to a second row, so
+   Stop and every view button (Normal above all) stay on screen. */
+.tr-view-focus .tr-stage.is-busy .tr-stage-head, .tr-view-full .tr-stage.is-busy .tr-stage-head { gap: 4px 6px; min-width: 0; }
 .tr-view-focus .tr-stage.is-busy .tr-stage-head > strong, .tr-view-full .tr-stage.is-busy .tr-stage-head > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tr-view-focus .tr-stage.is-busy .tr-actions, .tr-view-full .tr-stage.is-busy .tr-actions { flex-wrap: nowrap; }
 .tr-view-full > .tr-hint,
 .tr-view-full .tr-scenes,
 .tr-view-full .tr-sets { display: none; }
@@ -163,4 +164,4 @@
   .tr-view-full .tr-main { grid-template-columns: minmax(0, 1fr); }
   .tr-view-full .tr-dialogue { max-height: none; }
 }
-.tr-views { flex-wrap: nowrap; }
+.tr-views { flex-wrap: wrap; }

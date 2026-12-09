@@ -162,7 +162,7 @@ register("testroom", {
     resetConfirm: "要重設這個場景大家已儲存的狀態嗎？開著的場景會從頭開始。", resetDone: "已重設儲存的狀態。",
     composer: "對 {0} 說…", send: "送出", notes: "註記", dismiss: "關閉",
     view: "檢視", viewNormal: "一般", viewFocus: "放大", viewFull: "全螢幕",
-    viewFocusHint: "場景佔滿頁面，藏起場景清單、設定和 Fleet 列。",
+    viewFocusHint: "場景佔滿頁面，隱藏場景清單、設定和 Fleet 列。",
     viewFullHint: "整個螢幕只顯示場景。按 Esc 或「一般」離開。",
     running: "執行中", starting: "場景啟動中…", ended: "場景已結束。", stopped: "已停止。",
     startupTimeout: "場景 10 秒內沒有回報已準備好。", lost: "和場景的連線中斷了。",
@@ -407,19 +407,21 @@ export function randomHex(bytes) {
 export const SHORT_TOUCH = "(pointer: coarse) and (max-height: 540px)";
 
 /**
- * While a scene runs, the height its stage may take (`--tr-fit` on `holder`, test-room.css): what the page's scrolling
- * area under its header shows, kept as that area changes. On a phone held sideways the stage is drawn at most that tall
- * and brought to the top of that area once, so the whole scene is in view below the header, with no scrolling. Elsewhere
- * the value is set but not used. The returned function undoes it.
+ * While a scene runs, the height its stage may take (`--tr-fit`, test-room.css): what the page's scrolling area under
+ * its header shows, kept as that area changes. It is set on the stage (`.tr-stage` around `holder`, else `holder`), so
+ * both the stage in Focus and the scene's frame inside it read it. On a phone held sideways the frame is drawn at most
+ * that tall and brought to the top of that area once, so the whole scene is in view below the header, with no
+ * scrolling. Elsewhere it is used only by Focus. The returned function undoes it.
  */
 export function fitStage(holder, win = globalThis) {
-  if (!holder?.style || typeof win.getComputedStyle !== "function") return () => {};
-  let scroller = holder.parentElement;
+  const stage = holder?.closest?.(".tr-stage") ?? holder;
+  if (!stage?.style || typeof win.getComputedStyle !== "function") return () => {};
+  let scroller = stage.parentElement;
   while (scroller && !/^(auto|scroll)$/.test(win.getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
   const measure = () => {
     const height = scroller ? scroller.clientHeight : (win.visualViewport?.height ?? win.innerHeight);
-    if (Number.isFinite(height) && height > 0) holder.style.setProperty("--tr-fit", `${Math.floor(height)}px`);
-    else holder.style.removeProperty("--tr-fit");
+    if (Number.isFinite(height) && height > 0) stage.style.setProperty("--tr-fit", `${Math.floor(height)}px`);
+    else stage.style.removeProperty("--tr-fit");
   };
   measure();
   // The scrolling area's own size changes are watched; with none (or no ResizeObserver), the window's.
@@ -430,7 +432,7 @@ export function fitStage(holder, win = globalThis) {
   return () => {
     observer?.disconnect();
     if (!observer) win.removeEventListener?.("resize", measure);
-    holder.style.removeProperty("--tr-fit");
+    stage.style.removeProperty("--tr-fit");
   };
 }
 
@@ -1259,7 +1261,7 @@ export function TestRoomView({ org, app }) {
   const [, bump] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [view, setView] = useState("normal");
-  const runRef = useRef(null), holder = useRef(null), seq = useRef(0), sessionRef = useRef(""), pageRef = useRef(null), before = useRef("normal");
+  const runRef = useRef(null), holder = useRef(null), seq = useRef(0), sessionRef = useRef(""), pageRef = useRef(null), before = useRef("normal"), viewTurn = useRef(0);
   const talk = useMemo(() => createTalk(), []);
   const nodes = useMemo(() => {
     const v = buildOrgView(org, app);
@@ -1297,30 +1299,46 @@ export function TestRoomView({ org, app }) {
   useEffect(() => { if (focus) void talk.open(focus); }, [focus]);
   useEffect(() => { if (acts.length === 0) return undefined; const h = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(h); }, [acts.length]);
   useEffect(() => () => { runRef.current?.stop(); }, []);
-  useEffect(() => (status.kind === "running" ? fitStage(holder.current) : undefined), [status.kind]);
-  // Full screen ends by Esc (or the browser) as well as by a button: the view the person left goes back.
+  // From the start of a run: Focus sizes the stage by this height as soon as the stage is busy.
+  const staged = status.kind === "starting" || status.kind === "running";
+  useEffect(() => (staged ? fitStage(holder.current) : undefined), [staged]);
+  // Whether the browser shows this page full screen: that, not the button last pressed, says whether the view is full.
+  const ownsFull = (doc) => !!doc?.fullscreenElement && doc.fullscreenElement === pageRef.current;
+  // Full screen ends by Esc (or the browser) as well as by a button: the view the person left (or chose since) goes
+  // back. It starting (a request that completes) makes the view full.
   useEffect(() => {
     const doc = globalThis.document;
     if (!doc?.addEventListener) return undefined;
-    const changed = () => { if (!doc.fullscreenElement) setView((v) => (v === "full" ? before.current : v)); };
+    const changed = () => { const full = ownsFull(doc); setView((v) => (full ? "full" : v === "full" ? before.current : v)); };
     doc.addEventListener("fullscreenchange", changed);
     return () => doc.removeEventListener("fullscreenchange", changed);
   }, []);
-  useEffect(() => () => { const doc = globalThis.document; if (doc?.fullscreenElement && doc.fullscreenElement === pageRef.current) void doc.exitFullscreen?.(); }, []);
+  useEffect(() => () => { const doc = globalThis.document; if (ownsFull(doc)) void doc.exitFullscreen?.()?.catch?.(() => {}); }, []);
+  // Each choice takes a turn; a full screen request still waiting when a later choice is made is out of date: if it
+  // completes, full screen is left again, and the later choice stands.
   const pickView = async (next) => {
     const doc = globalThis.document;
-    if (!VIEWS.includes(next) || next === view) return;
+    if (!VIEWS.includes(next)) return;
+    const turn = ++viewTurn.current;
     if (next === "full") {
+      if (ownsFull(doc)) { setView("full"); return; }
       if (!fullScreenAvailable(doc) || !pageRef.current) return;
-      before.current = view;
+      if (view !== "full") before.current = view;
       try { await pageRef.current.requestFullscreen(); } catch { return; }
-      setView("full");
+      if (turn !== viewTurn.current) { if (ownsFull(doc)) void doc.exitFullscreen?.()?.catch?.(() => {}); return; }
+      if (ownsFull(doc)) setView("full");
       return;
     }
-    if (view === "full" && doc?.fullscreenElement) { before.current = next; try { await doc.exitFullscreen(); } catch { /* the change event decides */ } }
+    before.current = next;
+    if (ownsFull(doc)) {
+      // A refused exit leaves the page full screen, and the view stays full.
+      try { await doc.exitFullscreen(); } catch { /* still full screen */ }
+      if (turn !== viewTurn.current) return;
+      if (ownsFull(doc)) { setView("full"); return; }
+    }
     setView(next);
     // Focus: the stage starts at the top of the panel.
-    if (next === "focus") pageRef.current?.scrollIntoView?.({ block: "start" });
+    if (next === "focus" && next !== view) pageRef.current?.scrollIntoView?.({ block: "start" });
   };
 
   const sc = scenes?.find((x) => x.id === picked) || null;

@@ -1347,6 +1347,8 @@ describe("the stage on a phone held sideways (fitStage, test-room.css)", () => {
     expect(css).toContain(".tr-frame .scene-frame { max-height: var(--tr-fit, none); }");
     expect(css).toContain(".scene-frame { display: block; width: 100%; height: min(70vh, 560px);");
     expect(css).toContain(".scene-frame { height: min(60vh, 420px); }");
-    expect(src("src/ui/fleet-test-room.js")).toContain('useEffect(() => (status.kind === "running" ? fitStage(holder.current) : undefined), [status.kind]);');
+    // Measured from the start of a run (Focus sizes the busy stage by it), and undone when the run ends.
+    expect(src("src/ui/fleet-test-room.js")).toContain('const staged = status.kind === "starting" || status.kind === "running";');
+    expect(src("src/ui/fleet-test-room.js")).toContain("useEffect(() => (staged ? fitStage(holder.current) : undefined), [staged]);");
   });
 });

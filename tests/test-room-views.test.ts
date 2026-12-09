@@ -5,7 +5,11 @@
  * - on the page: switching views changes classes only, so the stage's frame is the same element in the same place
  *   (a moved frame would load again); full screen is asked for on the page's root, and Esc (the browser ending it)
  *   brings back the view the person left.
- * - the stylesheet hides what each view hides and sizes the running stage; the strings exist in both languages.
+ * - full screen follows the browser: a refused exit keeps the full view, a request overtaken by a later choice is
+ *   undone when it completes, and Esc still brings back the view the person left.
+ * - fitStage measures onto the stage, the element whose Focus height reads it.
+ * - the stylesheet hides what each view hides and sizes the running stage; the stage's bar wraps rather than pushing
+ *   its controls off a narrow screen; the strings exist in both languages.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -31,6 +35,22 @@ describe("viewClass and fullScreenAvailable", () => {
     expect(R.fullScreenAvailable({ fullscreenEnabled: false, documentElement: { requestFullscreen() {} } })).toBe(false);
     expect(R.fullScreenAvailable({ fullscreenEnabled: true, documentElement: {} })).toBe(false);
     expect(R.fullScreenAvailable(undefined)).toBe(false);
+  });
+});
+
+describe("fitStage measures onto the stage", () => {
+  it("sets --tr-fit on the .tr-stage around the holder, where the Focus height and the frame inside both read it", () => {
+    const stageProps = new Map<string, string>(), holderProps = new Map<string, string>();
+    const scroller: any = { clientHeight: 612, parentElement: null };
+    const stage: any = { parentElement: scroller, style: { setProperty: (k: string, v: string) => stageProps.set(k, v), removeProperty: (k: string) => stageProps.delete(k) } };
+    const holder: any = { parentElement: stage, closest: (sel: string) => (sel === ".tr-stage" ? stage : null),
+      style: { setProperty: (k: string, v: string) => holderProps.set(k, v), removeProperty: (k: string) => holderProps.delete(k) } };
+    const win: any = { getComputedStyle: (el: unknown) => ({ overflowY: el === scroller ? "auto" : "visible" }), matchMedia: () => ({ matches: false }) };
+    const undo = R.fitStage(holder, win);
+    expect(stageProps.get("--tr-fit")).toBe("612px");
+    expect(holderProps.size).toBe(0);
+    undo();
+    expect(stageProps.has("--tr-fit")).toBe(false);
   });
 });
 
@@ -105,6 +125,69 @@ describe("on the page: switching views keeps the stage's frame", () => {
     }
   });
 
+  it("follows the browser's full screen: a refused exit stays full, an overtaken request is undone, Esc goes back", async () => {
+    const doc: any = p.document;
+    doc.fullscreenEnabled = true;
+    doc.fullscreenElement = null;
+    const proto = Object.getPrototypeOf(doc.documentElement);
+    let pending: (() => void) | null = null, refuseExit = false, exits = 0;
+    proto.requestFullscreen = function (this: unknown) {
+      return new Promise<void>((resolve) => { pending = () => { doc.fullscreenElement = this; fire(doc, "fullscreenchange"); resolve(); }; });
+    };
+    doc.exitFullscreen = async () => {
+      exits++;
+      if (refuseExit) throw new TypeError("not allowed");
+      doc.fullscreenElement = null; fire(doc, "fullscreenchange");
+    };
+    try {
+      await p.unmount();
+      const app = { ready: true, instances: [{ name: "atlas", state: "idle" }], needs: [], awaiting: {} };
+      await p.mount(h(R.TestRoomView, { org: { instances: { atlas: {} } }, app }));
+      await settle(30);
+      fire(p.root.querySelector(".tr-scene"), "click");
+      await settle(30);
+      const root = p.root.querySelector(".tr-page") as any;
+      const click = async (label: string) => {
+        fire([...p.root.querySelectorAll(".tr-views button")].find((b: any) => b.textContent === label) as any, "click");
+        await settle(20);
+      };
+      const pressed = () => [...p.root.querySelectorAll(".tr-views button")].filter((b: any) => b.getAttribute("aria-pressed") === "true").map((b: any) => b.textContent);
+
+      // A request still waiting when Focus is chosen: Focus stands; when the request completes, full screen is left again.
+      await click("Full screen");
+      expect(root.className).toBe("tr-page tr-view-normal");
+      await click("Focus");
+      expect(root.className).toBe("tr-page tr-view-focus");
+      pending!(); pending = null;
+      await settle(30);
+      expect(doc.fullscreenElement).toBeNull();
+      expect(exits).toBe(1);
+      expect(root.className).toBe("tr-page tr-view-focus");
+      expect(pressed()).toEqual(["Focus"]);
+
+      // Full screen, then Normal with the browser refusing to leave: the page is still full screen, so the view stays full.
+      await click("Full screen");
+      pending!(); pending = null;
+      await settle(30);
+      expect(root.className).toBe("tr-page tr-view-full");
+      refuseExit = true;
+      await click("Normal");
+      expect(doc.fullscreenElement).toBe(root);
+      expect(root.className).toBe("tr-page tr-view-full");
+      expect(pressed()).toEqual(["Full screen"]);
+
+      // Esc (the browser ends it): back to the view the person asked for last (Normal).
+      refuseExit = false;
+      doc.fullscreenElement = null;
+      fire(doc, "fullscreenchange");
+      await settle(20);
+      expect(root.className).toBe("tr-page tr-view-normal");
+      expect(pressed()).toEqual(["Normal"]);
+    } finally {
+      delete proto.requestFullscreen;
+    }
+  });
+
   it("without full screen in the browser (a phone that cannot), only Normal and Focus are offered", async () => {
     const doc: any = p.document;
     doc.fullscreenEnabled = false;
@@ -137,6 +220,13 @@ describe("the stylesheet and the strings", () => {
     expect(css).toContain(".tr-view-focus .tr-stage.is-busy, .tr-view-full .tr-stage.is-busy { gap: 4px; padding: 4px; margin-bottom: 0; }");
     expect(css).toContain(".tr-talk-docked .tr-dialogue");
     expect(css).toContain(".tr-view-full .tr-reset");
+  });
+  it("the stage's bar, its actions and the view switch may wrap, so Stop and Normal stay on a narrow screen", () => {
+    const viewRules = css.slice(css.indexOf("/* The three views"));
+    expect(viewRules).not.toMatch(/flex-wrap: nowrap/);
+    expect(css).toContain(".tr-views { flex-wrap: wrap; }");
+    expect(css).toMatch(/^\.tr-stage-head \{[^}]*flex-wrap: wrap;/m);
+    expect(css).toMatch(/^\.tr-actions \{[^}]*flex-wrap: wrap;/m);
   });
   it("the views' names and hints, in English and Traditional Chinese", () => {
     for (const s of ['viewNormal: "Normal"', 'viewFocus: "Focus"', 'viewFull: "Full screen"', 'viewNormal: "一般"', 'viewFocus: "放大"', 'viewFull: "全螢幕"']) expect(js).toContain(s);
