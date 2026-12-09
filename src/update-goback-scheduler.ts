@@ -44,7 +44,10 @@ export function carrySchedulerRuns(home: string, asideDir: string): SchedulerCar
 
   // A private copy of the current database (with its sidecars): opened writable so SQLite can replay its WAL, and
   // the set-aside files are never touched.
-  const tmp = mkdtempSync(join(dirname(asideDir), "scheduler-current-"));
+  // Fable #4998 nit: no error here throws out of Go back's install step (which would roll the whole Go back back).
+  let tmp: string;
+  try { tmp = mkdtempSync(join(dirname(asideDir), "scheduler-current-")); }
+  catch (err) { return { ok: false, reason: `no private copy of the current scheduler.db can be made (${(err as Error).message})` }; }
   let current: Database.Database | null = null, restored: Database.Database | null = null;
   try {
     let schedules: Row[], runs: RunRow[];
@@ -91,7 +94,9 @@ export function carrySchedulerRuns(home: string, asideDir: string): SchedulerCar
     }
     return { ok: true, advanced, removedOneShots, runsAdded };
   } finally {
-    current?.close(); restored?.close();
-    rmSync(tmp, { recursive: true, force: true });
+    // Cleanup never changes the answer: the restored database's transaction has already committed or rolled back.
+    try { current?.close(); } catch { /* closing a read copy */ }
+    try { restored?.close(); } catch { /* the transaction is settled */ }
+    try { rmSync(tmp, { recursive: true, force: true }); } catch { /* a leftover private copy under the attempt */ }
   }
 }

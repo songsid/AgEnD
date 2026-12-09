@@ -4,7 +4,7 @@
  * configuration (a cron schedule deleted since) reverts. Real SchedulerDb files; the real Scheduler starts on the result.
  */
 import Database from "better-sqlite3";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -141,5 +141,20 @@ describe("S-314: Go back keeps what ran since the update", () => {
     s.init();
     await new Promise(res => setTimeout(res, 300));
     expect(runs).toEqual([pending]);
+  });
+});
+
+describe("S-314 (Fable #4998 nit): no error of the carry's own rolls Go back back", () => {
+  it("no private copy can be made (the work dir unwritable): ok:false, the plain restore stands", () => {
+    let id = "";
+    const r = rig((db, raw) => { id = db.create({ ...P, cron: "*/5 * * * *" }).id; setLast(raw, id, boundary() - 600_000); });
+    r.after((_db, raw) => { setLast(raw, id, boundary()); });
+    const before = r.read();
+    const work = join(r.aside, "..");
+    chmodSync(work, 0o500);
+    try {
+      expect(carrySchedulerRuns(r.home, r.aside)).toMatchObject({ ok: false, reason: expect.stringContaining("no private copy") });
+    } finally { chmodSync(work, 0o700); }
+    expect(r.read()).toEqual(before);
   });
 });
