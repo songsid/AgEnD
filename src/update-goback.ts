@@ -27,6 +27,7 @@ import { cacheRetainedUnavailable, readRetained, type RetainedEntry } from "./up
 import { readManifest, SNAPSHOT_DIR, SNAPSHOT_MANIFEST } from "./update-snapshot-manifest.js";
 import { SIDECARS, walkScope } from "./update-snapshot.js";
 import { hasHubServerState, isHubServerStatePath } from "./hub/server-state-paths.js";
+import { hasLocalPaneLayoutFloor, retainedPackageReadsLocalPaneLayout } from "./local-pane-layout-floor.js";
 import { takeHubOwnerLease } from "./hub/owner-lease.js";
 import { runUpdate, type UpdateDeps, type UpdateResult } from "./update-forward.js";
 
@@ -73,6 +74,15 @@ function hubGoBackRefusal(home: string, snapshotDir: string): string | null {
     : "This Hub's data is newer than this version can safely open. Stay on the current version, or follow the documented restore procedure if you accept losing changes made since the snapshot.";
 }
 
+function localPaneGoBackRefusal(home: string, preimage: string): string | null {
+  try {
+    if (!hasLocalPaneLayoutFloor(home) || retainedPackageReadsLocalPaneLayout(preimage)) return null;
+  } catch { /* An unconfirmed floor is a refusal. */ }
+  return getLocale() === "zh-TW"
+    ? "較舊版本的 AgEnD 無法安全使用 Windows Agent 的私人資料夾，所以不能退回。請繼續使用目前的版本。"
+    : "Older versions of AgEnD can't safely use the private folder for Windows agents, so going back is blocked. Stay on this version.";
+}
+
 /**
  * Why an entry isn't offered (null: it is). Reads only; nothing is written. `verify` false (Prism #4896 r2: Settings'
  * status, read on the fleet's event loop): the records only — no snapshot manifest parsed, no package tree or recovery
@@ -87,6 +97,8 @@ function unavailableReason(home: string, e: RetainedEntry, now: number, io: Jour
   if (!record || record.stage !== "committed") return `the update to ${e.version} isn't recorded as committed`;
   const id = identityOf(record);
   if (!id) return "the update's recorded ownership is missing or malformed";
+  const paneRefusal = localPaneGoBackRefusal(home, e.preimage.dir);
+  if (paneRefusal) return paneRefusal;
   if (!verify) return existsSync(join(e.snapshotDir, SNAPSHOT_MANIFEST)) ? (e.unitPreimage !== null && !existsSync(e.unitPreimage) ? "the service definition from before the update is missing" : null)
     : "the snapshot from before the update is missing or unreadable";
   if (!readManifest(e.snapshotDir)) return "the snapshot from before the update is missing or unreadable";
@@ -322,8 +334,12 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
     // ran while the fleet was still live, so On (or a Stop/Retire) may have landed since (Sentinel, S-252). Then against
     // the snapshot just taken of now, which recovery would restore.
     beforeInstall: () => {
-      const reason = hubGoBackRefusal(home, kept.snapshotDir);
+      const reason = localPaneGoBackRefusal(home, kept.preimage.dir) ?? hubGoBackRefusal(home, kept.snapshotDir);
       if (reason) return { ok: false, reason };
+      if (hasLocalPaneLayoutFloor(home)) {
+        const packageProof = readAttemptPreimage(kept.preimage.dir, kept.preimage.manifestSha256);
+        if (!packageProof.ok) return { ok: false, reason: packageProof.reason };
+      }
       // S-368: fleet.yaml's access can't fail closed by removal: Go back goes on only when it can be compared.
       const access = accessPlanRefusal(join(kept.snapshotDir, SNAPSHOT_DIR), home);
       if (access) return { ok: false, reason: access };

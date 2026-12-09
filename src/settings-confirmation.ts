@@ -324,7 +324,9 @@ export class SettingsConfirmationStore {
           const result = await proposal.apply(current, execution, () => !this.closed && actor.current());
           receipt = { result };
           if (!execution.completed) execution.complete();
-          this.finish(entry, "applied", "applied", t("settings_confirm.result.applied"), actor.label, result);
+          const restart = result && typeof result === "object" && "local_pane_root" in result && result.local_pane_root === "restart-required";
+          const reason = restart ? "local_pane_restart_required" : "applied";
+          this.finish(entry, "applied", reason, t(`settings_confirm.result.${reason}`), actor.label, result);
         } finally { execution.close(); entry.execution = undefined; }
       }
     } catch (error) {
@@ -339,6 +341,13 @@ export class SettingsConfirmationStore {
         && !receipt && (detail === "local_pane_profile_privacy" || detail === "apply_rejected: local_pane_profile_privacy")) {
         this.finish(entry, "failed", "local_pane_profile_privacy", t("settings_confirm.result.local_pane_profile_privacy"), actor.label);
         return this.snapshot(entry);
+      }
+      if (entry.view.state === "applying" && !this.closed && this.now() < entry.deadline && !receipt) {
+        const reason = detail?.replace(/^apply_rejected: /, "");
+        if (reason === "local_pane_workspace_overlap" || reason === "local_pane_legacy_busy") {
+          this.finish(entry, "failed", reason, t(`settings_confirm.result.${reason}`), actor.label);
+          return this.snapshot(entry);
+        }
       }
       if (entry.view.state === "applying" && receipt) {
         this.finish(entry, this.closed ? "stale" : this.now() >= entry.deadline ? "expired" : "failed", "partially_applied", t("settings_confirm.result.partially_applied"), actor.label, receipt.result, detail);

@@ -32,6 +32,18 @@ export function linkRuntimeInstallCss(doc = typeof document !== "undefined" ? do
 linkRuntimeInstallCss();
 
 register("machines", {
+  en: {
+    privatePaneFolder: "Use a private folder for persistent terminal sessions",
+    privatePaneSelected: "Persistent terminal sessions use the private folder.",
+    privatePaneRestart: "An earlier Windows terminal-session host may still be running. Restart Windows, then come back here and confirm again.",
+  },
+  "zh-TW": {
+    privatePaneFolder: "持續執行的終端工作階段改用私人資料夾",
+    privatePaneSelected: "持續執行的終端工作階段會使用私人資料夾。",
+    privatePaneRestart: "先前的 Windows 終端工作階段主機可能還在執行。請重新啟動 Windows，再回到這裡確認一次。",
+  },
+});
+register("machines", {
   en: { paneUnverified:"Not yet verified", paneUnverifiedHint:"AgEnD has not tested this version in Windows panes yet. It still runs; any screen AgEnD does not recognise stops and waits for you in Needs you.", paneDenied:"Known not to work", paneDeniedHint:"AgEnD knows this version does not work in Windows panes, so it will not start it. Install a different version." },
   "zh-TW": { paneUnverified:"尚未驗證", paneUnverifiedHint:"AgEnD 還沒在 Windows 面板中測試過這個版本。它仍然可以執行；遇到 AgEnD 認不得的畫面時，會停下來在「需要你」等你處理。", paneDenied:"已知無法使用", paneDeniedHint:"AgEnD 已知這個版本無法在 Windows 面板中使用，所以不會啟動它。請改裝其他版本。" },
 });
@@ -212,6 +224,42 @@ function paneVerificationTag(cli, text) {
   return key ? html`<span class="tag" title=${text(`${key}Hint`)}>${text(key)}</span>` : null;
 }
 export function machineTime(value) { const date=new Date(value); return value && Number.isFinite(date.getTime()) ? dateTimeText(date) : machineText("unknown"); }
+function LocalPaneFolder({ lease, busy }) {
+  const [state, setState] = useState(undefined);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState(null);
+  const path = "/api/settings/local-pane-root";
+  useEffect(() => {
+    let active = true;
+    void lease.fetch(path).then(async response => {
+      if (!response.ok) return;
+      const result = await response.json();
+      if (active && lease.current()) setState(result.state ?? null);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [lease]);
+  if (state === undefined) return null;
+  const select = async () => {
+    setPending(true);
+    setError(null);
+    try {
+      const result = await confirmedWrite(path, { body: {}, label: machineText("privatePaneFolder") });
+      if (!lease.current()) return;
+      if (result.ok) setState(result.body?.local_pane_root);
+      else setError(result.body?.error || machineText("cliFailed"));
+    } catch {
+      if (lease.current()) setError(machineText("cliFailed"));
+    } finally {
+      if (lease.current()) setPending(false);
+    }
+  };
+  return html`<div>${state === "private" ? html`<p class="note" role="status">${machineText("privatePaneSelected")}</p>` : html`
+    ${state === "restart-required" ? html`<p class="note" role="status">${machineText("privatePaneRestart")}</p>` : null}
+    <button type="button" class="btn btn-sm" disabled=${busy || pending} onClick=${select}>${machineText("privatePaneFolder")}</button>`}
+    ${error ? html`<p class="note" role="alert">${error}</p>` : null}
+  </div>`;
+}
+
 function MachineCard({ machine, sameName, busy, action, openDiagnostics, probe, repairUpdate, lease, onChanged }) {
   const [editing,setEditing] = useState(false), [name,setName] = useState(machine.name), [info,setInfo] = useState(false);
   const detection = useWindowsCliCatalogSnapshot(machine.isLocal ? "" : machine.id);
@@ -237,6 +285,7 @@ function MachineCard({ machine, sameName, busy, action, openDiagnostics, probe, 
       ${status === "pending" && machine.pairingExpired ? html`<button type="button" class="btn btn-sm runtime-expired-reject" disabled=${busy} onClick=${() => action(machine,"reject")}>${machineText("askReject")}</button>` : null}
       <${Menu} cls="runtime-machine-menu" label=${machineText("machineActions",machine.name)} disabled=${busy} items=${menuItems} />
     </div>
+    ${local ? html`<${LocalPaneFolder} lease=${lease} busy=${busy} />` : null}
     ${local && detection.error ? html`<${WindowsCliDiscoveryStatus} state=${detection} showRetry=${false} />` : null}
     ${info ? html`<${Dialog} title=${`${machineText("machineInfo")} · ${machine.name}`} onClose=${()=>setInfo(false)}><dl class="runtime-machine-facts"><dt>${machineText("machineName")}</dt><dd>${machine.name}</dd><dt>${machineText("hostName")}</dt><dd>${machine.hostname || machine.inventory?.hostname || machineText("unknown")}</dd><dt>${machineText("platform")}</dt><dd>${machine.platform === "win32" ? "Windows" : machine.platform}</dd>${local ? html`<dt>${machineText("home")}</dt><dd>${machine.inventory?.home || machineText("unknown")}</dd>` : html`<dt>${machineText("version")}</dt><dd class="runtime-reported-version">${machine.runtimeInfo?.version || machineText(machine.runtimeInfo ? "versionUnreadable" : "versionNotReported")}</dd>${machine.runtimeInfo ? html`<dt>${machineText("buildId")}</dt><dd class="runtime-reported-build"><code>${machine.runtimeInfo?.buildId || machineText("buildUnavailable")}</code></dd><dt>${machineText("protocols")}</dt><dd>${machine.runtimeInfo?.protocolVersions?.map(v=>`v${v}`).join(", ") || machineText("protocolUnknown")}</dd>` : null}<dt>${machineText("compatibility")}</dt><dd class="runtime-compatibility">${machineText(["compatible","legacy","incompatible"].includes(machine.runtimeCompatibility) ? machine.runtimeCompatibility : "protocolUnknown")}</dd>${machine.runtimeInfo ? html`<dt>${machineText("capabilities")}</dt><dd>${machine.runtimeInfo?.capabilities?.map(capability=>["exec","mcp","panes"].includes(capability) ? machineText(`capability_${capability}`) : capability === "credential-profiles" ? machineText("capability_credentialProfiles") : capability).join(" · ") || machineText("unknown")}</dd>` : null}<dt>${machineText("lastSeenLabel")}</dt><dd>${machineTime(machine.lastSeenAt)}</dd><dt>${machineText("identity")}</dt><dd><code>${machine.id}</code></dd>`}</dl></${Dialog}>` : null}
     ${editing ? html`<${Dialog} title=${machineText("rename")} onClose=${()=>setEditing(false)} busy=${busy}

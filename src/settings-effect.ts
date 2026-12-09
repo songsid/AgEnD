@@ -77,6 +77,7 @@ export interface SettingsEffectContext {
 }
 /** The dashboard's host CLI installs (web-host-install.ts): the change this gate holds is "install <CLI>" — only its id is ever in the request. */
 /** M-4267: Settings' Sync time now (src/host-clock.ts). */
+export const LOCAL_PANE_ROOT_PATH = "/api/settings/local-pane-root";
 export const HOST_CLOCK_SYNC_PATH = "/api/settings/host-clock/sync";
 export const HOST_CLI_PATHS: ReadonlySet<string> = new Set(["/ui/host-install", "/ui/host-update", "/ui/host-native-switch", "/ui/host-npm-remove"]);
 /**
@@ -95,6 +96,7 @@ export function isSettingsMutation(method: string, path: string): boolean {
   if (method === "PUT" && path === "/api/settings/hub/retention") return true;
   if (method === "PUT" && (path === "/api/settings/hub/run" || path === "/api/settings/hub/preview")) return true;   // #3451 (M-2682)
   if (method === "POST" && path === "/api/settings/general-location") return true;
+  if (method === "POST" && path === LOCAL_PANE_ROOT_PATH) return true;
   if (method === "POST" && path === HOST_CLOCK_SYNC_PATH) return true;   // M-4267: sets this computer's clock (as root)
   if (method === "POST" && path === "/api/hub/member/exposures") return true;      // S3c: an owner's publish/revise
   if (method === "POST" && path === "/api/hub/member/agents/changes") return true;   // M-4183 S-322: widening who may ask (G2)
@@ -325,6 +327,14 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     const diff = settingsChangeDiff({}, {}, { operation, force: true })!;
     return { diff: { ...diff, fingerprint: settingsFingerprint([operation, plan.fingerprint]), ...settingsSummary(plan.summary),
       affectedConnections: [], authority: { connections: [], primaryGeneral: true, unknown: false }, ...(plan.stdioCommand ? { stdioCommand: true as const } : {}) } };
+  }
+  if (path === LOCAL_PANE_ROOT_PATH) {
+    if (method !== "POST" || !cfg || !body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length) {
+      throw new SettingsConfirmationError(400, "invalid_local_pane_root");
+    }
+    const diff = settingsChangeDiff({}, {}, { operation, force: true })!;
+    return { diff: { ...diff, ...settingsSummary([translatedSummary("local_pane_root.confirm")]),
+      affectedConnections: [], authority: { connections: [], primaryGeneral: true, unknown: false } } };
   }
   if (path === "/api/settings/general-location") {
     if (method !== "POST" || !cfg || !context.generalLocation) throw new SettingsConfirmationError(400, "general_location_unavailable");

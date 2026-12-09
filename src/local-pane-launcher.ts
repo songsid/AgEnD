@@ -20,7 +20,7 @@ export async function launchLocalPaneRelay(home:string,admit:()=>void=admitLocal
   const [script,zip]=await Promise.all([convert(join(code,"local-pane-stage.ps1"),"-w"),convert(archive,"-w")]);admit();
   const staged=await exec(powershell,["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",script,"-Archive",zip,"-Sha256",bundle.sha256,"-Scope",localPaneScope(home)],{env:nativeCliEnvironment(),timeout:120_000,maxBuffer:8192,encoding:"utf8",windowsHide:true});
   const value=JSON.parse(String(staged.stdout).trim());
-  if(!value||Object.keys(value).sort().join(",")!=="node,relay"||!validWindowsDirectory(value.node)||!validWindowsDirectory(value.relay)||win32.basename(value.node).toLowerCase()!=="node.exe"||win32.basename(value.relay)!=="runtime-pane-stdio.js")throw Error("Staged Windows pane code could not be verified");
-  const node=await convert(value.node,"-u");admit();return spawn(node,[value.relay],{env:nativeCliEnvironment(),shell:false,windowsHide:true,stdio:["pipe","pipe","pipe"]});
+  if(!value||Object.keys(value).sort().join(",")!=="generation,node,relay"||value.generation!==null&&(typeof value.generation!=="string"||!/^[a-f0-9]{32}$/.test(value.generation))||!validWindowsDirectory(value.node)||!validWindowsDirectory(value.relay)||win32.basename(value.node).toLowerCase()!=="node.exe"||win32.basename(value.relay)!=="runtime-pane-stdio.js")throw Error("Staged Windows pane code could not be verified");
+  const node=await convert(value.node,"-u");admit();return spawn(node,[value.relay,value.generation??"legacy"],{env:nativeCliEnvironment(),shell:false,windowsHide:true,stdio:["pipe","pipe","pipe"]});
  }finally{await rm(temporary,{recursive:true,force:true});}
 }

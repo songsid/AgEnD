@@ -5,10 +5,11 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
 import { RuntimePaneLink, type PaneLinkOptions } from "./runtime-pane-link.js";
+import { readLocalPaneLayout } from "./runtime-pane-local-layout.js";
 import { LocalPanePrivacyRefusal } from "./runtime-pane-private.js";
 import { PaneStdioFramer,paneStdioInput,paneStdioOutput,PANE_STDIO_LIMIT,type PaneStdioOutput } from "./runtime-pane-stdio-protocol.js";
 interface Pending {resolve(value:unknown):void;reject(error:Error):void;timer:ReturnType<typeof setTimeout>}
-export function serveLocalPaneRelay(input:Readable,output:Writable,open:(options:PaneLinkOptions)=>Promise<RuntimePaneLink>=options=>RuntimePaneLink.open(options)):()=>void{
+export function serveLocalPaneRelay(input:Readable,output:Writable,open:(options:PaneLinkOptions)=>Promise<RuntimePaneLink>=options=>RuntimePaneLink.open(options),expectedLayout?:string):()=>void{
  // S-35: bound to its class — RuntimePaneLink.open ends with this.attach(...); an unbound default ran it with this === undefined.
  const framer=new PaneStdioFramer(),pending=new Map<string,Pending>();let link:RuntimePaneLink|undefined,epoch="",online=false,maxAgents=4,requests=0,closed=false,initializing=false,lastLease=0,leaseGeneration=0;
  const current=()=>!closed&&online&&performance.now()-lastLease<15_000;
@@ -20,15 +21,24 @@ export function serveLocalPaneRelay(input:Readable,output:Writable,open:(options
    if(initializing||link||epoch)throw Error("Local pane init already exists");initializing=true;epoch=value.epoch;maxAgents=value.maxAgents;online=true;lastLease=performance.now();
    // The coordinator supplies an opaque installation digest, never a user-chosen path.
    // Keep the path short for PS5.1 Job exit receipts; the descriptor still verifies the full digest.
-   const directory=join(process.env.LOCALAPPDATA||join(homedir(),"AppData","Local"),"AgEnD","pane-adapter",value.scope.slice(0,16),"state");
-   void open({directory,server:"http://127.0.0.1",machineId:value.scope,localStartupDiagnostics:true,...(value.requestContextProtocol===1?{requestContextProtocol:1 as const}:{}),online:current,maxAgents:()=>maxAgents,epoch:()=>epoch,
+   const connect = async () => {
+    const layout = expectedLayout === undefined ? { layout: "legacy" as const } : await readLocalPaneLayout(value.scope);
+    if (expectedLayout !== undefined && expectedLayout !== (layout.layout === "private" ? layout.generation : "legacy"))
+     throw Error("Local pane staging selection changed");
+    if (!current()) throw Error("Local pane initialization expired");
+    const directory = layout.layout === "private" ? layout.state
+      : join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "AgEnD", "pane-adapter", value.scope.slice(0, 16), "state");
+    return open({directory,server:"http://127.0.0.1",machineId:value.scope,localStartupDiagnostics:true,...(value.requestContextProtocol===1?{requestContextProtocol:1 as const}:{}),
+     ...(layout.layout === "private" ? { privateLocalGeneration: layout.generation } : {}),online:current,maxAgents:()=>maxAgents,epoch:()=>epoch,
     disconnected:()=>{stop();output.destroy();},
     output:snapshot=>{if(!link)return;try{send({type:"output",epoch,snapshot});}catch{stop();}},
     mcp:(body,owner,stamp)=>new Promise((resolve,reject)=>{
      if(!link||!current()||!owner()||pending.size>=32||stamp&&link.requestContextSupported?.() !== true){reject(Error("Local pane MCP admission refused"));return;}
      const id=randomUUID(),timer=setTimeout(()=>{pending.delete(id);reject(Error("Local pane MCP result unconfirmed"));},90_000);timer.unref();pending.set(id,{resolve,reject,timer});
      try{send({type:"mcp.request",id,epoch,body,...(stamp?{requestContext:stamp}:{})});}catch(error){clearTimeout(timer);pending.delete(id);reject(error);stop();}
-    })}).then(value=>{if(closed){void value.stop();return;}link=value;clearTimeout(initTimer);send({type:"hello",epoch,hostBootId:link.hostBootId,...(link.requestContextSupported?.() === true?{requestContextProtocol:1 as const}:{})});}).catch(error=>{
+    })});
+   };
+   void connect().then(value=>{if(closed){void value.stop();return;}link=value;clearTimeout(initTimer);send({type:"hello",epoch,hostBootId:link.hostBootId,...(link.requestContextSupported?.() === true?{requestContextProtocol:1 as const}:{})});}).catch(error=>{
      if(!closed&&error instanceof LocalPanePrivacyRefusal){
       try{send({type:"privacy-refused",epoch,...error.details});stop();output.end();return;}
       catch{/* Closing the relay still refuses the start if the reply could not be written. */}
@@ -46,5 +56,8 @@ export function serveLocalPaneRelay(input:Readable,output:Writable,open:(options
  const initTimer=setTimeout(()=>{stop();output.destroy();},125_000);initTimer.unref();input.on("data",data);input.once("end",stop);input.once("error",stop);output.once("error",stop);output.once("close",stop);return stop;
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- if(process.platform!=="win32")throw Error("Local pane relay requires native Windows Node");serveLocalPaneRelay(process.stdin,process.stdout);
+ const expected = process.argv[2];
+ if(process.platform!=="win32" || process.argv.length!==3 || !/^(legacy|[a-f0-9]{32})$/.test(expected))
+  throw Error("Local pane relay requires a verified Windows staging selection");
+ serveLocalPaneRelay(process.stdin,process.stdout,undefined,expected);
 }
