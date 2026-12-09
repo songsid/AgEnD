@@ -130,6 +130,12 @@ export interface ConnectorPlan {
    * for a review, which reads the tools again first (`review`).
    */
   commit?(cfg: FleetConfig, save: (patches: RawPatch[]) => void): { warnings: string[] };
+  /**
+   * M-4291: this saves a stdio server whose run differs from the saved one — a new one, a change to anything but its
+   * display name (command, arguments, environment …), or a key value typed or brought in — arbitrary code run as the
+   * Fleet's account. Proposed over the public link, only the General/DM card or the AgEnD computer confirms it.
+   */
+  stdioCommand?: true;
 }
 type RawPatch = { path: Array<string | number>; value?: unknown; remove?: boolean };
 
@@ -141,6 +147,12 @@ export function isConnectorMutation(method: string, path: string): boolean {
   return m[2] === "/agents" ? method === "PUT" : m[2] === "/review" ? method === "POST" : method === "PUT" || method === "DELETE";
 }
 
+/** A value as one string, object keys in order: two definitions that run the same compare equal. */
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object") return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(",")}}`;
+  return JSON.stringify(v) ?? "null";
+}
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === "string");
 const commandLine = (def: { command: string; args?: string[] }) => [def.command, ...(def.args ?? [])].map(a => /[\s"']/.test(a) ? JSON.stringify(a) : a).join(" ");
@@ -501,8 +513,11 @@ export class ConnectorSettings {
       ...(choice ? this.agentLines(choice) : []),
       translatedSummary("connectors.restart"),
     ];
+    const runOf = (d: ConnectorServerConfig | undefined) => { if (!d) return null; const { display_name: _shown, ...run } = d as ConnectorServerConfig & { display_name?: string }; return canonical(run); };
+    const stdioCommand = def.type === "stdio" && (!exists || runOf(cfg.mcp_servers?.[id]) !== runOf(def) || secretRefs.length > 0 || fromImport.length > 0);
     return {
       summary,
+      ...(stdioCommand ? { stdioCommand: true as const } : {}),
       // The held values are named by their ids, which are new for every value typed or found.
       fingerprint: ["save", id, def, secretRefs, importRef ?? null, input.plain ?? null, choice],
       commit: (live, save) => {

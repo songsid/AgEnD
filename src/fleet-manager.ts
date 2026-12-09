@@ -6634,6 +6634,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // This admin's own stricter switch: off this computer, each of THEIR confirmations takes their authenticator's code instead
     // (settingsCodeSession) — never Apply now, whatever the session is (a link's, the owner signed in from outside, a LAN's).
     if (this.strictFor(first.role.actor) && !first.role.onHost) return null;
+    // M-4291 (the leader's B): a stdio command proposed over the link — a stolen verified session must not run a command of
+    // its choosing as the Fleet's account: only the General/DM card, or the browser on the AgEnD computer, confirms it.
+    if (store.hostOrCardOnly(id) && !first.role.onHost) return null;
     if (account && !this.settingsAccountMayConfirm(store, id, actor)) return null;
     // Asked again at execution, from the same request's cookie: still this session, still this role, still an admin.
     const current = (): boolean => {
@@ -6798,6 +6801,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
   private settingsCodeSession(store: SettingsConfirmationStore, req: IncomingMessage, id: string):
     { handle: string; actor: { adapter_id: string; user_id: string }; account: boolean; current(): boolean } | null {
+    // M-4291: a stdio command proposed over the link takes the General/DM card or the host, never a code off the computer.
+    if (store.hostOrCardOnly(id)) return null;
     const proof = store.codePolicy(id);
     const check = (asking: boolean): { handle: string; actor: { adapter_id: string; user_id: string }; account: boolean } | null => {
       const { role, handle } = this.settingsCodeRole(req, proof);
@@ -6846,6 +6851,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (!role.ok) return role.reason === "loopback_only" ? "host_only" : null;
     // Apply now is open to it (the option is off, or this is the AgEnD computer's own browser): no code is asked.
     if (!this.strictFor(role.actor) || role.onHost) return null;
+    // M-4291: a stdio command proposed over the link is no code's to confirm: the page names the General card.
+    if (store.hostOrCardOnly(id)) return null;
     if (role.account && !this.settingsAccountMayConfirm(store, id, role.actor)) return null;
     return this.webRemoteAccess()?.isEnrolled(adminKey(role.actor.adapter_id, role.actor.user_id)) ? "ready" : "not_set_up";
   }

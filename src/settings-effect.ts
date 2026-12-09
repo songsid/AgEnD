@@ -73,7 +73,7 @@ export interface SettingsEffectContext {
   /** M-3734: each guest's derived agents now (#1920's access while no grants are saved), for Start from today's guests. */
   guestDerivedScopes?(): Record<string, string[]>;
   /** S-340: a held AgEnD connectors change's summary and fingerprint (connector-settings.ts). Throws ConnectorSettingsError. */
-  connectorChange?(method: string, path: string, body: unknown, binding: string): { summary: SettingsSummaryLine[]; fingerprint: unknown };
+  connectorChange?(method: string, path: string, body: unknown, binding: string): { summary: SettingsSummaryLine[]; fingerprint: unknown; stdioCommand?: true };
 }
 /** The dashboard's host CLI installs (web-host-install.ts): the change this gate holds is "install <CLI>" — only its id is ever in the request. */
 /** M-4267: Settings' Sync time now (src/host-clock.ts). */
@@ -316,7 +316,7 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
   // it is confirmed; the plan is the handler's own (connector-settings.ts), and no secret value is in the request.
   if (isConnectorMutation(method, path)) {
     if (!cfg || !context.connectorChange || !binding) throw new SettingsConfirmationError(503, "connectors_unavailable");
-    let plan: { summary: SettingsSummaryLine[]; fingerprint: unknown };
+    let plan: { summary: SettingsSummaryLine[]; fingerprint: unknown; stdioCommand?: true };
     try { plan = context.connectorChange(method, path, body, binding); }
     catch (err) {
       const e = err as { status?: number; code?: string };
@@ -324,7 +324,7 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     }
     const diff = settingsChangeDiff({}, {}, { operation, force: true })!;
     return { diff: { ...diff, fingerprint: settingsFingerprint([operation, plan.fingerprint]), ...settingsSummary(plan.summary),
-      affectedConnections: [], authority: { connections: [], primaryGeneral: true, unknown: false } } };
+      affectedConnections: [], authority: { connections: [], primaryGeneral: true, unknown: false }, ...(plan.stdioCommand ? { stdioCommand: true as const } : {}) } };
   }
   if (path === "/api/settings/general-location") {
     if (method !== "POST" || !cfg || !context.generalLocation) throw new SettingsConfirmationError(400, "general_location_unavailable");

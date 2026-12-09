@@ -99,6 +99,8 @@ export interface SettingsChangeProposal {
   authority?: SettingsChangeAuthority;
   /** AGEND-122: the change turns the named or quick link option on (see SettingsChangeDiff). */
   opensLink?: true;
+  /** M-4291: a stdio command proposed over the public link: confirmed only by the General/DM card or on the AgEnD computer. */
+  hostOrCardOnly?: true;
   /** Session, token epoch, exposure and fleet lifecycle; never extends expiry. */
   current(): boolean;
   /** Recheck the original configuration before admitting the effect. */
@@ -231,6 +233,8 @@ export class SettingsConfirmationStore {
   affectedConnections(id: string): readonly string[] { return this.records.get(id)?.proposal?.affectedConnections ?? []; }
   /** AGEND-122: the change turns the named or quick link option on (a Notice for every confirmation from another device). */
   opensLink(id: string): boolean { return this.records.get(id)?.proposal?.opensLink === true; }
+  /** M-4291: no browser off the AgEnD computer confirms it (no Apply now, no code): the General/DM card, or the host. */
+  hostOrCardOnly(id: string): boolean { return this.records.get(id)?.proposal?.hostOrCardOnly === true; }
   /** Capture the private policy while pending; its live session fence remains usable after successful replay. */
   codePolicy(id: string): SettingsChangeProposal["codePolicy"] | null {
     this.prune(); const entry = this.records.get(id), proof = entry?.proposal?.codePolicy;

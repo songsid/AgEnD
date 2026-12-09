@@ -190,3 +190,100 @@ describe("M-4291: FleetManager.connectorsOverLink", () => {
     expect(ask(true, "throw")).toBe(false);
   });
 });
+
+// ── The leader's B: a stdio command added or changed over the link waits for the General/DM card, or the host ──
+const { prepareSettingsEffect } = await import("../src/settings-effect.js");
+
+function planner() {
+  const dir = mkdtempSync(join(tmpdir(), "m4291-plan-")); dirs.push(dir);
+  const fleetConfig = { defaults: {}, instances: { alpha: {} },
+    mcp_servers: { wiki: { type: "stdio", command: "npx", args: ["wiki-mcp@1.2.3"], display_name: "Wiki" }, docs: { type: "http", url: "https://docs.example.invalid/mcp" } } } as any;
+  const connectors = new ConnectorSettings({ dataDir: dir, config: () => fleetConfig, raw: () => ({ instances: { alpha: {} } }) as any, secrets: new ConnectorSecrets(dir) });
+  const plan = (method: string, path: string, body: unknown = {}) => connectors.plan(method, path, body, "owner");
+  return { plan, connectors, fleetConfig };
+}
+
+describe("M-4291 B: which connector changes are a stdio command", () => {
+  const S = "/api/settings/connectors/servers";
+  it("a new stdio server, or a change to its command, arguments or environment, is", () => {
+    const { plan } = planner();
+    expect(plan("PUT", `${S}/fresh`, { server: { type: "stdio", command: "node", args: ["x.js"] } }).stdioCommand).toBe(true);
+    expect(plan("PUT", `${S}/wiki`, { server: { type: "stdio", command: "npx", args: ["wiki-mcp@1.2.4"], display_name: "Wiki" } }).stdioCommand).toBe(true);
+    expect(plan("PUT", `${S}/wiki`, { server: { type: "stdio", command: "bash", args: ["wiki-mcp@1.2.3"], display_name: "Wiki" } }).stdioCommand).toBe(true);
+    expect(plan("PUT", `${S}/wiki`, { server: { type: "stdio", command: "npx", args: ["wiki-mcp@1.2.3"], display_name: "Wiki", env: { WIKI_MODE: "write" } } }).stdioCommand).toBe(true);
+    expect(plan("PUT", `${S}/docs`, { server: { type: "stdio", command: "npx", args: ["docs-mcp"] } }).stdioCommand).toBe(true);   // web address → a command
+  });
+  it("a renamed stdio server, an HTTP server, agents, removal and a tools review are not", () => {
+    const { plan } = planner();
+    expect(plan("PUT", `${S}/wiki`, { server: { type: "stdio", command: "npx", args: ["wiki-mcp@1.2.3"], display_name: "Team wiki" } }).stdioCommand).toBeUndefined();
+    expect(plan("PUT", `${S}/web`, { server: { type: "http", url: "https://web.example.invalid/mcp" } }).stdioCommand).toBeUndefined();
+    expect(plan("PUT", `${S}/wiki/agents`, { agents: ["alpha"], fleet_default: false }).stdioCommand).toBeUndefined();
+    expect(plan("DELETE", `${S}/wiki`).stdioCommand).toBeUndefined();
+    expect(plan("POST", `${S}/wiki/review`, { hash: "a".repeat(64) }).stdioCommand).toBeUndefined();
+  });
+  it("the held change's effect carries it, and only for those", () => {
+    const { connectors, fleetConfig } = planner();
+    const ctx: any = { config: fleetConfig, classic: null, connectorChange: (m: string, p: string, b: unknown, binding: string) => connectors.plan(m, p, b, binding) };
+    const fresh = prepareSettingsEffect("PUT", `${S}/fresh`, { server: { type: "stdio", command: "node", args: ["x.js"] } }, ctx, "owner");
+    expect(fresh.diff?.stdioCommand).toBe(true);
+    const web = prepareSettingsEffect("PUT", `${S}/web`, { server: { type: "http", url: "https://web.example.invalid/mcp" } }, ctx, "owner");
+    expect(web.diff?.stdioCommand).toBeUndefined();
+  });
+});
+
+describe("M-4291 B: proposed over the link, it is held for the General/DM card or the host", () => {
+  function gate(link: { named: boolean } | null, server: unknown) {
+    const { connectors, fleetConfig } = planner();
+    const proposals: any[] = [];
+    const store: any = {
+      findRequest: () => null,
+      propose: (p: any) => { proposals.push(p); return { view: { id: "1".repeat(32), state: "pending", summary: [] }, reused: false }; },
+      get: () => null,
+    };
+    const principal = { id: "sess", label: "Owner", source: link ? "public_link" : "web_session", current: () => true, requester: { handle: "h", label: "Owner" }, localAdmin: () => true };
+    const g = new SettingsHttpConfirmation(store, { principal: () => principal,
+      baseline: async () => ({ config: fleetConfig, classic: null, fingerprint: "f", connectorChange: (m: string, p: string, b: unknown, binding: string) => connectors.plan(m, p, b, binding) }),
+      snapshot: () => null, connectorsOverLink: () => true, selfConfirm: () => null } as never);
+    return new Promise<{ status: number; proposals: any[] }>((resolve) => {
+      const req = Object.assign(new EventEmitter(), { method: "PUT", url: "/api/settings/connectors/servers/fresh", headers: { "content-type": "application/json" }, destroy: vi.fn() });
+      if (link) bindGatewayRequest(req as never, { surface: "gateway", named: link.named, exposureId: EXPOSURE, expectedOrigin: ORIGIN, isCurrent: () => true });
+      let status = 0;
+      const res = Object.assign(new EventEmitter(), { headersSent: false, destroyed: false, once() {}, setHeader() {}, writeHead(c: number) { status = c; (res as any).headersSent = true; },
+        end: () => resolve({ status, proposals }) });
+      expect(g.handle(req as never, res as never, new URL("/api/settings/connectors/servers/fresh", ORIGIN), () => false)).toBe(true);
+      queueMicrotask(() => { req.emit("data", Buffer.from(JSON.stringify({ server }))); req.emit("end"); });
+    });
+  }
+  const STDIO = { type: "stdio", command: "node", args: ["x.js"] }, HTTP = { type: "http", url: "https://web.example.invalid/mcp" };
+  it("a stdio command over the fixed link: held, marked host-or-card", async () => {
+    const r = await gate({ named: true }, STDIO);
+    expect(r.status).toBe(202);
+    expect(r.proposals.map(p => p.hostOrCardOnly)).toEqual([true]);
+  });
+  it("the same change on this computer's own page, or an HTTP server over the link: held as before, not marked", async () => {
+    expect((await gate(null, STDIO)).proposals.map(p => p.hostOrCardOnly)).toEqual([undefined]);
+    expect((await gate({ named: true }, HTTP)).proposals.map(p => p.hostOrCardOnly)).toEqual([undefined]);
+  });
+});
+
+describe("M-4291 B: no browser off the AgEnD computer confirms it — no Apply now, no code", () => {
+  const actor = { adapter_id: "host", user_id: "host" };
+  const self = (onHost: boolean, strict = false) => ({
+    settingsRole: () => ({ role: { ok: true, actor, account: false, onHost, outsideSession: false }, handle: "h" }),
+    settingsCodeRole: () => ({ role: { ok: true, actor, account: false, onHost, outsideSession: false }, handle: "h" }),
+    strictFor: () => strict, settingsRemoteNoticeKind: () => null, logger: { info() {} },
+    webRemoteAccess: () => ({ isEnrolled: () => true }),
+  });
+  const store = (flag: boolean) => ({ hostOrCardOnly: () => flag, codePolicy: () => null, opensLink: () => false });
+  const P = FleetManager.prototype as any;
+  it("Apply now: refused off the computer when marked; offered on it, and for an unmarked change", () => {
+    expect(P.settingsSelfConfirmation.call(self(false), store(true), {}, "id")).toBeNull();
+    expect(P.settingsSelfConfirmation.call(self(true), store(true), {}, "id")).not.toBeNull();
+    expect(P.settingsSelfConfirmation.call(self(false), store(false), {}, "id")).not.toBeNull();
+  });
+  it("the authenticator code: never asked for a marked change (the page names the General card), still for others", () => {
+    expect(P.settingsTotpState.call(self(false, true), store(true), {}, "id")).toBeNull();
+    expect(P.settingsTotpState.call(self(false, true), store(false), {}, "id")).toBe("ready");
+    expect(P.settingsCodeSession.call(self(false, true), store(true), {}, "id")).toBeNull();
+  });
+});

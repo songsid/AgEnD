@@ -467,6 +467,12 @@ export interface SettingsChangeDiff {
    * owner asks for a code it is never confirmed over a link (fleet-manager.ts).
    */
   opensLink?: true;
+  /**
+   * M-4291: an AgEnD connectors change that adds or changes a stdio command (connector-settings.ts, planSave): arbitrary
+   * code run as the Fleet's account. Proposed over the public link, it is never confirmed by a browser off the AgEnD
+   * computer — no Apply now, no authenticator code — only by the General/DM card or on the AgEnD computer itself.
+   */
+  stdioCommand?: true;
 }
 /** Compare the entire normalized effect, including removals and primary/order. */
 export function settingsChangeDiff(before: unknown, after: unknown, options: {

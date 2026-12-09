@@ -1,6 +1,6 @@
 # AgEnD connectors over the fixed (named) public link (M-4291)
 
-Status: design for review. The build follows in this PR after review.
+Status: decided (the leader chose B on 2026-12-09) and built in this PR.
 
 ## Today
 
@@ -31,15 +31,27 @@ Status: design for review. The build follows in this PR after review.
 - Anyone else over a link gets `403 connectors_local_only`: an unverified or read-only session, a temporary-link request that somehow reached the handler, or a session whose role lapsed. A guest never reaches Settings.
 - Locally nothing changes.
 
-### 3. Changes keep the existing held-change confirmation
-- A connector change over the fixed link is the same held change as locally, and it is confirmed by the existing paths. No new mechanism.
-- **Decision needed: see "Open question" below.**
+### 3. Changes keep the held-change confirmation; a stdio command over the link waits for the General/DM card (B)
+- Every connector change over the fixed link is a held change, as locally. The confirmation layer proposes it only for the
+  verified admin (`connectorsOverLink`, checked before anything is held).
+- **The leader's B.** A save that adds or changes a stdio command (`ConnectorPlan.stdioCommand`) is marked. That covers:
+  - a new stdio server;
+  - any change to a saved one except its display name (command, arguments, environment …), compared canonically;
+  - a server changed from a web address to a command;
+  - any key value typed or brought in.
+  Proposed over the link, the held change carries `hostOrCardOnly`. While it is set, no browser off the AgEnD computer confirms it:
+  - `settingsSelfConfirmation` offers no Apply now;
+  - `settingsCodeSession` and `settingsTotpState` offer no authenticator code.
+  It is confirmed on the General/DM card, or in the browser on the AgEnD computer. The page shows the existing line "To apply it, press Confirm on the card in General on …".
+- The threat it answers: a stolen verified session on the fixed link could otherwise run any command it likes as the Fleet's account. A stdio command is arbitrary code, unlike a vetted CLI package.
+- HTTP servers, renaming, the agents choice, removal and the tools review follow A: they are confirmed as other Fleet changes over the link are.
+- #3352 F1's rule (Hub-outward changes never confirmed by the asker's own browser) is only a comment in `settings-effect.ts` today: AGEND-122 made those changes "confirmed as any change is", and `opensLink` only picks the Notice. So `hostOrCardOnly` is the one field this adds to the held change. No other mechanism is new: the card, the store and the replay are the existing ones.
 
 ### 4. The tab
 - `settings-agend-connectors.js` no longer decides from `dataset.publicLink` alone. It asks `GET /api/settings/connectors`.
 - On `403 connectors_local_only`, or on a `404` over a link, it shows the #4950 line as today: no buttons and no error.
 - On `200` it shows the full tab. A change answers `pending_confirmation`, and the page shows the pending-change notice it already uses for other Settings changes.
-- No new strings are planned. If the open question goes to B, one line may be needed ("Confirm this in General or your DM"); it would come to the leader.
+- No new strings: a marked change's page shows the existing "press Confirm on the card in General" line.
 
 ### 5. Audit and tests
 - Link-parity audit: the connectors entries change from "this computer only" to "fixed link, verified admin; the temporary link refuses".
@@ -52,17 +64,6 @@ Status: design for review. The build follows in this PR after review.
     - guest refused.
   - A mutation over the link without replay → 403 `admin_confirmation_required`. With a held change → `pending_confirmation`.
   - UI: the line on 403 and 404, the full tab on 200.
-
-## Open question for the leader: who confirms a stdio change made over the link
-
-Today a held change is confirmed at once when the asker's own session passes `settingsSelfConfirmation` ("Apply now", #2170 / AGEND-122). Over the fixed link that is already true for a verified admin's CLI install and other host-level changes (decision 7933bf90). The exceptions:
-- an admin whose own "ask for my code" switch is on, who gives their authenticator code;
-- "Only this computer can authorize", which waits for the General/DM card or the host.
-
-- **A (recommended; no new mechanism):** connector changes over the fixed link follow exactly that rule, like a CLI install over the link. General is told of a change confirmed from the web where a chat card could have been posted (the existing notice).
-- **B (stricter):** an *added or changed stdio command* over the link is never confirmed by the asker's own browser. It always waits for the primary General's card (or DM), or the host. This is the rule `settings-effect.ts` describes for Hub-outward changes (#3352 F1). It needs one flag on that held change (e.g. `selfConfirm: "local-only"`), honoured in `settingsSelfConfirmation` when the request is a gateway one. HTTP servers and enable, disable, remove and agents changes stay as in A.
-
-The card's wording ("General / DM card") reads as B. A matches "reuse the existing mechanism". I'll build whichever is chosen.
 
 ## Not changed
 - The temporary link, guests, and read sessions.
