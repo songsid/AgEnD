@@ -1148,7 +1148,7 @@ function ensureDialogueStyle() {
 }
 export function Office({ view: given, traffic, q = "", lease, onOpen, assetUrl, assetImage, opening, talk, chatUi = null, more = false, onMore = null, live = null, onLive = null,
   oneOffice = false, readOnly = false, stream = true, storage = undefined, cardRows = null, words = null, cardAction = null, cardName = null, officesKey = undefined, foldBar = false, cardPhoto = null, characters = null,
-  holdBlips = false }) {
+  holdBlips = false, sampledAt = null }) {
   // M-3253: on a phone the page above (fleet-canvas.js) puts a ⋯ in its bar: `more` is that sheet open, `onMore(open)`;
   // `live` / `onLive` its Live toggle, which moves into the sheet. Without one (a share link's page) the bar stays.
   useLayoutEffect(ensureDialogueStyle, []);
@@ -1195,18 +1195,18 @@ export function Office({ view: given, traffic, q = "", lease, onOpen, assetUrl, 
   const [renames, setRenames] = useState(() => store.renames());
   // M-4277 (`holdBlips`, the Fleet office): a working stretch shorter than WORK_HOLD_MS walks nobody to the desk.
   // Live edges: a timer shows the held work once it is due. Polling (the dashboard's fallback, a share page): only a
-  // frame read after the hold confirms it — a new `view`, or a status frame that changed nothing (#5008 review).
-  const seenWork = useRef(new Map()), workSampleAt = useRef(0), workGiven = useRef(null);
+  // status read after the hold confirms it — the dashboard's status frame, or `sampledAt` (a share page's successful
+  // read, performance.now()). Never `view` changing: any store update rebuilds it (#5008 review).
+  const seenWork = useRef(new Map()), workFrameAt = useRef(-Infinity);
   const [workTick, setWorkTick] = useState(0);
   const steady = useMemo(() => {
     if (!holdBlips) return { view: given, wakeAt: null, live: false };
     const at = performance.now();
-    if (workGiven.current !== given) { workGiven.current = given; workSampleAt.current = at; }
     const live = stream !== false && appStore.get().connection === "live";
-    const r = steadyWorking(given, seenWork.current, at, WORK_HOLD_MS, live ? at : workSampleAt.current);
+    const r = steadyWorking(given, seenWork.current, at, WORK_HOLD_MS, live ? at : Math.max(workFrameAt.current, sampledAt ?? -Infinity));
     seenWork.current = r.next;
     return { ...r, live };
-  }, [given, holdBlips, workTick]);
+  }, [given, holdBlips, workTick, sampledAt]);
   useEffect(() => {
     if (steady.wakeAt == null) return undefined;
     if (steady.live) {
@@ -1214,10 +1214,10 @@ export function Office({ view: given, traffic, q = "", lease, onOpen, assetUrl, 
       return () => clearTimeout(id);
     }
     const sub = streamOn();
-    if (!sub) return undefined;                          // a share page: its next read brings a new `view`
+    if (!sub) return undefined;                          // a share page: its next read brings a new `sampledAt`
     let id = null;
     // After the store has taken the frame (its own listener runs first): a frame saying idle has already changed `view`.
-    const off = sub("status", () => { clearTimeout(id); id = setTimeout(() => { workSampleAt.current = performance.now(); setWorkTick((n) => n + 1); }, 0); });
+    const off = sub("status", () => { clearTimeout(id); id = setTimeout(() => { workFrameAt.current = performance.now(); setWorkTick((n) => n + 1); }, 0); });
     return () => { clearTimeout(id); off?.(); };
   }, [steady]);
   const view = useMemo(() => renamedView(steady.view, renames), [steady.view, renames]);

@@ -888,6 +888,10 @@ describe("the Office canvas on the page", () => {
         await frame({ atlas: "working" });                                 // one poll caught the blip
         await wait(3_100);
         expect(working()).toBe(0);                                         // the timer does not promote a stale sample
+        // An unrelated store change rebuilds the view: it is no status read, so it confirms nothing (#5008 review).
+        app.appStore.set((s: any) => ({ ...s, instances: s.instances.map((i: any) => (i.name === "sage" ? { ...i, display_name: "Sage 2" } : i)) }));
+        await settle(6);
+        expect(working()).toBe(0);
         await frame({});                                                   // the next poll: idle
         expect(working()).toBe(0);
         await frame({ atlas: "working" });                                 // real work starts

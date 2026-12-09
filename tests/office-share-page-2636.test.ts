@@ -144,6 +144,35 @@ describe("the share page module (#2636)", () => {
     await p.unmount();
   });
 
+  // M-4277 (#5008 review): the share page polls; only its own successful state read after the hold shows held work, so
+  // a single working read between idle ones never walks anyone to the desk.
+  it("a single working read between idle reads never shows; sustained work shows on the first read after the hold", async () => {
+    const script = ["idle", "working", "idle", "idle", "working", "working", "working", "working", "working", "working"];
+    let reads = 0;
+    const exec = () => script[Math.min(reads, script.length - 1)];
+    const reply = (status: number, body: unknown) => ({ ok: status === 200, status, json: async () => body });
+    const timers = { ...globalThis, fetch: async (u: string) => {
+      if (u === `${BASE}/state`) {
+        const st = exec(); reads++;
+        return reply(200, { instances: [{ name: "dev-a", display_name: "Ada", status: "running", execution_state: st }],
+          org: { general: [], teams: [{ name: "dev", members: ["dev-a"] }], instances: {} }, needs: [], traffic: { now: "t", items: [] }, office: "hq" });
+      }
+      if (u === `${BASE}/offices`) return reply(200, { rev: 1, offices: [{ id: "hq", name: "HQ", skin: "pixel", members: [] }], readable: true });
+      if (u === `${BASE}/office-acts`) return reply(200, { acts: [], now: Date.now() });
+      if (u === `${BASE}/office-skins`) return reply(200, { packs: [] });
+      return reply(404, {});
+    } };
+    const working = () => p.root.querySelectorAll(".oo-mini-dot.st-working").length;
+    const seen: Array<[number, number]> = [];
+    await p.mount(h(S.SharePage, { base: BASE, timers, pollMs: 1_000 }));
+    for (let i = 0; i < 40 && reads < script.length; i++) { await new Promise(r => setTimeout(r, 250)); await settle(); seen.push([reads, working()]); }
+    // Reads 1–4 (idle, working, idle, idle): never shown. From read 5 on, working; shown only once a read 3 s after
+    // the first working one (read 8 or later) still says working.
+    for (const [r, w] of seen) if (r <= 7) expect(w, `after read ${r}`).toBe(0);
+    expect(seen.some(([r, w]) => r >= 8 && w === 1)).toBe(true);
+    await p.unmount();
+  }, 20_000);
+
   it("does not offer Carousel even with two stored offices (#4010)", async () => {
     const state = { instances: [{ name: "dev-a", display_name: "Ada", status: "running", execution_state: "working" }],
       org: { general: [], teams: [{ name: "dev", members: ["dev-a"] }], instances: {} }, needs: [], traffic: { now: "t", items: [] }, office: "hq" };
