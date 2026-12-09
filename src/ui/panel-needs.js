@@ -51,6 +51,8 @@ register("needs", {
   en: {
     otherEmpty: "No other items are waiting for you.", title: "Needs you", empty: "Nothing needs you right now", emptyHint: "When an agent waits for you, it shows here — and in your chat app's General.", emptyHintWeb: "When an agent waits for you, it shows here.",
     open: "Open chat", kiroOpen: "Open agent", kiroMigration: "Migration instructions", openCard: "Open the card", noAssignee: "Task board (nobody assigned)", hubGroup: "Hub", fleetSignIns: "AI accounts", signIn: "Connect account",
+    signInDismiss: "Not using it", signInDismissing: "Saving…", signInDismissTitle: "Stop asking about {0}?", signInDismissConfirm: "Stop asking",
+    signInDismissMessage: "{0} leaves Needs you and stays gone after a restart. You can still connect it later in Settings → Accounts.",
     checklist: "{0} of {1} checklist items ticked", acknowledge: "Acknowledge", acknowledging: "Acknowledging…", answering: "Answering…",
     hubClose: "Close this question", hubClosing: "Closing…", hubCloseTitle: "Close this question?", hubCloseConfirm: "Close question", hubCloseDetail: "Close this question to end it here.", hubCloseMessage: "The Hub tells the asker this question is closed, and closing is final. The asker can send a new question. An answer already sent stays visible, and work the agent has started carries on.", hubCloseDone: "The question is closed on the Hub.", hubCloseAnswered: "An answer already reached the Hub; it was kept.", hubCloseVerify: "Verify your admin account, then close this question again.", hubCloseForbidden: "Only an admin who manages this agent can close its question.", hubCloseUnsupported: "Update the Hub to close this question. It is still held.", hubCloseUnavailable: "The Hub didn't confirm the closure. Check its connection and close it again.",
     ownerQuestion: "Hub question waiting for your decision", ownerAllow: "Let {0} answer", ownerDecline: "Don’t answer", ownerDecided: "Decision saved.",
@@ -88,6 +90,8 @@ register("needs", {
   "zh-TW": {
     otherEmpty: "沒有其他待處理事項。", title: "等你處理", empty: "目前沒有需要你處理的事", emptyHint: "Agent 在等你時，會出現在這裡——也會出現在聊天 app 的 General。", emptyHintWeb: "Agent 在等你時，會出現在這裡。",
     open: "開啟聊天", kiroOpen: "開啟 Agent", kiroMigration: "遷移說明", openCard: "打開卡片", noAssignee: "任務看板（沒有負責人）", hubGroup: "Hub", fleetSignIns: "AI 帳號", signIn: "連接帳號",
+    signInDismiss: "不使用", signInDismissing: "儲存中…", signInDismissTitle: "不再提醒 {0}？", signInDismissConfirm: "不再提醒",
+    signInDismissMessage: "{0} 會從「等你處理」移除，重新啟動後也不會再出現。之後仍可在「設定 → 帳號」連接。",
     checklist: "清單已勾 {0}/{1} 項", acknowledge: "確認", acknowledging: "確認中…", answering: "回覆中…",
     hubClose: "不處理這題", hubClosing: "結束中…", hubCloseTitle: "不處理這題？", hubCloseConfirm: "不處理這題", hubCloseDetail: "可以在這裡結束這題。", hubCloseMessage: "Hub 會告訴提問者這題已結束，結束後無法復原。提問者可以另問一題。已經送出的答案會保留，Agent 已經開始的工作會繼續進行。", hubCloseDone: "Hub 已確認結束這題。", hubCloseAnswered: "答案已經送達 Hub，原有答案會保留。", hubCloseVerify: "請先驗證管理員帳號，再結束這題。", hubCloseForbidden: "只有管理這個 Agent 的管理員可以結束這題。", hubCloseUnsupported: "請先更新 Hub，才能結束這題。目前仍保留暫停項目。", hubCloseUnavailable: "Hub 沒有確認結束，請檢查連線後再結束一次。",
     ownerQuestion: "Hub 提問正在等你決定", ownerAllow: "讓 {0} 回答", ownerDecline: "不要回答", ownerDecided: "已儲存決定。",
@@ -337,6 +341,20 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
     setClaim("acks", item.id, res && res.ok ? "done" : null);
     toast((body && (body.message || body.error)) || t("app.failed"), !!(res && res.ok));
   };
+  // M-4274: a CLI chosen at install that the person won't use leaves the saved checklist (Settings → Accounts can still connect it).
+  const dismissKey = `signin-dismiss:${item.id}`, dismissAck = c.acks[dismissKey];
+  const dismissSignIn = async () => {
+    const backend = item.signInChecklist && item.signInChecklist.backend;
+    if (!backend || claims.get().acks[dismissKey]) return;
+    if (!await confirmDialog({ title: tn("signInDismissTitle", backend), message: tn("signInDismissMessage", backend), confirmLabel: tn("signInDismissConfirm") })) return;
+    if (claims.get().acks[dismissKey]) return;
+    setClaim("acks", dismissKey, "busy");
+    let ok = false;
+    try { ok = (await fetch("/ui/browser-backend-signins", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ operation: "dismiss", backend }) })).ok; } catch { /* failed */ }
+    // Taken: it stays claimed until the server's next `needs` drops it. Refused: free again.
+    setClaim("acks", dismissKey, ok ? "done" : null);
+    if (!ok) toast(t("app.failed"), false);
+  };
   const closeKey = `hub-close:${item.id}`, closeAck = c.acks[closeKey];
   const closeHub = async () => {
     if (claims.get().acks[closeKey]) return;
@@ -456,6 +474,7 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
         ${item.type === "delivery" || item.type === "missed" || item.reason === "mcp_missing" ? html`<button type="button" class="btn btn-sm" disabled=${!!ack} onClick=${acknowledge}>
             <${Icon} name="check" size=${14} />${ack === "busy" ? tn("acknowledging") : tn("acknowledge")}</button>` : null}
         ${(item.reason === "auth_paused" || item.reason === "backend_signin") && item.signIn && signInOffered() ? html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => openSignIn(item.signIn)}>${tn("signIn")}</button>` : null}
+        ${item.reason === "backend_signin" && item.signInChecklist && signInOffered() ? html`<button type="button" class="btn btn-sm" disabled=${!!dismissAck} onClick=${dismissSignIn}>${dismissAck === "busy" ? tn("signInDismissing") : tn("signInDismiss")}</button>` : null}
         ${item.type === "task" && item.card ? html`<a class="btn btn-sm" href=${`/ui/fleet?card=${encodeURIComponent(item.card.code)}`}>${tn("openCard")}</a>` : null}
         ${item.runtimeUpdate ? html`<a class="btn btn-sm" href="/settings/runtimes">${runtimeUpdateText("open")}</a>` : null}
         ${item.kiroChoice === true ? html`<a class="btn btn-sm" href="https://github.com/songsid/AgEnD/blob/main/src/general-knowledge/skills/kiro-engine-migration/SKILL.md" target="_blank" rel="noopener noreferrer">${tn("kiroMigration")}</a>` : null}

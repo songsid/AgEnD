@@ -113,3 +113,14 @@ it("AGEND-215: cancel {operation, backend} ends the run only when it is on that 
   expect((await h.call(h.admin.headers, { operation: "cancel", backend: "codex" })).status).toBe(200);
   expect(h.service.activeBackend).toBeNull(); expect(h.transport.close).toHaveBeenCalledOnce();
 });
+it("M-4274: dismiss takes a checklist CLI out of the saved file; it needs an admin session and a CLI on the checklist", async () => {
+  const h = await rig();
+  expect((await h.call(h.session("read").headers, { operation: "dismiss", backend: "antigravity" })).status).toBe(403);
+  for (const backend of ["grok", "codex; sh"]) expect((await h.call(h.admin.headers, { operation: "dismiss", backend })).status, backend).toBe(400);
+  const off = await h.call(h.admin.headers, { operation: "dismiss", backend: "kiro-cli" });
+  expect(off.status).toBe(409); expect(off.body).toEqual({ error: "invalid_signin_checklist" });
+  const done = await h.call(h.admin.headers, { operation: "dismiss", backend: "antigravity" });
+  expect(done.status).toBe(200); expect(done.body.selected).toEqual(["codex"]); expect(done.body.pending).toEqual(["codex"]);
+  expect(readPendingBackendSignIns(h.dir)).toEqual({ version: 1, selected: ["codex"], pending: ["codex"] });
+  expect(h.transport.start).not.toHaveBeenCalled();
+});

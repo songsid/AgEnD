@@ -83,6 +83,8 @@ export interface NeedsYouItem {
    * which every panel already renders with its Sign in button; the chat line adds the detail.
    */
   keepAlive?: true;
+  /** M-4274: a CLI chosen at install that still waits for its first sign-in; the person may say they won't use it (it then leaves the saved checklist). */
+  signInChecklist?: { backend: string };
   /** M-3749: the missing MCP servers and the profiles, for each surface to word in its own language (detail is the fallback). */
   mcpMissing?: { names: string[]; from: string; to: string };
 }
@@ -385,7 +387,7 @@ export function deriveNeedsYou(inputs: NeedsYouInputs): NeedsYouItem[] {
   // Installer-selected backends are fleet-level web items, including when no agent uses them.
   for (const b of inputs.backendSignIns ?? []) items.push({
     id: `backend-signin:${b.backend}:${b.since}`, type: "backend", instance: "", reason: "backend_signin", detail: b.backend, since: b.since,
-    ...(b.browser ? { signIn: { backend: b.backend } } : {}),
+    signInChecklist: { backend: b.backend }, ...(b.browser ? { signIn: { backend: b.backend } } : {}),
   });
 
   // #3292: a kept sign-in that needs signing in again, did not renew, keeps failing, or is about to end anyway.

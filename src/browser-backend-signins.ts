@@ -24,6 +24,8 @@ export interface BrowserBackendSignInDeps {
   accountsPage?: boolean;
   lock?: LoginWindowLock;
   changed?(event: { backend: StructuredBackend; phase: string; reason?: string }, owner: object, launched: boolean): void;
+  /** M-4274: the saved checklist lost a CLI (dismiss): what reads it (Needs you) reads it again. */
+  checklistChanged?(): void;
 }
 export interface BrowserBackendSignInSnapshot {
   selected: OnboardingBackend[];
@@ -180,6 +182,20 @@ export class BrowserBackendSignIns {
     if (this.run?.backend === backend) await this.cancel(owner);
     if (!this.current(owner)) throw new Error("signin_session_expired");
     this.skipped.add(backend as OnboardingBackend); this.persist();
+    return this.snapshot(owner);
+  }
+  /**
+   * M-4274: the person won't use this CLI. Unlike skip (this page only), it leaves the saved checklist, `selected` and `pending` both, so Needs you
+   * stops asking after a restart too. Signing it in later from Settings → Accounts selects it again (that dialog adds what it signs in).
+   */
+  async dismiss(owner: object, backend: string): Promise<BrowserBackendSignInSnapshot> {
+    if (!this.current(owner) || !this.record.selected.includes(backend as OnboardingBackend)) throw new Error("invalid_signin_checklist");
+    if (this.run?.backend === backend) await this.cancel(owner);
+    if (!this.current(owner)) throw new Error("signin_session_expired");
+    this.checklistRevision++;   // a scan in flight read the old list: it must not write the backend back
+    this.record = { version: 1, selected: this.record.selected.filter(b => b !== backend), pending: this.record.pending.filter(b => b !== backend) };
+    delete this.states[backend as OnboardingBackend]; this.skipped.delete(backend as OnboardingBackend);
+    this.persist(); this.deps.checklistChanged?.();
     return this.snapshot(owner);
   }
   /** False means a credential writer may still exist: the caller must not hand over. */
