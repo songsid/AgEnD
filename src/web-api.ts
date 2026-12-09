@@ -640,6 +640,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** #1723: the same for a page of the public link (exposure `exposureId`, at `dashboardOrigin`); absent: none there. */
   publicPreviewForUi?(exposureId: string, dashboardOrigin: string): PublicPreviewForUi;
   emitSseEvent(event: string, data: unknown): void;
+  /** M-4302 P2: an answer to an agent's ask for a secret, from the person asked (FleetManager.answerSecretRequest). */
+  answerSecretRequest?(id: string, actor: { adapterId: string; userId: string }, value: unknown): Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" }>;
   /** The web chat's recent messages (history + SSE replay); absent in contexts that have no chat. */
   readonly webChatHistory?: WebChatHistory;
   /** #2293: the global search index (null or absent: off — web.search.enabled false — or not started). */
@@ -3618,6 +3620,11 @@ export function handleWebRequest(
     return true;
   }
 
+  // M-4302 P2 (§4.2): the web chat's answer to an agent's ask — the person asked, web-verified; the id in the body.
+  if (method === "POST" && path === "/ui/secret-request") {
+    handleSecretRequestAnswer(req, res, url, ctx);
+    return true;
+  }
   // M-4302 (docs/design/agent-secrets.md §2–§3): a secret for an agent — its own route, never /ui/send or its retry queue.
   if ((method === "GET" && path === "/ui/secrets") || (method === "POST" && (path === "/ui/secrets" || path === "/ui/secrets/delete"))) {
     handleAgentSecrets(req, res, url, ctx, path === "/ui/secrets/delete" ? "delete" : method === "GET" ? "list" : "save");
@@ -5729,6 +5736,34 @@ function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL,
     if (key && status !== 200) secretSaves.delete(key);
     answer(status, out);
   })().catch(() => answer(500, { error: "secret_write" }));
+}
+
+/**
+ * M-4302 P2 (docs/design/agent-secrets.md §4.2): `{ id, value }` — the answer to an agent's ask, from the web person it
+ * names (the session's own account, web-verified). Read once from a body of at most 16 KiB; the value goes to the fleet's
+ * saver only: never into an answer, a log or an event. The agent is told by the fleet (a notice with the path).
+ */
+function handleSecretRequestAnswer(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext): void {
+  const arrival = webAuthorityOf(req, url, ctx);
+  const answer = (status: number, body: Record<string, unknown>) => { if (!res.headersSent && !res.destroyed) json(res, status, body); };
+  void (async () => {
+    let raw: unknown;
+    try { raw = JSON.parse((await readBoundedWebBody(req, SECRET_BODY_MAX)).toString("utf8")); }
+    catch { answer(400, { error: "invalid_body" }); return; }
+    if (!permitWebContinuation(req, res, ctx)) return;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) { answer(400, { error: "invalid_body" }); return; }
+    const body = raw as Record<string, unknown>;
+    if (!ctx.answerSecretRequest) { answer(404, { error: "secret_request_gone" }); return; }
+    if (guestRequestOf(req)) { answer(403, { error: "secret_not_allowed" }); return; }
+    const { authority } = confirmAfterBody(arrival, webAuthorityOf(req, url, ctx));
+    if (authority.kind !== "web-verified") { answer(403, { error: "secret_not_verified" }); return; }
+    const person = webPersonOf(req, url, ctx);
+    if (!person) { answer(401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
+    const out = await ctx.answerSecretRequest(String(body.id ?? ""), { adapterId: "web", userId: person.userId }, body.value);
+    body.value = undefined;
+    if ("ok" in out) { answer(200, { saved: true, name: out.name }); return; }
+    answer(out.refused === "gone" ? 410 : out.refused === "not_for_you" ? 403 : out.refused === "invalid_value" ? 400 : 500, { error: `secret_request_${out.refused}` });
+  })().catch(() => answer(500, { error: "secret_request_write" }));
 }
 
 function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebApiContext): void {

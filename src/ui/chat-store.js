@@ -183,6 +183,24 @@ export function createChatStore(deps) {
     s.msgs[u.instance] = R().applyReplyButtons(before, u.buttons);
     if (s.msgs[u.instance] !== before) changed(u.instance, "msgs");
   }
+  /** M-4302 P2: an ask for a secret ended (saved or expired) — its reply shows how. Never back to open. */
+  function applySecretRequest(u) {
+    if (!u || typeof u.instance !== "string" || !u.request || typeof u.request.id !== "string") return;
+    const list = s.msgs[u.instance];
+    if (!Array.isArray(list)) return;
+    const i = list.findIndex((m) => m && m.secretRequest && m.secretRequest.id === u.request.id);
+    if (i < 0 || list[i].secretRequest.state !== "open" || (u.request.state !== "saved" && u.request.state !== "expired")) return;
+    const out = list.slice();
+    out[i] = { ...list[i], secretRequest: { ...list[i].secretRequest, state: u.request.state } };
+    s.msgs[u.instance] = out; changed(u.instance, "msgs");
+  }
+  /** M-4302 P2: this page's answer to an ask — `{ ok }` or `{ error }` (the server's code). The value is not kept. */
+  async function answerSecretRequest(instance, id, value) {
+    let r;
+    try { r = await api("POST", "/ui/secret-request", { instance, id, value }); }
+    catch { return { error: "failed" }; }
+    return r && r.saved === true ? { ok: true } : { error: r && typeof r.error === "string" ? r.error : "failed" };
+  }
   /** #2305: the instance reacted to a message — its bubble shows it. */
   function applyReactions(u) {
     if (!u || typeof u.instance !== "string" || typeof u.boot !== "string" || typeof u.id !== "number") return;
@@ -857,6 +875,7 @@ export function createChatStore(deps) {
     stream.on("prompts", applyPrompts);
     stream.on("prompt_resolved", resolvePrompt);
     stream.on("reply_buttons", applyReplyButtons);
+    stream.on("secret_request", applySecretRequest);   // M-4302 P2
     stream.on("reactions", applyReactions);                              // #2305
     stream.on("clock", noteServerClock);                                  // #1823
     stream.on("models", reloadModelMenu);
@@ -871,7 +890,7 @@ export function createChatStore(deps) {
     onAgentReply: liveReplies.subscribe,
     attach, applyStatus, applyActivity, ingest, applyDeliveries, openHistory, onGap,
     onPrompt, applyPrompts, resolvePrompt, answerPrompt, answerByNonce, holdPrompt, releasePrompt, promptsFor,
-    applyReplyButtons, clickReplyButton,
+    applyReplyButtons, clickReplyButton, applySecretRequest, answerSecretRequest,
     uploadFile, send, retryOutgoing, resendMessage, canResend, deleteOutgoing, putBackOutgoing, threadRows, addFiles, removeFile, attachPastedText, fileBackAsText, isPasted, setDraft,
     startReply, clearReply, findQuoted, loadOlder, loadNewer, loadAround, backToLatest, pagingState, addToDraft, captureDraft, draftCurrent, clearCapturedDraft, acceptDraft,
     cancelReply, isUser, runCommand, dismissCommand, commandFree, reloadModelMenu,

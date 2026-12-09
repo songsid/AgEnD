@@ -102,42 +102,55 @@ Details & settings → Workspace gets a "Secrets" block that reads and writes on
 
 `reply` takes `secret_request: { name, for }`.
 
-- `for` is the person's `#ID` from a message header in this chat.
+- `for` is the person as their message header names them: `name@dc#ID`, or `name@web#ID` (`@web:v` / `@web:g` are
+  accepted as `@web`). `@tg` is refused until P3. `text` is still required: it is shown above the ask's line.
 - It can't be combined with `buttons`, `poll` or `stickers`.
-- The person must be someone who may already talk to this agent here (a fleet admin or an allowlisted user on this
-  platform). Otherwise the call is refused with `secret_request_person`.
+- A Discord person must be someone who may already talk to this agent there (a fleet admin or an allowlisted user,
+  never a fleet bot; a ClassicBot room gives its members no exception), and the reply must go to Discord. Otherwise the call is refused with a plain-language reply error.
   - Threat: an agent that has been prompt-injected asks a bystander in a shared channel for a credential.
 - The card says which agent asks, for what name, and where it will be saved. The agent's reply text appears above it.
 - **Limits.** One pending request per (instance, person), and at most 5 asks per agent an hour. This stops an agent
   that loops, or has been injected, from spamming cards.
 - **If the name is saved already.** The card says it replaces the saved `<name>`, so an injected ask can't quietly swap
   out a working token.
-- The pending request is `{id (128-bit random), instance, name, person, chat, expires}`. It lives 15 minutes, can be
-  answered once, and is held in memory. A restart ends it, the card then says the request ended, and the agent can ask
-  again.
-- On an answer: the saver (§1, with `replace: true`, because the agent asked by name), then the §1 line. The card is
-  edited to "<person> saved "<name>"". When it expires, the card is edited to "This request ended" and the agent gets
-  `🔒 <person> didn't answer the request for "<name>".`
+- The pending request is `{id (128-bit random), instance, name, person, chat, expires}` (src/secret-requests.ts). It
+  lives 15 minutes, can be answered once (a second submit while the first saves is refused), and is held in memory. A
+  restart ends it: its Discord button then answers "This ask has ended." (the card itself is not edited, since the
+  message id was in memory), and the agent can ask again.
+- On an answer: the saver (§1, with `replace: true`, because the agent asked by name). The agent gets a system notice
+  in the ask's chat (the poll-results path): `🔒 <person> saved the secret "<name>" you asked for at <path>. …`. The
+  card is edited to "<person> saved "<name>"". When it expires, the card is edited to "This ask for "<name>" ended."
+  and the agent gets `🔒 <person> didn't answer your ask for the secret "<name>" within 15 minutes.`
+- The example command in the agent's lines quotes the path as one shell word (`'…'\''…'`), so a `'` in the path is
+  safe (Fable, P1 review).
 
 ### 4.2 Web (P2)
 
-- The card shows an inline masked input and a Save button only in sessions whose person is `for`. Everyone else sees
-  "Waiting for <person>".
-- `POST /ui/secret-request {instance, id, value}` checks that the session's person is `for` and that the authority is
-  §2's. The id travels in the body, never in a URL.
-- A request posted in Discord or Telegram shows the read-only "Waiting for <person>" line in the web chat. The person
-  answers where they were asked, because linking a web account to a Discord or Telegram account is out of scope.
+- A web person is `{adapterId: "web", userId}`, where `userId` is the id a web message header carries (the signed-in
+  account's platform user id). A web ask made from a Discord topic adds "Answer it in the web chat." to the Discord line.
+- The card (chat-thread.js; its strings registered by panel-chat.js, its consumer) shows a masked input
+  (`type=password`, `autocomplete=off`) and Save in every non-guest session, with "Only <person> can answer.". The
+  server decides: `POST /ui/secret-request {instance, id, value}` (16 KiB cap) needs §2's web-verified authority, and the
+  session's person must be `for`; otherwise 403 `secret_request_not_for_you`. An ended ask is 410, a bad value 400.
+  The id travels in the body, never in a URL. Save empties the field after a save; the value is never kept on the page.
+- A guest's page shows "Only <person> can answer." with no field.
+- The ask is live only: it rides the reply's SSE message and the history's copy, the `secret_request` event moves it to
+  saved or ended, and web-chat.json never stores it (a restart drops it, like reply buttons).
+- A request posted in Discord shows the read-only "Waiting for <person> to answer in Discord." in the web chat. The
+  person answers where they were asked.
 
 ### 4.3 Discord (P2)
 
 - The card has one button, `Enter secret`, with custom id `sr:<id>`. The button handler today calls `deferUpdate()`
   first (`discord.ts` interactionCreate). `sr:` buttons branch before that, because a modal has to be the
   interaction's first response.
-- A press from someone other than `for` gets an ephemeral "This request is for <person>.".
+- A press from someone other than `for` gets an ephemeral "This ask is for <person>.". With no fleet listener the press
+  is acknowledged (`deferUpdate`) so Discord shows no failure.
 - A press from `for` opens `showModal` with one short-style TextInput (label = the name, required, max 4000).
 - The modal submit (`srm:<id>`) is handled by a new `isModalSubmit()` branch. It sits before any generic interaction
-  logging. Nothing serializes `interaction.fields` or the modal's components, including discord.js debug output. It runs the saver, then replies with an
-  ephemeral "Saved.". The modal content is never posted.
+  logging. Nothing serializes `interaction.fields` or the modal's components, including discord.js debug output. It defers an ephemeral reply, hands
+  `{id, userId, value}` to the fleet's listener only, and edits in the outcome ("Saved "<name>". The agent was told
+  where it is." or the refusal). The modal content is never posted.
 - Discord has no password masking in modals. The value is visible on the person's own screen while they type, and it
   passes through Discord's servers.
 

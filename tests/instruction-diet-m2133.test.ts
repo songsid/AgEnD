@@ -76,7 +76,8 @@ describe("M-3526: shorter words, the same schemas", () => {
     // the task comment threads add 0.2 KB (the task tool's edit_comment action and its reply_to / comment_id fields);
     // M-3943 adds 0.1 KB (list_instances' credential_profile filter and its "default" hint).
     // M-3694 S-265 (propose_update) fits under it: 67,287 bytes measured after #4555 and #4559 merged.
-    expect(Buffer.byteLength(JSON.stringify(menu("general")))).toBeLessThan(67_300);
+    // M-4302 P2 adds 0.4 KB (reply's secret_request: an agent asks a person for a secret): 67,646 bytes measured.
+    expect(Buffer.byteLength(JSON.stringify(menu("general")))).toBeLessThan(67_700);
   });
   it("the task tool tells an agent how to point at a card (#M-3, not a URL) in one sentence — what it costs: tests/task-card-ref-hint.test.ts", () => {
     const description = TOOLS.find(t => t.name === "task")!.description!;

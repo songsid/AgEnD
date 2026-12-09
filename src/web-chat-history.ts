@@ -108,6 +108,20 @@ function webChatButtons(raw: unknown): WebChatButtons | undefined {
   };
 }
 
+/**
+ * M-4302 P2 (docs/design/agent-secrets.md §4.2): an agent reply's ask for a secret, as the page shows it — never a value.
+ * Live only, like buttons: not written to web-chat.json (an ask belongs to the process that made it).
+ */
+export interface WebChatSecretRequest { id: string; name: string; for: string; replaces: boolean; state: "open" | "saved" | "expired"; where: "web" | "discord" }
+export function webChatSecretRequest(raw: unknown): WebChatSecretRequest | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== "string" || !/^[0-9a-f]{32}$/.test(r.id) || typeof r.name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(r.name)) return undefined;
+  if (typeof r.for !== "string" || !r.for) return undefined;
+  return { id: r.id, name: r.name, for: r.for.slice(0, 80), replaces: r.replaces === true,
+    state: r.state === "saved" || r.state === "expired" ? r.state : "open", where: r.where === "discord" ? "discord" : "web" };
+}
+
 /** Retry ownership is assigned by the accepted server path, never by a message body. */
 export interface WebChatRetry { owner: string; attempt: number; failedAt?: number; acknowledged?: true }
 function retryInfo(raw: unknown): WebChatRetry | null {
@@ -127,6 +141,8 @@ export interface WebChatMessage {
   attachments?: Array<WebChatAttachment | WebChatGoneAttachment>;
   /** #1266: an agent reply's buttons (agent messages only). */
   buttons?: WebChatButtons;
+  /** M-4302 P2: an agent reply's ask for a secret (agent messages only; live only). */
+  secretRequest?: WebChatSecretRequest;
   /** Inert relative file references, delivered by the agent; read only after an admin clicks. */
   previews?: ReplyPreviewSpec[];
   /**
@@ -593,7 +609,7 @@ export class WebChatHistory {
   get lastId(): number { return this.nextId - 1; }
 
   /** Record one message; returns it with its id. Text beyond WEB_CHAT_TEXT_MAX is cut. */
-  record(msg: { instance: string; sender: string; text: string; ts: string; contactTicket?: unknown; requestProvenance?:unknown; wrap?:unknown; attachments?: WebChatAttachment[]; messageId?: string; anchor?: string; character?: unknown; role?: string; retryOwner?: unknown; buttons?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown }): WebChatMessage {
+  record(msg: { instance: string; sender: string; text: string; ts: string; contactTicket?: unknown; requestProvenance?:unknown; wrap?:unknown; attachments?: WebChatAttachment[]; messageId?: string; anchor?: string; character?: unknown; role?: string; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown }): WebChatMessage {
     return this.recordEntry(msg);
   }
 
@@ -630,6 +646,8 @@ export class WebChatHistory {
     }
     const buttons = msg.role === "agent" ? webChatButtons(msg.buttons) : undefined;
     if (buttons) entry.buttons = buttons;
+    const ask = msg.role === "agent" ? webChatSecretRequest(msg.secretRequest) : undefined;
+    if (ask) entry.secretRequest = ask;
     const previews = entry.role === "agent" ? replyPreviews(msg.previews) : null;
     const badge = contactBadge(msg.contactTicket);
     if (badge) entry.contactTicket = badge;
@@ -681,6 +699,20 @@ export class WebChatHistory {
    * #1266: a reply's buttons ended (or changed): the recorded message shows it too, so a page that loads the history
    * later, or polls it (the public link), sees the same state. Returns the message it changed, if it is still kept.
    */
+  /** M-4302 P2: an ask for a secret ended (saved or expired): its reply shows it. Never back to open. */
+  updateSecretRequest(instance: string, raw: unknown): WebChatMessage | null {
+    const next = webChatSecretRequest(raw);
+    const slot = this.byInstance.get(instance);
+    if (!next || !slot || next.state === "open") return null;
+    for (let i = slot.messages.length - 1; i >= 0; i--) {
+      const m = slot.messages[i]!;
+      if (m.secretRequest?.id !== next.id) continue;
+      if (m.secretRequest.state !== "open") return m;
+      m.secretRequest = { ...m.secretRequest, state: next.state }; this.ticked(m); return m;
+    }
+    return null;
+  }
+
   updateButtons(instance: string, raw: unknown): WebChatMessage | null {
     const next = webChatButtons(raw);
     const slot = this.byInstance.get(instance);
