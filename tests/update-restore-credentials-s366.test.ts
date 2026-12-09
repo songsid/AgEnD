@@ -48,13 +48,32 @@ describe("S-366: channel access", () => {
     expect(get(home, "instances/p/access.json").mode).toBe("pairing");
   });
 
+  it.each([
+    ["A: snapshot none, current open → none (a grant since never overrides fleet.yaml)", undefined, "open", undefined],
+    ["B: snapshot open, current none (the override removed) → none", "open", undefined, undefined],
+    ["C: snapshot none, current pairing → none", undefined, "pairing", undefined],
+    ["snapshot none, current locked → locked", undefined, "locked", "locked"],
+    ["snapshot locked, current none → locked", "locked", undefined, "locked"],
+    ["snapshot pairing, current none → none", "pairing", undefined, undefined],
+    ["neither → none", undefined, undefined, undefined],
+  ] as const)("Fable #5001 F1: an absent mode follows fleet.yaml, never the loosest (%s)", (_n, before, now, kept) => {
+    const { home, aside } = rig();
+    put(home, ACCESS, { ...(before ? { mode: before } : {}), allowed_users: ["1"] });
+    put(aside, ACCESS, { ...(now ? { mode: now } : {}), allowed_users: ["1"] });
+    keepWithdrawnCredentials(home, aside);
+    const after = get(home, ACCESS);
+    expect(after.mode).toBe(kept);
+    expect("mode" in after).toBe(kept !== undefined);
+    expect(after.allowed_users).toEqual(["1"]);
+  });
+
   it("each instance's own file by the same rule; a missing current file allows no one", () => {
     const { home, aside } = rig();
     put(home, "instances/a/access.json", { allowed_users: ["x", "y"] }); put(aside, "instances/a/access.json", { allowed_users: ["y"] });
     put(home, "instances/b/access.json", { mode: "pairing", allowed_users: ["z"] });     // gone since
     keepWithdrawnCredentials(home, aside);
     expect(get(home, "instances/a/access.json").allowed_users).toEqual(["y"]);
-    expect(get(home, "instances/b/access.json")).toEqual({ mode: "pairing", allowed_users: [] });
+    expect(get(home, "instances/b/access.json")).toEqual({ allowed_users: [] });   // its pairing override went with it (F1)
   });
 
   it("nothing withdrawn: the restored file is left byte for byte", () => {

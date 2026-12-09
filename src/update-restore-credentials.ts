@@ -5,8 +5,8 @@
  * After the restore is verified, `home` holds the snapshot's copies and `asideDir` the files that were current. The same
  * rule as S-334's web sign-ins, per file:
  *   access/access.json, instances/<name>/access.json  {mode?, allowed_users: [...]}
- *     allowed_users: the snapshot's users still allowed now (by their id as text); mode: the stricter of the two
- *     (open < pairing < locked). A missing current file allows no one (its users were all withdrawn).
+ *     allowed_users: the snapshot's users still allowed now (by their id as text); mode: see keptMode (an absent mode
+ *     follows fleet.yaml, so it is never ranked loosest). A missing current file allows no one (its users were all withdrawn).
  *   connectors/connector-secrets.json  {version: 1, servers: {name: {origin?, env: {}, headers: {}}}}
  *     each snapshot value is kept only while the current file holds the same server (with the same origin), the same
  *     name and the same value: a secret removed or replaced since is gone (a replaced one is entered again).
@@ -74,6 +74,17 @@ function markerPresent(path: string): boolean {
   try { lstatSync(path); return true; } catch (err) { return (err as NodeJS.ErrnoException).code !== "ENOENT"; }
 }
 
+/**
+ * Fable #5001 F1: the mode kept. An absent mode follows fleet.yaml (which may be locked), so it is never the loosest:
+ * both set → the stricter; only the current set → kept only if locked; only the snapshot's set → kept only if locked
+ * (a removed override is a withdrawal); neither → absent.
+ */
+function keptMode(restored: Mode | undefined, current: Mode | undefined): Mode | undefined {
+  if (restored !== undefined && current !== undefined) return MODES.indexOf(current) > MODES.indexOf(restored) ? current : restored;
+  const only = restored ?? current;
+  return only === "locked" ? "locked" : undefined;
+}
+
 /** The access files the restored home holds: the fleet's and each instance's. */
 function accessFiles(home: string): string[] {
   const files = ["access/access.json"];
@@ -102,11 +113,11 @@ export function keepWithdrawnCredentials(home: string, asideDir: string, write: 
       const current = readAccess(join(asideDir, rel), rel);                 // missing: every user was withdrawn
       const allowed = new Set(current?.users ?? []);
       const keep = (restored.body.allowed_users as Array<string | number> | undefined ?? []).filter(u => allowed.has(String(u)));
-      const rank = (m?: Mode) => m === undefined ? -1 : MODES.indexOf(m);
-      const mode = rank(current?.mode) > rank(restored.mode) ? current!.mode : restored.mode;
+      const mode = keptMode(restored.mode, current?.mode);
       const users = restored.body.allowed_users as unknown[] | undefined;
       if (keep.length !== (users?.length ?? 0) || mode !== restored.mode) {
-        write(join(home, rel), JSON.stringify({ ...restored.body, ...(users !== undefined || keep.length ? { allowed_users: keep } : {}), ...(mode !== undefined ? { mode } : {}) }, null, 2));
+        const { mode: _old, ...rest } = restored.body;
+        write(join(home, rel), JSON.stringify({ ...rest, ...(users !== undefined || keep.length ? { allowed_users: keep } : {}), ...(mode !== undefined ? { mode } : {}) }, null, 2));
       }
       result.access[rel] = { restored: users?.length ?? 0, kept: keep.length, ...(mode !== undefined ? { mode } : {}) };
     } catch (err) {
