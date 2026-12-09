@@ -2018,7 +2018,7 @@ const enMessages = {
     "settings_confirm.admin_label": "fleet admin {0}",
     "settings_confirm.result.applied": "Change applied.",
     "settings_confirm.result.apply_failed": "Change could not be applied. Review the configuration and try again.",
-    "settings_confirm.result.local_pane_profile_privacy": "AgEnD didn't create this Windows agent: another Windows account, such as Codex's Windows sandbox, can change the folder where it would keep the agent's files. Don't change those permissions. Choose \"Run once per message (default)\" for this agent instead, or run it in WSL.",
+    "settings_confirm.result.local_pane_profile_privacy": "AgEnD didn't create this Windows agent: another Windows account, such as Codex's Windows sandbox, can change the folder where it would keep the agent's files. Don't change those permissions. Choose \"Run once per message\" for this agent instead, or run it in WSL.",
     "settings_confirm.result.partially_applied": "Your confirmation became invalid while this change was being applied, so part of it may already be in place. Check the result before you try again.",
     "settings_confirm.result.request_context_blocked": "Finish the items in Settings → Access & security, then turn this on again.",
     "settings_confirm.result.fleet_stopped": "Fleet stopped. Review and apply again.",
