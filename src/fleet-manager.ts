@@ -3134,7 +3134,6 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       config:name=>Object.hasOwn(this.fleetConfig?.instances??{},name)?this.fleetConfig!.instances[name]:undefined,
       defaults:()=>this.fleetConfig?.defaults,
       generation:()=>[this.managerBootId,this.settingsGeneration],
-      prepareLocal:async current=>{await this.localNativePaneEndpoint(current);},
       epoch:name=>this.lifecycle.epochOf(name),
       backendState:(name,backend)=>!isWindowsInstance(this.fleetConfig?.instances[name])?this.backendAvailabilityFor(name).find(row=>row.backend===backend)?.state:undefined,
       transition:(name,run)=>this.lifecycle.runTransition(name,async transition=>{
@@ -3210,6 +3209,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   async createNativePaneInstance(profile:Record<string,unknown>,channelId:string|undefined,authorized:()=>boolean,execution:SettingsExecution){
     const {createNativePane}=await import("./native-pane-create.js");
     return createNativePane({fleet:()=>this.fleetConfig,runtime:this.nativeInstanceRuntime(),
+      prepareLocal:async current=>{await this.localNativePaneEndpoint(current);},
       topic:target=>{
         const world=this.worlds.get(target.id),adapter=world?.adapter;
         if(!world||!adapter?.createTopic||!adapter.deleteTopic)throw Error("The approved connection cannot create and compensate a topic");

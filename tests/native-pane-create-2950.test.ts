@@ -1,5 +1,6 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';
+import {FleetManager} from '../src/fleet-manager.js';
 import {createNativePane,type NativePaneCreateHost} from '../src/native-pane-create.js';
 import {parseNativeInstanceCreate,nativePaneTopicTarget} from '../src/native-instance-input.js';
 import {FleetWindowsRuntime} from '../src/fleet-windows-runtime.js';import {WindowsAgents} from '../src/windows-agents.js';
@@ -42,6 +43,23 @@ it('refuses local pane creation before allocating a topic, workspace or config w
  expect(f.save).not.toHaveBeenCalled();
  expect(f.host.start).not.toHaveBeenCalled();
  expect(f.store.list()).toEqual([]);
+});
+it('wires the preflight into confirmed pane creation through FleetManager',async()=>{
+ const f=fixture();
+ const preflight=vi.fn(async(current:()=>boolean)=>{
+  expect(current()).toBe(true);
+  throw Error('local_pane_profile_privacy');
+ });
+ const manager=Object.assign(Object.create(FleetManager.prototype),{
+  fleetConfig:f.fleet,
+  nativeInstanceRuntime:()=>f.runtime,
+  localNativePaneEndpoint:preflight,
+  worlds:new Map([['chosen',{adapter:{createTopic:f.create,deleteTopic:f.remove}}]]),
+ }) as FleetManager;
+ await expect(manager.createNativePaneInstance(f.profile,undefined,()=>true,f.execution)).rejects.toThrow('local_pane_profile_privacy');
+ expect(preflight).toHaveBeenCalledOnce();
+ expect(f.create).not.toHaveBeenCalled();
+ expect(f.save).not.toHaveBeenCalled();
 });
 it('rechecks the approved destination and actor after local pane preflight',async()=>{
  const f=fixture();

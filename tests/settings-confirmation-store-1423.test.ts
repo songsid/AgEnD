@@ -79,6 +79,16 @@ describe("#1423 pending confirmation owner (no fleet or adapter)", () => {
     expect(done.outcome?.detail).toBeUndefined();
     expect(audit).toHaveBeenCalledWith("failed", expect.objectContaining({ id: view.id, reason_code: "local_pane_profile_privacy" }));
   });
+  it("keeps the partial result if settlement reports a pane privacy refusal after apply", async () => {
+    const result = { ok: true, job_id: "applied-job" };
+    const p = proposal({ apply: async (_current, execution) => {
+      vi.spyOn(execution, "complete").mockImplementationOnce(() => { throw Error("local_pane_profile_privacy"); });
+      return result;
+    } });
+    const { view } = store.propose(p);
+    const done = await store.decide(view.id, "confirm", admin());
+    expect(done.outcome).toMatchObject({ state: "failed", reason_code: "partially_applied", result });
+  });
   it("an unauthorised click leaves the pending operation available for the real admin", async () => {
     const p = proposal(); const { view } = store.propose(p);
     const refused = await store.decide(view.id, "confirm", { label: "user", current: () => false }).catch(error => error);
