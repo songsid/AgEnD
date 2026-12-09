@@ -478,6 +478,42 @@ describe("S-315: a chat /update's updater is bound to a claim when the machine i
     } finally { fleet.stop(); }
   });
 
+  it("Prism #5000 r3: an independent updater's marker published during a no-message request's pre-flight: nothing spawns, and that marker stays byte for byte", async () => {
+    globalInstall();
+    let dataDir = "", other = "";
+    const fleet = fleetLaunch({ updatePreflightGate: async () => {
+      beginUpdateMarker(dataDir, { adapterId: "x", chatId: "y", messageId: "z" }, Date.now()); other = markerBytes(dataDir); return null;
+    } });
+    dataDir = fleet.fm.dataDir;
+    try {
+      await (fleet.fm as any).launchChatUpdate("no message", null, () => true);
+      expect(launches).toHaveLength(0);
+      expect(markerBytes(dataDir)).toBe(other);
+      expect((fleet.fm as any).webUpdateOwned).toBeNull();
+    } finally { fleet.stop(); }
+  });
+
+  it("Prism #5000 r3: a no-message request never carries a settled chat message forward: a failed one is cleared before its updater starts; one still owing its cleanup holds it back", async () => {
+    globalInstall();
+    const fleet = fleetLaunch(); const fm = fleet.fm;
+    try {
+      beginUpdateMarker(fm.dataDir, { adapterId: "x", chatId: "y", messageId: "old" }, Date.now() - 60_000);
+      setUpdateProgressStage(fm.dataDir, "failed", { error: "earlier" });
+      await (fm as any).launchChatUpdate("no message", null, () => true);
+      expect(launches).toHaveLength(1);
+      expect(readUpdateProgress(fm.dataDir)).toBeNull();   // its updater finds no message to adopt
+      launches[0]!.child.emit("exit", 0);
+
+      launches.length = 0;
+      beginUpdateMarker(fm.dataDir, { adapterId: "x", chatId: "y", messageId: "old" }, Date.now() - 60_000);
+      setUpdateProgressStage(fm.dataDir, "complete", { version: "2.9.0", cleanup: "pending" });
+      const owed = markerBytes(fm.dataDir);
+      await (fm as any).launchChatUpdate("no message", null, () => true);
+      expect(launches).toHaveLength(0);
+      expect(markerBytes(fm.dataDir)).toBe(owed);
+    } finally { fleet.stop(); }
+  });
+
   it("a launch that doesn't start (the pre-flight refuses) fails its own receipt and releases the claim", async () => {
     globalInstall();
     const fleet = fleetLaunch({ updatePreflightGate: async () => "refused here" }); const fm = fleet.fm;
