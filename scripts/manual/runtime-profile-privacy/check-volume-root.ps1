@@ -1,10 +1,25 @@
+[CmdletBinding(DefaultParameterSetName='Volume')]
 param(
  [Parameter(Mandatory=$true)][string]$PrivacyScript,
- [Parameter(Mandatory=$true)][string]$Work
+ [Parameter(Mandatory=$true, ParameterSetName='Volume')][string]$Work,
+ [Parameter(Mandatory=$true, ParameterSetName='DirectChild')][string]$DirectChild
 )
 # Only the hosted Windows job calls this. Format only the partition of our disposable image.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'The volume fixture requires a hosted Windows runner' }
+if ($PSCmdlet.ParameterSetName -eq 'DirectChild') {
+ # Compile the native helper before the installer call's budget starts.
+ # Preflight runs the real ancestor checks and leaves the child absent.
+ $warmup = [Diagnostics.Stopwatch]::StartNew()
+ & $PrivacyScript -Directory $DirectChild -RuntimeProfile -LocalPanePreflight
+ if (-not ('AgEnD.RuntimeNtfsVolume' -as [type])) { throw 'Volume preflight did not load the native verifier' }
+ if (Test-Path -LiteralPath $DirectChild) { throw 'Volume preflight created the direct child' }
+ Write-Host "PowerShell $($PSVersionTable.PSVersion) volume preflight: $($warmup.ElapsedMilliseconds) ms"
+ $installer = [Diagnostics.Stopwatch]::StartNew()
+ & $PrivacyScript -Directory $DirectChild -RuntimeProfile -Installer
+ Write-Host "PowerShell $($PSVersionTable.PSVersion) volume installer: $($installer.ElapsedMilliseconds) ms"
+ return
+}
 $image = Join-Path $Work 'runtime-root.vhd'
 $commands = Join-Path $Work 'create-vhd.txt'
 $admin = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
@@ -89,7 +104,7 @@ try {
  $cases++
  foreach ($edition in @('powershell.exe','pwsh.exe')) {
   $direct = Join-Path $root ('MissingFirstChild-' + $edition)
-  & $edition -NoProfile -NonInteractive -File $PrivacyScript -Directory $direct -RuntimeProfile -Installer
+  & $edition -NoProfile -NonInteractive -File $PSCommandPath -PrivacyScript $PrivacyScript -DirectChild $direct
   Assert-RootFixture ($LASTEXITCODE -eq 0) "$edition refused a new direct child on the verified volume"
   $directAcl = ([IO.DirectoryInfo]::new($direct)).GetAccessControl()
   Assert-RootFixture ($directAcl.AreAccessRulesProtected -and
