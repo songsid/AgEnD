@@ -359,6 +359,34 @@ export function renamedView(view, renames) {
   return { ...view, top: (view.top || []).map(one), teams: (view.teams || []).map((t) => ({ ...t, nodes: (t.nodes || []).map(one) })),
     rest: view.rest ? { ...view.rest, nodes: (view.rest.nodes || []).map(one) } : view.rest };
 }
+/** M-4277: how long `working` must hold before the Fleet office shows it. */
+export const WORK_HOLD_MS = 3_000;
+/**
+ * M-4277: `view` with each person who turned working less than `hold` ms ago still shown in the state they had. Every
+ * 30 min a CLI blinks a footer notice (Claude Code's "Checking for updates…") for about a second, the pane reads as
+ * work, and the whole office walked to its desks and back. `seen` (name → { shown, since }) carries over between calls:
+ * pass back `next`. `wakeAt`: when the first held one is due (`now`'s clock), else null. Nothing held: `view` itself.
+ */
+export function steadyWorking(view, seen, now, hold = WORK_HOLD_MS) {
+  if (!view) return { view, next: seen, wakeAt: null };
+  const next = new Map();
+  let wakeAt = null, held = false;
+  const one = (n) => {
+    if (!n || !n.name) return n;
+    const was = seen.get(n.name);
+    // First sight, or not working: as it is. Already shown working: stays.
+    if (n.state !== "working" || !was || was.shown === "working") { next.set(n.name, { shown: n.state, since: null }); return n; }
+    const since = was.since ?? now;
+    if (now - since >= hold) { next.set(n.name, { shown: "working", since: null }); return n; }
+    next.set(n.name, { shown: was.shown, since });
+    wakeAt = Math.min(wakeAt ?? Infinity, since + hold);
+    held = true;
+    return { ...n, state: was.shown };
+  };
+  const out = { ...view, top: (view.top || []).map(one), teams: (view.teams || []).map((t) => ({ ...t, nodes: (t.nodes || []).map(one) })),
+    rest: view.rest ? { ...view.rest, nodes: (view.rest.nodes || []).map(one) } : view.rest };
+  return { view: held ? out : view, next, wakeAt };
+}
 /** A stored office's own layout on a zones style (its overrides); `ignored`: they do not fit this style. */
 function withOverrides(baseSkin, zones, office) {
   const ov = zones && office ? office.overrides : null;
@@ -1116,7 +1144,8 @@ function ensureDialogueStyle() {
   link.setAttribute("data-office-dialogue-css", "1"); doc.head.appendChild(link);
 }
 export function Office({ view: given, traffic, q = "", lease, onOpen, assetUrl, assetImage, opening, talk, chatUi = null, more = false, onMore = null, live = null, onLive = null,
-  oneOffice = false, readOnly = false, stream = true, storage = undefined, cardRows = null, words = null, cardAction = null, cardName = null, officesKey = undefined, foldBar = false, cardPhoto = null, characters = null }) {
+  oneOffice = false, readOnly = false, stream = true, storage = undefined, cardRows = null, words = null, cardAction = null, cardName = null, officesKey = undefined, foldBar = false, cardPhoto = null, characters = null,
+  holdBlips = false }) {
   // M-3253: on a phone the page above (fleet-canvas.js) puts a ⋯ in its bar: `more` is that sheet open, `onMore(open)`;
   // `live` / `onLive` its Live toggle, which moves into the sheet. Without one (a share link's page) the bar stays.
   useLayoutEffect(ensureDialogueStyle, []);
@@ -1161,7 +1190,21 @@ export function Office({ view: given, traffic, q = "", lease, onOpen, assetUrl, 
   const [miniOff, setMiniOff] = useState(() => store.miniOff());
   // The names this browser gives people: each node's nickname replaced here, so the tags, the card and the dialogue follow.
   const [renames, setRenames] = useState(() => store.renames());
-  const view = useMemo(() => renamedView(given, renames), [given, renames]);
+  // M-4277 (`holdBlips`, the Fleet office): a working stretch shorter than WORK_HOLD_MS walks nobody to the desk.
+  const seenWork = useRef(new Map());
+  const [workTick, setWorkTick] = useState(0);
+  const steady = useMemo(() => {
+    if (!holdBlips) return { view: given, wakeAt: null };
+    const r = steadyWorking(given, seenWork.current, performance.now());
+    seenWork.current = r.next;
+    return r;
+  }, [given, holdBlips, workTick]);
+  useEffect(() => {
+    if (steady.wakeAt == null) return undefined;
+    const id = setTimeout(() => setWorkTick((n) => n + 1), Math.max(0, steady.wakeAt - performance.now()) + 20);
+    return () => clearTimeout(id);
+  }, [steady]);
+  const view = useMemo(() => renamedView(steady.view, renames), [steady.view, renames]);
   // Bedtime (#2568), when it is on here: the idle sleep from NIGHT.FROM to NIGHT.TO on this device's clock (read every NIGHT.TICK).
   const [nightOn, setNightOn] = useState(() => store.nightOn());
   const [keyOpen, setKeyOpen] = useState(() => store.keyOpen());

@@ -860,8 +860,11 @@ describe("the Office canvas on the page", () => {
         expect(mid()[0]).toBeCloseTo(m0[0], 6);
         expect(mid()[1]).toBeCloseTo(m0[1], 6);
         expect(p.root.querySelectorAll(".oo-mini-dot.st-working")).toHaveLength(1);
-        app.appStore.set({ ...STORE, exec: { quill: "working", atlas: "working" } }); await settle(6);
-        expect(p.root.querySelectorAll(".oo-mini-dot.st-working")).toHaveLength(2);
+        // M-4277: a stop shows at once; atlas turning working is held WORK_HOLD_MS (a CLI's footer blink walks nobody).
+        app.appStore.set({ ...STORE, exec: { atlas: "working" } }); await settle(6);
+        expect(p.root.querySelectorAll(".oo-mini-dot.st-working")).toHaveLength(0);
+        await new Promise((r) => setTimeout(r, 3_100)); await settle(6);   // held long enough: now shown working
+        expect(p.root.querySelectorAll(".oo-mini-dot.st-working")).toHaveLength(1);
         expect(cls()).toBe("oo fs immersive");
       } finally { delete proto.clientWidth; p.root.querySelector(".oo-stage").clientHeight = 0; }
     });
