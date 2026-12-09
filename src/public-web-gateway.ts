@@ -194,8 +194,26 @@ export function isPublicConnectorsRoute(method: string, path: string): boolean {
   if (!server) return false;
   return server[1] === "agents" ? method === "PUT" : server[1] === "review" || server[1] === "test" ? method === "POST" : method === "PUT" || method === "DELETE";
 }
+/**
+ * M-4292 (user 12/9): Settings → Hub's host surfaces — set up a Hub, its directory, the Hub and Fleet connection addresses
+ * and the directory security notices — on the fixed link only (the temporary link answers 404 below), for its verified
+ * admin (FleetManager.hubLinkHostSession; every handler asks it again). No slash-word is quoted here: see above.
+ */
+export function isPublicHubHostRoute(method: string, path: string): boolean {
+  const m = /^\/api\/settings\/hub\/(setup|directory|web-address|member-address|security-notices\/directory)(?:\/(.+))?$/.exec(path);
+  if (!m) return false;
+  const [, card, action] = m;
+  if (action === undefined) return method === "GET";
+  if (card === "setup" || card === "directory")
+    return method === "POST" && ["prepare", "test", "cancel", "ca/inspect", "ca/fetch", card === "setup" ? "commit" : "save"].includes(action);
+  if (card === "web-address") return method === "POST" && (action === "prepare" || action === "commit");
+  if (card === "member-address") return action === "notices" ? method === "GET"
+    : method === "POST" && (action === "prepare" || action === "commit" || /^notices\/[0-9a-f-]{36}\/ack$/.test(action));
+  return method === "POST" && /^[0-9a-f-]{36}\/ack$/.test(action);
+}
 function isPublicSettingsRoute(method: string, path: string): boolean {
   if (isPublicConnectorsRoute(method, path)) return true;
+  if (isPublicHubHostRoute(method, path)) return true;
   // M-3278 (decision 7933bf90, part 4): secrets and the fixed link's token, the Hub's settings and membership, Runtime's
   // switches and General's location, for the link's admin session (each handler refuses anyone else over the link).
   if (isPublicPrivilegedSettingsRoute(method, path)) return true;
@@ -322,6 +340,7 @@ export function createPublicWebGateway(opts: {
       if (url.pathname === "/ui/events" && !named) return reject(res, 404);
       // M-4291: AgEnD connectors only on the fixed link; the temporary link refuses them as before.
       if (!named && isPublicConnectorsRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);
+      if (!named && isPublicHubHostRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);
       bindGatewayRequest(req, { surface: "gateway", named, exposureId: opts.exposureId, expectedOrigin: `https://${host}`, isCurrent: () => opts.isCurrent() && opts.isOpen() });
       opts.dispatch(req, res);
     } catch {

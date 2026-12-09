@@ -6227,7 +6227,7 @@ function shellOwnerCss(ctx: AppShellContext, mode: AppShellMode, viewer: PrefsVi
  * `hub_member.enabled` (over the public link, an admin session's only: M-3278). `hub` is only the Hub listener's own workspace page
  * (serveHubWorkspaceShell). Nothing otherwise: no Hub UI is drawn and no Hub module loads.
  */
-function hubBodyAttrs(req: IncomingMessage, ctx: AppShellContext): string {
+export function hubBodyAttrs(req: IncomingMessage, ctx: AppShellContext): string {   // exported for M-4292's tests
   // alpha.6 user report: the mark read the parsed FleetConfig, which never has `hub_member` — a saved switch (or one in the
   // file at start) never marked the page, so Connect to a Hub never loaded. It reads what the runtime reads: the raw file.
   let config: HubSwitches = null;
@@ -6243,19 +6243,25 @@ function hubBodyAttrs(req: IncomingMessage, ctx: AppShellContext): string {
   // learned in this process, never by reading a Hub session across origins. Never over the public link.
   let groups = false;
   try { groups = ctx.hubGroupPermissions?.() === true; } catch { groups = false; }
+  // M-4292: `setup` is the AgEnD computer's own host session, or (over the fixed link only) its verified admin —
+  // FleetManager.hubLinkHostSession; never the temporary link, an unverified session or a guest.
+  // Over a gateway, only an owner the link gate made (`overLink`) marks the cards.
   let setup = false;
-  try { setup = !!ctx.hubSetupSession?.(req); } catch { /* unavailable authority never offers setup */ }
+  try {
+    const owner = ctx.hubSetupSession?.(req) as { overLink?: unknown } | null | undefined;
+    setup = !!owner && (!gatewayRequestContext(req) || !!owner.overLink);
+  } catch { /* unavailable authority never offers setup */ }
   return member + (groups && !gatewayRequestContext(req) ? ' data-hub-groups="1"' : "")
-    + (setup && !gatewayRequestContext(req) ? ' data-hub-setup="1"' : "")
-    + (setup && !gatewayRequestContext(req) && typeof ctx.hubDirectorySettings === "function"
+    + (setup ? ' data-hub-setup="1"' : "")
+    + (setup && typeof ctx.hubDirectorySettings === "function"
       && !!(config as { hub?: { hubId?: unknown } } | null)?.hub?.hubId ? ' data-hub-directory-settings="1"' : "")
-    + (setup && !gatewayRequestContext(req) && typeof ctx.hubDirectoryNotices === "function"
+    + (setup && typeof ctx.hubDirectoryNotices === "function"
       && !!(config as { hub?: { hubId?: unknown } } | null)?.hub?.hubId ? ' data-hub-directory-notices="1"' : "")
     // M-2901 (#3428): Settings → Hub's "Hub address" card, for the same host owner on a fleet whose Hub is set up.
-    + (setup && !gatewayRequestContext(req) && typeof ctx.hubWebAddress === "function"
+    + (setup && typeof ctx.hubWebAddress === "function"
       && !!(config as { hub?: { hubId?: unknown } } | null)?.hub?.hubId ? ' data-hub-web-address="1"' : "")
     // #3429: Settings → Hub's "Fleet connection address" card, for the same host owner on a fleet whose Hub is set up.
-    + (setup && !gatewayRequestContext(req) && typeof ctx.hubMemberAddress === "function"
+    + (setup && typeof ctx.hubMemberAddress === "function"
       && !!(config as { hub?: { hubId?: unknown } } | null)?.hub?.hubId ? ' data-hub-member-address="1"' : "");
 }
 function guestBodyAttrs(ctx: AppShellContext, owner: WebAccount, attr: (v: string | null | undefined) => string): string {
