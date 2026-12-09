@@ -4,6 +4,7 @@ Behaviour is chosen by a keyword in the last user text:
   SLOW     stream a reply over ~25 s (busy spinner)
   TOOLWAIT tool_use Bash `sleep 25` (the turn sits in a running tool)
   BASHPERM tool_use Bash `echo perm-check` (permission prompt when not bypassing)
+  MVPROBE  tool_use Bash `mv mv-probe-a.txt mv-probe-b.txt` (M-4285: asked under acceptEdits on 2.1.340)
   BGWORK   tool_use Bash `sleep 900` with run_in_background (background shell)
   E529     HTTP 529 overloaded            E401  HTTP 401
   E429     HTTP 429 rate limit            E500  HTTP 500
@@ -121,6 +122,8 @@ class H(BaseHTTPRequestHandler):
             blocks = [("named", ("mcp__claude-artifacts__delete_artifact", {"slug": "00000000-0000-4000-8000-000000000001", "artifact_title": "Example artifact with a fairly long title for wrapping"}))]; stop = "tool_use"
         elif "BASHPERM" in text:
             blocks = [("tool", {"command": "touch perm-probe.txt", "description": "Create a marker file"})]; stop = "tool_use"
+        elif "MVPROBE" in text:   # M-4285: 2.1.340 asks before every mv under acceptEdits
+            blocks = [("tool", {"command": "mv mv-probe-a.txt mv-probe-b.txt", "description": "Rename a marker file"})]; stop = "tool_use"
         elif "DANGER" in text:
             blocks = [("tool", {"command": "bash -c 'rm -rf \"$(echo /tmp/agend-safe-probe)\"/*'", "description": "cleanup"})]; stop = "tool_use"
         elif "BGWORK" in text:
