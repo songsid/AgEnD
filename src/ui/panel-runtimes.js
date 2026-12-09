@@ -16,7 +16,7 @@ import { RuntimeUpdateNotice, runtimeUpdateText, runtimeFreshInstallCommand } fr
 import { credentialProfileView, credentialProfileState } from "./credential-profile-select.js";
 import { identityText } from "./account-identity.js";
 import { CliInstall, offersCliInstall } from "./runtime-cli-install.js";
-import { useWindowsCliCatalog, refreshWindowsCliCatalog, useWindowsCliCatalogSnapshot } from "./windows-cli-catalog.js";
+import { WindowsCliDiscoveryStatus, useWindowsCliCatalog, refreshWindowsCliCatalog, useWindowsCliCatalogSnapshot } from "./windows-cli-catalog.js";
 import { assetUrl } from "/assets/asset-url.js";
 import { dateTimeText } from "/assets/clock-text.js";
 
@@ -237,6 +237,7 @@ function MachineCard({ machine, sameName, busy, action, openDiagnostics, probe, 
       ${status === "pending" && machine.pairingExpired ? html`<button type="button" class="btn btn-sm runtime-expired-reject" disabled=${busy} onClick=${() => action(machine,"reject")}>${machineText("askReject")}</button>` : null}
       <${Menu} cls="runtime-machine-menu" label=${machineText("machineActions",machine.name)} disabled=${busy} items=${menuItems} />
     </div>
+    ${local && detection.error ? html`<${WindowsCliDiscoveryStatus} state=${detection} showRetry=${false} />` : null}
     ${info ? html`<${Dialog} title=${`${machineText("machineInfo")} · ${machine.name}`} onClose=${()=>setInfo(false)}><dl class="runtime-machine-facts"><dt>${machineText("machineName")}</dt><dd>${machine.name}</dd><dt>${machineText("hostName")}</dt><dd>${machine.hostname || machine.inventory?.hostname || machineText("unknown")}</dd><dt>${machineText("platform")}</dt><dd>${machine.platform === "win32" ? "Windows" : machine.platform}</dd>${local ? html`<dt>${machineText("home")}</dt><dd>${machine.inventory?.home || machineText("unknown")}</dd>` : html`<dt>${machineText("version")}</dt><dd class="runtime-reported-version">${machine.runtimeInfo?.version || machineText(machine.runtimeInfo ? "versionUnreadable" : "versionNotReported")}</dd>${machine.runtimeInfo ? html`<dt>${machineText("buildId")}</dt><dd class="runtime-reported-build"><code>${machine.runtimeInfo?.buildId || machineText("buildUnavailable")}</code></dd><dt>${machineText("protocols")}</dt><dd>${machine.runtimeInfo?.protocolVersions?.map(v=>`v${v}`).join(", ") || machineText("protocolUnknown")}</dd>` : null}<dt>${machineText("compatibility")}</dt><dd class="runtime-compatibility">${machineText(["compatible","legacy","incompatible"].includes(machine.runtimeCompatibility) ? machine.runtimeCompatibility : "protocolUnknown")}</dd>${machine.runtimeInfo ? html`<dt>${machineText("capabilities")}</dt><dd>${machine.runtimeInfo?.capabilities?.map(capability=>["exec","mcp","panes"].includes(capability) ? machineText(`capability_${capability}`) : capability === "credential-profiles" ? machineText("capability_credentialProfiles") : capability).join(" · ") || machineText("unknown")}</dd>` : null}<dt>${machineText("lastSeenLabel")}</dt><dd>${machineTime(machine.lastSeenAt)}</dd><dt>${machineText("identity")}</dt><dd><code>${machine.id}</code></dd>`}</dl></${Dialog}>` : null}
     ${editing ? html`<${Dialog} title=${machineText("rename")} onClose=${()=>setEditing(false)} busy=${busy}
       actions=${html`<button type="button" class="btn" disabled=${busy} onClick=${()=>setEditing(false)}>${machineText("cancel")}</button><button class="btn btn-primary" type="submit" form=${`runtime-rename-${machine.id}`} disabled=${busy || !name.trim()}>${machineText("save")}</button>`}>
@@ -489,7 +490,12 @@ export function RuntimesPanel({navKey}) {
   if(diagnosticMachineId !== null && !taskSessions.current.has(diagnosticMachineId)) taskSessions.current.set(diagnosticMachineId,{requestId:null,pending:false,error:""});
   const probeTarget=async(id="")=>{
     setBusy(id || "local");setError("");
-    try{const result=await refreshWindowsCliCatalog(id);if(!lease.current())return;if(!result)throw Error(machineText("cliFailed"));if(id)await state.refresh();}
+    try{
+      const result=await refreshWindowsCliCatalog(id);
+      if(!lease.current() || !id)return;
+      if(!result)throw Error(machineText("cliFailed"));
+      await state.refresh();
+    }
     catch(error){if(lease.current())setError(error.message);}
     finally{if(lease.current())setBusy("");}
   };
