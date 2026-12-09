@@ -17,6 +17,7 @@ export const GENERAL_SKILL_NAMES = [
   "fleet-health",
   "fleet-restart",
   "hub",
+  "hub-answering",
   "instance-lifecycle",
   "kiro-engine-migration",
   "model-discovery",
