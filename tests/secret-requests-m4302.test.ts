@@ -281,6 +281,18 @@ describe("§4.1 the fleet: reply { secret_request }", () => {
     expect(h.rec.sends).toEqual([]);
     expect(h.any.secretRequestsStore?.open?.size ?? 0).toBe(0);
   });
+  it("an agent with a ClassicBot room: a bystander there can still not be asked (no room shortcut); an allowed person can", async () => {
+    const h = fleet();
+    h.any.classicChannels = { isClassicChannel: () => true, hasChannel: () => true, getAll: () => [], getChannelIdByInstance: (i: string) => (i === "w" ? "room" : undefined), isCollab: () => false };
+    expect(h.any.mayAnswerReplyButtons("w", "dc", "eve")).toBe(true);
+    const answer = await h.reply({ text: "x", secret_request: { name: "gh", for: "Eve@dc#eve" } });
+    expect(answer.error).toMatch(/Eve can't talk to you here/);
+    expect(h.rec.sends).toEqual([]);
+    expect(h.any.secretRequestsStore?.open?.size ?? 0).toBe(0);
+    expect((await h.reply({ text: "x", secret_request: { name: "gh", for: "Bot@dc#bot-self" } })).error).toMatch(/can't talk to you here/);
+    expect((await h.reply({ text: "x", secret_request: { name: "gh", for: "Ann@dc#ann" } })).error).toBeUndefined();
+    expect(h.rec.sends).toHaveLength(1);
+  });
   it("refused with buttons, and for a Windows agent", async () => {
     const h = fleet();
     expect((await h.reply({ text: "x", buttons: [{ label: "a" }], secret_request: { name: "gh", for: "Ann@dc#ann" } })).error).toMatch(/can't be combined/);

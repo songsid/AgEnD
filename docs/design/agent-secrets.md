@@ -106,7 +106,7 @@ Details & settings → Workspace gets a "Secrets" block that reads and writes on
   accepted as `@web`). `@tg` is refused until P3. `text` is still required: it is shown above the ask's line.
 - It can't be combined with `buttons`, `poll` or `stickers`.
 - A Discord person must be someone who may already talk to this agent there (a fleet admin or an allowlisted user,
-  never a fleet bot), and the reply must go to Discord. Otherwise the call is refused with a plain-language reply error.
+  never a fleet bot; a ClassicBot room gives its members no exception), and the reply must go to Discord. Otherwise the call is refused with a plain-language reply error.
   - Threat: an agent that has been prompt-injected asks a bystander in a shared channel for a credential.
 - The card says which agent asks, for what name, and where it will be saved. The agent's reply text appears above it.
 - **Limits.** One pending request per (instance, person), and at most 5 asks per agent an hour. This stops an agent

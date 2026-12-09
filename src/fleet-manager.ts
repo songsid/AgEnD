@@ -8007,7 +8007,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (where === "discord") {
       if (outAdapter.type !== "discord" || typeof outAdapter.id !== "string") return { error: "secret_request for a Discord person goes in a Discord chat" };
       adapterId = outAdapter.id;
-      if (!this.mayAnswerReplyButtons(instance, adapterId, userId)) return { error: `secret_request: ${personName} can't talk to you here, so they can't be asked` };
+      if (!this.mayBeAskedForSecret(adapterId, userId)) return { error: `secret_request: ${personName} can't talk to you here, so they can't be asked` };
     }
     const root = await this.secretRoot(instance);
     if (!root) return { error: "secret_request: this agent can't keep secrets here (a Windows agent or another computer)" };
@@ -8091,6 +8091,17 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (!isCurrentAdapter()) { e.done(t("secret.ask_gone")); return; }
       void this.onSecretRequestSubmit(adapterId, e).catch(() => { try { e.done(t("secret.ask_failed")); } catch { /* gone */ } });
     }) as never);
+  }
+
+  /**
+   * M-4302 §4.1: who a secret ask may name on a platform — a fleet admin there or someone its connection lets speak,
+   * never a fleet bot. Unlike {@link mayAnswerReplyButtons} there is no ClassicBot-room shortcut: an ask goes to one
+   * known person, never to a bystander in the room.
+   */
+  private mayBeAskedForSecret(adapterId: string, userId: string): boolean {
+    if ([...this.worlds.values()].some(w => w.botUserId && w.botUserId === userId)) return false;
+    const access = this.worlds.get(adapterId)?.accessManager ?? (adapterId === this.getPrimaryAdapterId() ? this.accessManager : null);
+    return this.isFleetAdmin(userId, adapterId) || !!access?.isAllowed(userId);
   }
 
   /**
