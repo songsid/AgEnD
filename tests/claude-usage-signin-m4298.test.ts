@@ -143,6 +143,16 @@ describe("Disconnect", () => {
     expect(await disconnectUsageSignin(home, "work", async () => ({}))).toBe(false);
     expect(existsSync(join(elsewhere, "precious"))).toBe(true);
   });
+  it("a linked root is never followed either (Fable on #5030)", async () => {
+    const home = scratch(), elsewhere = scratch();
+    mkdirSync(join(elsewhere, "work"), { recursive: true }); writeFileSync(join(elsewhere, "work", "precious"), "x");
+    mkdirSync(join(home, "credential-profiles"), { recursive: true });
+    symlinkSync(elsewhere, claudeUsageSigninRoot(home));
+    const logout = vi.fn(async () => ({}));
+    expect(await disconnectUsageSignin(home, "work", logout)).toBe(false);
+    expect(logout).not.toHaveBeenCalled();
+    expect(existsSync(join(elsewhere, "work", "precious"))).toBe(true);
+  });
 });
 
 describe("Usage: a setup-token profile read through its usage sign-in", () => {
@@ -223,6 +233,20 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     const f = vi.fn(() => { throw Error("no provider calls allowed"); }); vi.stubGlobal("fetch", f);
     expect(meters(await fetchClaudeUsage(undefined, { profile: "work" }))).toEqual(["Session 12", "Weekly 44"]);
     expect(f).not.toHaveBeenCalled();
+  });
+});
+
+describe("who is offered a usage sign-in (Fable on #5030)", () => {
+  it("only a profile whose saved credential is a setup-token: never a subscription, an API key, no credential or no profile", async () => {
+    const { FleetManager } = await import("../src/fleet-manager.js");
+    const home = scratch(), vault = new ClaudeCredentialVault(home); vaults.push(vault);
+    const actor = { adapterId: "host", userId: "operator" }, value = "synthetic-" + "x".repeat(48);
+    vault.write("token", 0, { kind: "setup-token", value }, actor);
+    vault.write("key", 0, { kind: "api-key", value: "sk-ant-api03-" + "x".repeat(40) }, actor);
+    vault.write("sub", 0, "subscription", actor);
+    const offered = (p: string | null) => (FleetManager.prototype as any).usageSigninOffered.call({ dataDir: home }, p);
+    const darwin = process.platform === "darwin";
+    expect([offered("token"), offered("key"), offered("sub"), offered("none"), offered(null)]).toEqual([!darwin, false, false, false, false]);
   });
 });
 

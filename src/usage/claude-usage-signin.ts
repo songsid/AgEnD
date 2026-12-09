@@ -217,8 +217,9 @@ export type UsageSigninLogoutRunner = (dir: string) => Promise<unknown>;
 export async function disconnectUsageSignin(dataDir: string, profile: string, logout: UsageSigninLogoutRunner): Promise<boolean> {
   const dir = claudeUsageSigninDir(dataDir, profile);
   if (!dir || !existsSync(dir)) return false;
-  // Only this module's own dir, by its exact shape: <root>/<profile>, a real folder.
-  if (dirname(dir) !== claudeUsageSigninRoot(dataDir) || basename(dir) !== profile || lstatSync(dir).isSymbolicLink()) return false;
+  // Only this module's own dir, by its exact shape: <root>/<profile>, both real folders (a linked root or dir is never followed).
+  if (dirname(dir) !== claudeUsageSigninRoot(dataDir) || basename(dir) !== profile) return false;
+  for (const p of [dirname(dir), dir]) { const s = lstatSync(p); if (s.isSymbolicLink() || !s.isDirectory()) return false; }
   try { await logout(dir); } catch { /* the folder goes anyway: the grant in it can no longer be used */ }
   rmSync(dir, { recursive: true, force: true });
   try { updateSettings(dataDir, profile, () => null); } catch { /* nothing kept */ }
