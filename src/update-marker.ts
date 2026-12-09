@@ -309,15 +309,19 @@ export function setUpdateProgressStage(
  * Prism #4896 P2-2: setUpdateProgressStage, only on the receipt started at `startedAt` by this process — a launch's late
  * failure never lands on a successor's record. False: not that receipt (left untouched), or it could not be written.
  */
-export function setOwnUpdateProgressStage(dataDir: string, startedAt: number, stage: "failed", details: { error: string }): boolean {
+export function setOwnUpdateProgressStage(dataDir: string, startedAt: number, stage: "failed", details: { error: string },
+  /** S-315 (Prism #5000 r2): the launched updater's pid — the same receipt once that updater took it over (its pid written
+   *  with the receipt's startedAt kept) is still this launch's; a completed one is never failed. */
+  opts: { updaterPid?: number } = {}): boolean {
   const marker = readMarker(dataDir);
-  if (!marker?.progress || marker.startedAt !== startedAt || marker.pid !== process.pid) return false;
+  const writer = marker?.pid === process.pid || (opts.updaterPid !== undefined && marker?.pid === opts.updaterPid);
+  if (!marker?.progress || marker.startedAt !== startedAt || !writer || marker.progress.stage === "complete") return false;
   const previous = marker.progress.stage;
   const progress: UpdateProgressState = { ...marker.progress, stage, error: details.error.replace(/\s+/g, " ").trim().slice(0, 300),
     failedStage: previous === "failed" ? marker.progress.failedStage ?? previous : previous };
   // Written under the receipt's own name: the shared marker is never rewritten here (a successor's stays as it is).
   try {
-    atomicWriteFileSync(outcomePath(dataDir, startedAt, process.pid), JSON.stringify({ startedAt, pid: process.pid, progress }), { mode: 0o600 });
+    atomicWriteFileSync(outcomePath(dataDir, startedAt, marker.pid), JSON.stringify({ startedAt, pid: marker.pid, progress }), { mode: 0o600 });
     return true;
   } catch { return false; }
 }

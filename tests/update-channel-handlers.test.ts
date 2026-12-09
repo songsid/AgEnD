@@ -28,7 +28,7 @@ vi.mock("node:child_process", async importOriginal => {
     spawn: ((cmd: string, args: string[], opts?: { env?: Record<string, string | undefined> }) => {
       if (spawnThrows.on) throw Object.assign(new Error("spawn E2BIG"), { code: "E2BIG" });
       spawned.push({ cmd, args });
-      const child = Object.assign(new EventEmitter(), { unref: () => {}, pid: 0 });
+      const child = Object.assign(new EventEmitter(), { unref: () => {}, pid: 424_200 + launches.length });
       launches.push({ env: opts?.env ?? {}, child });
       return child;
     }) as never,
@@ -82,7 +82,7 @@ vi.mock("../src/update-launch.js", async importOriginal => {
 import { FleetManager } from "../src/fleet-manager.js";
 import { TopicCommands } from "../src/topic-commands.js";
 import { DELAYED_UPDATE_SCRIPT } from "../src/update-dispatch.js";
-import { beginUpdateProgress as beginUpdateMarker, clearUpdateMarker, readUpdateProgress } from "../src/update-marker.js";
+import { beginUpdateProgress as beginUpdateMarker, clearUpdateMarker, isUpdateInProgress, markUpdateInProgress, readUpdateProgress, setUpdateProgressStage } from "../src/update-marker.js";
 import { UPDATE_CHAT_LAUNCH_ENV, UPDATE_LAUNCH_KEY_ENV } from "../src/update-selection-preflight.js";
 import { ReplyTargetGoneError, StrictReplyRefusedError } from "../src/channel/message-edit-errors.js";
 
@@ -202,9 +202,14 @@ describe("a chat /update runs the installed `agend update`, by absolute path", (
     const failed: string[] = [];
     try {
       Object.assign(fm, { fleetAdminGate: () => "ok", failUpdateProgress: (m: string) => { failed.push(m); } });
-      const respond = vi.fn().mockResolvedValue(undefined);
+      (fm as any).adapters.set("discord-main", { id: "discord-main", type: "discord", editMessage: vi.fn(async () => {}) });
+      // Its reply posted (a receipt): the refusal is on that receipt (S-315, Prism #5000 P2-2), read from the real marker.
+      const respond = vi.fn().mockResolvedValue("prog1");
       await (fm as any).handleUpdateSlash({ command: "update", channelId: "c1", userId: "admin", options: { now: true }, respond }, "discord-main");
+      const t = (fm as any).updateProgressTimer; if (t) clearInterval(t);
       expect(spawned).toEqual([]);
+      const p = readUpdateProgress(fm.dataDir)?.progress;
+      if (p?.stage === "failed" && p.error) failed.push(p.error);
       expect(failed).toEqual([expect.stringContaining(reason)]);
       expect(failed[0]).toContain("AgEnD could not finish the update automatically. Once the cause is fixed, try the update again.");
     } finally { fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); }
@@ -342,13 +347,16 @@ describe("S-315: a chat /update's updater is bound to a claim when the machine i
     } finally { fleet.stop(); }
   });
 
-  it("no progress message (the slash's reply wasn't posted) on a free machine: no claim and no receipt, as before", async () => {
+  it("no progress message (the slash's reply wasn't posted) on a free machine: no key and no receipt, the machine held until it ends", async () => {
     globalInstall();
     const fleet = fleetLaunch({ fleetAdminGate: () => "ok", refreshUpdateOffer: async () => {} }); const fm = fleet.fm;
     try {
       await (fm as any).handleUpdateSlash({ command: "update", channelId: "c1", userId: "admin", options: { now: true }, respond: vi.fn().mockResolvedValue(undefined) }, "discord-main");
       expect(launches[0]!.env[UPDATE_LAUNCH_KEY_ENV]).toBeUndefined();
       expect(launches[0]!.env[UPDATE_CHAT_LAUNCH_ENV]).toBe("1");
+      expect(readUpdateProgress(fm.dataDir)).toBeNull();
+      expect((fm as any).webUpdateOwned).toMatchObject({ receiptless: true });   // Prism #5000 r2 P2-1: held while it runs
+      launches[0]!.child.emit("exit", 0);
       expect((fm as any).webUpdateOwned).toBeNull();
     } finally { fleet.stop(); }
   });
@@ -361,9 +369,12 @@ describe("S-315: a chat /update's updater is bound to a claim when the machine i
     } });
     dataDir = fleet.fm.dataDir;
     try {
-      expect(await typed(fleet, scratch())).toBe(true);
+      const run = typed(fleet, scratch());
+      expect(await run).toBe(true);
       expect(launches).toHaveLength(0);
       expect(markerBytes(dataDir)).toBe(successor);
+      // Prism #5000 r2 P3: its own message is settled directly (its monitor sees only the successor's).
+      expect(run.editMessage).toHaveBeenCalledWith("chat", "p1", "⚠️ An update is already running, so this one didn't start.", "1");
       expect(readUpdateProgress(dataDir)?.progress.stage).toBe("preparing");
       expect((fleet.fm as any).webUpdateOwned).toBeNull();
     } finally { fleet.stop(); }
@@ -396,6 +407,74 @@ describe("S-315: a chat /update's updater is bound to a claim when the machine i
       expect(markerBytes(fm.dataDir)).toBe(successor);
       expect(readUpdateProgress(fm.dataDir)?.progress).toMatchObject({ stage: "preparing", target: { messageId: "z" } });
       expect(existsSync(join(fm.dataDir, `update-in-progress.${own.startedAt}-${own.pid}.outcome.json`))).toBe(false);
+    } finally { fleet.stop(); }
+  });
+
+  it("Prism #5000 r2 P2-2: a crash after its updater took the receipt over (its pid, the same startedAt) fails that receipt; a completed one stays complete", async () => {
+    globalInstall();
+    const fleet = fleetLaunch(); const fm = fleet.fm;
+    try {
+      expect(await typed(fleet, scratch())).toBe(true);
+      const own = readUpdateProgress(fm.dataDir)!;
+      const child = launches[0]!.child as unknown as { pid: number; emit: (e: string, ...a: unknown[]) => void };
+      markUpdateInProgress(fm.dataDir, Date.now(), child.pid);   // what `agend update` does as it starts
+      expect(readUpdateProgress(fm.dataDir)).toMatchObject({ startedAt: own.startedAt, pid: child.pid, progress: { stage: "preparing" } });
+      expect(isUpdateInProgress(fm.dataDir)).toBe(true);
+      child.emit("exit", 1);
+      expect(readUpdateProgress(fm.dataDir)?.progress).toMatchObject({ stage: "failed", target: { messageId: "p1" } });
+      expect(isUpdateInProgress(fm.dataDir)).toBe(false);   // a retry is free at once
+
+      launches.length = 0;
+      expect(await typed(fleet, scratch())).toBe(true);
+      const second = launches[0]!.child as unknown as { pid: number; emit: (e: string, ...a: unknown[]) => void };
+      markUpdateInProgress(fm.dataDir, Date.now(), second.pid);
+      setUpdateProgressStage(fm.dataDir, "complete", { version: "2.9.0" });
+      const done = markerBytes(fm.dataDir);
+      second.emit("exit", 1);
+      expect(markerBytes(fm.dataDir)).toBe(done);
+      expect(readUpdateProgress(fm.dataDir)?.progress.stage).toBe("complete");
+    } finally { fleet.stop(); }
+  });
+
+  it("Prism #5000 r2 P2-1: a request with no message, paused in its pre-flight, holds the machine: a start with a receipt meanwhile is busy, and only one launch proceeds (no key, a chat launch)", async () => {
+    globalInstall();
+    let open!: () => void;
+    const held = new Promise<void>(r => { open = r; });
+    let gates = 0;
+    const fleet = fleetLaunch({ updatePreflightGate: async () => { if (gates++ === 0) await held; return null; } }); const fm = fleet.fm;
+    try {
+      const first = (fm as any).launchChatUpdate("no message", null, () => true) as Promise<void>;
+      await vi.waitFor(() => expect(gates).toBe(1));
+      expect((fm as any).webUpdateOwned).toMatchObject({ receiptless: true });
+      const second = typed(fleet, scratch());
+      expect(await second).toBe(true);
+      expect(second.sendText.mock.calls.map(c => c[1])).toEqual(["⚠️ An update is already running, so this one didn't start."]);
+      expect(readUpdateProgress(fm.dataDir)).toBeNull();
+      open(); await first;
+      expect(launches).toHaveLength(1);
+      expect(launches[0]!.env[UPDATE_LAUNCH_KEY_ENV]).toBeUndefined();
+      expect(launches[0]!.env[UPDATE_CHAT_LAUNCH_ENV]).toBe("1");
+      expect((fm as any).updateLaunch).toBeNull();
+      launches[0]!.child.emit("exit", 0);
+      expect((fm as any).webUpdateOwned).toBeNull();
+    } finally { open(); fleet.stop(); }
+  });
+
+  it("Prism #5000 r2 P2-1: a request with no message that fails never changes another request's receipt", async () => {
+    globalInstall();
+    let dataDir = "";
+    const fleet = fleetLaunch({ updatePreflightGate: async () => {
+      beginUpdateMarker(dataDir, { adapterId: "x", chatId: "y", messageId: "z" }, Date.now());   // e.g. a terminal `agend update`'s
+      return "refused here";
+    } });
+    dataDir = fleet.fm.dataDir;
+    try {
+      await (fleet.fm as any).launchChatUpdate("no message", null, () => true);
+      const other = markerBytes(dataDir);
+      expect(launches).toHaveLength(0);
+      expect(readUpdateProgress(dataDir)?.progress).toMatchObject({ stage: "preparing", target: { messageId: "z" } });
+      expect(markerBytes(dataDir)).toBe(other);
+      expect((fleet.fm as any).webUpdateOwned).toBeNull();
     } finally { fleet.stop(); }
   });
 

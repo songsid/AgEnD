@@ -155,7 +155,11 @@ async function handler(platform: "discord" | "telegram", admin = () => true) {
   if (platform === "discord") {
     const fm = new FleetManager(scratch()); managers.push(fm);
     Object.assign(fm, { fleetAdminGate: () => admin() ? "ok" : "denied", failUpdateProgress: failed, refreshUpdateOffer: async () => {} });   // M-3964: Update now looks again first; never the real npm here
-    await (fm as any).handleUpdateSlash({ channelId: "general", userId: "admin", options: { now: true }, respond: vi.fn().mockResolvedValue(undefined) }, "discord-main");
+    fm.adapters.set("discord-main", { id: "discord-main", type: "discord", editMessage: vi.fn(async () => {}) } as any);
+    // Its reply posted: a refusal is on its own receipt (S-315), collected below with the shared sink's.
+    await (fm as any).handleUpdateSlash({ channelId: "general", userId: "admin", options: { now: true }, respond: vi.fn().mockResolvedValue("m") }, "discord-main");
+    receiptFailure(fm.dataDir, failed);
+    Object.assign(failed, { settle: () => receiptFailure(fm.dataDir, failed) });
   } else {
     const adapter = { id: "telegram-main", type: "telegram", sendText: vi.fn().mockResolvedValue({ messageId: "m" }) };
     // S-315: typed /update launches through the fleet (its launchChatUpdate), with the same failure sink.
