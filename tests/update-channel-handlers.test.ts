@@ -342,7 +342,7 @@ describe("S-315: a chat /update's updater is bound to a claim when the machine i
       expect(await run).toBe(true);
       expect(launches).toHaveLength(0);
       expect(run.editMessage).toHaveBeenCalledWith("chat", "p1", expect.any(String), "1");
-      expect(run.editMessage.mock.calls[0]![2]).not.toMatch(/already running/);
+      expect((run.editMessage.mock.calls[0] as unknown as string[])[2]).not.toMatch(/already running/);
       expect(readUpdateProgress(fm.dataDir)?.progress).toMatchObject({ stage: "preparing", target: { messageId: "z" } });
     } finally { fleet.stop(); }
   });
