@@ -5662,9 +5662,9 @@ function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL,
       let raw: unknown;
       try { raw = JSON.parse((await readBoundedWebBody(req, SECRET_BODY_MAX)).toString("utf8")); }
       catch { answer(400, { error: "invalid_body" }); return; }
+      if (!permitWebContinuation(req, res, ctx)) return;
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) { answer(400, { error: "invalid_body" }); return; }
       body = raw as Record<string, unknown>;
-      if (!permitWebContinuation(req, res, ctx)) return;
     }
     const instance = op === "list" ? url.searchParams.get("instance") ?? "" : body.instance;
     if (typeof instance !== "string" || !instance) { answer(400, { error: "instance required" }); return; }
