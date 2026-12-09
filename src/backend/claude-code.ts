@@ -1317,13 +1317,16 @@ export function claudeBashPermissionActive(pane: string): boolean {
     else if (options.length) options[options.length - 1] += ` ${row.trim()}`;
     else return false;
   }
-  return options.length === 4
-    && /^[ \t]*[❯›]?[ \t]*1\.[ \t]+Yes$/.test(options[0])
+  // M-4290: three options when auto mode is off (`disableAutoMode: "disable"`, captured from 2.1.340): no "switch to auto
+  // mode" row, and No is option 3. With it: four, No is option 4.
+  const auto = options.length === 4;
+  if (!auto && options.length !== 3) return false;
+  return /^[ \t]*[❯›]?[ \t]*1\.[ \t]+Yes$/.test(options[0])
     // M-4285: or a command-prefix rule ("Yes, and don’t ask again for: mv *"), which 2.1.340 shows for every `mv` under
     // acceptEdits (a mode AgEnD keeps from the person's own settings, M-4112).
     && /^[ \t]*[❯›]?[ \t]*2\.[ \t]+Yes, and (?:always allow access to .+ from this project|don[’']t ask again for: \S.*)$/.test(options[1])
-    && /^[ \t]*[❯›]?[ \t]*3\.[ \t]+Yes, and switch to auto mode · auto mode handles these prompts for you$/.test(options[2])
-    && /^[ \t]*[❯›]?[ \t]*4\.[ \t]+No$/.test(options[3]);
+    && (!auto || /^[ \t]*[❯›]?[ \t]*3\.[ \t]+Yes, and switch to auto mode · auto mode handles these prompts for you$/.test(options[2]))
+    && (auto ? /^[ \t]*[❯›]?[ \t]*4\.[ \t]+No$/ : /^[ \t]*[❯›]?[ \t]*3\.[ \t]+No$/).test(options[options.length - 1]);
 }
 
 /**

@@ -26,6 +26,7 @@ import {
   readClaudeInputBox,
 } from "../src/backend/claude-code.js";
 import { claudeUsageCreditsPrompt } from "../src/backend/claude-usage-credits.js";
+import { t } from "../src/locale.js";
 
 const pane = (name: string) => readFileSync(new URL(`./fixtures/claude-2.1.340-${name}.pane.txt`, import.meta.url), "utf8");
 const backend = new ClaudeCodeBackend("/tmp/agend-claude-2.1.340-fixture");
@@ -387,6 +388,36 @@ describe("M-4285: 2.1.340 asks before every mv under acceptEdits, with a command
   });
 });
 
+describe("M-4290: the Bash permission prompt with auto mode off (three options, captured from 2.1.340)", () => {
+  // Captured in a --network none container against a mock Messages API, project settings
+  // { permissions: { defaultMode: "default", disableAutoMode: "disable" } }: no "switch to auto mode" row, No is option 3.
+  const three = pane("bash-permission-3opt");
+  it("is the Bash permission card: held for a person, never read as idle", () => {
+    expect(three).toMatch(/ 2\. Yes, and always allow access to .+ from this project\n {3}3\. No\n/);
+    expect(three).not.toMatch(/switch to auto mode/);
+    expect(claudeBashPermissionActive(three)).toBe(true);
+    expect(runtime(three)).toEqual(["Claude Bash permission — waiting for a human choice, never auto-approving"]);
+  });
+  it("with the command-prefix option 2 too", () => {
+    expect(claudeBashPermissionActive(three.replace(/Yes, and always allow access to .+ from this project/, "Yes, and don’t ask again for: mkdir *"))).toBe(true);
+  });
+  it("three options must still be Yes · Yes, and … · No (numbered 1-3), not any three", () => {
+    expect(claudeBashPermissionActive(three.replace("   3. No\n", "   3. Yes, and switch to auto mode · auto mode handles these prompts for you\n"))).toBe(false);
+    expect(claudeBashPermissionActive(three.replace("   3. No\n", "   4. No\n"))).toBe(false);
+    expect(claudeBashPermissionActive(three.replace(" ❯ 1. Yes\n", " ❯ 1. Yes, run it\n"))).toBe(false);
+    expect(claudeBashPermissionActive(three.replace("   3. No\n", "   3. No\n   4. No\n"))).toBe(false);
+    expect(claudeBashPermissionActive(three.replace("   3. No\n", ""))).toBe(false);
+    // Exactly three: a longer list whose last row happens to read "3. No" is not this card.
+    expect(claudeBashPermissionActive(three.replace("   3. No\n", "   3. No\n   4. Yes\n   3. No\n"))).toBe(false);
+  });
+  it("four options still need the auto-mode row third and No fourth", () => {
+    const four = three.replace("   3. No\n", "   3. Yes, and switch to auto mode · auto mode handles these prompts for you\n   4. No\n");
+    expect(claudeBashPermissionActive(four)).toBe(true);
+    expect(claudeBashPermissionActive(four.replace("   4. No\n", "   3. No\n"))).toBe(false);
+    expect(claudeBashPermissionActive(four.replace("Yes, and switch to auto mode · auto mode handles these prompts for you", "Yes, and something else"))).toBe(false);
+  });
+});
+
 describe("Claude Code 2.1.340: the permission prompts as 2.1.339 drew them (hints' order, the unsent-message wait)", () => {
   it("the MCP tool card is read at 160 and 44 columns, on its first row and after Down", () => {
     for (const name of ["mcp-tool-prompt-160", "mcp-tool-prompt-160-down", "mcp-tool-prompt-44", "mcp-tool-prompt-44-down"]) {
@@ -420,6 +451,8 @@ describe("M-4285: the usage-credits picker's keep option with and without 2.1.33
       expect(prompt).not.toBeNull();
       expect(prompt!.card.options.map(o => o.role)).toEqual(["keep", "credits"]);
       expect(prompt!.card.options[0]!.usageCredits).toBeUndefined();
+      // M-4290 (Fable on #5018): the period form gets the plan subtitle too, as the bare one does.
+      expect(prompt!.card.options[0]!.hint).toBe(t("claude.usage_credits.hint_plan"));
     });
   }
   it("a longer label is not the keep choice", () => {
