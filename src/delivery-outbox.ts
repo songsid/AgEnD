@@ -80,6 +80,13 @@ export type OutboxState =
   | "uncertain"
   | "cancelled";
 
+/**
+ * M-4295: the states of a delivery still on its way to its target, so an agent with one is not at rest. `uncertain` is not
+ * one: it is final (reconciliation ran out of evidence) and stays until it is acknowledged or pruned. Counted as on its
+ * way, a weeks-old one kept an idle agent "busy" forever, and Keep connection alive and the account switch never ran.
+ */
+export const DELIVERY_ON_ITS_WAY_STATES: readonly OutboxState[] = Object.freeze(["queued", "retry_wait", "delivering", "submission_started", "reconciliation_pending"]);
+
 export interface NewOutboxDelivery {
   operationId: string;
   sourceKey: string;
