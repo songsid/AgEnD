@@ -74,7 +74,7 @@ describe("#1423 pending confirmation owner (no fleet or adapter)", () => {
     expect(done.outcome).toMatchObject({
       state: "failed",
       reason_code: "local_pane_profile_privacy",
-      message: expect.stringContaining("another Windows account can change the folder"),
+      message: expect.stringContaining('Choose "Run once per message (default)" for this agent instead'),
     });
     expect(done.outcome?.detail).toBeUndefined();
     expect(audit).toHaveBeenCalledWith("failed", expect.objectContaining({ id: view.id, reason_code: "local_pane_profile_privacy" }));
