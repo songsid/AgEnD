@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { Document, isAlias, isMap, isScalar, isSeq, parseDocument } from "yaml";
+import { Document, isAlias, isMap, isScalar, isSeq, parseDocument, visit, type Scalar } from "yaml";
 
 type RecordValue = Record<string, unknown>;
 const record = (v: unknown): v is RecordValue => v !== null && typeof v === "object" && !Array.isArray(v)
@@ -12,9 +12,38 @@ function canSplice(before: unknown, after: unknown): boolean {
   return record(before) && record(after) && Object.keys(before).every(key => Object.hasOwn(after, key) && canSplice(before[key], after[key]));
 }
 
+/**
+ * S-369 (Fable #5002): an unquoted decimal integer past 2^53 (an 18–19-digit Discord snowflake) parses as a rounded
+ * double, and rendering the document writes the rounded digits back, so every whole-document write changed the id
+ * the person wrote. Each such scalar whose value is still what its source text parsed to becomes the exact bigint of
+ * that text; a value set since (its source is stale) and hex, octal or exponent spellings are left alone. Returns `doc`.
+ * Only for rendering: give it a clone, never a document whose values are read or compared (toJS would hold bigints).
+ */
+export function keepUnsafeIntegers<T extends Document.Parsed | Document>(doc: T): T {
+  visit(doc, { Scalar(_key, node) { const exact = exactDigits(node); if (exact !== null) node.value = exact; } });
+  return doc;
+}
+
+/** The exact integer `node` was written as, when it holds an unsafe integer still parsed from that text; else null. */
+function exactDigits(node: unknown): bigint | null {
+  if (!isScalar(node)) return null;
+  const source = (node as { source?: unknown }).source;
+  if (typeof node.value !== "number" || Number.isSafeInteger(node.value) || typeof source !== "string") return null;
+  return /^[-+]?[0-9]+$/.test(source) && Number(source) === node.value ? BigInt(source) : null;
+}
+
+/**
+ * Prism #5004 P3: set a parsed scalar in place and retire the text it was parsed from, so the value written is the one
+ * set. (Two writes that end on the original's rounded double would otherwise bring the old digits back.)
+ */
+export function setParsedScalar(node: Scalar, value: unknown): void {
+  node.value = value;
+  delete (node as { source?: unknown }).source;
+}
+
 /** Add keys and edit scalar ranges in place. Structural replacements/removals retain the guarded no-wrap AST writer. */
 export function stringifyFleetYaml(document: ReturnType<typeof parseDocument>, source: string): string {
-  const fallback = () => document.toString({ lineWidth: 0 });
+  const fallback = () => keepUnsafeIntegers(document.clone()).toString({ lineWidth: 0 });
   try {
     const original = parseDocument(source, { keepSourceTokens: true });
     if (original.errors.length) return fallback();
@@ -47,7 +76,8 @@ export function stringifyFleetYaml(document: ReturnType<typeof parseDocument>, s
         if ((!isScalar(node) && !isAlias(node)) || !isScalar(next) || !node.range) throw Error("No owned scalar range");
         // Serialize in a flow context so delimiters cannot become syntax,
         // while retaining ordinary plain spelling (e.g. a display name).
-        const scalarDoc = new Document([newValue], { schema: original.schema });
+        // Prism #5004 P2: an untouched unsafe id here (a materialized alias) is written with its own digits.
+        const scalarDoc = new Document([exactDigits(next) ?? newValue], { schema: original.schema });
         if (!isSeq(scalarDoc.contents)) throw Error("No scalar serialization context");
         scalarDoc.contents.flow = true;
         const serialized = scalarDoc.toString({ lineWidth: 0, doubleQuotedAsJSON: true,
@@ -87,6 +117,7 @@ export function stringifyFleetYaml(document: ReturnType<typeof parseDocument>, s
         // These are outside the value's range and remain in the original source.
         delete copy.anchor;
         copy.comment = undefined; copy.commentBefore = undefined;
+        keepUnsafeIntegers(standalone);   // Prism #5004 P2: the whole flow mapping is repainted; its ids keep their digits
         const text = standalone.toString({ lineWidth: 0 }).replace(/\n$/, "").replace(/\n/g, eol + " ".repeat(column));
         edits.push({ start: node.range[0], end: node.range[1], text });
         return;
