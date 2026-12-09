@@ -4,7 +4,7 @@
  * configuration (a cron schedule deleted since) reverts. Real SchedulerDb files; the real Scheduler starts on the result.
  */
 import Database from "better-sqlite3";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -53,12 +53,12 @@ describe("S-314: Go back keeps what ran since the update", () => {
     const r = rig((db, raw) => { id = db.create({ ...P, cron: "*/5 * * * *" }).id; db.recordRun(id, "ok"); setLast(raw, id, boundary() - 600_000); });
     r.after((db, raw) => { db.recordRun(id, "ok"); db.recordRun(id, "failed", "x"); setLast(raw, id, boundary(), "failed"); });
     const first = carrySchedulerRuns(r.home, r.aside);
-    expect(first).toEqual({ ok: true, advanced: [id], removedOneShots: [], runsAdded: 2 });
+    expect(first).toEqual({ ok: true, advanced: [id], removedOneShots: [], runsAdded: 2, stampedDeleted: [] });
     const s = r.read();
     expect(s.schedules[0]).toMatchObject({ id, last_triggered_at: sqlTime(boundary()), last_status: "failed" });
     expect(s.runs.map(x => x.status)).toEqual(["ok", "ok", "failed"]);
     // A retried step: nothing duplicated, nothing moved.
-    expect(carrySchedulerRuns(r.home, r.aside)).toEqual({ ok: true, advanced: [], removedOneShots: [], runsAdded: 0 });
+    expect(carrySchedulerRuns(r.home, r.aside)).toEqual({ ok: true, advanced: [], removedOneShots: [], runsAdded: 0, stampedDeleted: [] });
     expect(r.read()).toEqual(s);
   });
 
@@ -75,7 +75,13 @@ describe("S-314: Go back keeps what ran since the update", () => {
     const r = rig(db => { cron = db.create({ ...P, cron: "0 9 * * *" }).id; edited = db.create({ ...P, cron: "0 8 * * *" }).id; });
     let created = "";
     r.after((db, raw) => { db.delete(cron); raw.prepare("UPDATE schedules SET message = 'new' WHERE id = ?").run(edited); created = db.create({ ...P, cron: "0 7 * * *" }).id; db.recordRun(created, "ok"); });
-    expect(carrySchedulerRuns(r.home, r.aside)).toEqual({ ok: true, advanced: [], removedOneShots: [], runsAdded: 0 });
+    // S-367 (Fable): the deleted cron schedule is back, its last run set to the Go back's time; a replay at that time changes nothing.
+    const at = Date.parse("2026-12-09T10:00:00Z");
+    expect(carrySchedulerRuns(r.home, r.aside, at)).toEqual({ ok: true, advanced: [], removedOneShots: [], runsAdded: 0, stampedDeleted: [cron] });
+    expect(r.read().schedules.find(s => s.id === cron)?.last_triggered_at).toBe("2026-12-09 10:00:00");
+    const once = r.read();
+    expect(carrySchedulerRuns(r.home, r.aside, at)).toMatchObject({ ok: true, stampedDeleted: [] });
+    expect(r.read()).toEqual(once);
     const ids = r.read().schedules.map(s => s.id);
     expect(ids).toContain(cron); expect(ids).not.toContain(created);
     const raw = new Database(join(r.home, "scheduler.db"), { readonly: true }); open.push(raw);
@@ -122,24 +128,40 @@ describe("S-314: Go back keeps what ran since the update", () => {
 
   it("no scheduler.db restored: nothing to do", () => {
     const root = mkdtempSync(join(tmpdir(), "s314-")); dirs.push(root);
-    expect(carrySchedulerRuns(join(root, "h"), join(root, "a"))).toEqual({ ok: true, advanced: [], removedOneShots: [], runsAdded: 0 });
+    expect(carrySchedulerRuns(join(root, "h"), join(root, "a"))).toEqual({ ok: true, advanced: [], removedOneShots: [], runsAdded: 0, stampedDeleted: [] });
   });
 
   it("then the fleet starts: no catch-up of the delivered occurrence, no consumed one-shot again; a pending overdue one-shot still fires", async () => {
-    let cron = "", fired = "", pending = "";
+    let cron = "", fired = "", pending = "", deleted = "";
     const r = rig((db, raw) => {
       cron = db.create({ ...P, cron: "*/5 * * * *" }).id; setLast(raw, cron, boundary() - 300_000 - 1_000);   // before the update
+      deleted = db.create({ ...P, cron: "*/5 * * * *" }).id; setLast(raw, deleted, boundary() - 300_000 - 1_000);   // S-367: deleted after it
       fired = db.create({ ...P, at: new Date(Date.now() - 120_000).toISOString() }).id;
       pending = db.create({ ...P, at: new Date(Date.now() - 30_000).toISOString() }).id;                     // overdue, never run
     });
     // The newer version ran the cron occurrence and the first one-shot (consumed); the second one-shot was still due.
-    r.after((db, raw) => { db.recordRun(cron, "ok"); setLast(raw, cron, boundary()); db.recordRun(fired, "ok"); db.delete(fired); });
-    expect(carrySchedulerRuns(r.home, r.aside)).toMatchObject({ ok: true, advanced: [cron], removedOneShots: [fired] });
+    r.after((db, raw) => { db.recordRun(cron, "ok"); setLast(raw, cron, boundary()); db.recordRun(fired, "ok"); db.delete(fired); db.recordRun(deleted, "ok"); db.delete(deleted); });
+    expect(carrySchedulerRuns(r.home, r.aside)).toMatchObject({ ok: true, advanced: [cron], removedOneShots: [fired], stampedDeleted: [deleted] });
     const runs: string[] = [];
     const s = new Scheduler(join(r.home, "scheduler.db"), sch => { runs.push(sch.id); }, { ...DEFAULT_SCHEDULER_CONFIG, default_timezone: "UTC" }, () => true);
     open.push({ close: () => s.shutdown() });
     s.init();
     await new Promise(res => setTimeout(res, 300));
     expect(runs).toEqual([pending]);
+  });
+});
+
+describe("S-314 (Fable #4998 nit): no error of the carry's own rolls Go back back", () => {
+  it("no private copy can be made (the work dir unwritable): ok:false, the plain restore stands", () => {
+    let id = "";
+    const r = rig((db, raw) => { id = db.create({ ...P, cron: "*/5 * * * *" }).id; setLast(raw, id, boundary() - 600_000); });
+    r.after((_db, raw) => { setLast(raw, id, boundary()); });
+    const before = r.read();
+    const work = join(r.aside, "..");
+    chmodSync(work, 0o500);
+    try {
+      expect(carrySchedulerRuns(r.home, r.aside)).toMatchObject({ ok: false, reason: expect.stringContaining("no private copy") });
+    } finally { chmodSync(work, 0o700); }
+    expect(r.read()).toEqual(before);
   });
 });
