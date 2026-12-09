@@ -2554,19 +2554,36 @@ export class Daemon extends EventEmitter {
     if (!this.isClaudeCodeBackend() || this.nativePaneLifecycle || this.deliveryWritesStopping) return;
     const generation = this.spawnGeneration;
     if (at !== null && this.lastSpawnAt > 0 && at < this.lastSpawnAt) return;   // an older CLI's record, read on resume
-    if (!this.claudeSignInLostIssue()) {
-      this.claudeSignInLost = { generation, since: Date.now() };
-      this.logger.warn("Claude recorded that its sign-in ended — deliveries wait until the account is connected again");
-      this.emit("signin_lost", { name: this.name, lost: true });
-      this.armSignInHeldSweep();
-    }
-    this.authFailureUnresolved = true;
+    this.beginSignInHold("Claude recorded that its sign-in ended — deliveries wait until the account is connected again");
     const idle = this.lastIdleSubmission;
     // The record belongs to that submission: written from 5 s before it (clock skew) to 5 min after it.
     if (!idle || idle.generation !== generation || idle.heldAs
       || (at !== null && (at < idle.at - 5_000 || at > idle.at + Daemon.SIGNIN_SWALLOW_WINDOW_MS))) return;
     const id = this.keepForSignIn(idle, true);
     if (id) idle.heldAs = id;
+  }
+
+  /** M-4293: this CLI's hold starts (once per CLI): deliveries wait, Needs you asks to connect the account. */
+  private beginSignInHold(why: string): void {
+    if (!this.claudeSignInLostIssue()) {
+      this.claudeSignInLost = { generation: this.spawnGeneration, since: Date.now() };
+      this.logger.warn(why);
+      this.emit("signin_lost", { name: this.name, lost: true });
+      this.armSignInHeldSweep();
+    }
+    this.authFailureUnresolved = true;
+  }
+
+  /**
+   * M-4296: keep-alive's read-only look found this agent's Claude sign-in ended while it sat idle (its CLI has not tried
+   * the login yet, so it recorded nothing): the same hold as Claude's own record, so the next message waits instead of
+   * being written into a CLI that would drop it. It ends as that one does — a new CLI (the restart after Connect
+   * account) or an answer from the model. False when this is not a local Claude Code pane.
+   */
+  holdForEndedSignIn(): boolean {
+    if (!this.isClaudeCodeBackend() || this.nativePaneLifecycle || this.deliveryWritesStopping) return false;
+    this.beginSignInHold("Keep-alive found this agent's sign-in ended — deliveries wait until the account is connected again");
+    return true;
   }
 
   /** M-4293: the first message held in this sign-in episode (its person is told once in the topic). */

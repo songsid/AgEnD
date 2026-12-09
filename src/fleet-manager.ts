@@ -92,7 +92,7 @@ import { buildFleetInstructions } from "./instructions.js";
 import { SubagentService } from "./subagent-service.js";
 import { QuotaNotices, type QuotaNoticePolicy } from "./usage/quota-notices.js";
 import { quotaNoticeRule } from "./quota-notice-config.js";
-import { onUsageSnapshot, rejectedUsageProviderIds, usageReadsRejected } from "./usage/usage-api.js";
+import { onUsageSnapshot, rejectedUsageProviderIds, tokenRefusedUsageProviderIds, usageReadsRejected, usageReadsTokenRefused } from "./usage/usage-api.js";
 import { supportsVerifiedKiroMigration, getCachedKiroCliCompatibility, kiroV1DbPath, kiroV2SessionsDir } from "./backend/kiro.js";
 import { listKiroV1Sessions, readKiroClassicLinks } from "./backend/kiro-identity.js";
 import { readKiroV1SavedModel } from "./backend/kiro-retired-model.js";
@@ -24655,6 +24655,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const refusedSession = this.daemons.get(name)?.claudeSessionIssue?.();
       // M-4293: Claude's own record that this CLI's sign-in ended. A pause for it lists its own item (auth_paused).
       const signInLost = pauseReason === "auth" ? null : this.daemons.get(name)?.claudeSignInLostIssue?.() ?? null;
+      const signInLostItem = signInLost && !this.keepAliveAsksSignIn(name) ? signInLost : null;
       const signInTarget = pauseReason === "auth" || signInLost ? this.signInFor(name) : null;
       out.push({
         name, state: p.state ?? undefined,
@@ -24671,7 +24672,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         staleAuth: this.daemons.get(name)?.staleAuthIssue?.() ?? null,
         crashedAt: crashed ? (this.needsCrashedAt.get(name) ?? null) : null,
         signIn: signInTarget,
-        signInLost: signInLost ? { since: signInLost.since, detail: (() => {
+        signInLost: signInLostItem ? { since: signInLostItem.since, detail: (() => {
           const backend = this.backendNameForInstance(name), profile = this.credentialProfileOf(name, backend);
           return profile ? t("login.profile_label", backend, profile) : backend;
         })() } : null,
@@ -28309,6 +28310,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       log: (level, msg, fields) => this.logger[level](fields, msg),
       homeOf: (backend, profile) => profile ? credentialProfileHome(this.dataDir, backend, profile) : credentialHomeSpec(backend)?.sharedRoot() ?? null,
       acquire: (backend, profile) => this.acquireKeepAliveRun(backend, profile),
+      inUseLook: (backend, profile) => this.keepAliveInUseLook(backend, profile),
+      loginEnded: (_backend, _profile, agents) => {
+        for (const name of agents) if (this.daemons.get(name)?.holdForEndedSignIn?.()) this.needsYou?.poke();
+      },
       changed: () => {
         this.needsYou?.poke();
         // #3313 review P2-7: the Accounts view reads itself again on `backend_login` (no details: each page reads its own
@@ -28328,6 +28333,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.stopKeepAliveUsageObserver ??= onUsageSnapshot(payload => {
       try {
         const ka = this.signInKeepAlive; if (!ka) return;
+        // M-4296: a Claude sign-in in use whose usage read the server refused is looked at now (read-only), not within the hour.
+        const claude = usageProviderIdForBackend("claude-code");
+        if (claude) {
+          const refused = new Set(tokenRefusedUsageProviderIds(payload));
+          for (const e of ka.list()) {
+            if (e.backend !== "claude-code" || !e.enabled || e.record?.outcome !== "in_use") continue;
+            if (!refused.has(e.profile ? `${claude}:${e.profile}` : claude)) continue;
+            ka.tick({ only: { backend: e.backend, profile: e.profile } }).catch(err => this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive look after a refused usage read failed"));
+          }
+        }
         const pid = usageProviderIdForBackend("codex"); if (!pid) return;
         const rejected = new Set(rejectedUsageProviderIds(payload));
         const now = performance.now();
@@ -28474,6 +28489,40 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return Array.isArray(users) && users.every(name => this.keepAliveAgentIdle(name));
   }
 
+  /**
+   * M-4296: the facts keep-alive's read-only look needs about an in-use Claude sign-in: the agents on it (null when a
+   * ClassicBot room, a sign-in or an agent still starting uses it too), when the last of them went idle (null when one is
+   * not at rest), whether one of their CLIs recorded the sign-in ended, and whether its usage read was refused.
+   */
+  private keepAliveInUseLook(backend: string, profile: string | null): import("./signin-keepalive.js").InUseLook | null {
+    if (backend !== "claude-code") return null;
+    const found = this.keepAliveUsers(backend, profile);
+    const users = Array.isArray(found) ? found : null;
+    let idleSince: number | null = users?.length ? 0 : null;
+    for (const name of users ?? []) {
+      const at = this.keepAliveAgentIdle(name) ? this.instanceStateCache.get(name)?.stateChangedAt : undefined;
+      if (typeof at !== "number" || !Number.isFinite(at)) { idleSince = null; break; }
+      idleSince = Math.max(idleSince ?? 0, at);
+    }
+    const pid = usageProviderIdForBackend(backend);
+    return {
+      users, idleSince,
+      signInLost: (users ?? []).some(name => !!this.daemons.get(name)?.claudeSignInLostIssue?.()),
+      usageRejected: !!pid && usageReadsTokenRefused(profile ? `${pid}:${profile}` : pid),
+    };
+  }
+
+  /**
+   * M-4296: keep-alive already asks to reconnect this agent's sign-in (its Needs you item, one per sign-in): the agent's
+   * own "AI account needs connecting" item would say it again.
+   */
+  private keepAliveAsksSignIn(name: string): boolean {
+    const lease = this.credentialLeases.get(name), ka = this.signInKeepAlive;
+    if (!lease || !ka) return false;
+    return ka.list().some(e => e.enabled && e.record?.outcome === "needs_sign_in" && e.record.attentionSince !== undefined
+      && this.credentialKey(e.backend, e.profile) === lease.key);
+  }
+
   /** M-4240 S2: an agent at rest — running, idle, no work lease, nothing on its way to it (the account switch's own rule). */
   private keepAliveAgentIdle(name: string): boolean {
     if (this.shuttingDown || this.lifecycle.hasWorkLease(name)) return false;
@@ -28533,7 +28582,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return ka.attention().map(a => ({
       backend: a.backend, profile: a.profile, kind: a.kind, since: a.since, signIn: this.signInFromDashboard(a.backend, a.profile),
       ...(owner ? { owner } : {}),
-      detail: t(`keepalive.${a.kind}`, BACKEND_LABELS[a.backend] ?? a.backend, a.profile ?? t("keepalive.default_name"), day(a.kind === "transient" ? a.failedSince ?? a.since : a.since)),
+      // M-4296: one found by the read-only look on a sign-in its agents use says so (nothing failed: it ended).
+      detail: t(a.endedInUse ? "keepalive.ended_in_use" : `keepalive.${a.kind}`, BACKEND_LABELS[a.backend] ?? a.backend, a.profile ?? t("keepalive.default_name"), day(a.kind === "transient" ? a.failedSince ?? a.since : a.since)),
     }));
   }
 
