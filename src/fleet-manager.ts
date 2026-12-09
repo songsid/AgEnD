@@ -3299,7 +3299,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   private localPaneRootChanging = false;
 
-  localPaneRootStatus() { return localPaneLayoutFloorState(this.dataDir); }
+  localPaneRootStatus() {
+    const state = localPaneLayoutFloorState(this.dataDir);
+    return state === "pending" ? null : state;
+  }
 
   async selectLocalPaneRoot(authorized: () => boolean, execution: SettingsExecution): Promise<{ state: "private" | "restart-required" }> {
     const fleet = this.fleetConfig;
@@ -3349,6 +3352,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   private async localNativePaneEndpoint(launchCurrent:()=>boolean=()=>true): Promise<import("./local-pane-endpoint.js").LocalPaneEndpoint> {
     if(this.requestContextNativeRetiring || this.localPaneRootChanging)throw Error("Native factory replacement is holding new work");
+    if (hasLocalPaneLayoutFloor(this.dataDir)) {
+      const state = localPaneLayoutFloorState(this.dataDir);
+      if (state === "pending") throw Error("local_pane_selection_pending");
+      if (state === "restart-required") throw Error("local_pane_restart_required");
+      if (state !== "private") throw Error("local_pane_layout_transition_unconfirmed");
+    }
     const graph=this.requestContextNativeGraph||this.requestContextBoot?this.currentRequestContextNativeGraph():null;
     const admit = (): void => { if(this.localPaneRootChanging)throw Error("Local Windows pane location is changing");if(graph&&this.currentRequestContextNativeGraph()!==graph)throw Error("Request-context native factory owner changed");if (this.shuttingDown || this.localPaneDrain || !localWindowsCliEnabled()) throw Error("Local Windows runtime is switched off or draining"); };
     admit(); if(this.localPaneDrain)throw Error("Local Windows runtime cleanup is pending"); if (this.localPaneRelay?.online()) return graph?this.requireRequestContextNativeFactory(this.localPaneRelay,graph):this.localPaneRelay;

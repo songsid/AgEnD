@@ -189,3 +189,26 @@ it("refuses a linked session even with claimed admin privileges and a caller-sel
   expect((await linked.request("POST", path, {})).status).toBe(403);
   expect((await local.request("POST", path, { path: "C:\\arbitrary" })).status).toBe(400);
 });
+
+it("leaves the local private-folder action available after a confirmed switch is held", async () => {
+  const h = harness({ localAdmin: true });
+  h.ctx.localPaneRootStatus = () => null;
+  h.ctx.selectLocalPaneRoot = vi.fn<NonNullable<SettingsApiContext["selectLocalPaneRoot"]>>()
+    .mockRejectedValueOnce(Error("local_pane_legacy_busy"))
+    .mockImplementationOnce(async (current, execution) => {
+      expect(current()).toBe(true);
+      execution.complete();
+      return { state: "private" };
+    });
+  const path = "/api/settings/local-pane-root";
+  const first = await h.request("POST", path, {});
+  expect(first.status).toBe(202);
+  const held = await h.store.decide(first.body.pending_change.id, "confirm", actor());
+  expect(held.outcome?.reason_code).toBe("local_pane_legacy_busy");
+  expect(await h.request("GET", path)).toMatchObject({ status: 200, body: { state: null } });
+  const retry = await h.request("POST", path, {}, true, "private-folder-retry");
+  expect(retry.status).toBe(202);
+  const completed = await h.store.decide(retry.body.pending_change.id, "confirm", actor());
+  expect(completed.outcome?.result).toMatchObject({ local_pane_root: "private" });
+  expect(h.ctx.selectLocalPaneRoot).toHaveBeenCalledTimes(2);
+});

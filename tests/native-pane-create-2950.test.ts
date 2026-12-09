@@ -1,5 +1,6 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';
+import {raiseLocalPaneLayoutFloor} from "../src/local-pane-layout-floor.js";
 import {FleetManager} from '../src/fleet-manager.js';
 import {createNativePane,type NativePaneCreateHost} from '../src/native-pane-create.js';
 import {parseNativeInstanceCreate,nativePaneTopicTarget} from '../src/native-instance-input.js';
@@ -60,6 +61,13 @@ it('wires the preflight into confirmed pane creation through FleetManager',async
  expect(preflight).toHaveBeenCalledOnce();
  expect(f.create).not.toHaveBeenCalled();
  expect(f.save).not.toHaveBeenCalled();
+});
+it('holds a pane start at the real entry point until an interrupted folder selection is finished',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'agend-pane-select-pending-'));
+ clean.push(()=>rmSync(root,{recursive:true,force:true}));
+ raiseLocalPaneLayoutFloor(root);
+ const manager=Object.assign(Object.create(FleetManager.prototype),{dataDir:root});
+ await expect(manager.localNativePaneEndpoint()).rejects.toThrow('local_pane_selection_pending');
 });
 it('rechecks the approved destination and actor after local pane preflight',async()=>{
  const f=fixture();

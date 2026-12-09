@@ -9,13 +9,13 @@ export function raiseLocalPaneLayoutFloor(home: string, state: "private" | "rest
   atomicWriteFileSync(join(home, LOCAL_PANE_LAYOUT_FLOOR), state + "\n", { mode: 0o600 });
 }
 
-export function localPaneLayoutFloorState(home: string): "private" | "restart-required" | null {
+export function localPaneLayoutFloorState(home: string): "private" | "restart-required" | "pending" | null {
   const file = join(home, LOCAL_PANE_LAYOUT_FLOOR);
   try {
     const info = lstatSync(file);
     if (!info.isFile() || info.size > 64) return null;
     const state = readFileSync(file, "utf8").trim();
-    return state === "private" || state === "restart-required" ? state : null;
+    return state === "private" || state === "restart-required" || state === "pending" ? state : null;
   } catch { return null; }
 }
 

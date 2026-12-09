@@ -1,4 +1,8 @@
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { localPaneLayoutFloorState, raiseLocalPaneLayoutFloor } from "../src/local-pane-layout-floor.js";
 import { PassThrough } from "node:stream";
 import { beforeEach, expect, it, vi } from "vitest";
 
@@ -59,4 +63,30 @@ it("never sends commit when the held authority expires while Windows proves reti
   await expect(chooseLocalPaneRoot("/scratch", [], () => { throw Error("expired"); }, vi.fn())).rejects.toThrow("expired");
   expect(sent).toEqual(['{"workspaces":[]}\n']);
   expect(child.kill).toHaveBeenCalledOnce();
+});
+
+it("can finish the switch on retry after Windows reports that the old host is busy", async () => {
+ const home = mkdtempSync(join(tmpdir(), "agend-pane-selection-retry-"));
+ try {
+  const first = processFixture();
+  first.child.stdin.on("data", bytes => {
+   if (String(bytes) === "commit\n") {
+    first.child.stderr.write("local_pane_legacy_busy\n");
+    first.finish(1);
+   } else first.child.stdout.write('{"phase":"prepared"}\n');
+  });
+  await expect(chooseLocalPaneRoot(home, [], () => raiseLocalPaneLayoutFloor(home), vi.fn())).rejects.toThrow("local_pane_legacy_busy");
+  expect(localPaneLayoutFloorState(home)).toBe("pending");
+
+  const retry = processFixture();
+  retry.child.stdin.on("data", bytes => {
+   if (String(bytes) === "commit\n") {
+    retry.child.stdout.write('{"phase":"done","state":"private"}\n');
+    retry.finish(0);
+   } else retry.child.stdout.write('{"phase":"prepared"}\n');
+  });
+  const selected = await chooseLocalPaneRoot(home, [], () => raiseLocalPaneLayoutFloor(home), vi.fn());
+  raiseLocalPaneLayoutFloor(home, selected);
+  expect(localPaneLayoutFloorState(home)).toBe("private");
+ } finally { rmSync(home, { force: true, recursive: true }); }
 });
