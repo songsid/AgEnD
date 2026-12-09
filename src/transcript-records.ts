@@ -29,11 +29,16 @@ export function codexCodeModeHostMissingRoot(output: unknown): string | null {
  * cloud or MDM) can still resolve it to automatic review. `thread_settings_applied` records the effective reviewer
  * (`approvals_reviewer`) next to the one asked for (`requested_approvals_reviewer`, 0.174+), measured on 0.174 and 0.175.
  * Bypass launches record `approval_policy: "never"` and are never reported.
+ * #5026 review: only an override is reported — the person was asked for (`requested_approvals_reviewer: "user"`) and
+ * something else was applied. Automatic review asked for (a thread from before AgEnD pinned the reviewer, or one chosen
+ * in Codex) proves the routing, not a managed setting, so the notice's cause would be a guess: nothing is said.
+ * Codex writes the line on every turn, so a launch's own settings arrive after the transcript attaches.
  */
 export function codexReviewerOverride(settings: unknown): string | null {
-  const s = settings as { approval_policy?: unknown; approvals_reviewer?: unknown } | null | undefined;
+  const s = settings as { approval_policy?: unknown; approvals_reviewer?: unknown; requested_approvals_reviewer?: unknown } | null | undefined;
   const reviewer = s?.approvals_reviewer;
-  if (s?.approval_policy !== "on-request" || typeof reviewer !== "string" || !/^[a-z_]{1,40}$/.test(reviewer)) return null;
+  if (s?.approval_policy !== "on-request" || s.requested_approvals_reviewer !== "user"
+      || typeof reviewer !== "string" || !/^[a-z_]{1,40}$/.test(reviewer)) return null;
   return reviewer === "user" ? null : reviewer;
 }
 
