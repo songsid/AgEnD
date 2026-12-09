@@ -113,6 +113,18 @@ try {
   $cases++
  }
 
+ # The paths and short-name change are confined to the verified disposable VHD.
+ $fixtureProfile = Join-Path $protectedChild 'Local Pane Fixture Profile'
+ [IO.Directory]::CreateDirectory($fixtureProfile) | Out-Null
+ & fsutil.exe file setshortname $fixtureProfile 'AGENDP~1' | Out-Null
+ Assert-RootFixture ($LASTEXITCODE -eq 0) 'Could not set the short name on the owned fixture directory'
+ $shortProfile = Join-Path $protectedChild 'AGENDP~1'
+ Assert-RootFixture (Test-Path -LiteralPath $shortProfile -PathType Container) 'The fixture short name does not resolve'
+ foreach ($edition in @('powershell.exe','pwsh.exe')) {
+  & $edition -NoProfile -NonInteractive -File (Join-Path $PSScriptRoot 'check-local-pane-layout.ps1') -PrivacyScript $PrivacyScript -ScratchProfile $fixtureProfile -ShortProfile $shortProfile
+  Assert-RootFixture ($LASTEXITCODE -eq 0) "$edition failed the local pane layout fixture"
+ }
+
  foreach ($right in @('0x40','0x40000','0x80000','GA','GW')) {
   Set-FixtureAcl $root "(A;;$right;;;AU)"
   Write-Host "Volume fixture root right $right"

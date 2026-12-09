@@ -10,14 +10,16 @@ import { readPaneSystemBootId } from "./runtime-pane-boot.js";
 import { nativeCliEnvironment } from "./windows-cli-worker.js";
 import { runtimeJobDigest } from "./runtime-client-store.js";
 import { RuntimePaneStore } from "./runtime-pane-store.js";
-import { protectPaneDirectory, readPaneHostDescriptor, verifyLocalPaneAncestors, type PaneHostDescriptor } from "./runtime-pane-private.js";
+import { protectPaneDirectory, protectRuntimeProfileDirectorySync, readPaneHostDescriptor, verifyLocalPaneAncestors, type PaneHostDescriptor } from "./runtime-pane-private.js";
 import { validateRuntimePaneRequest, validateRuntimePaneSnapshot, validateRuntimePaneShutdown, type RuntimePaneSnapshot } from "./runtime-pane-protocol.js";
 import type {} from "./runtime-pane-service.js";
 import { validatePaneMcpBody, type PaneMcpBody } from "./runtime-pane-mcp-protocol.js";
+import { readLocalPaneLayout, updateLocalPaneStartup } from "./runtime-pane-local-layout.js";
 import { PANE_HOST_DIRECTORY } from "./runtime-pane-store.js";
 export interface PaneLinkOptions {
   requestContextProtocol?: 1;
   localStartupDiagnostics?: true;
+  privateLocalGeneration?: string;
   directory: string;
   server: string;
   machineId: string;
@@ -46,7 +48,8 @@ export class RuntimePaneLink {
   static async open(options: PaneLinkOptions): Promise<RuntimePaneLink> {
     if (process.platform !== "win32") throw Error("Persistent pane host requires Windows Node");
     const directory = join(options.directory, PANE_HOST_DIRECTORY);
-    await protectPaneDirectory(directory);
+    if (options.privateLocalGeneration) protectRuntimeProfileDirectorySync(directory);
+    else await protectPaneDirectory(directory);
     const scope = runtimeJobDigest({ server: options.server, machineId: options.machineId });
     let descriptor = readPaneHostDescriptor(directory, scope);
     const systemBootId = await readPaneSystemBootId();
@@ -57,18 +60,43 @@ export class RuntimePaneLink {
     }
     if (!live) {
       if (options.localStartupDiagnostics) await verifyLocalPaneAncestors(directory);
-      const child = spawn(process.execPath, [fileURLToPath(new URL("./runtime-pane-service.js", import.meta.url)), directory, scope, ...(options.credentialRoot ? [options.credentialRoot] : []), ...(options.requestContextProtocol === 1 ? ["--request-context-call-v1"] : [])], {
-        detached: true, windowsHide: true, stdio: "ignore", shell: false, env: nativeCliEnvironment(),
-      });
-      let failed = false; child.on("error", () => { failed = true; }); child.unref();
-      const deadline = performance.now() + 120_000;
-      const prior = descriptor?.hostBootId;
-      for (;;) {
-        if (failed || child.exitCode !== null) throw Error("Pane host startup was not confirmed");
-        descriptor = readPaneHostDescriptor(directory, scope);
-        if (descriptor && descriptor.hostBootId !== prior && descriptor.pid === child.pid) break;
-        if (performance.now() > deadline) throw Error("Pane host startup deadline; its state is retained for inspection");
-        await new Promise(done => setTimeout(done, 50));
+      const proof = options.privateLocalGeneration
+        ? { scope: options.machineId, generation: options.privateLocalGeneration, operation: randomUUID().replaceAll("-", "") }
+        : undefined;
+      if (proof) {
+        const selected = await updateLocalPaneStartup("ReserveStart", proof);
+        if (selected.state !== options.directory) throw Error("Local pane startup directory changed");
+      }
+      let child: ReturnType<typeof spawn> | undefined;
+      let failed = false;
+      try {
+        child = spawn(process.execPath, [fileURLToPath(new URL("./runtime-pane-service.js", import.meta.url)), directory, scope,
+          ...(options.credentialRoot ? [options.credentialRoot] : []),
+          ...(options.requestContextProtocol === 1 ? ["--request-context-call-v1"] : []),
+          ...(proof ? [`--local-start=${proof.scope}:${proof.generation}:${proof.operation}`] : []),
+        ], {
+          detached: true, windowsHide: true, stdio: "ignore", shell: false, env: nativeCliEnvironment(),
+        });
+        child.on("error", () => { failed = true; });
+        child.unref();
+        const deadline = performance.now() + 120_000;
+        const prior = descriptor?.hostBootId;
+        for (;;) {
+          if (failed || child.exitCode !== null || child.signalCode !== null) throw Error("Pane host startup was not confirmed");
+          descriptor = readPaneHostDescriptor(directory, scope);
+          if (descriptor && descriptor.hostBootId !== prior && descriptor.pid === child.pid) {
+            if (!proof) break;
+            const selected = await readLocalPaneLayout(proof.scope).catch(() => null);
+            if (selected?.layout === "private" && selected.generation === proof.generation && selected.state === options.directory) break;
+          }
+          if (performance.now() > deadline) throw Error("Pane host startup deadline; its state is retained for inspection");
+          await new Promise(done => setTimeout(done, 50));
+        }
+      } catch (error) {
+        if (proof && (!child || child.exitCode !== null || child.signalCode !== null || failed && !child.pid)) {
+          await updateLocalPaneStartup("ReleaseStart", proof, child?.pid).catch(() => {});
+        }
+        throw error;
       }
     }
     if (!descriptor) throw Error("Pane host descriptor is unavailable");

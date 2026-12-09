@@ -3,7 +3,7 @@ import { ServerResponse as Response } from "node:http";
 import { readBoundedWebBody } from "./web-body.js";
 import { requestSessionBinding } from "./connection-secrets.js";
 import { cacheSettingsBody, createSettingsReplay, settingsRequestExecution } from "./settings-request-capability.js";
-import { prepareSettingsEffect, isSettingsMutation, isCliInstallPath, HOST_CLOCK_SYNC_PATH, type SettingsEffectContext } from "./settings-effect.js";
+import { prepareSettingsEffect, isSettingsMutation, isCliInstallPath, LOCAL_PANE_ROOT_PATH, HOST_CLOCK_SYNC_PATH, type SettingsEffectContext } from "./settings-effect.js";
 import { SettingsConfirmationStore, SettingsConfirmationError, type SettingsPendingView } from "./settings-confirmation.js";
 import { SettingsExecution, settingsFingerprint } from "./settings-transaction.js";
 import { gatewayRequestContext } from "./web-request-context.js";
@@ -190,6 +190,8 @@ export class SettingsHttpConfirmation {
     if (isConnectorMutation(method, url.pathname) && gatewayRequestContext(req) && this.options.connectorsOverLink?.(req) !== true)
       throw new SettingsConfirmationError(403, "connectors_local_only");
     // M-4267: Sync time now sets this computer's clock — an administrator on its own dashboard only, never over the public link.
+    if (url.pathname === LOCAL_PANE_ROOT_PATH && (gatewayRequestContext(req) || principal?.source !== "web_session" || localAdmin?.() !== true))
+      throw new SettingsConfirmationError(403, "admin_required");
     if (url.pathname === HOST_CLOCK_SYNC_PATH && (principal?.source !== "web_session" || localAdmin?.() !== true))
       throw new SettingsConfirmationError(403, "admin_required");
     if (companyStart && (principal?.source !== "web_session" || localAdmin?.() !== true || !principal.localSession?.current()))

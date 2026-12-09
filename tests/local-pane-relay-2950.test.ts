@@ -63,7 +63,7 @@ it('explicit host shutdown requires cleanup ownership and a positive exact-boot 
 it('the actual switch-off drain waits for owned pane closes, shuts the host, then detaches the relay',async()=>{
  const f=await fixture(),fleet:any=Object.create(FleetManager.prototype),order:string[]=[];
  Object.defineProperty(fleet,"daemons",{value:new Map()});
- Object.assign(fleet,{localPaneRelay:f.endpoint,localPaneDrain:null,runtimeHub:null,shuttingDown:true,
+ Object.assign(fleet,{sseClients:new Set(),localPaneRelay:f.endpoint,localPaneDrain:null,runtimeHub:null,shuttingDown:true,
   fleetConfig:{instances:{local:{runtime:'windows',native_adapter:'pane'},remote:{runtime:'windows',native_adapter:'pane',machine_id:randomUUID()}}},
   lifecycle:{cancelNativeRecovery:vi.fn(),invalidate:vi.fn()},logger:{warn:vi.fn()},emitSseEvent:vi.fn(),getUiStatus:()=>({})});
  let finished!:()=>void;fleet.stopInstance=vi.fn(async(name:string)=>{expect(name).toBe('local');await new Promise<void>(done=>{finished=done;});order.push('pane-closed');});
