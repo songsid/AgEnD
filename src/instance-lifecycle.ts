@@ -2767,6 +2767,7 @@ export class InstanceLifecycle {
     execution?: SettingsExecution,
     toolSetCaller?: string,
     originCaller?: string,
+    deployedBy?: string,
   ): Promise<void> {
     const check = (): void => execution?.assert(); check();
     if (args.runtime !== undefined && args.runtime !== "wsl" && args.runtime !== "windows") { respond(null,"Unknown instance runtime"); return; }
@@ -3065,6 +3066,7 @@ export class InstanceLifecycle {
         ...(args.lightweight != null ? { lightweight: args.lightweight } : {}),
         ...(args.workflow !== undefined ? { workflow: args.workflow === "false" ? false : args.workflow } : {}),
         ...(args.tags ? { tags: args.tags } : {}),
+        ...(deployedBy ? { deployed_by: deployedBy } : {}),   // M-4283: from deploy_template's caller, never from args
         ...(worktreePath ? { worktree_source: directory } : {}),
       } as InstanceConfig;
       // Match the loader: a shared model belongs to its declaring backend,

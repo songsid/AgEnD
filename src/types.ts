@@ -157,6 +157,8 @@ export interface InstanceConfig {
   /** Which channel adapter this instance is bound to (matches channel `id` field). Used for multi-channel general routing. */
   channel_id?: string;
   general_topic?: boolean;
+  /** M-4283 (H2): the agent whose deploy_template made this instance. Written only by deploy_template, never from tool args. */
+  deployed_by?: string;
   restart_policy: {
     max_retries: number;
     backoff: "exponential" | "linear";

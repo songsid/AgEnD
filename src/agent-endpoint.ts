@@ -409,6 +409,9 @@ async function dispatchOwnedAgentOperation(
       ctx.logger.warn({ sink: "agent-endpoint", instance, profile, tool: requestedTool, enforced: true, dashboard: true }, "tool-permissions: refused");
       throw new ToolNotPermittedError(switchedOff);
     }
+    // M-4283 (H1): a Hub answer turn's floor, policy or not.
+    const floor = ctx.hubTurnFloor?.(instance, requestedTool, args);
+    if (floor) throw new ToolNotPermittedError(floor);
   }
 
   if(ctx.requestContextPolicy&&!ctx.requestContextCallAdmission){

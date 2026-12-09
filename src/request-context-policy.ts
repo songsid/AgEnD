@@ -45,6 +45,27 @@ const hasForward=(args:Record<string,unknown>):boolean=>{
  const values=[args.forwards,(args.meta&&typeof args.meta==="object"?(args.meta as Record<string,unknown>).forwards:undefined),args.receiptId,args.receipt_id];
  return values.some(value=>value!==undefined&&value!==null&&(Array.isArray(value)?value.length>0:typeof value==="string"?value.length>0:true));
 };
+const isSteer=(args:Record<string,unknown>):boolean=>args.steer!==undefined&&args.steer!==false||args.requestedKind==="steer"||args.kind==="steer"||args.type==="steer";
+/** Changes to agents other than creating one: during a Hub request the policy refuses them as "settings". */
+const AGENT_CHANGES=new Set(["delete_instance","teardown_deployment","replace_instance","start_instance","stop_instance","restart_instance","pause_instance","wake_instance","update_instance_config","migrate_kiro_instance","reconcile_kiro_instance","update_team","delete_team"]);
+/**
+ * M-4283 (H1): what a Hub answer turn may never do, whether or not the request-context policy is installed. Returns the
+ * code the policy itself gives a Hub request for it (so the same words), or null when the floor leaves the call alone.
+ * A floor, not the policy: reads, contacts and everything else stay with their own checks and, when installed, the policy.
+ */
+export function hubTurnFloorCode(rawTool:string,rawArgs:Record<string,unknown>):RequestContextPolicyCode|null {
+ const expanded=expandCompositeCall(rawTool,rawArgs);if("error"in expanded)return null; // never runs: the handler refuses it
+ const {name:tool,args}=expanded;
+ if(tool==="broadcast")return "broadcast";
+ if(CONTACTS.has(tool)){if(hasForward(args))return "forwards";if(isSteer(args))return "steer";return null;}
+ if(tool==="task")return TASK_READS.has(String(args.action))?null:"tasks";
+ if(["create_schedule","update_schedule","delete_schedule"].includes(tool))return "schedules";
+ if(["post_decision","update_decision"].includes(tool))return "decisions";
+ if(["create_instance","deploy_template"].includes(tool))return "agents";
+ if(tool==="create_team")return "teams";
+ if(AGENT_CHANGES.has(tool))return "settings";
+ return null;
+}
 /** Uses canonical server tool/action plus D's immutable lease; never looks up a later active turn. */
 export function assertRequestContextOperation(input:RequestContextOperation,locale:Locale=getLocale()):RequestContextOperationPermit {
  const refuse=(code:RequestContextPolicyCode):never=>{throw new RequestContextPolicyError(code,locale);};

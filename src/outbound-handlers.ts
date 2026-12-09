@@ -104,6 +104,8 @@ export interface OutboundContext {
   ownContactRequests?(agent: string): unknown;
   readonly dataDir: string;
   hubContactRestricted?(agent: string): boolean;
+  /** M-4283 (H1): the refusal for a call a Hub answer turn may never make, policy or not; null lets it through. */
+  hubTurnFloor?(agent: string, tool: string, args: Record<string, unknown>): string | null;
   /** M-3660: the Hub question whose answer turn holds the restriction (its correlation id), for the refusal's text. */
   hubContactQuestion?(agent: string): string | null;
   classicContactRestricted?(instance: string): boolean;
@@ -2615,7 +2617,7 @@ const deployTemplate: Handler = async (ctx, rawArgs, respond, meta) => {
             const r = res as { name: string; status?: string };
             resolve({ success: true, name: r.name, status: r.status });
           }
-        }, callerAdapterId, undefined, undefined, meta?.instanceName);
+        }, callerAdapterId, undefined, undefined, meta?.instanceName, meta?.instanceName);
       });
 
       if (!result.success) {
@@ -2681,7 +2683,7 @@ const deployTemplate: Handler = async (ctx, rawArgs, respond, meta) => {
   }
 };
 
-const teardownDeployment: Handler = async (ctx, rawArgs, respond) => {
+const teardownDeployment: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(TeardownDeploymentArgs, rawArgs, "teardown_deployment");
   if (!v.ok) { respond(null, v.error); return; }
   const { name } = v.data;
@@ -2697,6 +2699,20 @@ const teardownDeployment: Handler = async (ctx, rawArgs, respond) => {
   if (deploymentInstances.length === 0) {
     respond(null, `No deployment found with name "${name}"`);
     return;
+  }
+  // M-4283 (H2): as delete_instance — General, or the agent that deployed every one of its instances. The tag alone proves
+  // nothing (any create_instance can carry it); deployed_by is written only by deploy_template.
+  const caller = meta?.instanceName ?? "";
+  if (ctx.fleetConfig.instances[caller]?.general_topic !== true) {
+    const creators = deploymentInstances.map(n => ctx.fleetConfig!.instances[n]?.deployed_by);
+    if (creators.some(c => !c)) {
+      respond(null, `teardown_deployment denied: AgEnD has no record of who deployed "${name}", so only General can tear it down. Nothing was deleted.`);
+      return;
+    }
+    if (creators.some(c => c !== caller)) {
+      respond(null, `teardown_deployment denied: only the agent that deployed "${name}", or General, can tear it down. Nothing was deleted.`);
+      return;
+    }
   }
 
   const deleted: string[] = [];
