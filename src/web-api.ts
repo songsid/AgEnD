@@ -592,6 +592,10 @@ export interface WebApiContext extends ClaudeCredentialApi {
   signOutAccount?(backend: string, profile: unknown, confirm: unknown, by: string, machine?: AccountMachine): Promise<AccountWriteResult & { keychainLeft?: true; unverified?: true }>;
   /** #3292: Keep sign-in alive (signin-keepalive.ts): `profile` null for the CLI's default sign-in. */
   setAccountKeepAlive?(backend: unknown, profile: unknown, enabled: unknown, fallback: unknown, by: string): { ok: true } | { ok: false; error: string };
+  /** M-4298: a usage-only Claude sign-in's Keep sign-in alive switch (false: no such sign-in is offered for the profile). */
+  setUsageSigninKeepAlive?(profile: string, enabled: boolean, by: string): boolean;
+  /** M-4298: a usage-only Claude sign-in's Disconnect (false: there was none). */
+  disconnectUsageSignin?(profile: string, by: string): Promise<boolean>;
   readonly eventLog: { logActivity(event: string, sender: string, summary: string, receiver?: string, detail?: string): void; listActivity(opts?: { since?: string; limit?: number }): unknown[] } | null;
   readonly logger: { info(obj: unknown, msg?: string): void; debug(obj: unknown, msg?: string): void; error(obj: unknown, msg?: string): void };
   getInstanceDir(name: string): string;
@@ -2050,9 +2054,11 @@ function handleBackendLogin(req: IncomingMessage, res: ServerResponse, url: URL,
     if (now.handle !== first.handle) { json(res, 409, { error: "sign_in_session_changed" }); return; }
     let body: unknown; try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); } catch { json(res, 400, { error: "sign_in_json" }); return; }
     if (action === "check") {
-      const parsed = z.strictObject({ backend: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/i), profile: z.string().min(1).max(64).optional() }).safeParse(body);
+      // M-4298: `usage` (with a profile) signs in that profile's usage-only Claude login.
+      const parsed = z.strictObject({ backend: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/i), profile: z.string().min(1).max(64).optional(), usage: z.literal(true).optional() })
+        .refine(b => !b.usage || b.profile !== undefined).safeParse(body);
       if (!parsed.success) { json(res, 400, { error: "sign_in_args" }); return; }
-      json(res, 200, await logins.check(now, parsed.data.backend, parsed.data.profile));
+      json(res, 200, await logins.check(now, parsed.data.backend, parsed.data.profile, parsed.data.usage));
     } else if (action === "start") {
       const parsed = z.strictObject({ confirm: z.string().regex(/^[0-9a-f]{32}$/), tunnel: z.boolean().optional() }).safeParse(body);
       if (!parsed.success) { json(res, 400, { error: "sign_in_args" }); return; }
@@ -2245,6 +2251,42 @@ function handleAccountKeepAlive(req: IncomingMessage, res: ServerResponse, url: 
     const r = ctx.setAccountKeepAlive!(parsed.data.backend, parsed.data.profile, parsed.data.enabled, parsed.data.fallback, now.label);
     if (r.ok) json(res, 200, { backend: parsed.data.backend, profile: parsed.data.profile, enabled: parsed.data.enabled });
     else json(res, KEEPALIVE_STATUS[r.error] ?? 409, { error: r.error });
+  })().catch(() => { try { json(res, 500, { error: "accounts_request_failed" }); } catch { /* response ended */ } });
+  return true;
+}
+
+/**
+ * M-4298: Settings → Accounts, a setup-token profile's usage-only sign-in — `{ profile, keepAlive }` sets its Keep sign-in
+ * alive switch, `{ profile, disconnect: true }` signs it out and removes it. The gate is Keep sign-in alive's own: a
+ * signed-in admin session, asked again once the body is in. Connect is the sign-in window's (`/ui/backend-login/check`
+ * with `usage: true`).
+ */
+function handleAccountUsageSignin(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, method: string): boolean {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (method !== "POST") { json(res, 405, { error: "method_not_allowed" }); return true; }
+  const who = (): { handle: string; label: string } | { error: string; status: number } => {
+    const v = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
+    if (v.kind !== "allow") return { error: WEB_TOKEN_INVALID_MESSAGE, status: 401 };
+    if (v.via !== "session" || v.session.tier !== "admin") return { error: "accounts_need_a_local_admin", status: 403 };   // M-3278: any listener
+    return { handle: v.session.handle, label: v.session.label };
+  };
+  const first = who(); if ("error" in first) { json(res, first.status, { error: first.error }); return true; }
+  if (typeof ctx.setUsageSigninKeepAlive !== "function" || typeof ctx.disconnectUsageSignin !== "function") { json(res, 404, { error: "not_found" }); return true; }
+  (async () => {
+    let bytes: Buffer;
+    try { bytes = await readBoundedWebBody(req, 1024); } catch { json(res, 413, { error: "accounts_body_bound" }); return; }
+    if (!permitWebContinuation(req, res, ctx)) return;
+    const now = who(); if ("error" in now) { json(res, now.status, { error: now.error }); return; }
+    if (now.handle !== first.handle) { json(res, 409, { error: "accounts_session_changed" }); return; }
+    let body: unknown; try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); } catch { json(res, 400, { error: "accounts_json" }); return; }
+    const profile = z.string().min(1).max(64);
+    const parsed = z.union([z.strictObject({ profile, keepAlive: z.boolean() }), z.strictObject({ profile, disconnect: z.literal(true) })]).safeParse(body);
+    if (!parsed.success) { json(res, 400, { error: "accounts_args" }); return; }
+    const ok = "disconnect" in parsed.data
+      ? await ctx.disconnectUsageSignin!(parsed.data.profile, now.label)
+      : ctx.setUsageSigninKeepAlive!(parsed.data.profile, parsed.data.keepAlive, now.label);
+    json(res, ok ? 200 : 404, ok ? { ok: true } : { error: "usage_signin_not_found" });
   })().catch(() => { try { json(res, 500, { error: "accounts_request_failed" }); } catch { /* response ended */ } });
   return true;
 }
@@ -4090,6 +4132,7 @@ export function handleWebRequest(
   if (path === "/ui/host-install" || path === "/ui/host-install/cancel" || HOST_CLI_PATHS.has(path)) return handleHostInstall(req, res, url, ctx, path, method);
   // #3292: before the accounts prefix — its Add pattern (`POST /ui/accounts/<backend>`) would read "keep-alive" as a backend.
   if (path === "/ui/accounts/keep-alive") return handleAccountKeepAlive(req, res, url, ctx, method);
+  if (path === "/ui/accounts/claude-usage") return handleAccountUsageSignin(req, res, url, ctx, method);
   if (handleClaudeCredentials(req, res, url, ctx)) return true;
   if (path.startsWith("/ui/accounts/")) return handleAccountWrite(req, res, url, ctx, path, method);
 
