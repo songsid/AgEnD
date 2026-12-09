@@ -23,6 +23,9 @@ import { goBackChanges, readGoBackOffer, runGoBack, type GoBackGuard } from "../
 import { readRetained } from "../src/update-retained.js";
 import { dropInPath, removeRecoveryRoute, unwrapRecoveryRoute, wrapPlist } from "../src/update-recovery/route.js";
 import { parsePlist } from "../src/service-activation.js";
+import { SchedulerDb } from "../src/scheduler/db.js";
+import { Scheduler } from "../src/scheduler/scheduler.js";
+import { DEFAULT_SCHEDULER_CONFIG } from "../src/scheduler/types.js";
 
 
 const dirs: string[] = [];
@@ -160,9 +163,10 @@ const treeHash = (dir: string): Record<string, string> => {
 };
 
 /** 2.4.0 → 2.4.1 committed on a world whose home has a real outbox DB; then 2.4.1 runs and changes things. */
-function committed(opts: Opts = {}, prepareOutbox?: (db:Database.Database)=>void) {
+function committed(opts: Opts = {}, prepareOutbox?: (db:Database.Database)=>void, beforeUpdate?: (home: string) => void) {
   const w = world(opts);
   const db = new Database(join(w.home, "delivery-outbox.db")); db.exec("CREATE TABLE marker(v TEXT); INSERT INTO marker VALUES ('before the update')"); prepareOutbox?.(db); db.close();
+  beforeUpdate?.(w.home);
   const r = runUpdate(w.home, w.attempt, PLAN, w.deps());
   if (!r.ok) throw new Error(r.reason);
   writeFileSync(join(w.home, "after-commit.json"), "{\"new\":true}");                             // written by 2.4.1 after its commit
@@ -189,6 +193,25 @@ const guardOf = (answers: boolean[]) => {
 const noNpm = { install: () => { throw new Error("npm must never run for a Go back"); } };
 
 describe("M-3770 2.5: Go back, end to end on a scratch world", () => {
+  it("S-314: a one-shot that fired after the update doesn't fire again after Go back and a fleet start; a pending one still does", async () => {
+    const P = { message: "m", source: "w", target: "w", reply_chat_id: "1", reply_thread_id: null, timezone: "UTC" };
+    let fired = "", pending = "";
+    const w = committed({}, undefined, home => {
+      const s = new SchedulerDb(join(home, "scheduler.db"));
+      fired = s.create({ ...P, at: new Date(Date.now() - 120_000).toISOString() }).id;
+      pending = s.create({ ...P, at: new Date(Date.now() - 30_000).toISOString() }).id;
+      s.close();
+    });
+    const s = new SchedulerDb(join(w.home, "scheduler.db")); s.recordRun(fired, "ok"); s.delete(fired); s.close();   // 2.4.1 ran and consumed it
+    const r = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard: guardOf([true, true, true]).guard });
+    expect(r.ok, r.ok ? "" : r.reason).toBe(true);
+    expect(JSON.parse(readFileSync(join(attemptDir(w.home, GB), "go-back", "scheduler-carry.json"), "utf8"))).toMatchObject({ ok: true, removedOneShots: [fired], runsAdded: 0 });
+    const runs: string[] = [];
+    const sched = new Scheduler(join(w.home, "scheduler.db"), x => { runs.push(x.id); }, { ...DEFAULT_SCHEDULER_CONFIG, default_timezone: "UTC" }, () => true);
+    try { sched.init(); await new Promise(res => setTimeout(res, 300)); } finally { sched.shutdown(); }
+    expect(runs).toEqual([pending]);
+  });
+
   it("refuses a pre-lease package before changing a disabled Hub's retained authority", () => {
     const w = committed();
     const floor = join(w.home, "hub", "floors", "transport");

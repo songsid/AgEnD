@@ -13,14 +13,15 @@ import {requestContextGoBackUnavailable} from "./request-context-go-back-view.js
  * is never permission on its own: S-230's guard (`requestContextGoBackAllowed`, injected until #4519 lands) is asked
  * under the locks before the attempt opens, and again at snapshotted → installing against the fresh snapshot.
  */
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { identityOf } from "./install-ownership.js";
 import { attemptDir, defaultJournalIo, journalDir, openAttempt, readAttemptRecord, type AttemptInit, type JournalIo } from "./update-journal.js";
 import { readAttemptPreimage, restorePackage, restoreUnit, type Substeps } from "./update-package-restore.js";
 import { verifyRecoveryKit } from "./update-recovery/kit.js";
-import { restoreHome } from "./update-restore.js";
+import { REPLACED_DIR, restoreHome } from "./update-restore.js";
+import { carrySchedulerRuns } from "./update-goback-scheduler.js";
 import { cacheRetainedUnavailable, readRetained, type RetainedEntry } from "./update-retained.js";
 import { readManifest, SNAPSHOT_MANIFEST } from "./update-snapshot-manifest.js";
 import { SIDECARS, walkScope } from "./update-snapshot.js";
@@ -339,6 +340,10 @@ export function runGoBack(home: string, committedId: string, init: Omit<AttemptI
       mkdirSync(work, { recursive: true, mode: 0o700 });
       const h = restoreHome(home, work, { proveWritersGone: d.proveWritersGone, takeHubRestoreLease: d.takeHubRestoreLease ?? takeHubOwnerLease }, { snapshotFrom: kept.snapshotDir });
       if (!h.ok) return { ok: false, reason: `the home from before ${kept.version} can't be restored: ${h.reason}` };
+      // S-314: what ran since the update stays ran (no catch-up of a delivered occurrence, no consumed one-shot again).
+      // Not an authority: a failure leaves the plain restore, and its reason is kept beside the work for the record.
+      const carried = carrySchedulerRuns(home, join(work, REPLACED_DIR));
+      try { writeFileSync(join(work, "scheduler-carry.json"), JSON.stringify(carried) + "\n", { mode: 0o600 }); } catch { /* a trace only */ }
       const record = readAttemptRecord(home, goBackId, io);
       const id = record && identityOf(record);
       if (!record || !id) return { ok: false, reason: "the Go back's own record can't be read" };
