@@ -97,7 +97,7 @@ import { answerRemoteCard, type RemoteCardAction, type RemoteCardOutcome } from 
 import type { Pane, PaneHost, PaneObservation, PaneOutputEvent, PaneOutputEventName } from "./pane-port.js";
 import { tmuxPaneHost } from "./tmux-pane-host.js";
 import { buildFleetInstructions, INBOUND_HEADER_RULE } from "./instructions.js";
-import { formatHumanInboundMessage, prepareDeliveryWire, steerInboundEnvelope, btwInboundEnvelope,
+import { formatHumanInboundMessage, prepareDeliveryWire, steerInboundEnvelope, btwInboundEnvelope, signInRedeliveryEnvelope,
   humanBodyHash, humanOwnerObjectId, type HumanReceiptAttempt, type HumanWriteMode, type HumanPositiveTag } from "./human-delivery-receipts.js";
 import type { FleetInstructionsParams } from "./instructions.js";
 import {
@@ -2004,6 +2004,39 @@ export class Daemon extends EventEmitter {
     return hold && hold.generation === this.spawnGeneration ? { since: hold.since } : null;
   }
 
+  /**
+   * M-4293: Claude recorded that this CLI's sign-in ended (`error: "authentication_failed"`, 2.1.340: "Login reached its
+   * time limit · Please run /login"): its own record, not pane text. The CLI holds its login in memory, so only a new CLI
+   * (the restart after a sign-in) or an answer from the model (a /login in its own pane) ends it. While it holds,
+   * deliveries wait (authFailureUnresolved), and Needs you offers Connect account even where no pause can land (General).
+   */
+  private claudeSignInLost: { generation: number; since: number } | null = null;
+
+  claudeSignInLostIssue(): { since: number } | null {
+    const hold = this.claudeSignInLost;
+    return hold && hold.generation === this.spawnGeneration ? { since: hold.since } : null;
+  }
+
+  /**
+   * M-4293: the last message AgEnD submitted to an idle Claude CLI of this spawn that no output has answered yet: what a
+   * sign-in record right after it swallowed. Kept as AgEnD wrote it (never read back from the transcript).
+   */
+  private lastIdleSubmission: {
+    generation: number; at: number; marker: string; content: string; wire: string; meta: Record<string, string>;
+    /** A redelivery's own record (its id and count), and when the message first arrived. */
+    redeliveryOf?: string; redeliveries: number; firstAt: number;
+    /** The record a sign-in failure made of it, if one did. */
+    heldAs?: string;
+  } | null = null;
+
+  /** M-4293: a redelivery after sign-in older than this is not sent again; it is marked not delivered. */
+  static readonly SIGNIN_HELD_MAX_AGE_MS = 24 * 60 * 60_000;
+  /** M-4293: a sign-in failure recorded this long after a submission is not that submission's. */
+  static readonly SIGNIN_SWALLOW_WINDOW_MS = 5 * 60_000;
+  /** M-4293: while the hold lasts, kept messages are checked this often for the 24-hour limit. */
+  static readonly SIGNIN_HELD_SWEEP_MS = 10 * 60_000;
+  private signInHeldSweep: ReturnType<typeof setInterval> | null = null;
+
   private staleAuth: { generation: number; since: number } | null = null;
   /** One login-screen auth report per spawn — the screen persists across polls. */
   private loginScreenReported = false;
@@ -2494,9 +2527,164 @@ export class Daemon extends EventEmitter {
       notice: quotaPausedLine("Claude", "usage", claudeResetTime(when)) });
   }
 
+  /**
+   * M-4293: an idle submission is about to be written: remembered until output answers it, so a sign-in failure recorded
+   * right after it can hold it for the next CLI. Claude Code on a local pane only (the record is judged from its
+   * transcript file); anything else forgets the previous one.
+   */
+  private noteIdleSubmission(backend: string, marker: string | null | undefined, wire: string,
+    track: { content: string; meta: Record<string, string>; id?: string; redeliveries?: number }): void {
+    if (backend !== "claude-code" || this.nativePaneLifecycle || !marker || !wire.startsWith(marker)) { this.lastIdleSubmission = null; return; }
+    const at = Date.now();
+    const firstAt = Number(track.meta.signin_held_at);
+    this.lastIdleSubmission = {
+      generation: this.spawnGeneration, at, marker, content: track.content, wire, meta: track.meta,
+      ...(track.id ? { redeliveryOf: track.id } : {}), redeliveries: track.redeliveries ?? 0,
+      firstAt: Number.isSafeInteger(firstAt) && firstAt > 0 && firstAt <= at ? firstAt : at,
+    };
+  }
+
+  /**
+   * M-4293: Claude's own record that this CLI's sign-in ended. Holds deliveries for this CLI, and keeps the message it
+   * swallowed — the idle submission no output answered — as a hand-off record whose transcript checkpoint is the end of
+   * the file now: the next CLI (after the sign-in) reads on from there, finds it not taken, and redelivers it once
+   * (#3030's reconciliation). Never read back from the transcript: what is kept is what AgEnD wrote.
+   */
+  private noteClaudeSignInLost(at: number | null): void {
+    if (!this.isClaudeCodeBackend() || this.nativePaneLifecycle || this.deliveryWritesStopping) return;
+    const generation = this.spawnGeneration;
+    if (at !== null && this.lastSpawnAt > 0 && at < this.lastSpawnAt) return;   // an older CLI's record, read on resume
+    if (!this.claudeSignInLostIssue()) {
+      this.claudeSignInLost = { generation, since: Date.now() };
+      this.logger.warn("Claude recorded that its sign-in ended — deliveries wait until the account is connected again");
+      this.emit("signin_lost", { name: this.name, lost: true });
+      this.armSignInHeldSweep();
+    }
+    this.authFailureUnresolved = true;
+    const idle = this.lastIdleSubmission;
+    // The record belongs to that submission: written from 5 s before it (clock skew) to 5 min after it.
+    if (!idle || idle.generation !== generation || idle.heldAs
+      || (at !== null && (at < idle.at - 5_000 || at > idle.at + Daemon.SIGNIN_SWALLOW_WINDOW_MS))) return;
+    const id = this.keepForSignIn(idle, true);
+    if (id) idle.heldAs = id;
+  }
+
+  /** M-4293: the first message held in this sign-in episode (its person is told once in the topic). */
+  private signInHeldTold: number | null = null;
+
+  /**
+   * M-4293: keep one message for after the sign-in, as a hand-off record whose transcript checkpoint is the end of the
+   * file now (the next CLI reads on from there and finds it not taken), and tell its sender. `swallowed`: the CLI took
+   * it and did nothing; otherwise it was held before any write. Returns the record id, or null when none could be kept.
+   */
+  private keepForSignIn(message: { marker: string; content: string; wire: string; meta: Record<string, string>; redeliveryOf?: string; redeliveries: number; firstAt: number },
+    swallowed: boolean): string | null {
+    const path = this.transcriptMonitor?.currentPath?.() ?? null;
+    if (!path) { this.logger.warn("Could not keep a message for after the sign-in: no transcript file"); return null; }
+    let offset: number;
+    try { offset = statSync(path).size; }
+    catch (err) { this.logger.warn({ err }, "Could not keep a message for after the sign-in: transcript unreadable"); return null; }
+    const { signin_held_at: _held, ...meta } = message.meta;
+    const entry: QueuedHandoff = {
+      id: message.redeliveryOf ?? randomUUID(), marker: message.marker, backend: "claude-code", path, offset,
+      content: message.content, meta, wire: message.wire, holder: this.handoffHolder(), createdAt: message.firstAt,
+      redeliveries: message.redeliveries, signInHeldAt: message.firstAt,
+    };
+    try {
+      for (const old of this.handoffStore().put(entry)) this.logger.warn({ handoff: old.id, createdAt: old.createdAt }, "Queued hand-off record dropped: too many on record");
+    } catch (err) {
+      this.logger.warn({ err }, "Could not keep a message for after the sign-in");
+      return null;
+    }
+    this.logger.warn({ handoff: entry.id, swallowed }, "Message kept for after the sign-in; it is sent again once the account is connected");
+    const since = this.claudeSignInLost?.since ?? null;
+    const first = since !== null && this.signInHeldTold !== since;
+    if (first) this.signInHeldTold = since;
+    const status = channelStatus(meta);
+    this.emit("signin_held", {
+      name: this.name, first, swallowed,
+      ...(meta.from_instance ? { fromInstance: meta.from_instance } : {}),
+      ...(meta.delivery_id ? { deliveryId: meta.delivery_id } : {}),
+      ...(status ? { status } : {}),
+    });
+    return entry.id;
+  }
+
+  /**
+   * M-4293: the model answered in this same CLI (a /login in its own pane): the sign-in works again. The hold ends, and
+   * a message this CLI kept is sent again now (the next CLI would never come for it).
+   */
+  /**
+   * M-4293: the 24-hour promise holds while nobody reconnects: what this CLI kept is checked on a timer, not only when a
+   * new CLI or an answer comes. Records a gone CLI left are the next CLI's reconciliation's.
+   */
+  private armSignInHeldSweep(): void {
+    if (this.signInHeldSweep) return;
+    this.signInHeldSweep = setInterval(() => this.sweepSignInHeld(), Daemon.SIGNIN_HELD_SWEEP_MS);
+    this.signInHeldSweep.unref?.();
+  }
+
+  private disarmSignInHeldSweep(): void {
+    if (this.signInHeldSweep) { clearInterval(this.signInHeldSweep); this.signInHeldSweep = null; }
+  }
+
+  /** M-4293: this CLI's kept messages past 24 hours are marked not delivered (their senders told). */
+  private sweepSignInHeld(): void {
+    let mine: QueuedHandoff[];
+    try { mine = this.handoffStore().list().filter(e => e.signInHeldAt !== undefined && e.holder === this.handoffHolder()); }
+    catch (err) { this.logger.warn({ err }, "Could not read the queued hand-off records"); return; }
+    for (const entry of mine) if (Date.now() - entry.signInHeldAt! > Daemon.SIGNIN_HELD_MAX_AGE_MS) this.expireSignInHeld(entry, "age");
+    if (!this.claudeSignInLostIssue() && !mine.length) this.disarmSignInHeldSweep();
+  }
+
+  /**
+   * M-4293: a kept message that is not sent again: its delivery (when it had one) moves to not delivered — Needs you
+   * lists it and its sender is told — and the record is settled. `age`: past 24 hours; `limit`: sent again too often;
+   * `unverifiable`: after the sign-in its transcript could not be read, so sending it could send it twice.
+   */
+  private expireSignInHeld(entry: QueuedHandoff, why: "age" | "limit" | "unverifiable"): void {
+    const deliveryId = entry.meta.delivery_id;
+    if (deliveryId) {
+      const reason = why === "age" ? "not delivered: the AI account was signed out, and it was not connected again within 24 hours"
+        : why === "limit" ? "not delivered: it was sent again after each sign-in, but the AI account was still signed out each time"
+          : "not delivered: the AI account was signed out, and after it was connected again AgEnD couldn't tell whether the agent had already seen it, so it wasn't sent again to avoid a duplicate";
+      try { this.deliveryOutbox?.markNotDelivered?.(deliveryId, this.name, reason); }
+      catch (err) { this.logger.warn({ err, deliveryId }, "Could not mark a kept message not delivered"); }
+    }
+    this.settleQueuedHandoff(entry, why === "unverifiable" ? "unverifiable" : "not-taken", `signin-held-${why}`);
+  }
+
+  private endClaudeSignInLost(): void {
+    if (!this.claudeSignInLostIssue()) return;
+    this.claudeSignInLost = null;
+    if (!this.staleAuthIssue()) this.authFailureUnresolved = false;
+    this.logger.info("Claude answered again — its sign-in works; deliveries resume");
+    this.emit("signin_lost", { name: this.name, lost: false });
+    let mine: QueuedHandoff[];
+    try { mine = this.handoffStore().list().filter(e => e.signInHeldAt !== undefined && e.holder === this.handoffHolder()); }
+    catch (err) { this.logger.warn({ err }, "Could not read the queued hand-off records"); return; }
+    for (const entry of mine) this.redeliverSignInHeld(entry, this.handoffHolder(), this.deliveryEpoch);
+  }
+
+  /** M-4293: one kept message, sent again with its note — or, once too old, marked not delivered. */
+  private redeliverSignInHeld(entry: QueuedHandoff, holder: string, epoch: number): "redelivered" | "expired" | "skipped" {
+    const firstAt = entry.signInHeldAt ?? entry.createdAt;
+    if (Date.now() - firstAt > Daemon.SIGNIN_HELD_MAX_AGE_MS) { this.expireSignInHeld(entry, "age"); return "expired"; }
+    if (entry.redeliveries >= QUEUED_HANDOFF_MAX_REDELIVERIES) { this.expireSignInHeld(entry, "limit"); return "expired"; }
+    const next: QueuedHandoff = { ...entry, holder, redeliveries: entry.redeliveries + 1 };
+    try { this.handoffStore().put(next); }
+    catch (err) { this.logger.warn({ err, handoff: entry.id }, "Could not update a queued hand-off record; not redelivered now"); return "skipped"; }
+    // Never a fresh receipt: the person's receipt was settled by the first write.
+    const { human_receipt_id: _r, human_owner_key: _o, human_daemon_owner: _d, human_wire_sha256: _w, ...meta } = entry.meta;
+    this.pushChannelMessage(entry.content, { ...meta, handoff_redelivery: entry.id,
+      handoff_redeliveries: String(next.redeliveries), handoff_holder: next.holder, signin_held_at: String(firstAt) }, undefined, epoch);
+    return "redelivered";
+  }
+
   /** #2822: Claude recorded a failed API call. */
-  private noteClaudeApiError(text: string, status: number | null, errorKind: string | null = null): void {
+  private noteClaudeApiError(text: string, status: number | null, errorKind: string | null = null, at: number | null = null): void {
     const seq = ++this.transcriptEventSeq;
+    if (errorKind === "authentication_failed") { this.noteClaudeSignInLost(at); return; }
     if (errorKind === "billing_error" || (status === 400 && Daemon.CREDIT_BALANCE_LOW.test(text))) {
       this.emit("pty_error", { name: this.name, type: "quota", action: "pause", message: "Insufficient API credits", notice: quotaPausedLine("Claude", "api_credits") });
       return;
@@ -2514,6 +2702,15 @@ export class Daemon extends EventEmitter {
   }
 
   /** #2822: Claude produced output (text or a tool call): the model answers again, so a hold ends. */
+  /**
+   * M-4293: the model answered in the main conversation (never a sidechain, a subagent or a synthetic record): what AgEnD
+   * submitted was taken up, and a sign-in that had ended works again.
+   */
+  private noteClaudeAnswer(): void {
+    this.lastIdleSubmission = null;
+    this.endClaudeSignInLost();
+  }
+
   private noteClaudeOutput(): void {
     ++this.transcriptEventSeq;
     if (!this.usageLimitHold) return;
@@ -2595,7 +2792,8 @@ export class Daemon extends EventEmitter {
    * is still live and stays.
    */
   clearSuspectedAuthFailure(): boolean {
-    if (this.staleAuthIssue()) return false;
+    // M-4293: a probe that reads the credentials file cannot speak for a CLI that holds an ended login in memory.
+    if (this.staleAuthIssue() || this.claudeSignInLostIssue()) return false;
     this.unverifiedAuthMatch = null;
     if (!this.authFailureUnresolved && !this.loginScreenReported) return false;
     this.authFailureUnresolved = false;
@@ -3365,15 +3563,16 @@ export class Daemon extends EventEmitter {
   ): Promise<void> {
     const track = verdict.trackHandoff;
     if (!track) return;
+    const backend = this.config.backend ?? this.backend?.binaryName ?? "";
+    const marker = durableAttempt ? `[agend-delivery-id:${durableAttempt.deliveryId}]`
+      : humanVerificationId ? verdict.humanReceipt?.marker ?? `[agend-human-id:${humanVerificationId}]` : roomContextInputMarker(track.meta);
+    if (!handingOff) this.noteIdleSubmission(backend, marker, formatted, track);
     if (!handingOff && !track.id) {
       // An earlier attempt of this delivery was a hand-off; this one is an idle submission.
       if (verdict.handoff) this.dropQueuedHandoff(verdict);
       return;
     }
-    const backend = this.config.backend ?? this.backend?.binaryName ?? "";
     if (!["claude-code", "codex"].includes(backend)) return;
-    const marker = durableAttempt ? `[agend-delivery-id:${durableAttempt.deliveryId}]`
-      : humanVerificationId ? verdict.humanReceipt?.marker ?? `[agend-human-id:${humanVerificationId}]` : roomContextInputMarker(track.meta);
     if (!marker || !formatted.startsWith(marker)) return;
     let found: { path?: string; offset?: number; runtime?: RuntimeTranscriptReference } | null = verdict.transcriptCheckpoint ?? null;
     if (!found) {
@@ -3407,6 +3606,12 @@ export class Daemon extends EventEmitter {
    */
   private afterTrackedWrite(meta: Record<string, string>, verdict: DeliveryVerdict, sent: boolean, deliveryEpoch: number): void {
     try {
+      // M-4293: a submission that never reached the pane was swallowed by nothing — the outbox still owns it.
+      const idle = this.lastIdleSubmission;
+      if (idle && idle.meta === verdict.trackHandoff?.meta && !sent && !verdict.paneWriteStarted) {
+        this.lastIdleSubmission = null;
+        if (idle.heldAs) this.handoffStore().remove(idle.heldAs);
+      }
       // A stale epoch with writes still allowed is a cancel (the person's); a stop fences writes too, and keeps records.
       const cancelled = !this.isDeliveryEpochCurrent(deliveryEpoch) && !this.deliveryWritesStopping;
       if (verdict.handoff) {
@@ -3537,6 +3742,13 @@ export class Daemon extends EventEmitter {
       try { current = this.handoffStore().get(entry.id); } catch { current = undefined; }
       if (!current || current.holder !== entry.holder || current.redeliveries !== entry.redeliveries) continue;
       if (markerConsumed(kind as TranscriptMarkerKind)) { taken++; this.settleQueuedHandoff(entry, "taken", `restart-transcript:${kind}`); continue; }
+      // M-4293: a message a sign-in failure swallowed: its checkpoint is after that failure, so "not taken" is read from
+      // there. Sent again with its note — or, once too old, marked not delivered.
+      if (entry.signInHeldAt !== undefined) {
+        if (kind === "unavailable") { unverifiable++; this.expireSignInHeld(entry, "unverifiable"); continue; }
+        if (this.redeliverSignInHeld(entry, holder, epoch) === "redelivered") redelivered++; else unverifiable++;
+        continue;
+      }
       if (kind === "unavailable" || entry.redeliveries >= QUEUED_HANDOFF_MAX_REDELIVERIES) {
         unverifiable++;
         this.settleQueuedHandoff(entry, "unverifiable", kind === "unavailable" ? "restart-transcript:unavailable" : "redelivery-limit");
@@ -4080,10 +4292,11 @@ export class Daemon extends EventEmitter {
         // show only elapsed time than to leave a stale "Bash: npm test" on screen.
         this.publishActivity(null);
       });
-      this.transcriptMonitor.on("api_error", (text: string, status: number | null, _at: number | null, errorKind: string | null) =>
-        this.noteClaudeApiError(text, status, errorKind));
+      this.transcriptMonitor.on("api_error", (text: string, status: number | null, at: number | null, errorKind: string | null) =>
+        this.noteClaudeApiError(text, status, errorKind, at));
       this.transcriptMonitor.on("system_informational", (text: string, at: number | null) => this.noteClaudeInformational(text, at));
       this.transcriptMonitor.on("user_prompt", (prompt?: ClaudePromptObservation) => this.noteClaudePrompt(prompt));
+      this.transcriptMonitor.on("model_answer", () => this.noteClaudeAnswer());
       this.transcriptMonitor.on("assistant_text", (text: string) => {
         this.noteClaudeOutput();
         this.logger.debug({ text: text.slice(0, 200) }, "Claude response");
@@ -5619,7 +5832,8 @@ export class Daemon extends EventEmitter {
           // entry per pattern per recovery.
           if (seen > 0) this.lastErrorCount.set(Daemon.errorPatternKey(ep), seen);
         }
-        this.authFailureUnresolved = false;
+        // M-4293: a ready prompt is no repair for a CLI whose sign-in ended (Claude's own record): it still holds.
+        if (!this.claudeSignInLostIssue()) this.authFailureUnresolved = false;
         this.clearErrorRecoveryGate();
         this.logger.info({ downtime_s: downtime }, "PTY error recovered — agent is ready again");
         this.emit("pty_recovered", { name: this.name, downtime_s: downtime });
@@ -7497,7 +7711,7 @@ export class Daemon extends EventEmitter {
       this.pauseReconfirmAuth = false;
       // An unreadable pane keeps the pause: when in doubt, stop feeding a CLI
       // that may be unable to answer (42512a46).
-      if (reconfirm && pane !== undefined && !this.authErrorAtPaneBottom(pane)) {
+      if (reconfirm && pane !== undefined && !this.authErrorAtPaneBottom(pane) && !this.claudeSignInLostIssue()) {
         this.authFailureUnresolved = false;
         this.logger.warn({ state: snapshot.state },
           "Deferred auth pause dropped: the auth-error text is no longer at the bottom of the pane at the end of the turn, "
@@ -9160,6 +9374,7 @@ export class Daemon extends EventEmitter {
   /** Stop every runtime poller/watcher while preserving IPC and daemon state. */
   private freezeRuntimeMonitors(): void {
     this.cancelCapacityNudge("the instance was stopped, paused or respawned");
+    this.disarmSignInHeldSweep();   // M-4293: what it kept is the next CLI's reconciliation's
     this.runtimeMonitorsFrozen = true;
     if (this.pendingDialogNotice) this.logger.warn({ dialog: this.pendingDialogNotice.dialog, reason: "monitors-stopped" }, "Safety dialog notice dropped");
     this.pendingDialogNotice = null;
@@ -9878,7 +10093,11 @@ export class Daemon extends EventEmitter {
       return;
     }
 
-    const formatted = this.formatInboundMessage(content, meta);
+    // M-4293: a message a sign-in failure swallowed, sent again: it says so, with when it first arrived.
+    const signInHeldAt = Number(meta.signin_held_at);
+    const formatted = meta.handoff_redelivery && Number.isSafeInteger(signInHeldAt) && signInHeldAt > 0
+      ? signInRedeliveryEnvelope(this.formatInboundMessage(content, meta), signInHeldAt, !meta.from_instance)
+      : this.formatInboundMessage(content, meta);
 
     // Serialize deliveries: each message waits for the previous to complete,
     // and each waits for the CLI to be idle before pasting. Messages are never
@@ -10115,7 +10334,7 @@ export class Daemon extends EventEmitter {
     const settleGeneration = this.spawnGeneration;
     const settleFence = this.launchFenceEpoch;
     if (cancelled()) return false;
-    if (this.refuseBlockedDelivery(verdict, status)) return false;
+    if (this.refuseBlockedDelivery(verdict, status, formatted)) return false;
 
     let windowId = this.getWindowId();
 
@@ -10257,7 +10476,7 @@ export class Daemon extends EventEmitter {
         // here (startup dismissal needs this lock) — back out and redo the
         // delivery from the top, where the settle wait runs again outside it.
         if (!settledClean || settleGeneration !== this.spawnGeneration || this.spawning) return "spawn-started";
-        if (this.refuseBlockedDelivery(verdict, status)) return false;
+        if (this.refuseBlockedDelivery(verdict, status, formatted)) return false;
         // The Fleet arms the in-memory restriction immediately and confirms its
         // durable write before this pane's final readiness check and first paste.
         if (opts?.hubContactAdmission && !hubContactCurrent) {
@@ -11982,7 +12201,26 @@ export class Daemon extends EventEmitter {
    * what to fix, and holding would only build a queue that floods the pane the
    * moment the flag clears.
    */
-  private refuseBlockedDelivery(verdict: DeliveryVerdict, status?: DeliveryStatus): boolean {
+  private refuseBlockedDelivery(verdict: DeliveryVerdict, status?: DeliveryStatus, formatted?: string): boolean {
+    // M-4293: this CLI's sign-in ended: nothing is pasted into it. A queued delivery stays queued (the outbox holds it
+    // while the reason lasts, 24 h at most); a person's message is kept for after the sign-in, and the person told.
+    if (this.claudeSignInLostIssue()) {
+      verdict.phase = "pre-write";
+      verdict.proof = "signin-lost";
+      if (verdict.durableAttempt) return true;
+      const track = verdict.trackHandoff;
+      const marker = formatted?.match(/^\[(?:agend-(?:delivery|human)-id|hid):[^\]\r\n]+\]/)?.[0];
+      const firstAt = Number(track?.meta.signin_held_at);
+      if (track && formatted !== undefined && marker && !this.nativePaneLifecycle && this.keepForSignIn({
+        marker, content: track.content, wire: formatted, meta: track.meta,
+        ...(track.id ? { redeliveryOf: track.id } : {}), redeliveries: track.redeliveries ?? 0,
+        firstAt: Number.isSafeInteger(firstAt) && firstAt > 0 ? firstAt : Date.now(),
+      }, false)) {
+        // A redelivery kept again is no longer "redelivered as an ordinary submission": its record stays.
+        return true;
+      }
+      return this.failDelivery(verdict, status, "pre-write", "signin-lost"), true;
+    }
     if (this.claudeSessionIssue()) {
       this.failDelivery(verdict, status, "pre-write", "claude-session-refused");
       return true;

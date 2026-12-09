@@ -288,7 +288,7 @@ import { applyInstanceConfigPatch, outboundHandlers, type OutboundContext } from
 import { CreateScheduleArgs, UpdateScheduleArgs } from "./outbound-schemas.js";
 import { HUB_REPORT_TARGET } from "./hub-report-target.js";
 import { backendArgs, backendStep, joinBackendArgs, modelNameCarried, planDisplay, type BackendCommandDeps, type BackendStep } from "./backend-command.js";
-import { DeliveryOutbox, DEFAULT_REPLY_OBLIGATION_TTL_MS, isSilentScheduleDelivery, type ClaimedOutboxDelivery, type OutboxDelivery, type DeliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusItem, type NoticeProgress } from "./delivery-outbox.js";
+import { DeliveryOutbox, DEFAULT_REPLY_OBLIGATION_TTL_MS, DELIVERY_ON_ITS_WAY_STATES, isSilentScheduleDelivery, type ClaimedOutboxDelivery, type OutboxDelivery, type DeliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusItem, type NoticeProgress } from "./delivery-outbox.js";
 
 // The target Daemon can legitimately wait 30 minutes for a busy pane before
 // deciding to defer before submission. This is an alert threshold only: the
@@ -1484,6 +1484,8 @@ interface RequestContextModes {
 
 /** M-4240 S2: the codex version measured to reload a login refreshed on disk at its next 401 (scripts/manual/signin-keepalive/codex-reload.mjs). */
 const CODEX_RELOADS_LOGIN_ON_401 = "0.169.0";
+/** M-4295: how often a rejected Codex row may look at its in-use sign-in again after a look was refused (agents busy). */
+const KEEPALIVE_REJECTED_LOOK_MS = 10 * 60_000;
 
 export class FleetManager implements FleetContext, LifecycleContext, ArchiverContext, StatuslineWatcherContext, OutboundContext, AgentEndpointContext {
   private decisionSnapshot: readonly ActiveDecisionRow[] = [];
@@ -3149,7 +3151,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         });}finally{windowPins.delete(name);}
       }),
       idle:name=>{
-        if(this.shuttingDown||this.lifecycle.hasWorkLease(name)||this.deliveryOutbox?.countForTarget(name,["queued","retry_wait","delivering","submission_started","reconciliation_pending","uncertain"]))return false;
+        if(this.shuttingDown||this.lifecycle.hasWorkLease(name)||this.deliveryOutbox?.countForTarget(name,DELIVERY_ON_ITS_WAY_STATES))return false;
         const config=this.fleetConfig?.instances[name];if(!config)return false;
         if(isWindowsInstance(config)){
           try{const agent=this.nativeInstanceRuntime().get(name);if(!agent||agent.blocked||agent.activeId&&!isNativePaneInstance(config))return false;}catch{return false;}
@@ -6593,6 +6595,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       selfConfirm: (req, id) => this.settingsSelfConfirmation(store, req, id),
       totp: { state: (req, id) => this.settingsTotpState(store, req, id), confirm: (req, id, code, digest) => this.settingsTotpConfirm(store, req, id, code, digest) },
       remote: req => this.settingsPageIsRemote(req),
+      connectorsOverLink: req => this.connectorsOverLink(req),
       directCreationPolicy: req => this.settingsDirectCreationAllowed(req),
       directAgentCreation: true,
       directHostInstall: true,
@@ -6704,9 +6707,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * AGEND-122 (upstream R1): a change that opens a link, or one that changes a secret, confirmed from another device always
    * posts a Notice — the audit trail alone is not what the owner sees. Null: not one of those, or confirmed on this computer.
    */
-  private settingsRemoteNoticeKind(store: SettingsConfirmationStore, id: string, onHost: boolean): "link" | "secret" | null {
+  private settingsRemoteNoticeKind(store: SettingsConfirmationStore, id: string, onHost: boolean): "link" | "secret" | "command" | null {
     if (onHost) return null;
     if (store.opensLink(id)) return "link";
+    // M-4291 (Fable): a stdio command added or changed is code run as the Fleet's account — never silent off this computer,
+    // a web-only fleet's too. The summary names the command line, its plain environment and its key names.
+    if (store.runsCommand(id)) return "command";
     return store.inspect(id)?.section === "secret" ? "secret" : null;
   }
   /**
@@ -6714,7 +6720,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * target (notifyFleetError) — and when nothing could be posted there, the web Notices, which a chat fleet's dashboard then
    * shows. Never throttled, and never silent. It names the change as the card showed it (redacted), who confirmed and how.
    */
-  private postSettingsRemoteNotice(view: SettingsPendingView, kind: "link" | "secret", who: string): void {
+  private postSettingsRemoteNotice(view: SettingsPendingView, kind: "link" | "secret" | "command", who: string): void {
     const outcome = view.outcome ? view.outcome.message : view.state;
     const text = t("settings_confirm.remote_notice", who, t(`settings_confirm.remote_kind_${kind}`), view.summary.join("\n"), outcome);
     this.postFleetSecurityNotice(text, view.id);
@@ -9695,6 +9701,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** #1641: why a target is not taking queued work right now, or null when nothing known holds it. */
   private deliveryWaitingReason(target: string): string | null {
     if (this.sessionOomStopped(target)) return this.sessionOomStopReason(target);
+    const signIn = this.signInLostHold(target);
+    if (signIn) return signIn;
     if (this.lifecycle.isPaused(target)) return t("delivery.hold_state", "paused");
     return this.daemons.get(target)?.notAcceptingReason?.() ?? null;
   }
@@ -13551,7 +13559,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       warmCap: () => this.fleetConfig?.defaults?.warm_cap ?? 0,
       warmOverflow: () => this.fleetConfig?.defaults?.warm_overflow ?? DEFAULT_WARM_OVERFLOW,
       wokeAt: target => this.lifecycle.wokeAtFor(target),
-      notAcceptingReason: target => this.sessionOomStopped(target) ? this.sessionOomStopReason(target) : this.daemons.get(target)?.notAcceptingReason?.() ?? null,
+      notAcceptingReason: target => this.sessionOomStopped(target) ? this.sessionOomStopReason(target) : this.signInLostHold(target) ?? this.daemons.get(target)?.notAcceptingReason?.() ?? null,
       notifyTarget: (target, text) => { this.notifyInstanceTopic(target, text); },
       notifySender: (source, text) => { this.notifyInstanceTopic(source, text); },
       kickPump: () => this.scheduleDeliveryOutboxPump(),
@@ -19658,6 +19666,19 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     });
   }
   private connectorSettings: ConnectorSettings | null = null;
+  /**
+   * M-4291 (decision 7933bf90): whether a request over the public link may use Settings → AgEnD connectors — on the fixed
+   * (named) link only, by a verified admin (the settings role: an admin session of the current token epoch, web authority
+   * on with the fixed-link option, an admin account or the web-only owner, not "Only this computer can authorize"). Asked
+   * afresh at each call. Never throws: a failed check is a refusal.
+   */
+  connectorsOverLink(req: IncomingMessage): boolean {
+    try {
+      if (gatewayRequestContext(req)?.named !== true) return false;
+      const { role } = this.settingsRole(req);
+      return role.ok;
+    } catch { return false; }
+  }
   /** S-340: Settings → AgEnD connectors (settings-api.ts reads it from this context). */
   connectors(): ConnectorSettings | null {
     if (!this.fleetConfig) return null;
@@ -24252,6 +24273,36 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   /** An instance's interaction observation, pause or wake changed (relayed by the lifecycle): recompute now, not at the tick. */
+  /** M-4293: the login an agent signs in with, as the sign-in notices name it. */
+  private signInLabel(name: string): string {
+    const backend = this.backendNameForInstance(name), profile = this.credentialProfileOf(name, backend);
+    return profile ? t("login.profile_label", backend, profile) : backend;
+  }
+
+  /** M-4293: why this agent takes nothing now because Claude recorded its sign-in ended, or null. */
+  signInLostHold(name: string): string | null {
+    return this.daemons.get(name)?.claudeSignInLostIssue?.() ? t("delivery.hold_signin_lost", this.signInLabel(name)) : null;
+  }
+
+  /**
+   * M-4293: a message kept for after this agent's sign-in. Its sender learns it once: an agent by a notice that waits for
+   * it, a person by ⏳ on the message and one line in the agent's topic per sign-in episode.
+   */
+  onSignInHeld(name: string, held: { first: boolean; swallowed: boolean; fromInstance?: string; deliveryId?: string; status?: { chatId: string; messageId: string; threadId?: string } }): void {
+    const label = this.signInLabel(name);
+    if (held.fromInstance) {
+      try {
+        this.ensureDeliveryOutbox();
+        this.deliveryOutbox!.admitSystemNotice(held.fromInstance, `signin-held:${name}:${held.deliveryId ?? randomUUID()}`,
+          t(held.swallowed ? "delivery.signin_swallowed_agent" : "delivery.signin_held_agent", name, label, held.deliveryId ?? "-"));
+      } catch (err) { this.logger.warn({ err, name }, "Could not tell the sender its message waits for the sign-in"); }
+      return;
+    }
+    if (!held.status) return;
+    this.reactMessageStatus(name, held.status.chatId, held.status.messageId, "queued", held.status.threadId);
+    if (held.first) this.notifyInstanceTopic(name, t("delivery.signin_held_person", name, label));
+  }
+
   onAttentionChanged(name: string): void {
     this.needsPauseCache.delete(name);
     this.needsYou?.poke();
@@ -24602,6 +24653,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         this.needsPauseCache.delete(name);
       }
       const refusedSession = this.daemons.get(name)?.claudeSessionIssue?.();
+      // M-4293: Claude's own record that this CLI's sign-in ended. A pause for it lists its own item (auth_paused).
+      const signInLost = pauseReason === "auth" ? null : this.daemons.get(name)?.claudeSignInLostIssue?.() ?? null;
+      const signInTarget = pauseReason === "auth" || signInLost ? this.signInFor(name) : null;
       out.push({
         name, state: p.state ?? undefined,
         interaction: p.interaction ? { kind: p.interaction.kind, owner: wait?.owner ?? null, episode: p.interaction.episode, since: p.interaction.since } : null,
@@ -24616,7 +24670,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         claudeSessionRefused: refusedSession ? { ...refusedSession, detail: t("needs.reason.claude_session_refused") } : null,
         staleAuth: this.daemons.get(name)?.staleAuthIssue?.() ?? null,
         crashedAt: crashed ? (this.needsCrashedAt.get(name) ?? null) : null,
-        signIn: pauseReason === "auth" ? this.signInFor(name) : null,
+        signIn: signInTarget,
+        signInLost: signInLost ? { since: signInLost.since, detail: (() => {
+          const backend = this.backendNameForInstance(name), profile = this.credentialProfileOf(name, backend);
+          return profile ? t("login.profile_label", backend, profile) : backend;
+        })() } : null,
         modelSwitch: this.modelObservationForInstance(name)?.active ?? null,
         modelUnavailable: this.daemons.get(name)?.codexModelIssue?.() ?? null,
         usageHold: this.daemons.get(name)?.usageHold?.() ?? null,
@@ -28265,20 +28323,30 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // M-4240 S2: a Codex row that turns rejected or expired while its sign-in was last skipped as in use is looked at once
     // now (not a day later): keepAliveRefreshInUse decides whether it may run. Once it ran, its outcome is no longer
     // "in_use", so a row that stays rejected does not start it again until its daily look.
+    // M-4295: a look that keepAliveRefreshInUse refuses leaves the outcome "in_use", and snapshots come about once a
+    // minute: one look per sign-in per KEEPALIVE_REJECTED_LOOK_MS while its row stays rejected, not one per snapshot.
     this.stopKeepAliveUsageObserver ??= onUsageSnapshot(payload => {
       try {
         const ka = this.signInKeepAlive; if (!ka) return;
         const pid = usageProviderIdForBackend("codex"); if (!pid) return;
         const rejected = new Set(rejectedUsageProviderIds(payload));
+        const now = performance.now();
         for (const e of ka.list()) {
-          if (e.backend !== "codex" || !e.enabled || e.record?.outcome !== "in_use") continue;
-          if (!rejected.has(e.profile ? `${pid}:${e.profile}` : pid)) continue;
+          if (e.backend !== "codex") continue;
+          const key = this.credentialKey(e.backend, e.profile);
+          if (!rejected.has(e.profile ? `${pid}:${e.profile}` : pid)) { this.keepAliveRejectedLooks.delete(key); continue; }
+          if (!e.enabled || e.record?.outcome !== "in_use") continue;
+          const last = this.keepAliveRejectedLooks.get(key);
+          if (last !== undefined && now - last < KEEPALIVE_REJECTED_LOOK_MS) continue;
+          this.keepAliveRejectedLooks.set(key, now);
           ka.tick({ only: { backend: e.backend, profile: e.profile } }).catch(err => this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive look after a rejected usage read failed"));
         }
       } catch (err) { this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive look after a rejected usage read failed"); }
     });
   }
   private stopKeepAliveUsageObserver: (() => void) | null = null;
+  /** M-4295: when (performance.now()) the observer last looked at a rejected in-use sign-in, by credentialKey. */
+  private readonly keepAliveRejectedLooks = new Map<string, number>();
 
   /**
    * #3292 review: which sign-in each host agent is starting or running on, recorded at its start (InstanceLifecycle
@@ -28409,7 +28477,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** M-4240 S2: an agent at rest — running, idle, no work lease, nothing on its way to it (the account switch's own rule). */
   private keepAliveAgentIdle(name: string): boolean {
     if (this.shuttingDown || this.lifecycle.hasWorkLease(name)) return false;
-    if (this.deliveryOutbox?.countForTarget(name, ["queued", "retry_wait", "delivering", "submission_started", "reconciliation_pending", "uncertain"])) return false;
+    if (this.deliveryOutbox?.countForTarget(name, DELIVERY_ON_ITS_WAY_STATES)) return false;
     const worker = this.queueWorkers.get(name); if (worker?.busy || worker?.inFlight) return false;
     return this.daemons.has(name) && this.getInstanceExecutionState(name) === "idle";
   }

@@ -3,7 +3,7 @@ import type { PaneMcpConnection } from "./windows-pane-mcp.js";
 import type { NativePaneConfig } from "./runtime-pane-config.js";
 import type { RuntimePaneLaunch } from "./runtime-pane-protocol.js";
 import { AUDITED_CLI_VERSIONS } from "./cli-audited.js";
-import { nativeUpdateGuard, nativeClaudeFilePolicyArgs } from "./windows-cli-providers.js";
+import { CODEX_HUMAN_REVIEWER, nativeUpdateGuard, nativeClaudeFilePolicyArgs } from "./windows-cli-providers.js";
 import { facingToolNames } from "./composite-tools.js";
 export type NativePaneCli = "codex" | "claude-code";
 /** Releases AgEnD has audited for this CLI: the same ledger as the Linux upstream watch (ffb8104e) — when a version is
@@ -101,7 +101,8 @@ export function persistentNativeArguments(launch: RuntimePaneLaunch, config?: Na
   // preferences must not change the composer/queue contract that native delivery and its transcript watches expect.
   if (launch.cli === "codex") return ["--no-daemon", ...nativeUpdateGuard("codex"), "--no-alt-screen", "-c", "features.instant_interrupt=false", ...prefix,
     ...(launch.instructions ? ["-c", nativeDeveloperInstructions(launch.instructions)] : []),
-    "-c", 'tui.status_line=["context-remaining"]', "--sandbox", launch.sandbox, "--ask-for-approval", "on-request", "-C", launch.cwd,
+    // M-4286: on-request approval goes to the person, also on a resumed conversation (see CODEX_HUMAN_REVIEWER).
+    "-c", 'tui.status_line=["context-remaining"]', "--sandbox", launch.sandbox, "--ask-for-approval", "on-request", "-c", CODEX_HUMAN_REVIEWER, "-C", launch.cwd,
     ...model, ...(launch.sessionId ? ["resume", launch.sessionId] : [])];
   return [...model, ...nativeClaudeFilePolicyArgs(), ...(config?.instructionsFile ? ["--append-system-prompt-file", config.instructionsFile] : []),
     ...(mcp ? ["--strict-mcp-config", "--mcp-config", mcp.configPath, "--allowedTools", facingToolNames(mcp.tools).map(tool => `mcp__${mcp.serverName}__${tool}`).join(",")] : []), "--permission-mode", launch.sandbox === "workspace-write" ? "acceptEdits" : "default", ...(launch.sandbox === "read-only" ? ["--tools", "Read,Glob,Grep"] : []),

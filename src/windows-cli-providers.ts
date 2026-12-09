@@ -77,6 +77,13 @@ export function nativeProvider(id: NativeProviderId): NativeProviderDescriptor {
  * Linux backends do (codex.ts, grok.ts). The env switches are in nativeCliEnvironment. Antigravity has no documented
  * switch: it is started only by an administrator's explicit detection or a task, never on a timer or a read.
  */
+/**
+ * M-4286: the approvals reviewer AgEnD pins wherever it launches Codex with on-request approval (the Linux
+ * `skipPermissions: false` launch and the Windows persistent pane). 0.174 and 0.175 accept `user`, `auto_review` and
+ * `guardian_subagent`; an older Codex ignores an unknown `-c` key with a startup warning.
+ */
+export const CODEX_HUMAN_REVIEWER = 'approvals_reviewer="user"';
+
 export function nativeUpdateGuard(id: NativeProviderId): string[] {
   return id === "codex" ? ["-c", "check_for_update_on_startup=false"] : id === "grok" ? ["--no-auto-update"] : [];
 }

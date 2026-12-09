@@ -368,6 +368,8 @@ export interface SettingsApiContext extends AppShellContext {
   /** Generic provider API-key verifier registry (#861). */
   /** S-340: Settings → AgEnD connectors (connector-settings.ts); absent before the Fleet is loaded. */
   connectors?(): import("./connector-settings.js").ConnectorSettings | null;
+  /** M-4291: a public-link request may use AgEnD connectors (the fixed link, a verified admin); asked at each check. */
+  connectorsOverLink?(req: IncomingMessage): boolean;
   providerSecretsEnabled?(): boolean;
   listProviderSecrets?(): ProviderSecretStatus[];
   verifyProviderSecret?(input: {
@@ -975,9 +977,12 @@ export function handleSettingsRequest(
   }
 
   // ── S-340: AgEnD connectors ──
-  // Reads, the typed-secret hold, Test and the import preview run at once (an administrator's, never over the public link
-  // for anyone else). What changes fleet.yaml or the recorded tools is a held change (settings-effect.ts), replayed here.
+  // Reads, the typed-secret hold, Test and the import preview run at once (an administrator's). What changes fleet.yaml or
+  // the recorded tools is a held change (settings-effect.ts), replayed here. M-4291: over the public link, only on the
+  // fixed link and only for a verified admin (connectorsOverLink), asked again after the body and the work.
   if (path === "/api/settings/connectors" || path.startsWith("/api/settings/connectors/")) {
+    const linkRefused = (): boolean => !!gatewayRequestContext(req) && ctx.connectorsOverLink?.(req) !== true;
+    if (linkRefused()) { json(res, 403, { error: "connectors_local_only" }, true); return true; }
     if (linkNonAdmin(req, url, ctx)) { json(res, 403, { error: "admin_required" }, true); return true; }
     const connectors = ctx.connectors?.() ?? null, fleet = ctx.fleetConfig;
     if (!connectors || !fleet) { json(res, 503, { error: "connectors_unavailable" }, true); return true; }
@@ -991,12 +996,14 @@ export function handleSettingsRequest(
     const withBody = (max: number, run: (body: Record<string, unknown>) => unknown | Promise<unknown>, recheck = true) => {
       readBody(req, max).then(async buf => {
         if (!permitWebContinuation(req, res, ctx)) return;
+        if (linkRefused()) return json(res, 403, { ok: false, error: "connectors_local_only" }, true);
         let body: unknown;
         try { body = JSON.parse(buf.toString("utf-8") || "{}"); } catch { return json(res, 400, { ok: false, error: "invalid JSON" }, true); }
         if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { ok: false, error: "expected an object" }, true);
         let value: unknown;
         try { value = await run(body as Record<string, unknown>); } catch (err) { return refused(err); }
         if (recheck && !permitWebContinuation(req, res, ctx)) return;
+        if (recheck && linkRefused()) return json(res, 403, { ok: false, error: "connectors_local_only" }, true);
         json(res, 200, { ok: true, ...(value as object) }, true);
       }).catch(() => json(res, 400, { ok: false, error: "bad request" }, true));
       return true;

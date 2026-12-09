@@ -9,7 +9,8 @@
  * Found but kept (each by its own earlier decision, listed for the user): Claude credentials stay on this computer
  * (credential_local_verified_required); the Hub host owner's setup surfaces (M-3278: "this computer only"); a web-only
  * fleet's outside switch and strict mode (#3008, host-only); a settings change that opens a link is never confirmed over
- * a link; the runtime installer files. PUT /ui/offices was reported as refused (M-3692) — it is not: on the list since
+ * a link; the runtime installer files. AgEnD connectors (M-4291): routed on the fixed link only, for a verified admin
+ * (the temporary link answers 404; public-web-gateway.ts, connectorsOverLink). PUT /ui/offices was reported as refused (M-3692) — it is not: on the list since
  * M-3278 and saved over the link in web-offices-api.test.ts; the comment that said otherwise is corrected.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -45,15 +46,6 @@ const NAMED: Record<string, string> = {
   "/api/settings": "a prefix the page builds paths from",
   "/api/settings/connections/x/binding": "base of …/binding/verify and …/binding/apply: routed",
   "/api/settings/connections/x/secret": "base of …/secret/verify and …/secret/apply: routed",
-  "/api/settings/connectors": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
-  "/api/settings/connectors/stage": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
-  "/api/settings/connectors/servers/x": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
-  "/api/settings/connectors/servers/x/agents": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
-  "/api/settings/connectors/servers/x/test": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
-  "/api/settings/connectors/servers/x/review": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
-  "/api/settings/connectors/import": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
-  "/api/settings/connectors/import/preview": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
-  "/api/settings/connectors/import/reveal": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
   "/api/settings/host-clock/sync": "M-4267 Sync time now: this computer only (it sets the clock as root; the route and its confirmation refuse the link)",
   "/api/settings/hub/directory": "the Hub host owner's surface: this computer only (M-3278)",
   "/api/settings/hub/member-address": "the Hub host owner's surface: this computer only (M-3278)",

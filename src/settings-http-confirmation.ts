@@ -7,6 +7,7 @@ import { prepareSettingsEffect, isSettingsMutation, isCliInstallPath, HOST_CLOCK
 import { SettingsConfirmationStore, SettingsConfirmationError, type SettingsPendingView } from "./settings-confirmation.js";
 import { SettingsExecution, settingsFingerprint } from "./settings-transaction.js";
 import { gatewayRequestContext } from "./web-request-context.js";
+import { isConnectorMutation } from "./connector-settings.js";
 import {basename} from "node:path";
 import { prepareRequestContextControlReplay, type RequestContextControlHost } from "./request-context-control-api.js";
 import { REQUEST_CONTEXT_BLOCKED } from "./settings-confirmation.js";
@@ -66,6 +67,8 @@ export class SettingsHttpConfirmation {
     directCreationPolicy?(req: IncomingMessage): boolean;
     /** AGEND-122: this page is a remote one (not the browser on the AgEnD computer): words only, no authority. */
     remote?(req: IncomingMessage): boolean;
+    /** M-4291: a public-link request may propose an AgEnD connectors change (the fixed link, a verified admin). */
+    connectorsOverLink?(req: IncomingMessage): boolean;
     /** A running Fleet may admit an ordinary New Agent request from its current local-dashboard admin.
      * Still uses the store's exact request claim, replay and execution fences; never grants this to agent requests. */
     directAgentCreation?: boolean;
@@ -182,6 +185,10 @@ export class SettingsHttpConfirmation {
     // (it names this Fleet's agents) and no pending change for anyone else, before the route's own replay check.
     if (url.pathname === "/api/hub/member/agents/changes" && (!principal?.current() || localAdmin?.() !== true))
       throw new SettingsConfirmationError(403, "admin_required");
+    // M-4291: an AgEnD connectors change over the public link is proposed only on the fixed link by a verified admin (the
+    // handler asks the same; a stdio connector is a command run as the Fleet's account). Locally, as before.
+    if (isConnectorMutation(method, url.pathname) && gatewayRequestContext(req) && this.options.connectorsOverLink?.(req) !== true)
+      throw new SettingsConfirmationError(403, "connectors_local_only");
     // M-4267: Sync time now sets this computer's clock — an administrator on its own dashboard only, never over the public link.
     if (url.pathname === HOST_CLOCK_SYNC_PATH && (principal?.source !== "web_session" || localAdmin?.() !== true))
       throw new SettingsConfirmationError(403, "admin_required");
@@ -223,6 +230,7 @@ export class SettingsHttpConfirmation {
       ...(companyStart ? { codePolicy: { kind: "company-start" as const, current: (session: string) => session === principal.id
         && principal.current() && localAdmin?.() === true && principal.localSession?.current() === true } } : {}),
       ...(effect.diff.opensLink ? { opensLink: true as const } : {}),
+      ...(effect.diff.stdioCommand ? { stdioCommand: true as const } : {}),
       bytes: raw.length, remainingMs: effect.proof?.remainingMs,
       current: () => principal.current(), snapshot: () => this.options.snapshot(),
       unchanged: async () => (await this.options.baseline()).fingerprint === baseline.fingerprint && settingsFingerprint(this.options.snapshot()) === snapshot,

@@ -7,7 +7,7 @@ export interface ClaudePromptObservation { at: number | null; fromNewInput: bool
 
 export type TranscriptRecordEvent =
   | ["tool_use", string, unknown] | ["tool_result", string, unknown]
-  | ["assistant_text", string] | ["system_informational", string, number | null]
+  | ["assistant_text", string] | ["model_answer"] | ["system_informational", string, number | null]
   | ["api_error", string, number | null, number | null, string | null] | ["user_prompt", ClaudePromptObservation?]
   | ["codex_model_status", "unavailable" | "available", string | undefined]
   | ["claude_session_refused", string, number]
@@ -179,6 +179,12 @@ export function claudeTranscriptRecord(entry: any, emit: (...event: TranscriptRe
       });
     }
     const contents = Array.isArray(msg.content) ? msg.content : [{ type: "text", text: msg.content }];
+    // M-4293: the model itself answered in the main conversation — text or a tool call, never a sidechain's, a
+    // subagent's or one of Claude's own synthetic records. Only this proves a sign-in works again.
+    if (entry.type === "assistant" && msg.role === "assistant" && isClaudeMainRecord(entry) && msg.model !== "<synthetic>"
+      && contents.some((b: any) => b?.type === "tool_use" || (b?.type === "text" && typeof b.text === "string" && b.text.trim() !== ""))) {
+      emit("model_answer");
+    }
 
     for (const block of contents) {
       if (block.type === "tool_use") {

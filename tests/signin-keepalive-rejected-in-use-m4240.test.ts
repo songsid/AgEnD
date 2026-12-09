@@ -22,6 +22,7 @@ vi.mock("../src/daemon.js", async importOriginal => {
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 
 const home = mkdtempSync(join(tmpdir(), "agend-ka-m4240-home-"));
 process.env.AGEND_HOME = home;
@@ -215,5 +216,76 @@ describe("#4965 review: a run admitted as rejected refreshes Codex whatever the 
     };
     expect(await outcome({})).toEqual(["not_needed", 0]);
     expect(await outcome({ rejected: true })).toEqual(["needs_sign_in", 1]);
+  });
+});
+
+describe("M-4295: a final `uncertain` delivery is not one on its way; refused looks are remembered", () => {
+  // The outbox as countForTarget reads it: rows for this agent, counted when their state is in the list asked for.
+  const outboxWith = (...rowStates: string[]) => ({ countForTarget: (_name: string, asked: readonly string[]) => rowStates.filter(s => asked.includes(s)).length });
+  const ON_ITS_WAY = ["queued", "retry_wait", "delivering", "submission_started", "reconciliation_pending"];
+
+  it("keep-alive: an idle agent whose only rows are old uncertain ones is idle; each state still on its way keeps it in_use", async () => {
+    const outbox = fm.deliveryOutbox;
+    try {
+      await usage(rejected(CODEX, "usage.error.token_rejected"));
+      running("gpt");
+      fm.deliveryOutbox = outboxWith("uncertain", "uncertain", "delivered", "failed", "cancelled");
+      expect(admitted("codex", null), "12-09: 11 weeks-old uncertain rows kept Ridge busy forever").toBe(true);
+      for (const state of ON_ITS_WAY) {
+        fm.deliveryOutbox = outboxWith("uncertain", state);
+        expect(admitted("codex", null), state).toBe("in_use");
+      }
+    } finally { fm.deliveryOutbox = outbox; }
+  });
+
+  it("the account switch's idle check reads the same way", () => {
+    const outbox = fm.deliveryOutbox;
+    try {
+      running("gpt");
+      const idle = (fm.agentRuntimeChanges() as any).host.idle as (name: string) => boolean;
+      fm.deliveryOutbox = outboxWith("uncertain", "uncertain");
+      expect(idle("gpt")).toBe(true);
+      for (const state of ON_ITS_WAY) {
+        fm.deliveryOutbox = outboxWith("uncertain", state);
+        expect(idle("gpt"), state).toBe(false);
+      }
+      fm.deliveryOutbox = outboxWith();
+      states.set("gpt", "working");
+      expect(idle("gpt"), "the control: a working agent is not idle").toBe(false);
+    } finally { fm.deliveryOutbox = outbox; }
+  });
+
+  it("a refused look is not repeated on every snapshot: once per sign-in per 10 minutes while the row stays rejected", async () => {
+    fm.startSignInKeepAlive = (FleetManager.prototype as any).startSignInKeepAlive;
+    const ka = fm.keepAliveService();
+    vi.spyOn(ka, "list").mockReturnValue([
+      { backend: "codex", profile: null, enabled: true, record: { outcome: "in_use" } },
+      { backend: "codex", profile: "new", enabled: true, record: { outcome: "in_use" } },
+    ]);
+    vi.spyOn(ka, "start").mockImplementation(() => {});
+    const tick = vi.spyOn(ka, "tick").mockResolvedValue(undefined);
+    let now = 1_000_000;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      fm.keepAliveRejectedLooks.clear();
+      fm.startSignInKeepAlive();
+      const both = () => usage(rejected(CODEX, "usage.error.token_rejected"), rejected(`${CODEX}:new`));
+      await both();
+      expect(tick.mock.calls).toEqual([[{ only: { backend: "codex", profile: null } }], [{ only: { backend: "codex", profile: "new" } }]]);
+      tick.mockClear();
+      now += 60_000; await both();
+      now += 8 * 60_000; await both();
+      expect(tick, "still refused, still rejected: no look a minute later, nor nine").not.toHaveBeenCalled();
+      now += 60_000; await both();
+      expect(tick).toHaveBeenCalledTimes(2);
+      tick.mockClear();
+      // The default's row reads OK once: its memory goes, and its next rejected read looks at once. "new" stays remembered.
+      now += 60_000; await usage({ id: CODEX, status: "ok" }, rejected(`${CODEX}:new`));
+      now += 60_000; await both();
+      expect(tick.mock.calls).toEqual([[{ only: { backend: "codex", profile: null } }]]);
+    } finally {
+      clock.mockRestore();
+      fm.stopKeepAliveUsageObserver?.(); fm.stopKeepAliveUsageObserver = null;
+    }
   });
 });
