@@ -25,6 +25,7 @@ import { closeSync, constants as fsConstants, copyFileSync, fsyncSync, lstatSync
 import { dirname, join } from "node:path";
 import { classify } from "./update-snapshot-scope.js";
 import { keepWithdrawnWebSignins } from "./update-restore-web-signin.js";
+import { keepWithdrawnCredentials } from "./update-restore-credentials.js";
 import { readManifest, SNAPSHOT_DIR, SNAPSHOT_MANIFEST, verifySnapshot, type EntryType, type ManifestEntry, type SnapshotManifest } from "./update-snapshot-manifest.js";
 
 export const RESTORE_LOG = "restore.log";
@@ -35,7 +36,7 @@ const TMP_SUFFIX = ".restore-tmp";
 interface Ident { type: EntryType; dev: number; ino: number; size: number; mtimeMs: number }
 export interface PlanUnit { rel: string; kind: "both" | "new-only" | "manifest-only"; current?: Ident }
 interface Header { schema: 1; manifestSha256: string; units: PlanUnit[]; containers: string[] }
-type LogLine = { u: string; step: "aside" | "restored" } | { step: "containers" | "verified" | "web-signin" };
+type LogLine = { u: string; step: "aside" | "restored" } | { step: "containers" | "verified" | "web-signin" | "credentials" };
 
 /** The restore's I/O, as effects each followed by `step` — a test stops the process at any boundary. */
 export interface RestoreIo { step(name: string): void }
@@ -287,6 +288,11 @@ export function restoreHome(home: string, attemptDir: string, deps: RestoreDeps,
     if (!logged.some(l => l.step === "web-signin")) {
       keepWithdrawnWebSignins(home, replaced);
       log({ step: "web-signin" });
+    }
+    // S-366: the same for channel access, connector secrets and the host's first-install marker.
+    if (!logged.some(l => l.step === "credentials")) {
+      keepWithdrawnCredentials(home, replaced);
+      log({ step: "credentials" });
     }
     return { ok: true };
   } catch (err) {

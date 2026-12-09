@@ -102,6 +102,10 @@ export function keepWithdrawnWebSignins(home: string, asideDir: string, write: (
     if (restored && current && (current.epoch as number) > (restored.epoch as number)) {
       write(join(home, WEB_AUTHORITY_FILE), JSON.stringify({ ...restored, epoch: current.epoch }) + "\n");
       result.epoch = { from: restored.epoch as number, to: current.epoch as number };
+    } else if (!restored && current) {
+      // S-366 (Fable #4997 note 1): the snapshot had none; the current one (the same v:1 shape) is carried, epoch and all.
+      write(join(home, WEB_AUTHORITY_FILE), JSON.stringify(current) + "\n");
+      result.epoch = { from: 0, to: current.epoch as number };
     }
   } catch (err) {
     if (!(err instanceof Unsure)) throw err;
