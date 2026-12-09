@@ -50,6 +50,7 @@ register("settings", {
     "nt_reach_route-missing": "{0} is not routed to this tunnel. In Cloudflare, add a Published application route for {0}.",
     "nt_reach_self-unreachable": "The tunnel is connected, but this machine's network can't open {0} (some networks filter new domains). From another network, such as a phone on mobile data, it may still work. Ask the network administrator to allow {0}.",
     "nt_reach_reach-failed": "{0} did not answer as expected. Test again in a minute; if it repeats, check the route in Cloudflare.",
+    "nt_reach_config-proven": "This machine's network can't open {0}, but the tunnel's settings in Cloudflare send {0} to this AgEnD, so the link opens. Other networks, such as a phone on mobile data, should open it. To use it on this network too, ask the network administrator to allow {0}.",
   },
   "zh-TW": {
     ntButton: "測試連線",
@@ -93,6 +94,7 @@ register("settings", {
     "nt_reach_route-missing": "{0} 沒有路由到這條通道。請在 Cloudflare 新增 {0} 的 Published application 路由。",
     "nt_reach_self-unreachable": "通道已連上，但這台主機所在的網路打不開 {0}（有些網路會擋新的網域）。從其他網路（例如手機行動網路）可能可以正常使用。請網路管理員允許 {0}。",
     "nt_reach_reach-failed": "{0} 沒有如預期回應。請過一分鐘再測；如果一直這樣，請檢查 Cloudflare 上的路由。",
+    "nt_reach_config-proven": "這台主機所在的網路打不開 {0}，但 Cloudflare 的通道設定會把 {0} 送到這台 AgEnD，所以連結會開啟。其他網路（例如手機行動網路）應該可以開啟。如果也要在這個網路使用，請網路管理員允許 {0}。",
   },
 });
 const tn = (k, ...v) => t(`settings.${k}`, ...v);
@@ -134,9 +136,10 @@ export function NamedLinkTest({ hostname, port, protocol }) {
     ${note ? html`<p class="note" role="status">${note}</p>` : null}
     ${result ? html`<ol class="named-test-steps" role="status" aria-live="polite">${STEPS.map((step) => {
       const r = result.steps.find((s) => s.step === step);
-      const mark = !r ? "–" : r.ok ? "✓" : "✗";
+      // M-4278: a warning (⑤ proven by the tunnel's configuration) is not a failure, and not a plain ✓ either.
+      const mark = !r ? "–" : r.warn ? "!" : r.ok ? "✓" : "✗";
       const said = !r ? tn("ntNotRun") : r.code === "timeout" ? tn("ntTimeout") : r.code === "cancelled" ? tn("ntCancelled") : tn(`nt_${step}_${r.code}`, host, shownPort);
-      return html`<li key=${step} class=${!r ? "nt-skip" : r.ok ? "nt-ok" : "nt-fail"} data-step=${step} data-code=${r ? r.code : ""}>
+      return html`<li key=${step} class=${!r ? "nt-skip" : r.warn ? "nt-warn" : r.ok ? "nt-ok" : "nt-fail"} data-step=${step} data-code=${r ? r.code : ""}>
         <span class="nt-mark" aria-hidden="true">${mark}</span> <strong>${tn(`ntStep_${step}`, host, shownPort)}</strong> — ${said}</li>`;
     })}</ol>` : null}
     ${result?.cleanup ? html`<p class="feedback error" role="alert">${tn("ntCleanup")}</p>` : null}

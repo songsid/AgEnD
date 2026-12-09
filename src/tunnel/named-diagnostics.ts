@@ -81,20 +81,29 @@ export function latestNamedIngress(output: string): readonly NamedIngressRule[] 
 
 /**
  * M-4214: the rule cloudflared would use for `hostname` (its first match, as cloudflared picks it) is exactly that
- * hostname, with no path, sending everything to this machine's origin on `port` over plain http. A catch-all or a
- * wildcard reached first, a path rule, another port or any other service is not proof (false).
+ * hostname (M-4278, leader 12/9: or a wildcard such as `*.example.com` reached first), with no path, sending everything
+ * to this machine's origin on `port` over plain http (127.0.0.1, localhost, or 0.0.0.0, which cloudflared on the same
+ * machine connects to locally). A catch-all reached first, a path rule, another port or any other service is not proof.
+ * Why not, as a closed word for daemon.log (never shown, nothing from the configuration itself).
  */
-export function ingressRoutesTo(rules: readonly NamedIngressRule[], hostname: string, port: string): boolean {
+export type IngressRouteProof = "ok" | "no-rule" | "other-rule-first" | "path" | "service";
+export function ingressRouteProof(rules: readonly NamedIngressRule[], hostname: string, port: string): IngressRouteProof {
   const host = hostname.toLowerCase();
   const matches = (rule: NamedIngressRule): boolean => {
     const h = rule.hostname.toLowerCase();
     return !h || h === "*" || h === host || (h.startsWith("*.") && host.endsWith(h.slice(1)));
   };
   const first = rules.find(matches);
-  if (!first || first.hostname.toLowerCase() !== host || first.path) return false;
+  if (!first) return "no-rule";
+  const firstHost = first.hostname.toLowerCase();
+  if (firstHost !== host && !firstHost.startsWith("*.")) return "other-rule-first";
+  if (first.path) return "path";
   let service: URL;
-  try { service = new URL(first.service); } catch { return false; }
-  return service.protocol === "http:" && (service.hostname === "127.0.0.1" || service.hostname === "localhost")
+  try { service = new URL(first.service); } catch { return "service"; }
+  return service.protocol === "http:" && (service.hostname === "127.0.0.1" || service.hostname === "localhost" || service.hostname === "0.0.0.0")
     && (service.port || "80") === port && (service.pathname === "/" || service.pathname === "")
-    && !service.search && !service.hash && !service.username && !service.password;
+    && !service.search && !service.hash && !service.username && !service.password ? "ok" : "service";
+}
+export function ingressRoutesTo(rules: readonly NamedIngressRule[], hostname: string, port: string): boolean {
+  return ingressRouteProof(rules, hostname, port) === "ok";
 }

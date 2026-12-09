@@ -7,6 +7,8 @@
  *   ③ tunnel   a test connector (the bundled cloudflared, the token in its environment) registers with Cloudflare
  *   ④ dns      the hostname resolves through a public resolver
  *   ⑤ reach    an HTTPS request to the hostname comes back with this test's nonce (so it reached THIS AgEnD)
+ *              M-4278 (the user, 12/9): when it doesn't, but the connector's own configuration from Cloudflare routes the
+ *              hostname here (as /web's step ⑤ accepts), ⑤ is a warning ("config-proven"), not a failure
  *
  * With the admin's link already open on exactly these values (protocol included), nothing is started: ② and ③ are
  * the open link's own, and ⑤ looks for its page's readiness marker instead (the open link is never stopped, replaced
@@ -43,14 +45,18 @@ export type NamedTestCode =
   // ④ dns
   | "dns-missing" | "dns-failed"
   // ⑤ reach
-  | "wrong-service" | "other-page" | "route-missing" | "self-unreachable" | "reach-failed";
-export interface NamedTestStepResult { step: NamedTestStep; ok: boolean; code: NamedTestCode }
+  | "wrong-service" | "other-page" | "route-missing" | "self-unreachable" | "reach-failed"
+  // ⑤ M-4278: this machine couldn't open it, but the tunnel's configuration routes it here (a warning)
+  | "config-proven";
+export interface NamedTestStepResult { step: NamedTestStep; ok: boolean; code: NamedTestCode; warn?: true }
 export interface NamedTestResult {
   steps: NamedTestStepResult[];
   hostname: string | null;
   port: number | null;
   /** The test connector's stop could not be proven: it may still run (the lane stays held until it is resolved). */
   cleanup?: "unconfirmed";
+  /** M-4278: ⑤ didn't reach: why the connector's configuration does or doesn't prove the route (closed word, log only). */
+  routeProof?: string;
 }
 export interface NamedTestInput { hostname: unknown; port: unknown; protocol: unknown; token: string | null | undefined }
 
@@ -65,7 +71,7 @@ export const NAMED_TEST_CLEANUP_MS = 15_000;
 
 /** The test connector's lane: started through the managed tunnel, given back only on a proven stop. */
 export interface NamedTestLane {
-  start(input: { binary: string; hostname: string; token: string; protocol: CloudflaredProtocol; origin: URL; signal: AbortSignal }): Promise<{ ok: true } | { ok: false; kind: string }>;
+  start(input: { binary: string; hostname: string; token: string; protocol: CloudflaredProtocol; origin: URL; signal: AbortSignal }): Promise<{ ok: true; routeProof?: () => string } | { ok: false; kind: string }>;
   stop(): Promise<{ confirmed: boolean }>;
   /** Nothing was started: give the lane back. */
   releaseUnused(): void;
@@ -77,6 +83,8 @@ export interface NamedLinkTestDeps {
   ensureBinary(signal: AbortSignal): Promise<string>;
   /** The open link on exactly these values: its page's readiness marker. Null: none (or other values). */
   liveMarker(values: { hostname: string; port: number; token: string; protocol: CloudflaredProtocol }): string | null;
+  /** M-4278: that open link was opened through its tunnel's configuration (this machine couldn't open its page). */
+  liveCheckedViaTunnel?(values: { hostname: string; port: number; token: string; protocol: CloudflaredProtocol }): boolean;
   /** Holds the one tunnel lane for the test, or says who holds it. */
   reserve(): NamedTestLane | { busy: "link-open" | "other" };
   /** The admin who asked is still signed in (checked before anything is started). */
@@ -111,6 +119,14 @@ export async function runNamedLinkTest(input: NamedTestInput, deps: NamedLinkTes
   const steps: NamedTestStepResult[] = [];
   const pass = (step: NamedTestStep, code: NamedTestCode = "ok") => { steps.push({ step, ok: true, code }); };
   const fail = (step: NamedTestStep, code: NamedTestCode): NamedTestResult => { steps.push({ step, ok: false, code }); return { steps, hostname, port }; };
+  /** M-4278: ⑤ didn't reach; the tunnel's configuration proving the route makes it a warning, the same case /web opens. */
+  const reached = (reach: NamedTestCode, proof: () => string | undefined): NamedTestResult => {
+    if (reach === "ok") { pass("reach"); return { steps, hostname, port }; }
+    const routeProof = proof();
+    if (routeProof !== "ok") return { ...fail("reach", reach), ...(routeProof ? { routeProof } : {}) };
+    steps.push({ step: "reach", ok: true, code: "config-proven", warn: true });
+    return { steps, hostname, port, routeProof };
+  };
 
   // ① values — nothing runs on a value that could not be used.
   const hostname = publicTunnelHostname(typeof input.hostname === "string" ? input.hostname.trim() : input.hostname);
@@ -146,7 +162,7 @@ export async function runNamedLinkTest(input: NamedTestInput, deps: NamedLinkTes
         pass("dns");
         step = "reach";
         const reach = await within(reachStep(`https://${hostname}/signin`, marker, true, deps, signal), signal);
-        return reach === "ok" ? (pass("reach"), { steps, hostname, port }) : fail("reach", reach);
+        return reached(reach, () => deps.liveCheckedViaTunnel?.({ hostname, port, token, protocol }) ? "ok" : undefined);
       }
       if (port === deps.healthPort) return fail("origin", "dashboard-port");
       const stop = gone(); if (stop) return fail("origin", stop);
@@ -184,7 +200,7 @@ export async function runNamedLinkTest(input: NamedTestInput, deps: NamedLinkTes
       pass("dns");
       step = "reach";
       const reach = await within(reachStep(`https://${hostname}/agend-named-test-${nonce.slice(0, 8)}`, `agend-named-test ${nonce}`, false, deps, signal), signal);
-      return reach === "ok" ? (pass("reach"), { steps, hostname, port }) : fail("reach", reach);
+      return reached(reach, () => connector.routeProof?.());
     })();
   } catch (err) {
     // #2907 review (r2): nothing thrown escapes before the cleanup below — the deadline is "timeout" (or "cancelled"),
@@ -281,10 +297,12 @@ export function namedTestLane(lane: TunnelPurposeLane, opts: { registerMs?: numb
     return {
       async start(i) {
         const provider = (opts.provider ?? (o => new CloudflaredProvider(o)))({ binaryName: i.binary, protocol: i.protocol,
-          named: { hostname: i.hostname, token: i.token }, registeredOnly: true, deadlineMs: opts.registerMs ?? NAMED_TEST_REGISTER_MS });
+          named: { hostname: i.hostname, token: i.token }, registeredOnly: true, tunnelConfigFallback: true, deadlineMs: opts.registerMs ?? NAMED_TEST_REGISTER_MS });
         const result = await reservation.start(provider, { sid: id, origin: i.origin, pagePath: "/", readinessMarker: id,
           expiresAt: Date.now() + NAMED_TEST_HARD_MS, signal: i.signal });
-        return result.ok ? { ok: true } : { ok: false, kind: result.errorKind };
+        if (!result.ok) return { ok: false, kind: result.errorKind };
+        const handle = result.handle;
+        return { ok: true, routeProof: () => handle.routeProof?.(i.hostname, i.origin.port || "80") ?? "no-config" };
       },
       async stop() { return { confirmed: (await reservation.stop("named link test done")).confirmed }; },
       releaseUnused() { reservation.releaseUnused(); },

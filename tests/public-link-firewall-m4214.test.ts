@@ -4,7 +4,10 @@
 // another page (200 without the marker). Behind a firewall or DNS filter that fetch never gets an HTTP answer at all.
 // Then, and only then, the tunnel itself may prove it: the connector registered, its output names no failure, and the
 // configuration Cloudflare gave it ("Updated to new configuration", cloudflared 2026.9.3) routes exactly this hostname
-// to this origin's port. Any HTTP answer still decides as before. The progress message says how it was checked.
+// to this origin's port. The progress message says how it was checked.
+// M-4278 (the user, 12/9): whatever the self-probe got instead — no answer, a block page, any answer that isn't the page —
+// the configuration decides after the grace; the proof also takes 0.0.0.0 and a wildcard rule reached first to this same
+// origin (leader 12/9); a failure says in daemon.log why the configuration didn't prove it.
 import { syntheticTunnelToken } from "./helpers/named-tunnel-token.js";
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
@@ -13,7 +16,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CloudflaredProvider } from "../src/tunnel/cloudflared.js";
-import { ingressRoutesTo, latestNamedIngress, type NamedIngressRule } from "../src/tunnel/named-diagnostics.js";
+import { ingressRouteProof, ingressRoutesTo, latestNamedIngress, type NamedIngressRule } from "../src/tunnel/named-diagnostics.js";
 import { PublicLinkProgressTracker, renderPublicLinkProgress } from "../src/public-link-progress.js";
 import { PublicWebLink } from "../src/public-web-link.js";
 import { PUBLIC_TUNNEL_TOKEN_ENV as ENV } from "../src/public-tunnel-config.js";
@@ -55,13 +58,21 @@ describe("the connector's configuration: read and matched (M-4214)", () => {
     expect(ingressRoutesTo(rules(HERE), HOST, String(PORT))).toBe(true);
     expect(ingressRoutesTo(rules([{ hostname: "AGEND.example.com", service: `http://localhost:${PORT}/` }]), HOST, String(PORT))).toBe(true);
     expect(ingressRoutesTo(rules([{ hostname: "other.example.com", service: "http://127.0.0.1:1" }, ...HERE]), HOST, String(PORT))).toBe(true);
+    // M-4278 (leader 12/9): 0.0.0.0 is this machine; a wildcard reached first proves it when it sends to this same origin.
+    expect(ingressRoutesTo(rules([{ hostname: HOST, service: `http://0.0.0.0:${PORT}` }]), HOST, String(PORT))).toBe(true);
+    for (const origin of ["127.0.0.1", "localhost", "0.0.0.0"]) {
+      expect(ingressRoutesTo(rules([{ hostname: "*.example.com", service: `http://${origin}:${PORT}` }, ...HERE]), HOST, String(PORT))).toBe(true);
+    }
     for (const wrong of [
       [{ hostname: HOST, service: "http://127.0.0.1:19283" }],                     // another port
       [{ hostname: HOST, service: `https://127.0.0.1:${PORT}` }],                  // not our plain-http origin
       [{ hostname: HOST, service: `http://10.0.0.5:${PORT}` }],                    // another machine
       [{ hostname: HOST, service: `http://127.0.0.1:${PORT}/app` }],               // a path on the origin
       [{ hostname: HOST, path: "^/api", service: `http://127.0.0.1:${PORT}` }],    // a path rule
-      [{ hostname: "*.example.com", service: "http://127.0.0.1:1" }, ...HERE],     // a wildcard reached first
+      [{ hostname: "*.example.com", service: "http://127.0.0.1:1" }, ...HERE],     // a wildcard reached first, to another origin
+      [{ hostname: "*.example.com", path: "^/x", service: `http://127.0.0.1:${PORT}` }, ...HERE], // a wildcard first, with a path
+      [{ hostname: "*", service: `http://127.0.0.1:${PORT}` }, ...HERE],           // a catch-all first, even to this origin
+      [{ hostname: HOST, service: `http://0.0.0.0:${PORT + 1}` }],                 // 0.0.0.0, another port
       [{ service: "http_status:404" }, ...HERE],                                   // the catch-all first
       [{ hostname: "other.example.com", service: `http://127.0.0.1:${PORT}` }],    // only another hostname
       [{ hostname: HOST, service: "hello_world" }],
@@ -76,7 +87,7 @@ class Child extends EventEmitter {
   say(text: string) { this.stderr.emit("data", Buffer.from(text)); }
 }
 const coded = (code: string) => Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(code), { code }) });
-type Attempt = "reset" | "dns" | "hang" | "page" | 404 | 502 | "other-page";
+type Attempt = "reset" | "dns" | "hang" | "page" | 403 | 404 | 502 | "other-page";
 
 /**
  * A named start whose connector says `log` once the first probe is made (an array: one output chunk each, in order), and
@@ -104,8 +115,8 @@ async function start(log: string | string[], attempts: Attempt[], opts: { fallba
     expiresAt: Date.now() + 120_000, signal: new AbortController().signal };
   const began = Date.now();
   let settledAt = 0;
-  const out = p.start(ctx).then(h => { settledAt = Date.now() - began; return { handle: h, kind: undefined as string | undefined }; },
-    e => { settledAt = Date.now() - began; return { handle: undefined, kind: e?.errorKind as string | undefined }; });
+  const out = p.start(ctx).then(h => { settledAt = Date.now() - began; return { handle: h, kind: undefined as string | undefined, message: undefined as string | undefined }; },
+    e => { settledAt = Date.now() - began; return { handle: undefined, kind: e?.errorKind as string | undefined, message: e?.message as string | undefined }; });
   await vi.runAllTimersAsync();
   const r = await out;
   return { ...r, checkedVia: r.handle?.checkedVia, settledAt, attempts: n };
@@ -130,17 +141,26 @@ describe("step ③ behind a firewall: the tunnel's own configuration proves the 
     const r = await start(PROOF, ["page"]);
     expect([r.kind, r.checkedVia, r.attempts]).toEqual([undefined, "page", 1]);
   });
-  it("any HTTP answer, even once, decides as before: it still fails, with the reason it has today", async () => {
-    for (const answered of [404, 502, "other-page"] as const) {
+  it("M-4278 (the user, 12/9): an answer that isn't the page (a block page, 403, 404, 502) no longer decides: the configuration does", async () => {
+    for (const answered of [404, 502, 403, "other-page"] as const) {
       for (const seq of [[answered], [answered, "reset"], ["reset", "reset", "reset", answered, "reset"]] as Attempt[][]) {
-        const [on, off] = [await start(PROOF, seq), await start(PROOF, seq, { fallback: false })];
-        expect([on.handle, on.kind]).toEqual([undefined, off.kind]);
-        expect(on.kind).toBeTruthy();
+        const on = await start(PROOF, seq);
+        expect([on.kind, on.checkedVia], String(seq)).toEqual([undefined, "tunnel-config"]);
+        expect(on.settledAt).toBeGreaterThanOrEqual(10_000);
+        // Without the fallback (and without proof, below) the same answers fail as they always did.
+        expect((await start(PROOF, seq, { fallback: false })).kind).toBeTruthy();
       }
     }
-    expect((await start(PROOF, [404])).kind).toBe("named-route-missing");
-    expect((await start(PROOF, [502])).kind).toBe("named-origin-unreachable");
-    expect((await start(PROOF, ["other-page"])).kind).toBe("named-hostname-mismatch");
+    expect((await start(PROOF, [404], { fallback: false })).kind).toBe("named-route-missing");
+    expect((await start(PROOF, [502], { fallback: false })).kind).toBe("named-origin-unreachable");
+    expect((await start(PROOF, ["other-page"], { fallback: false })).kind).toBe("named-hostname-mismatch");
+  });
+  it("M-4278: with no proof, an answer still fails with the reason it has today", async () => {
+    const elsewhere = REGISTERED + configLine([{ hostname: HOST, service: "http://127.0.0.1:19283" }]);
+    expect((await start(elsewhere, [404])).kind).toBe("named-route-missing");
+    expect((await start(elsewhere, [502])).kind).toBe("named-origin-unreachable");
+    expect((await start(elsewhere, ["other-page"])).kind).toBe("named-hostname-mismatch");
+    expect((await start(REGISTERED, [403])).handle).toBeUndefined();
   });
   it("no proof from the tunnel, no opening: what fails today still fails, with the same reasons", async () => {
     // A configuration routing elsewhere, or none at all.
@@ -165,13 +185,47 @@ describe("step ③ behind a firewall: the tunnel's own configuration proves the 
   });
 });
 
+describe("M-4278: the wider proof, and why it didn't prove it", () => {
+  it("each refusal has its closed reason", () => {
+    expect(ingressRouteProof(rules(HERE), HOST, String(PORT))).toBe("ok");
+    expect(ingressRouteProof(rules([{ hostname: "other.example.com", service: `http://127.0.0.1:${PORT}` }]), HOST, String(PORT))).toBe("no-rule");
+    expect(ingressRouteProof(rules([{ service: "http_status:404" }, ...HERE]), HOST, String(PORT))).toBe("other-rule-first");
+    expect(ingressRouteProof(rules([{ hostname: HOST, path: "^/api", service: `http://127.0.0.1:${PORT}` }]), HOST, String(PORT))).toBe("path");
+    expect(ingressRouteProof(rules([{ hostname: "*.example.com", service: `http://127.0.0.1:${PORT + 1}` }, ...HERE]), HOST, String(PORT))).toBe("service");
+    expect(ingressRouteProof(rules([{ hostname: HOST, service: "not a url" }]), HOST, String(PORT))).toBe("service");
+  });
+  it("0.0.0.0, or a wildcard to this same origin reached first: opens through the configuration", async () => {
+    expect((await start(REGISTERED + configLine([{ hostname: HOST, service: `http://0.0.0.0:${PORT}` }]), ["reset"])).checkedVia).toBe("tunnel-config");
+    expect((await start(REGISTERED + configLine([{ hostname: "*.example.com", service: `http://localhost:${PORT}` }, ...HERE]), [403])).checkedVia).toBe("tunnel-config");
+    expect((await start(REGISTERED + configLine([{ hostname: "*", service: `http://127.0.0.1:${PORT}` }]), ["reset"])).kind).toBe("named-self-unreachable");
+  });
+  it("a failure's message says why the configuration didn't prove it and what this machine's requests got (closed words, no token)", async () => {
+    const none = await start(REGISTERED, ["reset"]);
+    expect(none.message).toMatch(/ \[route proof: no-config; this machine's own request: no answer ×\d+\]$/);
+    expect((await start(REGISTERED + configLine([{ hostname: HOST, service: "http://127.0.0.1:19283" }]), [403])).message)
+      .toMatch(/\[route proof: service; this machine's own request: HTTP 403 \(\d+ answered\)\]$/);
+    expect((await start(REGISTERED + configLine([{ hostname: HOST, service: "http://127.0.0.1:19283" }]), [403, "reset"])).message)
+      .toMatch(/\[route proof: service; this machine's own request: HTTP 403 \(1 answered\), no answer ×\d+\]$/);
+    expect((await start(configLine(HERE), ["reset"])).message).toContain("[route proof: not-registered;");
+    for (const r of [none]) expect(r.message).not.toContain(TOKEN);
+    // Without the fallback, the message is the fixed one as before.
+    expect((await start(REGISTERED, ["reset"], { fallback: false })).message).not.toContain("route proof");
+  });
+  it("opened through the configuration: the handle says what this machine's requests got", async () => {
+    const r = await start(REGISTERED + configLine(HERE), [403, "reset"]);
+    expect(r.handle!.selfProbe).toMatch(/^HTTP 403 \(1 answered\), no answer ×\d+$/);
+    expect((await start(REGISTERED + configLine(HERE), ["page"])).handle!.selfProbe).toBeUndefined();
+  });
+});
+
 describe("the public link: the fixed link asks for it, and the message says how it was checked (M-4214)", () => {
   function rig(checkedVia?: "page" | "tunnel-config") {
     process.env[ENV] = TOKEN;
     const dir = mkdtempSync(join(tmpdir(), "agend-4214-link-")); roots.push(dir);
     const web: any = { public_link: { hostname: HOST, tunnel_token_env: ENV, origin_port: PORT } };
     const gateway = { listen: vi.fn(async () => new URL(`http://127.0.0.1:${PORT}`)), setHost: vi.fn(), close: vi.fn(), readinessMarker: "marker", server: {} };
-    const handle = { pageUrl: `https://${HOST}/signin`, onUnexpectedExit: () => () => {}, ...(checkedVia ? { checkedVia } : {}) };
+    const handle = { pageUrl: `https://${HOST}/signin`, onUnexpectedExit: () => () => {}, ...(checkedVia ? { checkedVia } : {}),
+      ...(checkedVia === "tunnel-config" ? { selfProbe: "HTTP 403 (4 answered)" } : {}) };
     const reservation = { start: vi.fn(async (_p: unknown, ctx: any) => { ctx.onCandidateHost(HOST); return { ok: true, handle }; }), stop: vi.fn(async () => ({ confirmed: true })) };
     const log = vi.fn();
     const link = new PublicWebLink({ dataDir: dir, web: () => web, permitted: () => true, reserve: () => reservation as any,
@@ -189,11 +243,25 @@ describe("the public link: the fixed link asks for it, and the message says how 
     const t = rig("tunnel-config");
     expect(await t.link.deliver(owner, async () => true, p => { last = p; })).toBe(true);
     expect(last.checkedVia).toBe("tunnel-config");
-    expect(t.log.mock.calls.map(c => c[0])).toContain("address checked through the tunnel's configuration (this machine's network did not answer)");
+    expect(t.log.mock.calls.find(c => c[0] === "address checked through the tunnel's configuration (this machine couldn't open the page)")?.[2])
+      .toBe("this machine's own request: HTTP 403 (4 answered)");
     const pg = rig("page");
     expect(await pg.link.deliver(owner, async () => true, p => { last = p; })).toBe(true);
     expect(last.checkedVia).toBeUndefined();
     expect(pg.log.mock.calls.map(c => c[0]).join("\n")).not.toContain("tunnel's configuration");
+  });
+  it("M-4278: a failed fixed link logs why the configuration didn't prove it (the provider's closed words)", async () => {
+    const f = rig();
+    const said = "The named tunnel is connected to Cloudflare, but this machine could not open its own address; this machine's network may block the hostname or its DNS.";
+    f.reservation.start.mockImplementationOnce(async (_p: unknown, ctx: any) => { ctx.onCandidateHost(HOST);
+      return { ok: false, errorKind: "named-self-unreachable", message: `${said} [route proof: no-config; this machine's own request: no answer ×9]`, leaseHeld: false } as any; });
+    await f.link.deliver(owner, async () => true).catch(() => false);
+    expect(f.log.mock.calls.find(c => c[0] === "startup failed: named-self-unreachable")?.[2]).toBe(`${said} [route proof: no-config; this machine's own request: no answer ×9]`);
+    // Anything else in that message (not the fixed sentence first) is not logged: the fixed sentence is.
+    const g = rig();
+    g.reservation.start.mockImplementationOnce(async () => ({ ok: false, errorKind: "named-self-unreachable", message: "raw vendor text", leaseHeld: false }) as any);
+    await g.link.deliver(owner, async () => true).catch(() => false);
+    expect(g.log.mock.calls.find(c => c[0] === "startup failed: named-self-unreachable")?.[2]).toBe(said);
   });
   it("the message: a plain note under the steps, in both languages; none once a step failed", () => {
     const before = getLocale();
@@ -205,11 +273,11 @@ describe("the public link: the fixed link asks for it, and the message says how 
       setLocale("en");
       const en = renderPublicLinkProgress(tracker.snapshot, now, "Sent.");
       expect(en.split("\n").slice(-3)).toEqual([
-        "Opened. This computer's network couldn't reach the address, so it was checked through Cloudflare's tunnel settings instead. If the link doesn't open, try another network, such as a phone on mobile data.",
+        "Opened. This computer's network can't open the address, so it was checked through Cloudflare's tunnel settings instead. Other networks, such as a phone on mobile data, should open it.",
         "", "Sent."]);
       expect(en).toContain("✅ ⑤ Wait for the public address to answer · 12 s");
       setLocale("zh-TW");
-      expect(renderPublicLinkProgress(tracker.snapshot, now)).toContain("已開啟。這台電腦的網路連不到這個網址，所以改用 Cloudflare 的通道設定確認。如果連結打不開，請換個網路試試，例如手機行動網路。");
+      expect(renderPublicLinkProgress(tracker.snapshot, now)).toContain("已開啟。這台電腦的網路打不開這個網址，所以改用 Cloudflare 的通道設定確認。其他網路（例如手機行動網路）應該可以開啟。");
       const failed = new PublicLinkProgressTracker(() => now, () => {}, true);
       failed.begin("address"); failed.fail("named-route-missing"); failed.checkedThroughTunnel();
       expect(failed.snapshot.checkedVia).toBeUndefined();

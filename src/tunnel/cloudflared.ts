@@ -20,7 +20,7 @@ import { access } from "node:fs/promises";
 import { delimiter, isAbsolute, join } from "node:path";
 import { probeProcess } from "../web-terminal.js";
 import { fetchViaPublicResolver, fetchViaSystemResolver, type ProbeResponse } from "./public-fetch.js";
-import { classifyNamedTunnelOutput, classifyNamedTunnelProbeError, ingressRoutesTo, latestNamedIngress, namedTunnelFailureMessage, type NamedIngressRule, type NamedTunnelFailureKind } from "./named-diagnostics.js";
+import { classifyNamedTunnelOutput, classifyNamedTunnelProbeError, ingressRouteProof, latestNamedIngress, namedTunnelFailureMessage, type IngressRouteProof, type NamedIngressRule, type NamedTunnelFailureKind } from "./named-diagnostics.js";
 import {
   TunnelStartError,
   TUNNEL_STARTUP_DEADLINE_MS,
@@ -165,9 +165,18 @@ function jsonLineUrl(line: string): string | null {
 
 /** Bounded: a child that never prints a URL must not grow our memory. */
 const MAX_BUFFERED_OUTPUT = 64 * 1024;
-/** M-4214: the tunnel-config fallback waits this long after the first attempt, and for this many answerless attempts. */
+/** M-4214: the tunnel-config fallback waits this long after the first attempt, and for this many attempts that were not the page. */
 const TUNNEL_CONFIG_GRACE_MS = 10_000;
-const TUNNEL_CONFIG_MIN_SILENT = 3;
+const TUNNEL_CONFIG_MIN_ATTEMPTS = 3;
+
+/** M-4278: what this machine's own readiness requests got, for daemon.log only (counts and a status code, nothing else). */
+interface SelfProbe { answers: number; lastStatus: number | null; silent: number }
+function selfProbeSummary(p: SelfProbe): string {
+  const parts = [...(p.answers ? [`HTTP ${p.lastStatus} (${p.answers} answered)`] : []), ...(p.silent ? [`no answer ×${p.silent}`] : [])];
+  return parts.length ? parts.join(", ") : "no attempt";
+}
+/** M-4278: why the tunnel's configuration does or doesn't prove the route, as a closed word (daemon.log only). */
+export type TunnelRouteProof = IngressRouteProof | "not-registered" | "no-config" | "unreadable-config" | "output-failure";
 
 /**
  * #3009: asynchronous, never on the fleet's main thread. A PATH entry on a stalled network or automount filesystem
@@ -211,10 +220,12 @@ export interface CloudflaredOptions {
    */
   registeredOnly?: boolean;
   /**
-   * M-4214 (the fixed public link): when this machine's own readiness probe never gets an HTTP answer at all (a firewall
-   * or DNS filter on this network), the tunnel may be proven another way: the connector registered, its output names no
-   * failure, and the configuration Cloudflare gave it routes exactly this hostname to this origin (ingressRoutesTo).
-   * Any HTTP answer still decides as before. The handle then says `checkedVia: "tunnel-config"`.
+   * M-4214 (the fixed public link): when this machine's own readiness probe can't open the page (a firewall or DNS
+   * filter on this network), the tunnel may be proven another way: the connector registered, its output names no
+   * failure, and the configuration Cloudflare gave it routes this hostname to this origin (ingressRouteProof).
+   * M-4278 (the user, 12/9): whatever the probe got instead (no answer, a block page, any answer that is not this page),
+   * after the grace. The handle then says `checkedVia: "tunnel-config"`. With `registeredOnly` (Test connection), the
+   * handle keeps reading the configuration after registration, for `routeProof`.
    */
   tunnelConfigFallback?: boolean;
   protocol?: CloudflaredProtocol;
@@ -322,6 +333,8 @@ export class CloudflaredProvider implements TunnelProvider {
 
     const state = new CloudflaredHandle(child, this.opts);
     let namedReadinessFailure: NamedTunnelFailureKind | undefined;
+    const selfProbe: SelfProbe = { answers: 0, lastStatus: null, silent: 0 };
+    let probed = false;
     try {
       const base = namedBase ?? await state.awaitUrl(deadline, ctx.signal, now);
       const pageUrl = `${base}${ctx.pagePath}`;
@@ -334,15 +347,16 @@ export class CloudflaredProvider implements TunnelProvider {
       // Host through to the origin, so the origin has to be expecting it or it
       // will refuse our own readiness check.
       ctx.onCandidateHost?.(new URL(base).host);
+      probed = true;
       const tunnelProof = named && this.opts.tunnelConfigFallback ? () => state.routesHere(named.hostname, ctx.origin.port || "80") : undefined;
       const checkedVia = await this.probeReady(pageUrl, ctx, deadline, now, () => state.hasExited, () => state.checkOutput(),
-        kind => { namedReadinessFailure = kind; }, tunnelProof);
+        kind => { namedReadinessFailure = kind; }, tunnelProof, selfProbe);
       // A probe can succeed against a tunnel that has already died (the edge answers for a while) or been
       // cancelled. Publishing that would hand back a handle whose exit nobody will ever be told about.
       if (ctx.signal.aborted) throw new TunnelStartError("cancelled", "cancelled before the tunnel was published");
       state.checkOutput();
       if (state.hasExited) throw new TunnelStartError("no-url", "cloudflared exited before the tunnel became ready");
-      state.publish(base, pageUrl, checkedVia);
+      state.publish(base, pageUrl, checkedVia, checkedVia === "tunnel-config" ? selfProbeSummary(selfProbe) : undefined);
       return state;
     } catch (err) {
       // A child exists. Its death has to be proven before this failure can be
@@ -358,8 +372,11 @@ export class CloudflaredProvider implements TunnelProvider {
         // #2906: once the connector registered, a connection failure is not the tunnel's (its output's transient dial
         // errors included): a self-probe that could not connect is this machine's network, not Cloudflare's.
         if (state.registered && kind === "named-connection-failed") kind = "named-self-unreachable";
-        throw new TunnelStartError(kind, namedTunnelFailureMessage(kind) ?? "named tunnel failed; check the connector token, hostname and published application route",
-          stopped.confirmed ? undefined : { pid: stopped.pid, identity: stopped.identity });
+        const message = namedTunnelFailureMessage(kind) ?? "named tunnel failed; check the connector token, hostname and published application route";
+        // M-4278: why the fallback didn't open it, in closed words, so the next report is diagnosable from daemon.log.
+        const why = probed && this.opts.tunnelConfigFallback
+          ? ` [route proof: ${state.routeProof(named.hostname, ctx.origin.port || "80")}; this machine's own request: ${selfProbeSummary(selfProbe)}]` : "";
+        throw new TunnelStartError(kind, message + why, stopped.confirmed ? undefined : { pid: stopped.pid, identity: stopped.identity });
       }
       if (!stopped.confirmed) {
         throw new TunnelStartError(
@@ -373,7 +390,8 @@ export class CloudflaredProvider implements TunnelProvider {
   }
 
   private async probeReady(pageUrl: string, ctx: TunnelStartContext, deadline: number, now: () => number, isDead: () => boolean, checkOutput: () => void,
-    namedFailure: (kind: NamedTunnelFailureKind) => void, tunnelProof?: () => boolean): Promise<"page" | "tunnel-config"> {
+    namedFailure: (kind: NamedTunnelFailureKind) => void, tunnelProof?: () => boolean,
+    selfProbe: SelfProbe = { answers: 0, lastStatus: null, silent: 0 }): Promise<"page" | "tunnel-config"> {
     const fetchPage = this.opts.fetchPage ?? ((url: string, signal: AbortSignal) => fetchViaPublicResolver(url, signal, {
       resolvers: this.opts.publicResolvers,
       resolve4: this.opts.resolve4,
@@ -381,12 +399,12 @@ export class CloudflaredProvider implements TunnelProvider {
       fallback: (u, sig) => fetchViaSystemResolver(u, sig, this.opts.fetchImpl),
     }));
     let lastDetail = "no attempt completed";
-    // M-4214: whether any attempt got an HTTP answer, and how many got none (DNS, connection, TLS, or our own attempt
-    // timeout: whatever made the fetch throw). Only a probe that never got one may fall back to the tunnel's own
-    // configuration, and only after a grace that lets a slow first answer arrive.
+    // M-4214, M-4278 (the user, 12/9): an attempt that didn't get the page (no answer, a block page, any other answer)
+    // counts toward the fallback to the tunnel's own configuration, which may decide only after a grace that lets a
+    // slow first page arrive. `selfProbe` only counts them, for the log.
     const startedAt = now();
-    let answered = false, silent = 0;
-    const fallBack = () => !!tunnelProof && !answered && silent >= TUNNEL_CONFIG_MIN_SILENT && tunnelProof();
+    let attempts = 0;
+    const fallBack = () => !!tunnelProof && attempts >= TUNNEL_CONFIG_MIN_ATTEMPTS && tunnelProof();
     while (now() < deadline) {
       checkOutput();
       if (ctx.signal.aborted) throw new TunnelStartError("cancelled", "cancelled during readiness probe");
@@ -396,7 +414,7 @@ export class CloudflaredProvider implements TunnelProvider {
       const timer = setTimeout(() => attempt.abort(), Math.max(1, Math.min(5_000, deadline - now())));
       try {
         const res = await fetchPage(pageUrl, attempt.signal);
-        answered = true;
+        selfProbe.answers++; selfProbe.lastStatus = res.status;
         if (res.status === 200 && res.contentType.startsWith("text/html") && res.body.includes(ctx.readinessMarker)) {
           return "page";
         }
@@ -407,7 +425,7 @@ export class CloudflaredProvider implements TunnelProvider {
         }
         lastDetail = `status ${res.status}, content-type ${res.contentType || "(none)"}`;
       } catch (err) {
-        silent++;
+        selfProbe.silent++;
         lastDetail = err instanceof Error ? err.message : "request failed";
         if (this.opts.named) {
           const kind = classifyNamedTunnelProbeError(err, this.opts.named.token);
@@ -416,6 +434,7 @@ export class CloudflaredProvider implements TunnelProvider {
       } finally {
         clearTimeout(timer);
       }
+      attempts++;
       if (now() - startedAt >= TUNNEL_CONFIG_GRACE_MS && fallBack()) return "tunnel-config";
       // The edge takes a moment to learn the hostname; a failure here is
       // expected early and only fatal at the deadline.
@@ -469,7 +488,8 @@ class CloudflaredHandle implements TunnelHandle {
     this.identity = probe.kind === "identified" ? probe.identity : null;
 
     const absorb = (chunk: Buffer | string) => {
-      if (this.foundBase || this.published) return;
+      // M-4278: Test connection's connector is published at registration; its configuration may come after.
+      if (this.foundBase || (this.published && !this.watchesConfig)) return;
       this.buffered = (this.buffered + String(chunk)).slice(-MAX_BUFFERED_OUTPUT);
       // #2906: a named connector that registered is up — a failed self-probe after it is this machine's network.
       if (this.opts.named && !this.registered && /\bRegistered tunnel connection\b/i.test(this.buffered)) this.registered = true;
@@ -512,18 +532,27 @@ class CloudflaredHandle implements TunnelHandle {
 
   /** #2906: the named connector printed "Registered tunnel connection" (it is connected to Cloudflare). */
   registered = false;
-  /** M-4214: the ingress rules of the newest configuration the connector logged, or null before one was read. */
-  private ingress: readonly NamedIngressRule[] | null = null;
+  /**
+   * M-4214: the ingress rules of the newest configuration the connector logged: undefined before one was read, null when
+   * the newest one couldn't be read.
+   */
+  private ingress: readonly NamedIngressRule[] | null | undefined = undefined;
+  /** M-4278: a registered-only (Test connection) named connector keeps reading its configuration after it is published. */
+  private get watchesConfig(): boolean { return !!this.opts.named && !!this.opts.registeredOnly && !!this.opts.tunnelConfigFallback; }
   /**
    * M-4214: the tunnel itself proves this hostname reaches `port` here: registered, its own output names no failure
-   * (a refused token, a missing route, an unreachable origin), and its configuration routes exactly the hostname here.
+   * (a refused token, a missing route, an unreachable origin), and its configuration routes the hostname here.
+   * M-4278: otherwise, why not (a closed word).
    */
-  routesHere(hostname: string, port: string): boolean {
-    if (!this.opts.named || !this.registered || !this.ingress) return false;
+  routeProof(hostname: string, port: string): TunnelRouteProof {
+    if (!this.opts.named || !this.registered) return "not-registered";
+    if (this.ingress === undefined) return "no-config";
+    if (this.ingress === null) return "unreadable-config";
     const failure = this.namedFailureKind();
-    if (failure && failure !== "named-connection-failed") return false;
-    return ingressRoutesTo(this.ingress, hostname, port);
+    if (failure && failure !== "named-connection-failed") return "output-failure";
+    return ingressRouteProof(this.ingress, hostname, port);
   }
+  routesHere(hostname: string, port: string): boolean { return this.routeProof(hostname, port) === "ok"; }
   namedFailureKind(): NamedTunnelFailureKind | undefined {
     return this.opts.named ? classifyNamedTunnelOutput(this.buffered, this.opts.named.token) : undefined;
   }
@@ -548,13 +577,17 @@ class CloudflaredHandle implements TunnelHandle {
   get hasExited(): boolean { return this.exit !== null; }
 
   checkedVia: "page" | "tunnel-config" = "page";
-  publish(base: string, pageUrl: string, checkedVia: "page" | "tunnel-config" = "page"): void {
+  /** M-4278: with `tunnel-config`, what this machine's own requests got instead (counts and a status, for the log). */
+  selfProbe?: string;
+  publish(base: string, pageUrl: string, checkedVia: "page" | "tunnel-config" = "page", selfProbe?: string): void {
     this.baseUrl = base;
     this.pageUrl = pageUrl;
     this.checkedVia = checkedVia;
-    this.ingress = null;
+    if (selfProbe) this.selfProbe = selfProbe;
+    if (!this.watchesConfig) this.ingress = undefined;
     this.published = true;
-    if (this.opts.named) this.buffered = ""; // No startup evidence is needed once readiness has been proven.
+    // No startup evidence is needed once readiness has been proven; a config watcher keeps only what it reads from now on.
+    if (this.opts.named) this.buffered = "";
   }
 
   async awaitUrl(deadline: number, signal: AbortSignal, now: () => number): Promise<string> {
