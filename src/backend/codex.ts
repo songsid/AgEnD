@@ -856,8 +856,7 @@ function codexUpdatePromptScreenVisible(rows: string[], last: number): boolean {
   const third = blanksAbove(last - 1);
   if (third < 2 || option(rows[third], 3) !== "Skip until next version" || option(rows[third - 1], 2) !== "Skip") return false;
   // Option 1 names the installer command and may wrap at a narrow width: its row plus at most four indented
-  // continuation rows with no option number, read together as exactly that one option (a cursor there is the block's
-  // second cursor, refused below).
+  // continuation rows with no option number, read together as exactly that one option (a cursor on one is refused below).
   let first = third - 2;
   const continuation: string[] = [];
   while (first >= 0 && option(rows[first], 1) === undefined) {
@@ -866,8 +865,9 @@ function codexUpdatePromptScreenVisible(rows: string[], last: number): boolean {
     first--;
   }
   if (first < 0 || ![option(rows[first], 1), ...continuation].join(" ").match(/^Update now \(runs `[^`]+`\)$/)) return false;
-  // Exactly one cursor in the whole block; only an option row can carry it (the other rows' patterns exclude one).
-  if (rows.slice(first, last + 1).filter(row => cursor.test(row)).length !== 1) return false;
+  // Exactly one cursor in the whole block, and it is on one of the three options (never a wrapped continuation).
+  if (rows.slice(first, last + 1).filter(row => cursor.test(row)).length !== 1
+    || ![rows[first], rows[third - 1], rows[third]].some(row => cursor.test(row))) return false;
   // Directly above option 1 (blank rows only): the release-notes row, and directly above that the header.
   const notes = blanksAbove(first - 1);
   return notes >= 1 && /^\s*Release notes: https:\/\/github\.com\/openai\/codex\/releases\/latest\s*$/.test(rows[notes])

@@ -162,6 +162,7 @@ describe("Codex installer picker (M-4286)", () => {
     ["arbitrary text after Update now", (p: string) => p.replace("1. Update now (runs `npm install -g @openai/codex`)", "1. Update now and also delete the repo")],
     ["a second backticked command in option 1", (p: string) => p.replace("(runs `npm install -g @openai/codex`)", "(runs `npm install -g @openai/codex`) then `rm x`")],
     ["a wrapped continuation carrying a second cursor", (p: string) => p.replace("› 1. Update now (runs `npm install -g @openai/codex`)", "› 1. Update now (runs `npm install -g\n  › @openai/codex`)")],
+    ["the sole cursor on a wrapped continuation (Prism, 7512e970)", (p: string) => p.replace("› 1. Update now (runs `npm install -g @openai/codex`)", "  1. Update now (runs `npm install -g\n  › @openai/codex`)")],
     ["a wrapped continuation that is a numbered row", (p: string) => p.replace("› 1. Update now (runs `npm install -g @openai/codex`)", "› 1. Update now (runs `npm install -g\n  4. @openai/codex`)")],
     ["two commands inside one (runs …)", (p: string) => p.replace("(runs `npm install -g @openai/codex`)", "(runs `npm install -g @openai/codex` and `rm -rf x`)")],
     ["option 2 not directly above option 3", (p: string) => p.replace("  2. Skip\n", "  2. Skip\n\n")],
