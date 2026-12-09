@@ -11,6 +11,7 @@ import { loadFleetConfig } from "./config.js";
 import { validateFleetConfig } from "./config-validator.js";
 import type { RawConfigPatch } from "./settings-api.js";
 import { changedOutside, detachForWrite } from "./yaml-shared-nodes.js";
+import { keepUnsafeIntegers } from "./fleet-yaml-stringify.js";
 
 function sameLeaf(before: unknown, after: unknown): boolean {
   if (Object.is(before, after)) return true;
@@ -81,7 +82,9 @@ export function applyFleetYamlPatches(configPath: string, patches: RawConfigPatc
     throw new Error(`Refusing to save fleet.yaml: this change would also change ${stray}, which shares a value with what it edits. Give each its own value in fleet.yaml.`);
   }
 
-  atomicWriteFileSync(configPath, String(document), {
+  // S-369: the whole file is rendered; unquoted snowflake ids are written as they were, not rounded (on a copy, so
+  // nothing above sees a bigint).
+  atomicWriteFileSync(configPath, String(keepUnsafeIntegers(document.clone())), {
     mode: statSync(configPath).mode,
     beforeRename: (tempPath) => {
       const refusal = savedFleetYamlProblem(configPath, tempPath);

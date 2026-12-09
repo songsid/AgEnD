@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { Document, isAlias, isMap, isScalar, isSeq, parseDocument } from "yaml";
+import { Document, isAlias, isMap, isScalar, isSeq, parseDocument, visit } from "yaml";
 
 type RecordValue = Record<string, unknown>;
 const record = (v: unknown): v is RecordValue => v !== null && typeof v === "object" && !Array.isArray(v)
@@ -12,9 +12,28 @@ function canSplice(before: unknown, after: unknown): boolean {
   return record(before) && record(after) && Object.keys(before).every(key => Object.hasOwn(after, key) && canSplice(before[key], after[key]));
 }
 
+/**
+ * S-369 (Fable #5002): an unquoted decimal integer past 2^53 (an 18–19-digit Discord snowflake) parses as a rounded
+ * double, and rendering the document writes the rounded digits back, so every whole-document write changed the id
+ * the person wrote. Each such scalar whose value is still what its source text parsed to becomes the exact bigint of
+ * that text; a value set since (its source is stale) and hex, octal or exponent spellings are left alone. Returns `doc`.
+ * Only for rendering: give it a clone, never a document whose values are read or compared (toJS would hold bigints).
+ */
+export function keepUnsafeIntegers<T extends Document.Parsed | Document>(doc: T): T {
+  visit(doc, {
+    Scalar(_key, node) {
+      const source = (node as { source?: unknown }).source;
+      if (typeof node.value !== "number" || Number.isSafeInteger(node.value) || typeof source !== "string") return;
+      if (!/^[-+]?[0-9]+$/.test(source) || Number(source) !== node.value) return;
+      node.value = BigInt(source);
+    },
+  });
+  return doc;
+}
+
 /** Add keys and edit scalar ranges in place. Structural replacements/removals retain the guarded no-wrap AST writer. */
 export function stringifyFleetYaml(document: ReturnType<typeof parseDocument>, source: string): string {
-  const fallback = () => document.toString({ lineWidth: 0 });
+  const fallback = () => keepUnsafeIntegers(document.clone()).toString({ lineWidth: 0 });
   try {
     const original = parseDocument(source, { keepSourceTokens: true });
     if (original.errors.length) return fallback();
