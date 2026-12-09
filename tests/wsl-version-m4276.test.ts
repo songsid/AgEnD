@@ -54,6 +54,13 @@ it("reads once at start and once a day; reading the notice never runs wsl.exe", 
   expect(run).toHaveBeenCalledTimes(2); expect(watch.update()).toBeNull();
 });
 
+it("a daily read that fails keeps the last answer", async () => {
+  let fail = false; let tick!: () => void;
+  const watch = new WslVersionWatch({ run: async () => { if (fail) throw new Error("interop off"); return utf16("WSL version: 2.6.1.0\r\n"); }, setTimer: fn => { tick = fn; return {}; } });
+  watch.start(); await flush(); expect(watch.update()).toEqual({ version: "2.6.1.0" });
+  fail = true; tick(); await flush(); expect(watch.update()).toEqual({ version: "2.6.1.0" });
+});
+
 it("a read that fails, or a WSL on 3.0.1 or later, shows no notice", async () => {
   const failing = new WslVersionWatch({ run: async () => { throw new Error("interop off"); }, setTimer: () => ({}) });
   failing.start(); await flush(); expect(failing.update()).toBeNull();
