@@ -132,3 +132,12 @@ it("M-4274: add puts CLIs on top of what is selected now; an empty or unknown li
   expect(added.status).toBe(200); expect(added.body.selected).toEqual(["codex", "kiro-cli"]);
   expect(readPendingBackendSignIns(h.dir).selected).toEqual(["codex", "kiro-cli"]); expect(h.transport.start).not.toHaveBeenCalled();
 });
+it("M-4274: an old page's select adds (it never drops a CLI), and leaves out one dismissed here", async () => {
+  const h = await rig();
+  expect((await h.call(h.admin.headers, { operation: "dismiss", backend: "antigravity" })).status).toBe(200);
+  const stale = await h.call(h.admin.headers, { operation: "select", backends: ["codex", "antigravity", "kiro-cli"] });
+  expect(stale.status).toBe(200); expect(stale.body.selected).toEqual(["codex", "kiro-cli"]);
+  const shrink = await h.call(h.admin.headers, { operation: "select", backends: [] });
+  expect(shrink.status).toBe(200); expect(shrink.body.selected).toEqual(["codex", "kiro-cli"]);
+  expect(readPendingBackendSignIns(h.dir).selected).toEqual(["codex", "kiro-cli"]);
+});

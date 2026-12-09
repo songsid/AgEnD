@@ -346,6 +346,20 @@ describe("#2599 shared browser controls", () => {
     expect(reqs.some(r => r.url === "/ui/browser-backend-signins" && r.body?.operation === "cancel")).toBe(true);
     expect(shell.shellStore.get().dialog.Component).toBe(S.SignInDialog);
   });
+  it("M-4274: an open dialog selects its CLI once; a later poll without it (dismissed in Needs you) does not add it back", async () => {
+    let snapshot: any = { selected: ["codex"], pending: ["codex"], skipped: [], states: { codex: "invalid" }, login: null, ready: false };
+    answer = r => {
+      if (r.url !== "/ui/browser-backend-signins") return {};
+      if (r.body?.operation === "add") snapshot = { ...snapshot, selected: [...snapshot.selected, ...r.body.backends], pending: [...snapshot.pending, ...r.body.backends] };
+      return snapshot;
+    };
+    await p.mount(h(S.BrowserSignInDialog, { backend: "kiro-cli" })); await settle(8);
+    expect(reqs.filter(r => r.body?.operation === "add").map(r => r.body.backends)).toEqual([["kiro-cli"]]);
+    snapshot = { ...snapshot, selected: ["codex"], pending: ["codex"] };   // dismissed in another tab
+    await new Promise(r => setTimeout(r, 2300)); await settle(4);
+    expect(reqs.filter(r => r.method === "GET" && r.url === "/ui/browser-backend-signins").length).toBeGreaterThan(1);
+    expect(reqs.filter(r => r.body?.operation === "add" || r.body?.operation === "select")).toHaveLength(1);
+  });
   it("a backend-only Needs you item opens sign-in without inventing an agent/chat link", async () => {
     app.appStore.set({ instances: [], needs: [{ id: "backend:codex", type: "backend", instance: "", reason: "backend_signin", detail: "codex", since: Date.now(), signIn: { backend: "codex" } }] });
     await p.mount(h(N.NeedsPanel, { route: { panel: "needs" }, navKey: "needs:|1|en" })); await settle(6);

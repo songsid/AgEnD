@@ -149,3 +149,38 @@ it("review: before the first scan, a CLI selected here but not yet in the file s
   await c.dismiss(owner, "kiro-cli");
   expect(readPendingBackendSignIns(dir)).toEqual({ version: 1, selected: ["codex", "claude-code"], pending: ["claude-code"] });
 });
+
+it("review 2: a cold dismiss then an add, with the next scan held, never writes the provisional pending list", async () => {
+  const dir = temp(); writePendingBackendSignIns(dir, { version: 1, selected: ["codex", "kiro-cli", "claude-code"], pending: ["kiro-cli"] });
+  const h = rig(dir), gate = deferred<"invalid">();
+  await h.c.dismiss(h.owner, "kiro-cli");
+  expect(h.c.snapshot(h.owner).pending).toEqual([]);
+  h.checkAuth.mockImplementation(() => gate.promise);
+  const adding = h.c.add(h.owner, ["claude-code"]); await vi.waitFor(() => expect(h.checkAuth).toHaveBeenCalled());
+  expect(readPendingBackendSignIns(dir)).toEqual({ version: 1, selected: ["codex", "claude-code"], pending: [] });
+  gate.resolve("invalid"); await adding;
+});
+
+it("review 2: a sign-in of the CLI that starts again while the last one ends stops the dismiss", async () => {
+  const dir = temp(); writePendingBackendSignIns(dir, { version: 1, selected: ["codex", "kiro-cli"], pending: ["codex", "kiro-cli"] });
+  const h = rig(dir); await h.c.begin(h.owner, "codex");
+  const cancel = h.c.cancel.bind(h.c);
+  vi.spyOn(h.c, "cancel").mockImplementation(async (...args: Parameters<typeof h.c.cancel>) => {
+    await cancel(...args);
+    return h.c.begin(h.owner, "codex");   // another tab starts it again before dismiss resumes
+  });
+  await expect(h.c.dismiss(h.owner, "codex")).rejects.toThrow("signin_busy");
+  expect(h.transport.start).toHaveBeenCalledTimes(2); expect(h.c.activeBackend).toBe("codex");
+  expect(readPendingBackendSignIns(dir).selected).toEqual(["codex", "kiro-cli"]); expect(h.changed).not.toHaveBeenCalled();
+});
+
+it("review 2: an old page's whole-list select adds what it names but never a CLI dismissed here; opening Sign in (add) does bring it back", async () => {
+  const dir = temp(); writePendingBackendSignIns(dir, { version: 1, selected: ["codex", "kiro-cli"], pending: ["codex", "kiro-cli"] });
+  const h = rig(dir); await h.c.refresh(h.owner);
+  await h.c.dismiss(h.owner, "kiro-cli");
+  expect((await h.c.add(h.owner, ["codex", "kiro-cli"], true)).selected).toEqual(["codex"]);   // its poll, dialog open on kiro-cli
+  expect((await h.c.add(h.owner, ["codex", "kiro-cli", "claude-code"], true)).selected).toEqual(["codex", "claude-code"]);
+  expect(readPendingBackendSignIns(dir).selected).toEqual(["codex", "claude-code"]);
+  expect((await h.c.add(h.owner, ["kiro-cli"])).selected).toEqual(["codex", "claude-code", "kiro-cli"]);
+  expect((await h.c.add(h.owner, ["kiro-cli"], true)).selected).toContain("kiro-cli");
+});
