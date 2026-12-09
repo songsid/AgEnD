@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import WebSocket, { WebSocketServer } from "ws";
+import { spawnNativePane } from "./runtime-pane-process.js";
 import { RuntimePaneHost, type RuntimePaneHostOptions } from "./runtime-pane-host.js";
 import { readPaneSystemBootId } from "./runtime-pane-boot.js";
 import { PANE_HOST_DIRECTORY, PANE_HOST_STATE_DIRECTORY, RuntimePaneStore } from "./runtime-pane-store.js";
@@ -48,6 +49,12 @@ export async function startPaneService(options: PaneServiceOptions): Promise<{ d
   const hostOptions: RuntimePaneHostOptions = { store, bootId, ...(systemBootId ? { systemBootId } : {}), online: () => !!current && current.readyState === WebSocket.OPEN && performance.now() < onlineUntil,
     ...(options.requestContextProtocol === 1 ? { requestContextNegotiated: () => requestContextNegotiated,
       installRequestContext: (owner: import("./runtime-pane-mcp-protocol.js").PaneMcpOwner, stamp: import("./request-context-call-protocol.js").RequestContextCallStamp) => relay.installRequestContext(owner, stamp) } : {}),
+    ...(options.localStartup ? { spawn: (launch, owner) => {
+      // An external workspace change can invalidate the staged tree after the
+      // host mounted. Reverify before the Job loads its helper from that tree.
+      protectRuntimeProfileDirectorySync(fileURLToPath(new URL("../", import.meta.url)));
+      return spawnNativePane(launch, owner);
+    } } : {}),
     maxAgents: () => limit, mcpConnection: (owner, tools) => relay.connection(owner, tools), output: snapshot => {
       if (options.requestContextProtocol === 1 && snapshot.state === "exited") relay.retire({ hostBootId: snapshot.hostBootId, paneId: snapshot.paneId, launchId: snapshot.launchId, agentId: snapshot.agentId, instance: snapshot.instance });
       output.set(snapshot.paneId, snapshot);

@@ -1632,7 +1632,7 @@ export function handleSettingsRequest(
       json(res, 200, { ok: true, local_pane_root: result.state });
     }).catch(error => {
       const reason = error instanceof Error ? error.message : "";
-      const known = ["local_pane_workspace_overlap", "local_pane_workspace_unconfirmed", "local_pane_legacy_busy", "local_pane_legacy_exit_unconfirmed", "local_pane_layout_transition_unconfirmed"];
+      const known = ["local_pane_busy_start", "local_pane_workspace_overlap", "local_pane_workspace_unconfirmed", "local_pane_legacy_busy", "local_pane_legacy_exit_unconfirmed", "local_pane_layout_transition_unconfirmed"];
       ctx.logger.warn({ err: error }, "Local Windows pane location change held");
       json(res, 409, { error: known.includes(reason) ? reason : "local_pane_selection_unconfirmed" });
     });

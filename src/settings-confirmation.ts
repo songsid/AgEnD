@@ -344,7 +344,8 @@ export class SettingsConfirmationStore {
       }
       if (entry.view.state === "applying" && !this.closed && this.now() < entry.deadline && !receipt) {
         const reason = detail?.replace(/^apply_rejected: /, "");
-        if (reason === "local_pane_workspace_overlap" || reason === "local_pane_legacy_busy") {
+        if (reason === "local_pane_workspace_overlap" || reason === "local_pane_workspace_unconfirmed"
+            || reason === "local_pane_busy_start" || reason === "local_pane_legacy_busy") {
           this.finish(entry, "failed", reason, t(`settings_confirm.result.${reason}`), actor.label);
           return this.snapshot(entry);
         }

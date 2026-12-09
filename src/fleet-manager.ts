@@ -3303,8 +3303,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   async selectLocalPaneRoot(authorized: () => boolean, execution: SettingsExecution): Promise<{ state: "private" | "restart-required" }> {
     const fleet = this.fleetConfig;
+    if (this.openingLocalPane) throw Error("local_pane_busy_start");
     if (!fleet || this.shuttingDown || !localWindowsCliEnabled() || this.localPaneRootChanging
-        || this.openingLocalPane || this.localPaneDrain) throw Error("local_pane_layout_transition_unconfirmed");
+        || this.localPaneDrain) throw Error("local_pane_layout_transition_unconfirmed");
     const relay = this.localPaneRelay;
     const profiles = windowsAgentsFor(this, this.runtimeWindowsExecutor());
     const unconfirmed = () => profiles.requestContextPaneLaunches().some(row => row.machineId === "local");

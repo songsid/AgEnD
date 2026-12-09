@@ -9,11 +9,11 @@ it('stages only the fixed code bundle, rechecks admission and removes the transi
 it('revocation while staging launches no relay and leaves no temporary ZIP',async()=>{const t=fixture(),old=f.exec.getMockImplementation()!;f.exec.mockImplementation((...args:any[])=>{if(args[0]!=='wslpath')t.revoke();return old(...args);});await expect(launchLocalPaneRelay(t.home,t.admit)).rejects.toThrow('revoked');expect(f.spawn).not.toHaveBeenCalled();expect(readdirSync(t.home)).toEqual([]);});
 it('a malformed staging response cannot select another program',async()=>{const t=fixture(),old=f.exec.getMockImplementation()!;f.exec.mockImplementation((...args:any[])=>{if(args[0]!=='wslpath'){args[3](null,{stdout:JSON.stringify({generation:null,node:'C:\\cmd.exe',relay:'C:\\scratch\\other.js'}),stderr:''});return{};}return old(...args);});await expect(launchLocalPaneRelay(t.home,t.admit)).rejects.toThrow('verified');expect(f.spawn).not.toHaveBeenCalled();expect(readdirSync(t.home)).toEqual([]);});
 
-it("requires a verifying read of the selector once the Fleet has a layout floor", async () => {
+it("refuses to stage a legacy relay once the Fleet has a layout floor", async () => {
  const t = fixture();
  raiseLocalPaneLayoutFloor(t.home);
- await launchLocalPaneRelay(t.home, t.admit);
+ await expect(launchLocalPaneRelay(t.home, t.admit)).rejects.toThrow("staging selection changed");
  const stage = f.exec.mock.calls.find(row => row[0] !== "wslpath")!;
  expect(stage[1]).toContain("-LayoutFloor");
- expect(f.spawn.mock.calls[0][1]).toEqual(["C:\\scratch\\runtime-pane-stdio.js", "legacy-guarded"]);
+ expect(f.spawn).not.toHaveBeenCalled();
 });

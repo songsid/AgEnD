@@ -24,6 +24,7 @@ function Private-Directory([string]$Path) {
  $directory.SetAccessControl($acl)
 }
 $layout = if ($LayoutFloor) { & (Join-Path $PSScriptRoot 'local-pane-layout.ps1') -Scope $Scope -Action Read | ConvertFrom-Json } else { @{layout='legacy'} }
+if ($LayoutFloor -and $layout.layout -cne 'private') { throw 'Local pane staging layout is unconfirmed' }
 if ($layout.layout -ceq 'private') {
  $privacy = Join-Path $PSScriptRoot 'runtime-pane-private.ps1'
  $parent = Join-Path ([IO.Path]::GetDirectoryName($layout.state)) 'b'

@@ -24,7 +24,7 @@ export async function launchLocalPaneRelay(home:string,admit:()=>void=admitLocal
   const value=JSON.parse(String(staged.stdout).trim());
   if(!value||Object.keys(value).sort().join(",")!=="generation,node,relay"||value.generation!==null&&(typeof value.generation!=="string"||!/^[a-f0-9]{32}$/.test(value.generation))||!validWindowsDirectory(value.node)||!validWindowsDirectory(value.relay)||win32.basename(value.node).toLowerCase()!=="node.exe"||win32.basename(value.relay)!=="runtime-pane-stdio.js")throw Error("Staged Windows pane code could not be verified");
   const node=await convert(value.node,"-u");admit();
-  if(hasLocalPaneLayoutFloor(home)!==guarded || !guarded&&value.generation!==null)throw Error("Local pane staging selection changed");
-  return spawn(node,[value.relay,value.generation??(guarded?"legacy-guarded":"legacy")],{env:nativeCliEnvironment(),shell:false,windowsHide:true,stdio:["pipe","pipe","pipe"]});
+  if(hasLocalPaneLayoutFloor(home)!==guarded || guarded!==(value.generation!==null))throw Error("Local pane staging selection changed");
+  return spawn(node,[value.relay,value.generation??"legacy"],{env:nativeCliEnvironment(),shell:false,windowsHide:true,stdio:["pipe","pipe","pipe"]});
  }finally{await rm(temporary,{recursive:true,force:true});}
 }
