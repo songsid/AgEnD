@@ -53,7 +53,7 @@ describe('shared Settings monitoring card',()=>{
  });
 });
 describe('M-4276 WSL update notice',()=>{
- it.each([['en','This computer runs WSL 2.6.1.0.','Updating stops WSL, so AgEnD stops until WSL and AgEnD start again.'],['zh-TW','這台電腦的 WSL 是 2.6.1.0 版。','更新會停止 WSL，AgEnD 也會停止，直到 WSL 和 AgEnD 再次啟動。']])('shows the version and wsl --update as code (%s), never wsl --shutdown',async(locale,first,last)=>{
+ it.each([['en','This computer runs WSL 2.6.1.0.','Updating stops WSL, and AgEnD with it, until they start again.'],['zh-TW','這台電腦的 WSL 是 2.6.1.0 版。','更新會停止 WSL，AgEnD 也會一起停止，直到它們再次啟動。']])('shows the version and wsl --update as code (%s), never wsl --shutdown',async(locale,first,last)=>{
   i18n.setLang(locale,{store:false});
   globalThis.fetch=vi.fn(async()=>({ok:true,json:async()=>({platform:'wsl',wslUpdate:{version:'2.6.1.0'}})}))as any;
   await p.mount(h(Component,{ctx}));await settle(12);
@@ -68,7 +68,7 @@ describe('M-4276 WSL update notice',()=>{
   globalThis.fetch=vi.fn(async()=>({ok:true,json:async()=>({platform:null})}))as any;
   await p.mount(h(Component,{ctx}));await settle(12);
   const note=p.root.querySelector('[data-wsl-check]');
-  if(shown){expect(note.textContent).toBe('On WSL, AgEnD also reads the WSL version when it starts and once a day, for the update notice, even while monitoring is off.');}else expect(note).toBeNull();
+  if(shown){expect(note.textContent).toBe('On WSL, AgEnD also checks the WSL version at startup and once a day for the update notice, even while monitoring is off.');}else expect(note).toBeNull();
  });
  it('no notice without the field (3.0.1 or later, not WSL, or not read)',async()=>{
   globalThis.fetch=vi.fn(async()=>({ok:true,json:async()=>({platform:'wsl'})}))as any;
