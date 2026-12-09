@@ -50,7 +50,7 @@ register("settings", {
     "nt_reach_route-missing": "{0} is not routed to this tunnel. In Cloudflare, add a Published application route for {0}.",
     "nt_reach_self-unreachable": "The tunnel is connected, but this machine's network can't open {0} (some networks filter new domains). From another network, such as a phone on mobile data, it may still work. Ask the network administrator to allow {0}.",
     "nt_reach_reach-failed": "{0} did not answer as expected. Test again in a minute; if it repeats, check the route in Cloudflare.",
-    "nt_reach_config-proven": "This machine's network can't open {0}, but the tunnel's settings in Cloudflare send {0} to this AgEnD, so the link opens. Other networks, such as a phone on mobile data, should open it. To use it on this network too, ask the network administrator to allow {0}.",
+    "nt_reach_config-proven": "This machine's network can't open {0}, but the tunnel's settings in Cloudflare send {0} to this AgEnD, so the link opens. Other networks, such as a phone on mobile data, should open it. To use it on this network too, ask your network administrator to allow {0}.",
   },
   "zh-TW": {
     ntButton: "測試連線",

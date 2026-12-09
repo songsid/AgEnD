@@ -68,7 +68,7 @@ describe("#2906 Test connection on the page", () => {
   it("M-4278: the tunnel's configuration proves it while this network can't open it: a warning (!), not ✗, both languages", async () => {
     answer = { status: 200, body: { hostname: "agend.example.com", port: 19282, steps: [
       ...["values", "origin", "tunnel", "dns"].map(step => ({ step, ok: true, code: "ok" })), { step: "reach", ok: true, code: "config-proven", warn: true }] } };
-    expect((await run()).at(-1)).toBe("! agend.example.com reaches this AgEnD — This machine's network can't open agend.example.com, but the tunnel's settings in Cloudflare send agend.example.com to this AgEnD, so the link opens. Other networks, such as a phone on mobile data, should open it. To use it on this network too, ask the network administrator to allow agend.example.com.");
+    expect((await run()).at(-1)).toBe("! agend.example.com reaches this AgEnD — This machine's network can't open agend.example.com, but the tunnel's settings in Cloudflare send agend.example.com to this AgEnD, so the link opens. Other networks, such as a phone on mobile data, should open it. To use it on this network too, ask your network administrator to allow agend.example.com.");
     expect(p.root.querySelector('[data-step="reach"]').className).toBe("nt-warn");
     i18n.setLang("zh-TW"); await p.unmount();
     expect((await run()).at(-1)).toBe("! agend.example.com 連得到這台 AgEnD — 這台主機所在的網路打不開 agend.example.com，但 Cloudflare 的通道設定會把 agend.example.com 送到這台 AgEnD，所以連結會開啟。其他網路（例如手機行動網路）應該可以開啟。如果也要在這個網路使用，請網路管理員允許 agend.example.com。");

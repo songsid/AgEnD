@@ -70,7 +70,7 @@ describe("the connector's configuration: read and matched (M-4214)", () => {
       [{ hostname: HOST, service: `http://127.0.0.1:${PORT}/app` }],               // a path on the origin
       [{ hostname: HOST, path: "^/api", service: `http://127.0.0.1:${PORT}` }],    // a path rule
       [{ hostname: "*.example.com", service: "http://127.0.0.1:1" }, ...HERE],     // a wildcard reached first, to another origin
-      [{ hostname: "*.example.com", path: "^/x", service: `http://127.0.0.1:${PORT}` }, ...HERE], // a wildcard first, with a path
+      [{ hostname: "*.example.com", path: "^/ui", service: `http://127.0.0.1:${PORT}` }, ...HERE], // a wildcard first, catching /ui
       [{ hostname: "*", service: `http://127.0.0.1:${PORT}` }, ...HERE],           // a catch-all first, even to this origin
       [{ hostname: HOST, service: `http://0.0.0.0:${PORT + 1}` }],                 // 0.0.0.0, another port
       [{ service: "http_status:404" }, ...HERE],                                   // the catch-all first
@@ -119,7 +119,7 @@ async function start(log: string | string[], attempts: Attempt[], opts: { fallba
     e => { settledAt = Date.now() - began; return { handle: undefined, kind: e?.errorKind as string | undefined, message: e?.message as string | undefined }; });
   await vi.runAllTimersAsync();
   const r = await out;
-  return { ...r, checkedVia: r.handle?.checkedVia, settledAt, attempts: n };
+  return { ...r, checkedVia: r.handle?.checkedVia, settledAt, attempts: n, child };
 }
 
 describe("step ③ behind a firewall: the tunnel's own configuration proves the route (M-4214)", () => {
@@ -134,8 +134,10 @@ describe("step ③ behind a firewall: the tunnel's own configuration proves the 
   it("this machine's DNS can't find the hostname (a DNS filter): opens the same way, no longer \"route missing\"", async () => {
     expect((await start(PROOF, ["dns"])).checkedVia).toBe("tunnel-config");
   });
-  it("every attempt times out unanswered (packets dropped): opens the same way", async () => {
-    expect((await start(PROOF, ["hang"])).checkedVia).toBe("tunnel-config");
+  it("every attempt times out unanswered (packets dropped): opens the same way, after three attempts (not at the grace)", async () => {
+    const r = await start(PROOF, ["hang"]);
+    expect([r.checkedVia, r.attempts]).toEqual(["tunnel-config", 3]);
+    expect(r.settledAt).toBeGreaterThanOrEqual(15_000);
   });
   it("the page itself answering is the proof, as before", async () => {
     const r = await start(PROOF, ["page"]);
@@ -186,6 +188,37 @@ describe("step ③ behind a firewall: the tunnel's own configuration proves the 
 });
 
 describe("M-4278: the wider proof, and why it didn't prove it", () => {
+  it("path rules as cloudflared matches them: one catching none of the link's paths is passed over; one catching any refuses", () => {
+    // The structure of the colleague's routes (public-link-5-1209), names replaced: another hostname, then a path rule
+    // for this hostname to another service, then this hostname to AgEnD.
+    const colleague = [
+      { hostname: "www.example01.test", service: "http://127.0.0.1:19281" },
+      { hostname: "www.example.test", path: "^/dujie(/.*)?$", service: "http://127.0.0.1:4300" },
+      { hostname: "www.example.test", service: "http://localhost:19282" },
+    ];
+    expect(ingressRouteProof(rules(colleague), "www.example.test", "19282")).toBe("ok");
+    for (const path of ["/", "/signin", "/ui", "/api", "/view", "/assets/", "/auth"]) {
+      const pattern = `^${path.replace(/\//g, "\\/")}`;
+      expect(ingressRouteProof(rules([{ hostname: HOST, path: pattern, service: "http://127.0.0.1:4300" }, ...HERE]), HOST, String(PORT)), pattern).toBe("path");
+    }
+    for (const catching of ["api", "^/ui/", "sign", ".*", "(", "^/(?i)UI"]) {
+      expect(ingressRouteProof(rules([{ hostname: HOST, path: catching, service: `http://127.0.0.1:${PORT}` }, ...HERE]), HOST, String(PORT)), catching).toBe("path");
+    }
+    for (const elsewhere of ["^/dujie", "^/blog(/.*)?$", "\\.php$", "^/ui2$"]) {
+      expect(ingressRouteProof(rules([{ hostname: HOST, path: elsewhere, service: "http://127.0.0.1:4300" }, ...HERE]), HOST, String(PORT)), elsewhere).toBe("ok");
+    }
+    // Passed over, it still needs a rule for the rest: a path rule alone is no route for the link.
+    expect(ingressRouteProof(rules([{ hostname: HOST, path: "^/dujie", service: `http://127.0.0.1:${PORT}` }]), HOST, String(PORT))).toBe("no-rule");
+    expect(ingressRouteProof(rules([{ hostname: HOST, path: "x".repeat(1025), service: "http://127.0.0.1:4300" }, ...HERE]), HOST, String(PORT))).toBe("path");
+  });
+  it("the colleague's routes open the link through the configuration", async () => {
+    const colleague = [
+      { hostname: "www.example01.test", service: "http://127.0.0.1:19281" },
+      { hostname: HOST, path: "^/dujie(/.*)?$", service: "http://127.0.0.1:4300" },
+      { hostname: HOST, service: `http://localhost:${PORT}` },
+    ];
+    expect((await start(REGISTERED + configLine(colleague), ["reset"])).checkedVia).toBe("tunnel-config");
+  });
   it("each refusal has its closed reason", () => {
     expect(ingressRouteProof(rules(HERE), HOST, String(PORT))).toBe("ok");
     expect(ingressRouteProof(rules([{ hostname: "other.example.com", service: `http://127.0.0.1:${PORT}` }]), HOST, String(PORT))).toBe("no-rule");
@@ -210,6 +243,12 @@ describe("M-4278: the wider proof, and why it didn't prove it", () => {
     for (const r of [none]) expect(r.message).not.toContain(TOKEN);
     // Without the fallback, the message is the fixed one as before.
     expect((await start(REGISTERED, ["reset"], { fallback: false })).message).not.toContain("route proof");
+  });
+  it("a /web link's connector stops reading its output once open (only Test connection's keeps reading its configuration)", async () => {
+    const r = await start(REGISTERED, ["page"]);
+    expect(r.handle!.routeProof!(HOST, String(PORT))).toBe("no-config");
+    r.child.say(configLine(HERE));
+    expect(r.handle!.routeProof!(HOST, String(PORT))).toBe("no-config");
   });
   it("opened through the configuration: the handle says what this machine's requests got", async () => {
     const r = await start(REGISTERED + configLine(HERE), [403, "reset"]);
@@ -243,11 +282,15 @@ describe("the public link: the fixed link asks for it, and the message says how 
     const t = rig("tunnel-config");
     expect(await t.link.deliver(owner, async () => true, p => { last = p; })).toBe(true);
     expect(last.checkedVia).toBe("tunnel-config");
+    // M-4278: Test connection on the open link's values warns instead of failing.
+    const values = { hostname: HOST, port: PORT, token: TOKEN, protocol: "http2" };
+    expect([t.link.liveNamedMarker(values), t.link.liveNamedCheckedViaTunnel(values)]).toEqual(["marker", true]);
     expect(t.log.mock.calls.find(c => c[0] === "address checked through the tunnel's configuration (this machine couldn't open the page)")?.[2])
       .toBe("this machine's own request: HTTP 403 (4 answered)");
     const pg = rig("page");
     expect(await pg.link.deliver(owner, async () => true, p => { last = p; })).toBe(true);
     expect(last.checkedVia).toBeUndefined();
+    expect(pg.link.liveNamedCheckedViaTunnel({ hostname: HOST, port: PORT, token: TOKEN, protocol: "http2" })).toBe(false);
     expect(pg.log.mock.calls.map(c => c[0]).join("\n")).not.toContain("tunnel's configuration");
   });
   it("M-4278: a failed fixed link logs why the configuration didn't prove it (the provider's closed words)", async () => {

@@ -83,21 +83,37 @@ export function latestNamedIngress(output: string): readonly NamedIngressRule[] 
  * M-4214: the rule cloudflared would use for `hostname` (its first match, as cloudflared picks it) is exactly that
  * hostname (M-4278, leader 12/9: or a wildcard such as `*.example.com` reached first), with no path, sending everything
  * to this machine's origin on `port` over plain http (127.0.0.1, localhost, or 0.0.0.0, which cloudflared on the same
- * machine connects to locally). A catch-all reached first, a path rule, another port or any other service is not proof.
+ * machine connects to locally). A catch-all reached first, another port or any other service is not proof.
+ * M-4278 (leader 12/9, a colleague's routes): path rules are matched the way cloudflared does (its Go regexp, unanchored,
+ * against the request path). One for this hostname that catches none of the paths the link serves is passed over, as
+ * cloudflared would for them; one that catches any of them refuses (a partly routed dashboard isn't a working link), and
+ * so does one that can't be read here.
  * Why not, as a closed word for daemon.log (never shown, nothing from the configuration itself).
  */
 export type IngressRouteProof = "ok" | "no-rule" | "other-rule-first" | "path" | "service";
+/** M-4278: the paths the public link serves (its pages, the UI, the API, sign-in, assets, the viewer). */
+export const PUBLIC_LINK_PATHS: readonly string[] = ["/", "/signin", "/signin/authenticator", "/ui", "/ui/", "/api", "/api/", "/auth", "/assets/", "/view"];
+function pathCatchesLink(pattern: string): boolean {
+  if (pattern.length > 1024) return true;
+  let re: RegExp;
+  try { re = new RegExp(pattern); } catch { return true; }
+  return PUBLIC_LINK_PATHS.some(path => re.test(path));
+}
 export function ingressRouteProof(rules: readonly NamedIngressRule[], hostname: string, port: string): IngressRouteProof {
   const host = hostname.toLowerCase();
   const matches = (rule: NamedIngressRule): boolean => {
     const h = rule.hostname.toLowerCase();
     return !h || h === "*" || h === host || (h.startsWith("*.") && host.endsWith(h.slice(1)));
   };
-  const first = rules.find(matches);
+  let first: NamedIngressRule | undefined;
+  for (const rule of rules) {
+    if (!matches(rule)) continue;
+    if (!rule.path) { first = rule; break; }
+    if (pathCatchesLink(rule.path)) return "path";
+  }
   if (!first) return "no-rule";
   const firstHost = first.hostname.toLowerCase();
   if (firstHost !== host && !firstHost.startsWith("*.")) return "other-rule-first";
-  if (first.path) return "path";
   let service: URL;
   try { service = new URL(first.service); } catch { return "service"; }
   return service.protocol === "http:" && (service.hostname === "127.0.0.1" || service.hostname === "localhost" || service.hostname === "0.0.0.0")
