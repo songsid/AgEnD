@@ -1,0 +1,36 @@
+
+
+  Muse Code 1.4.28
+
+  resumed session 01a25af3-6023-7173-98c8-67f245c1343c
+
+❯ hello echo
+
+◆ echo: hello echo
+
+  session 01a25af3-6023-7173-98c8-67f245c1343c does not record a usable model for provider echo; using the provider
+  default model
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  echo · Launch overrides   system SSH configuration projection omitted: source ownership, mode or type does not qualify
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

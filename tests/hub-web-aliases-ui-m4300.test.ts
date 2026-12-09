@@ -76,6 +76,10 @@ describe("Also accept these addresses", () => {
     expect(f.q(".hub-web-aliases")).toBeTruthy();
     expect(f.q(".hub-web-aliases input")).toBeNull();
   });
+  it("over the fixed link, where this route isn't passed (a bare 404), the card hides", async () => {
+    const f = await fixture({ read: { status: 404, body: { error: "public web request refused" } } });   // the gateway's refusal
+    expect(f.q(".hub-web-aliases")).toBeNull();
+  });
   it("a non-owner sees nothing", async () => {
     const f = await fixture({ read: { status: 403, body: { ok: false, code: "host_session_required" } } });
     expect(f.q(".hub-web-aliases")).toBeNull();

@@ -5,9 +5,10 @@ import type { HubInitHostOwner } from "./types.js";
 import type { HubWebInitializer } from "./web.js";
 import { HubWebInitError } from "./web-error.js";
 import { parseStrictJson } from "../validation.js";
+import type { HubLinkNoticeDeps } from "../../hub-link-notice.js";
 const prefix = "/api/settings/hub/setup";
 const ref = z.string().regex(/^[A-Za-z0-9_-]{32}$/), withRef = z.strictObject({ ref });
-export interface HubWebInitHttpDeps {
+export interface HubWebInitHttpDeps extends HubLinkNoticeDeps {
   hubSetupSession?(req: IncomingMessage): HubInitHostOwner | null;
   hubSetup?(): Promise<HubWebInitializer>;
 }
@@ -67,6 +68,7 @@ export function handleHubWebInitHttp(req: IncomingMessage, res: ServerResponse, 
   res.once("close", () => { if (!res.writableEnded)
     disconnected = true; });
   const owner: HubInitHostOwner = { ...source, current: () => !disconnected && source.current() };
+  const held: HubInitHostOwner = source;
   void (async () => {
     if (!owner.current())
       throw new HubWebInitError("denied");
@@ -76,6 +78,8 @@ export function handleHubWebInitHttp(req: IncomingMessage, res: ServerResponse, 
     const control = await create();
     if (!owner.current())
       throw new HubWebInitError("denied");
+    if (action === "/prepare" && deps.hubLinkNotices && !deps.hubLinkNotices.hasRoom(held))
+      throw new HubWebInitError("busy");
     let result: unknown;
     if (!action)
       result = await control.inspect(owner);
@@ -98,6 +102,22 @@ export function handleHubWebInitHttp(req: IncomingMessage, res: ServerResponse, 
         .refine(b => (b.bindDn === undefined) === (b.bindPassword === undefined)).parse(input);
       result = await control.fetchCa(b.ref, b.fingerprint, owner, b.bindDn && b.bindPassword ? { bindDn: b.bindDn, password: b.bindPassword } : undefined);
     }
+    // M-4292: over the fixed link, the setup posts the security Notice once the Hub is created: the service account password
+    // (always typed: the setup requires it), a browser certificate's private key, and the two addresses it opens. Told as
+    // soon as the control answers, so a closed connection or a lapse after the commit still posts it.
+    const asked = input as { bindPassword?: unknown; browserTls?: unknown; webOrigin?: unknown; memberOrigin?: unknown } | undefined;
+    if (action === "/prepare")
+      deps.hubLinkNotices?.prepared(held, (result as { ref?: unknown }).ref, { kind: "secret", lines: [
+        ...(asked?.bindPassword !== undefined ? [{ key: "hub_link_notice.setup_secret" }] : []),
+        ...(asked?.browserTls !== undefined ? [{ key: "hub_link_notice.setup_browser_key" }] : []),
+        ...(typeof asked?.webOrigin === "string" ? [{ key: "hub_link_notice.web_address", args: [asked.webOrigin] }] : []),
+        ...(typeof asked?.memberOrigin === "string" ? [{ key: "hub_link_notice.member_address", args: [asked.memberOrigin] }] : [])] });
+    else if (action === "/commit")
+      deps.hubLinkNotices?.committed(held, (input as { ref?: unknown }).ref, { kind: "secret", lines: [{ key: "hub_link_notice.setup_secret" }] });
+    else if (action === "/cancel")
+      deps.hubLinkNotices?.forget(held, (input as { ref?: unknown }).ref);
+    if (!owner.current())
+      throw new HubWebInitError("denied");
     send(res, 200, result);
   })().catch(error => {
     const code = error instanceof HubWebInitError ? error.code : error instanceof z.ZodError ? "invalid" : "unavailable";

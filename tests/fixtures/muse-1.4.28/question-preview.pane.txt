@@ -1,0 +1,36 @@
+
+  Muse Code 1.4.28
+
+❯ ask me
+
+◈ Request user input Look — running (1s)
+
+  Which layout should the page use?
+
+  ┌─ Preview ──────────────────────────────────────────────────────┐
+  │ Two columns                                                    │
+  │                                                                │
+  │ Left: list. Right: detail.                                     │
+  └────────────────────────────────────────────────────────────────┘
+
+  ⟩ 1. Two columns
+    2. One column
+    3. None of the above             Optionally, add details in notes (tab).
+    4. Tell Muse what to do instead  Type a direct instruction instead of answering.
+
+  Enter to select · ↑/↓ to move · Tab for an optional note · Esc to interrupt
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  mock-model · high · /home/u/work · Launch overrides
+
+
+
+
+
+
+
+
+
+

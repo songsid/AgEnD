@@ -26,6 +26,11 @@ register("accountsKeepAlive", {
     o_refreshed: "renewed", o_fallback_refreshed: "renewed with the small request", o_not_needed: "still valid", o_checked: "connected",
     o_in_use: "in use, kept alive by its agents", o_unsupported: "nothing to renew (an API key)", o_keyring: "kept in the system keyring: nothing here to renew", o_not_renewed: "not renewed",
     o_needs_sign_in: "needs reconnecting", o_transient: "couldn't reach the service; will try again later",
+    standby: "On standby: its agents renew this sign-in while they work. Keep connection alive checks it once they've all been idle for an hour, and takes over when no agent uses this account.",
+    standby_named: "On standby: its agents ({0}) renew this sign-in while they work. Keep connection alive checks it once they've all been idle for an hour, and takes over when no agent uses this account.",
+    idle_look: "Checked {0} while they were all idle: still signed in.",
+    takeover: "No agent uses this account now. Keep connection alive takes over at its next check, within the hour.",
+    standby_launched: "On standby: {0} still run on this sign-in (they started before their account setting changed) and renew it while they work. Keep connection alive checks it once they've all been idle for an hour, and takes over when they stop using it.",
     on: "Keep connection alive is on.", off: "Keep connection alive is off.", failed: "That didn't work. Try again.",
   },
   "zh-TW": {
@@ -39,6 +44,11 @@ register("accountsKeepAlive", {
     o_refreshed: "已續期", o_fallback_refreshed: "已用小請求續期", o_not_needed: "仍有效", o_checked: "已連接",
     o_in_use: "使用中，由它的 Agent 保持連接", o_unsupported: "沒有需要續期的（API 金鑰）", o_keyring: "憑證存在系統鑰匙圈，這裡沒有可續期的檔案", o_not_renewed: "沒有續期",
     o_needs_sign_in: "需要重新連接", o_transient: "連不上服務；稍後會再試",
+    standby: "待命中：它的 Agent 運作時會自行續期這個登入。它們都閒置一小時後，保持連接會檢查這個登入，沒有 Agent 使用這個帳號時就由它接手。",
+    standby_named: "待命中：它的 Agent（{0}）運作時會自行續期這個登入。它們都閒置一小時後，保持連接會檢查這個登入，沒有 Agent 使用這個帳號時就由它接手。",
+    idle_look: "{0} 在它們都閒置時檢查過：仍然登入中。",
+    takeover: "現在沒有 Agent 使用這個帳號。保持連接會在一小時內的下次檢查接手。",
+    standby_launched: "待命中：{0} 仍在使用這個登入（它們在帳號設定改變前就已啟動），運作時會自行續期。它們都閒置一小時後，保持連接會檢查這個登入，它們不再使用時就由它接手。",
     on: "已開啟保持連接。", off: "已關閉保持連接。", failed: "沒有成功，請再試一次。",
   },
 });
@@ -107,7 +117,16 @@ export function KeepAliveControl({ row, onSaved }) {
     }
   };
   // M-2932: no end date — a Claude login's stored one is not a deadline (it renews), so it is not shown.
-  const last = k.enabled && k.lastAt && k.lastOutcome ? tk("last", stamp(k.lastAt), tk(`o_${k.lastOutcome}`)) : null;
+  // M-4296: in use, keep connected is on standby — said as such (with the agents keeping it, and its last idle look), not as a check.
+  // M-4296: "in use" from a check before its agents went away would contradict the row's "used by no agent": until the
+  // next wake (within the hour) takes it over, the card says that instead.
+  const unused = !!row.usedBy && !row.usedBy.agents?.length && !row.usedBy.classic?.length;
+  // The row's agent line reads each agent's setting; keptBy names the agents running on this sign-in as launched (one
+  // started before its setting changed still uses it): those are named, not "takes over".
+  const kept = Array.isArray(k.keptBy) && k.keptBy.length ? k.keptBy.join(", ") : "";
+  const takeover = k.enabled && k.lastOutcome === "in_use" && unused && !kept;
+  const standby = k.enabled && k.lastOutcome === "in_use" && row.backend === "claude-code" && !takeover;
+  const last = k.enabled && k.lastAt && k.lastOutcome && !standby && !takeover ? tk("last", stamp(k.lastAt), tk(`o_${k.lastOutcome}`)) : null;
   const bad = k.lastOutcome === "needs_sign_in" || k.lastOutcome === "not_renewed";
   return html`<div class="s-account-keepalive" data-keepalive=${k.enabled ? "on" : "off"}>
     ${/* Ridge #3321 S10: an on/off feature is the shared switch (s-ui-toggle), as Hub membership and web authority; the paid fallback stays a checkbox. */ ""}
@@ -118,5 +137,8 @@ export function KeepAliveControl({ row, onSaved }) {
       <span>${tk("fallback")}</span></label><${InfoTip} text=${tk("fallbackHint")} name=${tk("fallback")} /></span>` : null}
     ${k.planType ? html`<small class="s-keepalive-plan">${tk("plan", k.planType)}</small>` : null}
     ${last ? html`<small class=${`s-keepalive-last${bad ? " is-bad" : ""}`}>${last}</small>` : null}
+    ${takeover ? html`<small class="s-keepalive-last s-keepalive-takeover">${tk("takeover")}</small>` : null}
+    ${standby ? html`<small class="s-keepalive-last s-keepalive-standby">${kept ? tk(unused ? "standby_launched" : "standby_named", kept) : tk("standby")}</small>` : null}
+    ${standby && k.idleLookAt ? html`<small class="s-keepalive-last s-keepalive-idle-look">${tk("idle_look", stamp(k.idleLookAt))}</small>` : null}
   </div>`;
 }

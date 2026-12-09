@@ -39,6 +39,9 @@ describe("M-3278 4/5: the public link routes each lifted group", () => {
     ["GET", "/api/settings/hub/update-consent"], ["PUT", "/api/settings/hub/update-consent"], ["POST", `/api/settings/hub/fleet-updates/${UUID}/cancel`],
     ["GET", "/api/settings/hub/membership"], ["PUT", "/api/settings/hub/membership"], ["PUT", "/api/settings/hub/retention"],
     ["POST", "/api/settings/hub/browser-certificate/prepare"],
+    // M-4292 (#5023): the host owner's Hub controls, for a verified admin over the fixed link (the handlers refuse the temporary one)
+    ["POST", "/api/settings/hub/setup/commit"], ["POST", "/api/settings/hub/directory/save"],
+    ["POST", "/api/settings/hub/web-address/commit"], ["POST", "/api/settings/hub/member-address/commit"],
     ["GET", "/api/hub/member/pairing"], ["POST", "/api/hub/member/pairing/connect"], ["GET", "/api/hub/member/exposures"], ["POST", "/api/hub/member/contact-limit-notice"],
     ["GET", "/api/settings/runtimes"], ["PUT", "/api/settings/fleet/runtimes"], ["GET", "/api/settings/general-location"], ["POST", "/api/settings/general-location"],
     ["POST", "/api/settings/quickstart/probe"],
@@ -50,9 +53,9 @@ describe("M-3278 4/5: the public link routes each lifted group", () => {
     for (const [m, p] of [
       ["POST", "/ui/events"],                                  // GET /ui/events: the fixed link only (part 5, link-sse-named-m3278)
       ["GET", "/runtime/v1/connect"],                          // the paired computers' own protocol
-      ["POST", "/api/settings/hub/setup/commit"],              // the host owner's own D3 surfaces (this computer only)
-      ["POST", "/api/settings/hub/directory/save"],
-      ["POST", "/api/settings/hub/web-address/commit"],
+      ["GET", "/api/settings/hub/setup/commit"],               // M-4292: only the Hub controls' own actions and methods are on the link
+      ["POST", "/api/settings/hub/directory/delete"],
+      ["POST", "/api/settings/hub/web-address/apply"],
       ["GET", "/ui/runtimes/../events"],                       // no dot segments
       ["PATCH", "/ui/app-icon"], ["GET", "/ui/update/start"], ["DELETE", "/ui/mods"],
     ] as const) {

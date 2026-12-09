@@ -113,7 +113,7 @@ export function WindowsCliHostIdentity({ inventory, compact = false, machineId =
   </div>`;
 }
 
-export function WindowsCliDiscoveryStatus({ state, disabled = false }) {
+export function WindowsCliDiscoveryStatus({ state, disabled = false, showRetry = true }) {
   const lease = useLease("windows-cli-discovery-status");
   const [seconds,setSeconds] = useState(0);
   useEffect(() => {
@@ -126,7 +126,7 @@ export function WindowsCliDiscoveryStatus({ state, disabled = false }) {
     // "Showing the last successful result" is only true when there is one; a never-detected computer has none.
     const earlier = hasDetectionRecord(state.data), known = BRIDGE_ERRORS[state.errorCode];
     const message = known ? html`<p>${detectionText(known)}</p>${state.errorDetail ? html`<small>${state.errorDetail}</small>` : null}` : earlier ? html`<small>${state.error}</small>` : html`<p>${state.error}</p>`;
-    return html`<div class="cli-discovery-status is-error" role="alert"><${Icon} name="alert" size=${18} /><div><strong>${detectionText("failed")}</strong>${earlier ? html`<p>${detectionText("previous")}</p>` : null}${message}<button type="button" class="btn btn-sm" disabled=${disabled} onClick=${state.refresh}>${detectionText("retry")}</button></div></div>`;
+    return html`<div class="cli-discovery-status is-error" role="alert"><${Icon} name="alert" size=${18} /><div><strong>${detectionText("failed")}</strong>${earlier ? html`<p>${detectionText("previous")}</p>` : null}${message}${showRetry ? html`<button type="button" class="btn btn-sm" disabled=${disabled} onClick=${state.refresh}>${detectionText("retry")}</button>` : null}</div></div>`;
   }
   // M-2239 P1-2: nothing is detected on its own — the first detection is the administrator's press too.
   if (!state.loading && state.data && state.data.probedAt === null) return html`<div class="cli-discovery-status" role="status"><${Icon} name="info" size=${18} /><div><p>${detectionText("never")}</p><button type="button" class="btn btn-sm" disabled=${disabled} onClick=${state.refresh}>${detectionText("detect")}</button></div></div>`;

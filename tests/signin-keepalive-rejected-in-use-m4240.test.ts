@@ -159,7 +159,8 @@ describe("M-4240 S2: a rejected row is looked at once at the snapshot when its s
     const tick = vi.spyOn(ka, "tick").mockResolvedValue(undefined);
     fm.startSignInKeepAlive();
     await usage(rejected(CODEX, "usage.error.token_rejected"), rejected(`${CODEX}:new`), rejected(`${CODEX}:other`), rejected(`${CLAUDE}:spare`, "usage.error.token_rejected"));
-    expect(tick.mock.calls).toEqual([[{ only: { backend: "codex", profile: null } }]]);
+    // M-4296: the in-use Claude sign-in whose read was refused is looked at too — its read-only look (admission stays "in_use").
+    expect(tick.mock.calls).toEqual([[{ only: { backend: "claude-code", profile: "spare" } }], [{ only: { backend: "codex", profile: null } }]]);
     tick.mockClear();
     await usage({ id: CODEX, status: "ok" });
     expect(tick).not.toHaveBeenCalled();
@@ -287,5 +288,43 @@ describe("M-4295: a final `uncertain` delivery is not one on its way; refused lo
       clock.mockRestore();
       fm.stopKeepAliveUsageObserver?.(); fm.stopKeepAliveUsageObserver = null;
     }
+  });
+});
+
+describe("M-4296: the facts keep-alive's read-only look takes about an in-use Claude sign-in", () => {
+  const look = () => fm.keepAliveInUseLook("claude-code", "spare");
+  it("every agent idle: when the last went idle; one busy: null; a Codex sign-in: no look at all", () => {
+    running("cc");
+    fm.instanceStateCache.set("cc", { stateChangedAt: 1_000, receivedAt: 1_000 });
+    expect(look()).toEqual({ users: ["cc"], idleSince: 1_000, signInLost: false, usageRejected: false });
+    states.set("cc", "working");
+    expect(look().idleSince).toBeNull();
+    expect(fm.keepAliveInUseLook("codex", null)).toBeNull();
+    fm.instanceStateCache.delete("cc");
+  });
+  it("an idle agent with no known time it went idle: not looked at", () => {
+    running("cc");
+    expect(look().idleSince).toBeNull();
+  });
+  it("its CLI recorded the sign-in ended (M-4293), and a refused usage read, are passed on", async () => {
+    running("cc");
+    fm.daemons.get("cc").claudeSignInLostIssue = () => ({ since: 1 });
+    await usage(rejected(`${CLAUDE}:spare`, "usage.error.token_rejected"));
+    expect(look()).toMatchObject({ signInLost: true, usageRejected: true });
+    await usage({ id: `${CLAUDE}:spare`, status: "error", error: "expired", errorI18n: { key: "usage.error.token_expired" } });
+    expect(look().usageRejected).toBe(false);                 // a lapsed access token is normal for an idle login
+  });
+  it("Needs you: the agent's own item gives way to keep-alive's one for the same sign-in", () => {
+    fm.credentialLeases.set("cc", { key: fm.credentialKey("claude-code", "spare"), starting: false });
+    const entries = [{ backend: "claude-code", profile: "spare", enabled: true, record: { outcome: "needs_sign_in", attentionSince: 5 } }];
+    const prev = fm.signInKeepAlive;
+    fm.signInKeepAlive = { list: () => entries };
+    try {
+      expect(fm.keepAliveAsksSignIn("cc")).toBe(true);
+      entries[0]!.record.attentionSince = undefined as never;
+      expect(fm.keepAliveAsksSignIn("cc")).toBe(false);
+      entries[0]!.record = { outcome: "in_use" } as never;
+      expect(fm.keepAliveAsksSignIn("cc")).toBe(false);
+    } finally { fm.signInKeepAlive = prev; }
   });
 });

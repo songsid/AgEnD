@@ -48,7 +48,10 @@ export function createWebAliasesClient() {
   const call = async (action, body) => {
     try {
       const r = await api(PREFIX + action, { credentials: "same-origin", cache: "no-store", ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }) });
-      return r.ok && r.body?.ok ? r.body : { ok: false, code: r.body?.code || "unavailable", ...(typeof r.body?.problem === "string" ? { problem: r.body.problem } : {}) };
+      if (r.ok && r.body?.ok) return r.body;
+      // The fixed link doesn't pass this route yet (#5023 passes the other host cards): its 404 hides the card there.
+      const code = r.status === 404 && r.body?.code === undefined ? "not_found" : r.body?.code || "unavailable";
+      return { ok: false, code, ...(typeof r.body?.problem === "string" ? { problem: r.body.problem } : {}) };
     } catch { return { ok: false, code: "unavailable" }; }
   };
   return { read: () => call(""), prepare: (aliases) => call("/prepare", { aliases }), commit: (ref) => call("/commit", { ref }) };
@@ -72,7 +75,7 @@ export function HubWebAliasesSettings({ client: given = null } = {}) {
   const [client] = useState(() => given || createWebAliasesClient());
   const [view, setView] = useState(undefined);     // undefined: reading; null: not offered; else { webOrigin, aliases, max }
   const [typed, setTyped] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState(false);
-  const read = () => client.read().then((r) => setView(r.ok && Array.isArray(r.aliases) ? r : r.code === "denied" || r.code === "host_session_required" ? null : { failed: true }));
+  const read = () => client.read().then((r) => setView(r.ok && Array.isArray(r.aliases) ? r : r.code === "denied" || r.code === "host_session_required" || r.code === "not_found" ? null : { failed: true }));
   useEffect(() => { read(); }, []);
   if (view === null) return null;
   const head = html`<h3>${copy("title")}</h3><p class="note">${copy("hint")}</p>`;
