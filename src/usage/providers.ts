@@ -525,23 +525,24 @@ function usageSigninReadable(profile:string):boolean{
  * another account's — the row then stays the agents' own numbers). macOS keeps a Claude login in the Keychain, not in a
  * file this reads: not offered there yet.
  */
+function renewInBackground(home:string,profile:string):void{
+ try{void refreshUsageSignin(home,profile,usageSigninStatus).catch(()=>{});}catch{/* the read still answers */}
+}
 async function usageSigninUsage(profile:string,now:number=Date.now()):Promise<Omit<ProviderUsage,"id"|"name">|null>{
  if(process.platform==="darwin")return null;
  const home=getAgendHome(),dir=claudeUsageSigninDir(home,profile);
  if(!dir)return null;
- let login=readUsageSigninLogin(dir);
+ const login=readUsageSigninLogin(dir);
  if(login.state!=="ok")return null;
- if(usageSigninDue(login,now)){
-  await refreshUsageSignin(home,profile,usageSigninStatus);
-  login=readUsageSigninLogin(dir);
-  if(login.state!=="ok"||usageSigninDue(login,Date.now()))return null;
- }
+ // M-4310 (Fable on #5030): a read never waits on a renewal. A due sign-in starts one (single-flight, shared with the
+ // keeper) and this read shows the agents' own numbers; the next read uses the renewed token.
+ if(usageSigninDue(login,now)){renewInBackground(home,profile);return null;}
  const auth=resolveClaudeAuth(await readClaudeCredentialsFile(dir),{},()=>null);
  if(!auth||"error" in auth)return null;
  const read=await claudeApiUsage(auth.token,auth.plan,null);
  if(read.status!=="ok"||read.metrics.length===0){
   // Refused: one renewal, which blanks a login the server ended (the card then says sign in again). No second GET.
-  if(read.errorI18n?.key==="usage.error.token_rejected")await refreshUsageSignin(home,profile,usageSigninStatus);
+  if(read.errorI18n?.key==="usage.error.token_rejected")renewInBackground(home,profile);
   return null;
  }
  const weekly=read.metrics.find(m=>m.label==="Weekly"),agents=tokenStatusline(profile,now);

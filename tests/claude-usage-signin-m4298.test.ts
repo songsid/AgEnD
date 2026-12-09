@@ -218,15 +218,53 @@ describe("Usage: a setup-token profile read through its usage sign-in", () => {
     expect(meters(out)).toEqual(["Session 12", "Weekly 44"]);
     expect(f).toHaveBeenCalledTimes(1);
     expect(run.mock.calls.map(c => c[0])).toEqual([r.usageDir]);
-    expect(usageSigninView(r.home, "work")).toMatchObject({ connected: false, ended: true });
+    await vi.waitFor(() => expect(usageSigninView(r.home, "work")).toMatchObject({ connected: false, ended: true }));
   });
-  it.skipIf(process.platform === "darwin")("an expired access token is renewed in the usage dir first, then read", async () => {
+  it.skipIf(process.platform === "darwin")("M-4310: an expired access token starts a renewal; this read shows the agents' numbers, the next one the sign-in's", async () => {
+    const r = rig(44); login(r.usageDir, { expiresAt: NOW - 1000 });
+    const f = stubApi(api(44));
+    let finish!: () => void;
+    const run = vi.fn((d: string) => new Promise<{ code: number }>(done => { finish = () => { login(d, { expiresAt: Date.now() + 8 * H }); done({ code: 0 }); }; }));
+    setUsageSigninStatusRunnerForTests(run);
+    // The renewal has not answered: the read does not wait for it (no GET with the old token).
+    expect(meters(await fetchClaudeUsage(undefined, { profile: "work" }))).toEqual(["Session 12", "Weekly 44"]);
+    expect(f).not.toHaveBeenCalled();
+    // A second read meanwhile joins the same renewal (one run).
+    expect(meters(await fetchClaudeUsage(undefined, { profile: "work" }))).toEqual(["Session 12", "Weekly 44"]);
+    expect(run.mock.calls.map(c => c[0])).toEqual([r.usageDir]);
+    finish();
+    await vi.waitFor(() => expect(usageSigninView(r.home, "work").lastOutcome).toBe("refreshed"));
+    expect(meters(await fetchClaudeUsage(undefined, { profile: "work" }))).toContain("Fable (weekly) 7");
+    expect(run).toHaveBeenCalledOnce();
+  });
+  it.skipIf(process.platform === "darwin")("M-4310: a renewal that never answers leaves every read answering (never awaited)", async () => {
     const r = rig(44); login(r.usageDir, { expiresAt: NOW - 1000 });
     stubApi(api(44));
-    const run = vi.fn(async (d: string) => { login(d, { expiresAt: Date.now() + 8 * H }); return { code: 0 }; });
+    setUsageSigninStatusRunnerForTests(() => new Promise(() => {}));
+    const started = performance.now();
+    for (let i = 0; i < 3; i++) expect(meters(await fetchClaudeUsage(undefined, { profile: "work" }))).toEqual(["Session 12", "Weekly 44"]);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+  it.skipIf(process.platform === "darwin")("M-4310: a refused token (401) starts a renewal but the read never waits for it", async () => {
+    const r = rig(44); login(r.usageDir);
+    const f = stubApi({}, 401);
+    const run = vi.fn((_dir: string) => new Promise<{ code: number }>(() => {}));
     setUsageSigninStatusRunnerForTests(run);
-    expect(meters(await fetchClaudeUsage(undefined, { profile: "work" }))).toContain("Fable (weekly) 7");
-    expect(run.mock.calls.map(c => c[0])).toEqual([r.usageDir]);
+    const started = performance.now();
+    expect(meters(await fetchClaudeUsage(undefined, { profile: "work" }))).toEqual(["Session 12", "Weekly 44"]);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(f).toHaveBeenCalledTimes(1); expect(run.mock.calls.map(c => c[0])).toEqual([r.usageDir]);
+  });
+  it.skipIf(process.platform === "darwin")("M-4310: a renewal that throws never fails the read or leaves an unhandled rejection", async () => {
+    const r = rig(44); login(r.usageDir, { expiresAt: NOW - 1000 });
+    stubApi(api(44));
+    const unhandled = vi.fn(); process.on("unhandledRejection", unhandled);
+    try {
+      setUsageSigninStatusRunnerForTests(async () => { throw Error("runner down"); });
+      expect(meters(await fetchClaudeUsage(undefined, { profile: "work" }))).toEqual(["Session 12", "Weekly 44"]);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally { process.off("unhandledRejection", unhandled); }
   });
   it("no usage sign-in: exactly today's row (the agents' statusline), no API call", async () => {
     rig(44);
