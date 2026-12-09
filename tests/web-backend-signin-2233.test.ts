@@ -360,6 +360,19 @@ describe("#2599 shared browser controls", () => {
     expect(reqs.filter(r => r.method === "GET" && r.url === "/ui/browser-backend-signins").length).toBeGreaterThan(1);
     expect(reqs.filter(r => r.body?.operation === "add" || r.body?.operation === "select")).toHaveLength(1);
   });
+  it("M-4274: the installer's list is selected once too; a later poll without one of them does not add it back", async () => {
+    let snapshot: any = { selected: [], pending: [], skipped: [], states: {}, login: null, ready: false };
+    answer = r => {
+      if (r.url !== "/ui/browser-backend-signins") return {};
+      if (r.body?.operation === "add") snapshot = { ...snapshot, selected: [...snapshot.selected, ...r.body.backends], pending: [...snapshot.pending, ...r.body.backends] };
+      return snapshot;
+    };
+    await p.mount(h(S.BrowserSignInDialog, { backends: ["codex", "kiro-cli"] })); await settle(8);
+    expect(reqs.filter(r => r.body?.operation === "add").map(r => r.body.backends)).toEqual([["codex", "kiro-cli"]]);
+    snapshot = { ...snapshot, selected: ["codex"], pending: ["codex"] };   // kiro-cli dismissed in another tab
+    await new Promise(r => setTimeout(r, 2300)); await settle(4);
+    expect(reqs.filter(r => r.body?.operation === "add" || r.body?.operation === "select")).toHaveLength(1);
+  });
   it("a backend-only Needs you item opens sign-in without inventing an agent/chat link", async () => {
     app.appStore.set({ instances: [], needs: [{ id: "backend:codex", type: "backend", instance: "", reason: "backend_signin", detail: "codex", since: Date.now(), signIn: { backend: "codex" } }] });
     await p.mount(h(N.NeedsPanel, { route: { panel: "needs" }, navKey: "needs:|1|en" })); await settle(6);
