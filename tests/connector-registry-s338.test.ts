@@ -274,9 +274,14 @@ describe("restart-path proof with synthetic values (§4.1 'Proof the builder owe
     expect(statSync(connectorSecretsPath(home)).mode & 0o777).toBe(0o600);
   }, 90_000);
 
-  it("only connector-secrets.ts names the gateway secret file; nothing else in src reads it", () => {
+  it("only connector-secrets.ts names the gateway secret file; nothing else in src reads it (but Go back's own filter)", () => {
     const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]);
     const hits = walk(join(process.cwd(), "src")).filter(f => /\.(?:ts|js)$/.test(f) && readFileSync(f, "utf8").includes("connector-secrets.json"));
-    expect(hits.map(f => relative(process.cwd(), f))).toEqual(["src/connector-secrets.ts"]);
+    // S-366: the restore's step that drops a secret removed or replaced since the update (update-restore-credentials.ts).
+    // It must stay built-ins only (the recovery bundle), so it can't go through connector-secrets.ts; it compares values
+    // for equality and writes back a subset — no value is logged, returned or put anywhere else.
+    expect(hits.map(f => relative(process.cwd(), f)).sort()).toEqual(["src/connector-secrets.ts", "src/update-restore-credentials.ts"]);
+    const filter = readFileSync(join(process.cwd(), "src", "update-restore-credentials.ts"), "utf8");
+    expect(filter).not.toMatch(/console\.|logger|warn\(|message:.*value|\$\{v\}|\$\{value\}/);
   });
 });
