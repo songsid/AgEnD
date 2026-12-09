@@ -25,7 +25,8 @@ const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 const FOOTER = /^[ \t]*Enter to confirm · Esc to cancel[ \t]*$/;
 const TITLE = /^[ \t]*(\S.* now uses usage credits|\S.* now runs on usage credits|You've reached your Fable limit|Switch to \S.*\?)[ \t]*$/;
 /** The first option: the one that keeps the turn off usage credits. */
-const FIRST = /^(?:Switch to \S.* and continue|Not now|No, keep my current model)$/;
+// M-4285: 2.1.339 ended "No, keep my current model" with a period, 2.1.340 does not: either is the same choice.
+const FIRST = /^(?:Switch to \S.* and continue|Not now|No, keep my current model\.?)$/;
 /** An option row: the cursor `❯` two columns in, or the label four columns in (the body sits two columns in). */
 const OPTION = /^( {2})(❯| ) (\S.*)$/;
 /** Choices that may bill usage credits: confirmed before the key goes. Asking an admin bills nothing. */
@@ -36,7 +37,7 @@ const MODEL = /^(?:(\S.*) now (?:uses|runs on) usage credits|Switch to (\S.*)\?|
 /** What an option does, read from its own words (never from its position). */
 function roleOf(label: string): RemoteCardRole | undefined {
   if (/^Switch to \S.* and continue$/.test(label)) return "switch";
-  if (label === "No, keep my current model") return "keep";
+  if (/^No, keep my current model\.?$/.test(label)) return "keep";
   if (label === "Not now") return "not-now";
   if (REQUEST.test(label)) return "admin";
   if (/^Upgrade to /.test(label)) return "upgrade";
@@ -45,7 +46,7 @@ function roleOf(label: string): RemoteCardRole | undefined {
 }
 /** The subtitle under an option's button: what it means for the plan, in the fleet's language. */
 function hintOf(label: string): string | undefined {
-  if (/^Switch to \S.* and continue$|^No, keep my current model$/.test(label)) return t("claude.usage_credits.hint_plan");
+  if (/^Switch to \S.* and continue$|^No, keep my current model\.?$/.test(label)) return t("claude.usage_credits.hint_plan");
   if (label === "Not now") return t("claude.usage_credits.hint_not_now");
   if (REQUEST.test(label)) return t("claude.usage_credits.hint_request");
   if (SPENDS.test(label)) return t("claude.usage_credits.hint_credits");
