@@ -26,6 +26,8 @@ export interface HostHealthSnapshot {
   footprint?: import('./host-monitoring-footprint.js').FootprintSnapshot;
   alerts?: import('./host-monitoring-alerts.js').HostAlertsSnapshot;
   cpu: Metric<CpuReading>; memory: Metric<MemoryReading>; disks: Metric<DiskReading>;
+  /** M-4276: this WSL is before 3.0.1 (wsl-version.ts); Settings → host monitoring says how to update. */
+  wslUpdate?: { version: string };
 }
 const empty = <T>(): Metric<T> => ({ value:null, sampledAt:null, attemptedAt:null, status:'unavailable' });
 export function disabledHostHealth(): HostHealthSnapshot {

@@ -65,6 +65,8 @@ import { HostMonitoringHistory } from './host-monitoring-history.js';
 import { HostMonitoringRuntime } from "./host-monitoring-runtime.js";
 import { NativeHostMonitoring } from "./host-monitoring-platform.js";
 import { disabledHostHealth } from "./host-monitoring.js";
+import { WslVersionWatch } from "./wsl-version.js";
+import { isWsl } from "./wsl-detect.js";
 import { monitoringConfig } from "./host-monitoring-config.js";
 import { ClaudeSetupTokens, type SetupTokenOwner, type SetupTokenRequest } from "./claude-setup-token.js";
 import { changeIdleClaudeCredential } from "./claude-credential-change.js";
@@ -2596,7 +2598,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private hostAlertConfig: HostAlertSettings = defaultHostAlertSettings();
   private hostAlertSettingsLoaded = false;
   private hostAlertSettingsFailed = false;
+  /** M-4276: the WSL version, read at start and once a day (each wsl.exe run is itself a Windows program WSL < 3.0.1 can spin on). */
+  private wslVersionWatch: WslVersionWatch | null = null;
   private startHostMonitoringRuntime(): void {
+    if (!this.wslVersionWatch && isWsl()) this.wslVersionWatch = new WslVersionWatch();
+    this.wslVersionWatch?.start();   // once: later starts (and every single-instance start) find it running
     if(!this.hostAlertSettingsLoaded){this.hostAlertSettingsLoaded=true;try{this.hostAlertConfig=readHostAlertSettings(this.dataDir);}catch{this.hostAlertSettingsFailed=true;}}
     this.hostHistory ??= new HostMonitoringHistory({path:join(this.dataDir,'host-monitoring.sqlite'),incidents:true,incidentReady:()=>this.hostAlerts?.ready(),unblocked:()=>this.hostMonitor?.apply()});
     this.hostAlerts ??= new HostMonitoringAlerts({platform:this.hostMonitoringPlatform(),persistence:this.hostHistory,changed:()=>this.needsYou?.poke(),deliver:(changes,ack)=>{
@@ -2622,7 +2628,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   hostMonitoringAvailable(): boolean { return this.hostMonitor?.available() === true; }
   private hostHealthSnapshotInternal(): import("./host-monitoring.js").HostHealthSnapshot {return this.hostMonitor?.snapshot()??disabledHostHealth();}
   hostHealthSnapshot(agentOffset=0): import("./host-monitoring.js").HostHealthSnapshot {
-    const snapshot=this.hostHealthSnapshotInternal(),reading=snapshot.footprint?.reading;
+    const wslUpdate=this.wslVersionWatch?.update()??null;   // M-4276: the remembered answer only; a read of this page never runs wsl.exe
+    const snapshot={...this.hostHealthSnapshotInternal(),...(wslUpdate?{wslUpdate}:{})},reading=snapshot.footprint?.reading;
     if(reading){
       const labels=this.hostFootprintLabels;
       reading.rows=reading.rows.slice(agentOffset,agentOffset+50).map(row=>({...row,label:labels?.get(row.id)??'Agent'}));
@@ -33827,7 +33834,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.requestContextCollectionTimer = undefined;
     this.requestContextAdmission?.changed();
     try { this.updateCard?.close(); } catch { /* stopping */ }
-    this.hostMonitor?.stop();
+    this.hostMonitor?.stop(); this.wslVersionWatch?.stop();
     this.stopQuotaObserver?.(); this.stopQuotaObserver = null;
     const quotaNoticesStopped = this.quotaNotices?.stop();
     // Stop receive admission before the first await or any instance shutdown; outbound

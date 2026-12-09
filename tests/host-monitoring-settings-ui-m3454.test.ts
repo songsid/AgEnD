@@ -52,3 +52,20 @@ describe('shared Settings monitoring card',()=>{
   i18n.setLang('zh-TW',{store:false});await p.mount(h(Component,{ctx}));expect(p.root.textContent).toContain('本機資料最多 64 MiB');expect(p.root.textContent).toContain('記憶體與寫入量依電腦而異');expect(p.root.textContent).toContain('在背景保存歷史');expect(p.root.textContent).toContain('不掃描工作區');expect(p.root.textContent).toContain('不會取樣、啟動監測計時器或建立歷史檔案');
  });
 });
+describe('M-4276 WSL update notice',()=>{
+ it.each([['en','This computer runs WSL 2.6.1.0.','Updating restarts WSL, and AgEnD with it.'],['zh-TW','這台電腦的 WSL 是 2.6.1.0 版。','更新會重新啟動 WSL，AgEnD 也會一起重新啟動。']])('shows the version and wsl --update as code (%s), never wsl --shutdown',async(locale,first,last)=>{
+  i18n.setLang(locale,{store:false});
+  globalThis.fetch=vi.fn(async()=>({ok:true,json:async()=>({platform:'wsl',wslUpdate:{version:'2.6.1.0'}})}))as any;
+  await p.mount(h(Component,{ctx}));await settle(12);
+  const notice=p.root.querySelector('[data-wsl-update]');expect(notice).toBeTruthy();
+  expect(notice.textContent).toContain(first);expect(notice.textContent).toContain(last);
+  expect(notice.querySelector('code').textContent).toBe('wsl --update');
+  expect(notice.textContent).not.toContain('{');expect(notice.textContent).not.toMatch(/--shutdown/);
+  expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+ });
+ it('no notice without the field (3.0.1 or later, not WSL, or not read)',async()=>{
+  globalThis.fetch=vi.fn(async()=>({ok:true,json:async()=>({platform:'wsl'})}))as any;
+  await p.mount(h(Component,{ctx}));await settle(12);
+  expect(p.root.querySelector('[data-wsl-update]')).toBeNull();
+ });
+});
