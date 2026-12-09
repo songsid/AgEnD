@@ -345,8 +345,14 @@ export class SettingsConfirmationStore {
       if (entry.view.state === "applying" && !this.closed && this.now() < entry.deadline && !receipt) {
         const reason = detail?.replace(/^apply_rejected: /, "");
         if (reason === "local_pane_workspace_overlap" || reason === "local_pane_workspace_unconfirmed"
-            || reason === "local_pane_busy_start" || reason === "local_pane_legacy_busy") {
+            || reason === "local_pane_busy_start" || reason === "local_pane_legacy_busy"
+            || reason === "local_pane_layout_transition_unconfirmed") {
           this.finish(entry, "failed", reason, t(`settings_confirm.result.${reason}`), actor.label);
+          return this.snapshot(entry);
+        }
+        if (reason === "local_pane_selection_unconfirmed" || reason === "local_pane_legacy_exit_unconfirmed") {
+          const held = "local_pane_layout_transition_unconfirmed";
+          this.finish(entry, "failed", held, t(`settings_confirm.result.${held}`), actor.label);
           return this.snapshot(entry);
         }
       }
