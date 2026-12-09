@@ -257,6 +257,14 @@ describe("M-4292: each surface tells the book what a change typed or moved", () 
     expect(await web({ ok: true, origin: "https://hub.example.org" })).toEqual([{ kind: "link", keys: ["hub_link_notice.web_address"], args: ["https://hub.example.org"], who: "Alex" }]);
     expect(await member({ ok: true, origin: "https://member.example.org" })).toEqual([{ kind: "link", keys: ["hub_link_notice.member_address"], args: ["https://member.example.org"], who: "Alex" }]);
   });
+  it("M-4308: a Hub setup with blank addresses names only what it opens for real", async () => {
+    const { posted, o, book } = setup(true);
+    const control = { prepare: async () => ({ v: 1, ref: REF }), commit: async () => ({ ok: true }) };
+    const deps = { hubSetupSession: () => o, hubSetup: async () => control, hubLinkNotices: book };
+    await drive(handleHubWebInitHttp, deps, "POST", "/api/settings/hub/setup/prepare", { bindPassword: "syn-not-real", webOrigin: " ", memberOrigin: "https://member.example.org" });
+    await drive(handleHubWebInitHttp, deps, "POST", "/api/settings/hub/setup/commit", { ref: REF });
+    expect(posted).toEqual([{ kind: "secret", keys: ["hub_link_notice.setup_secret", "hub_link_notice.member_address"], args: ["https://member.example.org"], who: "Alex" }]);
+  });
   it("M-4308: a prepare with a blank address remembers no address line", async () => {
     const { posted, o, book } = setup(true);
     const control = { prepare: async () => ({ ok: true, ref: REF }), commit: async () => ({ ok: true }) };
