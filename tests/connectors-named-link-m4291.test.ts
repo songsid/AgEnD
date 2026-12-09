@@ -326,3 +326,22 @@ describe("M-4291 (Fable 4): the General card confirms a change proposed over the
     expect(fleetConfig.mcp_servers.fresh).toMatchObject({ command: "node" });
   });
 });
+
+describe("M-4291 (the leader): the security Notice shows the command itself", () => {
+  it("every stdio-command change's summary — the text the Notice prints — carries the command line, an environment-only change too", async () => {
+    const { t } = await import("../src/locale.js") as any;
+    const { settingsSummary } = await import("../src/settings-summary.js");
+    const { settingsDisplay } = await import("../src/settings-change.js");
+    const { plan } = planner();
+    const S = "/api/settings/connectors/servers";
+    for (const [path, server, line] of [
+      [`${S}/fresh`, { type: "stdio", command: "node", args: ["x.js"] }, "node x.js"],
+      [`${S}/wiki`, { type: "stdio", command: "npx", args: ["wiki-mcp@1.2.3"], display_name: "Wiki", env: { WIKI_MODE: "write" } }, "npx wiki-mcp@1.2.3"],
+    ] as const) {
+      const p = plan("PUT", path, { server });
+      expect(p.stdioCommand).toBe(true);
+      const { summary } = settingsSummary(p.summary);   // the held change's view.summary, which the Notice joins
+      expect(summary).toContain(t("connectors.command", settingsDisplay(line)));   // shown as the card shows it ("@" → "[at]")
+    }
+  });
+});
