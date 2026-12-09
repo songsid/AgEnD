@@ -131,7 +131,8 @@ export const shownKey = () => (state.open ? state.open.key : null);
 export function newerVersion(open, msgs, keyOf) {
   if (!open || !Array.isArray(msgs)) return null;
   const at = msgs.findIndex(x => keyOf(x) === open.msgKey);
-  if (at < 0) return null;
+  // M-4257: a person's file (htmlFileCards) has no versions: an agent's later file of the same name is not its newer one.
+  if (at < 0 || msgs[at].role !== "agent") return null;
   // An attached file: a later agent reply attaching a file of the same name is its newer version. Its HTML is read
   // when the person picks it (code: null here), as on a card.
   if (open.att) {
