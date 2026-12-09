@@ -5,7 +5,7 @@ import type { HubInitHostOwner } from "./types.js";
 import type { HubWebInitializer } from "./web.js";
 import { HubWebInitError } from "./web-error.js";
 import { parseStrictJson } from "../validation.js";
-import type { HubLinkNoticeDeps } from "../link-host-notice.js";
+import type { HubLinkNoticeDeps } from "../../hub-link-notice.js";
 const prefix = "/api/settings/hub/setup";
 const ref = z.string().regex(/^[A-Za-z0-9_-]{32}$/), withRef = z.strictObject({ ref });
 export interface HubWebInitHttpDeps extends HubLinkNoticeDeps {

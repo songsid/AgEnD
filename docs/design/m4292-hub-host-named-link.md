@@ -60,7 +60,7 @@ the host marker. This change makes them show.
 2. **The directory CA fetch is served over the link as is:** it has the same reach the admin already has through the agents.
 
 ## Built
-- `HubLinkNoticeBook` (`src/hub/link-host-notice.ts`) remembers a prepare made over the link by session and reference. It
+- `HubLinkNoticeBook` (`src/hub-link-notice.ts`) remembers a prepare made over the link by session and reference. It
   posts once, after that session's successful commit, and forgets a cancel or a restored save.
 - An owner made by the link gate carries `overLink: { who }`. The page markers over a gateway need it too.
 

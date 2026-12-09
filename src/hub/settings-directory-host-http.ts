@@ -2,7 +2,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { HubInitHostOwner } from "./init/types.js";
 import type { HubDirectorySettingsControl } from "./settings-directory-control.js";
-import type { HubLinkNoticeDeps } from "./link-host-notice.js";
+import type { HubLinkNoticeDeps } from "../hub-link-notice.js";
 import { directorySettingsRefusal } from "./settings-directory-http.js";
 import { HubProtocolError, parseStrictJson } from "./validation.js";
 import { readBoundedWebBody } from "../web-body.js";

@@ -6,7 +6,7 @@ import { readBoundedWebBody } from "../web-body.js";
 import { parseStrictJson } from "./validation.js";
 import { HubMemberAddressError } from "./settings-member-address-policy.js";
 import type { HubMemberAddressControl } from "./settings-member-address-control.js";
-import type { HubLinkNoticeDeps } from "./link-host-notice.js";
+import type { HubLinkNoticeDeps } from "../hub-link-notice.js";
 export interface HubMemberAddressHttpDeps extends HubLinkNoticeDeps {
     hubSetupSession?(req: IncomingMessage): HubInitHostOwner | null;
     hubMemberAddress?(): Promise<HubMemberAddressControl>;

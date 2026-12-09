@@ -90,7 +90,7 @@ export interface HubInitHostOwner {
   current(): boolean;
   /**
    * M-4292: the fixed link's verified admin, not the AgEnD computer's own session. Its changes that type a secret or move
-   * an address post the never-silent security Notice naming `who` (link-host-notice.ts). Absent on the AgEnD computer.
+   * an address post the never-silent security Notice naming `who` (hub-link-notice.ts). Absent on the AgEnD computer.
    */
   overLink?: { readonly who: string };
 }

@@ -120,7 +120,7 @@ import { settingsFingerprint, SettingsExecution, SettingsExecutionError, setting
 import { performance } from "node:perf_hooks";
 import { withSpawnHoldReply } from "./spawn-hold-reply.js";
 import { gatewayRequestContext } from "./web-request-context.js";
-import { HubLinkNoticeBook, hubLinkNoticeText } from "./hub/link-host-notice.js";
+import { HubLinkNoticeBook, hubLinkNoticeText } from "./hub-link-notice.js";
 import { createPublicWebGateway, PUBLIC_GATEWAY_RECEIVE_MS } from "./public-web-gateway.js";
 import { handleWebIconRequest, useAppIconStore } from "./web-icons.js";
 import { AppIconStore } from "./web-app-icon.js";
@@ -3557,7 +3557,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
   /**
    * M-4292: a Hub host change made over the fixed link that typed a secret or moved an address posts the never-silent
-   * security Notice once it is committed (link-host-notice.ts), a web-only fleet's too. Lines name the field, never a value.
+   * security Notice once it is committed (hub-link-notice.ts), a web-only fleet's too. Lines name the field, never a value.
    */
   readonly hubLinkNotices=new HubLinkNoticeBook((entry,who)=>this.postFleetSecurityNotice(hubLinkNoticeText(entry,who)));
   /**

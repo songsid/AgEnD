@@ -12,9 +12,9 @@
  * commit is reported as soon as it succeeded — before the handler asks whether it may still answer.
  */
 import { performance } from "node:perf_hooks";
-import type { HubInitHostOwner } from "./init/types.js";
-import { t } from "../locale.js";
-import { settingsDisplay } from "../settings-change.js";
+import type { HubInitHostOwner } from "./hub/init/types.js";
+import { t } from "./locale.js";
+import { settingsDisplay } from "./settings-change.js";
 
 /** A summary line: a locale key and its arguments, translated when the Notice is posted. */
 export interface HubLinkNoticeLine { key: string; args?: string[] }
