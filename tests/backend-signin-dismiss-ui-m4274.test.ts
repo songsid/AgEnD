@@ -44,3 +44,15 @@ it("a kept sign-in's item (no checklist CLI) offers no dismiss", async () => {
   expect(buttons().some(b => b.textContent.trim() === "Not using it")).toBe(false);
   expect(buttons().some(b => b.textContent.trim() === "Connect account")).toBe(true);
 });
+
+it("two clicks, both confirmed: one dismiss is posted", async () => {
+  let release!: () => void;
+  const fetch = vi.fn(() => new Promise(r => { release = () => r({ ok: true, json: async () => ({}) }); })); (globalThis as any).fetch = fetch;
+  await p.unmount(); i18n.setLang("en"); panel.claims.set({ acks: {}, prompts: {} });
+  app.appStore.set({ ready: true, needsLoaded: true, proposals: [], instances: [], needs: [item({ signInChecklist: { backend: "kiro-cli" } })] });
+  await p.mount(h(panel.NeedsPanel, { route: { panel: "needs" }, navKey: "needs:m4274:twice" })); await settle(4);
+  const button = () => buttons().find(b => b.textContent.trim() === "Not using it");
+  fire(button(), "click"); fire(button(), "click"); await settle();
+  for (const q of [...confirmation.confirmStore.get().queue]) { confirmation.answerConfirm(q.id, true); await settle(); }
+  expect(fetch).toHaveBeenCalledTimes(1); release(); await settle(4);
+});
