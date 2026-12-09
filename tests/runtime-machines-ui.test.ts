@@ -10,6 +10,7 @@ const requests:Array<{path:string;body:any}>=[];
 const cli=()=>({id:"codex",path:"C:\\tools\\codex.exe",runnable:true,authenticated:true,version:"1.0",readOnlySupport:true,supports:{execution:true,resume:true,mcp:true},models:[]});
 const machine=(id:string,name:string,status="online")=>({id,name,status,...(status==="pending"?{pairingFingerprint:"ABCD-1234-5678"}:{}),platform:"win32",version:"1.0",lastSeenAt:Date.now(),inventoryUpdatedAt:Date.now(),inventory:{home:`C:\\${name}`,clis:[cli(),{id:"muse",path:null,runnable:false}]}});
 let machines:any[], enabled:boolean, installerMode="ok", enrollments:any[]=[], enrollSeq=0, pairingTtl=60000, enrollSkew=0;
+let localProbeFailure: {status:number; body:{error?:string; code?:string; detail?:string}} | undefined;
 const TOKEN="agend_enroll_"+"Qw3_-".repeat(9).slice(0,43), FINGERPRINT="cd".repeat(32), ENROLL_ID="aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";
 const SCRIPT_SHA="ab".repeat(32);
 const response=(body:any,status=200)=>({ok:status>=200&&status<300,status,json:async()=>body});
@@ -29,6 +30,7 @@ beforeAll(async()=>{
     const enrollRevoke=/^\/ui\/runtimes\/enrollment\/([^/]+)\/revoke$/.exec(path);
     if(enrollRevoke){enrollments=enrollments.map(row=>row.id===enrollRevoke[1]?{...row,status:"revoked"}:row);return response({enrollment:enrollments.find(row=>row.id===enrollRevoke[1])});}
     if(path==="/ui/windows-cli/probe") {
+      if(body?.force && localProbeFailure) return response(localProbeFailure.body,localProbeFailure.status);
       if(body?.force) windowsInventory={...windowsInventory,hostname:"REFRESHED-DESKTOP"};
       return response(windowsInventory);
     }
@@ -59,7 +61,7 @@ beforeAll(async()=>{
   windowsCatalog=await import("/ui/js/windows-cli-catalog.js");
   const runtimeUi=await import("/ui/js/panel-runtimes.js");Panel=runtimeUi.RuntimesPanel;connectCommand=runtimeUi.runtimeConnectCommand;installCommand=runtimeUi.runtimeInstallCommand;installOnlyCommand=runtimeUi.runtimeInstallOnlyCommand;windowsConnectCommand=runtimeUi.runtimeWindowsConnectCommand;enrollCommand=runtimeUi.runtimeEnrollCommand;Create=(await import("/ui/js/panel-fleet.js")).CreateInstanceDialog;routes=await import("/assets/app-route.js");
 });
-beforeEach(()=>{requests.length=0;enabled=true;installerMode="ok";enrollments=[];enrollSeq=0;pairingTtl=60000;enrollSkew=0;machines=[machine(idA,"Desktop"),machine(idB,"Laptop","pending")];windowsInventory={home:"C:\\Test",hostname:"WINDOWS-DESK",probedAt:1,clis:[cli()]};windowsCatalog.forgetWindowsCliCatalog();catalog.forgetRuntimeCatalog();models.forgetCatalogs();app.appStore.set({windowsCli:false});});
+beforeEach(()=>{requests.length=0;enabled=true;installerMode="ok";enrollments=[];enrollSeq=0;pairingTtl=60000;enrollSkew=0;machines=[machine(idA,"Desktop"),machine(idB,"Laptop","pending")];windowsInventory={home:"C:\\Test",hostname:"WINDOWS-DESK",probedAt:1,clis:[cli()]};localProbeFailure=undefined;windowsCatalog.forgetWindowsCliCatalog();catalog.forgetRuntimeCatalog();models.forgetCatalogs();app.appStore.set({windowsCli:false});});
 afterEach(async()=>{await p.unmount();catalog.forgetRuntimeCatalog();vi.restoreAllMocks();});
 afterAll(()=>{p.restore();globalThis.fetch=originalFetch;});
 
@@ -158,6 +160,37 @@ describe("remote machine UI",()=>{
     expect(p.root.querySelector('[data-machine-id="local"] h3').textContent).toContain("REFRESHED-DESKTOP");
     expect(diagnosticDialog().getAttribute("aria-label")).toBe("CLI diagnostics · REFRESHED-DESKTOP");
     expect(requests.filter(item=>item.body?.force===true)).toHaveLength(1);
+  });
+  it("shows the localized bridge reason on a failed first local detection",async()=>{
+    windowsInventory={home:"",probedAt:null,clis:[]};
+    localProbeFailure={status:400,body:{error:"Bridge failed",code:"node-missing",detail:"exit code 1"}};
+    const {setLang}=await import("/assets/app-i18n.js");setLang("zh-TW",{store:false});
+    try{
+      app.appStore.set({windowsCli:true});await p.mount(h(Panel,{navKey:"first-local-probe-error"}));await settle(12);
+      const card=p.root.querySelector('[data-machine-id="local"]');
+      card.querySelector(".runtime-probe").click();await settle(12);
+      const alert=card.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain("找不到 Windows 的 Node.js");
+      expect(alert?.textContent).toContain("exit code 1");
+      expect(p.root.textContent).not.toContain(windowsCatalog.detectionText("previous"));
+      expect(p.root.textContent).not.toContain("仍顯示上次回報的清單");
+    }finally{setLang("en",{store:false});}
+  });
+  it("retains the local inventory and offers a manual retry after a refresh error",async()=>{
+    localProbeFailure={status:503,body:{}};
+    app.appStore.set({windowsCli:true});await p.mount(h(Panel,{navKey:"retained-local-probe-error"}));await settle(12);
+    const card=p.root.querySelector('[data-machine-id="local"]');
+    card.querySelector(".runtime-probe").click();await settle(12);
+    const alert=card.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("HTTP 503");
+    expect(alert?.textContent).toContain(windowsCatalog.detectionText("previous"));
+    expect(card.querySelector(".runtime-cli-table").textContent).toContain("Codex");
+    expect(requests.filter(item=>item.body?.force===true)).toHaveLength(1);
+    localProbeFailure=undefined;
+    card.querySelector(".runtime-probe").click();await settle(12);
+    expect(card.querySelector('[role="alert"]')).toBeNull();
+    expect(card.querySelector("h3").textContent).toContain("REFRESHED-DESKTOP");
+    expect(requests.filter(item=>item.body?.force===true)).toHaveLength(2);
   });
   it("opens the clicked computer and keeps diagnostic drafts, models, paths and probes on their owner",async()=>{
     app.appStore.set({windowsCli:true});machines=[machine(idA,"Desktop"),machine(idB,"Laptop")];
