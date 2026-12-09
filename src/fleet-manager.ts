@@ -372,6 +372,8 @@ import { RuntimeCoordinator } from "./runtime-coordinator.js";
 import { RUNTIME_PANE_PROTOCOL } from "./runtime-pane-protocol.js";
 import { runtimeUpdateAttention } from "./runtime-update-attention.js";
 import { RuntimeWindowsBridge } from "./runtime-windows-bridge.js";
+import { assertLocalPaneWorkspaces } from "./local-pane-selection.js";
+import { hasLocalPaneLayoutFloor, localPaneLayoutFloorState } from "./local-pane-layout-floor.js";
 import { FleetWindowsRuntime, type NativeRuntimePatch, type NativeExecutionResult } from "./fleet-windows-runtime.js";
 import { INSTRUCTIONS_FILE } from "./instruction-file-sizes.js";
 import { NativeMcpSessions } from "./native-mcp.js";
@@ -3100,6 +3102,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       warn:(message,error)=>this.logger.warn({err:error},message),
       removed:name=>this.nativeInstanceRemoved(name),
       paneCurrent:name=>this.daemons.get(name)?.nativePaneCurrent?.() === true,
+      verifyLocalWorkspace: cwd => {
+        if (this.localPaneRootChanging) throw Error("local_pane_layout_transition_unconfirmed");
+        if (hasLocalPaneLayoutFloor(this.dataDir)) assertLocalPaneWorkspaces([cwd]);
+      },
       machineAvailable:id=>remoteRuntimeEnabled() && this.runtimeCoordinator().machine(id)?.status==="online",
       machineGeneration:id=>this.runtimeCoordinator().machine(id)?.bootId??null,
       paneAvailable:id=>this.runtimeCoordinator().machine(id)?.paneProtocol===RUNTIME_PANE_PROTOCOL,
@@ -3279,16 +3285,88 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const result = nativeCliVersionState(cli, version);
     return { ...(result.version ? { native_cli_version: result.version } : {}), native_cli_verification: result.state };
   }
+  private localWindowsPaneWorkspaces(fleet: FleetConfig | null): string[] {
+    const workspaces = new Set<string>();
+    for (const row of Object.values(fleet?.instances ?? {})) {
+      if (isWindowsInstance(row) && !row.machine_id && row.working_directory) workspaces.add(row.working_directory);
+    }
+    return [...workspaces].sort();
+  }
+
+  private assertLocalWindowsPaneWorkspaces(fleet: FleetConfig | null): void {
+    if (hasLocalPaneLayoutFloor(this.dataDir)) assertLocalPaneWorkspaces(this.localWindowsPaneWorkspaces(fleet));
+  }
+
+  private localPaneRootChanging = false;
+
+  localPaneRootStatus() {
+    const state = localPaneLayoutFloorState(this.dataDir);
+    return state === "pending" ? null : state;
+  }
+
+  async selectLocalPaneRoot(authorized: () => boolean, execution: SettingsExecution): Promise<{ state: "private" | "restart-required" }> {
+    const fleet = this.fleetConfig;
+    if (this.openingLocalPane) throw Error("local_pane_busy_start");
+    if (!fleet || this.shuttingDown || !localWindowsCliEnabled() || this.localPaneRootChanging
+        || this.localPaneDrain) throw Error("local_pane_layout_transition_unconfirmed");
+    const relay = this.localPaneRelay;
+    const profiles = windowsAgentsFor(this, this.runtimeWindowsExecutor());
+    const unconfirmed = () => profiles.requestContextPaneLaunches().some(row => row.machineId === "local");
+    const current = () => authorized() && execution.current() && this.fleetConfig === fleet
+      && !this.shuttingDown && localWindowsCliEnabled() && !this.localPaneDrain;
+    const check = () => {
+      if (!current()) throw Error("local_pane_layout_transition_unconfirmed");
+      if (unconfirmed()) throw Error("local_pane_legacy_busy");
+    };
+    check();
+    this.localPaneRootChanging = true;
+    try {
+      const [{ chooseLocalPaneRoot }, { raiseLocalPaneLayoutFloor }, { LocalPaneEndpoint }, { localPaneScope }] = await Promise.all([
+        import("./local-pane-selection.js"), import("./local-pane-layout-floor.js"), import("./local-pane-endpoint.js"), import("./local-pane-launcher.js"),
+      ]);
+      check();
+      const scope = localPaneScope(this.dataDir);
+      if (!LocalPaneEndpoint.requestContextScopeIdle(scope)) throw Error("local_pane_legacy_exit_unconfirmed");
+      if (relay) {
+        relay.beginCleanup();
+        try { await relay.shutdownHost(); }
+        finally { await LocalPaneEndpoint.retireScopeForRequestContext(scope); if (this.localPaneRelay === relay) this.localPaneRelay = null; }
+        check();
+      }
+      const workspaces = new Set(this.localWindowsPaneWorkspaces(fleet));
+      for (const row of profiles.list()) if (!row.machineId && row.cwd) workspaces.add(row.cwd);
+      let prepared = false;
+      const state = await chooseLocalPaneRoot(this.dataDir, [...workspaces], () => {
+        check();
+        execution.commit(() => raiseLocalPaneLayoutFloor(this.dataDir));
+        prepared = true;
+      }, detail => this.logger.warn({ detail }, "Local Windows pane location selection held"));
+      if (prepared) raiseLocalPaneLayoutFloor(this.dataDir, state);
+      else {
+        check();
+        execution.commit(() => raiseLocalPaneLayoutFloor(this.dataDir, state));
+      }
+      return { state };
+    } finally { this.localPaneRootChanging = false; }
+  }
+
   private async localNativePaneEndpoint(launchCurrent:()=>boolean=()=>true): Promise<import("./local-pane-endpoint.js").LocalPaneEndpoint> {
-    if(this.requestContextNativeRetiring)throw Error("Native factory replacement is holding new work");
+    if(this.requestContextNativeRetiring || this.localPaneRootChanging)throw Error("Native factory replacement is holding new work");
+    if (hasLocalPaneLayoutFloor(this.dataDir)) {
+      const state = localPaneLayoutFloorState(this.dataDir);
+      if (state === "pending") throw Error("local_pane_selection_pending");
+      if (state === "restart-required") throw Error("local_pane_restart_required");
+      if (state !== "private") throw Error("local_pane_layout_transition_unconfirmed");
+    }
     const graph=this.requestContextNativeGraph||this.requestContextBoot?this.currentRequestContextNativeGraph():null;
-    const admit = (): void => { if(graph&&this.currentRequestContextNativeGraph()!==graph)throw Error("Request-context native factory owner changed");if (this.shuttingDown || this.localPaneDrain || !localWindowsCliEnabled()) throw Error("Local Windows runtime is switched off or draining"); };
+    const admit = (): void => { if(this.localPaneRootChanging)throw Error("Local Windows pane location is changing");if(graph&&this.currentRequestContextNativeGraph()!==graph)throw Error("Request-context native factory owner changed");if (this.shuttingDown || this.localPaneDrain || !localWindowsCliEnabled()) throw Error("Local Windows runtime is switched off or draining"); };
     admit(); if(this.localPaneDrain)throw Error("Local Windows runtime cleanup is pending"); if (this.localPaneRelay?.online()) return graph?this.requireRequestContextNativeFactory(this.localPaneRelay,graph):this.localPaneRelay;
     if (this.openingLocalPane) return this.openingLocalPane;
     const opening = (async () => {
       const [{ LocalPaneEndpoint }, { launchLocalPaneRelay, localPaneScope }, inventory] = await Promise.all([
         import("./local-pane-endpoint.js"), import("./local-pane-launcher.js"), this.runtimeWindowsExecutor().probe({ force: false }),
       ]); admit(); this.localPaneRelay?.stop(); this.localPaneInventory = inventory;
+      this.assertLocalWindowsPaneWorkspaces(this.fleetConfig);
       const relay = await LocalPaneEndpoint.open({ scope: localPaneScope(this.dataDir), ...(graph?{requestContextProtocol:1 as const}:{}), admit, maxAgents: maxAgentsPerMachine,
         diagnostic: text => this.logger.warn({ stderr: text }, "Local Windows pane relay wrote to stderr"),
         privacyRefused: fields => this.logger.warn(fields, "Local Windows pane profile permissions refused"),
@@ -4530,6 +4608,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return { ...episode, detail, offline };
   }
   async nativePaneFor(name: string, config: InstanceConfig, assertCurrent: () => void): Promise<import("./native-pane-lifecycle.js").NativePaneLifecycle> {
+    if (!config.machine_id) {
+      if (this.localPaneRootChanging) throw Error("local_pane_layout_transition_unconfirmed");
+      this.assertLocalWindowsPaneWorkspaces(this.fleetConfig);
+      assertCurrent();
+    }
     try { return await (await this.nativePanes()).prepare(name, config, assertCurrent); }
     catch (err) {
       if (config.general_topic && err instanceof GeneralManagedFileError) {
@@ -21786,6 +21869,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.enforceGuestSwitch();                       // #1920: a Settings save turning guests off ends their sessions
     this.observeWebAuthority();                      // #2453 review: so is a web-authority switch (off is always seen)
     if (!this.fleetConfig || !this.configPath) return;
+    if (this.savedFleetConfigSnapshot && JSON.stringify(this.localWindowsPaneWorkspaces(this.savedFleetConfigSnapshot))
+        !== JSON.stringify(this.localWindowsPaneWorkspaces(this.fleetConfig))) {
+      if (this.localPaneRootChanging) throw Error("local_pane_layout_transition_unconfirmed");
+      this.assertLocalWindowsPaneWorkspaces(this.fleetConfig);
+    }
 
     // #3147 r2: a changed or removed Hub representative's consent is invalidated durably BEFORE the change is written.
     this.observeHubAgentIncarnations(true);

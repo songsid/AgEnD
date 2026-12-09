@@ -1,5 +1,6 @@
 {
   "name": "@songsid/agend",
+  "agendLocalPaneLayout": 2,
   "version": "1.22.0",
   "description": "Multi-agent fleet daemon \u2014 run coding CLIs (Claude, Muse, Codex, OpenCode) from Discord or Telegram",
   "type": "module",

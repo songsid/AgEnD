@@ -4,11 +4,13 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import WebSocket, { WebSocketServer } from "ws";
+import { spawnNativePane } from "./runtime-pane-process.js";
 import { RuntimePaneHost, type RuntimePaneHostOptions } from "./runtime-pane-host.js";
 import { readPaneSystemBootId } from "./runtime-pane-boot.js";
-import { PANE_HOST_STATE_DIRECTORY, RuntimePaneStore } from "./runtime-pane-store.js";
-import { RuntimeClientStore } from "./runtime-client-store.js";
-import { protectPaneDirectory, savePaneHostDescriptor, removePaneHostDescriptor, type PaneHostDescriptor } from "./runtime-pane-private.js";
+import { PANE_HOST_DIRECTORY, PANE_HOST_STATE_DIRECTORY, RuntimePaneStore } from "./runtime-pane-store.js";
+import { RuntimeClientStore, runtimeJobDigest } from "./runtime-client-store.js";
+import { protectPaneDirectory, protectRuntimeProfileDirectorySync, savePaneHostDescriptor, removePaneHostDescriptor, type PaneHostDescriptor } from "./runtime-pane-private.js";
+import { updateLocalPaneStartup, type LocalPaneStartup } from "./runtime-pane-local-layout.js";
 import { validateRuntimePaneShutdown, type RuntimePaneSnapshot } from "./runtime-pane-protocol.js";
 import { PaneMcpRelay } from "./runtime-pane-mcp-relay.js";
 import { RuntimeUpdateActivity } from "./runtime-update-activity.js";
@@ -16,6 +18,7 @@ import { CredentialProfileRefusal, rememberCredentialStatus, requireCredentialPr
 import { probeCredentialProfileStatus, validWindowsDirectory, type CredentialProfileAnswer } from "./windows-cli-worker.js";
 export interface PaneServiceOptions {
   requestContextProtocol?: 1;
+  localStartup?: LocalPaneStartup;
   directory: string;
   scope: string;
   /** This Runtime's credential profile root (given by the Runtime that starts this host). Absent: the host refuses every launch that names a profile. */
@@ -27,9 +30,16 @@ export interface PaneServiceOptions {
 const MAX_FRAME = 256 * 1024;
 export async function startPaneService(options: PaneServiceOptions): Promise<{ descriptor: PaneHostDescriptor; close(): Promise<void> }> {
   if (!/^[a-f0-9]{64}$/.test(options.scope)) throw Error("Invalid pane enrollment scope");
-  await protectPaneDirectory(options.directory);
+  if (options.localStartup) {
+    const proof = options.localStartup;
+    const selected = await updateLocalPaneStartup("ValidateStart", proof);
+    if (options.credentialRoot || options.scope !== runtimeJobDigest({ server: "http://127.0.0.1", machineId: proof.scope })
+        || options.directory !== join(selected.state, PANE_HOST_DIRECTORY)) throw Error("Local pane startup identity changed");
+    protectRuntimeProfileDirectorySync(options.directory);
+  } else await protectPaneDirectory(options.directory);
   const bootId = randomUUID(), token = randomBytes(32).toString("hex");
   const systemBootId = await readPaneSystemBootId();
+  if (options.localStartup && !systemBootId) throw Error("Local pane startup Windows boot is unconfirmed");
   const unlock = new RuntimeClientStore(options.directory).lock(bootId, systemBootId);
   let requestContextNegotiated = false;
   let current: WebSocket | null = null, generation = 0, onlineUntil = 0, limit = 4, closing = false, leaseEpoch = "";
@@ -39,6 +49,12 @@ export async function startPaneService(options: PaneServiceOptions): Promise<{ d
   const hostOptions: RuntimePaneHostOptions = { store, bootId, ...(systemBootId ? { systemBootId } : {}), online: () => !!current && current.readyState === WebSocket.OPEN && performance.now() < onlineUntil,
     ...(options.requestContextProtocol === 1 ? { requestContextNegotiated: () => requestContextNegotiated,
       installRequestContext: (owner: import("./runtime-pane-mcp-protocol.js").PaneMcpOwner, stamp: import("./request-context-call-protocol.js").RequestContextCallStamp) => relay.installRequestContext(owner, stamp) } : {}),
+    ...(options.localStartup ? { spawn: (launch, owner) => {
+      // An external workspace change can invalidate the staged tree after the
+      // host mounted. Reverify before the Job loads its helper from that tree.
+      protectRuntimeProfileDirectorySync(fileURLToPath(new URL("../", import.meta.url)));
+      return spawnNativePane(launch, owner);
+    } } : {}),
     maxAgents: () => limit, mcpConnection: (owner, tools) => relay.connection(owner, tools), output: snapshot => {
       if (options.requestContextProtocol === 1 && snapshot.state === "exited") relay.retire({ hostBootId: snapshot.hostBootId, paneId: snapshot.paneId, launchId: snapshot.launchId, agentId: snapshot.agentId, instance: snapshot.instance });
       output.set(snapshot.paneId, snapshot);
@@ -55,6 +71,7 @@ export async function startPaneService(options: PaneServiceOptions): Promise<{ d
   const activity = new RuntimeUpdateActivity();
   const mcpPending = new Map<string, { epoch: string; socket: WebSocket; accept(value: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout }>();
   const cancelMcp = (): void => { for (const row of mcpPending.values()) { clearTimeout(row.timer); row.reject(Error("Pane MCP connection changed")); } mcpPending.clear(); };
+  let mounted = !options.localStartup;
   let port = 0, descriptor: PaneHostDescriptor | undefined, closePromise: Promise<void> | undefined;
   relay = new PaneMcpRelay({ ...(options.requestContextProtocol === 1 ? { requestContextProtocol: 1 as const } : {}), secret: token, endpoint: () => `http://127.0.0.1:${port}/agent`,
     owned: owner => !closing && owner.hostBootId === bootId && host.owns(owner),
@@ -83,7 +100,7 @@ export async function startPaneService(options: PaneServiceOptions): Promise<{ d
   };
   server.on("upgrade", (req, socket, head) => {
     const supplied = req.headers.authorization;
-    if (closing || req.method !== "GET" || req.url !== "/pane/v1" || req.headers.origin || req.headers.cookie
+    if (!mounted || closing || req.method !== "GET" || req.url !== "/pane/v1" || req.headers.origin || req.headers.cookie
       || typeof supplied !== "string" || Buffer.byteLength(supplied) !== 71
       || !timingSafeEqual(Buffer.from(supplied), Buffer.from(`Bearer ${token}`))) { socket.destroy(); return; }
     wss.handleUpgrade(req, socket, head, peer => wss.emit("connection", peer));
@@ -169,13 +186,31 @@ export async function startPaneService(options: PaneServiceOptions): Promise<{ d
     port = address.port;
     descriptor = { version: 1, scope: options.scope, hostBootId: bootId, ...(systemBootId ? { systemBootId } : {}), pid: process.pid, port: address.port, token };
     savePaneHostDescriptor(options.directory, descriptor);
+    if (options.localStartup) await updateLocalPaneStartup("MountStart", options.localStartup);
+    mounted = true;
     return { descriptor, close: closeService };
-  } catch (error) { clearInterval(flush); server.close(); wss.close(); unlock(); throw error; }
+  } catch (error) {
+    if (descriptor) await closeService().catch(() => {});
+    else { clearInterval(flush); server.close(); wss.close(); unlock(); }
+    throw error;
+  }
 }
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const args = process.argv.slice(4), scoped = args.includes("--request-context-call-v1"), roots = args.filter(arg => arg !== "--request-context-call-v1"), root = roots[0];
-  if (process.platform !== "win32" || process.argv.length < 4 || process.argv.length > 6 || roots.length > 1 || args.filter(arg => arg === "--request-context-call-v1").length > 1 || root !== undefined && !validWindowsDirectory(root)) process.exitCode = 1;
-  else void startPaneService({ directory: process.argv[2], scope: process.argv[3], ...(scoped ? { requestContextProtocol: 1 as const } : {}), ...(root ? { credentialRoot: root } : {}) }).then(service => {
+  const args = process.argv.slice(4);
+  const scoped = args.filter(arg => arg === "--request-context-call-v1");
+  const local = args.filter(arg => arg.startsWith("--local-start="));
+  const roots = args.filter(arg => arg !== "--request-context-call-v1" && !arg.startsWith("--local-start="));
+  const localProof = /^--local-start=([a-f0-9]{64}):([a-f0-9]{32}):([a-f0-9]{32})$/.exec(local[0] ?? "");
+  const root = roots[0];
+  if (process.platform !== "win32" || process.argv.length < 4 || args.length > 2 || roots.length > 1
+      || scoped.length > 1 || local.length > 1 || local.length && (!localProof || root !== undefined)
+      || root !== undefined && !validWindowsDirectory(root)) process.exitCode = 1;
+  else void startPaneService({
+    directory: process.argv[2], scope: process.argv[3],
+    ...(scoped.length ? { requestContextProtocol: 1 as const } : {}),
+    ...(root ? { credentialRoot: root } : {}),
+    ...(localProof ? { localStartup: { scope: localProof[1], generation: localProof[2], operation: localProof[3] } } : {}),
+  }).then(service => {
     const stop = (): void => { void service.close().catch(() => { process.exitCode = 1; }); };
     process.once("SIGINT", stop); process.once("SIGTERM", stop);
   }).catch(() => { process.exitCode = 1; });

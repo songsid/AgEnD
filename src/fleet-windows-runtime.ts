@@ -44,6 +44,7 @@ export interface FleetWindowsRuntimeHost {
   removed?(name: string,config: InstanceConfig): void;
   machineAvailable?(machineId: string): boolean;
   paneCurrent?(name: string): boolean;
+  verifyLocalWorkspace?(cwd: string): void;
   /** `credentialProfile`: also refuses a Runtime that cannot honour it, a name that computer never reported, and one it reports as signed out. */
   validateMachine?(machineId: string, cli: string, sandbox?: unknown, credentialProfile?: string): void;
   machineGeneration?(machineId:string):string|null;
@@ -424,6 +425,7 @@ export class FleetWindowsRuntime {
         inputFrame=preparedLifecycle(name,options.requestContextInputId??null,task,inputOptions,execInput);
       }
     }
+    if (!existing && !agent.machineId) this.host.verifyLocalWorkspace?.(agent.cwd);
     let requestContext: RequestContextCallLease | undefined;
     let retireContext = (): void => {};
     if (!existing && this.requestContextLifecycle) {

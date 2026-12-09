@@ -1,3 +1,4 @@
+import { raiseLocalPaneLayoutFloor } from "../src/local-pane-layout-floor.js";
 import {RequestContextInstallationStore} from "../src/request-context-installation.js";
 import {requestContextGoBackAllowed} from "../src/request-context-activation.js";
 import {registerRequestContextDispatcher} from "../src/request-context-compatibility.js";
@@ -508,6 +509,15 @@ describe("M-3770 2.5: what Go back sets aside", () => {
 });
 
 describe("M-3770 2.5: Go back review (Fable #4547)", () => {
+  it("refuses Go back before replacing a package that cannot read the selected Windows pane layout", () => {
+    const w = committed();
+    raiseLocalPaneLayoutFloor(w.home, "private");
+    expect(readGoBackOffer(w.home, Date.now(), undefined, { verify: false }).eligible).toEqual([]);
+    const result = runGoBack(w.home, ID, goBackInit(w), { ...w.deps(noNpm), guard: guardOf([true]).guard });
+    expect(result).toMatchObject({ ok: false, outcome: "refused", reason: expect.stringMatching(/private folder for Windows agents/) });
+    expect(tupleOf(w.o, "2.4.1").version).toBe("2.4.1");
+  });
+
   it("F1: a guard that throws refuses this time only — the offer stays, and the next Go back goes through; a guard's false is cached", () => {
     const w = committed();
     let calls = 0;
