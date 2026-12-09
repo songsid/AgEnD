@@ -14,7 +14,14 @@ import yaml from "js-yaml";
 import { FleetManager } from "../src/fleet-manager.js";
 import { outboundHandlers } from "../src/outbound-handlers.js";
 import { dispatchAgentOperation, toolForAgentOp, ToolNotPermittedError } from "../src/agent-endpoint.js";
-import { hubTurnFloorCode, REQUEST_CONTEXT_POLICY_COPY } from "../src/request-context-policy.js";
+import { assertRequestContextOperation, hubTurnFloorCode, REQUEST_CONTEXT_POLICY_COPY, RequestContextPolicyError } from "../src/request-context-policy.js";
+import { captureRequestContextCall } from "../src/request-context-call.js";
+import { requestContextDigest } from "../src/request-context-store.js";
+import type { RequestContextV1 } from "../src/request-context-protocol.js";
+import { COMPOSITE_TOOLS, TOOLS } from "../src/channel/mcp-tools.js";
+import { EARLY_AGENT_OP_TOOLS, IPC_TYPE_TOOLS, TOOL_PROFILES } from "../src/tool-permissions.js";
+import { CONNECTOR_CALL_TOOL } from "../src/connector-tools.js";
+import { randomUUID } from "node:crypto";
 
 const dirs: string[] = [];
 const temp = (prefix: string) => { const d = mkdtempSync(join(tmpdir(), prefix)); dirs.push(d); return d; };
@@ -41,15 +48,70 @@ describe("H1: what the floor refuses", () => {
     for (const [tool, args, code] of cases) expect(hubTurnFloorCode(tool, args), `${tool} ${JSON.stringify(args)}`).toBe(code);
   });
 
-  it("leaves reads, plain contacts and everything else to their own checks", () => {
+  it("denies by default (Fable F1): settings, the owner's private reads, channel posts and the rest", () => {
+    for (const tool of ["set_web_settings", "update_fleet_defaults", "set_display_name", "set_description", "office_set", "checkout_repo", "release_repo",
+      "propose_update", "propose_contact_change", "hub_set_intro", "hub_offer_policy", "close_poll", "reply", "edit_message", "react", "set_web_theme", "not_a_tool"]) {
+      expect(hubTurnFloorCode(tool, {}), tool).toBe("settings");
+    }
+    for (const tool of ["get_instance_logs", "get_fleet_config", "get_web_settings", "get_usage", "get_cache_report", "hub_policy"]) expect(hubTurnFloorCode(tool, {}), tool).toBe("fleet");
+    expect(hubTurnFloorCode("react", { message_id: "web-1" })).toBe("settings");
+    expect(hubTurnFloorCode("hub_room_post", { room: "r", forwards: ["x"] })).toBe("forwards");
+    expect(hubTurnFloorCode("web_appearance", { action: "nope" })).toBe("invalid");
+    expect(hubTurnFloorCode("web_appearance", { action: "set", args: {} })).not.toBeNull();
+  });
+
+  it("lets through the policy's Hub reads, plain contacts, the Hub's own outputs and connector calls", () => {
     for (const action of ["list", "get", "mine", "projects"]) expect(hubTurnFloorCode("task", { action })).toBeNull();
-    for (const tool of ["list_instances", "describe_instance", "list_schedules", "list_decisions", "list_teams", "delivery_status", "reply", "react", "hub_room_post", "set_display_name"]) {
-      expect(hubTurnFloorCode(tool, { receipt_id: "r", forwards: ["x"] }), tool).toBeNull();
+    for (const tool of ["list_instances", "describe_instance", "list_schedules", "list_decisions", "list_teams", "delivery_status", "download_attachment", "hub_room_list", "hub_room_history", "office_view"]) {
+      expect(hubTurnFloorCode(tool, { receipt_id: "r" }), tool).toBeNull();
     }
     for (const tool of ["send_to_instance", "request_information", "report_result", "delegate_task"]) {
       expect(hubTurnFloorCode(tool, { steer: false, forwards: [] }), tool).toBeNull();
     }
-    expect(hubTurnFloorCode("web_appearance", { action: "nope" })).toBeNull();   // the handler refuses it anyway
+    expect(hubTurnFloorCode("report_result", { target_instance: "agend-hub", correlation_id: "c" })).toBeNull();
+    expect(hubTurnFloorCode("hub_room_post", { room: "r", text: "t" })).toBeNull();
+    expect(hubTurnFloorCode("react", { message_id: `hub-room-${randomUUID()}`, emoji: "👍" })).toBeNull();
+    expect(hubTurnFloorCode(CONNECTOR_CALL_TOOL, { tool: "x" })).toBeNull();
+  });
+
+  it("matches the installed policy for a covered Hub request on every tool the Fleet knows", () => {
+    const id = randomUUID(), room = randomUUID();
+    const context: RequestContextV1 = { ref: { version: 1, contextId: id, rootContextId: id }, rootEvidenceRef: "fixture", ingress: "hub",
+      initiatingActor: { kind: "person", platform: "hub", hubId: "demo-hub", id: "directory/demo-person" }, source: { instance: "demo-source", incarnation: "v1" },
+      sourceAudience: { kind: "room", ref: room } };
+    const lease = captureRequestContextCall({ token: randomUUID(), inputId: "admitted", context, wireSha256: requestContextDigest("input"),
+      owner: { instance: "demo-source", incarnation: "v1", workGeneration: "work", daemonBootId: "boot", spawnGeneration: 1, launchFenceEpoch: 0, deliveryEpoch: 0 } }, () => true);
+    const policy = (tool: string, args: Record<string, unknown>): string | null => {
+      try { assertRequestContextOperation({ instance: "demo-source", tool, args, admission: { coverage: "covered", lease } }, "en"); return null; }
+      catch (error) { if (error instanceof RequestContextPolicyError) return error.reason; throw error; }
+    };
+    const tools = new Set<string>([...TOOLS.map(t => t.name), ...Object.values(TOOL_PROFILES).flat(), ...Object.values(IPC_TYPE_TOOLS), ...Object.values(EARLY_AGENT_OP_TOOLS),
+      ...COMPOSITE_TOOLS.flatMap(c => Object.values(c.actions)), "hub_room_status"]);
+    expect(tools.size).toBeGreaterThan(80);
+    const variants = (tool: string): Array<Record<string, unknown>> => [
+      { room }, { target_instance: "agend-hub", correlation_id: "c", room }, { target_instance: "peer", forwards: ["x"] }, { target_instance: "peer", steer: true },
+      ...["list", "get", "create", "update", "claim"].map(action => ({ action })),
+      ...(tool === "react" ? [{ message_id: `hub-room-${randomUUID()}` }] : []),
+      ...COMPOSITE_TOOLS.filter(c => c.name === tool).flatMap(c => Object.keys(c.actions).map(action => ({ action, args: {} }))),
+    ];
+    // Decided by their handlers here: these need the request context the floor doesn't have (delegate_task's team, the
+    // owner's switch for MCP servers, a Hub room post's audience and a room history's room). react on a Hub room question: hubOperation's own rule, which the installed
+    // policy's channel check reaches first.
+    const contextBound = (tool: string, args: Record<string, unknown>, decided: string | null) =>
+      decided === "team" && (tool === "delegate_task" || args.request_kind === "task")
+      || tool === CONNECTOR_CALL_TOOL && decided === "settings"
+      || tool === "hub_room_post" && decided === "audience" || tool === "hub_room_history" && decided === "room"
+      || tool === "react" && String(args.message_id).startsWith("hub-room-") && decided === "settings";
+    let compared = 0;
+    const mismatches: string[] = [];
+    for (const tool of tools) for (const args of variants(tool)) {
+      const decided = policy(tool, args), floor = hubTurnFloorCode(tool, args);
+      if (contextBound(tool, args, decided)) { expect(floor, `${tool} ${JSON.stringify(args)}`).toBeNull(); continue; }
+      if (floor !== decided) mismatches.push(`${tool} ${JSON.stringify(args)}: policy ${decided}, floor ${floor}`);
+      compared++;
+    }
+    expect(mismatches).toEqual([]);
+    expect(compared).toBeGreaterThan(800);
   });
 });
 
@@ -69,6 +131,15 @@ describe("H1: when the floor applies", () => {
     expect(floor(undefined, new Error("unreadable")).result).toBe(copy.schedules);
     const { warn } = floor("hub-q1", false, "post_decision");
     expect(warn).toHaveBeenCalledWith({ instance: "dev", tool: "post_decision", code: "decisions" }, "hub-turn floor: refused");
+  });
+  it("lets the agent answer its own chat while the question only waits, never from the answer turn or an unknown turn", () => {
+    for (const tool of ["reply", "edit_message", "react"]) {
+      expect(floor(null, true, tool).result, tool).toBeNull();
+      expect(floor("hub-q1", true, tool).result, tool).toBe(copy.settings);
+      expect(floor(undefined, true, tool).result, tool).toBe(copy.settings);
+    }
+    expect(floor(null, true, "set_display_name").result).toBe(copy.settings);
+    expect(floor(null, true, "get_fleet_config").result).toBe(copy.fleet);
   });
   it("lets the same call through outside a Hub answer, and lets other calls through inside one", () => {
     expect(floor(null, false).result).toBeNull();

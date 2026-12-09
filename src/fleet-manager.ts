@@ -5218,16 +5218,19 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private hubQuestionSettled: ((agent: string, correlationId: string) => boolean) | null = null;
   hubContactRestricted(agent: string): boolean { return this.contactWindows().restricted(agent, this.hubSettledOutsideTurn()); }
   /**
-   * M-4283 (H1): agents, teams, schedules, rules, task writes, forwards, steer and broadcast are never made from a Hub
-   * answer turn — while the agent answers a Hub question (as its daemon says) or within that question's contact window —
-   * whether or not the request-context policy is installed. A window that can't be read counts as open (as C7 does).
+   * M-4283 (H1): while the agent answers a Hub question (as its daemon says) or within that question's contact window, a
+   * call gets the Hub rules (hubTurnFloorCode, deny by default), whether or not the request-context policy is installed.
+   * A window that can't be read counts as open (as C7 does). One exception: once the daemon says its current turn is
+   * another one, the agent can still answer its own chat while the question only waits — never from the answer turn.
    */
   hubTurnFloor(agent: string, tool: string, args: Record<string, unknown>): string | null {
     const code = hubTurnFloorCode(tool, args);
     if (!code) return null;
-    let answering: boolean;
-    try { answering = typeof this.hubAnswerTurns.get(agent) === "string" || this.hubContactRestricted(agent); } catch { answering = true; }
-    if (!answering) return null;
+    const turn = this.hubAnswerTurns.get(agent);
+    let open: boolean;
+    try { open = typeof turn === "string" || this.hubContactRestricted(agent); } catch { open = true; }
+    if (!open) return null;
+    if (turn === null && ["reply", "edit_message", "react"].includes(tool)) return null;
     this.logger.warn({ instance: agent, tool, code }, "hub-turn floor: refused");
     return new RequestContextPolicyError(code).message;
   }
