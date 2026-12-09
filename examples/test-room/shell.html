@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Office</title>
+<style>/* ROOM_STYLE */</style>
+</head>
+<body>
+<main id="stage">
+  <canvas id="room" aria-label="Office. Click a character for its menu"></canvas>
+  <div id="bar">
+    <strong>Office</strong>
+    <button type="button" id="cast-open" data-control="cast-open">Casting</button>
+    <span id="status" role="status"></span>
+  </div>
+  <div id="plate" hidden></div>
+  <div id="menu" class="pop" hidden></div>
+  <div id="gifts" class="pop" hidden></div>
+  <section id="cast" hidden aria-label="Casting">
+    <h2>Casting</h2>
+    <p>Choose the agent that plays each character. One agent can play several. Choose NPC to leave a character without an agent: you can still pat it and give it gifts.</p>
+    <div id="cast-rows"></div>
+    <div class="cast-buttons">
+      <button type="button" id="cast-close" data-control="cast-close">Cancel</button>
+      <button type="button" id="cast-save" data-control="cast-save" class="primary">Save</button>
+    </div>
+  </section>
+  <div id="toast" role="status" hidden></div>
+</main>
+<script id="content" type="application/json">/* ROOM_CONTENT */</script>
+<script id="background" type="text/plain">/* ROOM_BACKGROUND */</script>
+<script>/* ROOM_SCRIPTS */</script>
+</body>
+</html>
