@@ -92,7 +92,7 @@ export function takeHubDirectorySessionRotation(handle: HubDirectorySessionRotat
       // Return only copied SQL values. The caller advances the epoch, then inserts with NO further application callbacks.
       // M-3592: the successor keeps the predecessor's sign-in time and end, so an administrator's lower sign-in limit
       // still counts from when the person signed in, not from the rotation.
-      return { tokenHash: hash(state.token), id: state.newId, person: state.old.person, at: now, signedInAt: state.old.created_at, expiresAt: state.old.expires_at };
+      return { tokenHash: hash(state.token), id: state.newId, previousId: state.actor.sessionId, person: state.old.person, at: now, signedInAt: state.old.created_at, expiresAt: state.old.expires_at };
     },
     committed(operation: HubDirectorySettingsOperation) {
       state.phase = "committed"; state.operationId = operation.id; state.nextEpoch = operation.directoryEpoch;

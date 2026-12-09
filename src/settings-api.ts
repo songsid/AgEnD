@@ -4,6 +4,7 @@ import { HOST_MONITORING_PAGE_AVAILABLE, monitoringConfig, parseMonitoringSettin
 import { handleHubWebInitHttp } from "./hub/init/web-http.js";
 import { connectInstallInfo } from "./connect/install.js";
 import { handleHubWebAddressHttp } from "./hub/settings-web-address-http.js";
+import { handleHubWebAliasesHttp } from "./hub/settings-web-aliases-http.js";
 import { handleHubMemberAddressHttp } from "./hub/settings-member-address-http.js";
 import { handleHubDirectoryHostNoticeHttp } from "./hub/settings-directory-host-notice-http.js";
 import { handleHubDirectoryHostSettingsHttp } from "./hub/settings-directory-host-http.js";
@@ -236,6 +237,8 @@ export interface SettingsApiContext extends AppShellContext {
   hostClockDeps?(): import("./host-clock.js").HostClockDeps;
   eventLog?: { insert(instance: string, type: string, payload?: Record<string, unknown>): void } | null;
   hubWebAddress?():Promise<import("./hub/settings-web-address-control.js").HubWebAddressControl>;
+  /** M-4300: the Hub's other browser addresses (host owner only). */
+  hubWebAliases?():Promise<import("./hub/settings-web-aliases-http.js").HubWebAliasesControl>;
   hubMemberAddress?():Promise<import("./hub/settings-member-address-control.js").HubMemberAddressControl>;
   hubSetupSession?(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null;
   hubSetup?():Promise<import("./hub/init/web.js").HubWebInitializer>;
@@ -1677,6 +1680,7 @@ export function handleSettingsRequest(
 
   if(handleHubWebInitHttp(req,res,url,ctx))return true;
   if(handleHubWebAddressHttp(req,res,url,ctx))return true;
+  if(handleHubWebAliasesHttp(req,res,url,ctx))return true;   // M-4300
   if(handleHubMemberAddressHttp(req,res,url,ctx))return true;
   if (handleHubDirectoryHostNoticeHttp(req, res, url, ctx)) return true;
   if (handleHubDirectoryHostSettingsHttp(req, res, url, ctx)) return true;

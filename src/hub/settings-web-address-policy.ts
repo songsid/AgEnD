@@ -34,6 +34,9 @@ export function parseHubWebAddressCandidate(raw: unknown, currentHub: unknown): 
     // Reserve the port even through a DNS alias. The initializer/preview policy already forbids sharing these ports.
     if (p.origin === new URL(hub.memberOrigin).origin || p.listen.port === member.data.port)
         throw new HubWebAddressError("port_conflict");
+    // M-4300: an address already among the Hub's other addresses is taken off that list first (one address, one role).
+    if (Array.isArray(hub.webAliases) && hub.webAliases.includes(p.origin))
+        throw new HubWebAddressError("invalid");
     try {
         hubPreviewSettings({ web: hub.web, webOrigin: p.origin, memberOrigin: hub.memberOrigin,
             webListen: p.listen, memberListen: member.data });

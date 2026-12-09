@@ -219,6 +219,8 @@ export function createHubDirectorySettingsDecision(deps: HubDirectoryDecisionDep
       if (advanceHubSessionEpoch(db, input.expected.directoryEpoch) !== nextEpoch) throw new HubProtocolError("uncertain");
       if (successor) db.prepare("INSERT INTO hub_sessions(token_hash,id,person,created_at,seen_at,expires_at,state,directory_epoch) VALUES(?,?,?,?,?,?,'active',?)")
         .run(successor.tokenHash, successor.id, successor.person, successor.signedInAt ?? successor.at, successor.at, successor.expiresAt, nextEpoch);
+      // M-4300: the successor keeps the address its predecessor signed in at (removing that address ends it too).
+      if (successor) db.prepare("INSERT INTO hub_session_origins(session_id, origin) SELECT ?, origin FROM hub_session_origins WHERE session_id=?").run(successor.id, successor.previousId);
       const changed = db.prepare("UPDATE hub_settings_head SET operation_id=?,directory_epoch=? WHERE singleton=1 AND directory_epoch=? AND operation_id IS ?")
         .run(input.id, nextEpoch, input.expected.directoryEpoch, input.expected.operationId);
       if (changed.changes !== 1) throw new HubProtocolError("conflict");

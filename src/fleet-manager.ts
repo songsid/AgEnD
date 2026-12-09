@@ -3568,6 +3568,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     return this.hubWebAddressControl;
   }
+  /** M-4300: Settings → Hub → Hub address → "Also accept these addresses": the writer's v5 op, then the Hub mounts again. */
+  async hubWebAliases():Promise<import("./hub/settings-web-aliases-http.js").HubWebAliasesControl>{
+    await this.hubRuntimeCreated();
+    const writer=this.hubSettingsWriter?.webAliases;
+    if(this.shuttingDown||!writer)throw Error("The Hub is unavailable");
+    return {readHub:()=>(this.getRawFleetConfig() as {hub?:unknown}|null)?.hub,writer,settle:()=>this.applyHubSwitches()};
+  }
   private hubMemberAddressControl:import("./hub/settings-member-address-control.js").HubMemberAddressControl|null=null;
   async hubMemberAddress():Promise<import("./hub/settings-member-address-control.js").HubMemberAddressControl>{
     const runtime=await this.hubRuntimeCreated();

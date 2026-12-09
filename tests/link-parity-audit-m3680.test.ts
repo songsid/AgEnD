@@ -52,6 +52,7 @@ const NAMED: Record<string, string> = {
   "/api/settings/hub/security-notices/directory": "the Hub host owner's surface: this computer only (M-3278)",
   "/api/settings/hub/setup": "the Hub host owner's surface: this computer only (M-3278)",
   "/api/settings/hub/web-address": "the Hub host owner's surface: this computer only (M-3278)",
+  "/api/settings/hub/web-aliases": "the Hub host owner's surface: this computer only, as the Hub address card (M-4300)",
   "/api/settings/instances/x/x": "…/instances/<name>/<pause|wake>: routed",
   "/api/settings/secrets/x": "base of …/secrets/<id>/verify and …/apply: routed",
   "/auth": "a prefix",
