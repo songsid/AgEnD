@@ -422,8 +422,13 @@ const COLD_RESUME_RESUME_ROW = /^[ \t]*(?:[❯›][ \t]*)?(?:1\.[ \t]*)?Resume[ 
  */
 const COLD_RESUME_ESC_PARTS = new Set(["Esc to resume", "Esc to dismiss"]);
 const COLD_RESUME_FOOTER_PARTS = new Set(["Enter to confirm", ...COLD_RESUME_ESC_PARTS, "↑/↓ pick a row first", "↑↓ pick a row first"]);
+/**
+ * M-4359: 2.1.341 writes the key of a dialog hint in lower case ("enter to confirm · esc to cancel"). A hint part reads
+ * the same in either case: only its leading key word is folded, never the action after it.
+ */
+export const claudeHintKeyCase = (part: string): string => part.replace(/^(enter|esc|escape|tab) to /, (_m, key: string) => `${key[0]!.toUpperCase()}${key.slice(1)} to `);
 function coldResumeFooter(row: string): boolean {
-  const parts = row.trim().split(" · ");
+  const parts = row.trim().split(" · ").map(claudeHintKeyCase);
   return new Set(parts).size === parts.length && parts.every(part => COLD_RESUME_FOOTER_PARTS.has(part))
     && parts.includes("Enter to confirm") && parts.filter(part => COLD_RESUME_ESC_PARTS.has(part)).length === 1;
 }
@@ -698,7 +703,7 @@ function claudeQueueBlockAbove(rows: readonly string[], top: number): boolean {
 }
 
 /** The footer every confirm-style select dialog ends with (trust, bypass, MCP, resume, …). */
-const CLAUDE_CONFIRM_FOOTER = /^[ \t]*Enter to confirm · Esc to cancel[ \t]*$/;
+const CLAUDE_CONFIRM_FOOTER = /^[ \t]*[Ee]nter to confirm · [Ee]sc to cancel[ \t]*$/;   // M-4359: 2.1.341 lower-cases the keys
 
 export interface ClaudeChoiceDialogState {
   /** The dialog is the live, bottom-most interactive region. */
@@ -811,7 +816,7 @@ const AUTO_NUDGE_TITLE = /^[ \t]*Make auto mode your default permission mode\?[ 
 const AUTO_NUDGE_YES = /^[ \t]*([❯›])?[ \t]*Yes, set auto mode as my default permission mode[ \t]*$/;
 // M-4112: the No row names the mode the person's user settings chose ("manual mode", "plan mode", "accept edits").
 const AUTO_NUDGE_NO = /^[ \t]*([❯›])?[ \t]*No, keep (?:manual mode|plan mode|accept edits)[ \t]*$/;
-const AUTO_NUDGE_FOOTER = /^[ \t]*(?:Not answered yet · )?↑\/↓ to choose · Esc to cancel[ \t]*$/;
+const AUTO_NUDGE_FOOTER = /^[ \t]*(?:Not answered yet · )?↑\/↓ to choose · [Ee]sc to cancel[ \t]*$/;
 const DIALOG_TOP_RULE = /^[ \t]*─{20,}[ \t]*$/;
 /** A composer below a dialog's title means the title is a quote, not the live dialog. */
 const composerRow = (row: string): boolean => /^[ \t]*[─━╌]{20,}[ \t]*$/.test(row) || /^[ \t]*❯[ \t]*$/.test(row);
@@ -1031,7 +1036,7 @@ const CLAUDE_ACCOUNT_OWNER_NOT_SENT = /^[ \t]*(?:\S[ \t]+)?(?:This session belon
  * answers it: held for a person (Needs you), who gets both choices as buttons, each answered by its own key.
  */
 const CLASSIFIER_BILLING_TITLE = /^[ \t]*(?:We're changing auto mode to no longer charge for classifier requests in Claude Code\.|Auto mode switched to its built-in safety check for this session)[ \t]*$/;
-const CLASSIFIER_BILLING_FOOTER = /^[ \t]*Enter to continue · Esc to cancel[ \t]*$/;
+const CLASSIFIER_BILLING_FOOTER = /^[ \t]*[Ee]nter to continue · [Ee]sc to cancel[ \t]*$/;
 export const CLAUDE_CLASSIFIER_BILLING_PATTERN = /no longer charge for classifier requests|Auto mode switched to its built-in safety check/;
 function claudeClassifierBillingTitle(rows: readonly string[]): number {
   const title = claudeDialogTitleAt(rows, CLASSIFIER_BILLING_TITLE, rows.length - 1);
@@ -1120,7 +1125,7 @@ export function claudeSecurityNotesActive(pane: string): boolean {
 // Escape is its documented skip.
 export function claudeTerminalSetupActive(pane: string): boolean {
   const rows = claudeRows(pane);
-  if (rows.length < 4 || !/^[ \t]*Enter to confirm · Esc to skip[ \t]*$/.test(rows[rows.length - 1])) return false;
+  if (rows.length < 4 || !/^[ \t]*[Ee]nter to confirm · [Ee]sc to skip[ \t]*$/.test(rows[rows.length - 1])) return false;
   const above = rows.slice(Math.max(0, rows.length - 14), rows.length - 1);
   return above.some(r => /^[ \t]*Use Claude Code's terminal setup\?[ \t]*$/.test(r))
     && above.some(r => /No, maybe later with \/terminal-setup/.test(r));
@@ -1146,7 +1151,7 @@ export function claudeLoginScreenActive(pane: string): boolean {
   // 2.1.337 draws the field with no border (M-4172): a bare `>` row (typed text after it) between the label and the footer.
   let paste = -1;
   if (/Paste code here if prompted >[ \t]*$/.test(rows[rows.length - 1])) paste = rows.length - 1;
-  else if (/^[ \t]*Esc to go back[ \t]*$/.test(rows[rows.length - 1])) {
+  else if (/^[ \t]*[Ee]sc to go back[ \t]*$/.test(rows[rows.length - 1])) {   // M-4359: "esc to go back" on 2.1.341
     // Only the input field (and blank rows) between the label and the footer: the box's rows, or ONE bare `>` row (#4846 review:
     // two `>` rows are quoted text, not the field).
     const field: string[] = [];
@@ -1168,7 +1173,7 @@ export function claudeLoginScreenActive(pane: string): boolean {
   // gateway URL screen ends with "Press Enter to connect" (+ " · Esc for other login methods" unless the screen is
   // locked), under its "Cloud gateway" title. It is a sign-in a person finishes, like the menu below.
   // 2.1.326 composes the footer from key hints: "Enter to connect · Esc to go back" (just "Enter to connect" when locked).
-  if (/^[ \t]*(?:Press Enter to connect(?: · Esc for other login methods)?|Enter to connect(?: · Esc to go back)?)[ \t]*$/.test(rows[rows.length - 1])) {
+  if (/^[ \t]*(?:Press Enter to connect(?: · Esc for other login methods)?|[Ee]nter to connect(?: · [Ee]sc to go back)?)[ \t]*$/.test(rows[rows.length - 1])) {
     return rows.slice(Math.max(0, rows.length - 10), rows.length - 1).some(r => /^[ \t]*Cloud gateway[ \t]*$/.test(r));
   }
   // …and its "Trust gateway <host>?" step (the gateway's certificate fingerprint, the cursor on its No row; from the
@@ -1187,7 +1192,7 @@ export function claudeLoginScreenActive(pane: string): boolean {
   if (t < 0) return false;
   const below = rows.slice(t + 1).filter(r => r.trim() !== "");   // a blank row separates title and menu
   // 2.1.326 (/login) adds the dialog's own "Esc to cancel" footer under the options: once, as the last row.
-  if (below.length > 0 && /^[ \t]*Esc to cancel[ \t]*$/.test(below[below.length - 1])) below.pop();
+  if (below.length > 0 && /^[ \t]*[Ee]sc to cancel[ \t]*$/.test(below[below.length - 1])) below.pop();
   return below.length >= 2 && below.every(r => /^[ \t]*[❯›]?[ \t]*\d\.[ \t]+\S/.test(r));
 }
 
@@ -1304,7 +1309,7 @@ export function claudeDangerousCommandPromptState(pane: string): ClaudeDangerous
 }
 
 /** The Bash permission prompt's last row: its two hints in either order (2.1.339 swapped them), and any hint after them. */
-const CLAUDE_BASH_PERMISSION_FOOTER = /^[ \t]*(?:Esc to cancel · Tab to amend|Tab to amend · Esc to cancel)(?: · \S.*)?$/;
+const CLAUDE_BASH_PERMISSION_FOOTER = /^[ \t]*(?:[Ee]sc to cancel · [Tt]ab to amend|[Tt]ab to amend · [Ee]sc to cancel)(?: · \S.*)?$/;
 /** Native 2.1.287 four-choice Bash permission, observed but never approved. */
 export function claudeBashPermissionActive(pane: string): boolean {
   const rows = pane.replace(/\r/g, "").split("\n").filter(row => row.trim() !== "");
@@ -1360,7 +1365,7 @@ export const CLAUDE_BACKGROUND_WORK_EXIT = /^[ \t]*Background work is running[ \
 export function claudeBackgroundWorkExitActive(pane: string): boolean {
   const rows = pane.replace(/\r/g, "").split("\n").filter(row => row.trim() !== "");
   const footer = rows.length - 1;
-  if (footer < 4 || !/^[ \t]*Enter to confirm · Esc to cancel[ \t]*$/.test(rows[footer])) return false;
+  if (footer < 4 || !/^[ \t]*[Ee]nter to confirm · [Ee]sc to cancel[ \t]*$/.test(rows[footer])) return false;
   const head = rows.slice(Math.max(0, footer - 12), footer).findIndex(row => CLAUDE_BACKGROUND_WORK_EXIT.test(row));
   if (head < 0) return false;
   const block = rows.slice(Math.max(0, footer - 12), footer).slice(head).join("\n");
@@ -1427,7 +1432,7 @@ const FILE_SEND_MARK = /^[ \t│┃]*\* (?:the file at )?"|^[ \t│┃]*\* Name 
 const FILE_SEND_OPTION = /^[ \t]*[❯›]?[ \t]*(?:\d{1,2}\.[ \t]+)?(Yes|No)\b/;
 export function claudeFileSendCardActive(pane: string): boolean {
   const rows = claudeRows(pane).filter(row => row.trim() !== "");
-  if (!rows.length || !/^[ \t]*Esc(?:ape)? to cancel\b/.test(rows[rows.length - 1])) return false;
+  if (!rows.length || !/^[ \t]*[Ee]sc(?:ape)? to cancel\b/.test(rows[rows.length - 1])) return false;
   // The question and the menu above the footer, as one bounded run of rows. A narrow pane wraps the question
   // (#2992 review, Prism P2: "…Choose" / "No, and no files are sent."), and a wrapped row can even look like an
   // option, so every split is tried from the bottom: the menu is the rows below it, the question is what the rows
@@ -1517,7 +1522,7 @@ export function claudeMcpToolPrompt(pane: string): ClaudeMcpToolPrompt | null {
   const rows = claudeRows(pane);
   const footer = rows.length - 1;
   // M-4263: 2.1.339 puts the amend hint first ("Tab to amend · Esc to cancel"; option 1 only).
-  if (footer < 4 || !/^[ \t]*(?:Tab to amend · )?Esc(?:ape)? to cancel\b/.test(rows[footer])) return null;
+  if (footer < 4 || !/^[ \t]*(?:[Tt]ab to amend · )?[Ee]sc(?:ape)? to cancel\b/.test(rows[footer])) return null;
   let question = -1;
   for (let i = footer - 1; i >= Math.max(0, footer - 16); i--) {
     if (/^[ \t]*Do you want to proceed\?[ \t]*$/.test(rows[i])) { question = i; break; }

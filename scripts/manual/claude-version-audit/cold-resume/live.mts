@@ -91,6 +91,11 @@ const CASES: Record<string, { v: string; width: number; flags: Record<string, un
   "340-nolookup": { v: "340", width: 160, flags: { tengu_amber_tally: { ...TIER, newConversationPointer: false } } },
   "340-summary-lookup": { v: "340", width: 160, flags: { tengu_amber_tally: TIER, tengu_eager_brooks: true } },
   "340-summary-noidle": { v: "340", width: 160, flags: { tengu_amber_tally: TIER, tengu_eager_brooks: true }, userSettings: { idleCompaction: false } },
+  // 2.1.341 audit (M-4359): the input guide's keys are lower case ("enter to confirm · esc to resume").
+  "341-lookup": { v: "341", width: 160, flags: { tengu_amber_tally: TIER } },
+  "341-nolookup": { v: "341", width: 160, flags: { tengu_amber_tally: { ...TIER, newConversationPointer: false } } },
+  "341-summary-lookup": { v: "341", width: 160, flags: { tengu_amber_tally: TIER, tengu_eager_brooks: true } },
+  "341-summary-noidle": { v: "341", width: 160, flags: { tengu_amber_tally: TIER, tengu_eager_brooks: true }, userSettings: { idleCompaction: false } },
 };
 const logger = { info() {}, warn() {}, error() {}, debug() {}, child() { return this; } } as any;
 
