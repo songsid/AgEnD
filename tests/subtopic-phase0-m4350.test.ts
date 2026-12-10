@@ -255,6 +255,14 @@ describe("worktreeChanges: what counts", () => {
     writeFileSync(join(w, ".mcp.json"), JSON.stringify({ mcpServers: { mine: { command: "other-server" } } })); expect((await at())!.changes).toBe(1);
   });
 
+  it("#5082 review: an entry naming another agent's folder that shares the prefix (dev-2 beside dev) is not this agent's", async () => {
+    const { w, at } = await wt();
+    writeFileSync(join(w, "opencode.json"), JSON.stringify({ mcp: { "agend-dev-2": { command: ["/srv/agend/instances/dev-2/opencode-mcp-agend"] } } }));
+    expect((await at())!.changes).toBe(1);
+    writeFileSync(join(w, "opencode.json"), JSON.stringify({ mcp: { "agend-dev": { command: ["x"], environment: { AGEND_INSTANCE_DIR: "/srv/agend/instances/dev" } } } }));
+    expect((await at())!.changes, "the folder itself, as a whole value").toBe(0);
+  });
+
   it("skills: only a manifest name's SKILL.md is AgEnD's; a person's own skill, or a file added beside a managed SKILL.md, counts", async () => {
     const { w, at } = await wt();
     const skills = join(w, ".agents", "skills"); mkdirSync(join(skills, "managed"), { recursive: true }); mkdirSync(join(skills, "mine"));
