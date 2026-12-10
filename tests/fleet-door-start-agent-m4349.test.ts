@@ -318,7 +318,7 @@ describe("the operation record is the replay fence (#5089 review)", () => {
     expect(await s.start(caller, args(), () => true)).toMatchObject({ state: "started", agent: "release-notes", task: "uncertain" });
     expect(world.created).toEqual(["release-notes"]);
   });
-  it("a token at its cap is refused a new handoff; its existing operations still answer; other tokens are unaffected", async () => {
+  it("the cap counts handoff requests, refused ones too: one start and the rest refused reach it (#5089 review)", async () => {
     const store = makeStore(), s = new FleetDoorStartAgent(deps(store));
     const first = await s.start(caller, args(), () => true);
     for (let i = 1; i < FLEET_DOOR_OPERATIONS_PER_TOKEN; i++) {
@@ -327,7 +327,8 @@ describe("the operation record is the replay fence (#5089 review)", () => {
       store.settleRefused("tok-1", `filler-${i}`, "x");
     }
     await expect(s.start(caller, args({ operation_id: OP2, name: "Another" }), () => true)).rejects.toThrow(HANDOFF_TOKEN_FULL);
-    expect(HANDOFF_TOKEN_FULL).toContain(`limit of ${FLEET_DOOR_OPERATIONS_PER_TOKEN.toLocaleString("en-US")} started agents`);   // the copy states the real cap
+    expect(HANDOFF_TOKEN_FULL).toContain(`limit of ${FLEET_DOOR_OPERATIONS_PER_TOKEN.toLocaleString("en-US")} handoff requests`);   // the copy states the real cap
+    expect([world.created.length, store.reserved().length]).toEqual([1, 0]);                  // one start; the other 999 are refusals
     expect(await s.start(caller, args(), () => true)).toEqual(first);                       // the fence still answers
     expect(world.created).toEqual(["release-notes"]);
     expect((await s.start({ ...caller, tokenId: "tok-2" }, args({ operation_id: OP2, name: "Another" }), () => true)).state).toBe("started");
