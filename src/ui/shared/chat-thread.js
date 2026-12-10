@@ -400,7 +400,7 @@ export function createThread(list, scroller, opts) {
   }
   /**
    * M-4302 P2: an agent's ask for a secret. Open and asked here (the web chat): a masked field and Save, for whoever
-   * this page is — the server answers only the person asked. Asked in Discord: who it waits for. Ended: how.
+   * this page is — the server answers only the person asked. Asked in Discord or Telegram: who it waits for. Ended: how.
    */
   function secretAskHtml(r) {
     if (!r || typeof r.id !== "string" || !/^[0-9a-f]{32}$/.test(r.id) || typeof r.name !== "string") return "";
@@ -409,6 +409,7 @@ export function createThread(list, scroller, opts) {
     if (r.state === "saved") inner = `<span class="rb-note">${escAttr(sa("saved", who, r.name))}</span>`;
     else if (r.state === "expired") inner = `<span class="rb-note">${escAttr(sa("ended"))}</span>`;
     else if (r.where === "discord") inner = `<span class="rb-note">${escAttr(sa("waitDiscord", who))}</span>`;
+    else if (r.where === "telegram") inner = `<span class="rb-note">${escAttr(sa("waitTelegram", who))}</span>`;
     else if (!opts.answerSecretRequest) inner = `<span class="rb-note">${escAttr(sa("forWho", who))}</span>`;
     else inner = `<input type="password" class="sr-value" autocomplete="off" data-1p-ignore="true" data-lpignore="true" maxlength="4000" aria-label="${escAttr(sa("value", r.name))}" />`
       + `<button type="button" class="btn btn-sm" data-act="secretAnswer" data-arg="${escAttr(r.id)}">${escAttr(sa("save"))}</button>`

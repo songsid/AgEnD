@@ -16,6 +16,8 @@ const HOUR_MS = 60 * 60_000;
 export interface SecretRequestPerson { adapterId: string; userId: string; name: string }
 export interface SecretRequestPlace { adapterId: string; chatId: string; threadId?: string }
 export type SecretRequestState = "open" | "saved" | "expired";
+/** Where an ask is answered: the web chat's field, a Discord form, or a Telegram private chat (§4.2–§4.4). */
+export type SecretAskWhere = "web" | "discord" | "telegram";
 export interface SecretRequest {
   id: string;
   instance: string;

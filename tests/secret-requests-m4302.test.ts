@@ -271,7 +271,7 @@ describe("§4.1 the fleet: reply { secret_request }", () => {
   it.each([
     ["no for", { name: "gh" }, /secret_request for:/],
     ["a bad name", { name: "../x", for: "Ann@dc#ann" }, /secret_request name:/],
-    ["Telegram (P3)", { name: "gh", for: "Ann@tg#1" }, /isn't available on Telegram yet/],
+    ["a Telegram person, from a Discord chat", { name: "gh", for: "Ann@tg#1" }, /goes in a Telegram chat/],
     ["someone who can't talk to the agent here", { name: "gh", for: "Eve@dc#eve" }, /can't talk to you here/],
     ["a fleet bot", { name: "gh", for: "Bot@dc#bot-self" }, /can't talk to you here/],
   ])("refused, %s: the reply's error, nothing sent or asked", async (_n, ask, error) => {

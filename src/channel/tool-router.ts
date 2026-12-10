@@ -57,6 +57,8 @@ export function routeToolCall(
   respond: (result: unknown, error?: string) => void,
   /** #1266: a reply's buttons, prepared by the fleet (never read from the agent's arguments). */
   extra: { replyButtons?: Array<{ id: string; label: string }>; replyPoll?: PollRender;
+    /** M-4302 P3: a Telegram secret ask's link button (the fleet's, like replyButtons). */
+    urlButtons?: Array<{ label: string; url: string }>;
     prepareFiles?(paths: readonly string[]): Promise<import("../contact-auth-files.js").ContactFileLease | undefined>;
     replyFinished?(): Promise<void>;
     downloadAttachment?(fileId: string): Promise<string>;
@@ -92,7 +94,7 @@ export function routeToolCall(
         respond(null, "reply: this channel cannot send stickers");
         return true;
       }
-      const sendOpts = { threadId: replyThreadId, replyTo: args.reply_to as string, format, ...(extra.replyButtons?.length ? { replyButtons: extra.replyButtons } : {}), ...(extra.replyPoll ? { replyPoll: extra.replyPoll } : {}) };
+      const sendOpts = { threadId: replyThreadId, replyTo: args.reply_to as string, format, ...(extra.replyButtons?.length ? { replyButtons: extra.replyButtons } : {}), ...(extra.replyPoll ? { replyPoll: extra.replyPoll } : {}), ...(extra.urlButtons?.length ? { urlButtons: extra.urlButtons } : {}) };
       void (async () => {
         const lease = extra.prepareFiles ? await extra.prepareFiles(files) : undefined;
         if (lease) args.files = lease.paths;
