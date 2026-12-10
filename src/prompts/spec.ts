@@ -10,6 +10,12 @@ import type { SessionOomRetry } from "../session-oom-stop.js";
 import type { LoginCodeOwner } from "../web-login.js";
 
 export interface NonceButtonEntry {
+  selection?: {
+    actions: ReadonlyMap<string, string>;
+    authorize(userId: string, action: string): true | string;
+    apply(action: string, entry: NonceButtonEntry, data: AdapterCallbackData): Promise<void>;
+  };
+  selectionPost?: Promise<PrivateSentMessage>;
   durableKind?: string;
   durableClaim?: PromptClaim;
   policyOffer?: {holdId?: string; fallback: boolean; exposureId: string; consentId: string; version: number};
@@ -135,6 +141,7 @@ export interface AdapterCallbackData {
 export type PrivateSentMessage = import("../channel/types.js").SentMessage & { retire?: (text: string) => Promise<void> };
 
 export interface PostNonceButtonPromptOptions {
+  selection?: NonceButtonEntry["selection"];
   /** Only kinds with a declared safe title and an owning service can opt in. */
   durable?: DurablePromptPost;
   prefix: string;

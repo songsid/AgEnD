@@ -139,7 +139,6 @@ describe("doStopAll is wired to the sweep", () => {
       cancelButtons: new Map(),
       cancelButtonPublications: new Map(),
       cancelButtonIdleRetireTimers: new Map(),
-      pendingClassicStarts: new Map(),
       pendingNonceButtons: new Map(),
       mirrorBuffer: new Map(),
       adapterState: new Map(),
