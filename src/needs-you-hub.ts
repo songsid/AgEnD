@@ -1,3 +1,7 @@
+import {
+  NEEDS_ACK_PREFIX,
+  promptCallbackPattern,
+} from "./prompts/registry.js";
 /**
  * #1386: the fleet side of "Needs you". One derivation (needs-you.ts), recomputed on change, rendered to:
  * - each world's live message in its General and, optionally, its admins' DMs — only that world's items (§5.0, §5);
@@ -28,8 +32,7 @@ import {
 import { GroupMembership, topicUrl } from "./topic-link.js";
 import { NeedsYouLiveMessage, canonicalTarget, samePlace, type LiveAcks, type LivePointer, type LiveTarget } from "./needs-you-live.js";
 
-export const NEEDS_ACK_PREFIX = "needs-ack:";
-const ACK_RE = /^needs-ack:([0-9a-f]{32}):(ack|confirm|back|answer)$/;
+const ACK_RE = promptCallbackPattern(NEEDS_ACK_PREFIX, /([0-9a-f]{32}):(ack|confirm|back|answer)$/);
 /** A Send back or Answer prompt waits this long for its reply (monotonic). */
 export const TASK_REPLY_TTL_MS = 10 * 60_000;
 /** Send back / Answer prompts open at once, being sent or waiting for their reply, over every card and person (#2306 review). */
@@ -810,3 +813,5 @@ export class NeedsYouHub {
     this.taken.clear();
   }
 }
+
+export { NEEDS_ACK_PREFIX } from "./prompts/registry.js";

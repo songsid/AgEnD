@@ -1,3 +1,14 @@
+import {
+  BACKEND_SELECT_CALLBACK_PREFIX,
+  CLASSIC_START_BACKEND_SELECT_ID,
+  DASHBOARD_CALLBACK_PREFIX,
+  DISCORD_PROMPT_SELECT_PREFIX,
+  MODEL_SELECT_CALLBACK_PREFIX,
+  REPLY_BUTTON_PREFIX,
+  SECRET_ASK_BUTTON_PREFIX,
+  SECRET_ASK_MODAL_PREFIX,
+  promptCallbackPattern,
+} from "../../prompts/registry.js";
 import { nativeHumanOrigin } from "../../human-delivery-receipts.js";
 import { EventEmitter } from "node:events";
 import { CPU_PROFILE_MAX_SECONDS } from "../../cpu-profile.js";
@@ -111,7 +122,6 @@ export const DISCORD_START_BACKEND_CHOICES = [
   { name: "Meta Muse Code", value: "muse" },
 ] as const;
 
-const CLASSIC_START_BACKEND_SELECT_ID = "classic-start-backend";
 
 export interface DiscordAdapterOptions {
   id: string;
@@ -159,8 +169,6 @@ export function buttonRows(choices: ReadonlyArray<{ id: string; label: string }>
 }
 
 /** M-4302 P2: an ask-for-a-secret's button, and its form (the ask's id follows each prefix). */
-export const SECRET_ASK_BUTTON_PREFIX = "sr:";
-export const SECRET_ASK_MODAL_PREFIX = "srm:";
 
 /** #1823: the deadline line under a poll's text, and how a closed poll's line is found again. */
 function discordPollLine(deadline: number): string {
@@ -231,7 +239,7 @@ function privateComponentReplies(interaction: {
   return {
     ...(interaction.message.flags?.has(MessageFlags.Ephemeral) ? {
       editClicked: (text: string) => edit(text),
-      ...(/^(?:model|backend)-select:/.test(callbackData) ? {
+      ...((callbackData.startsWith(MODEL_SELECT_CALLBACK_PREFIX) || callbackData.startsWith(BACKEND_SELECT_CALLBACK_PREFIX)) ? {
         editSelection: async (text: string, choices?: Choice[], format?: "select" | "buttons") => {
           const components = !choices ? [] : format === "select" ? selectRows(choices) : buttonRows(choices);
           return (await interaction.editReply({ content: truncatePreview(text, DISCORD_MAX_LENGTH), components, allowedMentions: { parse: [] } })).id;
@@ -240,7 +248,7 @@ function privateComponentReplies(interaction: {
       // #1610: only the buttons change — the content (a sign-in message) stays as it is.
       replaceClickedButtons: async (choices: Choice[]) => { await interaction.editReply({ components: buttonRows(choices) }); },
     } : {}),
-    ...(callbackData.startsWith("dashboard:") ? { respondPrivate: async (text: string, choices?: Choice[]) => {
+    ...(callbackData.startsWith(DASHBOARD_CALLBACK_PREFIX) ? { respondPrivate: async (text: string, choices?: Choice[]) => {
       const sent = await interaction.followUp({ content: text, flags: MessageFlags.Ephemeral | MessageFlags.SuppressEmbeds, allowedMentions: { parse: [] }, components: choices ? buttonRows(choices) : [] });
       return { chatId: interaction.channelId ?? "", messageId: sent.id, retire: (outcome: string) => edit(outcome, sent.id) };
     } } : {}),
@@ -846,7 +854,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
           // message and fleet admin. Anything else is dropped, with a log line.
           if (interaction.guildId !== this.guildId && !this.openChannels.has(interaction.channelId ?? "")
             && !NONCE_BUTTON_ID.test(interaction.customId)
-            && !/^backend-select:[0-9a-f]{12}:[01]$/.test(interaction.customId)) {
+            && !promptCallbackPattern(BACKEND_SELECT_CALLBACK_PREFIX, /[0-9a-f]{12}:[01]$/).test(interaction.customId)) {
             console.info(`[discord:${this.id}] ignored a button outside the primary guild (guild ${interaction.guildId ?? "none"}, channel ${interaction.channelId ?? "none"})`);
             return;
           }
@@ -1791,7 +1799,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
       rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(labels.slice(i, i + BUTTONS_PER_ROW).map((label, j) => {
         const chosen = "chosenIndex" in outcome && outcome.chosenIndex === i + j;
         const text = chosen ? t("reply_buttons.chosen", label, (outcome as { by: string }).by) : label;
-        return new ButtonBuilder().setCustomId(`rb:closed:${i + j}`).setLabel(text.length > 80 ? `${text.slice(0, 79)}…` : text)
+        return new ButtonBuilder().setCustomId(`${REPLY_BUTTON_PREFIX}closed:${i + j}`).setLabel(text.length > 80 ? `${text.slice(0, 79)}…` : text)
           .setStyle(chosen ? ButtonStyle.Success : ButtonStyle.Secondary).setDisabled(true);
       })));
     }
@@ -2219,7 +2227,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
     const channel = await this._fetchTextChannel(channelId);
 
     const select = new StringSelectMenuBuilder()
-      .setCustomId(`prompt-${randomBytes(6).toString("hex")}`)
+      .setCustomId(`${DISCORD_PROMPT_SELECT_PREFIX}${randomBytes(6).toString("hex")}`)
       .setPlaceholder("Choose an option")
       .addOptions(choices.map(choice => ({
         label: choice.label.slice(0, 100),
@@ -2387,3 +2395,5 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────
+
+export { SECRET_ASK_BUTTON_PREFIX, SECRET_ASK_MODAL_PREFIX } from "../../prompts/registry.js";
