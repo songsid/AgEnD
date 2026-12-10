@@ -22,6 +22,7 @@ import { isTelegramParseRefusal, markdownToTelegramHtml } from "../telegram-mark
 import type { AccessManager } from "../access-manager.js";
 import { MessageQueue } from "../message-queue.js";
 import { t } from "../../locale.js";
+import { promptReason } from "../../prompts/reasons.js";
 import { isTelegramEditNotModified, ReplyTargetGoneError, StrictReplyRefusedError } from "../message-edit-errors.js";
 import { POLL_STATUS_CALLBACK, pollRemaining, type PollRender } from "../../reply-polls.js";
 
@@ -630,7 +631,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
       if (isBacklog) {
         if (update.callback_query) {
           // The card's date is not the click's; queued callbacks are stale by being in the backlog.
-          ctx.answerCallbackQuery().catch(() => {});
+          ctx.answerCallbackQuery({ text: promptReason("queued-offline") }).catch(() => {});
           return;
         }
         const ageMs = telegramUpdateAgeMs(update, Date.now());
