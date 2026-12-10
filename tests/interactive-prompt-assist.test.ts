@@ -182,7 +182,7 @@ describe("interactive prompt General assistance", () => {
     expect(editMessageRemoveButtons).toHaveBeenCalledWith(
       "fleet-group",
       "assist-message",
-      "🙋 You're handling worker's prompt yourself; General was not asked.",
+      notifyAlert.mock.calls[0][1].message + "\n🙋 You're handling worker's prompt yourself; General was not asked.",
       "general-topic",
     );
     expect(ipcSend).not.toHaveBeenCalled();
@@ -224,7 +224,7 @@ describe("interactive prompt General assistance", () => {
     expect(editMessageRemoveButtons).toHaveBeenCalledWith(
       "fleet-group",
       "assist-message",
-      t("interactive.self_assist", "general"),
+      alert.message + "\n" + t("interactive.self_assist", "general"),
       "general-topic",
     );
     const text = t("interactive.self_assist", "general");

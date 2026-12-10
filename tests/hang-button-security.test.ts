@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
 import { InstanceLifecycle, type LifecycleContext } from "../src/instance-lifecycle.js";
-import { setLocale } from "../src/locale.js";
+import { setLocale, t } from "../src/locale.js";
 
 // The hang Force-restart button predates the nonce-armed prompt pattern that
 // #530/#534 established. Until this suite's feature branch it was: callback
@@ -40,6 +40,7 @@ describe("hang notification buttons", () => {
       threadId: "worker-topic",
     });
     const editMessageRemoveButtons = vi.fn().mockResolvedValue(undefined);
+    const removeMessageButtons = vi.fn().mockResolvedValue(undefined);
     const editMessage = vi.fn().mockResolvedValue(undefined);
     const adapter = {
       id: "telegram-main",
@@ -47,6 +48,7 @@ describe("hang notification buttons", () => {
       sendText,
       notifyAlert,
       editMessageRemoveButtons,
+      removeMessageButtons,
       editMessage,
     } as any;
     const fm = new FleetManager(dir);
@@ -73,7 +75,7 @@ describe("hang notification buttons", () => {
       channelConfig: fm.fleetConfig!.channels![0],
     } as any);
     const restartSingleInstance = vi.spyOn(fm, "restartSingleInstance").mockResolvedValue(undefined);
-    return { fm, notifyAlert, editMessageRemoveButtons, editMessage, restartSingleInstance };
+    return { fm, notifyAlert, editMessageRemoveButtons, removeMessageButtons, editMessage, restartSingleInstance };
   }
 
   function callback(id: string, userId = "admin") {
@@ -132,10 +134,11 @@ describe("hang notification buttons", () => {
     // restart Classic instances — the old hand-rolled stop+start did neither.
     expect(restartSingleInstance).toHaveBeenCalledOnce();
     expect(restartSingleInstance).toHaveBeenCalledWith("worker", { explicit: true, ownerCurrent: expect.any(Function) });
+    const title = notifyAlert.mock.calls[0][1].message.split("\n")[0];
     expect(editMessage).toHaveBeenCalledWith(
       "fleet-group",
       "hang-message",
-      "✅ worker restarted.",
+      title + "\n✅ worker restarted.",
       "worker-topic",
     );
   });
@@ -195,18 +198,18 @@ describe("hang notification buttons", () => {
   });
 
   it("treats a pre-upgrade payload (hang:restart:<name>) as stale instead of acting on it", async () => {
-    const { fm, editMessageRemoveButtons, restartSingleInstance } = setup();
+    const { fm, removeMessageButtons, editMessageRemoveButtons, restartSingleInstance } = setup();
+    const ack = vi.fn();
 
-    const handled = await (fm as any).handleHangPrompt(callback("hang:restart:worker"), "telegram-main");
+    const handled = await (fm as any).handleHangPrompt({
+      ...callback("hang:restart:worker"), clickedText: "Worker looks stuck. Restart?", ack,
+    }, "telegram-main");
 
     expect(handled).toBe(true);
     expect(restartSingleInstance).not.toHaveBeenCalled();
-    expect(editMessageRemoveButtons).toHaveBeenCalledWith(
-      "fleet-group",
-      "hang-message",
-      expect.stringContaining("expired"),
-      "worker-topic",
-    );
+    expect(ack).toHaveBeenCalledExactlyOnceWith(t("buttons.stale_named", "Worker looks stuck. Restart?"));
+    expect(removeMessageButtons).toHaveBeenCalledExactlyOnceWith("fleet-group", "hang-message", "worker-topic");
+    expect(editMessageRemoveButtons).not.toHaveBeenCalled();
   });
 
   it("reports a restart failure honestly instead of claiming success", async () => {
@@ -220,7 +223,7 @@ describe("hang notification buttons", () => {
     expect(editMessage).toHaveBeenCalledWith(
       "fleet-group",
       "hang-message",
-      expect.stringContaining("Failed to restart worker"),
+      notifyAlert.mock.calls[0][1].message.split("\n")[0] + "\n" + t("hang.restart_failed", "worker", "Instance not found: worker"),
       "worker-topic",
     );
   });

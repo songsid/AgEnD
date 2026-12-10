@@ -93,9 +93,9 @@ export function latestNamedIngress(output: string): readonly NamedIngressRule[] 
 export type IngressRouteProof = "ok" | "no-rule" | "other-rule-first" | "path" | "service";
 /**
  * M-4278: the first path segment of everything the public link serves (public-web-gateway.ts isPublicWebRoute, the
- * shell's /ui pages, web-icons.ts): pinned against them by a test. The root page `/` has none.
+ * shell's /ui pages, web-icons.ts, the M-4320 Muse door /mcp): pinned against them by a test. The root page `/` has none.
  */
-export const PUBLIC_LINK_SEGMENTS: readonly string[] = ["signin", "ui", "view", "auth", "api", "assets", "settings", "stop",
+export const PUBLIC_LINK_SEGMENTS: readonly string[] = ["signin", "ui", "view", "auth", "api", "assets", "settings", "stop", "mcp",
   "apple-touch-icon.png", "favicon.ico", "favicon.svg", "icon-192.png", "icon-512.png", "icon-maskable-192.png",
   "icon-maskable-512.png", "manifest.webmanifest", "sw.js"];
 /** `^/`, a literal segment (letters, digits, `_~-`, an escaped dot), then what follows it. */

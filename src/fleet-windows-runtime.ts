@@ -5,6 +5,7 @@ import { runWithRequestContextAdmission, type RequestContextAdmissionPort, type 
 import { RequestContextReferenceMap, type RequestContextRegistrationGate } from "./request-context-fence.js";
 /** Windows execution adapter for the ordinary Fleet instance registry and delivery facade. */
 import { OPERATIONS_MAX_CHARS } from "./instructions.js";
+import { isWritableToolSetName } from "./tool-permissions.js";
 import { addsSecondGeneral } from "./web-only-fleet.js";
 import { formatHumanInboundMessage } from "./human-delivery-receipts.js";
 import { randomUUID } from "node:crypto";
@@ -64,7 +65,7 @@ export interface NativeRuntimeDeliveryOptions {
   /** A durable outbox fences its attempt immediately before the native task is claimed. */
   beforeStart?: () => void;
 }
-export type NativeRuntimePatch = Pick<InstanceConfig,"display_name"|"description"|"systemPrompt"|"operations"|"model"|"working_directory"|"native_sandbox"|"tags">;
+export type NativeRuntimePatch = Pick<InstanceConfig,"display_name"|"description"|"systemPrompt"|"operations"|"model"|"working_directory"|"native_sandbox"|"tags"|"tool_set">;
 export type NativeExecutionResult = WindowsCliTask & {reportedCorrelationIds?: readonly string[]};
 
 export class FleetWindowsRuntime {
@@ -235,7 +236,9 @@ export class FleetWindowsRuntime {
     if (!fleet) throw new Error("Fleet configuration is unavailable");
     // #3021 review: a Windows agent inherits the defaults too — never a second General on a fleet with no chat connection.
     if (addsSecondGeneral(fleet as never)) throw new Error("one_general: this fleet already has its General, and a new agent would inherit defaults.general_topic: true");
-    const {tags,credentialProfile,...profile} = input;
+    // M-4326: `toolSet` is General's direct request only (the web's and other agents' requests never carry it).
+    const {tags,credentialProfile,toolSet,...profile} = input;
+    if (toolSet !== undefined && !isWritableToolSetName(toolSet)) throw new Error("Invalid Windows instance tool_set");
     if (credentialProfile !== undefined) {
       if (profile.machineId === undefined || !isCredentialProfileCli(profile.cli)) throw new Error(`A credential profile is a ${PROFILE_CLI_NAMES()} sign-in kept on a paired Runtime computer; choose that computer and ${PROFILE_CLI_NAMES()}`);
       assertCredentialProfileName(credentialProfile);
@@ -251,7 +254,7 @@ export class FleetWindowsRuntime {
         if (Object.hasOwn(fleet.instances,name)) throw new Error("Instance name already exists");
         // #3021 review r2: asked again at the commit, after the profile's await — a create made meanwhile counts.
         if (addsSecondGeneral(fleet as never)) throw new Error("one_general: this fleet already has its General, and a new agent would inherit defaults.general_topic: true");
-        fleet.instances[name] = {...nativeInstanceConfig(agent),...binding,...(Array.isArray(tags) ? {tags:tags as string[]} : {}),
+        fleet.instances[name] = {...nativeInstanceConfig(agent),...binding,...(Array.isArray(tags) ? {tags:tags as string[]} : {}),...(toolSet !== undefined ? {tool_set:toolSet as string} : {}),
           ...(credentialProfile ? {backend_options:{[agent.cli]:{credential_profile:credentialProfile as string}}} : {})};
         this.host.save();
       };
@@ -266,7 +269,8 @@ export class FleetWindowsRuntime {
     return {name,runtime:"windows",agent};
   }
   previewUpdate(name: string, patch: Partial<NativeRuntimePatch>): WindowsAgent {
-    if(!patch||typeof patch!=="object"||Array.isArray(patch)||Object.keys(patch).some(key=>!["display_name","description","systemPrompt","operations","model","working_directory","native_sandbox","tags"].includes(key)))throw Error("Unknown Windows instance setting");
+    if(!patch||typeof patch!=="object"||Array.isArray(patch)||Object.keys(patch).some(key=>!["display_name","description","systemPrompt","operations","model","working_directory","native_sandbox","tags","tool_set"].includes(key)))throw Error("Unknown Windows instance setting");
+    if(Object.hasOwn(patch,"tool_set")&&!isWritableToolSetName(patch.tool_set))throw Error("Invalid Windows instance tool_set");
     // M-3522: context text only, stored as it is (the instructions carry it); its shape is still checked here.
     if(Object.hasOwn(patch,"operations")&&patch.operations!==undefined&&(typeof patch.operations!=="string"||patch.operations.length>OPERATIONS_MAX_CHARS))throw Error("Invalid Windows instance operations text");
     if(Object.hasOwn(patch,"tags")&&(!Array.isArray(patch.tags)||patch.tags.length>32||patch.tags.some(tag=>typeof tag!=="string"||!tag||tag.length>64)))throw Error("Invalid Windows instance tags");

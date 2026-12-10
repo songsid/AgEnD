@@ -1766,7 +1766,9 @@ describe("FleetManager", () => {
         userId: "owner",
         respond: vi.fn().mockResolvedValue(undefined),
       }, adapter);
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
+      expect(adapter.editMessageRemoveButtons).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
 
       expect(start).not.toHaveBeenCalled();
       expect(classicChannels.get("12345", "telegram")).toBeUndefined();

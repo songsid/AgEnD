@@ -349,6 +349,10 @@ export function bypassesWebGate(
   const method = req.method ?? "GET";
   if (method === "GET" && req.url === "/health") return true;
   if (method === "POST" && req.url === "/agent") return true;
+  // M-4320 (#5053): the Fleet's Muse door — one MCP route for a bound owner
+  // token. Its own bearer check is the gate, so it skips the session gate here;
+  // the web-api route still refuses quick tunnels and re-checks the binding.
+  if (method === "POST" && path === "/mcp/fleet") return true;
   if (isAuthPath(path)) return true;
   return (method === "GET" || method === "HEAD") && config?.web?.view_access !== "session" && isViewRead(path);
 }

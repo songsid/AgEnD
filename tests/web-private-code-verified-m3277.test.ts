@@ -66,7 +66,7 @@ function rig(over: Partial<SessionAuthorizationDeps> = {}) {
     event: (type, payload) => { events.push([type, payload]); },
     text: { ask: (c) => `ASK ${c.label}`, confirmed: (c) => `OK ${c.label} ${c.until}`, signedIn: (c) => `SIGNED IN ${c.label} ${c.peer} ${c.until}`, signedInHint: () => "SIGNED-IN HINT",
       denied: (c) => `DENIED ${c.label}`, expired: (c) => `EXPIRED ${c.label}`, refused: (c) => `REFUSED ${c.label} ${c.refusal}`, revoked: (c) => `REVOKED ${c.label}`,
-      notSaved: (c) => `NOT SAVED ${c.label}`, ended: (c) => `ENDED ${c.label}`, generalHint: () => "HINT", confirmLabel: () => "Confirm", notMeLabel: () => "Not me", notYours: () => "NOT YOURS" },
+      notSaved: (c) => `NOT SAVED ${c.label}`, ended: (c) => `ENDED ${c.label}`, generalHint: () => "HINT", confirmLabel: () => "Confirm", notMeLabel: () => "Not me", notYours: () => "NOT YOURS", spent: () => "SPENT" },
     log: { warn: vi.fn() }, ...over,
   };
   return { r: new SessionAuthorizationRequests(deps), sent, edits, hints, events, signedOut, wall };

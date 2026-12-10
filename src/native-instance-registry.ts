@@ -10,6 +10,8 @@ import type { WindowsAgent, WindowsAgents, WindowsAgentPatch } from "./windows-a
 export const WINDOWS_CREATE_REFUSED = "Windows agents can only be created by an administrator in the web dashboard (Fleet → New agent → Native Windows) or confirmed in General after an agent's create_instance request, not through a template or any other path";
 /** M-2239 P1-1: why another agent's MCP call may not reconfigure or replace a Windows agent. */
 export const WINDOWS_CONFIG_REFUSED = "A Windows agent's settings are changed by an administrator: in the web dashboard, or confirmed in General after an update_instance_config request (display_name, description and model only)";
+/** #2942 / M-4326: a Windows agent's tool_set comes from General's own request or from a person in Settings, never another agent. */
+export const WINDOWS_TOOL_SET_REFUSED = "A Windows agent's tool_set is set by General, or by a person in Settings on the host; other agents' requests cannot set it";
 
 export type NativeInstanceConfig = InstanceConfig & { runtime:"windows"; native_agent_id:string; native_sandbox:"read-only"|"workspace-write" };
 export function nativeInstanceName(agentId: string): string {

@@ -230,7 +230,7 @@ describe("the fleet: a quick-link session authorized, and the link's end", () =>
       try {
         const rec = h.gatewaySession();
         const want = va.loopback_only ? "loopback_only" : "quick_link_off";
-        expect([h.s.authorizeWebSession(rec, "quick_link", true), h.s.sessionAuthorizationRequests().deps.authorize(rec.handle, "quick_link")], JSON.stringify(va))
+        expect([h.s.authorizeWebSession(rec, "quick_link", true), h.s.sessionAuthorizationRequests().deps.authorize(rec.handle, "quick_link", rec.owner)], JSON.stringify(va))
           .toEqual([{ ok: false, refusal: want }, { ok: false, refusal: want }]);
       } finally { h.close(); }
     }
@@ -241,7 +241,7 @@ describe("the fleet: a quick-link session authorized, and the link's end", () =>
       const rec = h.gatewaySession();
       h.s.publicWebLink = { openSignin: () => ({ exposureId: "e".repeat(32), url: `https://${QUICK}/`, owner: {} }) };
       const deps = h.s.sessionAuthorizationRequests().deps;
-      const tapped = deps.authorize(rec.handle, "quick_link");
+      const tapped = deps.authorize(rec.handle, "quick_link", rec.owner);
       const ask = deps.text.ask({ label: "phone", peer: "quick_link", askedAt: Date.now(), until: Date.now() + 1000 });
       expect([tapped.ok, h.s.webAuthority({ session: rec, gateway: true, peer: "quick_link" }).authority.kind, ask.includes("the internet"), ask.includes("temporary public link")])
         .toEqual([true, "web-verified", true, true]);

@@ -15,7 +15,7 @@ import type { Logger } from "./logger.js";
 import type { RoutingEngine } from "./routing-engine.js";
 import type { InstanceLifecycle, LifecycleCreateArgs } from "./instance-lifecycle.js";
 import { WAKE_UNSUPERVISED_ERROR } from "./instance-lifecycle.js";
-import { isNativePaneInstance, isWindowsInstance, WINDOWS_CONFIG_REFUSED, WINDOWS_CREATE_REFUSED } from "./native-instance-registry.js";
+import { isNativePaneInstance, isWindowsInstance, WINDOWS_CONFIG_REFUSED, WINDOWS_CREATE_REFUSED, WINDOWS_TOOL_SET_REFUSED } from "./native-instance-registry.js";
 import type { EventLog } from "./event-log.js";
 import { deliveryContentDigest, deliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusSelector } from "./delivery-outbox.js";
 import type { z } from "zod";
@@ -140,10 +140,10 @@ export interface OutboundContext {
   /** M-3674: the last turn another agent started for `name` (a message from another instance it took up), ISO or null. */
   lastAgentTurnOf?(name: string): string | null;
   startInstance(name: string, config: InstanceConfig, topicMode: boolean, kind?: "fleet-topic" | "classic", resumePaused?: boolean): Promise<void>;
-  /** #2942: a Windows create an agent asked for — held as a pending settings change for a fleet admin's General card. */
-  requestWindowsCreate?(requester: string, rawArgs: Record<string, unknown>): Promise<{ id: string; state: string }>;
-  /** #2942: a Windows agent's settings (display_name, description, model) an agent asked to change — held the same way. */
-  requestWindowsConfig?(requester: string, name: string, patch: Record<string, unknown>): Promise<{ id: string; state: string }>;
+  /** #2942: a Windows create an agent asked for — held as a pending settings change for a fleet admin's General card (M-4326: General's own applies at once). */
+  requestWindowsCreate?(requester: string, rawArgs: Record<string, unknown>): Promise<WindowsRequestView>;
+  /** #2942: a Windows agent's settings (display_name, description, model) an agent asked to change — held the same way (M-4326: General's own applies at once, tool_set included). */
+  requestWindowsConfig?(requester: string, name: string, patch: Record<string, unknown>): Promise<WindowsRequestView>;
   /** M-2297: the fleet's stop (lifecycle transition; a native pane closed, never detached). Throws when it cannot. */
   stopInstance(name: string): Promise<{ backgroundWorkEnded: boolean }>;
   /** #3715: a ClassicBot room's account (backend_options.<cli>.credential_profile), written and relaunched as Settings does. */
@@ -1645,11 +1645,7 @@ const updateInstanceConfig: Handler = async (ctx, rawArgs, respond, meta) => {
     respond(null, "General cannot change its own tool_set through a tool; use Settings or fleet.yaml (privilege boundary, #804/#814)");
     return;
   }
-  if ((rawArgs as any)?.config?.tool_set !== undefined && typeof target === "string" &&
-      instances && Object.hasOwn(instances, target) && isWindowsInstance(instances[target])) {
-    respond(null, WINDOWS_TOOL_SET_REFUSED);
-    return;
-  }
+  // M-4326: General's tool_set for a Windows agent goes on to its Windows request below (applied at once, validated there).
   // #3715 (M-2961): a ClassicBot room takes its AI account and nothing else. The raw keys decide (the schema strips
   // unknown ones), so an unsupported field is refused rather than dropped.
   if (typeof target === "string" && !(instances && Object.hasOwn(instances, target))
@@ -1667,7 +1663,9 @@ const updateInstanceConfig: Handler = async (ctx, rawArgs, respond, meta) => {
     // config alone would let an unknown field through as an empty request.
     const rawConfig = ((rawArgs as any)?.config ?? {}) as Record<string, unknown>;
     const rawFields = Object.keys(rawConfig).filter(key => rawConfig[key] !== undefined);
-    if (!ctx.requestWindowsConfig || !meta?.instanceName || !rawFields.length || rawFields.some(key => !WINDOWS_MCP_EDITABLE.has(key))) { respond(null, WINDOWS_CONFIG_REFUSED); return; }
+    const editable = meta?.instanceName && isGeneralInstance(ctx.fleetConfig, meta.instanceName) ? WINDOWS_GENERAL_EDITABLE : WINDOWS_MCP_EDITABLE;
+    if (rawFields.includes("tool_set") && editable === WINDOWS_MCP_EDITABLE) { respond(null, WINDOWS_TOOL_SET_REFUSED); return; }
+    if (!ctx.requestWindowsConfig || !meta?.instanceName || !rawFields.length || rawFields.some(key => !editable.has(key))) { respond(null, WINDOWS_CONFIG_REFUSED); return; }
     try {
       const view = await ctx.requestWindowsConfig(meta.instanceName, v.data.name, Object.fromEntries(rawFields.map(key => [key, rawConfig[key]])));
       respond(windowsRequestAnswer(view));
@@ -2184,10 +2182,23 @@ const reportResult: Handler = (ctx, rawArgs, respond, meta) => {
 
 /** #2942: the settings an agent may ask to change on a Windows agent — the web editor's, of those the MCP schema offers. */
 const WINDOWS_MCP_EDITABLE = new Set(["display_name", "description", "model"]);
-/** M-2721 preserves #2942: General's direct profile authority covers portable/local agents only. */
-const WINDOWS_TOOL_SET_REFUSED = "A Windows agent's tool_set is set by a person in Settings on the host; agent requests cannot set it";
-/** #2942: what the agent hears about its request — held for General, or the state it already reached (a repeat). */
-function windowsRequestAnswer(view: { id: string; state: string }): Record<string, unknown> {
+/** #2942 / M-4326: an agent's Windows request as it stands — `direct` when General's own authority decided it at once. */
+export interface WindowsRequestView { id: string; state: string; direct?: true; agent?: string;
+  outcome?: { message?: string; reason_code?: string; detail?: string } | null }
+/** M-4326: General's own request may also set the agent's tool_set (its direct authority, M-2721, Windows agents included). */
+const WINDOWS_GENERAL_EDITABLE = new Set([...WINDOWS_MCP_EDITABLE, "tool_set"]);
+/**
+ * #2942: what the agent hears about its request — held for General, or the state it already reached (a repeat).
+ * M-4326: General's own request was applied at once (`direct`): its outcome, never "pending".
+ */
+function windowsRequestAnswer(view: WindowsRequestView): Record<string, unknown> {
+  if (view.direct) {
+    const outcome = view.outcome;
+    return view.state === "applied"
+      ? { request_id: view.id, state: "applied", ...(view.agent ? { name: view.agent } : {}), message: `Applied: ${outcome?.message ?? "done"} (General's own authority; no confirmation was needed).` }
+      : { request_id: view.id, state: view.state, ...(outcome?.reason_code ? { reason: outcome.reason_code } : {}),
+        message: `Not applied: ${outcome?.message ?? view.state}${outcome?.detail ? ` (${outcome.detail})` : ""}` };
+  }
   return view.state === "pending"
     ? { pending_id: view.id, state: "pending", message: "pending — waiting for a fleet admin to confirm (in General; on a fleet with no chat connection, the owner in the web dashboard's Needs you). Nothing is changed until then." }
     // alpha.2 polish: the same request again (an identical request is answered by the one already decided, for about ten
@@ -2218,8 +2229,9 @@ const createInstance: Handler = async (ctx, rawArgs, respond, meta) => {
     return;
   }
   // #2942: a Windows agent from an agent's request is only ever held as a pending change for a fleet admin's General card.
+  // M-4326: except General's own, which applies at once (its tool_set included); FleetManager decides it by the caller.
   if ((rawArgs as any)?.runtime === "windows") {
-    if ((rawArgs as any)?.tool_set !== undefined) { respond(null, WINDOWS_TOOL_SET_REFUSED); return; }
+    if ((rawArgs as any)?.tool_set !== undefined && !(meta?.instanceName && isGeneralInstance(ctx.fleetConfig, meta.instanceName))) { respond(null, WINDOWS_TOOL_SET_REFUSED); return; }
     if (!ctx.requestWindowsCreate || !meta?.instanceName) { respond(null, WINDOWS_CREATE_REFUSED); return; }
     try { respond(windowsRequestAnswer(await ctx.requestWindowsCreate(meta.instanceName, rawArgs as Record<string, unknown>))); }
     catch (err) { respond(null, err instanceof Error ? err.message : WINDOWS_CREATE_REFUSED); }
