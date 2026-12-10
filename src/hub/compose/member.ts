@@ -654,6 +654,10 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           const view = readSharingPolicy(db, exposureId, local.consentId);
           return !view.legacy && !view.policy;
         },
+        sharingAnswerOnly(exposureId: string) {
+          const local = exposures.localExposure(exposureId);
+          return !!local && !!readSharingPolicy(db, exposureId, local.consentId).policy;
+        },
         policyWait(messageId: string, exposureId: string, consentId: string, admittedAt?: number) {
           if (recordPolicyWait(db, messageId, exposureId, consentId, now(), admittedAt)) sharingAttentionChanged();
         },
