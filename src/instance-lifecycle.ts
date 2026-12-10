@@ -6,6 +6,7 @@ import { NativePaneCrashBudget } from "./native-pane-crash-budget.js";
 import { localWindowsCliEnabled, remoteRuntimeEnabled } from "./runtime-switches.js";
 import type { RuntimePaneSnapshot } from "./runtime-pane-protocol.js";
 import type { InteractionOwner } from "./backend/types.js";
+import type { InstanceProvenance } from "./instance-provenance.js";
 import { clearReportingParent } from "./reporting-lines.js";
 import { SettingsExecution, settingsUndo, undoSettingsPaths, type SettingsUndo } from "./settings-transaction.js";
 import { instanceTeams } from "./team-membership.js";
@@ -297,6 +298,8 @@ export interface LifecycleContext {
   readonly fleetConfig: FleetConfig | null;
   readonly logger: Logger;
   readonly dataDir: string;
+  /** M-4372: which agent created which (instance-provenance.ts); absent in harnesses that don't need it. */
+  readonly instanceProvenance?: Pick<InstanceProvenance, "recordChild" | "isCreator" | "get" | "forget" | "restore">;
   getSettingsConfigPath?(): string;
   readonly routing: RoutingEngine;
   readonly instanceIpcClients: Map<string, InstanceClient>;
@@ -3397,6 +3400,11 @@ export class InstanceLifecycle {
         if (createdTopicId != null) this.ctx.routing.register(createdTopicId, { kind: "instance", name: newInstanceName! });
         try { this.ctx.saveFleetConfig(); }
         finally { createUndo = settingsUndo((this.ctx.getSettingsConfigPath?.() ?? join(this.ctx.dataDir, "fleet.yaml")), beforeCreate, this.ctx.fleetConfig, [["instances", newInstanceName!]]); }
+        // M-4372: after the commit, the authenticated calling agent is recorded as its creator. A failed record write
+        // leaves the child with no creator (only itself or General may delete it); the create still succeeds.
+        if (originCaller && originCaller !== newInstanceName && Object.hasOwn(this.ctx.fleetConfig!.instances, originCaller)) {
+          this.ctx.instanceProvenance?.recordChild(newInstanceName!, originCaller);
+        }
       };
       if (execution) execution.mutate(persist); else persist();
       if (originCaller) this.ctx.inheritContactOrigin?.(originCaller, newInstanceName);
@@ -3551,10 +3559,14 @@ export class InstanceLifecycle {
     // M-4349: the replacement is not the agent a Fleet door operation made, so it never carries that operation's marker
     // (its first task, if still waiting, then fails instead of reaching the replacement). A rollback restores it.
     delete instanceConfig.door_operation;
+    // M-4372: nor is it the agent its creator made, or the creator of the old one's children: its record goes once the
+    // replacement is saved, and a rollback puts it back.
+    const priorProvenance = this.ctx.instanceProvenance?.get(newName);
     try {
       this.ctx.fleetConfig!.instances[newName] = instanceConfig;
       if (topicId != null) this.ctx.routing.register(topicId, { kind: "instance", name: newName });
       this.ctx.saveFleetConfig();
+      this.ctx.instanceProvenance?.forget(newName);
 
       await this.start(newName, instanceConfig, true);
       await this.ctx.connectIpcToInstance(newName);
@@ -3589,6 +3601,7 @@ export class InstanceLifecycle {
       this.ctx.fleetConfig!.instances[instanceName] = savedConfig;
       if (topicId != null) this.ctx.routing.register(topicId, { kind: "instance", name: instanceName });
       this.ctx.saveFleetConfig();
+      this.ctx.instanceProvenance?.restore(instanceName, priorProvenance);
       respond(null, `Failed to replace instance: ${(err as Error).message}. Old instance config restored (stopped).`);
     }
   }

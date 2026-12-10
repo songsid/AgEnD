@@ -153,6 +153,7 @@ import { SettingsRouteLifetime } from "./settings-route-lifetime.js";
 import { GeneralManagedFileError } from "./runtime-general-protocol.js";
 import { GeneralBindings, generalBindingRevision, parseGeneralSwitchInput, switchGeneralLocation, type GeneralSwitchInput, type GeneralBindingRecord } from "./general-binding.js";
 import { confirmGeneralHostExit } from "./general-host-owner.js";
+import { InstanceProvenance, INSTANCE_PROVENANCE_FILE } from "./instance-provenance.js";
 import { settingsFingerprint, SettingsExecution, SettingsExecutionError, settingsRevision, noteSettingsWrite, settingsFileResource, assertSettingsLease, trySettingsLease, waitSettingsLease, settingsUndo, undoSettingsPaths, type SettingsUndo, type SettingsLease } from "./settings-transaction.js";
 import { performance } from "node:perf_hooks";
 import { withSpawnHoldReply } from "./spawn-hold-reply.js";
@@ -6246,6 +6247,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     hooks.register("test-room-scenes", person => { this.scenes.purge(person); });   // with each scene's switches (actions, signals)
     return hooks;
   })();
+  private instanceProvenanceStore?: InstanceProvenance;
+  /** M-4372: which agent created which, kept out of fleet.yaml (instance-provenance.ts). */
+  get instanceProvenance(): InstanceProvenance {
+    return this.instanceProvenanceStore ??= new InstanceProvenance(join(this.dataDir, INSTANCE_PROVENANCE_FILE), { warn: (obj, msg) => this.logger.warn(obj, msg) });
+  }
   /** How often a person may upload or delete a skin pack; memory only, as the offices' limiter. */
   readonly officeSkinWrites = new OfficeWriteLimiter(undefined, { perWindow: 10, windowMs: 60_000 });
   /** How often a person may save the offices (PUT /ui/offices); memory only, as the appearance limiter. */
@@ -11284,6 +11290,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.loadedFleetSource = selected;
     this.savedFleetConfigSnapshot = structuredClone(this.fleetConfig);
     if (peopleBefore) { this.personRemoval?.configChanged(peopleBefore, loaded); this.testRoomSwitchesChanged(); }   // #4567: an edited fleet.yaml too
+    // M-4372: at startup and at a reload, a record whose agent isn't in fleet.yaml goes. A name added by hand then has
+    // none: memory never keeps a record for a name the config doesn't have.
+    this.instanceProvenance.reconcile(loaded);
     this.warnAboutRemovedLoginMode(loaded);
     this.enforceGuestSwitch();
     this.observeWebAuthority();                      // #2453 review: a reload's web-authority switches are seen at once
@@ -22431,6 +22440,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.trackSharedDefaultChanges(previousCatalogConfig);
     this.savedFleetConfigSnapshot = structuredClone(this.fleetConfig);
     this.personRemoval?.configChanged(previousCatalogConfig, this.fleetConfig);   // #4567: people taken off the fleet
+    this.instanceProvenance.configChanged(previousCatalogConfig, this.fleetConfig);   // M-4372: an agent added or removed is a new name
     this.testRoomSwitchesChanged();
     this.nativeMcpStore?.observePolicies();
     this.probeChangedCliEnvs(previousCatalogConfig);

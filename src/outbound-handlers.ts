@@ -94,6 +94,8 @@ function hubContactRefusal(ctx: OutboundContext, agent: string): string {
 
 /** Shared context available to all outbound tool handlers. */
 export interface OutboundContext {
+  /** M-4372: which agent created which (instance-provenance.ts): a creator may delete what it created. */
+  readonly instanceProvenance?: Pick<import("./instance-provenance.js").InstanceProvenance, "isCreator">;
   requestContextPolicy?:RequestContextPolicyPort;
   requestContextRelay?:import("./request-context-relay.js").RequestContextRelayPort;
   requestDeliveryView?(deliveryId:string):{view:import("./request-context-view.js").RequestProvenanceView;body:string}|null;
@@ -2288,8 +2290,10 @@ const deleteInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   const callerConfig = ctx.fleetConfig?.instances[caller];
   const isSelf = targetName === caller;
   const isCoordinator = callerConfig?.general_topic === true;
-  if (!isSelf && !isCoordinator) {
-    respond(null, `delete_instance denied: '${caller}' may only delete itself (coordinator instances may delete any)`);
+  // M-4372: or the agent that created it, by the Fleet's own record (never fleet.yaml or arguments).
+  const isCreator = !isSelf && !isCoordinator && !!callerConfig && ctx.instanceProvenance?.isCreator(caller, targetName) === true;
+  if (!isSelf && !isCoordinator && !isCreator) {
+    respond(null, `delete_instance denied: '${caller}' may delete only itself and the agents it created (General may delete any)`);
     return;
   }
   await ctx.lifecycle.handleDelete(v.data, respond);
