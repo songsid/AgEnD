@@ -84,13 +84,16 @@ it.each([true, false])("only a count-aware Fleet gets counts for an earlier atta
   const history = await w.r.http.receive(w.r.frame("room.history", { exposureId: w.notes.id, room: w.id }, w.link) as never, w.link);
   expect(history?.type).toBe("room.history-result");
   if (history?.type !== "room.history-result" || !history.payload.ok) throw Error("Missing room history");
-  expect(history.payload.messages[0]).toMatchObject({ id: earlier.json.id, text: "" });
+  const earlierHistory = history.payload.messages.find(row => row.id === earlier.json.id);
+  expect(earlierHistory).toMatchObject({ id: earlier.json.id, text: "" });
+  const legacyContextSchema = roomContextSchema.omit({ fileCount: true });
   if (countAware) {
-    expect(history.payload.messages[0]?.fileCount).toBe(2);
+    expect(earlierHistory?.fileCount).toBe(2);
+    expect(legacyContextSchema.safeParse(sent.context[0]).success).toBe(false);
     expect(formatRoomAskPrompt(sent, "hub-room-example")).toContain(
       "[2 files, not given to you. Ask the sender to attach them to a message that @mentions you.]");
   } else {
-    const legacyAskSchema = roomAskSchema.extend({ context: z.array(roomContextSchema.omit({ fileCount: true })) });
+    const legacyAskSchema = roomAskSchema.extend({ context: z.array(legacyContextSchema) });
     expect(legacyAskSchema.safeParse(sent).success).toBe(true);
     expect(history.payload.messages.every(row => roomHistoryMessageSchema.omit({ fileCount: true }).safeParse(row).success)).toBe(true);
     expect(formatRoomAskPrompt(sent, "hub-room-example")).not.toContain("not given to you");
