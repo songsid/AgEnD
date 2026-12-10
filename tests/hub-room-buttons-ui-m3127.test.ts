@@ -63,7 +63,7 @@ describe("roomButtons (the thread's shape)", () => {
   it.each(["en", "zh-TW"])("renders setup, owner decision and expiry in direct and group threads (%s)", lang => {
     i18n.setLang(lang, {store:false});
     const expected = lang === "en" ? ["Waiting for the owner to set a sharing policy.", "Sent to the owner for a decision.", "The owner hasn’t set a sharing policy. Please ask again later."]
-      : ["正在等候擁有者設定分享政策。", "已送交擁有者決定。", "擁有者尚未設定分享政策，請稍後再問一次。"];
+      : ["正在等候擁有者設定分享原則。", "已送交擁有者決定。", "擁有者尚未設定分享原則，請稍後再問一次。"];
     for (const [i, reasonCode] of ["sharing-policy-wait", "sharing-owner-decision", "sharing-policy-expired"].entries()) {
       for (const direct of [true,false]) {
         const m = {id:"m", roomId:"room", at:1, mentions:[], reasonCode, stage:i === 2 ? "not-answered" : "queued",
@@ -73,6 +73,15 @@ describe("roomButtons (the thread's shape)", () => {
         if (direct) expect(rows[0].text).toBe("Original question");
       }
     }
+  });
+  it.each(["en", "zh-TW"])("M-4353: a question released by a saved policy says so until the answer comes (%s)", lang => {
+    i18n.setLang(lang, {store:false});
+    const line = lang === "en" ? "The owner set a sharing policy. Waiting for Example to answer." : "擁有者已設定分享原則。正在等 Example 回答。";
+    const m = {id:"m", roomId:"room", at:1, mentions:[], reasonCode:"sharing-policy-released", stage:"working", text:"", answerTo:"question",
+      author: {kind:"agent", id:"a", name:"Example"}};
+    expect(thread.toThreadMessages([m], {ids:new Map(), meId:"me"}).filter((r:any) => r.text === line)).toHaveLength(1);
+    expect(thread.toThreadMessages([{...m, text:"Ready", stage:"answered"}], {ids:new Map(), meId:"me"}).filter((r:any) => r.text === line)).toHaveLength(0);
+    i18n.setLang("en", {store:false});
   });
   it("a closed poll's room line is in the viewer's words", () => {
     i18n.setLang("zh-TW", { store: false });
