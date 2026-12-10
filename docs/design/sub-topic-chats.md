@@ -1,7 +1,11 @@
 # Sub-topic chats: branch a conversation into a child chat (M-4284)
 
-Status: design for review. Nothing here is built. The leader and the user review it before any build card starts.
+Status: decided (user, 12/10), for the 2.5 line. Nothing here is built yet. The build slices follow §13.
 Base read: `release/2.3.5-alpha` @ `2251d1593`.
+
+Revision 3 (12/10) records the user's answers to §14: fleet decisions `e941c981` (all six as recommended) and
+`dd10251d` (card sub-chats get their own per-agent switch, off by default). The answers are folded into the sections
+they touch, and §13 shows phase 1 versus phase 2.
 
 Revision 2 (12/10) adds a colleague's input on #4459:
 - the card-bound mode (§4.1);
@@ -26,19 +30,21 @@ This design is the other half the user asked for: a helper a person can step int
 
 ## 2. Decisions in one place
 
-| # | Decision | Proposed |
+| # | Decision | Decided (12/10) |
 |---|---|---|
 | D1 | What a child is | A normal AgEnD instance with `parent` set. Not a second conversation inside the parent's pane: one pane runs one CLI conversation, and the child must run while the parent works. |
 | D2 | Who starts one | The person (web, Discord), or the agent proposes and the person confirms with one click. In the card-bound mode (D10), the card's assignment is the go-ahead. Otherwise an agent never starts one alone. Any agent may have sub-topics, workers included. |
 | D3 | Authority | Parent's backend, model, AI account, tool set and `project_roots`, never above. Depth 1: a child can't start sub-topics or create agents. Never shared on the Hub. |
 | D4 | Context | The parent's summary plus the brief, written into the child's first message. No session fork in the first build (§6). |
 | D5 | Surfaces | Web: nested under the parent. Discord: a thread under the parent's channel. Telegram: none, so sub-topics don't flood Telegram with topics (user decision 12/10). |
-| D6 | End | The person closes it, which runs one conclusion turn that goes back to the parent. Or it archives after idle, with no conclusion turn. The record stays and can be reopened. |
+| D6 | End | The person closes it, which runs one conclusion turn. The conclusion goes back to the parent as information: it doesn't wake the parent to act (§9). Or it archives after 24 hours idle, with no conclusion turn. The record stays and can be reopened. |
 | D7 | Folder | Every child gets its own folder: a worktree in a git repo, else its own empty folder that reads the parent's. The reason: every backend AgEnD runs resumes "the latest conversation in this folder", so two agents in one folder can resume each other's conversation (§6). |
-| D8 | Caps | 3 open per agent, 10 open per Fleet, 20 archived per agent. Running children count under `warm_cap`. |
+| D8 | Caps | 3 open per agent, 10 open per Fleet, archive after 24 hours idle, delete 30 days after archiving (user 12/10). Also 20 archived per agent (design default). Running children count under `warm_cap`. |
 | D9 | Usage | Shown and capped under the parent: usage report and `cost_guard` roll up to the parent. |
-| D10 | Card-bound mode | One in-progress sub task card = one sub-topic. The assignment is the go-ahead, and the cap is the agent's `board_cards_at_once`. The result goes on the card, and card and chat link to each other (§4.1). Proposed as phase 2, with its fields reserved in phase 1. |
-| D11 | Skills and `soul.md` | AgEnD's own skills are written into the child's folder as for any agent. The parent's untracked skills and `soul.md` are copied in at start for reading. The child doesn't edit them: changes it wants are proposed in its conclusion, and the parent applies them (§8.1). |
+| D10 | Card-bound mode | Phase 2, right after the web version; phase 1 reserves its fields. Only for an agent whose own "card sub-chats" switch is on (per agent, off by default). One in-progress sub task card = one sub-topic. The assignment is the go-ahead, and the cap is the agent's `board_cards_at_once`. The result goes on the card, and card and chat link to each other (§4.1). |
+| D11 | Skills and `soul.md` | AgEnD's own skills are written into the child's folder as for any agent. The parent's untracked skills and `soul.md` are copied in at start, read-only for the child. Changes it wants go in its conclusion, and the parent applies them (§8.1). |
+| D12 | Discord threads | Only a thread opened with `/subtopic` is a sub-topic. A thread a person makes by hand stays as today (§4). |
+| D13 | Fork | v1 hands over a summary on every backend. A full fork (Claude Code, Codex, Grok) comes later (§6). |
 
 ## 3. Phase 0: gaps to close first (useful on their own)
 
@@ -66,10 +72,9 @@ Effort (agent wall-clock, one dev agent, including review): about half a day.
 **From the web.** On any message in an agent's chat, a "Branch into a sub-topic" action, plus a "New sub-topic"
 button in the chat header. A small form asks for a title and an optional brief. The branch point is the chosen message.
 
-**From Discord.** `/subtopic title:<…> [brief:<…>]` in the agent's channel. A thread a person makes by
-hand under the agent's channel (Discord's "Create Thread") also becomes a sub-topic: AgEnD answers the thread's
-first message by starting a child bound to that thread, as if `/subtopic` had been used with the thread's name. Today
-such a thread's messages are dropped without a word.
+**From Discord.** `/subtopic title:<…> [brief:<…>]` in the agent's channel. Only `/subtopic` opens one (user
+12/10, D12). A thread a person makes by hand under the agent's channel (Discord's "Create Thread") doesn't become a
+sub-topic, and its messages are handled as today.
 
 **Telegram.** No `/subtopic`: the feature is absent on Telegram (§7).
 
@@ -92,15 +97,23 @@ can then work several cards at once without a second instance. Depth stays 1: a 
    tool set (capped), `systemPrompt`; folder per §8.
 3. The surface is created (§7) and registered for routing.
 4. The child's first message: the handoff (§5). Its first turn answers in the sub-chat.
-5. The parent's chat gets one line: "Sub-topic started: <title>" with a link. The parent agent is told the same,
-   as an ordinary message it may ignore.
+5. The parent's chat gets one line: "Sub-topic started: <title>" with a link. The parent agent is told the same
+   as information, without a turn of its own (the same delivery as the conclusion, §9).
 
 ### 4.1 Card-bound mode (D10)
 
 For an agent with several cards assigned at once (the #4459 case: three sub task cards for one dev, with
-`board_cards_at_once: 3`). Today the agent has one conversation and works them one by one.
+`board_cards_at_once: 3`). Today the agent has one conversation and works them one by one. Phase 2 (§13).
 
-**Start.** When the agent claims a card while it already has one in progress, it opens a child for the new card:
+**The switch (user 12/10, `dd10251d`).** Each agent has its own "card sub-chats" switch, off by default:
+- config key `card_sub_chats: true` on the instance; shown on the agent's Settings page beside `board_cards_at_once`;
+- off: nothing changes. The agent works its cards in its one conversation, and cards past the limit queue as open,
+  as today. `open_card_chat` refuses, naming the switch;
+- on: the agent may open a child per extra card, as below. `board_cards_at_once` still caps how many run at once;
+- turning it off doesn't close running card-bound children. They end with their cards.
+
+**Start.** With the switch on, when the agent claims a card while it already has one in progress, it opens a child
+for the new card:
 - a tool, `open_card_chat { card }`, which works only for a sub task card assigned to this agent and claimed by it.
   The assignment is the go-ahead; no person's click is needed;
 - the cap is the agent's `board_cards_at_once`: the parent's own in-progress card plus its card-bound children never
@@ -125,10 +138,10 @@ dispatcher, as today. No separate conclusion turn is needed, and the child archi
 
 **Surfaces.** The same as other children. The title is `<card number> <card title>`.
 
-**v1 or later.** Proposed as phase 2, right after the web phase and before Discord. Phase 1 already reserves
-`sub_topic.card`, the card's `sub_chat` field, and the header slot for the card number, so phase 2 adds no
-migration. It needs one new piece of authority: a child acting on its parent's card. The rest reuses existing
-paths. A person-started child without a card is unaffected.
+**Phase 2 (user 12/10).** Right after the web version and before Discord. Phase 1 already reserves
+`sub_topic.card`, the card's `sub_chat` field, the `card_sub_chats` key (read as off), and the header slot for the
+card number, so phase 2 adds no migration. It needs one new piece of authority: a child acting on its parent's card.
+The rest reuses existing paths. A person-started child without a card is unaffected.
 
 ## 5. Context handoff
 
@@ -179,8 +192,9 @@ parent's whole context, closer to Claude desktop's "branch", but:
 - the child pays for the parent's whole context on every turn, inherits a context near its compaction limit, and
   could inherit state from a turn that was answering a Hub question.
 
-**Proposal:** fresh session and handoff for every backend in the first build. A "full copy" option for Claude Code
-(and Codex or Grok, if verified) only if people ask after using it.
+**Decided (user 12/10, D13):** v1 is a fresh session and handoff on every backend. A full fork for Claude Code,
+Codex and Grok comes later, as its own card after the five PRs in §13. It needs the copy into the child's project
+or home verified per backend first.
 
 ## 7. Surfaces
 
@@ -270,7 +284,7 @@ What the parent's folder holds outside git (from the code):
 - files the repo already tracks are not copied: the worktree has them from git.
 
 **Edits don't flow back by themselves.**
-- The child is told that its copies are read-only for its work.
+- The child is told that its copies are read-only for its work (user 12/10).
 - Changes it wants to `soul.md` or a skill go into its conclusion (or, card-bound, its card result) as a proposal.
 - The parent, or the person, applies them in the parent's folder.
 
@@ -284,20 +298,28 @@ States: `open` (running or paused), `closing`, `archived`, deleted.
 - **Close** (person: web Close, `/subtopic close` in the thread, or the agent proposing it with a click):
   1. `closing`, persisted;
   2. one conclusion turn: "Write the conclusion of this sub-topic for <parent>: decisions, results, open points";
-  3. the conclusion goes to the parent's chat as a card ("Sub-topic closed: <title>" + text + link) and to the
-     parent agent as an ordinary message;
+  3. the conclusion goes to the parent's chat as a card ("Sub-topic closed: <title>" + text + link), and to the
+     parent agent as information only (user 12/10): it doesn't start a parent turn. The parent reads it with its
+     next turn, whatever starts that turn. The person decides what the parent does with it;
   4. the child pauses, its thread or topic is archived, state `archived`, worktree check (§8).
   - If the conclusion turn fails or times out (10 minutes), it closes anyway and the card says there is no
     conclusion.
-- **Idle:** after 24 hours with no message, archived without a conclusion turn (no model cost). The parent's chat
-  gets one line saying so.
+- **Idle:** after 24 hours with no message (user 12/10), archived without a conclusion turn (no model cost). The
+  parent's chat gets one line saying so.
 - **Reopen:** a person posts in the archived thread or topic, or clicks Reopen. The child wakes and resumes its own
   session (the existing pause → wake path), state `open`. Caps are checked again.
-- **Retention:** archived children are deleted after 30 days, or when over the archived cap (oldest first). The
+- **Retention:** archived children are deleted 30 days after archiving (user 12/10), or when over the archived cap
+  (oldest first). The
   deletion uses the Phase 0 clean-only rule; a dirty worktree raises Needs you. The parent's chat keeps the
   conclusion card and a link to the archived web history (kept in the parent's archive, §10).
 - **Parent deleted:** its children are closed without a conclusion and deleted by the same rule.
-- **Parent paused:** children run on; they never need the parent.
+- **Parent paused:** children run on; they never need the parent. A conclusion for a paused parent waits for its
+  next turn and doesn't wake it.
+
+**Informing the parent without a turn.** AgEnD has no such delivery today: every message to an agent starts its turn.
+Phase 1 adds one for sub-topic notes only (start and conclusion). The Fleet keeps them for the parent and puts them at
+the head of its next inbound message, labelled as sub-topic notes. They are capped at the last 10 per parent, and
+older ones stay readable in the parent's chat. The parent's web chat shows them at once, as cards.
 - **Card-bound children** end with their card (§4.1): review or done archives them, with the card's result as the
   conclusion. A card sent back reopens them. Their idle archive waits while the card is claimed or blocked.
 
@@ -335,45 +357,63 @@ At fleet start:
 - The person-started handoff quotes chat history as a record. It must not be able to inject Fleet headers. It goes
   through the same labelling as forwarded text.
 - Hub turns can't start or propose sub-topics (M-4283 floor).
-- Card-bound mode: `open_card_chat` accepts only a sub task card assigned to the calling agent and claimed by it.
+- Card-bound mode: `open_card_chat` works only while the calling agent's `card_sub_chats` switch is on. The
+  switch is set like any instance setting (a person in Settings, or General). An agent can't turn on its own.
+- `open_card_chat` accepts only a sub task card assigned to the calling agent and claimed by it.
   The child's `task` calls act for the assignee on that one card. Every other card, and creating cards, is refused
   to it. The binding is written by the Fleet, never taken from tool arguments.
 - Workers' children: nothing new. A child's tool set is capped at its parent's, whatever the parent's role.
 - Copied `soul.md` and skills (§8.1) are files the parent already had. Copying them into the child's worktree
   doesn't widen who can read them: same user, same `project_roots`.
 
-## 13. Phases and effort
+## 13. Phases, PRs and effort
 
-Agent wall-clock for one dev agent, including reviews:
+Five PRs, about six and a half agent-days for one dev agent, including reviews. All on the 2.5 line.
 
-| Phase | Scope | Effort |
-|---|---|---|
-| 0 | `created_by`, creator may delete, clean-only worktree removal | ~0.5 day |
-| 1 | Child instances on the web, workers included. Covers: `parent`; start from the web and by proposal; the handoff; its own worktree or folder; skills and `soul.md` copied in; the uncommitted-work card; Close with a conclusion; idle archive; reopen; caps and depth; restart reconcile; sidebar nesting. Reserves the card-bound fields. | ~2.5 days |
-| 2 | Card-bound mode: `open_card_chat`, a child acting on its bound card, the card ↔ chat links, ending with the card | ~1.5 days |
-| 3 | Discord threads (create, route, archive, reopen, the permission and its notice); `/subtopic` | ~1 day |
-| 4 | Org chart, Office, usage and cost-guard roll-up, history moved into the parent's archive | ~1 day |
+**Phase 1: the web version (PRs 1–2, ~3 days).** Usable on its own: web sub-topics with conclusions.
 
-About six and a half agent-days over five PRs. Phase 1 alone is useful (web sub-topics with conclusions). Phase 2
-is the #4459 case: one dev working several cards at once.
+| PR | Scope | Effort | Needs |
+|---|---|---|---|
+| 1 | Phase 0 gaps (§3): `created_by`, creator may delete, clean-only worktree removal | ~0.5 day | — |
+| 2 | Child instances on the web, workers included. Covers: `parent`; start from the web and by proposal; the handoff; its own worktree or folder; skills and `soul.md` copied in, read-only; the uncommitted-work card; Close with a conclusion; informing the parent without a turn (§9); idle archive after 24 h; reopen; delete 30 days after archive; caps (3 per agent, 10 per Fleet) and depth; restart reconcile; sidebar nesting. Reserves the card-bound fields and `card_sub_chats` (read as off). | ~2.5 days | PR 1 |
 
-## 14. Open questions for the user
+**Phase 2: task-card sub-chats (PR 3, ~1.5 days).** Right after phase 1 (user 12/10). This is the #4459 case: one dev
+working several cards at once.
 
-1. **Card-bound mode:** as phase 2, right after the web phase (proposed)? Or in the first build, together with
-   phase 1?
-2. **Telegram:** decided 12/10: web and Discord only; on Telegram the feature is absent (§7).
-3. **Defaults:** 3 open per agent, 10 per Fleet, archive after 24 hours idle, delete 30 days after archiving.
-   Card-bound children use `board_cards_at_once` instead of the 3.
-4. **Discord threads made by hand** in an agent's channel become sub-topics automatically (proposed), or only
-   through `/subtopic`?
-5. **Closing:** should the conclusion also wake the parent agent to act on it, or only inform it (proposed: only
-   inform; the person decides what the parent does next)?
-6. **Full copy (fork)** later for Claude Code, Codex and Grok, or never?
-7. **`soul.md` and skill changes from a child:** proposed in its conclusion and applied by the parent (proposed).
-   Or should a child be allowed to write the parent's copies directly?
+| PR | Scope | Effort | Needs |
+|---|---|---|---|
+| 3 | The per-agent `card_sub_chats` switch (off by default, on the agent's Settings page). `open_card_chat`, a child acting on its bound card, the card ↔ chat links, ending with the card (§4.1). | ~1.5 days | PR 2 |
 
-Settled since revision 1:
-- **Folder.** Every child gets its own folder, because every backend resumes by folder (§6).
+**After phase 2 (PRs 4–5, ~2 days).** Each needs only PR 2, so they can run in parallel with PR 3.
+
+| PR | Scope | Effort | Needs |
+|---|---|---|---|
+| 4 | Discord threads: create, route, archive, reopen, the permission and its notice; `/subtopic` (only `/subtopic` opens one, D12) | ~1 day | PR 2 |
+| 5 | Org chart, Office, usage and cost-guard roll-up, history moved into the parent's archive | ~1 day | PR 2 |
+
+Later, its own card: the full fork for Claude Code, Codex and Grok (D13).
+
+Strings (§15) go to the leader for copy with each PR that adds them.
+
+## 14. Decided questions (user, 12/10)
+
+Fleet decisions `e941c981` and `dd10251d`. Each answer is folded into the section it touches.
+
+1. **Card-bound mode:** phase 2, right after the web version. Phase 1 reserves the fields (§4.1, §13). It runs only
+   for an agent whose own "card sub-chats" switch is on, per agent and off by default. `board_cards_at_once` still
+   caps how many run at once. With the switch off, extra cards queue as today (§4.1).
+2. **Telegram:** web and Discord only; on Telegram the feature is absent (§7). Decided earlier on 12/10.
+3. **Defaults:** 3 open per agent, 10 per Fleet, archive after 24 hours idle, delete 30 days after archiving (D8,
+   §9, §10). Card-bound children use `board_cards_at_once` instead of the 3.
+4. **Discord threads made by hand:** they don't become sub-topics. Only `/subtopic` opens one (D12, §4).
+5. **Closing:** the conclusion only informs the parent agent. It doesn't wake it to act (D6, §9).
+6. **Full copy (fork):** later, for Claude Code, Codex and Grok. v1 hands over a summary (D13, §6).
+7. **`soul.md` and skill changes from a child:** the copies are read-only. Changes go in its conclusion, and the
+   parent applies them (D11, §8.1).
+
+Settled in revision 2:
+- **Folder.** Every child gets its own folder (a worktree, or an empty folder), because every backend resumes by
+  folder (§6).
 - **Workers.** Workers may have sub-topics (#4459).
 - **Uncommitted work.** Ask, never commit by itself (#4459).
 
@@ -385,4 +425,6 @@ Every label above is a draft. Before any build, the user-facing strings go to th
 - the cap and permission refusals;
 - the Needs you card;
 - the handoff and conclusion prompts;
-- the card-bound child's header and the card's chat link.
+- the card-bound child's header and the card's chat link;
+- the "card sub-chats" switch on the agent's Settings page, its hint, and `open_card_chat`'s refusal while it's off;
+- the sub-topic notes at the head of the parent's next turn (§9).
