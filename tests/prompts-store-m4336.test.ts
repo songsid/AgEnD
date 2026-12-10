@@ -10,6 +10,7 @@ import { PromptStore } from "../src/prompts/store.js";
 
 const id = "a".repeat(32);
 const actor = { platform: "telegram", userId: "42" } as const;
+type OutcomeDeclaration = NonNullable<ReturnType<DurablePromptKind["outcomes"]["get"]>>;
 const definition: DurablePromptKind = {
   ownerService: "test-owner",
   press: "requester",
@@ -18,7 +19,7 @@ const definition: DurablePromptKind = {
   actions: new Set(["submit"]),
   displayFields: z.strictObject({ name: z.literal("Sample") }),
   title: ({ name }) => `Confirm ${name}`,
-  outcomes: new Map([
+  outcomes: new Map<string, OutcomeDeclaration>([
     ["try-again", { state: "open", fields: z.object({}), line: () => "Try again." }],
     ["applied", { state: "done", fields: z.object({ count: z.number().int() }), line: ({ count }) => `Applied ${count}.` }],
   ]),
