@@ -409,28 +409,36 @@ export function fullModelRequests(model, current) {
   if (model.instances && typeof model.instances === "object") {
     const cur = fleet.instances || {};
     const url = (n) => `/api/settings/fleet/instances/${encodeURIComponent(n)}`;
-    // #5051 review: the writes apply one by one and each must leave a valid fleet. A changed parent is cleared first and
-    // set last, after every new agent exists, so no intermediate graph has a cycle or an unknown parent. That split is
-    // only for a final graph that is valid: an edit the fleet will refuse is written whole, so the refusal keeps the old
-    // parent instead of landing the clear alone.
-    const split = validReportingGraph(model.instances);
-    const parents = [];
+    // #5051 review: the writes apply one by one, stop at the first refusal, and each must leave a valid fleet. For a final
+    // graph that is valid, no parent is ever cleared ahead of its replacement: each agent's parent changes in one write,
+    // straight to its final value, after every other write that agent needs (new agents exist, field changes landed) and
+    // after its new parent's own parent write (the final graph's order, roots first), so no intermediate graph has a
+    // cycle or an unknown parent, and a refusal anywhere leaves every agent not yet written on its old parent. Agents
+    // removed go last. An edit the fleet will refuse is written whole, so the refusal keeps the old parent.
+    const valid = validReportingGraph(model.instances);
+    const parentOf = new Map();
     for (const [n, cfg] of Object.entries(model.instances)) {
       if (cur[n] && sameConfig(cfg, cur[n])) continue;
-      if (!split || !cfg || typeof cfg !== "object" || Array.isArray(cfg)) { out.push({ method: cur[n] ? "PATCH" : "POST", url: url(n), body: wholeBody(cfg, cur[n]) }); continue; }
+      if (!valid || !cfg || typeof cfg !== "object" || Array.isArray(cfg)) { out.push({ method: cur[n] ? "PATCH" : "POST", url: url(n), body: wholeBody(cfg, cur[n]) }); continue; }
       const { reports_to, ...fields } = cfg;
       const previous = cur[n] && typeof cur[n] === "object" ? cur[n] : {};
       const { reports_to: previousParent, ...previousFields } = previous;
-      if (reports_to !== undefined && reports_to !== previousParent) parents.push({ method: "PATCH", url: url(n), body: { reports_to } });
-      if (!cur[n]) { out.push({ method: "POST", url: url(n), body: reports_to === undefined ? cfg : fields }); continue; }
+      if (!cur[n]) { out.push({ method: "POST", url: url(n), body: fields }); if (reports_to !== undefined) parentOf.set(n, reports_to); continue; }
       if (reports_to === previousParent) { out.push({ method: "PATCH", url: url(n), body: cfg }); continue; }
-      // Explicitly clear the old parent: a PATCH keeps a key it leaves out.
-      const clear = previousParent === undefined ? {} : { reports_to: null };
-      if (!sameConfig(fields, previousFields)) out.push({ method: "PATCH", url: url(n), body: { ...fields, ...clear } });
-      else if (previousParent !== undefined) out.push({ method: "PATCH", url: url(n), body: clear });
+      // The fields first (the old parent kept: a PATCH keeps a key it leaves out), the parent in the ordered pass below.
+      if (!sameConfig(fields, previousFields)) out.push({ method: "PATCH", url: url(n), body: fields });
+      parentOf.set(n, reports_to === undefined ? null : reports_to);
     }
+    const placed = new Set();
+    const place = (n) => {
+      if (placed.has(n)) return;
+      placed.add(n);
+      const parent = parentOf.get(n);
+      if (typeof parent === "string" && parentOf.has(parent)) place(parent);
+      out.push({ method: "PATCH", url: url(n), body: { reports_to: parent } });
+    };
+    for (const n of parentOf.keys()) place(n);
     for (const n of Object.keys(cur)) if (!(n in model.instances)) out.push({ method: "DELETE", url: url(n) });
-    out.push(...parents);
   }
   return out;
 }

@@ -117,6 +117,41 @@ describe("Advanced Settings applies a reporting edit in any row order (#5051)", 
     expect(fm.fleetConfig!.instances.worker.reports_to).toBe("lead");
   });
 
+  // Prism r3: a valid graph whose prerequisite write is refused. The old parent stays until the new one commits.
+  it("keeps the old parent when the new manager it would move under is refused", async () => {
+    const { path, fm } = fixture({ lead: { working_directory: "/tmp/lead" }, worker: { working_directory: "/tmp/worker", reports_to: "lead" } });
+    vi.spyOn(fm as any, "startInstanceUnattended").mockResolvedValue(undefined);
+    const outcomes = await apply(fm, {
+      lead: { working_directory: "/tmp/lead" },
+      worker: { working_directory: "/tmp/worker", reports_to: "boss" },
+      boss: { working_directory: 5 },
+    });
+    expect(outcomes.at(-1), outcomes.join("\n")).toMatch(/^POST boss 400/);
+    expect(saved(path).worker.reports_to).toBe("lead");
+    expect(fm.fleetConfig!.instances.worker.reports_to).toBe("lead");
+    expect(saved(path)).not.toHaveProperty("boss");
+  });
+
+  it("keeps the old parent when the agent's own field change is refused", async () => {
+    const { path, fm } = fixture({ lead: { working_directory: "/tmp/lead" }, boss: { working_directory: "/tmp/boss" }, worker: { working_directory: "/tmp/worker", reports_to: "lead" } });
+    const outcomes = await apply(fm, {
+      lead: { working_directory: "/tmp/lead" }, boss: { working_directory: "/tmp/boss" },
+      worker: { working_directory: 5, reports_to: "boss" },
+    });
+    expect(outcomes.at(-1), outcomes.join("\n")).not.toMatch(/ 200$/);
+    expect(saved(path).worker).toEqual({ working_directory: "/tmp/worker", reports_to: "lead" });
+  });
+
+  it("moves reports off a removed manager onto a new one", async () => {
+    const { path, fm } = fixture({ lead: { working_directory: "/tmp/lead" }, worker: { working_directory: "/tmp/worker", reports_to: "lead" } });
+    vi.spyOn(fm as any, "startInstanceUnattended").mockResolvedValue(undefined);
+    vi.spyOn(fm as any, "removeInstance").mockImplementation(async (name: unknown) => { const n = name as string; delete fm.fleetConfig!.instances[n]; (fm as any).saveFleetConfig(); });
+    const outcomes = await apply(fm, { worker: { working_directory: "/tmp/worker", reports_to: "boss" }, boss: { working_directory: "/tmp/boss" } });
+    expect(outcomes.every(line => line.endsWith(" 200")), outcomes.join("\n")).toBe(true);
+    expect(outcomes.at(-1)).toMatch(/^DELETE lead/);
+    expect(saved(path)).toEqual({ worker: { working_directory: "/tmp/worker", reports_to: "boss" }, boss: { working_directory: "/tmp/boss" } });
+  });
+
   it("refuses a parent on General as one write", async () => {
     const { path, fm } = fixture({ general: { working_directory: "/tmp/g", general_topic: true }, lead: { working_directory: "/tmp/lead" } });
     const outcomes = await apply(fm, { general: { working_directory: "/tmp/g", general_topic: true, reports_to: "lead" }, lead: { working_directory: "/tmp/lead" } });
