@@ -372,7 +372,7 @@ it("M-4344: a running pane the fleet can no longer see reads crashed everywhere 
  const start=performance.now(),now=vi.spyOn(performance,"now").mockReturnValue(start+PANE_UNSEEN_GRACE_MS+1);
  const launchId=f.store.get(f.agent.id).paneLaunchId;
  expect(pane()).toMatchObject({key:`exit-unconfirmed:${launchId}`});
- expect(pane().detail).toMatch(/could not confirm that the previous Windows pane exited/);
+ expect(pane().detail).toMatch(/can't see this agent's Windows pane/);
  now.mockRestore();f.hub.machine=machine;                                                // seen again: the item goes, the status is running
  expect(pane()).toBeNull();expect(f.fleet.getInstanceStatus("native")).toBe("running");
  const later=vi.spyOn(performance,"now").mockReturnValue(start+10*PANE_UNSEEN_GRACE_MS);f.hub.machine=()=>({...machine(),status:"offline"});
