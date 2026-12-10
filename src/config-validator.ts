@@ -23,6 +23,7 @@ import { CROSS_INSTANCE_VISIBILITY_MODES, isCrossInstanceVisibility } from "./cr
 import { dashboardAccessProblem } from "./dashboard-permissions.js";
 import { validWindowsAgentId, validWindowsDirectory } from "./windows-cli-worker.js";
 import { isNativeProviderId, nativeProvider } from "./windows-cli-providers.js";
+import { cliAdapterProblem, windowsAdapterProblem } from "./adapters/config.js";
 import { updatesProblems } from "./update-settings.js";
 import { connectorConfigProblems } from "./connector-registry.js";
 
@@ -608,6 +609,8 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
     const b = config.defaults.backend;
     const problem = backendProblem(b);
     if (problem) err("defaults.backend", problem);
+    const adapterProblem = cliAdapterProblem(config.defaults.cli_adapter, undefined);
+    if (adapterProblem) err("defaults.cli_adapter", adapterProblem);
     validateAutoPause(config.defaults.auto_pause_after, "defaults.auto_pause_after");
     validateDeliveryWorker(config.defaults.delivery_worker, "defaults.delivery_worker");
     if (config.defaults.warm_overflow !== undefined && (!Number.isInteger(config.defaults.warm_overflow) || (config.defaults.warm_overflow as number) < 0)) {
@@ -717,11 +720,15 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
       const b = inst.backend;
       const problem = backendProblem(b, name);
       if (problem) err(`instances.${name}.backend`, problem);
+      const adapterProblem = cliAdapterProblem(inst.cli_adapter, (typeof inst.backend === "string" ? inst.backend : undefined) ?? (isObj(config.defaults) && typeof config.defaults.backend === "string" ? config.defaults.backend : undefined) ?? "claude-code");
+      if (adapterProblem) err(`instances.${name}.cli_adapter`, adapterProblem);
       if (inst.working_directory !== undefined && typeof inst.working_directory !== "string") {
         err(`instances.${name}.working_directory`, "must be a string path");
       }
       if (inst.runtime !== undefined && inst.runtime !== "wsl" && inst.runtime !== "windows") err(`instances.${name}.runtime`, "must be wsl or windows");
       if (inst.runtime === "windows") {
+        const noAdapter = windowsAdapterProblem(inst);
+        if (noAdapter) err(`instances.${name}.${noAdapter.key}`, noAdapter.message);
         if (inst.native_adapter !== undefined && inst.native_adapter !== "exec" && inst.native_adapter !== "pane") err(`instances.${name}.native_adapter`, "must be exec or pane");
         if (inst.native_general_binding !== undefined && (!validWindowsAgentId(inst.native_general_binding) || inst.general_topic !== true || inst.native_adapter !== "pane" || !validWindowsAgentId(inst.machine_id))) err(`instances.${name}.native_general_binding`, "requires a paired persistent General pane and a binding UUID");
         if (inst.native_adapter === "pane" && inst.backend !== "codex" && inst.backend !== "claude-code") err(`instances.${name}.native_adapter`, "persistent panes require codex or claude-code");

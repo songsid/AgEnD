@@ -12,6 +12,10 @@ import { classifyInstanceChange } from "./instance-config-impact.js";
 import type { ActiveDecisionRow } from "./daemon.js";
 import { measureSyncWork } from "./sync-work-attribution.js";
 import { hostFacts, hostIds } from "./cli-registry.js";
+import type { InstanceRunner } from "./adapters/types.js";
+type Daemon = InstanceType<typeof import("./daemon.js").Daemon>;
+import { adapterOf, requestContextTmuxRunner } from "./adapters/registry.js";
+import { adapterConfigOf, selectAdapter } from "./adapters/select.js";
 import { REMOVED_BACKENDS, isRemovedBackend, removedBackendMessage } from "./backend/removed.js";
 import { existsSync, readFileSync, mkdirSync, realpathSync, writeFileSync, statSync } from "node:fs";
 import { ensureInstanceDir } from "./private-dir.js";
@@ -404,7 +408,6 @@ export class SupersededStartError extends Error {
  */
 export const PRECLAIM_LEASE_MS = 120_000;
 
-type Daemon = InstanceType<typeof import("./daemon.js").Daemon>;
 
 /**
  * Working directories of the fleet's other instances on `backendName` (#984):
@@ -620,7 +623,7 @@ export const WAKE_UNSUPERVISED_ERROR = "The agent's CLI has stopped and won't re
 
 export class InstanceLifecycle {
   /** Active daemon processes: instanceName → Daemon */
-  readonly daemons = new Map<string, Daemon>();
+  readonly daemons = new Map<string, InstanceRunner>();
   /** M-3302 (#4146): the instances whose last start found their backend's CLI definitely not installed. */
   private readonly missingBinaries = new Map<string, { backend: string; binary: string }>();
   /** M-3302: a start of `name` failed with `err`; when that start had found its binary missing, the failure is that (else null). */
@@ -705,7 +708,7 @@ export class InstanceLifecycle {
   }
 
   /** Seed only the Codex daemon replacing a scheduled capacity retry. */
-  private applyCapacityBackoffBaseline(name: string, backendName: string, daemon: Daemon): void {
+  private applyCapacityBackoffBaseline(name: string, backendName: string, daemon: InstanceRunner): void {
     if (backendName !== "codex") return;
     const baseline = this.capacityBackoffBaselines.get(name);
     if (baseline) daemon.seedErrorPatternOccurrenceCount("model_error", baseline.pattern, baseline.count);
@@ -2014,7 +2017,7 @@ export class InstanceLifecycle {
     runtimeIdentity?: FleetInstructionsParams["runtimeIdentity"],
     transition?: TransitionHandle,
     execution?: SettingsExecution,
-    published?: (daemon: Daemon) => void,
+    published?: (daemon: InstanceRunner) => void,
     requestContextStart?: RequestContextStartPreparation,
   ): Promise<void> {
     return this.runTransition(name, () => this.startInTransition(name, config, topicMode, runtimeIdentity, execution, published, requestContextStart), transition);
@@ -2026,7 +2029,7 @@ export class InstanceLifecycle {
     topicMode: boolean,
     runtimeIdentity?: FleetInstructionsParams["runtimeIdentity"],
     execution?: SettingsExecution,
-    published?: (daemon: Daemon) => void,
+    published?: (daemon: InstanceRunner) => void,
     requestContextStart?: RequestContextStartPreparation,
   ): Promise<void> {
     const epoch = this.epochOf(name);
@@ -2122,24 +2125,32 @@ export class InstanceLifecycle {
         credentialHold.release(); credentialHold = null;          // a save changed its account while it waited: ask again
       }
     }
-    const backend = native?.backend ?? createBackend(backendName, instanceDir);
-    const daemon = new Daemon(
-      name,
-      config,
-      instanceDir,
-      topicMode,
-      backend,
-      this.ctx.controlClient ?? undefined,
-      this.ctx.logger,
-      runtimeIdentity ?? {
-        kind: "fleet-topic",
-        backend: backendName,
-        model: config.model ?? "default",
+    // A native Windows pane is always the tmux runner's feature set: it never takes another adapter, whatever the config says.
+    const adapter = selectAdapter(backendName, adapterConfigOf(config, !!native), {
+      tmux: () => {
+        const backend = native?.backend ?? createBackend(backendName, instanceDir);
+        const runner = new Daemon(
+          name,
+          config,
+          instanceDir,
+          topicMode,
+          backend,
+          this.ctx.controlClient ?? undefined,
+          this.ctx.logger,
+          runtimeIdentity ?? {
+            kind: "fleet-topic",
+            backend: backendName,
+            model: config.model ?? "default",
+          },
+          this.ctx.spawnGate,
+          this.ctx.stormWindow,
+          this.ctx.backendOutage,
+        );
+        return { runner, backend };
       },
-      this.ctx.spawnGate,
-      this.ctx.stormWindow,
-      this.ctx.backendOutage,
-    );
+    });
+    // The runner has the whole start-up surface used below (see `LaunchSurface`).
+    const daemon = adapter.runner as Daemon;
     launched = daemon;
     if (this.ctx.configureRequestContextBeforeStart) {
       this.ctx.configureRequestContextBeforeStart(name, daemon, config, requestContextStart);
@@ -2571,7 +2582,10 @@ export class InstanceLifecycle {
       let stopped = false;
       try {
         if (daemon.usesNativePane?.()) await daemon.stop({ nativePane: "close" });
-        else await daemon.stop();
+        else {
+          const adapter = adapterOf(daemon);
+          if (adapter) await adapter.stop(); else await daemon.stop();
+        }
         stopped = true;
       } finally {
         if (captured && this.ctx.deliveryOutbox) {
@@ -2600,7 +2614,7 @@ export class InstanceLifecycle {
       // registered a FRESH daemon under this name — deleting by name alone
       // would drop it from supervision while its CLI keeps running.
       if (this.daemons.get(name) === daemon) this.daemons.delete(name);
-      if (requestRetirement) await this.ctx.requestContextOwnerStopped!(name,daemon,requestRetirement.retired);
+      if (requestRetirement) await this.ctx.requestContextOwnerStopped!(name,requestContextTmuxRunner(daemon),requestRetirement.retired);
     } else if (isNativePaneInstance(this.ctx.fleetConfig?.instances[name])) {
       if (!this.ctx.closeRetainedNativePane) throw Error("Retained native pane owner is unavailable; no local PID was signalled");
       await this.ctx.closeRetainedNativePane(name);
