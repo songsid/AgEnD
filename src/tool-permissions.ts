@@ -190,6 +190,10 @@ const PROFILE_SETS = Object.fromEntries(
 export function isToolSetName(value: unknown): value is ToolSetName {
   return typeof value === "string" && Object.hasOwn(PROFILE_SETS, value);
 }
+/** A profile a write may name: every profile but `general`, which is role-derived (outbound-schemas' WritableToolSet). */
+export function isWritableToolSetName(value: unknown): value is Exclude<ToolSetName, "general"> {
+  return isToolSetName(value) && value !== "general";
+}
 
 export function toolsFor(profile: ToolSetName): ReadonlySet<string> {
   return PROFILE_SETS[profile];

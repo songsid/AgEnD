@@ -18,6 +18,15 @@ describe("#1423 pending confirmation owner (no fleet or adapter)", () => {
   }
   const admin = () => ({ label: "Admin 99", current: () => true });
 
+  it("M-4326: a direct proposal (the requester's own authority) posts no card and stays pending until its own decide", async () => {
+    const p = proposal({ direct: true }); const { view } = store.propose(p);
+    expect(view.confirmation.kind).toBe("host_cli");
+    await Promise.resolve(); await Promise.resolve();
+    expect(notify).not.toHaveBeenCalled(); expect(p.apply).not.toHaveBeenCalled();
+    expect(store.inspect(view.id)!.state).toBe("pending");
+    expect((await store.decide(view.id, "confirm", admin())).state).toBe("applied");
+    expect(p.apply).toHaveBeenCalledTimes(1);
+  });
   it("never executes on proposal or notification; one admin confirm runs the original effect", async () => {
     const p = proposal(); const { view } = store.propose(p); await Promise.resolve();
     expect(view.state).toBe("pending"); expect(p.apply).not.toHaveBeenCalled(); expect(notify).toHaveBeenCalledTimes(1);

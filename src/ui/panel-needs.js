@@ -84,7 +84,7 @@ register("needs", {
     r_expired: "This request ran out before it was decided: nothing was changed.", r_fleet_stopped: "The fleet stopped before it was applied: nothing was changed.",
     r_request_no_longer_current: "The request is no longer current (the fleet or the Windows switch changed): nothing was changed.",
     r_settings_changed: "The settings changed since the request: nothing was changed.", r_apply_failed: "It could not be applied.",
-    e_owner_required: "Only this fleet's owner, signed in on the AgEnD computer itself, can decide an agent's request.",
+    e_owner_required: "Only a fleet admin whose web sign-in is verified, or this fleet's owner on the AgEnD computer, can decide an agent's request.",
     e_confirmation_not_pending: "This request was already decided or ran out.", e_not_found: "This request is no longer here.",
   },
   "zh-TW": {
@@ -123,7 +123,7 @@ register("needs", {
     r_expired: "這個請求在決定前就過期了：沒有任何變更。", r_fleet_stopped: "套用前 fleet 已停止：沒有任何變更。",
     r_request_no_longer_current: "這個請求已不再有效（fleet 或 Windows 開關已改變）：沒有任何變更。",
     r_settings_changed: "提出請求後設定已變更：沒有任何變更。", r_apply_failed: "無法套用。",
-    e_owner_required: "只有在 AgEnD 這台電腦上登入的 fleet 擁有者，才能決定 agent 的請求。",
+    e_owner_required: "只有網頁登入已驗證的 Fleet 管理員，或在 AgEnD 這台電腦上的 Fleet 擁有者，才能決定 Agent 的請求。",
     e_confirmation_not_pending: "這個請求已經被決定或已過期。", e_not_found: "這個請求已不在這裡。",
   },
 });
