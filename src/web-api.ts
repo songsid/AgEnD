@@ -1,3 +1,4 @@
+import { mayPress } from "./prompts/audience.js";
 import { SCENE_LIBRARY_WIRE_BYTES, type SceneAssetLibrary, type SceneAssetSuites } from "./web-scene-asset-library.js";
 import type { SceneAssetMember } from "./scene-asset-suite.js";
 import { handleRequestContactApi, type RequestContactApiHost } from "./request-contact-api.js";
@@ -4101,10 +4102,12 @@ export function handleWebRequest(
       const guest = guestRequestOf(req);
       const refused = guestChatRefusal(guest, instance);
       if (refused) { json(res, refused.status, { error: refused.error }); return; }
-      if (guest) {
+      const visible = mayPress({ rule: "web-viewer", visible: () => {
+        if (!guest) return true;
         const row = guest.history?.()?.findByButtons(instance, id);
-        if (!row || !guestSeesMessage(row, guest, guest.scope())) { json(res, 404, { error: "not found" }); return; }
-      }
+        return !!row && guestSeesMessage(row, guest, guest.scope());
+      } }, undefined);
+      if (!visible) { json(res, 404, { error: "not found" }); return; }
       // #1823/#1827: the click is this page's person's — on a poll their vote (one per person, on every device of
       // theirs), on one-click buttons their choice — under their web id and name. A request that no longer passes the
       // gate (a session revoked meanwhile) clicks nothing as anyone.
