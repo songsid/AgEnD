@@ -421,9 +421,9 @@ if (phase === 'create') {
     assert.equal(readFileSync(join(scratch, 'needs-you-message.json'), 'utf8'), state.pointerText);
   });
   const { NeedsYouHub } = await load('needs-you-hub.js');
-  const hub = new NeedsYouHub({ dataDir: scratch, log() {} });
+  const hub = new NeedsYouHub({ dataDir: scratch, mono: () => 0, log() {} });
   assert.deepEqual(hub.readPointers()['scratch-world'], { chatId: '-100123', messageId: '42', threadId: '7' });
-  assert.equal(hub.acks.size, 0);
+  assert.equal(Array.from(hub.acks.active()).length, 0, 'restoring the Needs you pointer must not restore active acknowledgements');
 }
 outbox.close(); scheduler.close(); events.close();
 const versions = {};
