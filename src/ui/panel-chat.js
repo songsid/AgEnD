@@ -1,7 +1,7 @@
 import { focusComposerStrip } from "/assets/composer-focus.js";
 import { previewReplyFile, replyPreviewLabel } from "./reply-file-preview.js";
 import { NativePaneRecovery } from "./native-pane-recovery.js";
-import { discards, discardWarning, refusedForChanges, refusedText, worktreeChangesOf } from "./worktree-delete.js";
+import { discards, discardWarning, inUseText, refusedForChanges, refusedInUse, refusedText, worktreeChangesOf } from "./worktree-delete.js";
 import { applyColumns, ClearColumns, ColumnMenu, columnsActive, columnsLabel, loadColumns, NO_COLUMNS, saveColumns } from "./report-columns.js";
 import { GeneralLocation } from "./general-location.js";
 // #1408 step 1: the chat panel. Behind the session gate (/ui/js/), loaded by the app with a dynamic import in "full"
@@ -1787,7 +1787,8 @@ export function DeleteDialog({ name, inst, onClose, onDeleted = () => navigate("
     try {
       const res = await confirmedWrite(inst?.runtime === "windows" ? `/ui/instances/${encodeURIComponent(name)}` : `/ui/instances/${encodeURIComponent(name)}/delete`, { method: inst?.runtime === "windows" ? "DELETE" : "POST", body: inst?.runtime === "windows" ? {} : { confirm: typed, ...(discards(worktree) ? { discard_changes: true } : {}) }, label: t("chat.deleteTitle", name),
         onPending: (_id, view) => { handedOver = true; toast(t(selfConfirmed(view) ? "app.pendingSelfSent" : "app.pendingSent")); if (lease.current()) { setBusy(false); onClose(); } } });
-      r = res.ok ? res.body || {} : { error: refusedForChanges(res.body) ? refusedText() : (res.body && res.body.error) || `HTTP ${res.status}` };
+      r = res.ok ? res.body || {} : { error: refusedForChanges(res.body) ? refusedText() : refusedInUse(res.body) ? inUseText()
+        : (res.body && res.body.error) || `HTTP ${res.status}` };
       // Changed while the dialog was open: the refusal's own count is shown at once, then what is there now (a failed
       // re-read keeps the refusal's). Delete stays held until then, so the next one is an informed one.
       if (refusedForChanges(res.body)) {

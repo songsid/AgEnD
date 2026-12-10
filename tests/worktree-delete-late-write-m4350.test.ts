@@ -7,7 +7,7 @@
  * back at startup. Real FleetManager and real git; agent starts are stubbed.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,6 +29,8 @@ vi.mock("../src/worktree-changes.js", async (original) => {
 import { FleetManager } from "../src/fleet-manager.js";
 import { outboundHandlers } from "../src/outbound-handlers.js";
 import { worktreeAside, worktreeAsideMarker } from "../src/instance-lifecycle.js";
+import { WorktreeInUseError } from "../src/instance-removal.js";
+import { uncommittedBody } from "../src/web-api.js";
 
 const dirs: string[] = [];
 const temp = (prefix: string) => { const d = mkdtempSync(join(tmpdir(), prefix)); dirs.push(d); return d; };
@@ -126,23 +128,109 @@ describe("without consent: what was checked is what is deleted", () => {
     expect(git(s.r, "branch", "--list", "feat/late")).toContain("feat/late");
   });
 
-  it("a worktree someone else locked is not ours to remove: refused, still locked", async () => {
+  it("a worktree someone else locked is not ours to remove: refused, still locked (their reason), no marker left", async () => {
     const s = await setup();
     git(s.r, "worktree", "lock", "--reason", "mine", s.wt);
     expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toContain("couldn't read whether its worktree");
-    expect(locked(s.r, s.wt)).toBe(true);
+    expect(git(s.r, "worktree", "list", "--porcelain")).toContain("locked mine");
+    expect(existsSync(worktreeAsideMarker(s.wt))).toBe(false);
     expect(s.saved()[s.name]).toBeDefined();
+  });
+
+  it("#5082 r4: the agent's own process group has exited before the first look — what it writes as it ends is seen", async () => {
+    const s = await setup();
+    // A process of the agent's that outlives its CLI and writes on its way out (its own group, as the pane's would be).
+    const child = spawn("bash", ["-c", `trap 'echo bye > "${s.wt}/on-exit.txt"; exit 0' TERM; while :; do sleep 0.1; done`], { detached: true, stdio: "ignore" });
+    await new Promise(r => setTimeout(r, 300));
+    vi.spyOn(s.fm.lifecycle, "agentProcessGroup").mockResolvedValue(child.pid!);
+    expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toContain("has 1 uncommitted change");
+    expect(readFileSync(join(s.wt, "on-exit.txt"), "utf8")).toBe("bye\n");
+    expect(() => process.kill(-child.pid!, 0)).toThrow();
+    untouched(s);
+  });
+
+  it("#5082 r4: an initialized submodule — clean, or with an edit its config says to ignore — keeps the worktree", async () => {
+    const s = await setup();
+    const sub = join(temp("agend-m4350-sub-"), "sub"); mkdirSync(sub);
+    git(sub, "init", "-q", "-b", "main"); writeFileSync(join(sub, "s.txt"), "s\n"); git(sub, "add", "-A"); git(sub, "commit", "-q", "-m", "s");
+    git(s.wt, "-c", "protocol.file.allow=always", "submodule", "-q", "add", sub, "sub");
+    git(s.wt, "commit", "-q", "-m", "sub");
+    expect((await s.call("delete_instance", { name: s.name }, "lead")).error, "clean but initialized").toContain("has 1 uncommitted change");
+    execFileSync("git", ["config", "-f", join(s.wt, ".gitmodules"), "submodule.sub.ignore", "all"]);
+    git(s.wt, "commit", "-q", "-am", "ignore all");
+    writeFileSync(join(s.wt, "sub", "draft.txt"), "draft\n");
+    expect(git(s.wt, "status", "--porcelain").trim(), "plain status hides it").toBe("");
+    expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toContain("has 1 uncommitted change");
+    expect(readFileSync(join(s.wt, "sub", "draft.txt"), "utf8")).toBe("draft\n");
+    untouched(s);
+  });
+});
+
+describe("#5082 r4: a worktree open in a shell or editor stays", () => {
+  const exited = (child: ReturnType<typeof spawn>) => new Promise<void>(r => { if (child.exitCode !== null || child.signalCode) r(); else child.once("exit", () => r()); });
+
+  it("a process whose current folder is inside it (not the agent's): refused with the way forward, nothing moved; once it's gone, deleted", async () => {
+    const s = await setup();
+    mkdirSync(join(s.wt, "src"));
+    const shell = spawn("sleep", ["30"], { cwd: join(s.wt, "src"), stdio: "ignore" });
+    await new Promise(r => setTimeout(r, 200));
+    const out = await s.call("delete_instance", { name: s.name }, "lead");
+    expect(out.error).toBe(`delete_instance refused: ${s.name}: a shell or editor has its worktree ${s.wt} open, so nothing was deleted. Close it, then call again.`);
+    untouched(s);
+    shell.kill("SIGKILL"); await exited(shell);
+    expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toBeUndefined();
+    expect(existsSync(s.wt)).toBe(false);
+  });
+
+  it("a process holding a file in it open (its current folder elsewhere) counts too", async () => {
+    const s = await setup();
+    const holder = spawn(process.execPath, ["-e", `require("fs").openSync(${JSON.stringify(join(s.wt, "README.md"))}, "r"); setInterval(() => {}, 1000)`],
+      { cwd: tmpdir(), stdio: "ignore" });
+    await new Promise(r => setTimeout(r, 500));
+    expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toContain("a shell or editor has its worktree");
+    untouched(s);
+    holder.kill("SIGKILL"); await exited(holder);
+  });
+
+  it("the page gets its own code (worded there), with no count", () => {
+    expect(uncommittedBody(new WorktreeInUseError("dev", "/w"))).toEqual({ error: "worktree_in_use", code: "worktree_in_use" });
   });
 });
 
 describe("startup after a stop in the middle", () => {
-  /** What removeWorktreeKeepingWork leaves if AgEnD stops between the rename and the delete. */
-  function stoppedMidway(s: Awaited<ReturnType<typeof setup>>, agent = s.name) {
+  const gitdirOf = (wt: string) => readFileSync(join(wt, ".git"), "utf8").slice("gitdir: ".length).trim();
+  /** What removeWorktreeKeepingWork leaves if AgEnD stops at a given point: marked, locked, renamed aside. */
+  function stoppedMidway(s: Awaited<ReturnType<typeof setup>>, agent = s.name, at: "locked" | "aside" = "aside") {
     writeFileSync(join(s.wt, "work.txt"), "the person's\n");
+    writeFileSync(worktreeAsideMarker(s.wt), JSON.stringify({ agent, worktree: s.wt, source: s.r, gitdir: gitdirOf(s.wt) }) + "\n");
     git(s.r, "worktree", "lock", "--reason", "agend-removing", s.wt);
-    writeFileSync(worktreeAsideMarker(s.wt), JSON.stringify({ agent, worktree: s.wt, source: s.r }) + "\n");
-    renameSync(s.wt, worktreeAside(s.wt));
+    if (at === "aside") renameSync(s.wt, worktreeAside(s.wt));
   }
+
+  it("#5082 r4: stopped after the lock, before the rename: startup takes AgEnD's own lock and the marker off; the next delete is asked again", async () => {
+    const s = await setup(); stoppedMidway(s, s.name, "locked");
+    await s.fm.lifecycle.restoreInterruptedWorktreeRemovals();
+    untouched(s);
+    expect((await s.call("delete_instance", { name: s.name }, "lead")).error, "asked, not stuck on a stale lock").toContain("has 1 uncommitted change");
+  });
+
+  it("#5082 r4: a marker naming another git record than the folder's: its lock and marker are left (refused, never unlocked)", async () => {
+    const s = await setup();
+    writeFileSync(worktreeAsideMarker(s.wt), JSON.stringify({ agent: s.name, worktree: s.wt, source: s.r, gitdir: "/elsewhere/.git/worktrees/x" }) + "\n");
+    git(s.r, "worktree", "lock", "--reason", "agend-removing", s.wt);
+    await s.fm.lifecycle.restoreInterruptedWorktreeRemovals();
+    expect(locked(s.r, s.wt)).toBe(true);
+    expect(existsSync(worktreeAsideMarker(s.wt))).toBe(true);
+  });
+
+  it("#5082 r4: a lock that isn't AgEnD's stays, whatever the marker says", async () => {
+    const s = await setup();
+    writeFileSync(worktreeAsideMarker(s.wt), JSON.stringify({ agent: s.name, worktree: s.wt, source: s.r, gitdir: gitdirOf(s.wt) }) + "\n");
+    git(s.r, "worktree", "lock", "--reason", "mine", s.wt);
+    await s.fm.lifecycle.restoreInterruptedWorktreeRemovals();
+    expect(git(s.r, "worktree", "list", "--porcelain")).toContain("locked mine");
+    expect(existsSync(worktreeAsideMarker(s.wt))).toBe(false);
+  });
 
   it("the copy goes back, unlocked, its marker gone; nothing deleted", async () => {
     const s = await setup(); stoppedMidway(s);

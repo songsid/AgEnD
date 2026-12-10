@@ -108,7 +108,7 @@ import { updateAnswerLabel } from "./update-card.js";
 import { isUpdateFix, SERVICE_FIX_CONFIRM } from "./update-fix.js";
 import { commitTeamCreate, commitTeamUpdate } from "./outbound-handlers.js";
 import { parseMentionQuery, type MentionNames, type MentionQuery } from "./web-mentions.js";
-import { authorizeExplicitInstanceRemoval, UncommittedWorktreeError } from "./instance-removal.js";
+import { authorizeExplicitInstanceRemoval, UncommittedWorktreeError, WorktreeInUseError } from "./instance-removal.js";
 import { worktreeChanges } from "./worktree-changes.js";
 import type { ExplicitInstanceRemoval } from "./instance-removal.js";
 import { measureSyncWork } from "./sync-work-attribution.js";
@@ -4725,7 +4725,7 @@ export function handleWebRequest(
         statusChanged(ctx);
         json(res, 200, { deleted: name, ...topicFields(name, topic) });
       } catch (err) {
-        if (err instanceof UncommittedWorktreeError) json(res, 409, uncommittedBody(err));
+        if (err instanceof UncommittedWorktreeError || err instanceof WorktreeInUseError) json(res, 409, uncommittedBody(err));
         else json(res, 500, { error: (err as Error).message });
       }
     })();
@@ -6674,7 +6674,11 @@ export function serveAppShell(req: IncomingMessage, res: ServerResponse, ctx: Ap
   }
 }
 
-/** M-4350: a delete refused for uncommitted work: a code the page words itself (Settings' apply list, the chat's dialog). */
-export function uncommittedBody(err: UncommittedWorktreeError): { error: "uncommitted_changes"; code: "uncommitted_changes"; changes: number | null } {
-  return { error: err.code, code: err.code, changes: err.changes };
+/**
+ * M-4350: a delete refused to keep the worktree's work — uncommitted changes, or the worktree open in a shell or editor:
+ * a code the page words itself (Settings' apply list, the chat's dialog).
+ */
+export function uncommittedBody(err: UncommittedWorktreeError | WorktreeInUseError):
+  { error: "uncommitted_changes"; code: "uncommitted_changes"; changes: number | null } | { error: "worktree_in_use"; code: "worktree_in_use" } {
+  return err instanceof WorktreeInUseError ? { error: err.code, code: err.code } : { error: err.code, code: err.code, changes: err.changes };
 }

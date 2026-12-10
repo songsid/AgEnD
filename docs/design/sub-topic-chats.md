@@ -64,6 +64,17 @@ From the 12/9 review, still open after #5014:
    - dirty on an explicit `delete_instance`: refuse with the file count, unless the call says `discard_changes: true`.
      A person's dashboard delete asks first.
    - Commits on the worktree's branch are safe either way: `git worktree remove` keeps the branch.
+   - **As built (PR 1, #5082).** Without `discard_changes` nothing is forced:
+     1. the agent's own process group has exited (ended if need be; one that won't end refuses);
+     2. the worktree is checked in place;
+     3. a marker naming the agent is written beside it;
+     4. git locks it (reason `agend-removing`);
+     5. it is renamed to `<path>.agend-removing`;
+     6. that frozen copy is checked again, whole, and no process may have it open (a shell's current folder or an editor's open file; `/proc` on Linux and WSL, `lsof` on macOS);
+     7. only then is it deleted, unlocked and pruned.
+
+     Anything that counts, an open one, or any failure puts it back and refuses. Startup puts back a copy a stop left aside, and never deletes one. AgEnD's own files count as AgEnD's by content only: recomputed from the bundled source, or a sha256 recorded when AgEnD wrote them. An initialized submodule counts, even when clean.
+   - **Stated limits.** Where the host can't be inspected (another OS, or the inspection fails), or for another user's processes, a process already inside the folder could still write into the copy between the last check and the delete. A `SKILL.md`, the manifest or `core-rules.md` written by an older AgEnD counts as the person's (the delete asks) until the next start rewrites it.
 
 Effort (agent wall-clock, one dev agent, including review): about half a day.
 

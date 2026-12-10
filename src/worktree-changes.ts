@@ -23,6 +23,9 @@
  * worktree copy was put back. When in doubt (a file that can't be read or parsed), it counts: the person is asked
  * rather than their work lost.
  *
+ * A submodule's own changes count (whatever its `ignore` setting), and so does an initialized submodule even when clean:
+ * its repository would go with the worktree.
+ *
  * Ignored files are not counted, as git itself counts them (a worktree with only ignored files is "clean" to
  * `git worktree remove`): build output and dependencies would otherwise make every worktree read as holding work.
  */
@@ -130,7 +133,8 @@ export async function worktreeChanges(config: { worktree_source?: string; workin
   try {
     // -z: paths raw (no quoting), one NUL-ended entry each; --no-renames: one path per entry; every untracked file, so
     // AgEnD's own files can be told apart from a person's new files beside them.
-    const { stdout } = await run("git", ["-C", path, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"],
+    // --ignore-submodules=none: a submodule's own changes count even where its config says to ignore them (#5082 r4).
+    const { stdout } = await run("git", ["-C", path, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=none"],
       { timeout: GIT_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" });
     // `HEAD:<file>` the committed copy, `:<file>` the staged one.
     const show = async (spec: string): Promise<string> =>
@@ -168,11 +172,21 @@ export async function worktreeChanges(config: { worktree_source?: string; workin
       return false;
     };
     let changes = 0;
+    const counted = new Set<string>();
     for (const entry of String(stdout).split("\0")) {
       if (entry.length < 4) continue;
       let ours = false;
       try { ours = await agendOwned(entry.slice(0, 2), entry.slice(3)); } catch { /* unreadable: it counts */ }
-      if (!ours) changes++;
+      if (!ours) { changes++; counted.add(entry.slice(3)); }
+    }
+    // An initialized submodule counts even when clean: its repository (branches and commits made there included) would
+    // go with the worktree, and git itself never removes a worktree holding one.
+    if (existsSync(join(path, ".gitmodules"))) {
+      const { stdout: subs } = await run("git", ["-C", path, "submodule", "status"], { timeout: GIT_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" });
+      for (const line of String(subs).split("\n")) {
+        const sub = /^[ +U][0-9a-f]+ (.+?)(?: \(.*\))?$/.exec(line);
+        if (sub && !counted.has(sub[1]!)) { changes++; counted.add(sub[1]!); }
+      }
     }
     return { path, changes };
   } catch {

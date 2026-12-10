@@ -109,6 +109,18 @@ describe("the chat's Delete dialog and the agent's worktree", () => {
     expect(s.asked()).toBe(2);
     expect(d.warning()).toBe("Its worktree has 3 uncommitted changes. Deleting the agent discards them. Its branch and commits stay.");
   });
+  it("#5082 r4: open in a shell or editor: the dialog stays, nothing is re-read (closing it is the step), and it says so", async () => {
+    const s = server([0], 409, { error: "worktree_in_use", code: "worktree_in_use" }); const d = await dialog();
+    await d.go();
+    expect(d.deleted).not.toHaveBeenCalled();
+    expect(d.closed).not.toHaveBeenCalled();
+    expect(s.asked()).toBe(1);
+    expect(wd.refusedInUse({ code: "worktree_in_use" })).toBe(true);
+    expect(wd.refusedInUse({ code: "uncommitted_changes" })).toBe(false);
+    expect(wd.inUseText()).toBe("The agent wasn't deleted: a shell or editor has its worktree open. Close it, then try again.");
+    i18n.setLang("zh-TW");
+    expect(wd.inUseText()).toBe("Agent 沒有刪除：有終端機或編輯器開著它的 worktree。關掉後再試一次。");
+  });
   it("the words in zh-TW, one change and several", () => {
     i18n.setLang("zh-TW");
     expect(wd.discardWarning({ changes: 1 })).toBe("它的 worktree 有 1 項未提交的變更。刪除這個 Agent 會捨棄這項變更，分支和已提交的內容會保留。");

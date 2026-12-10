@@ -65,7 +65,7 @@ import { redactInlineSecrets, restoreRedactedSecrets } from "./settings-redactio
  */
 import { serveAppShell, uncommittedBody, type AppShellContext } from "./web-api.js";
 import { handleRequestContextControlApi, type RequestContextControlHost } from "./request-context-control-api.js";
-import { authorizeExplicitInstanceRemoval, UncommittedWorktreeError, type ExplicitInstanceRemoval } from "./instance-removal.js";
+import { authorizeExplicitInstanceRemoval, UncommittedWorktreeError, WorktreeInUseError, type ExplicitInstanceRemoval } from "./instance-removal.js";
 import { isSettingsPage } from "./web-shell-routes.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFileSync, writeFileSync, existsSync, renameSync, unlinkSync, statSync } from "node:fs";
@@ -2781,7 +2781,7 @@ export function handleSettingsRequest(
           : (execution ? ctx.removeInstance(name, authorization, execution) : ctx.removeInstance(name, authorization)).then(() => null);
         removal.then(
           (topic) => json(res, 200, { ok: true, deleted: name, ...topicFields(name, topic), warnings: validateFleet(cfg).warnings }),
-          (err: unknown) => err instanceof UncommittedWorktreeError ? json(res, 409, uncommittedBody(err)) : json(res, 500, { error: (err as Error).message }));
+          (err: unknown) => err instanceof UncommittedWorktreeError || err instanceof WorktreeInUseError ? json(res, 409, uncommittedBody(err)) : json(res, 500, { error: (err as Error).message }));
         return true;
       }
       // DELETE never blocks on validation; surface any resulting warnings.

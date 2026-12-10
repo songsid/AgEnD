@@ -33,6 +33,18 @@ export class UncommittedWorktreeError extends Error {
   }
 }
 
+/**
+ * M-4350 (#5082 review r4): a delete without the person's choice to discard, refused because a shell or editor has the
+ * agent's worktree open (worktree-in-use.ts). The worktree and the agent stay as they were.
+ */
+export class WorktreeInUseError extends Error {
+  readonly code = "worktree_in_use";
+  constructor(readonly instance: string, readonly path: string) {
+    super(`${instance}: a shell or editor has its worktree ${path} open, so nothing was deleted`);
+    this.name = "WorktreeInUseError";
+  }
+}
+
 export function assertExplicitInstanceRemoval(value: unknown): asserts value is ExplicitInstanceRemoval {
   if (!value || typeof value !== "object" || (value as Partial<ExplicitInstanceRemoval>)[explicitRemovalBrand] !== true) {
     throw new Error("Refusing destructive instance removal without explicit authorization");

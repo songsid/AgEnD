@@ -22769,8 +22769,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // it before anything below changes the fleet, so a refusal at any point leaves its schedules, teams and Hub
     // incarnation as they were; the agent stays, stopped. (The lifecycle then finds the folder gone.)
     if (!authorization.discardChanges && this.fleetConfig?.instances[name]?.worktree_source) {
+      const group = await this.lifecycle.agentProcessGroup(name); execution?.assert();
       await this.lifecycle.stop(name, transition); execution?.assert();
-      await this.lifecycle.removeWorktreeKeepingWork(name, execution); execution?.assert();
+      await this.lifecycle.removeWorktreeKeepingWork(name, execution, group); execution?.assert();
     }
     const beforeRemoval = (): void => {
     // Drop cached pane context — the map is keyed by instance name and nothing
