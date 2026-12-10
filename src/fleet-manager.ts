@@ -532,7 +532,7 @@ import { ConfigHistory, ConfigSyntaxError, configIssueText } from "./config-hist
 import type { ConfigSource } from "./config-history.js";
 import { HubClassicPrivateTurns } from "./hub-classic-private.js";
 import { ClassicChannelManager, type ClassicChannel, classicWebEchoOn, getClassicBackendChoices, inferClassicChannelType, isSelectableClassicBackend, readClassicLastActivityAt, readClassicRoomNames } from "./classic-channel-manager.js";
-import { assertExplicitInstanceRemoval, type ExplicitInstanceRemoval } from "./instance-removal.js";
+import { assertExplicitInstanceRemoval, assertRemovalGranted, type ExplicitInstanceRemoval } from "./instance-removal.js";
 import { KNOWN_BACKENDS, validateFleetConfig } from "./config-validator.js";
 import { isRemovedBackend, removedBackendMessage } from "./backend/removed.js";
 import { presentationState, interactionSummary, sameInteractionOwner } from "./interaction-observation.js";
@@ -11294,8 +11294,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.loadedFleetSource = selected;
     this.savedFleetConfigSnapshot = structuredClone(this.fleetConfig);
     if (peopleBefore) { this.personRemoval?.configChanged(peopleBefore, loaded); this.testRoomSwitchesChanged(); }   // #4567: an edited fleet.yaml too
-    // M-4372: at startup and at a reload, a record whose agent isn't in fleet.yaml goes. A name added by hand then has
-    // none: memory never keeps a record for a name the config doesn't have.
+    // M-4372: at a reload, a name added or removed by hand loses its record (the file may still hold one memory
+    // dropped); at startup and reload, a record whose agent isn't in fleet.yaml goes.
+    if (peopleBefore) this.instanceProvenance.configChanged(peopleBefore, loaded);
     this.instanceProvenance.reconcile(loaded);
     this.warnAboutRemovedLoginMode(loaded);
     this.enforceGuestSwitch();
@@ -22313,6 +22314,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #3147 r2: a changed or removed Hub representative's consent is invalidated durably BEFORE the change is written.
     this.observeHubAgentIncarnations(true);
     if (!this.savedFleetConfigSnapshot) this.savedFleetConfigSnapshot = structuredClone(this.fleetConfig);
+    // M-4372 (#5104 review): likewise, a name this save adds or removes loses its creator record durably first.
+    this.instanceProvenance.beforeSave(this.savedFleetConfigSnapshot, this.fleetConfig);
     normalizeNoticeDelivery(this.fleetConfig);
     normalizeOfficeStorage(this.fleetConfig);
     explicitPatches = explicitPatches.flatMap(patch => {
@@ -22444,7 +22447,6 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.trackSharedDefaultChanges(previousCatalogConfig);
     this.savedFleetConfigSnapshot = structuredClone(this.fleetConfig);
     this.personRemoval?.configChanged(previousCatalogConfig, this.fleetConfig);   // #4567: people taken off the fleet
-    this.instanceProvenance.configChanged(previousCatalogConfig, this.fleetConfig);   // M-4372: an agent added or removed is a new name
     this.testRoomSwitchesChanged();
     this.nativeMcpStore?.observePolicies();
     this.probeChangedCliEnvs(previousCatalogConfig);
@@ -22753,22 +22755,25 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private async removeInstanceOwned(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution, transition?: TransitionHandle): Promise<void> {
-    execution?.assert();
+    // M-4372 (#5104 review): a creator delete's grant is asked again at every step below, after every await.
+    const check = (): void => { execution?.assert(); assertRemovalGranted(authorization, name); };
     assertExplicitInstanceRemoval(authorization);
+    check();
     // M-4350 (#5082 review): uncommitted work refuses the removal before anything below changes the fleet (schedules,
     // teams, its Hub incarnation): a refused delete leaves it exactly as it was.
     await this.lifecycle.refuseUncommittedWork(name, authorization);
-    execution?.assert();
+    check();
     // …then, with nobody's choice to discard, the agent stops and its worktree is removed the way git keeps work: only
     // when nothing but AgEnD's own files is there, without --force (anything written meanwhile makes git refuse). All of
     // it before anything below changes the fleet, so a refusal at any point leaves its schedules, teams and Hub
     // incarnation as they were; the agent stays, stopped. (The lifecycle then finds the folder gone.)
     if (!authorization.discardChanges && this.fleetConfig?.instances[name]?.worktree_source) {
-      const group = await this.lifecycle.agentProcessGroup(name); execution?.assert();
-      await this.lifecycle.stop(name, transition); execution?.assert();
-      await this.lifecycle.removeWorktreeKeepingWork(name, execution, group); execution?.assert();
+      const group = await this.lifecycle.agentProcessGroup(name); check();
+      await this.lifecycle.stop(name, transition); check();
+      await this.lifecycle.removeWorktreeKeepingWork(name, execution, group); check();
     }
     const beforeRemoval = (): void => {
+    assertRemovalGranted(authorization, name);
     // Drop cached pane context — the map is keyed by instance name and nothing
     // else evicted deleted entries, so it grew for the life of the process.
     forgetInstanceContext(name);

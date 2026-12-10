@@ -63,7 +63,7 @@ import type { CapacityNudgePauseGuard } from "./daemon.js";
 import type { SpawnGate } from "./spawn-gate.js";
 import type { StormWindow } from "./storm-window.js";
 import type { BackendOutageTracker } from "./backend-outage.js";
-import { AgentProcessRunningError, assertExplicitInstanceRemoval, authorizeExplicitInstanceRemoval, UncommittedWorktreeError, WorktreeInUseError, type ExplicitInstanceRemoval } from "./instance-removal.js";
+import { AgentProcessRunningError, assertExplicitInstanceRemoval, assertRemovalGranted, authorizeExplicitInstanceRemoval, RemovalGrantEndedError, UncommittedWorktreeError, WorktreeInUseError, type ExplicitInstanceRemoval } from "./instance-removal.js";
 import { groupMembers, processStart, worktreeInUse } from "./worktree-in-use.js";
 import { worktreeChanges } from "./worktree-changes.js";
 import type { DeliveryOutbox } from "./delivery-outbox.js";
@@ -299,7 +299,7 @@ export interface LifecycleContext {
   readonly logger: Logger;
   readonly dataDir: string;
   /** M-4372: which agent created which (instance-provenance.ts); absent in harnesses that don't need it. */
-  readonly instanceProvenance?: Pick<InstanceProvenance, "recordChild" | "isCreator" | "get" | "forget" | "restore">;
+  readonly instanceProvenance?: Pick<InstanceProvenance, "pin" | "recordChild" | "get" | "drop" | "restore">;
   getSettingsConfigPath?(): string;
   readonly routing: RoutingEngine;
   readonly instanceIpcClients: Map<string, InstanceClient>;
@@ -2895,7 +2895,10 @@ export class InstanceLifecycle {
     this.missingBinaries.delete(name);
     const config = this.ctx.fleetConfig?.instances[name];
     if (!config) return;
-    const check = (): void => { execution?.assert(); if (this.ctx.fleetConfig?.instances[name] !== config) throw new Error("instance removal superseded"); };
+    const check = (): void => {
+      execution?.assert(); if (this.ctx.fleetConfig?.instances[name] !== config) throw new Error("instance removal superseded");
+      assertRemovalGranted(authorization, name);
+    };
     check();
 
     // Never remove the General instance
@@ -3014,6 +3017,7 @@ export class InstanceLifecycle {
 
     // Remove from fleet config and save
     const persist = (): void => {
+      assertRemovalGranted(authorization, name);   // M-4372: the last check, in the commit itself
       const instances = this.ctx.fleetConfig!.instances;
       delete instances[name];
       const children = clearReportingParent(instances, name);
@@ -3085,6 +3089,10 @@ export class InstanceLifecycle {
     // Backstop for create_instance and deploy_template: the caller's resolved
     // profile caps the child, including a fleet default copied onto it.
     const grantCaller = originCaller || toolSetCaller || "";
+    // M-4372 (#5104 review): the authenticated calling agent's nonce, pinned at admission (before any await). The child
+    // is recorded at the commit only while it is still the caller's: one replaced or re-created meanwhile gets nothing.
+    const creatorNonce = originCaller && Object.hasOwn(this.ctx.fleetConfig?.instances ?? {}, originCaller)
+      ? this.ctx.instanceProvenance?.pin(originCaller) ?? null : null;
     if (grantCaller && this.ctx.fleetConfig) {
       const instances = this.ctx.fleetConfig.instances;
       const creatorConfig = instances && Object.hasOwn(instances, grantCaller) ? instances[grantCaller] : undefined;
@@ -3400,10 +3408,11 @@ export class InstanceLifecycle {
         if (createdTopicId != null) this.ctx.routing.register(createdTopicId, { kind: "instance", name: newInstanceName! });
         try { this.ctx.saveFleetConfig(); }
         finally { createUndo = settingsUndo((this.ctx.getSettingsConfigPath?.() ?? join(this.ctx.dataDir, "fleet.yaml")), beforeCreate, this.ctx.fleetConfig, [["instances", newInstanceName!]]); }
-        // M-4372: after the commit, the authenticated calling agent is recorded as its creator. A failed record write
-        // leaves the child with no creator (only itself or General may delete it); the create still succeeds.
-        if (originCaller && originCaller !== newInstanceName && Object.hasOwn(this.ctx.fleetConfig!.instances, originCaller)) {
-          this.ctx.instanceProvenance?.recordChild(newInstanceName!, originCaller);
+        // M-4372: after the commit, the calling agent pinned at admission is recorded as its creator. A failed record
+        // write, or a caller whose nonce changed meanwhile, leaves the child with no creator (only itself or General may
+        // delete it); the create still succeeds.
+        if (originCaller && creatorNonce && originCaller !== newInstanceName && Object.hasOwn(this.ctx.fleetConfig!.instances, originCaller)) {
+          this.ctx.instanceProvenance?.recordChild(newInstanceName!, originCaller, creatorNonce);
         }
       };
       if (execution) execution.mutate(persist); else persist();
@@ -3458,6 +3467,8 @@ export class InstanceLifecycle {
   async handleDelete(
     args: LifecycleDeleteArgs,
     respond: (result: unknown, error?: string) => void,
+    /** M-4372: a creator delete's grant (InstanceProvenance.grant), asked again before every destructive step. */
+    stillGranted?: () => boolean,
   ): Promise<void> {
     const instanceName = args.name;
     // The user's decision (beta.9): deleting an agent deletes its topic, unless `delete_topic: false` keeps it.
@@ -3478,12 +3489,16 @@ export class InstanceLifecycle {
     let topic: TopicDeleteOutcome;
     try {
       topic = await this.ctx.removeInstanceAndTopic(instanceName,
-        authorizeExplicitInstanceRemoval("delete-instance-tool", { discardChanges: args.discard_changes === true }), { deleteTopic });
+        authorizeExplicitInstanceRemoval("delete-instance-tool", { discardChanges: args.discard_changes === true, ...(stillGranted ? { stillGranted } : {}) }), { deleteTopic });
     } catch (err) {
       // M-4350: refused before anything stopped. Say what is at stake and how to go ahead; the branch is never touched.
       if (err instanceof UncommittedWorktreeError) {
         respond(null, `delete_instance refused: ${err.message}. Commit the work on its branch, or call again with `
           + `discard_changes: true to discard it (its branch and commits stay).`);
+        return;
+      }
+      if (err instanceof RemovalGrantEndedError) {
+        respond(null, `delete_instance refused: ${err.message}.`);
         return;
       }
       if (err instanceof WorktreeInUseError) {
@@ -3559,14 +3574,14 @@ export class InstanceLifecycle {
     // M-4349: the replacement is not the agent a Fleet door operation made, so it never carries that operation's marker
     // (its first task, if still waiting, then fails instead of reaching the replacement). A rollback restores it.
     delete instanceConfig.door_operation;
-    // M-4372: nor is it the agent its creator made, or the creator of the old one's children: its record goes once the
-    // replacement is saved, and a rollback puts it back.
+    // M-4372: nor is it the agent its creator made, or the creator of the old one's children: its record goes durably
+    // before the replacement is saved (#5104 review: else a restart could bring it back), and a rollback puts it back.
     const priorProvenance = this.ctx.instanceProvenance?.get(newName);
     try {
+      this.ctx.instanceProvenance?.drop(newName);
       this.ctx.fleetConfig!.instances[newName] = instanceConfig;
       if (topicId != null) this.ctx.routing.register(topicId, { kind: "instance", name: newName });
       this.ctx.saveFleetConfig();
-      this.ctx.instanceProvenance?.forget(newName);
 
       await this.start(newName, instanceConfig, true);
       await this.ctx.connectIpcToInstance(newName);
