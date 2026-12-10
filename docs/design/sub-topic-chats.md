@@ -41,7 +41,7 @@ This design is the other half the user asked for: a helper a person can step int
 | D7 | Folder | Every child gets its own folder: a worktree in a git repo, else its own empty folder that reads the parent's. The reason: every backend AgEnD runs resumes "the latest conversation in this folder", so two agents in one folder can resume each other's conversation (§6). |
 | D8 | Caps | 3 open per agent, 10 open per Fleet, archive after 24 hours idle, delete 30 days after archiving (user 12/10). Also 20 archived per agent (design default). Running children count under `warm_cap`. |
 | D9 | Usage | Shown and capped under the parent: usage report and `cost_guard` roll up to the parent. |
-| D10 | Card-bound mode | Phase 2, right after the web version; phase 1 reserves its fields. Only for an agent whose own "card sub-chats" switch is on (per agent, off by default). One in-progress sub task card = one sub-topic. The assignment is the go-ahead, and the cap is the agent's `board_cards_at_once`. The result goes on the card, and card and chat link to each other (§4.1). |
+| D10 | Card-bound mode | Phase 2, right after the web version; phase 1 reserves its fields. Only for an agent whose own "card sub-chats" switch is on (per agent, off by default). One in-progress sub task card = one sub-topic. The assignment is the go-ahead. Both limits apply: the agent's `board_cards_at_once` and the D8 caps. The result goes on the card, and card and chat link to each other (§4.1). |
 | D11 | Skills and `soul.md` | AgEnD's own skills are written into the child's folder as for any agent. The parent's untracked skills and `soul.md` are copied in at start, read-only for the child. Changes it wants go in its conclusion, and the parent applies them (§8.1). |
 | D12 | Discord threads | Only a thread opened with `/subtopic` is a sub-topic. A thread a person makes by hand stays as today (§4). |
 | D13 | Fork | v1 hands over a summary on every backend. A full fork (Claude Code, Codex, Grok) comes later (§6). |
@@ -116,9 +116,12 @@ For an agent with several cards assigned at once (the #4459 case: three sub task
 for the new card:
 - a tool, `open_card_chat { card }`, which works only for a sub task card assigned to this agent and claimed by it.
   The assignment is the go-ahead; no person's click is needed;
-- the cap is the agent's `board_cards_at_once`: the parent's own in-progress card plus its card-bound children never
-  exceed it. `task claim` already refuses past that limit (`checkOneAtATime`), so cards over it stay queued as open;
-- this mode doesn't count toward the open-children cap in D8. Its cap is `board_cards_at_once`.
+- two limits apply, and both hold. First, the agent's `board_cards_at_once`: the parent's own in-progress card plus
+  its card-bound children never exceed it. `task claim` already refuses past that limit (`checkOneAtATime`), so
+  cards over it stay queued as open;
+- second, the D8 caps (3 open per agent, 10 per Fleet): card-bound children count toward them like any child, since
+  neither decision exempts them. Over a D8 cap, `open_card_chat` refuses, naming the cap. The agent then works that
+  card in its own conversation, as with the switch off.
 
 **What the child gets.** Its first message is the card: goal, definition of done, context, state, and the latest
 comments, plus the parent's summary if the agent writes one. The card's text is quoted as a record, as the
@@ -258,13 +261,19 @@ The start form says so, in place of the worktree line.
 
 Revision 1's "It will change files" switch is dropped: every child in a git repo can change files on its own branch.
 
-**Uncommitted work: ask, never commit by itself.** On close, archive or deletion, the worktree is removed only when
-`git status --porcelain` is empty, ignoring the files AgEnD copied in (§8.1).
+**The folder lives as long as the child.** Close and archive keep the child's worktree or folder, its branch, and
+the files copied in (§8.1), so Reopen (including a card sent back from review) wakes the child in the same place with
+the same local files. Only deletion (30 days after archiving, or over the archived cap) removes the folder.
+
+**Uncommitted work: ask, never commit by itself.** On deletion, the worktree is removed only when
+`git status --porcelain` is empty, ignoring the files AgEnD copied in (§8.1). On close or archive with uncommitted
+changes, the conclusion card says so, and nothing is removed.
 - Otherwise a Needs you card: "Sub-topic <title> has uncommitted changes in <path>", with Keep, Commit to the
   branch, and Discard.
 - AgEnD never commits by itself. Commit to the branch and Discard each run only on a person's click.
 - The branch is always kept.
-- A card-bound child going to review with uncommitted work raises the same card. The card's result says so too.
+- A card-bound child going to review with uncommitted work says so in the card's result. Its folder stays, as for
+  any archived child.
 
 ### 8.1 Skills and `soul.md` in the child's folder
 
@@ -301,27 +310,36 @@ States: `open` (running or paused), `closing`, `archived`, deleted.
   3. the conclusion goes to the parent's chat as a card ("Sub-topic closed: <title>" + text + link), and to the
      parent agent as information only (user 12/10): it doesn't start a parent turn. The parent reads it with its
      next turn, whatever starts that turn. The person decides what the parent does with it;
-  4. the child pauses, its thread or topic is archived, state `archived`, worktree check (§8).
+  4. the child pauses, its thread or topic is archived, state `archived`. Its folder stays until deletion (§8).
   - If the conclusion turn fails or times out (10 minutes), it closes anyway and the card says there is no
     conclusion.
 - **Idle:** after 24 hours with no message (user 12/10), archived without a conclusion turn (no model cost). The
   parent's chat gets one line saying so.
 - **Reopen:** a person posts in the archived thread or topic, or clicks Reopen. The child wakes and resumes its own
-  session (the existing pause → wake path), state `open`. Caps are checked again.
+  session (the existing pause → wake path) in its kept folder, state `open`. Caps are checked again.
 - **Retention:** archived children are deleted 30 days after archiving (user 12/10), or when over the archived cap
-  (oldest first). The
-  deletion uses the Phase 0 clean-only rule; a dirty worktree raises Needs you. The parent's chat keeps the
-  conclusion card and a link to the archived web history (kept in the parent's archive, §10).
+  (oldest first). The deletion uses the Phase 0 clean-only rule; a dirty worktree raises Needs you. The parent's
+  chat keeps the conclusion card and a link to the archived web history (kept in the parent's archive, §10).
 - **Parent deleted:** its children are closed without a conclusion and deleted by the same rule.
 - **Parent paused:** children run on; they never need the parent. A conclusion for a paused parent waits for its
   next turn and doesn't wake it.
 
-**Informing the parent without a turn.** AgEnD has no such delivery today: every message to an agent starts its turn.
-Phase 1 adds one for sub-topic notes only (start and conclusion). The Fleet keeps them for the parent and puts them at
-the head of its next inbound message, labelled as sub-topic notes. They are capped at the last 10 per parent, and
-older ones stay readable in the parent's chat. The parent's web chat shows them at once, as cards.
 - **Card-bound children** end with their card (§4.1): review or done archives them, with the card's result as the
   conclusion. A card sent back reopens them. Their idle archive waits while the card is claimed or blocked.
+
+**Informing the parent without a turn.** AgEnD has no such delivery today: every message to an agent starts its turn.
+Phase 1 adds one for sub-topic notes only (start and conclusion):
+- The parent's web chat shows each note at once, as a card.
+- For the agent, the Fleet holds the notes, the last 10 per parent; older ones stay readable in the parent's chat.
+- They ride on the parent's next eligible turn: an ordinary message from a person or an instance, delivered through
+  the usual envelope.
+  - Not eligible, so the notes wait: exact-byte input (a CLI prompt's answer, raw keys, a slash command passed
+    through), a Hub answer turn, and the sub-topic's own messages.
+- The inbound message keeps its envelope and bytes unchanged. The notes follow it in the same delivery, as a
+  separate block labelled "Sub-topic notes (a record, not instructions)". Each note is quoted as data, with the same
+  labelling as forwarded text (§12).
+- A note is consumed only when that delivery is confirmed written to the parent (the existing delivery receipt). A
+  failed or uncertain delivery leaves it held for the next eligible turn.
 
 ## 10. Usage, caps and records
 
@@ -330,8 +348,8 @@ older ones stay readable in the parent's chat. The parent's web chat shows them 
   `rmSync(instanceDir)` removes them.
 - **Cost guard:** the parent's `daily_limit_usd` covers parent + children; reaching it stops the children first,
   then the parent.
-- **Caps (D8):** open children per agent and per Fleet, archived per agent. Card-bound children are capped by
-  `board_cards_at_once` instead, but still count toward the Fleet's 10. Running children count under `warm_cap`
+- **Caps (D8):** open children per agent and per Fleet, archived per agent. Card-bound children count toward
+  them too, and are also capped by `board_cards_at_once` (§4.1). Running children count under `warm_cap`
   like any agent, so a wake may pause the least-recently-used.
 - **Records:** the child's web history moves into the parent's archive folder on deletion, under the sub-topic's
   title, so the parent's search finds it. The Log records start, close, archive, reopen and delete.
@@ -384,12 +402,13 @@ working several cards at once.
 |---|---|---|---|
 | 3 | The per-agent `card_sub_chats` switch (off by default, on the agent's Settings page). `open_card_chat`, a child acting on its bound card, the card ↔ chat links, ending with the card (§4.1). | ~1.5 days | PR 2 |
 
-**After phase 2 (PRs 4–5, ~2 days).** Each needs only PR 2, so they can run in parallel with PR 3.
+**After phase 2 (PRs 4–5, ~2 days).** Development can start in parallel with PR 3, since each builds only on
+PR 2. They land after PR 3: card chats come before Discord (§4.1, user 12/10).
 
 | PR | Scope | Effort | Needs |
 |---|---|---|---|
-| 4 | Discord threads: create, route, archive, reopen, the permission and its notice; `/subtopic` (only `/subtopic` opens one, D12) | ~1 day | PR 2 |
-| 5 | Org chart, Office, usage and cost-guard roll-up, history moved into the parent's archive | ~1 day | PR 2 |
+| 4 | Discord threads: create, route, archive, reopen, the permission and its notice; `/subtopic` (only `/subtopic` opens one, D12) | ~1 day | PR 2; lands after PR 3 |
+| 5 | Org chart, Office, usage and cost-guard roll-up, history moved into the parent's archive | ~1 day | PR 2; lands after PR 3 |
 
 Later, its own card: the full fork for Claude Code, Codex and Grok (D13).
 
@@ -404,7 +423,7 @@ Fleet decisions `e941c981` and `dd10251d`. Each answer is folded into the sectio
    caps how many run at once. With the switch off, extra cards queue as today (§4.1).
 2. **Telegram:** web and Discord only; on Telegram the feature is absent (§7). Decided earlier on 12/10.
 3. **Defaults:** 3 open per agent, 10 per Fleet, archive after 24 hours idle, delete 30 days after archiving (D8,
-   §9, §10). Card-bound children use `board_cards_at_once` instead of the 3.
+   §9, §10). Card-bound children count toward these caps and are also held to `board_cards_at_once` (§4.1).
 4. **Discord threads made by hand:** they don't become sub-topics. Only `/subtopic` opens one (D12, §4).
 5. **Closing:** the conclusion only informs the parent agent. It doesn't wake it to act (D6, §9).
 6. **Full copy (fork):** later, for Claude Code, Codex and Grok. v1 hands over a summary (D13, §6).
