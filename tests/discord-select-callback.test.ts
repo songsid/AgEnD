@@ -86,4 +86,49 @@ describe("Discord ClassicBot backend selection", () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(callback).not.toHaveBeenCalled();
   });
+
+  it("can redraw and retire an ephemeral model menu through its fresh click", async () => {
+    const adapter = makeAdapter();
+    const callback = vi.fn();
+    adapter.on("callback_query", callback);
+    const editReply = vi.fn().mockResolvedValue({ id: "menu-message" });
+    (adapter as any).client.emit("interactionCreate", {
+      isButton: () => false,
+      isStringSelectMenu: () => true,
+      customId: "classic-start-backend",
+      values: ["model-select:aa11bb22cc33:__refresh__"],
+      guildId: "primary-guild",
+      channelId: "room",
+      user: { id: "owner" },
+      message: { id: "menu-message", flags: { has: () => true } },
+      deferUpdate: vi.fn().mockResolvedValue(undefined),
+      editReply,
+    });
+    await vi.waitFor(() => expect(callback).toHaveBeenCalledOnce());
+    const { editSelection } = callback.mock.calls[0]![0];
+    await expect(editSelection("Model menu", [{ id: "model-select:112233445566:sonnet", label: "Sonnet" }], "select")).resolves.toBe("menu-message");
+    expect(editReply.mock.calls[0]![0].components[0].toJSON().components[0]).toMatchObject({
+      type: 3, options: [{ label: "Sonnet", value: "model-select:112233445566:sonnet" }],
+    });
+    await editSelection("Model selection expired.");
+    expect(editReply).toHaveBeenLastCalledWith({ content: "Model selection expired.", components: [], allowedMentions: { parse: [] } });
+  });
+
+  it("routes an old backend confirmation for a private answer before the channel reopens", async () => {
+    const adapter = makeAdapter();
+    const callback = vi.fn();
+    adapter.on("callback_query", callback);
+    const customId = "backend-select:aa11bb22cc33:0";
+    (adapter as any).client.emit("interactionCreate", {
+      isButton: () => true,
+      customId,
+      guildId: "secondary-guild",
+      channelId: "closed-channel",
+      user: { id: "owner", username: "owner", bot: false },
+      message: { id: "menu-message" },
+      deferUpdate: vi.fn().mockResolvedValue(undefined),
+    });
+    await vi.waitFor(() => expect(callback).toHaveBeenCalledOnce());
+    expect(callback).toHaveBeenCalledWith(expect.objectContaining({ callbackData: customId, ack: expect.any(Function) }));
+  });
 });
