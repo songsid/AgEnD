@@ -33,7 +33,6 @@ function mockAdapter() {
       sendFile: vi.fn(),
       editMessage: vi.fn(),
       react: vi.fn(),
-      sendApproval: vi.fn(),
       downloadAttachment: vi.fn(),
       setChatId: vi.fn(),
       getChatId: () => "-100",

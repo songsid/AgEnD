@@ -1,7 +1,5 @@
 import { EventEmitter } from "node:events";
-import type { ChannelAdapter, InboundMessage, OutboundMessage, Target, ApprovalResponse, PermissionPrompt } from "./types.js";
-
-const APPROVAL_TIMEOUT_MS = 120_000;
+import type { ChannelAdapter, InboundMessage, OutboundMessage, Target } from "./types.js";
 
 export class MessageBus extends EventEmitter {
   private adapters: Map<string, ChannelAdapter> = new Map();
@@ -45,49 +43,5 @@ export class MessageBus extends EventEmitter {
         threadId: target.threadId, replyTo: msg.replyTo, format: msg.format,
       });
     }
-  }
-
-  requestApproval(prompt: PermissionPrompt): Promise<ApprovalResponse> {
-    return new Promise((resolve) => {
-      const controller = new AbortController();
-      const handles: Array<{ cancel(): void }> = [];
-      let resolved = false;
-
-      const timeout = setTimeout(() => {
-        if (resolved) return;
-        resolved = true;
-        controller.abort();
-        handles.forEach(h => h.cancel());
-        resolve({ decision: "deny", respondedBy: { channelType: "timeout", userId: "" } });
-      }, APPROVAL_TIMEOUT_MS);
-
-      if (this.adapters.size === 0) {
-        clearTimeout(timeout);
-        resolve({ decision: "deny", respondedBy: { channelType: "none", userId: "" } });
-        return;
-      }
-
-      let adapterFailures = 0;
-      for (const adapter of this.adapters.values()) {
-        adapter.sendApproval(prompt, (decision: "approve" | "approve_always" | "deny") => {
-          if (resolved) return;
-          resolved = true;
-          clearTimeout(timeout);
-          controller.abort();
-          handles.forEach(h => h.cancel());
-          resolve({ decision, respondedBy: { channelType: adapter.type, userId: adapter.id } });
-        }, controller.signal).then(handle => handles.push(handle)).catch(err => {
-          this.logger?.warn({ err }, "Failed to send approval prompt via adapter");
-          adapterFailures++;
-          if (adapterFailures === this.adapters.size) {
-            if (resolved) return;
-            resolved = true;
-            clearTimeout(timeout);
-            this.logger?.error("All adapters failed to send approval prompt, auto-denying");
-            resolve({ decision: "deny", reason: "All channel adapters failed to send approval prompt" });
-          }
-        });
-      }
-    });
   }
 }
