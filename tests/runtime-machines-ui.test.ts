@@ -9,7 +9,7 @@ const idA="12345678-1234-4321-abcd-123456789012", idB="22345678-1234-4321-abcd-1
 const requests:Array<{path:string;body:any}>=[];
 const cli=()=>({id:"codex",path:"C:\\tools\\codex.exe",runnable:true,authenticated:true,version:"1.0",readOnlySupport:true,supports:{execution:true,resume:true,mcp:true},models:[]});
 const machine=(id:string,name:string,status="online")=>({id,name,status,...(status==="pending"?{pairingFingerprint:"ABCD-1234-5678"}:{}),platform:"win32",version:"1.0",lastSeenAt:Date.now(),inventoryUpdatedAt:Date.now(),inventory:{home:`C:\\${name}`,clis:[cli(),{id:"muse",path:null,runnable:false}]}});
-let machines:any[], enabled:boolean, installerMode="ok", enrollments:any[]=[], enrollSeq=0, pairingTtl=60000, enrollSkew=0;
+let windowsCliOn=false, machines:any[], enabled:boolean, installerMode="ok", enrollments:any[]=[], enrollSeq=0, pairingTtl=60000, enrollSkew=0;
 let localProbeFailure: {status:number; body:{error?:string; code?:string; detail?:string}} | undefined;
 const TOKEN="agend_enroll_"+"Qw3_-".repeat(9).slice(0,43), FINGERPRINT="cd".repeat(32), ENROLL_ID="aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";
 const SCRIPT_SHA="ab".repeat(32);
@@ -37,7 +37,8 @@ beforeAll(async()=>{
     if(path==="/ui/windows-cli/tasks")return response({tasks:[]});
     const diagnostic=/^\/ui\/runtimes\/machines\/([^/]+)\/(inventory|probe|tasks)$/.exec(path);
     if(diagnostic){const target=machines.find(item=>item.id===diagnostic[1]);return response(diagnostic[2]==="tasks"?{tasks:[]}:{inventory:target?.inventory || null});}
-    if(path==="/api/settings/runtimes")return response({switches:{windows_cli:{on:false,configured:false,environment:null},remote_runtime:{on:enabled,configured:enabled,environment:null}},max_agents_per_machine:{value:4,min:1,max:16,default:4},local_origin:"http://127.0.0.1:19280"});
+    if(path==="/api/settings/runtimes")return response({switches:{windows_cli:{on:windowsCliOn,configured:windowsCliOn,environment:null},remote_runtime:{on:enabled,configured:enabled,environment:null}},max_agents_per_machine:{value:4,min:1,max:16,default:4},local_origin:"http://127.0.0.1:19280"});
+    if(installerMode==="link"&&(path==="/ui/runtimes/installer"||path==="/ui/runtimes/download/windows"))return response({error:"Download the Runtime and copy its install command on this computer's dashboard: a Runtime connects to this computer, never through the public link."},403);
     if(path==="/ui/runtimes/installer"){return installerMode==="fail"?response({error:"unavailable"},503):response({version:"2.3.5-alpha.7",scriptSha256:SCRIPT_SHA,scriptBytes:13536,bundleSha256:"c".repeat(64)});}
     if(path==="/ui/runtimes/pairing")return response({pairingId:"test",code:"PAIR-TEST-CODE",expiresAt:Date.now()+pairingTtl});
     const renaming=/^\/ui\/runtimes\/machines\/([^/]+)\/rename$/.exec(path);
@@ -61,7 +62,7 @@ beforeAll(async()=>{
   windowsCatalog=await import("/ui/js/windows-cli-catalog.js");
   const runtimeUi=await import("/ui/js/panel-runtimes.js");Panel=runtimeUi.RuntimesPanel;connectCommand=runtimeUi.runtimeConnectCommand;installCommand=runtimeUi.runtimeInstallCommand;installOnlyCommand=runtimeUi.runtimeInstallOnlyCommand;windowsConnectCommand=runtimeUi.runtimeWindowsConnectCommand;enrollCommand=runtimeUi.runtimeEnrollCommand;Create=(await import("/ui/js/panel-fleet.js")).CreateInstanceDialog;routes=await import("/assets/app-route.js");
 });
-beforeEach(()=>{requests.length=0;enabled=true;installerMode="ok";enrollments=[];enrollSeq=0;pairingTtl=60000;enrollSkew=0;machines=[machine(idA,"Desktop"),machine(idB,"Laptop","pending")];windowsInventory={home:"C:\\Test",hostname:"WINDOWS-DESK",probedAt:1,clis:[cli()]};localProbeFailure=undefined;windowsCatalog.forgetWindowsCliCatalog();catalog.forgetRuntimeCatalog();models.forgetCatalogs();app.appStore.set({windowsCli:false});});
+beforeEach(()=>{windowsCliOn=false;requests.length=0;enabled=true;installerMode="ok";enrollments=[];enrollSeq=0;pairingTtl=60000;enrollSkew=0;machines=[machine(idA,"Desktop"),machine(idB,"Laptop","pending")];windowsInventory={home:"C:\\Test",hostname:"WINDOWS-DESK",probedAt:1,clis:[cli()]};localProbeFailure=undefined;windowsCatalog.forgetWindowsCliCatalog();catalog.forgetRuntimeCatalog();models.forgetCatalogs();app.appStore.set({windowsCli:false});});
 afterEach(async()=>{await p.unmount();catalog.forgetRuntimeCatalog();vi.restoreAllMocks();});
 afterAll(()=>{p.restore();globalThis.fetch=originalFetch;});
 
@@ -214,7 +215,7 @@ describe("remote machine UI",()=>{
       await p.mount(h(Panel,{navKey:"held-computer-inventory"}));await settle(12);await openDiagnostics(idA);await openDiagnostics(idB);
       release(response({inventory:machine(idA,"Desktop").inventory}));await settle(12);
       expect(p.root.querySelector("#windows-cwd").value).toBe("C:\\Laptop");expect(diagnosticDialog().getAttribute("aria-label")).toBe("CLI diagnostics · Laptop");
-      machines=machines.map(item=>item.id===idB?{...item,status:"revoked"}:item);button("Refresh machines").click();await settle(12);
+      machines=machines.map(item=>item.id===idB?{...item,status:"revoked"}:item);button("Reload computer list").click();await settle(12);
       expect(diagnosticDialog().getAttribute("aria-label")).toBe("CLI diagnostics · Laptop");expect(p.root.textContent).toContain("This Runtime is unavailable or no longer approved.");
       expect(p.root.querySelector(".windows-cli-probe").disabled).toBe(true);expect(requests.filter(item=>item.path==="/ui/windows-cli/probe")).toHaveLength(1);
     }finally{globalThis.fetch=fixtureFetch;}
@@ -277,7 +278,7 @@ describe("remote machine UI",()=>{
   it("creates a transient pairing code with an interactive CLI command, then hides it",async()=>{
     await p.mount(h(Panel,{navKey:"runtime"}));await settle(8);button("Connect a computer").click();await settle(8);await zipTab();
     const download=p.root.querySelector(".runtime-pairing .runtime-bundle-download");
-    expect(download.textContent).toContain("Download Windows Runtime");
+    expect(download.textContent).toContain("Download Runtime for another PC");
     expect(download.tagName).toBe("BUTTON");expect(download.disabled).toBe(false);
     expect(p.root.textContent).toContain("Double-click connect-agend.bat there");
     // The four steps are an ordered list, the code card shows the waiting state, and a repeated explanation is gone.
@@ -307,7 +308,7 @@ describe("remote machine UI",()=>{
     const ask=()=>p.root.querySelector("dialog.runtime-approve-dialog");
     const inAsk=(sel:string)=>ask()?.querySelector(sel);
     const askButton=(text:string)=>ask()?.querySelectorAll("button").find((item:any)=>item.textContent.trim()===text);
-    const refresh=async()=>{button("Refresh machines").click();await settle(10);};
+    const refresh=async()=>{button("Reload computer list").click();await settle(10);};
     /** "1 of 2" (or the Chinese form): the first note in the dialog, only when more than one computer is in its list. */
     const count=()=>{const first=ask()?.querySelector(".dlg-body > .note")?.textContent ?? "";return /^\d+ of \d+$|^第 \d+ 台，共 \d+ 台$/.test(first) ? first : null;};
     const armed=()=>new Promise(done=>setTimeout(done,1100));
@@ -596,7 +597,12 @@ describe("remote machine UI",()=>{
       expect(commands()).toEqual(['agend-runtime connect --server "http://localhost"']);   // only the connect command; there is no unpinned install command, with or without a token
       expect(p.root.querySelector(".runtime-installer-error").textContent).toContain("cannot offer the installer");expect(p.root.querySelector(".runtime-installer-hash")).toBeNull();
       expect(p.root.querySelector(".runtime-install-panel").textContent).not.toMatch(/\birm\b/);
+      // M-4303: no one-time token was made while no command could be shown; once the installer is back, Generate makes it.
+      expect(requests.filter(item=>item.path==="/ui/runtimes/enrollment")).toHaveLength(0);
+      expect(p.root.querySelector(".runtime-enroll-generate").disabled).toBe(true);
       installerMode="ok";button("Try again").click();await settle(8);
+      expect(requests.filter(item=>item.path==="/ui/runtimes/enrollment")).toHaveLength(0);
+      p.root.querySelector(".runtime-enroll-generate").click();await settle(8);
       expect(commands()).toHaveLength(3);expect(commands()[0]).toBe(enrollCommand("http://localhost",SCRIPT_SHA,TOKEN,FINGERPRINT));expect(commands()[1]).toBe(installOnlyCommand("http://localhost",SCRIPT_SHA));expect(p.root.querySelector(".runtime-installer-error")).toBeNull();
     });
     it("tells the administrator what to do on a TLS error or a restricted PowerShell, and never suggests turning checks off",async()=>{
@@ -636,7 +642,7 @@ describe("remote machine UI",()=>{
         // a computer joins with the token: the catalog says the token is used and which computer used it
         const joined={...machine(idB,"Laptop"),enrolledVia:"install-command",approvedAt:Date.now()};machines=[machines[0],joined];
         enrollments=enrollments.map(row=>({...row,status:"used",usedAt:Date.now(),machineId:idB}));
-        button("Refresh machines").click();await settle(10);
+        button("Reload computer list").click();await settle(10);
         expect(p.root.querySelector(".runtime-enroll-card .runtime-pair-status").textContent).toContain("A computer joined with this command; the token is spent.");
         expect(p.root.textContent).toContain("Laptop joined with this command.");expect(commands().some((text:string)=>text.includes(TOKEN))).toBe(false);   // a spent token is not offered again
         expect(p.root.querySelectorAll(".runtime-pairing .runtime-step.is-done")).toHaveLength(3);
@@ -667,10 +673,10 @@ describe("remote machine UI",()=>{
       expect(requests.filter(item=>item.path==="/ui/runtimes/enrollment")).toHaveLength(2);expect(enrollments.map(row=>row.status)).toEqual(["unused","revoked"]);   // the server ended the first one
       expect(commands()[0]).toBe(enrollCommand("http://localhost",SCRIPT_SHA,TOKEN,FINGERPRINT));
       // the server reports the token ended (expired, or revoked elsewhere): the command is no longer shown and the card says why
-      enrollments=enrollments.map((row,index)=>index===0?{...row,status:"expired"}:row);button("Refresh machines").click();await settle(10);
+      enrollments=enrollments.map((row,index)=>index===0?{...row,status:"expired"}:row);button("Reload computer list").click();await settle(10);
       expect(commands().some((text:string)=>text.includes(TOKEN))).toBe(false);expect(p.root.querySelector(".runtime-enroll-ended").textContent).toContain("This install command has expired. Generate a new one.");
       expect(p.root.querySelector(".runtime-enroll-card .runtime-pair-status").textContent).toContain("expired");expect(p.root.querySelector(".runtime-enroll-clock")).toBeNull();
-      enrollments=enrollments.map((row,index)=>index===0?{...row,status:"revoked"}:row);button("Refresh machines").click();await settle(10);
+      enrollments=enrollments.map((row,index)=>index===0?{...row,status:"revoked"}:row);button("Reload computer list").click();await settle(10);
       expect(p.root.querySelector(".runtime-enroll-ended").textContent).toContain("was revoked");
       button("New command").click();await settle(8);expect(commands()[0]).toContain(TOKEN);expect(p.root.querySelector(".runtime-enroll-ended")).toBeNull();
     });
@@ -681,7 +687,7 @@ describe("remote machine UI",()=>{
       expect(p.root.querySelector(".runtime-pairing")).toBeNull();expect(p.root.textContent).not.toContain(TOKEN);
       // a spent token has nothing to revoke: closing just closes
       await open("runtime-enroll-close-spent");requests.length=0;
-      enrollments=enrollments.map(row=>({...row,status:"used",machineId:idB}));button("Refresh machines").click();await settle(10);
+      enrollments=enrollments.map(row=>({...row,status:"used",machineId:idB}));button("Reload computer list").click();await settle(10);
       button("Hide pairing code").click();await settle(10);
       expect(requests.some(item=>/\/revoke$/.test(item.path))).toBe(false);expect(p.root.querySelector(".runtime-pairing")).toBeNull();
     });
@@ -702,7 +708,7 @@ describe("remote machine UI",()=>{
     });
     it("makes the token visible: the header button on the ZIP tab goes to the Windows tab, and the ZIP route makes no token of its own",async()=>{
       machines=[machine(idA,"Desktop")];await p.mount(h(Panel,{navKey:"runtime-enroll-header"}));await settle(8);
-      button("Download Windows Runtime (ZIP)").click();await settle(10);
+      button("Download Runtime for another PC (ZIP)").click();await settle(10);
       expect(tabs()[1].getAttribute("aria-selected")).toBe("true");expect(requests.some(item=>item.path==="/ui/runtimes/enrollment")).toBe(false);   // the ZIP route needs no token
       expect(p.root.querySelector(".runtime-pair-code").value).toBe("PAIR-TEST-CODE");
       // switching to Windows shows how to get a command, instead of an empty step; the header button then makes one and shows it
@@ -712,13 +718,13 @@ describe("remote machine UI",()=>{
     });
     it("makes a token from the generate button when there is none yet",async()=>{
       machines=[machine(idA,"Desktop")];await p.mount(h(Panel,{navKey:"runtime-enroll-generate"}));await settle(8);
-      button("Download Windows Runtime (ZIP)").click();await settle(10);tabs()[0].click();await settle(6);
+      button("Download Runtime for another PC (ZIP)").click();await settle(10);tabs()[0].click();await settle(6);
       p.root.querySelector(".runtime-enroll-generate").click();await settle(10);
       expect(commands()[0]).toContain(TOKEN);expect(p.root.querySelector(".runtime-enroll-generate")).toBeNull();expect(requests.filter(item=>item.path==="/ui/runtimes/enrollment")).toHaveLength(1);
     });
     it("does not make a new pairing code on its own when the shown one expires; the card offers one on request",async()=>{
       pairingTtl=120;machines=[machine(idA,"Desktop")];await p.mount(h(Panel,{navKey:"runtime-zip-expiry"}));await settle(8);
-      button("Download Windows Runtime (ZIP)").click();await settle(10);expect(p.root.querySelector(".runtime-pair-code").value).toBe("PAIR-TEST-CODE");
+      button("Download Runtime for another PC (ZIP)").click();await settle(10);expect(p.root.querySelector(".runtime-pair-code").value).toBe("PAIR-TEST-CODE");
       await new Promise(done=>setTimeout(done,400));await settle(10);
       expect(p.root.querySelector(".runtime-pair-code")).toBeNull();expect(requests.filter(item=>item.path==="/ui/runtimes/pairing")).toHaveLength(1);   // not re-made behind the administrator's back
       pairingTtl=60000;button("New code").click();await settle(10);expect(p.root.querySelector(".runtime-pair-code").value).toBe("PAIR-TEST-CODE");expect(requests.filter(item=>item.path==="/ui/runtimes/pairing")).toHaveLength(2);
@@ -733,7 +739,7 @@ describe("remote machine UI",()=>{
       await open("runtime-zip-unchanged");await zipTab();
       expect(stepTitles()).toEqual(["AgEnD address","Download the Runtime","Double-click connect-agend.bat there","Return here to approve"]);
       expect(p.root.querySelector(".runtime-command").value).toBe('.\\agend-runtime.cmd connect --server "http://localhost"');
-      expect(p.root.querySelector(".runtime-bundle-download").textContent).toContain("Download Windows Runtime");
+      expect(p.root.querySelector(".runtime-bundle-download").textContent).toContain("Download Runtime for another PC");
     });
   });
   describe("a computer that joined with an install command",()=>{
@@ -785,7 +791,7 @@ describe("remote machine UI",()=>{
       requests.push({path,body:JSON.parse(options.body)});return new Promise(resolve=>{release=resolve;});
     }) as any;
     try{
-      await p.mount(h(Panel,{navKey:"runtime-download-config"}));await settle(12);button("Download Windows Runtime (ZIP)").click();await settle(12);await zipTab();
+      await p.mount(h(Panel,{navKey:"runtime-download-config"}));await settle(12);button("Download Runtime for another PC (ZIP)").click();await settle(12);await zipTab();
       const address=p.root.querySelector('.runtime-pairing input[type=url]');address.value="https://fleet.example.test:10443";fire(address,"input");await settle();
       const download=p.root.querySelector(".runtime-pairing .runtime-bundle-download");download.click();download.click();await settle(8);
       expect(requests.filter(item=>item.path==="/ui/runtimes/download/windows")).toEqual([{path:"/ui/runtimes/download/windows",body:{server:"https://fleet.example.test:10443"}}]);expect(address.disabled).toBe(true);
@@ -847,7 +853,7 @@ describe("remote machine UI",()=>{
     expect(card().querySelector(".runtime-status").textContent).toBe("Revoked");expect(card().querySelector(".runtime-kind")).toBeNull();expect(card().textContent).not.toContain("Paired");
     expect(card().querySelector(".runtime-cli-table")).toBeNull();expect(card().querySelector(".runtime-inspect")).toBeNull();
     expect(card().querySelector(".runtime-revoked-note").textContent).toBe("Revoked. It leaves this list when you refresh the page.");
-    button("Refresh machines").click();await settle(12);
+    button("Reload computer list").click();await settle(12);
     expect(card()).not.toBeNull();expect(card().className).toContain("is-revoked");
     expect(p.root.querySelector(`[data-machine-id="${idB}"]`)).not.toBeNull();expect(p.root.querySelector(".runtime-empty-remotes")).toBeNull();
     await p.unmount();catalog.forgetRuntimeCatalog();
@@ -873,6 +879,86 @@ describe("remote machine UI",()=>{
   });
 });
 
+describe("M-4303: this PC's Windows first, other PCs labelled, nothing made over a shared link",()=>{
+  const linkBody=()=>p.document.body;
+  afterEach(()=>{delete linkBody().dataset.publicLink;});
+  it("puts the Use this PC's Windows CLIs switch first on the page, outside Runtime policies; pairing and the limit stay in the policies",async()=>{
+    await p.mount(h(Panel,{navKey:"m4303-first"}));await settle(12);
+    const first=p.root.querySelector(".runtime-local-first"), local=p.root.querySelector("#runtimeWindowsCli"), remote=p.root.querySelector("#runtimeRemoteRuntime");
+    expect(first).toBeTruthy();expect(first.querySelector("#runtimeWindowsCli")).toBe(local);
+    expect(p.root.querySelector("details.runtime-policy #runtimeWindowsCli")).toBeNull();
+    expect(p.root.querySelector("details.runtime-policy #runtimeRemoteRuntime")).toBe(remote);expect(p.root.querySelector("details.runtime-policy #runtimeMaxAgents")).toBeTruthy();
+    expect(p.root.querySelectorAll("#runtimeWindowsCli")).toHaveLength(1);
+    const order=[...p.root.querySelectorAll(".runtime-local-first, .runtime-computers, .runtime-switches")].map((el:any)=>el.className.split(" ")[0]);
+    expect(order[0]).toBe("runtime-local-first");
+    expect(first.textContent).toContain("Use this PC's Windows CLIs");
+    expect(p.root.querySelector(".runtime-policy summary").textContent).toContain("Pairing other Windows PCs and the per-PC agent limit");
+  });
+  it("says what to press next once the switch is on and This PC lists no CLI yet, and not before or after",async()=>{
+    await p.mount(h(Panel,{navKey:"m4303-next-off"}));await settle(12);
+    expect(p.root.querySelector(".runtime-local-next")).toBeNull();
+    await p.unmount();windowsCliOn=true;
+    await p.mount(h(Panel,{navKey:"m4303-next-on"}));await settle(12);
+    expect(p.root.querySelector(".runtime-local-next").textContent).toBe("Next: press Detect again on the This PC card below. When it works, your Windows CLIs are listed there.");
+    await p.unmount();app.appStore.set({windowsCli:true});
+    try {
+      await p.mount(h(Panel,{navKey:"m4303-next-listed"}));await settle(12);
+      expect(p.root.querySelector(".runtime-native-local .runtime-cli-table")).toBeTruthy();
+      expect(p.root.querySelector(".runtime-local-next")).toBeNull();
+    } finally {app.appStore.set({windowsCli:false});}
+  });
+  it("names the header buttons for what they do: the list reload, and the ZIP for another PC; the connect panel says it is for another PC",async()=>{
+    await p.mount(h(Panel,{navKey:"m4303-labels"}));await settle(12);
+    expect(button("Reload computer list")).toBeTruthy();expect(button("Refresh machines")).toBeUndefined();
+    expect(button("Download Runtime for another PC (ZIP)")).toBeTruthy();
+    button("Connect a computer").click();await settle(10);
+    expect(p.root.querySelector(".runtime-pairing header .note").textContent).toBe("For another Windows PC: generate a one-time install command, paste it on that PC, and this page shows it joining. This PC's own Windows needs only the switch at the top.");
+  });
+  it("over a shared link: Connect makes no token and asks for no installer; it says to use this computer's dashboard, not that files are missing",async()=>{
+    linkBody().dataset.publicLink="1";installerMode="link";
+    await p.mount(h(Panel,{navKey:"m4303-link"}));await settle(12);
+    button("Connect a computer").click();await settle(10);
+    expect(requests.filter(item=>item.path==="/ui/runtimes/enrollment")).toHaveLength(0);
+    expect(requests.filter(item=>item.path==="/ui/runtimes/pairing")).toHaveLength(0);
+    expect(requests.filter(item=>item.path==="/ui/runtimes/installer")).toHaveLength(0);
+    const panel=p.root.querySelector(".runtime-pairing");
+    expect(panel.querySelector(".runtime-installer-link").textContent).toBe("Install commands and the ZIP are made on this computer's own dashboard, not over a shared link: a Runtime connects to this computer directly. Open AgEnD on this computer to connect another PC.");
+    expect(p.root.querySelectorAll(".runtime-pairing")).toHaveLength(1);
+    expect(p.root.textContent).not.toContain("cannot offer the installer");expect(p.root.querySelector(".runtime-step")).toBeNull();expect(p.root.querySelector(".runtime-enroll-card")).toBeNull();
+    button("Close").click();await settle(6);expect(p.root.querySelector(".runtime-pairing")).toBeNull();
+    button("Download Runtime for another PC (ZIP)").click();await settle(10);
+    expect(p.root.querySelector(".runtime-installer-link")).toBeTruthy();expect(requests.filter(item=>item.path==="/ui/runtimes/pairing")).toHaveLength(0);
+  });
+  it("over a shared link the repair dialog says where to get the command, and asks for no installer",async()=>{
+    linkBody().dataset.publicLink="1";
+    const bootId="32345678-1234-4321-abcd-123456789012";
+    machines=[{...machine(idA,"Fake desktop"),bootId,generation:3,runtimeInfo:{version:"2.3.5-alpha.11",buildId:"b".repeat(64),capabilities:["managed-update-status-v1"]},updateReport:{bootId,generation:3,reportedAt:1,status:{state:"manual",reason:"shared"}}}];
+    await p.mount(h(Panel,{navKey:"m4303-link-repair"}));await settle(12);
+    p.root.querySelector(".runtime-update-notice button").click();await settle(12);
+    expect(p.root.querySelector(".runtime-installer-link").textContent).toContain("this computer's own dashboard");
+    expect(p.root.querySelector(".runtime-command-text")).toBeNull();expect(requests.some(r=>r.path==="/ui/runtimes/installer")).toBe(false);
+  });
+  it("in zh-TW too, over a shared link",async()=>{
+    linkBody().dataset.publicLink="1";installerMode="link";
+    const {setLang}=await import("/assets/app-i18n.js") as any;setLang("zh-TW",{store:false});
+    try {
+      await p.mount(h(Panel,{navKey:"m4303-link-zh"}));await settle(12);
+      expect(button("重新載入電腦清單")).toBeTruthy();expect(button("下載 Runtime 給其他電腦（ZIP）")).toBeTruthy();
+      button("連接電腦").click();await settle(10);
+      expect(p.root.querySelector(".runtime-installer-link").textContent).toBe("安裝指令和 ZIP 要在這台電腦自己的儀表板上產生，不能透過分享連結：Runtime 會直接連到這台電腦。請在這台電腦上開啟 AgEnD 來連接其他電腦。");
+
+      expect(requests.filter(item=>item.path==="/ui/runtimes/enrollment")).toHaveLength(0);
+    } finally {setLang("en",{store:false});}
+  });
+  it("a refused installer that is not a shared link keeps its own message, and still makes no token",async()=>{
+    installerMode="fail";
+    await p.mount(h(Panel,{navKey:"m4303-fail"}));await settle(12);
+    button("Connect a computer").click();await settle(10);
+    expect(p.root.querySelector(".runtime-installer-error").textContent).toContain("cannot offer the installer");
+    expect(p.root.querySelector(".runtime-installer-link")).toBeNull();
+    expect(requests.filter(item=>item.path==="/ui/runtimes/enrollment")).toHaveLength(0);
+  });
+});
 describe("machine snapshot boundary",()=>{
   it("never places shell syntax, URL credentials or cleartext remote addresses in the copyable command",()=>{
     expect(connectCommand("https://runtime.example.com:443")).toBe('.\\agend-runtime.cmd connect --server "https://runtime.example.com"');

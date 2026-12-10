@@ -50,7 +50,7 @@ register("machines", {
 register("machines", {
   en: {
     title:"Runtime", lead:"Connect computers to run agents with each computer's own CLIs, sign-ins and files.",
-    connect:"Connect a computer", download:"Download Windows Runtime (ZIP)", downloadHint:"Download here, then transfer the ZIP to the Windows computer and extract it. Windows Node.js is required.", refresh:"Refresh machines", loading:"Loading machines…", empty:"No remote computers connected yet.",
+    connect:"Connect a computer", download:"Download Runtime for another PC (ZIP)", downloadHint:"Download here, then transfer the ZIP to the Windows computer and extract it. Windows Node.js is required.", refresh:"Reload computer list", loading:"Loading machines…", empty:"No remote computers connected yet.",
     disabled:"Other Windows PCs can connect once “Allow other Windows PCs to pair” is on. Turn it on under Runtime policies below.", openPolicy:"Open Runtime policies", local:"This computer", localHint:"WSL / Linux agents run on the AgEnD host. Native Windows diagnostics are below when enabled.",
     localWindows:"Local Windows CLI diagnostics", online:"Online", offline:"Offline", pending:"Awaiting approval", revoked:"Revoked", unknown:"Not reported",
     lastSeen:"Last seen: {0}", inventoryAt:"CLI inventory: {0}", noInventory:"CLI inventory has not been reported yet.", noClis:"No installed CLIs reported.",
@@ -77,7 +77,7 @@ register("machines", {
   },
   "zh-TW": {
     title:"Runtime", lead:"連接電腦，讓 Agent 使用各台電腦上的 CLI、登入與檔案。",
-    connect:"連接電腦", download:"下載 Windows Runtime（ZIP）", downloadHint:"下載後，將 ZIP 傳到要執行 CLI 的 Windows 電腦並解壓縮。需要 Windows Node.js。", refresh:"更新機器清單", loading:"正在載入機器…", empty:"尚未連接其他電腦。",
+    connect:"連接電腦", download:"下載 Runtime 給其他電腦（ZIP）", downloadHint:"下載後，將 ZIP 傳到要執行 CLI 的 Windows 電腦並解壓縮。需要 Windows Node.js。", refresh:"重新載入電腦清單", loading:"正在載入機器…", empty:"尚未連接其他電腦。",
     disabled:"開啟下方「Runtime 政策」中的「允許其他 Windows 電腦配對」後，其他 Windows 電腦才能連接。", openPolicy:"前往開啟", local:"這台電腦", localHint:"WSL / Linux Agent 在 AgEnD 主機上執行。啟用後可在下方查看本機 Windows 診斷。",
     localWindows:"本機 Windows CLI 診斷", online:"在線", offline:"離線", pending:"等待核准", revoked:"已撤銷", unknown:"尚未回報",
     lastSeen:"最近連線：{0}", inventoryAt:"CLI 清單更新：{0}", noInventory:"尚未回報 CLI 清單。", noClis:"尚未回報已安裝的 CLI。",
@@ -110,8 +110,8 @@ register("machines", {
   "zh-TW": { computersTitle:"電腦與 CLI", firstConnection:"初次連接？", stepDownload:"下載 Runtime", stepRun:"在另一台電腦執行", stepApprove:"回來核准", connectionNote:"每台電腦保留自己的 CLI 登入。", fleetScope:"整個 Fleet", nativeWindows:"Windows 本機", nativeHint:"使用這台電腦 Windows 上的 CLI 與既有登入。", inventoryHint:"前往診斷查看 CLI 可用性與登入狀態。" },
 });
 register("machines", {
-  en: { policies:"Runtime policies", policySummary:"Windows CLIs, remote pairing and per-computer limits", diagnostics:"CLI diagnostics and test tasks", diagnosticsHint:"Use this PC's Windows CLI sign-ins and inspect one-off task results.", openDiagnostics:"View local Windows CLIs", hostRuntime:"WSL / Linux", operationsNote:"Connections, approvals and test tasks are confirmed in their own flows." },
-  "zh-TW": { policies:"Runtime 政策", policySummary:"本機 Windows CLI、遠端配對與每台電腦的並行數", diagnostics:"CLI 診斷與測試", diagnosticsHint:"使用這台電腦的 Windows CLI 登入，查看診斷或一次性測試任務。", openDiagnostics:"查看本機 Windows CLI", hostRuntime:"WSL / Linux", operationsNote:"連接、核准與測試任務會在各自流程中確認。" },
+  en: { policies:"Runtime policies", policySummary:"Pairing other Windows PCs and the per-PC agent limit", diagnostics:"CLI diagnostics and test tasks", diagnosticsHint:"Use this PC's Windows CLI sign-ins and inspect one-off task results.", openDiagnostics:"View local Windows CLIs", hostRuntime:"WSL / Linux", operationsNote:"Connections, approvals and test tasks are confirmed in their own flows." },
+  "zh-TW": { policies:"Runtime 政策", policySummary:"其他 Windows 電腦配對與每台電腦的 Agent 數", diagnostics:"CLI 診斷與測試", diagnosticsHint:"使用這台電腦的 Windows CLI 登入，查看診斷或一次性測試任務。", openDiagnostics:"查看本機 Windows CLI", hostRuntime:"WSL / Linux", operationsNote:"連接、核准與測試任務會在各自流程中確認。" },
 });
 register("machines", {
   en: { diagnosticComputer:"Diagnostic computer", inspect:"Open CLI diagnostics", selectComputer:"Select a computer", targetUnavailable:"Selected Runtime is unavailable" },
@@ -130,8 +130,8 @@ register("machines", {
   "zh-TW": { versionNotReported:"此 Runtime 未提供版本資訊", versionUnreadable:"無法讀取 Runtime 版本資訊", buildId:"程式碼 Build ID", buildUnavailable:"無法取得 Build ID", protocols:"支援的協定", compatibility:"協定相容狀態", compatible:"相容", legacy:"已使用協定 v1 連線，未提供版本資訊。可重新執行安裝指令來更新", incompatible:"與這台 AgEnD 不相容：請在那台電腦重新執行安裝指令", protocolUnknown:"尚未回報協定資訊", capabilities:"回報功能", capability_exec:"單次任務", capability_mcp:"AgEnD 工具（MCP）", capability_panes:"持續終端" },
 });
 register("machines", {
-  en: { downloadBuilding:"Preparing ZIP…", stepZipHint:"Includes the address above. Extract it on the other computer.", stepLaunch:"Double-click connect-agend.bat there", stepLaunchHint:"Enter the pairing code when asked and approve the computer here. Once it is connected the Runtime moves to the background: it keeps running with no window, so closing this one does not disconnect it, and it starts again when you sign in to Windows (no administrator rights). A saved profile reconnects without a code. If that computer is already paired to another AgEnD, this one gets its own profile and the existing pairing is kept. Manage it with agend-runtime status, stop and logs; if AgEnD disconnects it, logs says why and the next step, including when jobs.json from another pairing must be deleted.",manualMultiHint:"Without agend-server.json, a profile paired to another AgEnD is never reused. Add --profile \"%USERPROFILE%\\.agend-runtime\\profiles\\<host>-<port>\" (any folder) to keep both, and pass the same --profile to run, status, rotate and disconnect.", stepApproveHint:"Keep the window open until it says the Runtime is running in the background; after that you can close it.", pairingApprove:"A computer is waiting for your approval", copyCode:"Copy", codeCopied:"Copied", newCode:"New code", manualCommand:"Manual connection command", downloadedFor:"Downloaded for: {0}", downloadFailed:"Could not download the Runtime", pairingHint:"Generate a one-time install command, paste it on the other computer, and this page shows that computer joining." },
-  "zh-TW": { downloadBuilding:"正在準備 ZIP…", stepZipHint:"已內含上方位址，請在另一台電腦解壓縮。", stepLaunch:"在那台電腦雙擊 connect-agend.bat", stepLaunchHint:"提示時輸入配對碼，並在這裡核准那台電腦。連上之後 Runtime 會轉到背景執行：沒有視窗，關掉這個視窗不會斷線，登入 Windows 時也會自動重新連線（不需要系統管理員權限）。已有配對資料時會直接重連、不用再輸入配對碼。若那台電腦已配對到另一個 AgEnD，這次會自動使用獨立的資料夾，原本的配對不受影響。可以用 agend-runtime status、stop、logs 管理；若 AgEnD 中斷連線，logs 會說明原因與下一步，包括何時需要刪除另一個配對留下的 jobs.json。",manualMultiHint:"沒有 agend-server.json 時，已配對到其他 AgEnD 的資料夾不會被重複使用。請加上 --profile \"%USERPROFILE%\\.agend-runtime\\profiles\\<host>-<port>\"（任何資料夾皆可）讓兩個都保留，之後 run、status、rotate、disconnect 也要帶相同的 --profile。", stepApproveHint:"請保持視窗開啟，直到它顯示 Runtime 已在背景執行，之後就可以關閉。", pairingApprove:"有電腦正在等待你核准", copyCode:"複製", codeCopied:"已複製", newCode:"重新產生", manualCommand:"手動連線指令", downloadedFor:"已下載，連線位址：{0}", downloadFailed:"無法下載 Runtime", pairingHint:"產生一次性安裝指令，貼到另一台電腦執行，這一頁會顯示那台電腦加入。" },
+  en: { downloadBuilding:"Preparing ZIP…", stepZipHint:"Includes the address above. Extract it on the other computer.", stepLaunch:"Double-click connect-agend.bat there", stepLaunchHint:"Enter the pairing code when asked and approve the computer here. Once it is connected the Runtime moves to the background: it keeps running with no window, so closing this one does not disconnect it, and it starts again when you sign in to Windows (no administrator rights). A saved profile reconnects without a code. If that computer is already paired to another AgEnD, this one gets its own profile and the existing pairing is kept. Manage it with agend-runtime status, stop and logs; if AgEnD disconnects it, logs says why and the next step, including when jobs.json from another pairing must be deleted.",manualMultiHint:"Without agend-server.json, a profile paired to another AgEnD is never reused. Add --profile \"%USERPROFILE%\\.agend-runtime\\profiles\\<host>-<port>\" (any folder) to keep both, and pass the same --profile to run, status, rotate and disconnect.", stepApproveHint:"Keep the window open until it says the Runtime is running in the background; after that you can close it.", pairingApprove:"A computer is waiting for your approval", copyCode:"Copy", codeCopied:"Copied", newCode:"New code", manualCommand:"Manual connection command", downloadedFor:"Downloaded for: {0}", downloadFailed:"Could not download the Runtime", pairingHint:"For another Windows PC: generate a one-time install command, paste it on that PC, and this page shows it joining. This PC's own Windows needs only the switch at the top." },
+  "zh-TW": { downloadBuilding:"正在準備 ZIP…", stepZipHint:"已內含上方位址，請在另一台電腦解壓縮。", stepLaunch:"在那台電腦雙擊 connect-agend.bat", stepLaunchHint:"提示時輸入配對碼，並在這裡核准那台電腦。連上之後 Runtime 會轉到背景執行：沒有視窗，關掉這個視窗不會斷線，登入 Windows 時也會自動重新連線（不需要系統管理員權限）。已有配對資料時會直接重連、不用再輸入配對碼。若那台電腦已配對到另一個 AgEnD，這次會自動使用獨立的資料夾，原本的配對不受影響。可以用 agend-runtime status、stop、logs 管理；若 AgEnD 中斷連線，logs 會說明原因與下一步，包括何時需要刪除另一個配對留下的 jobs.json。",manualMultiHint:"沒有 agend-server.json 時，已配對到其他 AgEnD 的資料夾不會被重複使用。請加上 --profile \"%USERPROFILE%\\.agend-runtime\\profiles\\<host>-<port>\"（任何資料夾皆可）讓兩個都保留，之後 run、status、rotate、disconnect 也要帶相同的 --profile。", stepApproveHint:"請保持視窗開啟，直到它顯示 Runtime 已在背景執行，之後就可以關閉。", pairingApprove:"有電腦正在等待你核准", copyCode:"複製", codeCopied:"已複製", newCode:"重新產生", manualCommand:"手動連線指令", downloadedFor:"已下載，連線位址：{0}", downloadFailed:"無法下載 Runtime", pairingHint:"用於其他 Windows 電腦：產生一次性安裝指令，貼到那台電腦執行，這一頁會顯示它加入。這台電腦自己的 Windows 只需要開啟最上方的開關。" },
 });
 register("machines", {
   en: { installMethod:"Install method", tabWindows:"Windows (PowerShell)", tabZip:"Other install methods (ZIP)",
@@ -311,8 +311,10 @@ export const RUNTIME_DOCS = "https://github.com/songsid/AgEnD/blob/main/docs/rem
  * fleet.yaml like any setting: on is confirmed by a fleet admin, off applies at once (after asking here). A switch the
  * environment sets is shown as such and cannot be changed here.
  */
-function RuntimeSwitches({ lease, onChanged, computers }) {
+function useRuntimeSwitches(lease, onChanged) {
   const [view,setView]=useState(null), [busy,setBusy]=useState(""), [pending,setPending]=useState(""), [error,setError]=useState(""), [unavailable,setUnavailable]=useState(false);
+  // M-4303: which control an error belongs to ("windows_cli" shows at the top card; anything else in Runtime policies).
+  const [errorFor,setErrorFor]=useState("");
   const [limit,setLimit]=useState(""), [limitNote,setLimitNote]=useState("");
   // A number being typed is the person's: a reload (a switch's answer) never replaces it; a save of it does.
   const limitEdited=useRef(false);
@@ -327,12 +329,13 @@ function RuntimeSwitches({ lease, onChanged, computers }) {
     setView(value);
     if (!limitEdited.current) setLimit(String(value.max_agents_per_machine?.value ?? ""));
   };
-  useEffect(() => { load().catch(e => { if (lease.current()) setError(machineText("switchFailed", e.message)); }); }, [lease]);
+  const reload=() => { setError("");setErrorFor(""); load().catch(e => { if (lease.current()) { setErrorFor("");setError(machineText("switchFailed", e.message)); } }); };
+  useEffect(reload, [lease]);
   const change=async(item,on) => {
     if (busy) return;
     if (!on && !await confirmDialog({message:machineText(`${item.label}OffAsk`),confirmLabel:machineText("turnOff"),danger:true})) return;
     if (!lease.current()) return;
-    setBusy(item.name);setError("");
+    setBusy(item.name);setError("");setErrorFor(item.name);
     try {
       const res=await confirmedWrite("/api/settings/fleet/runtimes",{method:"PUT",body:{[item.name]:on},resendable:true,label:machineText(item.label),onPending:() => { if (lease.current()) setPending(item.name); }});
       if (!lease.current()) return;
@@ -347,7 +350,7 @@ function RuntimeSwitches({ lease, onChanged, computers }) {
   const saveLimit=async(event) => {
     event.preventDefault();
     if (busy || !limitValid || limitValue === bounds.value) return;
-    setBusy("limit");setError("");setLimitNote("");
+    setBusy("limit");setError("");setErrorFor("limit");setLimitNote("");
     try {
       const res=await confirmedWrite("/api/settings/fleet/runtimes",{method:"PUT",body:{max_agents_per_machine:limitValue},resendable:true,label:machineText("limit")});
       if (!lease.current()) return;
@@ -356,6 +359,37 @@ function RuntimeSwitches({ lease, onChanged, computers }) {
     } catch (e) { if (lease.current()) setError(machineText("switchFailed",e.message)); }
     finally { if (lease.current()) setBusy(""); }
   };
+  return { view, switches, busy, pending, error, errorFor, unavailable, reload, change, bounds, limit, setLimit, limitEdited, limitNote, setLimitNote, limitValid, limitValue, saveLimit };
+}
+/** One switch row (the same control wherever it is shown). */
+function SwitchRow({ item, sw }) {
+  const state=sw.switches?.[item.name];
+  return html`<div key=${item.name} class="runtime-switch" data-switch=${item.name}>
+    <label class="runtime-switch-row" for=${item.id}>
+      <input id=${item.id} class="s-ui-toggle" type="checkbox" role="switch" checked=${state?.on === true} aria-describedby=${`${item.id}Help`}
+        disabled=${!state || !!state.environment || !!sw.busy} onChange=${e => { const want=e.target.checked; e.target.checked=!want; void sw.change(item,want); }} />
+      <span><strong>${machineText(item.label)}</strong><small id=${`${item.id}Help`}>${machineText(`${item.label}Help`)}</small></span>
+    </label>
+    ${sw.pending === item.name ? html`<p class="note runtime-switch-pending" role="status">${machineText("switchPending")}</p>` : null}
+    ${state?.environment ? html`<p class="note runtime-switch-env">${machineText("setByEnv",item.env,state.environment === "on" ? "1" : "0")}</p>` : null}
+  </div>`;
+}
+/**
+ * M-4303 (the user, 12/10): "Use this PC's Windows CLIs" first on the page, on its own: the same-computer path needs
+ * only this switch (the install command, the ZIP and pairing are for other PCs). Once it is on and This PC lists no CLI
+ * yet, one line says what to press next.
+ */
+function LocalWindowsSwitch({ sw, localClis }) {
+  const item=SWITCHES[0], on=sw.switches?.[item.name]?.on === true;
+  const body=sw.unavailable ? html`<p class="note">${machineText("switchesUnavailable")}</p>`
+    : !sw.view ? (sw.error && !sw.errorFor ? html`<p role="alert">${sw.error}</p><button type="button" class="btn btn-sm" onClick=${sw.reload}>${machineText("retry")}</button>` : html`<${Skeleton} variant="rows" lines=${1} />`)
+    : html`<${SwitchRow} item=${item} sw=${sw} />
+      ${on && !localClis ? html`<p class="note runtime-local-next" role="status">${machineText("localNext")}</p>` : null}
+      ${sw.error && sw.errorFor === item.name ? html`<p class="runtime-error" role="alert">${sw.error}</p>` : null}`;
+  return html`<section class="runtime-local-first" aria-label=${machineText(item.label)}>${body}</section>`;
+}
+function RuntimeSwitches({ sw, computers }) {
+  const { view, busy, error, errorFor, unavailable, bounds, limit, setLimit, limitEdited, limitNote, setLimitNote, limitValid, limitValue, saveLimit } = sw;
   const origin=view?.local_origin || "http://127.0.0.1:19280", port=(() => { try { return new URL(origin).port || "80"; } catch { return "19280"; } })();
   // Commands, not words: the same in every language (built here, never translated).
   const serveCommand=`tailscale serve --https=443 ${origin}`, sshCommand=`ssh -N -L 127.0.0.1:${port}:127.0.0.1:${port} user@this-computer`;
@@ -367,25 +401,16 @@ function RuntimeSwitches({ lease, onChanged, computers }) {
     <p>${machineText("guidePair")}</p><p>${machineText("guideApprove")}</p>
     <a class="runtime-guide-link" href=${RUNTIME_DOCS} target="_blank" rel="noopener noreferrer">${machineText("remoteRuntimeDocs")}<${Icon} name="external" size=${14} /></a>
   </details><p class="note">${machineText("connectionNote")}</p></details>`;
+  // The load's error and Retry show once, at the top card (LocalWindowsSwitch).
   if (!view && !unavailable) return html`<div class="runtime-layout"><div class="runtime-main">${computers}<section class="runtime-switches" aria-label=${machineText("switches")}><h3>${machineText("switches")}</h3>
-    ${error ? html`<p role="alert">${error}</p><button type="button" class="btn btn-sm" onClick=${() => { setError(""); load().catch(e => { if (lease.current()) setError(machineText("switchFailed", e.message)); }); }}>${machineText("retry")}</button>` : html`<${Skeleton} variant="rows" lines=${3} />`}</section></div></div>`;
-  if (unavailable) return html`<div class="runtime-layout"><div class="runtime-main">${computers}<section class="runtime-switches" aria-label=${machineText("switches")}><div class="runtime-switches-main"><h3>${machineText("switches")}</h3><p class="note">${machineText("switchesUnavailable")}</p></div></section></div></div>`;
+    ${error ? null : html`<${Skeleton} variant="rows" lines=${2} />`}</section></div></div>`;
+  // Unavailable is said once, at the top card.
+  if (unavailable) return html`<div class="runtime-layout"><div class="runtime-main">${computers}</div></div>`;
   return html`<div class="runtime-layout"><div class="runtime-main">${computers}<section class="runtime-switches" aria-label=${machineText("switches")}>
     <details class="runtime-policy s-ui-disclosure"><summary><${Icon} name="settings" size=${22} /><span><strong>${machineText("policies")}</strong><small>${machineText("policySummary")}</small></span></summary>
     <div class="runtime-switches-main">
     <h3>${machineText("switches")}</h3>
-    ${SWITCHES.map(item => {
-      const state=switches?.[item.name];
-      return html`<div key=${item.name} class="runtime-switch" data-switch=${item.name}>
-        <label class="runtime-switch-row" for=${item.id}>
-          <input id=${item.id} class="s-ui-toggle" type="checkbox" role="switch" checked=${state?.on === true} aria-describedby=${`${item.id}Help`}
-            disabled=${!state || !!state.environment || !!busy} onChange=${e => { const want=e.target.checked; e.target.checked=!want; void change(item,want); }} />
-          <span><strong>${machineText(item.label)}</strong><small id=${`${item.id}Help`}>${machineText(`${item.label}Help`)}</small></span>
-        </label>
-        ${pending === item.name ? html`<p class="note runtime-switch-pending" role="status">${machineText("switchPending")}</p>` : null}
-        ${state?.environment ? html`<p class="note runtime-switch-env">${machineText("setByEnv",item.env,state.environment === "on" ? "1" : "0")}</p>` : null}
-      </div>`;
-    })}
+    ${SWITCHES.slice(1).map(item => html`<${SwitchRow} key=${item.name} item=${item} sw=${sw} />`)}
     <form class="runtime-limit" onSubmit=${saveLimit}>
       <label for="runtimeMaxAgents"><strong>${machineText("limit")}</strong><small id="runtimeMaxAgentsHelp">${bounds ? machineText("limitHelp",bounds.min,bounds.max,bounds.default) : ""}</small></label>
       <div><input id="runtimeMaxAgents" type="number" inputMode="numeric" min=${bounds?.min ?? 1} max=${bounds?.max ?? 16} step="1" value=${limit} aria-describedby="runtimeMaxAgentsHelp"
@@ -394,7 +419,7 @@ function RuntimeSwitches({ lease, onChanged, computers }) {
       ${limitNote ? html`<span class="note" role="status">${limitNote}</span>` : null}</div>
     </form>
     <p class="note">${machineText("switchesNote")}</p>
-    ${error ? html`<p class="runtime-error" role="alert">${error}</p>` : null}
+    ${error && errorFor && errorFor !== SWITCHES[0].name ? html`<p class="runtime-error" role="alert">${error}</p>` : null}
     </div></details></section></div>
     ${guide}
   </div>`;
@@ -414,9 +439,12 @@ function readSeenJoined() {
 }
 function writeSeenJoined(set) { try { localStorage.setItem(JOINED_SEEN_KEY, JSON.stringify([...set].slice(-100))); } catch { /* the notice comes back after a reload */ } }
 const JOINED_NOTICE_MS = 7 * 24 * 3_600_000;
+/** M-4303: this page was opened over the public or named link (the server marks the page); the installer and the ZIP are refused there (M-3278). */
+const onSharedLink = () => typeof document !== "undefined" && document.body?.dataset?.publicLink === "1";
 export function RuntimesPanel({navKey}) {
   const lease=useLease(`runtimes:${navKey}`), state=useRuntimeCatalog(), {windowsCli}=useStore(appStore);
   const localInventory=useWindowsCliCatalog(windowsCli);
+  const switches=useRuntimeSwitches(lease,state.refresh);
   const [pairing,setPairing]=useState(null), [busy,setBusy]=useState(""), [error,setError]=useState("");
   // The one-time install-command token lives here, in memory, and nowhere else (the server keeps only its hash); `open` shows the connect panel.
   const [open,setOpen]=useState(false), [enroll,setEnroll]=useState(null), [,setTick]=useState(0), [seenJoined,setSeenJoined]=useState(readSeenJoined);
@@ -448,20 +476,24 @@ export function RuntimesPanel({navKey}) {
     const timer=lease.timeout(() => setTick(count => count+1),remaining);
     return () => lease.clear(timer);
   },[lease,enroll]);
+  // Answers the status it set: "ready" or "error".
   const loadInstaller=async() => {
     setInstaller({status:"loading",sha:"",version:""});
+    let next={status:"error",sha:"",version:""};
     try {
       const response=await lease.fetch("/ui/runtimes/installer",{credentials:"same-origin"});
-      const value=await response.json();
-      if(!lease.current())return;
-      if(response.ok && /^[a-f0-9]{64}$/.test(value?.scriptSha256 || "")) setInstaller({status:"ready",sha:value.scriptSha256,version:String(value.version || "")});
-      else setInstaller({status:"error",sha:"",version:""});
-    } catch { if(lease.current())setInstaller({status:"error",sha:"",version:""}); }
+      const value=await response.json().catch(() => ({}));
+      if(response.ok && /^[a-f0-9]{64}$/.test(value?.scriptSha256 || "")) next={status:"ready",sha:value.scriptSha256,version:String(value.version || "")};
+    } catch { /* error */ }
+    if(lease.current())setInstaller(next);
+    return next.status;
   };
-  useEffect(() => { if ((open || repairMachine) && installer.status === "idle") void loadInstaller(); },[open,repairMachine,installer.status]);
+  // Over a shared link the installer and the ZIP are refused (M-3278), so nothing is asked for or made there: the page says where to go instead.
+  const linkOnly=onSharedLink();
+  useEffect(() => { if ((open || repairMachine) && installer.status === "idle" && !linkOnly) void loadInstaller(); },[open,repairMachine,installer.status]);
   // The ZIP route uses a pairing code, made only when that route is shown (or asked for under Manual options), never for the install command.
   // Once per opening of the panel: an expired code is not replaced behind the administrator's back (the card offers a new one).
-  useEffect(() => { if (open && tab === "zip" && !pairing && !busy && !zipAsked.current) { zipAsked.current=true;void newPairingCode(); } },[open,tab,pairing]);
+  useEffect(() => { if (open && tab === "zip" && !pairing && !busy && !zipAsked.current && !linkOnly) { zipAsked.current=true;void newPairingCode(); } },[open,tab,pairing]);
   const post=async(path,body={}) => {
     const response=await lease.fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     const value=await response.json();
@@ -470,6 +502,15 @@ export function RuntimesPanel({navKey}) {
   };
   // Makes a one-time install-command token (and ends any earlier unused one). Same authorization as a pairing code.
   const connect=async() => {
+    // M-4303: no token while no command can be shown (over a shared link, or the installer unavailable): the panel says why instead.
+    if(linkOnly){setTab("windows");setOpen(true);return;}
+    if(installer.status !== "ready"){
+      setBusy("pairing");setError("");
+      const status=await loadInstaller();
+      if(!lease.current())return;
+      setBusy("");
+      if(status !== "ready"){setTab("windows");setOpen(true);return;}
+    }
     setBusy("pairing");setError("");
     try {const value=await post("/ui/runtimes/enrollment");if(lease.current()){setEnroll({...value,localExpiresAt:Date.now()+Math.max(0,value.expiresAt-value.createdAt)});setInstallCopied(false);setTab("windows");setOpen(true);}}catch(e){if(lease.current())setError(e.message);}finally{if(lease.current())setBusy("");}
   };
@@ -598,7 +639,7 @@ export function RuntimesPanel({navKey}) {
       ${step(2,machineText("stepInstall"),html`<p class="note">${machineText("stepInstallHint")}</p>
         ${installer.status === "loading" || installer.status === "idle" ? html`<${Skeleton} lines=${3} label=${machineText("installerLoading")} />` : null}
         ${installer.status === "error" ? html`<p class="runtime-installer-error" role="alert">${machineText("installerUnavailable")} <button type="button" class="btn btn-ghost btn-sm" onClick=${() => void loadInstaller()}>${machineText("installerRetry")}</button></p>` : null}
-        ${!enroll ? html`<button type="button" class="btn btn-primary btn-sm runtime-enroll-generate" disabled=${!!busy} onClick=${connect}>${machineText("enrollGenerate")}</button>` : null}
+        ${!enroll ? html`<button type="button" class="btn btn-primary btn-sm runtime-enroll-generate" disabled=${!!busy || installer.status !== "ready"} onClick=${connect}>${machineText("enrollGenerate")}</button>` : null}
         ${enrollCommand ? html`${commandCard("enroll",machineText("installCommand"),enrollCommand)}<details class="runtime-more-details"><summary>${machineText("verifyAndHelp")}</summary><p class="note runtime-installer-hash">${machineText("installerHash")} <code>${installer.sha}</code></p><p class="note runtime-installer-hash">${machineText("enrollFingerprint")} <code>${enroll.fingerprint}</code></p><p class="note">${machineText("tlsHelp")}</p><p class="note">${machineText("restrictedHelp")}</p></details>`
           : enroll && enrollStatus !== "unused" ? html`<p class="note runtime-enroll-ended" role="status">${machineText(enrollNote)}</p>` : null}
         ${windowsConnectCommand ? html`<details class="runtime-manual-command"><summary>${machineText("manualCommands")}</summary><p class="note">${machineText("manualCommandsHint")}</p>${installOnlyCommand ? commandCard("install-only",machineText("installOnlyCommand"),installOnlyCommand) : null}${commandCard("connect",machineText("connectCommand"),windowsConnectCommand)}${pairing ? pairCodeBlock() : html`<button type="button" class="btn btn-sm" disabled=${!!busy} onClick=${newPairingCode}>${machineText("showPairingCode")}</button>`}<p class="note">${machineText("manualCodeNote")}</p></details>` : null}`)}
@@ -620,8 +661,8 @@ export function RuntimesPanel({navKey}) {
       onApprove=${()=>action(asking[0],"approve",{fingerprint:asking[0].pairingFingerprint})} onReject=${()=>action(asking[0],"reject")} onLater=${()=>setAsk(null)} />` : null}
     ${repairMachine ? html`<${Dialog} title=${runtimeUpdateText("repairTitle")} onClose=${() => setRepairMachine(null)}>
       <p>${runtimeUpdateText("repairHint")}</p>
-      ${installer.status === "idle" || installer.status === "loading" ? html`<${Skeleton} lines=${3} label=${machineText("installerLoading")} />` : null}
-      ${installer.status === "error" ? html`<p role="alert">${machineText("installerUnavailable")} <button class="btn btn-sm" onClick=${() => void loadInstaller()}>${machineText("installerRetry")}</button></p>` : null}
+      ${!linkOnly && (installer.status === "idle" || installer.status === "loading") ? html`<${Skeleton} lines=${3} label=${machineText("installerLoading")} />` : null}
+      ${linkOnly ? html`<p class="note runtime-installer-link" role="status">${machineText("installerOnLink")}</p>` : installer.status === "error" ? html`<p role="alert">${machineText("installerUnavailable")} <button class="btn btn-sm" onClick=${() => void loadInstaller()}>${machineText("installerRetry")}</button></p>` : null}
       ${installer.status === "ready" ? commandCard("update-repair",machineText("installCommand"),runtimeFreshInstallCommand(typeof location === "undefined" ? "" : location.origin,installer.sha)) : null}
     </${Dialog}>` : null}
     ${state.data && !allMachines.some(machine=>!machine.isLocal) ? html`<p class="note runtime-empty-remotes">${machineText("empty")}</p>` : null}
@@ -629,17 +670,26 @@ export function RuntimesPanel({navKey}) {
 
   return html`<section class="runtime-settings">
     <header class="runtime-heading s-page-head"><div><h2>${machineText("title")}<span class="s-scope">${machineText("fleetScope")}</span></h2><p class="s-page-lead">${machineText("lead")}</p></div><div><button type="button" class="btn btn-primary btn-sm" disabled=${!!busy || state.data?.enabled !== true} onClick=${connect}><${Icon} name="plus" size=${15} />${machineText("connect")}</button>${state.data?.enabled === true && !open ? download(true) : null}<button type="button" class="btn btn-sm" disabled=${state.loading} onClick=${state.refresh}><${Icon} name="restart" size=${15} />${machineText("refresh")}</button></div></header>
+    <${LocalWindowsSwitch} sw=${switches} localClis=${(localInventory.data?.clis || []).some(cli => cli.path)} />
     ${state.data?.enabled === false ? html`<p class="note">${machineText("disabled")} <button type="button" class="btn runtime-open-policy" onClick=${() => { if (typeof document === "undefined") return; const d = document.querySelector("details.runtime-policy"); if (d) d.open = true; const el = document.getElementById("runtimeRemoteRuntime") || d; el?.scrollIntoView?.({ block: "center", behavior: "smooth" }); el?.focus?.(); }}>${machineText("openPolicy")}</button></p>` : null}
     ${error || state.error ? html`<div class="runtime-error" role="alert"><p>${error || state.error}</p>${state.data && state.error ? html`<p>${machineText("seenCached")}</p>` : null}<button type="button" class="btn btn-sm" onClick=${state.refresh}>${machineText("retry")}</button></div>` : null}
-    ${open ? html`<section class="runtime-pairing" aria-label=${machineText("pairing")}><header><h3>${machineText("pairing")}</h3><p class="note">${machineText("pairingHint")}</p></header><div class="runtime-pairing-body"><div class="runtime-install">${installTabs}<div id="runtime-install-panel" class="runtime-install-panel" role="tabpanel" aria-labelledby=${`runtime-install-tab-${tab}`} data-install-method=${tab}><ol class="runtime-steps">
+    ${open && linkOnly ? html`<section class="runtime-pairing runtime-pairing-link" aria-label=${machineText("pairing")}><header><h3>${machineText("pairing")}</h3></header><p class="note runtime-installer-link" role="status">${machineText("installerOnLink")}</p><div class="runtime-pair-actions"><button type="button" class="btn btn-ghost btn-sm" onClick=${closePanel}>${machineText("diagnosticClose")}</button></div></section>` : null}
+    ${open && !linkOnly ? html`<section class="runtime-pairing" aria-label=${machineText("pairing")}><header><h3>${machineText("pairing")}</h3><p class="note">${machineText("pairingHint")}</p></header><div class="runtime-pairing-body"><div class="runtime-install">${installTabs}<div id="runtime-install-panel" class="runtime-install-panel" role="tabpanel" aria-labelledby=${`runtime-install-tab-${tab}`} data-install-method=${tab}><ol class="runtime-steps">
       ${tab === "windows" ? windowsSteps : zipSteps}
     </ol></div></div>${tab === "windows" ? enrollAside : zipAside}</div></section>` : null}
-    <${RuntimeSwitches} lease=${lease} onChanged=${state.refresh} computers=${computers} />
+    <${RuntimeSwitches} sw=${switches} computers=${computers} />
     ${diagnosticMachineId !== null ? html`<${RuntimeDiagnosticsDialog} key=${diagnosticMachineId || "local"} navKey=${navKey} machineId=${diagnosticMachineId} machine=${target} enabled=${diagnosticMachineId !== "" || windowsCli} drafts=${drafts.current} session=${taskSessions.current.get(diagnosticMachineId)} taskLease=${lease} onChanged=${state.refresh} onClose=${()=>setDiagnosticMachineId(null)} />` : null}
     <p class="note runtime-operations-note">${machineText("operationsNote")}</p>
   </section>`;
 }
 
+// M-4303: the same-computer path's next step, and the install command asked for over a shared link.
+register("machines", {
+  en: { localNext:"Next: press Detect again on the This PC card below. When it works, your Windows CLIs are listed there.",
+    installerOnLink:"Install commands and the ZIP are made on this computer's own dashboard, not over a shared link: a Runtime connects to this computer directly. Open AgEnD on this computer to connect another PC." },
+  "zh-TW": { localNext:"下一步：按下方「本機」卡片的「重新偵測」。成功時，Windows 上的 CLI 會列在那裡。",
+    installerOnLink:"安裝指令和 ZIP 要在這台電腦自己的儀表板上產生，不能透過分享連結：Runtime 會直接連到這台電腦。請在這台電腦上開啟 AgEnD 來連接其他電腦。" },
+});
 // Ridge #3321 S17: one computer, one CLI — not "1 computers", "1 CLIs".
 register("machines", {
   en: { cliCountOne: "{0} CLI", machineCountOne: "{0} computer" },

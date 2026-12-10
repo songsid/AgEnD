@@ -938,9 +938,10 @@ chosen) and **Reasoning effort** under the model (「推理強度」; **Model de
 | General topic (fleet dispatcher) | `general_topic` | AgEnD |
 | Status emojis (Received, Queued, Processing, Delivered, Failed, …) | `status_emojis` | agent |
 
-**Runtime** (alpha; Windows computers, #2936/#2953) — **Use this PC's Windows CLIs** (`runtimes.windows_cli`), **Allow
-other Windows PCs to pair** (`runtimes.remote_runtime`), **Agents at once on each Windows PC** (1–16, default 4);
-**Connect a computer** shows a one-time PowerShell install command (15 minutes, one use; treat it like a password) and,
+**Runtime** (alpha; Windows computers, #2936/#2953) — **Use this PC's Windows CLIs** (`runtimes.windows_cli`) is first on
+the page (all this computer's own Windows needs; then **This PC → Detect again**); **Runtime policies** hold **Allow
+other Windows PCs to pair** (`runtimes.remote_runtime`) and **Agents at once on each Windows PC** (1–16, default 4);
+**Connect a computer** (for another Windows PC; over a public or named link it says to use this computer's dashboard) shows a one-time PowerShell install command (15 minutes, one use; treat it like a password) and,
 under **Manual options**, a pairing code. Each computer: its CLIs (**Install a CLI**, **Update to *version***, only while
 that PC's owner allowed it there), its accounts, and its update status. See docs/remote-runtime.md. **This PC → Detect again** needs AgEnD on Windows or WSL with interop; elsewhere it says why and what to do (pair a computer, turn interop on, mount `/mnt/c`). If detection fails, the card shows the reason and keeps the last list when one is available.
 If AgEnD refuses to create a persistent local Windows Agent because another Windows account can modify the folder where it keeps the Agent's files, leave the permissions in place and choose **Run once per message (default)** or use WSL.
