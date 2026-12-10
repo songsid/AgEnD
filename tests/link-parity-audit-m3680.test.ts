@@ -114,6 +114,16 @@ describe("1. every route the dashboard calls is on the public link's list, or na
     for (const [m, p] of [["GET", "/ui/claude-credentials"], ["POST", "/ui/claude-credentials/setup-token"], ["POST", `/api/settings/hub/sharing-notices/${H}${H}/undo`]] as const) {
       expect([m, p, isPublicWebRoute(m, p)]).toEqual([m, p, false]);
     }
+    // M-4320: the Fleet's Muse door — one MCP route for a bound owner token. On the public link's route list, named
+    // (fixed) link only: the gateway answers 404 on the quick tunnel (public-web-gateway.ts, isPublicMuseDoorRoute).
+    for (const [m, p] of [["POST", "/mcp/fleet"]] as const) {
+      expect([m, p, isPublicWebRoute(m, p)]).toEqual([m, p, true]);
+    }
+    // M-4320: the door's token routes ride the fixed link only so the Settings tab reads its refused note there;
+    // the handler refuses every gateway request (403, local only).
+    for (const [m, p] of [["GET", "/api/settings/muse-door"], ["POST", "/api/settings/muse-door"], ["POST", "/api/settings/muse-door/revoke"]] as const) {
+      expect([m, p, isPublicWebRoute(m, p)]).toEqual([m, p, true]);
+    }
   });
 });
 

@@ -21,6 +21,7 @@ import {
   StringSelectMenuBuilder,
   ApplicationCommandOptionType,
   ChannelType,
+  ComponentType,
   PermissionFlagsBits,
   MessageFlags,
   ModalBuilder,
@@ -202,6 +203,14 @@ function privateNotice(interaction: { followUp(options: { content: string; flags
   };
 }
 
+function selectRows(choices: Choice[]): ActionRowBuilder<StringSelectMenuBuilder>[] {
+  const select = new StringSelectMenuBuilder()
+    .setCustomId(CLASSIC_START_BACKEND_SELECT_ID)
+    .setPlaceholder("Choose a backend")
+    .addOptions(choices.map(choice => ({ label: choice.label.slice(0, 100), value: choice.id.slice(0, 100) })));
+  return [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select)];
+}
+
 /**
  * What a click on a component needs when its message is private. An ephemeral message cannot be fetched from its
  * channel (10008 Unknown Message), so the only way to edit it is through an interaction: the click's own (its token is
@@ -210,9 +219,10 @@ function privateNotice(interaction: { followUp(options: { content: string; flags
 function privateComponentReplies(interaction: {
   message: { flags?: { has(flag: MessageFlags): boolean } | null };
   channelId: string | null;
-  editReply(options: { content?: string; components: [] | ReturnType<typeof buttonRows>; allowedMentions?: { parse: [] }; message?: string }): Promise<unknown>;
+  editReply(options: { content?: string; components: ReturnType<typeof buttonRows> | ReturnType<typeof selectRows>; allowedMentions?: { parse: [] }; message?: string }): Promise<{ id: string }>;
   followUp(options: { content: string; flags: number; allowedMentions: { parse: [] }; components: ReturnType<typeof buttonRows> }): Promise<{ id: string }>;
 }, callbackData: string): {
+  editSelection?: (text: string, choices?: Choice[], format?: "select" | "buttons") => Promise<string>;
   editClicked?: (text: string) => Promise<void>;
   replaceClickedButtons?: (choices: Choice[]) => Promise<void>;
   respondPrivate?: (text: string, choices?: Choice[]) => Promise<SentMessage & { retire: (text: string) => Promise<void> }>;
@@ -223,6 +233,12 @@ function privateComponentReplies(interaction: {
   return {
     ...(interaction.message.flags?.has(MessageFlags.Ephemeral) ? {
       editClicked: (text: string) => edit(text),
+      ...(/^(?:model|backend)-select:/.test(callbackData) ? {
+        editSelection: async (text: string, choices?: Choice[], format?: "select" | "buttons") => {
+          const components = !choices ? [] : format === "select" ? selectRows(choices) : buttonRows(choices);
+          return (await interaction.editReply({ content: truncatePreview(text, DISCORD_MAX_LENGTH), components, allowedMentions: { parse: [] } })).id;
+        },
+      } : {}),
       // #1610: only the buttons change — the content (a sign-in message) stays as it is.
       replaceClickedButtons: async (choices: Choice[]) => { await interaction.editReply({ components: buttonRows(choices) }); },
     } : {}),
@@ -831,7 +847,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
           // clickable. Fleet-manager checks those fail-closed — nonce, chat,
           // message and fleet admin. Anything else is dropped, with a log line.
           if (interaction.guildId !== this.guildId && !this.openChannels.has(interaction.channelId ?? "")
-            && !NONCE_BUTTON_ID.test(interaction.customId)) {
+            && !NONCE_BUTTON_ID.test(interaction.customId)
+            && !/^backend-select:[0-9a-f]{12}:[01]$/.test(interaction.customId)) {
             console.info(`[discord:${this.id}] ignored a button outside the primary guild (guild ${interaction.guildId ?? "none"}, channel ${interaction.channelId ?? "none"})`);
             return;
           }
@@ -842,6 +859,10 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
             chatId: interaction.guildId ? this.guildId : interaction.channelId,
             threadId: interaction.guildId ? interaction.channelId : undefined,
             messageId: interaction.message.id,
+            clickedText: interaction.message.content,
+            clickedButtonPresent: interaction.message.components?.some(row =>
+              row.type === ComponentType.ActionRow && row.components.some(button =>
+                button.type === ComponentType.Button && button.customId === interaction.customId)),
             userId: interaction.user.id,
             username: interaction.user.username,
             ack: privateNotice(interaction, this.id),
@@ -943,16 +964,8 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
                 await interaction.editReply({ content: truncatePreview(text, DISCORD_MAX_LENGTH), components: [], allowedMentions: { parse: [] } });
               },
               respondChoices: async (text: string, choices: Choice[]) => {
-                const select = new StringSelectMenuBuilder()
-                  .setCustomId(CLASSIC_START_BACKEND_SELECT_ID)
-                  .setPlaceholder("Choose a backend")
-                  .addOptions(choices.map(choice => ({
-                    label: choice.label.slice(0, 100),
-                    value: choice.id.slice(0, 100),
-                  })));
-                const row = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select);
                 try {
-                  const message = await interaction.editReply({ content: text, components: [row] });
+                  const message = await interaction.editReply({ content: text, components: selectRows(choices) });
                   return message.id;
                 } catch {
                   return undefined;
@@ -1897,7 +1910,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
     try {
       const channel = await this._fetchTextChannel(threadId ?? chatId);
       const msg = await channel.messages.fetch(messageId);
-      await msg.edit({ content: truncatePreview(text, DISCORD_MAX_LENGTH), components: [] });
+      await msg.edit({ content: truncatePreview(text, DISCORD_MAX_LENGTH), components: [], allowedMentions: { parse: [] } });
       return;
     } catch (err) { exactError = err; /* not in that channel — fall through to scan */ }
     try {
@@ -1907,7 +1920,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
         try {
           const textCh = ch as TextChannel;
           const msg = await textCh.messages.fetch(messageId);
-          await msg.edit({ content: truncatePreview(text, DISCORD_MAX_LENGTH), components: [] });
+          await msg.edit({ content: truncatePreview(text, DISCORD_MAX_LENGTH), components: [], allowedMentions: { parse: [] } });
           return;
         } catch {
           continue;

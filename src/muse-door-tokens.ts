@@ -1,0 +1,143 @@
+/**
+ * M-4320 (#5053): the Fleet's Muse door — bearer tokens that bind one verified
+ * owner to Muse's custom connector.
+ *
+ * Verifier-only storage (openab-sb auth hygiene, src/auth.rs): the file holds
+ * `sha256:` verifiers, never a usable token. A presented bearer is hashed once
+ * and compared in constant time. A leaked config file or core dump dials nothing.
+ * No error, message or return value of this module carries a token value.
+ */
+import { lstatSync, readFileSync } from "node:fs";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { join } from "node:path";
+import { atomicWriteFileSync } from "./atomic-write.js";
+
+export interface MuseDoorTokenRecord {
+  /** Opaque token id (uuid). Not the token. */
+  id: string;
+  /** `sha256:<64 hex>` verifier of the token. */
+  verifier: string;
+  /** Admin-chosen label, e.g. "my Muse". */
+  label: string;
+  /** The verified admin (person id) this token is bound to at creation. */
+  personId: string;
+  /** Display name of that admin, frozen at creation for attribution. */
+  personLabel: string;
+  createdAt: string;
+  revokedAt: string | null;
+}
+
+interface TokenFile { version: 1; tokens: MuseDoorTokenRecord[] }
+
+export function museDoorTokensPath(dataDir: string): string {
+  return join(dataDir, "muse-door-tokens.json");
+}
+
+const MAX_FILE = 64 * 1024;
+const TOKEN_BYTES = 32;
+const UUID_RE = /^[0-9a-fA-F-]{36}$/;
+const VERIFIER_RE = /^sha256:[0-9a-f]{64}$/;
+
+export class MuseDoorTokenError extends Error {
+  constructor(message: string) { super(message); this.name = "MuseDoorTokenError"; }
+}
+
+export function museDoorVerifierOf(token: string): string {
+  return `sha256:${createHash("sha256").update(token, "utf8").digest("hex")}`;
+}
+
+/** 32 random bytes, hex-encoded (64 chars). Shown once at creation. */
+export function generateMuseDoorToken(): string {
+  return randomBytes(TOKEN_BYTES).toString("hex");
+}
+
+function validRecord(r: unknown): r is MuseDoorTokenRecord {
+  if (!r || typeof r !== "object") return false;
+  const o = r as Record<string, unknown>;
+  return typeof o.id === "string" && UUID_RE.test(o.id)
+    && typeof o.verifier === "string" && VERIFIER_RE.test(o.verifier)
+    && typeof o.label === "string" && o.label.length >= 1 && o.label.length <= 64
+    && typeof o.personId === "string" && o.personId.length >= 1 && o.personId.length <= 128
+    && typeof o.personLabel === "string" && o.personLabel.length >= 1 && o.personLabel.length <= 128
+    && typeof o.createdAt === "string"
+    && (o.revokedAt === null || typeof o.revokedAt === "string");
+}
+
+export class MuseDoorTokens {
+  readonly path: string;
+  constructor(dataDir: string) { this.path = museDoorTokensPath(dataDir); }
+
+  private read(): TokenFile {
+    let text: string;
+    try {
+      const stat = lstatSync(this.path);
+      if (!stat.isFile()) throw new MuseDoorTokenError("muse token file is not a regular file");
+      if (stat.size > MAX_FILE) throw new MuseDoorTokenError("muse token file is too large");
+      text = readFileSync(this.path, "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, tokens: [] };
+      if (err instanceof MuseDoorTokenError) throw err;
+      throw new MuseDoorTokenError("muse token file could not be read");
+    }
+    let parsed: unknown;
+    try { parsed = JSON.parse(text); } catch { throw new MuseDoorTokenError("muse token file is damaged"); }
+    const raw = (parsed as { tokens?: unknown })?.tokens;
+    const tokens = Array.isArray(raw) ? raw.filter(validRecord) : [];
+    return { version: 1, tokens };
+  }
+
+  private write(file: TokenFile): void {
+    try { atomicWriteFileSync(this.path, JSON.stringify(file) + "\n", { mode: 0o600 }); }
+    catch { throw new MuseDoorTokenError("muse token file could not be written"); }
+  }
+
+  list(): MuseDoorTokenRecord[] { return this.read().tokens; }
+
+  /** Create a token bound to a verified admin. Returns the record plus the one-time secret. */
+  create(label: string, personId: string, personLabel: string): { record: MuseDoorTokenRecord; secret: string } {
+    if (typeof label !== "string" || label.length < 1 || label.length > 64) throw new MuseDoorTokenError("token label is not valid");
+    if (typeof personId !== "string" || personId.length < 1 || personId.length > 128) throw new MuseDoorTokenError("token owner is not valid");
+    if (typeof personLabel !== "string" || personLabel.length < 1 || personLabel.length > 128) throw new MuseDoorTokenError("token owner name is not valid");
+    const file = this.read();
+    // Revoked tokens do not count: without this, 16 creations lock the feature for good.
+    if (file.tokens.filter(t => t.revokedAt === null).length >= 16) throw new MuseDoorTokenError("too many muse tokens");
+    const secret = generateMuseDoorToken();
+    const record: MuseDoorTokenRecord = {
+      id: randomUUID(), verifier: museDoorVerifierOf(secret), label,
+      personId, personLabel, createdAt: new Date().toISOString(), revokedAt: null,
+    };
+    file.tokens.push(record);
+    this.write(file);
+    return { record, secret };
+  }
+
+  revoke(id: string): boolean {
+    const file = this.read();
+    const found = file.tokens.find(t => t.id === id && t.revokedAt === null);
+    if (!found) return false;
+    found.revokedAt = new Date().toISOString();
+    this.write(file);
+    return true;
+  }
+
+  /** A live (unrevoked) record for a presented bearer, or null. The secret itself never leaves. */
+  verify(secret: string): MuseDoorTokenRecord | null {
+    if (typeof secret !== "string" || secret.length !== TOKEN_BYTES * 2) return null;
+    let presented: Buffer;
+    try { presented = Buffer.from(museDoorVerifierOf(secret), "utf8"); } catch { return null; }
+    for (const t of this.read().tokens) {
+      if (t.revokedAt !== null) continue;
+      const expected = Buffer.from(t.verifier, "utf8");
+      if (expected.length === presented.length && timingSafeEqual(expected, presented)) return t;
+    }
+    return null;
+  }
+}
+
+function randomUUID(): string {
+  const b = randomBytes(16);
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = b.toString("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}

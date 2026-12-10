@@ -133,7 +133,7 @@ describe("General debug and tool-set authority (36525f1b)", () => {
     expect(r.saveFleetConfig).not.toHaveBeenCalled(); expect(r.handleCreate).not.toHaveBeenCalled();
   });
 
-  it.each(configTools)("%s refuses General's native Windows tool_set before dispatch, preserving the ordinary admin request", async tool => {
+  it.each(configTools)("%s hands General's native Windows tool_set to its Windows request (M-4326), never writing it here", async tool => {
     const r = rig(); Object.assign(r.config.instances.worker!, { runtime: "windows" });
     const requestWindowsCreate = vi.fn(async (_caller: string, _args: Record<string, unknown>) => ({ id: "native-create", state: "pending" }));
     const requestWindowsConfig = vi.fn(async (_caller: string, _name: string, _patch: Record<string, unknown>) => ({ id: "native-config", state: "pending" }));
@@ -142,17 +142,12 @@ describe("General debug and tool-set authority (36525f1b)", () => {
       ? { runtime: "windows", topic_name: "native-agent", ...extra }
       : { name: "worker", config: extra };
     const before = structuredClone(r.config.instances);
-    for (const tool_set of ["full", "worker", "unknown", null]) {
-      const out = await r.call("admin", tool, nativeArgs({ tool_set, description: "must not apply" }));
-      expect(out.result).toBeNull(); expect(out.error).toMatch(/Windows.*tool_set.*Settings.*host/);
-    }
-    expect(requestWindowsCreate).not.toHaveBeenCalled(); expect(requestWindowsConfig).not.toHaveBeenCalled();
-    expect(r.config.instances).toEqual(before); expect(r.saveFleetConfig).not.toHaveBeenCalled(); expect(r.handleCreate).not.toHaveBeenCalled();
-
-    const control = await r.call("admin", tool, nativeArgs({ description: "an admin must confirm this" }));
-    expect(control.error).toBeUndefined(); expect(control.result).toMatchObject({ state: "pending" });
     const request = tool === "create_instance" ? requestWindowsCreate : requestWindowsConfig;
+    // The Windows request validates and applies it (FleetManager.requestWindows*, tested in general-windows-direct-m4326).
+    const out = await r.call("admin", tool, nativeArgs({ tool_set: "worker", description: "General's own request" }));
+    expect(out.error).toBeUndefined(); expect(out.result).toMatchObject({ state: "pending" });
     expect(request).toHaveBeenCalledOnce(); expect(request.mock.calls[0]![0]).toBe("admin");
+    expect(JSON.stringify(request.mock.calls[0])).toContain('"tool_set":"worker"');
     expect(r.config.instances).toEqual(before); expect(r.saveFleetConfig).not.toHaveBeenCalled(); expect(r.handleCreate).not.toHaveBeenCalled();
   });
 

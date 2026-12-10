@@ -1,0 +1,166 @@
+{
+  "title": "Office",
+  "room": {
+    "background": "official/agend-office-cozy.png",
+    "size": [
+      1280,
+      720
+    ],
+    "door": {
+      "x": 642,
+      "y": 662
+    },
+    "safe": [
+      140,
+      150,
+      1170,
+      712
+    ],
+    "spots": {
+      "desk-1": {
+        "label": "Front left desk",
+        "x": 193,
+        "y": 238
+      },
+      "desk-2": {
+        "label": "Front middle desk",
+        "x": 336,
+        "y": 238
+      },
+      "desk-3": {
+        "label": "Front right desk",
+        "x": 481,
+        "y": 238
+      },
+      "desk-4": {
+        "label": "Back left desk",
+        "x": 193,
+        "y": 354
+      },
+      "desk-5": {
+        "label": "Back middle desk",
+        "x": 336,
+        "y": 354
+      },
+      "desk-6": {
+        "label": "Back right desk",
+        "x": 481,
+        "y": 354
+      },
+      "sofa": {
+        "label": "Sofa",
+        "x": 940,
+        "y": 240
+      },
+      "coffee": {
+        "label": "By the coffee machine",
+        "x": 1120,
+        "y": 305
+      },
+      "table": {
+        "label": "Coffee table",
+        "x": 1025,
+        "y": 310
+      },
+      "board": {
+        "label": "At the whiteboard",
+        "x": 1005,
+        "y": 570
+      },
+      "nap": {
+        "label": "Beanbag",
+        "x": 300,
+        "y": 562
+      }
+    }
+  },
+  "characters": [
+    {
+      "id": "sage",
+      "name": "Sage",
+      "coat": "#3f7fbf",
+      "home": "desk-1",
+      "role": "A careful planner. Speaks in short, polite sentences.",
+      "pat": [
+        "Oh? ...Thank you. I'll keep at it.",
+        "Being patted is a little embarrassing."
+      ],
+      "gift": {
+        "coffee": "Just what I wanted. Thank you.",
+        "cookie": "I'll save it for afternoon tea.",
+        "flower": "I'll put it on my desk. It'll cheer me up."
+      }
+    },
+    {
+      "id": "maple",
+      "name": "Maple",
+      "coat": "#c0504d",
+      "home": "sofa",
+      "role": "A lively salesperson who loves to chat and often ends with an exclamation mark.",
+      "pat": [
+        "Hehe! Again!",
+        "Praised again today!"
+      ],
+      "gift": {
+        "coffee": "Coffee! Just what I need!",
+        "cookie": "Cookies! I'll share them with everyone!",
+        "flower": "It smells lovely! How did you know I like flowers!"
+      }
+    },
+    {
+      "id": "pine",
+      "name": "Pine",
+      "coat": "#4f9a6a",
+      "home": "desk-5",
+      "role": "A calm engineer who thinks before answering.",
+      "pat": [
+        "...Mm. Noted.",
+        "I see... thank you."
+      ],
+      "gift": {
+        "coffee": "Black coffee? Just right.",
+        "cookie": "Something sweet... nice once in a while.",
+        "flower": "I'll remember to change its water."
+      }
+    },
+    {
+      "id": "birch",
+      "name": "Birch",
+      "coat": "#8a6bbf",
+      "home": "board",
+      "role": "An assistant who loves keeping notes in order. Speaks gently.",
+      "pat": [
+        "Aww, that's warm.",
+        "I'll write this feeling down."
+      ],
+      "gift": {
+        "coffee": "Thanks, I'll add some milk.",
+        "cookie": "This brand is really good.",
+        "flower": "I'll go and find a vase."
+      }
+    }
+  ],
+  "gifts": {
+    "coffee": {
+      "name": "Coffee"
+    },
+    "cookie": {
+      "name": "Cookies"
+    },
+    "flower": {
+      "name": "A flower"
+    }
+  },
+  "places": {
+    "post": "the post office",
+    "stationery": "the stationery shop",
+    "cafe": "the café downstairs",
+    "archive": "the records room"
+  },
+  "moods": {
+    "happy": "♪",
+    "surprised": "!",
+    "thinking": "…",
+    "sweat": "💦"
+  }
+}

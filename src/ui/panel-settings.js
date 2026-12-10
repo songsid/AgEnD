@@ -67,6 +67,7 @@ import { startTour } from "./chat-tour.js";
 import "/assets/chat-strings.js";
 import { AppearanceSection } from "./settings-appearance.js";
 import { GuestsCard } from "./settings-guests.js";
+import { MuseDoorCard } from "./settings-muse-door.js";
 import { OfficeSharesCard } from "./office-share-dialog.js";
 import { LevelTitlesCard } from "./settings-level-titles.js";
 import { PageSharesCard } from "./page-share-dialog.js";
@@ -1546,6 +1547,7 @@ function WebSection({ ctx, staged, part = "all" }) {
     { id: "overview", label: accessOverviewLabel() },
     { id: "login", label: layoutText("accessLogin") },
     { id: "guests", label: layoutText("accessGuests") },
+    { id: "muse", label: t("musedoor.tab") },
     { id: "sharing", label: layoutText("accessSharing") },
   ];
   const toggleRow = (key, id, label, hint, impact, disabled = false, disclosure = true) => html`<div class=${fc("s-setting-row", key)}>
@@ -1616,6 +1618,9 @@ function WebSection({ ctx, staged, part = "all" }) {
       </${SettingsTabPanel}>
       <${SettingsTabPanel} group="access" id="guests" active=${accessTab === "guests"}>
         ${!overPublicLink ? html`<${GuestsCard} ctx=${ctx} staged=${staged} />` : html`<p class="note">${tn("webPublicRefused")}</p>`}
+      </${SettingsTabPanel}>
+      <${SettingsTabPanel} group="access" id="muse" active=${accessTab === "muse"}>
+        ${!overPublicLink ? html`<${MuseDoorCard} />` : html`<p class="note">${tn("webPublicRefused")}</p>`}
       </${SettingsTabPanel}>
       <${SettingsTabPanel} group="access" id="sharing" active=${accessTab === "sharing"}>
         <div class="s-access-stack">

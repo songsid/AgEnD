@@ -28,6 +28,8 @@ import { mbText, servedCeilingBytes, uploadLimits } from "./web-upload.js";
 import { APPEARANCE_BOUNDS, APPEARANCE_DEFAULTS, effectiveAppearanceLimits } from "./web-appearance-limits.js";
 import { permitWebContinuation } from "./web-continuation.js";
 import { isConnectorMutation } from "./connector-settings.js";
+import { WEB_NAME_FALLBACK } from "./web-profile.js";
+import { MuseDoorTokens } from "./muse-door-tokens.js";
 import { parseRuntimesSettingsBody, runtimeSettingsView } from "./runtime-switches.js";
 import { hubPilotTrustSettings } from "./hub-pilot-trust-settings.js";
 import { RUNNING_AGEND_VERSION } from "./web-update.js";
@@ -797,6 +799,53 @@ export function handleSettingsRequest(
         controller.cancel({ id: updateRequest![1]!, version: value.version }); json(res, 200, read());
       }
     }).catch(() => json(res, 400, { error: "invalid" }));
+    return true;
+  }
+
+  // ── M-4320 (#5053): the Muse door's owner tokens ──
+  // Local dashboard only (the one-time secret never crosses a tunnel), verified
+  // admin session, re-checked after the body. Binding and revocation live in
+  // muse-door-tokens.ts (verifier-only file); the secret is shown once, at create.
+  if (path === "/api/settings/muse-door" || path === "/api/settings/muse-door/revoke") {
+    if (gatewayRequestContext(req)) { json(res, 403, { error: "muse_door_local_only" }, true); return true; }
+    const caller = () => {
+      const v = evaluateWebRequest(req as never, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
+      return v.kind === "allow" && v.via === "session" && v.session.tier === "admin" ? v.session : null;
+    };
+    if (!caller()) { json(res, 403, { error: "admin_required" }, true); return true; }
+    if (method === "GET" && path === "/api/settings/muse-door") {
+      const rows = new MuseDoorTokens(ctx.dataDir).list().map(t => ({ id: t.id, label: t.label,
+        person: t.personLabel, created_at: t.createdAt, revoked_at: t.revokedAt }));
+      json(res, 200, { tokens: rows }, true); return true;
+    }
+    if (method !== "POST") { json(res, 405, { error: "method_not_allowed" }, true); return true; }
+    readBody(req, 4096).then(bytes => {
+      if (!caller()) { json(res, 403, { error: "admin_required" }, true); return; }
+      let body: Record<string, unknown>;
+      try { body = JSON.parse(bytes.toString("utf-8") || "{}"); }
+      catch { json(res, 400, { error: "invalid JSON" }, true); return; }
+      try {
+        const store = new MuseDoorTokens(ctx.dataDir);
+        if (path === "/api/settings/muse-door/revoke") {
+          if (typeof body.id !== "string") { json(res, 400, { error: "token id required" }, true); return; }
+          json(res, 200, { ok: true, revoked: store.revoke(body.id) }, true); return;
+        }
+        if (typeof body.label !== "string" || !body.label) { json(res, 400, { error: "token label required" }, true); return; }
+        const actor = caller()!;
+        const owner = (actor as { owner?: { adapterId?: unknown; userId?: unknown } }).owner;
+        const acct = owner && typeof owner.adapterId === "string" && typeof owner.userId === "string"
+          ? { adapterId: owner.adapterId, userId: owner.userId } : undefined;
+        // The person's name, not the device label: chats show "{name} (via Muse)".
+        // Never a raw id, and never the unset default: without a real name the
+        // token speaks as the Owner ("web-user" cannot be chosen as a name).
+        const named = ctx.webPerson?.(acct);
+        const given = (typeof named?.name === "string" && named.name) || "";
+        const personLabel = (given && given !== WEB_NAME_FALLBACK) ? given : "Owner";
+        const personId = acct ? `person:${acct.adapterId}:${acct.userId}` : `session:${actor.handle}`;
+        const { record, secret } = store.create(body.label, personId, personLabel);
+        json(res, 200, { ok: true, id: record.id, label: record.label, secret }, true);
+      } catch (err) { json(res, 400, { error: err instanceof Error ? err.message : "muse token failed" }, true); }
+    }).catch(() => json(res, 400, { error: "bad request" }));
     return true;
   }
 

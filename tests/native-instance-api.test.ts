@@ -173,9 +173,14 @@ describe("explicit persistent-pane recovery boundary",()=>{
  it("routes only exact stopped-process confirmation through the pane lifecycle, never exec recovery",async()=>{
   const f=fixture();Object.assign(f.ctx.fleetConfig.instances[name],{native_adapter:"pane"});const recover=vi.fn(async(_name:string,_launchId:string,_current:()=>boolean)=>{});f.context.recoverNativePane=recover;
   const req=request("POST",{confirmedStopped:true,launchId},url("/recover-pane")),res=new Response(req);handleNativeInstanceRequest(req,res,url("/recover-pane"),f.context);await finish(res,200);
-  expect(recover).toHaveBeenCalledWith(name,launchId,expect.any(Function));expect(recover.mock.calls[0][2]()).toBe(true);expect(f.service.recover).not.toHaveBeenCalled();
+  expect(recover).toHaveBeenCalledWith(name,launchId,expect.any(Function),"stopped");expect(recover.mock.calls[0][2]()).toBe(true);expect(f.service.recover).not.toHaveBeenCalled();
  });
- it.each([{}, {confirmedStopped:false,launchId}, {confirmedStopped:true,launchId:"wrong"}, {confirmedStopped:true,launchId,force:true}])("rejects an unconfirmed or unscoped body %j",async body=>{
+ it("M-4344: leave to close the pane AgEnD binds is its own consent, never an attestation",async()=>{
+  const f=fixture();Object.assign(f.ctx.fleetConfig.instances[name],{native_adapter:"pane"});const recover=vi.fn(async(_name:string,_launchId:string,_current:()=>boolean,_consent?:string)=>{});f.context.recoverNativePane=recover;
+  const req=request("POST",{closePane:true,launchId},url("/recover-pane")),res=new Response(req);handleNativeInstanceRequest(req,res,url("/recover-pane"),f.context);await finish(res,200);
+  expect(recover).toHaveBeenCalledWith(name,launchId,expect.any(Function),"close");
+ });
+ it.each([{}, {confirmedStopped:false,launchId}, {confirmedStopped:true,launchId:"wrong"}, {confirmedStopped:true,launchId,force:true}, {closePane:false,launchId}, {closePane:true,confirmedStopped:true,launchId}, {closePane:true}])("rejects an unconfirmed or unscoped body %j",async body=>{
   const f=fixture();Object.assign(f.ctx.fleetConfig.instances[name],{native_adapter:"pane"});const recover=vi.fn(async(_name:string,_launchId:string,_current:()=>boolean)=>{});f.context.recoverNativePane=recover;
   const req=request("POST",body,url("/recover-pane")),res=new Response(req);handleNativeInstanceRequest(req,res,url("/recover-pane"),f.context);await finish(res,400);expect(recover).not.toHaveBeenCalled();
  });

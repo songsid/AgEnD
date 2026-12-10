@@ -9,6 +9,8 @@ import { projectRequestContextControl, projectRequestContextNeeds, requestContex
 import { historyQuery } from './host-monitoring-history-policy.js';
 import { instructionFileSizes } from "./instruction-file-sizes.js";
 import { handleClaudeCredentials, type ClaudeCredentialApi } from "./web-claude-credentials.js";
+import { answerMuseDoor, checkMuseDoorBinding, checkMuseDoorCall, museDoorBearer, museDoorVia, readMuseDoorMessage, MUSE_DOOR_DEFAULT_AGENT, MuseDoorBodyError } from "./muse-door.js";
+import { MuseDoorTokens } from "./muse-door-tokens.js";
 import { pipeline } from "node:stream/promises";
 import { handleContactAuthorizationApi, type ContactApiHost } from "./contact-auth-api.js";
 import { buildAgentExport, parseAgentExport } from "./agent-export.js";
@@ -527,7 +529,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   acknowledgeContactSuggestion?(instance: string, actor: import("./contact-auth-types.js").ContactPerson): void;
   acknowledgeContactSuggestionFromWeb?(instance: string, req: IncomingMessage, url: URL): void;
   contactSuggestionActor?(req: IncomingMessage, url: URL): import("./contact-auth-types.js").ContactPerson | null;
-  recoverNativePane?(name:string,launchId:string,authorized:()=>boolean):Promise<void>;
+  recoverNativePane?(name:string,launchId:string,authorized:()=>boolean,consent?:"stopped"|"close"):Promise<void>;
   startFreshNativePane?(name:string,launchId:string,sessionId:string|null,authorized:()=>boolean):Promise<void>;
   nativeInstanceRuntime?(): import("./fleet-windows-runtime.js").FleetWindowsRuntime;
   agentRuntimeChanges?(): import("./agent-runtime-change.js").AgentRuntimeChanges;
@@ -814,6 +816,16 @@ export interface WebApiContext extends ClaudeCredentialApi {
   saveFleetConfig(): void;
   readonly lifecycle: { handleCreate(args: LifecycleCreateArgs, respond: (result: unknown, error?: string) => void, adapterId?: string, execution?: SettingsExecution): Promise<void> };
   connectIpcToInstance(name: string): Promise<void>;
+  /**
+   * M-4320 (#5053): the Muse door's owner service with the calling token's
+   * attribution baked in. Null when the owner control has not started.
+   * The door route (POST /mcp/fleet) is its only caller.
+   */
+  museDoorService?(via: { user: string; userId: string; source: string; authorityCurrent?: () => boolean }): Promise<import("./connect/protocol.js").OwnerAppService | null>;
+  /** M-4320 (#5053): the bound owner is still an administrator of the token's own chat. */
+  museDoorOwnerCurrent?(userId: string, adapterId: string): boolean;
+  /** M-4320 (#5053): the fleet's actual General instance for the door's agent-less default. */
+  museDoorDefaultAgent?(): string | null;
   /** Human-readable model string (aligned with /ctx). */
   modelDisplayForInstance?(name: string): string;
   modelObservationForInstance?(name: string): import("./claude-model-observation.js").ModelObservation | null;
@@ -2913,6 +2925,47 @@ export function handleWebRequest(
 ): boolean {
   const path = url.pathname;
   const method = req.method ?? "GET";
+  // M-4320 (#5053): the Fleet's Muse door — MCP over HTTPS for one bound
+  // owner token. Local dashboard and the fixed (named) public link only; a
+  // quick tunnel is answered 404 as if the route did not exist.
+  if (method === "POST" && path === "/mcp/fleet") {
+    res.setHeader("Cache-Control", "no-store");
+    const gw = gatewayRequestContext(req);
+    if (gw && !gw.named) { json(res, 404, { error: "not_found" }); return true; }
+    if (!ctx.museDoorService || !ctx.museDoorOwnerCurrent) { json(res, 503, { error: "muse_door_unavailable" }); return true; }
+    void (async () => {
+      const tokens = new MuseDoorTokens(ctx.dataDir);
+      const bearer = museDoorBearer(req.headers.authorization);
+      const link = gw ? { named: gw.named === true, isCurrent: gw.isCurrent } : null;
+      const bindingOk = (record: { personId: string }) => checkMuseDoorBinding(record as never, {
+        isOwnerAdmin: (userId, adapterId) => ctx.museDoorOwnerCurrent!(userId, adapterId),
+        isSessionLive: (handle) => !!ctx.webSessions?.findByHandle(handle),
+      });
+      const refused = () => {
+        if (res.destroyed) return;
+        res.setHeader("WWW-Authenticate", `Bearer realm="fleet-muse-door"`);
+        json(res, 401, { error: "invalid_token", message: "Register a Muse token in Settings." });
+      };
+      if (!checkMuseDoorCall(tokens, bearer, link, bindingOk)) { refused(); return; }
+      let message: unknown;
+      try { message = await readMuseDoorMessage(req); }
+      catch (err) {
+        if (!res.destroyed) json(res, err instanceof MuseDoorBodyError ? err.status : 400,
+          { error: err instanceof Error ? err.message : "muse_door_bad_request" });
+        return;
+      }
+      const record = checkMuseDoorCall(tokens, bearer, link, bindingOk);
+      if (!record || !bearer) { refused(); return; }
+      const service = await ctx.museDoorService!(museDoorVia(record, tokens, bearer, bindingOk));
+      if (res.destroyed) return;
+      if (!service) { json(res, 503, { error: "muse_door_unavailable" }); return; }
+      const answer = await answerMuseDoor(service, { record }, message, ctx.museDoorDefaultAgent?.() ?? MUSE_DOOR_DEFAULT_AGENT);
+      if (res.destroyed) return;
+      if (!answer) { res.writeHead(202); res.end(); return; }
+      json(res, 200, answer);
+    })().catch(() => { if (!res.headersSent && !res.destroyed) json(res, 500, { error: "muse_door_failed" }); });
+    return true;
+  }
   if (path === "/ui/host-history") {
     res.setHeader("Cache-Control", "private, no-store");
     const auth=()=>evaluateWebRequest(req as unknown as WebGateRequest,url,ctx.webToken??null,ctx.webSessions,{touch:false});
@@ -6210,6 +6263,8 @@ export interface AppShellContext {
   readonly webSessions?: WebApiContext["webSessions"];
   /** #1920 phase 3: a guest's page says who it is signed in as (its web name and platform), for its "Guest" chip. */
   guestBadge?(owner: WebAccount): { name: string; platform: string };
+  /** M-4320 (#5053): the signing person's display name, for owner-bound token records (not the device label). */
+  webPerson?(owner?: WebAccount): { name: string };
   /** #2855: whether this guest's access is Trusted (its page offers View and search). */
   guestTrusted?(owner: WebAccount): boolean;
   /**
