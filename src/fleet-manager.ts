@@ -524,6 +524,7 @@ import { disconnectUsageSignin, keepUsageSigninsAlive, setUsageSigninKeepAlive, 
 import { BACKEND_LABELS } from "./interaction-observation.js";
 import type { InstanceInput, PromptInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
+import { onlyReportingLinesChanged, reportingLines } from "./reporting-lines.js";
 import { buildOrgChart, type OrgChart } from "./web-org.js";
 import { topMemoryHogs, type MemoryHog } from "./memory-hogs.js";
 import { GENERAL_POINTING_REFUSALS, SNOWFLAKE, hasPlaceRefs, placeRef, webRoute, webTextLinks, placeSuffix, renderPlaceRefs, stripPlaceRefs, topicUrl, type PlaceLink, type PlaceTarget, worldPlaceOf } from "./topic-link.js";
@@ -35010,6 +35011,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       }
     }
 
+    const reportingOnly = !!previousRawConfig && !!this.rawFleetConfig && onlyReportingLinesChanged(previousRawConfig, this.rawFleetConfig);
     // Start new + reconcile modified instances. Hot values are always sent as a
     // complete snapshot: Settings mutates FleetManager's config before SIGHUP,
     // so an old/new diff alone can miss the live daemon's stale value.
@@ -35026,8 +35028,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         const previous = oldConfig?.instances[name];
         const change = previous ? classifyInstanceChange(previous, config) : "restart";
         // A Settings apply (observe set) of an unrelated fleet field must not start or list every
-        // stopped agent whose instance block did not change (M-3165). SIGHUP still recovers missing ones.
-        if (observe && change === "none") continue;
+        // stopped agent whose instance block did not change (M-3165). A reporting-only reload also leaves it stopped.
+        if ((observe || reportingOnly) && change === "none") continue;
         this.logger.info({ name }, !previous
           ? "New instance in config — starting"
           : change === "none"
@@ -38284,7 +38286,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     let bots = { own: new Map<string, string>(), speaking: new Map<string, string>() };
     try { bots = this.webBots(); } catch (err) { this.logger.debug({ err }, "bots unreadable (getUiStatus)"); }
 
+    const parents = reportingLines(this.fleetConfig?.instances, name => isGeneralInstance(this.fleetConfig, name));
     const instances = names.map(name => {
+      const parent = parents.get(name);
+      const reporting = parent === undefined ? {} : { reports_to: parent };
       const nativeConfig=this.fleetConfig?.instances[name];
       if (isNativeExecInstance(nativeConfig)) {
         let runtime:FleetWindowsRuntime|null=null;
@@ -38292,7 +38297,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         try { runtime=this.nativeInstanceRuntime();agent=runtime.get(name); } catch { /* A damaged native profile is a crashed native row, never a Linux spawn. */ }
         const display_name=nativeConfig.display_name || agent?.name || name;
         const backend=nativeConfig.backend || agent?.cli || "codex";
-        return {name,display_name,description:nativeConfig.description || undefined,tags:nativeConfig.tags || [],
+        return {name,...reporting,display_name,description:nativeConfig.description || undefined,tags:nativeConfig.tags || [],
           teams:instanceTeams(this.fleetConfig?.teams,name),runtime:"windows",native_agent_id:nativeConfig.native_agent_id,
           ...(nativeConfig.machine_id ? {machine_id:nativeConfig.machine_id,machine_name:this.runtimeHub?.machine(nativeConfig.machine_id)?.name,
             machine_status:this.runtimeHub?.machine(nativeConfig.machine_id)?.status ?? "offline"} : {}),
@@ -38368,6 +38373,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         description: identity.description || undefined,
         role: identity.role || undefined,
         tags: identity.tags,
+        ...reporting,
         teams: instanceTeams(this.fleetConfig?.teams, name),     // #2172: the sidebar groups a team's members under it
         // #3008 G2: a web-only fleet's General (the agent its owner ticked) — the sidebar pins it first.
         ...(this.isWebOnlyFleet() && this.fleetConfig?.instances[name]?.general_topic === true ? { general: true } : {}),

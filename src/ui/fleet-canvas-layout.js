@@ -1,5 +1,6 @@
 // #1918: the org canvas's layout (fleet-canvas.js draws it; fleet-traffic.js routes lines through its empty lanes).
 // Fixed slots, no layout engine: the same structure always gives the same picture.
+import { reportingTree } from "/assets/reporting-tree.js";
 
 /**
  * Sizes in canvas units. NW×NH a member card, LW×LH a General card; FOLDED a folded (or empty) team's height. GAP and
@@ -28,11 +29,20 @@ export function canvasLayout(view, folded = new Set(), { narrow = false, label =
   const rows = [];
   let row = [], x = 0;
   for (const g of groups) {
-    const n = g.nodes.length, cols = colsFor(n, narrow), lines = Math.ceil(n / cols);
+    const n = g.nodes.length, cols = colsFor(n, narrow);
+    const { ordered } = reportingTree(g.nodes, (node) => node.name, (node) => node.manager?.name);
+    const levels = [];
+    for (const { item, depth } of ordered) (levels[depth] ??= []).push(item);
+    const slots = [];
+    let lines = 0;
+    for (const level of levels) {
+      level.forEach((node, i) => slots.push({ node, col: i % cols, row: lines + Math.floor(i / cols) }));
+      lines += Math.ceil(level.length / cols);
+    }
     const w = PAD * 2 + cols * NW + (cols - 1) * GAP;
     const fullH = n ? HEAD + PAD + lines * NH + (lines - 1) * GAP + PAD : OC.FOLDED;
     if (row.length && x + w > (narrow ? OC.ROW_MAX_NARROW : OC.ROW_MAX)) { rows.push(row); row = []; x = 0; }
-    row.push({ ...g, cols, w, fullH, x });
+    row.push({ ...g, cols, lines, slots, w, fullH, x });
     x += w + OC.TEAM_GAP;
   }
   if (row.length) rows.push(row);
@@ -44,11 +54,13 @@ export function canvasLayout(view, folded = new Set(), { narrow = false, label =
       const isFolded = b.nodes.length > 0 && folded.has(b.key);
       // Folded: its members' states in rows that fit the box (never wider; never taller than its open slot).
       const summary = isFolded ? summaryRows(b.counts, b.w, label) : [];
-      const box = { key: b.key, name: b.name, loose: b.loose, nodes: b.nodes, counts: b.counts, cols: b.cols, x: b.x, y, w: b.w,
+      const box = { key: b.key, name: b.name, loose: b.loose, nodes: b.nodes, counts: b.counts, cols: b.cols, lines: b.lines, x: b.x, y, w: b.w,
         h: isFolded ? Math.min(b.fullH, Math.max(OC.FOLDED, HEAD + 10 + summary.length * SUM_LINE)) : b.fullH, slotH, folded: isFolded, summary,
         busY: y - OC.BUS, cells: [] };
-      if (!isFolded) b.nodes.forEach((node, i) => box.cells.push({ node, key: `${b.key}/${node.name}`,
-        x: b.x + PAD + (i % b.cols) * (NW + GAP), y: y + HEAD + PAD + Math.floor(i / b.cols) * (NH + GAP), w: NW, h: NH }));
+      if (!isFolded) for (const { node, col, row } of b.slots) {
+        box.cells.push({ node, col, row, key: `${b.key}/${node.name}`,
+          x: b.x + PAD + col * (NW + GAP), y: y + HEAD + PAD + row * (NH + GAP), w: NW, h: NH });
+      }
       boxes.push(box);
     }
     y += slotH + OC.ROW_GAP;

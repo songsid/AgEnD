@@ -3,6 +3,7 @@ import { RequestContextControlDecisionSchema, RequestContextControlViewSchema, t
 import {parseHostAlertSettings,type HostAlertSettings} from './host-monitoring-alert-settings.js';
 import { applyUpdatesPatch } from "./update-settings.js";
 import { monitoringConfig, parseMonitoringSettings } from "./host-monitoring-config.js";
+import { clearReportingParent } from "./reporting-lines.js";
 import { officeInputPatch } from "./dashboard-permissions.js";
 import { addsSecondGeneral, generalNames, isWebOnlyFleetConfig } from "./web-only-fleet.js";
 
@@ -605,7 +606,11 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     const name = path === "/ui/instances" || path === "/api/settings/fleet/instances" ? typeof payload.name === "string" ? payload.name.trim() : payload.name : decodeURIComponent(path.startsWith("/ui/") ? pieces[3] : pieces.at(-1)!);
     if (typeof name !== "string" || !name) throw new SettingsConfirmationError(400, "invalid_instance_name");
     const exists = Object.hasOwn(cfg.instances, name);
-    if (method === "DELETE" || path.endsWith("/delete")) { delete after.fleet.instances[name]; force = true; }
+    if (method === "DELETE" || path.endsWith("/delete")) {
+      delete after.fleet.instances[name];
+      clearReportingParent(after.fleet.instances, name);
+      force = true;
+    }
     else {
       const patch = { ...payload }; delete patch.name;
       if (path === "/ui/instances") {

@@ -1241,6 +1241,16 @@ describe("#1453 review r2", () => {
 });
 
 describe("Developer: only what changed (#1408 step 5)", () => {
+  it("sends a reporting-only edit or removal as an immediate PATCH", async () => {
+    const model = await import("/ui/js/settings-model.js");
+    const fleet = { instances: { alpha: { working_directory: "/w/a" }, beta: { working_directory: "/w/b", reports_to: "alpha" } } };
+    const edited = { instances: { ...fleet.instances, beta: { working_directory: "/w/b" } } };
+    const [remove] = model.fullModelRequests(edited, fleet);
+    expect(remove).toEqual({ method: "PATCH", url: "/api/settings/fleet/instances/beta", body: { reports_to: null } });
+    expect(model.requestImpact({ impacts: { "instance.reports_to": "now" }, order: ["now", "instance", "fleet"] }, remove)).toBe("now");
+    const [add] = model.fullModelRequests(fleet, edited);
+    expect(add.body).toEqual({ reports_to: "alpha" });
+  });
   it("a model edited back to what it was writes nothing; a reordered section is the same section; a changed one is written", async () => {
     const model = await import("/ui/js/settings-model.js");
     const fleet = structuredClone(FLEET);
