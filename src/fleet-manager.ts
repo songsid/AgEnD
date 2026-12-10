@@ -25027,7 +25027,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       }
       const refusedSession = this.daemons.get(name)?.claudeSessionIssue?.();
       // M-4293: Claude's own record that this CLI's sign-in ended. A pause for it lists its own item (auth_paused).
-      const signInLost = pauseReason === "auth" ? null : this.daemons.get(name)?.claudeSignInLostIssue?.() ?? null;
+      // M-4314: any paused agent's CLI has quit, so the record is that gone CLI's, on the login it had then (a sign-in
+      // pause lifted by a login change leaves it behind); the next wake starts a new CLI that reads the current login.
+      const signInLost = pauseReason ? null : this.daemons.get(name)?.claudeSignInLostIssue?.() ?? null;
       const signInLostItem = signInLost && !this.keepAliveAsksSignIn(name) ? signInLost : null;
       const signInTarget = pauseReason === "auth" || signInLost ? this.signInFor(name) : null;
       out.push({

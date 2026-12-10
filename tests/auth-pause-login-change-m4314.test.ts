@@ -120,6 +120,9 @@ describe("the Needs you list and the waker check a sign-in pause against the age
     expect(source).toMatch(/this\.liftSignInPauseAfterLoginChange\(name\);\n\s*cached = \{ reason: readPauseReason\(dir\)/);
     expect(source).toMatch(/pauseReason: target => \{ this\.liftSignInPauseAfterLoginChange\(target\); return readPauseReason\(/);
   });
+  it("a paused agent lists no 'sign-in lost' item: that record is its quit CLI's, on the login it had (container acceptance: it showed after the lift)", () => {
+    expect(source).toMatch(/const signInLost = pauseReason \? null : this\.daemons\.get\(name\)\?\.claudeSignInLostIssue\?\.\(\) \?\? null;/);
+  });
   it("the lifecycle records the launch login on a sign-in pause, and every clear-and-restore keeps it", () => {
     const lifecycle = readFileSync(join(process.cwd(), "src/instance-lifecycle.ts"), "utf8");
     expect(lifecycle).toMatch(/daemon\.on\("auto_paused"[\s\S]{0,400}isSignInPause\(data\.reason\)[\s\S]{0,120}writePausedLogin\(this\.ctx\.getInstanceDir\(name\), launchBinding\)/);
@@ -228,8 +231,10 @@ describe("the Connect dialog names its account and says when it is already conne
   });
   it("connectedAccount reads only a usable host row", () => {
     expect(C.connectedAccount(null)).toBeNull();
-    expect(C.connectedAccount({ state: "usable" })).toEqual({ email: null });
-    expect(C.connectedAccount({ state: "usable", identity: { maskedEmail: "" } })).toEqual({ email: null });
+    expect(C.connectedAccount({ state: "usable" })).toEqual({ identity: null });
+    // Through the shared identity reader: an address that does not fit the contract is not shown; a plan is.
+    expect(C.connectedAccount({ state: "usable", identity: { maskedEmail: "not an address" } })).toEqual({ identity: null });
+    expect(C.connectedAccount({ state: "usable", identity: { maskedEmail: "t***@example.com", plan: "team" } })).toEqual({ identity: "t***@example.com · Team" });
     expect(C.connectedAccount({ state: "unknown" })).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
 import { ClaudeTokenFetch } from "./claude-setup-token.js";
+import { identityText } from "./account-identity.js";
 // Local verified credential management; no credential is read back or persisted by this page.
 import { html, useEffect, useRef, useState } from "/assets/app-html.js";
 import { register, t, lang } from "/assets/app-i18n.js";
@@ -81,8 +82,8 @@ async function accountRow(profile){
 /** M-4314: an account that is already connected, said before any way to connect it again is offered. */
 export function connectedAccount(row){
  if(!row||row.state!=="usable"||row.reconnect)return null;
- const email=typeof row.identity?.maskedEmail==="string"&&row.identity.maskedEmail?row.identity.maskedEmail:null;
- return {email};
+ // Which account, through the one UI reader of an identity (it validates the address; nothing unusable is shown).
+ return {identity:identityText(row.identity)||null};
 }
 async function loadConnection(profile){
  const [result,row]=await Promise.all([api(profile),accountRow(profile)]);const connected=connectedAccount(row);
@@ -145,7 +146,7 @@ function ClaudeCredentialForm({profile,initial="subscription",continueSubscripti
  }
  return html`<${Dialog} title=${d(initial==="subscription"?"title":"replace")} cls="credential-dialog" busy=${busy} onClose=${close} actions=${html`<button type="button" class="btn" disabled=${busy} onClick=${close}>${d("cancel")}</button><button type="button" class="btn btn-primary" disabled=${busy||!read?.ok||(method!=="subscription"&&(!hasInput||!read.local))} onClick=${save}>${d(method==="subscription"?"continue":"save")}</button>`}>
  <p><strong>${d("profile")}: ${credentialAccountLabel(profile)}</strong></p>
- ${read?.ok&&read.connected?html`<p role="status" class="note credential-connected">${read.connected.email?d("signedInAs",read.connected.email):d("signedIn")}</p>`:null}
+ ${read?.ok&&read.connected?html`<p role="status" class="note credential-connected">${read.connected.identity?d("signedInAs",read.connected.identity):d("signedIn")}</p>`:null}
  <fieldset class="field" disabled=${busy}><legend>${d("method")}</legend><div class="checks">${["subscription","oauth","api"].map(kind=>html`<div class="credential-method-row"><label class="check"><input type="radio" name="claude-credential-method" value=${kind} checked=${method===kind} onChange=${()=>{if(input.current)input.current.value="";setMethod(kind);setHasInput(false);setError("");}} /><span>${d(kind)}</span></label><a class="btn btn-ghost credential-help" data-trust="navigation" href=${credentialHelpUrl(kind)} target="_blank" rel="noopener noreferrer">${d("help")}<${Icon} name="external" size=${14} /></a></div>`)}</div></fieldset>
  <p>${d(method+"Hint")}</p>
  ${!read?html`<${Skeleton} variant="rows" lines=${2} />`:!read.ok?html`<${ErrorState} title=${e("read")} message=${["credential_unavailable"].includes(read.error)?e("read"):credentialError(read.error)} onRetry=${load} />`:null}
