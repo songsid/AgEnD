@@ -415,8 +415,13 @@ export class NativePaneManager {
    // Only a launch this fleet still binds but can no longer see (its relay lapsed or died): never one it still drives,
    // and never another coordinator's.
    const live=(pane.state==="running"||pane.state==="starting")&&this.closesLaunch(id,launchId);
+   // Each consent does only its own thing (#5066 review). An attestation for a pane AgEnD could close itself came from a
+   // page or dialog older than that (closes:true): refused, never turned into a kill. Leave to close is never an
+   // attestation: a live pane is closed by the host, one the host already lists exited is taken as listed, and nothing
+   // else is allowed.
+   if(consent==="stopped"&&live)throw Error(t("native_pane.changed"));
    if(consent==="close"&&!live&&pane.state!=="exited")throw new NativePaneRecoveryError({kind:"exit-unconfirmed",launchId,hostBootId:pane.hostBootId});
-   const ended=validateRuntimePaneSnapshot(await endpoint.call(live
+   const ended=consent==="close"&&!live?pane:validateRuntimePaneSnapshot(await endpoint.call(live
     ?{action:"close",paneId:pane.paneId,launchId,operationId:randomUUID(),sequence:pane.commandSequence+1}
     :{action:"recover",paneId:pane.paneId,launchId,hostBootId:pane.hostBootId,confirmedStopped:true}));
    assertCurrent();this.options.admit(name,config);

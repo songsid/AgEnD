@@ -135,7 +135,30 @@ it("a proven Windows reboot automatically releases the old reservation and resum
  rebootHost(f,"b".repeat(64));const manager=new NativePaneManager(f.options),next=await manager.prepare("native",f.config,()=>{});await next.acquire(()=>{});
  expect(next.port.ownedSnapshot()).toMatchObject({sessionId:old.sessionId,state:"running"});expect(next.port.ownedSnapshot()?.launchId).not.toBe(old.launchId);expect(f.store.get(f.agent.id).paneRecovery).toBeUndefined();expect(f.process.write).not.toHaveBeenCalled();await next.release("close");
 });
-it.each(["close","stopped"] as const)("M-4344: a live pane this fleet binds but can no longer see (its relay lapsed or died) is closed by AgEnD on recovery: no manual Windows stop (consent %s)",async consent=>{
+it("#5066 review: an attestation for a live pane AgEnD could close (a page older than closes:true) is refused: no kill, no close, nothing released",async()=>{
+ const f=await fixture(),native=await f.manager.prepare("native",f.config,()=>{});native.bindDaemon({paneToolResponseWritten:vi.fn()} as never);await native.acquire(()=>{});const old=native.port.ownedSnapshot()!;
+ vi.spyOn(native,"current").mockReturnValue(false);
+ const before=f.endpoint.call.mock.calls.length;
+ await expect(f.manager.recover("native",f.config,old.launchId,"stopped",()=>{})).rejects.toThrow("refresh before recovery");
+ const actions=f.endpoint.call.mock.calls.slice(before).map(([request])=>request.action);expect(actions).toEqual(["list"]);
+ expect(f.process.kill).not.toHaveBeenCalled();expect(f.store.get(f.agent.id).activeId).toBe(old.launchId);
+ await native.release("close");
+});
+it("#5066 review: leave to close on a pane the host already lists exited takes that exit as listed: no close, no attested recover",async()=>{
+ const f=await fixture(),native=await f.manager.prepare("native",f.config,()=>{});native.bindDaemon({paneToolResponseWritten:vi.fn()} as never);await native.acquire(()=>{});const old=native.port.ownedSnapshot()!;
+ vi.spyOn(native,"current").mockReturnValue(false);
+ const call=f.endpoint.call.getMockImplementation()!;
+ f.endpoint.call.mockImplementation(async(request:any)=>{const result:any=await call(request);
+  if(request.action==="list")return {...result,panes:result.panes.map((row:any)=>row.launchId===old.launchId?{...row,state:"exited",exitCode:0}:row)};return result;});
+ const before=f.endpoint.call.mock.calls.length;
+ await f.manager.recover("native",f.config,old.launchId,"close",()=>{});
+ const actions=f.endpoint.call.mock.calls.slice(before).map(([request])=>request.action);
+ expect(actions).toEqual(["list"]);expect(f.process.kill).not.toHaveBeenCalled();
+ expect(native.port.ownedSnapshot()?.state).toBe("exited");
+ f.endpoint.call.mockImplementation(call);await native.release("close");
+});
+it("M-4344: a live pane this fleet binds but can no longer see (its relay lapsed or died) is closed by AgEnD on recovery: no manual Windows stop",async()=>{
+ const consent="close" as const;
  const f=await fixture(),native=await f.manager.prepare("native",f.config,()=>{});native.bindDaemon({paneToolResponseWritten:vi.fn()} as never);await native.acquire(()=>{});const old=native.port.ownedSnapshot()!;
  expect(f.manager.closesLaunch(f.agent.id,old.launchId)).toBe(false);  // still current: never closable
  vi.spyOn(native,"current").mockReturnValue(false);                   // what the fleet sees after the relay was lost
