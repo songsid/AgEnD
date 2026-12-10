@@ -111,8 +111,10 @@ describe("FleetManager: the Accounts row's window and Needs you's line", () => {
     const lines = fm.loginEndsAttention([]);
     expect(lines.map((l: any) => [l.profile, l.kind, l.since])).toEqual([[null, "ends_soon", T + DAY - 3 * DAY], ["team2", "ends_soon", T + 2 * DAY - 3 * DAY]]);
     const d = new Date(T + 2 * DAY), p2 = (n: number) => String(n).padStart(2, "0");
-    const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+    const off = -d.getTimezoneOffset(), zone = `UTC${off < 0 ? "-" : "+"}${Math.floor(Math.abs(off) / 60)}${Math.abs(off) % 60 ? `:${p2(Math.abs(off) % 60)}` : ""}`;
+    const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())} (${zone})`;   // S-373: with this computer's zone
     expect(lines[1].detail).toBe(`Claude Code · team2: this sign-in can end at any time until ${stamp}. Renewing it does not move that date. Connect the account again before then.`);
+    expect(lines[1].detail).toMatch(/:\d{2} \(UTC[+-]\d{1,2}(:\d{2})?\)\. /);
     for (const l of lines) expect(l.detail).not.toMatch(/ended/);
     const items = deriveNeedsYou({ prompts: [], instances: [], deliveries: [], tasks: [], signInKeepAlive: lines, ownerOf: () => undefined } as never);
     expect(items.map((i: any) => [i.id, i.reason, i.keepAlive])).toEqual([
@@ -129,5 +131,14 @@ describe("FleetManager: the Accounts row's window and Needs you's line", () => {
     fm.startNeedsYou?.();
     const ctx = fm.needsYou?.ctx;
     expect(ctx?.signInKeepAlive?.().map((l: any) => l.profile)).toEqual([null, "team2"]);
+  });
+  it("a managed selection (a setup token) has no such date: an in-window Team file under it gets no row window and no line (Fable #5041)", async () => {
+    const { ClaudeCredentialVault } = await import("../src/claude-credential-vault.js");
+    const v = new ClaudeCredentialVault(dir);
+    try { v.write("team2", 0, { kind: "setup-token", value: "sk-ant-oat01-" + "z".repeat(40) }, { adapterId: "web", userId: "u" }); } finally { v.close(); }
+    expect(fm.claudeLoginEndsOf("team2")).toBeNull();
+    expect(fm.claudeLoginEndsOf(null), "the default login is still read").not.toBeNull();
+    fm.loginEndsCache = null;
+    expect(fm.loginEndsAttention([]).map((l: any) => l.profile)).toEqual([null]);
   });
 });

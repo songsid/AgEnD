@@ -29320,7 +29320,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     const owner = this.worlds.keys().next().value;
     const p2 = (n: number) => String(n).padStart(2, "0");
-    const when = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+    // S-373: this computer's time, with its zone (the line is read in Discord or Telegram too, often in another zone).
+    const zone = (d: Date) => { const off = -d.getTimezoneOffset(), a = Math.abs(off); return `UTC${off < 0 ? "-" : "+"}${Math.floor(a / 60)}${a % 60 ? `:${p2(a % 60)}` : ""}`; };
+    const when = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())} (${zone(d)})`; };
     const now = Date.now();
     return this.loginEndsCache.list
       .filter(({ profile, ends }) => ends.to - now <= LOGIN_ENDS_ASK_MS && ends.to > now
