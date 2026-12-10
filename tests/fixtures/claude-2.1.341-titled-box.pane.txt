@@ -1,0 +1,36 @@
+ ▐▛███▛█   Claude Code v2.1.341
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/w/lead
+
+
+❯ /rename my-title                                                                                                      
+  ⎿  Session renamed to: my-title
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────── my-title ─
+❯                                                                                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ok                                                                          ✘ Auto-update failed · Run claude doctor  
+  ⏵⏵ bypass permissions on (shift+tab to cycle)                                                                       
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

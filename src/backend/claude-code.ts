@@ -524,6 +524,15 @@ function claudeRows(pane: string): string[] {
 /** A rule of Claude's input-box frame: a row of nothing but `─`. */
 const CLAUDE_BOX_RULE = /^─{10,}$/;
 /**
+ * M-4346: the frame's upper rule, which carries the session's title once it has one (`/rename`, kept across a restart),
+ * right-aligned: `────…──── my-title ─` (2.1.341, tests/fixtures/claude-2.1.341-titled-box.pane.txt). The lower rule stays
+ * bare (CLAUDE_BOX_RULE): the box is still found from the bottom up, so a quoted or dialog rule with words in it never
+ * starts one.
+ */
+const CLAUDE_BOX_TOP_RULE = /^─{10,}(?: \S(?:.*\S)? ─+)?$/;
+/** CLAUDE_BOX_TOP_RULE as pattern source, for CLAUDE_LIVE_TAIL (a live retry row above a titled box). */
+const CLAUDE_BOX_TOP_RULE_SRC = "─{10,}(?: \\S(?:[^\\n]*\\S)? ─+)?";
+/**
  * Rows Claude paints under the box: the statusLine, the permission-mode line, a hint ("paste again to expand"). More
  * than this many non-blank rows below the lower rule and that rule is not the live box's (a quoted capture, a dialog).
  */
@@ -649,7 +658,7 @@ export function readClaudeInputBox(pane: string): InputBox | null {
   if (bottom < 1) return null;
   let top = -1;
   for (let i = bottom - 1; i >= 0 && bottom - i <= CLAUDE_BOX_MAX_ROWS + 1; i--) {
-    if (CLAUDE_BOX_RULE.test(rows[i]!)) { top = i; break; }
+    if (CLAUDE_BOX_TOP_RULE.test(rows[i]!)) { top = i; break; }
   }
   if (top < 0 || bottom - top < 2) return null;
   const inner = rows.slice(top + 1, bottom);
@@ -1229,7 +1238,7 @@ const CLAUDE_SPINNER_GLYPH = "[✻✽✢·✶*]";
  * which the footer cannot contain. Either way the lookahead fails.
  */
 const CLAUDE_LIVE_TAIL = "\\n(?:[ \\t]*\\n|[ \\t]*⎿(?![ \\t\\u00a0]*Interrupted\\b)[^\\n]*\\n|[ \\t]{10,}(?:tmux (?:detected|focus-events)[^\\n]*|\\S \\w+ · /effort)[ \\t]*\\n)*"
-  + "─{10,}[ \\t]*\\n[ \\t]*❯[^\\n]*\\n(?:(?!─{10,})[^\\n]*\\n)*─{10,}[ \\t]*\\n"
+  + CLAUDE_BOX_TOP_RULE_SRC + "[ \\t]*\\n[ \\t]*❯[^\\n]*\\n(?:(?!─{10,})[^\\n]*\\n)*─{10,}[ \\t]*\\n"
   + "(?:(?!─{10,})[^\\n]*\\n)*(?!─{10,})[^\\n]*(?![\\s\\S])";
 /** A LIVE retry row whose message starts with one of these HTTP statuses. */
 const claudeRetryRow = (statuses: string): RegExp =>
