@@ -338,7 +338,12 @@ const TOKEN = "u".repeat(48);
 const ROUTE_PROMPT = { kind: "answer", instance: "w", nonce: "a".repeat(32), text: "t", actions: [], expiresAt: 1, since: 0 };
 function routeHeaders(c: WebApiContext) {
   const session = c.webSessions!.create({ tier: "admin", surface: "local", label: "tester", tokenEpoch: tokenEpoch(TOKEN) });
-  return { cookie: `agend_session=${session.sessionId}` };
+  return {
+    cookie: `agend_session=${session.sessionId}`,
+    host: "localhost",
+    origin: "http://localhost",
+    "x-agend-csrf": csrfTokenFor(session.sessionId),
+  };
 }
 function call(method: string, url: string, c: WebApiContext, body?: string) {
   const req = Object.assign(new EventEmitter(), { method, url, headers: routeHeaders(c), destroy() {}, resume() {} });
