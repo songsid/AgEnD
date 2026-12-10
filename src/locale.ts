@@ -406,7 +406,7 @@ const enMessages = {
     "update.available": "🆕 AgEnD {0} available! Run: /update",
     "update.available_current": "🆕 AgEnD {0} available (current: {1})! Run: /update",
     // M-3140: the web Update exists (M-2738) — the notice says where it is, no longer that it is missing.
-    "update.available_web_only": "AgEnD {0} is available (current: {1}). Update it from the web: Update now on the banner, or Settings › Advanced › Version and update.",
+    "update.available_web_only": "AgEnD {0} is available (current: {1}). Update it from the web: Update now on the banner, or Settings → Advanced → Version and update.",
     // M-3140 (hub-fleet-versions.md §3.3): a Hub's recommended version in General, with Update now pinned to it.
     "hub_sharing.reason.not-owner": "The connected owner changed.",
     "hub_sharing.reason.switched-off": "Sharing from the Hub page is turned off in this Fleet's Settings → Hub.",
@@ -2631,7 +2631,7 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
     "web.resend_local": "本機網路",
     "update.available": "🆕 AgEnD {0} 可更新！執行：/update",
     "update.available_current": "🆕 AgEnD {0} 可更新（目前：{1}）！執行：/update",
-    "update.available_web_only": "AgEnD {0} 已推出（目前：{1}）。可以從網頁更新：按橫幅上的「立即更新」，或到「設定 › 進階 › 版本與更新」。",
+    "update.available_web_only": "AgEnD {0} 已推出（目前：{1}）。可以從網頁更新：按橫幅上的「立即更新」，或到「設定 → 進階 → 版本與更新」。",
     "hub_sharing.reason.not-owner": "已連接的擁有者已變更。",
     "hub_sharing.reason.switched-off": "這個 Fleet 的「設定 → Hub」關閉了從 Hub 頁面分享。",
     "hub_sharing.reason.stale-list": "顯示名單之後，狀態已變更，請重新整理確認。",

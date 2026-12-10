@@ -299,7 +299,7 @@ describe("a cancel click with no live button entry (stale recovery) must come fr
   });
 });
 
-it("a second fleet admin cannot spend the requester's Resend token button", async () => {
+it("only the requester can spend the Resend token button for their current login", async () => {
   const r = rig();
   vi.spyOn(r.any, "isFleetAdmin").mockReturnValue(true);
   const resendToken = vi.spyOn(r.any.webLogin, "resendToken").mockResolvedValue(t("login.web_token_resent"));
@@ -312,18 +312,31 @@ it("a second fleet admin cannot spend the requester's Resend token button", asyn
       return { chatId: GROUP, threadId: "30", messageId: "resend" };
     },
   });
-  await r.any.webLogin.deps.postButtons({
-    prefix: "login-token:", instanceName: "codex",
-    chat: { adapter: r.a, adapterId: "tg-a", chatId: GROUP, threadId: "30", userId: ADMIN_A },
-    message: "resend", choices: [{ action: "resend", label: "Resend" }], expiredText: t("buttons.stale"),
-  });
+  const post = async () => {
+    const claim = r.any.loginWindow.tryClaim("web", "codex");
+    r.any.webLogin.active = { claim, http: {}, session: { state: "running" } };
+    await r.any.webLogin.deps.postButtons({
+      prefix: "login-token:", instanceName: "codex",
+      chat: { adapter: r.a, adapterId: "tg-a", chatId: GROUP, threadId: "30", userId: ADMIN_A },
+      message: "resend", choices: [{ action: "resend", label: "Resend" }], expiredText: t("buttons.stale"), resendClaim: claim,
+    });
+    return { claim, callbackData };
+  };
+  const first = await post();
   const data = { callbackData, chatId: GROUP, threadId: "30", messageId: "resend" };
   const denied = vi.fn();
   await r.any.handleLoginTokenResend({ ...data, userId: ADMIN_B, ack: denied }, "tg-a", r.a);
   expect(denied).toHaveBeenCalledWith(t("buttons.not_allowed"));
   expect(resendToken).not.toHaveBeenCalled();
-  await r.any.handleLoginTokenResend({ ...data, userId: ADMIN_A }, "tg-a", r.a);
-  expect(resendToken).toHaveBeenCalledExactlyOnceWith(ADMIN_A);
+  r.any.loginWindow.release(first.claim);
+  const second = await post();
+  const stale = vi.fn();
+  await r.any.handleLoginTokenResend({ ...data, userId: ADMIN_A, ack: stale }, "tg-a", r.a);
+  expect(stale).toHaveBeenCalledWith(t("buttons.stale_notice"));
+  expect(resendToken).not.toHaveBeenCalled();
+  expect(editMessageRemoveButtons).not.toHaveBeenCalled();
+  await r.any.handleLoginTokenResend({ ...data, callbackData: second.callbackData, userId: ADMIN_A }, "tg-a", r.a);
+  expect(resendToken).toHaveBeenCalledExactlyOnceWith(ADMIN_A, second.claim);
   expect(editMessageRemoveButtons).toHaveBeenCalledExactlyOnceWith(GROUP, "resend", t("login.web_token_resent"), "30");
 });
 

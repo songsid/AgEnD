@@ -197,19 +197,46 @@ describe("#1610: closing the public link takes two steps", () => {
 
   it("if the buttons cannot be swapped, nothing closes and no confirm step is left armed", async () => {
     const h = rig(); const close = await openLink(h);
+    const signInBody = h.adapter.sendDirect.mock.calls[0]![1];
+    expect(signInBody).toContain("https://sample.trycloudflare.com/signin");
+    h.adapter.editMessageRemoveButtons.mockClear(); h.adapter.sendText.mockClear();
+    const removeMessageButtons = vi.fn(async () => {});
+    Object.assign(h.adapter, { removeMessageButtons });
     h.adapter.replaceMessageButtons.mockRejectedValueOnce(new Error("message too old"));
     await dmClick(h, close.nonce, "close");
     expect(h.s.publicWebLink.status().state).toBe("open");
     expect(pending(h, true)).toBeUndefined();
-    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", t("dashboard.public_controls_failed"), undefined);
+    expect(removeMessageButtons).toHaveBeenCalledExactlyOnceWith("admin", "dm", undefined);
+    expect(h.adapter.editMessageRemoveButtons).not.toHaveBeenCalled();
+    expect(h.adapter.sendText).toHaveBeenCalledExactlyOnceWith("admin", t("dashboard.public_controls_failed"), { threadId: undefined });
+    expect(h.adapter.sendText.mock.calls[0]![1]).not.toContain(signInBody);
+    const ack = vi.fn();
+    await dmClick(h, close.nonce, "close", { ack });
+    expect(ack).toHaveBeenCalledWith(t("buttons.stale_notice"));
+    expect(h.adapter.editMessageRemoveButtons).not.toHaveBeenCalled();
   });
 
-  it("retires a close prompt with no exposure to close", async () => {
+  it("keeps a private interaction's original message and sends only the swap problem as a private follow-up", async () => {
     const h = rig(); const close = await openLink(h);
+    const replaceClickedButtons = vi.fn(async () => {}).mockRejectedValueOnce(new Error("swap failed"));
+    const editClicked = vi.fn(async () => {});
+    const respondPrivate = vi.fn(async () => ({ chatId: "admin", messageId: "notice" }));
+    h.adapter.sendText.mockClear();
+    await dmClick(h, close.nonce, "close", { replaceClickedButtons, editClicked, respondPrivate });
+    expect(replaceClickedButtons).toHaveBeenLastCalledWith([]);
+    expect(editClicked).not.toHaveBeenCalled();
+    expect(respondPrivate).toHaveBeenCalledExactlyOnceWith(t("dashboard.public_controls_failed"));
+    expect(h.adapter.sendText).not.toHaveBeenCalled();
+  });
+
+  it("reports a missing exposure without editing the sign-in message", async () => {
+    const h = rig(); const close = await openLink(h);
+    h.adapter.editMessageRemoveButtons.mockClear(); h.adapter.sendText.mockClear();
     delete close.publicExposureId;
     await dmClick(h, close.nonce, "close");
     expect(h.manager.stop).not.toHaveBeenCalled();
-    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", t("buttons.stale_notice"), undefined);
+    expect(h.adapter.editMessageRemoveButtons).not.toHaveBeenCalled();
+    expect(h.adapter.sendText).toHaveBeenCalledExactlyOnceWith("admin", t("buttons.stale_notice"), { threadId: undefined });
   });
 
   it("shows unconfirmed cleanup on the message even after the click was acknowledged", async () => {

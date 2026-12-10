@@ -1034,6 +1034,7 @@ interface NonceButtonEntry {
   prefix: string;
   /** #1699 part 2: a login button's credential profile — its click signs that profile in, never the default login. */
   loginProfile?: string;
+  loginResendClaim?: import("./login-window-lock.js").LoginWindowClaim;
   instanceName: string;
   adapterId: string;
   adapter: ChannelAdapter;
@@ -15840,8 +15841,24 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (this.pendingNonceButtons.get(nonce) === entry) this.pendingNonceButtons.delete(nonce);
       clearTimeout(entry.timer);
       this.logger.warn({ err: (err as Error)?.message }, "Could not swap the public link's close buttons; the link stays open");
-      await this.retireNonceButtons(prev, prev.messageId ?? data.messageId, t("dashboard.public_controls_failed"), data.editClicked);
+      await this.reportDashboardCloseProblem(prev, data, t("dashboard.public_controls_failed"));
     }
+  }
+
+  private async reportDashboardCloseProblem(entry: NonceButtonEntry, data: AdapterCallbackData, outcome: string): Promise<void> {
+    // The sign-in message may still hold a usable link and code. Remove only its buttons.
+    try {
+      if (data.replaceClickedButtons) await data.replaceClickedButtons([]);
+      else await entry.adapter.removeMessageButtons?.(entry.chatId, entry.messageId ?? data.messageId, entry.threadId);
+    } catch (err) {
+      this.logger.debug({ err }, "Could not remove the public link's spent buttons");
+    }
+    if (data.respondPrivate) {
+      try { await data.respondPrivate(outcome); return; }
+      catch (err) { this.logger.debug({ err }, "Could not send the private public-link outcome"); }
+    }
+    await entry.adapter.sendText(entry.chatId, outcome, { threadId: entry.threadId })
+      .catch(err => this.logger.warn({ err }, "Could not post the public-link outcome"));
   }
 
   /** Why the DM did not go, for the log only (Discord 50007 = the user does not accept DMs from this server's members). */
@@ -15891,7 +15908,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const kind = /:([a-z]+)$/.exec(data.callbackData)?.[1];
     const stepAction = kind === "confirm" || kind === "keep";
     const claimed = this.consumeNonceCallback("dashboard:", /^dashboard:([0-9a-f]{32}):(local|public|close|confirm|keep)$/, data, adapterId, adapter,
-      undefined, (userId, e) => this.isFleetAdmin(userId, adapterId) && stepAction === (e.closeStep === true));
+      { keepText: stepAction || kind === "close" ? "required" : false }, (userId, e) => this.isFleetAdmin(userId, adapterId) && stepAction === (e.closeStep === true));
     if (claimed === null) return false;
     if (claimed === "consumed") return true;
     const { entry, action } = claimed;
@@ -15904,7 +15921,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (action === "close" || action === "keep" || action === "confirm") {
       const link = this.publicWebLink;
       if (!entry.publicExposureId || link?.exposureId !== entry.publicExposureId) {
-        await this.retireNonceButtons(entry, messageId, t("buttons.stale_notice"), data.editClicked);
+        await this.reportDashboardCloseProblem(entry, data, t("buttons.stale_notice"));
         return true;
       }
       // A tap on 關閉公開連結 closes nothing: it offers 確定關閉 / 取消 on the same message (the button sits right above
@@ -24330,7 +24347,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     view?: import("./backend/types.js").RemoteCardView;
     expiredText: string;
     deliver?: (choices: Choice[]) => Promise<PrivateSentMessage>;
-    extra?: Pick<NonceButtonEntry, "contactChange" | "policyOffer" | "policySave" | "contactTicketId" | "contactSnapshot" | "contactProposalCurrent" | "contactActions" | "sessionOomRetry" | "loginProfile" | "pendingChangeId" | "hubFleetUpdate" | "confirmationCurrent" | "confirmationAdmin" | "confirmationStop" | "requesterUserId" | "publicExposureId" | "dashboardOwner" | "generalName" | "promptKind" | "authChannelId" | "allowAnyUser" | "tipId" | "classicGroupId" | "classicUserId" | "classicScope" | "classicReplyTo" | "assistFor" | "remoteCard">;
+    extra?: Pick<NonceButtonEntry, "contactChange" | "policyOffer" | "policySave" | "contactTicketId" | "contactSnapshot" | "contactProposalCurrent" | "contactActions" | "sessionOomRetry" | "loginProfile" | "loginResendClaim" | "pendingChangeId" | "hubFleetUpdate" | "confirmationCurrent" | "confirmationAdmin" | "confirmationStop" | "requesterUserId" | "publicExposureId" | "dashboardOwner" | "generalName" | "promptKind" | "authChannelId" | "allowAnyUser" | "tipId" | "classicGroupId" | "classicUserId" | "classicScope" | "classicReplyTo" | "assistFor" | "remoteCard">;
     timeoutMs?: number;
     /** #2675: an action the dashboard offers beyond the platform's buttons (a typed answer, which the platform takes as a reply). */
     webInput?: { action: string; label: string } | null;
@@ -24438,8 +24455,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     callbackAdapterId: string,
     receivingAdapter?: ChannelAdapter,
     staleHandling?: {
-      /** Strip only the keyboard, preserving the message text (tips stay readable). */
-      keepText?: boolean;
+      /** Prefer keyboard-only removal. "required" forbids replacing a private sign-in body. */
+      keepText?: boolean | "required";
       /** Always-delivered follow-up. Edits can fail silently — Telegram refuses
        * ANY edit on messages older than 48h, exactly the age of a restart-orphaned
        * button — so a fresh message is the only guaranteed feedback. */
@@ -24478,17 +24495,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       data.ack?.(t("buttons.stale_notice"));
       const collapseFailed = (err: unknown) => this.logger.info({ err: (err as Error)?.message, prefix },
         "Could not collapse an expired prompt's buttons");
-      if (staleHandling?.keepText && adapter?.removeMessageButtons) {
+      if (staleHandling?.keepText && data.replaceClickedButtons) {
+        data.replaceClickedButtons([]).catch(collapseFailed);
+      } else if (staleHandling?.keepText && adapter?.removeMessageButtons) {
         adapter.removeMessageButtons(data.chatId, data.messageId, data.threadId).catch(collapseFailed);
-      } else if (data.editClicked) {
-        data.editClicked(t("buttons.stale")).catch(collapseFailed);
-      } else {
-        adapter?.editMessageRemoveButtons?.(
-          data.chatId,
-          data.messageId,
-          t("buttons.stale"),
-          data.threadId,
-        ).catch(collapseFailed);
+      } else if (staleHandling?.keepText !== "required") {
+        if (data.editClicked) data.editClicked(t("buttons.stale")).catch(collapseFailed);
+        else adapter?.editMessageRemoveButtons?.(data.chatId, data.messageId, t("buttons.stale"), data.threadId).catch(collapseFailed);
       }
       if (staleHandling?.notice) {
         adapter?.sendText(data.chatId, staleHandling.notice, { threadId: data.threadId })
@@ -28320,12 +28333,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         reserveTunnel: owner => this.getTunnelLane().reserve("login", owner),
         // Throws when the prompt cannot be posted: the controller tells the
         // user so instead of leaving "Starting…" as the last word (#1133).
-        postButtons: async ({ prefix, instanceName, chat, message, choices, expiredText, profile }) => {
+        postButtons: async ({ prefix, instanceName, chat, message, choices, expiredText, profile, resendClaim }) => {
           await this.postNonceButtonPromptOrThrow({
             prefix, alertType: "login", instanceName,
             adapter: chat.adapter, adapterId: chat.adapterId, chatId: chat.chatId, threadId: chat.threadId,
             message, choices, expiredText,
-            extra: { ...(profile ? { loginProfile: profile } : {}), ...(prefix === LOGIN_TOKEN_RESEND_PREFIX ? { requesterUserId: chat.userId } : {}) },
+            ...(profile || resendClaim ? { extra: {
+              ...(profile ? { loginProfile: profile } : {}),
+              ...(resendClaim ? { requesterUserId: chat.userId, loginResendClaim: resendClaim } : {}),
+            } } : {}),
           });
         },
       });
@@ -30079,12 +30095,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       callbackAdapterId,
       receivingAdapter,
       undefined,
-      (userId, entry) => entry.requesterUserId === userId ? this.isFleetAdmin(userId, callbackAdapterId) : t("buttons.not_allowed"),
+      (userId, entry) => {
+        if (entry.requesterUserId !== userId) return t("buttons.not_allowed");
+        if (!this.isFleetAdmin(userId, callbackAdapterId)) return false;
+        return this.webLogin.resendTokenCurrent(entry.loginResendClaim) || t("buttons.stale_notice");
+      },
     );
     if (claimed === null) return false;
     if (claimed === "consumed") return true;
     const { entry } = claimed;
-    const text = await this.webLogin.resendToken(data.userId);
+    const text = await this.webLogin.resendToken(data.userId, entry.loginResendClaim);
     await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text, data.editClicked);
     return true;
   }

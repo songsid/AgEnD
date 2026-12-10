@@ -254,6 +254,8 @@ export interface LoginControllerDeps {
     choices: Array<{ action: string; label: string }>; expiredText: string;
     /** The credential profile the buttons sign in (#1699): a click must never fall back to the default login. */
     profile?: string;
+    /** The exact sign-in that offered Resend token. Never inferred from the current requester. */
+    resendClaim?: LoginWindowClaim;
   }): Promise<void>;
   /** The backend's window reservation (one per backend, shared with install and the other credential writers; see login-window-lock.ts). */
   claimWindow(backend: string): LoginWindowClaim | null;
@@ -805,10 +807,16 @@ export class LoginController {
   /** In-process restart after shutdown(): accept work again. */
   reopen(): void { this.stopping = false; }
 
-  /** The "resend token" button: only the requester, only while the token is unredeemed. */
-  async resendToken(requesterUserId: string | undefined): Promise<string> {
+  resendTokenCurrent(claim: LoginWindowClaim | undefined): boolean {
+    const entry = this.active;
+    return !!claim && entry?.claim === claim && !!entry.http && entry.session.state === "running" && this.deps.isClaimCurrent(claim);
+  }
+
+  /** The "resend token" button belongs to this requester and this sign-in. */
+  async resendToken(requesterUserId: string | undefined, claim: LoginWindowClaim | undefined): Promise<string> {
     const entry = this.active;
     if (!entry || !entry.http) return t("login.no_session");
+    if (!this.resendTokenCurrent(claim)) return t("buttons.stale_notice");
     if (!requesterUserId || requesterUserId !== entry.requesterUserId) {
       this.audit("token_resend_denied", { backend: entry.backend, requester: requesterUserId ?? null });
       return t("permission.denied");
@@ -1164,6 +1172,7 @@ export class LoginController {
     try {
       await this.deps.postButtons({
         prefix: LOGIN_TOKEN_RESEND_PREFIX,
+        resendClaim: entry.claim,
         instanceName: entry.backend,
         chat,
         message: t("login.web_token_dm_failed"),
