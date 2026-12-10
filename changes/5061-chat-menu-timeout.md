@@ -1,4 +1,4 @@
 ---
 section: Fixed
 ---
-- **Chat selection menus now stay open for five minutes (#5061).** The /model, /effort, /backend, and ClassicBot /start menus remove their controls when they expire. If you press an old choice, the bot tells you which menu expired.
+- **Chat menus stay open for five minutes, and an old press gets an answer (#5061).** The /model, /effort, /backend and ClassicBot /start menus now last five minutes instead of 60 seconds. When one expires, its buttons are removed, and pressing an old choice tells you which menu expired.
