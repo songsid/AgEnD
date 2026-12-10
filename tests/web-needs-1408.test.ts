@@ -213,11 +213,13 @@ describe("its writes are a person's", () => {
 
   it("a projected prompt asks for confirmation before Chat has booted", async () => {
     const { confirmStore, answerConfirm } = await import("/assets/ui-confirm.js");
-    const { instance, nonce } = ITEMS[0]!;
+    const instance = ITEMS[0]!.instance;
+    const nonce = "confirm-before-chat";
     const owner = app.appStore.get().chatOwner;
+    vi.stubGlobal("confirm", undefined);
     try {
       app.appStore.set({ chatOwner: null, needs: [{
-        id: "prompt:n1", nonce, type: "prompt", reason: "web_prompt", instance,
+        id: `prompt:${nonce}`, nonce, type: "prompt", reason: "web_prompt", instance,
         prompt: {
           kind: "answer", instance, nonce, text: "Choose an action", expiresAt: Date.now() + 60_000,
           actions: [{ id: "confirm", label: "Apply", confirmation: { title: "Confirm the action" } }],
@@ -225,6 +227,7 @@ describe("its writes are a person's", () => {
       }] });
       answer = () => ({ answered: true });
       await mount(); await settle(4);
+      expect(app.appStore.get().chatOwner).toBeNull();
       btn(p.root.querySelector(".n-item"), "Apply").click(); await settle(4);
       expect(reqs).toEqual([]);
       const confirmation = confirmStore.get().queue[0];
@@ -235,6 +238,7 @@ describe("its writes are a person's", () => {
     } finally {
       for (const pending of confirmStore.get().queue) answerConfirm(pending.id, false);
       app.appStore.set({ chatOwner: owner });
+      vi.unstubAllGlobals();
     }
   });
 
