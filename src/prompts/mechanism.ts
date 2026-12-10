@@ -65,6 +65,7 @@ export function noticePreview(text: string): string {
 /** Shared prompt state and transport mechanics. The Fleet owns the decisions behind each callback. */
 export abstract class PromptMechanism {
   abstract adapter: ChannelAdapter | null;
+  abstract readonly adapters: Map<string, ChannelAdapter>;
   abstract fleetConfig: FleetConfig | null;
   abstract logger: Logger;
   protected abstract needsYou: NeedsYouHub | null;
@@ -523,6 +524,8 @@ export abstract class PromptMechanism {
     const actor = viewer.actor;
     const nonce = entry.nonce;
     if (!kind || !nonce || entry.privateBody || (!ending && this.promptOverdue(entry))) return undefined;
+    // The same adapter ID can be re-used after its account or channel changes.
+    if (entry.adapterId !== "web" && this.adapters.get(entry.adapterId) !== entry.adapter) return undefined;
     if (kind === "settings") {
       const platform = entry.adapter.type;
       if (!entry.messageId || !actor || actor.adapterId !== entry.adapterId || actor.platform !== platform || !entry.confirmationAdmin?.(actor.userId)

@@ -513,6 +513,7 @@ describe("POST /ui/prompt through the real gate", () => {
 it("projects prompt lists, status rows, pushes and presses to the current session", async () => {
   const { fm, any, adapter } = await fleet();
   vi.mocked(fm.emitSseEvent).mockRestore();
+  fm.adapters.set("tg", adapter as never);
   any.initializeWebAuthTokens();
   any.startHealthServer(0);
   const server: Server = any.healthServer;
@@ -597,6 +598,10 @@ it("projects prompt lists, status rows, pushes and presses to the current sessio
     expect(await press(alice, nonce)).toEqual(unknown);
     expect(any.pendingNonceButtons.has(nonce)).toBe(true);
     aliceAllowed = true;
+    fm.adapters.set("tg", { ...adapter } as never); // A replacement can reuse the same ID and platform.
+    expect(JSON.parse((await raw(port, "GET", "/ui/prompts", alice)).body).prompts).toEqual([]);
+    expect(await press(alice, nonce)).toEqual(unknown);
+    fm.adapters.set("tg", adapter as never);
     expect((await press(alice, nonce)).status).toBe(200);
     await vi.waitFor(() => expect(a.data).toContain(`"nonce":"${nonce}","decision":{"actor":"Alice"`));
     expect(b.data).not.toContain(nonce);
