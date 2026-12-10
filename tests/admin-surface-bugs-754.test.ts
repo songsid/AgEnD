@@ -302,22 +302,29 @@ describe("a cancel click with no live button entry (stale recovery) must come fr
 it("a second fleet admin cannot spend the requester's Resend token button", async () => {
   const r = rig();
   vi.spyOn(r.any, "isFleetAdmin").mockReturnValue(true);
-  const resendToken = vi.spyOn(r.fm.webLogin, "resendToken").mockResolvedValue(t("login.web_token_resent"));
-  const retire = vi.fn(async () => {});
-  const nonce = await r.any.postNonceButtonPromptOrThrow({
-    prefix: "login-token:", instanceName: "codex", alertType: "login", adapter: r.a, adapterId: "tg-a",
-    chatId: GROUP, threadId: "30", message: "resend", choices: [{ action: "resend", label: "Resend" }],
-    expiredText: t("buttons.stale"), extra: { requesterUserId: ADMIN_A },
-    deliver: async () => ({ chatId: GROUP, threadId: "30", messageId: "resend", retire }),
+  const resendToken = vi.spyOn(r.any.webLogin, "resendToken").mockResolvedValue(t("login.web_token_resent"));
+  const editMessageRemoveButtons = vi.fn(async () => {});
+  let callbackData = "";
+  Object.assign(r.a, {
+    editMessageRemoveButtons,
+    notifyAlert: async (_chat: string, alert: { choices: Array<{ id: string }> }) => {
+      callbackData = alert.choices[0]!.id;
+      return { chatId: GROUP, threadId: "30", messageId: "resend" };
+    },
   });
-  const data = { callbackData: `login-token:${nonce}:resend`, chatId: GROUP, threadId: "30", messageId: "resend" };
+  await r.any.webLogin.deps.postButtons({
+    prefix: "login-token:", instanceName: "codex",
+    chat: { adapter: r.a, adapterId: "tg-a", chatId: GROUP, threadId: "30", userId: ADMIN_A },
+    message: "resend", choices: [{ action: "resend", label: "Resend" }], expiredText: t("buttons.stale"),
+  });
+  const data = { callbackData, chatId: GROUP, threadId: "30", messageId: "resend" };
   const denied = vi.fn();
   await r.any.handleLoginTokenResend({ ...data, userId: ADMIN_B, ack: denied }, "tg-a", r.a);
   expect(denied).toHaveBeenCalledWith(t("buttons.not_allowed"));
   expect(resendToken).not.toHaveBeenCalled();
   await r.any.handleLoginTokenResend({ ...data, userId: ADMIN_A }, "tg-a", r.a);
   expect(resendToken).toHaveBeenCalledExactlyOnceWith(ADMIN_A);
-  expect(retire).toHaveBeenCalledWith(t("login.web_token_resent"));
+  expect(editMessageRemoveButtons).toHaveBeenCalledExactlyOnceWith(GROUP, "resend", t("login.web_token_resent"), "30");
 });
 
 describe("a ClassicBot instance's cancel button is pressed by whoever its ClassicBot chat lets talk, as typed /cancel there", () => {
