@@ -124,6 +124,23 @@ describe("the chat's Delete dialog and the agent's worktree", () => {
     i18n.setLang("zh-TW");
     expect(wd.inUseText()).toBe("Agent 沒有刪除：有終端機或編輯器開著它的 worktree。關掉後再試一次。");
   });
+  it("#5082 r6: one of its processes still running: the dialog says that (not the raw code), in en and zh-TW", async () => {
+    const s = server([0], 409, { error: "agent_process_running", code: "agent_process_running" }); const d = await dialog();
+    await d.go();
+    expect(d.deleted).not.toHaveBeenCalled();
+    expect(s.asked()).toBe(1);
+    expect(d.toasts().some((x: string) => x.includes("The agent wasn't deleted: one of its processes is still running. Stop it, then try again."))).toBe(true);
+    expect(d.toasts().some((x: string) => x.includes("agent_process_running"))).toBe(false);
+    i18n.setLang("zh-TW");
+    expect(wd.runningText()).toBe("Agent 沒有刪除：它還有一個程序在執行。停止那個程序後再試一次。");
+  });
+  it("#5082 r6: Settings' apply list words the same refusals (en and zh-TW)", async () => {
+    const ps = await import("/ui/js/panel-settings.js");
+    expect(ps.applyErrorText("agent_process_running")).toBe("the agent wasn't deleted: one of its processes is still running. Stop it, then try again");
+    expect(ps.applyErrorText("worktree_in_use")).toBe("the agent wasn't deleted: a shell or editor has its worktree open. Close it, then try again");
+    i18n.setLang("zh-TW");
+    expect(ps.applyErrorText("agent_process_running")).toBe("Agent 沒有刪除：它還有一個程序在執行。停止那個程序後再試一次");
+  });
   it("the words in zh-TW, one change and several", () => {
     i18n.setLang("zh-TW");
     expect(wd.discardWarning({ changes: 1 })).toBe("它的 worktree 有 1 項未提交的變更。刪除這個 Agent 會捨棄這項變更，分支和已提交的內容會保留。");

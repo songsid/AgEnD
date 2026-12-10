@@ -65,7 +65,7 @@ From the 12/9 review, still open after #5014:
      A person's dashboard delete asks first.
    - Commits on the worktree's branch are safe either way: `git worktree remove` keeps the branch.
    - **As built (PR 1, #5082).** Without `discard_changes` nothing is forced:
-     1. the agent's own process group has exited (ended if need be, but only while it is provably the same group; one that won't end refuses);
+     1. the agent's own process group has exited. It is ended if need be, but only while it's provably the same group: its leader has the start time read before the stop, or, with the leader provably gone, every process in the group was already in it then. Otherwise the delete refuses with "one of its processes is still running";
      2. the worktree is checked in place;
      3. a marker naming the agent is written beside it;
      4. git locks it (reason `agend-removing`);
@@ -73,7 +73,7 @@ From the 12/9 review, still open after #5014:
      6. no process may have the copy open (a shell's current folder or an editor's open file; `/proc` on Linux and WSL, `lsof` on macOS), and only then is it checked again, whole. So anything written after that check comes from a process that had the copy open when it was looked for;
      7. only then is it deleted, unlocked and pruned.
 
-     Anything that counts, an open one, or any failure puts it back and refuses. Startup puts back a copy a stop left aside, and never deletes one. AgEnD's own files count as AgEnD's by content only: recomputed from the bundled source, or a sha256 recorded when AgEnD wrote them. An initialized submodule counts, even when clean.
+     Anything that counts, an open one, or any failure puts it back and refuses. Startup puts back a copy a stop left aside, but only when its `.git` pointer matches the marker, and never deletes one. AgEnD's own files count as AgEnD's by content only: recomputed from the bundled source, or a sha256 recorded when AgEnD wrote them. An initialized submodule counts, even when clean.
    - **Stated limits.** Where the host can't be inspected (another OS, or the inspection fails), or for another user's processes, a process already inside the folder could still write into the copy between the last check and the delete. A `SKILL.md`, the manifest or `core-rules.md` written by an older AgEnD counts as the person's (the delete asks) until the next start rewrites it.
 
 Effort (agent wall-clock, one dev agent, including review): about half a day.

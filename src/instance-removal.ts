@@ -45,6 +45,18 @@ export class WorktreeInUseError extends Error {
   }
 }
 
+/**
+ * M-4350 (#5082 review r6): a delete without the person's choice to discard, refused because one of the agent's own
+ * processes is still running after its stop (and couldn't be proven to be the agent's to end). Nothing was deleted.
+ */
+export class AgentProcessRunningError extends Error {
+  readonly code = "agent_process_running";
+  constructor(readonly instance: string) {
+    super(`${instance}: one of its processes is still running, so nothing was deleted`);
+    this.name = "AgentProcessRunningError";
+  }
+}
+
 export function assertExplicitInstanceRemoval(value: unknown): asserts value is ExplicitInstanceRemoval {
   if (!value || typeof value !== "object" || (value as Partial<ExplicitInstanceRemoval>)[explicitRemovalBrand] !== true) {
     throw new Error("Refusing destructive instance removal without explicit authorization");

@@ -22,7 +22,7 @@ import { SettingsHttpConfirmation } from "../src/settings-http-confirmation.js";
 import { SettingsExecution, noteSettingsWrite } from "../src/settings-transaction.js";
 import { prepareSettingsEffect } from "../src/settings-effect.js";
 import { FleetManager } from "../src/fleet-manager.js";
-import { authorizeExplicitInstanceRemoval, UncommittedWorktreeError } from "../src/instance-removal.js";
+import { authorizeExplicitInstanceRemoval, AgentProcessRunningError, UncommittedWorktreeError } from "../src/instance-removal.js";
 
 // What refused it: free text, a display name, an unknown object, a string list.
 const AGENT = { working_directory: "/w/indexer", backend: "claude-code", description: "Indexes the docs nightly", display_name: "Indexer ✨",
@@ -139,6 +139,14 @@ describe("confirmed, Settings' DELETE removes the agent the way delete_instance 
     const held = await h.request("DELETE", "/api/settings/fleet/instances/indexer");
     const outcome = await h.store.decide(held.body.pending_change.id, "confirm", { label: "F", current: () => true });
     expect(JSON.stringify(outcome)).toContain("uncommitted_changes");
+    expect(Object.keys(h.cfg.instances)).toEqual(["keep", "indexer"]);
+  });
+  it("#5082 r6: a removal refused for a process of the agent's still running answers agent_process_running, and the agent stays", async () => {
+    const h = harness();
+    h.remove.mockImplementationOnce(async (name: string) => { throw new AgentProcessRunningError(name); });
+    const held = await h.request("DELETE", "/api/settings/fleet/instances/indexer");
+    const outcome = await h.store.decide(held.body.pending_change.id, "confirm", { label: "F", current: () => true });
+    expect(JSON.stringify(outcome)).toContain("agent_process_running");
     expect(Object.keys(h.cfg.instances)).toEqual(["keep", "indexer"]);
   });
   it("a context without removeInstance (CRUD only) still deletes the entry", async () => {

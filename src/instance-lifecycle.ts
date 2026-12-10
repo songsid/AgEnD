@@ -62,8 +62,8 @@ import type { CapacityNudgePauseGuard } from "./daemon.js";
 import type { SpawnGate } from "./spawn-gate.js";
 import type { StormWindow } from "./storm-window.js";
 import type { BackendOutageTracker } from "./backend-outage.js";
-import { assertExplicitInstanceRemoval, authorizeExplicitInstanceRemoval, UncommittedWorktreeError, WorktreeInUseError, type ExplicitInstanceRemoval } from "./instance-removal.js";
-import { processStart, worktreeInUse } from "./worktree-in-use.js";
+import { AgentProcessRunningError, assertExplicitInstanceRemoval, authorizeExplicitInstanceRemoval, UncommittedWorktreeError, WorktreeInUseError, type ExplicitInstanceRemoval } from "./instance-removal.js";
+import { groupMembers, processStart, worktreeInUse } from "./worktree-in-use.js";
 import { worktreeChanges } from "./worktree-changes.js";
 import type { DeliveryOutbox } from "./delivery-outbox.js";
 import { WINDOWS_CREATE_REFUSED, isNativePaneInstance, isWindowsInstance } from "./native-instance-registry.js";
@@ -81,13 +81,19 @@ import { noPlaceMarkers, placeRef } from "./topic-link.js";
 export const worktreeAside = (path: string): string => `${path}.agend-removing`;
 export const worktreeAsideMarker = (path: string): string => `${path}.agend-removing.json`;
 /** M-4350: the agent's pane process (its process group's leader) and when it started, read before its stop. */
-export interface AgentProcessGroup { pid: number; start: string | null }
+/**
+ * M-4350: the agent's pane process (its process group's leader) as read before its stop: its start time, and every
+ * process then in its group with theirs (null: this host couldn't tell).
+ */
+export interface AgentProcessGroup { pid: number; start: string | null; members: Array<[number, string]> | null }
 /**
  * M-4350: wait for the agent's process group (captured before its stop) to exit, ending it if it doesn't (TERM, then
- * KILL): true once it is gone. #5082 review r5: a signal goes only to the same group — its leader still the process
- * read before the stop (same start time), or gone with members still in its group (a pid isn't handed out again while
- * it names a live group) — and only while `current` says this removal still stands. Anything else is never signalled:
- * a group still there then refuses.
+ * KILL): true once it is gone. #5082 review r5/r6: a signal goes only to a group proven to be the same —
+ *  - its leader still the process read before the stop (the same start time), or
+ *  - its leader provably gone, and every process now in the group one that was in it before the stop (pid and start
+ *    time; a process it forked since makes it unprovable);
+ * and only while `current` says this removal still stands. Anything this host can't tell is never signalled: a group
+ * still there then refuses.
  */
 async function processGroupGone(group: AgentProcessGroup, current: () => void): Promise<boolean> {
   const gone = (): boolean | null => {
@@ -101,14 +107,17 @@ async function processGroupGone(group: AgentProcessGroup, current: () => void): 
     }
   };
   const same = async (): Promise<boolean> => {
-    if (group.start === null) return false;                 // never read (or this host can't tell): not provable
-    const now = await processStart(group.pid);
-    if (now !== null) return now === group.start;           // the leader: the same process only if it started then
-    return gone() === false;                                // the leader has exited: its members still hold the number
+    if (group.start === null) return false;                 // never read: not provable
+    const leader = await processStart(group.pid);
+    if (leader === null) return false;                      // can't tell now: not provable
+    if (leader !== "gone") return leader.start === group.start;
+    const now = await groupMembers(group.pid);              // the leader has exited: who holds its group now?
+    const before = group.members;
+    return !!now && !!before && now.length > 0 && now.every(([pid, start]) => before.some(([p, s]) => p === pid && s === start));
   };
   if (await waitGone(2_000)) return true;
   for (const signal of ["SIGTERM", "SIGKILL"] as const) {
-    if (!(await same())) return false;
+    if (!(await same())) return gone() === true;
     current();
     try { process.kill(-group.pid, signal); } catch { /* gone meanwhile */ }
     if (await waitGone(2_000)) return true;
@@ -2754,7 +2763,9 @@ export class InstanceLifecycle {
   async agentProcessGroup(name: string): Promise<AgentProcessGroup | null> {
     try {
       const pid = await this.daemons.get(name)?.processGroup?.();
-      return pid ? { pid, start: await processStart(pid) } : null;
+      if (!pid) return null;
+      const leader = await processStart(pid);
+      return { pid, start: leader && leader !== "gone" ? leader.start : null, members: await groupMembers(pid) };
     } catch { return null; }
   }
 
@@ -2773,7 +2784,7 @@ export class InstanceLifecycle {
     // The agent's own processes (its pane's process group, captured before the stop) have exited before anything is
     // looked at: whatever they wrote is in the check, and they write nothing after it. Any still there are ended (only
     // while provably the same group); a group that won't end refuses.
-    if (group && !(await processGroupGone(group, check))) { check(); throw refused(null); }
+    if (group && !(await processGroupGone(group, check))) { check(); throw new AgentProcessRunningError(name); }
     check();
     const first = await worktreeChanges(config, instanceDir); check();
     if (!first) return;                                                     // already gone
@@ -2845,8 +2856,9 @@ export class InstanceLifecycle {
         const dotGit = existsSync(join(here, ".git")) ? readFileSync(join(here, ".git"), "utf8") : "";
         const now = dotGit.startsWith("gitdir: ") ? resolve(here, dotGit.slice("gitdir: ".length).trim()) : null;
         const named = typeof (record as { gitdir?: unknown }).gitdir === "string" ? (record as { gitdir: string }).gitdir : now;
-        if (now && named && now !== named) {
-          this.ctx.logger.error({ name, worktree: path, folder: here, marker }, "A worktree set aside for removal points at another git record; left as it is, its lock and marker too");
+        // A copy aside goes back only with a pointer that is there, readable, and the marker's (#5082 review r6).
+        if ((now && named && now !== named) || (here === aside && (!now || !named))) {
+          this.ctx.logger.error({ name, worktree: path, folder: here, marker }, "A worktree set aside for removal doesn't point at the git record its marker names; left as it is, its lock and marker too");
           continue;
         }
         // Stopped before the rename (marked, maybe locked): only AgEnD's own lock goes. Renamed aside: back first.
@@ -3449,6 +3461,11 @@ export class InstanceLifecycle {
       }
       if (err instanceof WorktreeInUseError) {
         respond(null, `delete_instance refused: ${err.message}. Close it, then call again.`);
+        return;
+      }
+      if (err instanceof AgentProcessRunningError) {
+        respond(null, `delete_instance refused: ${err.message}. Stop it and call again, or call again with discard_changes: true `
+          + `(its branch and commits stay).`);
         return;
       }
       throw err;
