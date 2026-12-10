@@ -68,6 +68,11 @@ import { assetUrl } from "/assets/asset-url.js";
 // M-4302 P2 (docs/design/agent-secrets.md §4.2): an agent's ask for a secret, drawn under its reply by chat-thread.js.
 // The person asked answers in a masked field (the server checks it is them); everyone else, and an ask made in Discord,
 // reads who it waits for. The value is read from the field at Save and sent once — never kept or put in a message.
+// M-4312: 📎's menu item that opens the system file picker (beside Send a secret).
+register("composerMenu", {
+  en: { attach: "Attach files" },
+  "zh-TW": { attach: "附加檔案" },
+});
 register("secretAsk", {
   en: {
     group: "Ask for a secret", value: "Secret value for {0}", save: "Save", forWho: "Only {0} can answer.",
@@ -1455,10 +1460,11 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   const app = useStore(appStore);
   const guestAllowed = guest ? (app.instances.find((i) => i.name === name)?.commands ?? []) : null;
   const attachmentsSupported = supportsInstanceFeature(inst,"attachments"), commandsSupported = supportsInstanceFeature(inst,"commands");
-  // M-4302: "Send a secret" — an administrator's, for an agent on this computer (the server decides who is verified).
+  // M-4302: "Send a secret" — a verified administrator's, for an agent on this computer (the server decides; the item is
+  // offered only where it would be taken). M-4312: it is an item in 📎's menu, so phones (M-3115's one row) have it too.
   const [secretOpen, setSecretOpen] = useState(false);
-  // On a phone the row keeps the box its width (M-3115): there, the agent page's Secrets card sends one.
-  const secretsHere = !guest && !narrow && !inst?.machine_id && inst?.runtime !== "windows";
+  const webAuth = useWebAuthorization({ live: true });   // verified from the line under the composer: 📎 offers Send a secret at once
+  const secretsHere = !guest && webAuth.st?.state === "verified" && !inst?.machine_id && inst?.runtime !== "windows";
   const machineUnavailable = !!inst?.machine_id && inst.machine_status !== "online";
   const sendingBlocked = machineUnavailable || inst?.native_blocked || inst?.native_busy || (busy && !supportsInstanceFeature(inst,"send_while_busy"));
   const palette0 = !commandsSupported || files.length || closedFor === value || (guest && !guestAllowed.length) ? null : paletteFor(value, guestAllowed || undefined);
@@ -1696,7 +1702,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
     <${ComposerInput} inputRef=${input} ids=${ids} value=${value} placeholder=${t("chat.composerPlaceholder", label)} onValue=${setValue}
       onKeyDown=${onKeyDown} onPaste=${onPaste} controls=${palette ? paletteId : refOpen ? refListId : menLive ? menListId : undefined} expanded=${!!palette || refOpen || menLive}
       activeDescendant=${pick ? optId(pick) : refOpen ? refOptId(refItems[refPick]) : menLive ? menOptId(menRows[menPick]) : undefined}
-      attach=${attachmentsSupported ? { title: t("chat.attachTitle"), onFiles: (list) => store.addFiles(name, list) } : null}
+      attach=${attachmentsSupported ? { title: t("chat.attachTitle"), menuLabel: t("composerMenu.attach"), onFiles: (list) => store.addFiles(name, list) } : null}
       secret=${secretsHere ? { title: sx("send"), onClick: () => setSecretOpen(true) } : null}
       stop=${HIDDEN_STOP}
       tools=${toolsHere && !narrow && !guestPage() ? html`<${ComposerTools} name=${name} inst=${inst} lease=${lease} short=${true} />` : null}
