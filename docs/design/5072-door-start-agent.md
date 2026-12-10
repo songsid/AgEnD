@@ -85,8 +85,10 @@ second agent or sends a second task. The same `operation_id` with different argu
   ordinary-create keys). A door argument would have let a token choose `full` or `coordinator` without that step. So
   the new agent gets what an ordinary web create gets, `defaults.tool_set`, else `worker`, with one cap (Fable): the
   default is the person's setting and may itself be broad, while the door is a token with no caller profile to cap
-  against. A default of `full`, `coordinator` or `general` becomes `worker` for a door create. The person changes it
-  in Settings. A `tool_set` argument can come later through
+  against. A default of `full`, `coordinator` or `general` becomes `worker` for a door create. The threat this cap
+  names: an App, possibly steered by its own prompt or by content it was given, creating a full-tool agent with no
+  confirmation (leader, 2026-12-10). The person changes the tools in Settings. Exact parity with a web create can come
+  later, through the held-change path. A `tool_set` argument can come later through
   the held-change path, on its own card.
 - **No second General**, and `backend` must be one this Fleet can run.
 - **Limits:** one handoff runs at a time per token. A second, different operation while one is `in_progress` is refused
