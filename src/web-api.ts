@@ -1,3 +1,6 @@
+import { webPromptCompletion, webPromptDelivery, type WebPrompt, type WebPromptCompletion, type WebPromptViewer } from "./prompts/web.js";
+import type { NonceButtonEntry } from "./prompts/spec.js";
+import type { PromptReason } from "./prompts/reasons.js";
 import { mayPress } from "./prompts/audience.js";
 import { SCENE_LIBRARY_WIRE_BYTES, type SceneAssetLibrary, type SceneAssetSuites } from "./web-scene-asset-library.js";
 import type { SceneAssetMember } from "./scene-asset-suite.js";
@@ -319,8 +322,38 @@ const safeInstanceSegment = (name: string): boolean => /^[^\\/\x00]+$/.test(name
 /** #1920 phase 1b: the open streams that are a guest's, and whose — each event is projected for them (guestFrameData). */
 const streamGuests = new WeakMap<ServerResponse, GuestRequest>();
 const streamContactProjection = new WeakMap<ServerResponse, (event: string, data: unknown) => unknown>();
+function webPromptViewer(req: IncomingMessage, url: URL, ctx: WebApiContext): WebPromptViewer | undefined {
+  const auth = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
+  if (auth.kind !== "allow" || auth.via !== "session" || auth.session.tier !== "admin") return undefined;
+  return { actor: ctx.contactActor?.(req, url) ?? null };
+}
+
+function webPromptsFor(req: IncomingMessage, url: URL, ctx: WebApiContext): WebPrompt[] {
+  const viewer = webPromptViewer(req, url, ctx);
+  return viewer ? ctx.projectWebPrompts?.(viewer) ?? [] : [];
+}
+
+function webPromptNeeds(req: IncomingMessage, url: URL, ctx: WebApiContext, items: unknown[]): unknown[] {
+  const prompts = webPromptsFor(req, url, ctx);
+  const answerable = new Map(prompts.filter(p => p.kind === "answer").map(p => [p.nonce, p]));
+  const visible = items.flatMap(item => {
+    if (!item || typeof item !== "object") return [item];
+    const row = item as { type?: string; nonce?: string };
+    if (row.type !== "prompt") return [item];
+    const prompt = row.nonce && answerable.get(row.nonce);
+    if (!prompt) return [];
+    answerable.delete(prompt.nonce);
+    return [{ ...item, prompt }];
+  });
+  const additional = [...answerable.values(), ...prompts.filter(p => p.kind === "status")];
+  return [...visible, ...additional.map(p => ({
+    id: `prompt:${p.nonce}`, type: "prompt", reason: "web_prompt", instance: p.instance,
+    nonce: p.nonce, detail: "", since: p.since, prompt: p,
+  }))];
+}
+
 function contactNeedsFor(req: IncomingMessage, url: URL, ctx: WebApiContext, base: unknown[]): unknown[] {
-  base = projectRequestContextNeeds(req, url, ctx.requestContextControl, base);
+  base = webPromptNeeds(req, url, ctx, projectRequestContextNeeds(req, url, ctx.requestContextControl, base));
   const auth=evaluateWebRequest(req as unknown as WebGateRequest,url,ctx.webToken??null,ctx.webSessions,{touch:false});
   const admin=auth.kind==='allow'&&auth.via==='session'&&auth.session.tier==='admin';
   base=admin?base:base.filter(item=>!item||typeof item!=='object'||(item as {type?:string}).type!=='host');
@@ -465,7 +498,7 @@ export function broadcastSseEvent(
         continue;
       }
       const project = streamContactProjection.get(client);
-      const shown = project ? project(event, data) : data;
+      const shown = project ? project(event, data) : webPromptDelivery(data) ? undefined : data;
       if (shown !== undefined) client.write(shown === data ? payload : sseFrame(event, shown, id));
     } catch (err) {
       dead.push(client);
@@ -736,7 +769,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   startInstance(name: string, config: unknown, topicMode: boolean, kind?: "fleet-topic" | "classic", resumePaused?: boolean): Promise<void>;
   stopInstance(name: string): Promise<{ backgroundWorkEnded: boolean }>;
   /** The fleet prompts open on the dashboard (web track C4); absent: none are offered. */
-  listWebPrompts?(): unknown[];
+  projectWebPrompts?(viewer: WebPromptViewer): WebPrompt[];
+  projectWebPrompt?(entry: NonceButtonEntry, viewer: WebPromptViewer, ending?: boolean): WebPrompt | undefined;
   /** #1386: everything waiting on the person, every world (the web is global). */
   needsYouItems?(): unknown[];
   /** #1389: the org chart's structure (fleet.yaml's teams, General, descriptions, thread links); absent: an empty chart. */
@@ -775,7 +809,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   decideOwnerQuestion?(id: string, decision: "allow" | "decline", currentActor: () => import("./contact-auth-types.js").ContactPerson | null): boolean;
   closeHubHeld?(id: string, actor: import("./contact-auth-types.js").ContactPerson): Promise<{ status: number; code: string }>;
   /** M-4097 P3: save P2's rendered first-policy choice (`id` + level) for a verified administrator, re-read at the save. */
-  saveHubPolicyChoice?(agent: string, id: string, level: 1 | 2 | 3, actor: () => import("./contact-auth-types.js").ContactPerson | null): Promise<{ status: number; code: string }>;
+  saveHubPolicyChoice?(agent: string, id: string, level: 1 | 2 | 3, actor: () => import("./contact-auth-types.js").ContactPerson | null): Promise<{ status: number; code: string; text?: string }>;
   retryHubHeld?(id: string): { status: number; code: string };
   /** alpha.2 (M-2300): agents' requests waiting for a web-only fleet's verified owner; null: not that owner. */
   webAgentProposals?(req: IncomingMessage): import("./settings-confirmation.js").SettingsPendingView[] | null;
@@ -804,7 +838,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   hubPolicyAdminActor?(req: IncomingMessage, url: URL): import("./contact-auth-types.js").ContactPerson | null;
   webPromptNeedsPolicyActor?(instance: string, nonce: string): boolean;
   webPromptNeedsHuman?(instance: string, nonce: string): boolean;
-  clickWebPrompt?(instance: string, nonce: string, action: string, text?: string, humanSession?: boolean, verifiedActor?: () => import("./contact-auth-types.js").ContactPerson | null): Promise<{ status: number; error?: string }>;
+  clickWebPrompt?(instance: string, nonce: string, action: string, text?: string, humanSession?: boolean, verifiedActor?: () => import("./contact-auth-types.js").ContactPerson | null, displayName?: string, readViewer?: () => WebPromptViewer | undefined): Promise<{ status: number; error?: string; reason?: PromptReason; completion?: WebPromptCompletion }>;
   /** #1266: a click on an agent reply's button. */
   clickWebReplyButton?(instance: string, id: string, index: number, voter?: { key: string; userId: string; name: string; guest?: true; authority?: HumanAuthority; identity?: WebSessionIdentity; sessionHandle?: string }): Promise<{ status: number; error?: string; options?: number[] }>;
   /** Interrupt the current reply and drop what was queued for it; false when the instance is not running. */
@@ -3295,7 +3329,7 @@ export function handleWebRequest(
       ...ticks.ticks,
       tickCursor: history ? history.tickCursor() : null,
       // And the fleet prompts open on the dashboard (C4): prompt events are stream-only too.
-      prompts: ctx.listWebPrompts?.() ?? [],
+      prompts: webPromptsFor(req, url, ctx),
       // #1386: "Needs you" rides the passive channels only — no endpoint of its own to poll. Over the public link,
       // without the task board's hidden cards (#2306 review).
       needs: visibleNeeds(ctx, linkRestricted(req, url, ctx), contactNeedsFor(req, url, ctx, ctx.needsYouItems?.() ?? [])),
@@ -3333,7 +3367,43 @@ export function handleWebRequest(
     // (§5.2), then only what guestFrameData lets through — no prompts or Needs you.
     const guest = guestRequestOf(req);
     if (guest) { streamGuests.set(res, guest); guest.streamOpened?.(); }
+    const seenPrompts = new Set<string>();
+    // A snapshot drops claimed cards. A viewer who saw the claim can still receive the authorized result.
+    const awaitingPromptResults = new Set<string>();
+    const promptsSnapshot = () => {
+      const list = webPromptsFor(req, url, ctx);
+      seenPrompts.clear();
+      for (const p of list) seenPrompts.add(p.nonce);
+      return sseFrame("prompts", list);
+    };
+    let lastPromptsFrame = "";
     if (!guest) streamContactProjection.set(res, (event, value) => {
+      if (event === "prompt" || event === "prompt_resolved") {
+        const delivery = webPromptDelivery(value);
+        const viewer = webPromptViewer(req, url, ctx);
+        if (!delivery || !viewer) return undefined;
+        const { entry, progress } = delivery;
+        const prompt = ctx.projectWebPrompt?.(entry, viewer, event === "prompt_resolved");
+        if (!prompt) return undefined;
+        if (event === "prompt") {
+          seenPrompts.add(prompt.nonce);
+          // A push can change what this tab holds between snapshots. The next
+          // heartbeat must refresh even if that prompt's access was revoked.
+          lastPromptsFrame = "";
+          return prompt;
+        }
+        const { instance, nonce } = prompt;
+        const wasOpen = seenPrompts.delete(nonce);
+        if (progress === "pending") {
+          if (!wasOpen) return undefined;
+          awaitingPromptResults.add(nonce);
+          if (awaitingPromptResults.size > 1024) awaitingPromptResults.delete(awaitingPromptResults.values().next().value!);
+          return { webPrompt: true, instance, nonce };
+        }
+        const wasClaimed = awaitingPromptResults.delete(nonce);
+        if (!wasOpen && !wasClaimed) return undefined;
+        return { webPrompt: true, instance, nonce, ...webPromptCompletion(entry) };
+      }
       if (event === "request-context-control") return projectRequestContextControl(req, url, ctx.requestContextControl, value) ?? null;
       if (event === "needs") return { items: contactNeedsFor(req, url, ctx,
         (value && typeof value === "object" && Array.isArray((value as { items?: unknown }).items)) ? (value as { items: unknown[] }).items : []) };
@@ -3370,7 +3440,7 @@ export function handleWebRequest(
       res.write(`event: deliveries\ndata: ${JSON.stringify(ticks)}\n\n`);
     }
     // The same for the fleet prompts (C4): one posted, answered or expired during a gap is caught up here.
-    if (!guest && ctx.listWebPrompts) res.write(`event: prompts\ndata: ${JSON.stringify(ctx.listWebPrompts())}\n\n`);
+    if (!guest && ctx.projectWebPrompts) { lastPromptsFrame = promptsSnapshot(); res.write(lastPromptsFrame); }
     // #1386: and "Needs you" as it is now; changes follow as `needs` events.
     if (!guest && ctx.needsYouItems) res.write(`event: needs\ndata: ${JSON.stringify({ items: contactNeedsFor(req, url, ctx, ctx.needsYouItems()) })}\n\n`);
     if (!guest && ctx.requestContextControl) res.write(`event: request-context-control\ndata: ${JSON.stringify(requestContextControlSnapshot(req, url, ctx.requestContextControl) ?? null)}\n\n`);
@@ -3395,7 +3465,15 @@ export function handleWebRequest(
         return false;
       },
       scope: guest ? () => guest.scope() : null,
-      write: (frame) => { try { res.write(frame + sseClock()); } catch { cleanup(); } },
+      write: (frame) => {
+        try {
+          const currentPrompts = !guest && ctx.projectWebPrompts ? promptsSnapshot() : lastPromptsFrame;
+          const changed = currentPrompts !== lastPromptsFrame;
+          lastPromptsFrame = currentPrompts;
+          res.write(frame + sseClock() + (changed ? currentPrompts : ""));
+          if (changed && ctx.needsYouItems) res.write(sseFrame("needs", { items: contactNeedsFor(req, url, ctx, ctx.needsYouItems()) }));
+        } catch { cleanup(); }
+      },
     });
     let cleanedUp = false;
     const cleanup = (): void => {
@@ -4020,7 +4098,7 @@ export function handleWebRequest(
   // ── Fleet prompts (C4): the hang / exit / interactive-prompt buttons, answerable here too ──
 
   if (method === "GET" && path === "/ui/prompts") {
-    json(res, 200, { prompts: ctx.listWebPrompts?.() ?? [] });
+    json(res, 200, { prompts: webPromptsFor(req, url, ctx) });
     return true;
   }
 
@@ -4038,21 +4116,21 @@ export function handleWebRequest(
         json(res, 400, { error: "instance, nonce and action required" });
         return;
       }
-      const needsHuman = ctx.webPromptNeedsHuman?.(instance, nonce) === true;
-      if (needsHuman) {
-        const verdict = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
-        if (verdict.kind !== "allow" || verdict.via !== "session" || verdict.session.tier !== "admin") {
-          json(res, 403, { error: "This decision needs a signed-in administrator" }); return;
-        }
+      if (!webPromptsFor(req, url, ctx).some(p => p.kind === "answer" && p.instance === instance && p.nonce === nonce)) {
+        json(res, 409, { reason: "unknown", gone: true }); return;
       }
-      const r = ctx.webPromptNeedsPolicyActor?.(instance, nonce) ? await click(instance, nonce, action, text, needsHuman, () => ctx.hubPolicyAdminActor?.(req, url) ?? null)
-        : needsHuman ? await click(instance, nonce, action, text, true)
-        : text === undefined ? await click(instance, nonce, action) : await click(instance, nonce, action, text);
+      const needsHuman = ctx.webPromptNeedsHuman?.(instance, nonce) === true;
+      const policyActor = ctx.webPromptNeedsPolicyActor?.(instance, nonce) ? () => ctx.hubPolicyAdminActor?.(req, url) ?? null : undefined;
+      const name = webPersonOf(req, url, ctx)?.name;
+      const r = await click(instance, nonce, action, text, needsHuman, policyActor, name === WEB_NAME_FALLBACK ? undefined : name,
+        () => webPromptViewer(req, url, ctx));
       // 409: answered elsewhere first, expired, or never open — the page drops the buttons on `gone`.
-      json(res, r.status, r.status === 200 ? { answered: true } : { error: r.error ?? "Refused", ...(r.status === 409 ? { gone: true } : {}) });
+      const bodyOut = r.status === 200 ? { answered: true }
+        : { reason: r.reason ?? "unknown", ...(r.status === 409 ? { gone: true } : {}) };
+      json(res, r.status, { ...bodyOut, ...(r.completion ? { completion: r.completion } : {}) });
     })().catch(err => {
       ctx.logger.error({ err: (err as Error).message }, "Web prompt answer failed");
-      try { json(res, 500, { error: "Prompt answer failed" }); } catch { /* already answered */ }
+      try { json(res, 500, { reason: "failed" }); } catch { /* already answered */ }
     });
     return true;
   }
@@ -4466,7 +4544,7 @@ export function handleWebRequest(
       }
       if (!ctx.saveHubPolicyChoice) { json(res, 503, { error: "unavailable", code: "unavailable" }); return; }
       const out = await ctx.saveHubPolicyChoice(agent, id, level, () => ctx.contactActor?.(req, url) ?? null);
-      json(res, out.status, { code: out.code, ...(out.status === 200 ? { ok: true } : { error: out.code }) });
+      json(res, out.status, { code: out.code, ...(out.status === 200 ? { ok: true, ...(out.text ? { text: out.text } : {}) } : { error: out.code }) });
     })().catch(() => { if (!res.headersSent) json(res, 503, { error: "unavailable", code: "unavailable" }); });
     return true;
   }

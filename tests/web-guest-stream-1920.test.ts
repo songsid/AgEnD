@@ -76,7 +76,7 @@ describe("the projections (pure)", () => {
   });
 });
 
-describe("broadcastSseEvent: an admin's bytes unchanged; a guest's projected for its scope at that moment", () => {
+describe("broadcastSseEvent projects the current audience", () => {
   it("each client gets its own; a narrowed scope stops what it covered", async () => {
     // Register the guest stream the way /ui/events does: through a real request handled by web-api.
     const { handleWebRequest } = await import("../src/web-api.js");
@@ -105,8 +105,12 @@ describe("broadcastSseEvent: an admin's bytes unchanged; a guest's projected for
       broadcastSseEvent(clients, "activity", { instance: "a", state: "working" });
       broadcastSseEvent(clients, "activity", { instance: "b", state: "idle" });
       broadcastSseEvent(clients, "prompt", { instance: "a", nonce: "secret-nonce" });
-      expect(written.admin).toEqual([sseFrame("message", msg, "boot-7"), sseFrame("activity", { instance: "a", state: "working" }), sseFrame("activity", { instance: "b", state: "idle" }),
-        sseFrame("prompt", { instance: "a", nonce: "secret-nonce" })]);
+      // Script-token streams still get ordinary Fleet events. A raw prompt has no viewer projection.
+      expect(written.admin).toEqual([
+        sseFrame("message", msg, "boot-7"),
+        sseFrame("activity", { instance: "a", state: "working" }),
+        sseFrame("activity", { instance: "b", state: "idle" }),
+      ]);
       expect(written.guest).toEqual([sseFrame("activity", { instance: "a", state: "working" })]);
       scope = new Set();                                        // narrowed: the next event follows it
       written.guest = [];
