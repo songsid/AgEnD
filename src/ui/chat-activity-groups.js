@@ -73,7 +73,8 @@ function turnsOf(steps) {
  * @param steps steps in file order
  * @param opts  { now?: ms, complete?: boolean — the steps reach back to the transcript's start (false: the first turn may
  *              lack its beginning), busy?: boolean — the page knows the agent is working now (a turn with no step
- *              to show yet still gets its live line), instance? }
+ *              to show yet still gets its live line), stale?: boolean — the steps were held from an earlier showing and
+ *              not read again yet (M-4321: an unfinished turn is then live only while busy), instance? }
  * @returns { groups: Group[], live: Group|null }
  *   Group = { key, turn, n, level, rowKey: string|null, items: Step[], trailing: Step[], ts: number, from, to (ms: when the
  *   work for the reply began — the turn's start, or the previous reply's call — and when it ended; `to` 0 while live), partial?: true,
@@ -188,8 +189,9 @@ export function groupSteps(rows, steps, opts = {}) {
       }
       return;
     }
-    // What came after the last reply.
-    if (!ended && lastTurn) {
+    // What came after the last reply. M-4321: steps held from an earlier showing (`stale`, not read again yet) are live
+    // only while the page knows the agent is busy; else the turn may have ended since, and they go as an ended turn's.
+    if (!ended && lastTurn && !(opts.stale && !opts.busy)) {
       // Still going. A reply whose row has not arrived yet is the live group, and this is more work after it.
       if (live) live.trailing = tail;
       else if (lastPlacedOf(turn.turn) && tail.every((x) => x.kind === "assistant")) {
