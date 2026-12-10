@@ -73,8 +73,22 @@ describe("Hub buttons use ordinary durable question delivery", () => {
   it.each([undefined, {}, { multi: true }])("neither an owner nor admin can bypass the exact room asker (%j)", async poll => {
     const w = await world(), b = wire(poll); await w.answer(b);
     const selection = poll ? { options: [0] } : { index: 0 };
-    expect(await w.click(b, selection, w.o)).toMatchObject({ status: 403, json: { code: "not-asker" } });
-    expect((await w.click(b, selection, w.admin)).status).toBe(403);
+    expect(await w.click(b, selection, w.o)).toMatchObject({ status: 404, json: { code: "not-found" } });
+    expect((await w.click(b, selection, w.admin)).status).toBe(404);
+    expect(w.questions()).toEqual([]);
+  });
+  it("a signed-in outsider gets the same result for a private button set and a missing set", async () => {
+    const w = await world(), b = wire();
+    r!.addPerson("outsider");
+    const outsider = await r!.signIn("outsider");
+    expect(outsider.status).toBe(200);
+    await w.answer(b);
+    expect((await r!.call(outsider, "GET", `/hub/v1/rooms/${w.roomId}`)).status).toBe(404);
+    const existing = await w.click(b, { index: 0 }, outsider);
+    const missing = await w.click(wire(), { index: 0 }, outsider);
+    expect(existing).toMatchObject({ status: 404, json: { code: "not-found" } });
+    expect(existing.status).toBe(missing.status);
+    expect(existing.json).toEqual(missing.json);
     expect(w.questions()).toEqual([]);
   });
   it("an admin who IS the granted asker can choose in that person's own room", async () => {

@@ -49,7 +49,7 @@ import { HubRoomRows, readRoomList, unreadRow } from "./hub-room-list.js";
 import * as roomFavorites from "./hub-room-favorites.js";
 const { useRoomStar } = roomFavorites;
 import { HubRoomPage } from "./hub-room-thread.js";
-import { hubButtonFailureKey } from "./hub-button-actions.js";
+import * as hubButtonActions from "./hub-button-actions.js";
 import { TEXT_SIZES, TextSizeButton, setTextSize, textSizeStore } from "/assets/header-tools.js";
 import { notifyStore, notifySupport, refreshNotify } from "/assets/app-needs.js";
 import { setHubNotify } from "./hub-notify-keep.js";
@@ -1444,7 +1444,7 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
       panel: roomPanelOpts(panelKey),
       clickReplyButton: (id, index) => { void store.clickButton(id, index).then((r) => {
         if (!r.ok && r.code !== "busy" && r.code !== "stopped") {
-          const key = hubButtonFailureKey(r.code);
+          const key = hubButtonActions.hubButtonFailureKey?.(r.code);
           toast(key ? newer(key, [], () => errText(r)) : errText(r), false);
           store.refresh();
         }

@@ -3,7 +3,7 @@ import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { replyButtonClickText } from "../reply-button-format.js";
 import { pollResultsText, type PollBallot } from "../reply-polls.js";
-import { HubAnswerButtonSet, HubButtonRefusal, parseHubButtonPress, type HubButtonSetRow, type HubButtonSetView } from "./answer-button-set.js";
+import { HubAnswerButtonSet, parseHubButtonPress, type HubButtonSetRow, type HubButtonSetView } from "./answer-button-set.js";
 import type { HubAnswer, HubAuditRecord, HubReceipt, HubRequestContext, HubTx, PersonKey } from "./types.js";
 import { buttonsDigest, validHubAnswerButtons } from "./buttons-model.js";
 import { personKeyString } from "./identity.js";
@@ -60,6 +60,13 @@ export class HubButtonsService {
     this.sets = new HubAnswerButtonSet("direct", () => core.now());
   }
   private row(db: Database.Database, id: string): Row | undefined { return db.prepare("SELECT * FROM hub_answer_buttons WHERE id=?").get(id) as Row | undefined; }
+  private askerSet(db: Database.Database, roomId: string, setId: string, asker: string): Row {
+    const row = db.prepare(`SELECT buttons.* FROM hub_answer_buttons AS buttons
+      JOIN hub_direct_room_access AS room ON room.id=buttons.room_id
+      WHERE buttons.id=? AND room.id=? AND room.asker=?`).get(setId, roomId, asker) as Row | undefined;
+    if (!row) throw new HubProtocolError("not-found");
+    return row;
+  }
   private check(): void { if (this.stopped) throw new HubProtocolError("unavailable"); this.core.check(); }
 
   /** Called with the accepted answer's own transaction. Metadata has already been bound by its exact release lease. */
@@ -130,10 +137,9 @@ export class HubButtonsService {
     const asker = await ctx.requirePerson(), me = personKeyString(asker);
     this.check();
     const first = this.core.atomic(db => {
-      const row = this.row(db, setId); if (!row || row.room_id !== roomId) throw new HubProtocolError("not-found");
+      const row = this.askerSet(db, roomId, setId, me);
       const msg = readMessage(db, row.message_id);
-      if (!msg || msg.room_id !== roomId) throw new HubProtocolError("not-found");
-      if (msg.asker !== me) throw new HubButtonRefusal("not-asker");
+      if (!msg || msg.room_id !== roomId || msg.asker !== me) throw new HubProtocolError("not-found");
       return { ...this.source(db, row).msg, buttonRevision: row.revision };
     });
     if (!(await this.core.eligible(personFromString(first.owner)))) throw new HubProtocolError("revoked");
@@ -143,9 +149,8 @@ export class HubButtonsService {
     this.check();
     const permit = await this.core.exposureGrant(first.exposure_id, first.grant_id, asker, this.core.groupContext(ctx));
     const out = this.core.atomic((db, tx) => {
-      const row = this.row(db, setId); if (!row || row.room_id !== roomId) throw new HubProtocolError("not-found");
+      const row = this.askerSet(db, roomId, setId, me);
       const { msg, buttons: b } = this.authorized(db, row, this.core.now(), permit.grant);
-      if (msg.asker !== me) throw new HubButtonRefusal("not-asker");
       const { picked, digest } = this.sets.selection(b, body);
       const dup = db.prepare("SELECT * FROM hub_button_operations WHERE room_id=? AND idempotency_key=?").get(roomId, key) as { set_id: string; digest: string; receipt: string } | undefined;
       if (dup) { if (dup.set_id !== setId || dup.digest !== digest) throw new HubProtocolError("conflict"); return { receipt: JSON.parse(dup.receipt) as HubReceipt, fleetId: null }; }

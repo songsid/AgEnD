@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 // @ts-expect-error browser module
 import { createHubButtonActions, hubButtonFailureKey } from "../src/ui/hub-button-actions.js";
 // @ts-expect-error browser module
@@ -15,6 +19,21 @@ function fixture(multi?: boolean) {
   return { saved, refresh, changed, client, entry, room, options, actions: createHubButtonActions(room, options) };
 }
 describe("Hub button chat-store actions", () => {
+  it("links the new Hub panel when the browser still holds the old button actions module", () => {
+    const dir = mkdtempSync(join(tmpdir(), "hub-button-actions-skew-"));
+    try {
+      const retained = join(dir, "hub-button-actions.js");
+      // The old module exported the actions factory, but did not export a toast lookup.
+      writeFileSync(retained, "export function createHubButtonActions() {}");
+      const repo = join(__dirname, "..");
+      const output = execFileSync(process.execPath, ["--experimental-vm-modules", join(__dirname, "helpers", "esm-link-probe.mjs"),
+        JSON.stringify({ repo, root: "/ui/js/panel-hub.js", overrides: { "/ui/js/hub-button-actions.js": retained } })], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      expect(JSON.parse(output)).toMatchObject({ ok: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     ["expired", "buttonExpired"], ["already-answered", "buttonAlreadyAnswered"], ["not-asker", "buttonNotAsker"],
   ])("preserves the server's %s outcome for the shared Hub toast", async (code, key) => {
