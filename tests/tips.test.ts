@@ -198,7 +198,7 @@ describe("tip button flow", () => {
     expect(recordTipFeedback).toHaveBeenCalledWith("reader", expect.stringMatching(/^tip-/), "confused");
     expect(dismissTip).not.toHaveBeenCalled();
     expect(editMessageRemoveButtons).toHaveBeenCalledWith(
-      "fleet", "tip-message", alert.message, "general-topic",
+      "fleet", "tip-message", expect.stringContaining(alert.message + "\nFeedback recorded. Thank you. reader answered at "), "general-topic",
     );
     expect(sendText).toHaveBeenCalledWith(
       "fleet", "Feedback recorded. Thank you.", { threadId: "general-topic" },
@@ -266,7 +266,7 @@ describe("tip button flow", () => {
     expect(recordTipFeedback).toHaveBeenCalledWith("reader", expect.stringMatching(/^tip-/), "confused");
     expect(dismissTip).not.toHaveBeenCalled();
     expect(editMessageRemoveButtons).toHaveBeenLastCalledWith(
-      "fleet", "tip-message", firstAlert.message, undefined,
+      "fleet", "tip-message", expect.stringContaining(firstAlert.message + "\nFeedback recorded. Thank you. reader answered at "), undefined,
     );
 
     expect(await fm.promptTip("general", adapter, "fleet", "1")).toBe("posted");

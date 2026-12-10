@@ -82,12 +82,12 @@ describe("one /login picker for installing and signing in", () => {
     expect(install).not.toHaveBeenCalled();
   });
 
-  it("a button from an old /install-cli prompt gets the expired-prompt notice and is collapsed", async () => {
+  it("a button from an old /install-cli prompt gets the generic notice and is collapsed", async () => {
     const { fm, adapter } = makeFleet([]);
     for (const callbackData of [`install-select:${"a".repeat(32)}:codex`, `install-login:${"b".repeat(32)}:go`]) {
       const ack = vi.fn();
       await fm.receiveAdapterCallback({ callbackData, chatId: "g1", threadId: "t1", messageId: "old", ack, clickedText: "Install a CLI?" }, "telegram", adapter, () => true);
-      expect(ack).toHaveBeenCalledWith(t("buttons.stale_named", "Install a CLI?"));
+      expect(ack).toHaveBeenCalledWith(t("prompt.reason.unknown"));
     }
     expect(adapter.removeMessageButtons).toHaveBeenCalledTimes(2);
     expect(adapter.editMessageRemoveButtons).not.toHaveBeenCalled();

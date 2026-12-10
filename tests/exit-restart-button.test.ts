@@ -115,7 +115,7 @@ describe("normal CLI exit restart controls", () => {
     expect(editMessageRemoveButtons).toHaveBeenCalledWith(
       "fleet-group",
       "exit-message",
-      title + "\n🔄 Restarting worker...",
+      expect.stringContaining(title + "\n🔄 Restarting worker... admin answered at "),
       "general-topic",
     );
     expect(restartSingleInstance).toHaveBeenCalledOnce();
@@ -123,7 +123,7 @@ describe("normal CLI exit restart controls", () => {
     expect(editMessage).toHaveBeenCalledWith(
       "fleet-group",
       "exit-message",
-      title + "\n✅ worker restarted.",
+      expect.stringContaining(title + "\n✅ worker restarted. admin answered at "),
       "general-topic",
     );
   });
@@ -156,7 +156,7 @@ describe("normal CLI exit restart controls", () => {
     expect(editMessageRemoveButtons).toHaveBeenCalledWith(
       "fleet-group",
       "exit-message",
-      expect.stringContaining("expired"),
+      expect.stringContaining("Nothing was applied."),
       "general-topic",
     );
   });

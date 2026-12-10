@@ -84,7 +84,7 @@ describe("hang / clean-exit Restart: the lifecycle the click was for (#1490 row 
       gate.release();
       await running;
       expect(transitions).not.toHaveBeenCalled();
-      expect(lastEdit(adapter)).toBe(withTitle(adapter, t("restart.superseded", "worker")));
+      expect(lastEdit(adapter)).toContain(withTitle(adapter, t("restart.superseded", "worker")) + " admin answered at ");
     });
     it(`${k.kind}: replaced between the offer and the click (removal leaves the prompt) — nothing restarted, said so`, async () => {
       const { fm, any, adapter, transitions, replace } = rig();
@@ -93,7 +93,7 @@ describe("hang / clean-exit Restart: the lifecycle the click was for (#1490 row 
       replace();                                                    // lifecycle.remove → stop → invalidate; no prompt clearing
       await any[k.handle](click(id), "telegram-main");
       expect(transitions).not.toHaveBeenCalled();
-      expect(adapter.editMessageRemoveButtons.mock.calls.at(-1)?.[2]).toBe(withTitle(adapter, t("restart.superseded", "worker")));
+      expect(adapter.editMessageRemoveButtons.mock.calls.at(-1)?.[2]).toContain(withTitle(adapter, t("restart.superseded", "worker")) + " admin answered at ");
     });
     it(`${k.kind}: unchanged — the click restarts it (control)`, async () => {
       const { fm, any, adapter, transitions } = rig();
@@ -114,7 +114,7 @@ describe("a refusal names the agent as the chat list does (#1490 row 27, leader)
     replace();
     await any.handleHangPrompt(click(id), "telegram-main");
     expect(transitions).not.toHaveBeenCalled();
-    expect(adapter.editMessageRemoveButtons.mock.calls.at(-1)?.[2]).toBe(withTitle(adapter, t("restart.superseded", "Worker Bee")));
+    expect(adapter.editMessageRemoveButtons.mock.calls.at(-1)?.[2]).toContain(withTitle(adapter, t("restart.superseded", "Worker Bee")) + " admin answered at ");
     expect(await fm.applyModel("worker", "gpt-5.5", { current: () => false })).toBe(t("menu.instance_replaced", "Worker Bee"));
     await expect(fm.restartSingleInstance("worker", { ownerCurrent: () => false })).rejects.toThrow(t("restart.superseded", "Worker Bee"));
   });

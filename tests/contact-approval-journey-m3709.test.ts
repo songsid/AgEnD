@@ -221,7 +221,7 @@ describe("2. where the request shows, and each way to decide it", () => {
       expect((await w.click(card, "approve", BOSS_A)).handled).toBe(true);
       expect(w.fm.contactAuthorization(id, BOSS_B).state).toBe("approved");
       expect(w.deliveriesTo("m365").map((d: any) => d.payload.content)).toEqual(["What is on the release checklist?"]);
-      expect(w.retired.map((r) => r.text)).toEqual([`${card.message.split("\n")[0]}\nApproved once by boss. The message was sent.`]);
+      expect(w.retired.map((r) => r.text)).toEqual([expect.stringContaining(`${card.message.split("\n")[0]}\nApproved once by boss. The message was sent. boss answered at `)]);
       const again = await w.browser(BOSS_B).request("POST", `/ui/api/contact-authorizations/${id}/decision`, { revision: 1, decision: "approve-once" });
       expect(again.status).toBeGreaterThanOrEqual(400);
       expect(w.deliveriesTo("m365")).toHaveLength(1);
