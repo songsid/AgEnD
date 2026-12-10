@@ -60,7 +60,7 @@ it("a mismatched exit and an absent inventory row cannot release a retained prof
  f.endpoint.call.mockImplementationOnce(async request=>{const inventory:any=await call(request);return{...inventory,panes:[{...inventory.panes[0],launchId:randomUUID(),state:"exited"}]};});
  await expect(new NativePaneManager(f.options).prepare("native",f.config,()=>{})).rejects.toThrow("exit scope");expect(f.store.get(f.agent.id).activeId).toBe(old.launchId);
  f.endpoint.call.mockImplementationOnce(async request=>{const inventory:any=await call(request);return{...inventory,panes:[]};});
- await expect(new NativePaneManager(f.options).prepare("native",f.config,()=>{})).rejects.toThrow("can't see this agent's Windows pane");expect(f.store.get(f.agent.id).activeId).toBe(old.launchId);expect(f.store.get(f.agent.id).paneRecovery?.kind).toBe("exit-unconfirmed");expect(f.spawn).toHaveBeenCalledOnce();
+ await expect(new NativePaneManager(f.options).prepare("native",f.config,()=>{})).rejects.toThrow("could not confirm that the previous Windows pane exited");expect(f.store.get(f.agent.id).activeId).toBe(old.launchId);expect(f.store.get(f.agent.id).paneRecovery?.kind).toBe("exit-unconfirmed");expect(f.spawn).toHaveBeenCalledOnce();
 });
 it("changed retained settings or an unknown active profile hold instead of fresh or exec fallback",async()=>{
  const f=await fixture(),first=await f.manager.prepare("native",f.config,()=>{});await first.acquire(()=>{});await first.release("detach");f.config.model="different-model";
@@ -117,11 +117,15 @@ it("a real old ledger is held before rebinding to a new host, then exact admin r
  await f.manager.handle("local",{...common,method:"tools/call",callId:"d".repeat(64),params:{name:"reply",arguments:{text:"inert"}}},()=>true);
  const old=native.port.ownedSnapshot()!,ledger=join(f.root,"native-panes",f.agent.id,`${old.launchId}.mcp.json`),bytes=readFileSync(ledger,"utf8");await native.release("detach");
  const {store}=rebootHost(f),manager=new NativePaneManager(f.options);
- await expect(manager.prepare("native",f.config,()=>{})).rejects.toThrow("can't see this agent's Windows pane");
+ await expect(manager.prepare("native",f.config,()=>{})).rejects.toThrow("could not confirm that the previous Windows pane exited");
  expect(f.store.get(f.agent.id).paneRecovery).toEqual({kind:"exit-unconfirmed",launchId:old.launchId,hostBootId:old.hostBootId});
- await expect(manager.recover("native",f.config,randomUUID(),true,()=>{})).rejects.toThrow("changed");
- await expect(manager.recover("native",f.config,old.launchId,false,()=>{})).rejects.toThrow("changed");
- await manager.recover("native",f.config,old.launchId,true,()=>{});
+ await expect(manager.recover("native",f.config,randomUUID(),"stopped",()=>{})).rejects.toThrow("changed");
+ await expect(manager.recover("native",f.config,old.launchId,"none" as never,()=>{})).rejects.toThrow("changed");
+ // M-4344: no binding here (the old host's unknown exit), so leave to close is not an attestation and changes nothing.
+ expect(manager.closesLaunch(f.agent.id,old.launchId)).toBe(false);
+ await expect(manager.recover("native",f.config,old.launchId,"close",()=>{})).rejects.toMatchObject({recovery:{kind:"exit-unconfirmed",launchId:old.launchId}});
+ expect(store.get(old.paneId)?.snapshot.exitProof).toBeUndefined();expect(f.store.get(f.agent.id).activeId).toBe(old.launchId);
+ await manager.recover("native",f.config,old.launchId,"stopped",()=>{});
  expect(f.store.get(f.agent.id).activeId).toBeUndefined();expect(store.get(old.paneId)?.snapshot.exitProof).toBe("admin-confirmed");expect(readFileSync(ledger,"utf8")).toBe(bytes);
  const next=await manager.prepare("native",f.config,()=>{});await next.acquire(()=>{});
  expect(next.port.ownedSnapshot()).toMatchObject({sessionId:old.sessionId,state:"running"});expect(next.port.ownedSnapshot()?.launchId).not.toBe(old.launchId);expect(f.invoke).toHaveBeenCalledOnce();expect(f.process.write).not.toHaveBeenCalled();await next.release("close");
@@ -131,10 +135,12 @@ it("a proven Windows reboot automatically releases the old reservation and resum
  rebootHost(f,"b".repeat(64));const manager=new NativePaneManager(f.options),next=await manager.prepare("native",f.config,()=>{});await next.acquire(()=>{});
  expect(next.port.ownedSnapshot()).toMatchObject({sessionId:old.sessionId,state:"running"});expect(next.port.ownedSnapshot()?.launchId).not.toBe(old.launchId);expect(f.store.get(f.agent.id).paneRecovery).toBeUndefined();expect(f.process.write).not.toHaveBeenCalled();await next.release("close");
 });
-it("M-4344: a live pane this fleet binds but can no longer see (its relay lapsed or died) is closed by AgEnD on recovery: no manual Windows stop",async()=>{
+it.each(["close","stopped"] as const)("M-4344: a live pane this fleet binds but can no longer see (its relay lapsed or died) is closed by AgEnD on recovery: no manual Windows stop (consent %s)",async consent=>{
  const f=await fixture(),native=await f.manager.prepare("native",f.config,()=>{});native.bindDaemon({paneToolResponseWritten:vi.fn()} as never);await native.acquire(()=>{});const old=native.port.ownedSnapshot()!;
+ expect(f.manager.closesLaunch(f.agent.id,old.launchId)).toBe(false);  // still current: never closable
  vi.spyOn(native,"current").mockReturnValue(false);                   // what the fleet sees after the relay was lost
- await f.manager.recover("native",f.config,old.launchId,true,()=>{});
+ expect(f.manager.closesLaunch(f.agent.id,old.launchId)).toBe(true);expect(f.manager.closesLaunch(f.agent.id,randomUUID())).toBe(false);
+ await f.manager.recover("native",f.config,old.launchId,consent,()=>{});
  expect(f.process.kill).toHaveBeenCalledOnce();                       // the host closed it, and answered with the exit it observed
  const actions=f.endpoint.call.mock.calls.map(([request])=>request.action);expect(actions.slice(-2)).toEqual(["list","close"]);expect(actions).not.toContain("recover");
  expect(native.port.ownedSnapshot()?.state).toBe("exited");expect(f.store.get(f.agent.id).paneRecovery).toBeUndefined();
@@ -147,13 +153,14 @@ it("M-4344: if the host cannot observe that exit, recovery stays held (exit-unco
  const f=await fixture(),native=await f.manager.prepare("native",f.config,()=>{});native.bindDaemon({paneToolResponseWritten:vi.fn()} as never);await native.acquire(()=>{});const old=native.port.ownedSnapshot()!;
  vi.spyOn(native,"current").mockReturnValue(false);
  const call=f.endpoint.call.getMockImplementation()!;f.endpoint.call.mockImplementation(async(request:any)=>request.action==="close"?{...old,state:"unknown",commandSequence:old.commandSequence+1}:call(request));
- await expect(f.manager.recover("native",f.config,old.launchId,true,()=>{})).rejects.toThrow("can't see this agent's Windows pane");
+ await expect(f.manager.recover("native",f.config,old.launchId,"close",()=>{})).rejects.toThrow("could not confirm that the previous Windows pane exited");
  expect(f.store.get(f.agent.id).activeId).toBe(old.launchId);
+ expect(f.endpoint.call.mock.calls.map(([request])=>request.action)).not.toContain("recover");   // never an attestation
  f.endpoint.call.mockImplementation(call);await native.release("close");
 });
 it("a current live host cannot be admin-unlocked and another profile's work is untouched",async()=>{
  const f=await fixture(),native=await f.manager.prepare("native",f.config,()=>{});await native.acquire(()=>{});const old=native.port.ownedSnapshot()!;
- await expect(f.manager.recover("native",f.config,old.launchId,true,()=>{})).rejects.toThrow();
+ await expect(f.manager.recover("native",f.config,old.launchId,"stopped",()=>{})).rejects.toThrow();
  expect(f.store.get(f.agent.id).activeId).toBe(old.launchId);expect(f.process.kill).not.toHaveBeenCalled();await native.release("close");
 });
 

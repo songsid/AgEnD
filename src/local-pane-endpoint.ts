@@ -102,6 +102,9 @@ export class LocalPaneEndpoint implements NativeMachineEndpoint {
    if(!allowed||!this.connected||!this.child||this.child.exitCode!=null||this.child.signalCode!=null||!this.child.stdin?.writable){this.stop();return;}
    this.leaseEpoch++;this.emitMachine();
   }
+  // A renewal first retires the lapsed remote lease: the relay's own 15 s expiry may not have run yet (its timer was as
+  // late as ours), and an offline lease is what moves its request fence, so nothing begun before the lapse turns current.
+  if(lapsed)try{this.send({type:"lease",epoch:this.attachment,online:false,maxAgents:this.options.maxAgents()});}catch{this.stop();return;}
   this.lastLease=performance.now();try{this.send({type:"lease",epoch:this.attachment,online:this.online(),maxAgents:this.options.maxAgents()});}catch{this.stop();return;}
   if(lapsed)this.emitMachine();
  }

@@ -382,14 +382,18 @@ export class NativePaneManager {
   finally{this.preparing.delete(id);this.drainSerial++;}
  }
  /** Explicit admin attestation, bound to the held launch; no keys, tool calls or process signals. */
- async recover(name:string,config:InstanceConfig,launchId:string,confirmedStopped:boolean,assertCurrent:()=>void):Promise<void>{
+ /** M-4344: this fleet still binds that launch but cannot see it — the one case where recovery may close the pane itself. */
+ closesLaunch(id:string,launchId:string):boolean{const held=this.bindings.get(id)?.native;return !!held&&held.port.ownedSnapshot()?.launchId===launchId&&!held.current();}
+ /** consent "stopped": an administrator attests every Windows process stopped. "close": AgEnD may close the bound live
+  *  pane; never an attestation, so it is refused unless the host closes it or already observed its exit. */
+ async recover(name:string,config:InstanceConfig,launchId:string,consent:"stopped"|"close",assertCurrent:()=>void):Promise<void>{
   const id=config.native_agent_id;if(!id||!UUID.test(id)||this.preparing.has(id))throw Error("Native pane preparation is in flight");
   this.preparing.add(id);this.drainSerial++;
   try {
    assertCurrent();this.options.admit(name,config);
    const agent=this.options.store.get(id),file=join(this.directory(id),"active.json"),manifest=this.load(file);
    if(agent.paneRecovery?.kind==="session-unconfirmed")throw Error(t("native_pane.refresh_for_session"));
-   if(confirmedStopped!==true||!manifest||manifest.launch.launchId!==launchId||agent.activeId!==launchId||agent.paneLaunchId!==launchId
+   if(consent!=="stopped"&&consent!=="close"||!manifest||manifest.launch.launchId!==launchId||agent.activeId!==launchId||agent.paneLaunchId!==launchId
     ||manifest.launch.agentId!==id||manifest.launch.instance!==name||manifest.machineId!==(agent.machineId??"local")||agent.fleet_instance!==name)throw Error(t("native_pane.changed"));
    const pin=agent.threadId??manifest.launch.sessionId??(manifest.launch.cli==="claude-code"?manifest.launch.launchId:undefined);
    if(!pin)throw Error(t("native_pane.no_pin"));
@@ -410,7 +414,8 @@ export class NativePaneManager {
    // stopped the Windows process by hand. A pane whose exit the host could not observe stays held, as before.
    // Only a launch this fleet still binds but can no longer see (its relay lapsed or died): never one it still drives,
    // and never another coordinator's.
-   const held=this.bindings.get(id)?.native,live=(pane.state==="running"||pane.state==="starting")&&!!held&&held.port.ownedSnapshot()?.launchId===launchId&&!held.current();
+   const live=(pane.state==="running"||pane.state==="starting")&&this.closesLaunch(id,launchId);
+   if(consent==="close"&&!live&&pane.state!=="exited")throw new NativePaneRecoveryError({kind:"exit-unconfirmed",launchId,hostBootId:pane.hostBootId});
    const ended=validateRuntimePaneSnapshot(await endpoint.call(live
     ?{action:"close",paneId:pane.paneId,launchId,operationId:randomUUID(),sequence:pane.commandSequence+1}
     :{action:"recover",paneId:pane.paneId,launchId,hostBootId:pane.hostBootId,confirmedStopped:true}));

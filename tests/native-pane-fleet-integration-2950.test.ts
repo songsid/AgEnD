@@ -287,7 +287,7 @@ it('the real admin pane recovery retires only the orphan and ordinary Start resu
  // A dead local relay stays dead on the old binding even though recovery discovers a fresh endpoint.
  daemon.nativePaneLifecycle.options.endpoint.online=()=>false;
  expect(f.store.get(f.agent.id).paneRecovery).toBeUndefined();
- expect(f.fleet.getUiStatus().instances.find((row:any)=>row.name==='native').native_recovery).toMatchObject({kind:'exit-unconfirmed',launchId:old.launchId});
+ expect(f.fleet.getUiStatus().instances.find((row:any)=>row.name==='native').native_recovery).toMatchObject({kind:'exit-unconfirmed',launchId:old.launchId,closes:true});   // M-4344: AgEnD may close it itself
  const poke=vi.fn();f.fleet.needsYou={poke};                          // M-4344: Needs you hears of it at once
  await f.fleet.recoverNativePane('native',old.launchId,()=>true);expect(poke).toHaveBeenCalled();f.fleet.needsYou=undefined;
  expect(f.fleet.daemons.has('native')).toBe(false);expect(f.store.get(f.agent.id).activeId).toBeUndefined();expect(f.store.get(f.agent.id).threadId).toBe(pin);expect(f.cli.kill).not.toHaveBeenCalled();expect(replacement.kill).not.toHaveBeenCalled();
@@ -366,7 +366,7 @@ it("M-4344: a running pane the fleet can no longer see reads crashed everywhere 
  expect(f.fleet.getInstanceStatus("native")).toBe("running");expect((await describe()).status).toBe("running");
  const machine=f.hub.machine;f.hub.machine=()=>({...machine(),status:"offline"});        // the transport to that pane is lost
  expect(f.fleet.getInstanceStatus("native")).toBe("crashed");
- const row=f.fleet.getUiStatus().instances.find((value:any)=>value.name==="native");expect(row.native_recovery).toMatchObject({kind:"exit-unconfirmed"});
+ const row=f.fleet.getUiStatus().instances.find((value:any)=>value.name==="native");expect(row.native_recovery).toMatchObject({kind:"exit-unconfirmed",closes:true});
  const d=await describe();expect([d.status,d.execution_state]).toEqual(["crashed",null]);  // was running / idle
  const pane=()=>f.fleet.needsYouInstances().find((i:any)=>i.name==="native").paneRecovery;
  expect(pane()).toBeNull();                                                               // within the grace: a transient loss renews by itself

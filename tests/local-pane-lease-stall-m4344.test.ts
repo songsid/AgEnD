@@ -89,6 +89,24 @@ it("an MCP call relayed before the lapse is not current after the renewal", asyn
   void pending;
 });
 
+it("a host request begun before the lapse stays fenced even when the relay's own expiry never ran before the renewal", async () => {
+  vi.useFakeTimers();
+  const f = await fixture();
+  let seen!: () => boolean;
+  f.request.mockImplementationOnce(((_request: unknown, current: () => boolean) => { seen = current; return new Promise(() => {}); }) as never);
+  void f.endpoint.call({ action: "list" }).catch(() => undefined);
+  await vi.waitFor(() => expect(f.request).toHaveBeenCalledOnce());
+  expect(seen()).toBe(true);
+  // Only the fleet's side lapsed: no timer ran anywhere, so the relay never saw its own lease expire.
+  f.any.lastLease = performance.now() - 16_000;
+  expect(f.settings.online()).toBe(true);
+  lateTick(f);
+  await vi.waitFor(() => expect(f.settings.online()).toBe(true));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(seen()).toBe(false);                                // retired by the renewal itself
+  expect(f.stop).not.toHaveBeenCalled();
+});
+
 it("a switch turned off during the lapse, or a relay process gone, still stops it (and signals nothing)", async () => {
   vi.useFakeTimers();
   const off = await fixture();
