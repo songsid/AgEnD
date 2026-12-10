@@ -4645,6 +4645,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       this.instanceProcessStatus.set(name,"stopped");
       this.eventLog?.insert(name,"native_pane_recovered",{launchId,confirmedStopped:true});
       this.logger.info({name,launchId},"Windows saved pane recovered by an administrator; waiting for Start");
+      this.needsYou?.poke();   // M-4344: its Needs you item goes now, not at the next 10 s recompute
       this.markStatusDirty();
     });
   }
@@ -5918,7 +5919,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** When the fleet first saw an instance crashed, for its "Needs you" age; cleared when it is not. */
   private readonly needsCrashedAt = new Map<string, number>();
   /** M-4344: a running Windows pane this fleet has not seen since (monotonic, and the wall time Needs you shows). */
-  private readonly paneUnseen = new Map<string, { launchId: string; at: number; since: number }>();
+  private paneUnseenRows?: Map<string, { launchId: string; at: number; since: number }>;
+  /** Lazily made: Needs you is also derived on prototype-built test fleets that skip field initialisers. */
+  private get paneUnseen(): Map<string, { launchId: string; at: number; since: number }> { return this.paneUnseenRows ??= new Map(); }
   /**
    * M-4344: the web derives "exit-unconfirmed" for a pane launch whose daemon cannot see it (getUiStatus), but nothing
    * told anyone: Needs you read only a recorded hold. A pane unseen past the grace is now an item too (a transient

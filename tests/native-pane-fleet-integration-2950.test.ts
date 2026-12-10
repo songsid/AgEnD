@@ -288,7 +288,8 @@ it('the real admin pane recovery retires only the orphan and ordinary Start resu
  daemon.nativePaneLifecycle.options.endpoint.online=()=>false;
  expect(f.store.get(f.agent.id).paneRecovery).toBeUndefined();
  expect(f.fleet.getUiStatus().instances.find((row:any)=>row.name==='native').native_recovery).toMatchObject({kind:'exit-unconfirmed',launchId:old.launchId});
- await f.fleet.recoverNativePane('native',old.launchId,()=>true);
+ const poke=vi.fn();f.fleet.needsYou={poke};                          // M-4344: Needs you hears of it at once
+ await f.fleet.recoverNativePane('native',old.launchId,()=>true);expect(poke).toHaveBeenCalled();f.fleet.needsYou=undefined;
  expect(f.fleet.daemons.has('native')).toBe(false);expect(f.store.get(f.agent.id).activeId).toBeUndefined();expect(f.store.get(f.agent.id).threadId).toBe(pin);expect(f.cli.kill).not.toHaveBeenCalled();expect(replacement.kill).not.toHaveBeenCalled();
  await f.fleet.startInstance('native',f.config,true);expect(f.store.get(f.agent.id).threadId).toBe(pin);expect(f.fleet.daemons.get('native').nativePaneLifecycle.snapshot().launchId).not.toBe(old.launchId);expect(f.spawn).toHaveBeenCalledTimes(2);await f.fleet.stopInstance('native');
 });
