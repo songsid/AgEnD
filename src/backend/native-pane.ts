@@ -33,7 +33,7 @@ export function createNativePaneBackend(provider: "codex" | "claude-code", snaps
     if (provider !== "claude-code" || (detectors as ClaudePaneDetectors).readInputRow(pane) !== null
       || !/^[ \t]*(?:PowerShell|Bash) command[ \t]*$/m.test(pane)
       || !/^[ \t]*Do you want to proceed\?[ \t]*$/m.test(pane)
-      || !/^[ \t]*Esc to cancel\b/m.test(pane)) return null;
+      || !/^[ \t]*[Ee]sc to cancel\b/m.test(pane)) return null;   // M-4359: "esc to cancel" on 2.1.341
     const card = selectionCard(pane, "Claude Code");
     return card && card.options.some(option => /^Yes\b/.test(option.title)) ? card : null;
   };

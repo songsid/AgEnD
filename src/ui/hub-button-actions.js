@@ -3,6 +3,15 @@ const SET_ID = /^[a-f0-9]{32}$/;
 const ownStorage = () => { try { return globalThis.sessionStorage || null; } catch { return null; } };
 const indexes = v => Array.isArray(v) && v.length <= 10 && v.every(i => Number.isInteger(i) && i >= 0 && i < 10) && new Set(v).size === v.length;
 
+export function hubButtonFailureKey(code) {
+  switch (code) {
+    case "already-answered": return "buttonAlreadyAnswered";
+    case "expired": return "buttonExpired";
+    case "not-asker": return "buttonNotAsker";
+    default: return null;
+  }
+}
+
 export function createHubButtonActions(room, { client, entries, refresh, changed = () => {}, storage = ownStorage(), newKey = () => crypto.randomUUID() }) {
   const roomId = String(room.id), prefix = `agend-hub-buttons:${roomId}:`;
   const busy = new Set(), votes = new Map(), pending = new Map();
@@ -21,7 +30,7 @@ export function createHubButtonActions(room, { client, entries, refresh, changed
     if (!room.features?.includes("buttons-v1") || typeof client.chooseButtons !== "function") return { ok: false, code: "unsupported" };
     if (!SET_ID.test(setId)) return { ok: false, code: "invalid" };
     const b = view(setId);
-    if (!b || b.state !== "open") return { ok: false, code: "expired" };
+    if (!b || b.state !== "open") return { ok: false, code: b?.state === "chosen" ? "already-answered" : "expired" };
     if (busy.has(setId)) return { ok: false, code: "busy" };
     const desired = { setId, ...fields };
     let prior = pending.get(setId) || read(`pending:${setId}`);

@@ -1,3 +1,7 @@
+import {
+  AUTHORIZATION_CALLBACK_PREFIX,
+  promptCallbackPattern,
+} from "./prompts/registry.js";
 /**
  * #1939 S2b (design §0, §0.1): "Authorize this browser". A signed-in session asks; AgEnD posts a Confirm card in the DM of
  * the account the session was signed in as; **Confirm** there authorizes that session, **Not me** signs it out. The card
@@ -22,7 +26,6 @@ import type { WebAuthorityRefusal, WebPeer } from "./authority/web-authority.js"
 export const AUTHORIZATION_CARD_TTL_MS = 5 * 60_000;
 export const AUTHORIZATION_ASKS_PER_HOUR = 3;
 const HOUR_MS = 3_600_000;
-export const AUTHORIZATION_CALLBACK_PREFIX = "wauth:";
 
 export type AuthorizationAskRefusal = WebAuthorityRefusal | "pending" | "rate_limited" | "dm_unavailable";
 
@@ -349,7 +352,7 @@ export class SessionAuthorizationRequests {
   async handleCallback(data: { callbackData: string; userId?: string; chatId?: string; messageId?: string; threadId?: string; ack?: (notice?: string) => void }, adapterId: string): Promise<boolean> {
     if (!data.callbackData.startsWith(AUTHORIZATION_CALLBACK_PREFIX)) return false;
     this.restore();
-    const m = /^wauth:([0-9a-f]{32}):(confirm|notme)$/.exec(data.callbackData);
+    const m = promptCallbackPattern(AUTHORIZATION_CALLBACK_PREFIX, /([0-9a-f]{32}):(confirm|notme)$/).exec(data.callbackData);
     const c = m ? this.byNonce.get(m[1]!) : undefined;
     if (!m || !c) { await this.spent(data, adapterId); return true; }
     if (c.owner.adapterId !== adapterId || c.owner.userId !== String(data.userId ?? "")) { data.ack?.(this.deps.text.notYours()); return true; }
@@ -411,3 +414,5 @@ export class SessionAuthorizationRequests {
     catch (err) { this.deps.log.warn({ err: (err as Error)?.message }, "Could not remove a spent authorization card's buttons"); }
   }
 }
+
+export { AUTHORIZATION_CALLBACK_PREFIX } from "./prompts/registry.js";
