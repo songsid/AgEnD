@@ -65,7 +65,7 @@ export function dayOf(first, nowMs = Date.now()) {
  * card's rows instead of the office's own (a Hub room's office: the agent's owner and introduction); `display` the card's
  * name instead of the person's (a room's: the agent's own name, where the scene's label adds its owner).
  */
-export function cardModel({ node, lv, levels, share = false, state, now, where, rows: given = null, display = "" }) {
+export function cardModel({ node, lv, levels, share = false, state, now, where, rows: given = null, display = "", manager = null }) {
   const it = node.i || {};
   const names = node.i ? namesOf(node.i) : { primary: node.name, secondary: "" };
   const fx = fixedOf(node.name, levels);
@@ -91,7 +91,7 @@ export function cardModel({ node, lv, levels, share = false, state, now, where, 
     badge: on && fx && fx.hideLevel ? { mark: true, tier: 0 } : e ? { text: badgeText(e.level), tier: tierOf(e.level) } : null,
     level: showLevel ? { line1: detail ? `${tc("level", e.level)} · ${tc("work", tokens(e.workTokens))}` : tc("level", e.level), estimated: detail && e.estimated,
       line2: xp ? tc("toNext", tokens(xp.toNext), xp.next) : null, pct: xp ? xp.pct : null, next: xp ? xp.next : null } : null,
-    rows, rowItems, now, modelSwitch: !share ? modelSwitchText(it.model_observation?.active) : "",
+    rows, rowItems, now, manager: !share && !given && manager?.i ? namesOf(manager.i).primary : "", modelSwitch: !share ? modelSwitchText(it.model_observation?.active) : "",
   };
 }
 
@@ -482,6 +482,7 @@ export function OfficeCard({ model: m, avatar, sheet, place, onChat, onFind, onC
           <${CardName} name=${m.name} rename=${rename} />
           ${m.instance ? html`<div class="oo-card-instance mono" title=${m.instance}>${m.instance}</div>` : null}
           <div class="oo-card-state">${m.stateLine}</div>
+          ${m.manager ? html`<div class="oo-card-manager">${t("org.reportsTo", m.manager)}</div>` : null}
         </div>
         <button type="button" class="icon-btn oo-card-close" aria-label=${tc("close")} title=${tc("close")} onClick=${onClose}>×</button>
       </div>
@@ -527,6 +528,7 @@ export function OfficeCard({ model: m, avatar, sheet, place, onChat, onFind, onC
           <${CardName} name=${m.name} rename=${rename} />
           ${!hide.has("instance") && m.instance ? html`<div class="oo-card-instance mono" title=${m.instance}>${m.instance}</div>` : null}
           <div class="oo-card-state">${stateLine}</div>
+          ${m.manager ? html`<div class="oo-card-manager">${t("org.reportsTo", m.manager)}</div>` : null}
         </div>
         <button type="button" class="icon-btn oo-card-close" aria-label=${tc("close")} title=${tc("close")} onClick=${onClose}>×</button>
       </div>`;

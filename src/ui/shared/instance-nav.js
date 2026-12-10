@@ -23,6 +23,12 @@ import { themesShown, themesStore } from "./app-themes.js";
 import { machineName } from "./machine-name.js";
 import { identityClasses, identityOf, paintIdentity, useIdentityColors } from "./identity-color.js";
 import { dateTimeText } from "./clock-text.js";
+import { reportingTree } from "./reporting-tree.js";
+
+register("reporting", {
+  en: { reportsTo: "Reports to {0}" },
+  "zh-TW": { reportsTo: "直屬於 {0}" },
+});
 
 // Keep new copy beside its caller: a retained view-strings.js still links and renders the menu.
 register("agentRow", {
@@ -799,8 +805,10 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
         <input type="checkbox" checked=${sel.includes(value)} onChange=${() => flip(key, value)} /><span>${text(value)}</span></label>`)}</div>` : null}
     </div>`;
   };
-  const row = (name, g, i, count) => {
+  const row = (name, g, i, count, depth = 0) => {
     const it = byName.get(name);
+    const manager = !guest && !viewOnly ? byName.get(it.reports_to) : null;
+    const reporting = manager ? t("reporting.reportsTo", namesOf(manager).primary) : "";
     // #1722: both names, the preferred one first; one line when there is no other.
     const preferred = namesOf(it, compact && compactName ? compactName : names.primary);
     const label = compact && compactName ? preferred.primary : it.runtime === "windows" ? it.display_name || preferred.primary : preferred.primary;
@@ -841,9 +849,9 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
     const favorite = menuItems.find(item => item.key === "favorite");
     const contextFavorite = favorite ? { ...favorite, label: t(`agentRow.${starred ? "contextRemove" : "contextAdd"}`),
       onSelect: () => { setContext(null); favorite.onSelect(); } } : null;
-    return html`<li key=${name} data-agent-row=${name} class=${`v-li${!compact && two ? " two-line" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
-        ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${instanceTooltip(it)}
-        aria-label=${compact ? [...new Set([label, name, labelOf(it)])].join(" · ") : undefined}
+    return html`<li key=${name} data-agent-row=${name} data-reporting-depth=${depth ? Math.min(depth, 4) : undefined} class=${`v-li${!compact && two ? " two-line" : ""}`} ...${contextEvents(name)}><a class=${`inst v-inst${on ? " active" : ""}${starred ? " inst-favorite" : ""}${fade > 0 ? " replied" : ""}${mins != null && mins < 1 ? " just" : ""} ${identityClasses(id)}`}
+        ref=${(el) => { paintIdentity(el, id); paintReply(el, fade); }} href=${rowPath(name)} title=${[instanceTooltip(it), reporting].filter(Boolean).join("\n")}
+        aria-label=${compact ? [...new Set([label, name, labelOf(it), reporting].filter(Boolean))].join(" · ") : undefined}
         aria-current=${on ? "page" : undefined} onClick=${onPick} ...${dragProps({ type: "instance", name, group: g }, !fav)}>
       ${compact ? html`<${InstanceStatusDot} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} />`
         : html`<${InstanceAvatar} it=${it} state=${dotState(it, own(exec, name) ? exec[name] : null, waiting)} cli=${true} />`}
@@ -853,6 +861,8 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
           ${act ? html`<span class=${`inst-when${fade > 0 && act.person ? " fresh" : ""}`} title=${act.title}>${act.text}</span>` : null}</span>` : null}
         ${!compact && it.machine_id ? html`<span class=${`inst-machine${it.machine_status !== "online" ? " offline" : ""}`} title=${tn("tooltipMachine",{value:machineName(it.machine_id,it.machine_name)})}><span class="inst-machine-name">${machineName(it.machine_id,it.machine_name)}</span>${it.machine_status !== "online" ? html`<span class="inst-machine-status">${tn(it.machine_status === "revoked" ? "machineRevoked" : "machineOffline")}</span>` : null}</span>` : null}
         ${!compact && facet === "needs" ? html`<span class="inst-sub"><span class="badge-await" title=${waiting || t("app.approxNote")}>${t("app.needsYou")}</span></span>` : null}
+        ${reporting && !depth && !recent && !compact ? html`<span class="inst-manager" title=${reporting}>${reporting}</span>` : null}
+        ${reporting && depth ? html`<span class="sr-only">${reporting}</span>` : null}
         <span class="sr-only">${tn("tooltipBackend", { value: backendLabel(it.backend) })}</span></span>
     </a>${menuItems.length ? html`<${Menu} cls=${`inst-workspace inst-row-menu agent-menu${starred ? " is-favorite" : ""}`} fit=${true} topLayer=${true}
       ownerKey=${name} label=${t("agentRow.actions", label)} items=${menuItems}
@@ -889,11 +899,13 @@ export function InstanceNav({ route, items, loaded = true, exec = {}, awaiting =
         <div class="v-group-head fav-head"><${Icon} name="star" size=${14} cls="fav-mark" /><span class="grow">${tn("favorites")}</span><span class="count">${names.length}</span></div>
         <ul class="inst-list">${names.map((name, i) => row(name, g, i, names.length))}</ul></div>`;
       const folded = nav.collapsed.has(g);
+      const tree = folded ? [] : reportingTree(names, (name) => name,
+        (name) => !guest && !viewOnly ? byName.get(name)?.reports_to : undefined).ordered;
       return html`<div key=${g} class="v-group">
         <button type="button" class="v-group-head" aria-expanded=${folded ? "false" : "true"} onClick=${() => toggle(g)}
           title=${tn(folded ? "expandGroup" : "collapseGroup", { group: groupLabel(g) })} ...${dragProps({ type: "group", name: g })}>
           <${Icon} name="chevron" size=${14} cls=${folded ? "caret folded" : "caret"} /><${GroupMark} group=${g} /><span class="grow">${groupLabel(g)}</span><span class="count">${names.length}</span></button>
-        ${folded ? null : html`<ul class="inst-list">${names.map((name, i) => row(name, g, i, names.length))}</ul>`}
+        ${folded ? null : html`<ul class="inst-list">${tree.map(({ item, depth }, i) => row(item, g, i, tree.length, depth))}</ul>`}
       </div>`;
     })}
     ${loaded && shown.active && !shown.groups.length ? html`<p class="side-empty">${tn("filterNone")}</p>` : null}

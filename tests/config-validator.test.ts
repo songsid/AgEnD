@@ -301,3 +301,36 @@ describe("validateFleetConfig instances.X.startup warning (#2322)", () => {
     expect(result.warnings.some((x: { path: string }) => x.path.includes("startup"))).toBe(false);
   });
 });
+
+describe("instance reporting lines", () => {
+  const config = (instances: Record<string, object>, defaults = {}) => ({ defaults, instances });
+
+  it("accepts multiple levels, forward references and an existing stopped instance", () => {
+    expect(validateFleetConfig(config({
+      figure: { reports_to: "lead" }, lead: { reports_to: "general" },
+      detail: { reports_to: "figure" }, general: {},
+    })).errors).toEqual([]);
+  });
+
+  it.each([
+    [null, /non-empty/], [42, /non-empty/], [" ", /non-empty/],
+    ["constructor", /unknown instance/], ["child", /itself/],
+  ])("rejects reports_to=%s", (reports_to, message) => {
+    const result = validateFleetConfig(config({ child: { reports_to } }));
+    expect(result.errors).toContainEqual({ path: "instances.child.reports_to", message: expect.stringMatching(message) });
+  });
+
+  it("reports every cyclic edge and keeps configured and legacy General instances as roots", () => {
+    const result = validateFleetConfig(config({
+      first: { reports_to: "second" }, second: { reports_to: "third" }, third: { reports_to: "first" },
+      general: { reports_to: "first" }, dispatcher: { general_topic: true, reports_to: "first" },
+    }, { reports_to: "first" }));
+    expect(result.errors).toContainEqual({ path: "defaults.reports_to", message: expect.stringMatching(/under an instance/) });
+    for (const name of ["general", "dispatcher"]) {
+      expect(result.errors).toContainEqual({ path: `instances.${name}.reports_to`, message: expect.stringMatching(/General must be a root/) });
+    }
+    for (const name of ["first", "second", "third"]) {
+      expect(result.errors).toContainEqual({ path: `instances.${name}.reports_to`, message: "cycle: first → second → third → first" });
+    }
+  });
+});

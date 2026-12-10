@@ -26,6 +26,20 @@ describe("loadFleetConfig", () => {
     expect((fleet.instances.worker as any).tips).toBeUndefined();
   });
 
+  it("does not inherit reports_to from defaults and keeps explicit instance relationships", () => {
+    const path = join(tmpDir, "fleet.yaml");
+    writeFileSync(path, `defaults: {reports_to: lead}
+instances:
+  lead: {working_directory: /tmp}
+  worker: {working_directory: /tmp, reports_to: lead}
+  peer: {working_directory: /tmp}
+`);
+    const fleet = loadFleetConfig(path);
+    expect(fleet.instances.worker.reports_to).toBe("lead");
+    expect(fleet.instances.peer.reports_to).toBeUndefined();
+    expect(fleet.instances.lead.reports_to).toBeUndefined();
+  });
+
   it("loads fleet.yaml with defaults merged into instances", () => {
     const fleetPath = join(tmpDir, "fleet.yaml");
     writeFileSync(

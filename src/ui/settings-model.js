@@ -380,7 +380,17 @@ export function fullModelRequests(model, current) {
     const cur = fleet.instances || {};
     for (const [n, cfg] of Object.entries(model.instances)) {
       if (cur[n] && sameConfig(cfg, cur[n])) continue;
-      out.push({ method: cur[n] ? "PATCH" : "POST", url: `/api/settings/fleet/instances/${encodeURIComponent(n)}`, body: cfg });
+      let body = cfg;
+      if (cur[n] && cfg && typeof cfg === "object" && !Array.isArray(cfg)) {
+        const { reports_to, ...fields } = cfg;
+        const { reports_to: previousParent, ...previousFields } = cur[n];
+        if (reports_to !== previousParent) {
+          // Keep a reporting-only patch immediate, and explicitly clear a removed key.
+          const reporting = { reports_to: reports_to === undefined ? null : reports_to };
+          body = sameConfig(fields, previousFields) ? reporting : { ...cfg, ...reporting };
+        }
+      }
+      out.push({ method: cur[n] ? "PATCH" : "POST", url: `/api/settings/fleet/instances/${encodeURIComponent(n)}`, body });
     }
     for (const n of Object.keys(cur)) if (!(n in model.instances)) out.push({ method: "DELETE", url: `/api/settings/fleet/instances/${encodeURIComponent(n)}` });
   }

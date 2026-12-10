@@ -236,7 +236,7 @@ describe("settings impact schema", () => {
     for (const [path, impact] of Object.entries(schema.impacts)) {
       if (!path.startsWith("instance.") || impact !== "now") continue;
       const key = path.slice("instance.".length);
-      if (key === "delete") continue;                    // #2168: an operation (removeInstance applies it at once), not a field
+      if (key === "delete" || key === "reports_to") continue;  // Fleet operations and display metadata take no daemon update.
       expect(HOT_INSTANCE_CONFIG_KEYS.has(key as keyof InstanceConfig), path).toBe(true);
     }
   });
@@ -407,4 +407,16 @@ describe("no consumer keeps its own copy of the hot sets", () => {
     expect(src).not.toMatch(/const HOT_INSTANCE_CONFIG_KEYS\s*=/);
     expect(src).toContain('from "./instance-config-impact.js"');
   });
+});
+
+it("a display-only reports_to change is immediate and stays outside the daemon snapshot", async () => {
+  const { classifyInstanceChange, hotConfigUpdate } = await import("../src/instance-config-impact.js");
+  const old = makeDaemon().getConfigSnapshot();
+  const next = { ...old, reports_to: "lead" };
+  expect(classifyInstanceChange(old, next)).toBe("none");
+  expect(classifyInstanceChange(next, old)).toBe("none");
+  expect(classifyInstanceChange(next, { ...next, model: "new" })).toBe("restart");
+  expect(hotConfigUpdate(next)).not.toHaveProperty("reports_to");
+  expect(buildSettingsImpactSchema().impacts["instance.reports_to"]).toBe("now");
+  expect(buildSettingsImpactSchema().impacts["defaults.reports_to"]).toBeUndefined();
 });

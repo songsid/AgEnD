@@ -6,6 +6,7 @@ import { NativePaneCrashBudget } from "./native-pane-crash-budget.js";
 import { localWindowsCliEnabled, remoteRuntimeEnabled } from "./runtime-switches.js";
 import type { RuntimePaneSnapshot } from "./runtime-pane-protocol.js";
 import type { InteractionOwner } from "./backend/types.js";
+import { clearReportingParent } from "./reporting-lines.js";
 import { SettingsExecution, settingsUndo, undoSettingsPaths, type SettingsUndo } from "./settings-transaction.js";
 import { instanceTeams } from "./team-membership.js";
 import { classifyInstanceChange } from "./instance-config-impact.js";
@@ -2757,7 +2758,18 @@ export class InstanceLifecycle {
     }
 
     // Remove from fleet config and save
-    const persist = (): void => { delete this.ctx.fleetConfig!.instances[name]; this.ctx.saveFleetConfig(); };
+    const persist = (): void => {
+      const instances = this.ctx.fleetConfig!.instances;
+      delete instances[name];
+      const children = clearReportingParent(instances, name);
+      try {
+        this.ctx.saveFleetConfig();
+      } catch (error) {
+        instances[name] = config;
+        for (const child of children) child.reports_to = name;
+        throw error;
+      }
+    };
     if (execution) execution.mutate(persist); else { check(); persist(); }
     clearPausedMarker(this.ctx.getInstanceDir(name));
 
@@ -3218,10 +3230,9 @@ export class InstanceLifecycle {
     const oldIpc = this.ctx.instanceIpcClients.get(instanceName);
     if (oldIpc) { await oldIpc.close(); this.ctx.instanceIpcClients.delete(instanceName); }
 
-    // 4. Remove old config + routing (so new instance can reuse the name/topic)
+    // 4. Release routing for the replacement, which uses the same name and topic.
+    // Leave the config in place between saves so other instances keep that identity as their parent.
     if (topicId != null) this.ctx.routing.unregister(topicId, instanceName);
-    delete this.ctx.fleetConfig!.instances[instanceName];
-    this.ctx.saveFleetConfig();
 
     // 5. Clean instanceDir to avoid stale rotation-state.json / crash-history
     const instanceDir = this.ctx.getInstanceDir(instanceName);
