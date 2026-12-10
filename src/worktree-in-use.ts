@@ -41,3 +41,23 @@ export async function worktreeInUse(dir: string): Promise<boolean | null> {
   } catch { /* couldn't inspect */ }
   return null;
 }
+
+/**
+ * M-4350 (#5082 review r5): when a process started, as this host records it (Linux and WSL: /proc/<pid>/stat's start
+ * time; macOS: `ps -o lstart`). A pid only names the same process while this matches. null: no such process, or this
+ * host can't tell.
+ */
+export async function processStart(pid: number): Promise<string | null> {
+  try {
+    if (existsSync("/proc/self/stat")) {
+      const { readFile } = await import("node:fs/promises");
+      const stat = await readFile(`/proc/${pid}/stat`, "utf8");
+      return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null;   // field 22, counted after the name
+    }
+    if (process.platform === "darwin") {
+      const { stdout } = await run("ps", ["-o", "lstart=", "-p", String(pid)], { timeout: 5_000 });
+      return stdout.trim() || null;
+    }
+  } catch { /* gone */ }
+  return null;
+}

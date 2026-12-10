@@ -15,14 +15,14 @@ import yaml from "js-yaml";
 
 // `before[n]` / `after[n]` run around the n-th look (0: FleetManager's first; then the lifecycle's own looks), as if a
 // person or process wrote just then.
-const looks = vi.hoisted(() => ({ n: 0, before: {} as Record<number, () => void>, after: {} as Record<number, () => void> }));
+const looks = vi.hoisted(() => ({ n: 0, before: {} as Record<number, () => void>, after: {} as Record<number, () => void | Promise<void>> }));
 vi.mock("../src/worktree-changes.js", async (original) => {
   const real = await original<typeof import("../src/worktree-changes.js")>();
   return { ...real, worktreeChanges: async (config: any, dir: string) => {
     const n = looks.n++;
     looks.before[n]?.();
     const state = await real.worktreeChanges(config, dir);
-    looks.after[n]?.();
+    await looks.after[n]?.();
     return state;
   } };
 });
@@ -30,6 +30,7 @@ import { FleetManager } from "../src/fleet-manager.js";
 import { outboundHandlers } from "../src/outbound-handlers.js";
 import { worktreeAside, worktreeAsideMarker } from "../src/instance-lifecycle.js";
 import { WorktreeInUseError } from "../src/instance-removal.js";
+import { processStart } from "../src/worktree-in-use.js";
 import { uncommittedBody } from "../src/web-api.js";
 
 const dirs: string[] = [];
@@ -137,16 +138,72 @@ describe("without consent: what was checked is what is deleted", () => {
     expect(s.saved()[s.name]).toBeDefined();
   });
 
+  const exitOf = (child: ReturnType<typeof spawn>) => new Promise<void>(r => { if (child.exitCode !== null || child.signalCode) r(); else child.once("exit", () => r()); });
+
   it("#5082 r4: the agent's own process group has exited before the first look — what it writes as it ends is seen", async () => {
     const s = await setup();
     // A process of the agent's that outlives its CLI and writes on its way out (its own group, as the pane's would be).
     const child = spawn("bash", ["-c", `trap 'echo bye > "${s.wt}/on-exit.txt"; exit 0' TERM; while :; do sleep 0.1; done`], { detached: true, stdio: "ignore" });
     await new Promise(r => setTimeout(r, 300));
-    vi.spyOn(s.fm.lifecycle, "agentProcessGroup").mockResolvedValue(child.pid!);
+    vi.spyOn(s.fm.lifecycle, "agentProcessGroup").mockResolvedValue({ pid: child.pid!, start: await processStart(child.pid!) });
     expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toContain("has 1 uncommitted change");
     expect(readFileSync(join(s.wt, "on-exit.txt"), "utf8")).toBe("bye\n");
     expect(() => process.kill(-child.pid!, 0)).toThrow();
     untouched(s);
+  });
+
+  it("#5082 r5: a group whose leader is no longer the process read before the stop (its number reused) is never signalled: refused", async () => {
+    const s = await setup();
+    const child = spawn("bash", ["-c", `trap 'echo signalled > "${tmpdir()}/m4350-signalled-$$"' TERM HUP INT; sleep 30 & wait`], { detached: true, stdio: "ignore", cwd: tmpdir() });
+    try {
+      await new Promise(r => setTimeout(r, 300));
+      vi.spyOn(s.fm.lifecycle, "agentProcessGroup").mockResolvedValue({ pid: child.pid!, start: "an earlier process's start" });
+      expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toContain("couldn't read whether its worktree");
+      expect(() => process.kill(-child.pid!, 0), "still running: nothing was sent to it").not.toThrow();
+      expect(existsSync(join(tmpdir(), `m4350-signalled-${child.pid}`))).toBe(false);
+      untouched(s);
+    } finally { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* gone */ } await exitOf(child); }
+  }, 20_000);
+
+  it("#5082 r5: a removal superseded while it waits on the group sends it nothing", async () => {
+    const s = await setup();
+    const child = spawn("bash", ["-c", `trap 'echo signalled > "${tmpdir()}/m4350-signalled-$$"; exit 0' TERM; sleep 30 & wait`], { detached: true, stdio: "ignore", cwd: tmpdir() });
+    try {
+      await new Promise(r => setTimeout(r, 300));
+      let asserts = 0;
+      const execution = { assert: () => { if (++asserts > 1) throw new Error("held change superseded"); } } as any;
+      await expect(s.fm.lifecycle.removeWorktreeKeepingWork(s.name, execution, { pid: child.pid!, start: await processStart(child.pid!) }))
+        .rejects.toThrow("held change superseded");
+      expect(existsSync(join(tmpdir(), `m4350-signalled-${child.pid}`))).toBe(false);
+      expect(() => process.kill(-child.pid!, 0)).not.toThrow();
+      untouched(s);
+    } finally { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* gone */ } await exitOf(child); }
+  }, 20_000);
+
+  it("#5082 r5: the leader gone, its group's members still there: still the agent's group, ended", async () => {
+    const s = await setup();
+    // A leader that leaves a member behind in its group and exits (as a pane's shell does, its dev server running on).
+    const child = spawn("bash", ["-c", `(trap 'echo bye > "${s.wt}/member-exit.txt"; exit 0' TERM; while :; do sleep 0.1; done) & sleep 0.3; exit 0`], { detached: true, stdio: "ignore" });
+    const group = { pid: child.pid!, start: await processStart(child.pid!) };
+    await exitOf(child);
+    expect(() => process.kill(-group.pid, 0), "its member is still in the group").not.toThrow();
+    vi.spyOn(s.fm.lifecycle, "agentProcessGroup").mockResolvedValue(group);
+    expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toContain("has 1 uncommitted change");
+    expect(readFileSync(join(s.wt, "member-exit.txt"), "utf8")).toBe("bye\n");
+    expect(() => process.kill(-group.pid, 0)).toThrow();
+  });
+
+  it("#5082 r5: a shell inside that writes and quits right after the last look is found before that look: refused, the file never lost", async () => {
+    const s = await setup();
+    mkdirSync(join(s.wt, "src"));
+    const shell = spawn("sh", ["-c", "read x; echo late > late.txt"], { cwd: join(s.wt, "src"), stdio: ["pipe", "ignore", "ignore"] });
+    await new Promise(r => setTimeout(r, 200));
+    // Look 2 is the frozen copy's: if it came first, this shell would write and be gone before anything looked for it.
+    looks.after[2] = async () => { shell.stdin!.end("go\n"); await exitOf(shell); };
+    try {
+      expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toContain("a shell or editor has its worktree");
+      untouched(s);
+    } finally { shell.kill("SIGKILL"); await exitOf(shell); }
   });
 
   it("#5082 r4: an initialized submodule — clean, or with an edit its config says to ignore — keeps the worktree", async () => {
@@ -219,6 +276,16 @@ describe("startup after a stop in the middle", () => {
     writeFileSync(worktreeAsideMarker(s.wt), JSON.stringify({ agent: s.name, worktree: s.wt, source: s.r, gitdir: "/elsewhere/.git/worktrees/x" }) + "\n");
     git(s.r, "worktree", "lock", "--reason", "agend-removing", s.wt);
     await s.fm.lifecycle.restoreInterruptedWorktreeRemovals();
+    expect(locked(s.r, s.wt)).toBe(true);
+    expect(existsSync(worktreeAsideMarker(s.wt))).toBe(true);
+  });
+
+  it("#5082 r5: a copy aside pointing at another git record is not put back, even with its path free: folder, lock and marker stay", async () => {
+    const s = await setup(); stoppedMidway(s);
+    writeFileSync(join(worktreeAside(s.wt), ".git"), "gitdir: /elsewhere/.git/worktrees/x\n");
+    await s.fm.lifecycle.restoreInterruptedWorktreeRemovals();
+    expect(existsSync(s.wt)).toBe(false);
+    expect(readFileSync(join(worktreeAside(s.wt), "work.txt"), "utf8")).toBe("the person's\n");
     expect(locked(s.r, s.wt)).toBe(true);
     expect(existsSync(worktreeAsideMarker(s.wt))).toBe(true);
   });

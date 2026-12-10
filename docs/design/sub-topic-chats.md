@@ -65,12 +65,12 @@ From the 12/9 review, still open after #5014:
      A person's dashboard delete asks first.
    - Commits on the worktree's branch are safe either way: `git worktree remove` keeps the branch.
    - **As built (PR 1, #5082).** Without `discard_changes` nothing is forced:
-     1. the agent's own process group has exited (ended if need be; one that won't end refuses);
+     1. the agent's own process group has exited (ended if need be, but only while it is provably the same group; one that won't end refuses);
      2. the worktree is checked in place;
      3. a marker naming the agent is written beside it;
      4. git locks it (reason `agend-removing`);
      5. it is renamed to `<path>.agend-removing`;
-     6. that frozen copy is checked again, whole, and no process may have it open (a shell's current folder or an editor's open file; `/proc` on Linux and WSL, `lsof` on macOS);
+     6. no process may have the copy open (a shell's current folder or an editor's open file; `/proc` on Linux and WSL, `lsof` on macOS), and only then is it checked again, whole. So anything written after that check comes from a process that had the copy open when it was looked for;
      7. only then is it deleted, unlocked and pruned.
 
      Anything that counts, an open one, or any failure puts it back and refuses. Startup puts back a copy a stop left aside, and never deletes one. AgEnD's own files count as AgEnD's by content only: recomputed from the bundled source, or a sha256 recorded when AgEnD wrote them. An initialized submodule counts, even when clean.
