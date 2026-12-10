@@ -122,11 +122,11 @@ it.each([true, false])("only a count-aware Fleet gets counts for an earlier atta
   expect(JSON.stringify(history.payload)).not.toContain(a.id);
 });
 
-it("keeps the saved context without counts when an earlier reply arrives before delivery", async () => {
+it("keeps the saved context without counts when earlier text expires before delivery", async () => {
   const w = await world(COUNTS);
   const file = await w.upload("earlier.txt", "earlier file");
   await w.post("", [file.id]);
-  const firstAsk = await w.ask();
+  const earlier = await w.post("Earlier room context");
   w.r.setTransport(false);
   const queued = await w.post("@Notes second question", [], [w.notes.id]);
   const saved = w.r.db.prepare("SELECT id, payload_ref FROM hub_room_deliveries WHERE parent_id=? AND state='queued'")
@@ -134,10 +134,11 @@ it("keeps the saved context without counts when an earlier reply arrives before 
   const retained = roomAskBaseSchema.parse(JSON.parse(w.r.httpDeps.content.get(saved.payload_ref)!.question!));
   expect(retained.context).toEqual([
     { author: "Alex", text: "", at: expect.any(Number) },
-    { author: "Alex", text: "@Notes look", at: expect.any(Number) },
+    { author: "Alex", text: "Earlier room context", at: expect.any(Number) },
   ]);
-  await w.answer(firstAsk, "An earlier reply has arrived");
-  expect((await w.page()).some(row => row.text === "An earlier reply has arrived")).toBe(true);
+  // Expire just the earlier post's content while the newer delivery is queued.
+  expect(w.r.db.prepare("DELETE FROM hub_audit_content WHERE ref=(SELECT content_ref FROM hub_room_posts WHERE id=?)")
+    .run(earlier).changes).toBe(1);
   w.r.setTransport(true);
   w.link.alive = false;
   const next = w.r.link(w.fleetId, w.r.admin, 2, COUNTS);
