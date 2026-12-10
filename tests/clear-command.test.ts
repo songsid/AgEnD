@@ -1,3 +1,5 @@
+import { promptTime } from "../src/prompts/settle.js";
+import { promptReason } from "../src/prompts/reasons.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -235,7 +237,7 @@ describe("/clear nonce confirmation", () => {
     expect(editMessage).toHaveBeenCalledWith(
       "fleet-group",
       "clear-message",
-      t("clear.confirm_message", "worker") + "\n🧹 Clear command sent (`/clear`).",
+      expect.stringContaining(t("clear.confirm_message", "worker") + "\n🧹 Clear command sent (`/clear`). admin answered at "),
       "worker-topic",
     );
   });
@@ -253,7 +255,7 @@ describe("/clear nonce confirmation", () => {
     expect(editMessageRemoveButtons).toHaveBeenCalledWith(
       "fleet-group",
       "clear-message",
-      "⚠️ Clear worker's conversation history? This cannot be undone.\n❌ Clear cancelled for worker.",
+      expect.stringContaining("⚠️ Clear worker's conversation history? This cannot be undone.\n❌ Clear cancelled for worker. admin answered at "),
       "worker-topic",
     );
   });
@@ -270,7 +272,7 @@ describe("/clear nonce confirmation", () => {
     expect(editMessageRemoveButtons).toHaveBeenCalledWith(
       "fleet-group",
       "clear-message",
-      "⚠️ Clear worker's conversation history? This cannot be undone.\n⌛ Clear confirmation for worker expired.",
+      t("clear.confirm_message", "worker") + "\n" + t("prompt.outcome.expired", promptTime(Date.now())),
       "worker-topic",
     );
 
@@ -290,12 +292,12 @@ describe("/clear nonce confirmation", () => {
     const title = t("clear.confirm_message", "worker");
     await vi.advanceTimersByTimeAsync(15_000);
     expect(editMessageRemoveButtons).toHaveBeenCalledExactlyOnceWith("fleet-group", "clear-message",
-      title + "\n" + t("clear.expired", "worker"), "worker-topic");
+      title + "\n" + t("prompt.outcome.expired", promptTime(Date.now())), "worker-topic");
     const ack = vi.fn();
     await (fm as any).handleClearConfirmation({
       ...callback(confirmId, type), clickedText: title, clickedButtonPresent: true, ack,
     }, adapter.id, adapter);
-    expect(ack).toHaveBeenCalledWith(t("buttons.stale_named", title));
+    expect(ack).toHaveBeenCalledWith(promptReason("ended-expired", title, promptTime(Date.now())));
     expect(editMessageRemoveButtons).toHaveBeenCalledTimes(1);
     expect(adapter.removeMessageButtons).not.toHaveBeenCalled();
     expect(ipcSend).not.toHaveBeenCalled();

@@ -214,7 +214,7 @@ describe("Telegram /dashboard: the General menu message follows the steps", () =
     expect(final).toContain("✅ ② Download cloudflared: 40.0 / 40.0 MB · 8 s");
     expect(final).toContain(`✅ ④ ${t("dashboard.progress.tunnel")} · 2 s`);
     expect(final).toContain(`✅ ⑤ ${t("dashboard.progress.address")} · 3 s`);
-    expect(final.endsWith(`\n\n${t("dashboard.private_sent")}`)).toBe(true);
+    expect(final).toContain(`\n\n${t("dashboard.private_sent")} admin answered at `);
     for (const x of texts) { expect(x).not.toContain("trycloudflare"); expect(x).not.toMatch(/[A-Z0-9]{4}-[A-Z0-9]{4}/); }
     expect(h.adapter.sendDirect.mock.calls[0][1]).toContain("https://sample.trycloudflare.com/signin");
     await h.cleanup();

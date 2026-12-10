@@ -596,7 +596,9 @@ import { authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthor
 import { AuthorityStateStore, namedLinkLastTurnedOff, type AuthorityState } from "./authority/authority-state.js";
 import { SessionAuthorizations, type SessionAuthorization } from "./authority/session-authorizations.js";
 import { SessionAuthorizationRequests, fileAuthorizationCardStore, type AuthorizationAskRefusal } from "./web-session-authorization.js";
-import { PromptMechanism, endedPromptText, nonceMessageKey, noticePreview } from "./prompts/mechanism.js";
+import { PromptMechanism, nonceMessageKey, noticePreview } from "./prompts/mechanism.js";
+import { promptReason } from "./prompts/reasons.js";
+import { postPromptOutcome } from "./prompts/settle.js";
 import type { AdapterCallbackData, NonceButtonEntry, PrivateSentMessage } from "./prompts/spec.js";
 export { LOGIN_CALLBACK_PREFIX } from "./prompts/registry.js";
 export { noticePreview } from "./prompts/mechanism.js";
@@ -4099,7 +4101,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // the message again only when it differs.
       const starting = t("update.chatcard.by", t("update.chatcard.state_updating", shownVersion), by);
       const key = nonceMessageKey(entry.adapterId, entry.chatId, String(messageId ?? ""));
-      this.answeringNonceMessages.set(key, t("update.chatcard.state_updating", shownVersion));
+      this.answeringNonceMessages.add(key);
       data.ack?.();
       await this.retireNonceButtons(entry, String(messageId ?? ""), starting);
       try {
@@ -6353,7 +6355,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           prefix: OFFICE_PACK_CALLBACK_PREFIX, alertType: "clear_confirm", instanceName: pending.instance, adapter, adapterId, chatId,
           ...(topic ? { threadId: topic } : {}), message: text,
           choices: [{ action: "approve", label: t("office_packs.approve_button") }, { action: "reject", label: t("office_packs.reject_button") }],
-          expiredText: t("office_packs.expired", ""), timeoutMs: Math.max(1_000, pending.expires_at - Date.now()),
+          expiredText: t("office_packs.expired"), timeoutMs: Math.max(1_000, pending.expires_at - Date.now()),
         });
         if (this.officePackTools.pendingViews().some(v => v.id === pending.id)) this.officePackPrompts.set(pending.id, nonce);
         else this.retireOfficePackNonce(nonce, t("office_packs.gone"));
@@ -7613,7 +7615,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!view || !["offered", "not-now"].includes(view.state)) return { ok: false, error: t("update.ask.nothing", this.describeUpdateOffer()) };
     if (at !== undefined && (!Number.isSafeInteger(at) || at <= Date.now() || at > Date.now() + 7 * 24 * 60 * 60_000)) return { ok: false, error: t("update.ask.bad_time") };
     const place = this.updateChatCardPlace();
-    if (!place) return { ok: false, error: t("kiro_migrate.no_general") };
+    if (!place) return { ok: false, error: t("update.ask.no_general") };
     let current = "?";
     try { current = this.runningAgendVersion(); } catch { /* unknown */ }
     const zh = getLocale() === "zh-TW";   // en spells the month (the leader, #4560): "Sat 5 Dec, 03:03", not a day/month "05/12"
@@ -7631,7 +7633,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const expiry = setTimeout(() => this.pendingUpdateAsks.delete(nonce), UPDATE_ASK_TIMEOUT_MS + 60_000);
       expiry.unref?.();
     } catch (err) {
-      return { ok: false, error: `${t("kiro_migrate.no_general")} (${(err as Error).message})` };
+      return { ok: false, error: `${t("update.ask.no_general")} (${(err as Error).message})` };
     }
     return { ok: true, text: t("update.ask.requested") };
   }
@@ -7706,15 +7708,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const general = this.findGeneralInstance(), adapterId = general ? this.getInstanceAdapterId(general) : undefined;
       const adapter = general ? this.getAdapterForInstance(general) : undefined, chatId = general ? this.getGroupIdForInstance(general) : undefined;
       const topic = general ? String(this.fleetConfig?.instances[general]?.topic_id ?? "") : "";
-      if (!general || !adapterId || !adapter || !chatId) return { ok: false, error: t("kiro_migrate.no_general") };
+      if (!general || !adapterId || !adapter || !chatId) return { ok: false, error: t("kiro_reconcile.no_general") };
       const nonce = await this.postNonceButtonPromptOrThrow({ prefix: KIRO_RECONCILE_CALLBACK_PREFIX, alertType: "clear_confirm", instanceName: name,
         adapter, adapterId, chatId, ...(topic ? { threadId: topic } : {}), message: kiroReconciliationPrompt(plan),
-        choices: [{ action: "confirm", label: t("kiro_migrate.confirm_button") }, { action: "cancel", label: t("kiro_migrate.cancel_button") }],
-        expiredText: t("kiro_migrate.expired", name), timeoutMs: KIRO_MIGRATE_TIMEOUT_MS });
+        choices: [{ action: "confirm", label: t("settings_confirm.confirm_button") }, { action: "cancel", label: t("kiro_migrate.cancel_button") }],
+        expiredText: t("kiro_reconcile.expired", name), timeoutMs: KIRO_MIGRATE_TIMEOUT_MS });
       this.pendingKiroReconciliations.set(nonce, plan);
       setTimeout(() => this.pendingKiroReconciliations.delete(nonce), KIRO_MIGRATE_TIMEOUT_MS + 60_000).unref?.();
       this.eventLog?.insert(name, "kiro_reconcile", { phase: "requested", keep, archive, rollbackReceipt, message: kiroReconciliationPrompt(plan) });
-      return { ok: true, text: t("kiro_migrate.requested") };
+      return { ok: true, text: t("kiro_reconcile.requested") };
     } catch (error) { return { ok: false, error: error instanceof SyntaxError ? "Malformed reconciliation data" : (error as Error).message }; }
   }
 
@@ -7726,7 +7728,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const nonce = data.callbackData.slice(KIRO_RECONCILE_CALLBACK_PREFIX.length, KIRO_RECONCILE_CALLBACK_PREFIX.length + 32);
     const plan = this.pendingKiroReconciliations.get(nonce); this.pendingKiroReconciliations.delete(nonce);
     if (action === "cancel" || !plan) {
-      await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, t(plan ? "kiro_migrate.cancelled" : "kiro_migrate.expired", entry.instanceName));
+      await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, t(plan ? "kiro_reconcile.cancelled" : "kiro_reconcile.expired", entry.instanceName));
       this.eventLog?.insert(entry.instanceName, "kiro_reconcile", { phase: "cancelled_or_expired", userId: data.userId }); return true;
     }
     let outcome: { ok: boolean; text: string; receipt?: string };
@@ -7828,11 +7830,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * M-4320 (#5053): the Muse door's owner service — the shared owner-app host
    * with the door's attribution baked in. Null before the owner control starts.
    */
-  async museDoorService(via: import("./connect/service.js").DeliverVia): Promise<import("./connect/protocol.js").OwnerAppService | null> {
+  async museDoorService(tokenId: string, liveTokenIds: () => ReadonlySet<string>, via: import("./connect/service.js").DeliverVia): Promise<import("./connect/protocol.js").OwnerAppService | null> {
     if (!this.ownerAppHost || this.shuttingDown) return null;
-    const { createOwnerAppService } = await import("./connect/service.js");
-    return createOwnerAppService(this.ownerAppHost, via);
+    const [{ createOwnerAppService }, { MuseDoorServices }] = await Promise.all([import("./connect/service.js"), import("./muse-door.js")]);
+    const host = this.ownerAppHost;
+    if (!host || this.shuttingDown) return null;
+    // M-4357: one service per token, so a retry with the operation_id a send returned finds that send.
+    this.museDoorServices ??= new MuseDoorServices();
+    return this.museDoorServices.get(host, tokenId, liveTokenIds, () => createOwnerAppService(host, via));
   }
+  private museDoorServices: import("./muse-door.js").MuseDoorServices<import("./connect/protocol.js").OwnerAppService> | null = null;
 
   private get webToken(): string | null { return readWebToken(this.dataDir); }
   /**
@@ -9431,7 +9438,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     api.saveSharingPolicy({agent, exposureId: shown.exposureId, consentId: shown.consentId, expectedVersion: 0,
       level: choice.level, text: choice.text}, {platform:"web", id:JSON.stringify([person.platform, person.adapterId, person.userId])}, assertCurrent);
     const nonce = this.hubPolicyCards.get(agent);
-    if (nonce) this.retireHubPolicyOffer(nonce, getLocale() === "zh-TW" ? "已儲存分享原則。" : "Sharing policy saved.");
+    if (nonce) this.retireHubPolicyOffer(nonce, t("hub_policy.saved"));
     this.hubPolicyCards.delete(agent);
     this.hubPolicyAttempts.delete(agent);
     this.needsYou?.poke();
@@ -9469,8 +9476,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       offer = { choices: hubPolicyFallback(locale), recommended: 2, message: "" };
     }
     const { choices, recommended, message } = offer;
-    const expire = locale === "zh-TW" ? "這份分享原則提議已失效。" : "This sharing policy offer has expired.";
-    const recommendation = locale === "zh-TW" ? "（建議）" : " (recommended)";
+    const expire = t("hub_policy.offer_expired");
+    const recommendation = t("hub_policy.recommended_suffix");
     const previous = this.hubPolicyCards.get(agent);
     const assertShare = () => {
       const live = this.hubMemberExposures() === api && api.sharingPolicy?.(agent);
@@ -9559,16 +9566,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return !!person && !!latest && latest.platform === person.platform && latest.adapterId === person.adapterId
         && latest.userId === person.userId && this.isHubPolicyAdmin(latest);
     };
-    if (!current()) { data.ack?.(t("buttons.admin_only")); return true; }
+    if (!current()) { data.ack?.(promptReason("verified-admin")); return true; }
     const claim = this.consumeNonceCallback(HUB_POLICY_CALLBACK_PREFIX, promptCallbackPattern(HUB_POLICY_CALLBACK_PREFIX, /([0-9a-f]{32}):(level-[123])$/), data, adapterId, adapter,
       undefined, (_user, entry) => !!entry.messageId && !!entry.policySave && current());
     if (!claim || claim === "consumed") return true;
     const { entry, action } = claim;
-    let text = getLocale() === "zh-TW" ? "無法儲存這份分享原則，請重新提出。" : "This sharing policy could not be saved. Ask for a new offer.";
+    let text = t("hub_policy.save_failed");
     try {
       if (!entry.policySave || !person || !entry.lifecycleCurrent?.()) throw Error("expired");
       await entry.policySave(action, person, () => current() && entry.lifecycleCurrent?.() === true, this.webPromptClicks.has(data));
-      text = getLocale() === "zh-TW" ? "已儲存分享原則。" : "Sharing policy saved.";
+      text = t("hub_policy.saved");
     } catch { this.webPromptClaims.delete(data); }
     await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
     return true;
@@ -15823,8 +15830,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   private async armDashboardCloseStep(prev: NonceButtonEntry, confirm: boolean, data: AdapterCallbackData): Promise<void> {
     const nonce = randomBytes(16).toString("hex");
-    const { timer: _timer, nonce: _old, ...rest } = prev;
-    const entry: NonceButtonEntry = { ...rest, nonce, closeStep: confirm, createdAt: Date.now() };
+    const { timer: _timer, nonce: _old, decision: _decision, end: _end, ...rest } = prev;
+    const now = Date.now();
+    const entry: NonceButtonEntry = { ...rest, nonce, closeStep: confirm, createdAt: now, deadline: now + 5 * 60_000 };
     entry.timer = setTimeout(() => {
       if (this.pendingNonceButtons.get(nonce) !== entry) return;
       this.pendingNonceButtons.delete(nonce);
@@ -15851,16 +15859,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // The sign-in message may still hold a usable link and code. Remove only its buttons.
     try {
       if (data.replaceClickedButtons) await data.replaceClickedButtons([]);
-      else await entry.adapter.removeMessageButtons?.(entry.chatId, entry.messageId ?? data.messageId, entry.threadId);
+      else if (!entry.retire) await entry.adapter.removeMessageButtons?.(entry.chatId, entry.messageId ?? data.messageId, entry.threadId);
     } catch (err) {
       this.logger.debug({ err }, "Could not remove the public link's spent buttons");
     }
-    if (data.respondPrivate) {
-      try { await data.respondPrivate(outcome); return; }
-      catch (err) { this.logger.debug({ err }, "Could not send the private public-link outcome"); }
-    }
-    await entry.adapter.sendText(entry.chatId, outcome, { threadId: entry.threadId })
-      .catch(err => this.logger.warn({ err }, "Could not post the public-link outcome"));
+    await postPromptOutcome(entry, outcome, data.respondPrivate)
+      .catch(() => this.logger.warn({ prefix: entry.prefix }, "Could not post the public-link outcome"));
   }
 
   /** Why the DM did not go, for the log only (Discord 50007 = the user does not accept DMs from this server's members). */
@@ -15910,20 +15914,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const kind = /:([a-z]+)$/.exec(data.callbackData)?.[1];
     const stepAction = kind === "confirm" || kind === "keep";
     const claimed = this.consumeNonceCallback(DASHBOARD_CALLBACK_PREFIX, promptCallbackPattern(DASHBOARD_CALLBACK_PREFIX, /([0-9a-f]{32}):(local|public|close|confirm|keep)$/), data, adapterId, adapter,
-      undefined, (userId, e) => this.isFleetAdmin(userId, adapterId) && stepAction === (e.closeStep === true));
+      undefined, (userId, e) => this.isFleetAdmin(userId, adapterId)
+        && (stepAction === (e.closeStep === true) || promptReason("invalid-answer")));
     if (claimed === null) return false;
     if (claimed === "consumed") return true;
     const { entry, action } = claimed;
     const owner = entry.dashboardOwner;
     const messageId = entry.messageId ?? data.messageId;
     if (!owner || !this.publicOwnerCurrent(owner)) {
-      await this.retireNonceButtons(entry, messageId, t("not_authorized"), data.editClicked);
+      await this.retireNonceButtons(entry, messageId, t("not_authorized"), data.editClicked, undefined, data.respondPrivate);
       return true;
     }
     if (action === "close" || action === "keep" || action === "confirm") {
       const link = this.publicWebLink;
       if (!entry.publicExposureId || link?.exposureId !== entry.publicExposureId) {
-        await this.reportDashboardCloseProblem(entry, data, t("buttons.stale_notice"));
+        await this.reportDashboardCloseProblem(entry, data, promptReason("unknown"));
         return true;
       }
       // A tap on 關閉公開連結 closes nothing: it offers 確定關閉 / 取消 on the same message (the button sits right above
@@ -15937,7 +15942,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         this.logger.warn({ err }, "Could not confirm the public link stopped");
         return null;
       });
-      await this.retireNonceButtons(entry, messageId, t(result?.confirmed ? "dashboard.public_closed" : "dashboard.public_cleanup"), data.editClicked);
+      if (result?.confirmed && entry.privateBody) entry.endContext = t("dashboard.public_close");
+      await this.retireNonceButtons(entry, messageId, t(result?.confirmed ? "dashboard.public_closed" : "dashboard.public_cleanup"), data.editClicked, undefined, data.respondPrivate);
       return true;
     }
     // The click is claimed and its buttons are spent: say so on the menu now. A public link follows each of its steps
@@ -16041,7 +16047,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #1686: attach the deep-link button on the failure outcome (Telegram only; Discord and the editClicked path ignore urlButtons).
     const failUrlButtons = tgLink ? [{ label: t("dashboard.start_web_label"), url: tgLink }] : undefined;
     await this.retireNonceButtons(entry, entry.messageId ?? data.messageId,
-      lastSteps ? renderPublicLinkProgress(lastSteps, performance.now(), outcome) : outcome, data.editClicked, failUrlButtons);
+      lastSteps ? renderPublicLinkProgress(lastSteps, performance.now(), outcome) : outcome, data.editClicked, failUrlButtons, data.respondPrivate);
     return true;
   }
 
@@ -24999,7 +25005,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   listWebPrompts(): Array<{ instance: string; nonce: string; text: string; actions: Array<{ id: string; label: string; hint?: string; role?: import("./backend/types.js").RemoteCardRole; confirmation?: import("./backend/types.js").RemoteCardOption["confirmation"] }>; view?: import("./backend/types.js").RemoteCardView; expiresAt: number; links?: import("./topic-link.js").TextLink[] }> {
     const open: ReturnType<FleetManager["listWebPrompts"]> = [];
     for (const [nonce, e] of this.pendingNonceButtons) {
-      if (e.web) open.push({ instance: e.instanceName, nonce, ...e.web });
+      if (e.web && !this.promptOverdue(e)) open.push({ instance: e.instanceName, nonce, ...e.web });
     }
     return open;
   }
@@ -25191,7 +25197,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         await this.retireNonceButtons(
           pending,
           pending.messageId ?? data.messageId,
-          pending.expiredText,
+          t("tips.unavailable"),
         );
         await pending.adapter.sendText(
           pending.chatId,
@@ -25208,7 +25214,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         await this.retireNonceButtons(
           pending,
           pending.messageId ?? data.messageId,
-          pending.expiredText,
+          t("tips.unavailable"),
         );
         await pending.adapter.sendText(
           pending.chatId,
@@ -25230,9 +25236,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       await this.retireNonceButtons(
         pending,
         pending.messageId ?? data.messageId,
-        // Confusion is feedback, not a dismissal. Keep the Tip readable while
-        // retiring this one-shot prompt; it remains eligible for future draws.
-        pending.expiredText,
+        t("tips.feedback_recorded"),
       );
       await pending.adapter.sendText(
         pending.chatId,
@@ -25267,7 +25271,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // chat history and remove just the now-consumed button. Append a short
       // confirmation so the user sees feedback (unlike the pre-#605 version
       // that replaced the entire message with just the confirmation line).
-      `${pending.expiredText}\n\n${t("tips.dismissed")}`,
+      t("tips.dismissed"),
     );
     const state = this.readTipState();
     if (state && !state.advancedUnlocked && canUnlockAdvancedTips(state.dismissed)) {
@@ -26460,21 +26464,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // final check from that effect. Uncertainty/throw never reaches IPC.
       const result = admitted && current()
         ? await this.topicCommands.sendClear(pending.instanceName) : t("menu.click_stale");
-      await pending.adapter.editMessage(
-        pending.chatId,
-        pending.messageId ?? data.messageId,
-        endedPromptText(pending.endContext, result),
-        pending.threadId,
-      );
+      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, result);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error({ err, instanceName: pending.instanceName }, "Clear command failed");
-      await pending.adapter.editMessage(
-        pending.chatId,
-        pending.messageId ?? data.messageId,
-        endedPromptText(pending.endContext, t("clear.failed", pending.instanceName, message)),
-        pending.threadId,
-      ).catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
+      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, t("clear.failed", pending.instanceName, message)).catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
         "Failed to show clear command error"));
     }
     return true;
@@ -26526,7 +26520,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         prefix, alertType: "exit_restart", instanceName, ...web,
         message, extra,
         choices,
-        expiredText: t("exit.expired", instanceName),
+        expiredText: t("oom.expired", instanceName),
       });
       return;
     }
@@ -26603,21 +26597,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try {
       await this.restartSingleInstance(pending.instanceName, { explicit: true, ownerCurrent: current, ...(oom ? { freshStart: action === "fresh", sessionOomRetry: pending.sessionOomRetry,
         ...(pending.confirmationCurrent ? { recoveryCurrent: pending.confirmationCurrent } : {}) } : {}) });
-      await pending.adapter.editMessage(
-        pending.chatId,
-        pending.messageId ?? data.messageId,
-        endedPromptText(pending.endContext, t("exit.restarted", pending.instanceName)),
-        pending.threadId,
-      );
+      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, t("exit.restarted", pending.instanceName));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error({ err, instanceName: pending.instanceName }, "Normal-exit restart failed");
-      await pending.adapter.editMessage(
-        pending.chatId,
-        pending.messageId ?? data.messageId,
-        endedPromptText(pending.endContext, err instanceof RestartSupersededError ? message : t("exit.restart_failed", pending.instanceName, message)),
-        pending.threadId,
-      ).catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
+      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, err instanceof RestartSupersededError ? message : t("exit.restart_failed", pending.instanceName, message)).catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
         "Failed to show normal-exit restart error"));
     }
     return true;
@@ -26813,12 +26797,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     } catch (err) {
       this.logger.warn({ err, instanceName: pending.instanceName, generalName: pending.generalName },
         "Failed to deliver interactive prompt assistance to General");
-      await pending.adapter.editMessage(
-        pending.chatId,
-        pending.messageId ?? data.messageId,
-        endedPromptText(pending.endContext, t("interactive.delivery_failed", pending.instanceName)),
-        pending.threadId,
-      );
+      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, t("interactive.delivery_failed", pending.instanceName));
     }
     return true;
   }
@@ -26914,7 +26893,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // A typed answer from the dashboard must come with its text; refused before the claim, so the buttons stay.
     const match = REMOTE_CARD_CALLBACK_RE.exec(data.callbackData);
     if (match?.[2] === "text" && remoteCardAction("text", this.webPromptTexts.get(data)) === null) {
-      data.ack?.(t("buttons.stale_notice"));
+      data.ack?.(promptReason("unknown"));
       return true;
     }
     const claimed = this.consumeNonceCallback(REMOTE_CARD_CALLBACK_PREFIX, REMOTE_CARD_CALLBACK_RE, data, callbackAdapterId, receivingAdapter,
@@ -29628,7 +29607,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       (userId, entry) => {
         if (entry.requesterUserId !== userId) return t("buttons.not_allowed");
         if (!this.isFleetAdmin(userId, callbackAdapterId)) return false;
-        return this.webLogin.resendTokenCurrent(entry.loginResendClaim) || t("buttons.stale_notice");
+        return this.webLogin.resendTokenCurrent(entry.loginResendClaim) || promptReason("unknown");
       },
     );
     if (claimed === null) return false;
@@ -30532,21 +30511,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     );
     try {
       await this.restartSingleInstance(pending.instanceName, { explicit: true, ownerCurrent: current });
-      await pending.adapter.editMessage(
-        pending.chatId,
-        pending.messageId ?? data.messageId,
-        endedPromptText(pending.endContext, t("hang.restarted", pending.instanceName)),
-        pending.threadId,
-      );
+      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, t("hang.restarted", pending.instanceName));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error({ err, instanceName: pending.instanceName }, "Hang force-restart failed");
-      await pending.adapter.editMessage(
-        pending.chatId,
-        pending.messageId ?? data.messageId,
-        endedPromptText(pending.endContext, err instanceof RestartSupersededError ? message : t("hang.restart_failed", pending.instanceName, message)),
-        pending.threadId,
-      ).catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
+      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, err instanceof RestartSupersededError ? message : t("hang.restart_failed", pending.instanceName, message)).catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
         "Failed to show hang restart error"));
     }
     return true;

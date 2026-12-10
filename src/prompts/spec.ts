@@ -1,3 +1,4 @@
+import type { PromptDecision, PromptEnd } from "./settle.js";
 import type { RemoteCard } from "../backend/types.js";
 import type { AlertData, ChannelAdapter, Choice } from "../channel/types.js";
 import type { PreparedContactChange } from "../contact-change-proposals.js";
@@ -53,6 +54,11 @@ export interface NonceButtonEntry {
   expiredText: string;
   /** The first line as posted, or the full body for a private sign-in message. */
   endContext?: string;
+  /** A close-control expiry may leave a still-usable private sign-in body in place. */
+  privateBody?: boolean;
+  deadline?: number;
+  decision?: PromptDecision;
+  end?: PromptEnd;
   /** interactive-assist only: the General that will receive the assist request. */
   generalName?: string;
   /** interactive-assist only: detected prompt kind (login/permission/...). */
