@@ -30,6 +30,7 @@ import { AddAccountDialog, RemoveAccountDialog, SignOutDialog, SIGN_OUT_CLIS, ma
 import { machineSignInStore, openMachineSignIn } from "./machine-signin.js";   // #3190 Part 3c
 import { KeepAliveControl } from "./accounts-keepalive.js";   // #3292
 import { UsageSigninLine } from "./accounts-usage-signin.js";   // M-4298
+import { dateTimeText } from "/assets/clock-text.js";   // M-4297
 // AGEND-133 (#3521). AGEND-144 (Prism on #3539, P2-5): `VersionLine` is new in #3539's host-install.js. A static named import of it fails to LINK against a retained older host-install.js (a tab or
 // cache that still holds #3536's module: "does not provide an export named 'VersionLine'") and takes the whole page with it. A namespace import links with either; the names both modules
 // have are read as before, and a copy of host-install.js without the version line simply shows no version line (the Install button and the run are all it ever had).
@@ -215,6 +216,23 @@ register("accounts", {
   en: { onHost: "On this AgEnD host" },
   "zh-TW": { onHost: "在這台 AgEnD 主機上" },
 });
+// M-4297: a Team or Enterprise Claude login near its stored end date, in the CLI's words (never that it ended).
+register("accounts", {
+  en: {
+    endsBetween: "This sign-in may end between {0} and {1}. Renewing it does not move those dates. Connect the account again before then.",
+    endsUntil: "This sign-in can end at any time until {0}. Renewing it does not move that date. Connect the account again before then.",
+  },
+  "zh-TW": {
+    endsBetween: "這個登入可能在 {0} 到 {1} 之間結束。續期不會改變這些日期。請在那之前重新連接帳號。",
+    endsUntil: "這個登入隨時可能結束，最晚在 {0}。續期不會改變這個日期。請在那之前重新連接帳號。",
+  },
+});
+/** M-4297: the row's "may end" note: between the two dates, then (once the first has passed) at any time until the second. */
+function loginEndsText(ends, now = Date.now()) {
+  const from = new Date(ends?.from), to = new Date(ends?.to);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || now >= to.getTime()) return "";
+  return now >= from.getTime() ? tx("endsUntil", dateTimeText(to)) : tx("endsBetween", dateTimeText(from), dateTimeText(to));
+}
 
 export function AccountsView({ instances, stageAgent, stageDefault, openAgent, rooms, stageClassic, openRoom }) {
   const { loaded, failed, view } = useStore(accountsStore);
@@ -436,6 +454,7 @@ function Row({ cli, row, onMove, onRemove, onSignIn = openSignIn, onSignOut, ope
       <${UsedBy} row=${row} label=${usedText(row)} openAgent=${openAgent} />
       ${machine ? html`<small class="s-account-usage is-none" title=${tx("machineNoUsageHint")}>${tx("machineNoUsage")}</small>` : null}
     </div>
+    ${!managed && !machine && !row.reconnect && row.loginEnds && loginEndsText(row.loginEnds) ? html`<p class="note s-account-ends" data-login-ends>${loginEndsText(row.loginEnds)}</p>` : null}
     ${managed?html`<p class="note">${credentialText("usage")}</p>`:null}
     ${managed&&credentialRequestHint(row.credential)?html`<p class="note" data-credential-request-hint>${credentialRequestHint(row.credential)}</p>`:null}
     ${managed && !readOnly && row.usageSignin ? html`<${UsageSigninLine} row=${row} blocked=${running} onSaved=${() => refreshAccounts({ fresh: true })} />` : null}

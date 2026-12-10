@@ -121,6 +121,11 @@ export interface AccountRow {
   keepAlive?: AccountKeepAlive;
   /** M-2825: not signed in because the sign-in is over (its file says so): the badge says to reconnect. */
   reconnect?: true;
+  /**
+   * M-4297: a Team or Enterprise Claude login within 10 days of its stored end date (claude-login-ends.ts): it may end
+   * from `from` until `to` (ISO). Never set for a login Claude has recorded as ended (that is `reconnect`).
+   */
+  loginEnds?: { from: string; to: string };
 }
 /** Dates are ISO strings; `lastOutcome` is signin-keepalive.ts's Outcome. No token, path or output is in it. */
 export interface AccountKeepAlive { enabled: boolean; fallback?: boolean; expiresAt?: string; lastAt?: string; lastOutcome?: string; planType?: string }
