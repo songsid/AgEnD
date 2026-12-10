@@ -627,6 +627,7 @@ export const CreateInstanceArgs = z.object({
   workflow: z.string().optional().describe(
     "Workflow template. 'builtin' (default), 'false' to disable, or custom text.",
   ),
+  reports_to: z.string().min(1).nullable().optional().describe("Org-chart parent instance; not for runtime windows. Default: you (General: none); null: none."),
 }).passthrough();
 
 /**
@@ -820,6 +821,7 @@ export const DeployTemplateArgs = z.object({
   branch: z.string().optional().describe(
     "Git branch — each instance gets its own worktree branched from this.",
   ),
+  reports_to: z.string().min(1).nullable().optional().describe("Org-chart parent of each agent. Default: you (General: none); null: none."),
 });
 
 export const TeardownDeploymentArgs = z.object({

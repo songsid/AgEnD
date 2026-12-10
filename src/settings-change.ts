@@ -562,6 +562,9 @@ export function settingsChangeDiff(before: unknown, after: unknown, options: {
       { const was = longTextSummary(old), now = longTextSummary(next); add(summaryLine(`${settingsDisplay(path.join("."))}: ${was.text} → ${now.text}`, settingsDisplay(path.join(".")), ": ", ...was.parts, " → ", ...now.parts)); }
       return;
     }
+    // The fleet validator has already checked this display-only instance reference.
+    if (path.at(-3) === "instances" && path.at(-1) === "reports_to"
+      && (path.length === 3 || path.length === 4 && path[0] === "fleet")) return;
     if (ordinary(path, old, next) || plainList(path, old, next) || codexSpeedPath(path, old, next) || accountProfilePath(path, old, next)) return;
     if (path.some(key => /access|permission|admin/i.test(key)) && section !== "secret") section = "access";
     const key = path.at(-1) ?? "configuration", label = settingsDisplay(path.join("."));

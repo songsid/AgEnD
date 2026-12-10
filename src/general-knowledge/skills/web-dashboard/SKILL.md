@@ -501,6 +501,11 @@ Click a team header to fold it. **Find** dims everything that doesn't match. A c
 and backend; clicking it opens the chat. List mode adds the description, model, a link to the Discord thread or
 Telegram topic, and **Open chat**.
 
+Set `instances.<name>.reports_to` in fleet.yaml or Settings → Advanced to name another fleet instance as the agent's
+direct manager. General stays at the top. Canvas ranks reports within a team by depth and draws dashed reporting
+lines, including across teams. List nests reports in the same group and names each visible manager. Check `docs/configuration.md`
+for validation rules.
+
 **The Office guide** (`docs/office.md` in the AgEnD repository; `docs/office.zh-TW.md` in Traditional Chinese) is the one page for people: setting up offices, the
 skin-pack manifest format and its limits, Edit layout and seat reservations, bedtime, share links, agents' office and
 pack tools, and rolling back. Point people there for more than the summary below; it lists the version each feature came in.
@@ -517,7 +522,9 @@ desk to desk along the corridors in the Key's colours; a delegation in progress 
 desk. Hover a desk for its name, state and backend; a click or tap (or Enter in the desk list) opens the
 person's profile card (#2661: a 320 px popover beside them, following them; Esc, a press elsewhere or the same person
 again closes it; on a phone a bottom sheet; #4256: a skin pack's optional `card` key can pick a preset — `default`, `rpg`, `compact`, `dossier` — plus WCAG-checked `#rrggbb` colours, `backgroundImage`, 9-slice `frame`, and section/row layout while keeping share-link field stripping intact): level and XP, office and area, model, backend, today, first seen, the
-activity line, **Find in office** and **Chat** (#4504: in a skin pack's office, **Preview pose** plays a picked strip on that person in place, from its first frame, with **Replay**; viewer-only, and a caller is always drawn calling). A double-click opens the chat directly. Each name tag has a level badge
+activity line, **Find in office** and **Chat** (#4504: in a skin pack's office, **Preview pose** plays a picked strip on that person in place, from its first frame, with **Replay**; viewer-only, and a caller is always drawn calling). In **Whole fleet** with the auto desk layout, reports
+sit near their manager within the same room. The profile card names the direct manager when both are visible in
+the signed-in dashboard. A double-click opens the chat directly. Each name tag has a level badge
 (lifetime work, docs/office.md § Levels; **Settings → Web dashboard → Office levels**, `web.office_levels`; #3679: the
 fleet's own titles for every office in **Settings → Web dashboard → Level titles for every office**, a pack's `levels`
 JSON shape, admin only, kept in `web-offices.json` — a pack's own titles still win in its offices, its pinned titles
@@ -683,6 +690,8 @@ moves it in Recent replies; an agent's turn updates the time silently. The sort 
 (the rest by last reply, no groups, no dragging; favorites pinned in their order, or **Sorted by last reply too**); synced
 as `nav.sort`. Guests sort, star and filter as their own preferences (kept on the host under their account; reply times
 count only replies their channel showed; no dragging); the anonymous View reader: no times, no sort (always Custom).
+In **Custom**, reports are indented below their manager if both appear in the same group. A visible manager outside
+the group can be named on the row. Guests and anonymous View readers receive no reporting metadata.
 **Filter: name, model, backend** (Esc clears), facets **Status** and **CLI**, "N / M shown".
 While a filter is on, the instance you have open stays on top under **Current**. **Favorites**: the star on a row;
 **Edit** to reorder (at most 50; "Clear the filter to reorder favorites"). Drag to reorder the full list; groups fold.

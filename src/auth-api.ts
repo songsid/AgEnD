@@ -206,7 +206,7 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     // history is read through the pane's own route and gate).
     "view-history.js",
     // alpha.2 (N1): the sidebar's one instance list, and View's roster read it shows to an anonymous reader.
-    "instance-nav.js", "view-roster-store.js",
+    "instance-nav.js", "view-roster-store.js", "reporting-tree.js",
     // #1523 N2: the instance view switch (Chat | View | Details), in Chat's, View's and Details' headers.
     "instance-switch.js", "chat-workspace-model.js", "chat-workspace-memory.js", "pane-geometry.js",
     // #1523 N3: every page's header tools (text size, usage), the usage dialog they open, and the read stream it shares with View.

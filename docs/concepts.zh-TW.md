@@ -24,6 +24,8 @@ AgEnD 只偵測並顯示切換；絕不會因此去改模型或政策。在重�
 
 一個 agent 就是一個 instance：一個 daemon 駕駛一個 CLI、跑在各自的 tmux 窗格裡，有各自的對話紀錄、topic 或房間、工具組。`instance` 是設定與執行時期的用詞（`fleet.yaml` 的 `instances`）；`agent` 是日常用詞。
 
+每個 instance 可用 `instances.<name>.reports_to` 設定一位直屬上級。General 保持在根節點。組織圖、自訂排序的側欄和 Office 會顯示這項關係。Team 成員、訊息路由與工具權限各有自己的設定。用 `create_instance` 或 `deploy_template` 建立的 Agent，預設以建立它的 Agent 為上級（General 建立的除外），除非呼叫時指定另一個 `reports_to` 或 `null`。
+
 - 能做什麼：在工具組範圍內聊天、呼叫 MCP 工具；用 `send_to_instance`、`delegate_task`、`report_result` 與其他 instance 傳訊。
 - 不能做什麼：不能超出自己的工具組；除了透過 fleet 工具，不能碰其他 instance 的狀態（同一 OS 使用者下的行程彼此並不隔離——見 `docs/design/coordinator-tool-perms.zh-TW.md`）。
 - 程式碼：`src/daemon.ts`、`src/instance-lifecycle.ts`。

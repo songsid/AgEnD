@@ -965,3 +965,24 @@ describe("R2 shared-default write receipt", () => {
     else { expect(stop).toHaveBeenCalledExactlyOnceWith("one"); expect(start).toHaveBeenCalledTimes(1); }
   });
 });
+
+it("reloads reporting lines without stopping or starting any agents", async () => {
+  const dir = tempDir(), path = join(dir, "fleet.yaml");
+  const yaml = (parent: string) => `instances:
+  lead: {working_directory: /tmp/lead}
+  worker: {working_directory: /tmp/worker, reports_to: ${parent}}
+  other: {working_directory: /tmp/other}
+`;
+  writeFileSync(path, yaml("lead"));
+  const fm = new FleetManager(dir);
+  fm.loadConfig(path);
+  const runtime = structuredClone(fm.fleetConfig!.instances.worker);
+  fm.lifecycle.daemons.set("worker", { getConfigSnapshot: () => runtime } as never);
+  const stop = vi.spyOn(fm, "stopInstance").mockResolvedValue({ backgroundWorkEnded: false });
+  const start = vi.spyOn(fm as any, "startInstanceUnattended").mockResolvedValue(undefined);
+  writeFileSync(path, yaml("other"));
+  await (fm as any).reconcileInstances();
+  expect(fm.orgChart().instances.worker.reports_to).toBe("other");
+  expect(stop).not.toHaveBeenCalled();
+  expect(start).not.toHaveBeenCalled();
+});

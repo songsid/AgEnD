@@ -2232,8 +2232,11 @@ const createInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   // M-4326: except General's own, which applies at once (its tool_set included); FleetManager decides it by the caller.
   if ((rawArgs as any)?.runtime === "windows") {
     if ((rawArgs as any)?.tool_set !== undefined && !(meta?.instanceName && isGeneralInstance(ctx.fleetConfig, meta.instanceName))) { respond(null, WINDOWS_TOOL_SET_REFUSED); return; }
+    // #5051 review: reporting lines are for ordinary agents' creates; a Windows request gets no default and no parent.
+    const { reports_to: windowsParent, ...windowsArgs } = rawArgs as Record<string, unknown>;
+    if (windowsParent !== undefined && windowsParent !== null) { respond(null, WINDOWS_REPORTS_TO_REFUSED); return; }
     if (!ctx.requestWindowsCreate || !meta?.instanceName) { respond(null, WINDOWS_CREATE_REFUSED); return; }
-    try { respond(windowsRequestAnswer(await ctx.requestWindowsCreate(meta.instanceName, rawArgs as Record<string, unknown>))); }
+    try { respond(windowsRequestAnswer(await ctx.requestWindowsCreate(meta.instanceName, windowsArgs))); }
     catch (err) { respond(null, err instanceof Error ? err.message : WINDOWS_CREATE_REFUSED); }
     return;
   }
@@ -2244,6 +2247,8 @@ const createInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   if ((rawArgs as any)?.sandbox !== undefined) { respond(null, WINDOWS_CREATE_REFUSED); return; }
   const v = validateArgs(CreateInstanceArgs, rawArgs, "create_instance");
   if (!v.ok) { respond(null, v.error); return; }
+  // #5051: an agent's new instance reports to it unless the call names another parent or null.
+  if (v.data.reports_to === undefined) v.data.reports_to = defaultReportsTo(ctx, meta?.instanceName);
   // Reject dangerous working directories
   const dir = v.data.directory;
   if (dir) {
@@ -2262,6 +2267,17 @@ const createInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   } else if (meta?.instanceName) await ctx.lifecycle.handleCreate(v.data, respond, callerAdapterId, undefined, undefined, meta.instanceName);
   else await ctx.lifecycle.handleCreate(v.data, respond, callerAdapterId);
 };
+
+export const WINDOWS_REPORTS_TO_REFUSED = "reports_to is not available when creating a Windows agent. After it's created, set its reports_to in Settings › Advanced › Configuration editor.";
+
+/**
+ * #5051: the creating agent, when it is an instance of this fleet. General is the front desk, not a manager: its
+ * creations stay top-level (leader 12-10). Anyone else's create has no default parent.
+ */
+function defaultReportsTo(ctx: Pick<OutboundContext, "fleetConfig">, caller: string | undefined): string | undefined {
+  if (!caller || !Object.hasOwn(ctx.fleetConfig?.instances ?? {}, caller) || isGeneralInstance(ctx.fleetConfig, caller)) return undefined;
+  return caller;
+}
 
 const deleteInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(DeleteInstanceArgs, rawArgs, "delete_instance");
@@ -2561,6 +2577,9 @@ const deployTemplate: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(DeployTemplateArgs, rawArgs, "deploy_template");
   if (!v.ok) { respond(null, v.error); return; }
   const { template: templateName, directory: rawDirectory, name: deploymentNameArg, branch } = v.data;
+  // #5051: every deployed agent reports to the caller unless the call names another parent or null.
+  const reportsTo = v.data.reports_to === undefined ? defaultReportsTo(ctx, meta?.instanceName) : v.data.reports_to;
+  if (reportsTo && !Object.hasOwn(ctx.fleetConfig?.instances ?? {}, reportsTo)) { respond(null, `reports_to: unknown instance "${reportsTo}"`); return; }
   const deploymentName = deploymentNameArg || templateName;
   // Its topics are made in the caller's world and the instances bound to it, as create_instance does.
   const callerAdapterId = meta?.instanceName ? ctx.getWorldForInstance?.(meta.instanceName)?.id : undefined;
@@ -2639,6 +2658,7 @@ const deployTemplate: Handler = async (ctx, rawArgs, respond, meta) => {
         ...(instanceDef.lightweight != null ? { lightweight: instanceDef.lightweight } : {}),
         ...(instanceDef.workflow !== undefined ? { workflow: instanceDef.workflow } : {}),
         tags: deploymentTags,
+        ...(reportsTo ? { reports_to: reportsTo } : {}),
         ...(branch ? { branch: `${deploymentName}-${role}`, start_point: branch } : {}),
       };
 
