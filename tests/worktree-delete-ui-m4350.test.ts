@@ -7,11 +7,11 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
-let chat: any, wd: any, i18n: any;
+let chat: any, wd: any, i18n: any, toasts: any;
 const pages: AppPage[] = [];
 beforeAll(async () => {
   const p = page({ url: "http://127.0.0.1:19280/ui/chat/dev", storage: { agend_lang: "en" } });
-  chat = await import("/ui/js/panel-chat.js"); wd = await import("/ui/js/worktree-delete.js"); i18n = await import("/assets/app-i18n.js");
+  chat = await import("/ui/js/panel-chat.js"); wd = await import("/ui/js/worktree-delete.js"); i18n = await import("/assets/app-i18n.js"); toasts = await import("/assets/ui-toast.js");
   p.restore();
 });
 afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } vi.unstubAllGlobals(); i18n.setLang("en"); });
@@ -33,12 +33,13 @@ function server(changes: Array<number | null | "none">, deleteStatus = 200, dele
 async function dialog() {
   const p = page({ url: "http://127.0.0.1:19280/ui/chat/dev", storage: { agend_lang: "en" } }); pages.push(p);
   const closed = vi.fn(), deleted = vi.fn();
-  await p.mount(h(chat.DeleteDialog, { name: "dev", inst: {}, onClose: closed, onDeleted: deleted })); await settle(20);
+  await p.mount(h("div", {}, h(chat.DeleteDialog, { name: "dev", inst: {}, onClose: closed, onDeleted: deleted }), h(toasts.Toasts, {}))); await settle(20);
   const go = async () => {
     const input = p.root.querySelector("input"); input.value = "delete dev"; fire(input, "input"); await settle(5);
     fire([...p.root.querySelectorAll("button")].find((b: any) => b.className.includes("btn-danger")), "click"); await settle(30);
   };
-  return { p, go, closed, deleted, warning: () => p.root.querySelector("[data-worktree-changes]")?.textContent ?? null };
+  return { p, go, closed, deleted, warning: () => p.root.querySelector("[data-worktree-changes]")?.textContent ?? null,
+    toasts: () => [...p.root.querySelectorAll(".toast")].map((t: any) => t.textContent) };
 }
 
 describe("the chat's Delete dialog and the agent's worktree", () => {
@@ -115,6 +116,8 @@ describe("the chat's Delete dialog and the agent's worktree", () => {
     expect(d.deleted).not.toHaveBeenCalled();
     expect(d.closed).not.toHaveBeenCalled();
     expect(s.asked()).toBe(1);
+    expect(d.toasts().some((x: string) => x.includes("The agent wasn't deleted: a shell or editor has its worktree open. Close it, then try again."))).toBe(true);
+    expect(d.toasts().some((x: string) => x.includes("worktree_in_use"))).toBe(false);
     expect(wd.refusedInUse({ code: "worktree_in_use" })).toBe(true);
     expect(wd.refusedInUse({ code: "uncommitted_changes" })).toBe(false);
     expect(wd.inUseText()).toBe("The agent wasn't deleted: a shell or editor has its worktree open. Close it, then try again.");
