@@ -1,6 +1,7 @@
 # Interactive prompts on Web, Telegram and Discord: audit and one shared module (M-4328)
 
-Status: audit and proposal. No product code changes with this document.
+Status: audit and proposal. No product code changes with this document. Slices P1 to P4 shipped in 2.4.4-beta.10 and the
+owner answered the three questions on 2026-12-10 (sections 6 and 7).
 Code read: `release/2.3.5-alpha` at `e1c99403`. Line numbers are for that commit. `fm` means `src/fleet-manager.ts`.
 
 ## 1. Summary
@@ -61,7 +62,7 @@ the outcome with its buttons removed.
 | Contact change proposal (`contact-change:`) `fm:9321-9577` | General on the target's connection | Confirm change / Cancel proposal | 5 min | The plan's own rule | *own* (contact permissions) | A refused presser is told "Only a Fleet admin", which is not the rule |
 | Held contact request (`contact-ticket:`) `fm:9591-9805` | General on the target's connection | Approve once / Decline / Not now | up to 24 h (proposal 5 min) | Whoever may decide that ticket | *own* (Needs you) | Decided elsewhere: the card is deleted |
 | Sharing policy offer (`hub-policy:`) `fm:9423-9554` | The agent's own chat | The agent's level titles | up to 24 h | Fleet admin with a human receipt | *mirror*, and Needs you | Text is hardcoded, not in `locale.ts`; "saved" does not say which level |
-| `/web` menu and sign-in DM (`dashboard:`) `fm:15838-15995` | General or the DM | Get a code / Other device / Close public link, then confirm | 5 min | The person who typed `/web`, and a fleet admin | Close: *own*. Code and open link: *no* | Expiry overwrites the DM that carries the link and code |
+| `/web` menu and sign-in DM (`dashboard:`) `fm:15838-15995` | General or the DM | Get a code / Other device / Close public link, then confirm | 5 min | The person who typed `/web`, and a fleet admin | Close: *own*. Code and open link: *no* | Expiry replaces the whole DM with the generic expired text |
 | Daily tip (`tip-dismiss:`, `tip-unlock:`) `fm:25470-25673` | General, or where `/tips` was typed | Got it / I don't understand; Show advanced tips | 24 h | Anyone; unlock: fleet admin | *no* | Late press keeps the text and posts a public notice |
 | `/clear` confirm (`clear-confirm:`) `fm:25711`, `fm:26786` | Where it was typed | Confirm clear / Cancel | 15 s | Model admin of that channel | *own* (web `/clear`) | A refused clear says "This menu is out of date" |
 | Clean exit / out of memory (`exit-restart:`, `oom-retry:`) `fm:26923-27047` | General (pointer in the agent's topic) | Restart / Ignore; Resume / Fresh session | 15 min | Fleet admin | *mirror* | OOM card expires as "Restart prompt expired" |
@@ -127,7 +128,7 @@ Rank is by what the person experiences: a press that does nothing first, then lo
 | D15 | The web copy of a prompt never shows when it ends; `expiresAt` is sent and ignored | `chat-store.js:269`, `panel-chat.js:1343-1347` |
 | D16 | Web cards that ended while the page was away stay on screen as 「這個提示已經結束」 until reload | `chat-store.js:285,314` |
 | D17 | Kiro move and reconcile cards stay on "Moving…" / "Reconciling…"; restart, resume and help-request results reach chat by an edit the web never receives | `fm:7703-7762`, `fm:27032-27047`, `fm:30939-30951` |
-| D18 | The `/web` sign-in DM is overwritten by the expired text, which removes the link and code it carried | `fm:15949`, `fm:26913` |
+| D18 | When the `/web` sign-in DM's close buttons run out, the whole DM is replaced by the generic expired text, so it no longer says what it was or whether the link is still open. (Removing a spent code is right; that is the sign-in service's job, 4.6.) | `fm:15949`, `fm:26913` |
 | D19 | Hub pages answer a late, duplicate, expired or not-yours press with "That didn't work. Try again." | `panel-hub.js:304-305`, `hub-button-actions.js:24` |
 
 ### C. Wording and feedback differ for the same situation
@@ -169,14 +170,17 @@ Rank is by what the person experiences: a press that does nothing first, then lo
 These six rules are the acceptance test for every prompt, on every surface.
 
 1. **A card keeps its title for life.** The first line says what is being asked and for whom ("Settings change · new
-   Windows agent `x`"). Ending a card changes the buttons and adds one status line. It never removes the title.
+   Windows agent `x`"). Ending a card changes the buttons and adds one status line. It never removes the title. The
+   title is written to be safe to keep: it never holds a code, a link, a token or a private body (4.6).
 2. **Every press is answered in words**, in the presser's view: counted, or one of a fixed set of reasons (4.4).
 3. **The end is visible before it happens.** A card shows until when it can be answered.
-4. **An ended card says how it ended**: who decided and when, or that it ran out and whether anything was applied.
-5. **The web knows about every open prompt.** Either it can be answered there, or the web says where it is waiting and
-   why it must be answered there.
-6. **A restart is not an ending the person has to discover.** Open prompts either come back working or are closed with
-   "ended when AgEnD restarted; ask again".
+4. **An ended card says how it ended**: who decided and when, or that it ran out. It says "nothing was applied" only
+   when that is proven (4.4).
+5. **The web shows a person every open prompt that person may see.** Either it can be answered there, or the web says
+   where it is waiting and why it must be answered there. Who may see a prompt is its own rule (4.3), and it is never
+   wider than today's.
+6. **A restart is not an ending the person has to discover.** Open prompts either come back working or are closed in
+   words, and a press that was already taken is never run twice (4.6).
 
 ### 4.2 Shape
 
@@ -196,27 +200,44 @@ A prompt is declared once:
 ```ts
 definePrompt({
   kind: "settings-confirm",
-  title: (p) => …,                  // rule 1: kept for life
-  body: (p) => …,
+  title: (p) => …,                  // rule 1: kept for life, safe to keep (4.6)
+  body: (p) => …,                   // shown while open; never stored by the module
   actions: [{ id: "confirm", label, style: "primary" }, { id: "reject", label }],
-  audience: "authority-admin",      // a named rule, 4.3
+  press: "authority-admin",         // who may answer: a named rule, 4.3
+  view: "same-as-press",            // who may see it at all: a named rule, 4.3
   life: { ms: 5 * 60_000 },
   places: ["general"],              // where in chat
-  web: { mode: "answer" | "status", reason? },   // rule 5
+  web: { answer: boolean, status?: { text, reason } },   // rule 5; `status` is an explicit opt-in, 4.7
+  owner: { service: "settings", ref: p.id },   // who holds the truth about this prompt, 4.6
   restart: "resume" | "close",      // rule 6
-  press: async (ctx) => Outcome,    // the only kind-specific code
+  run: async (ctx) => Outcome,      // the only kind-specific code; receives an execution key, 4.4
 });
 ```
 
-`Outcome` is `{ state: "done" | "refused" | "open", line, followUp? }`. `line` is the status line; `open` leaves the
-card answerable (a wrong code, a step that leads to the next step).
+`Outcome` is `{ state, line, followUp? }` with `state` one of `done`, `refused`, `failed`, `partial`, `uncertain` or
+`open`. `line` is the status line. `open` leaves the card answerable (a wrong code, a step that leads to the next
+step). `failed`, `partial` and `uncertain` are separate states because a person has to act differently on each (4.4).
 
-### 4.3 Who may press
+### 4.3 Who may press, and who may see
 
-One function, `mayPress(audience, actor, prompt)`, with named rules: `fleet-admin`, `authority-admin`, `model-admin`,
-`opener`, `addressee`, `allowed-users`, `room-member`, `anyone`. Each rule carries its own refusal sentence, so a person
-is told the real rule ("Only the person who opened this menu can use it"), which fixes D21. The web actor is checked by
-the same function with the session's authority, which also settles the open question in 3.E in one place.
+Two separate rules, both checked on the server.
+
+**Press.** One function, `mayPress(rule, actor, prompt)`, with named rules: `fleet-admin`, `authority-admin`,
+`model-admin`, `opener`, `addressee`, `allowed-users`, `room-member`, `anyone`, and `web-viewer` (decision 3 in section
+7). Each rule carries its own refusal sentence, so a person is told the real rule ("Only the person who opened this menu
+can use it"), which fixes D21. The web actor is checked by the same function with the session's authority.
+
+**View.** `maySee(rule, actor, prompt)` decides whether a person learns that a prompt exists: its title, its status,
+where it is waiting and how it ended. A prompt's audience today is often narrower than "any Fleet admin": the
+web-authorization card is a private DM to one account, and a settings request goes to the admins of one connection.
+The module keeps those audiences. Rules:
+
+- The default is `same-as-press`: only people who could answer a prompt can see it.
+- A kind may name a wider rule, but only by declaring it, and a wider rule gets a security review with the kind.
+- `maySee` is applied in every place a prompt leaves the server: the Needs you list, the Chat card, the push of new
+  and resolved prompts to open pages, counts and badges, and the sentence a late or refused press receives. A person
+  who may not see a prompt gets the `unknown` answer of 4.4, which names nothing.
+- The list is filtered per session on the server. A page never receives a prompt and hides it.
 
 ### 4.4 The press pipeline
 
@@ -225,48 +246,91 @@ Every press on every surface runs the same steps and ends in exactly one of thes
 | Result | What the presser sees | What the card does |
 |---|---|---|
 | counted | the outcome line | title + outcome line, buttons removed (or the next step) |
-| `ended-expired` | "「{title}」 ran out at {time}. Nothing was applied." plus how to ask again when there is a way | already shows it |
+| `ended-expired` | "「{title}」 ran out at {time}." plus how to ask again when there is a way. "Nothing was applied." is added only when no press was ever claimed | already shows it |
+| `ended-uncertain` | "「{title}」 was answered by {name}, and AgEnD stopped before it could record the result. Check {where} before asking again." | shows the same |
 | `ended-answered` | "{name} already answered: {choice}." | already shows it |
 | `ended-restart` | "This card ended when AgEnD restarted. Ask again." | closed at startup |
 | `not-yours` | the audience rule's own sentence | unchanged, still open |
 | `wrong-place` | "Use the card where it was posted." | unchanged |
 | `busy` | "Still working on the first press." | unchanged |
-| `unknown` | "This card is from an older version and can't be used." | buttons removed, text kept |
+| `unknown` | "This card can't be used here." (an older version's card, or one this person may not see) | buttons removed and text kept for an old card; nothing changes for a card the person may not see |
 
 `reasons.ts` holds these strings once, for chat and web, in both languages. The web receives the reason code and shows
 its own language (fixes D23). "Run the command again" appears only for kinds that declare a command (fixes D22).
 
-Order inside the pipeline is fixed: parse, find, check the place, check the person, check the state, claim, run. The
-person is checked before the state, so only someone entitled can spend a card (3.E).
+Order inside the pipeline is fixed: parse, find, check the place, check the person, check the state, claim, run,
+record. The person is checked before the state, so only someone entitled can spend a card (3.E).
+
+**A press that was taken is never run twice, and never reported as not run without proof.** Between the claim and the
+recorded outcome an outside effect may already have happened: a settings change applied, an update launched, a restart
+begun. So:
+
+- The claim is written to the store before `run` starts, with who pressed, which action, and an **execution key**
+  (the prompt id plus the action). `run` passes that key to the owning service, which must treat a repeat of the same
+  key as the same request, not a new one.
+- The outcome is written when `run` returns. `failed` means the owner says nothing changed. `partial` means some of it
+  changed, and the line says what. `uncertain` means the owner cannot say.
+- A claim with no recorded outcome (a crash in between) is settled at startup by asking the owner, 4.6. It is never
+  re-armed as if nobody had pressed, and never closed as "nothing was applied".
+- "Nothing was applied" is reserved for a prompt whose store row shows no claim at all.
 
 ### 4.5 Ending a card
 
 `settle(prompt, outcome)` is the only code that edits a posted prompt. It keeps the title, replaces the body with at most
-a short summary, adds the status line and removes or disables the buttons the same way on both platforms. If the edit
-fails it posts the status line as a reply to the card. It records the settle as pending until the platform confirms, and
-retries (fixes D2, D11, D18, D25, D28).
+the stored summary (4.6), adds the status line and removes or disables the buttons the same way on both platforms. If
+the edit fails it posts the title and the status line as a reply to the card, and nothing else: a fallback reply is a
+new message, possibly in a wider place, so it never repeats the body. It records the settle as pending until the
+platform confirms, and retries (fixes D2, D11, D18, D25, D28).
+
+Ending a card removes its body. A body that carried a code or a link (the sign-in DM) is therefore scrubbed when the
+card ends, as it is today; what changes is that the title and the status line remain.
 
 ### 4.6 Storage and restart
 
-Prompts are rows in a small SQLite store, as reply buttons already are: id, kind, payload, state, deadline, where it was
-posted, outcome, who. At startup:
+Prompts are rows in a small SQLite store, as reply buttons already are.
 
-- rows past their deadline are settled as expired, with the real time;
-- `restart: "resume"` kinds are re-armed (their handler needs only the payload);
-- `restart: "close"` kinds (anything bound to a live process: a CLI dialog, a sign-in in progress) are settled as
-  `ended-restart`;
-- Telegram's downtime queue is no longer dropped blank: each queued press goes through the pipeline and gets its reason.
+**What a row may hold.** Only this list: id, kind, state, deadline, where it was posted (platform, chat, message), the
+press and view rules, the title, an optional one-line summary, the `owner` reference, the claim (who, action, execution
+key, time) and the outcome (state, line, time). The title and summary come from an allowlist of safe fields that each
+kind declares; the module refuses a kind that has none. A row never holds the body, a code, a link, a token, a typed
+answer or any other payload. Whatever a handler needs beyond the reference it reads from the owning service, which
+already stores it under its own rules (the settings store, the sign-in service, the contact store). A credential is
+kept, expired and scrubbed by its owner, exactly as now; the prompt store cannot leak what it never had.
+
+**At startup**, for each row that was open or claimed:
+
+- past its deadline and never claimed: settled as expired, with the real time, and "nothing was applied";
+- claimed with no recorded outcome: the module asks the owner by reference and execution key. The owner answers
+  applied, not applied or unknown, and the card is settled as done, as failed, or as `ended-uncertain`. Nothing is run
+  again by the module; an owner that supports the execution key may finish its own work under the same key;
+- open, `restart: "resume"`, and the owner still has the request: re-armed;
+- open, `restart: "close"` (anything bound to a live process: a CLI dialog, a sign-in in progress), or the owner no
+  longer has the request: settled as `ended-restart`.
+
+Telegram's downtime queue is no longer dropped blank: each queued press goes through the pipeline and gets its reason.
+A queued press is late by definition and is never run.
 
 ### 4.7 The web
 
 One web component renders a prompt in Chat, in Needs you and on Hub pages: title, body, actions, "until 14:07", the
-ended state. Needs you lists **every** open prompt. For `web.mode: "status"` it shows a row without buttons: "Waiting
-for a Fleet admin in Discord · General, until 14:07", with the reason ("a change made from this page is confirmed
-somewhere else"). That row is what was missing in the reported case.
+ended state.
 
-Whether a web session may *answer* a given kind stays a per-kind decision with a security review; the module only
-guarantees the web is told. Proposed first change under that review: let a verified Fleet admin on the web decide an
-agent's settings request on a fleet that has a chat platform (D1), as a web-only fleet's owner already can.
+Needs you lists every open prompt **that the session may see** (`maySee`, 4.3), filtered on the server. A session sees
+one of three things for a prompt:
+
+- **Answerable**: the kind has `web.answer` and the session passes `mayPress`. The card has its buttons.
+- **Status row**: the session may see the prompt but cannot answer it on the web, and the kind has opted in with
+  `web.status`. The row has no buttons and shows only the kind's own sanitized sentence, written for this purpose
+  ("A settings change is waiting for a Fleet admin in Discord · General, until 14:07"), with the reason ("a change made
+  from this page is confirmed somewhere else"). It is not the card's body. That row is what was missing in the
+  reported case.
+- **Nothing**: the session may not see it, or the kind has no `web.status`. Private kinds such as the
+  web-authorization DM stay this way; the requesting page already shows its own status for that one.
+
+A kind is not listed on the web until it declares `web`, so moving a kind into the module changes nothing about who
+learns of it. Each `web.answer` and each `web.status` is decided per kind with a security review. The first one is
+decided: a verified Fleet admin on the web may decide an agent's settings request on a fleet that also has a chat
+platform (D1, decision 1 in section 7).
 
 ### 4.8 What stays separate
 
@@ -280,8 +344,10 @@ agent's settings request on a fleet that has a chat platform (D1), as a web-only
 
 - A test lists every callback prefix the adapters can emit and fails if one is not in `registry.ts`.
 - A lint rule forbids `editMessageRemoveButtons` and new `callback_query` handling outside `src/prompts/`.
-- One table-driven test runs every kind through: late press, wrong person, double press, restart. Each must produce a
-  reason from 4.4.
+- One table-driven test runs every kind through: late press, wrong person, double press, restart, a crash between claim
+  and outcome, and a session that may not see the prompt. Each must produce an answer from 4.4, the crash case must not
+  run the action twice, and the unseen case must name nothing.
+- A test fails if a store row holds a field outside the allowlist of 4.6.
 
 ## 5. Migration order
 
@@ -293,40 +359,49 @@ behavior; then kinds move over a few at a time.
    (P5).
 3. **Reasons and settle rules** inside the module: every shared-mechanism prompt gains rules 1, 2 and 4 at once (P6).
 4. **Storage and restart** (P7).
-5. **Web**: one component, expiry shown, every prompt listed in Needs you, status rows (P8); then the agent settings
-   request decision on the web, after security review (P9).
+5. **Web**: one component, expiry shown, the prompts a session may see listed in Needs you, opt-in status rows (P8);
+   then the agent settings request decision on the web, with its security review (P9).
 6. **Move the menus** in (P10), then Needs you buttons and the authorization card (P11).
 7. **Reply buttons, polls and Hub buttons** adopt reasons and settle rules; merge the Hub's two services (P12, P13).
 8. **Delete** the approval prompt and the retired prefixes' special case (P14).
 
 ## 6. Slices (each one PR)
 
-| Slice | Change | Fixes | Size |
-|---|---|---|---|
-| P1 | Keep the card's first line when a prompt expires, is decided, or gets a late press; the late-press toast names the card. Shared mechanism only | D2, D18 | S |
-| P2 | Menus: a late or wrong press is answered; expiry removes the keyboard on both platforms; life raised from 60 s to 5 min | D3 | S |
-| P3 | Hub-requested update card shows the real outcome; "Ask General" not offered for General; `/web` menu's silent paths answered; stale Cancel answered; Resend token checks the requester before the claim | D6, D7, D8, D9, D10 | M |
-| P4 | Authorization card: unknown or spent card answers with a reason and removes its buttons; cards persisted so "Not me" works after a restart | D4 | M |
-| P5 | `src/prompts/` extracted from the shared mechanism, behavior unchanged; registry and prefix test | duplicates 1 | M |
-| P6 | Reasons table, audience rules with their own sentences, one `settle`; wording pass over the reused texts | D20–D22, D24, D27 | M |
-| P7 | Prompt store on disk; startup settles or resumes; Telegram downtime presses answered | D5, D14 | M |
-| P8 | Web: one prompt component for Chat and Needs you, "until" time, ended cards removed, reason codes localized, every open prompt listed with status rows | D15, D16, D17, D23 | M |
-| P9 | A verified Fleet admin can decide an agent's settings request on the web (security review first) | D1 | M |
-| P10 | `/model`, `/effort`, `/backend`, ClassicBot `/start` become prompt kinds | D3, duplicates 1 | M |
-| P11 | Needs you buttons and Send back / Answer replies use the module; late replies are answered | D13 | M |
-| P12 | Reply buttons and polls: reasons, settle retry, same ended look on both platforms | D11, D25, D26, D28 | M |
-| P13 | Hub: one button service for one-to-one and rooms; late presses say why | D19, duplicates 2–3 | M |
-| P14 | Remove the approval prompt and its adapter code | D12 | S |
+| Slice | Card | Change | Fixes | Size | Status |
+|---|---|---|---|---|---|
+| P1 | M-4330 | Keep the card's first line when a prompt expires, is decided, or gets a late press; the late-press toast names the card. Shared mechanism only | D2, D18 | S | Shipped in 2.4.4-beta.10 (#5063) |
+| P2 | M-4331 | Menus: a late or wrong press is answered; expiry removes the keyboard on both platforms; life raised from 60 s to 5 min | D3 | S | Shipped in 2.4.4-beta.10 (#5061) |
+| P3 | M-4332 | Hub-requested update card shows the real outcome; "Ask General" not offered for General; `/web` menu's silent paths answered; stale Cancel answered; Resend token checks the requester before the claim | D6, D7, D8, D9, D10 | M | Shipped in 2.4.4-beta.10 (#5062) |
+| P4 | M-4333 | Authorization card: unknown or spent card answers with a reason and removes its buttons; cards persisted so "Not me" works after a restart | D4 | M | Shipped in 2.4.4-beta.10 (#5065) |
+| P5 | M-4334 | `src/prompts/` extracted from the shared mechanism, behavior unchanged; registry and prefix test | duplicates 1 | M | Next |
+| P6 | M-4335 | Reasons table, press and view rules with their own sentences (including `web-viewer`, decision 3), one `settle`; wording pass over the reused texts | D20–D22, D24, D27 | M | |
+| P7 | M-4336 | Prompt store on disk with the allowlisted row of 4.6; claim, execution key and startup reconciliation; Telegram downtime presses answered | D5, D14 | M | |
+| P8 | M-4337 | Web: one prompt component for Chat and Needs you, "until" time, ended cards removed, reason codes localized, the prompts a session may see listed, opt-in status rows | D15, D16, D17, D23 | M | |
+| P9 | M-4338 | A verified Fleet admin can decide an agent's settings request on the web; the first press on either surface wins (decision 1; security review when built) | D1 | M | |
+| P10 | M-4339 | `/model`, `/effort`, `/backend`, ClassicBot `/start` become prompt kinds | D3, duplicates 1 | M | |
+| P11 | M-4340 | Needs you buttons and Send back / Answer replies use the module; late replies are answered | D13 | M | |
+| P12 | M-4341 | Reply buttons and polls: reasons, settle retry, same ended look on both platforms | D11, D25, D26, D28 | M | |
+| P13 | M-4342 | Hub: one button service for one-to-one and rooms; late presses say why | D19, duplicates 2–3 | M | |
+| P14 | M-4343 | Remove the approval prompt and its adapter code | D12 | S | |
 
-P1 to P4 are independent of each other and of the module. P5 blocks P6, P7, P8 and P10. P9 needs P8.
+P1 to P4 were independent of each other and of the module. P5 blocks P6, P7, P8 and P10. P9 needs P8.
 
-## 7. Open questions for the owner
+Also in 2.4.4-beta.10, outside these slices: another agent's Windows-agent request became pressable in Needs you
+(#5064), which narrows D1. Sections 2 and 3 describe the code at `e1c99403`, before these changes.
 
-1. **P9**: should a verified Fleet admin on the web be able to confirm an agent's settings request when the fleet also
-   has Discord or Telegram? Today only the chat card can. Recommended: yes.
-2. **Menu life**: 60 seconds today. Recommended: 5 minutes, with the end time shown.
-3. **Web answers to agent buttons and polls**: today any web session that can see the message may answer, guests
-   included. Keep, or apply the chat rule?
+## 7. Owner decisions (2026-12-10)
+
+The three questions this audit raised were answered by the owner.
+
+1. **An agent's settings request on the web (P9, M-4338): yes.** A verified Fleet admin on the web may decide an
+   agent's settings request even when the fleet also has Discord or Telegram. The first press on either surface wins.
+   It gets a security review when it is built.
+2. **Menu life (P2, M-4331): 5 minutes.** `/model`, `/effort`, `/backend` and the ClassicBot `/start` menus work for
+   5 minutes instead of 60 seconds. Shipped in 2.4.4-beta.10.
+3. **Web answers to an agent's buttons and polls (P6, M-4335): keep, and write it down.** Any web session that can see
+   the message carrying an agent's reply buttons or poll may answer it, guests included. This is now a named rule,
+   `web-viewer` (4.3): seeing the message is the permission. It applies to an agent's reply buttons and polls only,
+   never to a prompt that changes the fleet.
 
 ## 8. How this was audited
 
