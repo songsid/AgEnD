@@ -73,8 +73,9 @@ describe("Keep sign-in alive on the Accounts rows (#3292)", () => {
     expect(off.querySelector(".s-keepalive-fallback")).toBeNull();                         // the fallback only once it is on
     expect([off.querySelector(".s-keepalive-ends"), on.querySelector(".s-keepalive-ends")]).toEqual([null, null]);   // the rows still carry endsAt
     expect(text(on.querySelector(".s-keepalive-fallback"))).toContain("smallest model");
-    expect(on.querySelector(".s-keepalive-last").className).toContain("is-bad");
-    expect(text(on.querySelector(".s-keepalive-last"))).toMatch(/^Last check .+: not renewed$/);
+    // M-4316: a check that left the token unmoved is no alarm (Claude Code renews it on use): neutral, not red.
+    expect(on.querySelector(".s-keepalive-last").className).not.toContain("is-bad");
+    expect(text(on.querySelector(".s-keepalive-last"))).toMatch(/^Last check .+: checked, Claude Code renews it when next used$/);
     expect(text(cx.querySelector('[role="tooltip"]'))).toContain("Codex's own refresh");
     expect([text(cx.querySelector(".s-keepalive-plan")), cx.querySelector(".s-keepalive-ends"), cx.querySelector(".s-keepalive-fallback")]).toEqual(["Plan: free", null, null]);
   });
@@ -187,7 +188,7 @@ describe("Keep sign-in alive on the Accounts rows (#3292)", () => {
     await mount();
     const on = ka("claude-code", "work");
     expect(text(on.querySelector("label"))).toBe("保持連接");
-    expect(text(on.querySelector(".s-keepalive-last"))).toMatch(/：沒有續期$/);
+    expect(text(on.querySelector(".s-keepalive-last"))).toMatch(/：已檢查，Claude Code 下次使用時會續期$/);
     expect(on.querySelector(".s-keepalive-ends")).toBeNull();
     expect(p.document.querySelectorAll('link[data-accounts-keepalive-css="1"]').length).toBe(1);
   });

@@ -24,7 +24,7 @@ register("accountsKeepAlive", {
     fallbackHint: "When the regular status check can't extend the sign-in, allow one very short request on the smallest model (a few dozen tokens) to keep it connected.",
     plan: "Plan: {0}", last: "Last check {0}: {1}",
     o_refreshed: "renewed", o_fallback_refreshed: "renewed with the small request", o_not_needed: "still valid", o_checked: "connected",
-    o_in_use: "in use, kept alive by its agents", o_unsupported: "nothing to renew (an API key)", o_keyring: "kept in the system keyring: nothing here to renew", o_not_renewed: "not renewed",
+    o_in_use: "in use, kept alive by its agents", o_unsupported: "nothing to renew (an API key)", o_keyring: "kept in the system keyring: nothing here to renew", o_not_renewed: "checked, Claude Code renews it when next used",
     o_needs_sign_in: "needs reconnecting", o_transient: "couldn't reach the service; will try again later",
     standby: "On standby: its agents renew this sign-in while they work. Keep connection alive checks it once they've all been idle for an hour, and takes over when no agent uses this account.",
     standby_named: "On standby: its agents ({0}) renew this sign-in while they work. Keep connection alive checks it once they've all been idle for an hour, and takes over when no agent uses this account.",
@@ -42,7 +42,7 @@ register("accountsKeepAlive", {
     fallbackHint: "當一般狀態檢查未能延長登入效期時，允許改用最小模型送一次極短請求（約數十 token）來維持連接。",
     plan: "方案：{0}", last: "上次檢查 {0}：{1}",
     o_refreshed: "已續期", o_fallback_refreshed: "已用小請求續期", o_not_needed: "仍有效", o_checked: "已連接",
-    o_in_use: "使用中，由它的 Agent 保持連接", o_unsupported: "沒有需要續期的（API 金鑰）", o_keyring: "憑證存在系統鑰匙圈，這裡沒有可續期的檔案", o_not_renewed: "沒有續期",
+    o_in_use: "使用中，由它的 Agent 保持連接", o_unsupported: "沒有需要續期的（API 金鑰）", o_keyring: "憑證存在系統鑰匙圈，這裡沒有可續期的檔案", o_not_renewed: "已檢查，Claude Code 下次使用時會續期",
     o_needs_sign_in: "需要重新連接", o_transient: "連不上服務；稍後會再試",
     standby: "待命中：它的 Agent 運作時會自行續期這個登入。它們都閒置一小時後，保持連接會檢查這個登入，沒有 Agent 使用這個帳號時就由它接手。",
     standby_named: "待命中：它的 Agent（{0}）運作時會自行續期這個登入。它們都閒置一小時後，保持連接會檢查這個登入，沒有 Agent 使用這個帳號時就由它接手。",
@@ -127,7 +127,7 @@ export function KeepAliveControl({ row, onSaved }) {
   const takeover = k.enabled && k.lastOutcome === "in_use" && unused && !kept;
   const standby = k.enabled && k.lastOutcome === "in_use" && row.backend === "claude-code" && !takeover;
   const last = k.enabled && k.lastAt && k.lastOutcome && !standby && !takeover ? tk("last", stamp(k.lastAt), tk(`o_${k.lastOutcome}`)) : null;
-  const bad = k.lastOutcome === "needs_sign_in" || k.lastOutcome === "not_renewed";
+  const bad = k.lastOutcome === "needs_sign_in";
   return html`<div class="s-account-keepalive" data-keepalive=${k.enabled ? "on" : "off"}>
     ${/* Ridge #3321 S10: an on/off feature is the shared switch (s-ui-toggle), as Hub membership and web authority; the paid fallback stays a checkbox. */ ""}
     <label class="check"><input class="s-ui-toggle" type="checkbox" role="switch" checked=${!!k.enabled} disabled=${busy} onChange=${(e) => save(e.currentTarget.checked, k.fallback)} />
