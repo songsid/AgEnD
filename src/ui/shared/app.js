@@ -19,7 +19,7 @@ import { chatPath } from "./app-route.js";
 import { startNeedsNotifier } from "./app-needs.js";
 import { startInstall } from "./app-install.js";
 import { toast } from "./ui-toast.js";
-import { promptDecisionText } from "./prompt-words.js";
+import { promptResultToast } from "./prompt-words.js";
 import { t } from "./app-i18n.js";
 import { SessionLoading } from "./ui-states.js";
 import { initTextSize, initUsageRail } from "./header-tools.js";
@@ -85,16 +85,22 @@ if (hubPage) {
   stream.on("hydration", (hydration) => appStore.set({ hydration }));
   appStore.set({ retryHydration: () => stream.catchUp() });
   appStore.set({ needsLoaded: false });
-  const endedPrompts = new Set();
+  const endedPrompts = new Map();
   stream.on("needs", d => appStore.set({ needsLoaded: true,
     needs: Array.isArray(d?.items) ? d.items.filter(item => !endedPrompts.has(item.nonce)) : [],
   }));
   stream.on("prompt_resolved", d => {
-    if (!d?.webPrompt || typeof d.nonce !== "string" || endedPrompts.has(d.nonce)) return;
-    endedPrompts.add(d.nonce);
-    if (endedPrompts.size > 1024) endedPrompts.delete(endedPrompts.values().next().value);
-    appStore.set({ needs: appStore.get().needs.filter(item => item.nonce !== d.nonce) });
-    if (d.decision?.actor && Number.isFinite(d.decision.at)) toast(promptDecisionText(d.decision), true);
+    if (!d?.webPrompt || typeof d.nonce !== "string") return;
+    const outcome = promptResultToast(d);
+    if (!endedPrompts.has(d.nonce)) {
+      endedPrompts.set(d.nonce, false);
+      if (endedPrompts.size > 1024) endedPrompts.delete(endedPrompts.keys().next().value);
+      appStore.set({ needs: appStore.get().needs.filter(item => item.nonce !== d.nonce) });
+    }
+    if (outcome && !endedPrompts.get(d.nonce)) {
+      endedPrompts.set(d.nonce, true);
+      toast(outcome.text, outcome.ok);
+    }
   });
   stream.on("request-context-control", (d) => appStore.set({ requestContextCutover: d }));
   // #1218: a panel's way to hear one stream event (the Log's steps_tick), unsubscribed by its lease.

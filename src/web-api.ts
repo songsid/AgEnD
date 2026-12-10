@@ -1,4 +1,4 @@
-import { webPromptEntry, type WebPrompt, type WebPromptViewer } from "./prompts/web.js";
+import { webPromptDelivery, type WebPrompt, type WebPromptViewer } from "./prompts/web.js";
 import type { NonceButtonEntry } from "./prompts/spec.js";
 import type { PromptReason } from "./prompts/reasons.js";
 import { mayPress } from "./prompts/audience.js";
@@ -498,7 +498,7 @@ export function broadcastSseEvent(
         continue;
       }
       const project = streamContactProjection.get(client);
-      const shown = project ? project(event, data) : webPromptEntry(data) ? undefined : data;
+      const shown = project ? project(event, data) : webPromptDelivery(data) ? undefined : data;
       if (shown !== undefined) client.write(shown === data ? payload : sseFrame(event, shown, id));
     } catch (err) {
       dead.push(client);
@@ -3368,6 +3368,8 @@ export function handleWebRequest(
     const guest = guestRequestOf(req);
     if (guest) { streamGuests.set(res, guest); guest.streamOpened?.(); }
     const seenPrompts = new Set<string>();
+    // A snapshot drops claimed cards. A viewer who saw the claim can still receive the authorized result.
+    const awaitingPromptResults = new Set<string>();
     const promptsSnapshot = () => {
       const list = webPromptsFor(req, url, ctx);
       seenPrompts.clear();
@@ -3377,9 +3379,10 @@ export function handleWebRequest(
     let lastPromptsFrame = "";
     if (!guest) streamContactProjection.set(res, (event, value) => {
       if (event === "prompt" || event === "prompt_resolved") {
-        const entry = webPromptEntry(value);
+        const delivery = webPromptDelivery(value);
         const viewer = webPromptViewer(req, url, ctx);
-        if (!entry || !viewer) return undefined;
+        if (!delivery || !viewer) return undefined;
+        const { entry, progress } = delivery;
         const prompt = ctx.projectWebPrompt?.(entry, viewer, event === "prompt_resolved");
         if (!prompt) return undefined;
         if (event === "prompt") {
@@ -3389,8 +3392,18 @@ export function handleWebRequest(
           lastPromptsFrame = "";
           return prompt;
         }
-        if (!seenPrompts.delete(prompt.nonce)) return undefined;
-        return { webPrompt: true, instance: prompt.instance, nonce: prompt.nonce, ...(entry.decision ? { decision: entry.decision } : {}) };
+        const { instance, nonce } = prompt;
+        const wasOpen = seenPrompts.delete(nonce);
+        if (progress === "pending") {
+          if (!wasOpen) return undefined;
+          awaitingPromptResults.add(nonce);
+          if (awaitingPromptResults.size > 1024) awaitingPromptResults.delete(awaitingPromptResults.values().next().value!);
+          return { webPrompt: true, instance, nonce };
+        }
+        const wasClaimed = awaitingPromptResults.delete(nonce);
+        if (!wasOpen && !wasClaimed) return undefined;
+        return { webPrompt: true, instance, nonce,
+          ...(progress && entry.decision ? { result: progress, decision: entry.decision } : {}) };
       }
       if (event === "request-context-control") return projectRequestContextControl(req, url, ctx.requestContextControl, value) ?? null;
       if (event === "needs") return { items: contactNeedsFor(req, url, ctx,

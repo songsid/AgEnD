@@ -9571,13 +9571,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       undefined, (_user, entry) => !!entry.messageId && !!entry.policySave && current());
     if (!claim || claim === "consumed") return true;
     const { entry, action } = claim;
+    let saved = false;
     let text = t("hub_policy.save_failed");
     try {
       if (!entry.policySave || !person || !entry.lifecycleCurrent?.()) throw Error("expired");
       await entry.policySave(action, person, () => current() && entry.lifecycleCurrent?.() === true, this.webPromptClicks.has(data));
+      saved = true;
       text = t("hub_policy.saved");
     } catch { this.webPromptClaims.delete(data); }
-    await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
+    await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, { text, web: saved ? "answered" : "refused" });
     return true;
   }
 
@@ -26586,13 +26588,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
 
     if (!current()) {
-      await this.retireNonceButtons(pending, pending.messageId ?? data.messageId, t("restart.superseded", this.shownInstanceName(pending.instanceName)));
+      await this.retireNonceButtons(pending, pending.messageId ?? data.messageId, { text: t("restart.superseded", this.shownInstanceName(pending.instanceName)), web: "stale" });
       return true;
     }
     await this.retireNonceButtons(
       pending,
       pending.messageId ?? data.messageId,
-      t("exit.restarting", pending.instanceName),
+      { text: t("exit.restarting", pending.instanceName), web: "pending" },
     );
     try {
       await this.restartSingleInstance(pending.instanceName, { explicit: true, ownerCurrent: current, ...(oom ? { freshStart: action === "fresh", sessionOomRetry: pending.sessionOomRetry,
@@ -26601,7 +26603,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error({ err, instanceName: pending.instanceName }, "Normal-exit restart failed");
-      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, err instanceof RestartSupersededError ? message : t("exit.restart_failed", pending.instanceName, message)).catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
+      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, err instanceof RestartSupersededError ? message : t("exit.restart_failed", pending.instanceName, message), err instanceof RestartSupersededError ? "stale" : "refused").catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
         "Failed to show normal-exit restart error"));
     }
     return true;
@@ -26750,7 +26752,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       await this.retireNonceButtons(
         pending,
         pending.messageId ?? data.messageId,
-        t("interactive.delivery_failed", pending.instanceName),
+        { text: t("interactive.delivery_failed", pending.instanceName), web: "refused" },
       );
       return true;
     }
@@ -26761,7 +26763,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       await this.retireNonceButtons(
         pending,
         pending.messageId ?? data.messageId,
-        t("interactive.self_assist", pending.instanceName),
+        { text: t("interactive.self_assist", pending.instanceName), web: "refused" },
       );
       return true;
     }
@@ -26769,7 +26771,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     await this.retireNonceButtons(
       pending,
       pending.messageId ?? data.messageId,
-      t("interactive.confirmed", pending.instanceName),
+      { text: t("interactive.confirmed", pending.instanceName), web: "pending" },
     );
 
     try {
@@ -26792,12 +26794,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // General's current turn so Kiro/Claude do not lose it while busy.
         isCrossInstance: true,
       });
+      this.webPromptGone(pending, undefined, "answered");
       this.logger.info({ instanceName: pending.instanceName, generalName: pending.generalName },
         "Interactive prompt assistance delivered to General");
     } catch (err) {
       this.logger.warn({ err, instanceName: pending.instanceName, generalName: pending.generalName },
         "Failed to deliver interactive prompt assistance to General");
-      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, t("interactive.delivery_failed", pending.instanceName));
+      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, t("interactive.delivery_failed", pending.instanceName), "refused");
     }
     return true;
   }
@@ -26923,7 +26926,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       const text = t(done ? "codex.policy_recourse.handed" : partial ? "codex.policy_recourse.handoff_partial" : "codex.policy_recourse.handoff_failed");
       if (!done) this.webPromptClaims.delete(data); // a failed handoff must return the error to the page, not look applied
-      await this.retireNonceButtons(entry, data.messageId, text, data.editClicked);
+      await this.retireNonceButtons(entry, data.messageId, { text, web: done ? "answered" : partial ? "stopped" : "refused" }, data.editClicked);
       if (this.remoteCardPosts.get(entry.instanceName) === entry.nonce) this.remoteCardPosts.delete(entry.instanceName);
       daemon?.repostRemoteCard?.(); // re-observe/repost only; never answers, keys or pastes into the pane
       this.needsYou?.poke();
@@ -26956,6 +26959,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!action) return false;
       this.pendingNonceButtons.delete(nonce);
       if (entry.timer) clearTimeout(entry.timer);
+      this.recordPromptDecision(entry, msg.username ?? msg.userId);
       this.webPromptGone(entry);
       this.takenCardReplies.set(key, now + REMOTE_CARD_TAKEN_TTL_MS);
       await this.answerRemoteCardFor(entry, action, msg.username ?? msg.userId, entry.messageId ?? msg.replyTo);
@@ -26989,7 +26993,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     this.eventLog?.insert(entry.instanceName, "remote_card_answer", { action: action?.kind ?? null, outcome: outcome.outcome });
     const choice = card && action ? remoteCardChoiceLabel(card, action) : "?";
-    await this.retireNonceButtons(entry, messageId, remoteCardOutcomeText(entry.instanceName, who, choice, outcome), editClicked);
+    const web = outcome.outcome === "suboptions" || outcome.outcome === "back" ? "continued" : outcome.outcome;
+    await this.retireNonceButtons(entry, messageId, { text: remoteCardOutcomeText(entry.instanceName, who, choice, outcome), web }, editClicked);
     if (outcome.outcome === "refused" || outcome.outcome === "stopped") daemon?.repostRemoteCard?.();
   }
 
@@ -30501,13 +30506,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
 
     if (!current()) {
-      await this.retireNonceButtons(pending, pending.messageId ?? data.messageId, t("restart.superseded", this.shownInstanceName(pending.instanceName)));
+      await this.retireNonceButtons(pending, pending.messageId ?? data.messageId, { text: t("restart.superseded", this.shownInstanceName(pending.instanceName)), web: "stale" });
       return true;
     }
     await this.retireNonceButtons(
       pending,
       pending.messageId ?? data.messageId,
-      t("hang.restarting", pending.instanceName),
+      { text: t("hang.restarting", pending.instanceName), web: "pending" },
     );
     try {
       await this.restartSingleInstance(pending.instanceName, { explicit: true, ownerCurrent: current });
@@ -30515,7 +30520,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error({ err, instanceName: pending.instanceName }, "Hang force-restart failed");
-      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, err instanceof RestartSupersededError ? message : t("hang.restart_failed", pending.instanceName, message)).catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
+      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, err instanceof RestartSupersededError ? message : t("hang.restart_failed", pending.instanceName, message), err instanceof RestartSupersededError ? "stale" : "refused").catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
         "Failed to show hang restart error"));
     }
     return true;

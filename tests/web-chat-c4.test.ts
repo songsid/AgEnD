@@ -515,6 +515,7 @@ it("projects prompt lists, status rows, pushes and presses to the current sessio
   vi.mocked(fm.emitSseEvent).mockRestore();
   fm.adapters.set("tg", adapter as never);
   any.initializeWebAuthTokens();
+  any.sseHeartbeatMs = 100;
   any.startHealthServer(0);
   const server: Server = any.healthServer;
   await vi.waitFor(() => expect(fm.getDashboardAccess().ready).toBe(true));
@@ -603,8 +604,34 @@ it("projects prompt lists, status rows, pushes and presses to the current sessio
     expect(await press(alice, nonce)).toEqual(unknown);
     fm.adapters.set("tg", adapter as never);
     expect((await press(alice, nonce)).status).toBe(200);
-    await vi.waitFor(() => expect(a.data).toContain(`"nonce":"${nonce}","decision":{"actor":"Alice"`));
+    await vi.waitFor(() => expect(a.data).toContain(`"nonce":"${nonce}","result":"answered","decision":{"actor":"Alice"`));
     expect(b.data).not.toContain(nonce);
+
+    const held = await any.postNonceButtonPromptOrThrow({
+      prefix: "card-answer:", alertType: "interactive_prompt", instanceName: "w", adapter, adapterId: "tg", chatId: "-100", threadId: "7",
+      message: "Held question", choices: [{ action: "opt-1", label: "Apply" }], expiredText: "expired",
+      extra: { remoteCard: { identity: "card-fixture", kind: "question", options: [{ n: 1, title: "Apply" }] } },
+    });
+    let finish!: (value: { outcome: "refused"; reason: string }) => void;
+    any.daemons.set("w", { answerRemoteCard: () => new Promise(resolve => { finish = resolve; }) });
+    await vi.waitFor(() => expect(a.data).toContain("Held question"));
+    const start = a.data.length;
+    const pressing = raw(port, "POST", "/ui/prompt", alice, JSON.stringify({ instance: "w", nonce: held, action: "opt-1" }));
+    try {
+      await vi.waitFor(() => expect(a.data.slice(start)).toContain(`"nonce":"${held}"`));
+      const closing = a.data.slice(start);
+      expect(closing).not.toContain('"decision"');
+      // The ordinary snapshot between claim and settlement must not drop this tab's eligibility.
+      const afterClaim = a.data.length;
+      await vi.waitFor(() => expect(a.data.slice(afterClaim)).toContain("event: clock"));
+      expect(a.data.slice(start)).not.toContain('"result"');
+    } finally {
+      finish?.({ outcome: "refused", reason: "fixture" });
+      any.daemons.delete("w");
+    }
+    await pressing;
+    await vi.waitFor(() => expect(a.data.slice(start)).toContain(`"nonce":"${held}","result":"refused","decision":{"actor":"Alice"`));
+    expect(b.data).not.toContain(held);
   } finally {
     for (const stream of clients) stream.destroy();
     await new Promise<void>(resolve => server.close(() => resolve()));

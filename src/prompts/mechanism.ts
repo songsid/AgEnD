@@ -29,7 +29,7 @@ import type { AdapterCallbackData, NonceButtonEntry, PostNonceButtonPromptOption
 
 import { mayPress, maySee, type PromptAudience } from "./audience.js";
 import { promptReason, type PromptReason } from "./reasons.js";
-import { webPromptFrame, webPromptKind, type WebPrompt, type WebPromptViewer } from "./web.js";
+import { webPromptFrame, webPromptKind, type WebPrompt, type WebPromptProgress, type WebPromptViewer } from "./web.js";
 
 type RecentPrompt = Pick<NonceButtonEntry, "adapterId" | "chatId" | "threadId" | "messageId" | "prefix" | "requesterUserId" | "authChannelId" | "privateBody" | "allowAnyUser" | "decision"> & {
   title: string;
@@ -358,15 +358,18 @@ export abstract class PromptMechanism {
     // Claim before any await: double clicks and duplicate callback delivery
     // can never act twice for state-changing actions.
     this.pendingNonceButtons.delete(match[1]);
-    const actor = (fromWeb ? this.policyWebActors.get(data)?.()?.label ?? data.username ?? webActorLabel ?? t("card.someone_on_dashboard") : data.username || data.userId || "")
-      .replace(/[\p{Cc}\p{Cf}<>@*_~`|]/gu, "").trim().slice(0, 80);
-    pending.decision = { actor: actor || t("card.someone_on_dashboard"), at: Date.now() };
+    this.recordPromptDecision(pending, fromWeb ? this.policyWebActors.get(data)?.()?.label ?? data.username ?? webActorLabel : data.username || data.userId);
     this.rememberEndedNonce(pending);
     if (pending.timer) clearTimeout(pending.timer);
     if (fromWeb) this.webPromptClaims.add(data);
     // The dashboard's copy goes now; the outcome line follows from retireNonceButtons.
     this.webPromptGone(pending);
     return { entry: pending, action: match[2] };
+  }
+
+  protected recordPromptDecision(entry: NonceButtonEntry, name?: string): void {
+    const actor = name?.replace(/[\p{Cc}\p{Cf}<>@*_~`|]/gu, "").trim().slice(0, 80);
+    entry.decision = { actor: actor || t("card.someone_on_dashboard"), at: Date.now() };
   }
 
   private promptAudience(entry: Pick<RecentPrompt, "prefix" | "authChannelId" | "allowAnyUser">, adapterId: string, requiresAdmin = false): PromptAudience {
@@ -498,9 +501,9 @@ export abstract class PromptMechanism {
    * A prompt the dashboard was offered is no longer open (answered on either surface, expired, or its
    * instance stopped): every page drops its buttons, and shows `outcome` when there is one.
    */
-  protected webPromptGone(entry: NonceButtonEntry, outcome?: string): void {
+  protected webPromptGone(entry: NonceButtonEntry, outcome?: string, progress?: WebPromptProgress): void {
     if ((!entry.web && webPromptKind(entry.prefix) !== "settings") || !entry.nonce) return;
-    this.emitSseEvent("prompt_resolved", webPromptFrame(entry, { instance: entry.instanceName, nonce: entry.nonce, ...(outcome ? { outcome } : {}) }));
+    this.emitSseEvent("prompt_resolved", webPromptFrame(entry, { instance: entry.instanceName, nonce: entry.nonce, ...(outcome ? { outcome } : {}) }, progress ?? (outcome === undefined ? "pending" : undefined)));
   }
 
   protected needsYouPrompts(): PromptInput[] {
@@ -609,21 +612,23 @@ export abstract class PromptMechanism {
   protected async retireNonceButtons(
     pending: NonceButtonEntry,
     messageId: string,
-    text: string,
+    outcome: string | { text: string; web: WebPromptProgress },
     /** The click's own edit of a private prompt (AdapterCallbackData.editClicked); preferred over the prompt's. */
     editClicked?: (text: string) => Promise<void>,
     /** #1686: URL buttons to attach when editing the outcome (Telegram only; ignored when editClicked or retire is set). */
     urlButtons?: Array<{ label: string; url: string }>,
     respondPrivate?: AdapterCallbackData["respondPrivate"],
   ): Promise<void> {
-    await this.settle(pending, { kind: "answered", text, decision: pending.decision }, { messageId, editClicked, urlButtons, fallback: this.logger, respondPrivate });
+    const text = typeof outcome === "string" ? outcome : outcome.text;
+    await this.settle(pending, { kind: "answered", text, decision: pending.decision },
+      { messageId, editClicked, urlButtons, fallback: this.logger, respondPrivate }, typeof outcome === "string" ? "answered" : outcome.web);
   }
 
-  protected async updateSettledPrompt(entry: NonceButtonEntry, messageId: string, text: string): Promise<void> {
+  protected async updateSettledPrompt(entry: NonceButtonEntry, messageId: string, text: string, progress: WebPromptProgress = "answered"): Promise<void> {
     await this.settle(entry, { kind: "answered", text, decision: entry.decision }, {
       messageId,
       editClicked: status => entry.adapter.editMessage(entry.chatId, messageId, status, entry.threadId),
-    });
+    }, progress);
   }
 
   /**
@@ -681,12 +686,12 @@ export abstract class PromptMechanism {
     return this.settle(entry, end);
   }
 
-  private settle(entry: NonceButtonEntry, end: PromptEnd, options?: Parameters<typeof settlePrompt>[2]): Promise<void> | undefined {
+  private settle(entry: NonceButtonEntry, end: PromptEnd, options?: Parameters<typeof settlePrompt>[2], progress?: WebPromptProgress): Promise<void> | undefined {
     const first = !entry.end;
     entry.end = end;
     this.rememberEndedNonce(entry);
     const status = promptOutcome(end);
-    if (first || end.kind === "answered") this.webPromptGone(entry, status);
+    if (first || end.kind === "answered") this.webPromptGone(entry, status, progress);
     return settlePrompt(entry, status, options);
   }
 

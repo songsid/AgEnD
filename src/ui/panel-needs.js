@@ -152,6 +152,7 @@ function itemReason(item) {
  *   it arrives, each such claim is handed to it (holdPrompt) — one claim, never two — and its outcome settles there.
  */
 export const claims = createStore({ acks: {}, prompts: {} });
+const promptConfirmations = new Map();
 /** M-3632: one held Hub question's hold, as Try again claims it (a re-hold of the same question has a newer `since`). */
 export const hubRetryKey = (item) => `${item.id}@${item.since}`;
 /** M-4274: "Not using it" on one installer-selected CLI's item: its claim lives while the item is listed. */
@@ -165,12 +166,19 @@ appStore.subscribe((st) => {
     const items = Array.isArray(st.needs) ? st.needs : [];
     for (const nonce of Object.keys(claims.get().prompts)) {
       const claim = claims.get().prompts[nonce];
-      handedTo.holdPrompt(items.find((i) => i.nonce === nonce) || { nonce, instance: "" },
+      const item = items.find(i => i.nonce === nonce);
+      if (claim === "confirming" && !item) continue;
+      handedTo.holdPrompt(item || { nonce, instance: "" },
         claim === "confirming", claim === "handoff" || claim === "handoff-done" ? "handoff" : undefined);
     }
   }
   const items = Array.isArray(st.needs) ? st.needs : [];
   const listed = new Set([...items.map((i) => i.id), ...items.filter((i) => i.hubRetry).map(hubRetryKey), ...items.filter((i) => i.signInChecklist).map(dismissKeyOf)]), nonces = new Set(items.map((i) => i.nonce).filter(Boolean));
+  for (const nonce of promptConfirmations.keys()) {
+    if (nonces.has(nonce)) continue;
+    promptConfirmations.delete(nonce);
+    if (st.chatOwner?.state.prompts[nonce]?.confirming) st.chatOwner.releasePrompt(nonce);
+  }
   const c = claims.get();
   const acks = Object.fromEntries(Object.entries(c.acks).filter(([id, v]) => v === "busy" || listed.has(id)));
   const prompts = Object.fromEntries(Object.entries(c.prompts).filter(([n, v]) => v === "busy" || v === "handoff" || nonces.has(n)));
@@ -288,6 +296,11 @@ export function NeedsPanel({ navKey }) {
   </div>`;
 }
 
+function promptActions(item) {
+  const prompt = item?.prompt ?? item;
+  return prompt?.view?.kind === "usage-credits" ? usageCreditsActions(prompt.view, prompt.actions) : prompt?.actions;
+}
+
 function NeedsItem({ item, nowMs, owner, agentName }) {
   const c = useStore(claims);
   const policyRecourse = item.reason === "codex_policy_recourse";
@@ -301,22 +314,36 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
   // M-3757: Claude's usage-credits prompt, compact: a one-line title, its options named by what they do, its own words folded.
   const ucView = item.type === "prompt" && item.view && item.view.kind === "usage-credits" ? item.view : null;
   const sharedPrompt = item.prompt ?? (ucView ? { view: ucView, text: item.detail, actions: item.actions } : null);
-  const promptView = sharedPrompt?.view?.kind === "usage-credits" ? sharedPrompt.view : null;
-  const actions = sharedPrompt?.actions ?? item.actions;
-  const shownActions = promptView ? usageCreditsActions(promptView, actions) : actions;
+  const shownActions = promptActions(item);
   const answer = async (action, text) => {
     const store = chatOwner();
     if (store) { store.answerByNonce(item, action, text); return; }
     // Only before Chat has booted: the page's own claim on this nonce, taken now (synchronously), kept until the
     // server's list drops the prompt (or the answer fails).
     if (claims.get().prompts[item.nonce]) return;
-    const confirmation = shownActions?.find(a => a.id === action)?.confirmation;
+    const selected = shownActions?.find(a => a.id === action);
+    if (!selected) return;
+    const confirmation = selected.confirmation;
     setClaim("prompts", item.nonce, confirmation ? "confirming" : "busy");
-    if (confirmation && !await confirmDialog({ ...confirmation, danger: true })) {
-      setClaim("prompts", item.nonce, null);
-      // Chat may have adopted this confirmation while its dialog was open. Give its claim back too.
-      chatOwner()?.releasePrompt(item.nonce);
-      return;
+    if (confirmation) {
+      const token = Symbol();
+      promptConfirmations.set(item.nonce, token);
+      const yes = await confirmDialog({ ...confirmation, danger: true });
+      if (promptConfirmations.get(item.nonce) !== token) return;
+      promptConfirmations.delete(item.nonce);
+      if (claims.get().prompts[item.nonce] !== "confirming") return;
+      const currentItem = appStore.get().needs.find(row => row.type === "prompt" && row.nonce === item.nonce && row.instance === item.instance);
+      const currentAction = promptActions(currentItem)?.find(a => a.id === action);
+      const owner = chatOwner();
+      const adopted = owner?.state.prompts[item.nonce];
+      if (!yes || JSON.stringify(currentAction) !== JSON.stringify(selected) ||
+          (owner && (!adopted?.confirming || adopted.resolved || adopted.instance !== item.instance ||
+            JSON.stringify(promptActions(adopted)?.find(a => a.id === action)) !== JSON.stringify(selected)))) {
+        setClaim("prompts", item.nonce, null);
+        if (adopted?.confirming) owner.releasePrompt(item.nonce);
+        return;
+      }
+      owner?.holdPrompt(currentItem, false, action);
     }
     setClaim("prompts", item.nonce, action === "handoff" ? "handoff" : "busy");
     let r = null;

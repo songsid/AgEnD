@@ -5,6 +5,10 @@ register("webPrompt", {
   en: {
     until: "Until {0}",
     answered: "{0} answered at {1}.",
+    attempted: "{0} tried to answer at {1}. It didn't go through.",
+    continued: "{0} continued at {1}.",
+    stale: "This prompt has already been answered or changed.",
+    stopped: "The answer could not be completed. Check the agent’s terminal.",
     settings: "A Fleet administrator can confirm this settings change in {0}.",
     settingsHint: "Confirm the change in chat.",
     unknown: "This card can’t be used here.",
@@ -17,6 +21,10 @@ register("webPrompt", {
   "zh-TW": {
     until: "{0} 前可回覆",
     answered: "{0} 已於 {1} 回覆。",
+    attempted: "{0} 已於 {1} 嘗試回覆，但沒有成功。",
+    continued: "{0} 已於 {1} 繼續操作。",
+    stale: "這個提示已有人回覆，或內容已變更。",
+    stopped: "無法完成回覆，請查看 Agent 的終端機。",
     settings: "Fleet 管理員可以在 {0} 確認這項設定變更。",
     settingsHint: "請在聊天中確認變更。",
     unknown: "這張卡片無法在這裡使用。",
@@ -31,4 +39,13 @@ register("webPrompt", {
 const reasons = new Set(["unknown", "wrong-place", "busy", "invalid-answer", "verified-admin", "failed"]);
 export const promptRefusalText = (reason) => t("webPrompt." + (reasons.has(reason) ? reason : "failed"));
 export const promptClock = at => timeText(at, { hour: "2-digit", minute: "2-digit" });
-export const promptDecisionText = decision => t("webPrompt.answered", decision.actor, promptClock(decision.at));
+export function promptResultToast({ result, decision }) {
+  if (!decision?.actor || !Number.isFinite(decision.at)) return null;
+  const at = promptClock(decision.at);
+  if (result === "answered" || result === "continued") {
+    return { text: t("webPrompt." + result, decision.actor, at), ok: true };
+  }
+  if (result !== "refused" && result !== "stale" && result !== "stopped") return null;
+  const outcome = result === "refused" ? promptRefusalText("failed") : t("webPrompt." + result);
+  return { text: outcome + " " + t("webPrompt.attempted", decision.actor, at), ok: false };
+}

@@ -17,6 +17,8 @@ type WebPromptStatus = {
   since: number;
 };
 export type WebPrompt = WebPromptCard | WebPromptStatus;
+export type WebPromptResult = "answered" | "continued" | "refused" | "stale" | "stopped";
+export type WebPromptProgress = WebPromptResult | "pending";
 
 export function webPromptKind(prefix: string): "answer" | "settings" | undefined {
   if (prefix === SETTINGS_CONFIRM_CALLBACK_PREFIX) return "settings";
@@ -26,13 +28,13 @@ export function webPromptKind(prefix: string): "answer" | "settings" | undefined
 
 // Transport metadata is held beside the frame. The card's authority, keys
 // and private body never enter the serialized event.
-const entries = new WeakMap<object, NonceButtonEntry>();
+const entries = new WeakMap<object, { entry: NonceButtonEntry; progress?: WebPromptProgress }>();
 
-export function webPromptFrame<T extends object>(entry: NonceButtonEntry, frame: T): T {
-  entries.set(frame, entry);
+export function webPromptFrame<T extends object>(entry: NonceButtonEntry, frame: T, progress?: WebPromptProgress): T {
+  entries.set(frame, { entry, progress });
   return frame;
 }
 
-export function webPromptEntry(frame: unknown): NonceButtonEntry | undefined {
+export function webPromptDelivery(frame: unknown) {
   return frame && typeof frame === "object" ? entries.get(frame) : undefined;
 }
