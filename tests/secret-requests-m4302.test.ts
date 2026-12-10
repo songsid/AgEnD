@@ -260,6 +260,13 @@ describe("§4.1 the fleet: reply { secret_request }", () => {
     await h.reply({ text: "x", secret_request: { name: "gh", for: "Ann@dc#ann" } });
     expect(h.rec.sends[0]!.text).toContain("It replaces the saved \"gh\".");
   });
+  it("the host operator on a web-only fleet may be asked (S-372)", async () => {
+    const h = fleet();
+    h.any.isWebOnlyFleet = () => true;
+    await h.reply({ text: "x", secret_request: { name: "gh", for: "web-user@web:v#web-user" } });
+    const msg = h.sse.find(e => e.event === "message" && e.data.role === "agent")!.data;
+    expect(msg.secretRequest).toMatchObject({ where: "web", state: "open" });
+  });
   it("a web person, asked from a Discord topic: no button; the line says to answer in the web chat", async () => {
     const h = fleet();
     await h.reply({ text: "x", secret_request: { name: "gh", for: "Ann@web:v#ann" } });
@@ -273,6 +280,9 @@ describe("§4.1 the fleet: reply { secret_request }", () => {
     ["a bad name", { name: "../x", for: "Ann@dc#ann" }, /secret_request name:/],
     ["a Telegram person, from a Discord chat", { name: "gh", for: "Ann@tg#1" }, /goes in a Telegram chat/],
     ["someone who can't talk to the agent here", { name: "gh", for: "Eve@dc#eve" }, /can't talk to you here/],
+    ["a web guest (S-372)", { name: "gh", for: "Ann@web:g#ann" }, /can't send a secret from the web \(only a verified administrator can\)/],
+    ["a web account that is no administrator (S-372)", { name: "gh", for: "Eve@web#eve" }, /Eve can't send a secret from the web/],
+    ["the host operator on a fleet with a chat (S-372)", { name: "gh", for: "web-user@web#web-user" }, /web-user can't send a secret from the web/],
     ["a fleet bot", { name: "gh", for: "Bot@dc#bot-self" }, /can't talk to you here/],
   ])("refused, %s: the reply's error, nothing sent or asked", async (_n, ask, error) => {
     const h = fleet();
