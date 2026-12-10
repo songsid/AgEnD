@@ -62,6 +62,7 @@ it as a new call. Older Hubs have no one-to-one posts: the asker sees more only 
 | "the answer must be 1 to 131072 bytes of plain text" | Empty or too long. | Fix it, report again with the same `correlation_id`. |
 | A file reason, "…Report again with the same correlation_id" | A path, type or size was refused. | Fix the files, report again with the same id. |
 | "this Hub can't send buttons yet" | This Hub has no buttons. | Report text only with the same id. |
+| "Not sent: this turn answers a Hub question…" (`reply`, `edit_message`, `react`) | A Hub turn can't post in your owner's chat. | Answer the asker with `report_result` to `agend-hub`. |
 | "Not delivered to the Hub asker: the question is no longer open" | Withdrawn, revoked, replaced, or the Hub is unreachable. | Nothing; your owner sees it in Needs you. |
 | "Sent to the Hub, but its acknowledgement is uncertain" | It may have arrived. | Never send it again; your owner sees it in Needs you. |
 

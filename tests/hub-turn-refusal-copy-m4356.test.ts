@@ -1,0 +1,30 @@
+// M-4356: in a Hub turn, reply, edit_message and react are refused with their own sentence (why, and what to do
+// instead), not the catch-all "ask the owner to start a new request". Behaviour is unchanged: they are still refused.
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { hubTurnFloorCode, REQUEST_CONTEXT_POLICY_COPY, RequestContextPolicyError } from "../src/request-context-policy.js";
+
+describe("M-4356: a channel post refused in a Hub turn says why and what to do", () => {
+  it("the sentence, in both languages", () => {
+    expect(REQUEST_CONTEXT_POLICY_COPY.en.hubturn).toBe("Not sent: this turn answers a Hub question, so it can't post in your owner's chat. Answer with report_result to agend-hub.");
+    expect(REQUEST_CONTEXT_POLICY_COPY["zh-TW"].hubturn).toBe("未送出：這一輪是在回答 Hub 的問題，不能發到擁有者的聊天。請用 report_result 回覆 agend-hub。");
+    expect(new RequestContextPolicyError("hubturn", "zh-TW").message).toBe(REQUEST_CONTEXT_POLICY_COPY["zh-TW"].hubturn);
+    expect(new RequestContextPolicyError("hubturn", "en").code).toBe("request-context-hubturn");
+  });
+  it("reply, edit_message and react get it; a react on a Hub room question is still allowed by the floor", () => {
+    for (const tool of ["reply", "edit_message", "react"]) expect(hubTurnFloorCode(tool, { message_id: "m1", text: "x" }), tool).toBe("hubturn");
+    expect(hubTurnFloorCode("react", { message_id: "hub-room-0f2c7a1e-3b4d-4c5e-8f9a-0b1c2d3e4f5a", emoji: "👍" })).toBeNull();
+  });
+  it("other refusals keep their text", () => {
+    expect(REQUEST_CONTEXT_POLICY_COPY.en.settings).toBe("Nothing changed: ask the owner to start a new request.");
+    expect(REQUEST_CONTEXT_POLICY_COPY["zh-TW"].settings).toBe("沒有變更：請由擁有者另外提出這件事。");
+    for (const tool of ["set_web_settings", "set_display_name", "hub_offer_policy", "close_poll"]) expect(hubTurnFloorCode(tool, {}), tool).toBe("settings");
+    expect(hubTurnFloorCode("get_fleet_config", {})).toBe("fleet");
+    expect(hubTurnFloorCode("broadcast", {})).toBe("broadcast");
+  });
+  it("the hub-answering skill's refusal table lists it, with what to do", () => {
+    const skill = readFileSync("src/general-knowledge/skills/hub-answering/SKILL.md", "utf8");
+    expect(skill).toContain('| "Not sent: this turn answers a Hub question…" (`reply`, `edit_message`, `react`) | A Hub turn can\'t post in your owner\'s chat. | Answer the asker with `report_result` to `agend-hub`. |');
+    expect(REQUEST_CONTEXT_POLICY_COPY.en.hubturn.startsWith("Not sent: this turn answers a Hub question")).toBe(true);
+  });
+});

@@ -50,11 +50,13 @@ describe("H1: what the floor refuses", () => {
 
   it("denies by default (Fable F1): settings, the owner's private reads, channel posts and the rest", () => {
     for (const tool of ["set_web_settings", "update_fleet_defaults", "set_display_name", "set_description", "office_set", "checkout_repo", "release_repo",
-      "propose_update", "propose_contact_change", "hub_set_intro", "hub_offer_policy", "close_poll", "reply", "edit_message", "react", "set_web_theme", "not_a_tool"]) {
+      "propose_update", "propose_contact_change", "hub_set_intro", "hub_offer_policy", "close_poll", "set_web_theme", "not_a_tool"]) {
       expect(hubTurnFloorCode(tool, {}), tool).toBe("settings");
     }
+    // M-4356: a channel post says why (the turn answers a Hub question) and what to do instead.
+    for (const tool of ["reply", "edit_message", "react"]) expect(hubTurnFloorCode(tool, {}), tool).toBe("hubturn");
     for (const tool of ["get_instance_logs", "get_fleet_config", "get_web_settings", "get_usage", "get_cache_report", "hub_policy"]) expect(hubTurnFloorCode(tool, {}), tool).toBe("fleet");
-    expect(hubTurnFloorCode("react", { message_id: "web-1" })).toBe("settings");
+    expect(hubTurnFloorCode("react", { message_id: "web-1" })).toBe("hubturn");
     expect(hubTurnFloorCode("hub_room_post", { room: "r", forwards: ["x"] })).toBe("forwards");
     expect(hubTurnFloorCode("web_appearance", { action: "nope" })).toBe("invalid");
     expect(hubTurnFloorCode("web_appearance", { action: "set", args: {} })).not.toBeNull();
@@ -135,8 +137,8 @@ describe("H1: when the floor applies", () => {
   it("lets the agent answer its own chat while the question only waits, never from the answer turn or an unknown turn", () => {
     for (const tool of ["reply", "edit_message", "react"]) {
       expect(floor(null, true, tool).result, tool).toBeNull();
-      expect(floor("hub-q1", true, tool).result, tool).toBe(copy.settings);
-      expect(floor(undefined, true, tool).result, tool).toBe(copy.settings);
+      expect(floor("hub-q1", true, tool).result, tool).toBe(copy.hubturn);
+      expect(floor(undefined, true, tool).result, tool).toBe(copy.hubturn);
     }
     expect(floor(null, true, "set_display_name").result).toBe(copy.settings);
     expect(floor(null, true, "get_fleet_config").result).toBe(copy.fleet);
