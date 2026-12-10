@@ -26774,8 +26774,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       { text: t("interactive.confirmed", pending.instanceName), web: "pending" },
     );
 
+    let delivered = false;
     try {
-      await this.deliverToInstance(generalName, {
+      const result = await this.deliverToInstance(generalName, {
         type: "fleet_inbound",
         content: t("interactive.assist_request", pending.instanceName, this.interactivePromptLabel(pending.promptKind ?? "")),
         targetSession: generalName,
@@ -26794,12 +26795,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // General's current turn so Kiro/Claude do not lose it while busy.
         isCrossInstance: true,
       });
-      this.webPromptGone(pending, undefined, "answered");
-      this.logger.info({ instanceName: pending.instanceName, generalName: pending.generalName },
-        "Interactive prompt assistance delivered to General");
+      delivered = result !== false;
     } catch (err) {
       this.logger.warn({ err, instanceName: pending.instanceName, generalName: pending.generalName },
         "Failed to deliver interactive prompt assistance to General");
+    }
+    if (delivered) {
+      this.webPromptGone(pending, undefined, "answered");
+      this.logger.info({ instanceName: pending.instanceName, generalName: pending.generalName },
+        "Interactive prompt assistance delivered to General");
+    } else {
       await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, t("interactive.delivery_failed", pending.instanceName), "refused");
     }
     return true;
