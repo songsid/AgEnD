@@ -326,9 +326,10 @@ export class HubRoomAgents {
         .get(body.messageId, body.exposureId, link.fleetId, link.linkEpoch) as Delivery | undefined;
       if (!d || this.core.now() >= d.expires_at) return;
       const reason = sharingWaitReason(body);
-      if (body.waiting ? d.reason_code !== null && !(d.reason_code === "sharing-policy-wait" && reason === "sharing-owner-decision")
+      // M-4353: a released policy wait says so until the answer comes ("sharing-policy-released"); it may still go to the owner.
+      if (body.waiting ? d.reason_code !== null && d.reason_code !== "sharing-policy-released" && !(d.reason_code === "sharing-policy-wait" && reason === "sharing-owner-decision")
           : d.reason_code !== reason) return;
-      db.prepare("UPDATE hub_room_deliveries SET reason_code=? WHERE id=?").run(body.waiting ? reason : null, d.id);
+      db.prepare("UPDATE hub_room_deliveries SET reason_code=? WHERE id=?").run(body.waiting ? reason : reason === "sharing-policy-wait" ? "sharing-policy-released" : null, d.id);
       return d;
     });
     if (delivery) this.update(delivery);

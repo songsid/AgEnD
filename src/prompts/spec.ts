@@ -19,7 +19,8 @@ export interface NonceButtonEntry {
   durableKind?: string;
   durableClaim?: PromptClaim;
   policyOffer?: {holdId?: string; fallback: boolean; exposureId: string; consentId: string; version: number};
-  policySave?: (action: string, actor: ContactPerson, current: () => boolean, web: boolean) => Promise<void>;
+  /** Resolves to the saved card's text (M-4353: with how many questions were waiting for the policy). */
+  policySave?: (action: string, actor: ContactPerson, current: () => boolean, web: boolean) => Promise<string>;
   contactChange?: { plan: PreparedContactChange; current(): boolean };
   /** M-3680: the held contact request a General card decides (CONTACT_TICKET_PREFIX). */
   contactTicketId?: string;
