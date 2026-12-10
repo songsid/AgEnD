@@ -1,6 +1,6 @@
 ---
 name: instance-lifecycle
-description: creating an instance (working directory, tool profile, Windows Runtime agents: where it runs, how it runs, sandbox, account); restart vs replace vs pause/wake and when to use each
+description: "creating an instance (working directory, tool profile, Windows Runtime agents: where it runs, how it runs, sandbox, account); restart vs replace vs pause/wake and when to use each"
 roles: [general]
 ---
 
