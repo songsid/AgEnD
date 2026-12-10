@@ -210,13 +210,16 @@ definePrompt({
   web: { answer: boolean, status?: { text, reason } },   // rule 5; `status` is an explicit opt-in, 4.7
   owner: { service: "settings", ref: p.id },   // who holds the truth about this prompt, 4.6
   restart: "resume" | "close",      // rule 6
+  outcomes: { applied: { line: (f) => …, fields: ["name"] }, … },   // every status line this kind can show, 4.5
   run: async (ctx) => Outcome,      // the only kind-specific code; receives an execution key, 4.4
 });
 ```
 
-`Outcome` is `{ state, line, followUp? }` with `state` one of `done`, `refused`, `failed`, `partial`, `uncertain` or
-`open`. `line` is the status line. `open` leaves the card answerable (a wrong code, a step that leads to the next
-step). `failed`, `partial` and `uncertain` are separate states because a person has to act differently on each (4.4).
+`Outcome` is `{ state, code, fields? }` with `state` one of `done`, `refused`, `failed`, `partial`, `uncertain` or
+`open`. `run` never returns text. `code` names one of the kind's declared `outcomes`, and the module builds the status
+line from that template and the fields it allows (4.5). `open` leaves the card answerable (a wrong code, a step that
+leads to the next step). `failed`, `partial` and `uncertain` are separate states because a person has to act
+differently on each (4.4).
 
 ### 4.3 Who may press, and who may see
 
@@ -235,8 +238,11 @@ The module keeps those audiences. Rules:
 - The default is `same-as-press`: only people who could answer a prompt can see it.
 - A kind may name a wider rule, but only by declaring it, and a wider rule gets a security review with the kind.
 - `maySee` is applied in every place a prompt leaves the server: the Needs you list, the Chat card, the push of new
-  and resolved prompts to open pages, counts and badges, and the sentence a late or refused press receives. A person
-  who may not see a prompt gets the `unknown` answer of 4.4, which names nothing.
+  and resolved prompts to open pages, counts and badges, and the answer to a press.
+- In the press pipeline it runs first, straight after the row is found and before the place, the state or anything
+  else about the row is looked at (4.4). A person who may not see a prompt gets the same `unknown` answer as for a
+  card that does not exist, whatever else is true of the row: pressed in the wrong place, expired, already answered.
+  No answer that differs by row is reachable without passing `maySee`.
 - The list is filtered per session on the server. A page never receives a prompt and hides it.
 
 ### 4.4 The press pipeline
@@ -258,29 +264,45 @@ Every press on every surface runs the same steps and ends in exactly one of thes
 `reasons.ts` holds these strings once, for chat and web, in both languages. The web receives the reason code and shows
 its own language (fixes D23). "Run the command again" appears only for kinds that declare a command (fixes D22).
 
-Order inside the pipeline is fixed: parse, find, check the place, check the person, check the state, claim, run,
-record. The person is checked before the state, so only someone entitled can spend a card (3.E).
+Order inside the pipeline is fixed: parse, find, check who may see, check the place, check who may press, check the
+state, claim, run, record. `maySee` comes before the place, so `wrong-place` and every later answer are given only to
+someone who may see the card. `mayPress` comes before the state, so only someone entitled can spend a card (3.E).
 
 **A press that was taken is never run twice, and never reported as not run without proof.** Between the claim and the
 recorded outcome an outside effect may already have happened: a settings change applied, an update launched, a restart
 begun. So:
 
-- The claim is written to the store before `run` starts, with who pressed, which action, and an **execution key**
-  (the prompt id plus the action). `run` passes that key to the owning service, which must treat a repeat of the same
-  key as the same request, not a new one.
-- The outcome is written when `run` returns. `failed` means the owner says nothing changed. `partial` means some of it
-  changed, and the line says what. `uncertain` means the owner cannot say.
-- A claim with no recorded outcome (a crash in between) is settled at startup by asking the owner, 4.6. It is never
-  re-armed as if nobody had pressed, and never closed as "nothing was applied".
+- Each accepted press is one **attempt**. The claim is written to the store before `run` starts, with who pressed,
+  which action, the attempt number (counted per prompt, raised by every claim) and an **execution key**: the prompt
+  id plus the attempt number. A wrong code followed by the right one on the same button are two attempts with two
+  keys. The key is stored with the claim and never changes, so reconciling that attempt after a restart uses the same
+  key.
+- `run` passes the key to the owning service, which must treat a repeat of the same key as the same request, not a
+  new one.
+- The outcome is written against its attempt when `run` returns. `failed` means the owner says nothing changed.
+  `partial` means some of it changed, and the outcome code says what. `uncertain` means the owner cannot say. `open`
+  closes the attempt and leaves the card answerable; the next press is a new attempt.
+- Only one attempt is open at a time: a press while one is unsettled gets `busy`.
+- An attempt with no recorded outcome (a crash in between) is settled at startup by asking the owner, 4.6. Until it is
+  settled the card is not re-armed, whatever its `restart` setting, and it is never closed as "nothing was applied".
 - "Nothing was applied" is reserved for a prompt whose store row shows no claim at all.
 
 ### 4.5 Ending a card
 
 `settle(prompt, outcome)` is the only code that edits a posted prompt. It keeps the title, replaces the body with at most
-the stored summary (4.6), adds the status line and removes or disables the buttons the same way on both platforms. If
-the edit fails it posts the title and the status line as a reply to the card, and nothing else: a fallback reply is a
-new message, possibly in a wider place, so it never repeats the body. It records the settle as pending until the
-platform confirms, and retries (fixes D2, D11, D18, D25, D28).
+the stored summary (4.6), adds the status line and removes or disables the buttons the same way on both platforms. It
+records the settle as pending until the platform confirms, and retries (fixes D2, D11, D18, D25, D28).
+
+**The status line is built by the module, not by the handler.** Each kind declares its outcome codes, and for each a
+template and the fields it may show, under the same safe-field contract as the title and summary (4.6). `run` returns
+a code and field values; the module drops any field the code does not list and renders the line. The store keeps the
+code and those fields, so nothing a handler returns can reach a card, the store or a reply as free text.
+
+**A fallback never widens the audience.** If the edit fails, the module may post the title and the status line as a
+reply, and only in the same place as the card itself: the same DM, or the same chat and thread, whose readers already
+had the card. It never repeats the body. If that place cannot be posted to, there is no fallback anywhere else: the
+settle stays pending and is retried, and the outcome stays available to the people who pass `maySee` (the web card,
+the owning service's own page). A private DM card that cannot be edited is never announced in General.
 
 Ending a card removes its body. A body that carried a code or a link (the sign-in DM) is therefore scrubbed when the
 card ends, as it is today; what changes is that the title and the status line remain.
@@ -290,9 +312,10 @@ card ends, as it is today; what changes is that the title and the status line re
 Prompts are rows in a small SQLite store, as reply buttons already are.
 
 **What a row may hold.** Only this list: id, kind, state, deadline, where it was posted (platform, chat, message), the
-press and view rules, the title, an optional one-line summary, the `owner` reference, the claim (who, action, execution
-key, time) and the outcome (state, line, time). The title and summary come from an allowlist of safe fields that each
-kind declares; the module refuses a kind that has none. A row never holds the body, a code, a link, a token, a typed
+press and view rules, the title, an optional one-line summary, the `owner` reference, and for each attempt the claim
+(who, action, attempt number, execution key, time) and the outcome (state, outcome code, its allowed fields, time).
+The title, the summary and the outcome fields all come from an allowlist of safe fields that each kind declares; the
+module refuses a kind that has none. A row never holds the body, a code, a link, a token, a typed
 answer or any other payload. Whatever a handler needs beyond the reference it reads from the owning service, which
 already stores it under its own rules (the settings store, the sign-in service, the contact store). A credential is
 kept, expired and scrubbed by its owner, exactly as now; the prompt store cannot leak what it never had.
@@ -300,10 +323,11 @@ kept, expired and scrubbed by its owner, exactly as now; the prompt store cannot
 **At startup**, for each row that was open or claimed:
 
 - past its deadline and never claimed: settled as expired, with the real time, and "nothing was applied";
-- claimed with no recorded outcome: the module asks the owner by reference and execution key. The owner answers
-  applied, not applied or unknown, and the card is settled as done, as failed, or as `ended-uncertain`. Nothing is run
-  again by the module; an owner that supports the execution key may finish its own work under the same key;
-- open, `restart: "resume"`, and the owner still has the request: re-armed;
+- an attempt claimed with no recorded outcome: the module asks the owner by reference and that attempt's execution
+  key. The owner answers applied, partly applied (with the outcome code that says what), not applied, or unknown, and
+  the card is settled as done, partial, failed, or `ended-uncertain`. Nothing is run again by the module; an owner
+  that supports the execution key may finish its own work under the same key. A card in this state is never re-armed;
+- open with no unsettled attempt, `restart: "resume"`, and the owner still has the request: re-armed;
 - open, `restart: "close"` (anything bound to a live process: a CLI dialog, a sign-in in progress), or the owner no
   longer has the request: settled as `ended-restart`.
 
@@ -348,6 +372,11 @@ platform (D1, decision 1 in section 7).
   and outcome, and a session that may not see the prompt. Each must produce an answer from 4.4, the crash case must not
   run the action twice, and the unseen case must name nothing.
 - A test fails if a store row holds a field outside the allowlist of 4.6.
+- Pinned cases: a wrong-place press by someone who may not see the row gets the `unknown` answer; a private card whose
+  edit fails, with only a wider place available, gets no fallback; a handler that tries to return a sensitive value
+  through its outcome sees it dropped from the card, the store and any reply; a wrong code then the right one on the
+  same action are two attempts with two keys; an unsettled attempt is not re-armed at startup; a partly applied
+  attempt is settled as partial after a restart.
 
 ## 5. Migration order
 
