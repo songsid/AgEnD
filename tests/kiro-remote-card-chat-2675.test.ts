@@ -127,6 +127,9 @@ describe("#2675 the fleet: post, click, reply, dashboard, retire", () => {
   const click = (action: string, nonce: string, userId = "alice") => ({
     callbackData: `card-answer:${nonce}:${action}`, chatId: "fleet-group", threadId: "worker-topic", messageId: "card-msg", userId, username: userId, ack: vi.fn(),
   });
+  const ended = (adapter: any, status: string) =>
+    adapter.notifyAlert.mock.calls.at(-1)[1].message.split("\n")[0] + "\n" + status;
+
   const nonceOf = (adapter: any) => /^card-answer:([0-9a-f]{32}):/.exec(adapter.notifyAlert.mock.calls.at(-1)[1].choices[0].id)![1];
 
   it("posts to the instance's own topic, with the card's buttons", async () => {
@@ -143,7 +146,7 @@ describe("#2675 the fleet: post, click, reply, dashboard, retire", () => {
     await fm.postRemoteCard("worker", RICH());
     await (fm as any).dispatchAdapterCallback(click("opt-2", nonceOf(adapter)), "telegram-main", adapter);
     expect(answer).toHaveBeenCalledWith(RICH().identity, { kind: "option", n: 2 });
-    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", "✅ alice answered: All at once", "worker-topic");
+    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", ended(adapter, "✅ alice answered: All at once"), "worker-topic");
     // Claimed once: a second click is stale and keys nothing.
     await (fm as any).dispatchAdapterCallback(click("opt-1", nonceOf(adapter)), "telegram-main", adapter);
     expect(answer).toHaveBeenCalledTimes(1);
@@ -168,7 +171,7 @@ describe("#2675 the fleet: post, click, reply, dashboard, retire", () => {
     expect(await (fm as any).takeRemoteCardReply({ ...reply, userId: "mallory" })).toBe(false);
     expect(await (fm as any).takeRemoteCardReply(reply)).toBe(true);
     expect(answer).toHaveBeenCalledWith(RICH().identity, { kind: "text", text: "release, after the freeze" });
-    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", "✅ alice answered: an answer in words", "worker-topic");
+    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", ended(adapter, "✅ alice answered: an answer in words"), "worker-topic");
     expect(await (fm as any).takeRemoteCardReply(reply)).toBe(true);   // the same message again: dropped, not delivered
     expect(answer).toHaveBeenCalledTimes(1);
   });
@@ -182,7 +185,7 @@ describe("#2675 the fleet: post, click, reply, dashboard, retire", () => {
     await (fm as any).handleInboundMessage(inboundReply("telegram-main", "m10"));
     expect(answer).toHaveBeenCalledWith(RICH().identity, { kind: "text", text: "release" });
     expect((fm as any).recentMessageIds.has("telegram:fleet-group:m10")).toBe(false);
-    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", "✅ alice answered: an answer in words", "worker-topic");
+    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", ended(adapter, "✅ alice answered: an answer in words"), "worker-topic");
     // A plain message (no reply) does go on to the dedup claim: the check above can fail.
     await (fm as any).handleInboundMessage({ ...inboundReply("telegram-main", "m11"), replyTo: undefined });
     expect((fm as any).recentMessageIds.has("telegram:fleet-group:m11")).toBe(true);
@@ -228,14 +231,14 @@ describe("#2675 the fleet: post, click, reply, dashboard, retire", () => {
     expect(answer).not.toHaveBeenCalled();
     expect((await fm.clickWebPrompt("worker", nonce, "text", "ship it")).status).toBe(200);
     expect(answer).toHaveBeenCalledWith(RICH().identity, { kind: "text", text: "ship it" });
-    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", "✅ someone on the dashboard answered: an answer in words", "worker-topic");
+    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", ended(adapter, "✅ someone on the dashboard answered: an answer in words"), "worker-topic");
   });
 
   it("an answer that did not take: the post says so, and the daemon posts the card again", async () => {
     const { fm, adapter, repost } = setup(vi.fn(async (): Promise<RemoteCardOutcome> => ({ outcome: "stopped", step: "moving to option 2" })));
     await fm.postRemoteCard("worker", RICH());
     await (fm as any).dispatchAdapterCallback(click("opt-2", nonceOf(adapter)), "telegram-main", adapter);
-    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", expect.stringMatching(/^AgEnD stopped here: worker's screen didn't show that answer/), "worker-topic");
+    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", expect.stringContaining(ended(adapter, "AgEnD stopped here: worker's screen didn't show that answer")), "worker-topic");
     expect(repost).toHaveBeenCalledTimes(1);
   });
 
@@ -243,7 +246,7 @@ describe("#2675 the fleet: post, click, reply, dashboard, retire", () => {
     const { fm, adapter, repost } = setup(vi.fn(async (): Promise<RemoteCardOutcome> => ({ outcome: "stale" })));
     await fm.postRemoteCard("worker", RICH());
     await (fm as any).dispatchAdapterCallback(click("opt-2", nonceOf(adapter)), "telegram-main", adapter);
-    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", "This question to worker was already answered or has changed.", "worker-topic");
+    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", ended(adapter, "This question to worker was already answered or has changed."), "worker-topic");
     expect(repost).not.toHaveBeenCalled();
   });
 
@@ -253,7 +256,7 @@ describe("#2675 the fleet: post, click, reply, dashboard, retire", () => {
     fm.retireRemoteCard("worker", "some other card");
     expect(adapter.editMessageRemoveButtons).not.toHaveBeenCalled();
     fm.retireRemoteCard("worker", RICH().identity);
-    await vi.waitFor(() => expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", "This question was answered at the instance's terminal.", "worker-topic"));
+    await vi.waitFor(() => expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", ended(adapter, "This question was answered at the instance's terminal."), "worker-topic"));
     expect(fm.listWebPrompts()).toEqual([]);
   });
 

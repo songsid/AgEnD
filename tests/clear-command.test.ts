@@ -253,7 +253,7 @@ describe("/clear nonce confirmation", () => {
     expect(editMessageRemoveButtons).toHaveBeenCalledWith(
       "fleet-group",
       "clear-message",
-      "❌ Clear cancelled for worker.",
+      "⚠️ Clear worker's conversation history? This cannot be undone.\n❌ Clear cancelled for worker.",
       "worker-topic",
     );
   });
@@ -270,7 +270,7 @@ describe("/clear nonce confirmation", () => {
     expect(editMessageRemoveButtons).toHaveBeenCalledWith(
       "fleet-group",
       "clear-message",
-      "⌛ Clear confirmation for worker expired.",
+      "⚠️ Clear worker's conversation history? This cannot be undone.\n⌛ Clear confirmation for worker expired.",
       "worker-topic",
     );
 

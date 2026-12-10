@@ -1044,6 +1044,8 @@ interface NonceButtonEntry {
   timer?: ReturnType<typeof setTimeout>;
   /** Text the buttons collapse to when the offer lapses (expiry or instance stop). */
   expiredText: string;
+  /** The first line as posted, or the full body for a private sign-in message. */
+  endContext?: string;
   /** interactive-assist only: the General that will receive the assist request. */
   generalName?: string;
   /** interactive-assist only: detected prompt kind (login/permission/...). */
@@ -1106,6 +1108,17 @@ interface AdapterCallbackData {
   editClicked?: (text: string) => Promise<void>;
   /** #1610 (Discord, ephemeral): replace the clicked message's buttons through its interaction, keeping its text. */
   replaceClickedButtons?: (choices: Choice[]) => Promise<void>;
+  /** The platform's snapshot of the clicked message, also available after a restart. */
+  clickedText?: string;
+  clickedButtonPresent?: boolean;
+}
+
+function firstPromptLine(text: string): string {
+  return text.split(/\r?\n/).map(line => line.trim()).find(line => line && !/^```[\w-]*$/.test(line)) ?? "";
+}
+
+function endedPromptText(context: string | undefined, status: string): string {
+  return !context || status === context || status.startsWith(context + "\n") ? status : context + "\n" + status;
 }
 
 /** A message only its interaction can edit (a Discord ephemeral reply): `retire` replaces its text and drops its buttons. */
@@ -5891,6 +5904,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * A later press on that message gets this line, and the message keeps the text its answer put there.
    */
   private answeringNonceMessages = new Map<string, string>();
+  /** A queued duplicate must not overwrite the outcome of a recently ended prompt. */
+  private readonly endedNonceButtons = new Set<string>();
   /** #2598 B2: the kiro moves waiting on a fleet admin's Confirm in General, by prompt nonce. */
   private pendingKiroMigrations = new Map<string, KiroMigrationPlan>();
   /** M-3140: a posted Hub-update notice's advice (by its nonce) — which advice the button was offered for. */
@@ -15945,7 +15960,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         };
         if (exposureId) await withinBudget(this.postNonceButtonPromptOrThrow({
           prefix: "dashboard:", alertType: "login", instanceName: "dashboard", adapter: direct, adapterId,
-          chatId: owner.userId, message: t("dashboard.public_close"), choices: [{ action: "close", label: t("dashboard.public_close") }],
+          chatId: owner.userId, message: text, keepBodyOnEnd: true, choices: [{ action: "close", label: t("dashboard.public_close") }],
           expiredText: t("buttons.stale"), timeoutMs: 5 * 60_000, extra: { requesterUserId: owner.userId, publicExposureId: exposureId, dashboardOwner: owner }, deliver,
         }), deadline);
         else await deliver();
@@ -24299,6 +24314,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     /** M-3757: the dashboard's compact form of the card. */
     view?: import("./backend/types.js").RemoteCardView;
     expiredText: string;
+    /** A private delivery whose body remains useful after its controls end. */
+    keepBodyOnEnd?: true;
     deliver?: (choices: Choice[]) => Promise<PrivateSentMessage>;
     extra?: Pick<NonceButtonEntry, "contactChange" | "policyOffer" | "policySave" | "contactTicketId" | "contactSnapshot" | "contactProposalCurrent" | "contactActions" | "sessionOomRetry" | "loginProfile" | "pendingChangeId" | "confirmationCurrent" | "confirmationAdmin" | "confirmationStop" | "requesterUserId" | "publicExposureId" | "dashboardOwner" | "generalName" | "promptKind" | "authChannelId" | "allowAnyUser" | "tipId" | "classicGroupId" | "classicUserId" | "classicScope" | "classicReplyTo" | "assistFor" | "remoteCard">;
     timeoutMs?: number;
@@ -24324,17 +24341,21 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       chatId: opts.chatId,
       threadId: opts.threadId,
       expiredText: opts.expiredText,
+      endContext: opts.keepBodyOnEnd ? opts.message : firstPromptLine(stripPlaceRefs(opts.message)),
       createdAt: Date.now(),
       lifecycleCurrent: this.lifecyclePin(opts.instanceName),
       ...opts.extra,
     };
+    let expired = false;
+    const collapse = () => this.collapseNoncePrompt(entry)?.catch(() => this.logger.debug(
+      { instanceName: entry.instanceName, prefix: entry.prefix }, "Failed to expire button prompt"));
     entry.timer = setTimeout(() => {
       const pending = this.pendingNonceButtons.get(nonce);
       if (pending !== entry) return;
       this.pendingNonceButtons.delete(nonce);
+      expired = true;
       this.webPromptGone(entry, entry.expiredText);
-      this.collapseNoncePrompt(entry)?.catch(err => this.logger.debug({ err, instanceName: entry.instanceName, prefix: entry.prefix },
-        "Failed to expire button prompt"));
+      void collapse();
     }, opts.timeoutMs ?? NONCE_BUTTON_TIMEOUT_MS);
     entry.timer.unref?.();
     this.pendingNonceButtons.set(nonce, entry);
@@ -24363,9 +24384,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       }
       entry.messageId = sent.messageId;
       if (sent.retire) entry.retire = sent.retire;
+      if (expired) void collapse();
       // Offered on the dashboard only once it is live on the platform (a failed post is disarmed above),
       // and only if nothing claimed or expired it meanwhile.
-      if (WEB_MIRRORED_PROMPT_PREFIXES.has(opts.prefix) && this.pendingNonceButtons.get(nonce) === entry) {
+      if (!opts.keepBodyOnEnd && WEB_MIRRORED_PROMPT_PREFIXES.has(opts.prefix) && this.pendingNonceButtons.get(nonce) === entry) {
         // #1990: on the dashboard an instance's name opens its terminal View (where the prompt is answered by hand).
         const web = opts.extra?.policySave ? { text: opts.message, textLinks: [] } : renderPlaceRefs(opts.message, "web", target => {
           const route = target.kind === "instance" && Object.hasOwn(this.fleetConfig?.instances ?? {}, target.name) ? webRoute("view", target.name) : undefined;
@@ -24438,27 +24460,29 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // here with the spent nonce — and collapsing would wipe the message's text and the live buttons. The clicker is
       // told; the message is left alone.
       // #1617: and of the same bot — two bots' DM message ids can collide; another bot's live prompt says nothing here.
+      const clickedTitle = firstPromptLine(data.clickedText ?? "");
+      const signIn = prefix === "dashboard:" && /^https?:\/\//i.test(clickedTitle);
+      const title = prefix === "dashboard:" && clickedTitle
+        ? t(signIn ? "dashboard.public_close" : "dashboard.title")
+        : noticePreview(clickedTitle);
+      data.ack?.(title ? t("buttons.stale_named", title) : t("buttons.stale_notice"));
       if ([...this.pendingNonceButtons.values()].some(e => e.prefix === prefix && e.adapterId === callbackAdapterId && e.chatId === data.chatId && e.messageId === data.messageId)) {
-        data.ack?.(t("buttons.stale_notice"));
         return "consumed";
       }
       const adapter = receivingAdapter ?? this.adapter;
-      // The clicker always hears why nothing happens (#1133); collapsing the
-      // dead buttons is a courtesy that can fail (>48h on Telegram, message gone).
-      data.ack?.(t("buttons.stale_notice"));
-      const collapseFailed = (err: unknown) => this.logger.info({ err: (err as Error)?.message, prefix },
+      const collapseFailed = () => this.logger.info({ prefix },
         "Could not collapse an expired prompt's buttons");
-      if (staleHandling?.keepText && adapter?.removeMessageButtons) {
-        adapter.removeMessageButtons(data.chatId, data.messageId, data.threadId).catch(collapseFailed);
-      } else if (data.editClicked) {
-        data.editClicked(t("buttons.stale")).catch(collapseFailed);
-      } else {
-        adapter?.editMessageRemoveButtons?.(
-          data.chatId,
-          data.messageId,
-          t("buttons.stale"),
-          data.threadId,
-        ).catch(collapseFailed);
+      const endedKey = match && nonceMessageKey(callbackAdapterId, data.chatId, data.messageId) + "\0" + match[1];
+      if (data.clickedButtonPresent !== false && !(endedKey && this.endedNonceButtons?.has(endedKey))) {
+        const context = signIn ? data.clickedText : clickedTitle;
+        if (staleHandling?.keepText || !context) {
+          if (data.replaceClickedButtons) data.replaceClickedButtons([]).catch(collapseFailed);
+          else adapter?.removeMessageButtons?.(data.chatId, data.messageId, data.threadId).catch(collapseFailed);
+        } else {
+          const text = endedPromptText(context, t("buttons.stale"));
+          if (data.editClicked) data.editClicked(text).catch(collapseFailed);
+          else adapter?.editMessageRemoveButtons?.(data.chatId, data.messageId, text, data.threadId).catch(collapseFailed);
+        }
       }
       if (staleHandling?.notice) {
         adapter?.sendText(data.chatId, staleHandling.notice, { threadId: data.threadId })
@@ -24507,6 +24531,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // Claim before any await: double clicks and duplicate callback delivery
     // can never act twice for state-changing actions.
     this.pendingNonceButtons.delete(match[1]);
+    this.rememberEndedNonce(pending);
     if (pending.timer) clearTimeout(pending.timer);
     if (fromWeb) this.webPromptClaims.add(data);
     // The dashboard's copy goes now; the outcome line follows from retireNonceButtons.
@@ -25384,21 +25409,23 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     urlButtons?: Array<{ label: string; url: string }>,
   ): Promise<void> {
     this.webPromptGone(pending, text);
+    this.rememberEndedNonce(pending);
+    const ended = endedPromptText(pending.endContext, text);
     try {
       const retire = editClicked ?? pending.retire;
-      if (retire) { await retire(text); return; }
+      if (retire) { await retire(ended); return; }
       if (!pending.adapter.editMessageRemoveButtons) throw new Error("adapter cannot remove prompt buttons");
       if (urlButtons) {
-        await pending.adapter.editMessageRemoveButtons(pending.chatId, messageId, text, pending.threadId, urlButtons);
+        await pending.adapter.editMessageRemoveButtons(pending.chatId, messageId, ended, pending.threadId, urlButtons);
       } else {
-        await pending.adapter.editMessageRemoveButtons(pending.chatId, messageId, text, pending.threadId);
+        await pending.adapter.editMessageRemoveButtons(pending.chatId, messageId, ended, pending.threadId);
       }
-    } catch (err) {
+    } catch {
       // The action was already atomically consumed. An edit failure must not
       // undo that or make the button actionable again — but the edit is the
       // only place some outcomes are told (cancel, later, a resend's result),
       // so the text goes out as a message instead (#1133).
-      this.logger.warn({ err, instanceName: pending.instanceName }, "Failed to retire prompt buttons; posting the outcome instead");
+      this.logger.warn({ instanceName: pending.instanceName, prefix: pending.prefix }, "Failed to retire prompt buttons; posting the outcome instead");
       // #1742: with its link button, if it had one — the outcome may be the only way to the DM.
       await pending.adapter.sendText(pending.chatId, text, { threadId: pending.threadId, ...(urlButtons ? { urlButtons } : {}) })
         .catch(sendErr => this.logger.warn({ err: sendErr, instanceName: pending.instanceName }, "Could not post a prompt's outcome"));
@@ -26879,8 +26906,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     for (const entry of entries) { if (entry.timer) clearTimeout(entry.timer); this.webPromptGone(entry, entry.expiredText); }
 
     const collapses = entries
-      .map(entry => this.collapseNoncePrompt(entry)?.catch(err => this.logger.debug(
-        { err, instanceName: entry.instanceName, prefix: entry.prefix },
+      .map(entry => this.collapseNoncePrompt(entry)?.catch(() => this.logger.debug(
+        { instanceName: entry.instanceName, prefix: entry.prefix },
         "Failed to retire button prompt during shutdown",
       )))
       .filter(collapse => collapse !== undefined);
@@ -26901,16 +26928,24 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       this.pendingNonceButtons.delete(nonce);
       if (entry.timer) clearTimeout(entry.timer);
       this.webPromptGone(entry, entry.expiredText);
-      this.collapseNoncePrompt(entry)?.catch(err => this.logger.debug({ err, instanceName, prefix: entry.prefix },
+      this.collapseNoncePrompt(entry)?.catch(() => this.logger.debug({ instanceName, prefix: entry.prefix },
         "Failed to collapse prompt during instance stop"));
     }
   }
 
   /** A lapsed prompt's buttons collapsed to its expired text — through its own interaction when it is private. */
   private collapseNoncePrompt(entry: NonceButtonEntry): Promise<void> | undefined {
-    if (entry.retire) return entry.retire(entry.expiredText);
-    if (!entry.messageId || !entry.adapter.editMessageRemoveButtons) return undefined;
-    return entry.adapter.editMessageRemoveButtons(entry.chatId, entry.messageId, entry.expiredText, entry.threadId);
+    const text = endedPromptText(entry.endContext, entry.expiredText);
+    const edit = entry.retire ? entry.retire(text) : entry.messageId && entry.adapter.editMessageRemoveButtons
+      ? entry.adapter.editMessageRemoveButtons(entry.chatId, entry.messageId, text, entry.threadId) : undefined;
+    return edit?.then(() => this.rememberEndedNonce(entry));
+  }
+
+  private rememberEndedNonce(entry: NonceButtonEntry): void {
+    if (!entry.nonce || !entry.messageId) return;
+    const ended = this.endedNonceButtons;
+    ended.add(nonceMessageKey(entry.adapterId, entry.chatId, entry.messageId) + "\0" + entry.nonce);
+    if (ended.size > 1024) ended.delete(ended.values().next().value!);
   }
 
   /** A clean exit is intentional from the CLI's perspective, but often not from
