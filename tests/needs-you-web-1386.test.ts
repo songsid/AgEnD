@@ -30,7 +30,7 @@ const flush = async () => { for (let n = 0; n < 30; n++) await Promise.resolve()
 function ctx(store: WebSessionStore, over: Record<string, unknown> = {}) {
   return {
     webToken: token, webSessions: store, logger: { info() {}, debug() {}, error() {}, warn() {} },
-    sseClients: new Set(), getUiStatus: () => ({ instances: [] }), listWebPrompts: () => [],
+    sseClients: new Set(), getUiStatus: () => ({ instances: [] }), projectWebPrompts: () => [],
     needsYouItems: vi.fn(() => ITEMS),
     acknowledgeNeedsItem: vi.fn((_id: string, _p: string) => ({ status: 200, message: "Acknowledged." })),
     ...over,
@@ -212,7 +212,7 @@ it("M3519 poll retains a safety-review empty card and its derived Needs item", a
   const store = new WebSessionStore();
   const session = store.create({ tier: "admin", surface: "local", label: "demo", tokenEpoch: tokenEpoch(token) });
   const h = request("/ui/poll", "GET", { cookie: `agend_session=${session.sessionId}` });
-  await handleWebRequest(h.req as never, h.res as never, new URL(h.req.url, local), ctx(store, { listWebPrompts: () => [prompt], needsYouItems: () => needs }));
+  await handleWebRequest(h.req as never, h.res as never, new URL(h.req.url, local), ctx(store, { projectWebPrompts: () => [{ ...prompt, kind: "answer", expiresAt: 1000, since: 1 }], needsYouItems: () => needs }));
   expect(h.json().prompts).toMatchObject([{ instance: "demo", actions: [] }]);
   expect(h.json().needs).toMatchObject([{ instance: "demo", type: "prompt", actions: [] }]);
 });
