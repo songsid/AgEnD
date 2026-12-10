@@ -207,7 +207,6 @@ export abstract class PromptMechanism {
       }
       entry.messageId = sent.messageId;
       if (sent.retire) entry.retire = sent.retire;
-      if (entry.selection && !entry.messageId) throw new Error("The selection menu has no message id");
       if (opts.durable) {
         const platform = entry.adapter.type;
         if (!this.durablePromptStore || !entry.messageId || entry.retire || (platform !== "telegram" && platform !== "discord")) {
@@ -469,6 +468,7 @@ export abstract class PromptMechanism {
   private endedPressReason(recent: RecentPrompt | undefined, data: AdapterCallbackData, adapterId: string, messageKey: string): string {
     // An old client snapshot is not evidence that the person can be told a title or decision.
     if (!recent || !this.promptPlaceMatches(recent, data, adapterId)
+        || (recent.selectionExpired !== undefined && recent.threadId !== data.threadId)
         || (recent.requesterUserId && recent.requesterUserId !== data.userId)) return promptReason("unknown");
     const audience = this.promptAudience(recent, adapterId);
     // These owners decide against the live request. Its private plan or
@@ -595,7 +595,8 @@ export abstract class PromptMechanism {
   private async handleSelectionMenu(prefix: SelectionMenuPrefix, data: AdapterCallbackData, adapterId: string, adapter = this.selectionAdapter(adapterId)): Promise<boolean> {
     if (!data.callbackData.startsWith(prefix)) return false;
     // Discord ephemeral menus bind to the channel snowflake, also unique in secondary guilds.
-    const click = adapter?.type === "discord" ? { ...data, chatId: data.threadId ?? data.chatId, threadId: undefined } : data;
+    const click = adapter?.type === "discord" ? { ...data, chatId: data.threadId ?? data.chatId, threadId: undefined }
+      : adapter?.type === "telegram" && data.threadId === "1" ? { ...data, threadId: undefined } : data;
     const pattern = promptCallbackPattern(prefix, /([0-9a-f]{32}):([a-zA-Z0-9_.-]+)$/);
     const nonce = pattern.exec(click.callbackData)?.[1];
     const posting = nonce ? this.pendingNonceButtons.get(nonce) : undefined;

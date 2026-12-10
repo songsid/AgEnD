@@ -133,6 +133,18 @@ it("bounds a long model callback and applies the original model ID", async () =>
   await vi.waitFor(() => expect(r.switchModel).toHaveBeenCalledExactlyOnceWith("worker", model, { current: expect.any(Function) }));
 });
 
+it("binds a Telegram General menu to its root message and refuses another topic", async () => {
+  const r = rig("telegram");
+  await r.fm.promptEffortMenu("worker", "owner", "1", r.adapter, "room", "1", "telegram");
+  const choice = r.post.mock.calls[0]![1][0]!.id;
+  const ack = vi.fn();
+  await r.fm.handleEffortSelection({ callbackData: choice, chatId: "room", threadId: "2", messageId: "menu", userId: "owner", ack }, "telegram");
+  expect(ack).toHaveBeenCalledExactlyOnceWith(t("menu.wrong_place"));
+  expect(r.switchEffort).not.toHaveBeenCalled();
+  await r.press(choice);
+  await vi.waitFor(() => expect(r.switchEffort).toHaveBeenCalledOnce());
+});
+
 it("retires a Telegram keyboard even if the post finishes after the menu expired", async () => {
   vi.useFakeTimers();
   const r = rig("telegram");

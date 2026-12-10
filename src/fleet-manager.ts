@@ -32290,7 +32290,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return { action: token, label };
     });
     const chatId = adapter.type === "discord" ? origin.channelId : origin.adapterChatId ?? origin.channelId;
-    const threadId = adapter.type === "discord" ? undefined : origin.adapterThreadId;
+    const threadId = adapter.type === "discord" || (adapter.type === "telegram" && origin.adapterThreadId === "1")
+      ? undefined : origin.adapterThreadId;
     await this.postNonceButtonPromptOrThrow({
       prefix, message, choices, adapter, chatId, threadId,
       adapterId: origin.adapterId ?? adapter.id,
@@ -32300,10 +32301,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       timeoutMs: SELECTION_MENU_TIMEOUT_MS,
       extra: { requesterUserId: origin.userId, allowAnyUser: true },
       selection: { actions, authorize, apply },
-      deliver: async buttons => ({
-        chatId, threadId, messageId: await post(buttons),
-        retire: origin.retireButtons,
-      }),
+      deliver: async buttons => {
+        const messageId = await post(buttons);
+        if (!messageId) throw new Error("The selection menu has no message id");
+        return { chatId, threadId, messageId, retire: origin.retireButtons };
+      },
     });
   }
 
