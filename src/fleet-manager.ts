@@ -768,6 +768,18 @@ const PRE_MANIFEST_KIRO_SKILLS = new Set([
   "scheduling", "session-management", "tui-effort",
 ]);
 
+/**
+ * M-4353: the owner's saved card, and how many questions were waiting for the policy. It says what waited, never that
+ * they reached the agent (Prism P2): a room ask from an earlier Hub link goes on only at the Hub's resend, and an "ask me
+ * first" policy holds each one for the owner.
+ */
+export function hubPolicySavedText(waiting: number): string {
+  const saved = t("hub_policy.saved");
+  if (!(waiting > 0)) return saved;
+  return getLocale() === "zh-TW" ? `${saved}有 ${waiting} 個問題在等這份原則。`
+    : `${saved} ${waiting === 1 ? "1 question was" : `${waiting} questions were`} waiting for it.`;
+}
+
 /** M-4354: hub_room_history refused because room history (request-based contact approvals) is off on this Fleet. */
 export const HUB_ROOM_HISTORY_OFF = {
   en: "Not available: room history is off on this Fleet. Its owner can turn on Request-based contact approvals in Settings.",
@@ -3460,8 +3472,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** Needs you's choice (POST /ui/needs/hub-policy): P2 checks the administrator and the exact rendered choice, and saves. */
-  async saveHubPolicyChoice(agent: string, id: string, level: 1 | 2 | 3, actor: () => ContactPerson | null): Promise<{ status: number; code: string }> {
-    try { this.saveHubPolicyFallback(agent, id, level, actor); }
+  async saveHubPolicyChoice(agent: string, id: string, level: 1 | 2 | 3, actor: () => ContactPerson | null): Promise<{ status: number; code: string; text?: string }> {
+    let text: string;
+    try { text = this.saveHubPolicyFallback(agent, id, level, actor); }
     catch (err) {
       const code = (err as Error)?.message;
       if (code === "verification-required" || code === "forbidden") return { status: 403, code };
@@ -3471,7 +3484,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return { status: 503, code: "unavailable" };
     }
     this.hubPolicyAttention?.reconcile();
-    return { status: 200, code: "saved" };
+    return { status: 200, code: "saved", text };
   }
 
   /** One line under the product-posted buttons, in the same chat; on the web, a status line in the agent's chat. */
@@ -6253,7 +6266,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         offices: () => this.officeStore.list(),
         acts: () => this.officeActs.live(),
         traffic: () => this.trafficSnapshot(),
-        needs: () => this.needsYouItems().map(i => i.instance),
+        needs: () => this.needsYouItems().filter(i => i.type !== "prompt").map(i => i.instance),
         hidden: name => crossInstanceVisibility(this.fleetConfig, name) === "hidden",
         skins: this.officeSkins,
         levels: () => this.officeLevelsSnapshot(),
@@ -6394,7 +6407,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   private officePeople(): { stateOf(name: string): string; displayName(name: string): string | undefined; level(name: string): number | undefined } {
     const needs = new Map<string, number>();
-    for (const item of this.needsYouItems()) needs.set(item.instance, (needs.get(item.instance) ?? 0) + 1);
+    for (const item of this.needsYouItems()) if (item.type !== "prompt") needs.set(item.instance, (needs.get(item.instance) ?? 0) + 1);
     const classicRooms = new Map((this.classicChannels?.getAll() ?? []).map(ch => [ch.instanceName, ch]));
     let profiles: ReturnType<typeof profileIdentities> | null = null;
     // #2661: the levels as last worked out (never waits; none while off or not worked out yet).
@@ -9487,7 +9500,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return {id, choices, holdId: hold.holdId, expiresAt: hold.expiresAt, exposureId: view.exposureId, consentId: view.consentId};
   }
 
-  saveHubPolicyFallback(agent: string, id: string, level: number, verifiedActor: () => ContactPerson | null): void {
+  /** Returns the saved outcome's text (M-4353: how many questions were waiting), as the card press shows it. */
+  saveHubPolicyFallback(agent: string, id: string, level: number, verifiedActor: () => ContactPerson | null): string {
     const person = verifiedActor();
     if (!person) throw Error("verification-required");
     if (!this.isHubPolicyAdmin(person)) throw Error("forbidden");
@@ -9507,13 +9521,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (Date.now() >= shown.expiresAt) throw Error("conflict");
     };
     assertCurrent();
-    api.saveSharingPolicy({agent, exposureId: shown.exposureId, consentId: shown.consentId, expectedVersion: 0,
+    const { waiting } = api.saveSharingPolicy({agent, exposureId: shown.exposureId, consentId: shown.consentId, expectedVersion: 0,
       level: choice.level, text: choice.text}, {platform:"web", id:JSON.stringify([person.platform, person.adapterId, person.userId])}, assertCurrent);
+    const text = hubPolicySavedText(waiting);
     const nonce = this.hubPolicyCards.get(agent);
-    if (nonce) this.retireHubPolicyOffer(nonce, t("hub_policy.saved"));
+    if (nonce) this.retireHubPolicyOffer(nonce, text);
+    // M-4353 (Prism P3): the same outcome as a card press, with or without a posted card: kept in the agent's web chat.
+    this.emitSseEvent("message", { instance: agent, sender: "AgEnD", role: "status", text, ts: new Date().toISOString() });
     this.hubPolicyCards.delete(agent);
     this.hubPolicyAttempts.delete(agent);
     this.needsYou?.poke();
+    return text;
   }
 
   async hubPolicyTool(agent: string, operation: "read" | "offer", args: Record<string, unknown>, current: () => boolean) {
@@ -9576,7 +9594,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             assertCurrent();
             if (!choice) throw Error("Unknown policy choice");
             if (!api.saveSharingPolicy) throw Error("Sharing policy unavailable");
-            api.saveSharingPolicy({ agent, exposureId: view.exposureId, consentId: view.consentId,
+            const { waiting } = api.saveSharingPolicy({ agent, exposureId: view.exposureId, consentId: view.consentId,
               expectedVersion: version, text: choice.text, level: choice.level }, {
               platform: web ? "web" : person.platform === "telegram" ? "telegram" : "discord",
               id: web ? JSON.stringify([person.platform, person.adapterId, person.userId]) : person.userId,
@@ -9584,6 +9602,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             this.hubPolicyCards.delete(agent);
             this.hubPolicyAttempts.delete(agent);
             this.needsYou?.poke();
+            return hubPolicySavedText(waiting);
           } },
       });
       if (!current()) throw Error("The invoking agent is no longer current");
@@ -9643,13 +9662,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       undefined, (_user, entry) => !!entry.messageId && !!entry.policySave && current());
     if (!claim || claim === "consumed") return true;
     const { entry, action } = claim;
+    let saved = false;
     let text = t("hub_policy.save_failed");
     try {
       if (!entry.policySave || !person || !entry.lifecycleCurrent?.()) throw Error("expired");
-      await entry.policySave(action, person, () => current() && entry.lifecycleCurrent?.() === true, this.webPromptClicks.has(data));
-      text = t("hub_policy.saved");
+      text = await entry.policySave(action, person, () => current() && entry.lifecycleCurrent?.() === true, this.webPromptClicks.has(data));
+      saved = true;
+      // M-4353: the outcome stays in the agent's web chat. The card itself is edited in place on Discord/Telegram, but a
+      // web prompt shows it only until the card goes, and nothing else kept how many questions were waiting.
+      this.emitSseEvent("message", { instance: entry.instanceName, sender: "AgEnD", role: "status", text, ts: new Date().toISOString() });
     } catch { this.webPromptClaims.delete(data); }
-    await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
+    await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, { text, web: saved ? "answered" : "refused" });
     return true;
   }
 
@@ -26840,13 +26863,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
 
     if (!current()) {
-      await this.retireNonceButtons(pending, pending.messageId ?? data.messageId, t("restart.superseded", this.shownInstanceName(pending.instanceName)));
+      await this.retireNonceButtons(pending, pending.messageId ?? data.messageId, { text: t("restart.superseded", this.shownInstanceName(pending.instanceName)), web: "stale" });
       return true;
     }
     await this.retireNonceButtons(
       pending,
       pending.messageId ?? data.messageId,
-      t("exit.restarting", pending.instanceName),
+      { text: t("exit.restarting", pending.instanceName), web: "pending" },
     );
     try {
       await this.restartSingleInstance(pending.instanceName, { explicit: true, ownerCurrent: current, ...(oom ? { freshStart: action === "fresh", sessionOomRetry: pending.sessionOomRetry,
@@ -26855,7 +26878,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error({ err, instanceName: pending.instanceName }, "Normal-exit restart failed");
-      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, err instanceof RestartSupersededError ? message : t("exit.restart_failed", pending.instanceName, message)).catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
+      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, err instanceof RestartSupersededError ? message : t("exit.restart_failed", pending.instanceName, message), err instanceof RestartSupersededError ? "stale" : "refused").catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
         "Failed to show normal-exit restart error"));
     }
     return true;
@@ -27004,7 +27027,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       await this.retireNonceButtons(
         pending,
         pending.messageId ?? data.messageId,
-        t("interactive.delivery_failed", pending.instanceName),
+        { text: t("interactive.delivery_failed", pending.instanceName), web: "refused" },
       );
       return true;
     }
@@ -27015,7 +27038,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       await this.retireNonceButtons(
         pending,
         pending.messageId ?? data.messageId,
-        t("interactive.self_assist", pending.instanceName),
+        { text: t("interactive.self_assist", pending.instanceName), web: "refused" },
       );
       return true;
     }
@@ -27023,11 +27046,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     await this.retireNonceButtons(
       pending,
       pending.messageId ?? data.messageId,
-      t("interactive.confirmed", pending.instanceName),
+      { text: t("interactive.confirmed", pending.instanceName), web: "pending" },
     );
 
+    let delivered = false;
     try {
-      await this.deliverToInstance(generalName, {
+      const result = await this.deliverToInstance(generalName, {
         type: "fleet_inbound",
         content: t("interactive.assist_request", pending.instanceName, this.interactivePromptLabel(pending.promptKind ?? "")),
         targetSession: generalName,
@@ -27046,12 +27070,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         // General's current turn so Kiro/Claude do not lose it while busy.
         isCrossInstance: true,
       });
-      this.logger.info({ instanceName: pending.instanceName, generalName: pending.generalName },
-        "Interactive prompt assistance delivered to General");
+      delivered = result !== false;
     } catch (err) {
       this.logger.warn({ err, instanceName: pending.instanceName, generalName: pending.generalName },
         "Failed to deliver interactive prompt assistance to General");
-      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, t("interactive.delivery_failed", pending.instanceName));
+    }
+    if (delivered) {
+      this.webPromptGone(pending, undefined, "answered");
+      this.logger.info({ instanceName: pending.instanceName, generalName: pending.generalName },
+        "Interactive prompt assistance delivered to General");
+    } else {
+      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, t("interactive.delivery_failed", pending.instanceName), "refused");
     }
     return true;
   }
@@ -27134,7 +27163,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** CLI-owned dialogs need the owning adapter's fleet admin; ordinary agent questions follow conversation access. */
-  private mayAnswerRemoteCard(userId: string, entry: NonceButtonEntry): boolean {
+  protected mayAnswerRemoteCard(userId: string, entry: NonceButtonEntry): boolean {
     if (entry.remoteCard?.requiresAdmin) return this.isFleetAdmin(userId, entry.adapterId);
     if (this.classicChannels?.getChannelIdByInstance(entry.instanceName) === entry.chatId) return true;
     const am = this.worlds.get(entry.adapterId)?.accessManager ?? this.accessManager;
@@ -27177,7 +27206,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       const text = t(done ? "codex.policy_recourse.handed" : partial ? "codex.policy_recourse.handoff_partial" : "codex.policy_recourse.handoff_failed");
       if (!done) this.webPromptClaims.delete(data); // a failed handoff must return the error to the page, not look applied
-      await this.retireNonceButtons(entry, data.messageId, text, data.editClicked);
+      await this.retireNonceButtons(entry, data.messageId, { text, web: done ? "answered" : partial ? "partial" : "refused" }, data.editClicked);
       if (this.remoteCardPosts.get(entry.instanceName) === entry.nonce) this.remoteCardPosts.delete(entry.instanceName);
       daemon?.repostRemoteCard?.(); // re-observe/repost only; never answers, keys or pastes into the pane
       this.needsYou?.poke();
@@ -27186,7 +27215,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     const action = remoteCardAction(claimed.action, this.webPromptTexts.get(data));
     const who = this.webPromptClicks.has(data) ? t("card.someone_on_dashboard") : (data.username ?? data.userId ?? "?");
-    await this.answerRemoteCardFor(claimed.entry, action, who, data.messageId, data.editClicked);
+    await this.answerRemoteCardFor(claimed.entry, action, who, data.messageId, { editClicked: data.editClicked });
     return true;
   }
 
@@ -27210,9 +27239,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!action) return false;
       this.pendingNonceButtons.delete(nonce);
       if (entry.timer) clearTimeout(entry.timer);
+      this.recordPromptDecision(entry, msg.username ?? msg.userId);
       this.webPromptGone(entry);
       this.takenCardReplies.set(key, now + REMOTE_CARD_TAKEN_TTL_MS);
-      await this.answerRemoteCardFor(entry, action, msg.username ?? msg.userId, entry.messageId ?? msg.replyTo);
+      await this.answerRemoteCardFor(entry, action, msg.username ?? msg.userId, entry.messageId ?? msg.replyTo, { typedReply: true });
       return true;
     }
     return false;
@@ -27224,7 +27254,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * or stopped part-way — it is posted again, so it can still be answered from here.
    */
   private async answerRemoteCardFor(entry: NonceButtonEntry, action: RemoteCardAction | null, who: string, messageId: string,
-    editClicked?: (text: string) => Promise<void>): Promise<void> {
+    { editClicked, typedReply }: { editClicked?: (text: string) => Promise<void>; typedReply?: boolean }): Promise<void> {
     if (this.remoteCardPosts.get(entry.instanceName) === entry.nonce) this.remoteCardPosts.delete(entry.instanceName);
     const daemon = this.daemons.get(entry.instanceName);
     const card = entry.remoteCard;
@@ -27243,7 +27273,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     this.eventLog?.insert(entry.instanceName, "remote_card_answer", { action: action?.kind ?? null, outcome: outcome.outcome });
     const choice = card && action ? remoteCardChoiceLabel(card, action) : "?";
-    await this.retireNonceButtons(entry, messageId, remoteCardOutcomeText(entry.instanceName, who, choice, outcome), editClicked);
+    const web = outcome.outcome === "suboptions" || outcome.outcome === "back" ? "continued" : outcome.outcome;
+    // The typed reply's existing chat outcome already names the answerer. Keep its decision for the browser.
+    await this.retireNonceButtons(entry, messageId, {
+      text: remoteCardOutcomeText(entry.instanceName, who, choice, outcome), web,
+      includeChatDecision: typedReply ? false : undefined,
+    }, editClicked);
     if (outcome.outcome === "refused" || outcome.outcome === "stopped") daemon?.repostRemoteCard?.();
   }
 
@@ -30755,13 +30790,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
 
     if (!current()) {
-      await this.retireNonceButtons(pending, pending.messageId ?? data.messageId, t("restart.superseded", this.shownInstanceName(pending.instanceName)));
+      await this.retireNonceButtons(pending, pending.messageId ?? data.messageId, { text: t("restart.superseded", this.shownInstanceName(pending.instanceName)), web: "stale" });
       return true;
     }
     await this.retireNonceButtons(
       pending,
       pending.messageId ?? data.messageId,
-      t("hang.restarting", pending.instanceName),
+      { text: t("hang.restarting", pending.instanceName), web: "pending" },
     );
     try {
       await this.restartSingleInstance(pending.instanceName, { explicit: true, ownerCurrent: current });
@@ -30769,7 +30804,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.logger.error({ err, instanceName: pending.instanceName }, "Hang force-restart failed");
-      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, err instanceof RestartSupersededError ? message : t("hang.restart_failed", pending.instanceName, message)).catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
+      await this.updateSettledPrompt(pending, pending.messageId ?? data.messageId, err instanceof RestartSupersededError ? message : t("hang.restart_failed", pending.instanceName, message), err instanceof RestartSupersededError ? "stale" : "refused").catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
         "Failed to show hang restart error"));
     }
     return true;

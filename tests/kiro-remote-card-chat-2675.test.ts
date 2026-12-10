@@ -13,6 +13,7 @@ import type { RemoteCard } from "../src/backend/types.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { setLocale } from "../src/locale.js";
 import { deriveNeedsYou } from "../src/needs-you.js";
+import { webPromptCompletion } from "../src/prompts/web.js";
 import { remoteCardAction, remoteCardPrompt } from "../src/remote-card-prompt.js";
 import type { RemoteCardOutcome } from "../src/remote-card-answer.js";
 
@@ -166,12 +167,15 @@ describe("#2675 the fleet: post, click, reply, dashboard, retire", () => {
   it("a reply to the post is the typed answer, taken once (another bot's copy is dropped); other replies flow on", async () => {
     const { fm, adapter, answer } = setup();
     await fm.postRemoteCard("worker", RICH());
+    const nonce = nonceOf(adapter);
+    const entry = (fm as any).pendingNonceButtons.get(nonce);
     const reply = { adapterId: "telegram-main", chatId: "fleet-group", threadId: "worker-topic", messageId: "m9", replyTo: "card-msg", userId: "alice", username: "alice", text: "release, after the freeze", source: "telegram" } as any;
     expect(await (fm as any).takeRemoteCardReply({ ...reply, replyTo: "some-other-message" })).toBe(false);
     expect(await (fm as any).takeRemoteCardReply({ ...reply, userId: "mallory" })).toBe(false);
     expect(await (fm as any).takeRemoteCardReply(reply)).toBe(true);
     expect(answer).toHaveBeenCalledWith(RICH().identity, { kind: "text", text: "release, after the freeze" });
     expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", ended(adapter, "✅ alice answered: an answer in words"), "worker-topic");
+    expect(webPromptCompletion(entry)).toEqual({ nonce, result: "answered", decision: { actor: "alice", at: expect.any(Number) } });
     expect(await (fm as any).takeRemoteCardReply(reply)).toBe(true);   // the same message again: dropped, not delivered
     expect(answer).toHaveBeenCalledTimes(1);
   });

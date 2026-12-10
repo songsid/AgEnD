@@ -49,6 +49,8 @@ import { PreviewPanel, closePanel, panelStore } from "/assets/preview-panel.js";
 import { msgKey } from "/assets/chat-thread.js";
 import { bindRoomFeedback, bootHubPreview, downloadHtml, draftWithLine, panelOpenFor, roomPanelKey, setHubPreviewOptIn } from "./hub-preview.js";
 // M-3125 PR3: the one quote target an annotated room picture has (here, so a page with an older dictionary has the words).
+// M-4353: a question held for a sharing policy, released when the owner saved one (own namespace: a retained tab keeps its dictionary).
+register("hubPolicyReleased", { en: { line: "The owner set a sharing policy. Waiting for {0} to answer." }, "zh-TW": { line: "擁有者已設定分享原則。正在等 {0} 回答。" } });
 register("hubRoomAnnotate", { en: { quote: "Quote in this room" }, "zh-TW": { quote: "引用到這個房間" } });
 
 register("hubDirectPosts",{en:{mute:"Mute this agent’s own messages",muted:"{0}’s own messages are off.",mutedNotice:"{0}’s own messages are off; your questions still get answers.",unmuted:"This agent can send you messages again.",failed:"Could not change this preference. Please try again."},"zh-TW":{mute:"關閉這個 Agent 主動發來的訊息",muted:"已關閉 {0} 主動發來的訊息。",mutedNotice:"已關閉 {0} 主動發來的訊息；你問的問題仍會回答。",unmuted:"這個 Agent 現在可以再次主動發來訊息。",failed:"無法變更這項設定，請再試一次。"}});
@@ -242,7 +244,7 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
     if (!m || typeof m.id !== "string") continue;
     if (m.answerTo && m.acknowledgedByReaction === true) continue;
     const author = m.author || {}, kind = author.kind;
-    const policyLine = m.reasonCode === "sharing-owner-decision" ? hroom("ownerDecisionWaiting") : m.reasonCode === "sharing-owner-expired" ? hroom("ownerDecisionExpired") : m.reasonCode === "sharing-policy-wait" ? hroom("policyWaiting") : m.reasonCode === "sharing-policy-expired" ? hroom("policyExpired") : null;
+    const policyLine = m.reasonCode === "sharing-owner-decision" ? hroom("ownerDecisionWaiting") : m.reasonCode === "sharing-owner-expired" ? hroom("ownerDecisionExpired") : m.reasonCode === "sharing-policy-wait" ? hroom("policyWaiting") : m.reasonCode === "sharing-policy-released" && !m.text ? t("hubPolicyReleased.line", m.author?.name || "") : m.reasonCode === "sharing-policy-expired" ? hroom("policyExpired") : null;
     if (policyLine && m.answerTo && !m.text) {
       out.push({ boot: BOOT, id: num(m.id), role: "status", sender: "", text: policyLine, progressOf: m.answerTo, bare: true, wrap: true });
       continue;
