@@ -235,6 +235,8 @@ describe("the Connect dialog names its account and says when it is already conne
     // Through the shared identity reader: an address that does not fit the contract is not shown; a plan is.
     expect(C.connectedAccount({ state: "usable", identity: { maskedEmail: "not an address" } })).toEqual({ identity: null });
     expect(C.connectedAccount({ state: "usable", identity: { maskedEmail: "t***@example.com", plan: "team" } })).toEqual({ identity: "t***@example.com · Team" });
+    // An API key names no account: the dialog says "already connected", never "connected as No account email (API key)".
+    expect(C.connectedAccount({ state: "usable", identity: { apiKey: true } })).toEqual({ identity: null });
     expect(C.connectedAccount({ state: "unknown" })).toBeNull();
   });
 });

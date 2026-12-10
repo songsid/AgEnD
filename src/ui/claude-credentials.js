@@ -82,8 +82,9 @@ async function accountRow(profile){
 /** M-4314: an account that is already connected, said before any way to connect it again is offered. */
 export function connectedAccount(row){
  if(!row||row.state!=="usable"||row.reconnect)return null;
- // Which account, through the one UI reader of an identity (it validates the address; nothing unusable is shown).
- return {identity:identityText(row.identity)||null};
+ // Which account, through the one UI reader of an identity (it validates the address; nothing unusable is shown). An API
+ // key has no account to name ("connected as No account email" reads wrong): the plain "already connected" line.
+ return {identity:row.identity?.apiKey===true?null:identityText(row.identity)||null};
 }
 async function loadConnection(profile){
  const [result,row]=await Promise.all([api(profile),accountRow(profile)]);const connected=connectedAccount(row);
