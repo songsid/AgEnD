@@ -377,14 +377,14 @@ function SwitchRow({ item, sw }) {
 /**
  * M-4303 (the user, 12/10): "Use this PC's Windows CLIs" first on the page, on its own: the same-computer path needs
  * only this switch (the install command, the ZIP and pairing are for other PCs). Once it is on and This PC lists no CLI
- * yet, one line says what to press next.
+ * yet, one line says what to press next (#5049 review: only while the This PC card, with its Detect again, is on the page).
  */
-function LocalWindowsSwitch({ sw, localClis }) {
+function LocalWindowsSwitch({ sw, localClis, cardShown }) {
   const item=SWITCHES[0], on=sw.switches?.[item.name]?.on === true;
   const body=sw.unavailable ? html`<p class="note">${machineText("switchesUnavailable")}</p>`
     : !sw.view ? (sw.error && !sw.errorFor ? html`<p role="alert">${sw.error}</p><button type="button" class="btn btn-sm" onClick=${sw.reload}>${machineText("retry")}</button>` : html`<${Skeleton} variant="rows" lines=${1} />`)
     : html`<${SwitchRow} item=${item} sw=${sw} />
-      ${on && !localClis ? html`<p class="note runtime-local-next" role="status">${machineText("localNext")}</p>` : null}
+      ${on && cardShown && !localClis ? html`<p class="note runtime-local-next" role="status">${machineText("localNext")}</p>` : null}
       ${sw.error && sw.errorFor === item.name ? html`<p class="runtime-error" role="alert">${sw.error}</p>` : null}`;
   return html`<section class="runtime-local-first" aria-label=${machineText(item.label)}>${body}</section>`;
 }
@@ -476,17 +476,24 @@ export function RuntimesPanel({navKey}) {
     const timer=lease.timeout(() => setTick(count => count+1),remaining);
     return () => lease.clear(timer);
   },[lease,enroll]);
-  // Answers the status it set: "ready" or "error".
-  const loadInstaller=async() => {
+  // Answers the status it set: "ready" or "error". #5049 review: one read at a time — a caller while one is in flight
+  // (the panel's own read, then Connect) shares it, so a late answer can never overwrite the one a token was made for.
+  const installerRead=useRef(null);
+  const loadInstaller=() => {
+    if(installerRead.current)return installerRead.current;
     setInstaller({status:"loading",sha:"",version:""});
-    let next={status:"error",sha:"",version:""};
-    try {
-      const response=await lease.fetch("/ui/runtimes/installer",{credentials:"same-origin"});
-      const value=await response.json().catch(() => ({}));
-      if(response.ok && /^[a-f0-9]{64}$/.test(value?.scriptSha256 || "")) next={status:"ready",sha:value.scriptSha256,version:String(value.version || "")};
-    } catch { /* error */ }
-    if(lease.current())setInstaller(next);
-    return next.status;
+    const read=(async() => {
+      let next={status:"error",sha:"",version:""};
+      try {
+        const response=await lease.fetch("/ui/runtimes/installer",{credentials:"same-origin"});
+        const value=await response.json().catch(() => ({}));
+        if(response.ok && /^[a-f0-9]{64}$/.test(value?.scriptSha256 || "")) next={status:"ready",sha:value.scriptSha256,version:String(value.version || "")};
+      } catch { /* error */ }
+      if(lease.current())setInstaller(next);
+      return next.status;
+    })().finally(() => { if(installerRead.current === read)installerRead.current=null; });
+    installerRead.current=read;
+    return read;
   };
   // Over a shared link the installer and the ZIP are refused (M-3278), so nothing is asked for or made there: the page says where to go instead.
   const linkOnly=onSharedLink();
@@ -670,7 +677,7 @@ export function RuntimesPanel({navKey}) {
 
   return html`<section class="runtime-settings">
     <header class="runtime-heading s-page-head"><div><h2>${machineText("title")}<span class="s-scope">${machineText("fleetScope")}</span></h2><p class="s-page-lead">${machineText("lead")}</p></div><div><button type="button" class="btn btn-primary btn-sm" disabled=${!!busy || state.data?.enabled !== true} onClick=${connect}><${Icon} name="plus" size=${15} />${machineText("connect")}</button>${state.data?.enabled === true && !open ? download(true) : null}<button type="button" class="btn btn-sm" disabled=${state.loading} onClick=${state.refresh}><${Icon} name="restart" size=${15} />${machineText("refresh")}</button></div></header>
-    <${LocalWindowsSwitch} sw=${switches} localClis=${(localInventory.data?.clis || []).some(cli => cli.path)} />
+    <${LocalWindowsSwitch} sw=${switches} localClis=${(localInventory.data?.clis || []).some(cli => cli.path)} cardShown=${!!windowsCli && !!state.data} />
     ${state.data?.enabled === false ? html`<p class="note">${machineText("disabled")} <button type="button" class="btn runtime-open-policy" onClick=${() => { if (typeof document === "undefined") return; const d = document.querySelector("details.runtime-policy"); if (d) d.open = true; const el = document.getElementById("runtimeRemoteRuntime") || d; el?.scrollIntoView?.({ block: "center", behavior: "smooth" }); el?.focus?.(); }}>${machineText("openPolicy")}</button></p>` : null}
     ${error || state.error ? html`<div class="runtime-error" role="alert"><p>${error || state.error}</p>${state.data && state.error ? html`<p>${machineText("seenCached")}</p>` : null}<button type="button" class="btn btn-sm" onClick=${state.refresh}>${machineText("retry")}</button></div>` : null}
     ${open && linkOnly ? html`<section class="runtime-pairing runtime-pairing-link" aria-label=${machineText("pairing")}><header><h3>${machineText("pairing")}</h3></header><p class="note runtime-installer-link" role="status">${machineText("installerOnLink")}</p><div class="runtime-pair-actions"><button type="button" class="btn btn-ghost btn-sm" onClick=${closePanel}>${machineText("diagnosticClose")}</button></div></section>` : null}

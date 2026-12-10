@@ -9,7 +9,7 @@ const idA="12345678-1234-4321-abcd-123456789012", idB="22345678-1234-4321-abcd-1
 const requests:Array<{path:string;body:any}>=[];
 const cli=()=>({id:"codex",path:"C:\\tools\\codex.exe",runnable:true,authenticated:true,version:"1.0",readOnlySupport:true,supports:{execution:true,resume:true,mcp:true},models:[]});
 const machine=(id:string,name:string,status="online")=>({id,name,status,...(status==="pending"?{pairingFingerprint:"ABCD-1234-5678"}:{}),platform:"win32",version:"1.0",lastSeenAt:Date.now(),inventoryUpdatedAt:Date.now(),inventory:{home:`C:\\${name}`,clis:[cli(),{id:"muse",path:null,runnable:false}]}});
-let windowsCliOn=false, machines:any[], enabled:boolean, installerMode="ok", enrollments:any[]=[], enrollSeq=0, pairingTtl=60000, enrollSkew=0;
+let installerGate:Promise<void>|null=null, windowsCliOn=false, machines:any[], enabled:boolean, installerMode="ok", enrollments:any[]=[], enrollSeq=0, pairingTtl=60000, enrollSkew=0;
 let localProbeFailure: {status:number; body:{error?:string; code?:string; detail?:string}} | undefined;
 const TOKEN="agend_enroll_"+"Qw3_-".repeat(9).slice(0,43), FINGERPRINT="cd".repeat(32), ENROLL_ID="aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa";
 const SCRIPT_SHA="ab".repeat(32);
@@ -39,6 +39,7 @@ beforeAll(async()=>{
     if(diagnostic){const target=machines.find(item=>item.id===diagnostic[1]);return response(diagnostic[2]==="tasks"?{tasks:[]}:{inventory:target?.inventory || null});}
     if(path==="/api/settings/runtimes")return response({switches:{windows_cli:{on:windowsCliOn,configured:windowsCliOn,environment:null},remote_runtime:{on:enabled,configured:enabled,environment:null}},max_agents_per_machine:{value:4,min:1,max:16,default:4},local_origin:"http://127.0.0.1:19280"});
     if(installerMode==="link"&&(path==="/ui/runtimes/installer"||path==="/ui/runtimes/download/windows"))return response({error:"Download the Runtime and copy its install command on this computer's dashboard: a Runtime connects to this computer, never through the public link."},403);
+    if(path==="/ui/runtimes/installer"&&installerGate){await installerGate;}
     if(path==="/ui/runtimes/installer"){return installerMode==="fail"?response({error:"unavailable"},503):response({version:"2.3.5-alpha.7",scriptSha256:SCRIPT_SHA,scriptBytes:13536,bundleSha256:"c".repeat(64)});}
     if(path==="/ui/runtimes/pairing")return response({pairingId:"test",code:"PAIR-TEST-CODE",expiresAt:Date.now()+pairingTtl});
     const renaming=/^\/ui\/runtimes\/machines\/([^/]+)\/rename$/.exec(path);
@@ -62,7 +63,7 @@ beforeAll(async()=>{
   windowsCatalog=await import("/ui/js/windows-cli-catalog.js");
   const runtimeUi=await import("/ui/js/panel-runtimes.js");Panel=runtimeUi.RuntimesPanel;connectCommand=runtimeUi.runtimeConnectCommand;installCommand=runtimeUi.runtimeInstallCommand;installOnlyCommand=runtimeUi.runtimeInstallOnlyCommand;windowsConnectCommand=runtimeUi.runtimeWindowsConnectCommand;enrollCommand=runtimeUi.runtimeEnrollCommand;Create=(await import("/ui/js/panel-fleet.js")).CreateInstanceDialog;routes=await import("/assets/app-route.js");
 });
-beforeEach(()=>{windowsCliOn=false;requests.length=0;enabled=true;installerMode="ok";enrollments=[];enrollSeq=0;pairingTtl=60000;enrollSkew=0;machines=[machine(idA,"Desktop"),machine(idB,"Laptop","pending")];windowsInventory={home:"C:\\Test",hostname:"WINDOWS-DESK",probedAt:1,clis:[cli()]};localProbeFailure=undefined;windowsCatalog.forgetWindowsCliCatalog();catalog.forgetRuntimeCatalog();models.forgetCatalogs();app.appStore.set({windowsCli:false});});
+beforeEach(()=>{installerGate=null;windowsCliOn=false;requests.length=0;enabled=true;installerMode="ok";enrollments=[];enrollSeq=0;pairingTtl=60000;enrollSkew=0;machines=[machine(idA,"Desktop"),machine(idB,"Laptop","pending")];windowsInventory={home:"C:\\Test",hostname:"WINDOWS-DESK",probedAt:1,clis:[cli()]};localProbeFailure=undefined;windowsCatalog.forgetWindowsCliCatalog();catalog.forgetRuntimeCatalog();models.forgetCatalogs();app.appStore.set({windowsCli:false});});
 afterEach(async()=>{await p.unmount();catalog.forgetRuntimeCatalog();vi.restoreAllMocks();});
 afterAll(()=>{p.restore();globalThis.fetch=originalFetch;});
 
@@ -894,13 +895,26 @@ describe("M-4303: this PC's Windows first, other PCs labelled, nothing made over
     expect(first.textContent).toContain("Use this PC's Windows CLIs");
     expect(p.root.querySelector(".runtime-policy summary").textContent).toContain("Pairing other Windows PCs and the per-PC agent limit");
   });
-  it("says what to press next once the switch is on and This PC lists no CLI yet, and not before or after",async()=>{
+  it("says what to press next once the switch is on and This PC, with its Detect again, lists no CLI yet; not before, not without the card, not after",async()=>{
     await p.mount(h(Panel,{navKey:"m4303-next-off"}));await settle(12);
     expect(p.root.querySelector(".runtime-local-next")).toBeNull();
+    // The card still shown (the status frame lags a switch just turned off) with no CLI: the setting is off, so no hint.
+    await p.unmount();app.appStore.set({windowsCli:true});windowsInventory={...windowsInventory,clis:[]};
+    try {
+      await p.mount(h(Panel,{navKey:"m4303-next-off-card"}));await settle(12);
+      expect(p.root.querySelector(".runtime-native-local")).toBeTruthy();expect(p.root.querySelector(".runtime-local-next")).toBeNull();
+    } finally {app.appStore.set({windowsCli:false});windowsCatalog.forgetWindowsCliCatalog();windowsInventory={...windowsInventory,clis:[cli()]};}
+    // #5049 review: the setting is on, but the status frame has not shown This PC yet: no hint pointing at a missing card.
     await p.unmount();windowsCliOn=true;
-    await p.mount(h(Panel,{navKey:"m4303-next-on"}));await settle(12);
-    expect(p.root.querySelector(".runtime-local-next").textContent).toBe("Next: press Detect again on the This PC card below. When it works, your Windows CLIs are listed there.");
-    await p.unmount();app.appStore.set({windowsCli:true});
+    await p.mount(h(Panel,{navKey:"m4303-next-nocard"}));await settle(12);
+    expect(p.root.querySelector(".runtime-native-local")).toBeNull();expect(p.root.querySelector(".runtime-local-next")).toBeNull();
+    await p.unmount();app.appStore.set({windowsCli:true});windowsInventory={...windowsInventory,clis:[]};
+    try {
+      await p.mount(h(Panel,{navKey:"m4303-next-on"}));await settle(12);
+      expect(p.root.querySelector(".runtime-local-next").textContent).toBe("Next: press Detect again on the This PC card below. When it works, your Windows CLIs are listed there.");
+      expect(p.root.querySelector(".runtime-native-local .runtime-probe").textContent).toContain("Detect again");
+    } finally {app.appStore.set({windowsCli:false});}
+    await p.unmount();windowsCatalog.forgetWindowsCliCatalog();app.appStore.set({windowsCli:true});windowsInventory={...windowsInventory,clis:[cli()]};
     try {
       await p.mount(h(Panel,{navKey:"m4303-next-listed"}));await settle(12);
       expect(p.root.querySelector(".runtime-native-local .runtime-cli-table")).toBeTruthy();
@@ -949,6 +963,24 @@ describe("M-4303: this PC's Windows first, other PCs labelled, nothing made over
 
       expect(requests.filter(item=>item.path==="/ui/runtimes/enrollment")).toHaveLength(0);
     } finally {setLang("en",{store:false});}
+  });
+  for (const late of ["ready","error"] as const) it(`#5049 review: Connect while the ZIP panel's installer read is in flight shares that read (${late}); a token only with a command to show`,async()=>{
+    let release!:()=>void;installerGate=new Promise<void>(r=>{release=r;});
+    if(late==="error")installerMode="fail";
+    await p.mount(h(Panel,{navKey:`m4303-held-${late}`}));await settle(12);
+    button("Download Runtime for another PC (ZIP)").click();await settle(10);
+    button("Connect a computer").click();await settle(10);
+    expect(requests.filter(item=>item.path==="/ui/runtimes/installer")).toHaveLength(1);
+    expect(requests.filter(item=>item.path==="/ui/runtimes/enrollment")).toHaveLength(0);
+    release();installerGate=null;await settle(12);
+    expect(requests.filter(item=>item.path==="/ui/runtimes/installer")).toHaveLength(1);
+    if(late==="ready"){
+      expect(requests.filter(item=>item.path==="/ui/runtimes/enrollment")).toHaveLength(1);
+      expect([...p.root.querySelectorAll(".runtime-command-text")].map((el:any)=>el.textContent)[0]).toContain(TOKEN);
+    } else {
+      expect(requests.filter(item=>item.path==="/ui/runtimes/enrollment")).toHaveLength(0);
+      expect(p.root.querySelector(".runtime-installer-error")).toBeTruthy();
+    }
   });
   it("a refused installer that is not a shared link keeps its own message, and still makes no token",async()=>{
     installerMode="fail";
