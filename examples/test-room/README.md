@@ -27,8 +27,10 @@ dependencies.
 
      Use the fleet's own port (`health_port`, default `19280`). Pass `--cli "node dist/cli.js"` to use this checkout's
      build instead of the `agend` on your `PATH`. The script signs in with a one-time code from `agend web --code`,
-     creates or replaces the scene named **Test Room example** (no other scene is touched), sets its owner settings,
-     and signs out.
+     creates the scene named **Test Room example**, sets its owner settings, and signs out. Only HTTP or HTTPS on
+     `127.0.0.1`, `localhost` or `[::1]` is accepted. A scene with that name is replaced only if its HTML has this
+     example's marker; otherwise rename or delete it first. If sign-out fails, the script reports it and exits
+     non-zero; the session may remain signed in until it expires.
    - **By hand:** on the dashboard open **Fleet → Test Room**, and under **Upload a scene** give a name, choose
      `dist/office-room.html` as the scene file and `dist/office-room.manifest.json` as the manifest. Then, in that
      scene's settings, set what `dist/office-room.settings.json` lists ([Owner settings](#owner-settings) below names
@@ -75,13 +77,13 @@ From the repository root, after `npm ci`. None of them needs a running fleet; th
 `playwright-core` with its own Chromium, or the one `CHROME=<path>` names.
 
 ```bash
-npx vitest run examples/test-room                    # rules, and the manifest against the host's own check
+npx vitest run examples/test-room                    # rules, manifest and installer (mocked CLI and web API)
 node examples/test-room/test/room.harness.mjs        # the built scene in a browser with a stand-in host
 node examples/test-room/test/frames.harness.mjs      # eight frame shapes; add a folder to keep screenshots
 ```
 
-`rules.test.mjs` is also part of the repository's `npm test`, so a change to the scene contract that this example
-no longer meets fails there. The two browser harnesses run only when called.
+`rules.test.mjs` and `install.test.mjs` are also part of the repository's `npm test`. The installer tests use no
+network or child processes. The two browser harnesses run only when called.
 
 `room.harness.mjs` checks every message the scene sends against the host's field lists, and every dialogue dock
 against the host's own dock check (`src/ui/test-room-dialogue-protocol.js`).
