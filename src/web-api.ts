@@ -3384,6 +3384,9 @@ export function handleWebRequest(
         if (!prompt) return undefined;
         if (event === "prompt") {
           seenPrompts.add(prompt.nonce);
+          // A push can change what this tab holds between snapshots. The next
+          // heartbeat must refresh even if that prompt's access was revoked.
+          lastPromptsFrame = "";
           return prompt;
         }
         if (!seenPrompts.delete(prompt.nonce)) return undefined;

@@ -9,7 +9,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fire, settle } from "./helpers/mini-dom.js";
 import type { AppPage } from "./helpers/app-harness.js";
-import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
+import { broadcastSseEvent, handleWebRequest, type WebApiContext } from "../src/web-api.js";
+import { webPromptFrame } from "../src/prompts/web.js";
+import type { NonceButtonEntry } from "../src/prompts/spec.js";
 import { csrfTokenFor, WebSessionStore, tokenEpoch } from "../src/web-session.js";
 
 /**
@@ -380,6 +382,33 @@ describe("GET /ui/prompts and POST /ui/prompt", () => {
     const { c } = ctx();
     expect((await call("GET", "/ui/poll?after=", c)).body.prompts).toEqual([ROUTE_PROMPT]);
     expect((await call("GET", "/ui/poll?after=", ctx({ projectWebPrompts: undefined }).c)).body.prompts).toEqual([]);
+  });
+
+  it("refreshes a pushed prompt away when its audience loses access before the heartbeat", () => {
+    vi.useFakeTimers();
+    let shown = false;
+    const { c } = ctx({
+      sseHeartbeatMs: 10,
+      projectWebPrompts: () => shown ? [ROUTE_PROMPT] : [],
+      projectWebPrompt: () => shown ? ROUTE_PROMPT : undefined,
+      needsYouItems: () => [],
+    });
+    const writes: string[] = [];
+    const route = "/ui/events";
+    const req = Object.assign(new EventEmitter(), { method: "GET", url: route, headers: routeHeaders(c), socket: null });
+    const res = Object.assign(new EventEmitter(), { writeHead() { return res; }, write(value: string) { writes.push(value); return true; } });
+    handleWebRequest(req as unknown as IncomingMessage, res as unknown as ServerResponse, new URL(route, "http://localhost"), c);
+    try {
+      expect(writes.join("")).toContain("event: prompts\ndata: []");
+      shown = true;
+      broadcastSseEvent(c.sseClients, "prompt", webPromptFrame({ nonce: ROUTE_PROMPT.nonce } as NonceButtonEntry, { nonce: ROUTE_PROMPT.nonce }));
+      expect(writes.at(-1)).toContain(ROUTE_PROMPT.nonce);
+      shown = false;
+      writes.length = 0;
+      vi.advanceTimersByTime(10);
+      expect(writes.join("")).toContain("event: prompts\ndata: []");
+      expect(writes.join("")).toContain('event: needs\ndata: {"items":[]}');
+    } finally { res.emit("close"); }
   });
 
   it("passes the answer through, from the body; a gone prompt says so", async () => {
