@@ -36,6 +36,21 @@ type SettleOptions = {
   respondPrivate?: AdapterCallbackData["respondPrivate"];
 };
 
+/** Use the private interaction when the message has no standalone private address. */
+export async function postPromptOutcome(
+  entry: NonceButtonEntry,
+  status: string,
+  respondPrivate?: AdapterCallbackData["respondPrivate"],
+  urlButtons?: SettleOptions["urlButtons"],
+): Promise<void> {
+  if (respondPrivate) {
+    try { await respondPrivate(status); return; }
+    catch (err) { if (entry.retire) throw err; }
+  }
+  if (entry.retire) return;
+  await entry.adapter.sendText(entry.chatId, status, { threadId: entry.threadId, ...(urlButtons ? { urlButtons } : {}) });
+}
+
 /** Edit the original message, or send just the outcome to its original audience. */
 export function settlePrompt(
   entry: NonceButtonEntry,
@@ -56,11 +71,8 @@ export function settlePrompt(
   if (!fallback) return result;
   return result.catch(async () => {
     fallback.warn({ instanceName: entry.instanceName, prefix: entry.prefix }, "Could not retire prompt buttons");
-    // A private interaction can have the chat ID of the surrounding public
-    // conversation. Its outcome must go through the interaction as well.
     try {
-      if (entry.retire || (entry.privateBody && respondPrivate)) await respondPrivate?.(status);
-      else await entry.adapter.sendText(entry.chatId, status, { threadId: entry.threadId, ...(urlButtons ? { urlButtons } : {}) });
+      await postPromptOutcome(entry, status, respondPrivate, urlButtons);
     } catch {
       fallback.warn({ instanceName: entry.instanceName, prefix: entry.prefix }, "Could not post a prompt's outcome");
     }

@@ -189,10 +189,12 @@ function rig(opts: { ensure?: EnsureStub; start?: (ctx: any) => Promise<unknown>
     await settle();
     return discord.messages.get([...discord.messages.values()].filter(m => m.ephemeral && m.channelId === channelId).at(-1)!.id)!;
   }
-  async function click(message: Msg, action: string) {
+  async function click(message: Msg, action: string, before?: (interaction: ReturnType<FakeDiscord["click"]>) => void) {
     const button = JSON.stringify(message.components).match(new RegExp(`dashboard:[0-9a-f]{32}:${action}`));
     expect(button, `the message offers ${action}`).toBeTruthy();
-    client.emit("interactionCreate", discord.click(message, button![0]));
+    const interaction = discord.click(message, button![0]);
+    before?.(interaction);
+    client.emit("interactionCreate", interaction);
     for (let n = 0; n < 60; n++) await Promise.resolve();
   }
   cleanups.push(async () => { await s.publicWebLink.close("test end"); for (const e of s.pendingNonceButtons.values()) clearTimeout(e.timer); fm.stormWindow.shutdown(); fm.spawnGate.shutdown(); await adapter.stop(); });
@@ -263,6 +265,29 @@ describe("Discord /dashboard: the ephemeral menu is answered and edited through 
     expect(here[0].content).not.toMatch(CODE);
     expect(buttons(here[0])).toBe(0);
     expect(h.discord.publicIn("T0")).toEqual([]);
+  });
+
+  it("keeps a failed private close-button swap out of the surrounding channel", async () => {
+    const h = rig(); h.discord.dm = "refused";
+    const menu = await h.slash();
+    await h.click(menu, "public"); h.tunnelUp(); await h.settle();
+    const privateMessage = [...h.discord.messages.values()].find(m => m.ephemeral && m.content.includes("https://sample.trycloudflare.com/signin"))!;
+    const body = privateMessage.content;
+    const refused = vi.fn(async () => { throw apiError(10008, "Unknown Message"); });
+    await h.click(privateMessage, "close", interaction => {
+      const edit = interaction.editReply;
+      interaction.editReply = async (payload) => {
+        if (typeof payload === "object" && payload.components?.length) throw apiError(10008, "Unknown Message");
+        return edit(payload);
+      };
+      interaction.followUp = refused;
+    });
+    await h.settle();
+    expect(privateMessage.content).toBe(body);
+    expect(buttons(privateMessage)).toBe(0);
+    expect(refused).toHaveBeenCalledWith(expect.objectContaining({ content: t("dashboard.public_controls_failed") }));
+    expect(h.discord.publicIn("T0")).toEqual([]);
+    expect(h.s.publicWebLink.status().state).toBe("open");
   });
 
   it("an unused menu expires in place after 5 minutes (its interaction token is still good)", async () => {

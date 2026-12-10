@@ -75,6 +75,25 @@ describe("a fleet prompt is offered on the dashboard too", () => {
     expect(fm.webChatHistory.lastId).toBe(0);
   });
 
+  it("keeps the original deadline after a slow platform post", async () => {
+    const { fm, events, post, adapter } = await fleet();
+    vi.useFakeTimers();
+    const started = Date.now();
+    let finish!: (sent: Awaited<ReturnType<typeof adapter.notifyAlert>>) => void;
+    adapter.notifyAlert = async () => new Promise(resolve => { finish = resolve; });
+    const posted = post("hang:");
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    finish({ chatId: "-100", messageId: "100", threadId: "7" });
+    const nonce = await posted;
+    expect(events.find(e => e.event === "prompt")?.data.expiresAt).toBe(started + 15 * 60_000);
+    expect(fm.listWebPrompts()[0]?.expiresAt).toBe(started + 15 * 60_000);
+    vi.setSystemTime(started + 15 * 60_000);
+    expect(fm.listWebPrompts()).toEqual([]);
+    expect(await fm.clickWebPrompt("w", nonce, "wait")).toMatchObject({ status: 409 });
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(events.filter(e => e.event === "prompt_resolved")).toHaveLength(1);
+  });
+
   it.each(["clear-confirm:", "login:", "login-confirm:", "classic-approve:", "tip-dismiss:", "tip-unlock:"])(
     "%s stays where it was asked", async (prefix) => {
       const { fm, events, post } = await fleet();
@@ -418,7 +437,7 @@ describe("POST /ui/prompt through the real gate", () => {
       expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, cookie, "x-agend-csrf": csrf }, body)).status).toBe(200);
       expect(click).toHaveBeenCalledWith("w", "c".repeat(32), "wait");
       // Safety decisions accept an admin session, never the script token. A JSON claim grants nothing.
-      vi.spyOn(fm, "webPromptNeedsHuman").mockReturnValue(true);
+      const preflight = vi.spyOn(fm, "webPromptNeedsHuman").mockReturnValue(true);
       click.mockClear();
       const token = (fm as unknown as { webToken: string }).webToken;
       expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, "x-agend-token": token }, body)).status).toBe(403);
@@ -426,6 +445,21 @@ describe("POST /ui/prompt through the real gate", () => {
       expect(click).not.toHaveBeenCalled();
       expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, cookie, "x-agend-csrf": csrf }, body)).status).toBe(200);
       expect(click).toHaveBeenCalledWith("w", "c".repeat(32), "wait", undefined, true);
+
+      preflight.mockRestore();
+      click.mockRestore();
+      const { adapter } = await fleet();
+      const nonce = await (fm as any).postNonceButtonPromptOrThrow({
+        prefix: "card-answer:", alertType: "hang", instanceName: "w", adapter, adapterId: "tg", chatId: "-100", threadId: "7",
+        message: "Decision", choices: [{ action: "wait", label: "Wait" }], expiredText: "expired",
+        extra: { remoteCard: { humanOnly: true } },
+      }) as string;
+      const tokenHeaders = { ...json, origin, "x-agend-token": token };
+      const answer = (instance: string, nonce: string) => raw(port, "POST", "/ui/prompt", tokenHeaders, JSON.stringify({ instance, nonce, action: "wait" }));
+      const missing = await answer("other", "0".repeat(32));
+      expect(missing.status).toBe(409);
+      expect(await answer("other", nonce)).toEqual(missing);
+      expect((await answer("w", nonce)).status).toBe(403);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
       (fm as unknown as { healthServer: Server | null }).healthServer = null;

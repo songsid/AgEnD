@@ -598,6 +598,7 @@ import { SessionAuthorizations, type SessionAuthorization } from "./authority/se
 import { SessionAuthorizationRequests, fileAuthorizationCardStore, type AuthorizationAskRefusal } from "./web-session-authorization.js";
 import { PromptMechanism, nonceMessageKey, noticePreview } from "./prompts/mechanism.js";
 import { promptReason } from "./prompts/reasons.js";
+import { postPromptOutcome } from "./prompts/settle.js";
 import type { AdapterCallbackData, NonceButtonEntry, PrivateSentMessage } from "./prompts/spec.js";
 export { LOGIN_CALLBACK_PREFIX } from "./prompts/registry.js";
 export { noticePreview } from "./prompts/mechanism.js";
@@ -15853,16 +15854,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // The sign-in message may still hold a usable link and code. Remove only its buttons.
     try {
       if (data.replaceClickedButtons) await data.replaceClickedButtons([]);
-      else await entry.adapter.removeMessageButtons?.(entry.chatId, entry.messageId ?? data.messageId, entry.threadId);
+      else if (!entry.retire) await entry.adapter.removeMessageButtons?.(entry.chatId, entry.messageId ?? data.messageId, entry.threadId);
     } catch (err) {
       this.logger.debug({ err }, "Could not remove the public link's spent buttons");
     }
-    if (data.respondPrivate) {
-      try { await data.respondPrivate(outcome); return; }
-      catch (err) { this.logger.debug({ err }, "Could not send the private public-link outcome"); }
-    }
-    await entry.adapter.sendText(entry.chatId, outcome, { threadId: entry.threadId })
-      .catch(err => this.logger.warn({ err }, "Could not post the public-link outcome"));
+    await postPromptOutcome(entry, outcome, data.respondPrivate)
+      .catch(() => this.logger.warn({ prefix: entry.prefix }, "Could not post the public-link outcome"));
   }
 
   /** Why the DM did not go, for the log only (Discord 50007 = the user does not accept DMs from this server's members). */
@@ -25003,7 +25000,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   listWebPrompts(): Array<{ instance: string; nonce: string; text: string; actions: Array<{ id: string; label: string; hint?: string; role?: import("./backend/types.js").RemoteCardRole; confirmation?: import("./backend/types.js").RemoteCardOption["confirmation"] }>; view?: import("./backend/types.js").RemoteCardView; expiresAt: number; links?: import("./topic-link.js").TextLink[] }> {
     const open: ReturnType<FleetManager["listWebPrompts"]> = [];
     for (const [nonce, e] of this.pendingNonceButtons) {
-      if (e.web) open.push({ instance: e.instanceName, nonce, ...e.web });
+      if (e.web && !this.promptOverdue(e)) open.push({ instance: e.instanceName, nonce, ...e.web });
     }
     return open;
   }

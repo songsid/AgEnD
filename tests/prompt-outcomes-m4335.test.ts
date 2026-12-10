@@ -26,7 +26,7 @@ function fixture() {
   const entry: NonceButtonEntry = {
     nonce, prefix: CLEAR_CONFIRM_CALLBACK_PREFIX, instanceName: "worker", authChannelId: "topic",
     adapterId: "fixture", adapter, chatId: "chat", threadId: "topic", messageId: "message",
-    expiredText: "old expired label", endContext: "Clear worker?", deadline: at,
+    expiredText: "old expired label", endContext: "Clear worker?", deadline: at + 1000,
   };
   fm.pendingNonceButtons.set(nonce, entry);
   const press = (userId: string, over: Partial<AdapterCallbackData> = {}, adapterId = adapter.id) => {
@@ -55,8 +55,24 @@ describe("shared prompt outcomes", () => {
     expect(h.edit).toHaveBeenCalledOnce();
   });
 
+  it("refuses an authorized press at the deadline even when the timer has not run", () => {
+    const h = fixture();
+    const deadline = h.entry.deadline!;
+    const timer = vi.fn();
+    h.entry.timer = setTimeout(timer, 1000);
+    vi.setSystemTime(deadline);
+    expect(h.press("viewer").ack).toHaveBeenCalledWith(promptReason("model-admin"));
+    expect(h.fm.pendingNonceButtons.get(nonce)).toBe(h.entry);
+    expect(h.press("owner").ack).toHaveBeenCalledWith(promptReason("ended-expired", "Clear worker?", promptTime(deadline)));
+    expect(h.fm.pendingNonceButtons.has(nonce)).toBe(false);
+    expect(h.entry.decision).toBeUndefined();
+    expect(h.edit).toHaveBeenCalledOnce();
+    expect(timer).not.toHaveBeenCalled();
+  });
+
   it("settles an unclaimed expiry with time and tells only a proven viewer the title", async () => {
     const h = fixture();
+    h.entry.deadline = at;
     h.fm.pendingNonceButtons.delete(nonce);
     await h.fm.collapseNoncePrompt(h.entry);
     expect(h.edit).toHaveBeenCalledExactlyOnceWith("chat", "message", `Clear worker?\n${t("prompt.outcome.expired", promptTime(at))}`, "topic");
@@ -68,6 +84,7 @@ describe("shared prompt outcomes", () => {
     const h = fixture();
     Object.assign(h.entry, { prefix: DASHBOARD_CALLBACK_PREFIX, privateBody: true, requesterUserId: "owner", authChannelId: undefined, endContext: "Private fixture body" });
     expect(h.press("viewer").ack).toHaveBeenCalledWith(promptReason("unknown"));
+    h.entry.deadline = at;
     h.fm.pendingNonceButtons.delete(nonce);
     await h.fm.collapseNoncePrompt(h.entry);
     expect(h.edit).toHaveBeenLastCalledWith("chat", "message", `Private fixture body\n${t("prompt.outcome.expired", promptTime(at))}`, "topic");

@@ -802,8 +802,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** Answer one of them, exactly as a click on its platform button would. */
   /** `text`: #2675 — the typed answer, for the one action the page shows a text box for. */
   hubPolicyAdminActor?(req: IncomingMessage, url: URL): import("./contact-auth-types.js").ContactPerson | null;
-  webPromptNeedsPolicyActor?(nonce: string): boolean;
-  webPromptNeedsHuman?(nonce: string): boolean;
+  webPromptNeedsPolicyActor?(instance: string, nonce: string): boolean;
+  webPromptNeedsHuman?(instance: string, nonce: string): boolean;
   clickWebPrompt?(instance: string, nonce: string, action: string, text?: string, humanSession?: boolean, verifiedActor?: () => import("./contact-auth-types.js").ContactPerson | null): Promise<{ status: number; error?: string }>;
   /** #1266: a click on an agent reply's button. */
   clickWebReplyButton?(instance: string, id: string, index: number, voter?: { key: string; userId: string; name: string; guest?: true; authority?: HumanAuthority; identity?: WebSessionIdentity; sessionHandle?: string }): Promise<{ status: number; error?: string; options?: number[] }>;
@@ -4032,14 +4032,14 @@ export function handleWebRequest(
         json(res, 400, { error: "instance, nonce and action required" });
         return;
       }
-      const needsHuman = ctx.webPromptNeedsHuman?.(nonce) === true;
+      const needsHuman = ctx.webPromptNeedsHuman?.(instance, nonce) === true;
       if (needsHuman) {
         const verdict = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
         if (verdict.kind !== "allow" || verdict.via !== "session" || verdict.session.tier !== "admin") {
           json(res, 403, { error: "This decision needs a signed-in administrator" }); return;
         }
       }
-      const r = ctx.webPromptNeedsPolicyActor?.(nonce) ? await click(instance, nonce, action, text, needsHuman, () => ctx.hubPolicyAdminActor?.(req, url) ?? null)
+      const r = ctx.webPromptNeedsPolicyActor?.(instance, nonce) ? await click(instance, nonce, action, text, needsHuman, () => ctx.hubPolicyAdminActor?.(req, url) ?? null)
         : needsHuman ? await click(instance, nonce, action, text, true)
         : text === undefined ? await click(instance, nonce, action) : await click(instance, nonce, action, text);
       // 409: answered elsewhere first, expired, or never open — the page drops the buttons on `gone`.
