@@ -300,7 +300,10 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
     (p ? p.answerAction === "handoff" : fallback === "handoff" || fallback === "handoff-done");
   // M-3757: Claude's usage-credits prompt, compact: a one-line title, its options named by what they do, its own words folded.
   const ucView = item.type === "prompt" && item.view && item.view.kind === "usage-credits" ? item.view : null;
-  const shownActions = ucView ? usageCreditsActions(ucView, item.actions) : item.actions;
+  const sharedPrompt = item.prompt ?? (ucView ? { view: ucView, text: item.detail, actions: item.actions } : null);
+  const promptView = sharedPrompt?.view?.kind === "usage-credits" ? sharedPrompt.view : null;
+  const actions = sharedPrompt?.actions ?? item.actions;
+  const shownActions = promptView ? usageCreditsActions(promptView, actions) : actions;
   const answer = async (action, text) => {
     const store = chatOwner();
     if (store) { store.answerByNonce(item, action, text); return; }
@@ -428,7 +431,6 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
     <p class="n-detail">${item.ownerQuestion.asker}</p><pre class="n-raw-text">${item.ownerQuestion.text}</pre>
     <div class="n-actions"><button type="button" class="btn btn-sm btn-primary" disabled=${!!ack} onClick=${() => decideOwnerQuestion("allow")}>${tn("ownerAllow", item.instance)}</button>
     <button type="button" class="btn btn-sm" disabled=${!!ack} onClick=${() => decideOwnerQuestion("decline")}>${tn("ownerDecline")}</button></div></div></article>`;
-  const sharedPrompt = item.prompt ?? (ucView ? { view: ucView, text: item.detail, actions: item.actions } : null);
   if (sharedPrompt && !policyRecourse) return html`<article class="n-item" data-trust="permission">
     <div class="n-body">
       <${PromptCard} prompt=${sharedPrompt} title=${item.reason === "web_prompt" ? undefined : itemReason(item)} answer=${answer} compact=${true}

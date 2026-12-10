@@ -211,6 +211,27 @@ describe("its writes are a person's", () => {
     expect(reqs).toEqual([{ method: "POST", url: "/ui/prompt", body: { instance: "api-server", nonce: "n9", action: "confirm" } }]);
   });
 
+  it("a projected prompt asks for confirmation before Chat has booted", async () => {
+    const { confirmStore, answerConfirm } = await import("/assets/ui-confirm.js");
+    const { instance, nonce } = ITEMS[0]!;
+    app.appStore.set({ chatOwner: null, needs: [{
+      id: "prompt:n1", nonce, type: "prompt", reason: "web_prompt", instance,
+      prompt: {
+        kind: "answer", instance, nonce, text: "Choose an action", expiresAt: Date.now() + 60_000,
+        actions: [{ id: "confirm", label: "Apply", confirmation: { title: "Confirm the action" } }],
+      },
+    }] });
+    answer = () => ({ answered: true });
+    await mount(); await settle(4);
+    btn(p.root.querySelector(".n-item"), "Apply").click(); await settle(4);
+    expect(reqs).toEqual([]);
+    const confirmation = confirmStore.get().queue[0];
+    expect(confirmation?.title).toBe("Confirm the action");
+    answerConfirm(confirmation.id, true);
+    await settle(4);
+    expect(reqs).toContainEqual({ method: "POST", url: "/ui/prompt", body: { instance, nonce, action: "confirm" } });
+  });
+
   it("Acknowledge: one POST /ui/needs/ack with the item's id, off while it runs; the item leaves with the server's next list", async () => {
     let open!: () => void;
     answer = (r) => (r.url === "/ui/needs/ack" ? new Promise(res => { open = () => res({ acknowledged: true, message: "Acknowledged." }); }) : {});
