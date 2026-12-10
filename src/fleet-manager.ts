@@ -1104,6 +1104,8 @@ interface AdapterCallbackData {
    * fetch answers 10008 Unknown Message. Replaces the text and drops the buttons.
    */
   editClicked?: (text: string) => Promise<void>;
+  /** Refresh the Discord edit token for a follow-on step of the same ephemeral menu. */
+  editSelection?: (text: string, choices?: Choice[], format?: "select" | "buttons") => Promise<string>;
   /** #1610 (Discord, ephemeral): replace the clicked message's buttons through its interaction, keeping its text. */
   replaceClickedButtons?: (choices: Choice[]) => Promise<void>;
 }
@@ -1136,13 +1138,12 @@ interface ClassicStartSlashData {
   respondChoices?: (text: string, choices: Choice[]) => Promise<string | undefined>;
 }
 
-interface PendingClassicStart {
+interface PendingClassicStart extends SelectionMenuPost {
   channelId: string;
   channelName: string;
   userId: string;
   guildId?: string;
   adapterId?: string;
-  messageId?: string;
   timer: ReturnType<typeof setTimeout>;
   complete: (text: string, messageId?: string) => Promise<void>;
   /** backend: the backend menu is up. mode: Restricted or Free is still required. */
@@ -1193,23 +1194,38 @@ export interface DeliveryOptions {
   onStartRetryHold?: () => void;
 }
 
-const CLASSIC_BACKEND_SELECTION_TIMEOUT_MS = 60_000;
+const SELECTION_MENU_TIMEOUT_MS = 5 * 60_000;
+const WEB_BACKEND_CONFIRM_TIMEOUT_MS = 60_000;
 const CLASSIC_BACKEND_CALLBACK_PREFIX = "classic-backend:";
 const CLASSIC_MODE_CALLBACK_PREFIX = "classic-mode:";
 const MODEL_SELECT_CALLBACK_PREFIX = "model-select:";
 const EFFORT_SELECT_CALLBACK_PREFIX = "effort-select:";
 const BACKEND_SELECT_CALLBACK_PREFIX = "backend-select:";
-/** #1806: where a `/backend` step is shown and answered — the Discord interaction, or a Telegram chat. */
-interface BackendMenuTarget { value: object; classicSnapshot?: string }
-interface BackendMenuPlace {
-  instanceName: string; userId: string; channelId: string; adapterId?: string;
+interface SelectionMenuPost {
+  menuMessageId?: string;
+  posting?: Promise<unknown>;
+}
+/** The original prompt message, shared by Telegram keyboards and Discord interaction replies. */
+interface SelectionMenuMessage extends SelectionMenuPost {
   respond: (text: string) => Promise<string | undefined>;
-  respondChoices?: (text: string, choices: { id: string; label: string }[]) => Promise<string | undefined>;
-  /** Discord: the confirmation as two buttons, and the reply's components dropped when the flow ends. */
-  respondButtons?: (text: string, choices: { id: string; label: string }[]) => Promise<string | undefined>;
   retireButtons?: (text: string) => Promise<void>;
-  adapter?: ChannelAdapter; adapterChatId?: string; adapterThreadId?: string; menuMessageId?: string;
-  /** The instance's config entry when the command was given: a step or the switch for any other is stale. */
+  adapter?: ChannelAdapter;
+  adapterChatId?: string;
+  adapterThreadId?: string;
+}
+interface PendingEffortSelect extends SelectionMenuMessage {
+  instanceName: string; instanceCurrent: () => boolean; userId: string; channelId: string; adapterId?: string;
+  timer: ReturnType<typeof setTimeout>;
+}
+interface PendingModelSelect extends PendingEffortSelect {
+  respondChoices?: ClassicStartSlashData["respondChoices"];
+}
+/** #1806: a backend step with its target pinned from the original command. */
+interface BackendMenuTarget { value: object; classicSnapshot?: string }
+interface BackendMenuPlace extends SelectionMenuMessage {
+  instanceName: string; userId: string; channelId: string; adapterId?: string;
+  respondChoices?: ClassicStartSlashData["respondChoices"];
+  respondButtons?: ClassicStartSlashData["respondButtons"];
   target?: BackendMenuTarget;
 }
 interface PendingBackendSelect extends BackendMenuPlace {
@@ -5880,8 +5896,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private pendingClassicStarts = new Map<string, PendingClassicStart>();
   /** In-flight /model selections, keyed by nonce (see handleModelSelection). */
   /** In-flight /effort selections, same coordinator shape as pendingModelSelects. */
-  private pendingEffortSelects = new Map<string, { instanceName: string; instanceCurrent: () => boolean; userId: string; channelId: string; adapterId?: string; timer: ReturnType<typeof setTimeout>; respond: (t: string) => Promise<string | undefined>; adapter?: ChannelAdapter; adapterChatId?: string; adapterThreadId?: string; menuMessageId?: string; }>();
-  private pendingModelSelects = new Map<string, { instanceName: string; instanceCurrent: () => boolean; model: string; userId: string; channelId: string; adapterId?: string; timer: ReturnType<typeof setTimeout>; respond: (t: string) => Promise<string | undefined>; adapter?: ChannelAdapter; adapterChatId?: string; adapterThreadId?: string; menuMessageId?: string; respondChoices?: (text: string, choices: { id: string; label: string }[]) => Promise<string | undefined>; }>();
+  private pendingEffortSelects = new Map<string, PendingEffortSelect>();
+  private pendingModelSelects = new Map<string, PendingModelSelect>();
   /** #1806: in-flight /backend steps, keyed by nonce (see handleBackendSelection). */
   private pendingBackendSelects = new Map<string, PendingBackendSelect>();
   /** nonce → pending button prompt (hang restart, interactive assist, clean-exit restart). */
@@ -26767,7 +26783,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         const token = randomBytes(16).toString("hex");
         this.webBackendTokens.set(token, {
           instance, asked: joinBackendArgs(backendArgs(args)), args: step.args, from: step.from,
-          target, deadline: now + CLASSIC_BACKEND_SELECTION_TIMEOUT_MS,
+          target, deadline: now + WEB_BACKEND_CONFIRM_TIMEOUT_MS,
         });
         return { confirm: { token, message: step.text } };
       },
@@ -32577,6 +32593,51 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       : t("effort.current", effort);
   }
 
+  private selectionMenuTimer<T extends { posting?: Promise<unknown> }>(
+    menus: Map<string, T>, nonce: string, retire: (pending: T) => Promise<unknown>,
+  ): ReturnType<typeof setTimeout> {
+    const timer = setTimeout(() => {
+      const pending = menus.get(nonce);
+      if (!pending) return;
+      menus.delete(nonce);
+      // A slow post can finish after expiry. Retire the exact message once its ID is available.
+      void Promise.resolve(pending.posting).then(() => retire(pending)).catch(() => {});
+    }, SELECTION_MENU_TIMEOUT_MS);
+    timer.unref?.();
+    return timer;
+  }
+
+  private async postSelectionMenu(pending: SelectionMenuMessage, posting: Promise<string | undefined>): Promise<void> {
+    pending.posting = posting.then(id => { pending.menuMessageId = id; });
+    await pending.posting;
+  }
+
+  private selectionMenuMessageCurrent(
+    data: AdapterCallbackData, pending: SelectionMenuPost, current: SelectionMenuPost | undefined, expired: string,
+  ): boolean {
+    if (current !== pending || (pending.posting && !pending.menuMessageId)) {
+      data.ack?.(t(expired));
+      return false;
+    }
+    if (pending.menuMessageId !== undefined && pending.menuMessageId !== data.messageId) {
+      data.ack?.(t("menu.wrong_place"));
+      return false;
+    }
+    return true;
+  }
+
+  private withSelectionReply<T extends SelectionMenuMessage>(pending: T, data: AdapterCallbackData): T {
+    const edit = data.editSelection;
+    if (!edit || data.messageId !== pending.menuMessageId) return pending;
+    return {
+      ...pending,
+      respond: text => edit(text),
+      respondChoices: (text: string, choices: Choice[]) => edit(text, choices, "select"),
+      respondButtons: (text: string, choices: Choice[]) => edit(text, choices, "buttons"),
+      retireButtons: async (text: string) => { await edit(text); },
+    };
+  }
+
   /** `/effort` — DC Select Menu, or apply directly when a level is given. */
   private async handleEffortSlash(data: ClassicStartSlashData, adapterId: string): Promise<void> {
     if (!this.isModelAdmin(data.userId, data.channelId, adapterId)) {
@@ -32603,11 +32664,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       id: `${EFFORT_SELECT_CALLBACK_PREFIX}${nonce}:${l}`,
       label: this.effortChoiceLabel(l, current),
     }));
-    const timer = setTimeout(() => this.pendingEffortSelects.delete(nonce), CLASSIC_BACKEND_SELECTION_TIMEOUT_MS);
-    timer.unref?.();
-    this.pendingEffortSelects.set(nonce, { instanceName: name, instanceCurrent: this.lifecyclePin(name), userId: data.userId, channelId: data.channelId, adapterId, timer, respond: data.respond });
+    const timer = this.selectionMenuTimer(this.pendingEffortSelects, nonce, p => this.endSelectionMenu(p, t("effort.selection_expired")));
+    const pending: PendingEffortSelect = { instanceName: name, instanceCurrent: this.lifecyclePin(name), userId: data.userId, channelId: data.channelId, adapterId, timer,
+      respond: data.respond, retireButtons: data.retireButtons };
+    this.pendingEffortSelects.set(nonce, pending);
     try {
-      await data.respondChoices(t("effort.menu", this.effortMenuHeader(name)), choices);
+      await this.postSelectionMenu(pending, data.respondChoices(t("effort.menu", this.effortMenuHeader(name)), choices));
     } catch (err) {
       this.pendingEffortSelects.delete(nonce);
       clearTimeout(timer);
@@ -32640,21 +32702,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       await adapter.sendText(chatId, text, { threadId });
       return undefined;
     };
-    const timer = setTimeout(() => {
-      const p = this.pendingEffortSelects.get(nonce);
-      if (p) {
-        this.pendingEffortSelects.delete(nonce);
-        p.respond(t("effort.selection_expired")).catch(() => {});
-      }
-    }, CLASSIC_BACKEND_SELECTION_TIMEOUT_MS);
-    timer.unref?.();
-    this.pendingEffortSelects.set(nonce, { instanceName, instanceCurrent: this.lifecyclePin(instanceName), userId, channelId, adapterId, timer, respond, adapter, adapterChatId: chatId, adapterThreadId: threadId });
+    const timer = this.selectionMenuTimer(this.pendingEffortSelects, nonce, p => this.endSelectionMenu(p, t("effort.selection_expired")));
+    const pending: PendingEffortSelect = { instanceName, instanceCurrent: this.lifecyclePin(instanceName), userId, channelId, adapterId, timer, respond, adapter, adapterChatId: chatId, adapterThreadId: threadId };
+    this.pendingEffortSelects.set(nonce, pending);
     try {
-      const menuMessageId = await adapter.promptUser(
+      await this.postSelectionMenu(pending, adapter.promptUser(
         chatId, t("effort.menu", this.effortMenuHeader(instanceName)), choices, { threadId },
-      );
-      const pending = this.pendingEffortSelects.get(nonce);
-      if (pending) pending.menuMessageId = menuMessageId;
+      ));
       return null;
     } catch (err) {
       this.pendingEffortSelects.delete(nonce);
@@ -32668,25 +32722,35 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private async handleEffortSelection(data: AdapterCallbackData, adapterId: string): Promise<boolean> {
     if (!data.callbackData.startsWith(EFFORT_SELECT_CALLBACK_PREFIX)) return false;
     const match = data.callbackData.match(/^effort-select:([0-9a-f]+):(.+)$/);
-    if (!match) return true;
-    const pending = this.pendingEffortSelects.get(match[1]);
-    if (!pending) return true;
+    const pending = match ? this.pendingEffortSelects.get(match[1]) : undefined;
+    if (!match || !pending) {
+      data.ack?.(t("effort.selection_expired"));
+      return true;
+    }
+    if (!data.userId || data.userId !== pending.userId) {
+      data.ack?.(t("menu.only_opener"));
+      return true;
+    }
+    if (!pending.menuMessageId && pending.posting) await pending.posting.catch(() => {});
+    if (!this.selectionMenuMessageCurrent(data, pending, this.pendingEffortSelects.get(match[1]), "effort.selection_expired")) return true;
+    // The admin who opened the menu, through the adapter that posted it, in the same channel — and still an admin
+    // when they click (#754 audit): a click carries its own callback data.
+    const cbChannel = data.threadId ?? data.chatId;
+    if ((pending.adapterId !== undefined && pending.adapterId !== adapterId)
+      || (cbChannel !== pending.channelId && data.chatId !== pending.channelId)) {
+      data.ack?.(t("menu.wrong_place"));
+      return true;
+    }
+    if (!this.menuClickStillCurrent(pending.instanceName, data.userId, pending.channelId, adapterId, pending.adapterChatId)) {
+      data.ack?.(t("menu.click_stale"));
+      return true;
+    }
     // #1490 row 27: the menu was for one lifecycle of the instance; stopped, restarted or replaced since, it is stale.
     if (!pending.instanceCurrent()) {
       this.pendingEffortSelects.delete(match[1]);
       clearTimeout(pending.timer);
       data.ack?.(t("menu.instance_replaced", this.shownInstanceName(pending.instanceName)));
-      await pending.respond(t("menu.instance_replaced", this.shownInstanceName(pending.instanceName))).catch(() => {});
-      return true;
-    }
-    // The admin who opened the menu, through the adapter that posted it, in the same channel — and still an admin
-    // when they click (#754 audit): the menu lives for a minute, and a click carries its own callback data.
-    const cbChannel = data.threadId ?? data.chatId;
-    if (!data.userId || data.userId !== pending.userId
-      || (pending.adapterId !== undefined && pending.adapterId !== adapterId)
-      || (cbChannel !== pending.channelId && data.chatId !== pending.channelId)
-      || !this.menuClickStillCurrent(pending.instanceName, data.userId, pending.channelId, adapterId, pending.adapterChatId)) {
-      data.ack?.(t("buttons.admin_only"));
+      await this.endSelectionMenu(pending, t("menu.instance_replaced", this.shownInstanceName(pending.instanceName))).catch(() => {});
       return true;
     }
     this.pendingEffortSelects.delete(match[1]);
@@ -32771,11 +32835,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const { model: currentModel, display: currentDisplay } = this.resolveInstanceModel(name);
     const nonce = randomBytes(6).toString("hex");
     const choices = this.modelMenuChoices(name, nonce, options, currentModel);
-    const timer = setTimeout(() => this.pendingModelSelects.delete(nonce), CLASSIC_BACKEND_SELECTION_TIMEOUT_MS);
-    timer.unref?.();
-    this.pendingModelSelects.set(nonce, { instanceName: name, instanceCurrent: this.lifecyclePin(name), model: "", userId: data.userId, channelId: data.channelId, adapterId, timer, respond: data.respond, respondChoices: data.respondChoices });
+    const timer = this.selectionMenuTimer(this.pendingModelSelects, nonce, p => this.endSelectionMenu(p, t("model.selection_expired")));
+    const pending: PendingModelSelect = { instanceName: name, instanceCurrent: this.lifecyclePin(name), userId: data.userId, channelId: data.channelId, adapterId, timer,
+      respond: data.respond, retireButtons: data.retireButtons, respondChoices: data.respondChoices };
+    this.pendingModelSelects.set(nonce, pending);
     try {
-      await data.respondChoices(t("model.menu", `**${currentDisplay}**`), choices);
+      await this.postSelectionMenu(pending, data.respondChoices(t("model.menu", `**${currentDisplay}**`), choices));
     } catch (err) {
       this.pendingModelSelects.delete(nonce);
       clearTimeout(timer);
@@ -32812,26 +32877,18 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       return undefined;
     };
 
-    const timer = setTimeout(() => {
-      const p = this.pendingModelSelects.get(nonce);
-      if (p) {
-        this.pendingModelSelects.delete(nonce);
-        p.respond(t("model.selection_expired")).catch(() => {});
-      }
-    }, CLASSIC_BACKEND_SELECTION_TIMEOUT_MS);
-    timer.unref?.();
+    const timer = this.selectionMenuTimer(this.pendingModelSelects, nonce, p => this.endSelectionMenu(p, t("model.selection_expired")));
 
-    this.pendingModelSelects.set(nonce, { instanceName, instanceCurrent: this.lifecyclePin(instanceName), model: "", userId, channelId, adapterId, timer, respond, adapter, adapterChatId: chatId, adapterThreadId: threadId });
+    const pending: PendingModelSelect = { instanceName, instanceCurrent: this.lifecyclePin(instanceName), userId, channelId, adapterId, timer, respond, adapter, adapterChatId: chatId, adapterThreadId: threadId };
+    this.pendingModelSelects.set(nonce, pending);
 
     try {
-      const menuMessageId = await adapter.promptUser(
+      await this.postSelectionMenu(pending, adapter.promptUser(
         chatId,
         t("model.menu", currentDisplay),
         choices,
         { threadId },
-      );
-      const pending = this.pendingModelSelects.get(nonce);
-      if (pending) pending.menuMessageId = menuMessageId;
+      ));
       return null; // menu shown
     } catch (err) {
       this.pendingModelSelects.delete(nonce);
@@ -32852,12 +32909,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   /** Replace a consumed "/model" menu with the full account catalog tier. */
-  private async expandClaudeModelMenu(pending: {
-    instanceName: string; instanceCurrent: () => boolean; userId: string; channelId: string;
-    respond: (t: string) => Promise<string | undefined>;
-    adapter?: ChannelAdapter; adapterChatId?: string; adapterThreadId?: string; menuMessageId?: string;
-    respondChoices?: (text: string, choices: { id: string; label: string }[]) => Promise<string | undefined>;
-  }): Promise<void> {
+  private async expandClaudeModelMenu(pending: PendingModelSelect): Promise<void> {
     const expanded = await this.claudeApiModelOptions(pending.instanceName);
     if (!expanded.length) {
       await pending.respond(t("model.more_unavailable")).catch(() => {});
@@ -32869,20 +32921,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       id: `${MODEL_SELECT_CALLBACK_PREFIX}${nonce}:${o.id}`,
       label: this.modelChoiceLabel(o, currentModel),
     }));
-    const timer = setTimeout(() => {
-      const p = this.pendingModelSelects.get(nonce);
-      if (p) {
-        this.pendingModelSelects.delete(nonce);
-        p.respond(t("model.selection_expired")).catch(() => {});
-      }
-    }, CLASSIC_BACKEND_SELECTION_TIMEOUT_MS);
-    timer.unref?.();
-    this.pendingModelSelects.set(nonce, { ...pending, model: "", timer });
+    const timer = this.selectionMenuTimer(this.pendingModelSelects, nonce, p => this.endSelectionMenu(p, t("model.selection_expired")));
+    const next: PendingModelSelect = { ...pending, timer, menuMessageId: undefined, posting: undefined };
+    this.pendingModelSelects.set(nonce, next);
 
     try {
       if (pending.respondChoices) {
         // Discord select menu: edit the same interaction reply in place.
-        await pending.respondChoices(t("model.menu", `**${currentDisplay}**`), choices);
+        await this.postSelectionMenu(next, pending.respondChoices(t("model.menu", `**${currentDisplay}**`), choices));
         return;
       }
       if (pending.adapter && pending.adapterChatId) {
@@ -32892,12 +32938,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
             pending.adapterChatId, pending.menuMessageId, t("model.more"), pending.adapterThreadId,
           ).catch(() => {});
         }
-        const menuMessageId = await pending.adapter.promptUser(
+        await this.postSelectionMenu(next, pending.adapter.promptUser(
           pending.adapterChatId, t("model.menu", currentDisplay), choices,
           { threadId: pending.adapterThreadId },
-        );
-        const fresh = this.pendingModelSelects.get(nonce);
-        if (fresh) fresh.menuMessageId = menuMessageId;
+        ));
         return;
       }
       await pending.respond(t("model.more_unavailable")).catch(() => {});
@@ -32920,12 +32964,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * A failed refresh keeps the previous list and says so. It never blanks the
    * menu, because a picker with no rows cannot even offer another refresh.
    */
-  private async refreshModelMenu(pending: {
-    instanceName: string; instanceCurrent: () => boolean; userId: string; channelId: string;
-    respond: (t: string) => Promise<string | undefined>;
-    adapter?: ChannelAdapter; adapterChatId?: string; adapterThreadId?: string; menuMessageId?: string;
-    respondChoices?: (text: string, choices: { id: string; label: string }[]) => Promise<string | undefined>;
-  }): Promise<void> {
+  private async refreshModelMenu(pending: PendingModelSelect): Promise<void> {
     const { models, source } = await this.getModelOptionsWithSource(pending.instanceName, {
       refresh: true, refreshVendorCatalog: true,
     });
@@ -32937,20 +32976,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const nonce = randomBytes(6).toString("hex");
     const choices = this.modelMenuChoices(pending.instanceName, nonce, models, currentModel);
     const status = source === "live" ? t("model.refreshed") : t("model.refresh_failed");
-    const timer = setTimeout(() => {
-      const p = this.pendingModelSelects.get(nonce);
-      if (p) {
-        this.pendingModelSelects.delete(nonce);
-        p.respond(t("model.selection_expired")).catch(() => {});
-      }
-    }, CLASSIC_BACKEND_SELECTION_TIMEOUT_MS);
-    timer.unref?.();
-    this.pendingModelSelects.set(nonce, { ...pending, model: "", timer });
+    const timer = this.selectionMenuTimer(this.pendingModelSelects, nonce, p => this.endSelectionMenu(p, t("model.selection_expired")));
+    const next: PendingModelSelect = { ...pending, timer, menuMessageId: undefined, posting: undefined };
+    this.pendingModelSelects.set(nonce, next);
 
     try {
       if (pending.respondChoices) {
         // Discord select menu: edit the same interaction reply in place.
-        await pending.respondChoices(`${status}\n${t("model.menu", `**${currentDisplay}**`)}`, choices);
+        await this.postSelectionMenu(next, pending.respondChoices(`${status}\n${t("model.menu", `**${currentDisplay}**`)}`, choices));
         return;
       }
       if (pending.adapter && pending.adapterChatId) {
@@ -32960,12 +32993,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
             pending.adapterChatId, pending.menuMessageId, t("model.refresh"), pending.adapterThreadId,
           ).catch(() => {});
         }
-        const menuMessageId = await pending.adapter.promptUser(
+        await this.postSelectionMenu(next, pending.adapter.promptUser(
           pending.adapterChatId, `${status}\n${t("model.menu", currentDisplay)}`, choices,
           { threadId: pending.adapterThreadId },
-        );
-        const fresh = this.pendingModelSelects.get(nonce);
-        if (fresh) fresh.menuMessageId = menuMessageId;
+        ));
         return;
       }
       await pending.respond(t("model.usage")).catch(() => {});
@@ -33012,29 +33043,40 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private async handleModelSelection(data: AdapterCallbackData, adapterId: string): Promise<boolean> {
     if (!data.callbackData.startsWith(MODEL_SELECT_CALLBACK_PREFIX)) return false;
     const match = data.callbackData.match(/^model-select:([0-9a-f]+):(.+)$/);
-    if (!match) return true;
-    const pending = this.pendingModelSelects.get(match[1]);
-    if (!pending) return true;
+    let pending = match ? this.pendingModelSelects.get(match[1]) : undefined;
+    if (!match || !pending) {
+      data.ack?.(t("model.selection_expired"));
+      return true;
+    }
+    if (!data.userId || data.userId !== pending.userId) {
+      data.ack?.(t("menu.only_opener"));
+      return true;
+    }
+    if (!pending.menuMessageId && pending.posting) await pending.posting.catch(() => {});
+    if (!this.selectionMenuMessageCurrent(data, pending, this.pendingModelSelects.get(match[1]), "model.selection_expired")) return true;
+    // The admin who opened the menu, through the adapter that posted it, in the same channel — and still an admin
+    // when they click (#754 audit): a click carries its own callback data.
+    const cbChannel = data.threadId ?? data.chatId;
+    if ((pending.adapterId !== undefined && pending.adapterId !== adapterId)
+      || (cbChannel !== pending.channelId && data.chatId !== pending.channelId)) {
+      data.ack?.(t("menu.wrong_place"));
+      return true;
+    }
+    if (!this.menuClickStillCurrent(pending.instanceName, data.userId, pending.channelId, adapterId, pending.adapterChatId)) {
+      data.ack?.(t("menu.click_stale"));
+      return true;
+    }
     // #1490 row 27: the menu was for one lifecycle of the instance; stopped, restarted or replaced since, it is stale.
     if (!pending.instanceCurrent()) {
       this.pendingModelSelects.delete(match[1]);
       clearTimeout(pending.timer);
       data.ack?.(t("menu.instance_replaced", this.shownInstanceName(pending.instanceName)));
-      await pending.respond(t("menu.instance_replaced", this.shownInstanceName(pending.instanceName))).catch(() => {});
-      return true;
-    }
-    // The admin who opened the menu, through the adapter that posted it, in the same channel — and still an admin
-    // when they click (#754 audit): the menu lives for a minute, and a click carries its own callback data.
-    const cbChannel = data.threadId ?? data.chatId;
-    if (!data.userId || data.userId !== pending.userId
-      || (pending.adapterId !== undefined && pending.adapterId !== adapterId)
-      || (cbChannel !== pending.channelId && data.chatId !== pending.channelId)
-      || !this.menuClickStillCurrent(pending.instanceName, data.userId, pending.channelId, adapterId, pending.adapterChatId)) {
-      data.ack?.(t("buttons.admin_only"));
+      await this.endSelectionMenu(pending, t("menu.instance_replaced", this.shownInstanceName(pending.instanceName))).catch(() => {});
       return true;
     }
     this.pendingModelSelects.delete(match[1]);
     clearTimeout(pending.timer);
+    pending = this.withSelectionReply(pending, data);
 
     const model = match[2];
     // "More models…" is a navigation choice, not a model: swap the menu for the
@@ -33716,7 +33758,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   /**
-   * Apply a confirmed `/backend`: judged again first (a menu lives a minute — the backend may have moved, a CLI been
+   * Apply a confirmed `/backend`: judged again first (the backend may have moved while the menu was open, a CLI been
    * removed), then update_instance_config's write: backend, model and effort at once, refused and rolled back whole
    * (its credential-profile login gate included), then one fresh relaunch of a running instance.
    */
@@ -33775,22 +33817,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private async presentBackendStep(place: BackendMenuPlace, step: Extract<BackendStep, { kind: "choose" | "confirm" }>): Promise<void> {
     const nonce = randomBytes(6).toString("hex");
     const buttons = this.backendStepButtons(place.instanceName, nonce, step);
-    const timer = setTimeout(() => {
-      const p = this.pendingBackendSelects.get(nonce);
-      if (!p) return;
-      this.pendingBackendSelects.delete(nonce);
-      void this.endBackendMenu(p, t("backend.selection_expired")).catch(() => {});
-    }, CLASSIC_BACKEND_SELECTION_TIMEOUT_MS);
-    timer.unref?.();
-    const pending: PendingBackendSelect = { ...place, step, timer };
+    const timer = this.selectionMenuTimer(this.pendingBackendSelects, nonce, p => this.endSelectionMenu(p, t("backend.selection_expired")));
+    const pending: PendingBackendSelect = { ...place, step, timer, menuMessageId: undefined, posting: undefined };
     this.pendingBackendSelects.set(nonce, pending);
     try {
       if (step.kind === "confirm" && place.respondButtons) {
-        await place.respondButtons(step.text, buttons);
+        await this.postSelectionMenu(pending, place.respondButtons(step.text, buttons));
         return;
       }
       if (place.respondChoices) {
-        await place.respondChoices(step.text, buttons);
+        await this.postSelectionMenu(pending, place.respondChoices(step.text, buttons));
         return;
       }
       if (!place.adapter || !place.adapterChatId) throw new Error("no place to show the menu");
@@ -33798,9 +33834,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         const chosen = t("backend.chosen", joinBackendArgs(step.args));
         await place.adapter.editMessageRemoveButtons(place.adapterChatId, place.menuMessageId, chosen, place.adapterThreadId).catch(() => {});
       }
-      const menuMessageId = await place.adapter.promptUser(place.adapterChatId, step.text, buttons, { threadId: place.adapterThreadId });
-      const fresh = this.pendingBackendSelects.get(nonce);
-      if (fresh) fresh.menuMessageId = menuMessageId;
+      await this.postSelectionMenu(pending, place.adapter.promptUser(place.adapterChatId, step.text, buttons, { threadId: place.adapterThreadId }));
     } catch (err) {
       this.pendingBackendSelects.delete(nonce);
       clearTimeout(timer);
@@ -33809,8 +33843,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
   }
 
-  /** Close a `/backend` menu with a last word: its buttons go (Telegram edits them away), the text stays. Returns where it was said. */
-  private async endBackendMenu(pending: BackendMenuPlace, text: string): Promise<string | undefined> {
+  /** Finish a selection menu and remove its controls. Return the message used for the result. */
+  private async endSelectionMenu(pending: SelectionMenuMessage, text: string): Promise<string | undefined> {
     if (pending.adapter && pending.adapterChatId) {
       if (pending.menuMessageId && pending.adapter.editMessageRemoveButtons) {
         try {
@@ -33875,39 +33909,53 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private async handleBackendSelection(data: AdapterCallbackData, adapterId: string): Promise<boolean> {
     if (!data.callbackData.startsWith(BACKEND_SELECT_CALLBACK_PREFIX)) return false;
     const match = data.callbackData.match(/^backend-select:([0-9a-f]+):(\d{1,2})$/);
-    if (!match) return true;
-    const pending = this.pendingBackendSelects.get(match[1]);
-    if (!pending) return true;
+    let pending = match ? this.pendingBackendSelects.get(match[1]) : undefined;
+    if (!match || !pending) {
+      data.ack?.(t("backend.selection_expired"));
+      return true;
+    }
+    if (!data.userId || data.userId !== pending.userId) {
+      data.ack?.(t("menu.only_opener"));
+      return true;
+    }
+    if (!pending.menuMessageId && pending.posting) await pending.posting.catch(() => {});
+    if (!this.selectionMenuMessageCurrent(data, pending, this.pendingBackendSelects.get(match[1]), "backend.selection_expired")) return true;
     // As a /model click (#754 audit): the admin who opened it, through the same bot, in the same channel, still admin.
     const cbChannel = data.threadId ?? data.chatId;
-    if (!data.userId || data.userId !== pending.userId
-      || (pending.adapterId !== undefined && pending.adapterId !== adapterId)
-      || (cbChannel !== pending.channelId && data.chatId !== pending.channelId)
-      || !this.menuClickStillCurrent(pending.instanceName, data.userId, pending.channelId, adapterId, pending.adapterChatId)) {
-      data.ack?.(t("buttons.admin_only"));
+    if ((pending.adapterId !== undefined && pending.adapterId !== adapterId)
+      || (cbChannel !== pending.channelId && data.chatId !== pending.channelId)) {
+      data.ack?.(t("menu.wrong_place"));
+      return true;
+    }
+    if (!this.menuClickStillCurrent(pending.instanceName, data.userId, pending.channelId, adapterId, pending.adapterChatId)) {
+      data.ack?.(t("menu.click_stale"));
+      return true;
+    }
+    const index = Number(match[2]);
+    const { step } = pending;
+    const choice = step.kind === "choose" ? step.choices[index] : undefined;
+    if (step.kind === "choose" ? !choice : index !== 0 && index !== 1) {
+      data.ack?.(t("menu.option_unavailable"));
       return true;
     }
     this.pendingBackendSelects.delete(match[1]);
     clearTimeout(pending.timer);
+    pending = this.withSelectionReply(pending, data);
     if (!pending.menuMessageId && data.messageId) pending.menuMessageId = data.messageId;
-    const index = Number(match[2]);
-    const { step } = pending;
 
-    if (step.kind === "choose") {
-      const choice = step.choices[index];
-      if (!choice) return true;
-      if (!this.backendTargetIs(pending.instanceName, pending.target)) { await this.endBackendMenu(pending, t("menu.click_stale")).catch(() => {}); return true; }
+    if (step.kind === "choose" && choice) {
+      if (!this.backendTargetIs(pending.instanceName, pending.target)) { await this.endSelectionMenu(pending, t("menu.click_stale")).catch(() => {}); return true; }
       const next = await backendStep(this.backendCommandDeps(pending.instanceName, { live: true }), pending.instanceName, [...step.args, choice.token]);
-      if (!this.backendTargetIs(pending.instanceName, pending.target)) { await this.endBackendMenu(pending, t("menu.click_stale")).catch(() => {}); return true; }
-      if (next.kind === "refuse") { await this.endBackendMenu(pending, next.text).catch(() => {}); return true; }
+      if (!this.backendTargetIs(pending.instanceName, pending.target)) { await this.endSelectionMenu(pending, t("menu.click_stale")).catch(() => {}); return true; }
+      if (next.kind === "refuse") { await this.endSelectionMenu(pending, next.text).catch(() => {}); return true; }
       await this.presentBackendStep(pending, next);
       return true;
     }
-    if (index === 1) { await this.endBackendMenu(pending, t("backend.cancelled")).catch(() => {}); return true; }
-    if (index !== 0) return true;
+    if (index === 1) { await this.endSelectionMenu(pending, t("backend.cancelled")).catch(() => {}); return true; }
+    if (step.kind !== "confirm") return true;
 
     // Confirmed: say so at once, then switch in the background (the relaunch takes a while) and say how it went.
-    const progressId = await this.endBackendMenu(pending, t("backend.switching", pending.instanceName, step.plan.backend)).catch(() => undefined);
+    const progressId = await this.endSelectionMenu(pending, t("backend.switching", pending.instanceName, step.plan.backend)).catch(() => undefined);
     const say = async (text: string) => {
       if (pending.adapter && pending.adapterChatId) {
         if (progressId) await pending.adapter.editMessage(pending.adapterChatId, progressId, text, pending.adapterThreadId);
@@ -34061,7 +34109,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (!requestedBackend) {
       // beta.31 made this option required. Discord can briefly retain the old
       // command schema client-side, however, so stale clients may still submit
-      // `/start` without it. Do not resurrect the legacy 60-second component
+      // `/start` without it. Do not resurrect the legacy component
       // menu in that case: fail immediately and make the user invoke the newly
       // registered command, which guarantees an explicit backend choice.
       await data.respond(t("classic.backend_required"));
@@ -34090,15 +34138,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }));
     const complete = this.classicStartComplete(data, adapter);
 
-    const timer = setTimeout(() => {
-      // Timeout: cancel the selection — do NOT fall back to default.
-      const p = this.pendingClassicStarts.get(nonce);
-      if (p) {
-        this.pendingClassicStarts.delete(nonce);
-        p.complete(t("classic.selection_expired"), p.messageId).catch(() => {});
-      }
-    }, CLASSIC_BACKEND_SELECTION_TIMEOUT_MS);
-    timer.unref?.();
+    const timer = this.selectionMenuTimer(this.pendingClassicStarts, nonce, p => p.complete(t("classic.selection_expired"), p.menuMessageId));
     const pending: PendingClassicStart = {
       channelId: data.channelId,
       channelName: data.channelName || data.channelId,
@@ -34114,9 +34154,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
     try {
       const prompt = t("classic.choose_backend");
-      pending.messageId = data.respondChoices
-        ? await data.respondChoices(prompt, choices)
-        : await adapter.promptUser(data.channelId, prompt, choices);
+      pending.posting = (data.respondChoices ? data.respondChoices(prompt, choices) : adapter.promptUser(data.channelId, prompt, choices))
+        .then(id => { pending.menuMessageId = id; });
+      await pending.posting;
     } catch (err) {
       // No silent default backend and no silent Restricted room.
       this.logger.warn({ err, channelId: data.channelId, adapterId }, "Classic backend menu failed; nothing created");
@@ -34130,23 +34170,33 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (!pending) return;
     this.pendingClassicStarts.delete(nonce);
     clearTimeout(pending.timer);
-    await pending.complete(text, pending.messageId);
+    await pending.complete(text, pending.menuMessageId);
   }
 
   /** Consume a backend click. Returns true for every classic-backend id, including a stale one. */
   private async handleClassicBackendSelection(data: AdapterCallbackData): Promise<boolean> {
     if (!data.callbackData.startsWith(CLASSIC_BACKEND_CALLBACK_PREFIX)) return false;
     const match = data.callbackData.match(/^classic-backend:([0-9a-f]+):(.+)$/);
-    if (!match) return true;
-    const pending = this.pendingClassicStarts.get(match[1]);
-    if (!pending || pending.phase === "mode") return true;
+    const pending = match ? this.pendingClassicStarts.get(match[1]) : undefined;
+    if (!match || !pending || pending.phase === "mode") {
+      data.ack?.(t("classic.selection_expired"));
+      return true;
+    }
+    if (!data.userId || data.userId !== pending.userId) {
+      data.ack?.(t("menu.only_opener"));
+      return true;
+    }
+    if (!pending.menuMessageId && pending.posting) await pending.posting.catch(() => {});
+    if (!this.selectionMenuMessageCurrent(data, pending, this.pendingClassicStarts.get(match[1]), "classic.selection_expired")) return true;
 
     // Telegram keyboards are visible to everyone in a group. Only the user who
     // issued /start may consume the pending selection. No user id fails closed:
     // choosing the backend is part of creating the room.
-    if (!data.userId || data.userId !== pending.userId) return true;
     const callbackChannelId = data.threadId ?? data.chatId;
-    if (callbackChannelId !== pending.channelId && data.chatId !== pending.channelId) return true;
+    if (callbackChannelId !== pending.channelId && data.chatId !== pending.channelId) {
+      data.ack?.(t("menu.wrong_place"));
+      return true;
+    }
 
     await this.finishClassicBackendSelection(match[1], match[2]);
     return true;
@@ -34159,16 +34209,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.pendingClassicStarts.delete(nonce);
     clearTimeout(pending.timer);
     if (!isSelectableClassicBackend(backend)) {
-      await pending.complete(t("classic.backend_required"), pending.messageId);
+      await pending.complete(t("classic.backend_required"), pending.menuMessageId);
       return;
     }
     // The grant can be revoked while the backend menu is up. Do not offer a mode, or create a room, after that.
     const blocker = this.validateClassicStart(pending.channelId, pending.userId, pending.guildId, pending.adapterId);
     if (blocker) {
-      await pending.complete(blocker, pending.messageId);
+      await pending.complete(blocker, pending.menuMessageId);
       return;
     }
-    await pending.complete(t("classic.backend_chosen", backend), pending.messageId);
+    await pending.complete(t("classic.backend_chosen", backend), pending.menuMessageId);
     await this.openClassicModeMenu(pending, backend);
   }
 
@@ -34217,13 +34267,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const choices: Choice[] = free
       ? [{ id: `${CLASSIC_MODE_CALLBACK_PREFIX}${nonce}:free`, label: t("classic.mode_free_recommended") }, restrictedChoice]
       : [restrictedChoice];
-    const timer = setTimeout(() => {
-      const pending = this.pendingClassicStarts.get(nonce);
-      if (!pending) return;
-      this.pendingClassicStarts.delete(nonce);
-      pending.complete(t("classic.mode_selection_expired"), pending.messageId).catch(() => {});
-    }, CLASSIC_BACKEND_SELECTION_TIMEOUT_MS);
-    timer.unref?.();
+    const timer = this.selectionMenuTimer(this.pendingClassicStarts, nonce, p => p.complete(t("classic.mode_selection_expired"), p.menuMessageId));
     const pending: PendingClassicStart = {
       channelId: origin.channelId,
       channelName: origin.channelName || origin.channelId,
@@ -34238,7 +34282,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     };
     this.pendingClassicStarts.set(nonce, pending);
     try {
-      pending.messageId = await origin.showMenu(prompt, choices);
+      pending.posting = origin.showMenu(prompt, choices).then(id => { pending.menuMessageId = id; });
+      await pending.posting;
     } catch (err) {
       this.logger.warn({ err, channelId: origin.channelId, adapterId: origin.adapterId }, "Classic mode menu failed; nothing created");
       await this.cancelClassicPending(nonce, t("classic.mode_menu_failed"));
@@ -34249,14 +34294,24 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private async handleClassicModeSelection(data: AdapterCallbackData): Promise<boolean> {
     if (!data.callbackData.startsWith(CLASSIC_MODE_CALLBACK_PREFIX)) return false;
     const match = data.callbackData.match(/^classic-mode:([0-9a-f]{32}):(restricted|free)$/);
-    if (!match) return true;
-    const pending = this.pendingClassicStarts.get(match[1]);
-    if (!pending || pending.phase !== "mode") return true;
+    const pending = match ? this.pendingClassicStarts.get(match[1]) : undefined;
+    if (!match || !pending || pending.phase !== "mode") {
+      data.ack?.(t("classic.mode_selection_expired"));
+      return true;
+    }
+    if (!data.userId || data.userId !== pending.userId) {
+      data.ack?.(t("menu.only_opener"));
+      return true;
+    }
+    if (!pending.menuMessageId && pending.posting) await pending.posting.catch(() => {});
+    if (!this.selectionMenuMessageCurrent(data, pending, this.pendingClassicStarts.get(match[1]), "classic.mode_selection_expired")) return true;
     // Same identity rule as the backend click. A missing user id must not settle
     // Restricted or Free, including Free opened by a fleet admin.
-    if (!data.userId || data.userId !== pending.userId) return true;
     const callbackChannelId = data.threadId ?? data.chatId;
-    if (callbackChannelId !== pending.channelId && data.chatId !== pending.channelId) return true;
+    if (callbackChannelId !== pending.channelId && data.chatId !== pending.channelId) {
+      data.ack?.(t("menu.wrong_place"));
+      return true;
+    }
     if (match[2] === "free" && !this.canChooseFreeMode(pending.userId, pending.adapterId)) {
       data.ack?.(t("classic.mode_free_admin_only"));
       return true;
@@ -34273,7 +34328,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     clearTimeout(pending.timer);
     const missing = this.getMissingBackendWarning(pending.backend);
     const reply = await withSpawnHoldReply(
-      text => pending.complete(text, pending.messageId),
+      text => pending.complete(text, pending.menuMessageId),
       () => this.handleClassicStart(
         pending.channelId,
         pending.channelName,
@@ -34284,7 +34339,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         restricted,
       ),
     );
-    await pending.complete(missing ? `${missing}\n\n${reply}` : reply, pending.messageId);
+    await pending.complete(missing ? `${missing}\n\n${reply}` : reply, pending.menuMessageId);
   }
 
   /** Start a classic channel instance with lightweight config */
