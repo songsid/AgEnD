@@ -97,13 +97,12 @@ describe("H1: what the floor refuses", () => {
       ...COMPOSITE_TOOLS.filter(c => c.name === tool).flatMap(c => Object.keys(c.actions).map(action => ({ action, args: {} }))),
     ];
     // Decided by their handlers here: these need the request context the floor doesn't have (delegate_task's team, the
-    // owner's switch for MCP servers, a Hub room post's audience and a room history's room). react on a Hub room question: hubOperation's own rule, which the installed
-    // policy's channel check reaches first.
+    // owner's switch for MCP servers, a Hub room post's audience and a room history's room). A react on a Hub room question
+    // is allowed by both (M-4370), so it is compared like any other call.
     const contextBound = (tool: string, args: Record<string, unknown>, decided: string | null) =>
       decided === "team" && (tool === "delegate_task" || args.request_kind === "task")
       || tool === CONNECTOR_CALL_TOOL && decided === "settings"
-      || tool === "hub_room_post" && decided === "audience" || tool === "hub_room_history" && decided === "room"
-      || tool === "react" && String(args.message_id).startsWith("hub-room-") && decided === "settings";
+      || tool === "hub_room_post" && decided === "audience" || tool === "hub_room_history" && decided === "room";
     let compared = 0;
     const mismatches: string[] = [];
     for (const tool of tools) for (const args of variants(tool)) {
@@ -114,6 +113,10 @@ describe("H1: what the floor refuses", () => {
     }
     expect(mismatches).toEqual([]);
     expect(compared).toBeGreaterThan(800);
+    // M-4370: the react on the question goes on (its owner, hubReact, admits only that question's agent); the owner's chat doesn't.
+    expect(policy("react", { message_id: `hub-room-${randomUUID()}`, emoji: "👍" })).toBeNull();
+    expect(policy("react", { message_id: "web-1", emoji: "👍" })).toBe("hubturn");
+    expect(policy("react", { message_id: "hub-room-not-a-uuid", emoji: "👍" })).toBe("hubturn");
   });
 });
 
