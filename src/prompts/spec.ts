@@ -10,10 +10,17 @@ import type { SessionOomRetry } from "../session-oom-stop.js";
 import type { LoginCodeOwner } from "../web-login.js";
 
 export interface NonceButtonEntry {
+  selection?: {
+    actions: ReadonlyMap<string, string>;
+    authorize(userId: string, action: string): true | string;
+    apply(action: string, entry: NonceButtonEntry, data: AdapterCallbackData): Promise<void>;
+  };
+  selectionPost?: Promise<PrivateSentMessage>;
   durableKind?: string;
   durableClaim?: PromptClaim;
   policyOffer?: {holdId?: string; fallback: boolean; exposureId: string; consentId: string; version: number};
-  policySave?: (action: string, actor: ContactPerson, current: () => boolean, web: boolean) => Promise<void>;
+  /** Resolves to the saved card's text (M-4353: with how many questions were waiting for the policy). */
+  policySave?: (action: string, actor: ContactPerson, current: () => boolean, web: boolean) => Promise<string>;
   contactChange?: { plan: PreparedContactChange; current(): boolean };
   /** M-3680: the held contact request a General card decides (CONTACT_TICKET_PREFIX). */
   contactTicketId?: string;
@@ -135,6 +142,7 @@ export interface AdapterCallbackData {
 export type PrivateSentMessage = import("../channel/types.js").SentMessage & { retire?: (text: string) => Promise<void> };
 
 export interface PostNonceButtonPromptOptions {
+  selection?: NonceButtonEntry["selection"];
   /** Only kinds with a declared safe title and an owning service can opt in. */
   durable?: DurablePromptPost;
   prefix: string;

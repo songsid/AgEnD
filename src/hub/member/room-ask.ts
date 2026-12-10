@@ -162,6 +162,8 @@ export class HubRoomAskAdapter {
   private readonly key: Buffer;
   private readonly reactionAcks: RoomReactionAcks;
   private readonly admitted = new Map<string, { source: RoomAskLink; context: readonly RoomContextRow[] }>();
+  /** M-4353: asks held for a sharing policy, with the admission the Hub sent them on (only that link may release them). */
+  private readonly policyHeld = new Map<string, { source: RoomAskLink; context: readonly RoomContextRow[] }>();
   private readonly running = new Map<string, Promise<void>>();
   private readonly sending = new Map<string, { link: RoomAskLink; work: Promise<void> }>();
   private readonly contexts = new WeakMap<RoomAskLink,Set<string>>();
@@ -264,7 +266,7 @@ export class HubRoomAskAdapter {
       && (!checkGeneration || !saved.generation || this.options.generation?.(was.agent)===saved.generation);
   }
   connected(link: RoomAskLink | null): void {
-    this.link = link; this.admitted.clear(); this.contextFlights.clear();
+    this.link = link; this.admitted.clear(); this.policyHeld.clear(); this.contextFlights.clear();
     // Reconnection can resend a frozen answer, but cannot itself authorize a queued first input.
   }
   /** Synchronous admission only: callers must not await agent work on the socket's control/ACK queue. */
@@ -292,8 +294,10 @@ export class HubRoomAskAdapter {
       }
       if (old.state === "queued" && this.options.sharingPolicyMissing?.(ask.exposureId)) {
         this.options.policyWait?.(ask.messageId, ask.exposureId, saved.local.consentId, saved.admittedAt);
+        this.policyHeld.set(ask.messageId, admission);
         return "duplicate";
       }
+      this.policyHeld.delete(ask.messageId);
       this.options.endPolicyWait?.(ask.messageId);
       this.admitted.set(ask.messageId, admission);
       if (old.state === "queued") this.kick(ask.messageId);
@@ -314,9 +318,30 @@ export class HubRoomAskAdapter {
       if (waiting) this.options.policyWait?.(ask.messageId, ask.exposureId, local.consentId, saved.admittedAt);
     }).immediate();
     if(askerIdentity!==undefined)this.options.askerStore!.commit(ask.messageId,this.accepted(this.read(this.row(ask.messageId)!)));
-    if (waiting) return "accepted";
+    if (waiting) { this.policyHeld.set(ask.messageId, admission); return "accepted"; }
     this.admitted.set(ask.messageId, admission); this.kick(ask.messageId);
     return "accepted";
+  }
+  /**
+   * M-4353: the owner saved a sharing policy. Each ask held for it on the current link goes to the agent now, rather than
+   * on the Hub's next resend. Returns the asks released, for the Hub's progress.
+   */
+  releasePolicyWaits(): { messageId: string; exposureId: string }[] {
+    const released: { messageId: string; exposureId: string }[] = [];
+    for (const [id, admission] of [...this.policyHeld]) {
+      try {
+        const row = this.row(id);
+        if (!row || row.state !== "queued") { this.policyHeld.delete(id); continue; }
+        const saved = this.read(row);
+        if (admission.source !== this.link || !this.usable(admission.source) || !this.current(saved) || this.options.sharingPolicyMissing?.(saved.ask.exposureId)) continue;
+        if (saved.admittedAt !== undefined && (this.options.now ?? Date.now)() >= saved.admittedAt + SHARING_POLICY_WAIT_MS) continue;
+        this.policyHeld.delete(id);
+        this.options.endPolicyWait?.(id);
+        this.admitted.set(id, admission); this.kick(id);
+        released.push({ messageId: id, exposureId: saved.ask.exposureId });
+      } catch { continue; } // an unreadable row waits for the Hub's resend, as before
+    }
+    return released;
   }
   expirePolicyWait(messageId: string): void {
     const row = this.row(messageId);
@@ -327,6 +352,7 @@ export class HubRoomAskAdapter {
       this.save(messageId, "held", saved);
       this.options.endPolicyWait?.(messageId);
     }).immediate();
+    this.policyHeld.delete(messageId);
   }
   policyDeadline(messageId: string): number | null {
     const row = this.row(messageId);
@@ -671,7 +697,7 @@ export class HubRoomAskAdapter {
     const saved = this.read(row);
     if (saved.local.agent === agent) this.save(row.message_id, "held", saved);
   }
-  close(): void { this.closed = true; this.link = null; this.admitted.clear();this.clockHolds.clear(); }
+  close(): void { this.closed = true; this.link = null; this.admitted.clear(); this.policyHeld.clear();this.clockHolds.clear(); }
 }
 
 export function formatRoomAskPrompt(ask: RoomAsk, correlationId: string, locale: "en" | "zh-TW" = "en", { react = false, reactAck = false, fileLines = [], maxContextBytes }: { react?: boolean; reactAck?: boolean; fileLines?: readonly string[]; maxContextBytes?: number } = {}): string {

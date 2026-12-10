@@ -157,7 +157,7 @@ describe("/effort and /model menus: the lifecycle the menu was offered to (#1490
     expect(await r.fm.promptEffortMenu("worker", "admin", "worker-topic", r.adapter, "fleet-group", "worker-topic", "telegram-main")).toBeNull();
     const ids = r.adapter.promptUser.mock.calls[0][2].map((c: { id: string }) => c.id) as string[];
     const high = ids.find(id => id.endsWith(":high"))!;
-    for (const tm of r.any.pendingEffortSelects.values()) timers.push(tm.timer);
+    for (const tm of r.any.pendingNonceButtons.values()) timers.push(tm.timer);
     return { ...r, apply, select: () => r.any.handleEffortSelection(click(high, "menu"), "telegram-main") };
   }
   const settle = () => new Promise(res => setTimeout(res, 20));
@@ -196,7 +196,7 @@ describe("/effort and /model menus: the lifecycle the menu was offered to (#1490
     expect(await r.fm.promptModelMenu("worker", "admin", "worker-topic", r.adapter, "fleet-group", "worker-topic", "telegram-main")).toBeNull();
     const ids = r.adapter.promptUser.mock.calls[0][2].map((c: { id: string }) => c.id) as string[];
     const pick = ids.find(id => id.endsWith(":gpt-5.4"))!;
-    for (const tm of r.any.pendingModelSelects.values()) timers.push(tm.timer);
+    for (const tm of r.any.pendingNonceButtons.values()) timers.push(tm.timer);
     return { ...r, apply, persist, select: () => r.any.handleModelSelection(click(pick, "menu"), "telegram-main") };
   }
 

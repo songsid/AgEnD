@@ -18,7 +18,7 @@ const fleets: any[] = [];
 
 afterEach(() => {
   for (const fm of fleets.splice(0)) {
-    for (const pending of fm.pendingClassicStarts.values()) clearTimeout(pending.timer);
+    for (const pending of fm.pendingNonceButtons.values()) clearTimeout(pending.timer);
   }
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -157,8 +157,8 @@ describe("Classic /start mode menu (M-3682)", () => {
         expect(t("classic.mode_restricted")).toBe(words.restricted);
         const nonce = menu.choices[0]!.id.split(":")[1];
         const ack = await click(r, `classic-mode:${nonce}:free`, chatId);
-        expect(ack.mock.calls[0]?.[0]).toBe(t("classic.mode_free_admin_only"));
-        expect(r.fm.pendingClassicStarts.has(nonce)).toBe(true);
+        expect(ack.mock.calls[0]?.[0]).toBe(t("menu.option_unavailable"));
+        expect(r.fm.pendingNonceButtons.has(nonce)).toBe(true);
         expect(r.start).not.toHaveBeenCalled();
         expect(r.classic.getAll()).toHaveLength(0);
         await click(r, menu.choices[0]!.id, chatId);
@@ -227,7 +227,7 @@ describe("Classic /start mode menu (M-3682)", () => {
       });
     }
     expect(r.adapter.promptUser).toHaveBeenCalledOnce();
-    expect(r.fm.pendingClassicStarts.has(backendNonce)).toBe(true);
+    expect(r.fm.pendingNonceButtons.has(backendNonce)).toBe(true);
     expect(r.start).not.toHaveBeenCalled();
 
     await r.fm.handleClassicBackendSelection({
@@ -241,7 +241,7 @@ describe("Classic /start mode menu (M-3682)", () => {
         callbackData: free.id, chatId: "12345", messageId: "menu", userId,
       });
     }
-    expect(r.fm.pendingClassicStarts.has(modeNonce)).toBe(true);
+    expect(r.fm.pendingNonceButtons.has(modeNonce)).toBe(true);
     expect(r.start).not.toHaveBeenCalled();
     expect(r.classic.getAll()).toHaveLength(0);
     await click(r, free.id, "12345");
@@ -267,8 +267,8 @@ describe("Classic /start mode menu (M-3682)", () => {
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(r.start).not.toHaveBeenCalled();
     expect(r.classic.getAll()).toHaveLength(0);
-    expect(r.adapter.editMessageRemoveButtons).toHaveBeenCalledWith("12345", "menu", t("classic.mode_selection_expired"));
-    expect(r.fm.pendingClassicStarts.size).toBe(0);
+    expect(r.adapter.editMessageRemoveButtons).toHaveBeenCalledWith("12345", "menu", t("classic.mode_selection_expired"), undefined);
+    expect(r.fm.pendingNonceButtons.size).toBe(0);
   });
 
   it("a failed backend menu creates nothing", async () => {
@@ -284,7 +284,7 @@ describe("Classic /start mode menu (M-3682)", () => {
     expect(r.respond).toHaveBeenCalledWith(t("classic.backend_menu_failed"));
     expect(r.start).not.toHaveBeenCalled();
     expect(r.classic.getAll()).toHaveLength(0);
-    expect(r.fm.pendingClassicStarts.size).toBe(0);
+    expect(r.fm.pendingNonceButtons.size).toBe(0);
   });
 
   it.each(["discord", "telegram"] as const)("%s: a failed mode menu creates nothing", async platform => {
@@ -299,6 +299,6 @@ describe("Classic /start mode menu (M-3682)", () => {
     expect(r.respond).toHaveBeenCalledWith(t("classic.mode_menu_failed"));
     expect(r.start).not.toHaveBeenCalled();
     expect(r.classic.getAll()).toHaveLength(0);
-    expect(r.fm.pendingClassicStarts.size).toBe(0);
+    expect(r.fm.pendingNonceButtons.size).toBe(0);
   });
 });

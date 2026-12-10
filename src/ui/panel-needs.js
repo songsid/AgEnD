@@ -441,7 +441,7 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
       body = await res.json().catch(() => ({}));
     } catch { /* a connection error: the generic failure below */ }
     setClaim("acks", policyKey, res?.ok ? "done" : null);
-    toast(res?.ok ? tn("hubPolicySaved") : body.code === "verification-required" ? tn("hubPolicyVerify")
+    toast(res?.ok ? (typeof body.text === "string" && body.text ? body.text : tn("hubPolicySaved")) : body.code === "verification-required" ? tn("hubPolicyVerify")
       : body.code === "forbidden" ? tn("hubPolicyForbidden") : body.code === "not-found" || body.code === "conflict" ? tn("hubRetryGone") : t("app.failed"), !!res?.ok,
       { detail: true });   // S-284 walk: a phone's one-line toast cut these to "…in Sign-in st…" and a tap dismisses it
   };
