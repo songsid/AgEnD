@@ -128,11 +128,17 @@ export const answerButtonsSchema = z.strictObject({ id: z.string().regex(/^[a-f0
     showVoters: z.boolean(), question: plain(1200).refine(s => s.length <= 300) }).optional() }).refine(validHubAnswerButtons, "Invalid reply buttons/poll");
 export const answerSchema = z.strictObject({ messageId: uuid, answerId: uuid, text: plain(HUB_LIMITS.answer), contentDigest: hash, releaseLease: leaseSchema,
   attachments: attachmentList.optional(), buttons: answerButtonsSchema.optional() });
-export const roomContextSchema = z.strictObject({ author: plain(256), text: plain(HUB_LIMITS.question), at: epoch, repliedTo: z.literal(true).optional(), fileCount: roomFileCountSchema });
+export const roomContextSchema = z.strictObject({ author: plain(256), text: plain(HUB_LIMITS.question), at: epoch, repliedTo: z.literal(true).optional() });
+const roomContextRows = z.array(roomContextSchema).max(31);
+const boundedContextRows = (rows: readonly { repliedTo?: true }[]) => rows.length <= 30 || rows.filter(r => r.repliedTo).length === 1;
 export const roomAskBaseSchema = z.strictObject({ messageId: uuid, roomId: uuid, roomName: plain(120), exposureId: uuid,
-  asker: z.strictObject({ name: plain(256) }), text: plain(HUB_LIMITS.question), contextState: roomContextStateSchema.optional(), brief:roomBriefSchema.optional(), context: z.array(roomContextSchema).max(31)
-    .refine(rows => rows.length <= 30 || rows.filter(r => r.repliedTo).length === 1), attachments: attachmentList.optional() });
-export const roomAskSchema=roomAskBaseSchema.extend({askerIdentity:roomAskerIdentitySchema.optional()});
+  asker: z.strictObject({ name: plain(256) }), text: plain(HUB_LIMITS.question), contextState: roomContextStateSchema.optional(), brief:roomBriefSchema.optional(),
+  context: roomContextRows.refine(boundedContextRows), attachments: attachmentList.optional() });
+export const roomAskSchema=roomAskBaseSchema.extend({
+  // File counts are live-link presentation data. The portable asker proof binds the stable base ask.
+  context: z.array(roomContextSchema.extend({ fileCount: roomFileCountSchema })).max(31).refine(boundedContextRows),
+  askerIdentity:roomAskerIdentitySchema.optional(),
+});
 export const roomAnswerSchema = z.strictObject({ notAnswered:z.literal("finished-without-answer").optional(),messageId: uuid, roomId: uuid, exposureId: uuid, answerId: uuid, text: plain(HUB_LIMITS.answer),
   buttons: answerButtonsSchema.optional(), attachments: attachmentList.optional(),mentionFeedback:z.literal(true).optional() }).refine(v=>!v.notAnswered||v.text===""&&!v.buttons&&!v.attachments);
 export const roomAnswerAckSchema = z.strictObject({ messageId: uuid, answerId: uuid,mentionRefusals:roomMentionFeedbackSchema.optional() });

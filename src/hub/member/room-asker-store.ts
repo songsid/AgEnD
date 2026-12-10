@@ -6,8 +6,6 @@ import {openHubDatabase} from '../db.js';
 import {HubProtocolError,epoch,hash,plain,uuid,validated} from '../validation.js';
 import {roomAskerIdentitySchema,type HubRoomAskerIdentity,type RoomAskerDestination,type VerifiedHubAsker} from '../room-asker-identity-model.js';
 import {verifyRoomAsker,roomAskerSnapshot,roomAskIdentityDigest,type RoomAskerBinding} from '../room-asker-identity.js';
-import {roomAskBaseSchema} from '../protocol.js';
-import {sameRoomAskReplay} from '../room-file-count-model.js';
 
 export const ROOM_ASKER_MAX_ROWS=4096,ROOM_ASKER_MAX_DB_BYTES=32*1024*1024;
 const destinationSchema=z.strictObject({agent:plain(256).refine(s=>s.length>0),exposureId:uuid,incarnation:plain(256).refine(s=>s.length>0)});
@@ -62,17 +60,12 @@ export class HubRoomAskerStore {
  private matches(saved:Saved,accepted:RoomAskerAccepted){const a=saved.destination,b=accepted.destination;return saved.journalDigest===accepted.journalDigest&&a.agent===b.agent&&a.exposureId===b.exposureId&&a.incarnation===b.incarnation&&saved.proof.contentDigest===roomAskIdentityDigest(accepted.ask);}
  private authenticate(saved:Saved,ask:unknown){return verifyRoomAsker(saved.proof,ask,{...this.options.identity,linkEpoch:saved.proof.linkEpoch,exposureRevision:saved.proof.exposureRevision,now:saved.admittedAt});}
  /** FIRST admission uses our clock. A replay cannot refresh admittedAt/retainedUntil. */
- prepare(input:unknown,accepted:RoomAskerAccepted,current:Pick<RoomAskerBinding,'linkEpoch'|'exposureRevision'>,mode:{replay?:boolean;replayProjection?:unknown;legacyAbsent?:boolean;canCollect?(messageId:string):boolean}={}):void{
+ prepare(input:unknown,accepted:RoomAskerAccepted,current:Pick<RoomAskerBinding,'linkEpoch'|'exposureRevision'>,mode:{replay?:boolean;legacyAbsent?:boolean;canCollect?(messageId:string):boolean}={}):void{
   const admittedAt=this.now();
   // A retained, previously authenticated admission may be retried after transport expiry.
   // Re-signed transport retries must bind the same subject/deadline, and never replace it.
   const candidate=validated(roomAskerIdentitySchema,input),existing=this.row(candidate.messageId);
-  if(existing){const saved=this.read(existing);this.authenticate(saved,accepted.ask);
-   // Authenticate the new wire projection independently while the original proof and digest bind the first admission.
-   if(mode.replayProjection!==undefined&&(!mode.replay||!sameRoomAskReplay(
-     validated(roomAskBaseSchema,accepted.ask),validated(roomAskBaseSchema,mode.replayProjection))))throw new HubProtocolError('conflict');
-   if(mode.replayProjection!==undefined||!same(saved.proof,candidate))verifyRoomAsker(candidate,mode.replayProjection??accepted.ask,{...this.options.identity,...current,now:admittedAt});
-   if(saved.proof.retainedUntil<=admittedAt||!same(saved.proof.subject,candidate.subject)||saved.proof.retainedUntil!==candidate.retainedUntil)throw new HubProtocolError('conflict');
+  if(existing){const saved=this.read(existing);this.authenticate(saved,accepted.ask);if(!same(saved.proof,candidate))verifyRoomAsker(candidate,accepted.ask,{...this.options.identity,...current,now:admittedAt});if(saved.proof.retainedUntil<=admittedAt||!same(saved.proof.subject,candidate.subject)||saved.proof.retainedUntil!==candidate.retainedUntil)throw new HubProtocolError('conflict');
    if(!this.matches(saved,accepted)){
     // The adapter proved there is NO legacy row. Only a prepared orphan can receive the retry's new cid digest.
     // Keep its original verified proof/admittedAt/deadline; this is not a new admission or an input replay.

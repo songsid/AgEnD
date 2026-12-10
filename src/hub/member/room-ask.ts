@@ -10,14 +10,14 @@ import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY,type RoomAskerDestination,type Verifi
 import type {HubRoomAskerStore,RoomAskerAccepted} from "./room-asker-store.js";
 import {HUB_ROOM_ANSWER_STATUS_CAPABILITY} from "../room-answer-status-model.js";
 import {HUB_ROOM_BRIEF_CAPABILITY,roomBriefSchema,formatRoomBrief,type RoomBrief} from "../room-brief-model.js";
-import { sameRoomAskReplay } from "../room-file-count-model.js";
+import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
 /** Track C / seam2: injectable Fleet adapter. Track R owns the negotiated wire schemas and socket routing. */
 import type Database from "better-sqlite3";
 import {budgetRoomContext} from "./room-context-budget.js";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { epoch, HubProtocolError, plain, uuid, validated } from "../validation.js";
-import { answerButtonsSchema, HUB_LIMITS, HUB_ROOM_BUTTONS_CAPABILITY, HUB_ROOM_REACT_CAPABILITY, attachmentRefSchema, roomContextSchema, roomFilesNegotiated } from "../protocol.js";
+import { answerButtonsSchema, HUB_LIMITS, HUB_ROOM_BUTTONS_CAPABILITY, HUB_ROOM_REACT_CAPABILITY, attachmentRefSchema, roomAskSchema, roomContextSchema, roomFilesNegotiated } from "../protocol.js";
 import { prepareHubAnswerButtons } from "../buttons-model.js";
 import { HubFileRefusal, type HubMemberFiles } from "./attachments.js";
 import type { HubAnswerButtons, HubAttachmentChunk, HubAttachmentRef, HubRoomContextRow } from "../types.js";
@@ -161,7 +161,7 @@ export class HubRoomAskAdapter {
   private readonly binding: string;
   private readonly key: Buffer;
   private readonly reactionAcks: RoomReactionAcks;
-  private readonly admitted = new Map<string, RoomAskLink>();
+  private readonly admitted = new Map<string, { source: RoomAskLink; context: readonly RoomContextRow[] }>();
   private readonly running = new Map<string, Promise<void>>();
   private readonly sending = new Map<string, { link: RoomAskLink; work: Promise<void> }>();
   private readonly contexts = new WeakMap<RoomAskLink,Set<string>>();
@@ -238,9 +238,9 @@ export class HubRoomAskAdapter {
     }
     return items;
   }
-  private prepareAsker(proof:HubRoomAskerIdentity,saved:Saved,source:RoomAskLink,replay:boolean,replayProjection?:RoomAsk):void{
+  private prepareAsker(proof:HubRoomAskerIdentity,saved:Saved,source:RoomAskLink,replay:boolean):void{
     try{
-      this.options.askerStore!.prepare(proof,this.accepted(saved),{linkEpoch:source.linkEpoch!,exposureRevision:saved.local.revision},{replay,replayProjection,legacyAbsent:!replay,canCollect:id=>{const row=this.row(id);if(!row)return true;this.read(row);return ["answered","acked","held"].includes(row.state);}});
+      this.options.askerStore!.prepare(proof,this.accepted(saved),{linkEpoch:source.linkEpoch!,exposureRevision:saved.local.revision},{replay,legacyAbsent:!replay,canCollect:id=>{const row=this.row(id);if(!row)return true;this.read(row);return ["answered","acked","held"].includes(row.state);}});
       if(this.clockHolds.delete(saved.ask.exposureId))this.options.attentionChanged?.();
     }catch(error){
       if(error instanceof HubRoomAskerClockError&&(!replay||["queued","dispatching"].includes(this.row(saved.ask.messageId)?.state??""))){
@@ -270,17 +270,19 @@ export class HubRoomAskAdapter {
   /** Synchronous admission only: callers must not await agent work on the socket's control/ACK queue. */
   accept(input: RoomAsk & {askerIdentity?:HubRoomAskerIdentity}, source: RoomAskLink): "accepted" | "duplicate" {
     if (!this.usable(source)) throw new HubProtocolError("stale");
-    const {askerIdentity,...legacy}=input;
+    const {askerIdentity,context,...legacy}=validated(roomAskSchema, input);
     if(askerIdentity!==undefined && (!this.options.askerStore||!source.features?.has(HUB_ROOM_ASKER_IDENTITY_CAPABILITY)||source.linkEpoch===undefined))throw new HubProtocolError("incompatible");
-    const ask = validated(askSchema, legacy);
+    if (!source.features?.has(HUB_ROOM_FILE_COUNT_CAPABILITY) && context.some(row => row.fileCount !== undefined)) throw new HubProtocolError("incompatible");
+    // The legacy journal and retained asker proof bind the same stable payload on all links.
+    const ask = validated(askSchema, { ...legacy, context: context.map(({ fileCount, ...row }) => row) });
+    const admission = { source, context };
     if (!ask.text.trim() || Buffer.byteLength(JSON.stringify(ask)) > HUB_LIMITS.frame - 1024) throw new HubProtocolError("invalid");
     const old = this.row(ask.messageId);
     if (old) {
       const saved = this.read(old);
-      const projected = JSON.stringify(saved.ask) !== JSON.stringify(ask);
-      if (projected && !sameRoomAskReplay(saved.ask, ask)) throw new HubProtocolError("conflict");
+      if (JSON.stringify(saved.ask) !== JSON.stringify(ask)) throw new HubProtocolError("conflict");
       if (!this.current(saved)) throw new HubProtocolError("stale");
-      if(askerIdentity!==undefined)this.prepareAsker(askerIdentity,saved,source,true,projected?ask:undefined);
+      if(askerIdentity!==undefined)this.prepareAsker(askerIdentity,saved,source,true);
       // Finish only an exact previously prepared binding; a proofless retry cannot invent one.
       if(askerIdentity!==undefined)this.options.askerStore!.commit(ask.messageId,this.accepted(saved));
       if(!this.provenanceReady(saved))throw new HubProtocolError("uncertain");
@@ -293,7 +295,7 @@ export class HubRoomAskAdapter {
         return "duplicate";
       }
       this.options.endPolicyWait?.(ask.messageId);
-      this.admitted.set(ask.messageId, source);
+      this.admitted.set(ask.messageId, admission);
       if (old.state === "queued") this.kick(ask.messageId);
       return "duplicate";
     }
@@ -313,7 +315,7 @@ export class HubRoomAskAdapter {
     }).immediate();
     if(askerIdentity!==undefined)this.options.askerStore!.commit(ask.messageId,this.accepted(this.read(this.row(ask.messageId)!)));
     if (waiting) return "accepted";
-    this.admitted.set(ask.messageId, source); this.kick(ask.messageId);
+    this.admitted.set(ask.messageId, admission); this.kick(ask.messageId);
     return "accepted";
   }
   expirePolicyWait(messageId: string): void {
@@ -333,13 +335,19 @@ export class HubRoomAskAdapter {
   }
   private kick(id: string): void {
     if (this.running.has(id)) return;
+    const source = this.admitted.get(id)?.source;
     const work = Promise.resolve().then(() => this.dispatch(id));
     this.running.set(id, work);
-    void work.finally(() => { if (this.running.get(id) === work) this.running.delete(id); }).catch(() => {});
+    void work.finally(() => {
+      if (this.running.get(id) !== work) return;
+      this.running.delete(id);
+      const next = this.admitted.get(id);
+      if (next && next.source !== source && this.row(id)?.state === "queued") this.kick(id);
+    }).catch(() => {});
   }
   private async dispatch(id: string): Promise<void> {
-    const row = this.row(id), source = this.admitted.get(id);
-    if (!row || row.state !== "queued" || !source || !this.usable(source) || this.options.updateHeld?.()) return;
+    const row = this.row(id), admission = this.admitted.get(id), source = admission?.source;
+    if (!row || row.state !== "queued" || !admission || !source || !this.usable(source) || this.options.updateHeld?.()) return;
     const saved = this.read(row);
     if (!this.current(saved)||!this.provenanceReady(saved)) return;
     const gate = this.options.ownerGate?.inspect({ scope: "room", agent: saved.local.agent, messageId: id, exposureId: saved.ask.exposureId, consentId: saved.local.consentId, deadline: this.policyDeadline(id) });
@@ -350,7 +358,7 @@ export class HubRoomAskAdapter {
       return;
     }
     this.save(id, "dispatching", saved);
-    const current = () => this.usable(source) && this.admitted.get(id) === source && this.current(saved) && this.provenanceReady(saved);
+    const current = () => this.usable(source) && this.admitted.get(id)?.source === source && this.current(saved) && this.provenanceReady(saved);
     try {
       if (saved.generation && source.features?.has(HUB_ROOM_CONTEXT_CAPABILITY) && !await this.ensureContext(source,saved.ask.exposureId,saved.local.agent,saved.generation)) throw new HubProtocolError("stale");
       // M-3125: the asking post's files go to the agent's inbox first, with the 1:1 chat's own safe lines; a file that cannot be
@@ -373,7 +381,7 @@ export class HubRoomAskAdapter {
         ...(saved.generation ? {roomContextGeneration:saved.generation} : {}),
         ...(acceptedHubRequest?{acceptedHubRequest}:{}),
         ...(verifiedHubAsker ? {verifiedHubAsker,roomAskerMessageId:id,roomAskerDestination:Object.freeze(this.accepted(saved).destination)} : {}),
-        text: formatRoomAskPrompt(saved.ask, saved.cid, this.options.locale, { maxContextBytes: this.options.maxCrossInstanceMessageBytes?.(), react: !!source.features?.has(HUB_ROOM_REACT_CAPABILITY) && typeof source.sendReact === "function", reactAck: !!source.features?.has(HUB_ROOM_REACT_ACK_CAPABILITY), fileLines }), stillCurrent: current,
+        text: formatRoomAskPrompt({ ...saved.ask, context: admission.context }, saved.cid, this.options.locale, { maxContextBytes: this.options.maxCrossInstanceMessageBytes?.(), react: !!source.features?.has(HUB_ROOM_REACT_CAPABILITY) && typeof source.sendReact === "function", reactAck: !!source.features?.has(HUB_ROOM_REACT_ACK_CAPABILITY), fileLines }), stillCurrent: current,
         inputCurrent:()=>{if(this.closed)return false;const latest=this.row(id);return !!latest&&["input","delivered"].includes(latest.state)&&this.read(latest).cid===saved.cid&&this.usable(source)&&this.current(saved)&&this.provenanceReady(saved);},
         beforeInput: async () => {
           if (!current() || this.row(id)?.state !== "dispatching" || this.options.updateHeld?.()) return false;
@@ -392,7 +400,9 @@ export class HubRoomAskAdapter {
       if (latest?.state === "input" && this.options.updateHeld?.()) this.save(id, "queued", this.read(latest));
       else if (latest?.state === "input") this.save(id, "held", this.read(latest));
       else if (latest?.state === "dispatching") this.save(id, "queued", this.read(latest));
-    } finally { this.admitted.delete(id); }
+    } finally {
+      if (this.admitted.get(id)?.source === source) this.admitted.delete(id);
+    }
   }
   ownerQuestionDetails(id: string) {
     const row = this.row(id);

@@ -13,9 +13,8 @@ import { personKeyString } from "../src/hub/identity.js";
 import type { HubExposure, HubRoomAsk } from "../src/hub/types.js";
 import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../src/hub/room-file-count-model.js";
 import { formatRoomAskPrompt } from "../src/hub/member/room-ask.js";
-import { roomContextSchema, roomAskSchema } from "../src/hub/protocol.js";
+import { roomAskBaseSchema, roomContextSchema } from "../src/hub/protocol.js";
 import { roomHistoryMessageSchema } from "../src/hub/room-history-model.js";
-import { z } from "zod";
 
 let r: Awaited<ReturnType<typeof s3bRig>> | undefined;
 afterEach(async () => { await r?.close(); r = undefined; });
@@ -75,6 +74,10 @@ it.each([true, false])("only a count-aware Fleet gets counts for an earlier atta
   expect(earlier.status).toBe(200);
   const current = await w.upload("current.txt", "for the agent");
   const sent = await w.ask([current.id]);
+  const saved = w.r.db.prepare("SELECT payload_ref FROM hub_room_deliveries WHERE id=?").get(sent.messageId) as { payload_ref: string };
+  const retained = JSON.parse(w.r.auditStore!.get(saved.payload_ref)!.question!);
+  expect(roomAskBaseSchema.safeParse(retained).success).toBe(true);
+  expect(retained.context[0]).not.toHaveProperty("fileCount");
   expect(sent.context).toEqual([{ author: "Alex", text: "", at: expect.any(Number), ...(countAware ? { fileCount: 2 } : {}) }]);
   expect(sent.attachments?.map(file => file.id)).toEqual([current.id]);
   expect(JSON.stringify(sent)).not.toContain(a.id);
@@ -86,15 +89,13 @@ it.each([true, false])("only a count-aware Fleet gets counts for an earlier atta
   if (history?.type !== "room.history-result" || !history.payload.ok) throw Error("Missing room history");
   const earlierHistory = history.payload.messages.find(row => row.id === earlier.json.id);
   expect(earlierHistory).toMatchObject({ id: earlier.json.id, text: "" });
-  const legacyContextSchema = roomContextSchema.omit({ fileCount: true });
   if (countAware) {
     expect(earlierHistory?.fileCount).toBe(2);
-    expect(legacyContextSchema.safeParse(sent.context[0]).success).toBe(false);
+    expect(roomContextSchema.safeParse(sent.context[0]).success).toBe(false);
     expect(formatRoomAskPrompt(sent, "hub-room-example")).toContain(
       "[2 files, not given to you. Ask the sender to attach them to a message that @mentions you.]");
   } else {
-    const legacyAskSchema = roomAskSchema.extend({ context: z.array(legacyContextSchema) });
-    expect(legacyAskSchema.safeParse(sent).success).toBe(true);
+    expect(roomAskBaseSchema.safeParse(sent).success).toBe(true);
     expect(history.payload.messages.every(row => roomHistoryMessageSchema.omit({ fileCount: true }).safeParse(row).success)).toBe(true);
     expect(formatRoomAskPrompt(sent, "hub-room-example")).not.toContain("not given to you");
   }

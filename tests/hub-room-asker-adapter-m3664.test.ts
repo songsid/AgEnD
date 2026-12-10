@@ -2,7 +2,7 @@ import {prepareHubRequestInput,labelHubRequest} from "../src/request-hub-context
 import {requestContextDigest} from "../src/request-context-store.js";
 import {deriveNeedsYou} from "../src/needs-you.js";
 import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../src/hub/room-file-count-model.js";
-import {afterEach,describe,it,expect,vi} from 'vitest';import Database from 'better-sqlite3';import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createHash,generateKeyPairSync,randomUUID} from 'node:crypto';
+import {afterEach,describe,it,expect,vi} from 'vitest';import Database from 'better-sqlite3';import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createDecipheriv,createHash,generateKeyPairSync,randomUUID} from 'node:crypto';
 import {HubRoomAskAdapter,migrateRoomAsks,verifyRoomAskJournal,type RoomAskOptions,type RoomAskLink} from '../src/hub/member/room-ask.js';import {HubRoomAskerStore} from '../src/hub/member/room-asker-store.js';import {issuerKeyId} from '../src/hub/identity.js';import {signRoomAsker,roomAskIdentityDigest} from '../src/hub/room-asker-identity.js';import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY as cap} from '../src/hub/room-asker-identity-model.js';import type {HubRepresentativeDelivery} from '../src/hub/representative.js';
 const cleanup:(()=>void)[]=[];afterEach(()=>{vi.restoreAllMocks();for(const f of cleanup.splice(0).reverse())f();});
 function fixture(maxRows=4096){const home=mkdtempSync(join(tmpdir(),'room-accepted-'));cleanup.push(()=>rmSync(home,{recursive:true,force:true}));const db=new Database(':memory:');cleanup.push(()=>db.close());migrateRoomAsks(db);const key=Buffer.alloc(32,5),keys=generateKeyPairSync('ed25519'),hubId=randomUUID(),fleetId=randomUUID(),generation=randomUUID();let now=1_000_000;
@@ -17,6 +17,7 @@ describe('M3664 real room journal/delivery seam',()=>{
  it.each([true, false])("resumes a signed queued ask after the link changes file-count negotiation (first link count-aware: %s)", async firstCountAware => {
   const f = fixture();
   const row = { author: "Earlier sender", text: "", at: 1 };
+  const stable = { ...f.ask, context: [row] };
   const firstAsk = { ...f.ask, context: [{ ...row, ...(firstCountAware ? { fileCount: 2 } : {}) }] };
   const replay = { ...f.ask, context: [{ ...row, ...(firstCountAware ? {} : { fileCount: 2 }) }] };
   const features = new Set(f.link.features);
@@ -24,41 +25,43 @@ describe('M3664 real room journal/delivery seam',()=>{
   const first = { ...f.link, features };
   f.adapter.connected(first);
   f.options.updateHeld = () => true;
-  const proof = signRoomAsker({ ...f.proof, contentDigest: roomAskIdentityDigest(firstAsk) }, f.keys.privateKey);
+  const proof = signRoomAsker({ ...f.proof, contentDigest: roomAskIdentityDigest(stable) }, f.keys.privateKey);
   expect(f.adapter.accept({ ...firstAsk, askerIdentity: proof }, first)).toBe("accepted");
   await f.adapter.settled();
-  const journal = f.db.prepare("SELECT cid,state,value FROM hub_room_asks");
-  const saved = journal.get();
+  const journal = f.db.prepare("SELECT message_id,binding,cid,state,value FROM hub_room_asks");
+  const saved = journal.get() as { message_id: string; binding: string; cid: string; state: string; value: string };
   expect(saved).toMatchObject({ state: "queued" });
   expect(f.inputs).toHaveLength(0);
-
-  if (firstCountAware) {
-    const changedCount = { ...firstAsk, context: [{ ...row, fileCount: 3 }] };
-    const changedProof = signRoomAsker({ ...proof, contentDigest: roomAskIdentityDigest(changedCount) }, f.keys.privateKey);
-    expect(() => f.adapter.accept({ ...changedCount, askerIdentity: changedProof }, first)).toThrow("conflict");
-  }
+  expect(() => verifyRoomAskJournal(f.db, f.options)).not.toThrow();
+  const bytes = Buffer.from(saved.value, "base64");
+  const decrypt = createDecipheriv("aes-256-gcm", f.options.encryptionKey, bytes.subarray(0, 12));
+  decrypt.setAAD(Buffer.from(JSON.stringify(["hub-room-ask-v1", saved.binding, saved.message_id, saved.state])));
+  decrypt.setAuthTag(bytes.subarray(12, 28));
+  const retained = JSON.parse(Buffer.concat([decrypt.update(bytes.subarray(28)), decrypt.final()]).toString("utf8"));
+  expect(retained.ask.context).toEqual([row]);
   const nextFeatures = new Set(f.link.features);
   if (!firstCountAware) nextFeatures.add(HUB_ROOM_FILE_COUNT_CAPABILITY);
   const next = { ...f.link, linkEpoch: 3, features: nextFeatures };
   f.restart();
   f.adapter.connected(next);
-  const signed = (payload: typeof replay) => signRoomAsker({ ...proof, linkEpoch: 3, nonce: "b".repeat(64),
+  const signed = (payload: typeof stable) => signRoomAsker({ ...proof, linkEpoch: 3, nonce: "b".repeat(64),
     contentDigest: roomAskIdentityDigest(payload) }, f.keys.privateKey);
   const changedText = { ...replay, text: "Different question" };
-  expect(() => f.adapter.accept({ ...changedText, askerIdentity: signed(changedText) }, next)).toThrow("conflict");
-  const wrongProjectionProof = signed(firstAsk);
-  expect(() => f.adapter.accept({ ...replay, askerIdentity: wrongProjectionProof }, next)).toThrow("denied");
-  expect(f.adapter.accept({ ...replay, askerIdentity: signed(replay) }, next)).toBe("duplicate");
+  const wrongProof = signed({ ...stable, text: changedText.text });
+  if (firstCountAware) expect(() => f.adapter.accept({ ...firstAsk, askerIdentity: signed(stable) }, next)).toThrow("incompatible");
+  expect(() => f.adapter.accept({ ...changedText, askerIdentity: wrongProof }, next)).toThrow("conflict");
+  expect(() => f.adapter.accept({ ...replay, askerIdentity: wrongProof }, next)).toThrow("denied");
+  expect(f.adapter.accept({ ...replay, askerIdentity: signed(stable) }, next)).toBe("duplicate");
   await f.adapter.settled();
   expect(journal.get()).toEqual(saved);
   expect(f.adapter.verifiedAsker(f.ask.messageId, f.expected)?.id).toBe(proof.subject.id);
 
   f.options.updateHeld = () => false;
-  expect(f.adapter.accept({ ...replay, askerIdentity: signed(replay) }, next)).toBe("duplicate");
+  expect(f.adapter.accept({ ...replay, askerIdentity: signed(stable) }, next)).toBe("duplicate");
   await f.adapter.settled();
   expect(f.inputs).toHaveLength(1);
-  expect(f.inputs[0]!.correlationId).toBe((saved as { cid: string }).cid);
-  expect(f.inputs[0]!.text.includes("2 files, not given to you")).toBe(firstCountAware);
+  expect(f.inputs[0]!.correlationId).toBe(saved.cid);
+  expect(f.inputs[0]!.text.includes("2 files, not given to you")).toBe(!firstCountAware);
   expect(f.inputs[0]!.verifiedHubAsker?.id).toBe(proof.subject.id);
  });
  it('captures exact signed author before input, preserves it through answered/acked and restart without reviving a turn',async()=>{const f=fixture(1);expect(f.adapter.accept({...f.ask,askerIdentity:f.proof},f.link)).toBe('accepted');await f.adapter.settled();expect(f.inputs).toHaveLength(1);expect(f.inputs[0]!.verifiedHubAsker).toEqual({hubId:f.proof.issuer,...f.proof.subject});expect(f.inputs[0]!.roomAskerDestination).toEqual(f.expected);expect(f.adapter.verifiedAsker(f.ask.messageId,f.expected)?.kind).toBe('assistant');expect(f.adapter.questionSettled(f.inputs[0]!.correlationId,'example')).toBe(false);
