@@ -1496,6 +1496,8 @@ const CODEX_RELOADS_LOGIN_ON_401 = "0.169.0";
 /** M-4295: how often a rejected Codex row may look at its in-use sign-in again after a look was refused (agents busy). */
 const KEEPALIVE_REJECTED_LOOK_MS = 10 * 60_000;
 
+/** M-4344: how long a running Windows pane may stay unseen before Needs you says so (a lapsed relay lease renews within 5 s). */
+export const PANE_UNSEEN_GRACE_MS = 30_000;
 export class FleetManager implements FleetContext, LifecycleContext, ArchiverContext, StatuslineWatcherContext, OutboundContext, AgentEndpointContext {
   private decisionSnapshot: readonly ActiveDecisionRow[] = [];
   private static signalTarget: FleetManager | null = null;
@@ -5915,6 +5917,24 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
   /** When the fleet first saw an instance crashed, for its "Needs you" age; cleared when it is not. */
   private readonly needsCrashedAt = new Map<string, number>();
+  /** M-4344: a running Windows pane this fleet has not seen since (monotonic, and the wall time Needs you shows). */
+  private readonly paneUnseen = new Map<string, { launchId: string; at: number; since: number }>();
+  /**
+   * M-4344: the web derives "exit-unconfirmed" for a pane launch whose daemon cannot see it (getUiStatus), but nothing
+   * told anyone: Needs you read only a recorded hold. A pane unseen past the grace is now an item too (a transient
+   * loss renews by itself well within it — the relay's lease, M-4344), keyed by its launch, gone once it is seen again.
+   */
+  private unseenPaneItem(name: string, launchId: string | undefined): { key: string; detail: string; since: number } | null {
+    const daemon = this.daemons.get(name);
+    if (!launchId || !daemon?.usesNativePane?.() || this.lifecycle.isPaused(name) || this.getInstanceStatus(name) !== "crashed") { this.paneUnseen.delete(name); return null; }
+    let seen = this.paneUnseen.get(name);
+    if (!seen || seen.launchId !== launchId) {
+      seen = { launchId, at: performance.now(), since: Date.now() }; this.paneUnseen.set(name, seen);
+      const later = setTimeout(() => { try { this.needsYou?.poke(); } catch { /* a refresh never throws here */ } }, PANE_UNSEEN_GRACE_MS + 250); later.unref?.();
+    }
+    if (performance.now() - seen.at < PANE_UNSEEN_GRACE_MS) return null;
+    return { key: `exit-unconfirmed:${launchId}`, detail: new NativePaneRecoveryError({ kind: "exit-unconfirmed", launchId }).message, since: seen.since };
+  }
   /** Pause reason/time read from the marker, per paused instance; dropped on any attention change of it, and at most
    *  NEEDS_PAUSE_TTL_MS old — so a recompute does not re-read the file every time (#1386 §4.3). */
   private readonly needsPauseCache = new Map<string, { reason: string | null; pausedAt: number | null; readAt: number }>();
@@ -11918,6 +11938,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // Process status wins over a stale pane snapshot. A dead remain-on-exit pane
     // can still contain the old ready marker and must never surface as Idle.
     if (this.instanceProcessStatus.has(name)) return null;
+    // M-4344: a Windows pane this fleet can no longer see (getInstanceStatus says crashed) is not idle: its last reading is stale.
+    if (isNativePaneInstance(this.fleetConfig?.instances[name]) && this.getInstanceStatus(name) !== "running") return null;
     return this.instanceStateCache.get(name)?.state ?? null;
   }
 
@@ -25070,8 +25092,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         mcpMissing: (() => { const m = this.daemons.get(name)?.mcpMissing?.(); return m ? { names: m.names, from: this.claudeProfileLabel(m.fromConfigDir), to: this.claudeProfileLabel(m.toConfigDir), since: m.since } : null; })(),
         nativeDeliveryHold: this.daemons.get(name)?.nativeDeliveryHold?.() ?? null,
         generalLocation: this.generalLocationAttention(name),
-        paneRecovery: (()=>{const config=this.fleetConfig?.instances[name];if(!isNativePaneInstance(config)||!config.native_agent_id)return null;
-          try{const profile=windowsAgentsFor(this,this.runtimeWindowsExecutor()).get(config.native_agent_id);return profile.paneRecovery?{key:`${profile.paneRecovery.kind}:${profile.paneRecovery.launchId??"-"}`,detail:new NativePaneRecoveryError(profile.paneRecovery).message,since:profile.paneRecoveryAt??profile.createdAt}:null;}catch{return null;}})(),
+        paneRecovery: (()=>{const config=this.fleetConfig?.instances[name];if(!isNativePaneInstance(config)||!config.native_agent_id){this.paneUnseen.delete(name);return null;}
+          try{const profile=windowsAgentsFor(this,this.runtimeWindowsExecutor()).get(config.native_agent_id);
+            if(profile.paneRecovery){this.paneUnseen.delete(name);return {key:`${profile.paneRecovery.kind}:${profile.paneRecovery.launchId??"-"}`,detail:new NativePaneRecoveryError(profile.paneRecovery).message,since:profile.paneRecoveryAt??profile.createdAt};}
+            return this.unseenPaneItem(name,profile.paneLaunchId);}catch{return null;}})(),
       });
     }
     return out;

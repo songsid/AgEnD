@@ -405,8 +405,17 @@ export class NativePaneManager {
     &&(pane?.sessionId?pane.sessionId!==pin&&(!manifest.fresh.sessionId||manifest.fresh.sessionId===pane.sessionId):!manifest.fresh.sessionId);
    if(rows.filter(row=>row.paneId===manifest.launch.paneId).length!==1||!pane||pane.launchId!==launchId||pane.agentId!==id||pane.instance!==name
     ||pane.sessionId!==pin&&!pendingFresh||rows.some(row=>row.agentId===id&&row.paneId!==pane.paneId&&row.state!=="exited"))throw Error(t("native_pane.scope"));
-   const ended=validateRuntimePaneSnapshot(await endpoint.call({action:"recover",paneId:pane.paneId,launchId,hostBootId:pane.hostBootId,confirmedStopped:true}));
+   // M-4344: a pane the host still holds live (its relay to this fleet was lost; the Windows CLI runs on) is closed by
+   // AgEnD itself — the host kills it and answers only with the exit it observed. Before, recovery refused until a person
+   // stopped the Windows process by hand. A pane whose exit the host could not observe stays held, as before.
+   // Only a launch this fleet still binds but can no longer see (its relay lapsed or died): never one it still drives,
+   // and never another coordinator's.
+   const held=this.bindings.get(id)?.native,live=(pane.state==="running"||pane.state==="starting")&&!!held&&held.port.ownedSnapshot()?.launchId===launchId&&!held.current();
+   const ended=validateRuntimePaneSnapshot(await endpoint.call(live
+    ?{action:"close",paneId:pane.paneId,launchId,operationId:randomUUID(),sequence:pane.commandSequence+1}
+    :{action:"recover",paneId:pane.paneId,launchId,hostBootId:pane.hostBootId,confirmedStopped:true}));
    assertCurrent();this.options.admit(name,config);
+   if(live&&ended.state!=="exited")throw new NativePaneRecoveryError({kind:"exit-unconfirmed",launchId,hostBootId:pane.hostBootId});
    if(ended.state!=="exited"||ended.paneId!==pane.paneId||ended.launchId!==launchId||ended.agentId!==id||ended.instance!==name||ended.hostBootId!==pane.hostBootId
     ||pane.sessionId!==ended.sessionId)throw Error("Native recovery exit scope differs");
    const binding=this.bindings.get(id);

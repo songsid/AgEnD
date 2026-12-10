@@ -15,7 +15,7 @@ import type { Logger } from "./logger.js";
 import type { RoutingEngine } from "./routing-engine.js";
 import type { InstanceLifecycle, LifecycleCreateArgs } from "./instance-lifecycle.js";
 import { WAKE_UNSUPERVISED_ERROR } from "./instance-lifecycle.js";
-import { isWindowsInstance, WINDOWS_CONFIG_REFUSED, WINDOWS_CREATE_REFUSED } from "./native-instance-registry.js";
+import { isNativePaneInstance, isWindowsInstance, WINDOWS_CONFIG_REFUSED, WINDOWS_CREATE_REFUSED } from "./native-instance-registry.js";
 import type { EventLog } from "./event-log.js";
 import { deliveryContentDigest, deliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusSelector } from "./delivery-outbox.js";
 import type { z } from "zod";
@@ -824,6 +824,15 @@ function resolveModelWithStatuslineFallback(
 }
 
 /** Presentation only: never feeds the fleet execution-state cache or control gates. */
+/**
+ * M-4344: a Windows pane's status is what the web shows (getInstanceStatus: crashed while this fleet cannot see its pane),
+ * never daemon-map membership alone — describe_instance said running/idle while the web said crashed.
+ */
+function listedStatus(ctx: OutboundContext, name: string, config: InstanceConfig | undefined): "running" | "paused" | "stopped" | "crashed" {
+  const base = ctx.lifecycle.isPaused(name) ? "paused" as const : ctx.lifecycle.daemons.has(name) ? "running" as const : "stopped" as const;
+  return isNativePaneInstance(config) && ctx.getInstanceStatus ? ctx.getInstanceStatus(name) : base;
+}
+
 function instancePresentation(ctx: OutboundContext, name: string) {
   const execution_state = ctx.getInstanceExecutionState?.(name) ?? null;
   const interaction = ctx.getInstanceInteraction?.(name) ?? null;
@@ -841,7 +850,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
   type FullInstance = {
     name: string;
     type: "instance";
-    status: "running" | "paused" | "stopped";
+    status: "running" | "paused" | "stopped" | "crashed";
     instance_state: "idle" | "working" | "stuck" | "paused" | "awaiting_input" | null;
     execution_state: "idle" | "working" | "stuck" | "paused" | null;
     interaction: InteractionSnapshot | null;
@@ -864,8 +873,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
     .filter(([name]) => name !== meta.instanceName && name !== senderLabel)
     .map(([name, config]) => {
       const backend = config.backend ?? "claude-code";
-      const status = ctx.lifecycle.isPaused(name) ? "paused" as const
-        : ctx.lifecycle.daemons.has(name) ? "running" as const : "stopped" as const;
+      const status = listedStatus(ctx, name, config);
       return {
         name,
         type: "instance" as const,
@@ -961,7 +969,7 @@ const listInstances: Handler = (ctx, rawArgs, respond, meta) => {
   // Tier 2: Compact output (no description, no working_directory, no topic_id; active interaction remains visible)
   type CompactInstance = Partial<ReturnType<typeof instancePresentation>> & {
     name: string;
-    status: "running" | "paused" | "stopped";
+    status: "running" | "paused" | "stopped" | "crashed";
     display_name?: string | null;
     backend: string;
     credential_profile: string | null;
@@ -1038,7 +1046,7 @@ const describeInstance: Handler = (ctx, rawArgs, respond) => {
       description: config.description ?? null,
       tags: config.tags ?? [],
       working_directory: config.working_directory,
-      status: ctx.lifecycle.isPaused(targetName) ? "paused" : ctx.lifecycle.daemons.has(targetName) ? "running" : "stopped",
+      status: listedStatus(ctx, targetName, config),
       ...instancePresentation(ctx, targetName),
       last_paused_at: ctx.lifecycle.getLastPausedAt(targetName)
         ? new Date(ctx.lifecycle.getLastPausedAt(targetName)!).toISOString()

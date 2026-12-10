@@ -131,6 +131,26 @@ it("a proven Windows reboot automatically releases the old reservation and resum
  rebootHost(f,"b".repeat(64));const manager=new NativePaneManager(f.options),next=await manager.prepare("native",f.config,()=>{});await next.acquire(()=>{});
  expect(next.port.ownedSnapshot()).toMatchObject({sessionId:old.sessionId,state:"running"});expect(next.port.ownedSnapshot()?.launchId).not.toBe(old.launchId);expect(f.store.get(f.agent.id).paneRecovery).toBeUndefined();expect(f.process.write).not.toHaveBeenCalled();await next.release("close");
 });
+it("M-4344: a live pane this fleet binds but can no longer see (its relay lapsed or died) is closed by AgEnD on recovery: no manual Windows stop",async()=>{
+ const f=await fixture(),native=await f.manager.prepare("native",f.config,()=>{});native.bindDaemon({paneToolResponseWritten:vi.fn()} as never);await native.acquire(()=>{});const old=native.port.ownedSnapshot()!;
+ vi.spyOn(native,"current").mockReturnValue(false);                   // what the fleet sees after the relay was lost
+ await f.manager.recover("native",f.config,old.launchId,true,()=>{});
+ expect(f.process.kill).toHaveBeenCalledOnce();                       // the host closed it, and answered with the exit it observed
+ const actions=f.endpoint.call.mock.calls.map(([request])=>request.action);expect(actions.slice(-2)).toEqual(["list","close"]);expect(actions).not.toContain("recover");
+ expect(native.port.ownedSnapshot()?.state).toBe("exited");expect(f.store.get(f.agent.id).paneRecovery).toBeUndefined();
+ // recoverNativePane then stops the daemon (lifecycle.stop): the binding's close finds the recorded exit, signals nothing more.
+ await native.release("close");
+ expect(f.store.get(f.agent.id).activeId).toBeUndefined();expect(f.process.kill).toHaveBeenCalledOnce();
+ expect(f.process.write).not.toHaveBeenCalled();
+});
+it("M-4344: if the host cannot observe that exit, recovery stays held (exit-unconfirmed), nothing is released",async()=>{
+ const f=await fixture(),native=await f.manager.prepare("native",f.config,()=>{});native.bindDaemon({paneToolResponseWritten:vi.fn()} as never);await native.acquire(()=>{});const old=native.port.ownedSnapshot()!;
+ vi.spyOn(native,"current").mockReturnValue(false);
+ const call=f.endpoint.call.getMockImplementation()!;f.endpoint.call.mockImplementation(async(request:any)=>request.action==="close"?{...old,state:"unknown",commandSequence:old.commandSequence+1}:call(request));
+ await expect(f.manager.recover("native",f.config,old.launchId,true,()=>{})).rejects.toThrow("could not confirm that the previous Windows pane exited");
+ expect(f.store.get(f.agent.id).activeId).toBe(old.launchId);
+ f.endpoint.call.mockImplementation(call);await native.release("close");
+});
 it("a current live host cannot be admin-unlocked and another profile's work is untouched",async()=>{
  const f=await fixture(),native=await f.manager.prepare("native",f.config,()=>{});await native.acquire(()=>{});const old=native.port.ownedSnapshot()!;
  await expect(f.manager.recover("native",f.config,old.launchId,true,()=>{})).rejects.toThrow();
