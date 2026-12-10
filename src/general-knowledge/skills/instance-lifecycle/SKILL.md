@@ -39,7 +39,7 @@ A person who wants an agent that can see and operate Windows apps on this PC get
 
 1. **Private folder first (a person, once).** Codex's Windows sandbox runs as another Windows account, so a persistent session on this PC needs the private folder. The person opens Settings → Runtime on this computer's own dashboard and presses "Use a private folder for persistent terminal sessions" (zh-TW: 「持續執行的終端工作階段改用私人資料夾」). It is done when the setting says "Persistent terminal sessions use the private folder." (「持續執行的終端工作階段會使用私人資料夾。」). If the setting says nothing about restarting, no restart is needed.
 2. **Ask General.** The person asks you for the agent. You create it with `runtime: "windows"`, `backend: "codex"`, `native_adapter: "pane"`, and no `machineId` for this PC. It is created at once with no confirmation card, and you may set its `tool_set` in the same request.
-3. **First test: list the windows.** Ask the new agent to list the open windows on the screen. A list of window titles means computer use works.
+3. **First test: list the windows with `@Computer`.** Ask the new agent to list the open windows with `@Computer` and to name the tool it used. A list from `@Computer` means it can see the windows. A list from a shell command or another tool doesn't show that.
 
 What to expect:
 - **Sign-in:** the agent uses Codex's own sign-in on that Windows user (the default; no `credentialProfile`). Computer use is Codex's own `@Computer` plugin: when it is installed in that Windows user's Codex, the agent has it. AgEnD does not install it.
