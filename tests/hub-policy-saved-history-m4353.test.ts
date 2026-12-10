@@ -1,4 +1,4 @@
-// M-4353: pressing a level on the offer card saves the policy and the card says how many waiting questions were passed on.
+// M-4353: pressing a level on the offer card saves the policy and the card says how many questions were waiting for it.
 // The card is edited in place on Telegram/Discord; the same outcome is also kept in the agent's web chat as an AgEnD status
 // row, since a web prompt shows it only until the card goes. Real FleetManager; adapters are inert doubles.
 import { mkdtempSync, rmSync } from "node:fs";
@@ -16,7 +16,7 @@ const levels = [
   { title: "Progress only", example: "How far is sharing? -> in progress, this week", withholds: "How, code, paths" },
 ];
 
-function rig(passedOn: number) {
+function rig(waiting: number) {
   const dir = mkdtempSync(join(tmpdir(), "m4353-saved-"));
   vi.stubEnv("AGEND_HOME", dir);
   setLocale("en");
@@ -33,7 +33,7 @@ function rig(passedOn: number) {
   const sse = vi.spyOn(fm, "emitSseEvent").mockImplementation(() => {});
   vi.spyOn(fm as any, "ensureDeliveryOutbox").mockImplementation(() => {});
   const hold = { agent: "agent", holdId: "hold", since: Date.now(), expiresAt: Date.now() + 86_400_000, exposureId: "exposure", consentId: "consent", count: 1 };
-  const save = vi.fn(() => ({ passedOn }));
+  const save = vi.fn(() => ({ waiting }));
   fm.attachHubMemberExposures({
     policyFallbackChoices: hubPolicyFallback,
     sharingPolicy: () => ({ exposureId: "exposure", consentId: "consent", policy: null, legacy: false }),
@@ -50,7 +50,7 @@ function rig(passedOn: number) {
 }
 const statusRows = (sse: ReturnType<typeof vi.fn>) => sse.mock.calls.filter(([e, d]: any[]) => e === "message" && d?.role === "status").map(([, d]: any[]) => d);
 
-it.each([[1, "Sharing policy saved. 1 waiting question was passed to agent."], [2, "Sharing policy saved. 2 waiting questions were passed to agent."], [0, "Sharing policy saved."]])(
+it.each([[1, "Sharing policy saved. 1 question was waiting for it."], [2, "Sharing policy saved. 2 questions were waiting for it."], [0, "Sharing policy saved."]])(
   "a press with %i waiting: the card is edited to the outcome, and the agent's web chat keeps it", async (n, text) => {
     const r = rig(n);
     await expect(r.offer()).resolves.toMatchObject({ status: "posted", messageId: "card" });
@@ -66,4 +66,18 @@ it("a save that fails keeps nothing in the chat: only the card says it could not
   await r.offer();
   expect(await r.press("level-2")).toBe(true);
   expect(statusRows(r.sse)).toEqual([]);
+});
+
+it("Prism P3: a Needs-you save with no card posted reports the same outcome: the response text and the web chat row", async () => {
+  const r = rig(2);
+  vi.spyOn(r.fm, "getInstanceStatus").mockReturnValue("crashed" as any);   // no offer card: Needs you offers the choice
+  (r.fm as any).hubPolicyAttention.reconcile();
+  const id = r.fm.hubPolicyHolds()[0]!.fallback!.id;
+  expect((r.fm as any).hubPolicyCards.get("agent")).toBeUndefined();
+  const host = { platform: "host" as const, adapterId: "host", userId: "operator", label: "Operator" };
+  const text = "Sharing policy saved. 2 questions were waiting for it.";
+  expect(await r.fm.saveHubPolicyChoice("agent", id, 2, () => host)).toEqual({ status: 200, code: "saved", text });
+  expect(r.save).toHaveBeenCalledTimes(1);
+  expect(r.adapter.editMessageRemoveButtons).not.toHaveBeenCalled();
+  expect(statusRows(r.sse)).toEqual([expect.objectContaining({ instance: "agent", sender: "AgEnD", role: "status", text })]);
 });

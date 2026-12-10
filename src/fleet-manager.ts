@@ -766,13 +766,16 @@ const PRE_MANIFEST_KIRO_SKILLS = new Set([
   "scheduling", "session-management", "tui-effort",
 ]);
 
-/** M-4353: the owner's saved card, and how many waiting questions went on to the agent. */
-export function hubPolicySavedText(passedOn: number, agent: string): string {
-  const zh = getLocale() === "zh-TW";
+/**
+ * M-4353: the owner's saved card, and how many questions were waiting for the policy. It says what waited, never that
+ * they reached the agent (Prism P2): a room ask from an earlier Hub link goes on only at the Hub's resend, and an "ask me
+ * first" policy holds each one for the owner.
+ */
+export function hubPolicySavedText(waiting: number): string {
   const saved = t("hub_policy.saved");
-  if (!(passedOn > 0)) return saved;
-  return zh ? `${saved}已把 ${passedOn} 個等候中的問題交給 ${agent}。`
-    : `${saved} ${passedOn === 1 ? "1 waiting question was" : `${passedOn} waiting questions were`} passed to ${agent}.`;
+  if (!(waiting > 0)) return saved;
+  return getLocale() === "zh-TW" ? `${saved}有 ${waiting} 個問題在等這份原則。`
+    : `${saved} ${waiting === 1 ? "1 question was" : `${waiting} questions were`} waiting for it.`;
 }
 
 export function resolveReplyThreadId(
@@ -3468,8 +3471,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** Needs you's choice (POST /ui/needs/hub-policy): P2 checks the administrator and the exact rendered choice, and saves. */
-  async saveHubPolicyChoice(agent: string, id: string, level: 1 | 2 | 3, actor: () => ContactPerson | null): Promise<{ status: number; code: string }> {
-    try { this.saveHubPolicyFallback(agent, id, level, actor); }
+  async saveHubPolicyChoice(agent: string, id: string, level: 1 | 2 | 3, actor: () => ContactPerson | null): Promise<{ status: number; code: string; text?: string }> {
+    let text: string;
+    try { text = this.saveHubPolicyFallback(agent, id, level, actor); }
     catch (err) {
       const code = (err as Error)?.message;
       if (code === "verification-required" || code === "forbidden") return { status: 403, code };
@@ -3479,7 +3483,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return { status: 503, code: "unavailable" };
     }
     this.hubPolicyAttention?.reconcile();
-    return { status: 200, code: "saved" };
+    return { status: 200, code: "saved", text };
   }
 
   /** One line under the product-posted buttons, in the same chat; on the web, a status line in the agent's chat. */
@@ -9428,7 +9432,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return {id, choices, holdId: hold.holdId, expiresAt: hold.expiresAt, exposureId: view.exposureId, consentId: view.consentId};
   }
 
-  saveHubPolicyFallback(agent: string, id: string, level: number, verifiedActor: () => ContactPerson | null): void {
+  /** Returns the saved outcome's text (M-4353: how many questions were waiting), as the card press shows it. */
+  saveHubPolicyFallback(agent: string, id: string, level: number, verifiedActor: () => ContactPerson | null): string {
     const person = verifiedActor();
     if (!person) throw Error("verification-required");
     if (!this.isHubPolicyAdmin(person)) throw Error("forbidden");
@@ -9448,13 +9453,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (Date.now() >= shown.expiresAt) throw Error("conflict");
     };
     assertCurrent();
-    const { passedOn } = api.saveSharingPolicy({agent, exposureId: shown.exposureId, consentId: shown.consentId, expectedVersion: 0,
+    const { waiting } = api.saveSharingPolicy({agent, exposureId: shown.exposureId, consentId: shown.consentId, expectedVersion: 0,
       level: choice.level, text: choice.text}, {platform:"web", id:JSON.stringify([person.platform, person.adapterId, person.userId])}, assertCurrent);
+    const text = hubPolicySavedText(waiting);
     const nonce = this.hubPolicyCards.get(agent);
-    if (nonce) this.retireHubPolicyOffer(nonce, hubPolicySavedText(passedOn, this.shownInstanceName(agent)));
+    if (nonce) this.retireHubPolicyOffer(nonce, text);
+    // M-4353 (Prism P3): the same outcome as a card press, with or without a posted card: kept in the agent's web chat.
+    this.emitSseEvent("message", { instance: agent, sender: "AgEnD", role: "status", text, ts: new Date().toISOString() });
     this.hubPolicyCards.delete(agent);
     this.hubPolicyAttempts.delete(agent);
     this.needsYou?.poke();
+    return text;
   }
 
   async hubPolicyTool(agent: string, operation: "read" | "offer", args: Record<string, unknown>, current: () => boolean) {
@@ -9517,7 +9526,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             assertCurrent();
             if (!choice) throw Error("Unknown policy choice");
             if (!api.saveSharingPolicy) throw Error("Sharing policy unavailable");
-            const { passedOn } = api.saveSharingPolicy({ agent, exposureId: view.exposureId, consentId: view.consentId,
+            const { waiting } = api.saveSharingPolicy({ agent, exposureId: view.exposureId, consentId: view.consentId,
               expectedVersion: version, text: choice.text, level: choice.level }, {
               platform: web ? "web" : person.platform === "telegram" ? "telegram" : "discord",
               id: web ? JSON.stringify([person.platform, person.adapterId, person.userId]) : person.userId,
@@ -9525,7 +9534,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             this.hubPolicyCards.delete(agent);
             this.hubPolicyAttempts.delete(agent);
             this.needsYou?.poke();
-            return hubPolicySavedText(passedOn, this.shownInstanceName(agent));
+            return hubPolicySavedText(waiting);
           } },
       });
       if (!current()) throw Error("The invoking agent is no longer current");
@@ -9590,7 +9599,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       if (!entry.policySave || !person || !entry.lifecycleCurrent?.()) throw Error("expired");
       text = await entry.policySave(action, person, () => current() && entry.lifecycleCurrent?.() === true, this.webPromptClicks.has(data));
       // M-4353: the outcome stays in the agent's web chat. The card itself is edited in place on Discord/Telegram, but a
-      // web prompt shows it only until the card goes, and nothing else kept how many waiting questions were passed on.
+      // web prompt shows it only until the card goes, and nothing else kept how many questions were waiting.
       this.emitSseEvent("message", { instance: entry.instanceName, sender: "AgEnD", role: "status", text, ts: new Date().toISOString() });
     } catch { this.webPromptClaims.delete(data); }
     await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);

@@ -43,7 +43,7 @@ function rig() {
     sharingPolicy: () => ({ exposureId: "exposure", consentId: "consent", policy: null, legacy: false }),
     sharingPolicyHold: () => open ? first : null,
     sharingPolicyHolds: () => open ? [first] : [],
-    saveSharingPolicy: vi.fn(() => ({ passedOn: 0 })), // M-4353: the API answers how many waiting questions went on
+    saveSharingPolicy: vi.fn(() => ({ waiting: 0 })), // M-4353: the API answers how many questions were waiting
   } as any);
   const save = (fm as any).hubMemberExposureApi.saveSharingPolicy as ReturnType<typeof vi.fn>;
   const offer = () => fm.hubPolicyTool("agent", "offer", { levels, recommended: 2, message: "Someone on the Hub asked me something." }, () => true);
@@ -121,6 +121,6 @@ it("the Needs-you save maps each refusal to its status; only an administrator's 
   expect(await r.fm.saveHubPolicyChoice("agent", id, 2, () => ({ ...host, userId: "member" }))).toEqual({ status: 403, code: "forbidden" });
   expect(await r.fm.saveHubPolicyChoice("agent", "not-the-shown-choice", 2, () => host)).toEqual({ status: 409, code: "conflict" });
   expect(r.save).not.toHaveBeenCalled();
-  expect(await r.fm.saveHubPolicyChoice("agent", id, 2, () => host)).toEqual({ status: 200, code: "saved" });
+  expect(await r.fm.saveHubPolicyChoice("agent", id, 2, () => host)).toEqual({ status: 200, code: "saved", text: "Sharing policy saved." }); // M-4353: the saved outcome too
   expect(r.save).toHaveBeenCalledTimes(1);
 });

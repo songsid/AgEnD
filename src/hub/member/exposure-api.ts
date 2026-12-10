@@ -36,8 +36,8 @@ export interface HubMemberExposureApi {
   policyFallbackChoices?: typeof hubPolicyFallback;
   sharingPolicyHolds?: HubExposureStore["sharingPolicyHolds"];
   sharingPolicyHold?: HubExposureStore["sharingPolicyHold"];
-  /** passedOn (M-4353): how many questions were waiting for this policy and now go on to the agent. */
-  saveSharingPolicy?(...args: Parameters<HubExposureStore["saveSharingPolicy"]>): ReturnType<HubExposureStore["saveSharingPolicy"]> & { passedOn: number };
+  /** waiting (M-4353): how many questions were waiting for this policy when it was saved (not how many reached the agent). */
+  saveSharingPolicy?(...args: Parameters<HubExposureStore["saveSharingPolicy"]>): ReturnType<HubExposureStore["saveSharingPolicy"]> & { waiting: number };
   acknowledgeSharingPolicyNotice?(): void;
   acknowledgeContactLimitNotice?(): void;
   /** The confirmation's summary for a publish (checked: a refusal throws HubExposureRefusal). */
@@ -60,7 +60,7 @@ export function publishInput(raw: unknown): HubPublishInput {
 
 export function createHubMemberExposureApi(deps: {
   store: HubExposureStore;
-  /** Returns how many questions were waiting for this share's policy (M-4353: they go on now). */
+  /** Releases what waited for this share's policy, and returns how many questions were waiting for it (M-4353). */
   policySaved?(exposureId: string): number;
   /** This fleet's configured agents that normal delivery accepts (never the Hub's inventory, never the Hub daemon). */
   agents(): HubMemberAgent[];
@@ -117,9 +117,9 @@ export function createHubMemberExposureApi(deps: {
     sharingPolicyHold: agent => deps.store.sharingPolicyHold(agent),
     saveSharingPolicy(input, actor, current) {
       const policy = deps.store.saveSharingPolicy(input, actor, current);
-      let passedOn = 0;
-      try { passedOn = deps.policySaved?.(input.exposureId) ?? 0; } catch { /* saved: the Hub's resend still delivers */ }
-      return { ...policy, passedOn };
+      let waiting = 0;
+      try { waiting = deps.policySaved?.(input.exposureId) ?? 0; } catch { /* saved: the Hub's resend still delivers */ }
+      return { ...policy, waiting };
     },
     acknowledgeSharingPolicyNotice: () => deps.store.acknowledgeSharingPolicyNotice(),
     acknowledgeContactLimitNotice: () => deps.store.acknowledgeContactLimitNotice(),

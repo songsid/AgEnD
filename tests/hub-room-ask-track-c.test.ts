@@ -9,6 +9,8 @@ import { createHubRoomsFixture } from "./support/hub-rooms-fixture.js";
 import { agentPresence, createRoomStatePublisher, formatRoomAskPrompt, HubRoomAskAdapter, migrateRoomAsks, type RoomAsk, type RoomAskOptions, type RoomAskLink, type RoomAnswer, type AgentStateInput, type RoomStateLink } from "../src/hub/member/room-ask.js";
 import type { HubRepresentativeDelivery } from "../src/hub/representative.js";
 import {HUB_ROOM_MENTION_FEEDBACK_CAPABILITY} from "../src/hub/room-mention-feedback-model.js";
+import { hubPolicySavedText } from "../src/fleet-manager.js";
+import { setLocale } from "../src/locale.js";
 
 function example(): RoomAsk {
   const fixture = createHubRoomsFixture(), room = fixture.rooms.find(r => r.id === "room-weekly")!;
@@ -187,6 +189,23 @@ describe("Track C durable room adapter (injectable Track R seam)", () => {
       expect(g.inputs).toHaveLength(0);
       g.adapter.close();
     }
+  });
+  it("M-4353 (Prism P2): a save between a reconnect and the Hub's replay releases nothing; the card says only what waited", async () => {
+    const g = member(); let missing = true; const ended: string[] = [];
+    g.options.sharingPolicyMissing = () => missing; g.options.endPolicyWait = id => { ended.push(id); };
+    g.adapter.accept(g.ask, g.link); await g.adapter.settled();
+    const relinked = { ...g.link, current: () => true };
+    g.adapter.connected(relinked);                       // the reconnect: the held ask's admission was on the old link
+    missing = false;                                     // the owner saves now, before the Hub replays
+    expect(g.adapter.releasePolicyWaits()).toEqual([]);
+    await g.adapter.settled();
+    expect(g.inputs).toHaveLength(0);                    // nothing reached the agent...
+    expect(ended).not.toContain(g.ask.messageId);        // ...and its wait row stays: the card counts it as waiting
+    setLocale("en");
+    expect(hubPolicySavedText(1)).toBe("Sharing policy saved. 1 question was waiting for it.");   // no claim it was passed on
+    g.adapter.accept(g.ask, relinked); await g.adapter.settled();   // the Hub's replay on the new link delivers it
+    expect(g.inputs).toHaveLength(1);
+    g.adapter.close();
   });
   it("binds refusal feedback to the exact retained answer without reopening its frozen body",async()=>{
     const f=member(),feedback=vi.fn(()=>true);f.options.feedback=feedback;(f.link.features as Set<string>).add(HUB_ROOM_MENTION_FEEDBACK_CAPABILITY);
