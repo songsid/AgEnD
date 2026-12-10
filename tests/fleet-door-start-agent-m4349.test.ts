@@ -327,6 +327,7 @@ describe("the operation record is the replay fence (#5089 review)", () => {
       store.settleRefused("tok-1", `filler-${i}`, "x");
     }
     await expect(s.start(caller, args({ operation_id: OP2, name: "Another" }), () => true)).rejects.toThrow(HANDOFF_TOKEN_FULL);
+    expect(HANDOFF_TOKEN_FULL).toContain(`limit of ${FLEET_DOOR_OPERATIONS_PER_TOKEN.toLocaleString("en-US")} started agents`);   // the copy states the real cap
     expect(await s.start(caller, args(), () => true)).toEqual(first);                       // the fence still answers
     expect(world.created).toEqual(["release-notes"]);
     expect((await s.start({ ...caller, tokenId: "tok-2" }, args({ operation_id: OP2, name: "Another" }), () => true)).state).toBe("started");

@@ -79,7 +79,7 @@ const REFUSALS: Record<string, string> = {
 export const STARTED_TASK_NOT_SENT = "The agent was started, but its first task wasn't sent because this connection is no longer allowed.";
 export const HANDOFF_BUSY = "Another handoff is still starting. Try again when it finishes.";
 export const HANDOFF_MISMATCH = "This operation_id belongs to a different handoff.";
-export const HANDOFF_TOKEN_FULL = "This token has started as many agents as one token can. Create a new token in Settings › Access & security › Muse access.";
+export const HANDOFF_TOKEN_FULL = "This token has reached its limit of 1,000 started agents. Create a new token in Settings › Access & security › Muse access.";
 export const HANDOFF_UNCERTAIN = "The Fleet couldn't confirm this handoff. Check the Fleet's agent list before trying again with a new operation.";
 export const HUB_ROOM_NEXT = "To add it to a Hub room, share the agent from Settings › Hub, then ask the room's manager to request it. You'll be asked to accept.";
 
