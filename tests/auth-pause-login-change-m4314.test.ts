@@ -289,12 +289,12 @@ describe("(a) a setup-token sign-in whose save is refused says so, and names who
     const T = await import("/ui/js/claude-setup-token.js");
     i18n.setLang("en", { store: false });
     expect(T.saveRefusalText(null)).toBeNull();
-    expect(T.saveRefusalText({ code: "in-use", agent: "team-worker" })).toBe("You signed in, but the token was not saved: team-worker uses this account and is busy or paused. The account's connection is unchanged. Wait for it to finish or stop it, then try again.");
-    expect(T.saveRefusalText({ code: "in-use" })).toBe("You signed in, but the token was not saved: an agent that uses this account is busy or paused. The account's connection is unchanged. Wait for it to finish or stop it, then try again.");
+    expect(T.saveRefusalText({ code: "in-use", agent: "team-worker" })).toBe("You signed in, but the token was not saved: team-worker uses this account and is busy. The account's connection is unchanged. Wait for it to finish or stop it, then try again.");
+    expect(T.saveRefusalText({ code: "in-use" })).toBe("You signed in, but the token was not saved: an agent that uses this account is busy. The account's connection is unchanged. Wait for it to finish or stop it, then try again.");
     expect(T.saveRefusalText({ code: "conflict" })).toBe("You signed in, but the token was not saved: this account's settings changed while you were signing in. The account's connection is unchanged. Try again.");
     expect(T.saveRefusalText({ code: "unavailable" })).toBe("You signed in, but the token was not saved. The account's connection is unchanged. Try again, or paste a token below.");
     i18n.setLang("zh-TW", { store: false });
-    expect(T.saveRefusalText({ code: "in-use", agent: "team-worker" })).toBe("你已登入，但權杖沒有儲存：使用這個帳號的 team-worker 正在工作或已暫停。帳號原本的連接保持不變。請等它完成或先停止它，再試一次。");
+    expect(T.saveRefusalText({ code: "in-use", agent: "team-worker" })).toBe("你已登入，但權杖沒有儲存：使用這個帳號的 team-worker 正在工作。帳號原本的連接保持不變。請等它完成或先停止它，再試一次。");
     expect(T.saveRefusalText({ code: "conflict" })).toBe("你已登入，但權杖沒有儲存：你登入期間這個帳號的設定有了變更。帳號原本的連接保持不變。請再試一次。");
     i18n.setLang("en", { store: false });
   });
