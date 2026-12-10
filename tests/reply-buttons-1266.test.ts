@@ -370,6 +370,22 @@ describe("a click", () => {
     expect(h.rec.settles).toHaveLength(1);
   });
 
+  it("settles an ended reply when its connection was removed and another connection remains", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const h = fleet();
+    await h.reply({ text: "Deploy now?", buttons: [{ label: "Deploy" }] });
+    const id = callbacksOf(h.rec)[0]!.id.split(":")[1]!;
+    const store = h.any.replyButtonsStore as ReplyButtonStore;
+    const [oldChannel] = h.any.fleetConfig.channels;
+    h.any.fleetConfig.channels = [{ ...oldChannel, id: "other-discord" }];
+    h.any.worlds.delete("dc");
+    h.any.adapter = null;
+    vi.setSystemTime(new Date(store.get(id)!.expiresAt));
+    await h.any.replyButtons().sweep();
+    expect(store.get(id)?.settledAt).toBe(Date.now());
+    expect(h.rec.settles).toEqual([]);
+  });
+
   it("settling is once: two settles racing (a late click and the sweep) update the platform message once", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-09T00:00:00Z"));

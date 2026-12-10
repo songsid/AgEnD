@@ -9,6 +9,7 @@ import type { HumanAuthority } from "./authority/web-authority.js";
 import { t } from "./locale.js";
 import { promptReason } from "./prompts/reasons.js";
 import { REPLY_BUTTONS_CLOSED } from "./channel/reply-button-status.js";
+import { isMessageEditTargetGone, ReplyTargetGoneError } from "./channel/message-edit-errors.js";
 import {
   REPLY_BUTTON_PREFIX, newReplyButtonsId, parseReplyButtonCallback, replyButtonCallback, replyButtonsClickPlace,
   type ReplyButton, type ReplyButtonSet, type ReplyButtonStore,
@@ -59,6 +60,8 @@ export interface ReplyButtonsDeps {
   /** Wall clock: an expiry is a calendar instant that must hold across restarts. */
   now(): number;
   adapterFor(adapterId: string): ChannelAdapter | undefined;
+  /** False only when the connection is absent from the loaded fleet configuration. */
+  adapterConfigured?(adapterId: string): boolean;
   /** May this platform user answer this set — someone who may message its instance there? */
   mayClick(set: ReplyButtonSet, userId: string): boolean;
   /** Deliver the choice to the instance as an inbound message; false when it could not be delivered. */
@@ -302,12 +305,18 @@ export class ReplyButtonsController {
     try {
       this.deps.publish(set.instance, view);
       const adapter = this.deps.adapterFor(set.adapterId);
-      if (!adapter && set.adapterId !== "web") throw new Error("Reply platform is unavailable");
+      if (!adapter && set.adapterId !== "web" && this.deps.adapterConfigured?.(set.adapterId) !== false) {
+        throw new Error("Reply platform is unavailable");
+      }
       await edit(adapter);
       if (this.stopped) return false;
       this.deps.store.markSettled(set.id, this.deps.now());
       return true;
     } catch (err) {
+      if (!this.stopped && (err instanceof ReplyTargetGoneError || isMessageEditTargetGone(err))) {
+        this.deps.store.markSettled(set.id, this.deps.now());
+        return false;
+      }
       this.deps.logger.warn({ err: (err as Error).message, set: set.id }, "Could not settle a reply on the platform");
       if (!this.stopped) {
         this.retryingSettlement.add(set.id);

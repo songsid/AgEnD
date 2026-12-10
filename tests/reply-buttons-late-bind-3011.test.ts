@@ -8,6 +8,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DiscordAPIError } from "discord.js";
+import { GrammyError } from "grammy";
 import { ReplyButtonStore } from "../src/reply-buttons.js";
 import { ReplyButtonsController, type ReplyButtonsDeps } from "../src/reply-buttons-controller.js";
 import type { PollConfig } from "../src/reply-polls.js";
@@ -24,10 +26,12 @@ function rig() {
   const infos: Array<[object, string | undefined]> = [];
   const settled: unknown[] = [];
   const adapter = { settleReplyButtons: vi.fn(async (...a: unknown[]) => { settled.push(a); }), renderPoll: vi.fn(async () => {}) };
+  const adapterFor = vi.fn<ReplyButtonsDeps["adapterFor"]>(() => adapter as never);
+  const adapterConfigured = vi.fn(() => true);
   const deliver = vi.fn(async () => true);
   const deps: ReplyButtonsDeps = {
     store, now: () => now, monotonic: () => now,
-    adapterFor: () => adapter as never, mayClick: (_set, user) => user === "alice", deliver, publish: () => {},
+    adapterFor, adapterConfigured, mayClick: (_set, user) => user === "alice", deliver, publish: () => {},
     admitResults: (_set, key, text) => { admitted.push({ key, text }); return true; },
     logger: { info: (o, m) => { infos.push([o, m]); }, warn() {} },
     setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; },
@@ -35,7 +39,7 @@ function rig() {
   };
   let ctl = new ReplyButtonsController(deps);
   cleanup.push(() => { ctl.stop(); store.close(); rmSync(dir, { recursive: true, force: true }); });
-  return { store, get ctl() { return ctl; }, timers, admitted, infos, settled, adapter, deliver,
+  return { store, get ctl() { return ctl; }, timers, admitted, infos, settled, adapter, adapterFor, adapterConfigured, deliver,
     restart: () => { ctl.stop(); ctl = new ReplyButtonsController(deps); },
     advance: (ms: number) => { now += ms; }, now: () => now };
 }
@@ -165,4 +169,55 @@ it("an expired reply remains closed across controller restart even if the wall c
   await r.ctl.sweep();
   expect(r.adapter.settleReplyButtons).toHaveBeenCalledTimes(2);
   expect(r.store.get(p.id)).toMatchObject({ closedAt: due, settledAt: r.now() });
+});
+
+it("retires a Telegram reply edit when the provider confirms the message is gone", async () => {
+  const r = rig();
+  const p = r.ctl.prepare({ ...where, adapterId: "tg" }, [{ label: "Yes", value: "yes" }]);
+  r.ctl.bind(p.id, "m1");
+  r.adapter.settleReplyButtons.mockRejectedValueOnce(new GrammyError("edit refused",
+    { ok: false, error_code: 400, description: "Bad Request: message to edit not found" }, "editMessageReplyMarkup", {}));
+  r.advance(r.store.get(p.id)!.expiresAt - r.now());
+  await r.ctl.sweep();
+  expect(r.store.get(p.id)?.settledAt).toBe(r.now());
+  expect(r.timers).toEqual([]);
+  await r.ctl.sweep();
+  expect(r.adapter.settleReplyButtons).toHaveBeenCalledTimes(1);
+});
+
+it("retires a Discord poll edit when the provider confirms the message is gone", async () => {
+  const r = rig();
+  const poll: PollConfig = { seconds: 20, multi: false, reveal: "close", showVoters: true, question: "Q?" };
+  const p = r.ctl.prepare(where, [{ label: "A", value: "a" }, { label: "B", value: "b" }], poll);
+  r.ctl.bind(p.id, "m1");
+  r.adapter.renderPoll.mockRejectedValueOnce(new DiscordAPIError({ code: 10008, message: "Unknown Message" },
+    10008, 404, "GET", "/fixture", { body: {} }));
+  expect(await r.ctl.closeEarly(where.instance, p.id)).toEqual({ ok: true, voted: 0 });
+  expect(r.store.get(p.id)?.settledAt).toBe(r.now());
+  expect(r.timers).toEqual([]);
+  await r.ctl.sweep();
+  expect(r.adapter.renderPoll).toHaveBeenCalledTimes(1);
+  expect(r.admitted).toHaveLength(1);
+});
+
+it.each([true, false])("retries a missing adapter only if the connection is still configured (%s)", async configured => {
+  const r = rig();
+  const p = r.ctl.prepare(where, [{ label: "Yes", value: "yes" }]);
+  r.ctl.bind(p.id, "m1");
+  r.adapterFor.mockReturnValueOnce(undefined);
+  r.adapterConfigured.mockReturnValue(configured);
+  r.advance(r.store.get(p.id)!.expiresAt - r.now());
+  await r.ctl.sweep();
+  if (configured) {
+    expect(r.store.get(p.id)?.settledAt).toBeNull();
+    r.advance(30_000);
+    r.timers.find(t => t.ms === 30_000)!.fn();
+    await flush();
+    expect(r.adapter.settleReplyButtons).toHaveBeenCalledTimes(1);
+  } else {
+    expect(r.timers).toEqual([]);
+    await r.ctl.sweep();
+    expect(r.adapter.settleReplyButtons).not.toHaveBeenCalled();
+  }
+  expect(r.store.get(p.id)?.settledAt).toBe(r.now());
 });
