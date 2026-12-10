@@ -11,6 +11,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
 import { personKeyString } from "../src/hub/identity.js";
 import type { HubExposure, HubRoomAsk } from "../src/hub/types.js";
+import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../src/hub/room-file-count-model.js";
+import { formatRoomAskPrompt } from "../src/hub/member/room-ask.js";
+import { roomAskBaseSchema, roomContextSchema } from "../src/hub/protocol.js";
+import { roomHistoryMessageSchema } from "../src/hub/room-history-model.js";
 
 let r: Awaited<ReturnType<typeof s3bRig>> | undefined;
 afterEach(async () => { await r?.close(); r = undefined; });
@@ -59,6 +63,43 @@ it("an older link (no room-answer-buttons-v1) gets the words only", async () => 
   const w = await world(BASE), f = await w.upload("plan.txt", "the plan");
   const sent = await w.ask([f.id]);
   expect(sent).not.toHaveProperty("attachments");
+});
+
+it.each([true, false])("only a count-aware Fleet gets counts for an earlier attachment-only post (%s)", async countAware => {
+  const w = await world([...BASE, "room-answer-buttons-v1", "room-history-v1", ...(countAware ? [HUB_ROOM_FILE_COUNT_CAPABILITY] : [])]);
+  const [a, b] = await Promise.all([w.upload("plan.txt", "the plan"), w.upload("notes.txt", "the notes")]);
+  const earlier = await w.r.call(w.alex, "POST", `/hub/v1/rooms/${w.id}/messages`, {
+    text: "", files: [a.id, b.id], mentions: [], idempotencyKey: randomUUID(),
+  });
+  expect(earlier.status).toBe(200);
+  const current = await w.upload("current.txt", "for the agent");
+  const sent = await w.ask([current.id]);
+  const saved = w.r.db.prepare("SELECT payload_ref FROM hub_room_deliveries WHERE id=?").get(sent.messageId) as { payload_ref: string };
+  const retained = JSON.parse(w.r.httpDeps.content.get(saved.payload_ref)!.question!);
+  expect(roomAskBaseSchema.safeParse(retained).success).toBe(true);
+  expect(retained.context[0]).not.toHaveProperty("fileCount");
+  expect(sent.context).toEqual([{ author: "Alex", text: "", at: expect.any(Number), ...(countAware ? { fileCount: 2 } : {}) }]);
+  expect(sent.attachments?.map(file => file.id)).toEqual([current.id]);
+  expect(JSON.stringify(sent)).not.toContain(a.id);
+  await expect(w.r.http.receive(w.r.frame("attachment.get", { id: a.id, offset: 0 }, w.link) as never, w.link))
+    .rejects.toMatchObject({ code: "not-found" });
+
+  const history = await w.r.http.receive(w.r.frame("room.history", { exposureId: w.notes.id, room: w.id }, w.link) as never, w.link);
+  expect(history?.type).toBe("room.history-result");
+  if (history?.type !== "room.history-result" || !history.payload.ok) throw Error("Missing room history");
+  const earlierHistory = history.payload.messages.find(row => row.id === earlier.json.id);
+  expect(earlierHistory).toMatchObject({ id: earlier.json.id, text: "" });
+  if (countAware) {
+    expect(earlierHistory?.fileCount).toBe(2);
+    expect(roomContextSchema.safeParse(sent.context[0]).success).toBe(false);
+    expect(formatRoomAskPrompt(sent, "hub-room-example")).toContain(
+      "[2 files, not given to you. Ask the sender to attach them to a message that @mentions you.]");
+  } else {
+    expect(roomAskBaseSchema.safeParse(sent).success).toBe(true);
+    expect(history.payload.messages.every(row => roomHistoryMessageSchema.omit({ fileCount: true }).safeParse(row).success)).toBe(true);
+    expect(formatRoomAskPrompt(sent, "hub-room-example")).not.toContain("not given to you");
+  }
+  expect(JSON.stringify(history.payload)).not.toContain(a.id);
 });
 
 it("an answer's staged files bind to the answer post, which members see and read", async () => {

@@ -1,6 +1,7 @@
 import { ownerPreview, type OwnerMessagePreview } from "./owner-preview.js";
 import { redactSavedRoomContext } from "./context.js";
 import {HUB_ROOM_HISTORY_CAPABILITY,ROOM_HISTORY_BYTES,ROOM_HISTORY_NOTE,roomHistorySchema,type HubRoomHistoryResult} from "../room-history-model.js";
+import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
 import { validPeopleQuery } from "../people-query.js";
 import {spendRoomHistory,historyBinding,historyCursor,readHistoryCursor} from "./history.js";
 import {boundedRoomText} from "./context.js";
@@ -549,12 +550,17 @@ export class HubGroupRooms {
         AND NOT EXISTS(SELECT 1 FROM hub_room_deliveries d WHERE d.id=hub_room_posts.delivery_id AND d.state='answered' AND d.reason_code='acknowledged-by-reaction' AND d.answer_id IS NULL)
         ORDER BY sequence DESC LIMIT ?`).all(room.id,room.floor,room.floor,room.floor,until,(body.limit??20)+1) as PostRow[];
       const messages:Extract<HubRoomHistoryResult,{ok:true}>["messages"]=[];
+      const page = rows.slice(0,body.limit??20);
+      const files = link.features.has(HUB_ROOM_FILE_COUNT_CAPABILITY)
+        ? this.filesStore()?.countsForMessages(db, room.id, page.filter(row => row.deleted_at === null).map(row => row.id))
+        : undefined;
       const result=()=>({ok:true as const,roomId:room.id,note:ROOM_HISTORY_NOTE as typeof ROOM_HISTORY_NOTE,messages:[...messages].reverse(),
         ...(messages.length<rows.length&&messages.length?{next_cursor:historyCursor(binding,messages[messages.length-1]!.id)}:{})});
-      for(const row of rows.slice(0,body.limit??20)){
+      for(const row of page){
         const raw=this.core.deps.content.get(row.content_ref)?.question??"",text=boundedRoomText(raw,2048);
         const by=this.viaAuthor(row);
-        messages.push({id:row.id,sequence:row.sequence,at:row.created_at,author:{kind:row.author_kind,name:boundedRoomText(by.name??row.author_name,256),...(by.via?{via:{kind:by.via.kind,name:boundedRoomText(by.via.name,256)}}:{})},text,...(text!==raw?{truncated:true as const}:{})});
+        const fileCount = files?.get(row.id);
+        messages.push({id:row.id,sequence:row.sequence,at:row.created_at,author:{kind:row.author_kind,name:boundedRoomText(by.name??row.author_name,256),...(by.via?{via:{kind:by.via.kind,name:boundedRoomText(by.via.name,256)}}:{})},text,...(text!==raw?{truncated:true as const}:{}),...(fileCount?{fileCount}:{})});
         if(Buffer.byteLength(JSON.stringify(result()))>ROOM_HISTORY_BYTES){messages.pop();break;}
       }
       return result();
