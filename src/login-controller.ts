@@ -1,7 +1,6 @@
 import {
   LOGIN_CONFIRM_CALLBACK_PREFIX,
   LOGIN_TOKEN_RESEND_PREFIX,
-  type PromptCallbackPrefix,
 } from "./prompts/registry.js";
 import type { TunnelReservation } from "./tunnel/purpose-lane.js";
 /**
@@ -254,7 +253,7 @@ export interface LoginControllerDeps {
   agentLabel?(name: string): string;
   /** Post nonce buttons (FleetManager.postNonceButtonPrompt). Rejects when the platform refused. */
   postButtons(opts: {
-    prefix: PromptCallbackPrefix; instanceName: string; chat: LoginChat; message: string;
+    prefix: string; instanceName: string; chat: LoginChat; message: string;
     choices: Array<{ action: string; label: string }>; expiredText: string;
     /** The credential profile the buttons sign in (#1699): a click must never fall back to the default login. */
     profile?: string;

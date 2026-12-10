@@ -1,4 +1,3 @@
-import type { PromptCallbackPrefix } from "./registry.js";
 import type { RemoteCard } from "../backend/types.js";
 import type { AlertData, ChannelAdapter, Choice } from "../channel/types.js";
 import type { PreparedContactChange } from "../contact-change-proposals.js";
@@ -127,7 +126,7 @@ export interface AdapterCallbackData {
 export type PrivateSentMessage = import("../channel/types.js").SentMessage & { retire?: (text: string) => Promise<void> };
 
 export interface PostNonceButtonPromptOptions {
-  prefix: PromptCallbackPrefix;
+  prefix: string;
   alertType: AlertData["type"];
   instanceName: string;
   adapter: ChannelAdapter;
