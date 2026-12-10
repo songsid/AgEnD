@@ -137,8 +137,10 @@ describe("H1: when the floor applies", () => {
   it("lets the agent answer its own chat while the question only waits, never from the answer turn or an unknown turn", () => {
     for (const tool of ["reply", "edit_message", "react"]) {
       expect(floor(null, true, tool).result, tool).toBeNull();
-      expect(floor("hub-q1", true, tool).result, tool).toBe(copy.hubturn);
-      expect(floor(undefined, true, tool).result, tool).toBe(copy.hubturn);
+      expect(floor("hub-q1", true, tool).result, tool).toBe(copy.hubturn);    // M-4356: a known Hub answer turn says so
+      expect(floor("hub-q1", new Error("unreadable"), tool).result, tool).toBe(copy.hubturn);
+      expect(floor(undefined, true, tool).result, tool).toBe(copy.hubunknown);  // an unknown turn: never claims a Hub turn
+      expect(floor(undefined, new Error("unreadable"), tool).result, tool).toBe(copy.hubunknown);   // a failed window read too
     }
     expect(floor(null, true, "set_display_name").result).toBe(copy.settings);
     expect(floor(null, true, "get_fleet_config").result).toBe(copy.fleet);
