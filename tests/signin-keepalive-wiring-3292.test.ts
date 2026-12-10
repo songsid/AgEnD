@@ -9,6 +9,9 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer, request, type Server } from "node:http";
 import { WebSessionStore, csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
@@ -122,10 +125,15 @@ describe("Needs you: a kept sign-in", () => {
       { id: "keepalive:transient:codex::2000", type: "backend", instance: "", reason: "backend_signin", detail: "Codex · default sign-in: failing since 2026-11-05", since: 2_000, keepAlive: true, owner: "dc" },
     ]);
     // The chat line names which sign-in and why (the chat shows no detail line); a plain backend sign-in keeps its bare title.
-    const hub = new NeedsYouHub({ mono: () => 0, t: (k: string) => (k === "needs.reason.backend_signin" ? "Backend sign-in needed" : k) } as never);
-    expect((hub as any).lineTitle(items[0])).toBe("Backend sign-in needed: Claude Code · work: this sign-in ends by 2026-11-18");
-    const plain = deriveNeedsYou(inputs({ backendSignIns: [{ backend: "codex", since: 1, browser: true }] }))[0]!;
-    expect((hub as any).lineTitle(plain)).toBe("Backend sign-in needed");
+    const dataDir = mkdtempSync(join(tmpdir(), "agend-signin-needs-you-"));
+    try {
+      const hub = new NeedsYouHub({ dataDir, mono: () => 0, t: (k: string) => (k === "needs.reason.backend_signin" ? "Backend sign-in needed" : k) } as never);
+      expect((hub as any).lineTitle(items[0])).toBe("Backend sign-in needed: Claude Code · work: this sign-in ends by 2026-11-18");
+      const plain = deriveNeedsYou(inputs({ backendSignIns: [{ backend: "codex", since: 1, browser: true }] }))[0]!;
+      expect((hub as any).lineTitle(plain)).toBe("Backend sign-in needed");
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
     // A changed line renders again.
     const other = deriveNeedsYou(inputs({ signInKeepAlive: [{ backend: "claude-code", profile: "work", kind: "ending", detail: "different", since: 1_000, owner: "dc", signIn: true }] }));
     expect(renderSignature(other, 5_000)).not.toBe(renderSignature(items.slice(0, 1), 5_000));
