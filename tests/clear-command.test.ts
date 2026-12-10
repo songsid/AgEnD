@@ -7,7 +7,7 @@ import { CLEAR_UNSUPPORTED_MSG, TopicCommands } from "../src/topic-commands.js";
 import type { InboundMessage } from "../src/channel/types.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { cachedCommandDaemon } from "./helpers/cached-command-daemon.js";
-import { setLocale } from "../src/locale.js";
+import { setLocale, t } from "../src/locale.js";
 
 function inbound(userId: string): InboundMessage {
   return {
@@ -276,6 +276,31 @@ describe("/clear nonce confirmation", () => {
 
     await (fm as any).handleClearConfirmation(callback(confirmId), "telegram-main");
     expect(ipcSend).not.toHaveBeenCalled();
+  });
+
+  it.each(["telegram", "discord"] as const)("a queued %s press cannot edit the card while expiry is in flight", async type => {
+    vi.useFakeTimers();
+    const { fm, adapter, ipcSend, notifyAlert, editMessageRemoveButtons } = setup(type);
+    let finishExpiry!: () => void;
+    const expiry = new Promise<void>(resolve => { finishExpiry = resolve; });
+    editMessageRemoveButtons.mockReturnValueOnce(expiry);
+    adapter.removeMessageButtons = vi.fn().mockResolvedValue(undefined);
+    await fm.promptClearConfirmation("worker", "worker-topic", adapter, "fleet-group", "worker-topic");
+    const confirmId = alertChoices(notifyAlert)[0].id;
+    const title = t("clear.confirm_message", "worker");
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(editMessageRemoveButtons).toHaveBeenCalledExactlyOnceWith("fleet-group", "clear-message",
+      title + "\n" + t("clear.expired", "worker"), "worker-topic");
+    const ack = vi.fn();
+    await (fm as any).handleClearConfirmation({
+      ...callback(confirmId, type), clickedText: title, clickedButtonPresent: true, ack,
+    }, adapter.id, adapter);
+    expect(ack).toHaveBeenCalledWith(t("buttons.stale_named", title));
+    expect(editMessageRemoveButtons).toHaveBeenCalledTimes(1);
+    expect(adapter.removeMessageButtons).not.toHaveBeenCalled();
+    expect(ipcSend).not.toHaveBeenCalled();
+    finishExpiry();
+    await expiry;
   });
 
   it("a non-admin click does not consume the confirmation", async () => {

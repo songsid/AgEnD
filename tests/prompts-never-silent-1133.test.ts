@@ -196,7 +196,7 @@ describe("Telegram answers a click once the fleet has decided", () => {
         answers.push(payload);
         if (answerFails) throw new Error("query is too old");
       }
-      if (method === "editMessageText") edits.push(payload);
+      if (method === "editMessageText" || method === "editMessageReplyMarkup") edits.push({ method, payload });
       return { ok: true, result: true };
     });
     const update = (data: string, content: object = {}) => bot.handleUpdate({
@@ -228,7 +228,7 @@ describe("Telegram answers a click once the fleet has decided", () => {
     } });
     await vi.waitFor(() => expect(edits).toHaveLength(1));
     expect(answers).toEqual([expect.objectContaining({ text: t("buttons.stale_named", "Sign in to Codex?") })]);
-    expect(edits).toEqual([expect.objectContaining({ text: "Sign in to Codex?\n" + t("buttons.stale"), reply_markup: { inline_keyboard: [] } })]);
+    expect(edits).toEqual([{ method: "editMessageReplyMarkup", payload: expect.objectContaining({ reply_markup: { inline_keyboard: [] } }) }]);
   });
 
   it("an unanswered click is answered anyway", async () => {

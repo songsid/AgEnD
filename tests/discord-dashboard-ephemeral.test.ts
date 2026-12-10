@@ -288,11 +288,11 @@ describe("Discord /dashboard: the ephemeral menu is answered and edited through 
   it("a stale button (its nonce is gone) collapses on the clicked ephemeral message and tells the clicker", async () => {
     const h = rig();
     const menu = await h.slash();
-    const firstLine = menu.content.split("\n")[0];
+    const originalText = menu.content;
     for (const e of h.s.pendingNonceButtons.values()) clearTimeout(e.timer);
     h.s.pendingNonceButtons.clear(); // e.g. a fleet restart since the menu was posted
     await h.click(menu, "local"); await h.settle();
-    expect(menu.content).toBe(firstLine + "\n" + t("buttons.stale"));
+    expect(menu.content).toBe(originalText);
     expect(buttons(menu)).toBe(0);
     expect([...h.discord.messages.values()].some(m => m.ephemeral && m.content === t("buttons.stale_named", t("dashboard.title")))).toBe(true);
     expect(h.discord.channelFetches).toBe(0);

@@ -15821,7 +15821,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     entry.timer = setTimeout(() => {
       if (this.pendingNonceButtons.get(nonce) !== entry) return;
       this.pendingNonceButtons.delete(nonce);
-      this.collapseNoncePrompt(entry)?.catch(err => this.logger.debug({ err }, "Failed to expire the public link's close prompt"));
+      this.collapseNoncePrompt(entry)?.catch(() => this.logger.debug({ prefix: entry.prefix }, "Failed to expire the public link's close prompt"));
     }, 5 * 60_000);
     entry.timer.unref?.();
     this.pendingNonceButtons.set(nonce, entry);
@@ -24430,8 +24430,6 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     callbackAdapterId: string,
     receivingAdapter?: ChannelAdapter,
     staleHandling?: {
-      /** Strip only the keyboard, preserving the message text (tips stay readable). */
-      keepText?: boolean;
       /** Always-delivered follow-up. Edits can fail silently — Telegram refuses
        * ANY edit on messages older than 48h, exactly the age of a restart-orphaned
        * button — so a fresh message is the only guaranteed feedback. */
@@ -24474,15 +24472,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         "Could not collapse an expired prompt's buttons");
       const endedKey = match && nonceMessageKey(callbackAdapterId, data.chatId, data.messageId) + "\0" + match[1];
       if (data.clickedButtonPresent !== false && !(endedKey && this.endedNonceButtons?.has(endedKey))) {
-        const context = signIn ? data.clickedText : clickedTitle;
-        if (staleHandling?.keepText || !context) {
-          if (data.replaceClickedButtons) data.replaceClickedButtons([]).catch(collapseFailed);
-          else adapter?.removeMessageButtons?.(data.chatId, data.messageId, data.threadId).catch(collapseFailed);
-        } else {
-          const text = endedPromptText(context, t("buttons.stale"));
-          if (data.editClicked) data.editClicked(text).catch(collapseFailed);
-          else adapter?.editMessageRemoveButtons?.(data.chatId, data.messageId, text, data.threadId).catch(collapseFailed);
-        }
+        // The click can carry an old snapshot. It can name the card, but only
+        // the authoritative expiry or decision may replace the visible text.
+        if (data.replaceClickedButtons) data.replaceClickedButtons([]).catch(collapseFailed);
+        else adapter?.removeMessageButtons?.(data.chatId, data.messageId, data.threadId).catch(collapseFailed);
       }
       if (staleHandling?.notice) {
         adapter?.sendText(data.chatId, staleHandling.notice, { threadId: data.threadId })
@@ -25584,7 +25577,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // nonce by days. Keep the tip text readable and always tell the clicker
       // what to do next (the keyboard edit itself can be refused: Telegram
       // rejects edits on messages older than 48h).
-      { keepText: true, notice: t("tips.expired_use_tips") },
+      { notice: t("tips.expired_use_tips") },
     );
     if (claimed === null) return false;
     if (claimed === "consumed") return true;
@@ -25697,7 +25690,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       data,
       callbackAdapterId,
       receivingAdapter,
-      { keepText: true, notice: t("tips.expired_use_tips") },
+      { notice: t("tips.expired_use_tips") },
     );
     if (claimed === null) return false;
     if (claimed === "consumed") return true;
@@ -26935,10 +26928,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   /** A lapsed prompt's buttons collapsed to its expired text — through its own interaction when it is private. */
   private collapseNoncePrompt(entry: NonceButtonEntry): Promise<void> | undefined {
+    this.rememberEndedNonce(entry);
     const text = endedPromptText(entry.endContext, entry.expiredText);
-    const edit = entry.retire ? entry.retire(text) : entry.messageId && entry.adapter.editMessageRemoveButtons
+    if (entry.retire) return entry.retire(text);
+    return entry.messageId && entry.adapter.editMessageRemoveButtons
       ? entry.adapter.editMessageRemoveButtons(entry.chatId, entry.messageId, text, entry.threadId) : undefined;
-    return edit?.then(() => this.rememberEndedNonce(entry));
   }
 
   private rememberEndedNonce(entry: NonceButtonEntry): void {

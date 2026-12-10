@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
-import { t } from "../src/locale.js";
 import { TopicCommands } from "../src/topic-commands.js";
 import { SchedulerDb } from "../src/scheduler/db.js";
 import {
@@ -593,8 +592,8 @@ describe("stale tip buttons (restart-orphaned)", () => {
       "tg-main", adapter,
     );
     expect(consumed).toBe("consumed");
-    expect(editMessageRemoveButtons).toHaveBeenCalledWith("fleet", "old-tip", "Agent looks stuck\n" + t("buttons.stale"), "general-topic");
-    expect(removeMessageButtons).not.toHaveBeenCalled();
+    expect(editMessageRemoveButtons).not.toHaveBeenCalled();
+    expect(removeMessageButtons).toHaveBeenCalledWith("fleet", "old-tip", "general-topic");
     expect(sendText).not.toHaveBeenCalled();
   });
 });
