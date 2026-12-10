@@ -64,6 +64,7 @@ it as a new call. Older Hubs have no one-to-one posts: the asker sees more only 
 | "this Hub can't send buttons yet" | This Hub has no buttons. | Report text only with the same id. |
 | "Not delivered to the Hub asker: the question is no longer open" | Withdrawn, revoked, replaced, or the Hub is unreachable. | Nothing; your owner sees it in Needs you. |
 | "Sent to the Hub, but its acknowledgement is uncertain" | It may have arrived. | Never send it again; your owner sees it in Needs you. |
+| "Not available: room history is off on this Fleet…" (`hub_room_history`) | Your owner has not turned on Request-based contact approvals. | Answer from the recent messages the question carried (up to 30, plus the message being replied to; text only); say so if you need more. |
 
 Other tools say "Not available" or "Nothing changed" during a Hub request (another room's history, task cards,
 schedules, agents, owner approvals): a Hub request can't use them. Answer with what you may share.
