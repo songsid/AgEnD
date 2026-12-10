@@ -172,7 +172,8 @@ export function groupSteps(rows, steps, opts = {}) {
       const ts = (sg.items[0] && sg.items[0].ts) || sg.reply.ts || 0;
       const base = { key: `act:${tkey}:${sg.n}`, turn: turn.turn, n: sg.n, items: sg.items, trailing: [], ts, from: sg.from, to: sg.reply.ts || 0, ended: true, turnEnded: ended, ...(partial && sg.n === 0 ? { partial: true } : {}) };
       if (where) { groups.push({ ...base, ...where }); return; }
-      const awaiting = lastTurn && (sg.reply.status === "running" || (sg.reply.ts && now - sg.reply.ts < AWAIT_ROW_MS));
+      // M-4321: held steps (`stale`) of an agent the page doesn't know is busy wait for no row: the reply may have long been sent.
+      const awaiting = lastTurn && !(opts.stale && !opts.busy) && (sg.reply.status === "running" || (sg.reply.ts && now - sg.reply.ts < AWAIT_ROW_MS));
       if (!awaiting) { groups.push({ ...base, level: "none", rowKey: null }); return; }
       if (live) groups.push({ ...live, level: "none", ended: true });
       live = { ...base, level: "live", rowKey: null, ended: false, ...(sg.reply.anchor && sg.reply.anchor.messageId ? { waitsFor: sg.reply.anchor.messageId } : {}) };
