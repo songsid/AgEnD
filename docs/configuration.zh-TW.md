@@ -375,7 +375,7 @@ Context 監控設定。Guardian 輪詢 CLI 的 statusline 以取得 context 使�
 
 ### 回報關係
 
-每個 instance 可以用 `reports_to` 填寫直屬上級的 fleet instance 名稱。Dashboard 的組織圖（Canvas 和 List）、使用自訂排序的側欄，以及 Office 都會呈現這項關係。Team 成員、delegate 目標和 broadcast 對象沿用各自的設定。General 一律是根節點。自我引用、未知名稱或循環都會被拒絕。透過 Settings 或 `delete_instance` 刪除上級時，同一次儲存會一併清掉直接下級的引用。Agent 用 `create_instance` 或 `deploy_template` 建立的 Agent，預設 `reports_to` 是建立它的 Agent（General 建立的除外）。呼叫時可以指定另一個 Agent，或傳 `null` 表示不設上級。建立 `runtime: "windows"` 的 Agent 時不接受 `reports_to`，請在建立後到「設定 › 進階 › 設定檔編輯器」設定。
+每個 instance 可以用 `reports_to` 填寫直屬上級的 fleet instance 名稱。Dashboard 的組織圖（Canvas 和 List）、使用自訂排序的側欄，以及 Office 都會呈現這項關係。Team 成員、delegate 目標和 broadcast 對象沿用各自的設定。General 一律是根節點。自我引用、未知名稱或循環都會被拒絕。設定裡每個 Agent 的頁面在「進階 › 組織圖」有「上層 Agent」選單，列出不在這個 Agent 底下的其他 Agent。General 的選單無法變更。Windows Agent 請在「設定 › 進階 › 設定編輯器」設定 `reports_to`。透過 Settings 或 `delete_instance` 刪除上級時，同一次儲存會一併清掉直接下級的引用。Agent 用 `create_instance` 或 `deploy_template` 建立的 Agent，預設 `reports_to` 是建立它的 Agent（General 建立的除外）。呼叫時可以指定另一個 Agent，或傳 `null` 表示不設上級。建立 `runtime: "windows"` 的 Agent 時不接受 `reports_to`，請在建立後到「設定 › 進階 › 設定編輯器」設定。
 
 以下範例假設 fleet 已有 `general`。請把欄位加在原有的 instance 項目下。
 

@@ -177,13 +177,6 @@ export interface ChannelAdapter extends EventEmitter {
    * threadId follows the same routing rule as react. */
   unreact?(chatId: string, messageId: string, emoji: string, threadId?: string): Promise<void>;
 
-  sendApproval(
-    prompt: PermissionPrompt,
-    callback: (decision: "approve" | "approve_always" | "deny") => void,
-    signal?: AbortSignal,
-    threadId?: string,
-  ): Promise<ApprovalHandle>;
-
   downloadAttachment(fileId: string): Promise<string>;
   /**
    * Stickers this bot can send (#1226). Discord: the stickers of the server the
@@ -250,6 +243,7 @@ export interface ChannelAdapter extends EventEmitter {
   getTopicIconStickers?(): Promise<{ customEmojiId: string; emoji: string }[]>;
 }
 
+/** @deprecated The legacy channel tool-approval prompt has been removed. */
 export interface ApprovalHandle {
   cancel(): void;
 }
@@ -406,12 +400,14 @@ export interface Attachment {
   transcription?: string;
 }
 
+/** @deprecated The legacy channel tool-approval prompt has been removed. */
 export interface PermissionPrompt {
   tool_name: string;
   description: string;
   input_preview?: string;
 }
 
+/** @deprecated The legacy channel tool-approval prompt has been removed. */
 export interface ApprovalResponse {
   decision: "approve" | "approve_always" | "deny";
   respondedBy?: { channelType: string; userId: string };

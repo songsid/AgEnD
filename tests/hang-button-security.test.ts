@@ -1,3 +1,4 @@
+import { promptReason } from "../src/prompts/reasons.js";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -138,7 +139,7 @@ describe("hang notification buttons", () => {
     expect(editMessage).toHaveBeenCalledWith(
       "fleet-group",
       "hang-message",
-      title + "\n✅ worker restarted.",
+      expect.stringContaining(title + "\n✅ worker restarted. admin answered at "),
       "worker-topic",
     );
   });
@@ -182,7 +183,7 @@ describe("hang notification buttons", () => {
     expect(editMessageRemoveButtons).toHaveBeenCalledWith(
       "fleet-group",
       "hang-message",
-      expect.stringContaining("expired"),
+      expect.stringContaining("Nothing was applied."),
       "worker-topic",
     );
 
@@ -192,7 +193,7 @@ describe("hang notification buttons", () => {
     expect(editMessageRemoveButtons).toHaveBeenLastCalledWith(
       "fleet-group",
       "hang-message",
-      expect.stringContaining("expired"),
+      expect.stringContaining("Nothing was applied."),
       "worker-topic",
     );
   });
@@ -207,7 +208,7 @@ describe("hang notification buttons", () => {
 
     expect(handled).toBe(true);
     expect(restartSingleInstance).not.toHaveBeenCalled();
-    expect(ack).toHaveBeenCalledExactlyOnceWith(t("buttons.stale_named", "Worker looks stuck. Restart?"));
+    expect(ack).toHaveBeenCalledExactlyOnceWith(promptReason("unknown"));
     expect(removeMessageButtons).toHaveBeenCalledExactlyOnceWith("fleet-group", "hang-message", "worker-topic");
     expect(editMessageRemoveButtons).not.toHaveBeenCalled();
   });
@@ -223,7 +224,7 @@ describe("hang notification buttons", () => {
     expect(editMessage).toHaveBeenCalledWith(
       "fleet-group",
       "hang-message",
-      notifyAlert.mock.calls[0][1].message.split("\n")[0] + "\n" + t("hang.restart_failed", "worker", "Instance not found: worker"),
+      expect.stringContaining(notifyAlert.mock.calls[0][1].message.split("\n")[0] + "\n" + t("hang.restart_failed", "worker", "Instance not found: worker") + " admin answered at "),
       "worker-topic",
     );
   });
@@ -238,7 +239,7 @@ describe("hang notification buttons", () => {
     expect(editMessageRemoveButtons).toHaveBeenCalledWith(
       "fleet-group",
       "hang-message",
-      expect.stringContaining("expired"),
+      expect.stringContaining("Nothing was applied."),
       "worker-topic",
     );
 

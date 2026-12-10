@@ -150,7 +150,7 @@ register("agentPage", {
     tip_mcpProxy: "MCP 伺服器掛掉、Agent 又沒用任何頻道工具回覆時，由 daemon 把畫面最後的文字轉貼到頻道（標示為代回覆）。預設關，開啟時會再請你確認：畫面文字可能含 AgEnD 的遮罩認不出的機密，只有畫面內容可以安全顯示在頻道的 Agent 才建議開。",
     confirmMcpProxy: "要開啟 MCP 代為回覆嗎？MCP 伺服器掛掉時，AgEnD 會把這個 Agent 畫面最後的文字貼到頻道；那段文字可能含 AgEnD 的遮罩認不出的機密。要繼續嗎？",
     tip_boardCards: "這個 Agent 同時最多可進行幾張看板卡片（至少 1）。",
-    elsewhere: "用量提醒（每個 Agent 的規則）→ 設定 › 通知；全隊預設值與工作區規則 → 設定 › Agent 共用設定；只有 fleet.yaml 才有的欄位（重啟策略、成本護欄等）→ 設定 › 進階 › 設定檔編輯器。",
+    elsewhere: "用量提醒（每個 Agent 的規則）→ 設定 › 通知；全隊預設值與工作區規則 → 設定 › Agent 共用設定；只有 fleet.yaml 才有的欄位（重啟策略、成本護欄等）→ 設定 › 進階 › 設定編輯器。",
     deleteAgent: "刪除 Agent…", deleteNote: "刪除前會再確認（與 Agent 清單「更多」選單的刪除同一流程），並先暫存，按「儲存」才會刪。",
     tip_workdirNative: "Windows 原生 Agent 的工作區由 AgEnD 管理，這裡只讀。",
     tip_sandbox: "read-only：只能讀；workspace-write：可寫入工作區。部分 CLI 不支援唯讀。",

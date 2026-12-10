@@ -1,6 +1,6 @@
 /** Pure, bounded buttons-v1 data. No timers, stores, connections or identity/authority on import. */
 import { createHash, randomBytes } from "node:crypto";
-import { parseReplyButtons, type ReplyButton } from "../reply-buttons.js";
+import { parseReplyButtons, type ReplyButton } from "../reply-button-format.js";
 import { parsePoll, type PollConfig } from "../reply-polls.js";
 import type { HubAnswerButtons } from "./types.js";
 import { HubProtocolError, scalarString } from "./validation.js";

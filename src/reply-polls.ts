@@ -1,3 +1,6 @@
+import {
+  REPLY_BUTTON_PREFIX,
+} from "./prompts/registry.js";
 /**
  * #1823: poll mode for a reply's buttons — a Kahoot-style timed vote. Everyone who may talk to the instance there may
  * vote, once each, and may change their vote; at the deadline the agent gets the results as one message. AgEnD only
@@ -7,16 +10,16 @@
  * text. The store (reply-buttons.ts) and the controller (reply-buttons-controller.ts) do the rest.
  */
 import { t } from "./locale.js";
-import type { ReplyButton } from "./reply-buttons.js";
+import type { ReplyButton } from "./reply-button-format.js";
 
 export const POLL_SECONDS_MIN = 10;
 export const POLL_SECONDS_MAX = 24 * 60 * 60;
 export const POLL_OPTIONS_MIN = 2;
 /** How much of the reply's text the results quote as the question. */
 export const POLL_QUESTION_MAX = 300;
-/** Inert callbacks: the status button, and a closed poll's options. Never a set id (`rb:<32 hex>:<i>`). */
-export const POLL_STATUS_CALLBACK = "rb:poll";
-export const POLL_CLOSED_CALLBACK = "rb:pollclosed";
+/** Inert callbacks: the status button, and a closed poll's options. Never a set id (`${REPLY_BUTTON_PREFIX}<32 hex>:<i>`). */
+export const POLL_STATUS_CALLBACK = `${REPLY_BUTTON_PREFIX}poll`;
+export const POLL_CLOSED_CALLBACK = `${REPLY_BUTTON_PREFIX}pollclosed`;
 
 export type PollReveal = "close" | "live";
 export interface PollConfig {

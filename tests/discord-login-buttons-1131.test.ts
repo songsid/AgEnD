@@ -1,3 +1,4 @@
+import { promptReason } from "../src/prompts/reasons.js";
 /**
  * #1131: on Discord, the `/login` backend picker posted by the native slash
  * command did nothing when clicked (an escape-hatch blocker for 2.1.10).
@@ -80,6 +81,7 @@ function setup(guildId = GUILD) {
 
   const click = async (customId: string, where: { guildId: string; channelId: string; messageId: string }) => {
     const deferUpdate = vi.fn().mockResolvedValue(undefined);
+    const followUp = vi.fn().mockResolvedValue(undefined);
     (adapter as any).client.emit("interactionCreate", {
       isButton: () => true,
       isStringSelectMenu: () => false,
@@ -88,11 +90,12 @@ function setup(guildId = GUILD) {
       channelId: where.channelId,
       message: { id: where.messageId },
       user: { id: "admin" },
-      deferUpdate,
+      deferUpdate, followUp,
     });
     await vi.waitFor(() => expect(deferUpdate).toHaveBeenCalledOnce());
     await new Promise(r => setTimeout(r, 0));
     await Promise.all(handled);
+    return followUp;
   };
   const slash = (channelId: string) => ({ userId: "admin", channelId, respond: vi.fn().mockResolvedValue(undefined) });
   return { adapter, fm, posted, warn, startLogin, startInstall, click, slash };
@@ -109,7 +112,7 @@ describe("A: a picker posted by a Discord slash command is clickable (#1131)", (
 
     await click(button, { guildId: GUILD, channelId: "ops-channel", messageId: "msg-1" });
 
-    expect(warn).not.toHaveBeenCalledWith(expect.anything(), "Rejected unauthorized or mismatched button callback");
+    expect(warn).not.toHaveBeenCalledWith(expect.anything(), "Rejected a button callback in a different place");
     expect(startLogin).toHaveBeenCalledOnce();
     expect(startLogin).toHaveBeenCalledWith("codex", expect.objectContaining({ chatId: GUILD, threadId: "ops-channel" }));
   });
@@ -118,9 +121,10 @@ describe("A: a picker posted by a Discord slash command is clickable (#1131)", (
     const { adapter, fm, posted, warn, startLogin, click, slash } = setup();
     await (fm as any).handleLoginSlash(slash("ops-channel"), "discord", adapter);
     const button = posted[0]!.ids[0]!;
-    await click(button, { guildId: GUILD, channelId: "other-channel", messageId: "msg-1" });
+    const followUp = await click(button, { guildId: GUILD, channelId: "other-channel", messageId: "msg-1" });
     expect(startLogin).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ mismatchedFields: "threadId" }), "Rejected unauthorized or mismatched button callback");
+    expect(followUp).toHaveBeenCalledWith({ content: promptReason("wrong-place"), flags: 64 });
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ prefix: "login:" }), "Rejected a button callback in a different place");
   });
 });
 
@@ -130,7 +134,7 @@ describe("A without a configured group_id (group_id is optional; the adapter's g
     await (fm as any).handleLoginSlash(slash("ops-channel"), "discord", adapter);
     const button = posted[0]!.ids.find(id => id.endsWith(":codex"))!;
     await click(button, { guildId: "the-real-guild", channelId: "ops-channel", messageId: "msg-1" });
-    expect(warn).not.toHaveBeenCalledWith(expect.anything(), "Rejected unauthorized or mismatched button callback");
+    expect(warn).not.toHaveBeenCalledWith(expect.anything(), "Rejected a button callback in a different place");
     expect(startLogin).toHaveBeenCalledWith("codex", expect.objectContaining({ threadId: "ops-channel" }));
   });
 

@@ -1,3 +1,5 @@
+import { promptTime } from "../src/prompts/settle.js";
+import { promptReason } from "../src/prompts/reasons.js";
 /**
  * #1610: on a phone the public link's close button sits right above the code a user taps to copy (#1606), so closing
  * takes two steps: 確定關閉 / 取消 on the same message, with the same owner gate. Rig: a real FleetManager with no
@@ -98,8 +100,8 @@ describe("#1610: closing the public link takes two steps", () => {
     await dmClick(h, close.nonce, "close");
     await dmClick(h, pending(h, true).nonce, "confirm");
     expect(h.s.publicWebLink.status().state).toBe("closed");
-    const signIn = h.adapter.sendDirect.mock.calls[0][1];
-    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", signIn + "\n" + t("dashboard.public_closed"), undefined);
+    const ended = t("dashboard.public_close") + "\n" + t("dashboard.public_closed");
+    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", expect.stringContaining(ended + " admin answered at "), undefined);
   });
 
   it("keeps the Telegram sign-in link and code when its close button expires", async () => {
@@ -108,14 +110,14 @@ describe("#1610: closing the public link takes two steps", () => {
     expect(signIn).toContain("https://sample.trycloudflare.com/signin");
     expect(signIn).toMatch(/Code: [A-Z0-9]{4}-[A-Z0-9]{4}/);
     await vi.advanceTimersByTimeAsync(5 * 60_000);
-    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", signIn + "\n" + t("buttons.stale"), undefined);
+    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", signIn + "\n" + t("prompt.outcome.expired", promptTime(Date.now())), undefined);
   });
 
   it("does not log the private edit payload if expiry of the re-armed close step fails", async () => {
     const h = rig(), close = await openLink(h);
     await dmClick(h, close.nonce, "close");
     const signIn = h.adapter.sendDirect.mock.calls[0][1];
-    const attempted = signIn + "\n" + t("buttons.stale");
+    const attempted = signIn + "\n" + t("prompt.outcome.expired", promptTime(Date.now() + 5 * 60_000));
     h.adapter.editMessageRemoveButtons.mockRejectedValueOnce(Object.assign(new Error(attempted), { payload: { text: attempted } }));
     await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", attempted, undefined);
@@ -144,7 +146,7 @@ describe("#1610: closing the public link takes two steps", () => {
     const step = pending(h, true);
     const ack = vi.fn();
     await dmClick(h, step.nonce, "confirm", { userId: "admin2", ack });
-    expect(ack).toHaveBeenCalledWith(t("buttons.wrong_place"));
+    expect(ack).toHaveBeenCalledWith(promptReason("unknown"));
     expect(h.s.publicWebLink.status().state).toBe("open");
     expect(h.s.pendingNonceButtons.get(step.nonce)).toBe(step);
     await dmClick(h, step.nonce, "confirm");
@@ -158,7 +160,7 @@ describe("#1610: closing the public link takes two steps", () => {
     await dmClick(h, step.nonce, "keep");
     const ack = vi.fn();
     await dmClick(h, step.nonce, "confirm", { ack });
-    expect(ack).toHaveBeenCalledWith(t("buttons.stale_notice"));
+    expect(ack).toHaveBeenCalledWith(promptReason("unknown"));
     expect(h.s.publicWebLink.status().state).toBe("open");
   });
 
@@ -168,7 +170,7 @@ describe("#1610: closing the public link takes two steps", () => {
     await dmClick(h, close.nonce, "close");
     const ack = vi.fn();
     await dmClick(h, close.nonce, "close", { ack });                     // the second tap: a spent nonce
-    expect(ack).toHaveBeenCalledWith(t("buttons.stale_notice"));
+    expect(ack).toHaveBeenCalledWith(promptReason("unknown"));
     expect(h.adapter.editMessageRemoveButtons).not.toHaveBeenCalled();
     expect(h.adapter.replaceMessageButtons).toHaveBeenCalledTimes(1);
     await dmClick(h, pending(h, true).nonce, "confirm");
@@ -209,7 +211,7 @@ describe("#1610: closing the public link takes two steps", () => {
     const h = rig(); const close = await openLink(h);
     const ack = vi.fn();
     await dmClick(h, close.nonce, "confirm", { ack });
-    expect(ack).toHaveBeenCalledWith(t("buttons.admin_only"));
+    expect(ack).toHaveBeenCalledWith(promptReason("invalid-answer"));
     expect(h.s.publicWebLink.status().state).toBe("open");
     expect(h.s.pendingNonceButtons.get(close.nonce)).toBe(close);
     await dmClick(h, close.nonce, "close");
@@ -236,7 +238,7 @@ describe("#1610: closing the public link takes two steps", () => {
     expect(h.adapter.sendText.mock.calls[0]![1]).not.toContain(signInBody);
     const ack = vi.fn();
     await dmClick(h, close.nonce, "close", { ack });
-    expect(ack).toHaveBeenCalledWith(t("buttons.stale_notice"));
+    expect(ack).toHaveBeenCalledWith(promptReason("unknown"));
     expect(h.adapter.editMessageRemoveButtons).not.toHaveBeenCalled();
   });
 
@@ -260,7 +262,7 @@ describe("#1610: closing the public link takes two steps", () => {
     await dmClick(h, close.nonce, "close");
     expect(h.manager.stop).not.toHaveBeenCalled();
     expect(h.adapter.editMessageRemoveButtons).not.toHaveBeenCalled();
-    expect(h.adapter.sendText).toHaveBeenCalledExactlyOnceWith("admin", t("buttons.stale_notice"), { threadId: undefined });
+    expect(h.adapter.sendText).toHaveBeenCalledExactlyOnceWith("admin", promptReason("unknown"), { threadId: undefined });
   });
 
   it("shows unconfirmed cleanup on the message even after the click was acknowledged", async () => {
@@ -269,7 +271,7 @@ describe("#1610: closing the public link takes two steps", () => {
     h.manager.stop.mockResolvedValueOnce({ confirmed: false } as never);
     await dmClick(h, pending(h, true).nonce, "confirm");
     const signIn = h.adapter.sendDirect.mock.calls[0][1];
-    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", signIn + "\n" + t("dashboard.public_cleanup"), undefined);
+    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", expect.stringContaining(signIn + "\n" + t("dashboard.public_cleanup") + " admin answered at "), undefined);
   });
 
   it("an unanswered confirm step lapses after 5 minutes and closes nothing", async () => {
