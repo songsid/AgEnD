@@ -799,6 +799,11 @@ export interface CliBackend {
    * paste of exactly this many code points). Attribution of a queue entry to this paste.
    */
   pasteShownAs?(pasted: string, shown: string): boolean;
+  /**
+   * #5068: whether this CLI shows `text` whole once pasted (muse collapses a long paste to a label that carries only
+   * its length). false: never handed into a busy queue, where nothing could attribute the entry to this paste.
+   */
+  busyHandOffShowsWhole?(text: string): boolean;
 
   /**
    * Marker the CLI paints when it has accepted input into its own pending

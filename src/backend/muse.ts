@@ -485,13 +485,23 @@ export function readMuseInputBox(pane: string, busy: RegExp = MUSE_BUSY, debug?:
 
 /**
  * #5068: `shown` (the box's text, or a queue entry) is exactly `pasted` as muse draws it: the same characters with every
- * run of whitespace (line breaks, wrapping, the queue's joined lines) set aside, or the one collapsed label muse gives a
- * long paste, `[Pasted Content N chars]` with N its code points (live 1.4.28: 1,366 code points for 1,367 UTF-16 units).
+ * run of whitespace (line breaks, wrapping, the queue's joined lines) set aside. Never the collapsed label muse gives a
+ * long paste (`[Pasted Content N chars]`): that is a length, which another paste of the same size shares — such a paste
+ * is not handed into a busy queue at all (museShowsWhole).
  */
 export function museShowsPaste(pasted: string, shown: string): boolean {
   const flat = (value: string) => value.replace(/\s+/g, "");
-  if (shown.trim() === `[Pasted Content ${[...pasted].length} chars]`) return true;
   return flat(shown) !== "" && flat(shown) === flat(pasted);
+}
+
+/**
+ * #5068: muse 1.4.28 draws a paste whole up to at least 919 code points over 29 lines and collapses one of 1,366
+ * (tests/fixtures/muse-1.4.28-queue/mock-edge-two-sizes-wide-draft.log). Only what was measured whole counts as whole.
+ */
+export const MUSE_WHOLE_PASTE_MAX_CODE_POINTS = 919;
+export const MUSE_WHOLE_PASTE_MAX_LINES = 29;
+export function museShowsWhole(text: string): boolean {
+  return [...text].length <= MUSE_WHOLE_PASTE_MAX_CODE_POINTS && text.split("\n").length <= MUSE_WHOLE_PASTE_MAX_LINES;
 }
 
 /** M-4323: the `[agend-delivery-id:…]` markers that open muse's queue entries, on a queue that reads (CliBackend.readTakenMarkers). */
@@ -1626,6 +1636,11 @@ export class MuseBackend implements CliBackend {
   /** #5068: `shown` is exactly this paste: the same text (line breaks and wrapping as spaces), or its collapsed label. */
   pasteShownAs(pasted: string, shown: string): boolean {
     return museShowsPaste(pasted, shown);
+  }
+
+  /** #5068: a paste muse would collapse is never handed into a busy queue (its label is only a length). */
+  busyHandOffShowsWhole(text: string): boolean {
+    return museShowsWhole(text);
   }
 
   /** #5068: the one Enter would carry a draft into the queue with the paste: hand off only into an empty box. */

@@ -10433,7 +10433,10 @@ export class Daemon extends EventEmitter {
     // M-3660: a Hub question is never handed into a running turn (Claude would merge it into that turn's work), and while
     // a Hub answer turn runs, nothing else is handed into it: each waits for the idle pane and becomes a turn of its own.
     const exclusiveTurn = opts?.hubQuestion !== undefined || this.hubAnswerTurnMayRun();
-    const handOffEligible = !exclusiveTurn && (!this.requestContextLifecycle || opts?.steer === true) && !!(supportsQueuedInput || opts?.steer || composerQueue);
+    // #5068: a paste the CLI would show collapsed (muse: `[Pasted Content N chars]`, a length, not an identity) is never
+    // handed into a busy queue — nothing on screen could tell it from another paste of that size. It waits for idle.
+    const handOffEligible = !exclusiveTurn && (!this.requestContextLifecycle || opts?.steer === true) && !!(supportsQueuedInput || opts?.steer || composerQueue)
+      && (opts?.steer === true || this.backend?.busyHandOffShowsWhole?.(formatted) !== false);
     const handOffAdmissible = async (): Promise<boolean> => (await this.probeBlockingDialog()).state === "clear"
       && await this.hasPositiveDeliveryInput(true)
       && ((!opts?.steer && !composerQueue) || (this.launchTakesSteer() && await this.steerComposerAdmits(false, opts?.steer === true)));
@@ -12712,6 +12715,13 @@ export class Daemon extends EventEmitter {
     // #1405: a composer-proven steer is bound to this write's tmux and launch: every read, the Enter and the proof ask
     // this after each await (a respawn swaps this.tmux; a stop, pause or cancel ends the caller's fence).
     const tmuxAtWrite = this.tmux;
+    // #5068: a hand-off into a reader that counts queue entries (muse) — the box must show exactly this paste, on the
+    // capture before the first Enter and on the final capture of EVERY Enter this write sends (sendDeliveryEnter's
+    // acceptsDraft, read after its transient and tmux-mode waits): a person who replaced it with a draft meanwhile
+    // keeps the draft, never submitted by this delivery.
+    const boxIsThisPaste = handingOffToNativeQueue && this.backend?.busyHandOffNeedsEmptyBox?.() && this.backend.pasteShownAs && this.backend.readInputRow
+      ? (pane: string): boolean => { const box = this.backend?.readInputRow?.(pane); return !!box && this.backend!.pasteShownAs!(formatted, box.text); }
+      : undefined;
     const steerCurrent = () => (!stillCurrent || stillCurrent()) && !this.deliveryWritesStopping
       && this.tmux === tmuxAtWrite && this.spawnGeneration === spawnAtWrite;
     // Alpha (S-36, Prism #2989 P2): a NATIVE pane keeps #2958's pre-paste owner fence through the initial Enter and every
@@ -12970,17 +12980,20 @@ export class Daemon extends EventEmitter {
       // capture after the paste, the box holds exactly this paste and nothing else (pasteShownAs: its text, or its one
       // collapsed label). Otherwise no Enter: the paste is not shown to be ours. A queue entry later counts as this
       // delivery only when it is that same paste (signature.queueEntryIsOurs).
-      if (handingOffToNativeQueue && this.backend?.busyHandOffNeedsEmptyBox?.() && this.backend.pasteShownAs && this.backend.readInputRow && tmuxAtWrite) {
-        const backend = this.backend, deadline = performance.now() + STEER_PASTE_VISIBLE_MS;
-        let shown: InputBox | null = null;
+      if (boxIsThisPaste && tmuxAtWrite) {
+        const backend = this.backend!, deadline = performance.now() + STEER_PASTE_VISIBLE_MS;
+        let pane: string | null = null, late = false;
         for (;;) {
-          try { shown = backend.readInputRow!(await tmuxAtWrite.capturePane()); } catch { shown = null; }
+          try { pane = await tmuxAtWrite.capturePane(); } catch { pane = null; }
           if (!steerCurrent()) { verdict.phase = "handoff-paste"; verdict.proof = "fenced-before-enter"; return false; }
-          if ((shown && backend.pasteShownAs!(formatted, shown.text)) || performance.now() >= deadline) break;
+          // A read that came back after the deadline is not used, whatever it shows (#5068 review).
+          if (performance.now() > deadline) { late = true; break; }
+          if (pane !== null && boxIsThisPaste(pane)) break;
+          if (performance.now() >= deadline) break;
           await new Promise(r => setTimeout(r, Math.min(POST_ENTER_PROOF_POLL_MS, Math.max(0, deadline - performance.now()))));
         }
-        if (!shown || !backend.pasteShownAs!(formatted, shown.text)) {
-          return this.failDelivery(verdict, status, "handoff-paste", shown === null ? "box-unread" : "box-not-this-paste");
+        if (late || pane === null || !boxIsThisPaste(pane)) {
+          return this.failDelivery(verdict, status, "handoff-paste", late ? "box-read-late" : pane === null || backend.readInputRow!(pane) === null ? "box-unread" : "box-not-this-paste");
         }
         signature.queueEntryIsOurs = entry => backend.pasteShownAs!(formatted, entry);
       }
@@ -12988,7 +13001,7 @@ export class Daemon extends EventEmitter {
       const enterMono = performance.now();
       const steerEnterCurrent = () => steerCurrent() && performance.now() <= steerEnterDeadline;
       let inputHeld: EnterHeldReason | null = null;
-      if (!(await this.sendDeliveryEnter("initial-submit", steerComposerProof || nativeOwner ? steerEnterCurrent : undefined, durableAttempt, (why) => { inputHeld = why; }))) {
+      if (!(await this.sendDeliveryEnter("initial-submit", steerComposerProof || nativeOwner ? steerEnterCurrent : undefined, durableAttempt, (why) => { inputHeld = why; }, boxIsThisPaste))) {
         if (inputHeld) {
           // #2971: held in a tmux mode past the bound; M-2290: a recognised dialog on the pane. The paste may still be in
           // the CLI: keep it uncertain (Needs-you), never re-paste, never answer the dialog.
@@ -13029,7 +13042,7 @@ export class Daemon extends EventEmitter {
       if (!rawPaste && !steerComposerProof && this.backend?.requiresDeliveryEnterRetry?.() === true) {
         await new Promise(r => setTimeout(r, 1_000));
         const retryAt = Date.now();
-        if (await this.sendDeliveryEnter("queue-less-defensive-retry", nativeOwner)) {
+        if (await this.sendDeliveryEnter("queue-less-defensive-retry", nativeOwner, undefined, undefined, boxIsThisPaste)) {
           enterAt = retryAt;
           enterRetry = true;
           this.logger.debug("Sent defensive Enter retry (queue-less TUI can swallow the first)");
@@ -13165,7 +13178,7 @@ export class Daemon extends EventEmitter {
           // again. The prompt is back now, so an Enter can land.
           this.logger.warn("Message still in the input row after idle — submitting the existing text instead of pasting it again");
           const strandedAt = Date.now();
-          if (!(await this.sendDeliveryEnter("native-queue-stranded-submit", nativeOwner))) {
+          if (!(await this.sendDeliveryEnter("native-queue-stranded-submit", nativeOwner, undefined, undefined, boxIsThisPaste))) {
             return this.failDelivery(verdict, status, "native-queue-submit", "tmux-send-keys-failed");
           }
           // The recovery Enter can be accepted before Codex paints its new
@@ -13221,7 +13234,7 @@ export class Daemon extends EventEmitter {
         }
         await new Promise(r => setTimeout(r, NORMAL_ENTER_SETTLE_MS));
         const retryAt = Date.now();
-        if (!(await this.sendDeliveryEnter("native-queue-idle-redelivery", nativeOwner))) {
+        if (!(await this.sendDeliveryEnter("native-queue-idle-redelivery", nativeOwner, undefined, undefined, boxIsThisPaste))) {
           return this.failDelivery(verdict, status, "native-queue-redelivery", "tmux-send-keys-failed");
         }
         if (windowId && this.controlClient) {
@@ -13270,7 +13283,7 @@ export class Daemon extends EventEmitter {
           this.logger.warn("Message not submitted after Enter — waiting for the prompt, then re-sending Enter once");
           const promptBack = await this.waitForPaneReadyForDelivery(windowId, STRANDED_RETRY_READY_WAIT_MS);
           const retryAt = Date.now();
-          if (promptBack && !(await this.sendDeliveryEnter("stranded-text-retry", nativeOwner))) {
+          if (promptBack && !(await this.sendDeliveryEnter("stranded-text-retry", nativeOwner, undefined, undefined, boxIsThisPaste))) {
             return this.failDelivery(verdict, status, "stranded-text-retry", "tmux-send-keys-failed");
           }
           submitted = promptBack && await this.confirmSubmittedAfterEnter(windowId, retryAt, formatted);
@@ -13357,7 +13370,7 @@ export class Daemon extends EventEmitter {
         }
         // No control client to observe output: fall back to the legacy double-Enter.
         await new Promise(r => setTimeout(r, 1000));
-        await this.sendDeliveryEnter("unobserved-defensive-retry", nativeOwner);
+        await this.sendDeliveryEnter("unobserved-defensive-retry", nativeOwner, undefined, undefined, boxIsThisPaste);
         if (status) this.emit("message_confirmed", status); // ✅ (best-effort)
       }
       return true;
