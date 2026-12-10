@@ -1,0 +1,215 @@
+{
+  "version": 1,
+  "id": "mira",
+  "name": "蜜拉",
+  "affiliation": "隨隊治療者（牧師）",
+  "npc": true,
+  "homeLocationId": "star-tavern-bar",
+  "absent": [
+    "morning"
+  ],
+  "idleImage": "chars/mira/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/mira/default/normal.webp",
+        "happy": "chars/mira/default/happy.webp",
+        "angry": "chars/mira/default/angry.webp",
+        "shy": "chars/mira/default/shy.webp",
+        "sleepy": "chars/mira/default/sleepy.webp",
+        "surprised": "chars/mira/default/surprised.webp",
+        "troubled": "chars/mira/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 210,
+      "y": 134,
+      "w": 180,
+      "h": 180
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "哎呀～新面孔。受傷了嗎？姐姐幫你看看～",
+            "expression": "happy"
+          },
+          {
+            "text": "我是蜜拉，公會登記的隨隊治療者喔。",
+            "expression": "normal"
+          },
+          {
+            "text": "放心，有我在，沒人會死在我面前。",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "哎呀～又見面了。有沒有哪裡不舒服呀？",
+            "expression": "happy"
+          },
+          {
+            "text": "過來，坐壁爐邊。姐姐幫你看看有沒有新傷～",
+            "expression": "normal"
+          },
+          {
+            "text": "你今天走路姿勢怪怪的，是不是偷偷逞強了？",
+            "expression": "troubled"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（包紮完，輕輕拍一下）……好了。這次沒調戲你，別太感動～",
+            "expression": "happy"
+          },
+          {
+            "text": "你每次回來都說謝謝……我都不知道該怎麼接了。",
+            "expression": "shy"
+          },
+          {
+            "text": "有你在隊裡，我才不會想著怎麼逃。",
+            "expression": "normal"
+          }
+        ]
+      }
+    ],
+    "pat": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "哎呀～膽子不小嘛……（耳朵微微泛紅）",
+            "expression": "shy"
+          },
+          {
+            "text": "（翅膀一下子張開）初次見面就這麼大膽？",
+            "expression": "surprised"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "（眯眼笑）要收費喔～開玩笑的。",
+            "expression": "happy"
+          },
+          {
+            "text": "姐姐的頭髮可是很貴的～",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "……（笑容僵住，別開臉）別這樣，我會不知道怎麼辦。",
+            "expression": "shy"
+          },
+          {
+            "text": "（翅膀輕輕拍了兩下）……謝謝你認真對待我。",
+            "expression": "happy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "q1",
+      "ask": "你信奉誰？",
+      "answer": [
+        "拉桑德，黎明之神喔～",
+        "祂沒放棄我，我也不會放棄你們。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q2",
+      "ask": "隨隊治療是什麼？",
+      "answer": [
+        "誰都能請我跟隊。",
+        "出門我陪著，回來幫你包紮～"
+      ],
+      "expression": "happy"
+    },
+    {
+      "id": "q3",
+      "ask": "你為什麼待在壁爐邊？",
+      "answer": [
+        "暖和呀～翅膀也怕冷的。",
+        "而且這裡看得到所有人。"
+      ],
+      "expression": "sleepy"
+    },
+    {
+      "id": "q4",
+      "ask": "隨隊要多少錢？",
+      "answer": [
+        "看心情～",
+        "開玩笑的。公會登記價，沒有私房費用。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 3
+    },
+    {
+      "id": "q5",
+      "ask": "你的翅膀會痛嗎？",
+      "answer": [
+        "哎呀，你在關心我？",
+        "不痛啦，就是天冷會縮著。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "happy",
+      "minLevel": 3
+    },
+    {
+      "id": "q6",
+      "ask": "神殿對你好嗎？",
+      "answer": [
+        "是唯一沒把我趕出去的地方。",
+        "所以我才一直信拉桑德。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "troubled",
+      "minLevel": 6
+    },
+    {
+      "id": "q7",
+      "ask": "你的調情是認真的嗎？",
+      "answer": [
+        "……被你問得我不知道怎麼回。",
+        "嘴上說說而已啦。別看我。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "shy",
+      "minLevel": 6
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "yukimi",
+  "name": "雪見",
+  "affiliation": "公會的冒險者",
+  "npc": true,
+  "homeLocationId": "star-tavern-bar",
+  "absent": [
+    "noon",
+    "evening",
+    "night"
+  ],
+  "idleImage": "chars/yukimi/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/yukimi/default/normal.webp",
+        "happy": "chars/yukimi/default/happy.webp",
+        "angry": "chars/yukimi/default/angry.webp",
+        "shy": "chars/yukimi/default/shy.webp",
+        "sleepy": "chars/yukimi/default/sleepy.webp",
+        "surprised": "chars/yukimi/default/surprised.webp",
+        "troubled": "chars/yukimi/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 188,
+      "y": 103,
+      "w": 260,
+      "h": 260
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "今晚的月亮會很圓。……你也會看見的。",
+            "expression": "normal"
+          },
+          {
+            "text": "急什麼呢？茶涼了，再熱一次就好。",
+            "expression": "happy"
+          },
+          {
+            "text": "瀨人又在找我？……讓他多找一會兒吧。",
+            "expression": "happy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

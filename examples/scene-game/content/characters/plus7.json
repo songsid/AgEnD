@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "id": "plus7",
+  "name": "+7",
+  "affiliation": "公會的冒險者",
+  "npc": true,
+  "homeLocationId": "star-tavern-shop",
+  "absent": [
+    "evening",
+    "night"
+  ],
+  "idleImage": "chars/plus7/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/plus7/default/normal.webp",
+        "happy": "chars/plus7/default/happy.webp",
+        "angry": "chars/plus7/default/angry.webp",
+        "shy": "chars/plus7/default/shy.webp",
+        "sleepy": "chars/plus7/default/sleepy.webp",
+        "surprised": "chars/plus7/default/surprised.webp",
+        "troubled": "chars/plus7/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 110,
+      "y": 104,
+      "w": 330,
+      "h": 330
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "我是 +7，巨劍王 +7。",
+            "expression": "normal"
+          },
+          {
+            "text": "今天全場的酒，我請！",
+            "expression": "happy"
+          },
+          {
+            "text": "我們野蠻人，出生就在冒險，沒得選。",
+            "expression": "normal"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

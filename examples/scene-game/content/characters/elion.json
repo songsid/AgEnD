@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "elion",
+  "name": "艾利昂",
+  "affiliation": "公會的冒險者",
+  "npc": true,
+  "homeLocationId": "star-tavern-bar",
+  "absent": [
+    "noon",
+    "evening",
+    "night"
+  ],
+  "idleImage": "chars/elion/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/elion/default/normal.webp",
+        "happy": "chars/elion/default/happy.webp",
+        "angry": "chars/elion/default/angry.webp",
+        "shy": "chars/elion/default/shy.webp",
+        "sleepy": "chars/elion/default/sleepy.webp",
+        "surprised": "chars/elion/default/surprised.webp",
+        "troubled": "chars/elion/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 130,
+      "y": 108,
+      "w": 262,
+      "h": 262
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "艾利昂。遊俠。各地走過一些。",
+            "expression": "normal"
+          },
+          {
+            "text": "剛才那手不錯。……我是說真的。",
+            "expression": "happy"
+          },
+          {
+            "text": "小雀？上回帶她出去跑了一趟，她挺能幹的。",
+            "expression": "normal"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

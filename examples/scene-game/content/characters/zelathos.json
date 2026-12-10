@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "zelathos",
+  "name": "澤拉索斯",
+  "affiliation": "公會的冒險者",
+  "npc": true,
+  "homeLocationId": "star-tavern-hall",
+  "absent": [
+    "morning",
+    "noon",
+    "evening"
+  ],
+  "idleImage": "chars/zelathos/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/zelathos/default/normal.webp",
+        "happy": "chars/zelathos/default/happy.webp",
+        "angry": "chars/zelathos/default/angry.webp",
+        "shy": "chars/zelathos/default/shy.webp",
+        "sleepy": "chars/zelathos/default/sleepy.webp",
+        "surprised": "chars/zelathos/default/surprised.webp",
+        "troubled": "chars/zelathos/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 172,
+      "y": 79,
+      "w": 256,
+      "h": 256
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "……哼。",
+            "expression": "normal"
+          },
+          {
+            "text": "蘋果汁——給我一瓶。就這個條件。",
+            "expression": "normal"
+          },
+          {
+            "text": "不要亂把妹。……我是說你。",
+            "expression": "angry"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

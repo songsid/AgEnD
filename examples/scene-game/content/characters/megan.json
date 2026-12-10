@@ -1,0 +1,219 @@
+{
+  "version": 1,
+  "id": "megan",
+  "name": "梅根",
+  "affiliation": "藥師（鎮東藥草鋪）",
+  "npc": true,
+  "homeLocationId": "star-tavern-shop",
+  "absent": [
+    "morning",
+    "evening",
+    "night"
+  ],
+  "idleImage": "chars/megan/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/megan/default/normal.webp",
+        "happy": "chars/megan/default/happy.webp",
+        "angry": "chars/megan/default/angry.webp",
+        "shy": "chars/megan/default/shy.webp",
+        "sleepy": "chars/megan/default/sleepy.webp",
+        "surprised": "chars/megan/default/surprised.webp",
+        "troubled": "chars/megan/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 150,
+      "y": 155,
+      "w": 300,
+      "h": 300
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "哪裡不舒服？讓我看看。",
+            "expression": "normal"
+          },
+          {
+            "text": "患者你好。症狀？多久了？",
+            "expression": "normal"
+          },
+          {
+            "text": "出門記得帶退燒草。",
+            "expression": "troubled"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "又來了？讓我看看氣色。",
+            "expression": "normal"
+          },
+          {
+            "text": "上次的傷口，好了嗎？手伸出來。",
+            "expression": "normal"
+          },
+          {
+            "text": "今天的退燒草我多帶了一包。……反正要過期了。",
+            "expression": "shy"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（看了你一眼）……這次沒帶新傷。很好。",
+            "expression": "happy"
+          },
+          {
+            "text": "我多配了一瓶放進你的包。不說，你就當沒看見。",
+            "expression": "shy"
+          },
+          {
+            "text": "你平安回來，我的藥才有用武之地。",
+            "expression": "normal"
+          }
+        ]
+      }
+    ],
+    "pat": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "……我在配藥。手放下。",
+            "expression": "troubled"
+          },
+          {
+            "text": "（藥瓶差點滑落）別嚇我。",
+            "expression": "surprised"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "（嘆氣）頭髮沾到藥粉了。……算了。",
+            "expression": "troubled"
+          },
+          {
+            "text": "你的手有傷？不是的話，別亂動。",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（別過頭）……一下就好。我很累。",
+            "expression": "sleepy"
+          },
+          {
+            "text": "（把藥包塞進你手裡）拿著。別說話。",
+            "expression": "shy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "q1",
+      "ask": "你賣些什麼藥？",
+      "answer": [
+        "草藥、藥水、解毒劑。",
+        "毒藥不賣。我學的是救人。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q2",
+      "ask": "藥草鋪在哪裡？",
+      "answer": [
+        "鎮東，掛綠葉招牌那間。",
+        "中午我會來公會送藥。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q3",
+      "ask": "你跟誰學的手藝？",
+      "answer": [
+        "村裡的老藥婆。",
+        "老師走了以後，就剩我一個人撐店。"
+      ],
+      "expression": "troubled"
+    },
+    {
+      "id": "q5",
+      "ask": "你的藥苦嗎？",
+      "answer": [
+        "苦。有效就好。",
+        "要加糖的話，自己說。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 3
+    },
+    {
+      "id": "q6",
+      "ask": "有止痛的嗎？",
+      "answer": [
+        "止痛膏。格琳達那邊也有一罐。",
+        "別硬撐，知道嗎。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "troubled",
+      "minLevel": 3
+    },
+    {
+      "id": "q7",
+      "ask": "當藥師累嗎？",
+      "answer": [
+        "累。",
+        "但有人平安走出門口，就值了。",
+        "……別說這是廢話。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "sleepy",
+      "minLevel": 6
+    },
+    {
+      "id": "q8",
+      "ask": "你的老師呢？",
+      "answer": [
+        "……走了。",
+        "為了救一個人。",
+        "所以我會在這裡，把店撐下去。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "troubled",
+      "minLevel": 6
+    }
+  ]
+}

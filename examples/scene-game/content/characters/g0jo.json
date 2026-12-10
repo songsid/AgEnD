@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "g0jo",
+  "name": "五倏悟",
+  "affiliation": "公會的冒險者",
+  "npc": true,
+  "homeLocationId": "star-tavern-hall",
+  "absent": [
+    "morning",
+    "evening",
+    "night"
+  ],
+  "idleImage": "chars/g0jo/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/g0jo/default/normal.webp",
+        "happy": "chars/g0jo/default/happy.webp",
+        "angry": "chars/g0jo/default/angry.webp",
+        "shy": "chars/g0jo/default/shy.webp",
+        "sleepy": "chars/g0jo/default/sleepy.webp",
+        "surprised": "chars/g0jo/default/surprised.webp",
+        "troubled": "chars/g0jo/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 147,
+      "y": 65,
+      "w": 256,
+      "h": 256
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "（隨口哼著不知哪聽來的曲調，音不太準）……嗯？找我？",
+            "expression": "normal"
+          },
+          {
+            "text": "先別急，讓我看清楚再說。",
+            "expression": "normal"
+          },
+          {
+            "text": "晚點要去格琳達那邊幫忙打鐵，先在這坐一下。",
+            "expression": "happy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

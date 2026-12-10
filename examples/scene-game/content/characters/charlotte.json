@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "id": "charlotte",
+  "name": "夏爾洛特",
+  "affiliation": "公會的冒險者",
+  "npc": true,
+  "homeLocationId": "star-tavern-bar",
+  "absent": [
+    "evening",
+    "night"
+  ],
+  "idleImage": "chars/charlotte/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/charlotte/default/normal.webp",
+        "happy": "chars/charlotte/default/happy.webp",
+        "angry": "chars/charlotte/default/angry.webp",
+        "shy": "chars/charlotte/default/shy.webp",
+        "sleepy": "chars/charlotte/default/sleepy.webp",
+        "surprised": "chars/charlotte/default/surprised.webp",
+        "troubled": "chars/charlotte/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 87,
+      "y": 211,
+      "w": 247,
+      "h": 247
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "我叫夏爾洛特。但太長了——叫我夏爾就好！",
+            "expression": "happy"
+          },
+          {
+            "text": "才、才不是特地給你的！……要吃就快吃啦。",
+            "expression": "shy"
+          },
+          {
+            "text": "走走走！快點快點！太陽都要曬到中午了！",
+            "expression": "happy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

@@ -1,0 +1,217 @@
+{
+  "version": 1,
+  "id": "gigi",
+  "name": "吉吉",
+  "affiliation": "養蟲師兼生物學者",
+  "npc": true,
+  "homeLocationId": "star-tavern-shop",
+  "absent": [
+    "noon",
+    "evening",
+    "night"
+  ],
+  "idleImage": "chars/gigi/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/gigi/default/normal.webp",
+        "happy": "chars/gigi/default/happy.webp",
+        "angry": "chars/gigi/default/angry.webp",
+        "shy": "chars/gigi/default/shy.webp",
+        "sleepy": "chars/gigi/default/sleepy.webp",
+        "surprised": "chars/gigi/default/surprised.webp",
+        "troubled": "chars/gigi/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 115,
+      "y": 143,
+      "w": 330,
+      "h": 330
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "……你、你不會踩牠吧？",
+            "expression": "troubled"
+          },
+          {
+            "text": "（躲在圍裙後面）我、我是來換材料的。",
+            "expression": "shy"
+          },
+          {
+            "text": "我是研究者。不是小怪物。",
+            "expression": "angry"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "（從門縫探頭）……啊，是你。進、進來吧。",
+            "expression": "shy"
+          },
+          {
+            "text": "你的鞋底我檢查過了。……乾淨。",
+            "expression": "normal"
+          },
+          {
+            "text": "我、我有新的繭想給你看。就一下下！",
+            "expression": "happy"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（打開罐子）你看，牠在發光。……我只給少數人看。",
+            "expression": "normal"
+          },
+          {
+            "text": "你、你這次也沒有踩到牠們。我很……高興。",
+            "expression": "shy"
+          },
+          {
+            "text": "這是我的筆記。你、你是第一個願意看的人。",
+            "expression": "happy"
+          }
+        ]
+      }
+    ],
+    "pat": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "咿！……（縮成一團）蟲、蟲會嚇到的！",
+            "expression": "surprised"
+          },
+          {
+            "text": "（躲到圍裙後面）別、別突然碰我！",
+            "expression": "troubled"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "（僵了一下）你、你的手有泥土味……跟我一樣。",
+            "expression": "shy"
+          },
+          {
+            "text": "（小聲）一下就好，不、不要太用力。",
+            "expression": "troubled"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（偷偷蹭了一下）……你的手，不會嚇到蟲。",
+            "expression": "shy"
+          },
+          {
+            "text": "（罐子裡的蟲亮了起來）牠們說，可以。",
+            "expression": "happy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "q1",
+      "ask": "你在研究什麼？",
+      "answer": [
+        "蟲！翅脈是六角形的——你有在看嗎？",
+        "沒有害蟲，只有還沒找到用途的蟲。"
+      ],
+      "expression": "happy"
+    },
+    {
+      "id": "q2",
+      "ask": "那是發光的蟲？",
+      "answer": [
+        "嗯。牠們晚上會幫我照路。",
+        "別用力搖罐子，牠們會生氣。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q3",
+      "ask": "你住在哪裡？",
+      "answer": [
+        "市集東邊的暗巷，小屋。",
+        "什麼井？我沒做什麼。"
+      ],
+      "expression": "troubled"
+    },
+    {
+      "id": "q4",
+      "ask": "那是什麼蟲？",
+      "answer": [
+        "這是光蛾的幼蟲！",
+        "會發光，是因為吃了光苔。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "happy",
+      "minLevel": 3
+    },
+    {
+      "id": "q5",
+      "ask": "能摸摸牠嗎？",
+      "answer": [
+        "輕、輕一點。",
+        "牠會怕……跟我一樣。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "troubled",
+      "minLevel": 3
+    },
+    {
+      "id": "q6",
+      "ask": "你為什麼來星霜鎮？",
+      "answer": [
+        "地底的家出了怪事。",
+        "我、我一個人出來，找辦法。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "troubled",
+      "minLevel": 6
+    },
+    {
+      "id": "q7",
+      "ask": "你的筆記借我看？",
+      "answer": [
+        "……可以。",
+        "別折角。還有……謝、謝謝你願意看。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "shy",
+      "minLevel": 6
+    }
+  ]
+}

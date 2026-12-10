@@ -1,0 +1,1860 @@
+{
+  "version": 1,
+  "referenceCm": 160,
+  "sprites": {
+    "chars/silverbeard/location-idle.webp": {
+      "width": 527,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.5342,
+      "feet": [
+        0.4839,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        507,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/glinda/location-idle.webp": {
+      "width": 545,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.5128,
+      "feet": [
+        0.5156,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        525,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/selena/location-idle.webp": {
+      "width": 334,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.4835,
+      "feet": [
+        0.4985,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        314,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/vitherak/location-idle.webp": {
+      "width": 380,
+      "height": 1000,
+      "crown": 0.021,
+      "chin": 0.184,
+      "headX": 0.5,
+      "feet": [
+        0.4842,
+        0.98
+      ],
+      "bounds": [
+        20,
+        21,
+        360,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/herbert/location-idle.webp": {
+      "width": 352,
+      "height": 1000,
+      "crown": 0.021,
+      "chin": 0.1856,
+      "headX": 0.554,
+      "feet": [
+        0.4815,
+        0.989
+      ],
+      "bounds": [
+        22,
+        21,
+        331,
+        989
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/mork/location-idle.webp": {
+      "width": 426,
+      "height": 1000,
+      "crown": 0.021,
+      "chin": 0.1856,
+      "headX": 0.439,
+      "feet": [
+        0.4718,
+        0.989
+      ],
+      "bounds": [
+        21,
+        21,
+        405,
+        989
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/veronica/location-idle.webp": {
+      "width": 321,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.4922,
+      "feet": [
+        0.514,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        301,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/ironwall/location-idle.webp": {
+      "width": 585,
+      "height": 1000,
+      "crown": 0.021,
+      "chin": 0.1856,
+      "headX": 0.4983,
+      "feet": [
+        0.4812,
+        0.989
+      ],
+      "bounds": [
+        21,
+        21,
+        564,
+        989
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/megan/location-idle.webp": {
+      "width": 342,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.4766,
+      "feet": [
+        0.4693,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        322,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/federi/location-idle.webp": {
+      "width": 361,
+      "height": 1000,
+      "crown": 0.021,
+      "chin": 0.1856,
+      "headX": 0.4612,
+      "feet": [
+        0.4557,
+        0.989
+      ],
+      "bounds": [
+        21,
+        21,
+        340,
+        989
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/lyra/location-idle.webp": {
+      "width": 449,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.471,
+      "feet": [
+        0.4833,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        429,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/fedo/location-idle.webp": {
+      "width": 627,
+      "height": 1000,
+      "crown": 0.021,
+      "chin": 0.1854,
+      "headX": 0.4386,
+      "feet": [
+        0.4912,
+        0.988
+      ],
+      "bounds": [
+        21,
+        21,
+        605,
+        988
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/mira/location-idle.webp": {
+      "width": 503,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.5417,
+      "feet": [
+        0.4742,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        483,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/gigi/location-idle.webp": {
+      "width": 486,
+      "height": 1000,
+      "crown": 0.021,
+      "chin": 0.1854,
+      "headX": 0.464,
+      "feet": [
+        0.5412,
+        0.988
+      ],
+      "bounds": [
+        21,
+        21,
+        465,
+        988
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/thorn/location-idle.webp": {
+      "width": 337,
+      "height": 1000,
+      "crown": 0.021,
+      "chin": 0.1856,
+      "headX": 0.4822,
+      "feet": [
+        0.5074,
+        0.989
+      ],
+      "bounds": [
+        21,
+        21,
+        316,
+        989
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/kaiba/location-idle.webp": {
+      "width": 566,
+      "height": 1000,
+      "crown": 0.021,
+      "chin": 0.1839,
+      "headX": 0.4072,
+      "feet": [
+        0.515,
+        0.979
+      ],
+      "bounds": [
+        21,
+        21,
+        545,
+        979
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/nidhogg/location-idle.webp": {
+      "width": 617,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.5543,
+      "feet": [
+        0.4943,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        597,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/salia/location-idle.webp": {
+      "width": 422,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.4289,
+      "feet": [
+        0.5178,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        402,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/elion/location-idle.webp": {
+      "width": 335,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.5776,
+      "feet": [
+        0.4701,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        315,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/charlotte/location-idle.webp": {
+      "width": 457,
+      "height": 1000,
+      "crown": 0.021,
+      "chin": 0.1839,
+      "headX": 0.5066,
+      "feet": [
+        0.4726,
+        0.979
+      ],
+      "bounds": [
+        21,
+        21,
+        436,
+        979
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/taco/location-idle.webp": {
+      "width": 536,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.5392,
+      "feet": [
+        0.5149,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        516,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/plus7/location-idle.webp": {
+      "width": 997,
+      "height": 1000,
+      "crown": 0.022,
+      "chin": 0.1845,
+      "headX": 0.6209,
+      "feet": [
+        0.3611,
+        0.978
+      ],
+      "bounds": [
+        22,
+        22,
+        975,
+        978
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/g0jo/location-idle.webp": {
+      "width": 390,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.4154,
+      "feet": [
+        0.4808,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        370,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/daku/location-idle.webp": {
+      "width": 549,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.3971,
+      "feet": [
+        0.4526,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        529,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/dymchabi/location-idle.webp": {
+      "width": 461,
+      "height": 1000,
+      "crown": 0.021,
+      "chin": 0.1839,
+      "headX": 0.4436,
+      "feet": [
+        0.539,
+        0.979
+      ],
+      "bounds": [
+        21,
+        21,
+        440,
+        979
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/zhuaigen/location-idle.webp": {
+      "width": 380,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.4553,
+      "feet": [
+        0.4355,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        360,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/nightwhisper/location-idle.webp": {
+      "width": 391,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.4655,
+      "feet": [
+        0.4655,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        371,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/heise/location-idle.webp": {
+      "width": 404,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.4505,
+      "feet": [
+        0.5693,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        384,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/seresael/location-idle.webp": {
+      "width": 406,
+      "height": 1000,
+      "crown": 0.012,
+      "chin": 0.1779,
+      "headX": 0.4901,
+      "feet": [
+        0.4778,
+        0.988
+      ],
+      "bounds": [
+        12,
+        12,
+        394,
+        988
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/astraea/location-idle.webp": {
+      "width": 403,
+      "height": 1000,
+      "crown": 0.021,
+      "chin": 0.1839,
+      "headX": 0.5124,
+      "feet": [
+        0.5,
+        0.979
+      ],
+      "bounds": [
+        21,
+        21,
+        382,
+        979
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/zelathos/location-idle.webp": {
+      "width": 471,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.4055,
+      "feet": [
+        0.4989,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        451,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/yukimi/location-idle.webp": {
+      "width": 498,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.183,
+      "headX": 0.5572,
+      "feet": [
+        0.4618,
+        0.979
+      ],
+      "bounds": [
+        20,
+        20,
+        478,
+        979
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    },
+    "chars/gululingbo/location-idle.webp": {
+      "width": 548,
+      "height": 1000,
+      "crown": 0.02,
+      "chin": 0.1832,
+      "headX": 0.5027,
+      "feet": [
+        0.4845,
+        0.98
+      ],
+      "bounds": [
+        20,
+        20,
+        528,
+        980
+      ],
+      "pose": "stand",
+      "poseRatio": 1,
+      "method": "observed-crown-alpha-sole"
+    }
+  },
+  "rooms": {
+    "star-tavern-hall": {
+      "reference": [
+        [
+          0.5,
+          0.25
+        ],
+        [
+          0.95,
+          0.5
+        ]
+      ],
+      "floor": [
+        [
+          [
+            0.22,
+            0.49
+          ],
+          [
+            0.6,
+            0.49
+          ],
+          [
+            0.64,
+            0.56
+          ],
+          [
+            0.66,
+            0.8
+          ],
+          [
+            0.82,
+            1
+          ],
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            0.72
+          ],
+          [
+            0.12,
+            0.62
+          ],
+          [
+            0.22,
+            0.58
+          ]
+        ],
+        [
+          [
+            0.8,
+            0.6
+          ],
+          [
+            1,
+            0.64
+          ],
+          [
+            1,
+            0.95
+          ],
+          [
+            0.8,
+            0.95
+          ]
+        ]
+      ],
+      "slots": [
+        {
+          "id": "p1",
+          "feet": [
+            0.45,
+            0.56
+          ],
+          "depth": "far",
+          "pose": "stand"
+        },
+        {
+          "id": "p2",
+          "feet": [
+            0.35,
+            0.6
+          ],
+          "depth": "far",
+          "pose": "stand"
+        },
+        {
+          "id": "p10",
+          "feet": [
+            0.122,
+            0.786
+          ],
+          "depth": "mid",
+          "pose": "stand"
+        },
+        {
+          "id": "counter",
+          "feet": [
+            0.89,
+            0.7
+          ],
+          "depth": "mid",
+          "pose": "stand",
+          "allowedCharacters": [
+            "veronica",
+            "mork"
+          ],
+          "drawDepth": 0.5
+        },
+        {
+          "id": "p11",
+          "feet": [
+            0.684,
+            0.853
+          ],
+          "depth": "near",
+          "pose": "stand"
+        },
+        {
+          "id": "p12",
+          "feet": [
+            0.254,
+            0.881
+          ],
+          "depth": "near",
+          "pose": "stand"
+        }
+      ],
+      "preferred": {
+        "ironwall": "p10",
+        "sparrow": "p11",
+        "veronica": "counter",
+        "herbert": "p1",
+        "mork": "counter"
+      },
+      "rosterClearance": [
+        0,
+        0,
+        0.27,
+        0.41
+      ],
+      "backgrounds": {
+        "locations/star-tavern-hall.webp": {
+          "occluders": [
+            {
+              "id": "layer-1",
+              "name": "前景家具",
+              "depth": 0.52,
+              "outline": [
+                [
+                  0.6446,
+                  0.5283
+                ],
+                [
+                  0.7269,
+                  0.5375
+                ],
+                [
+                  0.8207,
+                  0.5718
+                ],
+                [
+                  0.9083,
+                  0.6117
+                ],
+                [
+                  1,
+                  0.658
+                ],
+                [
+                  1,
+                  1
+                ],
+                [
+                  0.8822,
+                  1
+                ],
+                [
+                  0.6446,
+                  0.7331
+                ]
+              ],
+              "image": "locations/foreground/star-tavern-hall/day.png"
+            }
+          ]
+        },
+        "locations/star-tavern-hall-sunset.webp": {
+          "occluders": [
+            {
+              "id": "layer-1",
+              "name": "前景家具",
+              "depth": 0.52,
+              "outline": [
+                [
+                  0.6446,
+                  0.5283
+                ],
+                [
+                  0.7269,
+                  0.5375
+                ],
+                [
+                  0.8207,
+                  0.5718
+                ],
+                [
+                  0.9083,
+                  0.6117
+                ],
+                [
+                  1,
+                  0.658
+                ],
+                [
+                  1,
+                  1
+                ],
+                [
+                  0.8822,
+                  1
+                ],
+                [
+                  0.6446,
+                  0.7331
+                ]
+              ],
+              "image": "locations/foreground/star-tavern-hall/sunset.png"
+            }
+          ]
+        },
+        "locations/star-tavern-hall-night.webp": {
+          "occluders": [
+            {
+              "id": "layer-1",
+              "name": "前景家具",
+              "depth": 0.52,
+              "outline": [
+                [
+                  0.6446,
+                  0.5283
+                ],
+                [
+                  0.7269,
+                  0.5375
+                ],
+                [
+                  0.8207,
+                  0.5718
+                ],
+                [
+                  0.9083,
+                  0.6117
+                ],
+                [
+                  1,
+                  0.658
+                ],
+                [
+                  1,
+                  1
+                ],
+                [
+                  0.8822,
+                  1
+                ],
+                [
+                  0.6446,
+                  0.7331
+                ]
+              ],
+              "image": "locations/foreground/star-tavern-hall/night.png"
+            }
+          ]
+        }
+      }
+    },
+    "star-tavern-bar": {
+      "reference": [
+        [
+          0.5,
+          0.25
+        ],
+        [
+          0.95,
+          0.5
+        ]
+      ],
+      "floor": [
+        [
+          [
+            0.36,
+            0.48
+          ],
+          [
+            0.54,
+            0.52
+          ],
+          [
+            0.54,
+            0.57
+          ],
+          [
+            0.547,
+            0.656
+          ],
+          [
+            0.573,
+            0.861
+          ],
+          [
+            0.664,
+            1
+          ],
+          [
+            0.38,
+            1
+          ],
+          [
+            0.34,
+            0.72
+          ],
+          [
+            0.36,
+            0.56
+          ]
+        ],
+        [
+          [
+            0,
+            0.62
+          ],
+          [
+            0.34,
+            0.6
+          ],
+          [
+            0.34,
+            1
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          [
+            0.6,
+            0.6
+          ],
+          [
+            0.95,
+            0.68
+          ],
+          [
+            0.95,
+            0.88
+          ],
+          [
+            0.6,
+            0.88
+          ]
+        ]
+      ],
+      "slots": [
+        {
+          "id": "behind",
+          "feet": [
+            0.836,
+            0.658
+          ],
+          "depth": "mid",
+          "pose": "stand",
+          "allowedCharacters": [
+            "silverbeard"
+          ]
+        },
+        {
+          "id": "p9",
+          "feet": [
+            0.462,
+            0.603
+          ],
+          "depth": "far",
+          "pose": "stand"
+        },
+        {
+          "id": "p10",
+          "feet": [
+            0.325,
+            0.769
+          ],
+          "depth": "near",
+          "pose": "stand"
+        }
+      ],
+      "preferred": {
+        "silverbeard": "behind",
+        "vitherak": "p10",
+        "gululingbo": "p10",
+        "mira": "p10",
+        "federi": "p9",
+        "lyra": "p9"
+      },
+      "rosterClearance": [
+        0,
+        0,
+        0.27,
+        0.41
+      ],
+      "backgrounds": {
+        "locations/star-tavern-bar.webp": {
+          "occluders": [
+            {
+              "id": "layer-1",
+              "name": "前景家具",
+              "depth": 0.77,
+              "outline": [
+                [
+                  0.5435,
+                  0.569
+                ],
+                [
+                  0.6097,
+                  0.5579
+                ],
+                [
+                  0.666,
+                  0.5709
+                ],
+                [
+                  0.7556,
+                  0.6024
+                ],
+                [
+                  0.8671,
+                  0.6497
+                ],
+                [
+                  1,
+                  0.6951
+                ],
+                [
+                  1,
+                  1
+                ],
+                [
+                  0.6644,
+                  1
+                ],
+                [
+                  0.5732,
+                  0.861
+                ],
+                [
+                  0.5472,
+                  0.6562
+                ]
+              ],
+              "image": "locations/foreground/star-tavern-bar/day.png"
+            }
+          ]
+        },
+        "locations/star-tavern-bar-sunset.webp": {
+          "occluders": [
+            {
+              "id": "layer-1",
+              "name": "前景家具",
+              "depth": 0.77,
+              "outline": [
+                [
+                  0.5435,
+                  0.569
+                ],
+                [
+                  0.6097,
+                  0.5579
+                ],
+                [
+                  0.666,
+                  0.5709
+                ],
+                [
+                  0.7556,
+                  0.6024
+                ],
+                [
+                  0.8671,
+                  0.6497
+                ],
+                [
+                  1,
+                  0.6951
+                ],
+                [
+                  1,
+                  1
+                ],
+                [
+                  0.6644,
+                  1
+                ],
+                [
+                  0.5732,
+                  0.861
+                ],
+                [
+                  0.5472,
+                  0.6562
+                ]
+              ],
+              "image": "locations/foreground/star-tavern-bar/sunset.png"
+            }
+          ]
+        },
+        "locations/star-tavern-bar-night.webp": {
+          "occluders": [
+            {
+              "id": "layer-1",
+              "name": "前景家具",
+              "depth": 0.77,
+              "outline": [
+                [
+                  0.5435,
+                  0.569
+                ],
+                [
+                  0.6097,
+                  0.5579
+                ],
+                [
+                  0.666,
+                  0.5709
+                ],
+                [
+                  0.7556,
+                  0.6024
+                ],
+                [
+                  0.8671,
+                  0.6497
+                ],
+                [
+                  1,
+                  0.6951
+                ],
+                [
+                  1,
+                  1
+                ],
+                [
+                  0.6644,
+                  1
+                ],
+                [
+                  0.5732,
+                  0.861
+                ],
+                [
+                  0.5472,
+                  0.6562
+                ]
+              ],
+              "image": "locations/foreground/star-tavern-bar/night.png"
+            }
+          ]
+        }
+      }
+    },
+    "star-tavern-shop": {
+      "reference": [
+        [
+          0.55,
+          0.27
+        ],
+        [
+          0.95,
+          0.48
+        ]
+      ],
+      "floor": [
+        [
+          [
+            0.34,
+            0.6
+          ],
+          [
+            0.76,
+            0.6
+          ],
+          [
+            0.76,
+            0.78
+          ],
+          [
+            0.94,
+            1
+          ],
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            0.72
+          ],
+          [
+            0.2,
+            0.68
+          ],
+          [
+            0.34,
+            0.68
+          ]
+        ]
+      ],
+      "slots": [
+        {
+          "id": "p1",
+          "feet": [
+            0.48,
+            0.64
+          ],
+          "depth": "far",
+          "pose": "stand"
+        },
+        {
+          "id": "p2",
+          "feet": [
+            0.68,
+            0.7
+          ],
+          "depth": "far",
+          "pose": "stand"
+        },
+        {
+          "id": "p3",
+          "feet": [
+            0.28,
+            0.74
+          ],
+          "depth": "mid",
+          "pose": "stand"
+        },
+        {
+          "id": "p7",
+          "feet": [
+            0.098,
+            0.826
+          ],
+          "depth": "near",
+          "pose": "stand"
+        },
+        {
+          "id": "p8",
+          "feet": [
+            0.758,
+            0.902
+          ],
+          "depth": "near",
+          "pose": "stand"
+        }
+      ],
+      "preferred": {
+        "glinda": "p3",
+        "fedo": "p2",
+        "selena": "p1",
+        "gigi": "p7",
+        "megan": "p8"
+      },
+      "rosterClearance": [
+        0,
+        0,
+        0.27,
+        0.41
+      ],
+      "backgrounds": {
+        "locations/star-tavern-shop.webp": {
+          "occluders": [
+            {
+              "id": "layer-1",
+              "name": "前景家具",
+              "depth": 0.58,
+              "outline": [
+                [
+                  0.2011,
+                  0.5329
+                ],
+                [
+                  0.2246,
+                  0.5209
+                ],
+                [
+                  0.296,
+                  0.5209
+                ],
+                [
+                  0.3434,
+                  0.5264
+                ],
+                [
+                  0.3429,
+                  0.6321
+                ],
+                [
+                  0.2022,
+                  0.6719
+                ]
+              ],
+              "image": "locations/foreground/star-tavern-shop/day.png"
+            }
+          ]
+        },
+        "locations/star-tavern-shop-sunset.webp": {
+          "occluders": [
+            {
+              "id": "layer-1",
+              "name": "前景家具",
+              "depth": 0.58,
+              "outline": [
+                [
+                  0.2011,
+                  0.5329
+                ],
+                [
+                  0.2246,
+                  0.5209
+                ],
+                [
+                  0.296,
+                  0.5209
+                ],
+                [
+                  0.3434,
+                  0.5264
+                ],
+                [
+                  0.3429,
+                  0.6321
+                ],
+                [
+                  0.2022,
+                  0.6719
+                ]
+              ],
+              "image": "locations/foreground/star-tavern-shop/sunset.png"
+            }
+          ]
+        },
+        "locations/star-tavern-shop-night.webp": {
+          "occluders": [
+            {
+              "id": "layer-1",
+              "name": "前景家具",
+              "depth": 0.58,
+              "outline": [
+                [
+                  0.2011,
+                  0.5329
+                ],
+                [
+                  0.2246,
+                  0.5209
+                ],
+                [
+                  0.296,
+                  0.5209
+                ],
+                [
+                  0.3434,
+                  0.5264
+                ],
+                [
+                  0.3429,
+                  0.6321
+                ],
+                [
+                  0.2022,
+                  0.6719
+                ]
+              ],
+              "image": "locations/foreground/star-tavern-shop/night.png"
+            }
+          ]
+        }
+      }
+    },
+    "star-tavern-room-215": {
+      "reference": [
+        [
+          0.6,
+          0.3
+        ],
+        [
+          0.95,
+          0.5
+        ]
+      ],
+      "floor": [
+        [
+          [
+            0.3,
+            0.6
+          ],
+          [
+            0.72,
+            0.6
+          ],
+          [
+            0.78,
+            0.64
+          ],
+          [
+            0.79,
+            0.7
+          ],
+          [
+            0.74,
+            0.74
+          ],
+          [
+            0.8,
+            1
+          ],
+          [
+            0.12,
+            1
+          ],
+          [
+            0.12,
+            0.74
+          ],
+          [
+            0.3,
+            0.74
+          ]
+        ]
+      ],
+      "slots": [
+        {
+          "id": "p1",
+          "feet": [
+            0.5,
+            0.64
+          ],
+          "depth": "far",
+          "pose": "stand"
+        },
+        {
+          "id": "p5",
+          "feet": [
+            0.761,
+            0.661
+          ],
+          "depth": "mid",
+          "pose": "stand"
+        },
+        {
+          "id": "p4",
+          "feet": [
+            0.234,
+            0.845
+          ],
+          "depth": "near",
+          "pose": "stand"
+        },
+        {
+          "id": "p3",
+          "feet": [
+            0.6,
+            0.84
+          ],
+          "depth": "near",
+          "pose": "stand"
+        }
+      ],
+      "preferred": {},
+      "rosterClearance": [
+        0,
+        0,
+        0.27,
+        0.41
+      ],
+      "backgrounds": {
+        "locations/star-tavern-room-single.webp": {
+          "occluders": [
+            {
+              "id": "layer-1",
+              "name": "前景家具",
+              "depth": 0.58,
+              "outline": [
+                [
+                  0.0855,
+                  0.4819
+                ],
+                [
+                  0.2449,
+                  0.4532
+                ],
+                [
+                  0.2856,
+                  0.4671
+                ],
+                [
+                  0.284,
+                  0.5079
+                ],
+                [
+                  0.1657,
+                  0.5589
+                ],
+                [
+                  0.0855,
+                  0.5236
+                ]
+              ],
+              "image": "locations/foreground/star-tavern-room-215/day.png"
+            }
+          ]
+        },
+        "locations/star-tavern-room-single-sunset.webp": {
+          "occluders": [
+            {
+              "id": "layer-1",
+              "name": "前景家具",
+              "depth": 0.58,
+              "outline": [
+                [
+                  0.0855,
+                  0.4819
+                ],
+                [
+                  0.2449,
+                  0.4532
+                ],
+                [
+                  0.2856,
+                  0.4671
+                ],
+                [
+                  0.284,
+                  0.5079
+                ],
+                [
+                  0.1657,
+                  0.5589
+                ],
+                [
+                  0.0855,
+                  0.5236
+                ]
+              ],
+              "image": "locations/foreground/star-tavern-room-215/sunset.png"
+            }
+          ]
+        },
+        "locations/star-tavern-room-single-night.webp": {
+          "occluders": [
+            {
+              "id": "layer-1",
+              "name": "前景家具",
+              "depth": 0.58,
+              "outline": [
+                [
+                  0.0855,
+                  0.4819
+                ],
+                [
+                  0.2449,
+                  0.4532
+                ],
+                [
+                  0.2856,
+                  0.4671
+                ],
+                [
+                  0.284,
+                  0.5079
+                ],
+                [
+                  0.1657,
+                  0.5589
+                ],
+                [
+                  0.0855,
+                  0.5236
+                ]
+              ],
+              "image": "locations/foreground/star-tavern-room-215/night.png"
+            }
+          ]
+        }
+      }
+    },
+    "star-tavern-room-201": {
+      "reference": [
+        [
+          0.58,
+          0.3
+        ],
+        [
+          0.95,
+          0.5
+        ]
+      ],
+      "floor": [
+        [
+          [
+            0.28,
+            0.56
+          ],
+          [
+            0.56,
+            0.58
+          ],
+          [
+            0.72,
+            0.62
+          ],
+          [
+            0.8,
+            0.7
+          ],
+          [
+            0.8,
+            1
+          ],
+          [
+            0.02,
+            1
+          ],
+          [
+            0.02,
+            0.72
+          ],
+          [
+            0.25,
+            0.7
+          ]
+        ]
+      ],
+      "slots": [
+        {
+          "id": "p5",
+          "feet": [
+            0.682,
+            0.696
+          ],
+          "depth": "far",
+          "pose": "stand"
+        },
+        {
+          "id": "p6",
+          "feet": [
+            0.09,
+            0.785
+          ],
+          "depth": "mid",
+          "pose": "stand"
+        },
+        {
+          "id": "p4",
+          "feet": [
+            0.45,
+            0.84
+          ],
+          "depth": "near",
+          "pose": "stand"
+        }
+      ],
+      "preferred": {
+        "thorn": "p5",
+        "sparrow": "p4"
+      },
+      "rosterClearance": [
+        0,
+        0,
+        0.27,
+        0.41
+      ],
+      "backgrounds": {
+        "locations/star-tavern-room-double.webp": {
+          "occluders": [
+            {
+              "id": "layer-1",
+              "name": "前景家具",
+              "depth": 0.56,
+              "outline": [
+                [
+                  0.0052,
+                  0.4773
+                ],
+                [
+                  0.2303,
+                  0.4421
+                ],
+                [
+                  0.2658,
+                  0.4476
+                ],
+                [
+                  0.2678,
+                  0.4838
+                ],
+                [
+                  0.075,
+                  0.5375
+                ],
+                [
+                  0.0052,
+                  0.5079
+                ]
+              ],
+              "image": "locations/foreground/star-tavern-room-201/day.png"
+            }
+          ]
+        },
+        "locations/star-tavern-room-double-sunset.webp": {
+          "occluders": [
+            {
+              "id": "layer-1",
+              "name": "前景家具",
+              "depth": 0.56,
+              "outline": [
+                [
+                  0.0052,
+                  0.4773
+                ],
+                [
+                  0.2303,
+                  0.4421
+                ],
+                [
+                  0.2658,
+                  0.4476
+                ],
+                [
+                  0.2678,
+                  0.4838
+                ],
+                [
+                  0.075,
+                  0.5375
+                ],
+                [
+                  0.0052,
+                  0.5079
+                ]
+              ],
+              "image": "locations/foreground/star-tavern-room-201/sunset.png"
+            }
+          ]
+        },
+        "locations/star-tavern-room-double-night.webp": {
+          "occluders": [
+            {
+              "id": "layer-1",
+              "name": "前景家具",
+              "depth": 0.56,
+              "outline": [
+                [
+                  0.0052,
+                  0.4773
+                ],
+                [
+                  0.2303,
+                  0.4421
+                ],
+                [
+                  0.2658,
+                  0.4476
+                ],
+                [
+                  0.2678,
+                  0.4838
+                ],
+                [
+                  0.075,
+                  0.5375
+                ],
+                [
+                  0.0052,
+                  0.5079
+                ]
+              ],
+              "image": "locations/foreground/star-tavern-room-201/night.png"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

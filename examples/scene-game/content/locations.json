@@ -1,0 +1,55 @@
+{
+  "star-tavern-bar": {
+    "version": 1,
+    "id": "star-tavern-bar",
+    "name": "吧台區",
+    "regionId": "star-tavern",
+    "mapKey": "bar",
+    "background": "locations/star-tavern-bar.webp",
+    "eveningBackground": "locations/star-tavern-bar-sunset.webp",
+    "nightBackground": "locations/star-tavern-bar-night.webp",
+    "display": "avatars"
+  },
+  "star-tavern-hall": {
+    "version": 1,
+    "id": "star-tavern-hall",
+    "name": "登記櫃檯",
+    "regionId": "star-tavern",
+    "mapKey": "hall",
+    "background": "locations/star-tavern-hall.webp",
+    "eveningBackground": "locations/star-tavern-hall-sunset.webp",
+    "nightBackground": "locations/star-tavern-hall-night.webp",
+    "display": "avatars"
+  },
+  "star-tavern-room-201": {
+    "version": 1,
+    "id": "star-tavern-room-201",
+    "name": "201 索恩與小雀的房間",
+    "regionId": "star-tavern",
+    "background": "locations/star-tavern-room-double.webp",
+    "eveningBackground": "locations/star-tavern-room-double-sunset.webp",
+    "nightBackground": "locations/star-tavern-room-double-night.webp",
+    "display": "avatars"
+  },
+  "star-tavern-room-215": {
+    "version": 1,
+    "id": "star-tavern-room-215",
+    "name": "215 我的房間",
+    "regionId": "star-tavern",
+    "background": "locations/star-tavern-room-single.webp",
+    "eveningBackground": "locations/star-tavern-room-single-sunset.webp",
+    "nightBackground": "locations/star-tavern-room-single-night.webp",
+    "display": "avatars"
+  },
+  "star-tavern-shop": {
+    "version": 1,
+    "id": "star-tavern-shop",
+    "name": "商店區",
+    "regionId": "star-tavern",
+    "mapKey": "shop",
+    "background": "locations/star-tavern-shop.webp",
+    "eveningBackground": "locations/star-tavern-shop-sunset.webp",
+    "nightBackground": "locations/star-tavern-shop-night.webp",
+    "display": "avatars"
+  }
+}
