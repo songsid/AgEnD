@@ -326,11 +326,16 @@ describe("M-4338: a posted settings card has one claim across the dashboard and 
     c.any.adapter = adapter;
     c.any.adapterState.set(platform, { status: "connected" });
     vi.spyOn(c.fm, "adminGate").mockImplementation(id => id === "1" ? "ok" : "denied");
-    const session = await c.signIn({}, { adapterId: platform, userId: "1" }), unverified = await c.signIn();
-    expect(c.fm.authorizeWebSession(session.record, "loopback", false).ok).toBe(true);
-    const headers = { cookie: session.cookie, origin: c.origin, "content-type": "application/json",
-      [WEB_CSRF_HEADER]: csrfTokenFor(session.sessionId) };
-    const post = (nonce: string, action: string, h = headers) =>
+    const signInVerified = async (adapterId: string, userId: string) => {
+      const session = await c.signIn({}, { adapterId, userId });
+      expect(c.fm.authorizeWebSession(session.record, "loopback", false).ok).toBe(true);
+      return session;
+    };
+    const session = await signInVerified(platform, "1"), unverified = await c.signIn();
+    const headers = (s: { cookie: string; sessionId: string }) => ({
+      cookie: s.cookie, origin: c.origin, "content-type": "application/json", [WEB_CSRF_HEADER]: csrfTokenFor(s.sessionId),
+    });
+    const post = (nonce: string, action: string, h = headers(session)) =>
       raw(c.port, "POST", "/ui/prompt", h, JSON.stringify({ instance: "general", nonce, action }));
     const chatPress = (nonce: string, action: string) => c.any.handleSettingsChangeCallback({
       callbackData: `settings-confirm:${nonce}:${action}`, chatId: "-100", threadId: "7", messageId: "81", userId: "1", ack: vi.fn(),
@@ -342,7 +347,7 @@ describe("M-4338: a posted settings card has one claim across the dashboard and 
       const prompt = [...c.any.pendingNonceButtons.values()].find((entry: any) => entry.pendingChangeId === proposal.view.id) as { nonce: string };
       return { ...proposal, nonce: prompt.nonce };
     };
-    return { ...c, adapter, session, unverified, post, chatPress, poll, propose };
+    return { ...c, adapter, session, unverified, headers, signInVerified, post, chatPress, poll, propose };
   }
 
   it.each(["discord", "telegram"] as const)("shares the %s card with a verified admin and shows only its place to an unverified session", async platform => {
@@ -398,11 +403,114 @@ describe("M-4338: a posted settings card has one claim across the dashboard and 
       expect(unclaimed.store.inspect(unclaimed.view.id)?.state).toBe("pending");
       proof.mockRestore();
       await h.chatPress(unclaimed.nonce, "reject");
+      expect(unclaimed.store.inspect(unclaimed.view.id)?.state).toBe("rejected");
 
       const revoked = await h.propose({ unchanged: async () => { h.any.webSessions.revokeById(h.session.sessionId); return true; } });
       expect((await h.post(revoked.nonce, "confirm")).status).toBe(200);
       expect(revoked.store.inspect(revoked.view.id)?.state).toBe("stale");
       expect(revoked.apply).not.toHaveBeenCalled();
+    } finally { await h.stop(); }
+  }, 20_000);
+
+  it("keeps another platform and an admin outside the request's scope on the status view", async () => {
+    const h = await connected("telegram");
+    try {
+      h.fm.adapters.set("other-telegram", { id: "other-telegram", type: "telegram" } as never);
+      h.fm.adapters.set("discord", { id: "discord", type: "discord" } as never);
+      vi.mocked(h.fm.adminGate).mockImplementation((id, adapterId) =>
+        id === "1" || (id === "2" && adapterId === "other-telegram") ? "ok" : "denied");
+      const request = await h.propose();
+      // The same numeric user ID on Discord carries no Telegram authority.
+      for (const [adapterId, userId] of [["other-telegram", "2"], ["discord", "1"]]) {
+        const s = await h.signInVerified(adapterId, userId);
+        const row = (await h.poll(s.cookie)).needs.find((item: any) => item.nonce === request.nonce);
+        expect(row.prompt).toMatchObject({ kind: "status", platform: "telegram" });
+        expect(row.prompt).not.toHaveProperty("actions");
+        expect((await h.post(request.nonce, "confirm", h.headers(s))).status).toBe(409);
+      }
+      // The FleetManager entry point must refuse even without the HTTP visibility preflight.
+      const dispatch = vi.spyOn(h.any, "dispatchAdapterCallback");
+      const viewer = { actor: { platform: "telegram" as const, adapterId: "other-telegram", userId: "2", label: "Other admin" } };
+      expect(await h.fm.clickWebPrompt("general", request.nonce, "confirm", undefined, true, undefined, undefined, () => viewer))
+        .toMatchObject({ status: 409, reason: "unknown" });
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(request.store.inspect(request.view.id)?.state).toBe("pending");
+      expect(request.apply).not.toHaveBeenCalled();
+    } finally { await h.stop(); }
+  }, 20_000);
+
+  it("removes a settings card whose posting route is no longer current", async () => {
+    const h = await connected("telegram");
+    try {
+      const request = await h.propose();
+      h.any.settingsGeneration++;
+      expect((await h.poll(h.session.cookie)).needs.some((item: any) => item.nonce === request.nonce)).toBe(false);
+      expect((await h.post(request.nonce, "confirm")).status).toBe(409);
+      expect(request.apply).not.toHaveBeenCalled();
+    } finally { await h.stop(); }
+  }, 20_000);
+
+  it("fences a Web decision when the actor loses administration of the target connection", async () => {
+    const h = await connected("telegram");
+    try {
+      h.fm.adapters.set("other-telegram", { id: "other-telegram", type: "telegram" } as never);
+      let targetAdmin = true;
+      vi.mocked(h.fm.adminGate).mockImplementation((id, adapterId) =>
+        id === "1" || (id === "2" && (adapterId === "other-telegram" || targetAdmin)) ? "ok" : "denied");
+      const session = await h.signInVerified("other-telegram", "2");
+      const request = await h.propose({ unchanged: async () => { targetAdmin = false; return true; } });
+      expect((await h.post(request.nonce, "confirm", h.headers(session))).status).toBe(200);
+      expect(request.store.inspect(request.view.id)?.state).toBe("stale");
+      expect(request.apply).not.toHaveBeenCalled();
+    } finally { await h.stop(); }
+  }, 20_000);
+
+  it("does not spend a Web press if the verified viewer changes before the claim", async () => {
+    const h = await connected("telegram");
+    try {
+      vi.mocked(h.fm.adminGate).mockReturnValue("ok");
+      const request = await h.propose();
+      const dispatch = h.any.dispatchAdapterCallback.bind(h.fm);
+      const proof = vi.spyOn(h.fm, "contactActor");
+      vi.spyOn(h.any, "dispatchAdapterCallback").mockImplementationOnce((...args: any[]) => {
+        proof.mockReturnValue({ platform: "telegram", adapterId: "telegram", userId: "2", label: "Second admin" });
+        return dispatch(...args);
+      });
+      expect((await h.post(request.nonce, "confirm")).status).toBe(409);
+      expect(request.store.inspect(request.view.id)?.state).toBe("pending");
+      expect(request.apply).not.toHaveBeenCalled();
+      proof.mockRestore();
+      await h.chatPress(request.nonce, "reject");
+      expect(request.store.inspect(request.view.id)?.state).toBe("rejected");
+    } finally { await h.stop(); }
+  }, 20_000);
+
+  it.each(["changed identity", "retired route"] as const)("keeps the %s fence at apply independently of the other checks", async changed => {
+    const h = await connected("telegram");
+    try {
+      vi.mocked(h.fm.adminGate).mockReturnValue("ok");
+      const request = await h.propose({
+        unchanged: async () => {
+          if (changed === "changed identity") {
+            // Exercise the store's own fence independently of the earlier viewer pin.
+            vi.spyOn(h.any, "verifiedPromptActor").mockReturnValue({
+              platform: "telegram", adapterId: "telegram", userId: "2", label: "Second admin",
+            });
+          } else {
+            // Keep the projection favorable independently of the execution's route fence.
+            const entry = h.any.pendingNonceButtons.get(request.nonce) ?? claimed;
+            entry.confirmationCurrent = () => false;
+            const project = h.fm.projectWebPrompt.bind(h.fm);
+            vi.spyOn(h.fm, "projectWebPrompt").mockImplementation((item, viewer, ending) =>
+              ending ? project({ ...item, confirmationCurrent: () => true }, viewer, ending) : project(item, viewer, ending));
+          }
+          return true;
+        },
+      });
+      const claimed = h.any.pendingNonceButtons.get(request.nonce);
+      expect((await h.post(request.nonce, "confirm")).status).toBe(200);
+      expect(request.store.inspect(request.view.id)?.state).toBe("stale");
+      expect(request.apply).not.toHaveBeenCalled();
     } finally { await h.stop(); }
   }, 20_000);
 });
