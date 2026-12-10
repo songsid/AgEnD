@@ -3378,20 +3378,53 @@ export class Daemon extends EventEmitter {
   async quiesceClaudeCredential():Promise<boolean>{
     const spawn=this.spawnGeneration,fence=this.launchFenceEpoch;
     return this.paneWriteLock.run(async()=>{
-      const turn=this.turnReplyGuard.snapshot(),deliveryEpoch=this.deliveryEpoch;
-      if(turn&&!turn.cancelledByUser&&!turn.completionDelivered)return false;
-      if(this.backend?.binaryName!=="claude"||this.usesNativePane()||this.spawning||this.healthCheckPaused||this.deliveryWritesStopping||this.startupAborted||this.isPaused)return false;
-      if(!await this.isPaneAuthoritativelyIdle())return false;
-      const windowId=this.tmux?.getWindowId();if(!windowId)return false;
-      let pid:number|null=null;try{pid=await this.paneHost.getPanePid(this.tmuxSessionName,windowId);}catch{return false;}
-      if(pid===null||!Number.isSafeInteger(pid)||pid<=1||windowId!==this.tmux?.getWindowId())return false;
-      // A tool pause can look idle. Re-read the owned logical turn after both
-      // pane awaits; new input or another turn must not inherit this idle proof.
-      const currentTurn=this.turnReplyGuard.snapshot();
-      if((currentTurn&&!currentTurn.cancelledByUser&&!currentTurn.completionDelivered)||currentTurn?.generation!==turn?.generation||deliveryEpoch!==this.deliveryEpoch)return false;
-      if(spawn!==this.spawnGeneration||fence!==this.launchFenceEpoch||this.spawning||this.healthCheckPaused||this.deliveryWritesStopping||this.startupAborted||this.isPaused)return false;
-      this.credentialChangeIncarnation={windowId,pid};this.fenceDeliveryWritesForStop();return true;
+      const proof=await this.claudeCredentialIdleProof(spawn,fence);if(!proof)return false;
+      this.credentialChangeIncarnation=proof;this.fenceDeliveryWritesForStop();return true;
     });
+  }
+
+  /**
+   * M-4315: would this agent let a credential change through now, either quieted (idle) or held (paused)? Nothing is
+   * changed, so the change asks every agent before it quiets any: a busy one refuses it with every agent untouched.
+   */
+  async claudeCredentialReady():Promise<boolean>{
+    if(this.claudeCredentialPausedNow())return true;
+    const spawn=this.spawnGeneration,fence=this.launchFenceEpoch;
+    return this.paneWriteLock.run(async()=>await this.claudeCredentialIdleProof(spawn,fence)!==null);
+  }
+
+  /** The idle proof both read, under the pane lock: the pane this CLI runs in, or null. Changes nothing. */
+  private async claudeCredentialIdleProof(spawn:number,fence:number):Promise<{windowId:string;pid:number}|null>{
+    const turn=this.turnReplyGuard.snapshot(),deliveryEpoch=this.deliveryEpoch;
+    if(turn&&!turn.cancelledByUser&&!turn.completionDelivered)return null;
+    if(this.backend?.binaryName!=="claude"||this.usesNativePane()||this.spawning||this.healthCheckPaused||this.deliveryWritesStopping||this.startupAborted||this.isPaused)return null;
+    if(!await this.isPaneAuthoritativelyIdle())return null;
+    const windowId=this.tmux?.getWindowId();if(!windowId)return null;
+    let pid:number|null=null;try{pid=await this.paneHost.getPanePid(this.tmuxSessionName,windowId);}catch{return null;}
+    if(pid===null||!Number.isSafeInteger(pid)||pid<=1||windowId!==this.tmux?.getWindowId())return null;
+    // A tool pause can look idle. Re-read the owned logical turn after both
+    // pane awaits; new input or another turn must not inherit this idle proof.
+    const currentTurn=this.turnReplyGuard.snapshot();
+    if((currentTurn&&!currentTurn.cancelledByUser&&!currentTurn.completionDelivered)||currentTurn?.generation!==turn?.generation||deliveryEpoch!==this.deliveryEpoch)return null;
+    if(spawn!==this.spawnGeneration||fence!==this.launchFenceEpoch||this.spawning||this.healthCheckPaused||this.deliveryWritesStopping||this.startupAborted||this.isPaused)return null;
+    return {windowId,pid};
+  }
+
+  /**
+   * M-4315: a paused Claude agent's CLI has exited (pause waits for the pane to die), so nothing of it holds the old
+   * credential and a credential change has nothing to quiet or stop. Only its wake must wait: every spawn reads the
+   * credential (buildBackendConfig), so a wake held until the change ends starts on what the change left.
+   */
+  private claudeCredentialWakeHold:Promise<void>|null=null;
+  private claudeCredentialPausedNow():boolean{
+    return this.backend?.binaryName==="claude"&&!this.usesNativePane()&&this.pauseWakeState==="paused"&&!this.hasPendingPauseWake
+      &&!this.spawning&&!this.startupAborted&&!this.deliveryWritesStopping&&!this.claudeCredentialWakeHold;
+  }
+  /** Hold a paused agent's wake for a credential change: the release, or null when it is not paused (then quiesce it). */
+  holdPausedClaudeCredential():(()=>void)|null{
+    if(!this.claudeCredentialPausedNow())return null;
+    let release!:()=>void;const hold=new Promise<void>(resolve=>{release=resolve;});this.claudeCredentialWakeHold=hold;
+    return ()=>{if(this.claudeCredentialWakeHold===hold)this.claudeCredentialWakeHold=null;release();};
   }
 
   /** Read-only proof for the exact pane captured above; never kill a replacement window. */
@@ -7495,6 +7528,8 @@ export class Daemon extends EventEmitter {
       await this.pauseWakeTransition;
       return;
     }
+    // M-4315: a credential change holds this paused agent's wake until it ends; the spawn then reads what it left.
+    if (this.claudeCredentialWakeHold) { await this.claudeCredentialWakeHold; return this.wake(timeoutMs, reason); }
 
     const startedAt = performance.now();
     this.pauseWakeState = "waking";
