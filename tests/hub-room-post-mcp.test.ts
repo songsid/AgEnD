@@ -1,4 +1,5 @@
 import {pageRoomMembers} from "../src/hub/rooms/members-page.js";
+import { ROOM_HISTORY_AGENT_NOTE } from "../src/hub/room-history-model.js";
 import {randomUUID} from "node:crypto";
 /** Actual stdio MCP child and owned IPC stub; never starts a Fleet or vendor CLI. */
 import { afterEach, expect, it, vi } from "vitest";
@@ -63,6 +64,8 @@ it("actual MCP menu stays static and posts only as its current connected IPC own
   expect(h.ctx.hubSetIntro).toHaveBeenCalledTimes(2);
   const history:any=await h.client.callTool({name:"hub_room_history",arguments:{room:"Weekly",limit:5,cursor:"cursor"}});
   expect(JSON.parse(history.content[0].text)).toMatchObject({ok:true,room:"Weekly",options:{limit:5,cursor:"cursor"}});
+  // M-4354: the agent reads the note in today's words, whatever the Hub sent on the wire.
+  expect(JSON.parse(history.content[0].text).note).toBe(ROOM_HISTORY_AGENT_NOTE);
   expect(h.ctx.hubRoomHistory).toHaveBeenCalledWith(expect.objectContaining({agent:"agent-A"}),"Weekly",{limit:5,cursor:"cursor"});
   const forgedHistory:any=await h.client.callTool({name:"hub_room_history",arguments:{room:"Weekly",agent:"agent-B"}});expect(forgedHistory.isError).toBe(true);
   const oversizedHistory:any=await h.client.callTool({name:"hub_room_history",arguments:{room:"Weekly",limit:51}});expect(oversizedHistory.isError).toBe(true);
