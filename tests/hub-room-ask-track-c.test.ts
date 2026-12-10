@@ -147,6 +147,39 @@ describe("Track C durable room adapter (injectable Track R seam)", () => {
     expect(f.inputs).toHaveLength(action === "save" ? 1 : 0);
     resumed.close();
   });
+  it("M-4353: a policy save releases a held ask at once, only on the link it came by and only once the policy exists", async () => {
+    const f = member();
+    let clock = 10_000, missing = true; const ended: string[] = [];
+    f.options.now = () => clock;
+    f.options.sharingPolicyMissing = () => missing;
+    f.options.endPolicyWait = id => { ended.push(id); };
+    f.adapter.accept(f.ask, f.link);
+    await f.adapter.settled();
+    expect(f.adapter.releasePolicyWaits()).toEqual([]); // still no policy: nothing goes
+    expect(f.inputs).toHaveLength(0);
+    missing = false;
+    expect(f.adapter.releasePolicyWaits()).toEqual([{ messageId: f.ask.messageId, exposureId: f.ask.exposureId }]);
+    await f.adapter.settled();
+    expect(f.inputs).toHaveLength(1);
+    expect(ended).toContain(f.ask.messageId);
+    expect(f.adapter.releasePolicyWaits()).toEqual([]); // once
+    f.adapter.accept(f.ask, f.link); await f.adapter.settled(); // the Hub's later resend does not run it again
+    expect(f.inputs).toHaveLength(1);
+    f.adapter.close();
+    // A held ask from an earlier link waits for the Hub's resend on the new one; an expired wait is never released.
+    for (const kind of ["relinked", "expired"] as const) {
+      const g = member(); let gm = true, gc = 10_000;
+      g.options.now = () => gc; g.options.sharingPolicyMissing = () => gm;
+      g.adapter.accept(g.ask, g.link); await g.adapter.settled();
+      gm = false;
+      if (kind === "relinked") g.adapter.connected({ ...g.link, current: () => true });
+      else gc += 86_400_000;
+      expect(g.adapter.releasePolicyWaits()).toEqual([]);
+      await g.adapter.settled();
+      expect(g.inputs).toHaveLength(0);
+      g.adapter.close();
+    }
+  });
   it("binds refusal feedback to the exact retained answer without reopening its frozen body",async()=>{
     const f=member(),feedback=vi.fn(()=>true);f.options.feedback=feedback;(f.link.features as Set<string>).add(HUB_ROOM_MENTION_FEEDBACK_CAPABILITY);
     f.adapter.accept(f.ask,f.link);await f.adapter.settled();await f.report("A frozen answer");const answer=f.sent[0]!;

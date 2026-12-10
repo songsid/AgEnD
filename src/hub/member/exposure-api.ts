@@ -36,7 +36,8 @@ export interface HubMemberExposureApi {
   policyFallbackChoices?: typeof hubPolicyFallback;
   sharingPolicyHolds?: HubExposureStore["sharingPolicyHolds"];
   sharingPolicyHold?: HubExposureStore["sharingPolicyHold"];
-  saveSharingPolicy?: HubExposureStore["saveSharingPolicy"];
+  /** passedOn (M-4353): how many questions were waiting for this policy and now go on to the agent. */
+  saveSharingPolicy?(...args: Parameters<HubExposureStore["saveSharingPolicy"]>): ReturnType<HubExposureStore["saveSharingPolicy"]> & { passedOn: number };
   acknowledgeSharingPolicyNotice?(): void;
   acknowledgeContactLimitNotice?(): void;
   /** The confirmation's summary for a publish (checked: a refusal throws HubExposureRefusal). */
@@ -59,7 +60,8 @@ export function publishInput(raw: unknown): HubPublishInput {
 
 export function createHubMemberExposureApi(deps: {
   store: HubExposureStore;
-  policySaved?(): void;
+  /** Returns how many questions were waiting for this share's policy (M-4353: they go on now). */
+  policySaved?(exposureId: string): number;
   /** This fleet's configured agents that normal delivery accepts (never the Hub's inventory, never the Hub daemon). */
   agents(): HubMemberAgent[];
   /** S1: after a commit, the snapshot to the Hub (pending). */
@@ -115,8 +117,9 @@ export function createHubMemberExposureApi(deps: {
     sharingPolicyHold: agent => deps.store.sharingPolicyHold(agent),
     saveSharingPolicy(input, actor, current) {
       const policy = deps.store.saveSharingPolicy(input, actor, current);
-      deps.policySaved?.();
-      return policy;
+      let passedOn = 0;
+      try { passedOn = deps.policySaved?.(input.exposureId) ?? 0; } catch { /* saved: the Hub's resend still delivers */ }
+      return { ...policy, passedOn };
     },
     acknowledgeSharingPolicyNotice: () => deps.store.acknowledgeSharingPolicyNotice(),
     acknowledgeContactLimitNotice: () => deps.store.acknowledgeContactLimitNotice(),

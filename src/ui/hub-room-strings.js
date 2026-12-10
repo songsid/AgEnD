@@ -231,7 +231,7 @@ register("hubRoom", {
     searchOlder: "搜尋更早的訊息", searchKeys: "↑↓ 移動 · Enter 開啟 · Esc 關閉", jumpMissing: "這則訊息已不在這個房間裡。",
     filterPh: "篩選：名稱或擁有者", filterClear: "清除篩選",
     ownerDecisionWaiting: "已送交擁有者決定。", ownerDecisionExpired: "等候擁有者決定的時間已到期。",
-    policyWaiting: "正在等候擁有者設定分享政策。", policyExpired: "擁有者尚未設定分享政策，請稍後再問一次。",
+    policyWaiting: "正在等候擁有者設定分享原則。", policyExpired: "擁有者尚未設定分享原則，請稍後再問一次。",
     laterAnswer: "{0}（{1}）· 上線後回答", noAnswer: "沒有回答", noAnswerReshare: "這個 Agent 暫時無法回答，擁有者需要重新分享。", directDelivered:"{0} 忙完目前的工作就會看到這則", noAnswerUnanswered:"{0} 處理完了，但沒有回覆這則。可以再問一次。", noAnswerDeclined: "擁有者決定不處理這題。", noAnswerStopped: "沒有回答：{0} 已停止分享這個 Agent。",
     workingOne: "{0} 正在處理", workingMany: "{0} 個 Agent 正在處理",
     waitBehindOne: "等待中：{0} 正在先回答另一個問題", waitBehindMany: "等待中：{0} 前面還有 {1} 個問題",

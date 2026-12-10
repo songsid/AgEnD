@@ -388,7 +388,8 @@ export class HubGroupRooms {
           (SELECT 1 FROM hub_room_agent_operations op WHERE op.post_id=p.id AND op.member_id=p.author_id)`)
           .get(row.answer_to, row.room_id) as { id: string } | undefined : undefined;
         const reason = delivery?.reason_code;
-        const policyStatus = reason === "sharing-owner-expired" || reason === "sharing-policy-expired" || reason === "sharing-policy-wait" || reason === "sharing-owner-decision" ? reason : undefined;
+        const policyStatus = reason === "sharing-owner-expired" || reason === "sharing-policy-expired" || reason === "sharing-policy-wait" || reason === "sharing-owner-decision" ? reason
+          : reason === "sharing-policy-released" && (row.stage === "working" || row.stage === "queued") ? reason : undefined;
         const stopped = row.stage === "not-answered" && reason === "owner-stopped-sharing";
         const missing = row.stage === "not-answered" && reason === "finished-without-answer";
         const lapsed = row.stage === "not-answered" && reason === "share-needs-reshare";

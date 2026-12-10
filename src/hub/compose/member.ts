@@ -944,7 +944,14 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       options.attachAgentIntro?.(intro);
       teardown.add("agent introductions",()=>{intro.close();options.attachAgentIntro?.(null);});
       const api = exposureMods.api.createHubMemberExposureApi({
-        policySaved: () => { sharingAttentionChanged(); service.pump(); },
+        // M-4353: every question held for this share's policy goes on now: one-to-one by the pump, room asks on the link they came by.
+        policySaved: (exposureId) => {
+          const waiting = (db.prepare("SELECT count(*) AS n FROM hub_sharing_waits WHERE exposure_id=? AND expires_at>?").get(exposureId, now()) as { n: number }).n;
+          sharingAttentionChanged(); service.pump();
+          for (const r of room.releasePolicyWaits()) if (online) void sendSharingPolicyWait(online, randomUUID(), { scope: "room", messageId: r.messageId, exposureId: r.exposureId, waiting: false })
+            .catch(() => options.log("info", "Hub sharing progress awaits the next question replay"));
+          return waiting;
+        },
         store: exposures,
         // P1 representative agent (docs/design/hub-representative-agent.md): the owner shares a configured agent.
         agents: options.agents,

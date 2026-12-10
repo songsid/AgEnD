@@ -721,6 +721,15 @@ const PRE_MANIFEST_KIRO_SKILLS = new Set([
   "scheduling", "session-management", "tui-effort",
 ]);
 
+/** M-4353: the owner's saved card, and how many waiting questions went on to the agent. */
+export function hubPolicySavedText(passedOn: number, agent: string): string {
+  const zh = getLocale() === "zh-TW";
+  const saved = zh ? "已儲存分享原則。" : "Sharing policy saved.";
+  if (!(passedOn > 0)) return saved;
+  return zh ? `${saved}已把 ${passedOn} 個等候中的問題交給 ${agent}。`
+    : `${saved} ${passedOn === 1 ? "1 waiting question was" : `${passedOn} waiting questions were`} passed to ${agent}.`;
+}
+
 export function resolveReplyThreadId(
   argsThreadId: unknown,
   instanceConfig?: InstanceConfig,
@@ -1006,7 +1015,8 @@ export interface ModelCatalog {
  */
 interface NonceButtonEntry {
   policyOffer?: {holdId?: string; fallback: boolean; exposureId: string; consentId: string; version: number};
-  policySave?: (action: string, actor: ContactPerson, current: () => boolean, web: boolean) => Promise<void>;
+  /** Resolves to the saved card's text (M-4353: with how many waiting questions went on to the agent). */
+  policySave?: (action: string, actor: ContactPerson, current: () => boolean, web: boolean) => Promise<string>;
   contactChange?: { plan: PreparedContactChange; current(): boolean };
   /** M-3680: the held contact request a General card decides (CONTACT_TICKET_PREFIX). */
   contactTicketId?: string;
@@ -9597,10 +9607,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (Date.now() >= shown.expiresAt) throw Error("conflict");
     };
     assertCurrent();
-    api.saveSharingPolicy({agent, exposureId: shown.exposureId, consentId: shown.consentId, expectedVersion: 0,
+    const { passedOn } = api.saveSharingPolicy({agent, exposureId: shown.exposureId, consentId: shown.consentId, expectedVersion: 0,
       level: choice.level, text: choice.text}, {platform:"web", id:JSON.stringify([person.platform, person.adapterId, person.userId])}, assertCurrent);
     const nonce = this.hubPolicyCards.get(agent);
-    if (nonce) this.retireHubPolicyOffer(nonce, getLocale() === "zh-TW" ? "已儲存分享原則。" : "Sharing policy saved.");
+    if (nonce) this.retireHubPolicyOffer(nonce, hubPolicySavedText(passedOn, this.shownInstanceName(agent)));
     this.hubPolicyCards.delete(agent);
     this.hubPolicyAttempts.delete(agent);
     this.needsYou?.poke();
@@ -9666,7 +9676,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
             assertCurrent();
             if (!choice) throw Error("Unknown policy choice");
             if (!api.saveSharingPolicy) throw Error("Sharing policy unavailable");
-            api.saveSharingPolicy({ agent, exposureId: view.exposureId, consentId: view.consentId,
+            const { passedOn } = api.saveSharingPolicy({ agent, exposureId: view.exposureId, consentId: view.consentId,
               expectedVersion: version, text: choice.text, level: choice.level }, {
               platform: web ? "web" : person.platform === "telegram" ? "telegram" : "discord",
               id: web ? JSON.stringify([person.platform, person.adapterId, person.userId]) : person.userId,
@@ -9674,6 +9684,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
             this.hubPolicyCards.delete(agent);
             this.hubPolicyAttempts.delete(agent);
             this.needsYou?.poke();
+            return hubPolicySavedText(passedOn, this.shownInstanceName(agent));
           } },
       });
       if (!current()) throw Error("The invoking agent is no longer current");
@@ -9736,8 +9747,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     let text = getLocale() === "zh-TW" ? "無法儲存這份分享原則，請重新提出。" : "This sharing policy could not be saved. Ask for a new offer.";
     try {
       if (!entry.policySave || !person || !entry.lifecycleCurrent?.()) throw Error("expired");
-      await entry.policySave(action, person, () => current() && entry.lifecycleCurrent?.() === true, this.webPromptClicks.has(data));
-      text = getLocale() === "zh-TW" ? "已儲存分享原則。" : "Sharing policy saved.";
+      text = await entry.policySave(action, person, () => current() && entry.lifecycleCurrent?.() === true, this.webPromptClicks.has(data));
     } catch { this.webPromptClaims.delete(data); }
     await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
     return true;
