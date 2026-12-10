@@ -290,6 +290,7 @@ export abstract class PromptMechanism {
        * ANY edit on messages older than 48h, exactly the age of a restart-orphaned
        * button — so a fresh message is the only guaranteed feedback. */
       notice?: string;
+      durableKind?: string;
     },
     authorize?: (userId: string, entry: NonceButtonEntry) => boolean | string,
   ): { entry: NonceButtonEntry; action: string } | "consumed" | null {
@@ -304,6 +305,24 @@ export abstract class PromptMechanism {
       const key = nonceMessageKey(callbackAdapterId, data.chatId, data.messageId);
       const endedKey = match && key + "\0" + match[1];
       const recent = endedKey ? this.endedNonceButtons?.get(endedKey) : undefined;
+      if (match && staleHandling?.durableKind && this.durablePromptStore) {
+        try {
+          const row = this.durablePromptStore.get(match[1]);
+          if (row?.kind === staleHandling.durableKind) {
+            const exact = row.place.platform === receivingAdapter?.type && row.place.adapterId === callbackAdapterId
+              && row.place.chatId === data.chatId && row.place.threadId === data.threadId && row.place.messageId === data.messageId;
+            const authorized = exact && !!data.userId && this.isFleetAdmin(data.userId, callbackAdapterId);
+            const busy = authorized && (this.answeringNonceMessages.has(key) || this.durablePromptStore.latestClaim(row.id)?.unsettled);
+            data.ack?.(busy ? promptReason("busy")
+              : authorized && recent?.prefix === prefix ? this.endedPressReason(recent, data, callbackAdapterId, key) : promptReason("unknown"));
+            // A durable card's own settlement is the only path that edits it.
+            return "consumed";
+          }
+        } catch {
+          data.ack?.(promptReason("unknown"));
+          return "consumed";
+        }
+      }
       // The same message may already carry the next step. Only its live
       // nonce can replace those controls.
       if ([...this.pendingNonceButtons.values()].some(e => e.prefix === prefix && e.messageId === data.messageId && this.promptPlaceMatches(e, data, callbackAdapterId))) {
@@ -613,8 +632,8 @@ export abstract class PromptMechanism {
     const at = Date.now();
     if (!this.durablePromptStore?.record(entry.nonce, entry.durableClaim.executionKey, { ...outcome, time: at })) return false;
     const key = nonceMessageKey(entry.adapterId, entry.chatId, entry.messageId ?? "");
-    this.answeringNonceMessages.delete(key);
     if (outcome.state === "open") {
+      this.answeringNonceMessages.delete(key);
       entry.durableClaim = undefined;
       entry.decision = undefined;
       this.endedNonceButtons?.delete(key + "\0" + entry.nonce);

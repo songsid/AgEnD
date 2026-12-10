@@ -1,4 +1,4 @@
-import type { DurablePrompt, PromptOutcome } from "./durable-spec.js";
+import type { DurablePrompt, PromptClaim, PromptOutcome } from "./durable-spec.js";
 import type { PromptStore } from "./store.js";
 
 type ReconciledOutcome = Omit<PromptOutcome, "state" | "time"> & {
@@ -17,23 +17,34 @@ interface RecoveryHost {
   rearm(row: DurablePrompt, remainingMs: number): void;
 }
 
+export async function reconcilePromptClaim(
+  store: PromptStore,
+  row: DurablePrompt,
+  claim: PromptClaim,
+  owner: PromptRecoveryOwner | undefined,
+  now: () => number,
+  phase: "startup" | "live",
+): Promise<void> {
+  let answer: ReconciledOutcome | null | undefined;
+  try {
+    answer = await owner?.reconcile(row.owner.ref, claim.executionKey);
+  } catch {
+    // An unavailable owner cannot prove the effect failed.
+  }
+  const time = now();
+  const outcome: PromptOutcome = answer && ["done", "partial", "failed"].includes(answer.state)
+    ? { ...answer, time }
+    : { state: "uncertain", code: phase === "startup" ? "ended-uncertain" : "uncertain-live", fields: {}, time };
+  store.record(row.id, claim.executionKey, outcome);
+}
+
 /** Run before any durable buttons become pressable. Never call their action code from recovery. */
 export async function recoverPromptRows(store: PromptStore, host: RecoveryHost): Promise<void> {
   for (const row of store.openRows()) {
     const owner = host.ownerFor(row.owner.service);
     const attempt = store.latestClaim(row.id);
     if (attempt?.unsettled) {
-      const key = attempt.claim.executionKey;
-      try {
-        const answer = await owner?.reconcile(row.owner.ref, key);
-        if (answer && ["done", "partial", "failed"].includes(answer.state)) {
-          store.record(row.id, key, { ...answer, time: host.now() });
-          continue;
-        }
-      } catch {
-        // An unavailable owner or an invalid answer cannot prove the effect failed.
-      }
-      store.record(row.id, key, { state: "uncertain", code: "ended-uncertain", fields: {}, time: host.now() });
+      await reconcilePromptClaim(store, row, attempt.claim, owner, host.now, "startup");
       continue;
     }
     let now = host.now();

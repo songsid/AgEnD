@@ -15,6 +15,7 @@ export const advancedTipPrompt: DurablePromptKind = {
   title: () => t("tips.advanced.unlock_prompt"),
   outcomes: new Map([
     ["unlocked", { state: "done", fields: z.strictObject({}), line: () => t("tips.advanced.unlocked") }],
+    ["already-unlocked", { state: "done", fields: z.strictObject({}), line: () => t("tips.advanced.already_unlocked") }],
     ["unlock-failed", { state: "failed", fields: z.strictObject({}), line: () => t("tips.unavailable") }],
   ]),
 };

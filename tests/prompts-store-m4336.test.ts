@@ -114,6 +114,9 @@ it("reconciles a crash before expiry, expires an old open attempt, and re-arms o
     ]);
     store.markSettled(wasClaimed, 1001);
     expect(store.pendingSettlements().map(({ row }) => row.id)).toEqual([triedWrong, noProof]);
+    store.pruneEnded(1001);
+    expect(store.pendingSettlements()).toEqual([]);
+    expect(store.openRows().map(row => row.id)).toEqual([stillLive]);
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });

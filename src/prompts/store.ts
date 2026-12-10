@@ -140,6 +140,18 @@ export class PromptStore {
     return rows.map(row => durablePromptSchema.parse(JSON.parse(row)));
   }
 
+  unsettledClaims(): { row: DurablePrompt; claim: PromptClaim }[] {
+    const rows = this.db.prepare(`
+      SELECT prompts.row, prompt_attempts.claim
+      FROM prompt_attempts JOIN prompts ON prompts.id = prompt_attempts.prompt_id
+      WHERE prompt_attempts.outcome IS NULL ORDER BY prompts.id
+    `).all() as { row: string; claim: string }[];
+    return rows.map(row => ({
+      row: durablePromptSchema.parse(JSON.parse(row.row)),
+      claim: promptClaimSchema.parse(JSON.parse(row.claim)),
+    }));
+  }
+
   pendingSettlements(): { row: DurablePrompt; time: number; claim: PromptClaim | null; outcome: PromptOutcome | null }[] {
     const rows = this.db.prepare(
       "SELECT row, ended_at FROM prompts WHERE ended_at IS NOT NULL AND settled_at IS NULL ORDER BY id",
@@ -161,8 +173,8 @@ export class PromptStore {
       .run(time, id);
   }
 
-  pruneSettled(before: number): void {
-    this.db.prepare("DELETE FROM prompts WHERE settled_at < ?").run(before);
+  pruneEnded(before: number): void {
+    this.db.prepare("DELETE FROM prompts WHERE ended_at < ?").run(before);
   }
 
   private requireKind(kind: string): DurablePromptKind {

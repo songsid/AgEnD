@@ -84,7 +84,8 @@ export interface DurablePromptKind {
 
 export function checkedPromptOutcome(spec: DurablePromptKind, outcome: PromptOutcome): PromptOutcome {
   const parsed = promptOutcomeBaseSchema.parse(outcome);
-  if (parsed.code === "ended-uncertain" && parsed.state === "uncertain" && Object.keys(parsed.fields).length === 0) return parsed;
+  if ((parsed.code === "ended-uncertain" || parsed.code === "uncertain-live")
+      && parsed.state === "uncertain" && Object.keys(parsed.fields).length === 0) return parsed;
   const declaration = spec.outcomes.get(parsed.code);
   if (!declaration || parsed.state !== declaration.state) throw new Error("Undeclared prompt outcome");
   return { ...parsed, fields: declaration.fields.parse(parsed.fields) };
