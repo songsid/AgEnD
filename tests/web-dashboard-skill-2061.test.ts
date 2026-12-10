@@ -16,31 +16,35 @@ import { EFFECTIVE_TTL_WINDOW_MS } from "../src/cache-analysis.js";
 import { TOOLS } from "../src/channel/mcp-tools.js";
 import { previewOriginProblem } from "../src/web-preview.js";
 
-const PATH = join(process.cwd(), "src/general-knowledge/skills/web-dashboard/SKILL.md");
-const SKILL = readFileSync(PATH, "utf8");
+const ROOT = join(process.cwd(), "src/general-knowledge/skills");
+const SKILL = readFileSync(join(ROOT, "web-dashboard/SKILL.md"), "utf8");
+const SETTINGS = readFileSync(join(ROOT, "web-dashboard-settings/SKILL.md"), "utf8");
+const SKILLS = [["web-dashboard", SKILL], ["web-dashboard-settings", SETTINGS]] as const;
 const MB = 1024 * 1024, HOUR = 3_600_000;
 
 describe("the web-dashboard skill", () => {
-  it("has the skill frontmatter, for General, workers and ClassicBot agents (#2163)", () => {
-    const m = SKILL.match(/^---\n([\s\S]*?)\n---\n/);
+  it.each(SKILLS)("%s has skill frontmatter for General, workers and ClassicBot agents (#2163)", (name, skill) => {
+    const m = skill.match(/^---\n([\s\S]*?)\n---\n/);
     expect(m, "frontmatter").toBeTruthy();
     const fm = parseDocument(m![1]!).toJS() as { name: string; description: string; roles: string[] };
-    expect(fm.name).toBe("web-dashboard");
+    expect(fm.name).toBe(name);
     expect(fm.description.length).toBeGreaterThan(40);
     expect(fm.description.length).toBeLessThan(400);
     expect(fm.roles).toEqual(["general", "worker", "classic"]);   // #2163: a ClassicBot room's agent too
   });
 
-  it("is published to a worker's native skill directory, as one SKILL.md (the publisher copies nothing else)", () => {
+  it("publishes both files to a worker's native skill directory", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "agend-skill-2061-data-")), work = mkdtempSync(join(tmpdir(), "agend-skill-2061-work-"));
     try {
       const fm = new FleetManager(dataDir);
       (fm as any).fleetConfig = { web: { experimental: { canvas_worker: true } } };
       (fm as any).syncRoleSkills(work, "claude-code", "worker", join(process.cwd(), "src/general-knowledge"));
-      const published = join(work, ".claude/skills/web-dashboard/SKILL.md");
-      expect(existsSync(published), "published to the worker").toBe(true);
-      expect(readFileSync(published, "utf8")).toBe(SKILL);
-      expect((fm as any).readManagedSkillRoles(PATH)).toEqual(["general", "worker", "classic"]);
+      for (const [name, skill] of SKILLS) {
+        const published = join(work, ".claude/skills", name, "SKILL.md");
+        expect(existsSync(published), `${name} published to the worker`).toBe(true);
+        expect(readFileSync(published, "utf8")).toBe(skill);
+        expect((fm as any).readManagedSkillRoles(join(ROOT, name, "SKILL.md"))).toEqual(["general", "worker", "classic"]);
+      }
     } finally { rmSync(dataDir, { recursive: true, force: true }); rmSync(work, { recursive: true, force: true }); }
   });
 
@@ -48,11 +52,15 @@ describe("the web-dashboard skill", () => {
     for (const h of ["Sign-in and access", "Chat", "Needs you", "Fleet", "Finding an instance", "Usage and the cache report", "The Log tab", "Settings", "Look", "Troubleshooting"]) {
       expect(SKILL, h).toContain(`\n## ${h}\n`);
     }
-    const anchors = [...SKILL.matchAll(/\]\(#([a-z0-9-]+)\)/g)].map(m => m[1]!);
-    const slugs = [...SKILL.matchAll(/\n## (.+)\n/g)].map(m => m[1]!.toLowerCase().replace(/[^a-z0-9 -]/g, "").replace(/ /g, "-"));
-    expect(anchors.length).toBeGreaterThan(8);
-    expect(anchors.filter(a => !slugs.includes(a))).toEqual([]);
-    for (const tab of ["Preferences", "Look", "Agents", "Shared agent settings", "Chat & connections", "Web dashboard", "Access & security", "Advanced"]) expect(SKILL, tab).toContain(`**${tab}**`);
+    for (const [name, skill] of SKILLS) {
+      const anchors = [...skill.matchAll(/\]\(#([a-z0-9-]+)\)/g)].map(m => m[1]!);
+      const slugs = [...skill.matchAll(/\n## (.+)\n/g)].map(m => m[1]!.toLowerCase().replace(/[^a-z0-9 -]/g, "").replace(/ /g, "-"));
+      expect(anchors.length, name).toBeGreaterThan(name === "web-dashboard" ? 8 : 0);
+      expect(anchors.filter(a => !slugs.includes(a)), name).toEqual([]);
+    }
+    expect(SKILL).toMatch(/^\| any Settings control[^\n]+\| load the `web-dashboard-settings` skill \|$/m);
+    expect(Buffer.byteLength(SKILL)).toBeLessThan(110_000);
+    for (const tab of ["Preferences", "Look", "Agents", "Shared agent settings", "Chat & connections", "Web dashboard", "Access & security", "Advanced"]) expect(SETTINGS, tab).toContain(`**${tab}**`);
     for (const t of ["Tasks", "Schedules", "Teams", "Org chart", "Cache"]) expect(SKILL, t).toContain(`**${t}**`);
   });
 
@@ -71,7 +79,7 @@ describe("the web-dashboard skill", () => {
   it("names only web.* keys that exist, and only real tools", () => {
     const validator = readFileSync(join(process.cwd(), "src/config-validator.ts"), "utf8");
     const known = (validator.match(/const WEB_KEYS = \[([\s\S]*?)\]/)![1]!.match(/"([a-z_]+)"/g) ?? []).map(k => k.slice(1, -1));
-    const named = [...new Set([...SKILL.matchAll(/`web\.([a-z_]+)/g)].map(m => m[1]!))];
+    const named = [...new Set([...(SKILL + SETTINGS).matchAll(/`web\.([a-z_]+)/g)].map(m => m[1]!))];
     expect(named.length).toBeGreaterThan(8);
     expect(named.filter(k => !known.includes(k))).toEqual([]);
     const tools = new Set(TOOLS.map((t: { name: string }) => t.name));
@@ -91,15 +99,17 @@ describe("the web-dashboard skill", () => {
   it("never tells anyone to kill wslrelay or shut WSL down, and names no real host or secret", () => {
     const wsl = SKILL.slice(SKILL.indexOf("**Blank dashboard"));
     expect(wsl).toMatch(/\*\*Do not\*\* tell the user to kill `wslrelay`\s+or run `wsl --shutdown`/);
-    expect(SKILL).not.toMatch(/(?:^|\n)\s*-?\s*(?:run|use)\s+`wsl --shutdown`/i);
-    expect(SKILL).not.toMatch(/https?:\/\/(?!localhost|127\.0\.0\.1)[a-z0-9.-]+\.[a-z]{2,}/i);
-    expect(SKILL).not.toMatch(/[a-z0-9-]+\.trycloudflare\.com/i);
-    expect(SKILL).not.toMatch(/\b(?:\d{1,3}\.){3}\d{1,3}\b(?<!127\.0\.0\.1)/);
-    expect(SKILL).not.toMatch(/[A-Za-z0-9_-]{24,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{20,}/);   // a bot token shape
+    for (const [name, skill] of SKILLS) {
+      expect(skill, name).not.toMatch(/(?:^|\n)\s*-?\s*(?:run|use)\s+`wsl --shutdown`/i);
+      expect(skill, name).not.toMatch(/https?:\/\/(?!localhost|127\.0\.0\.1)[a-z0-9.-]+\.[a-z]{2,}/i);
+      expect(skill, name).not.toMatch(/[a-z0-9-]+\.trycloudflare\.com/i);
+      expect(skill, name).not.toMatch(/\b(?:\d{1,3}\.){3}\d{1,3}\b(?<!127\.0\.0\.1)/);
+      expect(skill, name).not.toMatch(/[A-Za-z0-9_-]{24,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{20,}/);   // a bot token shape
+    }
   });
 
   // 2.3.0 stable (#1633): an agent on 2.3.0 is never told a feature is "2.3 beta" or to check for a beta version.
   it("names no beta version", () => {
-    expect(SKILL.match(/\bbeta\b[^\n]{0,40}/gi)).toBeNull();
+    for (const [name, skill] of SKILLS) expect(skill.match(/\bbeta\b[^\n]{0,40}/gi), name).toBeNull();
   });
 });

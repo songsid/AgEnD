@@ -266,6 +266,7 @@ describe("cross-backend skill publishing", () => {
       "task-board",       // M-3526: the task tool's full guide
       "web-appearance",   // #1629: how it looks on the web dashboard
       "web-dashboard",    // #2061: where things are on the web dashboard and what they do
+      "web-dashboard-settings",
       "worker-collaboration",
     ]);
     expect(existsSync(join(skills, "delegation-playbook"))).toBe(false);

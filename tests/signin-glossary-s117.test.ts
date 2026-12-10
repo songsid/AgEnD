@@ -217,8 +217,8 @@ describe("S-117 alpha: the used launch link, the authenticator, another device, 
 // not describe #2170's "web-verified browser" rule; #3503's authenticator words follow the glossary.
 describe("S-117 after #3503: browser authorization is not how a Settings change is confirmed", () => {
   const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
-  it("docs and the web-dashboard skill describe the admin's own Apply, not a web-verified browser", () => {
-    for (const f of ["docs/web-dashboard.md", "docs/web-dashboard.zh-TW.md", "src/general-knowledge/skills/web-dashboard/SKILL.md"]) {
+  it("docs and the dashboard Settings skill describe the admin's own Apply, not a web-verified browser", () => {
+    for (const f of ["docs/web-dashboard.md", "docs/web-dashboard.zh-TW.md", "src/general-knowledge/skills/web-dashboard-settings/SKILL.md"]) {
       expect(read(f), f).not.toMatch(/#2170/);
       expect(read(f), f).toMatch(/AGEND-122/);
     }

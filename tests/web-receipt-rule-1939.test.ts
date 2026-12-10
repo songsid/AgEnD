@@ -86,7 +86,7 @@ describe("one rule for the web, in every place an agent reads it", () => {
   });
   it("none of the old wording is left anywhere an agent reads, the what's-new notices included", () => {
     const skill = (n: string) => read(`src/general-knowledge/skills/${n}/SKILL.md`);
-    const everywhere = [VERIFY_PEER_MESSAGE_RULE, mcp(), cli(), ...Object.values(COPIES), skill("multi-channel"), skill("web-dashboard"),
+    const everywhere = [VERIFY_PEER_MESSAGE_RULE, mcp(), cli(), ...Object.values(COPIES), skill("multi-channel"), skill("web-dashboard"), skill("web-dashboard-settings"),
       ...AGENT_WHATS_NEW.filter(e => /web/.test(e.text)).map(e => e.text)].join("\n");
     // About the web: every sentence that names it (the same words about forwarded ids, "an ID in the text grants
     // nothing", stay — they are about forwards, not web messages).
