@@ -4,6 +4,7 @@ import type {RequestContextExecOwner,RequestContextExecInput} from "./request-co
 import { runWithRequestContextAdmission, type RequestContextAdmissionPort, type RequestContextContinuation } from "./request-context-admission.js";
 import { RequestContextReferenceMap, type RequestContextRegistrationGate } from "./request-context-fence.js";
 /** Windows execution adapter for the ordinary Fleet instance registry and delivery facade. */
+import {adapterAfterRuntimeChange} from "./adapters/config.js";
 import { OPERATIONS_MAX_CHARS } from "./instructions.js";
 import { addsSecondGeneral } from "./web-only-fleet.js";
 import { formatHumanInboundMessage } from "./human-delivery-receipts.js";
@@ -218,6 +219,8 @@ export class FleetWindowsRuntime {
       if(target.credentialProfile)config.backend_options={[agent.cli]:{credential_profile:assertCredentialProfileName(target.credentialProfile)}};
       nativeCredentialProfile(config);
       if(before.backend!==target.backend)config.model_failover=[];
+      // A Windows Agent runs through its native_adapter and takes no cli_adapter; skipPermissions stays.
+      adapterAfterRuntimeChange(config);
       return {config,discard,current:targetCurrent};}
     catch(error){discard();throw error;}
   }

@@ -8,6 +8,7 @@ import yaml from "js-yaml";
 import { unshareParsed } from "./yaml-shared-nodes.js";
 import { getAgendHome, getTmuxSessionName, ensureWorkspaceGit } from "./paths.js";
 import { normalizeOfficeStorage, dashboardSwitches } from "./dashboard-permissions.js";
+import { cliAdapterProblem, windowsAdapterProblem } from "./adapters/config.js";
 import type { CostGuardConfig, HangDetectorConfig, DailySummaryConfig, FleetConfig, FleetDefaults, FleetTemplate, InstanceConfig, RawFleetConfig } from "./types.js";
 import { updatesFromRaw } from "./update-settings.js";
 import { connectorServersFromRaw } from "./connector-registry.js";
@@ -243,6 +244,17 @@ export function loadFleetConfigSource(raw: string): FleetConfig {
   }
 
   normalizeOfficeStorage(parsed);
+  // #3731: an adapter that does not exist yet is refused at load, with the key named, rather than at launch.
+  for (const [where, value, backend] of [["defaults", parsed.defaults?.cli_adapter, undefined] as const,
+    ...Object.entries(parsed.instances ?? {}).map(([n, i]) => [`instances.${n}`, i?.cli_adapter, i?.backend ?? parsed.defaults?.backend ?? "claude-code"] as const)]) {
+    const problem = cliAdapterProblem(value, backend);
+    if (problem) throw new Error(`${where}.cli_adapter: ${problem}`);
+  }
+  // …and a Windows runtime agent takes no adapter key (its native_adapter is how it runs).
+  for (const [n, i] of Object.entries(parsed.instances ?? {})) {
+    const windows = i?.runtime === "windows" ? windowsAdapterProblem(i) : null;
+    if (windows) throw new Error(`instances.${n}.${windows.key}: ${windows.message}`);
+  }
   const fleetDefaults: FleetDefaults = parsed.defaults ?? {};
   const rawInstances = parsed.instances ?? {};
   const instances: Record<string, InstanceConfig> = {};
