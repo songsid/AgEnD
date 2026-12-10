@@ -33,6 +33,19 @@ What each choice means (defaults first):
 
 **State the choice.** Before the call, tell the person in one line what you will request: where it runs, backend and model, how it runs (once per message or a persistent session), sandbox (read-only or can edit its folder), folder and account. After the call, report the `state` it returns: `applied` (say the agent's name), or `failed` with its reason. `pending` comes only for another agent's request, waiting for an admin to confirm it in General or in Needs you. A repeat of another agent's request can return `applied`, `applying` or `failed` instead.
 
+### A Windows Codex agent that uses the computer (computer use)
+
+A person who wants an agent that can see and operate Windows apps on this PC gets a Codex agent in a persistent session on Windows. The steps:
+
+1. **Private folder first (a person, once).** Codex's Windows sandbox runs as another Windows account, so a persistent session on this PC needs the private folder. The person opens Settings → Runtime on this computer's own dashboard and presses "Use a private folder for persistent terminal sessions" (zh-TW: 「持續執行的終端工作階段改用私人資料夾」). It is done when the setting says "Persistent terminal sessions use the private folder." (「持續執行的終端工作階段會使用私人資料夾。」). If the setting says nothing about restarting, no restart is needed.
+2. **Ask General.** The person asks you for the agent. You create it with `runtime: "windows"`, `backend: "codex"`, `native_adapter: "pane"`, and no `machineId` for this PC. It is created at once with no confirmation card, and you may set its `tool_set` in the same request.
+3. **First test: list the windows with `@Computer`.** Ask the new agent to list the open windows with `@Computer` and to name the tool it used. A list from `@Computer` means it can see the windows. A list from a shell command or another tool doesn't show that.
+
+What to expect:
+- **Sign-in:** the agent uses Codex's own sign-in on that Windows user (the default; no `credentialProfile`). Computer use is Codex's own `@Computer` plugin: when it is installed in that Windows user's Codex, the agent has it. AgEnD does not install it.
+- **Sandbox:** the default `read-only` is enough to look at and operate apps. Use `workspace-write` only if the agent should also change files in its folder.
+- **A harmless error:** "Browsers: Error: The browser access host is unavailable" may show when it starts. That is the browser-only channel. Computer use on Windows apps still works.
+
 When the request is refused:
 - "This PC's Windows CLIs are turned off" or "Remote runtime is not enabled": a person turns the switch on in Settings → Runtime. Running it in WSL instead is a different machine and account, so ask the person before you do that.
 - A persistent session on this PC refused because another Windows account (such as Codex's Windows sandbox) can change its folder: don't suggest changing folder permissions. Point the person to Settings → Runtime → "Use a private folder for persistent terminal sessions" (zh-TW: 「持續執行的終端工作階段改用私人資料夾」). A person does that on this computer's own dashboard: it isn't available over a public link. Ask again once the setting says persistent terminal sessions use the private folder. If it says to restart Windows first, the person does that and confirms the setting again. The button is for this PC only, not for a connected computer. Running once per message or in WSL instead changes what the person asked for, so offer them and let the person choose.
