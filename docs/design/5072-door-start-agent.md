@@ -1,6 +1,6 @@
 # Start a new agent from an AI App over the Fleet door (#5072, M-4349)
 
-Status: approved (leader, Fable), 2026-12-10; tool_set corrected at build time (section 3). The direction is approved, with the leader's answers in section 10 and Fable's review in sections 5 and 7. Nothing is built.
+Status: approved (leader, Fable), 2026-12-10; tool_set corrected at build time (section 3). Built in #5089. The direction is approved, with the leader's answers in section 10 and Fable's review in sections 5 and 7. Nothing is built.
 
 Decision (maintainer, 2026-12-10, on #5072): the handoff is one new tool on the Fleet MCP door from #5056. There is no separate
 App integration. Selection, preview and confirmation happen in the App's own chat, and nothing reaches the Fleet before the
@@ -128,7 +128,8 @@ fleet_door_operations(
   image,                             -- sha256 of the canonical arguments
   state,                             -- reserved | created | refused
   agent, workspace,                  -- fixed at "reserved", before anything is created
-  task,                              -- the first task's payload while "reserved"; cleared when the operation settles
+  create_json,                       -- the create's name, description, backend and tool_set (no context)
+  task_json,                         -- the first task's outbox admission while "reserved"; cleared when the operation settles
   delivery_id,                       -- the first task's row in `deliveries`, inserted when the operation becomes "created"
   reason, person, created_at, updated_at)
 ```
@@ -191,11 +192,12 @@ fails this, which is the intended result. Without authority:
 Then:
 
 - **`reserved`, found by a retry or at startup:** look at fleet.yaml.
-  - If the reserved id exists **and** its working folder is the recorded workspace, the create finished: run step 3 as
-    a success.
+  - If the reserved id exists **and** its working folder is the recorded workspace **and** its description is the
+    recorded one, the create finished: run step 3 as a success.
   - If the id doesn't exist, nothing was persisted: run step 2 again. It is safe, because the id is still reserved and
     the task is still only in the operation row.
-  - If the id exists with a different working folder, someone else took it: run step 3 as a refusal, `"name_taken"`.
+  - If the id exists with a different working folder or description, someone else took it: run step 3 as a refusal,
+    `"name_taken"`.
 - **`created` or `refused`:** final. Report the state, and the task's outbox state as `task`.
 - **A crash inside a transaction:** SQLite rolls it back. Before step 1 commits, the operation doesn't exist and a
   retry starts it afresh. A crash in step 3 leaves `reserved`, which the first case above handles.
@@ -234,16 +236,22 @@ The tool's description, which the App's model reads, in English:
 
 > Start a new agent in this Fleet and give it the content the person confirmed as its first task. Use it only after the
 > person has seen exactly what will be sent and agreed. It starts a new agent; it does not continue this chat's session.
-> The new agent gets this Fleet's default tools: tell the person, and that they can change them in Settings.
+> The new agent gets this Fleet's default tools (never more than worker): tell the person, and that they can change them in Settings.
 > Reuse the same operation_id when you retry.
 
 The result messages are the ones quoted above, plus:
 
-- `started`: `"Started <name>. Its first task is <queued/delivered>."`
-- `refused`: the reason in plain words, for example `"This Fleet can't run the backend you chose."`
+- `started`: `"Started <name>. Its first task is <queued/delivered/failed/uncertain>."`, followed by the Hub room line in
+  section 6.
+- `refused`: `"That name is already used by an agent in this Fleet. Start a new handoff with another name."`,
+  `"This connection is no longer allowed to start agents in this Fleet."`, or `"The Fleet couldn't start the agent:
+  <reason>"` for any other create refusal. An unknown `backend` is refused by the argument check.
+- `in_progress`: `"This handoff is still starting. Check again shortly."`
+- A call whose own authority has ended: `"This connection is no longer allowed. Create a new token in Settings › Access &
+  security › Muse access."`
 
 The agent's default description and the first task's header are in section 4. All of these are English, like every
-door text. They go to the leader for a copy PASS with the build.
+door text. The leader passed them with the build (#5089).
 
 ## 9. Tests and acceptance
 
