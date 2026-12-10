@@ -10445,9 +10445,12 @@ export class Daemon extends EventEmitter {
     // on a cancel, and as soon as the busy pane can take it the way it would have on arrival (a box that reads again, a
     // dialog gone) — rather than for the end of whatever keeps the pane moving (2026-10-27: 11 minutes).
     let handOffCheckedAt = -Infinity;
+    // #5068: the wire actually written (a human receipt's prepared wire) turned out too long for a busy hand-off: this
+    // delivery waits for idle from then on, and the wait never reselects the busy route.
+    let handOffWireTooLong = false;
     const waitStop = async (): Promise<boolean> => {
       if (cancelled()) return true;
-      if (!handOffEligible || !gateWindowId || performance.now() - handOffCheckedAt < HANDOFF_RECHECK_MS) return false;
+      if (!handOffEligible || handOffWireTooLong || !gateWindowId || performance.now() - handOffCheckedAt < HANDOFF_RECHECK_MS) return false;
       handOffCheckedAt = performance.now();
       return (await this.paneReadinessForDelivery(gateWindowId)) === "busy" && await handOffAdmissible() && !cancelled();
     };
@@ -10552,7 +10555,7 @@ export class Daemon extends EventEmitter {
     // it clears by itself and closes a repaint race immediately before paste.
     let hubContactCurrent: (() => boolean) | undefined;
     for (let round = 0; ; round++) {
-      const outcome = await this.paneWriteLock.run(async (): Promise<boolean | "dialog" | "spawn-started" | "request-context-held" | KiroPendingDelivery> => {
+      const outcome = await this.paneWriteLock.run(async (): Promise<boolean | "dialog" | "spawn-started" | "request-context-held" | "handoff-wire-too-long" | KiroPendingDelivery> => {
         if (cancelled()) return false;
         if (this.requestContextAdmission && !this.requestContextAdmission.available(continuation) && !verdict.paneWriteStarted && !verdict.durableBeginCommitted) return "request-context-held";
         // A spawn that started after the settle wait above invalidates the
@@ -10654,6 +10657,8 @@ export class Daemon extends EventEmitter {
         if (verdict.paneWriteStarted) opts?.onPaneWritten?.();
         // The hand-off's last capture had no box: nothing was begun or written — wait for readiness, then try again.
         if (written === "handoff-box-unread") return "dialog";
+        // #5068: the prepared wire is one the CLI would collapse — nothing written: wait for idle, never the busy route.
+        if (written === "handoff-wire-too-long") return written;
         // M-2267: the pane is in a tmux mode: nothing written — wait for readiness (it holds while the mode lasts), retry.
         if (written === "pane-in-mode") return "dialog";
         // A publication fence before input keeps this attempt at its producer; never turn the wait into failure.
@@ -10661,6 +10666,15 @@ export class Daemon extends EventEmitter {
         // Fenced before its first write: not attempted — redo after a spawn, else drop without a ❌.
         return written === false && verdict.fenced ? stale() : written;
       });
+      if (outcome === "handoff-wire-too-long") {
+        handOffWireTooLong = true;
+        handingOffToNativeQueue = false;
+        this.logger.info("The delivery's final text is too long for the busy CLI's queue — waiting for idle (#5068)");
+        const idle = gateWindowId ? await this.waitForPaneReadyForDelivery(gateWindowId, undefined, waitStop) : false;
+        if (cancelled()) return false;
+        if (idle !== true) return this.failDelivery(verdict, status, "readiness", "timeout-before-write");
+        round--; continue; // nothing was written: the round is not used up
+      }
       if (outcome === "request-context-held") {
         if (!this.requestContextAdmission || !await waitAdmission()) return false;
         round--; continue; // Waiting on admission consumes neither a dialog retry nor any input intent.
@@ -12662,10 +12676,13 @@ export class Daemon extends EventEmitter {
     /** Carry this internal continuation's currentness through every Enter, including on tmux. */
     hubReplyRecovery = false,
     // "handoff-box-unread": a hand-off's last capture had no readable box — nothing begun or written (#1169).
-  ): Promise<boolean | KiroPendingDelivery | "handoff-box-unread" | "pane-in-mode"> {
+  ): Promise<boolean | KiroPendingDelivery | "handoff-box-unread" | "pane-in-mode" | "handoff-wire-too-long"> {
     if (humanMeta?.human_prepare_token) {
       if (stillCurrent && !stillCurrent()) return false;
       formatted = this.prepareHumanReceiptWrite(humanMeta, formatted);
+      // #5068: the busy gate saw the fallback text; the wire written is this one (reply hint, compatibility notice). One
+      // the CLI would collapse is never pasted into the busy box: nothing begun or written — the caller waits for idle.
+      if (handingOffToNativeQueue && this.backend?.busyHandOffShowsWhole?.(formatted) === false) return "handoff-wire-too-long";
       if (verdict.trackHandoff) {
         const { human_prepare_token: _token, ...kept } = humanMeta;
         Object.assign(verdict.trackHandoff.meta, kept);

@@ -18,6 +18,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { Daemon } from "../src/daemon.js";
+import { humanBodyHash, prepareDeliveryWire } from "../src/human-delivery-receipts.js";
 import { DeliveryOutbox } from "../src/delivery-outbox.js";
 import { MuseBackend, museShowsPaste, museShowsWhole, readMuseInputBox } from "../src/backend/muse.js";
 import type { CliBackend } from "../src/backend/types.js";
@@ -427,6 +428,32 @@ describe("#5068: a busy hand-off never takes a person's draft, and two hand-offs
     expect(r.tmux.pasteBuffer).toHaveBeenCalledTimes(1);
     expect(r.s.enters).toBe(0);
     expect(r.state).not.toBe("delivered");
+  });
+
+  it("#5068: a person's message whose fallback fits but whose prepared receipt wire muse would collapse: no paste while busy, delivered at idle", async () => {
+    vi.useFakeTimers();
+    const root = mkdtempSync(join(tmpdir(), "agend-5068-hr-")); roots.push(root);
+    const { daemon, tmux, s } = makeDaemon(root, new MuseBackend(join(root, "instances", "worker")),
+      st => (st.waited === 0 ? BUSY_EMPTY : !st.pasted ? IDLE : st.enters === 0 ? museScreen([], st.text) : IDLE));
+    const owner = daemon.captureHumanReceiptOwner();
+    expect(owner).not.toBeNull();
+    const receiptId = "0123abcd-0123-4abc-8def-0123456789ab";
+    // the reply hint / compatibility notice the real preparation adds: here, enough to cross the whole-paste size
+    const wire = `[agend-human-id:hmsg-${receiptId}]\n` + Array.from({ length: 40 }, (_, k) => `hint line ${k}`).join("\n") + "\nhello";
+    expect(museShowsWhole(wire)).toBe(false);
+    const prepare = vi.fn(() => ({ wire, meta: { human_owner_key: "owner", human_daemon_owner: owner!,
+      human_wire_sha256: humanBodyHash(prepareDeliveryWire(wire)), human_wire_dialect: "legacy" } }));
+    const token = daemon.registerHumanReceiptPreparation(receiptId, prepare);
+    daemon.pushChannelMessage("hello", { human_receipt_id: receiptId, verification_id: `hmsg-${receiptId}`, human_prepare_token: token,
+      user: "person", user_id: "42", message_id: "m-1", chat_id: "chat", thread_id: "", ts: new Date().toISOString() });
+    for (let i = 0; i < 60 && s.enters === 0; i++) await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(museShowsWhole((daemon as any).formatInboundMessage("hello", { user: "person", user_id: "42", chat_id: "chat" }))).toBe(true); // the fallback fits
+    expect(s.waited).toBeGreaterThan(0);                                    // waited for idle
+    expect(s.pastedAfterWaits ?? -1).toBeGreaterThanOrEqual(1);             // zero pastes while busy
+    expect(tmux.pasteBuffer).toHaveBeenCalledTimes(1);
+    expect(tmux.pasteBuffer.mock.calls[0][0]).toBe(prepareDeliveryWire(wire)); // the prepared wire, once, at idle
+    expect(s.enters).toBeGreaterThanOrEqual(1);
   });
 
   it("a draft that appears exactly at the last capture before the write: no paste, no Enter", async () => {
