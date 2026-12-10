@@ -768,6 +768,12 @@ const PRE_MANIFEST_KIRO_SKILLS = new Set([
   "scheduling", "session-management", "tui-effort",
 ]);
 
+/** M-4354: hub_room_history refused because room history (request-based contact approvals) is off on this Fleet. */
+export const HUB_ROOM_HISTORY_OFF = {
+  en: "Not available: room history is off on this Fleet. Its owner can turn on Request-based contact approvals in Settings.",
+  "zh-TW": "無法使用：這個 Fleet 沒有開啟房間歷史。擁有者可以在設定開啟「依請求核准聯絡」。",
+} as const;
+
 export function resolveReplyThreadId(
   argsThreadId: unknown,
   instanceConfig?: InstanceConfig,
@@ -5566,7 +5572,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
   hubRoomHistory(caller:import("./hub/member/room-post.js").RoomCaller,room:string,options?:import("./hub/room-history-model.js").RoomHistoryOptions){
     const policy=this.requestContextPolicy;
-    if(!policy||requestContextInstalledMode(policy)!=="active")return Promise.resolve({ok:false as const,code:"denied" as const});
+    if(!policy||requestContextInstalledMode(policy)!=="active")return Promise.resolve({ok:false as const,code:"denied" as const,reason:HUB_ROOM_HISTORY_OFF[getLocale()]});
     return this.hubAgentRooms?.history({...caller,current:()=>this.requestContextPolicy===policy&&requestContextInstalledMode(policy)==="active"&&caller.current()},room,options)??Promise.resolve({ok:false as const,code:"unavailable" as const});
   }
   hubRoomMembers(caller: import("./hub/member/room-post.js").RoomCaller, room:string,options?:import("./hub/room-members-model.js").RoomMemberOptions) {
