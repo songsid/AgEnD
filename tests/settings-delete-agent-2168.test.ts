@@ -21,6 +21,8 @@ import { SettingsConfirmationStore } from "../src/settings-confirmation.js";
 import { SettingsHttpConfirmation } from "../src/settings-http-confirmation.js";
 import { SettingsExecution, noteSettingsWrite } from "../src/settings-transaction.js";
 import { prepareSettingsEffect } from "../src/settings-effect.js";
+import { FleetManager } from "../src/fleet-manager.js";
+import { authorizeExplicitInstanceRemoval } from "../src/instance-removal.js";
 
 // What refused it: free text, a display name, an unknown object, a string list.
 const AGENT = { working_directory: "/w/indexer", backend: "claude-code", description: "Indexes the docs nightly", display_name: "Indexer ✨",
@@ -136,4 +138,54 @@ describe("a refusal is said in words", () => {
     expect(SRC).toContain('s.error ? applyErrorText(s.error) : tn("applyFailed")');
     expect(SRC).not.toMatch(/tn\("applyStepFailed", op\.error\)|\(s\.error \|\| tn\("applyFailed"\)\)/);
   });
+});
+
+it("projects a manager's removal with its reporting lines cleared", () => {
+  const cfg = config();
+  Object.assign(cfg.instances.keep, { reports_to: "indexer" });
+  const effect = prepareSettingsEffect("DELETE", "/api/settings/fleet/instances/indexer", {}, { config: cfg as any, classic: {} });
+  expect(effect.diff!.summary).toContain("fleet.instances.indexer: deleted");
+  expect(cfg.instances.keep).toHaveProperty("reports_to", "indexer");
+});
+
+it("accepts a reporting-only PATCH and null removal without confirmation", () => {
+  const cfg = config();
+  const patch = (reports_to: string | null) =>
+    prepareSettingsEffect("PATCH", "/api/settings/fleet/instances/keep", { reports_to }, { config: cfg as any, classic: {} });
+  expect(patch("indexer").diff).toBeNull();
+  Object.assign(cfg.instances.keep, { reports_to: "indexer" });
+  expect(patch(null).diff).toBeNull();
+});
+
+it.each([false, true])("saves removal with inbound references cleared together (save failure=%s)", async (fails) => {
+  const root = mkdtempSync(join(tmpdir(), "agend-reporting-delete-"));
+  roots.push(root);
+  const path = join(root, "fleet.yaml");
+  const fixture = {
+    defaults: {},
+    instances: {
+      indexer: { working_directory: root },
+      keep: { working_directory: root, reports_to: "indexer" },
+      grandchild: { working_directory: root, reports_to: "keep" },
+    },
+  };
+  writeFileSync(path, yaml.dump(fixture));
+  const fm = new FleetManager(root);
+  fm.loadConfig(path);
+  vi.spyOn(fm.lifecycle, "stop").mockResolvedValue(undefined);
+  const save = vi.spyOn(fm, "saveFleetConfig");
+  if (fails) save.mockImplementationOnce(() => { throw Error("failed to write"); });
+  const remove = fm.lifecycle.remove("indexer", authorizeExplicitInstanceRemoval("delete-instance-tool"));
+  if (fails) {
+    await expect(remove).rejects.toThrow("failed to write");
+    expect(fm.fleetConfig!.instances.keep.reports_to).toBe("indexer");
+    expect(fm.fleetConfig!.instances.indexer).toBeDefined();
+    expect(yaml.load(readFileSync(path, "utf8"))).toEqual(fixture);
+  } else {
+    await remove;
+    expect(yaml.load(readFileSync(path, "utf8"))).toEqual({
+      ...fixture, instances: { keep: { working_directory: root }, grandchild: fixture.instances.grandchild },
+    });
+  }
+  expect(save).toHaveBeenCalledOnce();
 });

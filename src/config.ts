@@ -156,6 +156,8 @@ export function getEffectiveInstanceDefaults(
   const {
     // Already stripped in the original code:
     tips: _tips,
+    // Hand-authored YAML can contain keys outside the FleetDefaults type.
+    reports_to: _reportsTo,
     // Evaluated per account by the fleet; an agent keeps only its explicit override.
     quota_notice: _quotaNotice,
     max_cross_instance_message_bytes: _maxCrossInstanceMessageBytes,
@@ -178,7 +180,7 @@ export function getEffectiveInstanceDefaults(
     // Fleet-level only (#2804: its daily summary is gone; an old summary_at is accepted and ignored).
     task_board: _taskBoard,
     ...instanceDefaults
-  } = fleetDefaults;
+  } = fleetDefaults as FleetDefaults & { reports_to?: unknown };
   return deepMergeGeneric(
     DEFAULT_INSTANCE_CONFIG as Partial<InstanceConfig>,
     instanceDefaults,

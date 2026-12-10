@@ -52,7 +52,7 @@ describe("getEffectiveInstanceDefaults — all fleet-only keys stripped", () => 
     );
 
     // Extract FleetDefaults keys (the ones it adds beyond InstanceConfig)
-    const fdStart = src.indexOf("export interface FleetDefaults extends Partial<InstanceConfig> {");
+    const fdStart = src.indexOf("export interface FleetDefaults ");
     const fdEnd = src.indexOf("}\n\n", fdStart);
     const fdBlock = src.slice(fdStart, fdEnd);
     const fdOwnKeys = [...fdBlock.matchAll(/^\s+(\w+)\??\s*:/gm)]

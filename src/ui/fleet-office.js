@@ -1613,7 +1613,7 @@ export function Office({ view: given, traffic, q = "", lease, onOpen, assetUrl, 
     }
     // The desks wrap at the stage's width at the scale they open on (desksK: a pixel level near one CSS px a unit).
     const deskW = Math.max(240, Math.floor(width / desksK(ratio)));
-    if (!custom) return autoLayout(officeRooms(view, filter).map((r) => (hideAsleep ? { ...r, nodes: r.nodes.filter(keep) } : r)), { width: deskW });
+    if (!custom) return autoLayout(officeRooms(view, filter).map((r) => (hideAsleep ? { ...r, nodes: r.nodes.filter(keep) } : r)), { width: deskW, reporting: !shared });
     return officeScene(custom, nodes, skin, false, deskW);
   }, [overview, view, filter, custom, width, ratio, skin, hideAsleep, night, seatRev, officeKey, shared]);
   // ── #2554: All offices' tiles — each stored office (then the lobby: whoever is in no office) laid out as its own view
@@ -2742,6 +2742,9 @@ export function Office({ view: given, traffic, q = "", lease, onOpen, assetUrl, 
   const tipText = tipDesk ? nodeText(tipDesk.node) : null;
   // #2661: the card's person (gone from the office, filtered out or the office changed: it closes).
   const cardOf = card ? people.find((d) => d.key === card && d.node.i) || null : null;
+  const manager = !shared && cardOf?.node.manager
+    ? people.find((d) => d.node.i && d.node.name === cardOf.node.manager.name)?.node
+    : null;
   cardDesk.current = cardOf ? { name: cardOf.node.name, state: cardOf.node.state, box: cardOf.box, walks: zones && !overview, skin: cardOf.skin } : null;
   useEffect(() => { if (card && !cardOf) setCard(null); }, [card, !!cardOf]);
   useEffect(() => { walkNow.current?.(); }, [cardOf ? cardOf.node.name : null]);   // stop there now; walk again once it closes
@@ -2971,7 +2974,7 @@ export function Office({ view: given, traffic, q = "", lease, onOpen, assetUrl, 
       </div>` : null}
       ${cardOf ? html`<${OfficeCard} key=${cardOf.key}
         model=${cardModel({ node: cardOf.node, lv, levels: wordsOf(cardOf.skin), share: !onOpen, rows: cardRows ? cardRows(cardOf.node.name) : null, display: cardName ? cardName(cardOf.node.name) : "",
-          state: stateOf(cardOf.node), now: nowOf(cardOf.node),
+          manager, state: stateOf(cardOf.node), now: nowOf(cardOf.node),
           where: [cardOf.office || (custom ? custom.name : to("allOffice")), cardOf.area].filter(Boolean).join(" · ") })}
         avatar=${drawAvatar} sheet=${phone || size.w < SHEET_W} place=${(el) => { const was = cardEl.current; cardEl.current = el; if (!el || !el.classList?.contains("sheet")) unliftSheet(); placeCard();
           // #4379 review: the tags it covers (or uncovers) are judged at the next frame; a still scene draws one now.

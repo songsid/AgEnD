@@ -204,7 +204,8 @@ function outward(L, end, o) {
     return { pts: [{ x, y: b.y }, { x, y: b.busY + o }], bus: b.busY + o };
   }
   const { NW, NH } = OC, { PAD, GAP } = spacing(L);
-  const card = end.c, col = end.i % b.cols, rowI = Math.floor(end.i / b.cols), lines = Math.ceil(b.cells.length / b.cols);
+  const card = end.c, col = card.col ?? end.i % b.cols,
+    rowI = card.row ?? Math.floor(end.i / b.cols), lines = b.lines ?? Math.ceil(b.cells.length / b.cols);
   const io = laneOffset(o, PAD);
   const leftLane = leftLaneOf(b, io, PAD), rightLane = rightLaneOf(b, io, PAD);
   let pts;
@@ -227,7 +228,8 @@ function outward(L, end, o) {
  */
 function toLane(L, end, lane, o) {
   const { NW, NH } = OC, { PAD, GAP } = spacing(L);
-  const b = end.b, card = end.c, col = end.i % b.cols, rowI = Math.floor(end.i / b.cols), lines = Math.ceil(b.cells.length / b.cols);
+  const b = end.b, card = end.c, col = card.col ?? end.i % b.cols,
+    rowI = card.row ?? Math.floor(end.i / b.cols), lines = b.lines ?? Math.ceil(b.cells.length / b.cols);
   const io = laneOffset(o, PAD);
   const left = lane < b.x + b.w / 2;
   if ((left && col === 0) || (!left && col === b.cols - 1)) {
@@ -241,7 +243,7 @@ function toLane(L, end, lane, o) {
 function inBox(L, a, z, o) {
   const b = a.b, { PAD } = spacing(L);
   const io = laneOffset(o, PAD);
-  const mid = ((a.i % b.cols) + (z.i % b.cols)) / 2;
+  const mid = ((a.c.col ?? a.i % b.cols) + (z.c.col ?? z.i % b.cols)) / 2;
   const lane = mid <= (b.cols - 1) / 2 ? leftLaneOf(b, io, PAD) : rightLaneOf(b, io, PAD);
   return [...toLane(L, a, lane, o), ...toLane(L, z, lane, o).reverse()];
 }
@@ -264,6 +266,29 @@ export function route(L, a, z, o) {
   const tx = OC.TRUNK - 12 - o;
   return [...p.pts, { x: tx, y: p.bus }, { x: tx, y: q.bus }, ...back];
 }
+/** Static reporting lines use existing clear lanes and never become traffic or worker connections. */
+export function reportingPaths(L) {
+  const paths = new Map();
+  if (!L.boxes.some((box) => box.nodes.some((node) => node.manager))) return paths;
+  const first = new Map(L.tops.map((c) => [c.node.name, { kind: "top", c, key: c.key }]));
+  const boxes = L.boxes.map((b) => {
+    const ends = b.folded
+      ? new Map(b.nodes.map(({ name }) => [name, { kind: "box", b, key: `box:${b.key}` }]))
+      : new Map(b.cells.map((c, i) => [c.node.name, { kind: "cell", b, i, c, key: c.key }]));
+    for (const [name, end] of ends) if (!first.has(name)) first.set(name, end);
+    return { ends, nodes: b.nodes };
+  });
+  for (const { ends, nodes } of boxes) for (const node of nodes) {
+    const parent = node.manager?.name;
+    const from = ends.get(parent) ?? first.get(parent);
+    const to = ends.get(node.name);
+    if (!from || from.key === to.key) continue;
+    const key = JSON.stringify([from.key, to.key]);
+    if (!paths.has(key)) paths.set(key, pathOf(route(L, from, to, 12)));
+  }
+  return paths;
+}
+
 /** An orthogonal polyline as SVG path data, its corners rounded. */
 export function pathOf(pts, r = 8) {
   const q = pts.filter((pt, i) => !i || pt.x !== pts[i - 1].x || pt.y !== pts[i - 1].y);

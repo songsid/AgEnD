@@ -1,0 +1,40 @@
+
+  Muse Code 1.4.28
+
+❯ QRunB start
+
+◆ Ran sleep 5 — running (2s · esc to interrupt)
+└ (ctrl+b to send to background)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ [Pasted Content 1369 chars]
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  mock-model · high · /home/u/work · Launch overrides                                  Paste again to expand for editing
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

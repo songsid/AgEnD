@@ -1,0 +1,40 @@
+
+  Muse Code 1.4.28
+
+❯ QRunE start
+
+◇ Ran sleep 12 — running (5s · esc to interrupt)
+└ (ctrl+b to send to background)
+
+◆ Queued input · ↑ to edit · esc to send now
+├ [agend-delivery-id:QMsgEa-0000-4000-8000-000000000001] [from:AgEnD Leader (agend-leader-t1)] QMsgEa: please read this.
+│ line 0 of QMsgEa body text (message_id: xmsg-QMsgEa | correlation_id: c-QMsgEa)
+└ [agend-delivery-id:QMsgEb-0000-4000-8000-000000000001] [from:AgEnD Leader (agend-leader-t1)] QMsgEb: please read this.
+  line 0 of QMsgEb body text (message_id: xmsg-QMsgEb | correlation_id: c-QMsgEb)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  mock-model · high · /home/u/work · Launch overrides                                          steering the running turn
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,40 @@
+◆ Ran sleep 30 — running (8s · esc to interrupt)
+└ (ctrl+b to send to background)
+
+◆ Queued input · ↑ to edit · esc to send now
+├ [agend-delivery-id:QMsgS8-0000-4000-8000-000000000001] [from:AgEnD Leader (agend-leader-t1)] QMsgS8: please read this.
+│ line 0 of QMsgS8 body text line 1 of QMsgS8 body text line 2 of QMsgS8 body text line 3 of QMsgS8 body text line 4 of
+│ QMsgS8 body text line 5 of QMsgS8 body text line 6 of QMsgS8 body text line 7 of QMsgS8 body text (message_id:
+│ xmsg-QMsgS8 | correlation_id: c-QMsgS8)
+├ [agend-delivery-id:QMsgS14-0000-4000-8000-000000000001] [from:AgEnD Leader (agend-leader-t1)] QMsgS14: please read
+│ this. line 0 of QMsgS14 body text line 1 of QMsgS14 body text line 2 of QMsgS14 body text line 3 of QMsgS14 body text
+│ line 4 of QMsgS14 body text line 5 of QMsgS14 body text line 6 of QMsgS14 body text line 7 of QMsgS14 body text line 8
+│ of QMsgS14 body text line 9 of QMsgS14 body text line 10 of QMsgS14 body text line 11 of QMsgS14 body text line 12 of
+│ QMsgS14 body text line 13 of QMsgS14 body text (message_id: xmsg-QMsgS14 | correlation_id: c-QMsgS14)
+├ [agend-delivery-id:QMsgS20-0000-4000-8000-000000000001] [from:AgEnD Leader (agend-leader-t1)] QMsgS20: please read
+│ this. line 0 of QMsgS20 body text line 1 of QMsgS20 body text line 2 of QMsgS20 body text line 3 of QMsgS20 body text
+│ line 4 of QMsgS20 body text line 5 of QMsgS20 body text line 6 of QMsgS20 body text line 7 of QMsgS20 body text line 8
+│ of QMsgS20 body text line 9 of QMsgS20 body text line 10 of QMsgS20 body text line 11 of QMsgS20 body text line 12 of
+│ QMsgS20 body text line 13 of QMsgS20 body text line 14 of QMsgS20 body text line 15 of QMsgS20 body text line 16 of
+│ QMsgS20 body text line 17 of QMsgS20 body text line 18 of QMsgS20 body text line 19 of QMsgS20 body text (message_id:
+│ xmsg-QMsgS20 | correlation_id: c-QMsgS20)
+└ [agend-delivery-id:QMsgS26-0000-4000-8000-000000000001] [from:AgEnD Leader (agend-leader-t1)] QMsgS26: please read
+  this. line 0 of QMsgS26 body text line 1 of QMsgS26 body text line 2 of QMsgS26 body text line 3 of QMsgS26 body text
+  line 4 of QMsgS26 body text line 5 of QMsgS26 body text line 6 of QMsgS26 body text line 7 of QMsgS26 body text line 8
+  of QMsgS26 body text line 9 of QMsgS26 body text line 10 of QMsgS26 body text line 11 of QMsgS26 body text line 12 of
+  QMsgS26 body text line 13 of QMsgS26 body text line 14 of QMsgS26 body text line 15 of QMsgS26 body text line 16 of
+  QMsgS26 body text line 17 of QMsgS26 body text line 18 of QMsgS26 body text line 19 of QMsgS26 body text line 20 of
+  QMsgS26 body text line 21 of QMsgS26 body text line 22 of QMsgS26 body text line 23 of QMsgS26 body text line 24 of
+  QMsgS26 body text line 25 of QMsgS26 body text (message_id: xmsg-QMsgS26 | correlation_id: c-QMsgS26)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  mock-model · high · /home/u/work · Launch overrides                                          steering the running turn
+
+
+
+
+
+
+
+

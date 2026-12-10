@@ -252,6 +252,19 @@ export interface InputBox {
    * A reader backend's queue evidence is this, never a marker matched anywhere on the pane.
    */
   queued?: boolean;
+  /**
+   * M-4323: how many entries that queue holds, when the reader can count them (muse). Lets a second hand-off into a
+   * queue that is already there show as new; absent, the queue counts as one.
+   */
+  queuedEntries?: number;
+  /**
+   * #5068: whether the reader could tell how many entries the queue holds (muse). false: queue-shaped rows run off the
+   * screen or do not parse — a queue may be there that cannot be counted, so no count on this screen proves anything.
+   * Absent: the reader does not count entries.
+   */
+  queueKnown?: boolean;
+  /** #5068: the text of the queue's last entry, its rows joined by spaces (muse), when the queue reads. */
+  lastQueuedEntry?: string;
 }
 
 /** The composer's state (CliBackend.readSteerComposer, #1405): an empty composer's interrupt mode, or typed text in it. */
@@ -651,7 +664,9 @@ export interface CliBackend {
 
   /**
    * Whether the CLI accepts Enter-submitted input while it is busy and queues
-   * that input for a later turn. When true, the daemon may hand a complete
+   * that input for a later turn, or for the running turn's next step (Claude Code
+   * at a tool boundary, Codex after the next tool call, muse at the next model
+   * step). When true, the daemon may hand a complete
    * paste+Enter transaction to the CLI without first waiting for an idle pane.
    * Absent means false.
    */
@@ -772,6 +787,23 @@ export interface CliBackend {
    * `…`), the envelope's trailing message_id never reaches the screen; the lead marker does. Only with a readable box.
    */
   readTakenMarkers?(pane: string): string[];
+  /**
+   * #5068: a busy hand-off (supportsQueuedInput) only into a positively empty box: whatever is typed there would go into
+   * the queue with the paste on the one Enter (muse). Checked when the hand-off is chosen and on the last capture
+   * before the write; a box with anything in it waits for idle, where the foreign-draft guard applies.
+   */
+  busyHandOffNeedsEmptyBox?(): boolean;
+  /**
+   * #5068: whether `shown` — the box's text or one queue entry, as the reader returns them — is exactly `pasted` as this
+   * CLI draws it (muse: the same text with its line breaks and wrapping as spaces; never a collapsed label, which is
+   * only a length). Attribution of a queue entry to this paste.
+   */
+  pasteShownAs?(pasted: string, shown: string): boolean;
+  /**
+   * #5068: whether this CLI shows `text` whole once pasted (muse collapses a long paste to a label that carries only
+   * its length). false: never handed into a busy queue, where nothing could attribute the entry to this paste.
+   */
+  busyHandOffShowsWhole?(text: string): boolean;
 
   /**
    * Marker the CLI paints when it has accepted input into its own pending

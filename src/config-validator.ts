@@ -26,6 +26,8 @@ import { isNativeProviderId, nativeProvider } from "./windows-cli-providers.js";
 import { cliAdapterProblem, windowsAdapterProblem } from "./adapters/config.js";
 import { updatesProblems } from "./update-settings.js";
 import { connectorConfigProblems } from "./connector-registry.js";
+import { reportingLines } from "./reporting-lines.js";
+import { generalByName } from "./general-instance.js";
 
 /**
  * Shared config validation for fleet.yaml and classicBot.yaml.
@@ -699,12 +701,20 @@ export function validateFleetConfig(config: unknown, opts: { rooms?: Iterable<st
   }
 
   // ── Instances ─────────────────────────────────────────────
+  if (isObj(config.defaults) && Object.hasOwn(config.defaults, "reports_to")) {
+    err("defaults.reports_to", "belongs under an instance");
+  }
   let generalCount = 0;
   const nativeOwners = new Map<string,string>();
   if (config.instances !== undefined && !isObj(config.instances)) {
     err("instances", "must be a mapping");
   } else if (isObj(config.instances)) {
-    for (const [name, inst] of Object.entries(config.instances)) {
+    const instances = config.instances;
+    reportingLines(instances, name => {
+      const instance = instances[name];
+      return isObj(instance) && (instance.general_topic === true || generalByName(name, instance));
+    }, err);
+    for (const [name, inst] of Object.entries(instances)) {
       if (!isObj(inst)) { err(`instances.${name}`, "must be a mapping"); continue; }
       if (inst.general_topic === true) generalCount++;
       // channel_id must reference a real channel id.

@@ -160,7 +160,7 @@ Cloudflare 的公共解析器（1.1.1.1 / 1.0.0.1）解析 tunnel 名稱，再�
 
 ## defaults
 
-所有 `instances.<name>` 的欄位都可以在這裡設預設值。額外欄位：
+`instances.<name>` 中可繼承的欄位可以在這裡設預設值。額外欄位：
 
 | 欄位 | 型別 | 預設 | 說明 |
 |------|------|------|------|
@@ -312,6 +312,7 @@ templates:
 | `status_emojis` | object | — | 此 instance 自己的投遞狀態 emoji，逐鍵覆蓋 channel 的 `options.status_emojis`。鍵：`received`、`queued`、`processing`、`delivered`、`failed`、`progress_prefix`、`photo`、`attachment`（ClassicBot 存下圖片／檔案時的貼圖）。解析順序：instance → channel → 內建。Discord 可用伺服器自訂 emoji（`<:name:id>`、`<a:name:id>`、`name:id`）；Telegram 只接受固定反應集合，無效值只警告一次並退回內建值。Settings 可用選擇器編輯（Discord 會列出伺服器自訂 emoji），預覽與 bot 實際 react 的結果一致。連線層級的 `status_emojis` 修改會在 bot 下一次蓋戳記時生效，不需重啟（各 agent 的「避免使用」清單在它下次啟動時更新）。`progress_prefix` 不是反應，而是進度訊息開頭的 emoji |
 | `description` | string | — | 角色描述，加入 backend 原生指令中的 `## Role` |
 | `tags` | string[] | — | 用於探索 instance 能力的標籤 |
+| `reports_to` | string | — | 直屬上級的 instance 名稱，只供顯示，每個 instance 個別設定。 |
 | `topic_id` | number\|string | 自動 | 頻道 topic/thread ID。建立時自動分配 |
 | `channel_id` | string | — | 多連線模式中綁定的 adapter ID |
 | `general_topic` | boolean | `false` | 標記為 General Topic（接收未路由的訊息） |
@@ -372,6 +373,22 @@ Context 監控設定。Guardian 輪詢 CLI 的 statusline 以取得 context 使�
 | `max_age_hours` | number | — | 已棄用的相容欄位；忽略並在驗證時警告，沒有內建預設值 |
 
 ---
+
+### 回報關係
+
+每個 instance 可以用 `reports_to` 填寫直屬上級的 fleet instance 名稱。Dashboard 的組織圖（Canvas 和 List）、使用自訂排序的側欄，以及 Office 都會呈現這項關係。Team 成員、delegate 目標和 broadcast 對象沿用各自的設定。General 一律是根節點。自我引用、未知名稱或循環都會被拒絕。透過 Settings 或 `delete_instance` 刪除上級時，同一次儲存會一併清掉直接下級的引用。Agent 用 `create_instance` 或 `deploy_template` 建立的 Agent，預設 `reports_to` 是建立它的 Agent（General 建立的除外）。呼叫時可以指定另一個 Agent，或傳 `null` 表示不設上級。建立 `runtime: "windows"` 的 Agent 時不接受 `reports_to`，請在建立後到「設定 › 進階 › 設定檔編輯器」設定。
+
+以下範例假設 fleet 已有 `general`。請把欄位加在原有的 instance 項目下。
+
+```yaml
+instances:
+  ppt-lead:
+    reports_to: general
+  figure-agent:
+    reports_to: ppt-lead
+```
+
+編輯 fleet.yaml 後執行 `agend reload`。只改回報關係時，agent 無須重啟。重新開啟組織圖即可讀取新結構。Settings → Advanced 也可編輯既有 instance 的欄位。
 
 ## Fleet context 注入機制
 

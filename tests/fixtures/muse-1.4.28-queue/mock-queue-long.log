@@ -1,0 +1,21 @@
+05:16:14 CTL start queue
+05:16:15 MAIN#1 outputs=0 users=1 markers=['QRunA']
+05:16:18 CTL paste QMsgOne
+05:16:19 CTL enter QMsgOne
+05:16:20 MAIN#2 outputs=1 users=2 markers=['QMsgOne', 'QRunA']
+05:16:21 CTL paste QMsgTwo
+05:16:22 CTL enter QMsgTwo
+05:16:23 CTL bare enter
+05:16:26 MAIN#3 outputs=2 users=3 markers=['QMsgOne', 'QMsgTwo', 'QRunA']
+05:16:31 MAIN#4 outputs=3 users=3 markers=['QMsgOne', 'QMsgTwo', 'QRunA']
+05:16:36 MAIN#5 outputs=4 users=3 markers=['QMsgOne', 'QMsgTwo', 'QRunA']
+05:16:43 MAIN#6 outputs=5 users=3 markers=['QMsgOne', 'QMsgTwo', 'QRunA']
+05:16:49 MAIN#7 outputs=6 users=3 markers=['QMsgOne', 'QMsgTwo', 'QRunA']
+05:16:50 CTL A done
+05:16:50 CTL start long
+05:16:53 MAIN#12 outputs=0 users=1 markers=['QRunB']
+05:16:55 CTL enter QMsgLong
+05:16:58 MAIN#13 outputs=1 users=2 markers=['QMsgLong', 'QRunB']
+05:17:03 MAIN#14 outputs=2 users=2 markers=['QMsgLong', 'QRunB']
+05:17:09 MAIN#15 outputs=3 users=2 markers=['QMsgLong', 'QRunB']
+05:17:14 MAIN#16 outputs=4 users=2 markers=['QMsgLong', 'QRunB']

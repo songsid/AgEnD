@@ -548,6 +548,8 @@ export function handleViewRequest(
 
   // ── GET /api/profiles — merged roster ──
   if (method === "GET" && path === "/api/profiles") {
+    const access = verdict();
+    const admin = access.kind === "allow" && (access.via !== "session" || access.session?.tier === "admin");
     const ui = ctx.getUiStatus() as { instances: Array<{
       name: string;
       status: string;
@@ -558,6 +560,7 @@ export function handleViewRequest(
       effort_source: string | null;
       display_name?: string;
       card_v?: string;
+      reports_to?: string;
       capabilities?: Record<string, boolean>;
     }> };
     const live = new Map(ui.instances.map(i => [i.name, i]));
@@ -593,6 +596,7 @@ export function handleViewRequest(
           ?? "claude-code",
         tags: identity.tags,
         teams: instanceTeams(ctx.fleetConfig?.teams, name),
+        ...(admin && l?.reports_to ? { reports_to: l.reports_to } : {}),
         display_name: identity.display_name,
         role: identity.role,
         avatar_path: p?.avatar_path ?? null,

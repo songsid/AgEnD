@@ -102,6 +102,8 @@ export function resolveDeliveryWorkerMode(
 import type { QuotaNoticeRule, QuotaNoticeSettings } from "./quota-notice-config.js";
 
 export interface InstanceConfig {
+  /** Display-only parent, keyed by fleet instance name. */
+  reports_to?: string;
   /** Execution host. Unset preserves the existing Linux/WSL runtime. */
   runtime?: "wsl" | "windows";
   /** Paired execution machine. Unset keeps the existing local runtime and provider session. */
@@ -321,7 +323,7 @@ export interface WebhookConfig {
   headers?: Record<string, string>;
 }
 
-export interface FleetDefaults extends Partial<InstanceConfig> {
+export interface FleetDefaults extends Partial<Omit<InstanceConfig, "reports_to">> {
   quota_notice?: QuotaNoticeSettings;
   /** UI/notification language for user-facing text: "en" or "zh-TW". Auto-detects from timezone if unset. */
   locale?: string;

@@ -14,6 +14,7 @@
 //   (each desk's aisle, a spine down each room's left padding, its door, a corridor under each row of rooms and one down
 //   the left margin) that traffic walks along (bfsPath).
 // - Poses come from the org chart's states (fleet-org.js ORG_STATES / orgState); nothing here invents a status.
+import { reportingTree } from "/assets/reporting-tree.js";
 import { hue } from "./fleet-traffic.js";
 import { CANVAS, checkLayoutOverrides } from "./fleet-office-pack.js";
 
@@ -158,7 +159,7 @@ const colsFor = (n) => (n <= 3 ? Math.max(1, n) : n <= 4 ? 2 : n <= 9 ? 3 : n <=
  * desks }; each desk { key, node, x, y, w, h, seat: { x, y }, wp } (wp: the aisle waypoint in front of it). And the
  * corridor graph: `waypoints` [{ id, x, y }], `edges` [[a, b]]. The same rooms and width always give the same picture.
  */
-export function autoLayout(rooms, { width = 960 } = {}) {
+export function autoLayout(rooms, { width = 960, reporting = false } = {}) {
   const { DW, DH, PAD, HEAD, GAP, M } = OF;
   const maxCols = Math.max(1, Math.min(OF.MAX_COLS, Math.floor((width - 2 * M - 2 * PAD) / DW)));
   const out = [], waypoints = [], edges = [];
@@ -166,7 +167,10 @@ export function autoLayout(rooms, { width = 960 } = {}) {
   let x = M, y = M, rowH = 0, row = 0;
   const rows = [[]];
   rooms.forEach((r, ri) => {
-    const n = r.nodes.length, cols = Math.min(colsFor(n), maxCols), lines = Math.ceil(n / cols);
+    const tree = reporting ? reportingTree(r.nodes, (node) => node.name, (node) => node.manager?.name) : null;
+    const grouped = tree?.ordered.some(({ depth }) => depth > 0);
+    const nodes = grouped ? tree.ordered.map(({ item }) => item) : r.nodes;
+    const n = nodes.length, cols = Math.min(colsFor(n), maxCols), lines = Math.ceil(n / cols);
     const w = 2 * PAD + cols * DW, h = n ? HEAD + PAD + lines * DH : OF.EMPTY_H;
     if (rows[row].length && x + w > width - M) { y += rowH + GAP; x = M; rowH = 0; row++; rows.push([]); }
     const room = { key: r.key, name: r.name, lobby: r.lobby, x, y, w, h, cols, desks: [], ri, row };
@@ -178,12 +182,17 @@ export function autoLayout(rooms, { width = 960 } = {}) {
       if (prevSpine) edges.push([prevSpine, spine]);
       prevSpine = spine;
       let prev = spine;
-      for (let c = 0; c < cols && line * cols + c < n; c++) {
-        const i = line * cols + c, dx = x + PAD + c * DW, dy = y + HEAD + PAD + line * DH;
+      const count = Math.min(cols, n - line * cols);
+      const reverse = grouped && line % 2 === 1;
+      for (let c = 0; c < count; c++) {
+        const i = line * cols + c;
+        const dx = x + PAD + (reverse ? cols - count + c : c) * DW, dy = y + HEAD + PAD + line * DH;
         const aisle = wp(`a${ri}.${i}`, dx + DW / 2, aisleY);
         edges.push([prev, aisle]);
         prev = aisle;
-        room.desks.push({ key: `${r.key}/${r.nodes[i].name}`, node: r.nodes[i], x: dx, y: dy, w: DW, h: DH, seat: { x: dx + DW / 2, y: dy + OF.SEAT_Y }, wp: aisle });
+        // Walk the next row in reverse so the end of a full row stays next to the next desk.
+        const node = nodes[reverse ? line * cols + count - 1 - c : i];
+        room.desks.push({ key: `${r.key}/${node.name}`, node, x: dx, y: dy, w: DW, h: DH, seat: { x: dx + DW / 2, y: dy + OF.SEAT_Y }, wp: aisle });
       }
     }
     const door = wp(`d${ri}`, spineX, y + h);

@@ -22,6 +22,7 @@ import { deliveryContentDigest } from "../src/delivery-outbox.js";
 import type { RequestContextCallLease } from "../src/request-context-call.js";
 import { SettingsExecution } from "../src/settings-transaction.js";
 import { authorizeExplicitInstanceRemoval } from "../src/instance-removal.js";
+import yaml from "js-yaml";
 
 const roots:string[]=[],outboxes:DeliveryOutbox[]=[];
 const id="12345678-1234-4321-abcd-123456789012", thread="12345678-1234-4321-abcd-123456789013";
@@ -171,6 +172,29 @@ describe("Fleet Windows runtime adapter",()=>{
     expect(f.store.get(agent.id).name).toBe("Windows helper");expect(f.removed).not.toHaveBeenCalled();
     f.runtime.remove(name,()=>true);
     expect(f.fleet.teams).toEqual({shared:{members:["linux"],description:"Keep"}});expect(f.removed).toHaveBeenCalledWith(name,expect.objectContaining({runtime:"windows"}));
+  });
+  it.each([false,true])("deletes a Windows manager through FleetManager and clears its surviving report in the same save (save failure=%s)",async fails=>{
+    // #5051 review: FleetManager validates the candidate fleet.yaml before it commits, so a dangling parent refused the deletion.
+    const f=fixture(), {name}=await f.create(), root=mkdtempSync(join(tmpdir(),"agend-native-reporting-"));roots.push(root);
+    const path=join(root,"fleet.yaml");
+    writeFileSync(path,yaml.dump({defaults:{},instances:{[name]:f.fleet.instances[name],report:{working_directory:root,reports_to:name}}}));
+    const fm=new FleetManager(root) as any;fm.loadConfig(path);
+    const runtime=new FleetWindowsRuntime({owner:{dataDir:f.home},fleet:()=>fm.fleetConfig,save:()=>fm.saveFleetConfig(),history:f.history,emit:()=>{}} as any,{store:f.store,bridge:f.bridge});
+    fm.fleetWindowsRuntime=runtime;
+    const save=vi.spyOn(fm,"saveFleetConfig");
+    if(fails)save.mockImplementationOnce(()=>{throw Error("failed to write");});
+    const remove=fm.removeInstance(name,authorizeExplicitInstanceRemoval("delete-instance-tool"));
+    const written=()=>yaml.load(readFileSync(path,"utf8")) as any;
+    if(fails){
+      await expect(remove).rejects.toThrow("failed to write");
+      expect(fm.fleetConfig.instances.report.reports_to).toBe(name);expect(fm.fleetConfig.instances[name]).toBeDefined();
+      expect(written().instances.report.reports_to).toBe(name);
+    }else{
+      await remove;
+      expect(fm.fleetConfig.instances[name]).toBeUndefined();expect(fm.fleetConfig.instances.report).not.toHaveProperty("reports_to");
+      expect(written().instances).toEqual({report:{working_directory:root}});
+    }
+    expect(save).toHaveBeenCalledOnce();
   });
   it("waits for terminal provider evidence for durable work and preserves failed/unknown outcomes",async()=>{
     const f=fixture(), {name}=await f.create(), beforeStart=vi.fn();
