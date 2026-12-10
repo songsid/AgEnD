@@ -28,9 +28,13 @@ export interface DeliverVia {
 }
 const brief = (c: Card | CardView) => ({ id: "code" in c ? c.code : c.id, title: c.title.slice(0, 240), status: c.status, agent: c.assignee, priority: c.priority, updated_at: c.updatedAt });
 
+/** M-4357: how many sends a service remembers for retries. Finished ones past this are forgotten, oldest first. */
+export const OWNER_APP_SEND_RETAIN = 512;
+
 export function createOwnerAppService(host: OwnerAppHost, via?: DeliverVia): OwnerAppService {
-  // Retained for this Fleet process. Never evict an uncertain operation and silently execute it again.
-  const sends = new Map<string, { image: string; result: Promise<unknown> }>();
+  // Retained for this Fleet process. A forgotten operation_id is refused, never executed again; a send still in
+  // flight is never forgotten.
+  const sends = new Map<string, { image: string; result: Promise<unknown>; settled: boolean }>();
   const requireAgent = (name: string) => {
     if (!host.agents().some(a => a.name === name)) throw new Error("That agent does not belong to this Fleet.");
   };
@@ -46,7 +50,10 @@ export function createOwnerAppService(host: OwnerAppHost, via?: DeliverVia): Own
         return previous.result;
       }
       if (input.operation_id) throw new Error("This operation is no longer retained (the Fleet may have restarted). Read answers before starting a new message; it will not be replayed.");
-      if (sends.size >= 512) throw new Error("This connector's send limit is reached. Read pending answers before reconnecting after a Fleet restart.");
+      if (sends.size >= OWNER_APP_SEND_RETAIN) {
+        for (const [id, s] of sends) { if (sends.size < OWNER_APP_SEND_RETAIN) break; if (s.settled) sends.delete(id); }
+        if (sends.size >= OWNER_APP_SEND_RETAIN) throw new Error("Too many messages from this connector are still being handed off. Read answers and try again shortly.");
+      }
       const identity = host.identity(input.agent);
       const stillCurrent = () => current() && host.identity(input.agent) === identity && host.agents().some(a => a.name === input.agent);
       const after = host.history.pollCursor(), messageId = `connect-${operationId}`;
@@ -61,7 +68,10 @@ export function createOwnerAppService(host: OwnerAppHost, via?: DeliverVia): Own
           return { ok: false, code: "uncertain", operation_id: operationId, after, message: "Delivery is uncertain. Read the agent's answers before sending again. This operation will not be replayed automatically." };
         }
       });
-      sends.set(operationId, { image, result });
+      const entry = { image, result, settled: false };
+      sends.set(operationId, entry);
+      const settle = () => { entry.settled = true; };
+      result.then(settle, settle);
       return result;
     },
     readAnswers(input) {

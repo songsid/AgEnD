@@ -19,6 +19,14 @@ function example(): RoomAsk {
 }
 
 describe("Track C room question presentation", () => {
+  it("renders singular and Traditional Chinese file count notes alongside the room data", () => {
+    const ask = example();
+    ask.context = [{ author: "Alex", text: "", at: 1, fileCount: 1 }, { author: "Bea", text: "", at: 2, fileCount: 2 }];
+    expect(formatRoomAskPrompt(ask, "hub-room-owned")).toContain(
+      "[1 file, not given to you. Ask the sender to attach them to a message that @mentions you.]");
+    expect(formatRoomAskPrompt(ask, "hub-room-owned", "zh-TW")).toContain(
+      "[2 個檔案，沒有交給你。請對方把檔案附在 @ 你的那則訊息。]");
+  });
   it.each(["en", "zh-TW"] as const)("names the fixture's room and asker, ordered context and exact answer correlation (%s)", locale => {
     const ask = example(), cid = `hub-room-${randomUUID()}`, text = formatRoomAskPrompt(ask, cid, locale);
     expect(text).toContain(ask.roomName); expect(text).toContain(ask.asker.name);

@@ -20,6 +20,7 @@ vi.mock("../src/logger.js", () => ({ createLogger: () => ({ info: vi.fn(), warn:
 
 import { FleetManager } from "../src/fleet-manager.js";
 import { setLocale, t } from "../src/locale.js";
+import { promptTime } from "../src/prompts/settle.js";
 
 const VALID = "myfleetbot";
 const LINK = `https://t.me/${VALID}?start=web`;
@@ -100,8 +101,12 @@ function menuTitle(h: ReturnType<typeof rig>): string {
   return String(h.adapter.notifyAlert.mock.calls[0]?.[1].message).split("\n")[0];
 }
 
+function answered(outcome: string): string {
+  return `${outcome} ${t("prompt.outcome.answered", "admin", promptTime(Date.now()))}`;
+}
+
 function withMenuTitle(h: ReturnType<typeof rig>, outcome: string): string {
-  return `${menuTitle(h)}\n${outcome}`;
+  return `${menuTitle(h)}\n${answered(outcome)}`;
 }
 
 describe("/start web from a fleet admin: the /web menu in the DM, the code to the same DM", () => {
@@ -190,8 +195,8 @@ describe("Telegram failure texts: the DM, step by step — never a bare /start",
       out.push([edit?.[2]?.split("\n").slice(1).join("\n"), edit?.[4]]);
     }
     expect(out).toEqual([
-      [t("dashboard.private_failed_tg"), [{ label: t("dashboard.start_web_label"), url: LINK }]],
-      [t("dashboard.private_failed_tg_nolink"), undefined]]);
+      [answered(t("dashboard.private_failed_tg")), [{ label: t("dashboard.start_web_label"), url: LINK }]],
+      [answered(t("dashboard.private_failed_tg_nolink")), undefined]]);
     const texts = [];
     for (const lang of ["en", "zh-TW"] as const) {
       setLocale(lang);
@@ -224,7 +229,7 @@ describe("Telegram failure texts: the DM, step by step — never a bare /start",
     await h.typed();
     h.adapter.editMessageRemoveButtons.mockRejectedValue(new Error("message can't be edited"));
     await h.click("G", "local");
-    const posted = h.adapter.sendText.mock.calls.find((c: any[]) => c[1] === t("dashboard.private_failed_tg"));
+    const posted = h.adapter.sendText.mock.calls.find((c: any[]) => c[1] === answered(t("dashboard.private_failed_tg")));
     expect([posted?.[0], posted?.[2]?.urlButtons]).toEqual(["G", [{ label: t("dashboard.start_web_label"), url: LINK }]]);
   });
 

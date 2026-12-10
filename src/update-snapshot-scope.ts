@@ -114,6 +114,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("delivery-outbox.db", "pre-commit", "delivery outbox (opened at start)"),
   home("profiles.db", "pre-commit", "web profiles (opened at start)"),
   home("reply-buttons.db", "pre-commit", "reply buttons (opened at start)"),
+  home("prompts.db", "pre-commit", "durable prompts (opened at start)"),
   home("instances", "pre-commit", "instance state at start (instances/<name>/…)"),
   home("tmux", "pre-commit", "private tmux server"),
   home("tmux-migration.json", "pre-commit", "tmux migration"),

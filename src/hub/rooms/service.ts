@@ -1,6 +1,7 @@
 import { ownerPreview, type OwnerMessagePreview } from "./owner-preview.js";
 import { redactSavedRoomContext } from "./context.js";
 import {HUB_ROOM_HISTORY_CAPABILITY,ROOM_HISTORY_BYTES,ROOM_HISTORY_NOTE,roomHistorySchema,type HubRoomHistoryResult} from "../room-history-model.js";
+import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
 import { validPeopleQuery } from "../people-query.js";
 import {spendRoomHistory,historyBinding,historyCursor,readHistoryCursor} from "./history.js";
 import {boundedRoomText} from "./context.js";
@@ -33,8 +34,9 @@ import type { HubRoomListResult, HubRoomPostResult, HubRoomMembersResult, HubPeo
 import type { RoomEvent, RoomMessage, RoomSystemEvent } from "./types.js";
 import type { RoomInvitationHost } from "../invitations.js";
 import { RoomButtons } from "./buttons.js";
+import { HubButtonRefusal, parseHubButtonPress } from "../answer-button-set.js";
 import { HUB_ROOM_REACT_CAPABILITY, roomReactSchema } from "../protocol.js";
-import { replyButtonClickText } from "../../reply-buttons.js";
+import { replyButtonClickText } from "../../reply-button-format.js";
 import { pollResultsText, type PollBallot } from "../../reply-polls.js";
 import { RoomDirectoryCandidates, rememberRoomPeople, roomPersonLabels, type RoomPersonSelection } from "./directory.js";
 import type { HubAttachmentStore } from "../attachments/store.js";
@@ -72,8 +74,6 @@ const postSchema = z.strictObject({ text: plain(64 * 1024), mentions: z.array(z.
   .refine(b => b.text.trim().length > 0 || (b.files?.length ?? 0) > 0);
 export interface GroupRoomFileView { id: string; name: string; size: number; mime: string; url: string }
 const groupFileView = (roomId: string, r: HubAttachmentRef): GroupRoomFileView => ({ id: r.id, name: r.name, size: r.size, mime: r.mime, url: `/hub/v1/rooms/${roomId}/files/${r.id}` });
-const clickSchema = z.strictObject({ setId: z.string().regex(/^[a-f0-9]{32}$/), index: z.number().int().min(0).max(9).optional(),
-  options: z.array(z.number().int().min(0).max(9)).max(10).optional(), idempotencyKey: uuid });
 /** M-3127: one press per set — its click post's idempotency key, a UUID shape derived from the set id. */
 const setKey = (setId: string) => { const h = createHash("sha256").update(`room-button:${setId}`).digest("hex"); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`; };
 /** M-3127 C: how many posts one search reads at most, and the most hits it returns. */
@@ -551,12 +551,17 @@ export class HubGroupRooms {
         AND NOT EXISTS(SELECT 1 FROM hub_room_deliveries d WHERE d.id=hub_room_posts.delivery_id AND d.state='answered' AND d.reason_code='acknowledged-by-reaction' AND d.answer_id IS NULL)
         ORDER BY sequence DESC LIMIT ?`).all(room.id,room.floor,room.floor,room.floor,until,(body.limit??20)+1) as PostRow[];
       const messages:Extract<HubRoomHistoryResult,{ok:true}>["messages"]=[];
+      const page = rows.slice(0,body.limit??20);
+      const files = link.features.has(HUB_ROOM_FILE_COUNT_CAPABILITY)
+        ? this.filesStore()?.countsForMessages(db, room.id, page.filter(row => row.deleted_at === null).map(row => row.id))
+        : undefined;
       const result=()=>({ok:true as const,roomId:room.id,note:ROOM_HISTORY_NOTE as typeof ROOM_HISTORY_NOTE,messages:[...messages].reverse(),
         ...(messages.length<rows.length&&messages.length?{next_cursor:historyCursor(binding,messages[messages.length-1]!.id)}:{})});
-      for(const row of rows.slice(0,body.limit??20)){
+      for(const row of page){
         const raw=this.core.deps.content.get(row.content_ref)?.question??"",text=boundedRoomText(raw,2048);
         const by=this.viaAuthor(row);
-        messages.push({id:row.id,sequence:row.sequence,at:row.created_at,author:{kind:row.author_kind,name:boundedRoomText(by.name??row.author_name,256),...(by.via?{via:{kind:by.via.kind,name:boundedRoomText(by.via.name,256)}}:{})},text,...(text!==raw?{truncated:true as const}:{})});
+        const fileCount = files?.get(row.id);
+        messages.push({id:row.id,sequence:row.sequence,at:row.created_at,author:{kind:row.author_kind,name:boundedRoomText(by.name??row.author_name,256),...(by.via?{via:{kind:by.via.kind,name:boundedRoomText(by.via.name,256)}}:{})},text,...(text!==raw?{truncated:true as const}:{}),...(fileCount?{fileCount}:{})});
         if(Buffer.byteLength(JSON.stringify(result()))>ROOM_HISTORY_BYTES){messages.pop();break;}
       }
       return result();
@@ -1441,7 +1446,7 @@ export class HubGroupRooms {
    * ask (the agent gets the click line). Polls: every person who can see it; a later vote replaces mine until it closes.
    */
   async click(ctx: HubRequestContext, id: string, input: unknown): Promise<{ ok: true }> {
-    const body = validated(clickSchema, input), me = await this.who(ctx);
+    const body = parseHubButtonPress(input), me = await this.who(ctx);
     this.settleButtons();
     const done = this.core.atomic((db, tx) => {
       const member = this.member(db, id, me);
@@ -1450,22 +1455,13 @@ export class HubGroupRooms {
       if (!row || row.room_id !== id) throw new HubRoomRefusal(404, "not-found");
       const answer = this.visiblePost(db, id, member, row.post_id), b = this.buttons.choices(row);
       if (!b) throw new HubRoomRefusal(409, "expired");
-      let picked: number[];
-      if (b.poll) {
-        const o = body.options;
-        if (body.index !== undefined || !o || o.some(i => i >= b.labels.length) || new Set(o).size !== o.length || !b.poll.multi && o.length !== 1) throw new HubProtocolError("invalid");
-        picked = [...o].sort((x, y) => x - y);
-      } else {
-        if (body.options !== undefined || body.index === undefined || body.index >= b.labels.length) throw new HubProtocolError("invalid");
-        picked = [body.index];
-      }
-      const digest = createHash("sha256").update(JSON.stringify([body.setId, !!b.poll, picked])).digest("hex");
+      if (!b.poll && row.asker_member !== member.id) throw new HubButtonRefusal("not-asker");
+      const { picked, digest } = this.buttons.selection(b, body);
       const dup = db.prepare("SELECT set_id,digest FROM hub_room_button_operations WHERE room_id=? AND member_id=? AND idempotency_key=?").get(id, member.id, body.idempotencyKey) as { set_id: string; digest: string } | undefined;
       if (dup) { if (dup.set_id !== body.setId || dup.digest !== digest) throw new HubRoomRefusal(409, "conflict"); return { answer, click: null as PostRow | null, changed: false }; }
-      if (row.state !== "open" || this.core.now() >= row.expires_at) throw new HubRoomRefusal(409, "expired");
+      this.buttons.assertOpen(row);
       let click: PostRow | null = null;
       if (!b.poll) {
-        if (row.asker_member !== member.id) throw new HubRoomRefusal(403, "not-asker");
         const i = picked[0]!, label = b.labels[i]!, value = b.values?.[i] ?? label, name = this.name(db, me);
         // One click per set, whatever the browser's key: the set's own key makes a second press a conflict, not a post.
         const key = setKey(body.setId), clickDigest = createHash("sha256").update(JSON.stringify({ text: label, mentions: [answer.author_id], replyTo: answer.id })).digest("hex");
@@ -1474,11 +1470,11 @@ export class HubGroupRooms {
         this.automation.human(db, click);
         if (db.prepare("SELECT 1 FROM hub_room_members WHERE room_id=? AND kind='agent' AND subject=?").get(id, answer.author_id))
           this.agents.enqueue(db, tx, click, member.id, { asker: me, name, text: replyButtonClickText({ label, value }) });
-        db.prepare("UPDATE hub_room_buttons SET state='chosen',chosen_index=?,chosen_member=?,closed_at=?,revision=revision+1 WHERE id=? AND state='open'").run(i, member.id, this.core.now(), row.id);
+        this.buttons.choose(db, row, i, this.core.now(), member.id);
       } else {
         db.prepare("INSERT INTO hub_room_votes(set_id,member_id,options,at) VALUES(?,?,?,?) ON CONFLICT(set_id,member_id) DO UPDATE SET options=excluded.options,at=excluded.at")
           .run(row.id, member.id, JSON.stringify(picked), this.core.now());
-        db.prepare("UPDATE hub_room_buttons SET revision=revision+1 WHERE id=?").run(row.id);
+        this.buttons.voted(db, row);
       }
       db.prepare("INSERT INTO hub_room_button_operations VALUES(?,?,?,?,?)").run(id, member.id, body.idempotencyKey, body.setId, digest);
       return { answer, click, changed: true };
@@ -1515,8 +1511,8 @@ export class HubGroupRooms {
       for (const row of this.buttons.due(db)) {
         const b = this.buttons.choices(row), now = this.core.now();
         const answer = db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(row.post_id) as PostRow | undefined;
-        if (!b?.poll || !answer) { db.prepare("UPDATE hub_room_buttons SET state='expired',closed_at=?,revision=revision+1 WHERE id=? AND state='open'").run(now, row.id); if (answer) changed.push({ answer, line: null }); continue; }
-        db.prepare("UPDATE hub_room_buttons SET state='closed',closed_at=?,revision=revision+1 WHERE id=? AND state='open'").run(now, row.id);
+        if (!b?.poll || !answer) { this.buttons.close(db, row, now, "expired"); if (answer) changed.push({ answer, line: null }); continue; }
+        this.buttons.close(db, row, now, "closed");
         const votes = this.buttons.votes(db, row.id);
         const ballots: PollBallot[] = votes.map(v => ({ voter: v.member_id, name: this.memberName(db, v.member_id), options: v.options, at: v.at }));
         const text = pollResultsText({ id: row.id, buttons: b.labels.map((label, i) => ({ label, value: b.values?.[i] ?? label })), createdAt: row.created_at, expiresAt: row.expires_at }, b.poll, ballots, now);

@@ -1,3 +1,4 @@
+import { promptReason } from "../src/prompts/reasons.js";
 /**
  * #1133: in the escape-hatch `/login` flow, a prompt that
  * cannot be posted and a click that is refused must never be silent.
@@ -152,7 +153,7 @@ describe("a refused click tells the clicker why (Discord: ephemeral follow-up)",
   it("an expired prompt", async () => {
     const { click } = discordFleet();
     const followUp = await click(`login:${"0".repeat(32)}:codex`, { channelId: "ops", messageId: "old" });
-    ephemeral(followUp, t("buttons.stale_notice"));
+    ephemeral(followUp, promptReason("unknown"));
   });
 
   it("a click by someone who is not a fleet admin", async () => {
@@ -160,7 +161,7 @@ describe("a refused click tells the clicker why (Discord: ephemeral follow-up)",
     (fm as any).isFleetAdmin.mockReturnValueOnce(true); // the admin opens the chooser
     await (fm as any).handleLoginSlash(slash("ops"), "discord", adapter);
     const followUp = await click(posted[0]!.rows[0]![0]!, { channelId: "ops", messageId: "msg-1", userId: "visitor" });
-    ephemeral(followUp, t("buttons.admin_only"));
+    ephemeral(followUp, promptReason("fleet-admin"));
     expect(startLogin).not.toHaveBeenCalled();
   });
 
@@ -168,7 +169,7 @@ describe("a refused click tells the clicker why (Discord: ephemeral follow-up)",
     const { adapter, fm, posted, startLogin, click, slash } = discordFleet();
     await (fm as any).handleLoginSlash(slash("ops"), "discord", adapter);
     const followUp = await click(posted[0]!.rows[0]![0]!, { channelId: "elsewhere", messageId: "msg-1" });
-    ephemeral(followUp, t("buttons.wrong_place"));
+    ephemeral(followUp, promptReason("wrong-place"));
     expect(startLogin).not.toHaveBeenCalled();
   });
 
@@ -218,7 +219,7 @@ describe("Telegram answers a click once the fleet has decided", () => {
     expect(answers[0]).toMatchObject({ callback_query_id: "q1", text: "⛔ not for you" });
   });
 
-  it("a late press after restart names the Telegram card and retains its first line", async () => {
+  it("a late press after restart gives the generic reason and leaves the Telegram body in place", async () => {
     const { adapter, answers, edits, update } = telegram();
     const fm = new FleetManager(scratch("fm"));
     adapter.on("callback_query", data => (fm as any).dispatchAdapterCallback(data, adapter.id, adapter));
@@ -227,7 +228,7 @@ describe("Telegram answers a click once the fleet has decided", () => {
       inline_keyboard: [[{ text: "Cancel", callback_data: callback }]],
     } });
     await vi.waitFor(() => expect(edits).toHaveLength(1));
-    expect(answers).toEqual([expect.objectContaining({ text: t("buttons.stale_named", "Sign in to Codex?") })]);
+    expect(answers).toEqual([expect.objectContaining({ text: promptReason("unknown") })]);
     expect(edits).toEqual([{ method: "editMessageReplyMarkup", payload: expect.objectContaining({ reply_markup: { inline_keyboard: [] } }) }]);
   });
 
@@ -273,15 +274,15 @@ describe("a real Discord edit that fails reaches the outcome fallback (#1134 rev
 
   it.each([["Unknown Message"], ["Missing Permissions"]])("edit rejected (%s), scan finds nothing: the cancel result is posted once", async (reason) => {
     const { sendText, second } = await cancelThroughDiscord(new Error(reason));
-    expect(sendText.mock.calls.filter(c => c[1] === t("login.cancelled", "codex"))).toHaveLength(1);
+    expect(sendText.mock.calls.filter(c => c[1].startsWith(t("login.cancelled", "codex") + " "))).toHaveLength(1);
     // The nonce was consumed by the first click only.
-    expect(second).toHaveBeenCalledWith({ content: t("buttons.stale_notice"), flags: 64 });
+    expect(second).toHaveBeenCalledWith({ content: expect.stringContaining("already answered this card."), flags: 64 });
   });
 
   it("edit succeeds: nothing is posted again", async () => {
     const { edit, sendText } = await cancelThroughDiscord(null);
     expect(edit).toHaveBeenCalled();
-    expect(sendText.mock.calls.filter(c => c[1] === t("login.cancelled", "codex"))).toHaveLength(0);
+    expect(sendText.mock.calls.filter(c => c[1].startsWith(t("login.cancelled", "codex") + " "))).toHaveLength(0);
   });
 });
 
