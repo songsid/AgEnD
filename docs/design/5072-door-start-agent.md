@@ -83,8 +83,10 @@ second agent or sends a second task. The same `operation_id` with different argu
   drafts said a door `tool_set` would go through Settings' New agent grant check. There is none: the New agent form never
   sends `tool_set`, and a web create that carries one is held for confirmation (`settings-http-confirmation.ts`, the
   ordinary-create keys). A door argument would have let a token choose `full` or `coordinator` without that step. So
-  the new agent gets what an ordinary web create gets: `defaults.tool_set`, else `worker`, and never `full` (if the
-  default is `full`, it gets `worker`). The person changes it in Settings. A `tool_set` argument can come later through
+  the new agent gets what an ordinary web create gets, `defaults.tool_set`, else `worker`, with one cap (Fable): the
+  default is the person's setting and may itself be broad, while the door is a token with no caller profile to cap
+  against. A default of `full`, `coordinator` or `general` becomes `worker` for a door create. The person changes it
+  in Settings. A `tool_set` argument can come later through
   the held-change path, on its own card.
 - **No second General**, and `backend` must be one this Fleet can run.
 - **Limits:** one handoff runs at a time per token. A second, different operation while one is `in_progress` is refused
@@ -254,6 +256,8 @@ door text. They go to the leader for a copy PASS with the build.
   - Authority lost between the steps gives `started` with task `failed`.
   - The per-token lock answers `in_progress`.
   - The caps hold.
+  - With `defaults.tool_set: full` (and `coordinator`), a door-started agent gets `worker`; with `standard`, it gets
+    `standard`; with none, `worker`.
 - **Crash tests:** kill the Fleet at each step boundary, using the test hooks the outbox tests already use, then call the
   tool again with the same `operation_id`. The result must always be exactly one agent and one outbox row.
   Repeat each with the authority gone before the restart: the session ended, the token revoked, the owner no longer an
