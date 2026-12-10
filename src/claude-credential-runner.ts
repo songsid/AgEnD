@@ -2,7 +2,7 @@
 import { spawn } from "./child-process.js";
 import { ClaudeCredentialVault } from "./claude-credential-vault.js";
 import { UnsupportedCliError } from "./backend/types.js";
-import { currentManagedClaude, managedClaudeAuthInputs, managedClaudeEnv, probeManagedClaudeSource, readManagedClaudeSpec, writeClaudeCredentialPipe } from "./claude-credential-launch.js";
+import { currentManagedClaude, managedClaudeAuthInputs, managedClaudeLaunchEnv, probeManagedClaudeSource, readManagedClaudeSpec, writeClaudeCredentialPipe } from "./claude-credential-launch.js";
 async function run():Promise<void>{
  const [mode,path,...extra]=process.argv.slice(2);if(!path||extra.length||!["helper","launch"].includes(mode))throw Error();
  const spec=readManagedClaudeSpec(path),vault=new ClaudeCredentialVault(spec.binding.home);
@@ -18,7 +18,7 @@ async function run():Promise<void>{
    // This stdout is Claude's private credential pipe, never the Fleet/chat/log output.
    await writeClaudeCredentialPipe(value,process.stdout);value=undefined;return;
   }
-  const before=managedClaudeAuthInputs(spec),env=managedClaudeEnv(process.env,spec.env,spec.binding.kind==="setup-token"?value!.toString("utf8"):undefined);
+  const before=managedClaudeAuthInputs(spec),env=managedClaudeLaunchEnv(process.env,spec,spec.binding.kind==="setup-token"?value!.toString("utf8"):undefined);
   if(!probeManagedClaudeSource(spec,env)||!currentManagedClaude(spec.binding)||managedClaudeAuthInputs(spec)!==before)throw Error();
   value?.fill(0);value=undefined;vault.close();
   const execve=(process as NodeJS.Process&{execve?:(file:string,args:string[],env:Record<string,string>)=>never}).execve;
