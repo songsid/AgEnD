@@ -92,7 +92,9 @@ second agent or sends a second task. The same `operation_id` with different argu
   the held-change path, on its own card.
 - **No second General**, and `backend` must be one this Fleet can run.
 - **Limits:** one handoff runs at a time per token. A second, different operation while one is `in_progress` is refused
-  with `"Another handoff is still starting. Try again when it finishes."` There is no new Fleet-wide agent cap.
+  with `"Another handoff is still starting. Try again when it finishes."` A token keeps at most 1,000 operations, its
+  lifetime handoff requests, refused ones included (section 5.1). Past that, a new one is refused, and the existing
+  ones still answer their retries. There is no daily cap and no new Fleet-wide agent cap.
 
 ## 4. Defaults for the new agent
 
@@ -156,9 +158,19 @@ agent whose task is lost or sent twice. `source_key` is unique, so a settle that
 - **What ends a stale `reserved` row:** the reconcile (section 5.3) settles every `reserved` row at startup, and a retry
   settles its own. A row whose token is gone or whose authority fails is refused there. A `reserved` row is never left
   waiting indefinitely: a startup with the reconcile done has none.
-- **Kept:** final rows (`created`, `refused`) are kept for 30 days, up to 1,000 rows, oldest first. `reserved` rows are
-  never removed, but the reconcile settles them.
+- **Kept: the record is the replay fence (#5089 review).** A final row (`created`, `refused`) stays as long as its token
+  can call, so a late retry always finds it and never starts a second agent. Rows are removed only for a token that no
+  longer exists or is revoked, because that token can never call again. Instead of pruning, a token holds at most 1,000
+  operations, counted in the reserve's transaction. Past that, a new handoff is refused with `"This token has reached
+  its limit of 1,000 handoff requests. Create a new token in Settings › Access & security › Muse access."`
+  `reserved` rows are never removed, but the reconcile settles them.
 - **Read:** a retry, and the reconcile after a restart, read the row. They never recompute it.
+- **Which agent is the operation's (#5089 review).** The create writes `door_operation: <token id>:<operation_id>` on
+  the new agent in fleet.yaml, in the same config write as the agent. Only this create writes it. A Settings instance
+  write keeps the stored value whatever it sends. The fleet defaults never carry it, whether saved from Settings or
+  written into fleet.yaml. `replace_instance` doesn't copy it to the replacement. The agent tools that change an
+  agent (`update_instance_config`, `deploy_template`) accept only their listed fields. Working folder and description
+  are editable, so they can't identify the agent: a same-name replacement could match both.
 - **Context:** the task's text sits in the operation row only between the reserve and the settle. After that it lives
   only in its `deliveries` row, as any queued message's does, and the operation row keeps only the image hash.
 
@@ -169,9 +181,14 @@ agent whose task is lost or sent twice. `source_key` is unique, so a settle that
    with a suffix if it is taken or reserved by another row. Then write the operation as `reserved`, with that id, its
    workspace path and the task's payload.
 2. **Create.** Call `handleCreate` with the exact id. A new option makes it **refuse** rather than rename when the id is
-   taken.
-3. **Settle, in one transaction**, after a synchronous authority check (section 5.3). On success: the operation becomes
-   `created` and its task is admitted to the outbox, whose pump delivers it once the agent is up. On a refusal (a bad
+   taken. It writes the operation's marker with the config, and it asks the call's authority before the topic is made
+   and again synchronously right before the config write, so a revoke while the topic is being made creates nothing
+   (`"authority_ended"`).
+3. **Settle, in one transaction**, after a synchronous authority check (section 5.3). The agent under the id must carry
+   this operation's marker; otherwise it is someone else's and the operation is refused (`"name_taken"`). On success:
+   the operation becomes `created` and its task is admitted to the outbox, whose pump delivers it once the agent is up.
+   The dispatch checks the marker again when it claims the task and up to input, so a replacement made while the task
+   waits never receives it: the task fails instead. On a refusal (a bad
    backend, a grant, a second General, authority ended): the operation becomes `refused` with the reason. A refusal is
    final: the App starts a new operation.
 
@@ -192,17 +209,15 @@ fails this, which is the intended result. Without authority:
 Then:
 
 - **`reserved`, found by a retry or at startup:** look at fleet.yaml.
-  - If the reserved id exists **and** its working folder is the recorded workspace **and** its description is the
-    recorded one, the create finished: run step 3 as a success.
+  - If the reserved id exists **and** carries this operation's marker, the create finished: run step 3 as a success.
   - If the id doesn't exist, nothing was persisted: run step 2 again. It is safe, because the id is still reserved and
     the task is still only in the operation row.
-  - If the id exists with a different working folder or description, someone else took it: run step 3 as a refusal,
-    `"name_taken"`.
+  - If the id exists without this operation's marker, someone else took it: run step 3 as a refusal, `"name_taken"`.
 - **`created` or `refused`:** final. Report the state, and the task's outbox state as `task`.
 - **A crash inside a transaction:** SQLite rolls it back. Before step 1 commits, the operation doesn't exist and a
   retry starts it afresh. A crash in step 3 leaves `reserved`, which the first case above handles.
-- **A create that may still be running** (a retry arrives while step 2 is in progress in this process): answer
-  `in_progress`. The per-token lock is in memory, and a restart ends it, which is why the row, not the lock, is the
+- **A create that may still be running** (a retry arrives while step 2 is in progress in this process): compare the
+  image first, so a retry with other content is refused, then answer `in_progress`. The per-token lock is in memory, and a restart ends it, which is why the row, not the lock, is the
   truth.
 - **The settle's own check:** step 3 checks authority synchronously, right before its transaction, with no `await`
   between the check and the commit. A revoke can't land between them.
@@ -247,6 +262,8 @@ The result messages are the ones quoted above, plus:
   `"This connection is no longer allowed to start agents in this Fleet."`, or `"The Fleet couldn't start the agent:
   <reason>"` for any other create refusal. An unknown `backend` is refused by the argument check.
 - `in_progress`: `"This handoff is still starting. Check again shortly."`
+- A token at its cap: `"This token has reached its limit of 1,000 handoff requests. Create a new token in Settings ›
+  Access & security › Muse access."`
 - A call whose own authority has ended: `"This connection is no longer allowed. Create a new token in Settings › Access &
   security › Muse access."`
 
@@ -264,8 +281,11 @@ door text. The leader passed them with the build (#5089).
   - A settle run twice admits once (unique `source_key`), and the task payload is cleared at either settle.
   - The reconcile handles the three `reserved` cases in 5.3.
   - Authority lost between the steps gives `started` with task `failed`.
-  - The per-token lock answers `in_progress`.
-  - The caps hold.
+  - The per-token lock answers `in_progress`, after the image comparison.
+  - The per-token cap holds, counting refused requests, and existing rows still answer at the cap.
+  - Only the exact create writes the marker. Settings, defaults and replace never write or carry it. A same-name
+    replacement, however alike, gets no task, at the settle or at dispatch.
+  - A revoke while the topic is being made creates nothing.
   - With `defaults.tool_set: full` (and `coordinator`), a door-started agent gets `worker`; with `standard`, it gets
     `standard`; with none, `worker`.
 - **Crash tests:** kill the Fleet at each step boundary, using the test hooks the outbox tests already use, then call the
