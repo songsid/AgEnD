@@ -16,10 +16,11 @@ const fakeHost = (delivered: string[]) => ({
   history: { pollCursor: () => "c0-0" } as never,
   board: () => null,
 });
-function manager(host: unknown) {
+// A bare FleetManager with only what museDoorService reads (its private fields, set directly).
+function manager(host: unknown): any {
   const fm = Object.create(FleetManager.prototype) as any;
   fm.ownerAppHost = host; fm.shuttingDown = false; fm.museDoorServices = null;
-  return fm as FleetManager & { ownerAppHost: unknown; ownerAppService?: unknown };
+  return fm;
 }
 
 describe("FleetManager.museDoorService", () => {
