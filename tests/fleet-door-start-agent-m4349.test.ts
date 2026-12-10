@@ -8,7 +8,11 @@ import { FleetDoorOperationStore, FLEET_DOOR_OPERATIONS_PER_TOKEN } from "../src
 import {
   FleetDoorStartAgent, HandoffError, doorCreateToolSet, HANDOFF_BUSY, HANDOFF_MISMATCH, HANDOFF_TOKEN_FULL, STARTED_TASK_NOT_SENT, startAgentFirstTask, type StartAgentDeps,
 } from "../src/fleet-door-start-agent.js";
-import { answerMuseDoor, museDoorToolsList } from "../src/muse-door.js";
+import { answerMuseDoor, checkMuseDoorBinding, museDoorAuthority, museDoorToolsList } from "../src/muse-door.js";
+import { MuseDoorTokens } from "../src/muse-door-tokens.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { OWNER_APP_TOOLS } from "../src/connect/protocol.js";
 
 const OP = "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b", OP2 = "7a2e3d4c-5b6f-4a71-9b8c-0d1e2f3a4b5c";
@@ -289,6 +293,45 @@ describe("start_agent: the startup reconcile (crash recovery)", () => {
     await new FleetDoorStartAgent(deps(store, { authority: id => { asked.push(id); return true; } })).reconcile();
     expect(asked.length).toBeGreaterThan(0);
     expect(new Set(asked)).toEqual(new Set(["tok-1"]));
+  });
+});
+
+// M-4371 (Fable, #5089 APPROVE): the reconcile through the real evaluator, as fleet-manager wires it
+// (museDoorAuthority over MuseDoorTokens with checkMuseDoorBinding). The fake-authority tests above cannot see a revoked
+// token that museDoorAuthority still lets through.
+describe("start_agent: the reconcile with a real token and the real evaluator (M-4371)", () => {
+  let dataDir: string;
+  beforeEach(() => { dataDir = mkdtempSync(join(tmpdir(), "agend-4371-")); });
+  afterEach(() => { rmSync(dataDir, { recursive: true, force: true }); });
+  const realAuthority = (tokenId: string) => museDoorAuthority(new MuseDoorTokens(dataDir), tokenId,
+    record => checkMuseDoorBinding(record, { isOwnerAdmin: () => true, isSessionLive: () => true })) !== null;
+  async function reservedFor(tokenId: string): Promise<FleetDoorOperationStore> {
+    const store = makeStore(), s = new FleetDoorStartAgent(deps(store, { authority: realAuthority }));
+    world.hold = new Promise(() => {});                                       // the create never finishes: the process dies
+    void s.start({ ...caller, tokenId }, args(), () => true);
+    await Promise.resolve();
+    world.hold = null;
+    expect(store.get(tokenId, OP)!.state).toBe("reserved");
+    return store;
+  }
+  it("a token revoked while its operation was reserved: refused authority_ended, no agent, no task admitted", async () => {
+    const tokens = new MuseDoorTokens(dataDir);
+    const { record } = tokens.create("Muse", "person:discord:42", "Han");
+    const store = await reservedFor(record.id);
+    expect(tokens.revoke(record.id)).toBe(true);
+    await new FleetDoorStartAgent(deps(store, { authority: realAuthority })).reconcile();
+    expect(store.get(record.id, OP)).toMatchObject({ state: "refused", reason: "authority_ended" });
+    expect(world.created).toEqual([]);
+    expect(deliveries).toHaveLength(0);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM fake_deliveries").get()).toEqual({ n: 0 });
+  });
+  it("the same token unrevoked: the reconcile creates the agent and admits its one task (the control)", async () => {
+    const { record } = new MuseDoorTokens(dataDir).create("Muse", "person:discord:42", "Han");
+    const store = await reservedFor(record.id);
+    await new FleetDoorStartAgent(deps(store, { authority: realAuthority })).reconcile();
+    expect(store.get(record.id, OP)!.state).toBe("created");
+    expect(world.created).toEqual(["release-notes"]);
+    expect(deliveries).toHaveLength(1);
   });
 });
 

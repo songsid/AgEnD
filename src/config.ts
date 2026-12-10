@@ -180,8 +180,10 @@ export function getEffectiveInstanceDefaults(
     task_board: _taskBoard,
     // M-4349: an operation's own marker, written only on the agent its create made; never a default for every agent.
     door_operation: _doorOperation,
+    // M-4367: who deployed an agent (teardown_deployment's check), written only by deploy_template; never a default.
+    deployed_by: _deployedBy,
     ...instanceDefaults
-  } = fleetDefaults as FleetDefaults & { reports_to?: unknown; door_operation?: unknown };
+  } = fleetDefaults as FleetDefaults & { reports_to?: unknown; door_operation?: unknown; deployed_by?: unknown };
   return deepMergeGeneric(
     DEFAULT_INSTANCE_CONFIG as Partial<InstanceConfig>,
     instanceDefaults,
