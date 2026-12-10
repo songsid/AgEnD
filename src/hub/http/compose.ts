@@ -64,6 +64,7 @@ import { HubGrantSearch } from "../grant-search.js";
 import { HubPolicyService } from "../policy.js";
 import { HubRoomsService } from "../rooms.js";
 import { HubRoomAdmin } from "../rooms/admin.js";
+import { HubButtonRefusal } from "../answer-button-set.js";
 import { HubGroupRooms, HubRoomRefusal } from "../rooms/service.js";
 import { HUB_ROOM_OFFICE_FEATURE, type RoomCharacter, type RoomOfficeLook } from "../rooms/office.js";
 import { SHARE_MODULES } from "../../office-share-page.js";
@@ -1522,6 +1523,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
     } catch { /* diagnostics cannot replace the response */ }
   }
   function answer(res: ServerResponse, e: unknown, method: string, path: string): void {
+    if (e instanceof HubButtonRefusal) return send(res, e.status, { code: e.code });
     if (e instanceof HubRoomRefusal) return send(res, e.status, { code: e.code, ...e.details });
     if (e instanceof HubEnrolmentCodeLimit) return send(res, 429, { code: "backpressure", reason: e.reason });
     if (e instanceof CompanyJoinCodeRefusal) return send(res, 403, { code: "denied", reason: e.reason });
