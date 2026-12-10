@@ -4100,7 +4100,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       // the message again only when it differs.
       const starting = t("update.chatcard.by", t("update.chatcard.state_updating", shownVersion), by);
       const key = nonceMessageKey(entry.adapterId, entry.chatId, String(messageId ?? ""));
-      this.answeringNonceMessages.set(key, t("update.chatcard.state_updating", shownVersion));
+      this.answeringNonceMessages.add(key);
       data.ack?.();
       await this.retireNonceButtons(entry, String(messageId ?? ""), starting);
       try {
@@ -15912,7 +15912,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const kind = /:([a-z]+)$/.exec(data.callbackData)?.[1];
     const stepAction = kind === "confirm" || kind === "keep";
     const claimed = this.consumeNonceCallback(DASHBOARD_CALLBACK_PREFIX, promptCallbackPattern(DASHBOARD_CALLBACK_PREFIX, /([0-9a-f]{32}):(local|public|close|confirm|keep)$/), data, adapterId, adapter,
-      undefined, (userId, e) => this.isFleetAdmin(userId, adapterId) && stepAction === (e.closeStep === true));
+      undefined, (userId, e) => this.isFleetAdmin(userId, adapterId)
+        && (stepAction === (e.closeStep === true) || promptReason("invalid-answer")));
     if (claimed === null) return false;
     if (claimed === "consumed") return true;
     const { entry, action } = claimed;
@@ -16044,7 +16045,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #1686: attach the deep-link button on the failure outcome (Telegram only; Discord and the editClicked path ignore urlButtons).
     const failUrlButtons = tgLink ? [{ label: t("dashboard.start_web_label"), url: tgLink }] : undefined;
     await this.retireNonceButtons(entry, entry.messageId ?? data.messageId,
-      lastSteps ? renderPublicLinkProgress(lastSteps, performance.now(), outcome) : outcome, data.editClicked, failUrlButtons);
+      lastSteps ? renderPublicLinkProgress(lastSteps, performance.now(), outcome) : outcome, data.editClicked, failUrlButtons, data.respondPrivate);
     return true;
   }
 

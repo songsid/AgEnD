@@ -370,9 +370,9 @@ describe("GET /ui/prompts and POST /ui/prompt", () => {
   });
 
   it("refusals other than gone carry no `gone`", async () => {
-    const { c } = ctx({ clickWebPrompt: async () => ({ status: 409, error: promptReason("unknown") }) });
+    const { c } = ctx({ clickWebPrompt: async () => ({ status: 403, error: promptReason("verified-admin") }) });
     expect(await call("POST", "/ui/prompt", c, JSON.stringify({ instance: "x", nonce: "b".repeat(32), action: "wait" })))
-      .toEqual({ status: 403, body: { error: "This prompt belongs to another instance" } });
+      .toEqual({ status: 403, body: { error: promptReason("verified-admin") } });
   });
 });
 

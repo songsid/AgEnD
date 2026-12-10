@@ -5,6 +5,8 @@ import {
   REMOTE_CARD_CALLBACK_PREFIX,
   SETTINGS_CONFIRM_CALLBACK_PREFIX,
   TIP_DISMISS_CALLBACK_PREFIX,
+  UPDATE_CARD_CALLBACK_PREFIX,
+  UPDATE_NOW_CALLBACK_PREFIX,
   REPLY_BUTTON_PREFIX,
   RETIRED_PROMPT_PREFIXES,
   WEB_MIRRORED_PROMPT_PREFIXES,
@@ -66,6 +68,7 @@ export abstract class PromptMechanism {
   abstract logger: Logger;
   protected abstract needsYou: NeedsYouHub | null;
   abstract isFleetAdmin(userId: string, adapterId?: string): boolean;
+  abstract fleetAdminGate(userId: string, adapterId?: string): "ok" | "disabled" | "denied";
   abstract renderPlaces(worldId: string | undefined, text: string, opts?: SendOpts): { text: string; opts?: SendOpts };
   abstract emitSseEvent(event: string, data: unknown): void;
   abstract replyButtons(): ReplyButtonsController | null;
@@ -107,10 +110,10 @@ export abstract class PromptMechanism {
   /** nonce → pending button prompt (hang restart, interactive assist, clean-exit restart). */
   protected pendingNonceButtons = new Map<string, NonceButtonEntry>();
   /**
-   * M-4211: a claimed prompt whose answer is still running (adapterId, chat and message → what the clicker is told).
-   * A later press on that message gets this line, and the message keeps the text its answer put there.
+   * M-4211: a claimed update prompt whose launch is still running. An
+   * authorized repeat press gets the busy reason without changing the card.
    */
-  protected answeringNonceMessages = new Map<string, string>();
+  protected answeringNonceMessages = new Set<string>();
   /** A queued duplicate must not overwrite the outcome of a recently ended prompt. */
   protected endedNonceButtons?: Map<string, RecentPrompt>;
   /**
@@ -278,7 +281,7 @@ export abstract class PromptMechanism {
         if (data.replaceClickedButtons) data.replaceClickedButtons([]).catch(collapseFailed);
         else adapter?.removeMessageButtons?.(data.chatId, data.messageId, data.threadId).catch(collapseFailed);
       }
-      if (staleHandling?.notice) {
+      if (!recent && staleHandling?.notice) {
         adapter?.sendText(data.chatId, staleHandling.notice, { threadId: data.threadId })
           .catch(() => { /* channel gone — nothing else to do */ });
       }
@@ -293,7 +296,8 @@ export abstract class PromptMechanism {
     const visible = fromWeb ? pending.web !== undefined
       : pending.privateBody ? !!pending.messageId && matchesPlace && !!addressee && maySee(addressee, data.userId, "same-as-press", false)
       : pending.adapterId === callbackAdapterId && (maySee(audience, data.userId, "posted-message", matchesPlace)
-        || ((!addressee || mayPress(addressee, data.userId)) && maySee(audience, data.userId, "same-as-press", false)));
+        || ((!addressee || mayPress(addressee, data.userId)) && audience.rule !== "authority-admin" && audience.rule !== "allowed-users"
+          && maySee(audience, data.userId, "same-as-press", false)));
     if (!visible) {
       data.ack?.(promptReason("unknown"));
       return "consumed";
@@ -335,6 +339,9 @@ export abstract class PromptMechanism {
     if (entry.allowAnyUser) return { rule: "anyone" };
     if (entry.authChannelId) return { rule: "model-admin", current: userId => this.isModelAdmin(userId, entry.authChannelId!, adapterId) };
     const current = (userId: string) => this.isFleetAdmin(userId, adapterId);
+    if (entry.prefix === UPDATE_CARD_CALLBACK_PREFIX || entry.prefix === UPDATE_NOW_CALLBACK_PREFIX) {
+      return { rule: "fleet-admin", current: userId => this.fleetAdminGate(userId, adapterId) === "ok" };
+    }
     if (entry.prefix === SETTINGS_CONFIRM_CALLBACK_PREFIX || entry.prefix === CONTACT_CHANGE_CALLBACK_PREFIX || entry.prefix === CONTACT_TICKET_PREFIX) {
       return { rule: "authority-admin", current };
     }
@@ -351,8 +358,12 @@ export abstract class PromptMechanism {
   private endedPressReason(recent: RecentPrompt | undefined, data: AdapterCallbackData, adapterId: string, messageKey: string): string {
     // An old client snapshot is not evidence that the person can be told a title or decision.
     if (!recent || !this.promptPlaceMatches(recent, data, adapterId)
-        || (recent.requesterUserId && recent.requesterUserId !== data.userId)
-        || !maySee(this.promptAudience(recent, adapterId), data.userId, "same-as-press", false)) return promptReason("unknown");
+        || (recent.requesterUserId && recent.requesterUserId !== data.userId)) return promptReason("unknown");
+    const audience = this.promptAudience(recent, adapterId);
+    // These owners decide against the live request. Its private plan or
+    // routing data is not retained with an ended card.
+    if (audience.rule === "authority-admin" || audience.rule === "allowed-users"
+        || !maySee(audience, data.userId, "same-as-press", false)) return promptReason("unknown");
     if (this.answeringNonceMessages?.has(messageKey)) return promptReason("busy");
     if (recent.end === "expired" && recent.title && recent.at !== undefined) return promptReason("ended-expired", recent.title, promptTime(recent.at));
     if (recent.end === "answered" && recent.decision) return promptReason("ended-answered", recent.decision.actor);

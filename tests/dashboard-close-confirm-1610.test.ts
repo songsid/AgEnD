@@ -211,7 +211,7 @@ describe("#1610: closing the public link takes two steps", () => {
     const h = rig(); const close = await openLink(h);
     const ack = vi.fn();
     await dmClick(h, close.nonce, "confirm", { ack });
-    expect(ack).toHaveBeenCalledWith(promptReason("fleet-admin"));
+    expect(ack).toHaveBeenCalledWith(promptReason("invalid-answer"));
     expect(h.s.publicWebLink.status().state).toBe("open");
     expect(h.s.pendingNonceButtons.get(close.nonce)).toBe(close);
     await dmClick(h, close.nonce, "close");

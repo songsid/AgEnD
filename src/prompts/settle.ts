@@ -59,7 +59,7 @@ export function settlePrompt(
     // A private interaction can have the chat ID of the surrounding public
     // conversation. Its outcome must go through the interaction as well.
     try {
-      if (entry.privateBody && (entry.retire || respondPrivate)) await respondPrivate?.(status);
+      if (entry.retire || (entry.privateBody && respondPrivate)) await respondPrivate?.(status);
       else await entry.adapter.sendText(entry.chatId, status, { threadId: entry.threadId, ...(urlButtons ? { urlButtons } : {}) });
     } catch {
       fallback.warn({ instanceName: entry.instanceName, prefix: entry.prefix }, "Could not post a prompt's outcome");
