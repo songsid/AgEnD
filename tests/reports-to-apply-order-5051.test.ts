@@ -152,6 +152,23 @@ describe("Advanced Settings applies a reporting edit in any row order (#5051)", 
     expect(saved(path)).toEqual({ worker: { working_directory: "/tmp/worker", reports_to: "boss" }, boss: { working_directory: "/tmp/boss" } });
   });
 
+  // Prism r4: the order follows the whole final graph, unchanged edges included.
+  it("reverses a chain whose middle edge is unchanged, with the new report listed first", async () => {
+    const { path, fm } = fixture({ a: { working_directory: "/tmp/a" }, b: { working_directory: "/tmp/b", reports_to: "c" }, c: { working_directory: "/tmp/c", reports_to: "a" } });
+    const edited = { a: { working_directory: "/tmp/a", reports_to: "b" }, b: { working_directory: "/tmp/b", reports_to: "c" }, c: { working_directory: "/tmp/c" } };
+    const outcomes = await apply(fm, edited);
+    expect(outcomes, outcomes.join("\n")).toEqual(["PATCH c 200", "PATCH a 200"]);
+    expect(saved(path)).toEqual(edited);
+  });
+
+  // Prism r4: fields and parent that are valid only together go in one write.
+  it("promotes a report to General while removing its parent, in one write", async () => {
+    const { path, fm } = fixture({ lead: { working_directory: "/tmp/lead" }, worker: { working_directory: "/tmp/worker", reports_to: "lead" } });
+    const outcomes = await apply(fm, { lead: { working_directory: "/tmp/lead" }, worker: { working_directory: "/tmp/worker", general_topic: true } });
+    expect(outcomes, outcomes.join("\n")).toEqual(["PATCH worker 200"]);
+    expect(saved(path).worker).toEqual({ working_directory: "/tmp/worker", general_topic: true });
+  });
+
   it("refuses a parent on General as one write", async () => {
     const { path, fm } = fixture({ general: { working_directory: "/tmp/g", general_topic: true }, lead: { working_directory: "/tmp/lead" } });
     const outcomes = await apply(fm, { general: { working_directory: "/tmp/g", general_topic: true, reports_to: "lead" }, lead: { working_directory: "/tmp/lead" } });
