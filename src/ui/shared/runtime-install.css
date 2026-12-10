@@ -58,3 +58,11 @@
 .hub-personal-agent .runtime-step h4 { color: var(--text); }
 .hub-personal-agent .runtime-step.is-done h4 { color: var(--text-2); }
 .hub-personal-agent .runtime-command-text { margin-block: var(--s-2); }
+/* M-4303: "Use this PC's Windows CLIs" first on the page, as its own card; the next step under it; the shared-link note in the connect panel. */
+.runtime-local-first { margin: 16px 0; padding: 4px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); min-width: 0; }
+.runtime-local-first .runtime-switch { border-bottom: 0; }
+.runtime-local-first .runtime-local-next { margin: 0 0 12px 50px; font-size: var(--fs-sm); color: var(--text-2); }
+.runtime-local-first > .note, .runtime-local-first > [role="alert"] { margin: 12px 0; }
+.runtime-local-first > .btn { margin: 0 0 12px; }
+.runtime-pairing-link .runtime-installer-link { margin: 0 0 12px; }
+@media (max-width: 600px) { .runtime-local-first { padding: 4px 16px; } .runtime-local-first .runtime-local-next { margin-left: 0; } }
