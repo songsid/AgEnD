@@ -821,7 +821,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
    * attribution baked in. Null when the owner control has not started.
    * The door route (POST /mcp/fleet) is its only caller.
    */
-  museDoorService?(via: { user: string; userId: string; source: string; authorityCurrent?: () => boolean }): Promise<import("./connect/protocol.js").OwnerAppService | null>;
+  /** M-4357: the token's own service (one per live token), so a retry reaches the send it repeats. */
+  museDoorService?(tokenId: string, liveTokenIds: ReadonlySet<string>, via: { user: string; userId: string; source: string; authorityCurrent?: () => boolean }): Promise<import("./connect/protocol.js").OwnerAppService | null>;
   /** M-4320 (#5053): the bound owner is still an administrator of the token's own chat. */
   museDoorOwnerCurrent?(userId: string, adapterId: string): boolean;
   /** M-4320 (#5053): the fleet's actual General instance for the door's agent-less default. */
@@ -2956,7 +2957,8 @@ export function handleWebRequest(
       }
       const record = checkMuseDoorCall(tokens, bearer, link, bindingOk);
       if (!record || !bearer) { refused(); return; }
-      const service = await ctx.museDoorService!(museDoorVia(record, tokens, bearer, bindingOk));
+      const live = new Set(tokens.list().filter(t => t.revokedAt === null).map(t => t.id));
+      const service = await ctx.museDoorService!(record.id, live, museDoorVia(record, tokens, bearer, bindingOk));
       if (res.destroyed) return;
       if (!service) { json(res, 503, { error: "muse_door_unavailable" }); return; }
       const answer = await answerMuseDoor(service, { record }, message, ctx.museDoorDefaultAgent?.() ?? MUSE_DOOR_DEFAULT_AGENT);

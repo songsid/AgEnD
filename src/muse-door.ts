@@ -154,6 +154,26 @@ export function museDoorVia(
   };
 }
 
+/**
+ * M-4357: one owner-app service per door token, kept for this Fleet process. A service holds its sends' operation_ids
+ * in memory, so a retry with the operation_id a send returned has to reach the same service. Services for tokens that
+ * are no longer live (revoked, or replaced by a new token) are dropped on the next door call. A new owner-app host
+ * (the control restarted) starts over.
+ */
+export class MuseDoorServices<S> {
+  private readonly byToken = new Map<string, S>();
+  private host: object | null = null;
+  get(host: object, tokenId: string, liveTokenIds: ReadonlySet<string>, make: () => S): S {
+    if (host !== this.host) { this.byToken.clear(); this.host = host; }
+    for (const id of [...this.byToken.keys()]) if (!liveTokenIds.has(id)) this.byToken.delete(id);
+    let service = this.byToken.get(tokenId);
+    if (!service) { service = make(); this.byToken.set(tokenId, service); }
+    return service;
+  }
+  has(tokenId: string): boolean { return this.byToken.has(tokenId); }
+  clear(): void { this.byToken.clear(); this.host = null; }
+}
+
 export interface MuseDoorLink {
   readonly named: boolean;
   isCurrent(): boolean;
