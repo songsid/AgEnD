@@ -320,16 +320,21 @@ answer or any other payload. Whatever a handler needs beyond the reference it re
 already stores it under its own rules (the settings store, the sign-in service, the contact store). A credential is
 kept, expired and scrubbed by its owner, exactly as now; the prompt store cannot leak what it never had.
 
-**At startup**, for each row that was open or claimed:
+**At startup**, each row that was open or claimed goes through these steps in this order, and stops at the first
+that settles it:
 
-- past its deadline and never claimed: settled as expired, with the real time, and "nothing was applied";
-- an attempt claimed with no recorded outcome: the module asks the owner by reference and that attempt's execution
-  key. The owner answers applied, partly applied (with the outcome code that says what), not applied, or unknown, and
-  the card is settled as done, partial, failed, or `ended-uncertain`. Nothing is run again by the module; an owner
-  that supports the execution key may finish its own work under the same key. A card in this state is never re-armed;
-- open with no unsettled attempt, `restart: "resume"`, and the owner still has the request: re-armed;
-- open, `restart: "close"` (anything bound to a live process: a CLI dialog, a sign-in in progress), or the owner no
-  longer has the request: settled as `ended-restart`.
+1. **Reconcile.** An attempt claimed with no recorded outcome: the module asks the owner by reference and that
+   attempt's execution key. The owner answers applied, partly applied (with the outcome code that says what), not
+   applied, or unknown, and the card is settled as done, partial, failed, or `ended-uncertain`. Nothing is run again
+   by the module; an owner that supports the execution key may finish its own work under the same key. A card in this
+   state is never re-armed.
+2. **Expire.** Every row still open and past its deadline is settled as expired, with the real time, whether or not
+   it was ever claimed. A card that took a wrong code, stayed open and then ran out before the restart ends here.
+   "Nothing was applied" is added only for a row that was never claimed.
+3. **Resume or close.** Only rows that are open, not due and have no unsettled attempt reach this step. With
+   `restart: "resume"` and the request still held by the owner, the row is re-armed for the time it has left. With
+   `restart: "close"` (anything bound to a live process: a CLI dialog, a sign-in in progress), or when the owner no
+   longer has the request, it is settled as `ended-restart`.
 
 Telegram's downtime queue is no longer dropped blank: each queued press goes through the pipeline and gets its reason.
 A queued press is late by definition and is never run.
@@ -376,7 +381,8 @@ platform (D1, decision 1 in section 7).
   edit fails, with only a wider place available, gets no fallback; a handler that tries to return a sensitive value
   through its outcome sees it dropped from the card, the store and any reply; a wrong code then the right one on the
   same action are two attempts with two keys; an unsettled attempt is not re-armed at startup; a partly applied
-  attempt is settled as partial after a restart.
+  attempt is settled as partial after a restart; a wrong code that left the card open, then the deadline, then a
+  restart ends as expired and is not re-armed.
 
 ## 5. Migration order
 
