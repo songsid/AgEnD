@@ -823,7 +823,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
    */
   museDoorService?(via: { user: string; userId: string; source: string; authorityCurrent?: () => boolean }): Promise<import("./connect/protocol.js").OwnerAppService | null>;
   /** M-4320 (#5053): the bound owner is still an administrator of the token's own chat. */
-  isMuseDoorOwnerCurrent?(userId: string, adapterId: string): boolean;
+  museDoorOwnerCurrent?(userId: string, adapterId: string): boolean;
   /** M-4320 (#5053): the fleet's actual General instance for the door's agent-less default. */
   museDoorDefaultAgent?(): string | null;
   /** Human-readable model string (aligned with /ctx). */
@@ -2932,13 +2932,13 @@ export function handleWebRequest(
     res.setHeader("Cache-Control", "no-store");
     const gw = gatewayRequestContext(req);
     if (gw && !gw.named) { json(res, 404, { error: "not_found" }); return true; }
-    if (!ctx.museDoorService || !ctx.isMuseDoorOwnerCurrent) { json(res, 503, { error: "muse_door_unavailable" }); return true; }
+    if (!ctx.museDoorService || !ctx.museDoorOwnerCurrent) { json(res, 503, { error: "muse_door_unavailable" }); return true; }
     void (async () => {
       const tokens = new MuseDoorTokens(ctx.dataDir);
       const bearer = museDoorBearer(req.headers.authorization);
       const link = gw ? { named: gw.named === true, isCurrent: gw.isCurrent } : null;
       const bindingOk = (record: { personId: string }) => checkMuseDoorBinding(record as never, {
-        isOwnerAdmin: (userId, adapterId) => ctx.isMuseDoorOwnerCurrent!(userId, adapterId),
+        isOwnerAdmin: (userId, adapterId) => ctx.museDoorOwnerCurrent!(userId, adapterId),
         isSessionLive: (handle) => !!ctx.webSessions?.findByHandle(handle),
       });
       const refused = () => {

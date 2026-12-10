@@ -169,7 +169,7 @@ describe("muse-door responder", () => {
       const live2 = tokens.create("t2", "person:d:2", "O2");
       const viaLost = museDoorVia(live2.record, tokens, live2.secret, () => false);
       expect(tokens.verify(live2.secret)).not.toBeNull();
-      expect(viaLost.authorityCurrent()).toBe(false);
+      expect(viaLost.authorityCurrent?.()).toBe(false);
       expect(checkMuseDoorBinding(record, { isOwnerAdmin: () => true, isSessionLive: () => true })).toBe(true);
       // The binding follows admin rights: ex-admin reads false with a live token.
       const lost = (r: { personId: string }) => checkMuseDoorBinding(r as never, { isOwnerAdmin: () => false, isSessionLive: () => true });

@@ -65,7 +65,7 @@ function post(fm: FleetManager, body: unknown, bearer?: string): Promise<{ statu
 
 describe("POST /mcp/fleet on the real fleet request path", () => {
   it("the route is wired to the FleetManager's own hooks", () => {
-    expect(typeof FleetManager.prototype.isMuseDoorOwnerCurrent).toBe("function");
+    expect(typeof FleetManager.prototype.museDoorOwnerCurrent).toBe("function");
     expect(typeof FleetManager.prototype.museDoorDefaultAgent).toBe("function");
   });
 

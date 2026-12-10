@@ -7829,7 +7829,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * own chat. An ex-admin — or the same user id on another platform — keeps
    * no use of the door under their name.
    */
-  isMuseDoorOwnerCurrent(userId: string, adapterId: string): boolean {
+  museDoorOwnerCurrent(userId: string, adapterId: string): boolean {
     return this.adminGate(userId, adapterId) === "ok";
   }
 

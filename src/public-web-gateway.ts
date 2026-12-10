@@ -33,6 +33,7 @@ export function isPublicWebRoute(method: string, path: string): boolean {
   if (method === "POST" && path === "/ui/host-alert-action") return true;
   // M-4320 (#5053): the Muse door rides the fixed link only (named check below).
   if (isPublicMuseDoorRoute(method, path)) return true;
+  if (isPublicMuseDoorSettingsRoute(method, path)) return true;
   if (method === "GET" && (path === "/ui/host-health" || path === "/ui/host-history")) return true; // cached only; handler requires a current admin session
   if (reads && isWebIconPath(path)) return true;
   if (method === "GET" && path === "/ui/reply-preview") return true; // handler requires an admin session on every read
@@ -199,6 +200,15 @@ function isPublicPrivilegedRoute(method: string, path: string): boolean {
 export function isPublicMuseDoorRoute(method: string, path: string): boolean {
   return method === "POST" && path === "/mcp/fleet";
 }
+/**
+ * M-4320 (#5053): the door's token routes ride the fixed link only (named
+ * check below). The handler refuses every gateway request (403, local only),
+ * so the Settings tab reads its refused note there instead of a 404.
+ */
+export function isPublicMuseDoorSettingsRoute(method: string, path: string): boolean {
+  return (method === "GET" || method === "POST")
+    && (path === "/api/settings/muse-door" || path === "/api/settings/muse-door/revoke");
+}
 export function isPublicConnectorsRoute(method: string, path: string): boolean {
   if (method === "GET" && (path === "/api/settings/connectors" || path === "/api/settings/connectors/import")) return true;
   if (method === "POST" && /^\/api\/settings\/connectors\/(?:stage|import\/preview|import\/reveal)$/.test(path)) return true;
@@ -356,6 +366,7 @@ export function createPublicWebGateway(opts: {
       if (!named && isPublicHubHostRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);
       // M-4320 (#5053): the Muse door only on the fixed link.
       if (!named && isPublicMuseDoorRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);
+      if (!named && isPublicMuseDoorSettingsRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);
       bindGatewayRequest(req, { surface: "gateway", named, exposureId: opts.exposureId, expectedOrigin: `https://${host}`, isCurrent: () => opts.isCurrent() && opts.isOpen() });
       opts.dispatch(req, res);
     } catch {

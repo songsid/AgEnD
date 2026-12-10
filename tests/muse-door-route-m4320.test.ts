@@ -46,7 +46,7 @@ function call(body: unknown, opts: { bearer?: string | null; named?: boolean; ga
     const res = Object.assign(new EventEmitter(), { headersSent: false, destroyed: false, setHeader() {}, writeHead: (c: number) => { status = c; }, end: (t = "") => { try { resolve({ status, body: t ? JSON.parse(String(t)) : null }); } catch { resolve({ status, body: t }); } } });
     let status = 0;
     const ctx = { dataDir: dir, webToken: null, webSessions: { findByHandle: () => null }, logger: { debug() {}, info() {}, warn() {}, error() {} },
-      isMuseDoorOwnerCurrent: (_u: string, a: string) => ownerCurrent && a === "test",
+      museDoorOwnerCurrent: (_u: string, a: string) => ownerCurrent && a === "test",
       museDoorDefaultAgent: () => "general-tg",
       ...(opts.withService === false ? {} : { museDoorService: async (via: never) => createOwnerAppService(host(), via as never) }) } as never;
     handleWebRequest(req as never, res as never, new URL("/mcp/fleet", "http://127.0.0.1:19280"), ctx);
@@ -121,10 +121,10 @@ describe("POST /mcp/fleet", () => {
       let code = 0;
       const res = Object.assign(new EventEmitter(), { headersSent: false, destroyed: false, setHeader() {},
         writeHead: (c: number) => { code = c; }, end: () => resolve(code) });
-      // The FleetManager method is isMuseDoorOwnerCurrent; the old name serves nothing.
+      // The FleetManager method is museDoorOwnerCurrent; a misnamed hook serves nothing.
       handleWebRequest(req as never, res as never, new URL("/mcp/fleet", "http://127.0.0.1:19280"),
         { dataDir: dir, webToken: null, webSessions: null, logger: { debug() {}, info() {}, warn() {}, error() {} },
-          museDoorService: async () => null, museDoorOwnerCurrent: () => true } as never);
+          museDoorService: async () => null, isMuseDoorOwnerCurrent: () => true } as never);
       req.emit("data", Buffer.from("{}"));
       req.emit("end");
     });
@@ -138,7 +138,7 @@ describe("POST /mcp/fleet", () => {
       const res = Object.assign(new EventEmitter(), { headersSent: false, destroyed: false, setHeader() {}, writeHead: (c: number) => { statusCode = c; }, end: () => resolve(statusCode) });
       let statusCode = 0;
       handleWebRequest(req as never, res as never, new URL("/mcp/fleet", "http://127.0.0.1:19280"),
-        { dataDir: dir, webToken: null, webSessions: null, logger: { debug() {}, info() {}, warn() {}, error() {} }, museDoorService: async () => null, isMuseDoorOwnerCurrent: () => true, museDoorDefaultAgent: () => null } as never);
+        { dataDir: dir, webToken: null, webSessions: null, logger: { debug() {}, info() {}, warn() {}, error() {} }, museDoorService: async () => null, museDoorOwnerCurrent: () => true, museDoorDefaultAgent: () => null } as never);
       req.emit("data", Buffer.from("{oops"));
       req.emit("end");
     });
