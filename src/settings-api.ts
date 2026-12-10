@@ -834,8 +834,9 @@ export function handleSettingsRequest(
         const acct = owner && typeof owner.adapterId === "string" && typeof owner.userId === "string"
           ? { adapterId: owner.adapterId, userId: owner.userId } : undefined;
         // The person's name, not the device label: chats show "{name} (via Muse)".
+        // Never a raw id: without a display name the token speaks as the Owner.
         const named = ctx.webPerson?.(acct);
-        const personLabel = (typeof named?.name === "string" && named.name) || acct?.userId || "web-user";
+        const personLabel = (typeof named?.name === "string" && named.name) || "Owner";
         const personId = acct ? `person:${acct.adapterId}:${acct.userId}` : `session:${actor.handle}`;
         const { record, secret } = store.create(body.label, personId, personLabel);
         json(res, 200, { ok: true, id: record.id, label: record.label, secret }, true);

@@ -18,7 +18,7 @@ const delivered: Array<{ agent: string; text: string; via: unknown }> = [];
 
 const host = (): OwnerAppHost => ({
   current: () => true,
-  agents: () => [{ name: "General", backend: "muse", status: "idle" }, { name: "Other", backend: "muse", status: "idle" }],
+  agents: () => [{ name: "general-tg", backend: "muse", status: "idle" }, { name: "Other", backend: "muse", status: "idle" }],
   identity: (name: string) => name,
   deliver: async (agent, text, _messageId, _current, via) => {
     delivered.push({ agent, text, via: via ? { user: (via as { user: string }).user, userId: (via as { userId: string }).userId, source: (via as { source: string }).source } : null });
@@ -46,7 +46,8 @@ function call(body: unknown, opts: { bearer?: string | null; named?: boolean; ga
     const res = Object.assign(new EventEmitter(), { headersSent: false, destroyed: false, setHeader() {}, writeHead: (c: number) => { status = c; }, end: (t = "") => { try { resolve({ status, body: t ? JSON.parse(String(t)) : null }); } catch { resolve({ status, body: t }); } } });
     let status = 0;
     const ctx = { dataDir: dir, webToken: null, webSessions: { findByHandle: () => null }, logger: { debug() {}, info() {}, warn() {}, error() {} },
-      museDoorOwnerCurrent: () => ownerCurrent,
+      isMuseDoorOwnerCurrent: (_u: string, a: string) => ownerCurrent && a === "test",
+      museDoorDefaultAgent: () => "general-tg",
       ...(opts.withService === false ? {} : { museDoorService: async (via: never) => createOwnerAppService(host(), via as never) }) } as never;
     handleWebRequest(req as never, res as never, new URL("/mcp/fleet", "http://127.0.0.1:19280"), ctx);
     req.emit("data", Buffer.from(JSON.stringify(body)));
@@ -79,12 +80,17 @@ describe("POST /mcp/fleet", () => {
       .toEqual(["list_agents", "read_answer", "send_message", "task_board"]);
   });
 
-  it("a local send defaults to General and delivers as the owner via Muse", async () => {
+  it("a local send defaults to the fleet's General and delivers as the owner via Muse", async () => {
     const r = await call({ jsonrpc: "2.0", id: 7, method: "tools/call",
       params: { name: "send_message", arguments: { text: "hello" } } });
     expect(r.status).toBe(200);
-    expect(delivered).toEqual([{ agent: "General", text: "hello",
+    expect(delivered).toEqual([{ agent: "general-tg", text: "hello",
       via: { user: "Owner (via Muse)", userId: expect.stringMatching(/^muse-door:/), source: "muse-door" } }]);
+  });
+
+  it("the same admin id on another platform is refused", async () => {
+    const r = await call({ jsonrpc: "2.0", id: 1, method: "tools/list" }, { personId: "person:other:1" });
+    expect([r.status, (r.body as { error: string }).error]).toEqual([401, "invalid_token"]);
   });
 
   it("a named agent is kept, and answers read back", async () => {
@@ -108,6 +114,23 @@ describe("POST /mcp/fleet", () => {
     expect([r.status, (r.body as { error: string }).error]).toEqual([503, "muse_door_unavailable"]);
   });
 
+  it("503 when the context lacks the FleetManager owner hook", async () => {
+    const status = await new Promise<number>((resolve) => {
+      const req = Object.assign(new EventEmitter(), { method: "POST", url: "/mcp/fleet",
+        headers: { host: "127.0.0.1:19280" }, destroy: vi.fn() });
+      let code = 0;
+      const res = Object.assign(new EventEmitter(), { headersSent: false, destroyed: false, setHeader() {},
+        writeHead: (c: number) => { code = c; }, end: () => resolve(code) });
+      // The FleetManager method is isMuseDoorOwnerCurrent; the old name serves nothing.
+      handleWebRequest(req as never, res as never, new URL("/mcp/fleet", "http://127.0.0.1:19280"),
+        { dataDir: dir, webToken: null, webSessions: null, logger: { debug() {}, info() {}, warn() {}, error() {} },
+          museDoorService: async () => null, museDoorOwnerCurrent: () => true } as never);
+      req.emit("data", Buffer.from("{}"));
+      req.emit("end");
+    });
+    expect(status).toBe(503);
+  });
+
   it("400 on malformed JSON", async () => {
     const headers: Record<string, string> = { host: "127.0.0.1:19280", authorization: `Bearer ${secret || (secret = tokens.create("t", "person:test:1", "O").secret)}` };
     const status = await new Promise<number>((resolve) => {
@@ -115,7 +138,7 @@ describe("POST /mcp/fleet", () => {
       const res = Object.assign(new EventEmitter(), { headersSent: false, destroyed: false, setHeader() {}, writeHead: (c: number) => { statusCode = c; }, end: () => resolve(statusCode) });
       let statusCode = 0;
       handleWebRequest(req as never, res as never, new URL("/mcp/fleet", "http://127.0.0.1:19280"),
-        { dataDir: dir, webToken: null, webSessions: null, logger: { debug() {}, info() {}, warn() {}, error() {} }, museDoorService: async () => null, museDoorOwnerCurrent: () => true } as never);
+        { dataDir: dir, webToken: null, webSessions: null, logger: { debug() {}, info() {}, warn() {}, error() {} }, museDoorService: async () => null, isMuseDoorOwnerCurrent: () => true, museDoorDefaultAgent: () => null } as never);
       req.emit("data", Buffer.from("{oops"));
       req.emit("end");
     });

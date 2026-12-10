@@ -71,6 +71,8 @@ export async function answerMuseDoor(
   service: OwnerAppService,
   auth: MuseDoorRequest,
   message: unknown,
+  /** The fleet's actual General instance name, resolved by the route. */
+  defaultAgent: string = MUSE_DOOR_DEFAULT_AGENT,
 ): Promise<Record<string, unknown> | null> {
   if (!message || typeof message !== "object" || Array.isArray(message)) return rpcError(null, -32600, "expected one JSON-RPC object");
   const m = message as Record<string, unknown>;
@@ -96,7 +98,7 @@ export async function answerMuseDoor(
       if (typeof params.name !== "string") return rpcError(id, -32602, "tool name is required");
       const args = (params.arguments ?? {}) as Record<string, unknown>;
       const filled = params.name === "send_message" && (args.agent === undefined || args.agent === null || args.agent === "")
-        ? { ...args, agent: MUSE_DOOR_DEFAULT_AGENT }
+        ? { ...args, agent: defaultAgent }
         : args;
       try {
         const result = await dispatchOwnerApp(service, params.name, filled, () => service.current());
@@ -139,11 +141,16 @@ export function parseMuseDoorBinding(personId: string): MuseDoorBinding | null {
   return null;
 }
 
-/** The door's attribution, built per call: authority re-verifies the token live. */
-export function museDoorVia(record: MuseDoorTokenRecord, tokens: MuseDoorTokens, bearer: string): DeliverVia {
+/** The door's attribution, built per call: authority re-verifies the token live and the binding with it. */
+export function museDoorVia(
+  record: MuseDoorTokenRecord,
+  tokens: MuseDoorTokens,
+  bearer: string,
+  bindingOk: (record: MuseDoorTokenRecord) => boolean,
+): DeliverVia {
   return {
     user: `${record.personLabel} (via Muse)`, userId: `muse-door:${record.id}`, source: "muse-door",
-    authorityCurrent: () => tokens.verify(bearer) !== null,
+    authorityCurrent: () => tokens.verify(bearer) !== null && bindingOk(record),
   };
 }
 
@@ -170,14 +177,17 @@ export function checkMuseDoorCall(
   return bindingOk(record) ? record : null;
 }
 
-/** A binding check needs only these two fleet facts. */
+/**
+ * A binding check needs only these two fleet facts. The owner check is bound
+ * to the token's own chat: an admin id on another platform keeps nothing alive.
+ */
 export function checkMuseDoorBinding(
   record: MuseDoorTokenRecord,
-  deps: { isOwnerAdmin(userId: string): boolean; isSessionLive(handle: string): boolean },
+  deps: { isOwnerAdmin(userId: string, adapterId: string): boolean; isSessionLive(handle: string): boolean },
 ): boolean {
   const binding = parseMuseDoorBinding(record.personId);
   if (!binding) return false;
-  return binding.kind === "session" ? deps.isSessionLive(binding.handle) : deps.isOwnerAdmin(binding.userId);
+  return binding.kind === "session" ? deps.isSessionLive(binding.handle) : deps.isOwnerAdmin(binding.userId, binding.adapterId);
 }
 
 export class MuseDoorBodyError extends Error {

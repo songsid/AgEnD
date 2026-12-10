@@ -9,7 +9,7 @@ import { projectRequestContextControl, projectRequestContextNeeds, requestContex
 import { historyQuery } from './host-monitoring-history-policy.js';
 import { instructionFileSizes } from "./instruction-file-sizes.js";
 import { handleClaudeCredentials, type ClaudeCredentialApi } from "./web-claude-credentials.js";
-import { answerMuseDoor, checkMuseDoorBinding, checkMuseDoorCall, museDoorBearer, museDoorVia, readMuseDoorMessage, MuseDoorBodyError } from "./muse-door.js";
+import { answerMuseDoor, checkMuseDoorBinding, checkMuseDoorCall, museDoorBearer, museDoorVia, readMuseDoorMessage, MUSE_DOOR_DEFAULT_AGENT, MuseDoorBodyError } from "./muse-door.js";
 import { MuseDoorTokens } from "./muse-door-tokens.js";
 import { pipeline } from "node:stream/promises";
 import { handleContactAuthorizationApi, type ContactApiHost } from "./contact-auth-api.js";
@@ -822,8 +822,10 @@ export interface WebApiContext extends ClaudeCredentialApi {
    * The door route (POST /mcp/fleet) is its only caller.
    */
   museDoorService?(via: { user: string; userId: string; source: string; authorityCurrent?: () => boolean }): Promise<import("./connect/protocol.js").OwnerAppService | null>;
-  /** M-4320 (#5053): the bound owner is still an administrator of one of the fleet's chats. */
-  museDoorOwnerCurrent?(userId: string): boolean;
+  /** M-4320 (#5053): the bound owner is still an administrator of the token's own chat. */
+  isMuseDoorOwnerCurrent?(userId: string, adapterId: string): boolean;
+  /** M-4320 (#5053): the fleet's actual General instance for the door's agent-less default. */
+  museDoorDefaultAgent?(): string | null;
   /** Human-readable model string (aligned with /ctx). */
   modelDisplayForInstance?(name: string): string;
   modelObservationForInstance?(name: string): import("./claude-model-observation.js").ModelObservation | null;
@@ -2930,13 +2932,13 @@ export function handleWebRequest(
     res.setHeader("Cache-Control", "no-store");
     const gw = gatewayRequestContext(req);
     if (gw && !gw.named) { json(res, 404, { error: "not_found" }); return true; }
-    if (!ctx.museDoorService || !ctx.museDoorOwnerCurrent) { json(res, 503, { error: "muse_door_unavailable" }); return true; }
+    if (!ctx.museDoorService || !ctx.isMuseDoorOwnerCurrent) { json(res, 503, { error: "muse_door_unavailable" }); return true; }
     void (async () => {
       const tokens = new MuseDoorTokens(ctx.dataDir);
       const bearer = museDoorBearer(req.headers.authorization);
       const link = gw ? { named: gw.named === true, isCurrent: gw.isCurrent } : null;
       const bindingOk = (record: { personId: string }) => checkMuseDoorBinding(record as never, {
-        isOwnerAdmin: (userId) => ctx.museDoorOwnerCurrent!(userId),
+        isOwnerAdmin: (userId, adapterId) => ctx.isMuseDoorOwnerCurrent!(userId, adapterId),
         isSessionLive: (handle) => !!ctx.webSessions?.findByHandle(handle),
       });
       const refused = () => {
@@ -2954,10 +2956,10 @@ export function handleWebRequest(
       }
       const record = checkMuseDoorCall(tokens, bearer, link, bindingOk);
       if (!record || !bearer) { refused(); return; }
-      const service = await ctx.museDoorService!(museDoorVia(record, tokens, bearer));
+      const service = await ctx.museDoorService!(museDoorVia(record, tokens, bearer, bindingOk));
       if (res.destroyed) return;
       if (!service) { json(res, 503, { error: "muse_door_unavailable" }); return; }
-      const answer = await answerMuseDoor(service, { record }, message);
+      const answer = await answerMuseDoor(service, { record }, message, ctx.museDoorDefaultAgent?.() ?? MUSE_DOOR_DEFAULT_AGENT);
       if (res.destroyed) return;
       if (!answer) { res.writeHead(202); res.end(); return; }
       json(res, 200, answer);

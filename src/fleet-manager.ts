@@ -7825,11 +7825,22 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   /**
-   * M-4320 (#5053): the bound owner is still an administrator of one of the
-   * fleet's chats. An ex-admin keeps no use of the door under their name.
+   * M-4320 (#5053): the bound owner is still an administrator of the token's
+   * own chat. An ex-admin — or the same user id on another platform — keeps
+   * no use of the door under their name.
    */
-  isMuseDoorOwnerCurrent(userId: string): boolean {
-    return [...this.worlds.keys()].some(adapterId => this.adminGate(userId, adapterId) === "ok");
+  isMuseDoorOwnerCurrent(userId: string, adapterId: string): boolean {
+    return this.adminGate(userId, adapterId) === "ok";
+  }
+
+  /**
+   * M-4320 (#5053): the fleet's actual General instance for the door's
+   * agent-less default: the ticked `general_topic` instance, else an agent
+   * named `general`, else null (sends then fail naming their agent).
+   */
+  museDoorDefaultAgent(): string | null {
+    const instances = this.fleetConfig?.instances ?? {};
+    return Object.keys(instances).find(name => isGeneralInstance(this.fleetConfig, name)) ?? null;
   }
 
   /**

@@ -61,15 +61,22 @@ describe("muse-door responder", () => {
     expect((send.inputSchema as { required: string[] }).required).not.toContain("agent");
   });
 
-  it("defaults a missing agent to General, and keeps a named one", async () => {
+  it("defaults a missing agent to the fleet's General name, and keeps a named one", async () => {
     const seen: unknown[] = [];
-    const svc = fakeService(seen, ["General", "Other"]);
+    const svc = fakeService(seen, ["general-tg", "Other"]);
     await answerMuseDoor(svc, authed, { jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "send_message", arguments: { text: "hi" } } }, "general-tg");
+    expect(seen).toEqual([{ text: "hi", agent: "general-tg" }]);
+    await answerMuseDoor(svc, authed, { jsonrpc: "2.0", id: 2, method: "tools/call",
+      params: { name: "send_message", arguments: { agent: "Other", text: "hi" } } }, "general-tg");
+    expect(seen[1]).toEqual({ agent: "Other", text: "hi" });
+  });
+
+  it("falls back to the General role name when the fleet names none", async () => {
+    const seen: unknown[] = [];
+    await answerMuseDoor(fakeService(seen), authed, { jsonrpc: "2.0", id: 1, method: "tools/call",
       params: { name: "send_message", arguments: { text: "hi" } } });
     expect(seen).toEqual([{ text: "hi", agent: MUSE_DOOR_DEFAULT_AGENT }]);
-    await answerMuseDoor(svc, authed, { jsonrpc: "2.0", id: 2, method: "tools/call",
-      params: { name: "send_message", arguments: { agent: "Other", text: "hi" } } });
-    expect(seen[1]).toEqual({ agent: "Other", text: "hi" });
   });
 
   it("the agent wire names the bound owner with the same app-origin rule block", async () => {
@@ -108,7 +115,7 @@ describe("muse-door responder", () => {
       const { checkMuseDoorBinding } = await import("../src/muse-door.js");
       let admin = true, liveSession = true;
       const realBinding = (r: { personId: string }) => checkMuseDoorBinding(r as never, {
-        isOwnerAdmin: () => admin, isSessionLive: (h: string) => liveSession && h === "here",
+        isOwnerAdmin: (_u: string, a: string) => admin && a === "d", isSessionLive: (h: string) => liveSession && h === "here",
       });
       const sess = tokens.create("t", "session:here", "O");
       expect(checkMuseDoorCall(tokens, sess.secret, null, realBinding)?.id).toBe(sess.record.id);
@@ -151,15 +158,31 @@ describe("muse-door responder", () => {
         identity: (n: string) => n,
         deliver: async (agent: string, text: string, _m: string, _c: () => boolean, via?: unknown) => { seen.push(via); return true; },
         history: { pollCursor: () => "c0-0", cursorOf: () => "c0-0", replayFor: () => [] } as never, board: () => null,
-      } as never, museDoorVia(record, tokens, secret));
+      } as never, museDoorVia(record, tokens, secret, (r) => checkMuseDoorBinding(r, { isOwnerAdmin: () => true, isSessionLive: () => true })));
       const sent = await svc.send({ agent: "General", text: "hi" } as never, () => true);
       expect((sent as { ok: boolean }).ok).toBe(true);
       const via = seen[0] as { authorityCurrent: () => boolean };
       expect(via.authorityCurrent()).toBe(true);
       expect(tokens.revoke(record.id)).toBe(true);
       expect(via.authorityCurrent()).toBe(false);
+      // Authority also ends when the binding lapses while the token still verifies.
+      const live2 = tokens.create("t2", "person:d:2", "O2");
+      const viaLost = museDoorVia(live2.record, tokens, live2.secret, () => false);
+      expect(tokens.verify(live2.secret)).not.toBeNull();
+      expect(viaLost.authorityCurrent()).toBe(false);
       expect(checkMuseDoorBinding(record, { isOwnerAdmin: () => true, isSessionLive: () => true })).toBe(true);
+      // The binding follows admin rights: ex-admin reads false with a live token.
+      const lost = (r: { personId: string }) => checkMuseDoorBinding(r as never, { isOwnerAdmin: () => false, isSessionLive: () => true });
+      expect(lost(record)).toBe(false);
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("the same admin id on another platform keeps nothing alive", async () => {
+    const { checkMuseDoorBinding } = await import("../src/muse-door.js");
+    const rec = (personId: string) => ({ personId }) as never;
+    const adminOn = (adapter: string) => ({ isOwnerAdmin: (_u: string, a: string) => a === adapter, isSessionLive: () => true });
+    expect(checkMuseDoorBinding(rec("person:tg-a:111"), adminOn("tg-a"))).toBe(true);
+    expect(checkMuseDoorBinding(rec("person:tg-b:111"), adminOn("tg-a"))).toBe(false);
   });
 
   it("an unknown agent surfaces as an invalid-params error, not a crash", async () => {
