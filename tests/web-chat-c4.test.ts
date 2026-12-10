@@ -60,7 +60,7 @@ describe("a fleet prompt is offered on the dashboard too", () => {
     { rule: "remote-card administration", denied: "99", entry: {
       prefix: "card-answer:", remoteCard: { identity: "fixture", kind: "question", options: [], requiresAdmin: true },
     } },
-    { rule: "Hub policy administration", denied: "43", entry: { prefix: "hub-policy:", policySave: async () => {} } },
+    { rule: "Hub policy administration", denied: "43", entry: { prefix: "hub-policy:", policySave: async () => "Saved fixture" } },
     { rule: "settings confirmation authority", denied: "43", entry: {
       prefix: "settings-confirm:", confirmationAdmin: id => id === "42",
     } },
