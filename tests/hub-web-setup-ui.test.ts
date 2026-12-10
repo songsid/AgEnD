@@ -30,7 +30,8 @@ async function submit(p:AppPage){fire(p.root.querySelector("form"),"submit");awa
 async function toDirectory(p:AppPage){await click(p,"Set up on this computer");await fill(p,"webOrigin",prepared.webOrigin);await fill(p,"memberOrigin",prepared.memberOrigin);await submit(p);}
 async function toAdmin(p:AppPage){await toDirectory(p);for(const [k,v] of Object.entries({realm:"fictional",url:"ldaps://directory.example.test:636",baseDn:"DC=example,DC=test",bindDn:"CN=Reader,DC=example,DC=test",bindPassword:"Dummy-service-only"}))await fill(p,k,v);await submit(p);await fill(p,"administratorLogin","avery");}
 describe("host-only browser Hub setup",()=>{
-  it.each([{marked:false},{publicLink:true}])("does no reads or effects without the local page capability %j",async opts=>{
+  // M-4292: over the fixed link the server marks the page for its verified admin only, so the mark alone decides.
+  it.each([{marked:false},{marked:false,publicLink:true}])("does no reads or effects without the host mark %j",async opts=>{
     fetcher(()=>{throw Error("unexpected");});const p=await mount(opts);expect(calls).toEqual([]);expect(p.root.querySelector("form")).toBeNull();
   });
   // M-3235: the name field takes no more than the brand shows (HUB_NAME_MAX), so a typed name is never cut afterwards.

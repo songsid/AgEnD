@@ -1,7 +1,8 @@
 param(
  [Parameter(Mandatory=$true)][string]$Archive,
  [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$Sha256,
- [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$Scope
+ [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$Scope,
+ [switch]$LayoutFloor
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -22,10 +23,18 @@ function Private-Directory([string]$Path) {
  }
  $directory.SetAccessControl($acl)
 }
-if (-not $env:LOCALAPPDATA -or -not [IO.Path]::IsPathRooted($env:LOCALAPPDATA)) { throw 'Windows local application-data directory is unavailable' }
-$parent = [IO.Path]::GetFullPath($env:LOCALAPPDATA)
-for ($walk = Get-Item -LiteralPath $parent -Force; $walk; $walk = $walk.Parent) { Real-Directory $walk.FullName }
-foreach ($leaf in @('AgEnD','p',$Scope.Substring(0,16),'b')) { $parent = Join-Path $parent $leaf; Private-Directory $parent }
+$layout = if ($LayoutFloor) { & (Join-Path $PSScriptRoot 'local-pane-layout.ps1') -Scope $Scope -Action Read | ConvertFrom-Json } else { @{layout='legacy'} }
+if ($LayoutFloor -and $layout.layout -cne 'private') { throw 'Local pane staging layout is unconfirmed' }
+if ($layout.layout -ceq 'private') {
+ $privacy = Join-Path $PSScriptRoot 'runtime-pane-private.ps1'
+ $parent = Join-Path ([IO.Path]::GetDirectoryName($layout.state)) 'b'
+ & $privacy -Directory $parent -RuntimeProfile
+} elseif ($layout.layout -ceq 'legacy') {
+ if (-not $env:LOCALAPPDATA -or -not [IO.Path]::IsPathRooted($env:LOCALAPPDATA)) { throw 'Windows local application-data directory is unavailable' }
+ $parent = [IO.Path]::GetFullPath($env:LOCALAPPDATA)
+ for ($walk = Get-Item -LiteralPath $parent -Force; $walk; $walk = $walk.Parent) { Real-Directory $walk.FullName }
+ foreach ($leaf in @('AgEnD','p',$Scope.Substring(0,16),'b')) { $parent = Join-Path $parent $leaf; Private-Directory $parent }
+} else { throw 'Local pane staging layout is unconfirmed' }
 $destination = Join-Path $parent $Sha256.Substring(0,16)
 $temporary = Join-Path $parent ([Guid]::NewGuid().ToString('N'))
 $archiveEntry = Get-Item -LiteralPath $Archive -Force
@@ -42,6 +51,8 @@ if ($exists) {
  Real-Directory $destination
  $marker = Get-Item -LiteralPath (Join-Path $destination 'bundle.sha256') -Force
  if ($marker.PSIsContainer -or ($marker.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $marker.Length -ne 64 -or [IO.File]::ReadAllText($marker.FullName) -cne $Sha256) { throw 'Staged pane bundle identity differs' }
+} elseif ($layout.layout -ceq 'private') {
+ & $privacy -Directory $temporary -RuntimeProfile
 } else { Private-Directory $temporary }
 try {
  $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -92,9 +103,10 @@ try {
    catch { if ((Test-Path -LiteralPath $destination) -or [DateTime]::UtcNow -ge $deadline) { throw 'Pane code staging could not be committed; retry after the pending file operation finishes' }; Start-Sleep -Milliseconds 200 }
   }
  }
+ if ($layout.layout -ceq 'private') { & $privacy -Directory $destination -RuntimeProfile }
  $relay = Join-Path $destination 'agend-runtime\dist\runtime-pane-stdio.js'
  $node = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
- [Console]::Write((@{relay=$relay;node=$node} | ConvertTo-Json -Compress))
+ [Console]::Write((@{relay=$relay;node=$node;generation=$layout.generation} | ConvertTo-Json -Compress))
 } finally {
  $zip.Dispose(); $memory.Dispose(); $hash.Dispose()
  if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -Recurse -Force }

@@ -1,0 +1,17 @@
+{
+ "accept-option": {
+  "rc": 0,
+  "out": "{\"card\":{\"page\":\"options\",\"cursor\":0,\"freeText\":true,\"options\":[\"Detectors only\",\"Detectors and docs\",\"None of the above\"]},\"outcome\":{\"outcome\":\"answered\"}}",
+  "err": ""
+ },
+ "accept-text": {
+  "rc": 0,
+  "out": "{\"card\":{\"page\":\"options\",\"cursor\":0,\"freeText\":true,\"options\":[\"Detectors only\",\"Detectors and docs\",\"None of the above\"]},\"outcome\":{\"outcome\":\"answered\"}}",
+  "err": ""
+ },
+ "accept-none": {
+  "rc": 0,
+  "out": "{\"card\":{\"page\":\"options\",\"cursor\":0,\"freeText\":true,\"options\":[\"Detectors only\",\"Detectors and docs\",\"None of the above\"]},\"outcome\":{\"outcome\":\"answered\"}}",
+  "err": ""
+ }
+}

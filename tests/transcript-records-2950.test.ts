@@ -17,8 +17,8 @@ it('keeps Claude informational, prompt, error, tool and text events ordered thro
  const root=mkdtempSync(join(tmpdir(),'agend-transcript-records-'));roots.push(root);
  const source:TranscriptSource={poll:async()=>({toolUses:[],toolResults:[],assistantTexts:[],records}),reset(){}};
  const monitor=new TranscriptMonitor(root,pino({level:'silent'})as never,source),seen:unknown[]=[];
- for(const type of ['system_informational','workspace_follow','user_prompt','api_error','tool_use','assistant_text'])monitor.on(type,(...args)=>seen.push([type,...args]));
- await monitor.pollIncrement();expect(seen).toEqual(records);expect(seen.map((e:any)=>e[0])).toEqual(['system_informational','workspace_follow','user_prompt','api_error','tool_use','assistant_text']);monitor.stop();
+ for(const type of ['system_informational','workspace_follow','user_prompt','api_error','model_answer','tool_use','assistant_text'])monitor.on(type,(...args)=>seen.push([type,...args]));
+ await monitor.pollIncrement();expect(seen).toEqual(records);expect(seen.map((e:any)=>e[0])).toEqual(['system_informational','workspace_follow','user_prompt','api_error','model_answer','tool_use','assistant_text']);monitor.stop();
 });
 it('Codex boundary state keeps a steer in its open turn and leaves returned output out of assistant text',()=>{
  const state:CodexRecordState={openTurnId:'',openTurn:null,turnKnown:false},turns:any[]=[],events:TranscriptEvents={toolUses:[],toolResults:[],assistantTexts:[]};
@@ -41,4 +41,19 @@ it('native checkpoints stay typed and never invoke the local statusline/path res
  const monitor=new TranscriptMonitor(root,pino({level:'silent'})as never,source),local=vi.spyOn(monitor,'resolveTranscriptPath').mockImplementation(async()=>{throw Error('No local provider path may be read');});
  const seen=vi.fn();monitor.on('turns',seen);expect(await monitor.reconciliationRuntimeCheckpoint()).toEqual(ref);expect(seen).toHaveBeenCalledExactlyOnceWith([{kind:'start',turnId:'checkpoint-start'}]);expect(await monitor.reconciliationCheckpoint()).toBeNull();expect(monitor.currentPath()).toBeNull();expect(local).not.toHaveBeenCalled();
  hold=true;const pending=monitor.reconciliationRuntimeCheckpoint();monitor.stop();resolve!(ref);expect(await pending).toBeNull();
+});
+
+it('M-4279 Claude background task edges: an async Agent launch and the notification naming its call; nothing else',()=>{
+ const records:TranscriptRecordEvent[]=[],emit=(...event:TranscriptRecordEvent)=>{records.push(event);};
+ const bg=()=>records.filter(r=>r[0]==='background_task');
+ claudeTranscriptRecord({type:'user',isSidechain:false,message:{role:'user',content:[{type:'tool_result',tool_use_id:'toolu_A',content:[{type:'text',text:'Async agent launched successfully.\nagentId: ae62 (internal ID)'}]}]}},emit);
+ claudeTranscriptRecord({type:'user',isSidechain:false,message:{role:'user',content:[{type:'tool_result',tool_use_id:'toolu_S',content:'done: the answer'}]}},emit);   // a foreground Agent
+ claudeTranscriptRecord({type:'user',isSidechain:true,message:{role:'user',content:[{type:'tool_result',tool_use_id:'toolu_C',content:'Async agent launched successfully.'}]}},emit);   // a child's own
+ expect(bg()).toEqual([['background_task','started','toolu_A']]);
+ const note=(id:string,extra='')=>`<task-notification>\n<task-id>ae62</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>${extra}\n</task-notification>`;
+ claudeTranscriptRecord({type:'attachment',isSidechain:false,attachment:{type:'queued_command',commandMode:'task-notification',origin:{kind:'task-notification',producer:'session-task'},prompt:note('toolu_A')}},emit);
+ claudeTranscriptRecord({type:'user',isSidechain:false,origin:{kind:'task-notification',producer:'session-task'},promptSource:'system',message:{role:'user',content:note('toolu_B')}},emit);
+ claudeTranscriptRecord({type:'user',isSidechain:false,origin:{kind:'task-notification',producer:'session-task'},message:{role:'user',content:note('toolu_W','<summary>Agent is waiting on its own background work</summary>')}},emit);
+ claudeTranscriptRecord({type:'user',isSidechain:false,origin:{kind:'human'},message:{role:'user',content:note('toolu_H')}},emit);   // pasted text, not a notification
+ expect(bg()).toEqual([['background_task','started','toolu_A'],['background_task','ended','toolu_A'],['background_task','ended','toolu_B']]);
 });

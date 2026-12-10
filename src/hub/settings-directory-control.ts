@@ -34,7 +34,8 @@ export function createHubDirectorySettingsControl(options: HubDirectorySettingsC
     if (!owned() || !m?.current() || m.decision.hubId !== deps.hubId) throw new HubProtocolError("unavailable");
     return m;
   };
-  const context = (input: HubDirectoryProofContext): HubDirectoryProofContext => ({ actor: structuredClone(input.actor), current: input.current, signal: input.signal,adminPermit:input.adminPermit });
+  const context = (input: HubDirectoryProofContext): HubDirectoryProofContext => ({ actor: structuredClone(input.actor), current: input.current, signal: input.signal,adminPermit:input.adminPermit,
+    ...(input.overLink ? { overLink: { who: input.overLink.who } } : {}) });
   const source = (ctx: HubDirectoryProofContext) => {
     if (ctx.signal?.aborted || ctx.current() !== true) throw new HubProtocolError("revoked");
     const m = mounted(), s = m.source();

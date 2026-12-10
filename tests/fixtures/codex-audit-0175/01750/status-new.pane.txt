@@ -1,0 +1,18 @@
+
+  >_ OpenAI Codex (v0.175.0)
+     ~/audit/work-p3
+
+  Tip: Coming back to a conversation? Use /recap to summarize it.
+
+
+  >_ Session status                                                                                                                         v0.175.0
+
+   Overview   Configuration   Session
+
+  Model:               mock-model (reasoning none, summaries auto)
+  Model provider:      mock
+  Directory:           ~/audit/work-p3
+  Permissions:         Workspace (Ask for approval)
+  Agents.md:           <none>
+
+  ←/→ tabs · ↑/↓/j/k select · c copy all · esc close

@@ -95,6 +95,8 @@ interface Pending {
   id: string;
   backend: string;
   profile?: string;
+  /** M-4298: the profile's usage-only sign-in. */
+  usage?: true;
   handle: string;
   tokenPresent: boolean;
   logoutFirst: string | null;
@@ -109,6 +111,8 @@ interface Run {
   seq: number;
   backend: string;
   profile?: string;
+  /** M-4298: the profile's usage-only sign-in. */
+  usage?: true;
   handle: string;
   label: string;
   startedAt: number;
@@ -128,6 +132,8 @@ export interface WebLoginConfirm {
   id: string;
   backend: string;
   profile?: string;
+  /** M-4298: the profile's usage-only sign-in. */
+  usage?: true;
   tokenPresent: boolean;
   logoutFirst: string | null;
   publicLink: boolean;
@@ -140,6 +146,8 @@ export interface WebLoginView {
   id: string;
   backend: string;
   profile?: string;
+  /** M-4298: the profile's usage-only sign-in. */
+  usage?: true;
   phase: "running" | "ended";
   ok: boolean | null;
   startedOn: string;
@@ -170,9 +178,9 @@ export class WebBackendLogins {
   private now(): number { return (this.deps.now ?? Date.now)(); }
 
   /** The pre-check: the dialog's question, or the controller's answer (a refusal, "busy", "unsupported"…). */
-  async check(who: WebLoginRequester, backendArg: string, profile?: string): Promise<{ confirm: WebLoginConfirm } | { message: string; busy?: { backend: string } }> {
+  async check(who: WebLoginRequester, backendArg: string, profile?: string, usage?: true): Promise<{ confirm: WebLoginConfirm } | { message: string; busy?: { backend: string } }> {
     const backend = LOGIN_BACKEND_ALIASES[backendArg.toLowerCase()] ?? backendArg.toLowerCase();
-    const asked: { info: Omit<Pending, "id" | "backend" | "profile" | "handle" | "expiresAt"> | null; busy: string | null } = { info: null, busy: null };
+    const asked: { info: Omit<Pending, "id" | "backend" | "profile" | "usage" | "handle" | "expiresAt"> | null; busy: string | null } = { info: null, busy: null };
     const sink: WebLoginSink = {
       isAdmin: () => this.deps.isLocalAdmin(who.handle),
       confirm: info => { asked.info = info; },
@@ -180,12 +188,12 @@ export class WebBackendLogins {
       busy: backend => { asked.busy = backend; },
     };
     const lines: string[] = [];
-    const message = await this.deps.start(backend, this.chatFor(who, sink, lines), profile !== undefined ? { profile } : {});
+    const message = await this.deps.start(backend, this.chatFor(who, sink, lines), profile !== undefined ? { profile, ...(usage ? { usage } : {}) } : {});
     if (!asked.info) return { message: message ?? lines.join("\n"), ...(asked.busy ? { busy: { backend: asked.busy } } : {}) };
     this.sweep();
     for (const [id, p] of this.pending) if (p.handle === who.handle) this.pending.delete(id);   // one question per session
     const id = randomBytes(16).toString("hex");
-    const entry: Pending = { id, backend, ...(profile !== undefined ? { profile } : {}), handle: who.handle, ...asked.info, expiresAt: this.now() + WEB_LOGIN_CONFIRM_TTL_MS };
+    const entry: Pending = { id, backend, ...(profile !== undefined ? { profile, ...(usage ? { usage } : {}) } : {}), handle: who.handle, ...asked.info, expiresAt: this.now() + WEB_LOGIN_CONFIRM_TTL_MS };
     this.pending.set(id, entry);
     const { handle: _handle, ...confirm } = entry;
     return { confirm };
@@ -199,7 +207,7 @@ export class WebBackendLogins {
     if (tunnel && !asked.publicLink) return { error: "tunnel_not_offered" };
     this.pending.delete(confirmId);
     const run: Run = {
-      id: randomBytes(16).toString("hex"), seq: ++this.seq, backend: asked.backend, ...(asked.profile !== undefined ? { profile: asked.profile } : {}),
+      id: randomBytes(16).toString("hex"), seq: ++this.seq, backend: asked.backend, ...(asked.profile !== undefined ? { profile: asked.profile, ...(asked.usage ? { usage: asked.usage } : {}) } : {}),
       handle: who.handle, label: who.label, startedAt: this.now(), phase: "running", ok: null, endedAt: null,
       hint: null, terminal: null, lines: [], recovery: null, cleanupFailed: false, sink: null as unknown as WebLoginSink,
     };
@@ -233,7 +241,7 @@ export class WebBackendLogins {
     this.startWatch();
     const message = await this.deps.start(asked.backend, this.chatFor(who, run.sink, run.lines, () => { if (this.run === run && run.phase === "running") this.changed(); }), {
       skipAuthCheck: true, tokenPresent: asked.tokenPresent, ...(tunnel ? { tunnel: true } : {}),
-      ...(asked.profile !== undefined ? { profile: asked.profile } : {}),
+      ...(asked.profile !== undefined ? { profile: asked.profile, ...(asked.usage ? { usage: asked.usage } : {}) } : {}),
     });
     const running = run.phase === "running" && this.deps.isActiveFor(run.sink);
     if (!running && run.phase !== "ended") {                                     // refused: nothing ran
@@ -247,7 +255,7 @@ export class WebBackendLogins {
     this.run = run;
     this.changed(run.phase);
     if (running) {
-      try { this.deps.notice({ shown: asked.profile ? `${asked.backend} (${asked.profile})` : asked.backend, label: who.label, handle: who.handle }); } catch { /* a notice never stops a sign-in */ }
+      try { this.deps.notice({ shown: asked.usage && asked.profile ? `${asked.backend} (${asked.profile}, usage)` : asked.profile ? `${asked.backend} (${asked.profile})` : asked.backend, label: who.label, handle: who.handle }); } catch { /* a notice never stops a sign-in */ }
     }
     return { login: this.viewOf(run, who.handle) };
   }
@@ -281,7 +289,7 @@ export class WebBackendLogins {
   private viewOf(run: Run, viewerHandle: string): WebLoginView {
     const mine = run.handle === viewerHandle && this.deps.isLocalAdmin(viewerHandle);
     const base: WebLoginView = {
-      id: run.id, backend: run.backend, ...(run.profile !== undefined ? { profile: run.profile } : {}), phase: run.phase, ok: run.ok,
+      id: run.id, backend: run.backend, ...(run.profile !== undefined ? { profile: run.profile, ...(run.usage ? { usage: run.usage } : {}) } : {}), phase: run.phase, ok: run.ok,
       startedOn: run.label, startedAt: run.startedAt, endedAt: run.endedAt, mine,
     };
     if (!mine) return base;

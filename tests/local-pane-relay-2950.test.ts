@@ -6,6 +6,7 @@ import {afterEach,expect,it,vi} from 'vitest';
 import {PassThrough} from 'node:stream';import {EventEmitter} from 'node:events';import {randomUUID} from 'node:crypto';
 import {LocalPaneEndpoint} from '../src/local-pane-endpoint.js';import {serveLocalPaneRelay} from '../src/runtime-pane-stdio.js';import {PaneStdioFramer,paneStdioInput,paneStdioOutput,PANE_STDIO_LIMIT} from '../src/runtime-pane-stdio-protocol.js';import type {PaneLinkOptions, RuntimePaneLink} from '../src/runtime-pane-link.js';
 import {FleetManager} from '../src/fleet-manager.js';
+import {LocalPanePrivacyRefusal} from '../src/runtime-pane-private.js';
 const stops:Array<()=>unknown>=[];afterEach(()=>{for(const f of stops.splice(0).reverse())f();vi.useRealTimers();});
 async function fixture(scoped=false,hostSupport=scoped){
  const input=new PassThrough(),output=new PassThrough(),stderr=new PassThrough();const child=Object.assign(new EventEmitter(),{stdin:input,stdout:output,stderr,kill:vi.fn()}),request=vi.fn<RuntimePaneLink["request"]>(async()=>({hostBootId,panes:[]})),stop=vi.fn(async()=>{}),changed=vi.fn();let settings!:PaneLinkOptions,allowed=true,limit=4;const hostBootId=randomUUID();
@@ -62,7 +63,7 @@ it('explicit host shutdown requires cleanup ownership and a positive exact-boot 
 it('the actual switch-off drain waits for owned pane closes, shuts the host, then detaches the relay',async()=>{
  const f=await fixture(),fleet:any=Object.create(FleetManager.prototype),order:string[]=[];
  Object.defineProperty(fleet,"daemons",{value:new Map()});
- Object.assign(fleet,{localPaneRelay:f.endpoint,localPaneDrain:null,runtimeHub:null,shuttingDown:true,
+ Object.assign(fleet,{sseClients:new Set(),localPaneRelay:f.endpoint,localPaneDrain:null,runtimeHub:null,shuttingDown:true,
   fleetConfig:{instances:{local:{runtime:'windows',native_adapter:'pane'},remote:{runtime:'windows',native_adapter:'pane',machine_id:randomUUID()}}},
   lifecycle:{cancelNativeRecovery:vi.fn(),invalidate:vi.fn()},logger:{warn:vi.fn()},emitSseEvent:vi.fn(),getUiStatus:()=>({})});
  let finished!:()=>void;fleet.stopInstance=vi.fn(async(name:string)=>{expect(name).toBe('local');await new Promise<void>(done=>{finished=done;});order.push('pane-closed');});
@@ -93,6 +94,24 @@ it('S-35: the relay\'s stderr reaches the fleet diagnostic, bounded and with con
  stderr.write('TypeError: Cannot read properties of undefined (reading \'attach\')\u0007\n');stderr.write('x'.repeat(10_000));output.end();
  await expect(opening).rejects.toThrow('Local pane relay startup unconfirmed');
  expect(seen.join('').startsWith("TypeError: Cannot read properties of undefined (reading 'attach') x")).toBe(true);expect(seen.join('').length).toBeLessThanOrEqual(8_192);expect(seen.join('')).not.toMatch(/[\u0000-\u001f]/);
+});
+
+it('reports a validated local host privacy refusal with identifying details only in the diagnostic',async()=>{
+ const input=new PassThrough(),output=new PassThrough(),stderr=new PassThrough();
+ const child=Object.assign(new EventEmitter(),{stdin:input,stdout:output,stderr,kill:vi.fn()});
+ const details={depth:5,mask:65810,sid:'S-1-5-21-111-222-333-1001'};
+ const open=vi.fn(async()=>{throw new LocalPanePrivacyRefusal(details);});
+ stops.push(serveLocalPaneRelay(input,output,open));
+ const privacyRefused=vi.fn(),mcp=vi.fn();
+ const opening=LocalPaneEndpoint.open({scope:'a'.repeat(64),admit:()=>{},maxAgents:()=>4,version:()=>null,launch:async()=>child as never,mcp,privacyRefused});
+ await expect(opening).rejects.toHaveProperty('message','local_pane_profile_privacy');
+ expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({localStartupDiagnostics:true}));
+ expect(privacyRefused).toHaveBeenCalledExactlyOnceWith(details);
+ expect(mcp).not.toHaveBeenCalled();
+ expect(child.kill).not.toHaveBeenCalled();
+ child.emit("close",0);
+ expect(()=>paneStdioOutput({type:'privacy-refused',epoch:randomUUID(),...details,path:'C:\\private'})).toThrow('Invalid local pane frame');
+ expect(()=>paneStdioOutput({type:'privacy-refused',epoch:randomUUID(),...details,sid:'someone'})).toThrow('Invalid local pane privacy refusal');
 });
 
 it('host loss invalidates the shared local relay so another agent can discover a host without replay',async()=>{

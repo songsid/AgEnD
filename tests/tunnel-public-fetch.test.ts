@@ -6,7 +6,7 @@ const URL_ = "https://calm-river-1.trycloudflare.com/t/abc/";
 const ok = (body = "page"): ProbeResponse => ({ status: 200, contentType: "text/html", body });
 
 /** A fake `https.request`: records the options and answers with a canned response. */
-function fakeRequest(reply: { status?: number; type?: string; body?: string; error?: Error }) {
+function fakeRequest(reply: { status?: number; type?: string; body?: string; error?: Error; headers?: Record<string, string> }) {
   const calls: Array<Record<string, unknown>> = [];
   const responses: Array<EventEmitter & { resume: ReturnType<typeof vi.fn> }> = [];
   const request = ((options: Record<string, unknown>, cb: (res: unknown) => void) => {
@@ -17,7 +17,7 @@ function fakeRequest(reply: { status?: number; type?: string; body?: string; err
       if (reply.error) { queueMicrotask(() => req.emit("error", reply.error)); return; }
       const res = new EventEmitter() as EventEmitter & { statusCode: number; headers: Record<string, string>; resume: ReturnType<typeof vi.fn> };
       res.statusCode = reply.status ?? 200;
-      res.headers = { "content-type": reply.type ?? "text/html" };
+      res.headers = { "content-type": reply.type ?? "text/html", ...reply.headers };
       res.resume = vi.fn();
       responses.push(res);
       cb(res);
@@ -168,5 +168,21 @@ describe("the system-resolver path is bounded exactly like the public one", () =
     expect(await fetchViaSystemResolver("https://x.trycloudflare.com/", signal, impl)).toEqual({ status: 502, contentType: "text/html", body: "" });
     expect(pulled).toBeLessThanOrEqual(1);
     expect(seen[0]).toMatchObject({ redirect: "manual", cache: "no-store" });
+  });
+});
+
+describe("M-4278 (Fable #5010 F1): whether Cloudflare's own edge answered", () => {
+  it("a cf-ray header marks it, on the public-resolver path and the system one; without one, it isn't marked", async () => {
+    for (const [headers, expected] of [[{ "cf-ray": "8f0a1b2c3d4e5f60-TPE" }, true], [{}, undefined], [{ "cf-ray": "" }, undefined]] as const) {
+      const { request } = fakeRequest({ status: 404, headers });
+      const pub = await fetchViaPublicResolver(URL_, new AbortController().signal, { resolve4: async () => ["104.16.230.132"], request, fallback: async () => ok() });
+      expect(pub.fromCloudflare).toBe(expected);
+      const page = fakeRequest({ status: 200, headers, body: "the page" });
+      expect((await fetchViaPublicResolver(URL_, new AbortController().signal, { resolve4: async () => ["104.16.230.132"], request: page.request, fallback: async () => ok() })).fromCloudflare).toBe(expected);
+      for (const status of [200, 403]) {
+        const sys = await fetchViaSystemResolver(URL_, new AbortController().signal, (async () => new Response(status === 200 ? "the page" : null, { status, headers })) as typeof fetch);
+        expect(sys.fromCloudflare).toBe(expected);
+      }
+    }
   });
 });

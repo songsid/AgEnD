@@ -47,8 +47,9 @@ export function hubPreviewView(webOrigin: string, settings: HubPreviewSettings |
 }
 
 /** No session, file, token, Cookie, Origin or Referer is read. Exact Host + GET /frame is the entire surface. */
-export function createHubPreviewHandler(settings: HubPreviewSettings, webOrigin: string, bootId: string, current: () => boolean) {
-  const response = previewFrameResponse(bootId, [new URL(webOrigin).origin], { cdn: false });
+export function createHubPreviewHandler(settings: HubPreviewSettings, webOrigin: string, bootId: string, current: () => boolean, webAliases: readonly string[] = []) {
+  // M-4300: a preview opened from a page on one of the Hub's other addresses is framed there too.
+  const response = previewFrameResponse(bootId, [new URL(webOrigin).origin, ...webAliases], { cdn: false });
   const host = new URL(settings.origin).host;
   return (req: IncomingMessage, res: ServerResponse): void => {
     if (!current()) { res.writeHead(503, { "Cache-Control": "no-store" }).end(); return; }

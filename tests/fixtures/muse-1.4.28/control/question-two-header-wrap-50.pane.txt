@@ -1,0 +1,36 @@
+
+  Muse Code 1.4.25
+
+❯ ask me
+
+◇ Request user input Scope — one, … — running (1s)
+
+  Which scope should the audit cover?
+
+  ⟩ 1. Detectors only
+    2. Detectors and docs
+    3. None of the above   Optionally, add details
+                           in notes (tab).
+
+  1 of 2
+  Enter to select · ↑/↓ to move · ←/→ to switch
+  question · Tab for an optional note · Esc to
+  interrupt
+
+──────────────────────────────────────────────────
+❯
+──────────────────────────────────────────────────
+  mock-model · high · /h/u/work · Launch overrides
+
+
+
+
+
+
+
+
+
+
+
+
+

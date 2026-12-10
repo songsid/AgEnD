@@ -7,18 +7,39 @@ export interface ClaudePromptObservation { at: number | null; fromNewInput: bool
 
 export type TranscriptRecordEvent =
   | ["tool_use", string, unknown] | ["tool_result", string, unknown]
-  | ["assistant_text", string] | ["system_informational", string, number | null]
+  | ["assistant_text", string] | ["model_answer"] | ["system_informational", string, number | null]
   | ["api_error", string, number | null, number | null, string | null] | ["user_prompt", ClaudePromptObservation?]
   | ["codex_model_status", "unavailable" | "available", string | undefined]
+  | ["codex_reviewer_override", string]
   | ["claude_session_refused", string, number]
   | ["workspace_follow", FollowObservation]
-  | ["model_observation", ClaudeModelRecord, undefined, boolean];
+  | ["model_observation", ClaudeModelRecord, undefined, boolean]
+  | ["background_task", "started" | "ended", string];
 export interface CodexRecordState { appliedModel?: string; openTurnId: string; openTurn: string | null; turnKnown: boolean }
 const CODE_MODE_HOST_SPAWN_FAILED = /^failed to spawn code-mode host (\/[^\n]*)\/bin\/codex-code-mode-host: No such file or directory \(os error 2\)$/;
 
 /** The package root a rollout tool output reports a missing code-mode host under, or null. */
 export function codexCodeModeHostMissingRoot(output: unknown): string | null {
   return typeof output === "string" ? CODE_MODE_HOST_SPAWN_FAILED.exec(output)?.[1] ?? null : null;
+}
+
+/**
+ * M-4299: the reviewer Codex actually routes on-request approvals to, when it is not the person. AgEnD launches every
+ * on-request Codex with `approvals_reviewer="user"` (CODEX_HUMAN_REVIEWER); a managed requirement (requirements.toml,
+ * cloud or MDM) can still resolve it to automatic review. `thread_settings_applied` records the effective reviewer
+ * (`approvals_reviewer`) next to the one asked for (`requested_approvals_reviewer`, 0.174+), measured on 0.174 and 0.175.
+ * Bypass launches record `approval_policy: "never"` and are never reported.
+ * #5026 review: only an override is reported — the person was asked for (`requested_approvals_reviewer: "user"`) and
+ * something else was applied. Automatic review asked for (a thread from before AgEnD pinned the reviewer, or one chosen
+ * in Codex) proves the routing, not a managed setting, so the notice's cause would be a guess: nothing is said.
+ * Codex writes the line on every turn, so a launch's own settings arrive after the transcript attaches.
+ */
+export function codexReviewerOverride(settings: unknown): string | null {
+  const s = settings as { approval_policy?: unknown; approvals_reviewer?: unknown; requested_approvals_reviewer?: unknown } | null | undefined;
+  const reviewer = s?.approvals_reviewer;
+  if (s?.approval_policy !== "on-request" || s.requested_approvals_reviewer !== "user"
+      || typeof reviewer !== "string" || !/^[a-z_]{1,40}$/.test(reviewer)) return null;
+  return reviewer === "user" ? null : reviewer;
 }
 
 export function codexTurnRecord(entry: Record<string, unknown>, state: CodexRecordState, turns: TranscriptTurnEvent[], records?: TranscriptRecordEvent[]): boolean {
@@ -28,6 +49,8 @@ export function codexTurnRecord(entry: Record<string, unknown>, state: CodexReco
       if (p.type === "thread_settings_applied") {
         const model = (p.thread_settings as { model?: unknown } | undefined)?.model;
         state.appliedModel = typeof model === "string" && /^[a-zA-Z0-9._:/-]{1,160}$/.test(model) ? model : undefined;
+        const reviewer = codexReviewerOverride(p.thread_settings);
+        if (reviewer) records?.push(["codex_reviewer_override", reviewer]);
       }
       if (p.type === "task_complete") {
         const info = (p.error as { codex_error_info?: unknown } | null)?.codex_error_info;
@@ -107,8 +130,35 @@ export function isClaudeInterruptRecord(entry: any): boolean {
     && /^\[Request interrupted by user(?: for tool use)?\]$/.test(message.content[0].text);
 }
 
+/** M-4279: Claude's reply to an Agent call that runs on in the background (its main turn may end before it does). */
+const ASYNC_AGENT_LAUNCHED = /^Async agent launched successfully\b/;
+/** A child that stopped only to wait on background work of its own: it has not finished (Claude Code 2.1.326, M-3270). */
+const TASK_WAITING = /\bis waiting on its own background work\b/i;
+const TASK_TOOL_USE = /<tool-use-id>([\w-]{1,160})<\/tool-use-id>/;
+/** The text of a tool result (a string, or its text blocks). */
+function toolResultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  return Array.isArray(content) ? content.map((b: any) => (b?.type === "text" && typeof b.text === "string" ? b.text : "")).join("") : "";
+}
+/**
+ * M-4279: a background task's end, as the parent's transcript tells it — the task notification naming the call that
+ * launched it: a system prompt (the parent was idle) or the queued command a busy turn took in. Null for anything else.
+ */
+export function claudeTaskNotificationCall(entry: any): string | null {
+  if (!entry || entry.isSidechain === true) return null;
+  const a = entry.attachment;
+  const text = entry.type === "user" && entry.origin?.kind === "task-notification" && entry.origin?.producer === "session-task"
+    && typeof entry.message?.content === "string" ? entry.message.content
+    : entry.type === "attachment" && a?.type === "queued_command" && a.commandMode === "task-notification"
+      && a.origin?.kind === "task-notification" && a.origin?.producer === "session-task" && typeof a.prompt === "string" ? a.prompt : null;
+  if (text === null || !text.startsWith("<task-notification>") || TASK_WAITING.test(text)) return null;
+  return TASK_TOOL_USE.exec(text)?.[1] ?? null;
+}
+
 export function claudeTranscriptRecord(entry: any, emit: (...event: TranscriptRecordEvent) => void): void {
     for (const observation of claudeFollowRecords(entry)) emit("workspace_follow", observation);
+    const ended = claudeTaskNotificationCall(entry);
+    if (ended) emit("background_task", "ended", ended);
     // #2834: Claude's own status notes (e.g. its usage-limit auto-continue) — a system record, not model output.
     if (entry.type === "system" && entry.subtype === "informational" && typeof entry.content === "string") {
       const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
@@ -151,12 +201,21 @@ export function claudeTranscriptRecord(entry: any, emit: (...event: TranscriptRe
       });
     }
     const contents = Array.isArray(msg.content) ? msg.content : [{ type: "text", text: msg.content }];
+    // M-4293: the model itself answered in the main conversation — text or a tool call, never a sidechain's, a
+    // subagent's or one of Claude's own synthetic records. Only this proves a sign-in works again.
+    if (entry.type === "assistant" && msg.role === "assistant" && isClaudeMainRecord(entry) && msg.model !== "<synthetic>"
+      && contents.some((b: any) => b?.type === "tool_use" || (b?.type === "text" && typeof b.text === "string" && b.text.trim() !== ""))) {
+      emit("model_answer");
+    }
 
     for (const block of contents) {
       if (block.type === "tool_use") {
         emit("tool_use", block.name ?? "unknown", block.input ?? {});
       } else if (block.type === "tool_result") {
         emit("tool_result", block.tool_use_id ?? "unknown", block.content);
+        if (entry.isSidechain !== true && typeof block.tool_use_id === "string" && ASYNC_AGENT_LAUNCHED.test(toolResultText(block.content).trimStart())) {
+          emit("background_task", "started", block.tool_use_id);
+        }
       } else if (block.type === "text" && msg.role === "assistant" && block.text?.trim()) {
         emit("assistant_text", block.text);
       }

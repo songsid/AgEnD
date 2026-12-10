@@ -38,6 +38,18 @@ export interface SettingsChangeOutcome {
  * General's chat is not connected; the General has no topic yet; or posting the card failed.
  */
 export type SettingsNoCardReason = "no_chat" | "cross_platform" | "no_general" | "chat_disconnected" | "no_topic" | "post_failed";
+/**
+ * M-4294: a change's outcome in words, in the Fleet's language — its own outcome message, else its state's. Never the raw
+ * state code: a notice once read "結果：applied".
+ */
+const STATE_TEXT: Readonly<Record<SettingsChangeState, string>> = Object.freeze({
+  pending: "settings_confirm.result.pending", applying: "settings_confirm.applying", applied: "settings_confirm.result.applied",
+  rejected: "settings_confirm.result.rejected", expired: "settings_confirm.result.expired", stale: "settings_confirm.result.settings_changed",
+  failed: "settings_confirm.result.apply_failed",
+});
+export function settingsOutcomeText(view: { state: SettingsChangeState; outcome?: { message: string } | null }): string {
+  return view.outcome?.message ?? t(STATE_TEXT[view.state] ?? "settings_confirm.result.apply_failed");
+}
 export interface SettingsPendingView {
   id: string;
   state: SettingsChangeState;
@@ -99,6 +111,8 @@ export interface SettingsChangeProposal {
   authority?: SettingsChangeAuthority;
   /** AGEND-122: the change turns the named or quick link option on (see SettingsChangeDiff). */
   opensLink?: true;
+  /** M-4291 (Fable): it adds or changes a stdio command, wherever proposed: a confirmation off the AgEnD computer posts a Notice. */
+  stdioCommand?: true;
   /** Session, token epoch, exposure and fleet lifecycle; never extends expiry. */
   current(): boolean;
   /** Recheck the original configuration before admitting the effect. */
@@ -231,6 +245,8 @@ export class SettingsConfirmationStore {
   affectedConnections(id: string): readonly string[] { return this.records.get(id)?.proposal?.affectedConnections ?? []; }
   /** AGEND-122: the change turns the named or quick link option on (a Notice for every confirmation from another device). */
   opensLink(id: string): boolean { return this.records.get(id)?.proposal?.opensLink === true; }
+  /** M-4291: the change adds or changes a stdio command (see SettingsChangeDiff.stdioCommand). */
+  runsCommand(id: string): boolean { return this.records.get(id)?.proposal?.stdioCommand === true; }
   /** Capture the private policy while pending; its live session fence remains usable after successful replay. */
   codePolicy(id: string): SettingsChangeProposal["codePolicy"] | null {
     this.prune(); const entry = this.records.get(id), proof = entry?.proposal?.codePolicy;
@@ -308,7 +324,9 @@ export class SettingsConfirmationStore {
           const result = await proposal.apply(current, execution, () => !this.closed && actor.current());
           receipt = { result };
           if (!execution.completed) execution.complete();
-          this.finish(entry, "applied", "applied", t("settings_confirm.result.applied"), actor.label, result);
+          const restart = result && typeof result === "object" && "local_pane_root" in result && result.local_pane_root === "restart-required";
+          const reason = restart ? "local_pane_restart_required" : "applied";
+          this.finish(entry, "applied", reason, t(`settings_confirm.result.${reason}`), actor.label, result);
         } finally { execution.close(); entry.execution = undefined; }
       }
     } catch (error) {
@@ -318,6 +336,26 @@ export class SettingsConfirmationStore {
       if (entry.view.state === "applying" && !this.closed && this.now() < entry.deadline && (error as Error)?.message === REQUEST_CONTEXT_BLOCKED) {
         this.finish(entry, "failed", "request_context_blocked", t("settings_confirm.result.request_context_blocked"), actor.label);
         return this.snapshot(entry);
+      }
+      if (entry.view.state === "applying" && !this.closed && this.now() < entry.deadline
+        && !receipt && (detail === "local_pane_profile_privacy" || detail === "apply_rejected: local_pane_profile_privacy")) {
+        this.finish(entry, "failed", "local_pane_profile_privacy", t("settings_confirm.result.local_pane_profile_privacy"), actor.label);
+        return this.snapshot(entry);
+      }
+      if (entry.view.state === "applying" && !this.closed && this.now() < entry.deadline && !receipt) {
+        const reason = detail?.replace(/^apply_rejected: /, "");
+        if (reason === "local_pane_workspace_overlap" || reason === "local_pane_workspace_unconfirmed"
+            || reason === "local_pane_busy_start" || reason === "local_pane_legacy_busy"
+            || reason === "local_pane_layout_transition_unconfirmed" || reason === "local_pane_selection_pending"
+            || reason === "local_pane_restart_required") {
+          this.finish(entry, "failed", reason, t(`settings_confirm.result.${reason}`), actor.label);
+          return this.snapshot(entry);
+        }
+        if (reason === "local_pane_selection_unconfirmed" || reason === "local_pane_legacy_exit_unconfirmed") {
+          const held = "local_pane_layout_transition_unconfirmed";
+          this.finish(entry, "failed", held, t(`settings_confirm.result.${held}`), actor.label);
+          return this.snapshot(entry);
+        }
       }
       if (entry.view.state === "applying" && receipt) {
         this.finish(entry, this.closed ? "stale" : this.now() >= entry.deadline ? "expired" : "failed", "partially_applied", t("settings_confirm.result.partially_applied"), actor.label, receipt.result, detail);
@@ -333,7 +371,7 @@ export class SettingsConfirmationStore {
     entry.view.outcome = { state, reason_code: reason, message, decided_at: this.wall(), ...(actor ? { decided_by_label: this.display(actor) } : {}),
       ...(detail ? { detail } : {}), ...(result !== undefined ? { result } : {}) };
     entry.proposal?.discard?.(); entry.proposal = undefined;
-    this.audit(state === "rejected" && reason === "withdrawn" ? "withdrawn" : state, entry, detail ? { detail } : {});
+    this.audit(state === "rejected" && reason === "withdrawn" ? "withdrawn" : state, entry, { reason_code: reason, ...(detail ? { detail } : {}) });
     this.changed(entry);
   }
   close(): void {

@@ -11,6 +11,7 @@
 import { html, useEffect, useLayoutEffect, useRef } from "./app-html.js";
 import { Icon } from "./ui-icons.js";
 import { focusComposerPadding } from "./composer-focus.js";
+import { Menu } from "./ui-menu.js";
 
 /**
  * Grow the box with its text, up to 240px; empty, it is one line. M-3206 (the user, iPhone, beta.5: typing flickered):
@@ -97,10 +98,14 @@ export const touchScreen = () => typeof matchMedia === "function" && matchMedia(
  * `attach`: { title, onFiles(fileList) } or null (no Attach). `stop`: accepted from older callers and not drawn (M-2904).
  * `send`: { hidden, disabled, label, onClick } — keep it shown (disabled when there is nothing to send) so the box keeps one width. `controls` / `expanded` / `activeDescendant`: the box's palette ARIA.
  * `held`: the box is drawn in its place but takes nothing yet (read-only); `attach.disabled` holds Attach's place the same way.
+ * `secret` (M-4302): { title, onClick } — "Send a secret", or null (none). M-4312: with it, Attach opens a small menu — attach
+ *   a file (the system picker, as before; `attach.menuLabel` names it) or send a secret — instead of a second button. Paste
+ *   and drop still attach at once (the caller's). Without it, Attach opens the picker directly.
  */
 export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown, onPaste, attach = null, stop, send,
-  controls, expanded = false, activeDescendant, ids = {}, tools = null, held = false }) {
+  controls, expanded = false, activeDescendant, ids = {}, tools = null, held = false, secret = null }) {
   const own = useRef(null), input = inputRef || own, fileIn = useRef(null);
+  const pickFiles = () => fileIn.current && fileIn.current.click();
   const composing = useRef(false);
   // A render while composing (another part of the page changed) gives the box what it holds, so it never writes it.
   const boxValue = composing.current && input.current ? input.current.value : value;
@@ -129,9 +134,16 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
   // Lower-case props below: an element has no oncomposition… property, so Preact would listen for "CompositionStart".
   const onCompositionEnd = (e) => { if (!composing.current) return; composing.current = false; if (remeasure.current) refit(); onValue(e.target.value); };
   return html`<div class="composer" data-composer-focus onPointerDown=${(e) => focusComposerPadding(e, input.current)} onClick=${(e) => focusComposerPadding(e, input.current)}>
-      ${attach ? html`<button id=${ids.attachBtn || "attachBtn"} type="button" class="icon-btn" title=${attach.title} aria-label=${attach.title} disabled=${attach.disabled === true} onClick=${() => fileIn.current && fileIn.current.click()}><${Icon} name="attach" /></button>
-      <input ref=${fileIn} type="file" multiple hidden
+      ${/* A retained older Menu (no triggerId: the chat tour could not find #attachBtn) keeps the plain picker and its own 🔑. */ ""}
+      ${attach && secret && attach.disabled !== true && Menu.triggerIdVersion === 1
+        ? html`<${Menu} cls="composer-attach" icon="attach" label=${attach.title} triggerId=${ids.attachBtn || "attachBtn"}
+            items=${[{ key: "file", label: attach.menuLabel || attach.title, icon: "attach", onSelect: pickFiles },
+              { key: "secret", label: secret.title, icon: "key", onSelect: secret.onClick }]} />`
+        : attach ? html`<button id=${ids.attachBtn || "attachBtn"} type="button" class="icon-btn" title=${attach.title} aria-label=${attach.title} disabled=${attach.disabled === true} onClick=${pickFiles}><${Icon} name="attach" /></button>` : null}
+      ${attach ? html`<input ref=${fileIn} type="file" multiple hidden
         onChange=${(e) => { attach.onFiles(e.target.files); e.target.value = ""; }} />` : null}
+      ${/* An agent that takes no files: Send a secret is the row's one extra action, its own 🔑 (no menu of one). */ ""}
+      ${secret && (!attach || attach.disabled === true || Menu.triggerIdVersion !== 1) ? html`<button type="button" class="icon-btn composer-secret" title=${secret.title} aria-label=${secret.title} onClick=${secret.onClick}><${Icon} name="key" /></button>` : null}
       ${/* #2478: the placeholder is drawn beside the box, one line ending in "…" — a textarea's own placeholder is clipped,
           never ellipsized, and a long name wrapped it to two lines. The box keeps the words as its accessible name. Its own
           placeholder is one space: :placeholder-shown hides the drawn one (app.css) the moment the box holds text, an

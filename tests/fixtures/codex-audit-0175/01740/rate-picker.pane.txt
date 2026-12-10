@@ -1,0 +1,24 @@
+
+  >_ OpenAI Codex (v0.174.0)
+     ~/audit/pick
+  permissions: YOLO mode
+
+  Tip: Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower cost.
+
+
+› hello
+
+
+• ok
+
+⚠ Heads up, you have less than 5% of your weekly limit left.
+
+⚠ Heads up, you have less than 5% of your 5h limit left.
+
+  Worked for <1s • 21:13
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  00000000-0000-7000-8000-000000000174 · Context 100% left
+  ← for agents · ? for shortcuts                                                                                            ⚠ 4 warnings · f2 to view

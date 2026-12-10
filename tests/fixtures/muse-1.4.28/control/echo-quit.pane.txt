@@ -1,0 +1,36 @@
+  Muse Code 1.4.25
+
+❯ hello echo
+
+◆ echo: hello echo
+
+To continue this session, run muse resume 01a25af4-64b4-75e2-9420-1d97ed46e07d
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Pane is dead (status 0, Wed Dec  9 13:18:18 2026)

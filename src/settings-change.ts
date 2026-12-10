@@ -467,6 +467,12 @@ export interface SettingsChangeDiff {
    * owner asks for a code it is never confirmed over a link (fleet-manager.ts).
    */
   opensLink?: true;
+  /**
+   * M-4291: an AgEnD connectors change that adds or changes a stdio command (connector-settings.ts, planSave): arbitrary
+   * code run as the Fleet's account. Confirmed as any change is (the 11-09 rule); a confirmation off the AgEnD computer
+   * posts the never-silent security Notice naming the command (fleet-manager.ts, settingsRemoteNoticeKind "command").
+   */
+  stdioCommand?: true;
 }
 /** Compare the entire normalized effect, including removals and primary/order. */
 export function settingsChangeDiff(before: unknown, after: unknown, options: {

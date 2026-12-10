@@ -60,7 +60,7 @@ function edgeTo(port: number) {
 const never = <T>() => new Promise<T>(() => {});
 interface Rig { deps: NamedLinkTestDeps; lane: { start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn>; releaseUnused: ReturnType<typeof vi.fn> }; reserve: ReturnType<typeof vi.fn>; port: number }
 /** The runner with a fake lane (its start/stop are what the managed lane answers); the stand-in and the edge are real. */
-async function rig(over: Partial<NamedLinkTestDeps> & { start?: () => Promise<{ ok: true } | { ok: false; kind: string }>; stop?: () => Promise<{ confirmed: boolean }>; port?: number } = {}): Promise<Rig> {
+async function rig(over: Partial<NamedLinkTestDeps> & { start?: () => Promise<{ ok: true; routeProof?: () => string } | { ok: false; kind: string }>; stop?: () => Promise<{ confirmed: boolean }>; port?: number } = {}): Promise<Rig> {
   const port = over.port ?? await freePort();
   const lane = { start: vi.fn(over.start ?? (async () => ({ ok: true as const }))), stop: vi.fn(over.stop ?? (async () => ({ confirmed: true }))), releaseUnused: vi.fn() };
   const reserve = vi.fn(() => lane);
@@ -261,7 +261,7 @@ describe("#2907 review: the production lane — the managed start (lease, proven
     const p = production();
     const held = p.reserve(); if ("busy" in held) throw new Error("busy");
     expect(p.lane.holder()).toBe("named-test");
-    expect(await held.start(startInput(p.binary, 19282))).toEqual({ ok: true });
+    expect(await held.start(startInput(p.binary, 19282))).toMatchObject({ ok: true });
     const { argv, env } = p.spawned[0]!;
     expect([argv, env.TUNNEL_TOKEN === TOKEN, "HOST_SECRET" in env, argv.join(" ").includes(TOKEN)]).toEqual([["tunnel", "--no-autoupdate", "--config", "/dev/null", "--protocol", "http2", "run"], true, false, false]);
     expect(await held.stop()).toEqual({ confirmed: true });
@@ -282,7 +282,7 @@ describe("#2907 review: the production lane — the managed start (lease, proven
   it("a connector whose stop cannot be proven keeps the lane held (no /web, no second test) until resolved", async () => {
     const p = production({ alive: true });
     const held = p.reserve(); if ("busy" in held) throw new Error("busy");
-    expect(await held.start(startInput(p.binary, 19282))).toEqual({ ok: true });
+    expect(await held.start(startInput(p.binary, 19282))).toMatchObject({ ok: true });
     expect(await held.stop()).toEqual({ confirmed: false });
     expect([p.child.kill.mock.calls.map(c => c[0]), p.lane.holder(), "busy" in p.reserve()]).toEqual([["SIGTERM", "SIGKILL"], "named-test", true]);
   });
@@ -298,6 +298,79 @@ describe("#2907 review: the production lane — the managed start (lease, proven
   });
   it("an open link holds the lane: the test is told so", () => {
     expect(production({ holder: "dashboard" }).reserve()).toEqual({ busy: "link-open" });
+  });
+});
+
+describe("M-4278 (the user, 12/9): ⑤ that can't reach, while the tunnel's configuration routes the hostname here, is a warning", () => {
+  const unreachable = { fetchPage: async () => { throw Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }); } };
+  const blockPage = { fetchPage: async () => ({ status: 403, contentType: "text/html", body: "<p>blocked by policy</p>" }) };
+  it("a reset or a block page, with the connector's configuration proving the route: ⑤ is a warning, the reason logged", async () => {
+    for (const answer of [unreachable, blockPage]) {
+      const h = await rig({ ...answer, start: async () => ({ ok: true as const, routeProof: () => "ok" }) });
+      const result = await runNamedLinkTest(input(h.port), h.deps);
+      expect(result.steps.at(-1)).toEqual({ step: "reach", ok: true, code: "config-proven", warn: true });
+      expect(result.routeProof).toBe("ok");
+      expect([h.lane.stop.mock.calls.length, await portFree(h.port)]).toEqual([1, true]);
+    }
+  });
+  it("no proof (no configuration, another port, not registered): the same ✗ as before, with why in the result for the log", async () => {
+    for (const proof of ["no-config", "service", "not-registered"]) {
+      const h = await rig({ ...unreachable, start: async () => ({ ok: true as const, routeProof: () => proof }) });
+      const result = await runNamedLinkTest(input(h.port), h.deps);
+      expect([codes(result).at(-1), result.routeProof]).toEqual(["reach:✗self-unreachable", proof]);
+    }
+    const old = await rig(unreachable);
+    expect(codes(await runNamedLinkTest(input(old.port), old.deps)).at(-1)).toBe("reach:✗self-unreachable");
+  });
+  it("Fable #5010 F1: Cloudflare's own edge saying the hostname goes elsewhere fails as before, proof or not; its 403 or redirect warns", async () => {
+    const cf = (status: number, body = "") => ({ fetchPage: async () => ({ status, contentType: "text/html", body, fromCloudflare: true }) });
+    for (const [answer, expected] of [[cf(404), "reach:✗route-missing"], [cf(502), "reach:✗wrong-service"], [cf(530), "reach:✗wrong-service"],
+      [cf(200, "<p>another fleet</p>"), "reach:✗other-page"], [cf(403), "reach:✓config-proven"], [cf(302), "reach:✓config-proven"]] as const) {
+      const proof = vi.fn(() => "ok");
+      const h = await rig({ ...answer, start: async () => ({ ok: true as const, routeProof: proof }) });
+      expect(codes(await runNamedLinkTest(input(h.port), h.deps)).at(-1)).toBe(expected);
+    }
+    // The open link: Cloudflare serving another page there fails; a block page on the way warns.
+    for (const [answer, expected] of [[cf(200, "<p>another fleet</p>"), "reach:✗other-page"], [blockPage, "reach:✓config-proven"],
+      [{ fetchPage: async () => ({ status: 200, contentType: "text/html", body: "<p>blocked</p>" }) }, "reach:✓config-proven"]] as const) {
+      const h = await rig({ ...answer, liveMarker: () => "marker-of-the-open-link", liveCheckedViaTunnel: () => true });
+      expect(codes(await runNamedLinkTest(input(h.port), h.deps)).at(-1)).toBe(expected);
+    }
+  });
+  it("the reach passing needs no proof (not asked)", async () => {
+    const proof = vi.fn(() => "no-config");
+    const h = await rig({ start: async () => ({ ok: true as const, routeProof: proof }) });
+    expect(codes(await runNamedLinkTest(input(h.port), h.deps)).at(-1)).toBe("reach:✓ok");
+    expect(proof).not.toHaveBeenCalled();
+  });
+  it("the open link on these values, opened through its tunnel's configuration: a warning; opened by its page: ✗ as before", async () => {
+    for (const [viaTunnel, expected] of [[true, "reach:✓config-proven"], [false, "reach:✗self-unreachable"]] as const) {
+      const asked: unknown[] = [];
+      const h = await rig({ ...unreachable, liveMarker: () => "marker-of-the-open-link", liveCheckedViaTunnel: v => { asked.push(v); return viaTunnel; } });
+      expect(codes(await runNamedLinkTest(input(h.port), h.deps)).at(-1)).toBe(expected);
+      expect([asked, h.reserve.mock.calls.length]).toEqual([[{ hostname: HOST, port: h.port, token: TOKEN, protocol: "http2" }], 0]);
+    }
+  });
+  it("the production lane: the test connector keeps reading its configuration after it registered (it comes after)", async () => {
+    const config = (port: number) => `2026-12-09T04:00:01Z INF Updated to new configuration config=${JSON.stringify(JSON.stringify({ ingress: [{ hostname: HOST, service: `http://0.0.0.0:${port}` }, { service: "http_status:404" }] }))} version=4\n`;
+    const dir = mkdtempSync(join(tmpdir(), "agend-4278-lane-")); roots.push(dir);
+    const child = new Child();
+    const probe = (pid: number) => ({ kind: "identified" as const, identity: `id-${pid}` });
+    const lane = new TunnelPurposeLane(new ManagedTunnel({ dataDir: dir, probe, wait: async () => {}, graceMs: 1 }));
+    const binary = join(dir, "cloudflared"); writeFileSync(binary, "#!/bin/sh\n", { mode: 0o755 });
+    const seen: unknown[] = [];
+    const reserve = namedTestLane(lane, { registerMs: 2_000, provider: o => { seen.push(o); return new CloudflaredProvider({ access: async () => {}, ...o,
+      spawnProcess: (() => { setTimeout(() => child.say("2026-12-09T04:00:00Z INF Registered tunnel connection connIndex=0\n"), 5); return child; }) as never, probe, graceMs: 1 }); } });
+    const held = reserve(); if ("busy" in held) throw new Error("busy");
+    const started = await held.start({ binary, hostname: HOST, token: TOKEN, protocol: "http2", origin: new URL("http://127.0.0.1:19282"), signal: new AbortController().signal });
+    if (!started.ok) throw new Error(started.kind);
+    expect(seen[0]).toMatchObject({ registeredOnly: true, tunnelConfigFallback: true });
+    expect(started.routeProof!()).toBe("no-config");
+    child.say(config(19282));
+    expect(started.routeProof!()).toBe("ok");
+    child.say(config(19283));
+    expect(started.routeProof!()).toBe("service");
+    expect(await held.stop()).toEqual({ confirmed: true });
   });
 });
 

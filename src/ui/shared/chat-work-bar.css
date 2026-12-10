@@ -130,3 +130,11 @@
   .chat-sheet-head { margin-top: var(--s-2); }
   .chat-sheet-foot { border-top: 1px solid var(--border); margin-top: var(--s-2); padding: var(--s-3) var(--s-3) 0; font-size: var(--fs-sm); color: var(--ok); font-weight: var(--fw-semibold); }
 }
+/* M-4312: 📎 as a menu (Attach files / Send a secret). Here, not in app.css (Prism #5043): a tab that keeps its older app.css
+   loads this file fresh with the chat. Its button is sized as Attach is; its list opens upward from the row, left-aligned
+   with it (the composer sits at the page's foot and 📎 at its left). */
+.composer > .composer-attach { flex: none; }
+.composer > .composer-attach > .icon-btn { width: var(--composer-ctl, 36px); height: var(--composer-ctl, 36px); margin-bottom: calc((var(--composer-line, 36px) - var(--composer-ctl, 36px)) / 2); }
+.composer > .composer-attach > .menu-list { left: 0; right: auto; top: auto; bottom: calc(100% + var(--s-1, 4px)); max-width: calc(100vw - var(--s-4, 16px)); }
+@media (pointer: coarse) { .composer > .composer-attach .menu-item { min-height: var(--tap, 44px); } }
+@media (max-width: 899px), (pointer: coarse) { .p-chat .composer > .composer-attach > .icon-btn { width: var(--tap, 44px); height: var(--tap, 44px); } }

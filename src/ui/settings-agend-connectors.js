@@ -57,6 +57,7 @@ register("agendConnectors", {
     err_staged_secret_expired: "A key you typed expired before the change was confirmed. Type it again.",
     err_import_expired: "This import expired. Start it again.",
     err_server_exists: "A connector with this name already exists.",
+    err_test_running: "A test of this connector is already running. Wait for it to finish.",
     err_tools_not_listable: "Some of its tools can't be listed:",
     err_tools_changed_again: "Its tools changed again. Test it once more.",
     err_secret_value_invalid: "A key is one line of 8 characters or more, without spaces around it.",
@@ -108,6 +109,7 @@ register("agendConnectors", {
     err_staged_secret_expired: "你輸入的金鑰在變更確認前已過期，請重新輸入。",
     err_import_expired: "這次匯入已過期，請重新開始。",
     err_server_exists: "已有同名的連接器。",
+    err_test_running: "這個連接器正在測試中，請等它完成。",
     err_tools_not_listable: "它有些工具無法列出：",
     err_tools_changed_again: "工具又變動了，請再測試一次。",
     err_secret_value_invalid: "金鑰是一行、至少 8 個字元，且前後沒有空白。",
@@ -117,7 +119,7 @@ register("agendConnectors", {
 const ct = (key, ...args) => t(`agendConnectors.${key}`, ...args);
 const SOURCES = { claude: "Claude Code", codex: "Codex", kiro: "Kiro", muse: "Muse" };
 const ERRORS = new Set(["import_query_opaque", "import_arg_opaque", "import_userinfo", "import_http_secret", "import_value_not_secret", "staged_secret_expired",
-  "import_expired", "server_exists", "tools_not_listable", "tools_changed_again", "secret_value_invalid"]);
+  "import_expired", "server_exists", "tools_not_listable", "tools_changed_again", "secret_value_invalid", "test_running"]);
 /** A refused request in words, with the paths or tool names the server listed (never a value). */
 function errorOf(r) {
   const code = r && r.body && r.body.error;
@@ -383,19 +385,23 @@ function ImportFlow({ onDone, onCancel }) {
     <button type="button" class="btn" disabled=${busy} onClick=${onCancel}>${ct("cancel")}</button></section>`;
 }
 
-/** The public link never routes /api/settings/connectors (a stdio connector is a command run as the Fleet's account). */
+/** Opened over the public link (the fixed or the temporary one). */
 const overPublicLink = () => typeof document !== "undefined" && document.body?.dataset.publicLink === "1";
-
-export function AgendConnectorsSection() {
-  // Over the public link the routes are refused by design: say so in one line, with no request and no dead buttons.
-  if (overPublicLink()) return html`<div class="agend-connectors">
+/**
+ * M-4291: over the public link the server decides — the fixed link answers a verified admin as locally; the temporary link
+ * (404) and anyone else (403 connectors_local_only) are refused, and the tab says so in the #4950 line, with no dead buttons.
+ */
+const refusedOverLink = (r) => overPublicLink() && (r.status === 404 || (r.status === 403 && r.body?.error === "connectors_local_only"));
+const LocalOnly = () => html`<div class="agend-connectors">
     <section class="card agend-connectors-intro"><p>${ct("hint")}</p><p class="note agend-connectors-local-only" role="status">${ct("localOnly")}</p></section>
   </div>`;
+
+export function AgendConnectorsSection() {
   return html`<${LocalConnectorsSection} />`;
 }
 
 function LocalConnectorsSection() {
-  const [data, setData] = useState(null), [failed, setFailed] = useState(false);
+  const [data, setData] = useState(null), [failed, setFailed] = useState(false), [localOnly, setLocalOnly] = useState(false);
   const [mode, setMode] = useState(""), [notice, setNotice] = useState("");
   const live = useRef(true), asked = useRef(0), newest = useRef(null);
   // Prism on #4959: only the newest read is shown (an older answer arriving later never undoes a newer one), and an
@@ -405,12 +411,15 @@ function LocalConnectorsSection() {
     const read = api("/api/settings/connectors").then((r) => {
       if (n !== asked.current) return newest.current;
       if (!live.current) return;
-      if (r.ok && r.body) { setData(r.body); setFailed(false); } else setFailed(true);
+      if (r.ok && r.body) { setData(r.body); setFailed(false); setLocalOnly(false); }
+      else if (refusedOverLink(r)) { setData(null); setFailed(false); setLocalOnly(true); }
+      else setFailed(true);
     }, () => { if (n !== asked.current) return newest.current; if (live.current) setFailed(true); });
     newest.current = read;
     return read;
   };
   useEffect(() => { live.current = true; reload(); return () => { live.current = false; }; }, []);
+  if (localOnly) return html`<${LocalOnly} />`;
   return html`<div class="agend-connectors">
     <section class="card agend-connectors-intro"><p>${ct("hint")}</p><p class="note">${ct("restart")}</p>
       <div class="row"><button type="button" class="btn btn-primary" disabled=${!data} onClick=${() => { setMode("add"); setNotice(""); }}>${ct("add")}</button>

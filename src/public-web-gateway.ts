@@ -54,6 +54,10 @@ export function isPublicWebRoute(method: string, path: string): boolean {
   // card (POST, a session write: CSRF and §3 in the handler). The server answers why not while the link's option is off.
   if ((method === "GET" || method === "POST") && path === "/ui/authorization") return true;
   if (method === "DELETE" && /^\/auth\/sessions(?:\/[0-9a-f]{16})?$/.test(path)) return true;
+  // M-4302 (docs/design/agent-secrets.md §2): an agent's secrets — list, save, delete. The handler asks for web-verified
+  // authority on every request (a guest, an unverified session or a non-admin is answered 403); over the link as here,
+  // so a verified admin there is never pushed to paste a token into the chat instead.
+  if ((method === "GET" && path === "/ui/secrets") || (method === "POST" && (path === "/ui/secrets" || path === "/ui/secrets/delete" || path === "/ui/secret-request"))) return true;
   if (reads && /^\/api\/(pane|profile|avatar)\/[^/]+$/.test(path)) return true;
   // #1665: the sidebar's order is a host preference now; the old fleet-wide /api/sort-order write, which the page no
   // longer makes, is not offered on the public link either. #4084: a guest saves its own preferences here too (#2855:
@@ -181,7 +185,39 @@ function isPublicPrivilegedRoute(method: string, path: string): boolean {
   if (method === "POST" && /^\/ui\/instances\/[^/]+\/(?:messages|cancel|recover|recover-pane|new-conversation)$/.test(path)) return true;
   return false;
 }
+/**
+ * M-4291 (decision 7933bf90): Settings → AgEnD connectors, for a verified admin on the fixed (named) link. The gateway passes
+ * these on the fixed link only (below; the temporary link answers 404, as #4946 had it everywhere), and the handler admits a
+ * verified admin only (settings-api.ts, connectorsOverLink). A stdio connector is a command run as the Fleet's account.
+ */
+export function isPublicConnectorsRoute(method: string, path: string): boolean {
+  if (method === "GET" && (path === "/api/settings/connectors" || path === "/api/settings/connectors/import")) return true;
+  if (method === "POST" && /^\/api\/settings\/connectors\/(?:stage|import\/preview|import\/reveal)$/.test(path)) return true;
+  // The suffix is captured without its slash: the link-firewall pin (#5010) reads any quoted slash-word as a top-level segment.
+  const server = /^\/api\/settings\/connectors\/servers\/[^/]+(?:\/(agents|review|test))?$/.exec(path);
+  if (!server) return false;
+  return server[1] === "agents" ? method === "PUT" : server[1] === "review" || server[1] === "test" ? method === "POST" : method === "PUT" || method === "DELETE";
+}
+/**
+ * M-4292 (user 12/9): Settings → Hub's host surfaces — set up a Hub, its directory, the Hub and Fleet connection addresses
+ * (M-4309: and the Hub address's other accepted addresses) and the directory security notices — on the fixed link only (the temporary link answers 404 below), for its verified
+ * admin (FleetManager.hubLinkHostSession; every handler asks it again). No slash-word is quoted here: see above.
+ */
+export function isPublicHubHostRoute(method: string, path: string): boolean {
+  const m = /^\/api\/settings\/hub\/(setup|directory|web-address|web-aliases|member-address|security-notices\/directory)(?:\/(.+))?$/.exec(path);
+  if (!m) return false;
+  const [, card, action] = m;
+  if (action === undefined) return method === "GET";
+  if (card === "setup" || card === "directory")
+    return method === "POST" && ["prepare", "test", "cancel", "ca/inspect", "ca/fetch", card === "setup" ? "commit" : "save"].includes(action);
+  if (card === "web-address" || card === "web-aliases") return method === "POST" && (action === "prepare" || action === "commit");
+  if (card === "member-address") return action === "notices" ? method === "GET"
+    : method === "POST" && (action === "prepare" || action === "commit" || /^notices\/[0-9a-f-]{36}\/ack$/.test(action));
+  return method === "POST" && /^[0-9a-f-]{36}\/ack$/.test(action);
+}
 function isPublicSettingsRoute(method: string, path: string): boolean {
+  if (isPublicConnectorsRoute(method, path)) return true;
+  if (isPublicHubHostRoute(method, path)) return true;
   // M-3278 (decision 7933bf90, part 4): secrets and the fixed link's token, the Hub's settings and membership, Runtime's
   // switches and General's location, for the link's admin session (each handler refuses anyone else over the link).
   if (isPublicPrivilegedSettingsRoute(method, path)) return true;
@@ -306,6 +342,9 @@ export function createPublicWebGateway(opts: {
       const named = !!opts.hostname && publicTunnelHostname(opts.hostname) === host;
       // M-3278 (part 5): the live stream only on the fixed link (a quick tunnel buffers it); the handler admits an admin only.
       if (url.pathname === "/ui/events" && !named) return reject(res, 404);
+      // M-4291: AgEnD connectors only on the fixed link; the temporary link refuses them as before.
+      if (!named && isPublicConnectorsRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);
+      if (!named && isPublicHubHostRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);
       bindGatewayRequest(req, { surface: "gateway", named, exposureId: opts.exposureId, expectedOrigin: `https://${host}`, isCurrent: () => opts.isCurrent() && opts.isOpen() });
       opts.dispatch(req, res);
     } catch {

@@ -40,7 +40,7 @@ import { runWithRequestContextAdmission, type RequestContextContinuation, type R
 import { RequestContextPendingWork } from "./request-context-pending-work.js";
 import {requestDeliveryView,requestContextDisplayView} from "./request-context-view.js";
 import {captureRequestHubOutput} from "./request-hub-output.js";
-import {assertRequestContextOperation,assertRequestHubContactImage,requireRequestContextPolicy,requestContextInstructionMode,requestContextPolicyInstalled,requestContextInstalledMode,RequestContextPolicyError,type RequestContextPolicyPort,type RequestHubTeam} from "./request-context-policy.js";
+import {assertRequestContextOperation,assertRequestHubContactImage,hubTurnFloorCode,requireRequestContextPolicy,requestContextInstructionMode,requestContextPolicyInstalled,requestContextInstalledMode,RequestContextPolicyError,type RequestContextPolicyPort,type RequestHubTeam} from "./request-context-policy.js";
 import { permitWebContinuation } from "./web-continuation.js";
 import type { RequestContactApiHost } from "./request-contact-api.js";
 import type { RequestContactPrincipal, RequestContactSnapshotV1 } from "./request-contact-types.js";
@@ -92,7 +92,7 @@ import { buildFleetInstructions } from "./instructions.js";
 import { SubagentService } from "./subagent-service.js";
 import { QuotaNotices, type QuotaNoticePolicy } from "./usage/quota-notices.js";
 import { quotaNoticeRule } from "./quota-notice-config.js";
-import { onUsageSnapshot, rejectedUsageProviderIds, usageReadsRejected } from "./usage/usage-api.js";
+import { onUsageSnapshot, rejectedUsageProviderIds, tokenRefusedUsageProviderIds, usageReadsRejected, usageReadsTokenRefused } from "./usage/usage-api.js";
 import { supportsVerifiedKiroMigration, getCachedKiroCliCompatibility, kiroV1DbPath, kiroV2SessionsDir } from "./backend/kiro.js";
 import { listKiroV1Sessions, readKiroClassicLinks } from "./backend/kiro-identity.js";
 import { readKiroV1SavedModel } from "./backend/kiro-retired-model.js";
@@ -109,7 +109,7 @@ import { hubPilotTrustSettings } from "./hub-pilot-trust-settings.js";
 import { hubMembershipSettings } from "./hub-membership-settings.js";
 import { prepareSettingsEffect } from "./settings-effect.js";
 import { settingsDisplay } from "./settings-change.js";
-import { SettingsConfirmationError, SettingsConfirmationStore, settingsSourceLabel, type SettingsPendingView, type SettingsNoCardReason } from "./settings-confirmation.js";
+import { SettingsConfirmationError, SettingsConfirmationStore, settingsOutcomeText, settingsSourceLabel, type SettingsPendingView, type SettingsNoCardReason } from "./settings-confirmation.js";
 import { SettingsHttpConfirmation, type SettingsSelfConfirmation } from "./settings-http-confirmation.js";
 import { SettingsControlServer } from "./settings-control.js";
 import { SettingsRouteLifetime } from "./settings-route-lifetime.js";
@@ -120,6 +120,7 @@ import { settingsFingerprint, SettingsExecution, SettingsExecutionError, setting
 import { performance } from "node:perf_hooks";
 import { withSpawnHoldReply } from "./spawn-hold-reply.js";
 import { gatewayRequestContext } from "./web-request-context.js";
+import { HubLinkNoticeBook, hubLinkNoticeText } from "./hub-link-notice.js";
 import { createPublicWebGateway, PUBLIC_GATEWAY_RECEIVE_MS } from "./public-web-gateway.js";
 import { handleWebIconRequest, useAppIconStore } from "./web-icons.js";
 import { AppIconStore } from "./web-app-icon.js";
@@ -157,6 +158,11 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { freemem, totalmem, homedir, hostname } from "node:os";
 import { effectiveCpuCount } from "./cpu-quota.js";
 import { access, realpath } from "node:fs/promises";
+import { lstat as lstatAsync } from "node:fs/promises";
+import { workspaceRoot } from "./agent-workspace.js";
+import { AgentSecretError, SECRETS_DIR, agentSecretAnsweredLine, saveAgentSecret, validSecretName } from "./agent-secrets.js";
+import { claudeLoginEnds, LOGIN_ENDS_ASK_MS, type ClaudeLoginEnds } from "./claude-login-ends.js";
+import { SecretRequests, secretRequestView, type SecretAskWhere, type SecretRequest, type SecretRequestView } from "./secret-requests.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { Worker } from "node:worker_threads";
 import { ProbeWorkerPool, type ProbeWorker } from "./probe-worker-pool.js";
@@ -288,7 +294,7 @@ import { applyInstanceConfigPatch, outboundHandlers, type OutboundContext } from
 import { CreateScheduleArgs, UpdateScheduleArgs } from "./outbound-schemas.js";
 import { HUB_REPORT_TARGET } from "./hub-report-target.js";
 import { backendArgs, backendStep, joinBackendArgs, modelNameCarried, planDisplay, type BackendCommandDeps, type BackendStep } from "./backend-command.js";
-import { DeliveryOutbox, DEFAULT_REPLY_OBLIGATION_TTL_MS, isSilentScheduleDelivery, type ClaimedOutboxDelivery, type OutboxDelivery, type DeliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusItem, type NoticeProgress } from "./delivery-outbox.js";
+import { DeliveryOutbox, DEFAULT_REPLY_OBLIGATION_TTL_MS, DELIVERY_ON_ITS_WAY_STATES, isSilentScheduleDelivery, type ClaimedOutboxDelivery, type OutboxDelivery, type DeliveryStatusSelector, type DeliveryStatusPage, type DeliveryStatusItem, type NoticeProgress } from "./delivery-outbox.js";
 
 // The target Daemon can legitimately wait 30 minutes for a busy pane before
 // deciding to defer before submission. This is an alert threshold only: the
@@ -371,6 +377,8 @@ import { RuntimeCoordinator } from "./runtime-coordinator.js";
 import { RUNTIME_PANE_PROTOCOL } from "./runtime-pane-protocol.js";
 import { runtimeUpdateAttention } from "./runtime-update-attention.js";
 import { RuntimeWindowsBridge } from "./runtime-windows-bridge.js";
+import { assertLocalPaneWorkspaces } from "./local-pane-selection.js";
+import { hasLocalPaneLayoutFloor, localPaneLayoutFloorState } from "./local-pane-layout-floor.js";
 import { FleetWindowsRuntime, type NativeRuntimePatch, type NativeExecutionResult } from "./fleet-windows-runtime.js";
 import { INSTRUCTIONS_FILE } from "./instruction-file-sizes.js";
 import { NativeMcpSessions } from "./native-mcp.js";
@@ -501,7 +509,7 @@ import { DEFAULT_STUCK_TIMEOUT_MS, readLastInboundAt, type Daemon, type OwnSwitc
 import { CODEX_INLINE_MODEL_MIN, codexModelCommand } from "./backend/codex-model-switch.js";
 import { CLI_RUNTIME_SWITCH, type CliSwitchWant } from "./backend/cli-runtime-switch.js";
 import { readKiroLedger } from "./backend/kiro-engine-ledger.js";
-import { clearPausedMarker, readPausedAt, readPauseReason, writePausedMarker } from "./pause-marker.js";
+import { clearPausedMarker, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker } from "./pause-marker.js";
 import { readBackgroundWorkEndedMarker } from "./background-work-ended.js";
 import { DEFAULT_WARM_OVERFLOW, WakeCoordinator } from "./wake-coordinator.js";
 import { TargetQueueWorker } from "./target-queue-worker.js";
@@ -511,7 +519,8 @@ import { isSetupComplete, markSetupComplete } from "./setup-marker.js";
 import { reapLeftoverTunnels } from "./tunnel/lease.js";
 import { buildToolPermissionsNotice } from "./tool-permissions-notice.js";
 import { NeedsYouHub, type NeedsYouWorld, type WebNeedsItem } from "./needs-you-hub.js";
-import { SignInKeepAlive, isKeepAliveBackend, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
+import { SignInKeepAlive, isKeepAliveBackend, realRunners as keepAliveRunners, type KeepAliveView, type SetResult as KeepAliveSetResult } from "./signin-keepalive.js";
+import { disconnectUsageSignin, keepUsageSigninsAlive, setUsageSigninKeepAlive, usageSigninView, type UsageSigninStatusRunner } from "./usage/claude-usage-signin.js";
 import { BACKEND_LABELS } from "./interaction-observation.js";
 import type { InstanceInput, PromptInput } from "./needs-you.js";
 import { GENERAL_NAME, GENERAL_PAUSE_ERROR, adoptGeneralByName, freeGeneralName, isGeneralInstance } from "./general-instance.js";
@@ -1484,6 +1493,8 @@ interface RequestContextModes {
 
 /** M-4240 S2: the codex version measured to reload a login refreshed on disk at its next 401 (scripts/manual/signin-keepalive/codex-reload.mjs). */
 const CODEX_RELOADS_LOGIN_ON_401 = "0.169.0";
+/** M-4295: how often a rejected Codex row may look at its in-use sign-in again after a look was refused (agents busy). */
+const KEEPALIVE_REJECTED_LOOK_MS = 10 * 60_000;
 
 export class FleetManager implements FleetContext, LifecycleContext, ArchiverContext, StatuslineWatcherContext, OutboundContext, AgentEndpointContext {
   private decisionSnapshot: readonly ActiveDecisionRow[] = [];
@@ -3096,6 +3107,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       warn:(message,error)=>this.logger.warn({err:error},message),
       removed:name=>this.nativeInstanceRemoved(name),
       paneCurrent:name=>this.daemons.get(name)?.nativePaneCurrent?.() === true,
+      verifyLocalWorkspace: cwd => {
+        if (this.localPaneRootChanging) throw Error("local_pane_layout_transition_unconfirmed");
+        if (hasLocalPaneLayoutFloor(this.dataDir)) assertLocalPaneWorkspaces([cwd]);
+      },
       machineAvailable:id=>remoteRuntimeEnabled() && this.runtimeCoordinator().machine(id)?.status==="online",
       machineGeneration:id=>this.runtimeCoordinator().machine(id)?.bootId??null,
       paneAvailable:id=>this.runtimeCoordinator().machine(id)?.paneProtocol===RUNTIME_PANE_PROTOCOL,
@@ -3149,7 +3164,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         });}finally{windowPins.delete(name);}
       }),
       idle:name=>{
-        if(this.shuttingDown||this.lifecycle.hasWorkLease(name)||this.deliveryOutbox?.countForTarget(name,["queued","retry_wait","delivering","submission_started","reconciliation_pending","uncertain"]))return false;
+        if(this.shuttingDown||this.lifecycle.hasWorkLease(name)||this.deliveryOutbox?.countForTarget(name,DELIVERY_ON_ITS_WAY_STATES))return false;
         const config=this.fleetConfig?.instances[name];if(!config)return false;
         if(isWindowsInstance(config)){
           try{const agent=this.nativeInstanceRuntime().get(name);if(!agent||agent.blocked||agent.activeId&&!isNativePaneInstance(config))return false;}catch{return false;}
@@ -3207,6 +3222,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   async createNativePaneInstance(profile:Record<string,unknown>,channelId:string|undefined,authorized:()=>boolean,execution:SettingsExecution){
     const {createNativePane}=await import("./native-pane-create.js");
     return createNativePane({fleet:()=>this.fleetConfig,runtime:this.nativeInstanceRuntime(),
+      prepareLocal:async current=>{await this.localNativePaneEndpoint(current);},
       topic:target=>{
         const world=this.worlds.get(target.id),adapter=world?.adapter;
         if(!world||!adapter?.createTopic||!adapter.deleteTopic)throw Error("The approved connection cannot create and compensate a topic");
@@ -3274,20 +3290,96 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const result = nativeCliVersionState(cli, version);
     return { ...(result.version ? { native_cli_version: result.version } : {}), native_cli_verification: result.state };
   }
-  private async localNativePaneEndpoint(): Promise<import("./local-pane-endpoint.js").LocalPaneEndpoint> {
-    if(this.requestContextNativeRetiring)throw Error("Native factory replacement is holding new work");
+  private localWindowsPaneWorkspaces(fleet: FleetConfig | null): string[] {
+    const workspaces = new Set<string>();
+    for (const row of Object.values(fleet?.instances ?? {})) {
+      if (isWindowsInstance(row) && !row.machine_id && row.working_directory) workspaces.add(row.working_directory);
+    }
+    return [...workspaces].sort();
+  }
+
+  private assertLocalWindowsPaneWorkspaces(fleet: FleetConfig | null): void {
+    if (hasLocalPaneLayoutFloor(this.dataDir)) assertLocalPaneWorkspaces(this.localWindowsPaneWorkspaces(fleet));
+  }
+
+  private localPaneRootChanging = false;
+
+  localPaneRootStatus() {
+    const state = localPaneLayoutFloorState(this.dataDir);
+    return state === "pending" ? null : state;
+  }
+
+  async selectLocalPaneRoot(authorized: () => boolean, execution: SettingsExecution): Promise<{ state: "private" | "restart-required" }> {
+    const fleet = this.fleetConfig;
+    if (this.openingLocalPane) throw Error("local_pane_busy_start");
+    if (!fleet || this.shuttingDown || !localWindowsCliEnabled() || this.localPaneRootChanging
+        || this.localPaneDrain) throw Error("local_pane_layout_transition_unconfirmed");
+    const relay = this.localPaneRelay;
+    const profiles = windowsAgentsFor(this, this.runtimeWindowsExecutor());
+    const unconfirmed = () => profiles.requestContextPaneLaunches().some(row => row.machineId === "local");
+    const current = () => authorized() && execution.current() && this.fleetConfig === fleet
+      && !this.shuttingDown && localWindowsCliEnabled() && !this.localPaneDrain;
+    const check = () => {
+      if (!current()) throw Error("local_pane_layout_transition_unconfirmed");
+      if (unconfirmed()) throw Error("local_pane_legacy_busy");
+    };
+    check();
+    this.localPaneRootChanging = true;
+    try {
+      const [{ chooseLocalPaneRoot }, { raiseLocalPaneLayoutFloor }, { LocalPaneEndpoint }, { localPaneScope }] = await Promise.all([
+        import("./local-pane-selection.js"), import("./local-pane-layout-floor.js"), import("./local-pane-endpoint.js"), import("./local-pane-launcher.js"),
+      ]);
+      check();
+      const scope = localPaneScope(this.dataDir);
+      if (!LocalPaneEndpoint.requestContextScopeIdle(scope)) throw Error("local_pane_legacy_exit_unconfirmed");
+      if (relay) {
+        relay.beginCleanup();
+        try { await relay.shutdownHost(); }
+        finally { await LocalPaneEndpoint.retireScopeForRequestContext(scope); if (this.localPaneRelay === relay) this.localPaneRelay = null; }
+        check();
+      }
+      const workspaces = new Set(this.localWindowsPaneWorkspaces(fleet));
+      for (const row of profiles.list()) if (!row.machineId && row.cwd) workspaces.add(row.cwd);
+      let prepared = false;
+      const state = await chooseLocalPaneRoot(this.dataDir, [...workspaces], () => {
+        check();
+        execution.commit(() => raiseLocalPaneLayoutFloor(this.dataDir));
+        prepared = true;
+      }, detail => this.logger.warn({ detail }, "Local Windows pane location selection held"));
+      if (prepared) raiseLocalPaneLayoutFloor(this.dataDir, state);
+      else {
+        check();
+        execution.commit(() => raiseLocalPaneLayoutFloor(this.dataDir, state));
+      }
+      return { state };
+    } finally { this.localPaneRootChanging = false; }
+  }
+
+  private async localNativePaneEndpoint(launchCurrent:()=>boolean=()=>true): Promise<import("./local-pane-endpoint.js").LocalPaneEndpoint> {
+    if(this.requestContextNativeRetiring || this.localPaneRootChanging)throw Error("Native factory replacement is holding new work");
+    if (hasLocalPaneLayoutFloor(this.dataDir)) {
+      const state = localPaneLayoutFloorState(this.dataDir);
+      if (state === "pending") throw Error("local_pane_selection_pending");
+      if (state === "restart-required") throw Error("local_pane_restart_required");
+      if (state !== "private") throw Error("local_pane_layout_transition_unconfirmed");
+    }
     const graph=this.requestContextNativeGraph||this.requestContextBoot?this.currentRequestContextNativeGraph():null;
-    const admit = (): void => { if(graph&&this.currentRequestContextNativeGraph()!==graph)throw Error("Request-context native factory owner changed");if (this.shuttingDown || this.localPaneDrain || !localWindowsCliEnabled()) throw Error("Local Windows runtime is switched off or draining"); };
+    const admit = (): void => { if(this.localPaneRootChanging)throw Error("Local Windows pane location is changing");if(graph&&this.currentRequestContextNativeGraph()!==graph)throw Error("Request-context native factory owner changed");if (this.shuttingDown || this.localPaneDrain || !localWindowsCliEnabled()) throw Error("Local Windows runtime is switched off or draining"); };
     admit(); if(this.localPaneDrain)throw Error("Local Windows runtime cleanup is pending"); if (this.localPaneRelay?.online()) return graph?this.requireRequestContextNativeFactory(this.localPaneRelay,graph):this.localPaneRelay;
     if (this.openingLocalPane) return this.openingLocalPane;
     const opening = (async () => {
       const [{ LocalPaneEndpoint }, { launchLocalPaneRelay, localPaneScope }, inventory] = await Promise.all([
         import("./local-pane-endpoint.js"), import("./local-pane-launcher.js"), this.runtimeWindowsExecutor().probe({ force: false }),
       ]); admit(); this.localPaneRelay?.stop(); this.localPaneInventory = inventory;
+      this.assertLocalWindowsPaneWorkspaces(this.fleetConfig);
       const relay = await LocalPaneEndpoint.open({ scope: localPaneScope(this.dataDir), ...(graph?{requestContextProtocol:1 as const}:{}), admit, maxAgents: maxAgentsPerMachine,
         diagnostic: text => this.logger.warn({ stderr: text }, "Local Windows pane relay wrote to stderr"),
+        privacyRefused: fields => this.logger.warn(fields, "Local Windows pane profile permissions refused"),
         version: provider => inventory.clis.find(row => row.id === provider && row.runnable)?.version ?? null,
-        launch: () => launchLocalPaneRelay(this.dataDir, admit),
+        launch: () => launchLocalPaneRelay(this.dataDir, () => {
+          admit();
+          if(!launchCurrent())throw Error("Native creation authority expired before starting the local pane relay");
+        }),
         mcp: async (body, current, stamp) => stamp ? (await this.nativePanes()).handle("local", body, current, stamp) : (await this.nativePanes()).handle("local", body, current),
       });
       try { admit(); this.localPaneRelay = graph?this.ownRequestContextNativeFactory(relay,graph):relay; return relay; } catch (error) { relay.stop(); throw error; }
@@ -3552,7 +3644,43 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   hubSetupSession(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null {
     const token=this.webToken,sessions=this.webSessions,epoch=this.webAuthorityState().epoch;
     return hubInitializationSession(req,{token,sessions,config:this.fleetConfig,epoch,current:()=>!this.shuttingDown
-      &&token===this.webToken&&sessions===this.webSessions&&epoch===this.webAuthorityState().epoch});
+      &&token===this.webToken&&sessions===this.webSessions&&epoch===this.webAuthorityState().epoch})??this.hubLinkHostSession(req);
+  }
+  /**
+   * M-4292: a Hub host change made over the fixed link that typed a secret or moved an address posts the never-silent
+   * security Notice once it is committed (hub-link-notice.ts), a web-only fleet's too. Lines name the field, never a value.
+   */
+  readonly hubLinkNotices=new HubLinkNoticeBook((entry,who)=>this.postFleetSecurityNotice(hubLinkNoticeText(entry,who)));
+  /**
+   * M-4292 (user 12/9, decision 7933bf90): the Hub host surfaces for the fixed link's verified admin — the same rule as
+   * connectors (M-4291): the named link only (never the temporary one), `settingsRole` ok (admin tier, current token epoch,
+   * web authority and the link option on, an admin account or the web-only owner), no header token; the session's own
+   * authorization (authorizeSession) holds the link's Origin and a write's CSRF proof. `current()` asks it again each time.
+   */
+  hubLinkHostSession(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null {
+    try {
+      const link=gatewayRequestContext(req);
+      // The named link itself is asked by current(), below, as at every later step.
+      if(!link||req.headers["x-agend-token"]!==undefined||req.headers.authorization!==undefined)return null;
+      // The link's Origin and a write's CSRF proof: authorizeSession's (isSameOriginRequest, passesCookieWriteChecks).
+      const auth=authorizeSession(req,this.webToken,this.webSessions,{touch:false});
+      if(auth.kind!=="ok")return null;
+      const record=auth.session,first=this.settingsRole(req);
+      if(!first.role.ok)return null;   // current() asks the role and the session's handle again
+      const actor=first.role.actor,token=this.webToken,sessions=this.webSessions,epoch=this.webAuthorityState().epoch;
+      const current=():boolean=>{
+        try{
+          if(this.shuttingDown||token!==this.webToken||sessions!==this.webSessions||epoch!==this.webAuthorityState().epoch)return false;
+          if(gatewayRequestContext(req)?.named!==true||!link.isCurrent())return false;
+          const now=this.settingsRole(req);
+          return now.role.ok&&now.handle===record.handle&&now.role.actor.user_id===actor.user_id&&now.role.actor.adapter_id===actor.adapter_id;
+        }catch{return false;}
+      };
+      if(!current())return null;
+      const who=first.role.account?this.webPerson({adapterId:actor.adapter_id,userId:actor.user_id}).name:t("settings_confirm.host_operator_label");
+      return Object.freeze({kind:"host-session" as const,ownerKey:record,sessionId:record.idHash,authorityEpoch:epoch,requestId:randomUUID(),current,
+        overLink:Object.freeze({who})});
+    } catch { return null; }
   }
   private hubWebAddressControl:import("./hub/settings-web-address-control.js").HubWebAddressControl|null=null;
   async hubWebAddress():Promise<import("./hub/settings-web-address-control.js").HubWebAddressControl>{
@@ -3565,6 +3693,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         withDecision:(work,current)=>runtime.withWebAddressDecision(work,current),running:hub=>runtime.serverHealth(hub)==="ready",settle:()=>this.applyHubSwitches()});
     }
     return this.hubWebAddressControl;
+  }
+  /** M-4300: Settings → Hub → Hub address → "Also accept these addresses": the writer's v5 op, then the Hub mounts again. */
+  async hubWebAliases():Promise<import("./hub/settings-web-aliases-http.js").HubWebAliasesControl>{
+    await this.hubRuntimeCreated();
+    const writer=this.hubSettingsWriter?.webAliases;
+    if(this.shuttingDown||!writer)throw Error("The Hub is unavailable");
+    return {readHub:()=>(this.getRawFleetConfig() as {hub?:unknown}|null)?.hub,writer,settle:()=>this.applyHubSwitches()};
   }
   private hubMemberAddressControl:import("./hub/settings-member-address-control.js").HubMemberAddressControl|null=null;
   async hubMemberAddress():Promise<import("./hub/settings-member-address-control.js").HubMemberAddressControl>{
@@ -4478,6 +4613,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return { ...episode, detail, offline };
   }
   async nativePaneFor(name: string, config: InstanceConfig, assertCurrent: () => void): Promise<import("./native-pane-lifecycle.js").NativePaneLifecycle> {
+    if (!config.machine_id) {
+      if (this.localPaneRootChanging) throw Error("local_pane_layout_transition_unconfirmed");
+      this.assertLocalWindowsPaneWorkspaces(this.fleetConfig);
+      assertCurrent();
+    }
     try { return await (await this.nativePanes()).prepare(name, config, assertCurrent); }
     catch (err) {
       if (config.general_topic && err instanceof GeneralManagedFileError) {
@@ -5160,9 +5300,18 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       this.logger.warn({ err, agent }, "Hub contact window could not be saved; it holds until this fleet restarts or it expires");
     });
   }
-  /** M-3660: that answer turn is over (its idle edge, or the next turn's write): the window closes, whatever came of it. */
-  private hubQuestionTurnEnded(agent: string, correlationId: string): void {
+  /**
+   * M-3660: that answer turn is over (its idle edge, or the next turn's write): the window closes, whatever came of it.
+   * M-4279 `background`: the turn left async subagents running: the question stays answerable until the daemon says
+   * hub_question_background_ended.
+   */
+  private hubQuestionTurnEnded(agent: string, correlationId: string, background = false): void {
     if (this.hubAnswerTurns.get(agent) === correlationId) this.hubAnswerTurns.set(agent, null);
+    // Fable #5011 F1: the subagent and the turn that writes the answer keep the question's contact limit (until answered).
+    if (!background) this.hubQuestionSettledEnd(agent, correlationId);
+  }
+  /** M-4279: the question is no longer being answered: the member side settles it and its contact window closes. */
+  private hubQuestionSettledEnd(agent: string, correlationId: string): void {
     this.notifyHubQuestionEnded(agent, correlationId);
     void this.contactWindows().answered(agent, correlationId).catch(err => {
       this.logger.warn({ err, agent }, "Hub contact window could not be closed; it will expire");
@@ -5173,20 +5322,22 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * hub_question_turn_ended (a stale connection, a fleet or daemon restart) is made good here: with no turn running every
    * window of the agent ends; with one, that one holds and the rest end.
    */
-  private hubQuestionTurnState(agent: string, correlationId: string | null, contactLimit = true): void {
-    void this.contactWindows().closeAgent(agent, correlationId ?? undefined).catch(err => {
+  private hubQuestionTurnState(agent: string, correlationId: string | null, contactLimit = true, background: string | null = null): void {
+    void this.contactWindows().closeAgent(agent, correlationId ?? background ?? undefined).catch(err => {
       this.logger.warn({ err, agent }, "Hub contact windows could not be reconciled; they will expire");
     });
     if (correlationId) this.hubQuestionInput(agent, correlationId, contactLimit);
-    else { this.hubAnswerTurns.set(agent, null); this.notifyHubQuestionEnded(agent,null); }
+    else { this.hubAnswerTurns.set(agent, null); this.notifyHubQuestionEnded(agent, null, background ?? undefined); }   // M-4279: not the one still waiting
   }
   /** M-3660: a daemon's Hub turn signal (from its current connection). "unknown" (an unreadable turn record) changes nothing. */
   private hubTurnSignal(agent: string, msg: Record<string, unknown>): void {
     const cid = typeof msg.correlationId === "string" && /^hub-[A-Za-z0-9-]+$/.test(msg.correlationId) ? msg.correlationId : null;
-    if (msg.type === "hub_question_turn_state") { if (msg.unknown !== true && (cid || msg.correlationId === null)) this.hubQuestionTurnState(agent, cid, msg.contactLimit !== false); }
+    const background = typeof msg.background === "string" && /^hub-[A-Za-z0-9-]+$/.test(msg.background) ? msg.background : null;
+    if (msg.type === "hub_question_turn_state") { if (msg.unknown !== true && (cid || msg.correlationId === null)) this.hubQuestionTurnState(agent, cid, msg.contactLimit !== false, background); }
     else if(cid&&msg.type==="hub_question_delivered")this.hubQuestionDelivered?.(agent,cid);
     else if (cid && msg.type === "hub_question_input") this.hubQuestionInput(agent, cid, msg.contactLimit !== false);
-    else if (cid && msg.type === "hub_question_turn_ended") this.hubQuestionTurnEnded(agent, cid);
+    else if (cid && msg.type === "hub_question_turn_ended") this.hubQuestionTurnEnded(agent, cid, msg.background === true);
+    else if (cid && msg.type === "hub_question_background_ended") this.hubQuestionSettledEnd(agent, cid);   // M-4279
   }
   /** M-3660: the agent's daemon has told this fleet its current turn, and it is not this question (unknown is never "none"). */
   private hubAnswerTurnKnownNone(agent: string, correlationId: string): boolean {
@@ -5198,14 +5349,31 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return settled ? (agent, correlationId) => this.hubAnswerTurnKnownNone(agent, correlationId) && settled(agent, correlationId) : undefined;
   }
   /** M-3660: the member side's "this question is no longer being answered" reader (null: no member service attached). */
-  private notifyHubQuestionEnded(agent: string, correlationId: string | null): void {
-    try { this.hubQuestionEnded?.(agent,correlationId); }
+  private notifyHubQuestionEnded(agent: string, correlationId: string | null, except?: string): void {
+    try { this.hubQuestionEnded?.(agent,correlationId,except); }
     catch (err) { this.logger?.warn({err}, "Hub unanswered completion receipt held"); }
   }
   private hubQuestionDelivered: ((agent:string,correlationId:string)=>void)|null=null;
-  private hubQuestionEnded: ((agent: string, correlationId: string | null) => void) | null = null;
+  private hubQuestionEnded: ((agent: string, correlationId: string | null, except?: string) => void) | null = null;
   private hubQuestionSettled: ((agent: string, correlationId: string) => boolean) | null = null;
   hubContactRestricted(agent: string): boolean { return this.contactWindows().restricted(agent, this.hubSettledOutsideTurn()); }
+  /**
+   * M-4283 (H1): while the agent answers a Hub question (as its daemon says) or within that question's contact window, a
+   * call gets the Hub rules (hubTurnFloorCode, deny by default), whether or not the request-context policy is installed.
+   * A window that can't be read counts as open (as C7 does). One exception: once the daemon says its current turn is
+   * another one, the agent can still answer its own chat while the question only waits — never from the answer turn.
+   */
+  hubTurnFloor(agent: string, tool: string, args: Record<string, unknown>): string | null {
+    const code = hubTurnFloorCode(tool, args);
+    if (!code) return null;
+    const turn = this.hubAnswerTurns.get(agent);
+    let open: boolean;
+    try { open = typeof turn === "string" || this.hubContactRestricted(agent); } catch { open = true; }
+    if (!open) return null;
+    if (turn === null && ["reply", "edit_message", "react"].includes(tool)) return null;
+    this.logger.warn({ instance: agent, tool, code }, "hub-turn floor: refused");
+    return new RequestContextPolicyError(code).message;
+  }
   hubContactQuestion(agent: string): string | null { return this.contactWindows().restrictingQuestion(agent, this.hubSettledOutsideTurn()); }
   /**
    * M-3313 (#4145 for the Hub): what a Hub question or room notification hands the agent, with this fleet's sign-in
@@ -6565,6 +6733,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       selfConfirm: (req, id) => this.settingsSelfConfirmation(store, req, id),
       totp: { state: (req, id) => this.settingsTotpState(store, req, id), confirm: (req, id, code, digest) => this.settingsTotpConfirm(store, req, id, code, digest) },
       remote: req => this.settingsPageIsRemote(req),
+      connectorsOverLink: req => this.connectorsOverLink(req),
       directCreationPolicy: req => this.settingsDirectCreationAllowed(req),
       directAgentCreation: true,
       directHostInstall: true,
@@ -6676,9 +6845,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * AGEND-122 (upstream R1): a change that opens a link, or one that changes a secret, confirmed from another device always
    * posts a Notice — the audit trail alone is not what the owner sees. Null: not one of those, or confirmed on this computer.
    */
-  private settingsRemoteNoticeKind(store: SettingsConfirmationStore, id: string, onHost: boolean): "link" | "secret" | null {
+  private settingsRemoteNoticeKind(store: SettingsConfirmationStore, id: string, onHost: boolean): "link" | "secret" | "command" | null {
     if (onHost) return null;
     if (store.opensLink(id)) return "link";
+    // M-4291 (Fable): a stdio command added or changed is code run as the Fleet's account — never silent off this computer,
+    // a web-only fleet's too. The summary names the command line, its plain environment and its key names.
+    if (store.runsCommand(id)) return "command";
     return store.inspect(id)?.section === "secret" ? "secret" : null;
   }
   /**
@@ -6686,8 +6858,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * target (notifyFleetError) — and when nothing could be posted there, the web Notices, which a chat fleet's dashboard then
    * shows. Never throttled, and never silent. It names the change as the card showed it (redacted), who confirmed and how.
    */
-  private postSettingsRemoteNotice(view: SettingsPendingView, kind: "link" | "secret", who: string): void {
-    const outcome = view.outcome ? view.outcome.message : view.state;
+  private postSettingsRemoteNotice(view: SettingsPendingView, kind: "link" | "secret" | "command", who: string): void {
+    const outcome = settingsOutcomeText(view);
     const text = t("settings_confirm.remote_notice", who, t(`settings_confirm.remote_kind_${kind}`), view.summary.join("\n"), outcome);
     this.postFleetSecurityNotice(text, view.id);
   }
@@ -7108,7 +7280,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * in, plain text, no mentions. Information only: nothing waits on it.
    */
   private async settingsWebConfirmedNotice(view: SettingsPendingView, affected: readonly string[], who: string, platform: "telegram" | "discord"): Promise<void> {
-    const outcome = view.outcome ? view.outcome.message : view.state;
+    const outcome = settingsOutcomeText(view);
     const text = [t("settings_confirm.web_confirmed", who), t("settings_confirm.source", settingsSourceLabel(view.source)),
       t("settings_confirm.requester", view.requested_by), ...view.summary, t("settings_confirm.outcome", outcome)].join("\n");
     for (const { adapterId, adapter, chatId, topic } of this.settingsNoticeGenerals(affected, platform)) {
@@ -7793,6 +7965,189 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       chatId: set.chatId, threadId: set.threadId || undefined, adapterId: set.adapterId === "web" ? undefined : set.adapterId,
     });
     return true;
+  }
+
+  // ── M-4302 P2 (docs/design/agent-secrets.md §4): an agent asks a person for a secret ──
+
+  private secretRequestsStore: SecretRequests | null = null;
+  /** A reply's ask, for the web chat's copy of that reply (afterReplyRouted), by the reply's own arguments object. */
+  private readonly secretAskViews = new WeakMap<object, SecretRequestView & { where: SecretAskWhere }>();
+  /** What each open ask's message said above its line, for the edit that ends it (the line is replaced, never the text). */
+  private readonly secretAskTexts = new Map<string, { text: string; where: SecretAskWhere }>();
+  secretRequests(): SecretRequests {
+    return this.secretRequestsStore ??= new SecretRequests({ onExpired: (r) => { void this.endSecretRequest(r).catch(() => {}); } });
+  }
+
+  /** The agent's folder (realpath) its secrets are kept in, or null: none here (Windows, another computer, gone). */
+  private async secretRoot(instance: string): Promise<string | null> {
+    const cfg = this.fleetConfig?.instances && Object.hasOwn(this.fleetConfig.instances, instance) ? this.fleetConfig.instances[instance] : undefined;
+    if (!cfg || cfg.runtime === "windows" || (cfg as { machine_id?: unknown }).machine_id) return null;
+    try { return (await workspaceRoot(String(cfg.working_directory ?? "").replace(/^~(?=$|\/)/, process.env.HOME ?? "~"), getAgendHome())).root; }
+    catch { return null; }
+  }
+
+  /**
+   * §4.1: `reply { secret_request: { name, for } }` checked and made an ask, before anything is sent. `for` is the person
+   * as their message's header names them (`name@dc#ID`, `name@web#ID`). Discord: a button only they can use opens a
+   * form; the web chat: a masked field shown with the reply. Telegram waits for P3. Returns the ask and the text to
+   * send (the agent's, then the ask's line), or the reply's error.
+   */
+  private async prepareSecretRequest(instance: string, args: Record<string, unknown>, outAdapter: { type?: unknown; id?: unknown }, threadId: string | undefined)
+    : Promise<{ error: string } | { request: SecretRequest; text: string; where: SecretAskWhere; button: { id: string; label: string } | null; urlButton: { label: string; url: string } | null }> {
+    const raw = args.secret_request;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "secret_request must be { name, for }" };
+    if (args.buttons !== undefined || args.poll !== undefined || args.stickers !== undefined) return { error: "secret_request can't be combined with buttons, a poll or stickers" };
+    const { name, for: forRaw } = raw as { name?: unknown; for?: unknown };
+    if (!validSecretName(name)) return { error: "secret_request name: up to 64 letters, numbers, dots, dashes or underscores, starting with a letter or number" };
+    const who = typeof forRaw === "string" ? /^(.{1,80})@(dc|tg|web(?::[vg])?)#([^\s#@]{1,64})$/.exec(forRaw.trim()) : null;
+    if (!who) return { error: "secret_request for: the person as their message header names them, e.g. \"Ann@dc#123456789\" or \"Ann@web#ann\"" };
+    const [, personName, platform, userId] = who as unknown as [string, string, string, string];
+    const where: SecretAskWhere = platform === "dc" ? "discord" : platform === "tg" ? "telegram" : "web";
+    let adapterId = "web";
+    let botUsername: string | null = null;
+    if (where !== "web") {
+      if (outAdapter.type !== where || typeof outAdapter.id !== "string") {
+        return { error: where === "discord" ? "secret_request for a Discord person goes in a Discord chat" : "secret_request for a Telegram person goes in a Telegram chat" };
+      }
+      adapterId = outAdapter.id;
+      if (!this.mayBeAskedForSecret(adapterId, userId)) return { error: `secret_request: ${personName} can't talk to you here, so they can't be asked` };
+    } else if (!this.mayAnswerSecretOnWeb(platform, userId)) {
+      // S-372 (Fable #5038): the web answer needs a verified administrator; anyone else's ask would only wait 15 minutes.
+      return { error: `secret_request: ${personName} can't send a secret from the web (only a verified administrator can), so they can't be asked` };
+    }
+    // §4.4: on Telegram the value is sent privately — a group's button opens the person's private chat with this bot
+    // (`/start sr_<id>`, so its username is needed); in that private chat itself the button asks there directly.
+    const tgPrivate = where === "telegram" && String(args.chat_id ?? "") === userId;
+    if (where === "telegram" && !tgPrivate) {
+      const username = this.worlds.get(adapterId)?.botUsername;
+      if (!username || !/^[A-Za-z0-9_]{5,32}$/.test(username)) return { error: "secret_request: this Telegram bot's username isn't known yet; try again in a minute" };
+      botUsername = username;
+    }
+    const root = await this.secretRoot(instance);
+    if (!root) return { error: "secret_request: this agent can't keep secrets here (a Windows agent or another computer)" };
+    const replaces = !!(await lstatAsync(join(root, SECRETS_DIR, name)).catch(() => null));
+    const made = this.secretRequests().create({ instance, name, replaces, person: { adapterId, userId, name: personName },
+      place: { adapterId, chatId: String(args.chat_id ?? ""), ...(threadId ? { threadId } : {}) } });
+    if ("refused" in made) return { error: made.refused === "pending"
+      ? `secret_request: ${personName} hasn't answered your last ask yet; wait for it (it ends after 15 minutes)`
+      : "secret_request: at most 5 asks an hour; try again later" };
+    const agentText = String(args.text ?? "");
+    const line = t("secret.ask_card", instance, personName, name) + (replaces ? ` ${t("secret.ask_replaces", name)}` : "")
+      + (where === "web" && outAdapter.type ? ` ${t("secret.ask_on_web")}` : "");
+    this.secretAskTexts.set(made.id, { text: agentText, where });
+    return { request: made, text: agentText ? `${agentText}\n\n${line}` : line, where,
+      button: where === "discord" || tgPrivate ? { id: `sr:${made.id}`, label: t("secret.ask_button") } : null,
+      urlButton: botUsername ? { label: t("secret.ask_button"), url: `https://t.me/${botUsername}?start=sr_${made.id}` } : null };
+  }
+
+  /**
+   * §4.1: an answer to ask `id` — from its person only, once; the value goes to the saver and nowhere else. The agent
+   * is told the saved line (a system notice in the ask's chat), and the ask's card says it was answered.
+   */
+  async answerSecretRequest(id: string, actor: { adapterId: string; userId: string }, value: unknown)
+    : Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" }> {
+    const store = this.secretRequests();
+    const r = store.claim(id, actor);
+    if ("refused" in r) return { refused: r.refused };
+    let path: string;
+    try {
+      const root = await this.secretRoot(r.instance);
+      if (!root) throw new AgentSecretError("folder");
+      path = (await saveAgentSecret(root, r.name, value, { replace: true })).path;
+    } catch (err) {
+      store.release(id);
+      const code = err instanceof AgentSecretError ? err.code : "write";
+      return { refused: code === "invalid_value" || code === "folder" ? code : "write" };
+    }
+    if (!store.settle(id)) return { refused: "gone" };
+    this.admitPollResults({ instance: r.instance, adapterId: r.place.adapterId, chatId: r.place.chatId, threadId: r.place.threadId ?? "" }, `secret:${r.id}`,
+      agentSecretAnsweredLine(r.person.name, r.name, path));
+    await this.endSecretRequest(r).catch(() => {});
+    return { ok: true, name: r.name };
+  }
+
+  /** The ask ended (answered or expired): its card says so; an expired one is told to the agent. */
+  private async endSecretRequest(r: SecretRequest): Promise<void> {
+    const kept = this.secretAskTexts.get(r.id);
+    this.secretAskTexts.delete(r.id);
+    if (r.state === "expired") {
+      this.admitPollResults({ instance: r.instance, adapterId: r.place.adapterId, chatId: r.place.chatId, threadId: r.place.threadId ?? "" }, `secret:${r.id}`,
+        `🔒 ${r.person.name} didn't answer your ask for the secret "${r.name}" within 15 minutes.`);
+    }
+    const personAdapter = r.person.adapterId === "web" ? null : this.worlds.get(r.person.adapterId)?.adapter as { disarmSecretCapture?(id: string): void } | undefined;
+    try { personAdapter?.disarmSecretCapture?.(r.id); } catch { /* the capture also ends by its own deadline */ }
+    this.emitSseEvent("secret_request", { instance: r.instance, request: { ...secretRequestView(r), where: kept?.where ?? (r.place.adapterId === "web" ? "web" : this.worlds.get(r.place.adapterId)?.adapter.type === "telegram" ? "telegram" : "discord") } });
+    if (r.place.adapterId === "web" || !r.messageId) return;
+    const adapter = this.worlds.get(r.place.adapterId)?.adapter ?? (r.place.adapterId === this.getPrimaryAdapterId() ? this.adapter : null);
+    const line = r.state === "saved" ? t("secret.ask_saved", r.person.name, r.name) : t("secret.ask_expired", r.name);
+    await adapter?.editMessageRemoveButtons?.(r.place.chatId, r.messageId, kept?.text ? `${kept.text}\n\n${line}` : line, r.place.threadId);
+  }
+
+  /**
+   * §4.3: a Discord click on an ask's button (before anything acknowledged it: the form must be the click's first
+   * answer). The person it is for gets the form; anyone else is told privately whose it is.
+   */
+  private onSecretRequestClick(adapterId: string, e: { id: string; userId: string; showModal(title: string, label: string): void; notice(text: string): void }): void {
+    const r = this.secretRequests().check(e.id, { adapterId, userId: e.userId });
+    if ("refused" in r) { e.notice(r.refused === "not_for_you" && r.request ? t("secret.ask_not_yours", r.request.person.name) : t("secret.ask_gone")); return; }
+    e.showModal(t("secret.ask_form_title", r.instance), r.name);
+  }
+  /** §4.3: the form's answer. Its value goes to answerSecretRequest and nowhere else (never a log, never an event). */
+  private async onSecretRequestSubmit(adapterId: string, e: { id: string; userId: string; value: string; done(text: string, ifNotDeleted?: string): void }): Promise<void> {
+    const asked = this.secretRequests().get(e.id)?.person.name ?? "";
+    const out = await this.answerSecretRequest(e.id, { adapterId, userId: e.userId }, e.value);
+    // Telegram (§4.4) deletes the person's message after the save; the second text is added when it could not.
+    e.done("ok" in out ? t("secret.ask_done", out.name) : out.refused === "not_for_you" && asked ? t("secret.ask_not_yours", asked) : out.refused !== "invalid_value" && out.refused !== "folder" && out.refused !== "write" ? t("secret.ask_gone")
+      : out.refused === "invalid_value" ? t("secret.ask_bad_value") : t("secret.ask_failed"), t("secret.tg_delete_yourself"));
+  }
+  /** §4.4: someone opened ask `id` in their Telegram private chat (its link or its button). Its person is asked for the value. */
+  private onSecretRequestStart(adapterId: string, e: { id: string; userId: string; begin(prompt: string, cancelLabel: string): void; notice(text: string): void }): void {
+    const r = this.secretRequests().check(e.id, { adapterId, userId: e.userId });
+    if ("refused" in r) { e.notice(r.refused === "not_for_you" && r.request ? t("secret.ask_not_yours", r.request.person.name) : t("secret.ask_gone")); return; }
+    e.begin(t("secret.tg_prompt", r.name), t("secret.tg_cancel"));
+  }
+  /** §4.4: a capture ended unanswered (Cancel, or a command): the person is told nothing was saved; the ask stays open. */
+  private onSecretCaptureEnd(e: { id: string; userId: string; notice(text: string): void }): void {
+    const r = this.secretRequests().get(e.id);
+    if (r) e.notice(t("secret.tg_stopped", r.name));
+  }
+  private bindSecretRequestEvents(adapter: { on(event: string, fn: (...a: never[]) => void): unknown }, adapterId: string, isCurrentAdapter: () => boolean): void {
+    adapter.on("secret_request_click", ((e: Parameters<FleetManager["onSecretRequestClick"]>[1]) => {
+      if (!isCurrentAdapter()) return;
+      try { this.onSecretRequestClick(adapterId, e); } catch { /* the click shows Discord's own failure */ }
+    }) as never);
+    adapter.on("secret_request_submit", ((e: Parameters<FleetManager["onSecretRequestSubmit"]>[1]) => {
+      if (!isCurrentAdapter()) { e.done(t("secret.ask_gone"), t("secret.tg_delete_yourself")); return; }
+      void this.onSecretRequestSubmit(adapterId, e).catch(() => { try { e.done(t("secret.ask_failed"), t("secret.tg_delete_yourself")); } catch { /* gone */ } });
+    }) as never);
+    adapter.on("secret_request_start", ((e: Parameters<FleetManager["onSecretRequestStart"]>[1]) => {
+      if (!isCurrentAdapter()) { e.notice(t("secret.ask_gone")); return; }
+      try { this.onSecretRequestStart(adapterId, e); } catch { try { e.notice(t("secret.ask_failed")); } catch { /* gone */ } }
+    }) as never);
+    adapter.on("secret_capture_end", ((e: Parameters<FleetManager["onSecretCaptureEnd"]>[0]) => {
+      try { this.onSecretCaptureEnd(e); } catch { /* nothing was saved either way */ }
+    }) as never);
+  }
+
+  /**
+   * M-4302 §4.1: who a secret ask may name on a platform — a fleet admin there or someone its connection lets speak,
+   * never a fleet bot. Unlike {@link mayAnswerReplyButtons} there is no ClassicBot-room shortcut: an ask goes to one
+   * known person, never to a bystander in the room.
+   */
+  /**
+   * S-372: whether a web person could ever answer a secret ask — the answer route takes only a web-verified session
+   * (handleSecretRequestAnswer): never a guest; the host operator ("web-user") only on a web-only fleet; an account only
+   * while it is an administrator of one of the fleet's chats (evaluateWebAuthority's isAdmin).
+   */
+  private mayAnswerSecretOnWeb(platform: string, userId: string): boolean {
+    if (platform === "web:g") return false;
+    if (userId === WEB_NAME_FALLBACK) return this.isWebOnlyFleet();
+    return [...this.worlds.keys()].some(adapterId => this.adminGate(userId, adapterId) === "ok");
+  }
+  private mayBeAskedForSecret(adapterId: string, userId: string): boolean {
+    if ([...this.worlds.values()].some(w => w.botUserId && w.botUserId === userId)) return false;
+    const access = this.worlds.get(adapterId)?.accessManager ?? (adapterId === this.getPrimaryAdapterId() ? this.accessManager : null);
+    return this.isFleetAdmin(userId, adapterId) || !!access?.isAllowed(userId);
   }
 
   /**
@@ -9667,6 +10022,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   /** #1641: why a target is not taking queued work right now, or null when nothing known holds it. */
   private deliveryWaitingReason(target: string): string | null {
     if (this.sessionOomStopped(target)) return this.sessionOomStopReason(target);
+    const signIn = this.signInLostHold(target);
+    if (signIn) return signIn;
     if (this.lifecycle.isPaused(target)) return t("delivery.hold_state", "paused");
     return this.daemons.get(target)?.notAcceptingReason?.() ?? null;
   }
@@ -13512,7 +13869,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       available: () => !this.shuttingDown && this.deliveryOutbox?.isOpen === true,
       listPending: () => this.deliveryOutbox?.listPending().filter(row => row.kind !== WORKING_RECOVERY_KIND) ?? [],
       isPaused: target => !this.sessionOomStopped(target) && this.lifecycle.isPaused(target),
-      pauseReason: target => readPauseReason(this.getInstanceDir(target)),
+      // M-4314: a sign-in pause for a login the agent has since left is lifted first, so its waiting work wakes it.
+      pauseReason: target => { this.liftSignInPauseAfterLoginChange(target); return readPauseReason(this.getInstanceDir(target)); },
       isRestarting: target => this.isInstanceRestarting(target),
       wake: async target => {
         await this.lifecycle.wake(target, 30_000, undefined, { source: "coordinator" });
@@ -13523,7 +13881,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       warmCap: () => this.fleetConfig?.defaults?.warm_cap ?? 0,
       warmOverflow: () => this.fleetConfig?.defaults?.warm_overflow ?? DEFAULT_WARM_OVERFLOW,
       wokeAt: target => this.lifecycle.wokeAtFor(target),
-      notAcceptingReason: target => this.sessionOomStopped(target) ? this.sessionOomStopReason(target) : this.daemons.get(target)?.notAcceptingReason?.() ?? null,
+      notAcceptingReason: target => this.sessionOomStopped(target) ? this.sessionOomStopReason(target) : this.signInLostHold(target) ?? this.daemons.get(target)?.notAcceptingReason?.() ?? null,
       notifyTarget: (target, text) => { this.notifyInstanceTopic(target, text); },
       notifySender: (source, text) => { this.notifyInstanceTopic(source, text); },
       kickPump: () => this.scheduleDeliveryOutboxPump(),
@@ -14803,12 +15161,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private async startAfterRestart(name: string, wasPaused: boolean, pausedAt: number | null,
     reason: ReturnType<typeof readPauseReason>, start: () => Promise<void>): Promise<void> {
     const instanceDir = this.getInstanceDir(name);
+    const pausedLogin = wasPaused ? readPausedLogin(instanceDir) : null;
     if (wasPaused) clearPausedMarker(instanceDir);
     this.lifecycle.markActivitySeedNow(name);
     try {
       await start();
     } catch (err) {
-      if (wasPaused && !this.daemons.has(name)) writePausedMarker(instanceDir, pausedAt ?? Date.now(), reason);
+      if (wasPaused && !this.daemons.has(name)) {
+        writePausedMarker(instanceDir, pausedAt ?? Date.now(), reason);
+        if (pausedLogin && isSignInPause(reason)) writePausedLogin(instanceDir, pausedLogin);
+      }
       throw err;
     } finally {
       this.lifecycle.clearActivitySeedNow(name);
@@ -15102,10 +15464,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         healthPort: this.fleetConfig?.health_port ?? 19280,
         ensureBinary: async signal => (await ensureCloudflared({ dataDir: this.dataDir, pinnedOnly: true, signal })).path,
         liveMarker: values => this.publicWebLink?.liveNamedMarker(values) ?? null,
+        liveCheckedViaTunnel: values => this.publicWebLink?.liveNamedCheckedViaTunnel(values) ?? false,
         reserve: namedTestLane(this.getTunnelLane()),
         current: input.current,
       });
-      this.logger[result.cleanup ? "warn" : "info"]({ steps: result.steps.map(s => `${s.step}:${s.code}`), typedToken: !!typed, ...(result.cleanup ? { cleanup: result.cleanup } : {}) },
+      this.logger[result.cleanup ? "warn" : "info"]({ steps: result.steps.map(s => `${s.step}:${s.code}${s.warn ? " (warning)" : ""}`), ...(result.routeProof ? { routeProof: result.routeProof } : {}), typedToken: !!typed, ...(result.cleanup ? { cleanup: result.cleanup } : {}) },
         result.cleanup ? "Named link test: the test connector's stop could not be proven; the tunnel lane stays held" : "Named link test");
       return result;
     } finally { this.namedLinkTestRunning = false; }
@@ -17861,6 +18224,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     adapter.on("callback_query", safeHandler(async (data: AdapterCallbackData) => {
       await this.receiveAdapterCallback(data, adapterId, adapter, isCurrentAdapter);
     }, this.logger, "adapter.callback_query"));
+    this.bindSecretRequestEvents(adapter as never, adapterId, isCurrentAdapter);   // M-4302 P2
     adapter.on("missed_offline", (ev: MissedOfflineInbound) => {
       if (!isCurrentAdapter()) return;
       this.recordMissedOffline(ev);
@@ -18012,6 +18376,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     adapter.on("callback_query", safeHandler(async (data: AdapterCallbackData) => {
       await this.receiveAdapterCallback(data, adapterId, adapter, isCurrentAdapter);
     }, this.logger, `adapter[${adapterId}].callback_query`));
+    this.bindSecretRequestEvents(adapter as never, adapterId, isCurrentAdapter);   // M-4302 P2
     adapter.on("missed_offline", (ev: MissedOfflineInbound) => {
       if (!isCurrentAdapter()) return;
       this.recordMissedOffline(ev);
@@ -18152,7 +18517,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           // handler without passing through the outbound path — which is how
           // `update_decision`, a coordinator-only tool, kept a way through.
           const typed = this.checkToolPermission("ipc-typed", name, toolForIpcType(msg.type)!);
-          if (typed.allowed) {
+          const floor = typed.allowed ? this.hubTurnFloor(name, toolForIpcType(msg.type)!, (msg.payload ?? {}) as Record<string, unknown>) : null;   // M-4283
+          if (floor) this.refuseTypedIpc(name, msg, floor);
+          else if (typed.allowed) {
             const run = () => this.dispatchTypedIpc(name, msg);
             await (this.requestContextPendingWork ? this.requestContextPendingWork.run(name, run) : run());
           }
@@ -18165,7 +18532,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           this.cacheInstanceProgress(name, (msg.progress as string) || null);
         } else if(msg.type==="hub_room_turn_ended"){
           if(this.instanceIpcClients.get(name)===ipc&&typeof msg.generation==="string"&&typeof msg.turn==="string")void this.hubRoomOwed?.turnEnded(name,msg.generation,msg.turn).catch(err=>this.logger.warn({err},"Hub room completion notice held"));
-        } else if (msg.type === "hub_question_input" || msg.type === "hub_question_turn_ended" || msg.type === "hub_question_turn_state" || msg.type === "hub_question_delivered") {
+        } else if (msg.type === "hub_question_input" || msg.type === "hub_question_turn_ended" || msg.type === "hub_question_turn_state" || msg.type === "hub_question_delivered" || msg.type === "hub_question_background_ended") {
           // M-3660: only the instance's current daemon speaks for its pane's turns.
           if (this.instanceIpcClients.get(name) === ipc) this.hubTurnSignal(name, msg);
         } else if (msg.type === "hub_room_input") {
@@ -19627,6 +19994,19 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     });
   }
   private connectorSettings: ConnectorSettings | null = null;
+  /**
+   * M-4291 (decision 7933bf90): whether a request over the public link may use Settings → AgEnD connectors — on the fixed
+   * (named) link only, by a verified admin (the settings role: an admin session of the current token epoch, web authority
+   * on with the fixed-link option, an admin account or the web-only owner, not "Only this computer can authorize"). Asked
+   * afresh at each call. Never throws: a failed check is a refusal.
+   */
+  connectorsOverLink(req: IncomingMessage): boolean {
+    try {
+      if (gatewayRequestContext(req)?.named !== true) return false;
+      const { role } = this.settingsRole(req);
+      return role.ok;
+    } catch { return false; }
+  }
   /** S-340: Settings → AgEnD connectors (settings-api.ts reads it from this context). */
   connectors(): ConnectorSettings | null {
     if (!this.fleetConfig) return null;
@@ -19736,6 +20116,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       respond(null, permitted.message);
       return;
     }
+    // M-4283 (H1): a Hub answer turn's floor, before and whether or not the request-context policy below runs.
+    const floor = this.hubTurnFloor(instanceName, tool === "hub_room_status" ? "hub_room_list" : tool, args);
+    if (floor) { respond(null, floor); return; }
 
     try{if(this.requestContextPolicy)requireRequestContextPolicy(this,instanceName,tool==="hub_room_status"?"hub_room_list":tool,args,originatingCall?.admission,originatingCall?.replyRoute,tool===CONNECTOR_CALL_TOOL&&this.fleetConfig?.instances[instanceName]?.mcp_servers_in_hub_answers===true);}catch(error){respond(null,(error as Error).message);return;}
     if (tool === CONNECTOR_CALL_TOOL) { void this.connectorCall(instanceName, args, respond); return; }
@@ -19928,6 +20311,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         ticket.subscribe(respond);
         return;
       }
+      // M-4302 P2: an ask for a secret, made now (a joined duplicate above never asks twice); its line is the reply's
+      // last, and on Discord its button rides the reply. Refused: the reply's error, nothing sent.
+      let secretAsk: { id: string; button: { id: string; label: string } | null; urlButton: { label: string; url: string } | null } | null = null;
+      if (args.secret_request !== undefined) {
+        const asked = await this.prepareSecretRequest(instanceName, args, outAdapter as never, threadId);
+        if ("error" in asked) { ticket.complete(null, `reply: ${asked.error}`); respond(null, `reply: ${asked.error}`); return; }
+        args.text = asked.text;
+        secretAsk = { id: asked.request.id, button: asked.button, urlButton: asked.urlButton };
+        this.secretAskViews.set(args, { ...secretRequestView(asked.request), where: asked.where });
+      }
       // #1266: the buttons' set, before the send (a click cannot match it until the message is known). Where buttons
       // cannot be shown, the choices go into the text instead.
       let replySet: { id: string; callbacks: Array<{ id: string; label: string }>; poll?: PollRender } | null = null;
@@ -19944,6 +20337,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       const replyIdentity = sentBy;                                          // #1774: taken at the handler's entry
       const original = respond;
       const respondAndRecord = (result: unknown, error?: string) => {
+        if (secretAsk) {
+          const sent = result as { messageId?: string; buttonsMessageId?: string } | null;
+          const carrying = sent?.buttonsMessageId ?? sent?.messageId;
+          if (!error && (carrying || !(secretAsk.button || secretAsk.urlButton))) { if (carrying) this.secretRequests().bind(secretAsk.id, carrying); }
+          else { this.secretRequests().discard(secretAsk.id); this.secretAskTexts.delete(secretAsk.id); }
+        }
         let buttonsView: ReplyButtonsView | null = null;
         if (replySet) {
           const sent = result as { messageId?: string; buttonsMessageId?: string } | null;
@@ -19998,10 +20397,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           String(args.chat_id ?? ""), String(args.thread_id ?? threadId ?? ""));
         if (native) args.reply_to = native;
       }
-      if (routeToolCall(outAdapter, tool, args, threadId, respondAndRecord, { ...restrictedExtras, ...(replySet ? { replyButtons: replySet.callbacks, ...(replySet.poll ? { replyPoll: replySet.poll } : {}) } : {}) })) {
+      if (routeToolCall(outAdapter, tool, args, threadId, respondAndRecord, { ...restrictedExtras, ...(replySet ? { replyButtons: replySet.callbacks, ...(replySet.poll ? { replyPoll: replySet.poll } : {}) } : {}),
+        ...(secretAsk?.button ? { replyButtons: [secretAsk.button] } : {}), ...(secretAsk?.urlButton ? { urlButtons: [secretAsk.urlButton] } : {}) })) {
         return;
       }
       if (replySet) this.replyButtonsCtl?.discard(replySet.id);
+      if (secretAsk) { this.secretRequests().discard(secretAsk.id); this.secretAskTexts.delete(secretAsk.id); }
       // routeToolCall knows "reply"; not handling it means the world changed.
       ticket.complete(null, "reply not handled");
       original(null, "reply not handled");
@@ -20141,6 +20542,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         ts,
         ...(attachments.length ? { attachments } : {}),
         ...(buttons ? { buttons } : {}),                 // #1266
+        ...(this.secretAskViews.get(args) ? { secretRequest: this.secretAskViews.get(args) } : {}),   // M-4302 P2
         ...(replyPreviews(args.previews)?.length ? { previews: replyPreviews(args.previews) } : {}),
         ...(inChannel ? { channel: true } : {}),         // #1920 §5.2
         ...(post ? { posts: buttonsPost ? [post, buttonsPost] : [post] } : {}),   // #2281 (M-3491: and its buttons message)
@@ -21681,6 +22083,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.enforceGuestSwitch();                       // #1920: a Settings save turning guests off ends their sessions
     this.observeWebAuthority();                      // #2453 review: so is a web-authority switch (off is always seen)
     if (!this.fleetConfig || !this.configPath) return;
+    if (this.savedFleetConfigSnapshot && JSON.stringify(this.localWindowsPaneWorkspaces(this.savedFleetConfigSnapshot))
+        !== JSON.stringify(this.localWindowsPaneWorkspaces(this.fleetConfig))) {
+      if (this.localPaneRootChanging) throw Error("local_pane_layout_transition_unconfirmed");
+      this.assertLocalWindowsPaneWorkspaces(this.fleetConfig);
+    }
 
     // #3147 r2: a changed or removed Hub representative's consent is invalidated durably BEFORE the change is written.
     this.observeHubAgentIncarnations(true);
@@ -24218,9 +24625,71 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   /** An instance's interaction observation, pause or wake changed (relayed by the lifecycle): recompute now, not at the tick. */
+  /** M-4293: the login an agent signs in with, as the sign-in notices name it. */
+  private signInLabel(name: string): string {
+    const backend = this.backendNameForInstance(name), profile = this.credentialProfileOf(name, backend);
+    return profile ? t("login.profile_label", backend, profile) : backend;
+  }
+
+  /** M-4293: why this agent takes nothing now because Claude recorded its sign-in ended, or null. */
+  signInLostHold(name: string): string | null {
+    return this.daemons.get(name)?.claudeSignInLostIssue?.() ? t("delivery.hold_signin_lost", this.signInLabel(name)) : null;
+  }
+
+  /**
+   * M-4293: a message kept for after this agent's sign-in. Its sender learns it once: an agent by a notice that waits for
+   * it, a person by ⏳ on the message and one line in the agent's topic per sign-in episode.
+   */
+  onSignInHeld(name: string, held: { first: boolean; swallowed: boolean; fromInstance?: string; deliveryId?: string; status?: { chatId: string; messageId: string; threadId?: string } }): void {
+    const label = this.signInLabel(name);
+    if (held.fromInstance) {
+      try {
+        this.ensureDeliveryOutbox();
+        this.deliveryOutbox!.admitSystemNotice(held.fromInstance, `signin-held:${name}:${held.deliveryId ?? randomUUID()}`,
+          t(held.swallowed ? "delivery.signin_swallowed_agent" : "delivery.signin_held_agent", name, label, held.deliveryId ?? "-"));
+      } catch (err) { this.logger.warn({ err, name }, "Could not tell the sender its message waits for the sign-in"); }
+      return;
+    }
+    if (!held.status) return;
+    this.reactMessageStatus(name, held.status.chatId, held.status.messageId, "queued", held.status.threadId);
+    if (held.first) this.notifyInstanceTopic(name, t("delivery.signin_held_person", name, label));
+  }
+
   onAttentionChanged(name: string): void {
     this.needsPauseCache.delete(name);
     this.needsYou?.poke();
+  }
+
+  /**
+   * M-4314: a sign-in pause is about the login the agent was paused on. Once the agent has been moved to another login
+   * (General's update_instance_config, Settings, the fleet default), that pause and its Needs you item ("Connect
+   * account") point at a login the agent no longer uses: the item would open Connect for the agent's NEW login, and
+   * nothing wakes a sign-in pause on its own. Lift it to an ordinary pause instead: the item clears, the next message
+   * wakes the agent on its current login, and if that login cannot sign in either, the new pause names it.
+   * `force`: the caller has just changed this agent's login (the recorded one may be missing: paused before M-4314).
+   * Returns true when it lifted one. Never starts the agent; never throws (it runs from read paths too).
+   */
+  liftSignInPauseAfterLoginChange(name: string, opts: { force?: boolean } = {}): boolean {
+    try {
+      if (!this.lifecycle.isPaused(name)) return false;
+      const dir = this.getInstanceDir(name);
+      const reason = readPauseReason(dir);
+      if (!isSignInPause(reason)) return false;
+      const backend = this.backendNameForInstance(name);
+      const now = { backend, profile: this.credentialProfileOf(name, backend) ?? null };
+      const was = readPausedLogin(dir);
+      const moved = was ? was.backend !== now.backend || was.profile !== now.profile : opts.force === true;
+      if (!moved) return false;
+      writePausedMarker(dir, readPausedAt(dir) ?? Date.now(), "idle");
+      this.logger.info({ name, reason, was, now }, "Sign-in pause lifted: the agent now uses another login");
+      this.eventLog?.insert(name, "instance_pause_lifted", { reason, ...(was ? { from_backend: was.backend, from_profile: was.profile } : {}), to_backend: now.backend, to_profile: now.profile });
+      this.onAttentionChanged(name);
+      this.wakeCoordinator?.kick();
+      return true;
+    } catch (err) {
+      this.logger.warn({ name, err: (err as Error).message }, "Could not check a sign-in pause against the agent's login");
+      return false;
+    }
   }
 
   /** M-3749: the credential profile a Claude config dir belongs to, for people and agents: its name, or "default". */
@@ -24560,6 +25029,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         let cached = this.needsPauseCache.get(name);
         if (!cached || now - cached.readAt >= NEEDS_PAUSE_TTL_MS) {
           const dir = this.getInstanceDir(name);
+          // M-4314: a sign-in pause for a login the agent has since left is not listed (and is lifted).
+          this.liftSignInPauseAfterLoginChange(name);
           cached = { reason: readPauseReason(dir), pausedAt: readPausedAt(dir), readAt: now };
           this.needsPauseCache.set(name, cached);
         }
@@ -24568,6 +25039,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         this.needsPauseCache.delete(name);
       }
       const refusedSession = this.daemons.get(name)?.claudeSessionIssue?.();
+      // M-4293: Claude's own record that this CLI's sign-in ended. A pause for it lists its own item (auth_paused).
+      // M-4314: any paused agent's CLI has quit, so the record is that gone CLI's, on the login it had then (a sign-in
+      // pause lifted by a login change leaves it behind); the next wake starts a new CLI that reads the current login.
+      const signInLost = pauseReason ? null : this.daemons.get(name)?.claudeSignInLostIssue?.() ?? null;
+      const signInLostItem = signInLost && !this.keepAliveAsksSignIn(name) ? signInLost : null;
+      const signInTarget = pauseReason === "auth" || signInLost ? this.signInFor(name) : null;
       out.push({
         name, state: p.state ?? undefined,
         interaction: p.interaction ? { kind: p.interaction.kind, owner: wait?.owner ?? null, episode: p.interaction.episode, since: p.interaction.since } : null,
@@ -24582,7 +25059,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         claudeSessionRefused: refusedSession ? { ...refusedSession, detail: t("needs.reason.claude_session_refused") } : null,
         staleAuth: this.daemons.get(name)?.staleAuthIssue?.() ?? null,
         crashedAt: crashed ? (this.needsCrashedAt.get(name) ?? null) : null,
-        signIn: pauseReason === "auth" ? this.signInFor(name) : null,
+        signIn: signInTarget,
+        signInLost: signInLostItem ? { since: signInLostItem.since, detail: (() => {
+          const backend = this.backendNameForInstance(name), profile = this.credentialProfileOf(name, backend);
+          return profile ? t("login.profile_label", backend, profile) : backend;
+        })() } : null,
         modelSwitch: this.modelObservationForInstance(name)?.active ?? null,
         modelUnavailable: this.daemons.get(name)?.codexModelIssue?.() ?? null,
         usageHold: this.daemons.get(name)?.usageHold?.() ?? null,
@@ -24674,7 +25155,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       acknowledgeMcpMissing: instance => this.acknowledgeMcpMissing(instance),
       tasks: () => this.needsYouTaskItems(),
       backendSignIns: () => this.needsYouBackendSignIns(),
-      signInKeepAlive: () => this.keepAliveAttention(),
+      signInKeepAlive: () => { const kept = this.keepAliveAttention(); return [...kept, ...this.loginEndsAttention(kept)]; },
       hubExecution: () => this.hubExecutionAttention?.() ?? [],
       hubShareLapses: () => this.hubShareLapses(),
       hubPolicyHolds: () => this.hubPolicyHolds(),
@@ -28144,6 +28625,12 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if(row.backend!=="claude-code"||row.scope.kind!=="host")continue;
       try{const selected=readClaudeCredentialSelection(this.dataDir,row.profile);if(selected)row.credential=selected;}
       catch{row.credentialUnavailable=true;}
+      // M-4297: a Team or Enterprise login near its stored end date: when it may end (never that it ended).
+      if(!row.reconnect&&row.state==="usable"&&row.credential?.source!=="managed"&&!row.credentialUnavailable){
+        const ends=this.claudeLoginEndsOf(row.profile);if(ends)row.loginEnds={from:new Date(ends.from).toISOString(),to:new Date(ends.to).toISOString()};
+      }
+      // M-4298: a setup-token profile's usage-only sign-in line.
+      if(!row.credentialUnavailable&&row.profile&&this.usageSigninOffered(row.profile)){try{row.usageSignin=usageSigninView(this.dataDir,row.profile);}catch{/* the row without it */}}
       if(row.credentialUnavailable||row.credential?.source==="managed"){
         delete row.identity;delete row.usageGroups;delete row.usageStale;delete row.usageStaleInfo;delete row.keepAlive;delete row.reconnect;
         row.state=row.credential?.kind||row.credentialUnavailable?"unknown":"not_signed_in";
@@ -28217,6 +28704,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       log: (level, msg, fields) => this.logger[level](fields, msg),
       homeOf: (backend, profile) => profile ? credentialProfileHome(this.dataDir, backend, profile) : credentialHomeSpec(backend)?.sharedRoot() ?? null,
       acquire: (backend, profile) => this.acquireKeepAliveRun(backend, profile),
+      inUseLook: (backend, profile) => this.keepAliveInUseLook(backend, profile),
+      loginEnded: (_backend, _profile, agents) => {
+        for (const name of agents) if (this.daemons.get(name)?.holdForEndedSignIn?.()) this.needsYou?.poke();
+      },
       changed: () => {
         this.needsYou?.poke();
         // #3313 review P2-7: the Accounts view reads itself again on `backend_login` (no details: each page reads its own
@@ -28228,23 +28719,44 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
   private startSignInKeepAlive(): void {
     this.keepAliveService().start();
+    this.startUsageSigninKeeper();
     // M-4240 S2: a Codex row that turns rejected or expired while its sign-in was last skipped as in use is looked at once
     // now (not a day later): keepAliveRefreshInUse decides whether it may run. Once it ran, its outcome is no longer
     // "in_use", so a row that stays rejected does not start it again until its daily look.
+    // M-4295: a look that keepAliveRefreshInUse refuses leaves the outcome "in_use", and snapshots come about once a
+    // minute: one look per sign-in per KEEPALIVE_REJECTED_LOOK_MS while its row stays rejected, not one per snapshot.
     this.stopKeepAliveUsageObserver ??= onUsageSnapshot(payload => {
       try {
         const ka = this.signInKeepAlive; if (!ka) return;
+        // M-4296: a Claude sign-in in use whose usage read the server refused is looked at now (read-only), not within the hour.
+        const claude = usageProviderIdForBackend("claude-code");
+        if (claude) {
+          const refused = new Set(tokenRefusedUsageProviderIds(payload));
+          for (const e of ka.list()) {
+            if (e.backend !== "claude-code" || !e.enabled || e.record?.outcome !== "in_use") continue;
+            if (!refused.has(e.profile ? `${claude}:${e.profile}` : claude)) continue;
+            ka.tick({ only: { backend: e.backend, profile: e.profile } }).catch(err => this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive look after a refused usage read failed"));
+          }
+        }
         const pid = usageProviderIdForBackend("codex"); if (!pid) return;
         const rejected = new Set(rejectedUsageProviderIds(payload));
+        const now = performance.now();
         for (const e of ka.list()) {
-          if (e.backend !== "codex" || !e.enabled || e.record?.outcome !== "in_use") continue;
-          if (!rejected.has(e.profile ? `${pid}:${e.profile}` : pid)) continue;
+          if (e.backend !== "codex") continue;
+          const key = this.credentialKey(e.backend, e.profile);
+          if (!rejected.has(e.profile ? `${pid}:${e.profile}` : pid)) { this.keepAliveRejectedLooks.delete(key); continue; }
+          if (!e.enabled || e.record?.outcome !== "in_use") continue;
+          const last = this.keepAliveRejectedLooks.get(key);
+          if (last !== undefined && now - last < KEEPALIVE_REJECTED_LOOK_MS) continue;
+          this.keepAliveRejectedLooks.set(key, now);
           ka.tick({ only: { backend: e.backend, profile: e.profile } }).catch(err => this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive look after a rejected usage read failed"));
         }
       } catch (err) { this.logger.debug({ err: String((err as Error)?.message ?? err) }, "Keep-alive look after a rejected usage read failed"); }
     });
   }
   private stopKeepAliveUsageObserver: (() => void) | null = null;
+  /** M-4295: when (performance.now()) the observer last looked at a rejected in-use sign-in, by credentialKey. */
+  private readonly keepAliveRejectedLooks = new Map<string, number>();
 
   /**
    * #3292 review: which sign-in each host agent is starting or running on, recorded at its start (InstanceLifecycle
@@ -28372,10 +28884,44 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return Array.isArray(users) && users.every(name => this.keepAliveAgentIdle(name));
   }
 
+  /**
+   * M-4296: the facts keep-alive's read-only look needs about an in-use Claude sign-in: the agents on it (null when a
+   * ClassicBot room, a sign-in or an agent still starting uses it too), when the last of them went idle (null when one is
+   * not at rest), whether one of their CLIs recorded the sign-in ended, and whether its usage read was refused.
+   */
+  private keepAliveInUseLook(backend: string, profile: string | null): import("./signin-keepalive.js").InUseLook | null {
+    if (backend !== "claude-code") return null;
+    const found = this.keepAliveUsers(backend, profile);
+    const users = Array.isArray(found) ? found : null;
+    let idleSince: number | null = users?.length ? 0 : null;
+    for (const name of users ?? []) {
+      const at = this.keepAliveAgentIdle(name) ? this.instanceStateCache.get(name)?.stateChangedAt : undefined;
+      if (typeof at !== "number" || !Number.isFinite(at)) { idleSince = null; break; }
+      idleSince = Math.max(idleSince ?? 0, at);
+    }
+    const pid = usageProviderIdForBackend(backend);
+    return {
+      users, idleSince,
+      signInLost: (users ?? []).some(name => !!this.daemons.get(name)?.claudeSignInLostIssue?.()),
+      usageRejected: !!pid && usageReadsTokenRefused(profile ? `${pid}:${profile}` : pid),
+    };
+  }
+
+  /**
+   * M-4296: keep-alive already asks to reconnect this agent's sign-in (its Needs you item, one per sign-in): the agent's
+   * own "AI account needs connecting" item would say it again.
+   */
+  private keepAliveAsksSignIn(name: string): boolean {
+    const lease = this.credentialLeases.get(name), ka = this.signInKeepAlive;
+    if (!lease || !ka) return false;
+    return ka.list().some(e => e.enabled && e.record?.outcome === "needs_sign_in" && e.record.attentionSince !== undefined
+      && this.credentialKey(e.backend, e.profile) === lease.key);
+  }
+
   /** M-4240 S2: an agent at rest — running, idle, no work lease, nothing on its way to it (the account switch's own rule). */
   private keepAliveAgentIdle(name: string): boolean {
     if (this.shuttingDown || this.lifecycle.hasWorkLease(name)) return false;
-    if (this.deliveryOutbox?.countForTarget(name, ["queued", "retry_wait", "delivering", "submission_started", "reconciliation_pending", "uncertain"])) return false;
+    if (this.deliveryOutbox?.countForTarget(name, DELIVERY_ON_ITS_WAY_STATES)) return false;
     const worker = this.queueWorkers.get(name); if (worker?.busy || worker?.inFlight) return false;
     return this.daemons.has(name) && this.getInstanceExecutionState(name) === "idle";
   }
@@ -28427,15 +28973,51 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const p2 = (n: number) => String(n).padStart(2, "0");
     const day = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
     const owner = this.worlds.keys().next().value;
-    // M-2932: only what a refresh showed (needs_sign_in, not_renewed, transient) — never a stored end date.
+    // M-2932: only what a refresh showed (needs_sign_in, transient) — never a stored end date (M-4297's
+    // early warning, below, is the one exception: Team and Enterprise logins, as the CLI warns).
     return ka.attention().map(a => ({
       backend: a.backend, profile: a.profile, kind: a.kind, since: a.since, signIn: this.signInFromDashboard(a.backend, a.profile),
       ...(owner ? { owner } : {}),
-      detail: t(`keepalive.${a.kind}`, BACKEND_LABELS[a.backend] ?? a.backend, a.profile ?? t("keepalive.default_name"), day(a.kind === "transient" ? a.failedSince ?? a.since : a.since)),
+      // M-4296: one found by the read-only look on a sign-in its agents use says so (nothing failed: it ended).
+      detail: t(a.endedInUse ? "keepalive.ended_in_use" : `keepalive.${a.kind}`, BACKEND_LABELS[a.backend] ?? a.backend, a.profile ?? t("keepalive.default_name"), day(a.kind === "transient" ? a.failedSince ?? a.since : a.since)),
     }));
   }
 
   /** #3292: Settings → Accounts → Keep sign-in alive (POST /ui/accounts/keep-alive). `by`: the session's label, for the fleet log. */
+  /**
+   * M-4298: Keep sign-in alive for the usage-only Claude sign-ins (on unless turned off): about once an hour, a due one not
+   * renewed in the last 23 hours gets `claude auth status` in its own dir — never a runner's dir, never a model request.
+   */
+  private usageSigninKeeper: ReturnType<typeof setTimeout> | null = null;
+  private readonly usageSigninStatus: UsageSigninStatusRunner = dir => keepAliveRunners.claudeStatus(dir, dir, AbortSignal.timeout(60_000));
+  private startUsageSigninKeeper(): void {
+    if (this.usageSigninKeeper || process.platform === "darwin") return;
+    const tick = (delay: number) => {
+      this.usageSigninKeeper = setTimeout(() => {
+        void keepUsageSigninsAlive(this.dataDir, this.usageSigninStatus)
+          .catch(err => this.logger.debug({ err: (err as Error).message }, "Usage sign-in keep-alive pass failed"))
+          .finally(() => { if (this.usageSigninKeeper) tick(60 * 60_000); });
+      }, delay);
+      this.usageSigninKeeper.unref?.();
+    };
+    tick(3 * 60_000);
+  }
+
+  /** M-4298: Settings → Accounts, a usage sign-in's Keep sign-in alive switch. */
+  setUsageSigninKeepAlive(profile: string, enabled: boolean, by: string): boolean {
+    if (!this.usageSigninOffered(profile)) return false;
+    setUsageSigninKeepAlive(this.dataDir, profile, enabled);
+    this.logger.info({ profile, enabled, by }, "Usage sign-in keep-alive changed from Settings → Accounts");
+    return true;
+  }
+
+  /** M-4298: Settings → Accounts, a usage sign-in's Disconnect: `claude auth logout` in its dir, then the dir goes. Agents are untouched. */
+  async disconnectUsageSignin(profile: string, by: string): Promise<boolean> {
+    const done = await disconnectUsageSignin(this.dataDir, profile, dir => keepAliveRunners.claudeLogout!(dir, dir, AbortSignal.timeout(60_000)));
+    if (done) { this.logger.info({ profile, by }, "Usage sign-in disconnected from Settings → Accounts"); this.forgetSignInIdentities(); }
+    return done;
+  }
+
   setAccountKeepAlive(backend: unknown, profile: unknown, enabled: unknown, fallback: unknown, by: string): KeepAliveSetResult {
     const r = this.keepAliveService().set(backend, profile, enabled, fallback);
     if (r.ok) this.logger.info({ backend, profile: profile ?? "(default)", enabled, by }, "Keep sign-in alive changed from Settings → Accounts");
@@ -28511,6 +29093,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         commit:()=>{check();const result=this.withClaudeVault(v=>v.write(profile,revision,change,actor));committed=true;return result;},
         consumers:records.map(record=>({name:record.name,
           quiesce:()=>record.daemon.quiesceClaudeCredential(),
+          ready:async()=>(await record.daemon.claudeCredentialReady?.())??true,
+          holdPaused:()=>record.daemon.holdPausedClaudeCredential?.()??null,
           stop:async()=>{const stopping=this.stopInstance(record.name,handles.get(record.name));record.epoch++;await stopping;record.stopped=true;
             record.retired=await record.daemon.claudeCredentialRetired();
             if(!record.retired){this.credentialOrphans.set(Symbol(record.name),{key,backend:"claude-code",profile,ended:()=>record.daemon.claudeCredentialRetired()});throw new ClaudeCredentialError("unavailable");}
@@ -28545,7 +29129,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   claudeSetupTokenOperation(owner: SetupTokenOwner, request: SetupTokenRequest) {
     this.claudeSetupTokensInstance ??= new ClaudeSetupTokens({ lock:this.loginWindow,
       metadata:profile=>this.claudeCredentialMetadata(profile),
-      commit:(profile,revision,value,actor,confirmation,current,claim)=>this.changeClaudeCredential(profile,revision,{kind:"setup-token",value},actor,confirmation,()=>!this.shuttingDown&&current(),claim),
+      commit:(profile,revision,value,actor,confirmation,current,claim)=>this.changeClaudeCredential(profile,revision,{kind:"setup-token",value},actor,confirmation,()=>!this.shuttingDown&&current(),claim)
+        // M-4314: a refused save after a successful sign-in left no trace anywhere but the dialog. Name and code only.
+        .catch((error:unknown)=>{this.logger.warn({profile:profile??"default",code:error instanceof ClaudeCredentialError?error.code:"unavailable",...(error instanceof ClaudeCredentialError&&error.agent?{agent:error.agent}:{})},"Setup-token sign-in finished, but saving the token was refused; nothing was saved");throw error;}),
     });
     return this.claudeSetupTokensInstance.operation({...owner,current:()=>!this.shuttingDown&&owner.current()},request);
   }
@@ -28767,6 +29353,45 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return result;
   }
 
+  /** M-4297: when a host Claude login (null: the default one) may end, if it is one to warn about now (claude-login-ends.ts). */
+  private claudeLoginEndsOf(profile: string | null, now: number = Date.now()): ClaudeLoginEnds | null {
+    try {
+      if (readClaudeCredentialSelection(this.dataDir, profile)?.source === "managed") return null;   // a setup token: no such date
+      const home = profile ? credentialProfileStoreHome(this.dataDir, "claude-code", profile) : credentialHomeSpec("claude-code")?.sharedRoot();
+      return home ? claudeLoginEnds(home, now) : null;
+    } catch { return null; }
+  }
+  /** M-4297: the logins' early warnings, read at most once a minute (Needs you recomputes every 10 s). */
+  private loginEndsCache: { at: number; list: Array<{ profile: string | null; ends: ClaudeLoginEnds }> } | null = null;
+  /**
+   * M-4297: Needs you's line for a Team or Enterprise Claude login within 3 days of its stored end date, with Connect
+   * account — the CLI's "can end at any time until". A login keep-alive already has a line for is left to that line.
+   */
+  private loginEndsAttention(kept: readonly import("./needs-you.js").SignInKeepAliveInput[]): import("./needs-you.js").SignInKeepAliveInput[] {
+    const mono = performance.now();
+    if (!this.loginEndsCache || mono - this.loginEndsCache.at >= 60_000) {
+      const list: Array<{ profile: string | null; ends: ClaudeLoginEnds }> = [];
+      for (const profile of [null, ...profilesOnDisk(this.dataDir, "claude-code")]) {
+        const ends = this.claudeLoginEndsOf(profile); if (ends) list.push({ profile, ends });
+      }
+      this.loginEndsCache = { at: mono, list };
+    }
+    const owner = this.worlds.keys().next().value;
+    const p2 = (n: number) => String(n).padStart(2, "0");
+    // S-373: this computer's time, with its zone (the line is read in Discord or Telegram too, often in another zone).
+    const zone = (d: Date) => { const off = -d.getTimezoneOffset(), a = Math.abs(off); return `UTC${off < 0 ? "-" : "+"}${Math.floor(a / 60)}${a % 60 ? `:${p2(a % 60)}` : ""}`; };
+    const when = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())} (${zone(d)})`; };
+    const now = Date.now();
+    return this.loginEndsCache.list
+      .filter(({ profile, ends }) => ends.to - now <= LOGIN_ENDS_ASK_MS && ends.to > now
+        && !kept.some(k => k.backend === "claude-code" && (k.profile ?? null) === profile))
+      .map(({ profile, ends }) => ({
+        backend: "claude-code", profile, kind: "ends_soon", since: ends.to - LOGIN_ENDS_ASK_MS, signIn: this.signInFromDashboard("claude-code", profile),
+        ...(owner ? { owner } : {}),
+        detail: t("keepalive.ends_soon", BACKEND_LABELS["claude-code"] ?? "Claude Code", profile ?? t("keepalive.default_name"), when(ends.to)),
+      }));
+  }
+
   /** M-2825: a host Claude sign-in whose own file says it is over (credential-profile.ts claudeStoreEnded); false for other CLIs. */
   private claudeSignInEnded(backend: string, profile: string | null): boolean {
     if (backend !== "claude-code") return false;
@@ -28859,8 +29484,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
     if (!opts.skipAuthCheck) this.recordLoginFlow(wanted, "login", chat.userId);
     const backend=LOGIN_BACKEND_ALIASES[backendArg.toLowerCase()]??backendArg.toLowerCase();
+    // M-4298: a usage sign-in is offered only beside a profile whose agents run on a setup-token.
+    if(opts.usage)return this.usageSigninOffered(opts.profile??null)?this.webLogin.start(backendArg, chat, opts):t("login.usage_unsupported");
     if(backend==="claude-code"&&claudeSubscriptionSuppressed(this.dataDir,opts.profile??null))return t("login.managed_credentials");
     return this.webLogin.start(backendArg, chat, opts);
+  }
+
+  /** M-4298: may this profile have a usage-only sign-in? A setup-token profile's, on Linux or Windows (macOS keeps the login in the Keychain). */
+  usageSigninOffered(profile: string | null): boolean {
+    if (!profile || process.platform === "darwin") return false;
+    try { const m = readClaudeCredentialSelection(this.dataDir, profile); return m?.source === "managed" && m.kind === "setup-token"; } catch { return false; }
   }
 
   /**
@@ -29175,6 +29808,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // waited for below like an account logout.
     this.stopKeepAliveUsageObserver?.(); this.stopKeepAliveUsageObserver = null;
     void this.signInKeepAlive?.stop();
+    if (this.usageSigninKeeper) { clearTimeout(this.usageSigninKeeper); this.usageSigninKeeper = null; }
     // Completion semantics live INSIDE the sessions: each awaits its own
     // confirmed cleanup, every tmux op on that path has a hard per-op bound
     // (web: abort ≤10 s + kill ≤31 s; legacy: create/list/kill ≤10 s each,
@@ -29950,7 +30584,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // #4567: and an open Test Room scene with agent signals on hears it too, for the agents in its room (times only).
       if (talked) this.testRoomInstance?.signalTalk(talked.instance, talked.kind, talked.at);
       // A chat message: record it, and send it WITH its id so a reconnecting stream can ask for what it missed.
-      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
+      const m = data as { instance?: unknown; sender?: unknown; text?: unknown; ts?: unknown; attachments?: unknown; messageId?: unknown; anchor?: unknown; character?: unknown; role?: unknown; retryOwner?: unknown; buttons?: unknown; secretRequest?: unknown; previews?: unknown; click?: unknown; links?: unknown; channel?: unknown; from?: unknown; replyTo?: unknown; cards?: unknown; posts?: unknown; reserved?: unknown; contactTicket?: unknown; requestProvenance?:unknown;wrap?:unknown };
       const recorded = this.webChatHistory.record({
         instance: String(m.instance ?? ""), sender: String(m.sender ?? ""), text: String(m.text ?? ""), ts: String(m.ts ?? new Date().toISOString()),
         attachments: Array.isArray(m.attachments) ? m.attachments as WebChatAttachment[] : undefined,
@@ -29960,6 +30594,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         role: typeof m.role === "string" ? m.role : undefined,
         retryOwner: m.retryOwner,
         buttons: m.buttons,
+        secretRequest: m.secretRequest,
         previews: m.previews,
         click: m.click,
         links: m.links,
@@ -29985,6 +30620,11 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (event === "reply_buttons" && data && typeof data === "object") {
       const u = data as { instance?: unknown; buttons?: unknown };
       this.webChatHistory.updateButtons(String(u.instance ?? ""), u.buttons);
+    }
+    // M-4302 P2: an ask for a secret ended — the history shows it too.
+    if (event === "secret_request" && data && typeof data === "object") {
+      const u = data as { instance?: unknown; request?: unknown };
+      this.webChatHistory.updateSecretRequest(String(u.instance ?? ""), u.request);
     }
     broadcastSseEvent(this.sseClients, event, data, onError);
   }

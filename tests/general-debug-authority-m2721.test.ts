@@ -43,6 +43,8 @@ function rig() {
     instanceIpcClients: new Map(Object.keys(config.instances).map(name => [name, { send: (m: { result: unknown; error?: string }) => { responses.push(m); return true; } }])),
     logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() },
     eventLog: null, touchActivity: () => {}, setTopicIcon: () => {}, checkToolPermission: proto.checkToolPermission,
+    // M-4283: the real Hub-turn floor, outside any Hub answer.
+    hubTurnFloor: (FleetManager.prototype as any).hubTurnFloor, hubAnswerTurns: new Map(), hubContactRestricted: () => false,
   };
   const call = async (caller: string, tool: string, args: Record<string, unknown>, senderSessionName?: string) => {
     responses.length = 0;

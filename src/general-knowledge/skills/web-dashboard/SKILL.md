@@ -603,7 +603,7 @@ as the host's own words, shown as a host-drawn line). An interaction needs a rea
 other agents, Hub questions, the ordinary chat and other people's turns get `no_lease`. 3 accepted actions a turn; 6
 calls a minute and 12 reads a minute per agent, refusals counted; the person's messages and interactions there 12 a
 minute. A long action runs on the host's timer with a host-drawn **Cancel**; its end starts no turn. The chip over the
-scene expands to the exact state text the agent read; state kept between visits has **Reset**. A scene may draw its
+scene expands to the exact state text the agent read; state kept between visits has **Reset**. The stage's bar has three views: **Normal**, **Focus** (the scene fills the Fleet panel; the scene list, settings, intro and Fleet bars hide) and **Full screen** (only the scene; Esc or Normal leaves it; offered only where the browser allows full screen). Switching never reloads the scene. A scene may draw its
 pictures from a **pack set** (`GET`/`POST /ui/office-pack-sets`, `DELETE /ui/office-pack-sets/<id>`: one shared pack
 plus per-character packs at saved versions, checked when saved and on every use — a replaced member's files are
 unavailable; a set that is no longer ok has **Use the current versions**, `GET`/`POST /ui/office-pack-sets/<id>/repin`,
@@ -938,11 +938,13 @@ chosen) and **Reasoning effort** under the model (「推理強度」; **Model de
 | General topic (fleet dispatcher) | `general_topic` | AgEnD |
 | Status emojis (Received, Queued, Processing, Delivered, Failed, …) | `status_emojis` | agent |
 
-**Runtime** (alpha; Windows computers, #2936/#2953) — **Use this PC's Windows CLIs** (`runtimes.windows_cli`), **Allow
-other Windows PCs to pair** (`runtimes.remote_runtime`), **Agents at once on each Windows PC** (1–16, default 4);
-**Connect a computer** shows a one-time PowerShell install command (15 minutes, one use; treat it like a password) and,
+**Runtime** (alpha; Windows computers, #2936/#2953) — **Use this PC's Windows CLIs** (`runtimes.windows_cli`) is first on
+the page (all this computer's own Windows needs; then **This PC → Detect again**); **Runtime policies** hold **Allow
+other Windows PCs to pair** (`runtimes.remote_runtime`) and **Agents at once on each Windows PC** (1–16, default 4);
+**Connect a computer** (for another Windows PC; over a public or named link it says to use this computer's dashboard) shows a one-time PowerShell install command (15 minutes, one use; treat it like a password) and,
 under **Manual options**, a pairing code. Each computer: its CLIs (**Install a CLI**, **Update to *version***, only while
-that PC's owner allowed it there), its accounts, and its update status. See docs/remote-runtime.md. **This PC → Detect again** needs AgEnD on Windows or WSL with interop; elsewhere it says why and what to do (pair a computer, turn interop on, mount `/mnt/c`).
+that PC's owner allowed it there), its accounts, and its update status. See docs/remote-runtime.md. **This PC → Detect again** needs AgEnD on Windows or WSL with interop; elsewhere it says why and what to do (pair a computer, turn interop on, mount `/mnt/c`). If detection fails, the card shows the reason and keeps the last list when one is available.
+If AgEnD refuses to create a persistent local Windows Agent because another Windows account can modify the folder where it keeps the Agent's files, leave the permissions in place and choose **Run once per message (default)** or use WSL.
 
 **Notifications → Host monitoring** (「主機監測」): **Monitor this computer** and **Include agent footprint** are off by default; off is explicitly saved as false. On a supported computer, **View host health** opens Fleet → Host health. Sampling runs every 30–60 seconds; local history is capped at 64 MiB. It uses a background history worker; memory and write costs vary by computer. Agent footprint is a separate opt-in: one bounded process snapshot per minute. The administrator page shows CPU as a share of total computer capacity, descendant RSS estimates, known output-file sizes, and shared service overhead separately. Workspaces are not scanned. Turning monitoring off asks before deleting its history, then waits for physical close and cleanup; a failed cleanup is not a clean Off state. Off starts no monitoring collector, timer, worker or history file.
 

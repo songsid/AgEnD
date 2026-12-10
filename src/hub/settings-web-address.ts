@@ -40,7 +40,8 @@ export interface HubWebAddressSettingsWriter {
         expiresAt: number;
         summary: HubWebAddressSummary;
     };
-    commit(ref: string, actor: HubWebAddressActor, current: () => boolean): {
+    /** `link`: M-4301, committed over the fixed link (the Hub audit names it; never stored in the operation or journal). */
+    commit(ref: string, actor: HubWebAddressActor, current: () => boolean, link?: { readonly who: string }): {
         receiptId: string;
         summary: HubWebAddressSummary;
     };
@@ -236,7 +237,7 @@ export function createHubWebAddressSettingsOperation(deps: Deps) {
             refs.set(ref, p);
             return { ref, expiresAt: p.expiresAt, summary: summary(p) };
         },
-        commit(ref, rawActor, current) {
+        commit(ref, rawActor, current, link) {
             const p = refs.get(ref);
             refs.delete(ref);
             if (!p)
@@ -276,7 +277,7 @@ export function createHubWebAddressSettingsOperation(deps: Deps) {
             journal(j);
             deps.step("web-staged");
             // The only decision: file journals are recovery indexes, not authority. Audit/TLS/session/head share this COMMIT.
-            d.commit(op, () => { assert(); load(j); return true; });
+            d.commit(op, () => { assert(); load(j); return true; }, link);
             deps.step("web-decision");
             journal({ ...j, phase: "installing" });
             install(j, s);

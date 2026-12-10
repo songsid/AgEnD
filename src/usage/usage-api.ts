@@ -282,6 +282,23 @@ export function usageReadsRejected(providerId: string, now: number = Date.now())
   return !!p && readsRejected(p);
 }
 const readsRejected = (p: ProviderUsage): boolean => p.status === "error" ? isExpiredFailure(p) : p.stale === true && p.staleCause === "expired";
+/**
+ * M-4296: a Claude usage read the server refused (401/403) with an access token that had not expired — its error row,
+ * or the last known numbers kept with that error. Unlike `readsRejected`, an access token that only lapsed (normal for
+ * a login whose agents sit idle) does not count: only a refusal says the login itself is gone.
+ */
+const readsTokenRefused = (p: ProviderUsage): boolean =>
+  (p.status === "error" ? p.errorI18n?.key : p.stale === true && p.staleCause === "expired" ? p.hintI18n?.key : undefined) === "usage.error.token_rejected";
+export function usageReadsTokenRefused(providerId: string, now: number = Date.now()): boolean {
+  if (!cache || now - cache.at > STALE_MAX_MS) return false;
+  const p = cache.payload.providers.find(x => x.id === providerId);
+  return !!p && readsTokenRefused(p);
+}
+/** M-4296: the providers a snapshot reads as refused (the rule of usageReadsTokenRefused). */
+export function tokenRefusedUsageProviderIds(payload: UsagePayload): string[] {
+  return payload.providers.filter(readsTokenRefused).map(p => p.id);
+}
+
 /** M-4240 S2: the providers a snapshot reads as rejected or expired (the same rule as usageReadsRejected). */
 export function rejectedUsageProviderIds(payload: UsagePayload): string[] {
   return payload.providers.filter(readsRejected).map(p => p.id);

@@ -28,6 +28,7 @@
  * - Directory-v2 preserves rename v1. Its ONLY decision is settings-directory-decision.ts's root SQL COMMIT (including
  *   floor/version, binding, sessions, audit and complete security notices). Its file phase is recovery progress only.
  */
+import { parseHubWebAliases, HubWebAliasError, hubPreviewOriginOf } from "./web-aliases.js";
 import { HubOwnerLeaseError, withHubSettingsWrite } from "./owner-lease.js";
 import { assertHubManagementAttestation, type HubManagementPermit } from "./roles/authority.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -100,6 +101,16 @@ interface Journal {
   old: { digest: string; manifestSha: string }; new: { digest: string; manifestSha: string; name: string | null };
 }
 interface DirectoryJournal { v: 2; id: string; op: "directory"; phase: "prepared" | "installing" | "done" }
+/** M-4300: the other-addresses op's own journal version (its staged facts live beside it, as the other v2+ ops keep theirs). */
+interface WebAliasesJournal { v: 5; id: string; op: "web-aliases"; phase: "prepared" | "committed" | "done" }
+interface WebAliasesStage { old: { digest: string; manifestSha: string }; new: { digest: string; manifestSha: string; aliases: string[] } }
+/** M-4300: the host's owner, as the fleet's Settings session check returned it (the web-address op's actor). */
+export interface HubWebAliasesActor { kind: "host-owner"; sessionId: string; requestId: string }
+export interface HubWebAliasesSummary { field: "web-aliases"; from: string[]; to: string[] }
+export interface HubWebAliasesSettingsWriter {
+  prepare(aliases: unknown, actor: HubWebAliasesActor, current: () => boolean): { ref: string; summary: HubWebAliasesSummary; expiresAt: number };
+  commit(ref: string, actor: HubWebAliasesActor, current: () => boolean): { receiptId: string; summary: HubWebAliasesSummary };
+}
 export interface HubDirectorySettingsCandidate {
   directory: HubDirectoryConfig;
   /** Omitted retains the old secret ONLY for the same URL, trust and bind identity. Never returned. */
@@ -119,7 +130,8 @@ interface PreparedDirectory {
 export interface HubDirectorySettingsWriter {
   /** Internal only: caller proves old-directory recent auth/D3, same immutable candidate admin, GUIDs and trust consent. */
   prepare(candidate: HubDirectorySettingsCandidate, actor: DirectoryActor, current: () => boolean, adminPermit?: HubManagementPermit): { ref: string; expiresAt: number };
-  commit(ref: string, actor: DirectoryActor, current: () => boolean, rotation?: HubDirectorySessionRotation, recoveryDeadline?: number): { receiptId: string; directoryEpoch: number };
+  /** `link`: M-4301, a host-owner change over the fixed link (the Hub audit names it; never stored in the operation). */
+  commit(ref: string, actor: DirectoryActor, current: () => boolean, rotation?: HubDirectorySessionRotation, recoveryDeadline?: number, link?: { readonly who: string }): { receiptId: string; directoryEpoch: number };
   /** Only the exact prior-content intent preauthorized by the original operation; never an old session/role.
    * An optional orchestration deadline is checked by the writer's final clock, not just before an await. */
   compensate(originalId: string, currentIntent: (original: HubDirectorySettingsOperation) => boolean, expiresAt?: number): { receiptId: string; directoryEpoch: number };
@@ -158,6 +170,8 @@ export interface HubSettingsWriter {
   pendingDirectory(): boolean;
   pendingWebAddress?(): boolean;
   pendingMemberAddress?(): boolean;
+  /** M-4300: the other browser addresses the Hub accepts (hub.webAliases), set by the host's owner. */
+  webAliases?: HubWebAliasesSettingsWriter;
   directory?: HubDirectorySettingsWriter;
   webAddress?: HubWebAddressSettingsWriter;
   memberAddress?: HubMemberAddressSettingsWriter;
@@ -207,9 +221,11 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
     catch { throw new HubSettingsError("unavailable", "the Hub's sealed settings do not verify"); }
     return { hub, digest, manifest, manifestSha: sha(manifest), confirmationId };
   };
-  const readJournal = (): Journal | DirectoryJournal | HubWebAddressJournal | HubMemberAddressJournal | null => {
+  const readJournal = (): Journal | DirectoryJournal | HubWebAddressJournal | HubMemberAddressJournal | WebAliasesJournal | null => {
     if (!existsSync(file(SETTINGS_JOURNAL))) return null;
-    const j = JSON.parse(readFileSync(privatePath(deps.home, SETTINGS_JOURNAL), "utf8")) as Journal | DirectoryJournal | HubWebAddressJournal | HubMemberAddressJournal;
+    const j = JSON.parse(readFileSync(privatePath(deps.home, SETTINGS_JOURNAL), "utf8")) as Journal | DirectoryJournal | HubWebAddressJournal | HubMemberAddressJournal | WebAliasesJournal;
+    if (j?.v === 5 && j.op === "web-aliases" && ["prepared", "committed", "done"].includes(j.phase)
+      && typeof j.id === "string" && /^[0-9a-f-]{36}$/.test(j.id) && Object.keys(j).sort().join() === "id,op,phase,v") return j;
     if (j?.v === 4 && j.op === "member-address" && ["prepared", "installing", "done"].includes(j.phase)
       && typeof j.id === "string" && /^[0-9a-f-]{36}$/.test(j.id) && Object.keys(j).sort().join() === "id,op,phase,v") return j;
     if (j?.v === 3 && j.op === "web-address" && ["prepared", "installing", "done"].includes(j.phase)
@@ -221,9 +237,9 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
     }
     return j;
   };
-  const writeJournal = (j: Journal | DirectoryJournal) => writePrivate("hub", SETTINGS_JOURNAL, `${JSON.stringify(j, null, 2)}\n`);
+  const writeJournal = (j: Journal | DirectoryJournal | WebAliasesJournal) => writePrivate("hub", SETTINGS_JOURNAL, `${JSON.stringify(j, null, 2)}\n`);
   const staged = (id: string, kind: "manifest" | "receipt") => `${SETTINGS_STAGED}/${id}.${kind}.json`;
-  const finish = (j: Journal) => {
+  const finish = (j: Journal | WebAliasesJournal) => {
     // The receipt is kept with the others; then nothing of this commit is left to recover.
     const receipt = readFileSync(privatePath(deps.home, staged(j.id, "receipt")), "utf8");
     writePrivate(SETTINGS_RECEIPTS, `${SETTINGS_RECEIPTS}/${j.id}.json`, receipt);
@@ -232,6 +248,7 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
   };
   const cleanup = (id: string) => {
     for (const kind of ["manifest", "receipt"] as const) rmSync(file(staged(id, kind)), { force: true });
+    rmSync(file(`${SETTINGS_STAGED}/${id}.web-aliases.json`), { force: true });
     rmSync(file(SETTINGS_JOURNAL), { force: true });
   };
   const namePatch = (name: string | null) => [name === null ? { path: ["hub", "name"], remove: true as const } : { path: ["hub", "name"], value: name }];
@@ -295,7 +312,7 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
     // Keep the exact private preimages for the original operation's bounded forward compensation, never an old DB.
     return { receiptId: op.id, directoryEpoch: op.directoryEpoch };
   };
-  const installDirectory = (p: PreparedDirectory, current: () => boolean, original?: HubDirectorySettingsOperation, rotation?: HubDirectorySessionRotation) => {
+  const installDirectory = (p: PreparedDirectory, current: () => boolean, original?: HubDirectorySettingsOperation, rotation?: HubDirectorySessionRotation, link?: { readonly who: string }) => {
     const checkTime = () => {
       const t = now();
       if (!Number.isSafeInteger(t) || t < p.createdAt || t >= p.expiresAt) throw new HubSettingsError("denied");
@@ -335,7 +352,7 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
       return checkTime(); // the session participant shares this FINAL writer-owned sample
     };
     try {
-      if (original) decision().compensate(original.id, request, decisionCheck); else decision().decide(request, decisionCheck, rotation);
+      if (original) decision().compensate(original.id, request, decisionCheck); else decision().decide(request, decisionCheck, rotation, link);
     } catch (error) {
       try { if (!decision().lookup(id)) removeDirectoryPreparation(id); } catch { /* uncertainty keeps the index and private material */ }
       throw error;
@@ -376,14 +393,14 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
       preparedDirectory.set(ref, { ...metadata, before, expected, next: structuredClone(next), secret, generation, createdAt: t, expiresAt, ...(adminPermit ? { adminPermit } : {}) });
       return { ref, expiresAt };
     },
-    commit(ref, actor, current, rotation, recoveryDeadline) {
+    commit(ref, actor, current, rotation, recoveryDeadline, link) {
       const p = preparedDirectory.get(ref); preparedDirectory.delete(ref);
       if (!p) throw new HubSettingsError("expired");
       const fresh = parseHubDirectoryDecisionMetadata({ actor, changes: p.changes, recipients: p.recipients });
       if (!same({ ...p.actor, requestId: undefined }, { ...fresh.actor, requestId: undefined })) throw new HubSettingsError("denied");
       if (recoveryDeadline !== undefined && (!Number.isSafeInteger(recoveryDeadline) || recoveryDeadline <= p.createdAt)) throw new HubSettingsError("invalid");
       const expiresAt = recoveryDeadline === undefined ? p.expiresAt : Math.min(p.expiresAt, recoveryDeadline);
-      return installDirectory({ ...p, actor: fresh.actor, expiresAt, ...(recoveryDeadline === undefined ? {} : { recoveryDeadline: expiresAt }) }, current, undefined, rotation);
+      return installDirectory({ ...p, actor: fresh.actor, expiresAt, ...(recoveryDeadline === undefined ? {} : { recoveryDeadline: expiresAt }) }, current, undefined, rotation, link);
     },
     compensate(originalId, currentIntent, expiresAt) {
       const d = decision(), original = d.operation(originalId);
@@ -416,8 +433,111 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
   const memberAddressOperation = createHubMemberAddressSettingsOperation({ home: deps.home,
     journalPath: SETTINGS_JOURNAL, stagedPath: SETTINGS_STAGED, receiptsPath: SETTINGS_RECEIPTS,
     readHub: deps.readHub, saveHub: deps.saveHub, decision: () => deps.memberAddressDecision?.() ?? null, pending, now, step });
+  // ── M-4300: web-aliases (v5) ── the rename's sealed path (staged receipt and manifest, journal, a commit point, the
+  // manifest, then hub.webAliases), its own journal version so an older AgEnD stops at `recovery` instead of guessing.
+  type AliasesPrepared = { aliases: string[]; actor: HubWebAliasesActor; oldDigest: string; newDigest: string; manifestSha: string; expiresAt: number; current: () => boolean };
+  const aliasesPrepared = new Map<string, AliasesPrepared>();
+  const aliasesOf = (hub: Record<string, unknown>): string[] => Array.isArray(hub.webAliases) ? hub.webAliases.filter((a): a is string => typeof a === "string") : [];
+  const withAliases = (hub: Record<string, unknown>, aliases: readonly string[]): Record<string, unknown> => {
+    const next: Record<string, unknown> = { ...hub };
+    if (aliases.length) next.webAliases = [...aliases]; else delete next.webAliases;   // none: the key goes (the old digest stays)
+    return next;
+  };
+  const aliasesPatch = (aliases: readonly string[]) => [aliases.length ? { path: ["hub", "webAliases"], value: [...aliases] } : { path: ["hub", "webAliases"], remove: true as const }];
+  const aliasesStagePath = (id: string) => `${SETTINGS_STAGED}/${id}.web-aliases.json`;
+  const aliasesActor = (a: unknown): HubWebAliasesActor => {
+    const o = obj(a);
+    if (o.kind !== "host-owner" || typeof o.sessionId !== "string" || !o.sessionId || o.sessionId.length > 256
+      || typeof o.requestId !== "string" || !o.requestId || o.requestId.length > 256 || Object.keys(o).length !== 3) throw new HubSettingsError("denied");
+    return { kind: "host-owner", sessionId: o.sessionId, requestId: o.requestId };
+  };
+  const webAliasesWriter: HubWebAliasesSettingsWriter = {
+    prepare(input, rawActor, current) {
+      const actor = aliasesActor(rawActor);
+      if (!currentProof(current)) throw new HubSettingsError("denied");
+      const old = image();
+      let aliases: string[];
+      try { aliases = parseHubWebAliases(input, String(old.hub.webOrigin), String(old.hub.memberOrigin), hubPreviewOriginOf(old.hub.webOrigin, old.hub.web)); }
+      catch (err) { throw new HubSettingsError("invalid", err instanceof HubWebAliasError ? err.problem : "invalid"); }
+      const from = aliasesOf(old.hub);
+      if (canonical(aliases) === canonical(from)) throw new HubSettingsError("unchanged");
+      const t = now();
+      for (const [k, p] of aliasesPrepared) if (p.expiresAt <= t) aliasesPrepared.delete(k);
+      if (aliasesPrepared.size >= MAX_PREPARED) aliasesPrepared.delete(aliasesPrepared.keys().next().value!);
+      const ref = randomBytes(24).toString("base64url"), expiresAt = t + PREPARED_MS;
+      aliasesPrepared.set(ref, { aliases, actor, oldDigest: old.digest, newDigest: hubPlanDigest(withAliases(old.hub, aliases)), manifestSha: old.manifestSha, expiresAt, current });
+      return { ref, summary: { field: "web-aliases", from, to: [...aliases] }, expiresAt };
+    },
+    commit(ref, rawActor, current) {
+      // From here to publication there is no await, as for a rename.
+      const actor = aliasesActor(rawActor);
+      const p = typeof ref === "string" ? aliasesPrepared.get(ref) : undefined;
+      if (!p) throw new HubSettingsError("expired");
+      aliasesPrepared.delete(ref);   // one use
+      if (p.expiresAt <= now()) throw new HubSettingsError("expired");
+      // The same session that prepared it, still holding the authority it was prepared under (its own check and the
+      // one prepared with), as the web-address op binds its commit.
+      if (p.actor.sessionId !== actor.sessionId || !currentProof(current) || !currentProof(p.current)) throw new HubSettingsError("denied");
+      if (pending()) throw new HubSettingsError("busy");
+      const old = image();
+      if (old.digest !== p.oldDigest || old.manifestSha !== p.manifestSha) throw new HubSettingsError("stale");
+      const from = aliasesOf(old.hub);
+      if (hubPlanDigest(withAliases(old.hub, p.aliases)) !== p.newDigest) throw new HubSettingsError("stale");
+
+      const id = randomUUID(), at = new Date(now()).toISOString();
+      const receipt = { v: 1, kind: "agend-hub-settings-receipt", id, op: "web-aliases", actor: { kind: "host-owner", sessionId: actor.sessionId },
+        requestId: actor.requestId, hubId: old.hub.hubId, oldDigest: old.digest, newDigest: p.newDigest, at };
+      const receiptText = `${JSON.stringify(receipt, null, 2)}\n`;
+      const confirmationId = sha(canonical(receipt)).slice(0, 32);
+      const signature = sealHubInitialization({ home: deps.home, planDigest: p.newDigest, confirmationId, committedAt: at });
+      const manifestText = `${JSON.stringify({ v: 1, hubId: old.hub.hubId, planDigest: p.newDigest, committedAt: at, confirmationId, signature }, null, 2)}\n`;
+      const stage: WebAliasesStage = { old: { digest: old.digest, manifestSha: old.manifestSha }, new: { digest: p.newDigest, manifestSha: sha(manifestText), aliases: [...p.aliases] } };
+      writePrivate(SETTINGS_STAGED, staged(id, "receipt"), receiptText);
+      writePrivate(SETTINGS_STAGED, staged(id, "manifest"), manifestText);
+      writePrivate(SETTINGS_STAGED, aliasesStagePath(id), `${JSON.stringify(stage, null, 2)}\n`);
+      const journal: WebAliasesJournal = { v: 5, id, op: "web-aliases", phase: "prepared" };
+      writeJournal(journal); step("staged");
+
+      let again: ReturnType<typeof image> | null = null;
+      try { again = image(); } catch { /* as stale */ }
+      if (!again || again.digest !== p.oldDigest || again.manifestSha !== p.manifestSha || !currentProof(current) || !currentProof(p.current)) { cleanup(id); throw new HubSettingsError("stale"); }
+      writeJournal({ ...journal, phase: "committed" }); step("committed");
+
+      writePrivate("hub", MANIFEST, manifestText); step("manifest");
+      deps.saveHub(aliasesPatch(p.aliases)); step("config");
+      if (hubPlanDigest(obj(deps.readHub())) !== p.newDigest) throw new HubSettingsError("recovery", "the saved settings differ from the sealed ones");
+      try { image(); } catch { throw new HubSettingsError("recovery", "the new pair does not verify"); }
+      finish({ ...journal, phase: "committed" });
+      return { receiptId: id, summary: { field: "web-aliases", from, to: [...p.aliases] } };
+    },
+  };
+  /** M-4300: an interrupted v5 commit, finished or rolled back exactly as a rename's (each file still old is finished; anything else refuses). */
+  const recoverWebAliases = (j: WebAliasesJournal) => {
+    if (j.phase === "prepared" || j.phase === "done") { cleanup(j.id); return; }
+    let st: WebAliasesStage;
+    try { st = JSON.parse(readFileSync(privatePath(deps.home, aliasesStagePath(j.id)), "utf8")) as WebAliasesStage; }
+    catch { throw new HubSettingsError("recovery", "the staged web-aliases change is unreadable"); }
+    if (!Array.isArray(st?.new?.aliases) || !st.new.aliases.every(a => typeof a === "string") || typeof st.new.digest !== "string" || typeof st.old?.digest !== "string")
+      throw new HubSettingsError("recovery", "the staged web-aliases change is unreadable");
+    const manifestSha = sha(readManifest());
+    const stagedManifest = readFileSync(privatePath(deps.home, staged(j.id, "manifest")), "utf8");
+    if (sha(stagedManifest) !== st.new.manifestSha) throw new HubSettingsError("recovery", "the staged manifest changed");
+    if (manifestSha !== st.new.manifestSha && manifestSha !== st.old.manifestSha) throw new HubSettingsError("recovery", "the manifest changed outside this commit");
+    const digest = hubPlanDigest(obj(deps.readHub()));
+    if (digest !== st.new.digest && digest !== st.old.digest) throw new HubSettingsError("recovery", "hub.* changed outside this commit");
+    if (manifestSha !== st.new.manifestSha) writePrivate("hub", MANIFEST, stagedManifest);
+    step("manifest");
+    if (digest !== st.new.digest) {
+      deps.saveHub(aliasesPatch(st.new.aliases));
+      if (hubPlanDigest(obj(deps.readHub())) !== st.new.digest) throw new HubSettingsError("recovery", "the saved settings differ from the sealed ones");
+    }
+    step("config");
+    finish(j);
+  };
+
   const writer: HubSettingsWriter = {
     pending,
+    webAliases: { ...webAliasesWriter, commit: owned(webAliasesWriter.commit) },
     pendingDirectory: () => readJournal()?.v === 2,
     pendingWebAddress: () => readJournal()?.v === 3,
     pendingMemberAddress: () => readJournal()?.v === 4,
@@ -495,6 +615,7 @@ export function createHubSettingsWriter(deps: HubSettingsWriterDeps): HubSetting
     recover() {
       const j = readJournal();
       if (!j) return;
+      if (j.v === 5) { recoverWebAliases(j); return; }
       if (j.v === 4) { memberAddressOperation.recover(j); return; }
       if (j.v === 3) { webAddressOperation.recover(j); return; }
       if (j.v === 2) { finishDirectory(j); return; }

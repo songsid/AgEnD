@@ -84,6 +84,20 @@ describe("#3429 shared member address writer", () => {
     else { const p = await control.prepare(raw, context); await expect(control.commit({ ref: p.ref }, { ...context, ...(mode === "owner" ? { ownerKey: {} } : { authorityEpoch: 2 }) })).rejects.toThrow("expired"); }
     expect(r.decision.head().revision).toBe(0); expect(r.store.read().fleets[0]!.status).toBe("active"); expect(w.pending()).toBe(false);
   });
+  it("M-4301: a commit's fixed link travels from the control's context through the writer to the decision; never stored in the operation", async () => {
+    for (const overLink of [{ who: "Alex" }, undefined]) {
+      const r = await rig(), w = r.writer(), { createHubMemberAddressControl } = await import("../src/hub/settings-member-address-control.js");
+      const control = createHubMemberAddressControl({ home: r.home, writer: w, readConfig: () => ({ hub: r.hub() }), running: () => true, settle: async () => {},
+        withDecision: async (work, owner) => { if (!owner()) throw Error("retired"); return work(r.decision); }, probe: async () => {} });
+      const commit = vi.spyOn(r.decision, "commit");
+      const context = { actor, ownerKey: {}, authorityEpoch: 1, current: () => true, ...(overLink ? { overLink } : {}) };
+      const p = await control.prepare({ origin: r.candidate.origin, listen: r.candidate.listen }, context);
+      await control.commit({ ref: p.ref }, context);
+      expect(commit).toHaveBeenCalledOnce();
+      expect(commit.mock.calls[0]![3]).toEqual(overLink);
+      expect(JSON.stringify(commit.mock.calls[0]![0])).not.toContain("Alex");
+    }
+  });
   it("a listener-only edit with an active Fleet: committed, the Fleet keeps its binding; a fully unchanged edit is still refused", async () => {
     const r = await rig(), w = r.writer(), before = r.store.read().fleets[0]!, listen = { host: "127.0.0.1", port: 19555 };
     expect(() => w.memberAddress!.prepare({ ...r.candidate, origin: r.hub().memberOrigin as string, listen: r.hub().memberListen as typeof listen }, actor, () => true)).toThrow("unchanged");

@@ -42,6 +42,14 @@ async function rig() {
   return { db, home, identity, store, decision, operation, audit, alice, bob, admin, a, b, old, clock, floor: () => floor };
 }
 describe("#3429 same-transaction transport address decision", () => {
+  it("M-4301: committed over the fixed link, the audit actor is local-host via link with the session's label; otherwise plain local-host", async () => {
+    for (const link of [{ who: "Alex" }, undefined]) {
+      const r = await rig(); r.audit.mockClear();
+      r.decision.commit(r.operation(), () => true, undefined, link);
+      const event = r.audit.mock.calls.find(c => (c[0] as { action: string }).action === "hub.member-address.changed")![0] as unknown as { actor: unknown };
+      expect(event.actor).toEqual(link ? { kind: "local-host", via: "link", who: "Alex" } : { kind: "local-host" });
+    }
+  });
   it("M3932 prepares the operation read once while head and lookup execute fresh", async () => {
     const r = await rig(), op = r.operation(); r.decision.commit(op, () => true);
     clearHubReadStatements(r.db);

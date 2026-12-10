@@ -1,0 +1,22 @@
+
+  >_ OpenAI Codex (v0.174.0)
+     ~/audit/work-p3
+
+  Tip: Use codex --worktree to start a thread in a worktree directly from the shell.
+
+
+› hello
+
+
+• ok
+
+  Worked for <1s • 21:41
+
+
+  Where should the new conversation run?
+
+
+› 1. Use current Git worktree  Keep using the current working directory
+  2. Create new Git worktree   Create a separate checkout of this repository in another directory
+
+  enter select · esc back

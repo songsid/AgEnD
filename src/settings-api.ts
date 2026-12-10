@@ -4,6 +4,7 @@ import { HOST_MONITORING_PAGE_AVAILABLE, monitoringConfig, parseMonitoringSettin
 import { handleHubWebInitHttp } from "./hub/init/web-http.js";
 import { connectInstallInfo } from "./connect/install.js";
 import { handleHubWebAddressHttp } from "./hub/settings-web-address-http.js";
+import { handleHubWebAliasesHttp } from "./hub/settings-web-aliases-http.js";
 import { handleHubMemberAddressHttp } from "./hub/settings-member-address-http.js";
 import { handleHubDirectoryHostNoticeHttp } from "./hub/settings-directory-host-notice-http.js";
 import { handleHubDirectoryHostSettingsHttp } from "./hub/settings-directory-host-http.js";
@@ -20,7 +21,7 @@ import { noteSettingsWrite, settingsUndo, undoSettingsPaths, type SettingsExecut
 import { readBoundedWebBody } from "./web-body.js";
 import { gatewayRequestContext } from "./web-request-context.js";
 import { clockPlan, hostClockSupported, readAutoSync, readWindowsOffset, realClockDeps, syncClock } from "./host-clock.js";
-import { HOST_CLOCK_SYNC_PATH } from "./settings-effect.js";
+import { LOCAL_PANE_ROOT_PATH, HOST_CLOCK_SYNC_PATH } from "./settings-effect.js";
 import { applyAppearanceChanges, applyGuestsPatch, applyVerifiedAuthorityPatch, guestsConversionFailure, guestsPreconditionFailure, parseAppearanceSettingsBody, parseWebSettingsBody } from "./web-settings-patch.js";
 import { mbText, servedCeilingBytes, uploadLimits } from "./web-upload.js";
 import { APPEARANCE_BOUNDS, APPEARANCE_DEFAULTS, effectiveAppearanceLimits } from "./web-appearance-limits.js";
@@ -236,6 +237,8 @@ export interface SettingsApiContext extends AppShellContext {
   hostClockDeps?(): import("./host-clock.js").HostClockDeps;
   eventLog?: { insert(instance: string, type: string, payload?: Record<string, unknown>): void } | null;
   hubWebAddress?():Promise<import("./hub/settings-web-address-control.js").HubWebAddressControl>;
+  /** M-4300: the Hub's other browser addresses (host owner only). */
+  hubWebAliases?():Promise<import("./hub/settings-web-aliases-http.js").HubWebAliasesControl>;
   hubMemberAddress?():Promise<import("./hub/settings-member-address-control.js").HubMemberAddressControl>;
   hubSetupSession?(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null;
   hubSetup?():Promise<import("./hub/init/web.js").HubWebInitializer>;
@@ -257,6 +260,8 @@ export interface SettingsApiContext extends AppShellContext {
   hubMemberPairing?(): ReturnType<typeof import("./hub/member/pairing-api.js").createHubMemberPairingApi> | null;
   hubMemberPairingView?(): Promise<import("./hub-pairing-summary.js").HubPairingView>;
   generalLocations?(): unknown;
+  localPaneRootStatus?(): "private" | "restart-required" | null;
+  selectLocalPaneRoot?(authorized: () => boolean, execution: SettingsExecution): Promise<{ state: "private" | "restart-required" }>;
   switchGeneralLocation?(input: unknown, authorized: () => boolean, execution: SettingsExecution): Promise<{ started: boolean; message: string }>;
   retryAdapterNow?(id: string): { queued: boolean; already_running?: boolean };
   /** #2906: the fixed address's Test connection (closed step codes only; never the token). */
@@ -368,6 +373,8 @@ export interface SettingsApiContext extends AppShellContext {
   /** Generic provider API-key verifier registry (#861). */
   /** S-340: Settings → AgEnD connectors (connector-settings.ts); absent before the Fleet is loaded. */
   connectors?(): import("./connector-settings.js").ConnectorSettings | null;
+  /** M-4291: a public-link request may use AgEnD connectors (the fixed link, a verified admin); asked at each check. */
+  connectorsOverLink?(req: IncomingMessage): boolean;
   providerSecretsEnabled?(): boolean;
   listProviderSecrets?(): ProviderSecretStatus[];
   verifyProviderSecret?(input: {
@@ -975,9 +982,12 @@ export function handleSettingsRequest(
   }
 
   // ── S-340: AgEnD connectors ──
-  // Reads, the typed-secret hold, Test and the import preview run at once (an administrator's, never over the public link
-  // for anyone else). What changes fleet.yaml or the recorded tools is a held change (settings-effect.ts), replayed here.
+  // Reads, the typed-secret hold, Test and the import preview run at once (an administrator's). What changes fleet.yaml or
+  // the recorded tools is a held change (settings-effect.ts), replayed here. M-4291: over the public link, only on the
+  // fixed link and only for a verified admin (connectorsOverLink), asked again after the body and the work.
   if (path === "/api/settings/connectors" || path.startsWith("/api/settings/connectors/")) {
+    const linkRefused = (): boolean => !!gatewayRequestContext(req) && ctx.connectorsOverLink?.(req) !== true;
+    if (linkRefused()) { json(res, 403, { error: "connectors_local_only" }, true); return true; }
     if (linkNonAdmin(req, url, ctx)) { json(res, 403, { error: "admin_required" }, true); return true; }
     const connectors = ctx.connectors?.() ?? null, fleet = ctx.fleetConfig;
     if (!connectors || !fleet) { json(res, 503, { error: "connectors_unavailable" }, true); return true; }
@@ -991,12 +1001,14 @@ export function handleSettingsRequest(
     const withBody = (max: number, run: (body: Record<string, unknown>) => unknown | Promise<unknown>, recheck = true) => {
       readBody(req, max).then(async buf => {
         if (!permitWebContinuation(req, res, ctx)) return;
+        if (linkRefused()) return json(res, 403, { ok: false, error: "connectors_local_only" }, true);
         let body: unknown;
         try { body = JSON.parse(buf.toString("utf-8") || "{}"); } catch { return json(res, 400, { ok: false, error: "invalid JSON" }, true); }
         if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { ok: false, error: "expected an object" }, true);
         let value: unknown;
         try { value = await run(body as Record<string, unknown>); } catch (err) { return refused(err); }
         if (recheck && !permitWebContinuation(req, res, ctx)) return;
+        if (recheck && linkRefused()) return json(res, 403, { ok: false, error: "connectors_local_only" }, true);
         json(res, 200, { ok: true, ...(value as object) }, true);
       }).catch(() => json(res, 400, { ok: false, error: "bad request" }, true));
       return true;
@@ -1608,6 +1620,25 @@ export function handleSettingsRequest(
 
   if (path === "/api/settings/host-clock" || path === HOST_CLOCK_SYNC_PATH) { handleHostClock(req, res, url, ctx); return true; }
 
+  if (path === LOCAL_PANE_ROOT_PATH && (method === "GET" || method === "POST")) {
+    if (gatewayRequestContext(req)) { json(res, 403, { error: "not_over_public_link" }); return true; }
+    if (method === "GET") { json(res, 200, { state: ctx.localPaneRootStatus?.() ?? null }); return true; }
+    const execution = settingsRequestExecution(req);
+    let allowed = false;
+    try { allowed = !!execution && isSettingsReplay(req) && settingsRequestLocalAdmin(req); } catch { /* stale */ }
+    if (!allowed || !execution) { json(res, 403, { error: "admin_confirmation_required" }); return true; }
+    if (!ctx.selectLocalPaneRoot) { json(res, 503, { error: "local_pane_selection_unconfirmed" }); return true; }
+    void ctx.selectLocalPaneRoot(() => settingsRequestLocalAdminCurrent(req), execution).then(result => {
+      json(res, 200, { ok: true, local_pane_root: result.state });
+    }).catch(error => {
+      const reason = error instanceof Error ? error.message : "";
+      const known = ["local_pane_busy_start", "local_pane_workspace_overlap", "local_pane_workspace_unconfirmed", "local_pane_legacy_busy", "local_pane_legacy_exit_unconfirmed", "local_pane_layout_transition_unconfirmed"];
+      ctx.logger.warn({ err: error }, "Local Windows pane location change held");
+      json(res, 409, { error: known.includes(reason) ? reason : "local_pane_selection_unconfirmed" });
+    });
+    return true;
+  }
+
   if (path === "/api/settings/general-location" && (method === "GET" || method === "POST")) {
     if (linkNonAdmin(req, url, ctx)) { json(res, 403, { error: "runtime_settings_not_over_public_link" }); return true; }   // M-3278: its admin may
     if (!ctx.generalLocations || !ctx.switchGeneralLocation) { json(res, 404, { error: "not available" }); return true; }
@@ -1670,6 +1701,7 @@ export function handleSettingsRequest(
 
   if(handleHubWebInitHttp(req,res,url,ctx))return true;
   if(handleHubWebAddressHttp(req,res,url,ctx))return true;
+  if(handleHubWebAliasesHttp(req,res,url,ctx))return true;   // M-4300
   if(handleHubMemberAddressHttp(req,res,url,ctx))return true;
   if (handleHubDirectoryHostNoticeHttp(req, res, url, ctx)) return true;
   if (handleHubDirectoryHostSettingsHttp(req, res, url, ctx)) return true;

@@ -104,6 +104,8 @@ export interface OutboundContext {
   ownContactRequests?(agent: string): unknown;
   readonly dataDir: string;
   hubContactRestricted?(agent: string): boolean;
+  /** M-4283 (H1): the refusal for a call a Hub answer turn may never make, policy or not; null lets it through. */
+  hubTurnFloor?(agent: string, tool: string, args: Record<string, unknown>): string | null;
   /** M-3660: the Hub question whose answer turn holds the restriction (its correlation id), for the refusal's text. */
   hubContactQuestion?(agent: string): string | null;
   classicContactRestricted?(instance: string): boolean;
@@ -152,6 +154,8 @@ export interface OutboundContext {
   /** M-3943: the account an agent signs in with — a profile name, "default", "invalid", or null when its backend has none. */
   credentialProfileLabel?(name: string, backend?: string): string | null;
   restartSingleInstance(name: string, opts?: { freshStart?: boolean; explicit?: boolean; carry?: { backend: string; from: string | null; to: string | null; result?: CarryResult | null } }): Promise<void>;
+  /** M-4314: an agent paused for a sign-in it no longer uses becomes an ordinary pause (its Needs you item clears). */
+  liftSignInPauseAfterLoginChange?(name: string, opts?: { force?: boolean }): boolean;
   /** Phase 2b: an operator wake that respects the warm hard cap (FleetManager.explicitWake). */
   explicitWake?(name: string, timeoutMs?: number, retryStoppedSession?: boolean): Promise<void>;
   connectIpcToInstance(name: string): Promise<void>;
@@ -200,6 +204,8 @@ export interface OutboundContext {
   instanceLaunchSupportsSteer?(instanceName: string): boolean | undefined;
   saveFleetConfig(): void;
   queueMirrorMessage?(text: string): void;
+  /** M-4293: the target's sign-in ended (Claude's own record): why its messages wait, naming the login; else null. */
+  signInLostHold?(instanceName: string): string | null;
   /** #2293: a cross-instance message to index for the dashboard's search (sender → target; never forwards or paths). */
   indexCrossInstance?(record: CrossInstanceRecord): void;
   getAdapterForInstance?(name: string): ChannelAdapter | null;
@@ -777,7 +783,9 @@ const sendToInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   if (!durableReceipt?.duplicate) ctx.indexCrossInstance?.({ messageId: ipcMeta.message_id, from: senderLabel, to: targetName, kind: ipcMeta.request_kind,
     correlationId: ipcMeta.correlation_id, taskSummary: ipcMeta.task_summary, content: message ?? "", ts: ipcMeta.ts });
   ctx.queueMirrorMessage?.(`${displayLabel(senderLabel)} → ${displayLabel(targetName)}: ${truncatePreview(hideInternalMessageIds(message ?? ""), 500)}`);
-  const targetStateWarning = recipientWarning(ctx.lifecycle.daemons.get(targetInstanceName), targetName, state === "paused");
+  const signInHold = ctx.signInLostHold?.(targetInstanceName) ?? null;
+  const targetStateWarning = signInHold ? t("delivery.target_signin_lost", targetName, signInHold)
+    : recipientWarning(ctx.lifecycle.daemons.get(targetInstanceName), targetName, state === "paused");
   const warnings = [steerFallbackWarning, targetStateWarning].filter((value): value is string => !!value);
   respond(compactSendAck({ sent: true, queued: true, target: targetName, target_state: state,
     ...(forwards?.length ? { forwards } : {}),
@@ -1888,12 +1896,19 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
   // next comes up on its own.
   const status = targetState(ctx, name);
   if (status !== "running") {
+    // M-4314: an agent paused because its OLD login could not sign in is not waiting for that login any more. Its pause
+    // becomes an ordinary one (the next message wakes it on the new login) and its Needs you item clears.
+    const signInPauseLifted = status === "paused" && (profileSwitched || backendSwitched)
+      && ctx.liftSignInPauseAfterLoginChange?.(name, { force: true }) === true;
     respond({
       success: true,
       name,
       applied: patch,
       restarted: false,
-      note: `Instance is ${status}; the new ${backendSwitched ? "backend" : "backend_options"} apply when it next starts.`,
+      note: signInPauseLifted
+        ? `Instance is paused; its sign-in pause was for the previous login, so it is now an ordinary pause and the next message wakes it with the new ${backendSwitched ? "backend" : "backend_options"}.`
+        : `Instance is ${status}; the new ${backendSwitched ? "backend" : "backend_options"} apply when it next starts.`,
+      ...(signInPauseLifted ? { sign_in_pause_lifted: true } : {}),
     });
     return;
   }
@@ -2615,7 +2630,7 @@ const deployTemplate: Handler = async (ctx, rawArgs, respond, meta) => {
             const r = res as { name: string; status?: string };
             resolve({ success: true, name: r.name, status: r.status });
           }
-        }, callerAdapterId, undefined, undefined, meta?.instanceName);
+        }, callerAdapterId, undefined, undefined, meta?.instanceName, meta?.instanceName);
       });
 
       if (!result.success) {
@@ -2681,7 +2696,7 @@ const deployTemplate: Handler = async (ctx, rawArgs, respond, meta) => {
   }
 };
 
-const teardownDeployment: Handler = async (ctx, rawArgs, respond) => {
+const teardownDeployment: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(TeardownDeploymentArgs, rawArgs, "teardown_deployment");
   if (!v.ok) { respond(null, v.error); return; }
   const { name } = v.data;
@@ -2697,6 +2712,20 @@ const teardownDeployment: Handler = async (ctx, rawArgs, respond) => {
   if (deploymentInstances.length === 0) {
     respond(null, `No deployment found with name "${name}"`);
     return;
+  }
+  // M-4283 (H2): as delete_instance — General, or the agent that deployed every one of its instances. The tag alone proves
+  // nothing (any create_instance can carry it); deployed_by is written only by deploy_template.
+  const caller = meta?.instanceName ?? "";
+  if (ctx.fleetConfig.instances[caller]?.general_topic !== true) {
+    const creators = deploymentInstances.map(n => ctx.fleetConfig!.instances[n]?.deployed_by);
+    if (creators.some(c => !c)) {
+      respond(null, `teardown_deployment denied: AgEnD has no record of who deployed "${name}", so only General can tear it down. Nothing was deleted.`);
+      return;
+    }
+    if (creators.some(c => c !== caller)) {
+      respond(null, `teardown_deployment denied: only the agent that deployed "${name}", or General, can tear it down. Nothing was deleted.`);
+      return;
+    }
   }
 
   const deleted: string[] = [];

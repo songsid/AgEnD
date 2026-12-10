@@ -10,7 +10,8 @@
  *   refuses (`invalid_grant`) blanks the stored login (`expiresAt` 0, no refresh token) while `auth status` still says
  *   signed in, so "sign in again" is read from the file too, never from the answer. The stored `refreshTokenExpiresAt`
  *   is not a deadline (M-2932): a refresh keeps min(old, new), so it stays the first sign-in's date while the server keeps
- *   renewing, and Claude Code ignores it once a refresh landed past it. Nothing is said from it.
+ *   renewing, and Claude Code ignores it once a refresh landed past it. Keep-alive says nothing from it; for Team and
+ *   Enterprise logins (ENDS_AT_DATE_PLANS) the early warning in claude-login-ends.ts (M-4297) does, as the CLI does.
  * - Codex: `codex login status` never refreshes. `codex app-server` → `account/read {refreshToken:true}` forces one with
  *   no model call. It answers the same either way; what happened is read back: `last_refresh` in `auth.json` moved (it
  *   refreshed), the answer's account is null (the server refused the refresh token: sign in again), else a transient
@@ -40,6 +41,7 @@ import { isCredentialProfileName } from "./backend/credential-profile.js";
 import { hostIds, type HostCliWith } from "./cli-registry.js";
 import { readAntigravityStoreMeta, type AntigravityStoreMeta } from "./antigravity-store.js";
 import { credentialProfileLaunch } from "./backend/credential-profile.js";
+import { USAGE_SIGNIN_ARGS } from "./usage/claude-usage-signin.js";
 
 /** The CLIs that have a "Keep sign-in alive" run (cli-registry.ts: `host.keepAlive`). */
 export const KEEPALIVE_BACKENDS: readonly KeepAliveBackend[] = Object.freeze(hostIds("keepAlive") as KeepAliveBackend[]);
@@ -65,6 +67,9 @@ export const AGY_WAKE_MS = 5 * MIN;
 export const AGY_BACKOFF_MS = 30 * MIN;
 
 export const SETTINGS_FILE = "signin-keepalive.json";
+/** M-4296: a Claude sign-in whose agents have all been idle this long is looked at (read-only) on each hourly wake. */
+export const IDLE_LOOK_AFTER_MS = HOUR;
+const KEPT_BY_MAX = 20;
 const WORK_DIR = "signin-keepalive";
 
 // ── What a run decides ─────────────────────────────────────────────────────────────────────────────────────────
@@ -72,7 +77,8 @@ const WORK_DIR = "signin-keepalive";
 export type Outcome =
   | "refreshed" | "fallback_refreshed" | "not_needed" | "checked"   // fine ("checked": signed in, the renewal not readable — macOS Keychain)
   | "in_use" | "unsupported" | "keyring"                           // left alone ("keyring": Antigravity's default sign-in is in the system keyring: no file to renew or read back)
-  | "not_renewed" | "needs_sign_in" | "transient";                 // wants attention (transient: after a while)
+  | "not_renewed"                                                  // M-4316: not moved by the check, nothing proves it ended (Claude Code renews it on use): no Needs you
+  | "needs_sign_in" | "transient";                                 // wants attention (transient: after a while)
 
 export interface KeepAliveRecord {
   lastAt?: number;
@@ -85,6 +91,12 @@ export interface KeepAliveRecord {
   failCount?: number;
   failSince?: number;
   attentionSince?: number;
+  /** M-4296: on an "in_use" record, the agents keeping the sign-in connected (as their CLIs were launched). */
+  keptBy?: string[];
+  /** M-4296: on an "in_use" record, when the read-only look last ran with every one of them idle. */
+  idleLookAt?: number;
+  /** M-4296: on a "needs_sign_in" record, found by the read-only look on a sign-in its agents use (not a refused refresh). */
+  endedInUse?: true;
 }
 export interface KeepAliveEntry { backend: KeepAliveBackend; profile: string | null; enabled: boolean; fallback?: boolean; record?: KeepAliveRecord }
 
@@ -161,15 +173,16 @@ export function nextRecord(prev: KeepAliveRecord | undefined, outcome: Outcome, 
     const due = (!opts.byTimeOnly && failCount >= TRANSIENT_RUNS) || now - failSince >= TRANSIENT_MS;
     return { ...base, failCount, failSince, attentionSince: due ? (prev?.outcome === "transient" && prev.attentionSince !== undefined ? prev.attentionSince : now) : undefined };
   }
-  const { failCount: _c, failSince: _s, attentionSince: _a, ...rest } = base;
-  if (outcome === "needs_sign_in" || outcome === "not_renewed") {
-    return { ...rest, attentionSince: prev?.outcome === outcome && prev.attentionSince !== undefined ? prev.attentionSince : now };
+  const { failCount: _c, failSince: _s, attentionSince: _a, keptBy: _k, idleLookAt: _i, endedInUse: _e, ...rest } = base;
+  if (outcome === "in_use") return { ...rest, ...(facts.keptBy ? { keptBy: facts.keptBy } : {}), ...(facts.idleLookAt !== undefined ? { idleLookAt: facts.idleLookAt } : {}) };
+  if (outcome === "needs_sign_in") {
+    return { ...rest, ...(facts.endedInUse ? { endedInUse: true as const } : {}), attentionSince: prev?.outcome === outcome && prev.attentionSince !== undefined ? prev.attentionSince : now };
   }
   return rest;
 }
 
-export type AttentionKind = "needs_sign_in" | "not_renewed" | "transient";
-export interface KeepAliveAttention { backend: KeepAliveBackend; profile: string | null; kind: AttentionKind; since: number; endsAt?: number; failedSince?: number }
+export type AttentionKind = "needs_sign_in" | "transient";
+export interface KeepAliveAttention { backend: KeepAliveBackend; profile: string | null; kind: AttentionKind; since: number; endsAt?: number; failedSince?: number; endedInUse?: true }
 
 /** What wants a person now, from the switched-on sign-ins' records (pure; the end date is recomputed on each read). */
 export function attentionOf(entries: readonly KeepAliveEntry[], now: number): KeepAliveAttention[] {
@@ -177,8 +190,11 @@ export function attentionOf(entries: readonly KeepAliveEntry[], now: number): Ke
   for (const e of entries) {
     if (!e.enabled || !e.record) continue;
     const r = e.record;
-    if ((r.outcome === "needs_sign_in" || r.outcome === "not_renewed" || r.outcome === "transient") && r.attentionSince !== undefined) {
-      out.push({ backend: e.backend, profile: e.profile, kind: r.outcome, since: r.attentionSince, ...(r.outcome === "transient" && r.failSince !== undefined ? { failedSince: r.failSince } : {}) });
+    // M-4316: `not_renewed` is not here (a record stored by an older version with its attentionSince included): the status
+    // check not moving the token proves nothing (a server gate can keep it from refreshing), and Claude Code renews it on use.
+    if ((r.outcome === "needs_sign_in" || r.outcome === "transient") && r.attentionSince !== undefined) {
+      out.push({ backend: e.backend, profile: e.profile, kind: r.outcome, since: r.attentionSince, ...(r.outcome === "transient" && r.failSince !== undefined ? { failedSince: r.failSince } : {}),
+        ...(r.outcome === "needs_sign_in" && r.endedInUse ? { endedInUse: true as const } : {}) });
     }
     // M-2932: no line from the stored end date — it is not a deadline (see the head of this file); a login that really
     // stopped is asked for by its refused refresh (needs_sign_in above).
@@ -186,6 +202,38 @@ export function attentionOf(entries: readonly KeepAliveEntry[], now: number): Ke
   return out;
 }
 
+
+/**
+ * M-4296: what the fleet knows about a Claude sign-in its agents use, for the read-only look. `users`: the agents on it
+ * (null: something else uses it too — a ClassicBot room, a sign-in running — so it is only "in use"); `idleSince`: when
+ * the last of them went idle (null: one of them is not idle); `signInLost`: one of their CLIs recorded the sign-in
+ * ended (M-4293); `usageRejected`: the usage read was refused with an access token that had not expired.
+ */
+export interface InUseLook { users: string[] | null; idleSince: number | null; signInLost: boolean; usageRejected: boolean }
+
+/** Team and Enterprise logins stop at their stored end date (Claude Code 2.1.340, M-4293); other plans may run past it. */
+export const ENDS_AT_DATE_PLANS: ReadonlySet<string> = new Set(["team", "enterprise"]);
+
+/**
+ * M-4296: an in-use Claude sign-in's record, from reading only — never a CLI, never a refresh, so nothing races the
+ * agents' own CLIs for the single-use refresh token. Its agents keep it renewed while they work; a sign-in that ended
+ * while they all sat idle is found from proof only:
+ * - one of their CLIs recorded the end (M-4293);
+ * - with every agent idle at least IDLE_LOOK_AFTER_MS:
+ *   - Claude blanked the file (`expiresAt` 0, no refresh token), or it is gone;
+ *   - the usage read was refused with an access token that had not expired;
+ *   - a Team or Enterprise login is past its stored end date, where Claude Code 2.1.340 stops.
+ * Anything else stays "in use", with the agents that keep it and the time of the idle look.
+ */
+export function claudeInUseRecord(prev: KeepAliveRecord | undefined, meta: ClaudeMeta, now: number, look: InUseLook, keychain = false): KeepAliveRecord {
+  const dates: Partial<KeepAliveRecord> = meta.state === "ok" ? { ...(meta.expiresAt ? { expiresAt: meta.expiresAt } : {}), ...(meta.endsAt ? { endsAt: meta.endsAt } : {}) } : {};
+  const keptBy = look.users?.length ? { keptBy: look.users.slice(0, KEPT_BY_MAX) } : {};
+  if (look.signInLost) return nextRecord(prev, "needs_sign_in", now, { ...dates, endedInUse: true });
+  if (!look.users || look.idleSince === null || now - look.idleSince < IDLE_LOOK_AFTER_MS) return nextRecord(prev, "in_use", now, { ...dates, ...keptBy });
+  const ended = (meta.state === "missing" && !keychain) || claudeDead(meta) || look.usageRejected
+    || (meta.state === "ok" && meta.endsAt !== undefined && meta.endsAt <= now && meta.plan !== undefined && ENDS_AT_DATE_PLANS.has(meta.plan));
+  return ended ? nextRecord(prev, "needs_sign_in", now, { ...dates, endedInUse: true }) : nextRecord(prev, "in_use", now, { ...dates, ...keptBy, idleLookAt: now });
+}
 
 // ── Settings file ──────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -212,7 +260,9 @@ export function readEntries(dataDir: string): KeepAliveEntry[] {
 const OUTCOMES: ReadonlySet<string> = new Set(["refreshed", "fallback_refreshed", "not_needed", "checked", "in_use", "unsupported", "keyring", "not_renewed", "needs_sign_in", "transient"]);
 function cleanRecord(r: Record<string, any>): KeepAliveRecord | undefined {
   const out: KeepAliveRecord = {};
-  for (const k of ["lastAt", "expiresAt", "endsAt", "lastRefresh", "failCount", "failSince", "attentionSince"] as const) { const v = num(r[k]); if (v !== undefined) out[k] = v; }
+  for (const k of ["lastAt", "expiresAt", "endsAt", "lastRefresh", "failCount", "failSince", "attentionSince", "idleLookAt"] as const) { const v = num(r[k]); if (v !== undefined) out[k] = v; }
+  if (r.endedInUse === true && out.outcome === "needs_sign_in") out.endedInUse = true;
+  if (Array.isArray(r.keptBy)) { const names = r.keptBy.filter((n: unknown): n is string => typeof n === "string" && /^[\w.-]{1,64}$/.test(n)).slice(0, KEPT_BY_MAX); if (names.length) out.keptBy = names; }
   if (typeof r.outcome === "string" && OUTCOMES.has(r.outcome)) out.outcome = r.outcome as Outcome;
   if (typeof r.planType === "string" && /^[a-z0-9_-]{1,32}$/.test(r.planType)) out.planType = r.planType;
   return Object.keys(out).length ? out : undefined;
@@ -236,6 +286,8 @@ export interface KeepAliveRunners {
   claudeStatus(configDir: string | null, cwd: string, signal: AbortSignal): Promise<ClaudeStatusRun>;
   /** The opt-in fallback: one tiny `claude -p` on the smallest model, no tools, no MCP, no settings, no saved session. */
   claudeFallback(configDir: string | null, cwd: string, signal: AbortSignal): Promise<{ code: number | null }>;
+  /** M-4298: `claude auth logout` in a usage-only sign-in's own dir (its Disconnect). Absent from a test's fake runners. */
+  claudeLogout?(configDir: string, cwd: string, signal: AbortSignal): Promise<{ code: number | null }>;
   /** `codex app-server` → initialize → `account/read {refreshToken:true}`, CODEX_HOME = `runHome`. */
   codexRefresh(runHome: string, signal: AbortSignal): Promise<CodexRefreshRun>;
   /** `agy [--app_data_dir <folder>] models` (a named account's launch: its arguments and the variables that keep its sign-in in its own file; none for the default sign-in). Lists models; no prompt, no model call. */
@@ -300,6 +352,11 @@ export function makeRunners(bin: { claude: string; codex: string; agy?: string }
     const m = /"loginExpiresAt"\s*:\s*"([0-9TZ:.+-]{10,40})"/.exec(r.stdout), at = m ? Date.parse(m[1]) : NaN;
     return { code: r.code, loggedIn: parsed.loggedIn, ...(Number.isFinite(at) ? { loginExpiresAt: at } : {}) };
   },
+  // M-4298: Disconnect of a usage-only sign-in (its own dir only): `claude auth logout`, nothing else.
+  async claudeLogout(configDir, cwd, signal) {
+    const r = await runCli(bin.claude, [...USAGE_SIGNIN_ARGS.logout], { env: runEnv({ CLAUDE_CONFIG_DIR: configDir }), cwd, timeoutMs: CLAUDE_TIMEOUT_MS, signal });
+    return { code: r.code };
+  },
   async claudeFallback(configDir, cwd, signal) {
     const r = await runCli(bin.claude, ["-p", "Reply with the single word OK.", "--model", "haiku", "--max-turns", "1", "--tools", "", "--strict-mcp-config",
       "--no-session-persistence", "--disable-slash-commands", "--setting-sources", "project", "--output-format", "json"],
@@ -359,6 +416,13 @@ export interface KeepAliveDeps {
    * keeps the window, keeps agents from starting on this sign-in, and counts as an account writer until `release()`.
    */
   acquire(backend: KeepAliveBackend, profile: string | null): KeepAliveHold | "in_use" | "busy";
+  /**
+   * M-4296: an in-use Claude sign-in's facts for the read-only look (claudeInUseRecord). Absent or null: the sign-in is
+   * only recorded as in use, as before.
+   */
+  inUseLook?(backend: KeepAliveBackend, profile: string | null): InUseLook | null;
+  /** M-4296: the read-only look found the sign-in ended: its agents' deliveries wait (M-4293's hold). */
+  loginEnded?(backend: KeepAliveBackend, profile: string | null, agents: readonly string[]): void;
   /** Something a page or Needs you shows changed. */
   changed(): void;
   runners?: KeepAliveRunners;
@@ -366,7 +430,7 @@ export interface KeepAliveDeps {
   claudeKeychain?: boolean;
 }
 
-export interface KeepAliveView { enabled: boolean; fallback?: boolean; expiresAt?: string; lastAt?: string; lastOutcome?: Outcome; planType?: string }
+export interface KeepAliveView { enabled: boolean; fallback?: boolean; expiresAt?: string; lastAt?: string; lastOutcome?: Outcome; planType?: string; keptBy?: string[]; idleLookAt?: string }
 export type SetResult = { ok: true } | { ok: false; error: "backend" | "profile" | "fallback" | "write" };
 
 const iso = (ms: number | undefined) => ms === undefined ? undefined : new Date(ms).toISOString();
@@ -487,6 +551,8 @@ export class SignInKeepAlive {
       ...(!staleSignIn && r?.lastAt !== undefined ? { lastAt: iso(r.lastAt) } : {}),
       ...(!staleSignIn && r?.outcome ? { lastOutcome: r.outcome } : {}),
       ...(planType ? { planType } : {}),
+      ...(!staleSignIn && r?.outcome === "in_use" && r.keptBy?.length ? { keptBy: [...r.keptBy] } : {}),
+      ...(!staleSignIn && r?.outcome === "in_use" && r.idleLookAt !== undefined ? { idleLookAt: iso(r.idleLookAt) } : {}),
     };
   }
 
@@ -526,7 +592,11 @@ export class SignInKeepAlive {
       if (opts.backend && e.backend !== opts.backend) continue;
       const now = this.now(), last = e.record?.lastAt;
       // Antigravity's token lasts an hour, so it is not "about once a day": its own run decides from the token file whether it is due (a read, no process), and a run that was not due costs nothing.
-      if (e.backend !== "antigravity" && !opts.force && !opts.only && last !== undefined && now - last < RUN_EVERY_MS && last <= now + HOUR) continue;
+      // M-4296: a sign-in last found in use is looked at on each hourly wake: a Claude one is read (no CLI, no refresh),
+      // so one that ended while its agents sat idle is found within the hour; and one whose agents have all gone is taken
+      // over within the hour, not the next day (an admission that is still "in use" costs nothing and logs nothing).
+      const inUseLook = e.record?.outcome === "in_use";
+      if (e.backend !== "antigravity" && !inUseLook && !opts.force && !opts.only && last !== undefined && now - last < RUN_EVERY_MS && last <= now + HOUR) continue;
       const home = this.deps.homeOf(e.backend, e.profile);
       if (!home) continue;
       if (e.profile !== null && !existsSync(home)) {          // the profile was removed: forget it, never ask anyone to sign it in
@@ -542,7 +612,15 @@ export class SignInKeepAlive {
       let record: KeepAliveRecord;
       const hold = this.deps.acquire(e.backend, e.profile);
       if (hold === "busy") continue;                          // a sign-in holds the window: the next wake tries again
-      if (hold === "in_use") record = nextRecord(e.record, "in_use", now, this.datesOf(e.backend, home));
+      if (hold === "in_use") {
+        const look = e.backend === "claude-code" ? this.deps.inUseLook?.(e.backend, e.profile) ?? null : null;
+        record = look ? claudeInUseRecord(e.record, readClaudeMeta(home), now, look, this.deps.claudeKeychain === true)
+          : nextRecord(e.record, "in_use", now, this.datesOf(e.backend, home));
+        if (look?.users?.length && record.outcome === "needs_sign_in") {
+          try { this.deps.loginEnded?.(e.backend, e.profile, look.users); }
+          catch (err) { this.deps.log("warn", "Sign-in keep-alive: could not hold the agents of an ended sign-in", { err: String((err as Error)?.message ?? err) }); }
+        }
+      }
       else {
         const epoch = this.epoch, gen = this.generation.get(key) ?? 0, controller = new AbortController();
         // Still wanted: the service not stopped, this sign-in's setting unchanged and on (and, for the fallback, allowing it).
@@ -567,8 +645,11 @@ export class SignInKeepAlive {
       this.entries = this.entries.map(x => x === current ? { ...current, record } : x);
       changed = true;
       // Antigravity is looked at often: a pass that found nothing new (the same outcome, dates and attention) is saved but does not tell the pages or Needs you again.
-      if (!(e.backend === "antigravity" && sameState(e.record, record))) notify = true;
-      this.deps.log(record.outcome === "transient" || record.outcome === "needs_sign_in" || record.outcome === "not_renewed" ? "warn" : "info", "Sign-in keep-alive", {
+      const quiet = (e.backend === "antigravity" || record.outcome === "in_use") && sameState(e.record, record);
+      if (!quiet) notify = true;
+      // M-4296: an hourly look that found it still in use, as before, is not logged again.
+      if (record.outcome === "in_use" && sameState(e.record, record)) continue;
+      this.deps.log(record.outcome === "transient" || record.outcome === "needs_sign_in" ? "warn" : "info", "Sign-in keep-alive", {
         backend: e.backend, profile: e.profile ?? "(default)", outcome: record.outcome,
         // M-2932: no endsAt — the stored end date is not a deadline, and a log line naming it reads like one.
         ...(record.expiresAt ? { expiresAt: iso(record.expiresAt) } : {}),

@@ -1,0 +1,19 @@
+
+  >_ OpenAI Codex (v0.174.0)
+     ~/audit/work-b
+  permissions: YOLO mode
+
+  Tip: Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower cost.
+
+
+  >_ Session status                                                                                                                         v0.174.0
+
+   Overview   Configuration   Session
+
+  Model:               mock-model (reasoning none, summaries auto)
+  Model provider:      mock
+  Directory:           ~/audit/work-b
+  Permissions:         Full Access
+  Agents.md:           <none>
+
+  ←/→ tabs · ↑/↓/j/k select · c copy all · esc close

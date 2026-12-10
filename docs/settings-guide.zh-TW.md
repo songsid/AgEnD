@@ -54,8 +54,8 @@ Fleet 管理員在此新增 Agent、調整設定或控制執行狀態。Runtime 
 
 選擇 Windows Agent 的執行位置。Windows Runtime 為實驗性功能，兩種連接方式預設都關閉。Fleet 管理員調整此頁；在配對電腦上安裝 CLI 或管理帳號，還需要那台電腦的擁有者允許。
 
-- **使用這台電腦 Windows 上的 CLI** 使用 AgEnD 所在電腦的 Windows CLI。**允許其他 Windows 電腦配對**則開放其他電腦連線。**每台 Windows 電腦同時執行的 Agent 數**限制每台電腦的常駐終端機 Agent，預設 4，可選 1–16。逐則訊息執行的 Agent 另有執行上限。
-- **連接電腦**提供一次性 PowerShell 安裝指令；也可到「手動選項」取得配對碼或 ZIP。在 AgEnD 電腦上複製安裝指令或下載套件。手動配對須核對指紋，再核准該電腦。
+- **使用這台電腦 Windows 上的 CLI** 在頁面最上方，使用 AgEnD 所在電腦的 Windows 只需要它。開啟後，在**本機**卡片按**重新偵測**。**允許其他 Windows 電腦配對**在**Runtime 政策**裡，開放其他電腦連線。兩者預設都關閉。**每台 Windows 電腦同時執行的 Agent 數**限制每台電腦的常駐終端機 Agent，預設 4，可選 1–16。逐則訊息執行的 Agent 另有執行上限。
+- **連接電腦**用於其他 Windows 電腦，提供一次性 PowerShell 安裝指令；也可到「手動選項」取得配對碼或 ZIP。在 AgEnD 電腦上複製安裝指令或下載套件。手動配對須核對指紋，再核准該電腦。透過公開連結或固定網址開啟時，頁面會請你在 AgEnD 電腦自己的儀表板上操作，不會產生安裝指令。
 - **這台電腦**顯示 CLI 診斷，在支援的環境可重新偵測。**已連接的電腦**起初是空清單。可重新整理電腦或 CLI 清單、查看版本與帳號、安裝或更新支援的 CLI、修復安裝或撤銷配對。離線時顯示最後一次取得的清單。[Windows Runtime 指南](https://github.com/songsid/AgEnD/blob/c2f0f2614d9d3222297d3871fa247465a1c133fd/docs/windows-runtime.zh-TW.md)
 
 ![Runtime 分頁](../website/public/assets/settings-guide/runtimes.zh-TW.png)

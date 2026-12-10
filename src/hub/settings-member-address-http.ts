@@ -6,7 +6,9 @@ import { readBoundedWebBody } from "../web-body.js";
 import { parseStrictJson } from "./validation.js";
 import { HubMemberAddressError } from "./settings-member-address-policy.js";
 import type { HubMemberAddressControl } from "./settings-member-address-control.js";
-export interface HubMemberAddressHttpDeps {
+import type { HubLinkNoticeDeps } from "../hub-link-notice.js";
+import { noticeAddress } from "./link-notice-address.js";
+export interface HubMemberAddressHttpDeps extends HubLinkNoticeDeps {
     hubSetupSession?(req: IncomingMessage): HubInitHostOwner | null;
     hubMemberAddress?(): Promise<HubMemberAddressControl>;
 }
@@ -51,7 +53,7 @@ export function handleHubMemberAddressHttp(req: IncomingMessage, res: ServerResp
     });
     const current = () => !closed && source.current() === true;
     const ctx = { actor: { kind: "host-owner" as const, sessionId: source.sessionId, requestId: source.requestId },
-        ownerKey: source.ownerKey, authorityEpoch: source.authorityEpoch, current };
+        ownerKey: source.ownerKey, authorityEpoch: source.authorityEpoch, current, ...(source.overLink ? { overLink: source.overLink } : {}) };
     void (async () => {
         if (!current())
             throw new HubMemberAddressError("denied");
@@ -68,11 +70,21 @@ export function handleHubMemberAddressHttp(req: IncomingMessage, res: ServerResp
         }
         if (!current())
             throw new HubMemberAddressError("denied");
+        if (action === "/prepare" && deps.hubLinkNotices && !deps.hubLinkNotices.hasRoom(source))
+            throw new HubMemberAddressError("busy");
         const control = await deps.hubMemberAddress!();
         if (!current())
             throw new HubMemberAddressError("denied");
         const result = !action ? await control.read(ctx) : list ? await control.notices(ctx, before === null ? undefined : Number(before))
             : noticeAck ? await control.acknowledge(noticeAck[1]!, ctx) : action === "/prepare" ? await control.prepare(input, ctx) : await control.commit(input, ctx);
+        // M-4292: over the fixed link, the committed Fleet connection address posts the security Notice — told as soon as the
+        // control answers, so a closed connection or a lapse after the commit still posts it.
+        if (action === "/prepare")
+            deps.hubLinkNotices?.prepared(source, (result as { ref?: unknown }).ref, { kind: "link",
+                lines: noticeAddress("hub_link_notice.member_address", (input as { origin?: unknown } | undefined)?.origin) });
+        else if (action === "/commit")
+            deps.hubLinkNotices?.committed(source, (input as { ref?: unknown }).ref,
+                { kind: "link", lines: noticeAddress("hub_link_notice.member_address", (result as { origin?: unknown }).origin) });
         if (!current())
             throw new HubMemberAddressError("denied");
         send(res, 200, result);

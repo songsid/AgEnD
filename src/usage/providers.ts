@@ -1,4 +1,5 @@
 import { claudeSubscriptionSuppressed, readClaudeCredentialSelection } from "../claude-credential-launch.js";
+import { claudeUsageSigninDir, judgeSeat, lastSeat, readUsageSigninLogin, refreshUsageSignin, rememberSeat, usageSigninDue, type UsageSigninStatusRunner } from "./claude-usage-signin.js";
 /**
  * AI subscription usage providers — read the credentials the CLI backends
  * already saved on this machine and fetch live plan usage from each vendor's
@@ -133,6 +134,8 @@ export interface ProviderUsage {
   staleCause?: UsageStaleCause;
   /** True when a rate-limit error has no stale data — a transient, non-alarming failure. */
   transient?: boolean;
+  /** M-4298: a setup-token profile's numbers read through its usage-only sign-in (claude-usage-signin.ts). */
+  via?: "usage-signin";
   metrics: UsageMetric[];
 }
 
@@ -477,6 +480,8 @@ export function redactManagedClaudeUsage(provider:ProviderUsage,now:number=Date.
  if(provider.id!=="claude"&&!provider.id.startsWith("claude:"))return provider;
  const profile=provider.profile??(provider.id.startsWith("claude:")?provider.id.slice(7):null);
  if(!claudeSubscriptionSuppressed(getAgendHome(),profile))return provider;
+ // M-4298: read through the profile's usage sign-in, while that sign-in is still in place and not another account's.
+ if(provider.via==="usage-signin"&&profile&&usageSigninReadable(profile))return provider;
  // M-4084: a profile signed in by setup-token has its own agents' statusline limits, when they are provably this token's.
  const token=tokenStatusline(profile,now);
  if(token)return {id:provider.id,name:provider.name,...(provider.profile?{profile:provider.profile}:{}),...(provider.defaultLogin?{defaultLogin:true}:{}),...(provider.backend?{backend:provider.backend}:{}),...tokenStatuslineUsage(token,now)};
@@ -496,9 +501,64 @@ export function tokenStatuslineUsage(reading:StatuslineRateLimits,now:number=Dat
  const [key,n,text]=min<1?["usage.hint.statusline_token_now",0,"just now"] as const:min<60?["usage.hint.statusline_token_minutes",min,`${min}m ago`] as const:["usage.hint.statusline_token_hours",Math.floor(min/60),`${Math.floor(min/60)}h ago`] as const;
  return {...base,hint:`Last seen ${text} on ${reading.instance}'s statusline (no API call). A setup-token shows no plan or per-model limits.`,hintI18n:i18n(key,reading.instance,n)};
 }
+/**
+ * M-4298: how a usage sign-in's `claude auth status --json` is run (keep-alive's own runner: that command only, in the
+ * usage dir, with no competing credential in its environment). A test seam.
+ */
+// Inside a usage read: bounded like any single fetch (#720), so the provider deadline still holds. The hourly keep-alive
+// (FleetManager's own runner) is outside that deadline and keeps its longer one.
+const readUsageSigninStatus: UsageSigninStatusRunner = async dir => {
+ const { realRunners } = await import("../signin-keepalive.js");
+ return realRunners.claudeStatus(dir, dir, AbortSignal.timeout(LONGEST_SINGLE_FETCH_MS));
+};
+let usageSigninStatus: UsageSigninStatusRunner = readUsageSigninStatus;
+export function setUsageSigninStatusRunnerForTests(run: UsageSigninStatusRunner | null): void {
+ usageSigninStatus = run ?? readUsageSigninStatus;
+}
+/** A usage sign-in whose numbers may still be shown: signed in, and not judged another account's. */
+function usageSigninReadable(profile:string):boolean{
+ const dir=claudeUsageSigninDir(getAgendHome(),profile);
+ return !!dir&&readUsageSigninLogin(dir).state==="ok"&&lastSeat(profile)!=="different";
+}
+/**
+ * M-4298: a setup-token profile's usage through its usage-only sign-in, or null (none, signed out, refused, or judged
+ * another account's — the row then stays the agents' own numbers). macOS keeps a Claude login in the Keychain, not in a
+ * file this reads: not offered there yet.
+ */
+function renewInBackground(home:string,profile:string):void{
+ try{void refreshUsageSignin(home,profile,usageSigninStatus).catch(()=>{});}catch{/* the read still answers */}
+}
+async function usageSigninUsage(profile:string,now:number=Date.now()):Promise<Omit<ProviderUsage,"id"|"name">|null>{
+ if(process.platform==="darwin")return null;
+ const home=getAgendHome(),dir=claudeUsageSigninDir(home,profile);
+ if(!dir)return null;
+ const login=readUsageSigninLogin(dir);
+ if(login.state!=="ok")return null;
+ // M-4310 (Fable on #5030): a read never waits on a renewal. A due sign-in starts one (single-flight, shared with the
+ // keeper) and this read shows the agents' own numbers; the next read uses the renewed token.
+ if(usageSigninDue(login,now)){renewInBackground(home,profile);return null;}
+ const auth=resolveClaudeAuth(await readClaudeCredentialsFile(dir),{},()=>null);
+ if(!auth||"error" in auth)return null;
+ const read=await claudeApiUsage(auth.token,auth.plan,null);
+ if(read.status!=="ok"||read.metrics.length===0){
+  // Refused: one renewal, which blanks a login the server ended (the card then says sign in again). No second GET.
+  if(read.errorI18n?.key==="usage.error.token_rejected")renewInBackground(home,profile);
+  return null;
+ }
+ const weekly=read.metrics.find(m=>m.label==="Weekly"),agents=tokenStatusline(profile,now);
+ const verdict=judgeSeat(
+  weekly&&typeof weekly.used==="number"?{usedPercent:weekly.used,resetsAtMs:weekly.resetsAt?Date.parse(weekly.resetsAt):null,observedAtMs:now}:null,
+  agents?.sevenDay?{usedPercent:agents.sevenDay.usedPercent,resetsAtMs:agents.sevenDay.resetsAtMs,observedAtMs:agents.observedAtMs}:null,now);
+ rememberSeat(profile,verdict);
+ return verdict==="different"?null:{...read,via:"usage-signin"};
+}
 export async function fetchClaudeUsage(storeHome?: string, scope: ClaudeUsageScope = {}): Promise<Omit<ProviderUsage, "id" | "name">> {
  const profile=scope.profile??null;
- if(claudeSubscriptionSuppressed(getAgendHome(),profile))return redactManagedClaudeUsage({id:"claude"+(profile?":"+profile:""),name:"Claude",...(profile?{profile}:{}),status:"ok",metrics:[]});
+ if(claudeSubscriptionSuppressed(getAgendHome(),profile)){
+  const viaUsage=profile?await usageSigninUsage(profile):null;
+  if(viaUsage)return viaUsage;
+  return redactManagedClaudeUsage({id:"claude"+(profile?":"+profile:""),name:"Claude",...(profile?{profile}:{}),status:"ok",metrics:[]});
+ }
  const explicitSubscription=readClaudeCredentialSelection(getAgendHome(),profile)?.source==="subscription";
   const profileHome = storeHome !== undefined ? resolve(storeHome) : null;
   const file = profileHome !== null
@@ -549,8 +609,12 @@ export async function fetchClaudeUsage(storeHome?: string, scope: ClaudeUsageSco
     if (statusline) return statuslineUsage(statusline, auth.plan);
     return { status: "error", plan: auth.plan, error: auth.error, errorI18n: i18n("usage.error.claude_token_expired"), metrics: [] };
   }
-  const plan = auth.plan;
+  return claudeApiUsage(auth.token, auth.plan, statusline);
+}
 
+/** `api/oauth/usage` with this token, as meters. Every API failure degrades to the statusline (when there is one). */
+async function claudeApiUsage(token: string, plan: string | null, statusline: StatuslineRateLimits | null): Promise<Omit<ProviderUsage, "id" | "name">> {
+  const auth = { token };
   /** Every API failure degrades to the statusline rather than to an error row. */
   const orStatusline = (failure: Omit<ProviderUsage, "id" | "name">) =>
     statusline ? statuslineUsage(statusline, plan) : failure;

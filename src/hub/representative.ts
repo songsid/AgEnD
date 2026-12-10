@@ -36,7 +36,7 @@ export { HUB_AGENT_MODE as HUB_AGENT_PROVIDER, agentPolicyDigest, isAgentDescrip
 import { isAgentDescriptor as isAgentTuple } from "./member/agent-mode.js";
 /** The reserved report_result target for Hub answers. Only a live Hub-issued correlation id from its agent matches. */
 export { HUB_REPORT_TARGET, type HubReportOutcome } from "../hub-report-target.js";
-import { HUB_ANSWER_HELD, HUB_ANSWER_SENDING, HUB_ANSWER_USED, HUB_REPORT_TARGET, type HubReportExtras, type HubReportOutcome } from "../hub-report-target.js";
+import { HUB_ANSWER_HELD, HUB_ANSWER_SENDING, HUB_ANSWER_TURN_ENDED, HUB_ANSWER_USED, HUB_REPORT_TARGET, type HubReportExtras, type HubReportOutcome } from "../hub-report-target.js";
 export const HUB_ANSWER_MAX = 128 * 1024;
 const HELD_MAX = 256;
 /** M-3632: waits before asking the Hub again after it could not answer before input; one more try each, then a hold. */
@@ -509,7 +509,9 @@ export class HubRepresentativeExecution {
     // Consume once, synchronously: a second report on the same id finds it no longer live.
     if (!this.setState(row, "answering", ["input", "delivered"])) {
       const state=this.refresh(row),hint=this.directFollowUp(row);
-      return Promise.resolve({ok:false,message:state==="answering"?HUB_ANSWER_SENDING:state==="held"?HUB_ANSWER_HELD:hint?`Not sent: this Hub question already has its one answer. ${hint}`:HUB_ANSWER_USED});
+      // M-4279: a question closed because its turn ended unanswered is no owner hold: nothing waits in Needs you.
+      const held=state==="held"?(this.row("cid",input.correlationId)?.reason==="finished-without-answer"?HUB_ANSWER_TURN_ENDED:HUB_ANSWER_HELD):null;
+      return Promise.resolve({ok:false,message:state==="answering"?HUB_ANSWER_SENDING:held??(hint?`Not sent: this Hub question already has its one answer. ${hint}`:HUB_ANSWER_USED)});
     }
     return this.release(row, was, input.text, () => scopeCurrent() && (input.callerCurrent?.() ?? true), input.extras ?? {});
   }
@@ -667,14 +669,17 @@ export class HubRepresentativeExecution {
     if(this.options.journal.confirmDelivery(row.message_id))this.pushReceipts();
   }
 
-  /** Current daemon proved this turn ended (or proved no turn survives a restart). No answer is fabricated or replayed. */
-  turnEnded(agent: string, correlationId: string | null): void {
+  /**
+   * Current daemon proved this turn ended (or proved no turn survives a restart). No answer is fabricated or replayed.
+   * M-4279 `except`: a question whose turn left background work running (the daemon still waits on it): not this time.
+   */
+  turnEnded(agent: string, correlationId: string | null, except?: string): void {
     if (this.closed) return;
     const rows = correlationId ? [this.row("cid", correlationId)].filter((r): r is Row => !!r)
       : this.options.db.prepare("SELECT * FROM hub_representative_questions WHERE agent=? AND state IN ('input','delivered','held')").all(agent) as Row[];
     for (const row of rows) {
       if (row.agent !== agent || !["input", "delivered", "held"].includes(row.state) || row.answer
-        || row.state === "held" && row.reason !== "uncertain") continue;
+        || row.state === "held" && row.reason !== "uncertain" || except !== undefined && row.cid === except) continue;
       const receipt = this.options.journal.finishWithoutAnswer(row.message_id);
       if (!receipt) continue;
       this.hold(row, "finished-without-answer");
@@ -709,7 +714,8 @@ export class HubRepresentativeExecution {
       asker: this.options.askerName?.(id) ?? personKeyString(question.identity.asker) };
   }
   attentionItems(): HubExecutionAttentionInput[] {
-    const rows = this.options.db.prepare(`SELECT * FROM hub_representative_questions WHERE state='held' ORDER BY at DESC LIMIT ${HELD_MAX}`).all() as Row[];
+    // M-4279: a turn that ended unanswered leaves the owner nothing to decide (the asker was told to ask again): not listed.
+    const rows = this.options.db.prepare(`SELECT * FROM hub_representative_questions WHERE state='held' AND COALESCE(reason,'')<>'finished-without-answer' ORDER BY at DESC LIMIT ${HELD_MAX}`).all() as Row[];
     return rows.map(r => ({ id: `hold:${r.id}`, kind: "hold" as const, agent: r.agent, messageId: r.message_id, exposureId: r.exposure_id, since: r.at,
       close: true, ...(this.retryable(r) ? { retry: true } : {}) }));
   }

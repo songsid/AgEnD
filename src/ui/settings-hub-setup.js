@@ -24,7 +24,7 @@ const readyText = key => t(`hubSetupReady.${key}`);
 const PREFIX = "/api/settings/hub/setup";
 const REF = /^[A-Za-z0-9_-]{32}$/;
 export function hubSetupMarked(doc = typeof document !== "undefined" ? document : null) {
-  return doc?.body?.dataset.hubSetup === "1" && doc.body.dataset.publicLink !== "1" && doc.body.dataset.hub !== "hub";
+  return doc?.body?.dataset.hubSetup === "1" && doc.body.dataset.hub !== "hub";
 }
 /** Display-only PEM fingerprints. The server independently parses, validates and confirms every CA before bind. */
 export async function setupCaFingerprints(pem) {

@@ -73,7 +73,8 @@ function turnsOf(steps) {
  * @param steps steps in file order
  * @param opts  { now?: ms, complete?: boolean — the steps reach back to the transcript's start (false: the first turn may
  *              lack its beginning), busy?: boolean — the page knows the agent is working now (a turn with no step
- *              to show yet still gets its live line), instance? }
+ *              to show yet still gets its live line), stale?: boolean — the steps were held from an earlier showing and
+ *              not read again yet (M-4321: an unfinished turn is then live only while busy), instance? }
  * @returns { groups: Group[], live: Group|null }
  *   Group = { key, turn, n, level, rowKey: string|null, items: Step[], trailing: Step[], ts: number, from, to (ms: when the
  *   work for the reply began — the turn's start, or the previous reply's call — and when it ended; `to` 0 while live), partial?: true,
@@ -171,7 +172,8 @@ export function groupSteps(rows, steps, opts = {}) {
       const ts = (sg.items[0] && sg.items[0].ts) || sg.reply.ts || 0;
       const base = { key: `act:${tkey}:${sg.n}`, turn: turn.turn, n: sg.n, items: sg.items, trailing: [], ts, from: sg.from, to: sg.reply.ts || 0, ended: true, turnEnded: ended, ...(partial && sg.n === 0 ? { partial: true } : {}) };
       if (where) { groups.push({ ...base, ...where }); return; }
-      const awaiting = lastTurn && (sg.reply.status === "running" || (sg.reply.ts && now - sg.reply.ts < AWAIT_ROW_MS));
+      // M-4321: held steps (`stale`) of an agent the page doesn't know is busy wait for no row: the reply may have long been sent.
+      const awaiting = lastTurn && !(opts.stale && !opts.busy) && (sg.reply.status === "running" || (sg.reply.ts && now - sg.reply.ts < AWAIT_ROW_MS));
       if (!awaiting) { groups.push({ ...base, level: "none", rowKey: null }); return; }
       if (live) groups.push({ ...live, level: "none", ended: true });
       live = { ...base, level: "live", rowKey: null, ended: false, ...(sg.reply.anchor && sg.reply.anchor.messageId ? { waitsFor: sg.reply.anchor.messageId } : {}) };
@@ -188,8 +190,9 @@ export function groupSteps(rows, steps, opts = {}) {
       }
       return;
     }
-    // What came after the last reply.
-    if (!ended && lastTurn) {
+    // What came after the last reply. M-4321: steps held from an earlier showing (`stale`, not read again yet) are live
+    // only while the page knows the agent is busy; else the turn may have ended since, and they go as an ended turn's.
+    if (!ended && lastTurn && !(opts.stale && !opts.busy)) {
       // Still going. A reply whose row has not arrived yet is the live group, and this is more work after it.
       if (live) live.trailing = tail;
       else if (lastPlacedOf(turn.turn) && tail.every((x) => x.kind === "assistant")) {

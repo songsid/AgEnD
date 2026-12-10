@@ -1,4 +1,5 @@
 import { WebSocketServer } from "ws";
+import { parseHubWebAliases, HubWebAliasError } from "../web-aliases.js";
 import { RUNTIME_CONNECT_PATH, RUNTIME_ENROLL_HELLO_PATH, RUNTIME_ENROLL_PATH, RUNTIME_ROTATE_PATH, PERSONAL_AGENT_RETIRED, PERSONAL_AGENT_RETIRED_MESSAGE } from "../../runtime-protocol.js";
 import { freezeRetiredPersonalExposures } from "../personal/retirement.js";
 import { HUB_SHARING_WAIT_CAPABILITY } from "../sharing-wait-model.js";
@@ -163,7 +164,7 @@ export interface HubHttpDeps {
   /** Private physical response ownership only; the directory route must independently prove the actor and operation. */
   directoryResponse?: { capture(req: IncomingMessage, res: ServerResponse, current: () => boolean): HubDirectoryResponse };
   preview?: Readonly<HubPreviewView>;
-  config: Readonly<{ hubId: string; name: string; memberOrigin: string; webOrigin: string; administrator: PersonKey; loginWithEmail?: boolean }>;
+  config: Readonly<{ hubId: string; name: string; memberOrigin: string; webOrigin: string; webAliases?: readonly string[]; administrator: PersonKey; loginWithEmail?: boolean }>;
   /** M-2682: Hub Administration → This Hub — what it is (read-only) and, with the host's writer, its rename. */
   hubSettings?: Readonly<{ info: Readonly<{ hubId: string; memberSpkiSha256: string; issuerKeyId: string; version: string | null; coexistence?: string | null }>; writer?: HubSettingsWriter }>;
   selfUpdate?: import("../self-update-api.js").HubSelfUpdateHost;
@@ -245,6 +246,8 @@ interface ServerSettings {
   hubId: string;
   name: string;
   webOrigin: string;
+  /** M-4300: hub.webAliases, parsed (empty when absent). */
+  webAliases: string[];
   memberOrigin: string;
   memberListen: { host: string; port: number };
   webListen: { host: string; port: number };
@@ -283,10 +286,14 @@ export function settingsOf(cfg: Record<string, unknown>): ServerSettings {
   if (typeof directory.bindPasswordRef !== "string") throw new HubStateError("hub-unsealed", "hub.directory.bindPasswordRef is missing");
   const webListen = listen(cfg.webListen, "webListen"), memberListen = listen(cfg.memberListen, "memberListen");
   const preview = hubPreviewSettings({ web: cfg.web, webOrigin: cfg.webOrigin as string, memberOrigin: cfg.memberOrigin as string, webListen, memberListen });
+  let webAliases: string[];
+  try { webAliases = parseHubWebAliases(cfg.webAliases, cfg.webOrigin as string, cfg.memberOrigin as string, preview?.origin ?? null); }
+  catch (err) { throw new HubStateError("hub-unsealed", err instanceof HubWebAliasError ? err.message : "hub.webAliases is invalid"); }
   return {
     hubId: cfg.hubId as string,
     name: typeof cfg.name === "string" ? cfg.name : "",   // "" = no name: the plain brand
     webOrigin: cfg.webOrigin as string,
+    webAliases,
     memberOrigin: cfg.memberOrigin as string,
     memberListen,
     webListen,
@@ -708,7 +715,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
           return responseListener.capture(req, res, () => proof() === true && live());
         } }) } : {}),
         preview: hubPreviewView(settings.webOrigin, settings.preview, previewBoot),
-        config: Object.freeze({ hubId: settings.hubId, name: settings.name, memberOrigin: settings.memberOrigin, webOrigin: settings.webOrigin, administrator: Object.freeze({ ...settings.administrator }),
+        config: Object.freeze({ hubId: settings.hubId, name: settings.name, memberOrigin: settings.memberOrigin, webOrigin: settings.webOrigin, webAliases: Object.freeze([...settings.webAliases]), administrator: Object.freeze({ ...settings.administrator }),
           // AD sign-in accepts exact UPN/mail aliases as well as its configured account name.
           ...(resolvedDirectory.profile === "ad" ? { loginWithEmail: true } : {}) }),
         hubSettings: Object.freeze({ info: Object.freeze({ hubId: identity.hubId, memberSpkiSha256: identity.spkiSha256, issuerKeyId: identity.issuerKeyId, version: options.version ?? null,
@@ -847,7 +854,7 @@ export function createHubServerFactory(options: HubServerFactoryOptions) {
             directoryBarrier.assertCurrent();
             if (settings.preview) {
               const server = createHttpsServer({ ...browserCertificate.material(), minVersion: "TLSv1.2" },
-                createHubPreviewHandler(settings.preview, settings.webOrigin, previewBoot, live));
+                createHubPreviewHandler(settings.preview, settings.webOrigin, previewBoot, live, settings.webAliases));
               preview = server;
               teardown.add("the Hub preview listener", () => {
                 server.closeAllConnections?.();
