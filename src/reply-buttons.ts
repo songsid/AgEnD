@@ -1,3 +1,7 @@
+import {
+  REPLY_BUTTON_PREFIX,
+  promptCallbackPattern,
+} from "./prompts/registry.js";
 /**
  * #1266: buttons on an agent's reply — the same choice in the web chat, on Telegram (inline keyboard) and on Discord
  * (message components). Design: https://github.com/songsid/AgEnD/issues/1266#issuecomment-6082375631
@@ -5,7 +9,7 @@
  * - A reply's `buttons` are checked here before anything is sent (the reply tool's arguments are not validated by
  *   the MCP schema at run time).
  * - Each button set is one row of a small SQLite store, so it outlives a restart. The platform sees only
- *   `rb:<32 hex>:<index>`; the labels and values stay here.
+ *   `${REPLY_BUTTON_PREFIX}<32 hex>:<index>`; the labels and values stay here.
  * - A click is consumed once for the whole set (`UPDATE … WHERE consumed_at IS NULL`), only on the exact message the
  *   set was delivered on, and only before it expires: a replayed or late click changes nothing.
  */
@@ -17,13 +21,11 @@ import { REPLY_BUTTONS_MAX, REPLY_BUTTON_TTL_MS, type ReplyButton } from "./repl
 export { REPLY_BUTTONS_MAX, REPLY_BUTTON_LABEL_MAX, REPLY_BUTTON_VALUE_MAX, REPLY_BUTTON_TTL_MS,
   parseReplyButtons, replyButtonClickText, type ReplyButton } from "./reply-button-format.js";
 
-export const REPLY_BUTTON_PREFIX = "rb:";
-
 export function newReplyButtonsId(): string { return randomBytes(16).toString("hex"); }
 /** What a platform carries for one button: an unguessable set id and the button's index — never its label or value. */
 export function replyButtonCallback(id: string, index: number): string { return `${REPLY_BUTTON_PREFIX}${id}:${index}`; }
 export function parseReplyButtonCallback(data: string): { id: string; index: number } | null {
-  const m = /^rb:([0-9a-f]{32}):(\d{1,2})$/.exec(data);
+  const m = promptCallbackPattern(REPLY_BUTTON_PREFIX, /([0-9a-f]{32}):(\d{1,2})$/).exec(data);
   if (!m) return null;
   const index = Number(m[2]);
   return index < REPLY_BUTTONS_MAX ? { id: m[1]!, index } : null;
@@ -300,3 +302,5 @@ export class ReplyButtonStore {
     return n;
   }
 }
+
+export { REPLY_BUTTON_PREFIX } from "./prompts/registry.js";

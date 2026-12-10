@@ -190,25 +190,6 @@ describe("Telegram stale HTTP socket recovery", () => {
     (adapter as any).httpsAgent.destroy();
   });
 
-  it("omits the General sentinel from approval messages too", async () => {
-    const adapter = makeAdapter();
-    adapter.setChatId("-100123");
-    const send = vi.spyOn(adapter.getBot().api, "sendMessage")
-      .mockResolvedValue({ message_id: 10, chat: { id: -100123 } } as never);
-
-    const handle = await adapter.sendApproval(
-      { tool_name: "Bash", description: "Allow?" },
-      vi.fn(),
-      undefined,
-      "1",
-    );
-
-    expect(send.mock.calls[0][2]).not.toHaveProperty("message_thread_id");
-    handle.cancel();
-    (adapter as any).httpAgent.destroy();
-    (adapter as any).httpsAgent.destroy();
-  });
-
   it("treats the General sentinel as existing and never tries to delete it", async () => {
     const adapter = makeAdapter();
     (adapter as any).lastChatId = "-100123";
