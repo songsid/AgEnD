@@ -443,7 +443,7 @@ describe("the Telegram flow", () => {
     const ack = vi.fn();
     const id = f.promptUser.mock.calls[0][2][1].id;
     await f.any.handleBackendSelection({ callbackData: id, userId: "stranger", chatId: "chan", ack }, "telegram");
-    expect(ack).toHaveBeenCalledWith(t("buttons.admin_only"));
+    expect(ack).toHaveBeenCalledWith(t("menu.only_opener"));
     expect(f.promptUser).toHaveBeenCalledTimes(1);
     await f.any.handleBackendSelection({ callbackData: id, userId: "admin", chatId: "chan" }, "telegram");
     expect(f.promptUser).toHaveBeenCalledTimes(2);
