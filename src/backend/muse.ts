@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync, chmodSync, lstatSync, readlinkSync, symlinkSync, renameSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
-import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputDraft, type ModelOption, type RemoteCardOption, type RemoteQuestionCard, type RuntimeDialog, type StartupDialog, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
+import { type CliBackend, type CliBackendConfig, type ErrorPattern, type InputBox, type InputDraft, type ModelOption, type RemoteCardOption, type RemoteQuestionCard, type RuntimeDialog, type StartupDialog, resolveBinary, shellQuote, validateModel, warnIfModelMismatch } from "./types.js";
 import { appendWithMarker, removeMarker } from "./marker-utils.js";
 import { quotaLine } from "../quota-notice.js";
 
@@ -120,6 +120,13 @@ const MUSE_TERMINAL_TASK_ROW = /^[└├]\s+.*\brunning\b\s+(?:\d+(?:\.\d+)?[hms
 /** The working line's timer: `◇ Thinking (2s · esc to interrupt)`. */
 const MUSE_BUSY = /\(\s*(?:\d+(?:\.\d+)?[hms]\s*)+·\s*esc to interrupt\s*\)/;
 const MUSE_MAX_INPUT_ROWS = 200;
+/**
+ * M-4323: the queue's header row (live 1.4.28): `◆ Queued input · ↑ to edit · esc to send now` while a run is active
+ * and the box is empty; the bare `◆ Queued input` while the box holds a draft.
+ */
+const MUSE_QUEUE_HEADER = /^◆ Queued input(?: · ↑ to edit(?: · esc to send now)?)?\s*$/;
+/** M-4323: a paste muse shows collapsed, in the box and in the queue (live 1.4.28: 919 characters drew in full, 1,366 collapsed). */
+const MUSE_COLLAPSED_PASTE = /\[Pasted Content \d+ chars\]/g;
 
 /** SGR only. `tmux capture-pane -e` keeps these; production `-p` does not. */
 function stripSgr(s: string): string {
@@ -377,6 +384,11 @@ export function museBackgroundWorkActive(pane: string): boolean {
  * rotating hint in an empty box (#2520); that is empty, not a draft.
  */
 export function museInputBox(pane: string, busy: RegExp = MUSE_BUSY, debug?: MusePlaceholderDebug): InputDraft | null {
+  return museLiveBox(pane, busy, debug)?.draft ?? null;
+}
+
+/** museInputBox with where it sits: the stripped rows and the index of the box's top separator (M-4323). */
+function museLiveBox(pane: string, busy: RegExp, debug?: MusePlaceholderDebug): { draft: InputDraft; rows: string[]; top: number } | null {
   const rawRows = pane.replace(/\r/g, "").split("\n");
   while (rawRows.length && !stripSgr(rawRows[rawRows.length - 1]!).trim()) rawRows.pop();
   const rows = rawRows.map(stripSgr);
@@ -395,11 +407,59 @@ export function museInputBox(pane: string, busy: RegExp = MUSE_BUSY, debug?: Mus
       const text = [box[0]!.replace(/^❯ ?/, "").replace(/ +$/, ""), ...box.slice(1).map(r => r.slice(2).replace(/ +$/, ""))];
       // The separators span the pane: that is the width the box was wrapped to.
       const width = rows[bottom]!.trimEnd().length;
-      if (text.every(r => r === "") || museComposerIsPlaceholder(text, rawBox, width, debug)) return { rows: [], width };
-      return { rows: text, width };
+      if (text.every(r => r === "") || museComposerIsPlaceholder(text, rawBox, width, debug)) return { draft: { rows: [], width }, rows, top: top - 1 };
+      return { draft: { rows: text, width }, rows, top: top - 1 };
     }
   }
   return null;
+}
+
+/**
+ * M-4323: muse's queue of input submitted while a run is active, drawn directly above the live box's top separator
+ * (live 1.4.28, tests/fixtures/muse-1.4.28-queue/):
+ *
+ *   ◆ Queued input · ↑ to edit · esc to send now
+ *   ├ [agend-delivery-id:…] [from:…] the first entry, its lines joined by spaces
+ *   │ and wrapped at the pane width
+ *   └ [Pasted Content 1366 chars]                 the last entry (a long paste stays collapsed)
+ *
+ * Muse takes the queue into the running run at its next model step ("steering the running turn" in the status bar),
+ * not at the run's end. Returns how many entries the queue holds, or 0 when the rows above the box are not exactly this
+ * block: a header, then `├` entries continued by `│ ` rows, then one `└` entry continued by two-space rows, ending at
+ * the separator. A queue too tall for the screen has no header on it and reads as 0.
+ */
+function museQueuedEntries(rows: readonly string[], top: number): number {
+  let header = -1;
+  for (let i = top - 1; i >= 0 && top - i <= MUSE_MAX_INPUT_ROWS; i--) {
+    if (MUSE_QUEUE_HEADER.test(rows[i]!)) { header = i; break; }
+    if (!/^(?:[├└│] | {2})\S/.test(rows[i]!)) return 0;
+  }
+  if (header < 0) return 0;
+  let entries = 0, last = false, open = false;
+  for (const row of rows.slice(header + 1, top)) {
+    if (/^├ \S/.test(row) && !last) { entries++; open = true; continue; }
+    if (/^└ \S/.test(row) && !last) { entries++; last = true; open = true; continue; }
+    if (open && (last ? /^ {2}\S/ : /^│ \S/).test(row)) continue;
+    return 0;
+  }
+  return last ? entries : 0;
+}
+
+/**
+ * M-4323: muse's live box as the daemon's structural reader (CliBackend.readInputRow), like Claude Code's (#1200): the
+ * typed text, the collapsed pastes in it, and the queue right above it. null when the bottom of the screen is not muse's
+ * layout. A collapsed paste stays in `text` as muse draws it (`[Pasted Content N chars]`) and is counted too.
+ */
+export function readMuseInputBox(pane: string, busy: RegExp = MUSE_BUSY, debug?: MusePlaceholderDebug): InputBox | null {
+  const box = museLiveBox(pane, busy, debug);
+  if (!box) return null;
+  const text = box.draft.rows.join("\n");
+  const queued = museQueuedEntries(box.rows, box.top);
+  return {
+    text,
+    collapsedPastes: text.match(MUSE_COLLAPSED_PASTE)?.length ?? 0,
+    ...(queued > 0 ? { queued: true, queuedEntries: queued } : {}),
+  };
 }
 
 /**
@@ -1503,6 +1563,21 @@ export class MuseBackend implements CliBackend {
       return;
     }
     this.placeholderDebug = { log, logged: this.placeholderDebug?.logged ?? new Set() };
+  }
+
+  /**
+   * M-4323: a message pasted + Entered while a run is active goes into muse's queue ("◆ Queued input"), and muse takes it
+   * into that run at its next model step — measured offline on 1.4.28: 1–8 s after the Enter, once each, also two queued within one step, and a
+   * bare Enter after it changes nothing. The same semantics as Claude Code's queue (#1169, taken at the tool boundary),
+   * so a delivery no longer waits for the end of a run that can last half an hour. Proven on the box (readInputRow).
+   */
+  supportsQueuedInput(): boolean {
+    return true;
+  }
+
+  /** M-4323: the live box, read structurally (readMuseInputBox): text, collapsed pastes and the queue above it. */
+  readInputRow(pane: string): InputBox | null {
+    return readMuseInputBox(pane, this.getBusyPattern(), this.placeholderDebug);
   }
 
   /** The live input box (#829): no rows when empty, null when the bottom of the screen is not muse's layout. */

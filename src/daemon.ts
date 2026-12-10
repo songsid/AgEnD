@@ -13061,7 +13061,7 @@ export class Daemon extends EventEmitter {
             verdict.proof = proof;
             return false;
           }
-          // A steer into a busy pane of a CLI with no input-row reader (claude-code, grok, muse): it can never be shown to
+          // A steer into a busy pane of a CLI with no input-row reader (claude-code, grok and muse before their readers): it can never be shown to
           // have left the input row, and the idle→busy edge that proves an ordinary submission cannot exist in a pane that
           // is already busy. What it CAN show, and what is enough to call the steer accepted, is its own trusted unique
           // marker on the pane after the one Enter — with the dialog, spawn and window unchanged (#1197).
@@ -13787,7 +13787,7 @@ export class Daemon extends EventEmitter {
     const marker = this.backend?.readInputRow ? null : this.backend?.getQueuedInputMarker?.();
     return {
       queued: this.backend?.readInputRow
-        ? (input?.queued ? 1 : 0)
+        ? (input?.queued ? input.queuedEntries ?? 1 : 0)
         : marker ? pane.split(/\r?\n/).filter(row => marker.test(row)).length : 0,
       payload: countOccurrences(pane.replace(/\s+/g, ""), signature.value),
       strandedInput: input != null && inputShowsPastedText(input.text, signature.value),

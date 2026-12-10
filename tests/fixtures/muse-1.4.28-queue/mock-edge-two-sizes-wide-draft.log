@@ -1,0 +1,31 @@
+05:19:05 CTL start edge
+05:19:06 MAIN#1 outputs=0 users=1 markers=['QRunD']
+05:19:09 CTL enter QMsgEdge
+05:19:14 MAIN#2 outputs=1 users=2 markers=['QMsgEdge', 'QRunD']
+05:19:16 CTL D done
+05:19:16 CTL start two
+05:19:18 MAIN#1 outputs=0 users=1 markers=['QRunE']
+05:19:20 CTL enter QMsgEa
+05:19:22 CTL enter QMsgEb
+05:19:28 MAIN#2 outputs=1 users=3 markers=['QMsgEa', 'QMsgEb', 'QRunE']
+05:19:38 MAIN#3 outputs=2 users=3 markers=['QMsgEa', 'QMsgEb', 'QRunE']
+05:19:39 CTL E done
+05:19:39 CTL start sizes
+05:19:41 MAIN#1 outputs=0 users=1 markers=['QRunF']
+05:19:42 CTL size QMsgS8 len=387 lines=11
+05:19:44 CTL size QMsgS14 len=571 lines=17
+05:19:45 CTL size QMsgS20 len=745 lines=23
+05:19:47 CTL size QMsgS26 len=919 lines=29
+05:19:51 MAIN#2 outputs=1 users=5 markers=['QMsgS14', 'QMsgS20', 'QMsgS26', 'QMsgS8', 'QRunF']
+05:20:01 MAIN#3 outputs=2 users=5 markers=['QMsgS14', 'QMsgS20', 'QMsgS26', 'QMsgS8', 'QRunF']
+05:20:01 CTL F done
+05:20:01 CTL start wide
+05:20:03 MAIN#1 outputs=0 users=1 markers=['QRunG']
+05:20:04 CTL wide len_cp=1366 len_utf16=1367 bytes=1391
+05:20:13 MAIN#2 outputs=1 users=2 markers=['QMsgWide', 'QRunG']
+05:20:13 CTL G done
+05:23:35 CTL start draft
+05:23:36 MAIN#1 outputs=0 users=1 markers=['QRunH']
+05:23:38 CTL enter QMsgH
+05:23:46 MAIN#2 outputs=1 users=2 markers=['QMsgH', 'QRunH']
+05:23:46 CTL H done

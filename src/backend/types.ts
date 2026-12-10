@@ -252,6 +252,11 @@ export interface InputBox {
    * A reader backend's queue evidence is this, never a marker matched anywhere on the pane.
    */
   queued?: boolean;
+  /**
+   * M-4323: how many entries that queue holds, when the reader can count them (muse). Lets a second hand-off into a
+   * queue that is already there show as new; absent, the queue counts as one.
+   */
+  queuedEntries?: number;
 }
 
 /** The composer's state (CliBackend.readSteerComposer, #1405): an empty composer's interrupt mode, or typed text in it. */
@@ -651,7 +656,9 @@ export interface CliBackend {
 
   /**
    * Whether the CLI accepts Enter-submitted input while it is busy and queues
-   * that input for a later turn. When true, the daemon may hand a complete
+   * that input for a later turn, or for the running turn's next step (Claude Code
+   * at a tool boundary, Codex after the next tool call, muse at the next model
+   * step). When true, the daemon may hand a complete
    * paste+Enter transaction to the CLI without first waiting for an idle pane.
    * Absent means false.
    */
