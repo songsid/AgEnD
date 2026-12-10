@@ -25149,13 +25149,19 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
   }
 
+  private advancedTipGeneralRoute(
+    generalName: string, platform: string, adapterId: string, chatId: string, threadId?: string,
+  ): ChannelAdapter | undefined {
+    if (platform !== "telegram" && platform !== "discord") return;
+    const route = this.settingsGeneralRoute(generalName, platform, new Set());
+    if (!route || route.adapterId !== adapterId || route.chatId !== chatId || !route.current()) return;
+    const thread = platform === "telegram" ? toThreadId(route.topic)?.toString() : route.topic;
+    return threadId === thread ? route.adapter : undefined;
+  }
+
   private advancedTipPromptRoute(row: DurablePrompt): ChannelAdapter | undefined {
-    if (row.kind !== ADVANCED_TIP_PROMPT_KIND || row.owner.service !== ADVANCED_TIP_OWNER || row.place.platform === "web") return;
-    const route = this.settingsGeneralRoute(row.owner.ref, row.place.platform, new Set());
-    if (!route || route.adapterId !== row.place.adapterId || route.chatId !== row.place.chatId || !route.current()) return;
-    const telegramThread = toThreadId(route.topic);
-    const thread = row.place.platform === "telegram" ? telegramThread?.toString() : route.topic;
-    return row.place.threadId === thread ? route.adapter : undefined;
+    if (row.kind !== ADVANCED_TIP_PROMPT_KIND || row.owner.service !== ADVANCED_TIP_OWNER) return;
+    return this.advancedTipGeneralRoute(row.owner.ref, row.place.platform, row.place.adapterId, row.place.chatId, row.place.threadId);
   }
 
   private async restoreDurablePrompts(): Promise<void> {
@@ -25240,8 +25246,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     threadId?: string,
   ): Promise<boolean> {
     if (this.durablePromptsStarting || this.durablePromptStoreUnavailable) return false;
+    const canonicalThread = adapter.type === "telegram" ? toThreadId(threadId)?.toString() : threadId;
+    const durable = this.durablePromptStore && this.advancedTipGeneralRoute(
+      generalName, adapter.type, adapter.id, chatId, canonicalThread,
+    ) === adapter;
     const nonce = await this.postNonceButtonPrompt({
-      ...(this.durablePromptStore ? { durable: { kind: ADVANCED_TIP_PROMPT_KIND,
+      ...(durable ? { durable: { kind: ADVANCED_TIP_PROMPT_KIND,
         owner: { service: ADVANCED_TIP_OWNER, ref: generalName }, display: {} } } : {}),
       prefix: TIP_UNLOCK_CALLBACK_PREFIX,
       alertType: "tip",
