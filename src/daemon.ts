@@ -708,6 +708,17 @@ interface PaneEvidence {
   collapsedPastes: number;
   /** Whether this snapshot had an input box/prompt region the backend could read. */
   inputReadable: boolean;
+  /** #5068: the box read and held nothing at all (no text, no collapsed paste). */
+  inputEmpty: boolean;
+  /**
+   * #5068: whether `queued` is a count the reader stands behind. false: a queue may be on screen that the reader could
+   * not count (clipped or unparseable, InputBox.queueKnown false); such a count proves nothing either way.
+   */
+  queueKnown: boolean;
+  /** #5068: the queue's last entry as the reader shows it (InputBox.lastQueuedEntry). */
+  queueTail: string | null;
+  /** #5068: the reader counts queue entries (it reports InputBox.queueKnown): growth must then be attributed. */
+  queueCounted: boolean;
   /** The composer's interrupt mode on this snapshot (CliBackend.readSteerComposer, #1405); null when not readable. */
   steerComposer: SteerComposerMode | null;
   /** #2682: a busy composer's input reaches the CLI's own turn on this snapshot (Daemon.busyInputReachesTurn). */
@@ -727,6 +738,11 @@ interface SubmissionSignature {
    * (CliBackend.readTakenMarkers: echoed or queued above a readable box); never evidence of a strand or of a loss.
    */
   takenMarker?: string;
+  /**
+   * #5068: set by a busy hand-off into a reader that counts queue entries (muse), once the box showed THIS paste before
+   * the Enter: whether a queue entry is that paste. Without it a new entry in such a queue proves nothing.
+   */
+  queueEntryIsOurs?: (entry: string) => boolean;
   humanPositive?: (tag: HumanPositiveTag) => void;
   /**
    * The CLI's own record of this delivery (set once the durable begin has a transcript checkpoint): the transcript from
@@ -11680,7 +11696,10 @@ export class Daemon extends EventEmitter {
     if (handOff && this.backend?.readInputRow) {
       if (!this.tmux) return false;
       try {
-        if (this.backend.readInputRow(await this.tmux.capturePane()) === null) return false;
+        const box = this.backend.readInputRow(await this.tmux.capturePane());
+        if (box === null) return false;
+        // #5068: the one Enter would carry anything typed there into the queue with the paste (muse).
+        if (this.backend.busyHandOffNeedsEmptyBox?.() && (box.text !== "" || box.collapsedPastes)) return false;
       } catch {
         return false;
       }
@@ -12723,6 +12742,13 @@ export class Daemon extends EventEmitter {
         if (!verdict.durableBeginCommitted) return "handoff-box-unread";
         return this.failDelivery(verdict, status, "paste", "handoff-input-unreadable");
       }
+      // #5068: …and, where the Enter would take whatever is typed there into the queue too (muse), positively empty on
+      // that same capture: a draft that appeared after the hand-off was chosen is the person's, never part of this
+      // delivery. Not written: the caller waits for idle, where the foreign-draft guard applies.
+      if (handingOffToNativeQueue && this.backend?.busyHandOffNeedsEmptyBox?.() && !pasteBaseline?.inputEmpty) {
+        if (!verdict.durableBeginCommitted) return "handoff-box-unread";
+        return this.failDelivery(verdict, status, "paste", "handoff-input-occupied");
+      }
       // #1405: on that same last capture a mode-switched composer (kiro TUI) must still read "steer" — or "idle", the
       // turn over. "queue", text in the box or an unreadable row: not written; handled as the unread box above.
       // #2676: an ordinary message typed into it (every other hand-off there) may also find "queue".
@@ -12939,6 +12965,24 @@ export class Daemon extends EventEmitter {
         humanComposerOwned = !!humanAttempt && shown === (controlAlias ? controlMarker : humanAttempt.marker ?? "[agend-human-id:" + humanAttempt.verificationId + "]");
         // …and so is the Enter: the key is sent only while the reading is still within it.
         steerEnterDeadline = deadline;
+      }
+      // #5068: a hand-off into a reader that counts queue entries (muse) is attributed in the box before the Enter: on a
+      // capture after the paste, the box holds exactly this paste and nothing else (pasteShownAs: its text, or its one
+      // collapsed label). Otherwise no Enter: the paste is not shown to be ours. A queue entry later counts as this
+      // delivery only when it is that same paste (signature.queueEntryIsOurs).
+      if (handingOffToNativeQueue && this.backend?.busyHandOffNeedsEmptyBox?.() && this.backend.pasteShownAs && this.backend.readInputRow && tmuxAtWrite) {
+        const backend = this.backend, deadline = performance.now() + STEER_PASTE_VISIBLE_MS;
+        let shown: InputBox | null = null;
+        for (;;) {
+          try { shown = backend.readInputRow!(await tmuxAtWrite.capturePane()); } catch { shown = null; }
+          if (!steerCurrent()) { verdict.phase = "handoff-paste"; verdict.proof = "fenced-before-enter"; return false; }
+          if ((shown && backend.pasteShownAs!(formatted, shown.text)) || performance.now() >= deadline) break;
+          await new Promise(r => setTimeout(r, Math.min(POST_ENTER_PROOF_POLL_MS, Math.max(0, deadline - performance.now()))));
+        }
+        if (!shown || !backend.pasteShownAs!(formatted, shown.text)) {
+          return this.failDelivery(verdict, status, "handoff-paste", shown === null ? "box-unread" : "box-not-this-paste");
+        }
+        signature.queueEntryIsOurs = entry => backend.pasteShownAs!(formatted, entry);
       }
       let enterAt = Date.now();
       const enterMono = performance.now();
@@ -13698,7 +13742,7 @@ export class Daemon extends EventEmitter {
     if (baseline) {
       // A queue is new only against a box that was read before the paste (a reader backend): an unreadable baseline
       // says nothing about whether the queue was already there.
-      if (after.queued > baseline.queued && (!this.backend?.readInputRow || baseline.inputReadable)) return this.submittedProof();
+      if (after.queued > baseline.queued && (!this.backend?.readInputRow || baseline.inputReadable) && this.queueGrowthIsOurs(baseline, after, signature)) return this.submittedProof();
       if (after.payload > baseline.payload) return this.submittedProof();
       // 4. Nothing new of ours anywhere: the paste was swallowed by a redraw.
       return "unproven";
@@ -13780,6 +13824,17 @@ export class Daemon extends EventEmitter {
     return null;
   }
 
+  /**
+   * #5068: queue growth counts as this delivery. For a reader that counts entries (muse): both counts known, exactly one
+   * entry more, and that last entry is this paste as shown in the box before the Enter — never a count alone, which a
+   * clipped queue later revealed whole, or another sender's entry, would also raise. Other readers: unchanged.
+   */
+  private queueGrowthIsOurs(baseline: PaneEvidence, after: PaneEvidence, signature: SubmissionSignature): boolean {
+    if (!after.queueCounted && !baseline.queueCounted) return true;
+    return baseline.queueKnown && after.queueKnown && after.queued === baseline.queued + 1
+      && after.queueTail !== null && signature.queueEntryIsOurs?.(after.queueTail) === true;
+  }
+
   private paneEvidence(pane: string, signature: SubmissionSignature): PaneEvidence {
     const input = this.inputRegion(pane);
     // A structural box reader vouches for the queue itself (InputBox.queued): a marker's words elsewhere on the pane —
@@ -13793,6 +13848,10 @@ export class Daemon extends EventEmitter {
       strandedInput: input != null && inputShowsPastedText(input.text, signature.value),
       collapsedPastes: input?.collapsedPastes ?? 0,
       inputReadable: input != null,
+      inputEmpty: input != null && input.text === "" && !input.collapsedPastes,
+      queueKnown: input?.queueKnown !== false,
+      queueCounted: input?.queueKnown !== undefined,
+      queueTail: input?.lastQueuedEntry ?? null,
       steerComposer: this.backend?.readSteerComposer?.(pane) ?? null,
       busyInputReachesTurn: this.busyInputReachesTurn(pane),
     };

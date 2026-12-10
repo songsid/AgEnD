@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { Daemon } from "../src/daemon.js";
 import { DeliveryOutbox } from "../src/delivery-outbox.js";
-import { MuseBackend, readMuseInputBox } from "../src/backend/muse.js";
+import { MuseBackend, museShowsPaste, readMuseInputBox } from "../src/backend/muse.js";
 import type { CliBackend } from "../src/backend/types.js";
 
 const FIX = join(__dirname, "fixtures");
@@ -44,6 +44,25 @@ function museFixtures(): string[] {
   return out.sort();
 }
 
+/**
+ * #5068: screens built from the real busy capture (busy-empty), drawn as muse 1.4.28 draws them in the captures here:
+ * the box holding exactly what was pasted (`❯ ` then two-space rows), and the queue right above the separator (header,
+ * `├`/`│ ` entries, a last `└`/two-space entry, each entry's lines joined by spaces). The proof must attribute the box
+ * and the queue entry to THIS paste, so a fixture holding another message's text no longer stands in for it.
+ */
+const SEPARATOR = BUSY_EMPTY.split("\n").find(row => row.startsWith("──"))!;
+const WIDTH = SEPARATOR.trimEnd().length;
+const wrapped = (lines: string[], lead: string, rest: string) => lines
+  .flatMap(line => { const parts: string[] = []; for (let i = 0; i < Math.max(1, line.length); i += WIDTH - 2) parts.push(line.slice(i, i + WIDTH - 2)); return parts; })
+  .map((part, i) => (i === 0 ? lead : rest) + part);
+/** muse's collapsed label for a paste of exactly this many code points. */
+const collapsed = (text: string) => `[Pasted Content ${[...text].length} chars]`;
+function museScreen(queue: string[], box = "", header = "◆ Queued input · ↑ to edit · esc to send now"): string {
+  const rows = BUSY_EMPTY.split("\n"), top = rows.indexOf(SEPARATOR), prompt = rows.findIndex(row => row.trimEnd() === "❯");
+  const queued = queue.length ? [header, ...queue.flatMap((entry, k) => wrapped([entry.replace(/\n/g, " ")], k === queue.length - 1 ? "└ " : "├ ", k === queue.length - 1 ? "  " : "│ "))] : [];
+  return [...rows.slice(0, top), ...queued, SEPARATOR, ...(box ? wrapped(box.split("\n"), "❯ ", "  ") : ["❯"]), ...rows.slice(prompt + 1)].join("\n");
+}
+
 describe("the backend", () => {
   const backend = new MuseBackend("/nonexistent-m4323");
 
@@ -53,11 +72,11 @@ describe("the backend", () => {
   });
 
   it("reads the box and the queue above it on the live captures", () => {
-    expect(backend.readInputRow(IDLE)).toEqual({ text: "", collapsedPastes: 0 });
-    expect(backend.readInputRow(pane("idle-after-run"))).toEqual({ text: "", collapsedPastes: 0 });
+    expect(backend.readInputRow(IDLE)).toEqual({ text: "", collapsedPastes: 0, queueKnown: true });
+    expect(backend.readInputRow(pane("idle-after-run"))).toEqual({ text: "", collapsedPastes: 0, queueKnown: true });
     // A running tool's own `└ (ctrl+b to send to background)` row right above the box is not a queue.
     expect(BUSY_EMPTY).toMatch(/^└ \(ctrl\+b to send to background\)$/m);
-    expect(backend.readInputRow(BUSY_EMPTY)).toEqual({ text: "", collapsedPastes: 0 });
+    expect(backend.readInputRow(BUSY_EMPTY)).toEqual({ text: "", collapsedPastes: 0, queueKnown: true });
     expect(backend.readInputRow(BUSY_PASTED)?.text).toBe([
       "[agend-delivery-id:QMsgOne-0000-4000-8000-000000000001]",
       "[from:AgEnD Leader (agend-leader-t1)] QMsgOne: please read this.",
@@ -65,16 +84,17 @@ describe("the backend", () => {
       "line 1 of QMsgOne body text",
       "(message_id: xmsg-QMsgOne | correlation_id: c-QMsgOne)",
     ].join("\n"));
-    expect(backend.readInputRow(BUSY_QUEUED)).toEqual({ text: "", collapsedPastes: 0, queued: true, queuedEntries: 1 });
-    expect(backend.readInputRow(COLLAPSED_PASTED)).toEqual({ text: "[Pasted Content 1369 chars]", collapsedPastes: 1 });
-    expect(backend.readInputRow(COLLAPSED_QUEUED)).toEqual({ text: "", collapsedPastes: 0, queued: true, queuedEntries: 1 });
+    expect(backend.readInputRow(BUSY_QUEUED)).toMatchObject({ text: "", collapsedPastes: 0, queueKnown: true, queued: true, queuedEntries: 1 });
+    expect(backend.readInputRow(BUSY_QUEUED)?.lastQueuedEntry).toMatch(/^\[agend-delivery-id:QMsgOne-[^\]]+\] \[from:.*\(message_id: xmsg-QMsgOne \| correlation_id: c-QMsgOne\)$/);
+    expect(backend.readInputRow(COLLAPSED_PASTED)).toEqual({ text: "[Pasted Content 1369 chars]", collapsedPastes: 1, queueKnown: true });
+    expect(backend.readInputRow(COLLAPSED_QUEUED)).toEqual({ text: "", collapsedPastes: 0, queueKnown: true, queued: true, queuedEntries: 1, lastQueuedEntry: "[Pasted Content 1369 chars]" });
     expect(backend.readInputRow(pane("busy-collapsed-cjk-queued"))?.queuedEntries).toBe(1);
     expect(backend.readInputRow(TWO_QUEUED)?.queuedEntries).toBe(2);
     expect(backend.readInputRow(pane("busy-four-queued"))?.queuedEntries).toBe(4);
     // A draft under the queue: the header loses its key hints; clearing the draft leaves the queue as it was.
     expect(pane("busy-queued-with-draft")).toMatch(/^◆ Queued input$/m);
-    expect(backend.readInputRow(pane("busy-queued-with-draft"))).toEqual({ text: "a short draft\nsecond line", collapsedPastes: 0, queued: true, queuedEntries: 1 });
-    expect(backend.readInputRow(pane("busy-queued-draft-cleared"))).toEqual({ text: "", collapsedPastes: 0, queued: true, queuedEntries: 1 });
+    expect(backend.readInputRow(pane("busy-queued-with-draft"))).toMatchObject({ text: "a short draft\nsecond line", collapsedPastes: 0, queueKnown: true, queued: true, queuedEntries: 1 });
+    expect(backend.readInputRow(pane("busy-queued-draft-cleared"))).toMatchObject({ text: "", collapsedPastes: 0, queueKnown: true, queued: true, queuedEntries: 1 });
   });
 
   it("a queue only on the captures that have one, and a box exactly where inputDraft finds one, on every muse capture", () => {
@@ -99,7 +119,9 @@ describe("the backend", () => {
   it("only the exact block right above the box is a queue", () => {
     const lines = TWO_QUEUED.split("\n");
     const sep = lines.findIndex((row, i) => /^─{10,}$/.test(row) && lines[i + 1] === "❯");
-    const at = (rows: string[]) => readMuseInputBox(rows.join("\n"))?.queuedEntries ?? 0;
+    // #5068: every malformed block reads as no entries AND as unknown: a count that proves nothing either way.
+    const at = (rows: string[]) => { const box = readMuseInputBox(rows.join("\n")); return box?.queueKnown === false ? 0 : box?.queuedEntries ?? (box ? 0 : -1); };
+    const unknown = (rows: string[]) => readMuseInputBox(rows.join("\n"))?.queueKnown === false;
     expect(at(lines)).toBe(2);
     // a transcript row between the block and the box
     expect(at([...lines.slice(0, sep), "◆ a reply row", ...lines.slice(sep)])).toBe(0);
@@ -117,11 +139,43 @@ describe("the backend", () => {
     expect(at(lines.map((row, i) => (i === header ? `  ${row}` : row)))).toBe(0);
     // no header on the screen (a queue too tall for it): nothing vouches for a queue
     expect(at(lines.filter((_, i) => i !== header))).toBe(0);
+    expect(unknown(lines.filter((_, i) => i !== header))).toBe(true);
+    expect(unknown(lines.map(row => row.replace(/^└ /, "├ ")))).toBe(true);
+    expect(unknown(lines.map((row, i) => (i === header + 2 ? row.replace(/^│ /, "  ") : row)))).toBe(true);
+    expect(unknown([...lines.slice(0, sep), "└ a second last entry", ...lines.slice(sep)])).toBe(true);
+    // a transcript row between a block and the box: the row right above the separator is no queue row — no queue
+    expect(unknown([...lines.slice(0, sep), "◆ a reply row", ...lines.slice(sep)])).toBe(false);
+  });
+
+  it("#5068: a queue clipped at the top of the screen is unknown, never zero; the same queue revealed reads whole", () => {
+    const lines = TWO_QUEUED.split("\n");
+    const header = lines.findIndex(row => row.startsWith("◆ Queued input"));
+    const clipped = lines.slice(header + 1).join("\n");          // the screen starts below the header
+    expect(readMuseInputBox(clipped)).toMatchObject({ queueKnown: false, text: "" });
+    expect(readMuseInputBox(clipped)?.queued).toBeUndefined();
+    expect(readMuseInputBox(TWO_QUEUED)).toMatchObject({ queueKnown: true, queuedEntries: 2 });
+    expect(readMuseInputBox(BUSY_EMPTY)).toMatchObject({ queueKnown: true });
+    expect(readMuseInputBox(BUSY_EMPTY)?.queued).toBeUndefined();
+  });
+
+  it("#5068: the markers that open queue entries, and a paste shown as exactly itself", () => {
+    expect(backend.readTakenMarkers(TWO_QUEUED)).toEqual(["[agend-delivery-id:QMsgEa-0000-4000-8000-000000000001]", "[agend-delivery-id:QMsgEb-0000-4000-8000-000000000001]"]);
+    const lines = TWO_QUEUED.split("\n"), header = lines.findIndex(row => row.startsWith("◆ Queued input"));
+    expect(backend.readTakenMarkers(lines.slice(header + 1).join("\n"))).toEqual([]);     // a queue that does not read
+    expect(backend.readTakenMarkers(BUSY_PASTED)).toEqual([]);                              // in the box: not taken
+    const text = "請先讀這段說明 😀 再回覆。\nsecond line";
+    expect(museShowsPaste(text, `[Pasted Content ${[...text].length} chars]`)).toBe(true);
+    expect(museShowsPaste(text, `[Pasted Content ${text.length} chars]`)).toBe(false);     // UTF-16 units: not this paste
+    expect(museShowsPaste(text, "請先讀這段說明 😀 再回覆。 second line")).toBe(true);
+    expect(museShowsPaste(text, "請先讀這段說明 😀 再回覆。")).toBe(false);
+    expect(museShowsPaste(text, "")).toBe(false);
   });
 });
 
 interface Screen {
   pasted: boolean; enters: number; captures: number; waited: number;
+  /** What was pasted last (the delivery's exact text). */
+  text: string;
   pastedAfterWaits: number | null;
 }
 
@@ -133,7 +187,7 @@ function makeDaemon(root: string, backend: MuseBackend, screen: (s: Screen) => s
   const instanceDir = join(root, "instances", "worker");
   mkdirSync(instanceDir, { recursive: true });
   writeFileSync(join(instanceDir, "window-id"), "@worker");
-  const s: Screen = { pasted: false, enters: 0, captures: 0, waited: 0, pastedAfterWaits: null };
+  const s: Screen = { pasted: false, enters: 0, captures: 0, waited: 0, pastedAfterWaits: null, text: "" };
   const control = {
     getObservationResetAt: () => 0, getLastOutputAt: () => undefined, isIdle: () => false, hasOutputSince: () => true,
     waitUntilIdle: vi.fn(async () => true),
@@ -146,7 +200,7 @@ function makeDaemon(root: string, backend: MuseBackend, screen: (s: Screen) => s
   const tmux = {
     capturePane: vi.fn(async () => { s.captures++; return screen(s); }),
     capturePaneWithHistory: vi.fn(async () => screen(s)),
-    pasteBuffer: vi.fn(async () => { s.pasted = true; s.pastedAfterWaits ??= s.waited; return true; }),
+    pasteBuffer: vi.fn(async (text: string) => { s.pasted = true; s.text = text; s.pastedAfterWaits ??= s.waited; return true; }),
     sendSpecialKey: vi.fn(async (key: string) => { if (key === "Enter") s.enters++; return true; }),
     getLastPasteError: vi.fn(), isLastPasteFailureRecoverable: vi.fn(() => true), getLastSendSpecialKeyError: vi.fn(),
     getWindowId: () => "@worker",
@@ -186,7 +240,7 @@ async function deliverToMuse(screen: (s: Screen) => string, messageId = "xmsg-QM
 
 describe("an ordinary delivery to a BUSY muse pane", () => {
   it("is handed to muse's queue at once — no wait for the run to end, one paste — proven by our message_id in the queue", async () => {
-    const r = await deliverToMuse(s => (!s.pasted ? BUSY_EMPTY : s.enters === 0 ? BUSY_PASTED : BUSY_QUEUED));
+    const r = await deliverToMuse(s => (!s.pasted ? BUSY_EMPTY : s.enters === 0 ? museScreen([], s.text) : museScreen([s.text])));
     expect(r.state).toBe("delivered");
     expect(r.mode).toBe("native_queue_handoff");
     expect(r.evidence).toBe("positive submission proof");
@@ -198,7 +252,7 @@ describe("an ordinary delivery to a BUSY muse pane", () => {
 
   it("a long paste muse shows collapsed (no message_id on screen): proven by the queue entry the box did not have", async () => {
     expect(COLLAPSED_QUEUED).not.toContain("xmsg-QMsgLong");
-    const r = await deliverToMuse(s => (!s.pasted ? BUSY_EMPTY : s.enters === 0 ? COLLAPSED_PASTED : COLLAPSED_QUEUED), "xmsg-QMsgLong");
+    const r = await deliverToMuse(s => (!s.pasted ? BUSY_EMPTY : s.enters === 0 ? museScreen([], collapsed(s.text)) : museScreen([collapsed(s.text)])), "xmsg-QMsgLong");
     expect(r.state).toBe("delivered");
     expect(r.mode).toBe("native_queue_handoff");
     expect(r.evidence).toBe("positive submission proof");
@@ -206,16 +260,17 @@ describe("an ordinary delivery to a BUSY muse pane", () => {
     expect(r.tmux.pasteBuffer).toHaveBeenCalledTimes(1);
   });
 
-  it("a paste the TUI swallowed (box empty, no queue, nothing of ours): uncertain, never pasted twice", async () => {
+  it("a paste the TUI swallowed (box empty, no queue, nothing of ours): caught before the Enter, never pasted twice", async () => {
     expect(BUSY_EMPTY).not.toContain("xmsg-m4323-swallowed");
     const r = await deliverToMuse(s => (!s.pasted ? BUSY_EMPTY : BUSY_EMPTY), "xmsg-m4323-swallowed");
     expect(r.tmux.pasteBuffer).toHaveBeenCalledTimes(1);
-    expect(r.state).toBe("uncertain");
-    expect(r.evidence).toBe("native-queue-proof:unproven");
+    expect(r.s.enters).toBe(0);                             // #5068: the box never showed this paste: no Enter
+    expect(r.state).not.toBe("delivered");
+    expect(r.evidence).toBe("handoff-paste:box-not-this-paste");
   });
 
   it("our text still in the box after the Enters: never pasted twice", async () => {
-    const r = await deliverToMuse(s => (!s.pasted ? BUSY_EMPTY : s.enters < 3 ? BUSY_PASTED : BUSY_QUEUED));
+    const r = await deliverToMuse(s => (!s.pasted ? BUSY_EMPTY : s.enters < 3 ? museScreen([], s.text) : museScreen([s.text])));
     expect(r.tmux.pasteBuffer).toHaveBeenCalledTimes(1);
     expect(r.state).toBe("delivered");
   });
@@ -223,7 +278,7 @@ describe("an ordinary delivery to a BUSY muse pane", () => {
   it("the box cannot be read (the bottom of the screen is not muse's layout): nothing is written until readiness is waited for", async () => {
     const noBox = BUSY_EMPTY.replace(/^ {2}mock-model · .*$/m, "  1 Allow");
     expect(readMuseInputBox(noBox)).toBeNull();
-    const r = await deliverToMuse(s => (s.waited > 0 ? (!s.pasted ? BUSY_EMPTY : s.enters === 0 ? BUSY_PASTED : BUSY_QUEUED) : noBox));
+    const r = await deliverToMuse(s => (s.waited > 0 ? (!s.pasted ? BUSY_EMPTY : s.enters === 0 ? museScreen([], s.text) : museScreen([s.text])) : noBox));
     expect(r.s.waited).toBeGreaterThan(0);
     expect(r.s.pastedAfterWaits ?? Infinity).toBeGreaterThanOrEqual(1);
     expect(r.tmux.pasteBuffer).toHaveBeenCalledTimes(1);
@@ -235,18 +290,21 @@ describe("a queue entry the box did not have proves a hand-off its text cannot",
   /** A second, collapsed entry joining a queue that already holds an older message. */
   const TWO_SECOND_COLLAPSED = (() => {
     const lines = TWO_QUEUED.split("\n");
-    const last = lines.findIndex(row => row.startsWith("└ "));
+    // The queue's last entry (not the run's `└ (ctrl+b …)` output row above it), with its continuation row.
+    const last = lines.findIndex(row => row.startsWith("└ [agend-delivery-id"));
     return [...lines.slice(0, last), "└ [Pasted Content 1369 chars]", ...lines.slice(last + 2)].join("\n");
   })();
 
-  async function verdict(before: string, after: string, signature = idSignature) {
+  /** As the write path leaves it once the box showed this paste before the Enter (a 1,369-code-point paste). */
+  const ours = (entry: string) => entry === "[Pasted Content 1369 chars]";
+  async function verdict(before: string, after: string, signature: any = { ...idSignature, queueEntryIsOurs: ours }) {
     const root = mkdtempSync(join(tmpdir(), "agend-m4323-sig-")); roots.push(root);
     const { daemon } = makeDaemon(root, new MuseBackend(join(root, "instances", "worker")), () => after);
     return daemon.confirmSubmitted(signature, daemon.paneEvidence(before, signature));
   }
 
   it("a queue that formed after the paste, or one more entry in a queue that was there: submitted", async () => {
-    expect(readMuseInputBox(TWO_SECOND_COLLAPSED)?.queuedEntries).toBe(2);
+    expect(readMuseInputBox(TWO_SECOND_COLLAPSED)).toMatchObject({ queuedEntries: 2, lastQueuedEntry: "[Pasted Content 1369 chars]" });
     expect(await verdict(BUSY_EMPTY, COLLAPSED_QUEUED)).toBe("submitted");
     expect(await verdict(ONE_QUEUED, TWO_SECOND_COLLAPSED)).toBe("submitted");
   });
@@ -256,7 +314,120 @@ describe("a queue entry the box did not have proves a hand-off its text cannot",
     expect(await verdict(TWO_QUEUED, TWO_QUEUED)).toBe("unproven");
   });
 
+  it("#5068: a count alone never proves it — no attribution, a clipped queue revealed whole, or another sender's entry", async () => {
+    // no box proof before the Enter (no queueEntryIsOurs): a new entry is not shown to be ours
+    expect(await verdict(BUSY_EMPTY, COLLAPSED_QUEUED, idSignature)).toBe("unproven");
+    // a queue clipped at the top before the paste (unknown), revealed whole after a swallowed paste: two "new" entries
+    const lines = TWO_SECOND_COLLAPSED.split("\n"), header = lines.findIndex(row => row.startsWith("◆ Queued input"));
+    const clipped = lines.slice(header + 1).join("\n");
+    expect(readMuseInputBox(clipped)?.queueKnown).toBe(false);
+    expect(await verdict(clipped, TWO_SECOND_COLLAPSED)).toBe("unproven");
+    // …and the old code's reading of it: an unknown count taken as zero, so 0 → 2 looked like ours
+    expect(readMuseInputBox(clipped)?.queuedEntries ?? 0).toBe(0);
+    // …and the sharpest form: one older same-size collapsed entry, clipped, then revealed — exactly "+1", and its label
+    // reads as this paste's; only the unknown count before keeps it from proving a paste that was swallowed
+    const one = COLLAPSED_QUEUED.split("\n"), oneHeader = one.findIndex(row => row.startsWith("◆ Queued input"));
+    const oneClipped = one.slice(oneHeader + 1).join("\n");
+    expect(readMuseInputBox(oneClipped)?.queueKnown).toBe(false);
+    expect(await verdict(oneClipped, COLLAPSED_QUEUED)).toBe("unproven");
+    // another sender's entry joining the queue
+    expect(await verdict(ONE_QUEUED, museScreen(["[from:someone] an older message", "[from:someone else] not this paste"]))).toBe("unproven");
+    // two entries more than before, even if the last is ours: not exactly this one paste
+    expect(await verdict(BUSY_EMPTY, TWO_SECOND_COLLAPSED)).toBe("unproven");
+  });
+
   it("our collapsed paste still in the box: stranded, whatever the queue shows", async () => {
     expect(await verdict(BUSY_EMPTY, COLLAPSED_PASTED)).toBe("stranded");
+  });
+});
+
+describe("#5068: a busy hand-off never takes a person's draft, and two hand-offs into one queue are each proven", () => {
+  const DRAFT = "a short draft\nsecond line";
+
+  it.each([1, 2, 3, 4, 5, 6])("a draft that appears from capture %i on is never pasted onto and never Entered", async first => {
+    let pastedOn: number | null = null;
+    const r = await deliverToMuse(s => {
+      const screen = s.captures < first ? BUSY_EMPTY : museScreen([], DRAFT);
+      return screen;
+    });
+    pastedOn = r.tmux.pasteBuffer.mock.calls.length ? r.s.captures : null;
+    // Pasted only while every capture before it showed an empty box: the draft came after the write.
+    if (r.tmux.pasteBuffer.mock.calls.length) expect(r.tmux.capturePane.mock.invocationCallOrder.filter((order: number) => order < r.tmux.pasteBuffer.mock.invocationCallOrder[0]!).length).toBeLessThan(first);
+    void pastedOn;
+    expect(r.s.enters).toBe(0);                        // no Enter ever carries the draft (the box was not this paste)
+    expect(r.state).not.toBe("delivered");
+  });
+
+  it("a draft already in the box: the hand-off is never chosen (the write path never starts); the idle path's draft guard has it", async () => {
+    vi.useFakeTimers();
+    const root = mkdtempSync(join(tmpdir(), "agend-5068-d0-")); roots.push(root);
+    const { daemon, tmux, s } = makeDaemon(root, new MuseBackend(join(root, "instances", "worker")), () => museScreen([], DRAFT));
+    const evidence = vi.spyOn(daemon, "capturePaneEvidence");
+    expect(await daemon.hasPositiveDeliveryInput(true)).toBe(false);                 // not a box to hand off into
+    expect(await daemon.hasPositiveDeliveryInput(false)).toBe(true);                 // (the idle path decides on its own)
+    const outbox = new DeliveryOutbox(join(root, "delivery-outbox.db"), "manager-test");
+    daemon.setDeliveryOutboxPort(outbox);
+    const row = outbox.admit({ operationId: "op", sourceKey: "s:op:w:fleet_inbound", sourceInstance: "source", sourceDaemonBootId: "sb",
+      targetInstance: "worker", kind: "fleet_inbound", payload: { type: "fleet_inbound", content: "hello", meta: {} } }).delivery;
+    const claimed = outbox.claimNext("manager-test", () => daemon.bootId, new Set())!;
+    daemon.pushChannelMessage("hello", { delivery_id: row.deliveryId, delivery_attempt: String(claimed.attemptNo), from_instance: "source", correlation_id: "c",
+      user: "instance:source", user_id: "instance:source", message_id: "xmsg-draft-first", chat_id: "chat", thread_id: "", ts: new Date().toISOString() });
+    for (let i = 0; i < 40; i++) await vi.advanceTimersByTimeAsync(1_000);
+    expect(s.waited).toBeGreaterThan(0);                                           // it waited for idle instead
+    expect(evidence).not.toHaveBeenCalled();
+    expect(tmux.pasteBuffer).not.toHaveBeenCalled();
+    expect(s.enters).toBe(0);
+  });
+
+  it("a draft that appears exactly at the last capture before the write: no paste, no Enter", async () => {
+    // The capture the write path takes right before pasting is the one after every readiness check: find it by
+    // serving the draft only to the capture taken under the paste lock's baseline (capturePaneEvidence).
+    vi.useFakeTimers();
+    const root = mkdtempSync(join(tmpdir(), "agend-5068-")); roots.push(root);
+    let atBaseline = false;
+    const { daemon, tmux, s } = makeDaemon(root, new MuseBackend(join(root, "instances", "worker")), () => (atBaseline ? museScreen([], DRAFT) : BUSY_EMPTY));
+    const evidence = daemon.capturePaneEvidence.bind(daemon);
+    vi.spyOn(daemon, "capturePaneEvidence").mockImplementation(async (...args: unknown[]) => { atBaseline = true; try { return await evidence(...args); } finally { atBaseline = false; } });
+    const outbox = new DeliveryOutbox(join(root, "delivery-outbox.db"), "manager-test");
+    daemon.setDeliveryOutboxPort(outbox);
+    const row = outbox.admit({ operationId: "op", sourceKey: "s:op:w:fleet_inbound", sourceInstance: "source", sourceDaemonBootId: "sb",
+      targetInstance: "worker", kind: "fleet_inbound", payload: { type: "fleet_inbound", content: "hello", meta: {} } }).delivery;
+    const claimed = outbox.claimNext("manager-test", () => daemon.bootId, new Set())!;
+    daemon.pushChannelMessage("hello", { delivery_id: row.deliveryId, delivery_attempt: String(claimed.attemptNo), from_instance: "source", correlation_id: "c",
+      user: "instance:source", user_id: "instance:source", message_id: "xmsg-draft-late", chat_id: "chat", thread_id: "", ts: new Date().toISOString() });
+    for (let i = 0; i < 40; i++) await vi.advanceTimersByTimeAsync(1_000);
+    expect(daemon.capturePaneEvidence).toHaveBeenCalled();
+    // Every time the baseline saw the draft, nothing was pasted on it.
+    expect(tmux.pasteBuffer).not.toHaveBeenCalled();
+    expect(s.enters).toBe(0);
+  });
+
+  it("two hand-offs into the same queue (collapsed, so only the count and the box proof can show them): both proven, one entry each", async () => {
+    vi.useFakeTimers();
+    const root = mkdtempSync(join(tmpdir(), "agend-5068-two-")); roots.push(root);
+    const queue: string[] = [];
+    let box = "";
+    const { daemon, tmux } = makeDaemon(root, new MuseBackend(join(root, "instances", "worker")), () => museScreen(queue, box));
+    tmux.pasteBuffer.mockImplementation(async (text: string) => { box = collapsed(text); return true; });
+    tmux.sendSpecialKey.mockImplementation(async (key: string) => { if (key === "Enter" && box) { queue.push(box); box = ""; } return true; });
+    const outbox = new DeliveryOutbox(join(root, "delivery-outbox.db"), "manager-test");
+    daemon.setDeliveryOutboxPort(outbox);
+    const ids: string[] = [];
+    for (const n of [1, 2]) {
+      const row = outbox.admit({ operationId: `op${n}`, sourceKey: `s:op${n}:w:fleet_inbound`, sourceInstance: "source", sourceDaemonBootId: "sb",
+        targetInstance: "worker", kind: "fleet_inbound", payload: { type: "fleet_inbound", content: `hello ${n}`, meta: {} } }).delivery;
+      ids.push(row.deliveryId);
+      const claimed = outbox.claimNext("manager-test", () => daemon.bootId, new Set())!;
+      daemon.pushChannelMessage(`hello ${n}`.repeat(n), { delivery_id: row.deliveryId, delivery_attempt: String(claimed.attemptNo), from_instance: "source", correlation_id: "c",
+        user: "instance:source", user_id: "instance:source", message_id: `xmsg-two-${n}`, chat_id: "chat", thread_id: "", ts: new Date().toISOString() });
+      for (let i = 0; i < 60 && outbox.get(row.deliveryId)?.state === "delivering"; i++) await vi.advanceTimersByTimeAsync(1_000);
+    }
+    await vi.advanceTimersByTimeAsync(5_000);
+    const attempts = ids.map(id => (outbox as any).db.prepare("SELECT evidence, submission_mode FROM delivery_attempts WHERE delivery_id=?").get(id));
+    expect(ids.map(id => outbox.get(id)?.state)).toEqual(["delivered", "delivered"]);
+    expect(attempts.map((a: any) => a.submission_mode)).toEqual(["native_queue_handoff", "native_queue_handoff"]);
+    expect(attempts.map((a: any) => a.evidence)).toEqual(["positive submission proof", "positive submission proof"]);
+    expect(queue).toHaveLength(2);
+    expect(tmux.pasteBuffer).toHaveBeenCalledTimes(2);
   });
 });
