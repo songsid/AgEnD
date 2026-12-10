@@ -9748,6 +9748,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     try {
       if (!entry.policySave || !person || !entry.lifecycleCurrent?.()) throw Error("expired");
       text = await entry.policySave(action, person, () => current() && entry.lifecycleCurrent?.() === true, this.webPromptClicks.has(data));
+      // M-4353: the outcome stays in the agent's web chat. The card itself is edited in place on Discord/Telegram, but a
+      // web prompt shows it only until the card goes, and nothing else kept how many waiting questions were passed on.
+      this.emitSseEvent("message", { instance: entry.instanceName, sender: "AgEnD", role: "status", text, ts: new Date().toISOString() });
     } catch { this.webPromptClaims.delete(data); }
     await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
     return true;
