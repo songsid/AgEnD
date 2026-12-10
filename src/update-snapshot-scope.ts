@@ -189,6 +189,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("web-themes", "post-commit", "web themes"),
   home("web-themes.json", "post-commit", "web themes"),
   home("needs-you-message.json", "post-commit", "Needs-you hub"),
+  home("needs-you-replies.json", "post-commit", "Needs-you reply receipts"),
   home("agy-statusline.sh", "post-commit", "antigravity backend at agent launch"),
   home("shared", "post-commit", "web office packs (web-office-pack-read; its stateDir is the home)"),
   home("signin-launch", "post-commit", "web sign-in links — via web-signin-link's join over the home it is passed (cli.ts passes DATA_DIR)"),

@@ -19363,8 +19363,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // #2246 step 3 (#2341 review r2): a reply to a Needs you Send back / Answer prompt is the card's reason or answer, not
     // input for an instance — judged by the PROMPT's world (its admins, its instance, its room as it is now; the hub's
     // handleReply), before the room's generic access below: in a shared group the room may be another bot's, whose
-    // policy has no say over that world's prompt. Only that exact reply, by the admin who clicked, while the prompt
-    // stands. Taken once: another bot's copy of a taken reply is dropped here. All else flows on.
+    // policy has no say over that world's prompt. A reply to a recognized ended prompt gets a notice here as well.
+    // Another bot's copy of a handled reply is dropped before it reaches an instance.
     if (!msg.isBotMessage && msg.replyTo && this.needsYou) {
       if (this.needsYou.wasTakenReply(msg.chatId, msg.messageId)) {
         this.logger.debug({ adapterId: msg.adapterId, messageId: msg.messageId }, "Another bot's copy of a Needs you answer already taken — dropped");
