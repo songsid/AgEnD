@@ -2224,6 +2224,8 @@ const createInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   if ((rawArgs as any)?.sandbox !== undefined) { respond(null, WINDOWS_CREATE_REFUSED); return; }
   const v = validateArgs(CreateInstanceArgs, rawArgs, "create_instance");
   if (!v.ok) { respond(null, v.error); return; }
+  // #5051: an agent's new instance reports to it unless the call names another parent or null.
+  if (v.data.reports_to === undefined) v.data.reports_to = defaultReportsTo(ctx, meta?.instanceName);
   // Reject dangerous working directories
   const dir = v.data.directory;
   if (dir) {
@@ -2242,6 +2244,11 @@ const createInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   } else if (meta?.instanceName) await ctx.lifecycle.handleCreate(v.data, respond, callerAdapterId, undefined, undefined, meta.instanceName);
   else await ctx.lifecycle.handleCreate(v.data, respond, callerAdapterId);
 };
+
+/** #5051: the creating agent, when it is an instance of this fleet; anyone else's create has no default parent. */
+function defaultReportsTo(ctx: { fleetConfig?: { instances: Record<string, unknown> } | null }, caller: string | undefined): string | undefined {
+  return caller && Object.hasOwn(ctx.fleetConfig?.instances ?? {}, caller) ? caller : undefined;
+}
 
 const deleteInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(DeleteInstanceArgs, rawArgs, "delete_instance");
@@ -2541,6 +2548,9 @@ const deployTemplate: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(DeployTemplateArgs, rawArgs, "deploy_template");
   if (!v.ok) { respond(null, v.error); return; }
   const { template: templateName, directory: rawDirectory, name: deploymentNameArg, branch } = v.data;
+  // #5051: every deployed agent reports to the caller unless the call names another parent or null.
+  const reportsTo = v.data.reports_to === undefined ? defaultReportsTo(ctx, meta?.instanceName) : v.data.reports_to;
+  if (reportsTo && !Object.hasOwn(ctx.fleetConfig?.instances ?? {}, reportsTo)) { respond(null, `reports_to: unknown instance "${reportsTo}"`); return; }
   const deploymentName = deploymentNameArg || templateName;
   // Its topics are made in the caller's world and the instances bound to it, as create_instance does.
   const callerAdapterId = meta?.instanceName ? ctx.getWorldForInstance?.(meta.instanceName)?.id : undefined;
@@ -2619,6 +2629,7 @@ const deployTemplate: Handler = async (ctx, rawArgs, respond, meta) => {
         ...(instanceDef.lightweight != null ? { lightweight: instanceDef.lightweight } : {}),
         ...(instanceDef.workflow !== undefined ? { workflow: instanceDef.workflow } : {}),
         tags: deploymentTags,
+        ...(reportsTo ? { reports_to: reportsTo } : {}),
         ...(branch ? { branch: `${deploymentName}-${role}`, start_point: branch } : {}),
       };
 

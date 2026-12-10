@@ -12,6 +12,8 @@ Any creator may supply `tool_set` to `create_instance` or `deploy_template`, wit
 
 Give each instance a dedicated directory, such as `~/projects/my-project`, or leave `directory` out and let AgEnD create a workspace (then pass `topic_name`). `create_instance` refuses `.`, `./`, `~`, `/root` and `/`: an agent started there would write its CLI's configuration into shared places (kiro, for example, would write MCP settings into the global `~/.kiro/`) and affect every instance. When the fleet sets `project_roots`, the directory must sit inside one of them. A directory another instance already uses returns `already_exists` with that instance, so reuse it. After creating, confirm with `describe_instance` that the instance reached "running", and read its log if it stopped.
 
+The new agent reports to you on the dashboard's Org chart (`reports_to`); `deploy_template` does the same for every agent it creates. Pass `reports_to` with another instance's name to choose its parent, or `null` for none. It is display only: delegation, team membership and tool authority keep their own settings.
+
 ## Create a Windows Runtime agent
 
 `create_instance` without `runtime` makes an ordinary agent on the host. On a Windows PC, that agent runs in WSL. `runtime: "windows"` asks for an agent that runs a Windows-side CLI. That call creates nothing yet: it returns `pending`, and AgEnD creates the agent only after a fleet admin confirms the request on General's card. On a fleet with no chat connection, the owner confirms it in Needs you.

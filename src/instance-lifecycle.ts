@@ -473,6 +473,8 @@ export interface LifecycleCreateArgs {
   lightweight?: boolean;
   /** Internal: used by deploy_template when branch is specified to base a new branch off this ref. */
   start_point?: string;
+  /** Display-only parent (#5051): an existing instance, or null/undefined for none. The tool handlers resolve the default. */
+  reports_to?: string | null;
   /** Preserve any other passthrough keys without loss. */
   [key: string]: unknown;
 }
@@ -2811,6 +2813,12 @@ export class InstanceLifecycle {
       return;
     }
     if (args.sandbox !== undefined) { respond(null,"sandbox is supported only by the Windows runtime"); return; }
+    // #5051: the parent must already be in the fleet; the save's validator asks again at the commit.
+    const reportsTo = args.reports_to ?? undefined;
+    if (reportsTo !== undefined && (typeof reportsTo !== "string" || !Object.hasOwn(this.ctx.fleetConfig?.instances ?? {}, reportsTo))) {
+      respond(null, `reports_to: unknown instance "${String(reportsTo)}"`);
+      return;
+    }
     // Backstop for create_instance and deploy_template: the caller's resolved
     // profile caps the child, including a fleet default copied onto it.
     const grantCaller = originCaller || toolSetCaller || "";
@@ -3095,6 +3103,7 @@ export class InstanceLifecycle {
         ...(args.lightweight != null ? { lightweight: args.lightweight } : {}),
         ...(args.workflow !== undefined ? { workflow: args.workflow === "false" ? false : args.workflow } : {}),
         ...(args.tags ? { tags: args.tags } : {}),
+        ...(reportsTo !== undefined ? { reports_to: reportsTo } : {}),
         ...(deployedBy ? { deployed_by: deployedBy } : {}),   // M-4283: from deploy_template's caller, never from args
         ...(worktreePath ? { worktree_source: directory } : {}),
       } as InstanceConfig;

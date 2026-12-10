@@ -1,4 +1,4 @@
 ---
 section: Added
 ---
-- **Dashboard 顯示多層上下級（#5051）。** 在 fleet.yaml 為 instance 設定 `reports_to`，即可在組織圖、側欄和 Office 看見直屬上級。委派和 team 成員沿用各自的設定。
+- **儀表板可以顯示上下級關係（#5051）。** 在 fleet.yaml 為 Agent 設定 `reports_to` 後，組織圖會用虛線連到它的上級。清單和側邊欄會把它排在上級底下，Office 也會讓它坐在附近。Agent 建立的新 Agent 預設以建立者為上級，也可以另外指定。委派和團隊成員仍沿用各自的設定。
