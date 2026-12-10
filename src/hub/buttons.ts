@@ -1,9 +1,9 @@
 /** buttons-v1: durable per-answer choices. A button is data, never a human approval or a fleet-admin capability. */
 import type Database from "better-sqlite3";
-import { randomUUID, createHash } from "node:crypto";
-import { REPLY_BUTTON_TTL_MS, replyButtonClickText } from "../reply-buttons.js";
-import { pollCounts, pollResultsText, type PollBallot } from "../reply-polls.js";
-import type { ReplyButtonsView } from "../reply-buttons-controller.js";
+import { randomUUID } from "node:crypto";
+import { replyButtonClickText } from "../reply-button-format.js";
+import { pollResultsText, type PollBallot } from "../reply-polls.js";
+import { HubAnswerButtonSet, parseHubButtonPress, type HubButtonSetRow, type HubButtonSetView } from "./answer-button-set.js";
 import type { HubAnswer, HubAuditRecord, HubReceipt, HubRequestContext, HubTx, PersonKey } from "./types.js";
 import { buttonsDigest, validHubAnswerButtons } from "./buttons-model.js";
 import { personKeyString } from "./identity.js";
@@ -31,8 +31,7 @@ export const HUB_BUTTONS_MIGRATION = Object.freeze({ component: "s8-buttons", ve
   );`);
 } });
 
-type Row = { id: string; room_id: string; message_id: string; answer_id: string; digest: string; created_at: number; expires_at: number;
-  state: "open" | "chosen" | "closed" | "expired"; revision: number; chosen_index: number | null; closed_at: number | null;
+type Row = HubButtonSetRow & { room_id: string; message_id: string; answer_id: string; digest: string; created_at: number;
   ballot_ref: string | null; result_state: "none" | "owed" | "held" | "queued" | "cancelled"; result_key: string; result_message_id: string | null; retry_at: number };
 type Room = { id: string; asker: string; exposure_id: string; grant_id: string; owner_at_creation: string; state: string };
 export interface HubButtonQuestion {
@@ -47,7 +46,6 @@ export interface HubButtonsQueue {
   flush(fleetId: string): void;
 }
 const receiptOf = (m: MessageRow): HubReceipt => ({ messageId: m.id, contentDigest: m.content_digest, stage: m.stage as HubReceipt["stage"], sequence: Math.max(1, m.member_sequence), at: m.stage_at });
-const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const RETRY_MS = 30_000;
 const BATCH = 32;
 
@@ -57,8 +55,18 @@ export class HubButtonsService {
   private draining: Promise<void> | null = null;
   private deadlineBackoffUntil = 0;
   private resultsBackoffUntil = 0;
-  constructor(private readonly core: HubCore, private readonly queue: HubButtonsQueue) {}
+  private readonly sets: HubAnswerButtonSet<Row>;
+  constructor(private readonly core: HubCore, private readonly queue: HubButtonsQueue) {
+    this.sets = new HubAnswerButtonSet("direct", () => core.now());
+  }
   private row(db: Database.Database, id: string): Row | undefined { return db.prepare("SELECT * FROM hub_answer_buttons WHERE id=?").get(id) as Row | undefined; }
+  private askerSet(db: Database.Database, roomId: string, setId: string, asker: string): Row {
+    const row = db.prepare(`SELECT buttons.* FROM hub_answer_buttons AS buttons
+      JOIN hub_direct_room_access AS room ON room.id=buttons.room_id
+      WHERE buttons.id=? AND room.id=? AND room.asker=?`).get(setId, roomId, asker) as Row | undefined;
+    if (!row) throw new HubProtocolError("not-found");
+    return row;
+  }
   private check(): void { if (this.stopped) throw new HubProtocolError("unavailable"); this.core.check(); }
 
   /** Called with the accepted answer's own transaction. Metadata has already been bound by its exact release lease. */
@@ -69,7 +77,7 @@ export class HubButtonsService {
     const b = answer.buttons;
     db.prepare(`INSERT INTO hub_answer_buttons(id,room_id,message_id,answer_id,digest,created_at,expires_at,state,result_state,result_key)
       VALUES(?,?,?,?,?,?,?,'open','none',?)`).run(b.id, msg.room_id, msg.id, answer.answerId, buttonsDigest(b), now,
-        now + (b.poll ? b.poll.seconds * 1000 : REPLY_BUTTON_TTL_MS), randomUUID());
+        this.sets.deadlineAt(b, now), randomUUID());
     this.audit(tx, msg, "buttons.offered", "completed", answer.releaseLease.decisionId, { kind: "member", fleetId: msg.fleet_id });
   }
 
@@ -109,35 +117,30 @@ export class HubButtonsService {
       ...(contentRef ? { contentRef } : {}) });
   }
 
-  view(db: Database.Database, messageId: string): ReplyButtonsView | undefined {
+  view(db: Database.Database, messageId: string): HubButtonSetView | undefined {
     const row = db.prepare("SELECT * FROM hub_answer_buttons WHERE message_id=?").get(messageId) as Row | undefined;
     if (!row) return undefined;
     let data: ReturnType<HubButtonsService["source"]>;
     try { data = this.source(db, row); } catch { return undefined; } // retention never reconstructs choices from a browser
-    const b = data.buttons, ballot = this.ballot(row, data.msg.asker), now = this.core.now();
-    if (!b.poll) {
-      const person = row.chosen_index === null ? undefined : db.prepare("SELECT display_name FROM hub_people WHERE person=?").get(data.msg.asker) as { display_name: string } | undefined;
-      return { id: b.id, labels: [...b.labels], state: row.state === "open" && now >= row.expires_at ? "expired" : row.state,
-        ...(row.chosen_index !== null ? { chosen: row.chosen_index, by: person?.display_name ?? data.msg.asker } : {}) };
-    }
-    const closed = row.state !== "open", ballots = ballot?.options.length ? [ballot] : [];
-    return { id: b.id, labels: [...b.labels], state: closed ? "closed" : "open", poll: {
-      deadline: row.expires_at, answered: ballots.length, multi: b.poll.multi, reveal: b.poll.reveal, rev: row.revision,
-      ...(closed || b.poll.reveal === "live" ? { counts: pollCounts(b.labels.length, ballots) } : {}),
-      ...(closed && b.poll.showVoters ? { voters: b.labels.map((_, i) => ballots.filter(v => v.options.includes(i)).map(v => v.name)) } : {}),
-    } };
+    return this.sets.project(row, data.buttons, () => {
+      const ballot = this.ballot(row, data.msg.asker);
+      return ballot?.options.length ? [ballot] : [];
+    }, () => {
+      const person = db.prepare("SELECT display_name FROM hub_people WHERE person=?").get(data.msg.asker) as { display_name: string } | undefined;
+      return person?.display_name ?? data.msg.asker;
+    });
   }
 
   async click(ctx: HubRequestContext, roomId: string, input: Record<string, unknown>): Promise<HubReceipt> {
     this.check();
-    if (Object.keys(input).some(k => !["setId", "index", "options", "idempotencyKey"].includes(k))
-      || typeof input.setId !== "string" || !/^[a-f0-9]{32}$/.test(input.setId) || typeof input.idempotencyKey !== "string" || !uuid.test(input.idempotencyKey)) throw new HubProtocolError("invalid");
-    const setId = input.setId, key = input.idempotencyKey;
+    const body = parseHubButtonPress(input), { setId, idempotencyKey: key } = body;
     const asker = await ctx.requirePerson(), me = personKeyString(asker);
     this.check();
     const first = this.core.atomic(db => {
-      const row = this.row(db, setId); if (!row || row.room_id !== roomId) throw new HubProtocolError("not-found");
-      const data = this.source(db, row); if (data.msg.asker !== me) throw new HubProtocolError("denied"); return { ...data.msg, buttonRevision: row.revision };
+      const row = this.askerSet(db, roomId, setId, me);
+      const msg = readMessage(db, row.message_id);
+      if (!msg || msg.room_id !== roomId || msg.asker !== me) throw new HubProtocolError("not-found");
+      return { ...this.source(db, row).msg, buttonRevision: row.revision };
     });
     if (!(await this.core.eligible(personFromString(first.owner)))) throw new HubProtocolError("revoked");
     const actor = await ctx.current();
@@ -146,37 +149,26 @@ export class HubButtonsService {
     this.check();
     const permit = await this.core.exposureGrant(first.exposure_id, first.grant_id, asker, this.core.groupContext(ctx));
     const out = this.core.atomic((db, tx) => {
-      const row = this.row(db, setId); if (!row || row.room_id !== roomId) throw new HubProtocolError("not-found");
+      const row = this.askerSet(db, roomId, setId, me);
       const { msg, buttons: b } = this.authorized(db, row, this.core.now(), permit.grant);
-      if (msg.asker !== me) throw new HubProtocolError("denied");
-      const options = input.options;
-      let picked: number[];
-      if (b.poll) {
-        if (input.index !== undefined || !Array.isArray(options) || options.length > b.labels.length || !options.every(i => Number.isInteger(i) && i >= 0 && i < b.labels.length)
-          || new Set(options).size !== options.length || !b.poll.multi && options.length !== 1) throw new HubProtocolError("invalid");
-        picked = [...options as number[]].sort((a, b) => a - b);
-      } else {
-        if (options !== undefined || !Number.isInteger(input.index) || (input.index as number) < 0 || (input.index as number) >= b.labels.length) throw new HubProtocolError("invalid");
-        picked = [input.index as number];
-      }
-      const digest = createHash("sha256").update(JSON.stringify([setId, !!b.poll, picked])).digest("hex");
+      const { picked, digest } = this.sets.selection(b, body);
       const dup = db.prepare("SELECT * FROM hub_button_operations WHERE room_id=? AND idempotency_key=?").get(roomId, key) as { set_id: string; digest: string; receipt: string } | undefined;
       if (dup) { if (dup.set_id !== setId || dup.digest !== digest) throw new HubProtocolError("conflict"); return { receipt: JSON.parse(dup.receipt) as HubReceipt, fleetId: null }; }
-      if (row.state !== "open" || this.core.now() >= row.expires_at) throw new HubProtocolError("expired");
+      this.sets.assertOpen(row);
       if (row.revision !== first.buttonRevision) throw new HubProtocolError("conflict"); // a delayed vote cannot overwrite a newer ballot
       let receipt: HubReceipt;
       if (!b.poll) {
         // A public click key belongs to the button-operation namespace, not a previous typed question.
         receipt = this.queue.insert(db, tx, { roomId, asker, idempotencyKey: row.result_key, requestId: ctx.requestId, grantProof: permit.grant,
           text: replyButtonClickText({ label: b.labels[picked[0]!]!, value: b.values?.[picked[0]!] ?? b.labels[picked[0]!]! }), actor: auditActor });
-        db.prepare("UPDATE hub_answer_buttons SET state='chosen',chosen_index=?,closed_at=?,revision=revision+1 WHERE id=? AND state='open'").run(picked[0], this.core.now(), row.id);
+        this.sets.choose(db, row, picked[0]!, this.core.now());
         this.audit(tx, msg, "buttons.chosen", "completed", ctx.requestId, auditActor);
       } else {
         const person = db.prepare("SELECT display_name FROM hub_people WHERE person=?").get(me) as { display_name: string } | undefined;
         const ref = this.core.deps.content.put(tx, { pollBallot: { voter: me, name: person?.display_name ?? me, options: picked, at: this.core.now(),
           setId, roomId, messageId: msg.id } });
         this.audit(tx, msg, "poll.voted", "completed", ctx.requestId, auditActor, ref);
-        db.prepare("UPDATE hub_answer_buttons SET ballot_ref=?,revision=revision+1 WHERE id=?").run(ref, row.id);
+        this.sets.voted(db, row, ref);
         receipt = receiptOf(msg); // the ballot is durable; a multi-choice poll queues results only at its deadline
         if (!b.poll.multi) {
           this.closeRow(db, tx, row, msg, this.core.now());
@@ -193,8 +185,7 @@ export class HubButtonsService {
 
   private closeRow(db: Database.Database, tx: HubTx, row: Row, msg: MessageRow, now: number): void {
     const poll = this.source(db, row).buttons.poll;
-    const changed = db.prepare("UPDATE hub_answer_buttons SET state=?,closed_at=?,result_state=?,revision=revision+1 WHERE id=? AND state='open'")
-      .run(poll ? "closed" : "expired", now, poll ? "owed" : "none", row.id).changes;
+    const changed = this.sets.close(db, row, now, poll ? "closed" : "expired", poll ? "owed" : "none");
     if (changed) this.audit(tx, msg, poll ? "poll.closed" : "buttons.expired", "completed", randomUUID(), { kind: "local-host" });
   }
   private queueResults(db: Database.Database, tx: HubTx, row: Row, requestId: string, proof?: HubGrantSubjectProof): HubReceipt {
@@ -217,13 +208,13 @@ export class HubButtonsService {
   async sweep(): Promise<void> {
     this.check();
     try { this.core.atomic((db, tx) => {
-      const due = db.prepare("SELECT * FROM hub_answer_buttons WHERE state='open' AND expires_at<=? ORDER BY expires_at,id LIMIT ?").all(this.core.now(), BATCH) as Row[];
+      const due = this.sets.due(db, BATCH);
       for (const row of due) {
         const msg = readMessage(db, row.message_id);
         if (!msg) throw new HubProtocolError("uncertain");
         // Missing retained content becomes inert. It is never reconstructed from untrusted input.
         if (!msg.answer_ref || !this.core.deps.content.get(msg.answer_ref)?.buttons) {
-          db.prepare("UPDATE hub_answer_buttons SET state='expired',closed_at=?,result_state='cancelled',revision=revision+1 WHERE id=?").run(this.core.now(), row.id);
+          this.sets.close(db, row, this.core.now(), "expired", "cancelled");
           this.audit(tx, msg, "buttons.expired", "completed", randomUUID(), { kind: "local-host" });
         } else this.closeRow(db, tx, row, msg, this.core.now());
       }
@@ -273,9 +264,10 @@ export class HubButtonsService {
     if (this.timer) clearTimeout(this.timer);
     let at: number | null;
     try {
-      const next = this.core.atomic(db => db.prepare(`SELECT
-        (SELECT MIN(expires_at) FROM hub_answer_buttons WHERE state='open') AS deadline,
-        (SELECT MIN(retry_at) FROM hub_answer_buttons WHERE result_state IN ('owed','held')) AS results`).get() as { deadline: number | null; results: number | null });
+      const next = this.core.atomic(db => ({
+        deadline: this.sets.nextDeadline(db),
+        results: (db.prepare("SELECT MIN(retry_at) AS t FROM hub_answer_buttons WHERE result_state IN ('owed','held')").get() as { t: number | null }).t,
+      }));
       const times = [next.deadline === null ? null : Math.max(next.deadline, this.deadlineBackoffUntil),
         this.draining || next.results === null ? null : Math.max(next.results, this.resultsBackoffUntil)].filter((v): v is number => v !== null);
       at = times.length ? Math.min(...times) : null;

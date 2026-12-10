@@ -110,7 +110,6 @@ vi.mock("grammy", () => {
 import { TopicCommands } from "../../../src/topic-commands.js";
 import { TelegramAdapter } from "../../../src/channel/adapters/telegram.js";
 import { AccessManager } from "../../../src/channel/access-manager.js";
-import type { PermissionPrompt } from "../../../src/channel/types.js";
 import { GrammyError } from "grammy";
 
 // ── Test helpers ──────────────────────────────────────────────────────────
@@ -539,68 +538,6 @@ describe("TelegramAdapter", () => {
     expect(existsSync(join(tmpDir, "access.json"))).toBe(false);
   });
 
-  // ── sendApproval ──────────────────────────────────────────────────────────
-
-  it("sendApproval returns an ApprovalHandle with cancel()", async () => {
-    const callback = vi.fn();
-    const prompt: PermissionPrompt = { tool_name: "Bash", description: "Allow action?" };
-    const handle = await adapter.sendApproval(prompt, callback);
-    expect(handle).toHaveProperty("cancel");
-    expect(typeof handle.cancel).toBe("function");
-    handle.cancel(); // should not throw
-  });
-
-  it("sendApproval emits approval_request event", async () => {
-    const requests: unknown[] = [];
-    adapter.on("approval_request", (r) => requests.push(r));
-
-    const prompt: PermissionPrompt = { tool_name: "Bash", description: "Run rm -rf?" };
-    await adapter.sendApproval(prompt, vi.fn());
-
-    expect(requests).toHaveLength(1);
-    const req = requests[0] as Record<string, unknown>;
-    expect(typeof req.prompt).toBe("string");
-    expect(req.nonce).toBeDefined();
-  });
-
-  it("sendApproval invokes callback with 'approve' on matching callback_query", async () => {
-    const callback = vi.fn();
-    let capturedNonce = "";
-
-    adapter.on("approval_request", (r: unknown) => {
-      capturedNonce = (r as Record<string, string>).nonce;
-    });
-
-    const prompt: PermissionPrompt = { tool_name: "Bash", description: "Do it?" };
-    await adapter.sendApproval(prompt, callback);
-
-    adapter.emit("callback_query", {
-      callbackData: `approval:approve:${capturedNonce}`,
-      from: { id: 42 },
-    });
-
-    expect(callback).toHaveBeenCalledWith("approve");
-  });
-
-  it("sendApproval invokes callback with 'deny' on matching callback_query", async () => {
-    const callback = vi.fn();
-    let capturedNonce = "";
-
-    adapter.on("approval_request", (r: unknown) => {
-      capturedNonce = (r as Record<string, string>).nonce;
-    });
-
-    const prompt: PermissionPrompt = { tool_name: "Bash", description: "Do it?" };
-    await adapter.sendApproval(prompt, callback);
-
-    adapter.emit("callback_query", {
-      callbackData: `approval:deny:${capturedNonce}`,
-      from: { id: 42 },
-    });
-
-    expect(callback).toHaveBeenCalledWith("deny");
-  });
-
   // ── closeForumTopic ───────────────────────────────────────────────────────
 
   it("closeForumTopic calls bot.api.closeForumTopic with lastChatId and threadId", async () => {
@@ -622,20 +559,5 @@ describe("TelegramAdapter", () => {
     bot.api.closeForumTopic.mockRejectedValueOnce(new Error("TOPIC_CLOSED"));
     adapter.setChatId("-100123456");
     await expect(adapter.closeForumTopic(55)).resolves.toBeUndefined();
-  });
-
-  it("sendApproval does not invoke callback after signal abort", async () => {
-    const controller = new AbortController();
-    const callback = vi.fn();
-
-    adapter.on("approval_request", () => {});
-
-    const prompt: PermissionPrompt = { tool_name: "Bash", description: "Abort me?" };
-    await adapter.sendApproval(prompt, callback, controller.signal);
-    controller.abort();
-
-    // A subsequent callback_query with a mismatched nonce should be ignored anyway
-    adapter.emit("callback_query", { data: "approval:approve:stale-nonce" });
-    expect(callback).not.toHaveBeenCalled();
   });
 });

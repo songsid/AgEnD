@@ -1,3 +1,7 @@
+import {
+  LOGIN_CONFIRM_CALLBACK_PREFIX,
+  LOGIN_TOKEN_RESEND_PREFIX,
+} from "./prompts/registry.js";
 import type { TunnelReservation } from "./tunnel/purpose-lane.js";
 /**
  * Remote `/login` in the web terminal (v2.1.5, design docs/design/login-relay-v2).
@@ -74,7 +78,6 @@ import { CloudflaredProvider } from "./tunnel/cloudflared.js";
 import { ensureCloudflared, type EnsureCloudflaredResult } from "./tunnel/cloudflared-install.js";
 import type { TunnelHandle, TunnelStartContext, TunnelStopResult } from "./tunnel/types.js";
 
-export const LOGIN_TOKEN_RESEND_PREFIX = "login-token:";
 export const DEFAULT_WEB_TERMINAL_TTL_MINUTES = 10;
 /** Design §3.1: a requester may create at most this many sessions per window. */
 export const START_RATE_LIMIT = 3;
@@ -521,7 +524,7 @@ export class LoginController {
         + (publicLink ? t("login.tunnel_confirm_extra") : "");
       try {
         await this.deps.postButtons({
-          prefix: "login-confirm:",
+          prefix: LOGIN_CONFIRM_CALLBACK_PREFIX,
           instanceName: backend,
           chat,
           message: logoutFirst
@@ -1262,3 +1265,5 @@ function escapeHtml(s: string): string {
 function hostOf(url: string): string {
   try { return new URL(url).host; } catch { return "?"; }
 }
+
+export { LOGIN_TOKEN_RESEND_PREFIX } from "./prompts/registry.js";

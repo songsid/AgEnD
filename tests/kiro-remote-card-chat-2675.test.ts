@@ -146,7 +146,7 @@ describe("#2675 the fleet: post, click, reply, dashboard, retire", () => {
     await fm.postRemoteCard("worker", RICH());
     await (fm as any).dispatchAdapterCallback(click("opt-2", nonceOf(adapter)), "telegram-main", adapter);
     expect(answer).toHaveBeenCalledWith(RICH().identity, { kind: "option", n: 2 });
-    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", ended(adapter, "✅ alice answered: All at once"), "worker-topic");
+    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", expect.stringContaining(ended(adapter, "✅ alice answered: All at once alice answered at ")), "worker-topic");
     // Claimed once: a second click is stale and keys nothing.
     await (fm as any).dispatchAdapterCallback(click("opt-1", nonceOf(adapter)), "telegram-main", adapter);
     expect(answer).toHaveBeenCalledTimes(1);
@@ -231,7 +231,7 @@ describe("#2675 the fleet: post, click, reply, dashboard, retire", () => {
     expect(answer).not.toHaveBeenCalled();
     expect((await fm.clickWebPrompt("worker", nonce, "text", "ship it")).status).toBe(200);
     expect(answer).toHaveBeenCalledWith(RICH().identity, { kind: "text", text: "ship it" });
-    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", ended(adapter, "✅ someone on the dashboard answered: an answer in words"), "worker-topic");
+    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", expect.stringContaining(ended(adapter, "✅ someone on the dashboard answered: an answer in words someone on the dashboard answered at ")), "worker-topic");
   });
 
   it("an answer that did not take: the post says so, and the daemon posts the card again", async () => {
@@ -246,7 +246,7 @@ describe("#2675 the fleet: post, click, reply, dashboard, retire", () => {
     const { fm, adapter, repost } = setup(vi.fn(async (): Promise<RemoteCardOutcome> => ({ outcome: "stale" })));
     await fm.postRemoteCard("worker", RICH());
     await (fm as any).dispatchAdapterCallback(click("opt-2", nonceOf(adapter)), "telegram-main", adapter);
-    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", ended(adapter, "This question to worker was already answered or has changed."), "worker-topic");
+    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "card-msg", expect.stringContaining(ended(adapter, "This question to worker was already answered or has changed. alice answered at ")), "worker-topic");
     expect(repost).not.toHaveBeenCalled();
   });
 
