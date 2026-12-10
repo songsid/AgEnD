@@ -7830,11 +7830,16 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * M-4320 (#5053): the Muse door's owner service — the shared owner-app host
    * with the door's attribution baked in. Null before the owner control starts.
    */
-  async museDoorService(via: import("./connect/service.js").DeliverVia): Promise<import("./connect/protocol.js").OwnerAppService | null> {
+  async museDoorService(tokenId: string, liveTokenIds: () => ReadonlySet<string>, via: import("./connect/service.js").DeliverVia): Promise<import("./connect/protocol.js").OwnerAppService | null> {
     if (!this.ownerAppHost || this.shuttingDown) return null;
-    const { createOwnerAppService } = await import("./connect/service.js");
-    return createOwnerAppService(this.ownerAppHost, via);
+    const [{ createOwnerAppService }, { MuseDoorServices }] = await Promise.all([import("./connect/service.js"), import("./muse-door.js")]);
+    const host = this.ownerAppHost;
+    if (!host || this.shuttingDown) return null;
+    // M-4357: one service per token, so a retry with the operation_id a send returned finds that send.
+    this.museDoorServices ??= new MuseDoorServices();
+    return this.museDoorServices.get(host, tokenId, liveTokenIds, () => createOwnerAppService(host, via));
   }
+  private museDoorServices: import("./muse-door.js").MuseDoorServices<import("./connect/protocol.js").OwnerAppService> | null = null;
 
   private get webToken(): string | null { return readWebToken(this.dataDir); }
   /**
