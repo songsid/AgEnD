@@ -1,3 +1,9 @@
+import {
+  REPLY_BUTTON_PREFIX,
+  SECRET_ASK_BUTTON_PREFIX,
+  SECRET_CANCEL_CALLBACK_PREFIX,
+  promptCallbackPattern,
+} from "../../prompts/registry.js";
 import { nativeHumanOrigin } from "../../human-delivery-receipts.js";
 import { EventEmitter } from "node:events";
 import { randomBytes } from "node:crypto";
@@ -313,9 +319,9 @@ import { validateTelegramApiRoot } from "../../telegram-api-root.js";
 const CALLBACK_ANSWER_FALLBACK_MS = 5_000;
 /** M-4302 P3 (agent-secrets.md §4.4): how long a person's next private message is taken as a secret's value. */
 export const SECRET_CAPTURE_MS = 10 * 60_000;
-/** M-4302 P3: a DM's "Enter secret" button (`sr:<id>`), its prompt's Cancel (`srx:<id>`), and `/start sr_<id>`. */
-export const TELEGRAM_SECRET_START = /^sr:([0-9a-f]{32})$/;
-export const TELEGRAM_SECRET_CANCEL = /^srx:([0-9a-f]{32})$/;
+/** M-4302 P3: a DM's "Enter secret" button (`${SECRET_ASK_BUTTON_PREFIX}<id>`), its prompt's Cancel (`${SECRET_CANCEL_CALLBACK_PREFIX}<id>`), and `/start sr_<id>`. */
+export const TELEGRAM_SECRET_START = promptCallbackPattern(SECRET_ASK_BUTTON_PREFIX, /([0-9a-f]{32})$/);
+export const TELEGRAM_SECRET_CANCEL = promptCallbackPattern(SECRET_CANCEL_CALLBACK_PREFIX, /([0-9a-f]{32})$/);
 const TELEGRAM_SECRET_DEEP_LINK = /^\/start(?:@\w+)?\s+sr_([0-9a-f]{32})\s*$/;
 
 export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
@@ -523,7 +529,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
         if (old) this.dropSecretPromptButton(userId, old.promptId);
         const capture: { id: string; until: number; promptId?: number } = { id, until: performance.now() + SECRET_CAPTURE_MS };
         this.secretCaptures.set(userId, capture);
-        this.bot.api.sendMessage(Number(userId), prompt, { reply_markup: { inline_keyboard: [[{ text: cancelLabel, callback_data: `srx:${id}` }]] } })
+        this.bot.api.sendMessage(Number(userId), prompt, { reply_markup: { inline_keyboard: [[{ text: cancelLabel, callback_data: `${SECRET_CANCEL_CALLBACK_PREFIX}${id}` }]] } })
           .then(m => { if (this.secretCaptures.get(userId) === capture) capture.promptId = m.message_id; else this.dropSecretPromptButton(userId, m.message_id); })
           .catch(err => { if (this.secretCaptures.get(userId) === capture) this.secretCaptures.delete(userId);
             console.warn(`[telegram:${this.id}] could not ask for a secret (${errorMessage(err)})`); });
@@ -2092,7 +2098,7 @@ export function telegramPollKeyboard(poll: PollRender, now: number): Array<Array
 }
 
 /** #1266: the callback a settled reply-button set carries — inert (the fleet answers it "closed"). */
-export const REPLY_BUTTONS_CLOSED = "rb:closed";
+export const REPLY_BUTTONS_CLOSED = `${REPLY_BUTTON_PREFIX}closed`;
 /** Telegram's limit on callback_data. */
 const TELEGRAM_CALLBACK_DATA_MAX = 64;
 /**
