@@ -283,7 +283,7 @@ import { ParkedNotices, PARKED_NOTICE_LEDGER_FILE } from "./parked-notices.js";
 import { formatFleetTime } from "./tz-utils.js";
 import { createAdapter } from "./channel/factory.js";
 import { isWebChannelEcho, WEB_ECHO_PREFIX } from "./web-channel-echo.js";
-import { TelegramAdapter, type MissedOfflineInbound } from "./channel/adapters/telegram.js";
+import { TelegramAdapter, toThreadId, type MissedOfflineInbound } from "./channel/adapters/telegram.js";
 import { MissedOfflineStore } from "./missed-offline.js";
 import { createBackend } from "./backend/factory.js";
 import { effortOfferedUnasked, readEffortMetadata, readGrokEffortLevels } from "./backend/effort-metadata.js";
@@ -600,7 +600,11 @@ import { SessionAuthorizations, type SessionAuthorization } from "./authority/se
 import { SessionAuthorizationRequests, fileAuthorizationCardStore, type AuthorizationAskRefusal } from "./web-session-authorization.js";
 import { PromptMechanism, nonceMessageKey, noticePreview } from "./prompts/mechanism.js";
 import { promptReason } from "./prompts/reasons.js";
-import { postPromptOutcome } from "./prompts/settle.js";
+import { endedPromptText, postPromptOutcome, promptTime } from "./prompts/settle.js";
+import { ADVANCED_TIP_OWNER, ADVANCED_TIP_PROMPT_KIND, advancedTipPrompt } from "./prompts/advanced-tip.js";
+import type { DurablePrompt } from "./prompts/durable-spec.js";
+import { reconcilePromptClaim, recoverPromptRows, type PromptRecoveryOwner } from "./prompts/recovery.js";
+import { PromptStore } from "./prompts/store.js";
 import type { AdapterCallbackData, NonceButtonEntry, PrivateSentMessage } from "./prompts/spec.js";
 export { LOGIN_CALLBACK_PREFIX } from "./prompts/registry.js";
 export { noticePreview } from "./prompts/mechanism.js";
@@ -17275,6 +17279,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         this.logger,
       );
       this.scheduler.init();
+      this.openDurablePromptStore();
       this.scheduler.db.onTaskChange = (task) => this.searchIndex?.record(taskDoc(task));
       this.logger.info("Scheduler initialized");
       this.attachTaskBoard(this.scheduler.db);
@@ -17580,6 +17585,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
     // #1266: buttons that ended while AgEnD was down (expired, or chosen before a restart) are shown as ended now.
     // #1823: and polls: a deadline that passed meanwhile closes now (results once); an open one's countdown is redrawn.
+    await this.restoreDurablePrompts();
     void this.replyButtons()?.sweep().catch(err => this.logger.warn({ err }, "Reply-button sweep failed"));
 
     // M-2457 §5: the first start on AgEnD's own tmux says so, once per home: `tmux attach` no longer shows the agents.
@@ -25133,20 +25139,152 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return nonce ? "posted" : "unavailable";
   }
 
+  private durablePromptsStarting = false;
+  private durablePromptStoreUnavailable = false;
+  private durablePromptSweep?: ReturnType<typeof setInterval>;
+
+  private openDurablePromptStore(): void {
+    this.durablePromptsStarting = true;
+    try {
+      this.durablePromptStore = new PromptStore(join(this.dataDir, "prompts.db"), new Map([
+        [ADVANCED_TIP_PROMPT_KIND, advancedTipPrompt],
+      ]));
+    } catch {
+      this.durablePromptStoreUnavailable = true;
+      this.logger.warn("Could not open the prompt store");
+    }
+  }
+
+  private advancedTipGeneralRoute(
+    generalName: string, platform: string, adapterId: string, chatId: string, threadId?: string,
+  ): ChannelAdapter | undefined {
+    if (platform !== "telegram" && platform !== "discord") return;
+    const route = this.settingsGeneralRoute(generalName, platform, new Set());
+    if (!route || route.adapterId !== adapterId || route.chatId !== chatId || !route.current()) return;
+    const thread = platform === "telegram" ? toThreadId(route.topic)?.toString() : route.topic;
+    return threadId === thread ? route.adapter : undefined;
+  }
+
+  private advancedTipPromptRoute(row: DurablePrompt): ChannelAdapter | undefined {
+    if (row.kind !== ADVANCED_TIP_PROMPT_KIND || row.owner.service !== ADVANCED_TIP_OWNER) return;
+    return this.advancedTipGeneralRoute(row.owner.ref, row.place.platform, row.place.adapterId, row.place.chatId, row.place.threadId);
+  }
+
+  private advancedTipRecoveryOwner(service: string): PromptRecoveryOwner | undefined {
+    const scheduler = this.scheduler;
+    if (service !== ADVANCED_TIP_OWNER || !scheduler) return;
+    return {
+      reconcile: async (_ref, key) => {
+        const result = scheduler.db.advancedTipUnlockResult(key);
+        return result
+          ? { state: "done", code: result, fields: {} }
+          : { state: "failed", code: "unlock-failed", fields: {} };
+      },
+      stillOpen: async (_ref, row) => !!this.advancedTipPromptRoute(row) && !scheduler.db.isAdvancedTipsUnlocked(),
+    };
+  }
+
+  private async restoreDurablePrompts(): Promise<void> {
+    try {
+      const store = this.durablePromptStore;
+      if (!store) return;
+      await recoverPromptRows(store, {
+        now: Date.now,
+        mayResume: kind => kind === ADVANCED_TIP_PROMPT_KIND && advancedTipPrompt.restart === "resume",
+        ownerFor: service => this.advancedTipRecoveryOwner(service),
+        rearm: (row, remaining) => {
+          const adapter = this.advancedTipPromptRoute(row);
+          if (!adapter) { store.endOpen(row.id, "ended-restart", Date.now()); return; }
+          this.rearmDurablePrompt({
+            nonce: row.id, prefix: TIP_UNLOCK_CALLBACK_PREFIX, durableKind: row.kind, deadline: row.deadline,
+            instanceName: row.owner.ref, adapterId: row.place.adapterId, adapter,
+            chatId: row.place.chatId, threadId: row.place.threadId, messageId: row.place.messageId,
+            endContext: row.title, expiredText: t("tips.advanced.expired"),
+          }, remaining);
+        },
+      });
+      void this.retryDurablePromptSettlements();
+      this.durablePromptSweep = setInterval(() => { void this.retryDurablePromptSettlements(); }, 60_000);
+      this.durablePromptSweep.unref?.();
+    } catch {
+      this.durablePromptStoreUnavailable = true;
+      this.logger.warn("Could not restore durable prompts");
+    } finally {
+      this.durablePromptsStarting = false;
+    }
+  }
+
+  private durableSettlementsRunning = false;
+  private readonly runningDurableClaims = new Set<string>();
+
+  private async retryDurablePromptSettlements(): Promise<void> {
+    const store = this.durablePromptStore;
+    if (!store || this.durableSettlementsRunning || this.shuttingDown) return;
+    this.durableSettlementsRunning = true;
+    try {
+      // Retain recent outcomes for diagnostics without keeping a fleet's old presses forever.
+      store.pruneEnded(Date.now() - 7 * 24 * 60 * 60_000);
+      for (const { row, claim } of store.unsettledClaims()) {
+        if (this.shuttingDown) return;
+        if (this.runningDurableClaims.has(row.id)) continue;
+        try {
+          await reconcilePromptClaim(store, row, claim, this.advancedTipRecoveryOwner(row.owner.service), Date.now, "live");
+        } catch {
+          this.logger.warn({ kind: row.kind }, "Could not reconcile a prompt claim");
+        }
+      }
+      for (const { row, outcome, time, claim } of store.pendingSettlements()) {
+        if (this.shuttingDown) break;
+        const adapter = this.advancedTipPromptRoute(row);
+        if (!adapter?.editMessageRemoveButtons || this.durablePromptEdits.has(row.id)) continue;
+        const line = row.state === "expired"
+          ? t(claim ? "prompt.outcome.expired_after_press" : "prompt.outcome.expired", promptTime(time))
+          : row.state === "ended-restart"
+            ? t(claim ? "prompt.outcome.restarted_after_press" : "prompt.outcome.stopped", "AgEnD")
+            : (outcome && advancedTipPrompt.outcomes.get(outcome.code)?.line(outcome.fields))
+              || t(outcome?.code === "uncertain-live" ? "prompt.outcome.uncertain_live" : "prompt.outcome.uncertain");
+        const status = claim && outcome && outcome.state !== "open" && outcome.state !== "uncertain"
+          ? `${line} ${t("prompt.outcome.answered", claim.actor.userId, promptTime(claim.time))}` : line;
+        this.durablePromptEdits.add(row.id);
+        try {
+          await adapter.editMessageRemoveButtons(
+            row.place.chatId, row.place.messageId, endedPromptText(row.title, status), row.place.threadId,
+          );
+          if (this.durablePromptStore === store) store.markSettled(row.id, Date.now());
+        } catch {
+          // A provider failure leaves the edit pending. Never fall back into another chat.
+        } finally {
+          this.durablePromptEdits.delete(row.id);
+        }
+      }
+    } catch {
+      this.logger.warn("Could not read pending prompt settlements");
+    } finally {
+      this.durableSettlementsRunning = false;
+    }
+  }
+
   private async promptAdvancedTipUnlock(
     generalName: string,
     adapter: ChannelAdapter,
     chatId: string,
     threadId?: string,
   ): Promise<boolean> {
+    if (this.durablePromptsStarting || this.durablePromptStoreUnavailable) return false;
+    const canonicalThread = adapter.type === "telegram" ? toThreadId(threadId)?.toString() : threadId;
+    const durable = this.durablePromptStore && this.advancedTipGeneralRoute(
+      generalName, adapter.type, adapter.id, chatId, canonicalThread,
+    ) === adapter;
     const nonce = await this.postNonceButtonPrompt({
+      ...(durable ? { durable: { kind: ADVANCED_TIP_PROMPT_KIND,
+        owner: { service: ADVANCED_TIP_OWNER, ref: generalName }, display: {} } } : {}),
       prefix: TIP_UNLOCK_CALLBACK_PREFIX,
       alertType: "tip",
       instanceName: generalName,
       adapter,
       adapterId: adapter.id,
       chatId,
-      threadId,
+      threadId: durable ? canonicalThread : threadId,
       message: t("tips.advanced.unlock_prompt"),
       choices: [{ action: "unlock", label: t("tips.advanced.unlock") }],
       expiredText: t("tips.advanced.expired"),
@@ -25296,17 +25434,35 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     callbackAdapterId: string,
     receivingAdapter?: ChannelAdapter,
   ): Promise<boolean> {
+    if (data.callbackData.startsWith(TIP_UNLOCK_CALLBACK_PREFIX) && (this.durablePromptsStarting || this.durablePromptStoreUnavailable)) {
+      data.ack?.(promptReason(this.durablePromptsStarting ? "busy" : "unknown"));
+      return true;
+    }
     const claimed = this.consumeNonceCallback(
       TIP_UNLOCK_CALLBACK_PREFIX,
       promptCallbackPattern(TIP_UNLOCK_CALLBACK_PREFIX, /([0-9a-f]+):(unlock)$/),
       data,
       callbackAdapterId,
       receivingAdapter,
-      { notice: t("tips.expired_use_tips") },
+      { notice: t("tips.expired_use_tips"), durableKind: ADVANCED_TIP_PROMPT_KIND },
+      (userId, entry) => {
+        if (!this.isFleetAdmin(userId, callbackAdapterId)) return false;
+        if (!entry.durableKind) return true;
+        try {
+          const row = entry.nonce && this.durablePromptStore?.get(entry.nonce);
+          return !!row && this.advancedTipPromptRoute(row) === entry.adapter;
+        } catch {
+          return false;
+        }
+      },
     );
     if (claimed === null) return false;
     if (claimed === "consumed") return true;
     const { entry: pending } = claimed;
+    if (pending.durableClaim) {
+      await this.runDurableTipUnlock(pending, data.messageId, data.userId);
+      return true;
+    }
     if (!data.userId || !this.scheduler) {
       await this.retireNonceButtons(pending, pending.messageId ?? data.messageId, t("tips.unavailable"));
       return true;
@@ -25319,12 +25475,30 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       return true;
     }
     this.eventLog?.insert(pending.instanceName, "tips_advanced_unlocked", { userId: data.userId });
-    await this.retireNonceButtons(
-      pending,
-      pending.messageId ?? data.messageId,
-      t("tips.advanced.unlocked"),
-    );
+    await this.retireNonceButtons(pending, pending.messageId ?? data.messageId, t("tips.advanced.unlocked"));
     return true;
+  }
+
+  private async runDurableTipUnlock(pending: NonceButtonEntry, clickedMessageId: string, userId?: string): Promise<void> {
+    const claim = pending.durableClaim;
+    if (!claim || !pending.nonce) return;
+    const id = pending.nonce;
+    const messageId = pending.messageId ?? clickedMessageId;
+    this.runningDurableClaims.add(id);
+    try {
+      if (!userId || !this.scheduler) return;
+      const code = this.scheduler.db.unlockAdvancedTips(userId, claim.executionKey);
+      if (!this.recordDurablePromptOutcome(pending, { state: "done", code, fields: {} })) return;
+      if (code === "unlocked") this.eventLog?.insert(pending.instanceName, "tips_advanced_unlocked", { userId });
+      await this.retireNonceButtons(pending, messageId, advancedTipPrompt.outcomes.get(code)!.line({}));
+    } catch {
+      this.logger.warn("Advanced tip prompt needs reconciliation");
+    } finally {
+      this.runningDurableClaims.delete(id);
+      this.answeringNonceMessages.delete(nonceMessageKey(pending.adapterId, pending.chatId, messageId));
+      // The owner call has returned. Reconcile the claim without running the action again.
+      void this.retryDurablePromptSettlements();
+    }
   }
 
   /** Post the destructive `/clear` confirmation in the invoking channel. */
@@ -34255,6 +34429,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // Adapters are still connected here — they are stopped further down — so
     // this is the last moment the prompts can be collapsed.
     await this.retirePendingNoncePrompts();
+    if (this.durablePromptSweep) clearInterval(this.durablePromptSweep);
+    this.durablePromptStore?.close();
+    this.durablePromptStore = undefined;
     this.topicArchiver.stop();
 
     this.taskBoardWaker?.stop();
