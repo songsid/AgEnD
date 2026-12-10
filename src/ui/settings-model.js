@@ -378,21 +378,26 @@ export function fullModelRequests(model, current) {
   if (chs && !sameConfig(chs, channelsOf(fleet))) out.push({ method: "PUT", url: "/api/settings/fleet/channels", body: chs });
   if (model.instances && typeof model.instances === "object") {
     const cur = fleet.instances || {};
+    const url = (n) => `/api/settings/fleet/instances/${encodeURIComponent(n)}`;
+    // #5051 review: the writes apply one by one and each must leave a valid fleet. A changed parent is cleared first and
+    // set last, after every new agent exists, so no intermediate graph has a cycle or an unknown parent.
+    const parents = [];
     for (const [n, cfg] of Object.entries(model.instances)) {
       if (cur[n] && sameConfig(cfg, cur[n])) continue;
-      let body = cfg;
-      if (cur[n] && cfg && typeof cfg === "object" && !Array.isArray(cfg)) {
-        const { reports_to, ...fields } = cfg;
-        const { reports_to: previousParent, ...previousFields } = cur[n];
-        if (reports_to !== previousParent) {
-          // Keep a reporting-only patch immediate, and explicitly clear a removed key.
-          const reporting = { reports_to: reports_to === undefined ? null : reports_to };
-          body = sameConfig(fields, previousFields) ? reporting : { ...cfg, ...reporting };
-        }
-      }
-      out.push({ method: cur[n] ? "PATCH" : "POST", url: `/api/settings/fleet/instances/${encodeURIComponent(n)}`, body });
+      if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) { out.push({ method: cur[n] ? "PATCH" : "POST", url: url(n), body: cfg }); continue; }
+      const { reports_to, ...fields } = cfg;
+      const previous = cur[n] && typeof cur[n] === "object" ? cur[n] : {};
+      const { reports_to: previousParent, ...previousFields } = previous;
+      if (reports_to !== undefined && reports_to !== previousParent) parents.push({ method: "PATCH", url: url(n), body: { reports_to } });
+      if (!cur[n]) { out.push({ method: "POST", url: url(n), body: reports_to === undefined ? cfg : fields }); continue; }
+      if (reports_to === previousParent) { out.push({ method: "PATCH", url: url(n), body: cfg }); continue; }
+      // Explicitly clear the old parent: a PATCH keeps a key it leaves out.
+      const clear = previousParent === undefined ? {} : { reports_to: null };
+      if (!sameConfig(fields, previousFields)) out.push({ method: "PATCH", url: url(n), body: { ...fields, ...clear } });
+      else if (previousParent !== undefined) out.push({ method: "PATCH", url: url(n), body: clear });
     }
-    for (const n of Object.keys(cur)) if (!(n in model.instances)) out.push({ method: "DELETE", url: `/api/settings/fleet/instances/${encodeURIComponent(n)}` });
+    for (const n of Object.keys(cur)) if (!(n in model.instances)) out.push({ method: "DELETE", url: url(n) });
+    out.push(...parents);
   }
   return out;
 }

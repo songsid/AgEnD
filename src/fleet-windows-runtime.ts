@@ -16,6 +16,7 @@ import { localWindowsCliEnabled, remoteRuntimeEnabled } from "./runtime-switches
 /** M-2255: the switch for where this agent runs — this PC's Windows CLIs, or the other Windows computers. */
 const switchedOn = (agent: { machineId?: string }): boolean => agent.machineId ? remoteRuntimeEnabled() : localWindowsCliEnabled();
 import { isWindowsInstance, isNativeExecInstance, nativeAgentId, nativeCredentialProfile, nativeInstanceConfig, nativeInstanceName, registerWindowsProfiles, previewWindowsProfile, syncWindowsProfile } from "./native-instance-registry.js";
+import { clearReportingParent } from "./reporting-lines.js";
 import { PROFILE_CLI_NAMES, assertCredentialProfileName, isCredentialProfileCli } from "./runtime-credential-profiles.js";
 import { validWindowsAgentId } from "./windows-cli-worker.js";
 import type { NativeHistoryMessage, WebChatHistory } from "./web-chat-history.js";
@@ -302,10 +303,13 @@ export class FleetWindowsRuntime {
     const fleet = this.host.fleet(), before = this.config(name);
     if (!fleet || !before || !this.has(name)) throw new Error("Windows instance not found");
     const id=this.id(name), teams=structuredClone(fleet.teams), snapshot=this.store.remove(id,authorized);
+    // #5051 review: its direct reports lose the parent in the same save, as a Linux agent's deletion does.
+    let reports:Array<Pick<InstanceConfig,"reports_to">>=[];
     try {
       const persist=()=>{
         if (!authorized()) throw new Error("Authorization expired");
         delete fleet.instances[name];
+        reports=clearReportingParent(fleet.instances,name);
         for(const [key,team] of Object.entries(fleet.teams ?? {})) {
           team.members=team.members.filter(member=>member!==name);
           if(!team.members.length)delete fleet.teams![key];
@@ -314,7 +318,7 @@ export class FleetWindowsRuntime {
       };
       if(transaction)transaction.mutate(persist);else persist();
     }
-    catch(error) { fleet.instances[name]=before;fleet.teams=teams;this.store.restore(snapshot);throw error; }
+    catch(error) { fleet.instances[name]=before;for(const report of reports)report.reports_to=name;fleet.teams=teams;this.store.restore(snapshot);throw error; }
     transaction?.complete();
     this.closeMcp(name);
     try { this.host.removed?.(name,before); } catch(error) { this.host.warn?.("Windows instance was removed but some shared metadata cleanup needs attention",error); }
