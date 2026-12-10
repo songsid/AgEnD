@@ -75,7 +75,7 @@ it.each([true, false])("only a count-aware Fleet gets counts for an earlier atta
   const current = await w.upload("current.txt", "for the agent");
   const sent = await w.ask([current.id]);
   const saved = w.r.db.prepare("SELECT payload_ref FROM hub_room_deliveries WHERE id=?").get(sent.messageId) as { payload_ref: string };
-  const retained = JSON.parse(w.r.auditStore!.get(saved.payload_ref)!.question!);
+  const retained = JSON.parse(w.r.httpDeps.content.get(saved.payload_ref)!.question!);
   expect(roomAskBaseSchema.safeParse(retained).success).toBe(true);
   expect(retained.context[0]).not.toHaveProperty("fileCount");
   expect(sent.context).toEqual([{ author: "Alex", text: "", at: expect.any(Number), ...(countAware ? { fileCount: 2 } : {}) }]);
