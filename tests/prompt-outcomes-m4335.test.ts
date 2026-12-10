@@ -1,3 +1,4 @@
+import { setTimeout } from "node:timers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
 import { setLocale, t } from "../src/locale.js";
