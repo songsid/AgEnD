@@ -386,7 +386,7 @@ import type { RequestContextLocalCall } from "./request-context-call.js";
 import { nativeProviderMcpSupported } from "./windows-cli-providers.js";
 import { cachedNativeModelCatalog, refreshNativeModelCatalogAfterSignIn } from "./native-model-catalog.js";
 import { shapeWebModelCatalog } from "./web-model-groups.js";
-import { isWindowsInstance, isNativePaneInstance, isNativeExecInstance, WINDOWS_CONFIG_REFUSED, nativeCredentialProfile, nativeAgentId } from "./native-instance-registry.js";
+import { isWindowsInstance, isNativePaneInstance, isNativeExecInstance, WINDOWS_CONFIG_REFUSED, WINDOWS_TOOL_SET_REFUSED, nativeCredentialProfile, nativeAgentId } from "./native-instance-registry.js";
 import { createNativeWindowsInstance, updateNativeWindowsInstance } from "./native-instance-api.js";
 import { NativeInstanceConfigEdit, parseNativeInstanceCreate, type NativeInstanceCreateInput } from "./native-instance-input.js";
 import { LogService, thinkingOn, type LogAnswer, type LogQuery, type LogSource } from "./log-service.js";
@@ -535,6 +535,7 @@ import { claudeConfigDirFor, claudeProjectKey } from "./backend/claude-code.js";
 import { sharedRolloutIndex } from "./rollout-index.js";
 import { TASK_BOARD_ON_NOTICE, dashboardRefusalIn, taskBoardOffIn, taskBoardSwitchedOn } from "./dashboard-permissions.js";
 import {
+  isWritableToolSetName,
   mayUseTool,
   toolsFor,
   resolveToolSet,
@@ -7219,10 +7220,47 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return r.kind === "paused" ? { status: 429, body: { error: "paused", retryAfterMs: r.retryAfterMs } } : { status: 404, body: { error: "not_found" } };
   }
 
-  /** alpha.2: the agents' requests waiting for this web-only fleet's owner, or null when the reader is not that owner. */
+  /**
+   * alpha.2: the agents' requests waiting for this web-only fleet's owner, or null when the reader is not that owner.
+   * M-4326: on a fleet with a chat connection, a web-verified admin reads the requests whose General card it may press.
+   */
   webAgentProposals(req: IncomingMessage): SettingsPendingView[] | null {
-    if (!this.agentProposalOwner(req)) return null;
-    return this.settingsGate().store.listBySource("agent_request");
+    const decider = this.agentProposalDecider(req);
+    if (!decider) return null;
+    return this.settingsGate().store.listBySource("agent_request").filter(view => decider.may(view.id));
+  }
+
+  /**
+   * M-4326: who may decide an agent's request in the web's Needs you. A web-only fleet: its owner (agentProposalOwner),
+   * every request. A fleet with a chat connection: an admin session that is web-verified now (its account confirmed in
+   * Discord / Telegram) — for the requests whose General card that account could press (settingsChatAuthority: the
+   * card's platform, and an admin of each connection it names). Asked of the LIVE session and request each time: a
+   * sign-out, a revocation, another account or an admin removed fences it.
+   */
+  private agentProposalDecider(req: IncomingMessage): { label: string; current(): boolean; may(id: string): boolean } | null {
+    const owner = this.agentProposalOwner(req);
+    if (owner) return { ...owner, may: () => owner.current() };
+    if (this.isWebOnlyFleet()) return null;
+    const first = authorizeSession(req, this.webToken, this.webSessions, { touch: false });
+    if (first.kind !== "ok" || first.session.tier !== "admin") return null;
+    const handle = first.session.handle, peer = webPeerOf(req), gateway = !!gatewayRequestContext(req);
+    const actorNow = (): { adapter_id: string; user_id: string } | null => {
+      if (this.isWebOnlyFleet()) return null;
+      const live = authorizeSession(req, this.webToken, this.webSessions, { touch: false });
+      if (live.kind !== "ok" || live.session.handle !== handle || live.session.tier !== "admin") return null;
+      const v = this.webAuthority({ session: live.session, gateway, peer });
+      return !v.refusal && v.authority.kind === "web-verified" && v.authority.session?.handle === handle && v.authority.actor ? v.authority.actor : null;
+    };
+    const actor = actorNow();
+    if (!actor) return null;
+    const same = (): boolean => { const now = actorNow(); return !!now && now.adapter_id === actor.adapter_id && now.user_id === actor.user_id; };
+    const store = this.settingsGate().store;
+    return { label: this.contactPersonLabel(actor.adapter_id, actor.user_id), current: same,
+      may: id => {
+        if (!same()) return false;
+        const authority = this.settingsChatAuthority(store, id);
+        return !!authority && this.adapters.get(actor.adapter_id)?.type === authority.platform && authority.admin(actor.user_id);
+      } };
   }
 
   /**
@@ -7233,12 +7271,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * failed (with its reason), or already decided.
    */
   async webDecideAgentProposal(req: IncomingMessage, id: string, decision: "confirm" | "reject"): Promise<{ status: number; body: Record<string, unknown> }> {
-    const owner = this.agentProposalOwner(req);
-    if (!owner) return { status: 403, body: { error: "owner_required", message: t("settings_confirm.web_owner_required") } };
+    const decider = this.agentProposalDecider(req);
+    if (!decider) return { status: 403, body: { error: "owner_required", message: t("settings_confirm.web_owner_required") } };
     const store = this.settingsGate().store, before = store.inspect(id);
     if (!before || before.source !== "agent_request") return { status: 404, body: { error: "not_found", message: t("settings_confirm.no_longer_pending") } };
+    if (!decider.may(id)) return { status: 403, body: { error: "owner_required", message: t("settings_confirm.web_owner_required") } };
     try {
-      const view = await store.decide(id, decision, { ...owner, via: "web" });
+      // M-4326: the decider's own authority over THIS request, asked again throughout (the store's fence).
+      const view = await store.decide(id, decision, { label: decider.label, current: () => decider.may(id), via: "web" });
       this.logger.info({ id, decision, state: view.state }, "Agent request decided from the web by this computer's admin");
       return { status: 200, body: { view, agent: agentNameOf(view) } };
     } catch (err) {
@@ -7333,10 +7373,15 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * pending settings change whose General card a fleet admin must confirm (promptSettingsChange — the same admin rule
    * as every card). Its apply runs the same creation/patch code the web uses, inside the store's SettingsExecution, with
    * the confirming admin, the Windows switch and the target machine asked again at that moment.
+   *
+   * M-4326: General's own request is not held. It has the fleet's direct authority over its agents (M-2721), Windows ones
+   * included: the same proposal is confirmed at once by General itself — no card is posted — and runs the same apply
+   * inside the same SettingsExecution, with General (still this fleet's General, the fleet running) asked again
+   * throughout. The answer is the request as it then stands (applied, or failed with its reason).
    */
   private async proposeAgentWindowsChange(input: { requester: string; key: string; fingerprint: string; summary: readonly string[];
-    machineId?: string; authority: SettingsChangeAuthority; bytes: number;
-    apply(allowed: () => boolean, execution: SettingsExecution): Promise<unknown> }): Promise<SettingsPendingView> {
+    machineId?: string; authority: SettingsChangeAuthority; bytes: number; direct?: boolean;
+    apply(allowed: () => boolean, execution: SettingsExecution): Promise<unknown> }): Promise<SettingsPendingView & { direct?: true; agent?: string }> {
     const gate = this.settingsGate(), baselines = this.settingsBaselineReader;
     if (!baselines || !this.fleetConfig) throw new Error("Fleet configuration is unavailable");
     const generation = this.settingsGeneration, machineId = input.machineId;
@@ -7347,6 +7392,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const { view } = gate.store.propose({ session: `agent:${input.requester}`, key: `agent-windows:${input.key}`,
       requestFingerprint: input.fingerprint, fingerprint: input.fingerprint, section: "channel", requestedBy: input.requester,
       source: "agent_request", summary: input.summary, bytes: input.bytes, authority: input.authority, affectedConnections: [],
+      ...(input.direct ? { direct: true as const } : {}),
       current: () => !this.shuttingDown && this.settingsGeneration === generation && switchOn(),
       snapshot: () => baselines.snapshot(),
       unchanged: async () => (await baselines.read()).fingerprint === baseline.fingerprint && settingsFingerprint(baselines.snapshot()) === snapshot,
@@ -7363,13 +7409,25 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         }
         return input.apply(() => actorCurrent() && online(), execution);
       } });
-    return view;
+    if (!input.direct || view.state !== "pending") return view;
+    const requester = input.requester;
+    const general = (): boolean => !this.shuttingDown && this.fleetConfig?.instances[requester] !== undefined && isGeneralInstance(this.fleetConfig, requester);
+    const decided = await gate.store.decide(view.id, "confirm", { label: requester, current: general, audit: { authority: "general_direct" } });
+    const agent = agentNameOf(decided);
+    return { ...decided, direct: true, ...(agent ? { agent } : {}) };
   }
 
-  /** #2942: create_instance with runtime "windows" from an agent: validated like the web, then held for General. */
-  async requestWindowsCreate(requester: string, rawArgs: Record<string, unknown>): Promise<SettingsPendingView> {
+  /**
+   * #2942: create_instance with runtime "windows" from an agent: validated like the web, then held for General.
+   * M-4326: General's own request applies at once (proposeAgentWindowsChange), and may name the new agent's tool_set.
+   */
+  async requestWindowsCreate(requester: string, args: Record<string, unknown>): Promise<SettingsPendingView & { direct?: true; agent?: string }> {
     const cfg = this.fleetConfig;
     if (!cfg) throw new Error("Fleet configuration is unavailable");
+    const direct = isGeneralInstance(cfg, requester);
+    const { tool_set: toolSet, ...rawArgs } = args;
+    if (toolSet !== undefined && !direct) throw new Error(WINDOWS_TOOL_SET_REFUSED);
+    if (toolSet !== undefined && !isWritableToolSetName(toolSet)) throw new Error("Invalid Windows agent request: tool_set is not a tool profile");
     let parsed: NativeInstanceCreateInput;
     try { parsed = parseNativeInstanceCreate(rawArgs); }
     catch { throw new Error("Invalid Windows agent request: check the directory, sandbox, backend and model"); }
@@ -7378,21 +7436,34 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     try { diff = prepareSettingsEffect("POST", "/ui/instances", rawArgs, { config: cfg, classic: {} }).diff; }
     catch { throw new Error("Invalid Windows agent request: its topic connection is not one this fleet can use"); }
     if (!diff) throw new Error("Invalid Windows agent request");
-    return this.proposeAgentWindowsChange({ requester, key: diff.fingerprint, fingerprint: diff.fingerprint, summary: diff.summary,
-      machineId: parsed.input.machineId, bytes: JSON.stringify(rawArgs).length,
+    // The runtime persists it as the agent's tool_set (FleetWindowsRuntime.createOwned); never part of the Windows profile.
+    if (toolSet !== undefined) parsed = { ...parsed, profile: { ...parsed.profile, toolSet } as typeof parsed.profile };
+    const fingerprint = toolSet === undefined ? diff.fingerprint : settingsFingerprint([diff.fingerprint, toolSet]);
+    return this.proposeAgentWindowsChange({ requester, key: fingerprint, fingerprint, direct,
+      summary: toolSet === undefined ? diff.summary : [...diff.summary, `tool_set: ${settingsDisplay(toolSet)}`],
+      machineId: parsed.input.machineId, bytes: JSON.stringify(args).length,
       // The General card is the confirmation for an agent's request, whatever the requested connection (a topic or none).
       authority: { connections: diff.authority?.connections ?? [], primaryGeneral: true, unknown: false },
       apply: (allowed, execution) => createNativeWindowsInstance(this, parsed, allowed, execution) });
   }
 
-  /** #2942: update_instance_config on a Windows agent: only the fields the web editor allows, held for General. */
-  async requestWindowsConfig(requester: string, name: string, patch: Record<string, unknown>): Promise<SettingsPendingView> {
+  /**
+   * #2942: update_instance_config on a Windows agent: only the fields the web editor allows, held for General.
+   * M-4326: General's own request applies at once, and may also set the agent's tool_set.
+   */
+  async requestWindowsConfig(requester: string, name: string, patch: Record<string, unknown>): Promise<SettingsPendingView & { direct?: true; agent?: string }> {
     const inst = this.fleetConfig?.instances[name];
     if (!isWindowsInstance(inst)) throw new Error("Windows agent not found");
+    const direct = isGeneralInstance(this.fleetConfig, requester);
+    const { tool_set: toolSet, ...fields } = patch;
+    if (toolSet !== undefined && !direct) throw new Error(WINDOWS_TOOL_SET_REFUSED);
+    if (toolSet !== undefined && !isWritableToolSetName(toolSet)) throw new Error("Invalid Windows agent settings: tool_set is not a tool profile");
     let edit: Record<string, unknown>;
-    try { edit = NativeInstanceConfigEdit.parse(patch); }
-    catch { throw new Error("Invalid Windows agent settings: display_name, description and model only"); }
-    const before: Record<string, unknown> = { display_name: inst.display_name ?? "", description: inst.description ?? "", model: inst.model ?? "" };
+    try { edit = Object.keys(fields).length || toolSet === undefined ? NativeInstanceConfigEdit.parse(fields) : {}; }
+    catch { throw new Error(`Invalid Windows agent settings: display_name, description${direct ? ", model and tool_set" : " and model"} only`); }
+    if (toolSet !== undefined) edit = { ...edit, tool_set: toolSet };
+    const before: Record<string, unknown> = { display_name: inst.display_name ?? "", description: inst.description ?? "", model: inst.model ?? "",
+      tool_set: inst.tool_set ?? "" };
     const changed = Object.keys(edit).filter(key => edit[key] !== before[key]);
     if (!changed.length) throw new Error("Nothing to change: these settings already have these values");
     const summary = changed.map(key => `${name} ${key}: ${settingsDisplay(before[key])} → ${settingsDisplay(edit[key])}`);
@@ -7408,7 +7479,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       connections.push(bound);
     }
     return this.proposeAgentWindowsChange({ requester, key: `${name}:${settingsFingerprint(edit)}`, fingerprint: settingsFingerprint([name, edit]),
-      summary, machineId, bytes: JSON.stringify(edit).length, authority: { connections, primaryGeneral: true, unknown: false },
+      summary, machineId, direct, bytes: JSON.stringify(edit).length, authority: { connections, primaryGeneral: true, unknown: false },
       // #2973 review (Prism P2): the update may wait for its lifecycle turn; if the agent is rebound meanwhile (B → C), the
       // approval for B must not stop or change it on C. Pin the approved target and require the execution's snapshot to be
       // unchanged before every pre-commit effect; the post-commit restart keeps its own (refreshed) checks.
@@ -38421,7 +38492,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       // #2910 D2: a web-only fleet's newest Notice — a polling page (no SSE `notice`) reads the list again when it moves.
       ...(this.hasWebNotices() ? { notices_newest: this.webNoticeStore()?.newest() ?? 0 } : {}),
       // alpha.2 (M-2300, #2997 review): agents' requests changed — the owner's page reads GET /ui/agent-proposals again.
-      ...(this.isWebOnlyFleet() ? { agent_proposals_rev: this.agentProposalsRev } : {}),
+      // M-4326: every fleet — a chat fleet's web-verified admin decides agents' requests in Needs you too.
+      agent_proposals_rev: this.agentProposalsRev,
       // #2015: the largest processes while it lasts (name, pid, RSS, and whose: an instance, the fleet or tmux).
       ...(this.hostMemoryIndicator() && this.memoryTop ? { host_memory_top: this.memoryTop.processes } : {}),
     };

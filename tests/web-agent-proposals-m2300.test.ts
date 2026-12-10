@@ -174,7 +174,7 @@ describe("alpha.2 the server: a web-only fleet's owner decides an agent's reques
       expect(a.apply).not.toHaveBeenCalled();
     } finally { await c.stop(); }
   }, 30_000);
-  it("#2997 review: a web-only fleet's status frame carries the requests' revision, moving with each step; a chat fleet's has none", async () => {
+  it("#2997 review: the status frame carries the requests' revision, moving with each step (M-4326: a chat fleet's too)", async () => {
     const h = await startFleet();
     try {
       const rev = () => (h.fm.getUiStatus() as any).agent_proposals_rev;
@@ -186,7 +186,11 @@ describe("alpha.2 the server: a web-only fleet's owner decides an agent's reques
       expect(rev()).toBe(r0 + 2);
     } finally { await h.stop(); }
     const c = await startFleet(CHAT);
-    try { expect((c.fm.getUiStatus() as any).agent_proposals_rev).toBeUndefined(); } finally { await c.stop(); }
+    try {
+      const rev = () => (c.fm.getUiStatus() as any).agent_proposals_rev;
+      const r0 = rev(); expect(Number.isSafeInteger(r0)).toBe(true);
+      c.propose(); expect(rev()).toBe(r0 + 1);
+    } finally { await c.stop(); }
   }, 20_000);
   it("a malformed decision or id is refused before anything", async () => {
     const h = await startFleet();
@@ -214,6 +218,72 @@ const fetchFake = async (url: string, init: any = {}) => {
 const PROPOSAL = { id: "a".repeat(32), state: "pending", section: "channel", requested_at: Date.now() - 60_000, requested_by: "planner", expires_at: Date.now() + 240_000,
   remaining_ms: 240_000, source: "agent_request", summary: ["Create agent win-builder", "directory: C:\\work\\builder", "access: workspace-write"],
   confirmation: { kind: "host_cli" }, can_withdraw: true, outcome: null };
+
+/**
+ * M-4326: on a fleet with a chat connection, the General card is not the only place: an admin whose web session is
+ * web-verified now (its account confirmed in Discord / Telegram) reads and decides, in Needs you, the agents' requests
+ * whose card that account could press — the card's platform, an admin of each connection it names. Its verification is
+ * stood in for here (webAuthority, adminGate); the routes, the store and its fences are real.
+ */
+describe("M-4326: a chat fleet's web-verified admin decides an agent's request in Needs you", () => {
+  beforeEach(() => setLocale("en"));
+  async function chatFleet() {
+    const c = await startFleet({ ...CHAT, instances: { general: { general_topic: true, topic_id: 1 } } });
+    c.fm.adapters.set("telegram", { id: "telegram", type: "telegram" } as never);
+    const verified = { account: "1" as string | null };
+    vi.spyOn(c.fm, "webAuthority").mockImplementation(((input: { session: SessionRecord | null }) => verified.account && input.session
+      ? { authority: { kind: "web-verified", actor: { adapter_id: "telegram", user_id: verified.account }, session: { handle: input.session.handle } } }
+      : { authority: { kind: "none" }, refusal: "not_verified" }) as never);
+    vi.spyOn(c.fm, "adminGate").mockImplementation((userId: string) => userId === "1" ? "ok" : "denied");
+    return { ...c, verified };
+  }
+  it("reads and approves it; the apply runs once; the request leaves the list", async () => {
+    const c = await chatFleet();
+    try {
+      const s = await c.signIn();
+      const { view, apply } = c.propose();
+      const listed = await c.list(s.cookie);
+      expect([listed.owner, listed.proposals.map((p: { id: string }) => p.id)]).toEqual([true, [view.id]]);
+      const r = await c.decide(s, view.id, "confirm");
+      expect([r.status, r.body.view.state, r.body.view.confirmation.kind, apply.mock.calls.length]).toEqual([200, "applied", "web", 1]);
+      expect((await c.list(s.cookie)).proposals).toEqual([]);
+    } finally { await c.stop(); }
+  }, 20_000);
+  it("not verified, or verified as an account that is not an admin: reads nothing, decides nothing", async () => {
+    const c = await chatFleet();
+    try {
+      const s = await c.signIn();
+      const { view, apply } = c.propose();
+      c.verified.account = null;
+      expect(await c.list(s.cookie)).toEqual({ owner: false, proposals: [] });
+      expect((await c.decide(s, view.id, "confirm")).status).toBe(403);
+      c.verified.account = "2";
+      expect((await c.list(s.cookie)).proposals).toEqual([]);
+      expect((await c.decide(s, view.id, "confirm")).status).toBe(403);
+      expect(apply).not.toHaveBeenCalled();
+      expect(c.any.settingsGate().store.inspect(view.id).state).toBe("pending");
+    } finally { await c.stop(); }
+  }, 20_000);
+  it("a request whose card no chat admin could press (its authority unknown) is not listed or decidable", async () => {
+    const c = await chatFleet();
+    try {
+      const s = await c.signIn();
+      const { view, apply } = c.propose({ authority: { connections: [], primaryGeneral: false, unknown: true } });
+      expect((await c.list(s.cookie)).proposals).toEqual([]);
+      expect((await c.decide(s, view.id, "confirm")).status).toBe(403);
+      expect(apply).not.toHaveBeenCalled();
+    } finally { await c.stop(); }
+  }, 20_000);
+  it("the admin's verification lapsing while it applies leaves it stale, never applied", async () => {
+    const c = await chatFleet();
+    try {
+      const s = await c.signIn();
+      const { view, apply } = c.propose({ unchanged: async () => { c.verified.account = null; return true; } });
+      const r = await c.decide(s, view.id, "confirm");
+      expect([r.status, r.body.view.state, apply.mock.calls.length]).toEqual([200, "stale", 0]);
+    } finally { await c.stop(); }
+  }, 20_000);
+});
 
 describe("alpha.2 the page: Needs you lists an agent's request for the owner", () => {
   let p: AppPage, N: any, app: any, AP: any, I: any;
@@ -442,7 +512,7 @@ describe("alpha.2 the page: Needs you lists an agent's request for the owner", (
     expect(N.outcomeText(zhServer("expired", "expired"))).toBe("This request ran out before it was decided: nothing was changed.");
     expect(N.outcomeText(zhServer("stale", "settings_changed"))).toBe("The settings changed since the request: nothing was changed.");
     expect(N.outcomeText({ state: "weird", reason_code: "new_code", message: "server words", decided_at: 1 })).toBe("server words");
-    expect(N.decideErrorText({ error: "owner_required", message: "只有…" })).toBe("Only this fleet's owner, signed in on the AgEnD computer itself, can decide an agent's request.");
+    expect(N.decideErrorText({ error: "owner_required", message: "只有…" })).toBe("Only a fleet admin whose web sign-in is verified, or this fleet's owner on the AgEnD computer, can decide an agent's request.");
     expect(N.decideErrorText({ error: "confirmation_not_pending", message: "這個設定確認已不在等待中。" })).toBe("This request was already decided or ran out.");
     expect(N.decideErrorText({ error: "http_502", message: null })).toBe(I.t("app.failed"));
     I.setLang("zh-TW", { store: false });

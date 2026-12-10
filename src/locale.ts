@@ -2202,7 +2202,7 @@ const enMessages = {
     "outside.removed_notice_by": "🔔 {0} removed their authenticator app.",
     "outside.strict_on_notice_by": "🔔 {0} turned on “ask for my authenticator code to confirm changes from other devices” for their own confirmations.",
     "outside.strict_off_notice_by": "🔔 {0} turned off “ask for my authenticator code to confirm changes from other devices”.",
-    "settings_confirm.web_owner_required": "Only this fleet's owner, signed in on the AgEnD computer itself, can decide an agent's request here.",
+    "settings_confirm.web_owner_required": "Only a fleet admin whose web sign-in is verified, or this fleet's owner on the AgEnD computer, can decide an agent's request here.",
     "settings_confirm.host_operator": "host operator",
     // #3647: telling a card's dispatcher that its assignee stopped ({0} assignee, {1} how long, {2} detail).
     "liveness.span_hours": "{0} h {1} min",
@@ -4416,7 +4416,7 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
     "outside.removed_notice_by": "🔔 {0} 停用了自己的驗證器 App。",
     "outside.strict_on_notice_by": "🔔 {0} 開啟了「從其他裝置確認變更時要我的驗證碼」（只約束他自己的確認）。",
     "outside.strict_off_notice_by": "🔔 {0} 關閉了「從其他裝置確認變更時要我的驗證碼」。",
-    "settings_confirm.web_owner_required": "只有在 AgEnD 這台電腦上登入的 fleet 擁有者，才能在這裡決定 agent 的請求。",
+    "settings_confirm.web_owner_required": "只有網頁登入已驗證的 fleet 管理員，或在 AgEnD 這台電腦上的 fleet 擁有者，才能在這裡決定 agent 的請求。",
     "settings_confirm.host_operator": "主機操作者",
     "liveness.span_hours": "{0} 小時 {1} 分",
     "liveness.span_minutes": "{0} 分鐘",
