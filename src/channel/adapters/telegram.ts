@@ -630,7 +630,7 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
       if (isBacklog) {
         if (update.callback_query) {
           // The card's date is not the click's; queued callbacks are stale by being in the backlog.
-          ctx.answerCallbackQuery().catch(() => {});
+          ctx.answerCallbackQuery({ text: t("buttons.queued_offline") }).catch(() => {});
           return;
         }
         const ageMs = telegramUpdateAgeMs(update, Date.now());
