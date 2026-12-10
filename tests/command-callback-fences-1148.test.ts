@@ -161,9 +161,14 @@ describe("#1148 selector address controls", () => {
         if (source === "TG no-thread General") { name = "general_a"; channel = GROUP; thread = undefined; }
         if (source === "Classic") {
           channel = "classic-room"; thread = undefined;
-          r.any.classicChannels = { getInstanceByChannel: (id: string, adapterId: string) => id === channel && adapterId === r.a.id ? name : undefined };
+          r.any.classicChannels = { getAll: () => [], getInstanceByChannel: (id: string, adapterId: string) => id === channel && adapterId === r.a.id ? name : undefined };
         }
-        if (source === "Discord") (r.a as any).type = "discord";
+        if (source === "Discord") {
+          r.a.type = "discord";
+          const config = r.fm.fleetConfig!.channels![0];
+          config.type = "discord";
+          r.fm.routing.rebuild(r.fm.fleetConfig!);
+        }
         const { apply, click } = await seedMenu(r, kind, name, channel, thread);
         await click(); await Promise.resolve(); await Promise.resolve();
         expect(apply).toHaveBeenCalledExactlyOnceWith(name, kind === "model" ? "gpt-5.5" : "high", { current: expect.any(Function) });

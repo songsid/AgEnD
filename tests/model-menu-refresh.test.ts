@@ -152,6 +152,7 @@ describe("the /model picker's refresh item", () => {
   it("appears first in the Discord slash menu too", async () => {
     seedCache("codex", CACHED);
     const ctx = setup();
+    ctx.fm.adapters.set("discord", { ...ctx.adapter, id: "discord", type: "discord" });
     vi.spyOn(ctx.fm as any, "isModelAdmin").mockReturnValue(true);
     vi.spyOn(ctx.fm as any, "resolveSlashTarget").mockReturnValue("worker");
     const respondChoices = vi.fn().mockResolvedValue("menu");

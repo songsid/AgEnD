@@ -1780,6 +1780,7 @@ describe("FleetManager", () => {
         "12345",
         "menu-1",
         expect.stringContaining("expired"),
+        undefined,
       );
     } finally {
       vi.useRealTimers();
@@ -2188,6 +2189,7 @@ instances:
 
   it("shows and marks the effective current model in Discord's /model menu", async () => {
     const fm = new FleetManager(tmpDir);
+    fm.adapter = { id: "discord", type: "discord" } as any;
     fm.fleetConfig = {
       defaults: { model: "claude-sonnet-4-6" },
       instances: { worker: instance({ working_directory: "/tmp/worker" }) },
@@ -2227,8 +2229,10 @@ instances:
       { id: "gpt-5.6", label: "GPT-5.6" },
       { id: "gpt-5.4", label: "GPT-5.4" },
     ]);
-    const promptUser = vi.fn().mockResolvedValue(undefined);
+    const promptUser = vi.fn().mockResolvedValue("message-id");
     const adapter = {
+      id: "telegram",
+      type: "telegram",
       promptUser,
       sendText: vi.fn().mockResolvedValue({ messageId: "message-id" }),
     } as any;

@@ -127,7 +127,8 @@ it("bounds a long model callback and applies the original model ID", async () =>
   const r = rig("telegram");
   const model = "vendor/" + "model-name-".repeat(12);
   vi.spyOn(r.fm, "getModelOptions").mockResolvedValue([{ id: model, label: "Long model" }]);
-  const choice = await openMenu(r, "telegram", "model");
+  await openMenu(r, "telegram", "model");
+  const choice = r.post.mock.calls[0]![1].find(button => button.label.includes("Long model"))!.id;
   expect(Buffer.byteLength(choice)).toBeLessThanOrEqual(64);
   await r.press(choice);
   await vi.waitFor(() => expect(r.switchModel).toHaveBeenCalledExactlyOnceWith("worker", model, { current: expect.any(Function) }));
