@@ -366,32 +366,3 @@ function styleMessenger(host, toggle, unread) {
   if (icon) icon.replaceWith(next);
   else toggle.prepend(next);
 }
-const keyCharacters = () => [...new Set(Object.values(packOpenings() ?? {}).flatMap((opening) => opening.keyAgents ?? []))];
-const keyAgentRecord = () => isRecord(save.current.keyAgentRecord) ? save.current.keyAgentRecord : {};
-const castRooms = () => [save.current.roomB, ...save.slots().manual.map((slot) => slot?.room)].filter(isRecord);
-const validAgentId = (agent) => typeof agent === "string" && agent.length > 0 && agent.length <= 128;
-function castKeyAgents(person) {
-  return castRooms().map((room) => room.agentCasting?.assignments?.[person]).filter(validAgentId);
-}
-function rememberKeyAgents() {
-  if (!packOpenings()) return;
-  const record = keyAgentRecord();
-  const next = {};
-  let changed = false;
-  for (const person of keyCharacters()) {
-    const known = Array.isArray(record[person]) ? record[person].filter(validAgentId) : [];
-    for (const agent of castKeyAgents(person)) if (!known.includes(agent)) {
-      known.push(agent);
-      changed = true;
-    }
-    next[person] = known.slice(-32);
-  }
-  if (changed) save.keep("keyAgentRecord", { ...record, ...next });
-}
-function reservedAgentMatch(member) {
-  const configured = content.pack?.reservedAgents ?? {};
-  const record = keyAgentRecord();
-  return keyCharacters().some((person) => (configured[person] ?? []).some((agent) => agent === member.id || agent === member.name) || Array.isArray(record[person]) && record[person].includes(member.id) || castKeyAgents(person).includes(member.id));
-}
-const closedStart = (opening) => Boolean(opening && (opening.locked || opening.switches));
-const blockingMembers = (publicStart = false) => packOpenings() && (publicStart ? closedStart(packOpenings()[publicOpening()]) : openingLocked()) ? world.roster().filter(reservedAgentMatch) : [];

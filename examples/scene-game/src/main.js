@@ -1513,7 +1513,6 @@ function initialize(init) {
   world.setCasting(progress.data.agentCasting);
   liveMode = init.mode === "live";
   syncOpeningControls();
-  rememberKeyAgents();
   updateTime();
   reading.load(progress.data.readingPreferences);
   updateVisits();
@@ -1696,7 +1695,6 @@ function saveCharacterCasting(apply) {
     }
   } else {
     world.setCasting(casting);
-    rememberKeyAgents();
     for (let index = pendingCharacterNotices.length - 1; index >= 0; index--) {
       const notice2 = pendingCharacterNotices[index];
       if (!world.byMember(notice2.id, notice2.characterId)) pendingCharacterNotices.splice(index, 1);
@@ -1721,7 +1719,6 @@ function startWithCasting(resume) {
     enterGame(resume);
     return;
   }
-  rememberKeyAgents();
   const stored = world.getCasting();
   const roster = world.roster();
   const issues = castingRoomIssues(stored?.assignments ?? world.defaults(), roster);
@@ -1737,16 +1734,8 @@ function actorForMember(id, explicitCharacter) {
   const current = currentCharacterConversation(id);
   return current?.characterId ? world.byMember(id, current.characterId) : world.byMember(id);
 }
-function roomRefused(publicStart = false) {
-  const refused = blockingMembers(publicStart).length > 0;
-  const status = document.getElementById("title-room-status");
-  status.textContent = refused ? "這個房間不能開始這一局。請換一個房間再開始。" : "";
-  status.hidden = !refused;
-  return refused;
-}
 function enterGame(resume) {
   if (!atTitle || !ready || resume && continueButton.disabled) return;
-  if (roomRefused()) return;
   atTitle = false;
   titleScreen.hidden = true;
   gameBar.hidden = false;
@@ -1916,7 +1905,6 @@ saveSlots.addEventListener("close", () => {
 });
 function beginNewGame(opening = null) {
   if (!atTitle || !ready || castingDialog.open) return;
-  if (!opening && roomRefused(true)) return;
   nextOpening = opening;
   if (save.slots().auto) openSlots("new");
   else newGame();
@@ -1961,12 +1949,6 @@ if (!bridge) {
   bridge.on("members", ({ members }) => {
     if (!ready) return;
     world.setMembers(members);
-    if (!atTitle && blockingMembers().length) {
-      returnToTitle();
-      if (atTitle) roomRefused();
-      return;
-    }
-    if (atTitle && !blockingMembers().length) roomRefused();
     if (castingDialog.open) paintCharacterCasting();
     else if (openingAllows("agent") && !atTitle && !dialogue && !requestedTalk && !phoneTalk && phoneHost.hidden && !story.active && !minigames.active && !wardrobe.active && !battle.active && !gameMenu.open) {
       const stored = world.getCasting();

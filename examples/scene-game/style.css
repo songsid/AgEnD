@@ -1655,21 +1655,6 @@ button:disabled {
   color: #536b78;
   opacity: .72;
 }
-#title-room-status {
-  margin: .6rem 0 0;
-  padding: .5rem .8rem;
-  border-radius: 8px;
-  color: #fff;
-  background: #8e1f2e;
-  border: 1px solid #ffffffb0;
-  font-size: 17px;
-  font-weight: 700;
-  text-shadow: none;
-  box-shadow: 0 2px 10px #0008;
-}
-#title-room-status[hidden] {
-  display: none;
-}
 #title-pack-status {
   margin: 0;
   width: max-content;
