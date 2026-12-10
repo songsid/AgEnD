@@ -14,12 +14,11 @@ import {
  * channel instead — one live message per lane, the same renderer, its buttons and prompts bound to that message and
  * place. A world's General keeps everything else.
  *
- * The Acknowledge capabilities live in this hub's own registry, not in the fleet's prompt map: the map's walkers
- * (per-instance clear, shutdown retire, prompt expiry) edit the message an entry points at, and the live message must
- * only ever be edited by its own renderer. The checks are the same as every other button's: a 128-bit nonce, bound
- * to the world, chat, thread and message that showed it, and fleet admin of that world.
+ * The prompt window tracks the buttons without editing the live message. Its renderer owns every edit, including
+ * retiring old generations. Each 128-bit nonce is bound to the world, chat, thread and message that showed it.
  */
-import { randomBytes } from "node:crypto";
+import { PromptWindow } from "./prompts/window.js";
+import { PromptReplyReceipts } from "./prompts/reply-receipts.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "./backend/kiro-engine-ledger.js";
@@ -166,9 +165,9 @@ interface AckEntry {
   world: string;
   /** The renderer that minted it: revoking is per renderer, so a replaced one cannot revoke its successor's. */
   owner: symbol;
-  generation: number;
   /** Monotonic deadline: past it the capability is stale, whatever happened to renewals (#1398 review). */
   deadline: number;
+  title: string;
   chatId: string;
   threadId?: string;
   messageId?: string;
@@ -216,10 +215,9 @@ export class NeedsYouHub {
   /** Each world's renderer, pinned to the adapter and place it was built for (#1398 review): a replaced adapter or
    *  moved place gets a new renderer, and the old one can no longer publish. */
   private readonly live = new Map<string, { renderer: NeedsYouLiveMessage; adapter: ChannelAdapter; placeKey: string; world: string; lane: string | null }>();
-  private readonly acks = new Map<string, AckEntry>();
-  /** Send back / Answer prompts waiting for the clicker's reply, by `${world}|${chatId}|${messageId}`. */
-  /** Pending replies by where their prompt is (`<chatId>|<messageId>`), whichever bot receives the reply. */
-  private readonly replies = new Map<string, PendingReply>();
+  private readonly acks = new PromptWindow<AckEntry>(() => this.ctx.mono(), 512);
+  private readonly replies = new PromptWindow<PendingReply>(() => this.ctx.mono());
+  private readonly replyReceipts: PromptReplyReceipts;
   /** Prompts on their way: reserved before the send, released when it is posted or fails (#2306 review). */
   private readonly asking = new Set<string>();
   /**
@@ -244,6 +242,7 @@ export class NeedsYouHub {
 
   constructor(private readonly ctx: NeedsYouHubContext) {
     this.membership = new GroupMembership({ now: () => ctx.mono() });
+    this.replyReceipts = new PromptReplyReceipts(join(ctx.dataDir, "needs-you-replies.json"), () => ctx.now());
   }
 
   start(): void {
@@ -266,7 +265,7 @@ export class NeedsYouHub {
   recompute(): void {
     if (this.stopped) return;
     const now = this.ctx.now();
-    for (const [key, r] of this.replies) if (this.ctx.mono() >= r.deadline) this.replies.delete(key);
+    this.replies.active();
     let deliveries: DeliveryInput[] = [];
     try {
       deliveries = this.ctx.deliveries(new Date(now - ATTENTION_WINDOW_MS).toISOString());
@@ -449,24 +448,25 @@ export class NeedsYouHub {
       remove: async pointer => { await world.adapter.deleteMessage?.(pointer.chatId, pointer.messageId, pointer.threadId); },
       loadPointer: () => this.readPointers()[key] ?? null,
       savePointer: pointer => this.writePointer(key, pointer),
-      mintAcks: (generation, place, items) => this.mintAcks(world.id, owner, generation, place, items, lane),
+      mintAcks: (_generation, place, items) => this.mintAcks(world.id, owner, place, items, lane),
       revokeAcks: () => this.revokeAcks(owner),
       log: (message, extra) => ctx.log("info", `Needs you: ${message}`, extra),
       text: { stopped: ctx.t("needs.live_stopped"), off: ctx.t("needs.live_off") },
     });
   }
 
-  private mintAcks(world: string, owner: symbol, generation: number, place: LiveTarget & { messageId?: string }, items: NeedsYouItem[], lane: string | null = null): LiveAcks {
+  private mintAcks(world: string, owner: symbol, place: LiveTarget & { messageId?: string }, items: NeedsYouItem[], lane: string | null = null): LiveAcks {
     const minted: AckEntry[] = [];
     const mint = (item: NeedsYouItem, verb: AckEntry["verb"], label: string) => {
-      const nonce = randomBytes(16).toString("hex");
       const entry: AckEntry = {
-        world, owner, generation, deadline: this.ctx.mono() + ACK_TTL_MS, chatId: place.chatId, ...(place.threadId !== undefined ? { threadId: place.threadId } : {}),
+        world, owner,
+        title: (item.card?.code || (item.instance && (this.ctx.instanceName?.(item.instance) || item.instance)) || item.missedId || "").replace(/[\p{C}]/gu, " ").trim().slice(0, 80),
+        deadline: this.ctx.mono() + ACK_TTL_MS, chatId: place.chatId, ...(place.threadId !== undefined ? { threadId: place.threadId } : {}),
         ...(place.messageId ? { messageId: place.messageId } : {}), verb, instance: item.instance, ...(lane ? { lane } : {}),
         ...(item.deliveryId ? { deliveryId: item.deliveryId } : {}), ...(item.missedId ? { missedId: item.missedId } : {}), ...(item.card ? { card: { ...item.card } } : {}),
         ...(item.reason === "mcp_missing" ? { mcpMissing: true as const } : {}),
       };
-      this.acks.set(nonce, entry);
+      const nonce = this.acks.mint(entry);
       minted.push(entry);
       return { id: `${NEEDS_ACK_PREFIX}${nonce}:${verb}`, label };
     };
@@ -484,7 +484,7 @@ export class NeedsYouHub {
   }
 
   private revokeAcks(owner: symbol): void {
-    for (const [nonce, e] of this.acks) if (e.owner === owner) this.acks.delete(nonce);
+    this.acks.closeWhere(entry => entry.owner === owner);
   }
 
   // ── Acknowledge ────────────────────────────────────────────────────────────────────────────────────────────
@@ -498,15 +498,15 @@ export class NeedsYouHub {
     if (!data.callbackData.startsWith(NEEDS_ACK_PREFIX)) return false;
     const m = ACK_RE.exec(data.callbackData);
     const found = m ? this.acks.get(m[1]) : undefined;
-    const entry = found && found.verb === m![2] ? found : undefined;
-    if (entry && this.ctx.mono() >= entry.deadline) this.acks.delete(m![1]);
-    // Unknown, revoked, lapsed — or not yet bound to the message its post returned: no authority yet.
-    if (!m || !entry || this.ctx.mono() >= entry.deadline || entry.messageId === undefined) {
-      data.ack?.(this.ctx.t("needs.ack_stale")); return true;
+    const entry = found && found.entry.verb === m?.[2] ? found.entry : undefined;
+    // An unbound post, an unknown nonce, or a stale callback from another place has no authority.
+    if (!entry?.messageId) { data.ack?.(this.ctx.t("needs.ack_stale")); return true; }
+    const wrongPlace = entry.world !== adapterId || !samePlace(entry, data) || data.messageId !== entry.messageId;
+    if (found?.ended) {
+      const title = !wrongPlace && data.userId && this.ctx.isFleetAdmin(data.userId, adapterId) ? entry.title : "";
+      data.ack?.(title ? this.ctx.t("needs.ack_stale_named", title) : this.ctx.t("needs.ack_stale"));
+      return true;
     }
-    const wrongPlace = entry.world !== adapterId || entry.chatId !== data.chatId
-      || (entry.threadId !== undefined && data.threadId !== entry.threadId)
-      || data.messageId !== entry.messageId;
     if (wrongPlace) { data.ack?.(this.ctx.t("buttons.wrong_place")); return true; }
     if (!data.userId || !this.ctx.isFleetAdmin(data.userId, adapterId)) { data.ack?.(this.ctx.t("buttons.admin_only")); return true; }
     // §5.0: the item must still belong to this world — for a laned card, its lane's world (#2352).
@@ -567,16 +567,13 @@ export class NeedsYouHub {
 
   /** A prompt for this reservation still waits for its reply. */
   private pendingFor(askKey: string): boolean {
-    const now = this.ctx.mono();
-    for (const r of this.replies.values()) if (r.askKey === askKey && now < r.deadline) return true;
+    for (const r of this.replies.active()) if (r.askKey === askKey) return true;
     return false;
   }
 
   /** Prompts still waiting for their reply (lapsed ones go). */
   private livePending(): number {
-    const now = this.ctx.mono();
-    for (const [key, r] of this.replies) if (now >= r.deadline) this.replies.delete(key);
-    return this.replies.size;
+    return [...this.replies.active()].length;
   }
 
   /**
@@ -606,6 +603,10 @@ export class NeedsYouHub {
       const who = by.username ? ` (@${by.username})` : "";
       const text = this.ctx.t(verb === "back" ? "needs.task_back_prompt" : "needs.task_answer_prompt", card.code, who, Math.round(TASK_REPLY_TTL_MS / 60_000));
       const sent = await world.adapter.sendText(entry.chatId, text, entry.threadId !== undefined ? { threadId: entry.threadId } : undefined);
+      const address = { ...canonicalTarget(target), messageId: sent.messageId };
+      // Keep only the address and opener on disk. A post that went stale in flight still needs to refuse a reply.
+      try { this.replyReceipts.remember({ ...address, world: world.id, platform: world.place.type, userId: by.userId, code: card.code }); }
+      catch { this.ctx.log("warn", "Needs you: could not save the reply prompt address", { code: card.code }); }
       // While it was on its way the fleet may have stopped, or the card's instance, the connection or the room moved.
       if (this.stopped || !this.stillHere(target)) return;
       const pending: PendingReply = {
@@ -613,7 +614,7 @@ export class NeedsYouHub {
         userId: by.userId, ...(by.username ? { username: by.username } : {}), verb, code: card.code, version: card.version,
         deadline: this.ctx.mono() + TASK_REPLY_TTL_MS,
       };
-      this.replies.set(`${entry.chatId}|${sent.messageId}`, pending);
+      this.replies.add(this.replyKey(world.place.type, address), pending);
     } catch (err) {
       this.ctx.log("warn", "Needs you: could not ask for a reply", { code: card.code, err: String((err as Error)?.message ?? err) });
     } finally {
@@ -621,41 +622,49 @@ export class NeedsYouHub {
     }
   }
 
-  /**
-   * An inbound message that replies to one of our Send back / Answer prompts, by the admin who clicked: its text is
-   * the reason or the answer, and the message goes no further (true). Anything else — another message, another
-   * person, a lapsed prompt — is not ours (false) and flows on as usual.
-   */
+  private replyKey(platform: string, place: LivePointer): string {
+    return JSON.stringify([platform, place.chatId, place.threadId ?? null, place.messageId]);
+  }
+
+  /** Take one exact reply or explain that its prompt has already ended. Other messages flow on. */
   handleReply(msg: ReplyMessage): boolean {
-    if (!msg.replyTo) return false;
-    // #2306 review: found by where the prompt is, whichever bot received the reply (in a shared Discord guild a
-    // sibling bot's copy may come first), and judged by the prompt's world — its admins, its instance, its connection
-    // and room as they are now — so the answer is taken once, and only with that world's authority.
-    const key = `${msg.chatId}|${msg.replyTo}`;
-    const pending = this.replies.get(key);
-    if (!pending) return false;
-    if (this.ctx.mono() >= pending.deadline) { this.replies.delete(key); return false; }
-    if (msg.userId !== pending.userId || (pending.threadId !== undefined && msg.threadId !== undefined && msg.threadId !== pending.threadId)) return false;
-    if (!this.ctx.isFleetAdmin(msg.userId, pending.world)) return false;
-    if (!this.stillHere(pending)) { this.replies.delete(key); return false; }
-    this.replies.delete(key);
+    if (!msg.replyTo || this.wasTakenReply(msg.chatId, msg.messageId)) return false;
+    // A sibling bot in a shared guild may receive the reply first. The pending prompt's own world grants authority.
+    const worlds = this.ctx.worlds();
+    const receiving = worlds.find(world => world.id === msg.adapterId);
+    if (!receiving) return false;
+    const address = { ...canonicalTarget(msg), messageId: msg.replyTo, platform: receiving.place.type };
+    const key = this.replyKey(address.platform, address);
+    const pending = this.replies.get(key)?.entry;
+    const receipt = this.replyReceipts.get(address);
+    const owner = pending ?? receipt;
+    if (!owner || msg.userId !== owner.userId) return false;
+    const world = worlds.find(world => world.id === owner.world && world.place.type === address.platform);
+    const current = pending && this.stillHere(pending);
+    if (current && !this.ctx.isFleetAdmin(msg.userId, owner.world)) return false;
+    this.replies.close(key);
     if (msg.messageId) {
       this.taken.set(`${msg.chatId}|${msg.messageId}`, this.ctx.mono() + TASK_REPLY_TTL_MS);
       for (const [k, until] of this.taken) if (this.taken.size > 256 || this.ctx.mono() >= until) this.taken.delete(k); else break;
     }
+    if (!pending || !current) {
+      this.replyNotice(receiving.adapter, msg, this.ctx.t("needs.task_reply_ended", owner.code), owner.code);
+      return true;
+    }
     const text = msg.text.trim();
-    const world = this.ctx.worlds().find(w => w.id === pending.world);
     const platform = world?.place.type ?? "chat";
     const outcome = text
       ? this.ctx.taskAction?.({ verb: pending.verb, code: pending.code, version: pending.version, text,
         by: { platform, userId: msg.userId, ...(msg.username ? { username: msg.username } : {}) } }) ?? { ok: false, message: this.ctx.t("needs.task_board_closed") }
       : { ok: false, message: this.ctx.t("needs.task_reply_empty", pending.code) };
     this.poke();
-    if (world) {
-      void world.adapter.sendText(msg.chatId, outcome.message, { ...(msg.threadId !== undefined ? { threadId: msg.threadId } : {}), replyTo: msg.messageId })
-        .catch(err => this.ctx.log("warn", "Needs you: could not answer a reply", { code: pending.code, err: String((err as Error)?.message ?? err) }));
-    }
+    if (world) this.replyNotice(world.adapter, msg, outcome.message, pending.code);
     return true;
+  }
+
+  private replyNotice(adapter: ChannelAdapter, msg: ReplyMessage, text: string, code: string): void {
+    void adapter.sendText(msg.chatId, text, { ...(msg.threadId !== undefined ? { threadId: msg.threadId } : {}), replyTo: msg.messageId })
+      .catch(err => this.ctx.log("warn", "Needs you: could not answer a reply", { code, err: String((err as Error)?.message ?? err) }));
   }
 
   /**

@@ -281,9 +281,9 @@ describe("M-3749: a launch reports MCP servers that did not come along", () => {
     hub.start();
     const [item] = (hub as any).items;
     expect(item).toMatchObject({ id: "mcp-missing:agent:9", reason: "mcp_missing" });
-    const acks = (hub as any).mintAcks("dcA", Symbol("r"), 1, { chatId: "c" }, [item]);
+    const acks = (hub as any).mintAcks("dcA", Symbol("r"), { chatId: "c" }, [item]);
     expect(acks.choices).toEqual([{ id: expect.stringMatching(/:ack$/), label: "needs.ack_button(agent)" }]);
-    expect([...(hub as any).acks.values()][0]).toMatchObject({ instance: "agent", mcpMissing: true });
+    expect([...(hub as any).acks.active()][0]).toMatchObject({ instance: "agent", mcpMissing: true });
     expect(hub.webAcknowledge("mcp-missing:agent:9", "web:x")).toEqual({ status: 200, message: "needs.ack_done" });
     expect(acked).toEqual(["agent"]);
     expect(hub.webAcknowledge("mcp-missing:other:1", "web:x").status).toBe(409);

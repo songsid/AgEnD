@@ -9,7 +9,7 @@
  * Isolation: a fake clock and timers; fake adapters record every call, and a send can be held.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NeedsYouHub, TASK_REPLY_MAX, type NeedsYouHubContext, type TaskAction } from "../src/needs-you-hub.js";
@@ -93,11 +93,11 @@ function rig(opts: { admins?: Record<string, string[]> } = {}) {
     return acks;
   };
   const prompts = () => calls.filter(c => c.includes("needs.task_back_prompt") || c.includes("needs.task_answer_prompt")).length;
-  const reply = (replyTo: string, over: Record<string, unknown> = {}) =>
-    hub.handleReply({ adapterId: "tg", chatId: "-100", threadId: "1", replyTo, messageId: `in${Math.random()}`, userId: "100", username: "ann", text: "ties share a rank", ...over });
+  const reply = (replyTo: string, over: Record<string, unknown> = {}, target = hub) =>
+    target.handleReply({ adapterId: "tg", chatId: "-100", threadId: "1", replyTo, messageId: `in${Math.random()}`, userId: "100", username: "ann", text: "ties share a rank", ...over });
   /** The message id of the last prompt the bot posted. */
   const lastPrompt = async () => (await tg.sendText.mock.results.at(-1)!.value as { messageId: string }).messageId;
-  return { hub, state, calls, tg, sib, world, admins, advance, settle, press, prompts, reply, lastPrompt, tick: (ms: number) => { mono += ms; } };
+  return { ctx, dir, hub, state, calls, tg, sib, world, admins, advance, settle, press, prompts, reply, lastPrompt, tick: (ms: number) => { mono += ms; } };
 }
 
 async function started(over: Partial<TaskInput> = {}, opts?: Parameters<typeof rig>[0]) {
@@ -167,7 +167,8 @@ describe("a prompt is its world's only while the card's instance, the connection
     r.world.owner.alpha = "sib";
     r.tg.held.shift()!.resolve({ messageId: "x" }); await r.settle();
     r.world.owner.alpha = "tg";                                         // back: the prompt posted meanwhile is still not kept
-    expect(r.reply(await r.lastPrompt())).toBe(false);
+    expect(r.reply(await r.lastPrompt())).toBe(true);
+    expect(r.calls.at(-1)).toContain("needs.task_reply_ended(M-1)");
     expect(r.state.actions).toEqual([]);
     r.tg.hold = false;
     expect(r.press("needs.task_answer_button(M-1)")).toEqual(["needs.task_reply_asked"]);
@@ -183,7 +184,8 @@ describe("a prompt is its world's only while the card's instance, the connection
       r.press("needs.task_answer_button(M-1)"); await r.settle();
       const prompt = await r.lastPrompt();
       move(r);
-      expect(r.reply(prompt)).toBe(false);
+      expect(r.reply(prompt)).toBe(true);
+      expect(r.calls.at(-1)).toContain("needs.task_reply_ended(M-1)");
       expect(r.state.actions).toEqual([]);
     }
   });
@@ -212,4 +214,24 @@ describe("a reply is found by where its prompt is, whichever bot received it, an
     r.admins.tg = ["100"];
     expect(r.reply(prompt, { adapterId: "sib", userId: "100" })).toBe(true);
   });
+});
+
+it.each(["back", "answer"] as const)("recognizes a %s reply after restart without replaying it", async verb => {
+  const r = await started(verb === "answer" ? { status: "blocked", note: "private question" } : {});
+  r.press(`needs.task_${verb}_button(M-1)`);
+  await r.settle();
+  const id = await r.lastPrompt();
+  const saved = readFileSync(join(r.dir, "needs-you-replies.json"), "utf8");
+  expect(JSON.parse(saved)).toEqual([{
+    world: "tg", platform: "telegram", chatId: "-100", messageId: id,
+    userId: "100", code: "M-1", until: expect.any(Number),
+  }]);
+  await r.hub.stop();
+  const restarted = new NeedsYouHub(r.ctx);
+  expect(r.reply(id, { userId: "101" }, restarted)).toBe(false);
+  expect(r.reply(id, { threadId: "77" }, restarted)).toBe(false);
+  expect(r.reply(id, { adapterId: "sib", messageId: "late" }, restarted)).toBe(true);
+  expect(r.calls.at(-1)).toContain("needs.task_reply_ended(M-1)");
+  expect(restarted.wasTakenReply("-100", "late")).toBe(true);
+  expect(r.state.actions).toEqual([]);
 });

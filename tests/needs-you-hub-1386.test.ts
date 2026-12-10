@@ -229,7 +229,7 @@ describe("§5.2 Acknowledge from chat", () => {
     await r.advance(20_000);
     const editsBefore = r.A.a.editAlert.mock.calls.length;
     expect(editsBefore).toBeGreaterThan(0);
-    expect(click(r, "dcA", ackA, "111111", "900001", msgA, "100").acks).toEqual(["needs.ack_stale"]);
+    expect(click(r, "dcA", ackA, "111111", "900001", msgA, "100").acks).toEqual(["needs.ack_stale_named(alpha)"]);
     expect(r.A.a.editAlert.mock.calls.length).toBe(editsBefore);
     expect(r.A.a.deleteMessage).not.toHaveBeenCalled();
     expect(r.state.acked.size).toBe(0);
@@ -510,7 +510,7 @@ describe("#1398 review: delayed DMs, replaced adapters, capability expiry and bi
     const [ack] = (renewal[2].choices ?? []).map((c: any) => c.id);
     const click = () => { const acks: string[] = []; r.hub.handleCallback({ callbackData: ack, chatId: "111111", threadId: "900001", messageId: "A-m1", userId: "100", ack: n => acks.push(n ?? "") }, "dcA"); return acks; };
     await r.advance(16 * 60_000);
-    expect(click()).toEqual(["needs.ack_stale"]);
+    expect(click()).toEqual(["needs.ack_stale_named(alpha)"]);
     expect(r.state.acked.size).toBe(0);
   });
 
