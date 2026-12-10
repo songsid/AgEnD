@@ -108,7 +108,8 @@ import { updateAnswerLabel } from "./update-card.js";
 import { isUpdateFix, SERVICE_FIX_CONFIRM } from "./update-fix.js";
 import { commitTeamCreate, commitTeamUpdate } from "./outbound-handlers.js";
 import { parseMentionQuery, type MentionNames, type MentionQuery } from "./web-mentions.js";
-import { authorizeExplicitInstanceRemoval } from "./instance-removal.js";
+import { authorizeExplicitInstanceRemoval, UncommittedWorktreeError } from "./instance-removal.js";
+import { worktreeChanges } from "./worktree-changes.js";
 import type { ExplicitInstanceRemoval } from "./instance-removal.js";
 import { measureSyncWork } from "./sync-work-attribution.js";
 import { resolveTz } from "./tz-utils.js";
@@ -4685,6 +4686,18 @@ export function handleWebRequest(
     return true;
   }
 
+  // M-4350 (sub-topic chats §3): what a delete would discard, asked by the delete dialogs before they ask the person.
+  const changesMatch = path.match(/^\/ui\/instances\/(.+)\/worktree-changes$/);
+  if (method === "GET" && changesMatch) {
+    const name = decodeURIComponent(changesMatch[1]);
+    const config = ctx.fleetConfig && Object.hasOwn(ctx.fleetConfig.instances, name) ? ctx.fleetConfig.instances[name] : undefined;
+    if (!config) { json(res, 404, { error: `Instance not found: ${name}` }); return true; }
+    void worktreeChanges(config, ctx.getInstanceDir(name)).then(
+      (w) => json(res, 200, w ? { worktree: true, changes: w.changes } : { worktree: false, changes: 0 }),
+      () => json(res, 200, { worktree: true, changes: null }));
+    return true;
+  }
+
   const deleteMatch = path.match(/^\/ui\/instances\/(.+)\/delete$/);
   if (method === "POST" && deleteMatch) {
     const name = decodeURIComponent(deleteMatch[1]);
@@ -4701,16 +4714,19 @@ export function handleWebRequest(
           return;
         }
         const execution = settingsRequestExecution(req);
+        // M-4350: the dialog showed the worktree's uncommitted changes and the person chose to delete anyway.
+        const authorization = authorizeExplicitInstanceRemoval("dashboard-confirmed", { discardChanges: body.discard_changes === true });
         // The same removal as delete_instance: the agent, then its own topic (the user's default), said truthfully.
         let topic: TopicDeleteOutcome | null = null;
         if (ctx.removeInstanceAndTopic) {
-          topic = await ctx.removeInstanceAndTopic(name, authorizeExplicitInstanceRemoval("dashboard-confirmed"), { deleteTopic: true, ...(execution ? { execution } : {}) });
-        } else if (execution) await ctx.removeInstance(name, authorizeExplicitInstanceRemoval("dashboard-confirmed"), execution);
-        else await ctx.removeInstance(name, authorizeExplicitInstanceRemoval("dashboard-confirmed"));
+          topic = await ctx.removeInstanceAndTopic(name, authorization, { deleteTopic: true, ...(execution ? { execution } : {}) });
+        } else if (execution) await ctx.removeInstance(name, authorization, execution);
+        else await ctx.removeInstance(name, authorization);
         statusChanged(ctx);
         json(res, 200, { deleted: name, ...topicFields(name, topic) });
       } catch (err) {
-        json(res, 500, { error: (err as Error).message });
+        if (err instanceof UncommittedWorktreeError) json(res, 409, uncommittedBody(err));
+        else json(res, 500, { error: (err as Error).message });
       }
     })();
     return true;
@@ -6656,4 +6672,9 @@ export function serveAppShell(req: IncomingMessage, res: ServerResponse, ctx: Ap
   } catch {
     json(res, 500, { error: "app.html not found" });
   }
+}
+
+/** M-4350: a delete refused for uncommitted work: a code the page words itself (Settings' apply list, the chat's dialog). */
+export function uncommittedBody(err: UncommittedWorktreeError): { error: "uncommitted_changes"; code: "uncommitted_changes"; changes: number | null } {
+  return { error: err.code, code: err.code, changes: err.changes };
 }

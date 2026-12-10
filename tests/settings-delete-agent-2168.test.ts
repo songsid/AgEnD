@@ -22,7 +22,7 @@ import { SettingsHttpConfirmation } from "../src/settings-http-confirmation.js";
 import { SettingsExecution, noteSettingsWrite } from "../src/settings-transaction.js";
 import { prepareSettingsEffect } from "../src/settings-effect.js";
 import { FleetManager } from "../src/fleet-manager.js";
-import { authorizeExplicitInstanceRemoval } from "../src/instance-removal.js";
+import { authorizeExplicitInstanceRemoval, UncommittedWorktreeError } from "../src/instance-removal.js";
 
 // What refused it: free text, a display name, an unknown object, a string list.
 const AGENT = { working_directory: "/w/indexer", backend: "claude-code", description: "Indexes the docs nightly", display_name: "Indexer ✨",
@@ -98,6 +98,22 @@ describe("confirmed, Settings' DELETE removes the agent the way delete_instance 
     expect([name, opts.deleteTopic, opts.execution instanceof SettingsExecution]).toEqual(["indexer", true, true]);
     expect(Object.keys(h.cfg.instances)).toEqual(["keep"]);
   });
+  it("M-4350: ?discard_changes=1 reaches the removal as the person's choice; without it the removal is told to keep work", async () => {
+    for (const [target, discard] of [["/api/settings/fleet/instances/indexer?discard_changes=1", true], ["/api/settings/fleet/instances/indexer", false]] as const) {
+      const h = harness(), held = await h.request("DELETE", target);
+      expect(held.status, target).toBe(202);
+      expect((await h.store.decide(held.body.pending_change.id, "confirm", { label: "F", current: () => true })).state).toBe("applied");
+      expect((h.remove.mock.calls[0]![1] as { discardChanges: boolean }).discardChanges, target).toBe(discard);
+    }
+  });
+  it("M-4350: a removal refused for uncommitted work answers 409 uncommitted_changes, and the agent stays", async () => {
+    const h = harness();
+    h.remove.mockImplementationOnce(async (name: string) => { throw new UncommittedWorktreeError(name, "/w/indexer", 2); });
+    const held = await h.request("DELETE", "/api/settings/fleet/instances/indexer");
+    const outcome = await h.store.decide(held.body.pending_change.id, "confirm", { label: "F", current: () => true });
+    expect(JSON.stringify(outcome)).toContain("uncommitted_changes");
+    expect(Object.keys(h.cfg.instances)).toEqual(["keep", "indexer"]);
+  });
   it("a context without removeInstance (CRUD only) still deletes the entry", async () => {
     const h = harness(false), held = await h.request("DELETE", "/api/settings/fleet/instances/indexer");
     expect((await h.store.decide(held.body.pending_change.id, "confirm", { label: "F", current: () => true })).state).toBe("applied");
@@ -107,7 +123,8 @@ describe("confirmed, Settings' DELETE removes the agent the way delete_instance 
 
 describe("a refusal is said in words", () => {
   const SRC = readFileSync(join(process.cwd(), "src", "ui", "panel-settings.js"), "utf8");
-  const STR = readFileSync(join(process.cwd(), "src", "ui", "settings-strings.js"), "utf8");
+  // M-4350: a code a feature words itself is registered beside its feature (worktree-delete.js), into the same table.
+  const STR = ["settings-strings.js", "worktree-delete.js"].map((f) => readFileSync(join(process.cwd(), "src", "ui", f), "utf8")).join("\n");
   const codes = JSON.parse(SRC.match(/const APPLY_ERRORS = new Set\((\[[^\]]*\])\)/)![1]!.replace(/\s+/g, " ")) as string[];
   it("every listed code has its sentence in English and in zh-TW, and the unlisted fallback keeps the code", () => {
     expect(codes.length).toBeGreaterThan(5);

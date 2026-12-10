@@ -63,9 +63,9 @@ import { redactInlineSecrets, restoreRedactedSecrets } from "./settings-redactio
  * Writes are validated first (config-validator): any error → 400 and nothing is
  * written; warnings are non-blocking and returned alongside the result.
  */
-import { serveAppShell, type AppShellContext } from "./web-api.js";
+import { serveAppShell, uncommittedBody, type AppShellContext } from "./web-api.js";
 import { handleRequestContextControlApi, type RequestContextControlHost } from "./request-context-control-api.js";
-import { authorizeExplicitInstanceRemoval, type ExplicitInstanceRemoval } from "./instance-removal.js";
+import { authorizeExplicitInstanceRemoval, UncommittedWorktreeError, type ExplicitInstanceRemoval } from "./instance-removal.js";
 import { isSettingsPage } from "./web-shell-routes.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFileSync, writeFileSync, existsSync, renameSync, unlinkSync, statSync } from "node:fs";
@@ -2772,14 +2772,16 @@ export function handleSettingsRequest(
       if (ctx.removeInstance) {
         // Settings → Agents → Delete, confirmed: the same removal as delete_instance — the agent stops, nothing of it is
         // left behind (schedules, team places), and its fleet.yaml entry goes.
-        const execution = settingsRequestExecution(req), authorization = authorizeExplicitInstanceRemoval("dashboard-confirmed");
+        // M-4350: `?discard_changes=1` — the page showed the worktree's uncommitted changes and the person went ahead.
+        const discardChanges = url.searchParams.get("discard_changes") === "1";
+        const execution = settingsRequestExecution(req), authorization = authorizeExplicitInstanceRemoval("dashboard-confirmed", { discardChanges });
         // …and its own topic (the user's default), as delete_instance does; the answer says whether the platform took it.
         const removal: Promise<TopicDeleteOutcome | null> = ctx.removeInstanceAndTopic
           ? ctx.removeInstanceAndTopic(name, authorization, { deleteTopic: true, ...(execution ? { execution } : {}) })
           : (execution ? ctx.removeInstance(name, authorization, execution) : ctx.removeInstance(name, authorization)).then(() => null);
         removal.then(
           (topic) => json(res, 200, { ok: true, deleted: name, ...topicFields(name, topic), warnings: validateFleet(cfg).warnings }),
-          (err: unknown) => json(res, 500, { error: (err as Error).message }));
+          (err: unknown) => err instanceof UncommittedWorktreeError ? json(res, 409, uncommittedBody(err)) : json(res, 500, { error: (err as Error).message }));
         return true;
       }
       // DELETE never blocks on validation; surface any resulting warnings.

@@ -62,7 +62,8 @@ import type { CapacityNudgePauseGuard } from "./daemon.js";
 import type { SpawnGate } from "./spawn-gate.js";
 import type { StormWindow } from "./storm-window.js";
 import type { BackendOutageTracker } from "./backend-outage.js";
-import { assertExplicitInstanceRemoval, authorizeExplicitInstanceRemoval, type ExplicitInstanceRemoval } from "./instance-removal.js";
+import { assertExplicitInstanceRemoval, authorizeExplicitInstanceRemoval, UncommittedWorktreeError, type ExplicitInstanceRemoval } from "./instance-removal.js";
+import { worktreeChanges } from "./worktree-changes.js";
 import type { DeliveryOutbox } from "./delivery-outbox.js";
 import { WINDOWS_CREATE_REFUSED, isNativePaneInstance, isWindowsInstance } from "./native-instance-registry.js";
 import {
@@ -485,6 +486,8 @@ export interface LifecycleCreateArgs {
 export interface LifecycleDeleteArgs {
   name: string;
   delete_topic?: boolean;
+  /** M-4350: discard the worktree's uncommitted changes (the caller was told about them). */
+  discard_changes?: boolean;
 }
 
 export interface LifecycleReplaceArgs {
@@ -2679,6 +2682,13 @@ export class InstanceLifecycle {
       return;
     }
 
+    // M-4350 (sub-topic chats §3): uncommitted work in the agent's own worktree stops the removal here, before anything
+    // is stopped, unless the caller was told and chose to discard it. Commits are safe either way (the branch stays).
+    if (!authorization.discardChanges) {
+      const state = await worktreeChanges(config, this.ctx.getInstanceDir(name)); check();
+      if (state && state.changes !== 0) throw new UncommittedWorktreeError(name, state.path, state.changes);
+    }
+
     // Clean up schedules
     // Access scheduler through fleetConfig — scheduler is managed by FleetManager
     // We just clean up instance-related data here
@@ -3119,6 +3129,7 @@ export class InstanceLifecycle {
         ...(args.tags ? { tags: args.tags } : {}),
         ...(reportsTo !== undefined ? { reports_to: reportsTo } : {}),
         ...(deployedBy ? { deployed_by: deployedBy } : {}),   // M-4283: from deploy_template's caller, never from args
+        ...(originCaller ? { created_by: originCaller } : {}),   // M-4350: the authenticated creating agent, never from args
         ...(worktreePath ? { worktree_source: directory } : {}),
       } as InstanceConfig;
       // Match the loader: a shared model belongs to its declaring backend,
@@ -3215,7 +3226,19 @@ export class InstanceLifecycle {
     }
 
     // topic_deleted is the platform's answer, never the request; when the topic stays, topic_reason says why.
-    const topic = await this.ctx.removeInstanceAndTopic(instanceName, authorizeExplicitInstanceRemoval("delete-instance-tool"), { deleteTopic });
+    let topic: TopicDeleteOutcome;
+    try {
+      topic = await this.ctx.removeInstanceAndTopic(instanceName,
+        authorizeExplicitInstanceRemoval("delete-instance-tool", { discardChanges: args.discard_changes === true }), { deleteTopic });
+    } catch (err) {
+      // M-4350: refused before anything stopped. Say what is at stake and how to go ahead; the branch is never touched.
+      if (err instanceof UncommittedWorktreeError) {
+        respond(null, `delete_instance refused: ${err.message}. Commit the work on its branch, or call again with `
+          + `discard_changes: true to discard it (its branch and commits stay).`);
+        return;
+      }
+      throw err;
+    }
     respond({ success: true, name: instanceName, topic_deleted: topic.deleted, ...(topic.deleted ? {} : { topic_reason: topic.reason }) });
   }
 

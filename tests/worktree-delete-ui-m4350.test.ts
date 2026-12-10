@@ -1,0 +1,80 @@
+/**
+ * M-4350 (sub-topic chats §3): the chat's Delete dialog asks the agent's worktree first, says what the delete would
+ * discard, and sends discard_changes only when it said so. A refusal for changes made meanwhile shows them.
+ * Mounted production Preact with a stubbed fetch: no server.
+ */
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
+import { fire } from "./helpers/mini-dom.js";
+
+let chat: any, wd: any, i18n: any;
+const pages: AppPage[] = [];
+beforeAll(async () => {
+  const p = page({ url: "http://127.0.0.1:19280/ui/chat/dev", storage: { agend_lang: "en" } });
+  chat = await import("/ui/js/panel-chat.js"); wd = await import("/ui/js/worktree-delete.js"); i18n = await import("/assets/app-i18n.js");
+  p.restore();
+});
+afterEach(async () => { for (const p of pages.splice(0)) { await p.unmount(); p.restore(); } vi.unstubAllGlobals(); i18n.setLang("en"); });
+
+/** fetch: the worktree answers `changes` (or a sequence), the delete answers `deleteStatus` with `deleteBody`. */
+function server(changes: Array<number | null | "none">, deleteStatus = 200, deleteBody: unknown = { deleted: "dev" }) {
+  const posts: any[] = []; let asked = 0;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: { method?: string; body?: string } = {}) => {
+    const json = (status: number, body: unknown) => ({ ok: status < 300, status, json: async () => body, headers: { get: () => null } });
+    if (url.endsWith("/worktree-changes")) {
+      const c = changes[Math.min(asked++, changes.length - 1)];
+      return json(200, c === "none" ? { worktree: false, changes: 0 } : { worktree: true, changes: c });
+    }
+    if (url.endsWith("/delete") && init.method === "POST") { posts.push(JSON.parse(init.body || "{}")); return json(deleteStatus, deleteBody); }
+    return json(404, {});
+  }));
+  return { posts, asked: () => asked };
+}
+async function dialog() {
+  const p = page({ url: "http://127.0.0.1:19280/ui/chat/dev", storage: { agend_lang: "en" } }); pages.push(p);
+  const closed = vi.fn(), deleted = vi.fn();
+  await p.mount(h(chat.DeleteDialog, { name: "dev", inst: {}, onClose: closed, onDeleted: deleted })); await settle(20);
+  const go = async () => {
+    const input = p.root.querySelector("input"); input.value = "delete dev"; fire(input, "input"); await settle(5);
+    fire([...p.root.querySelectorAll("button")].find((b: any) => b.className.includes("btn-danger")), "click"); await settle(30);
+  };
+  return { p, go, closed, deleted, warning: () => p.root.querySelector("[data-worktree-changes]")?.textContent ?? null };
+}
+
+describe("the chat's Delete dialog and the agent's worktree", () => {
+  it("uncommitted changes: says how many and that the branch stays; Delete sends discard_changes", async () => {
+    const s = server([2]); const d = await dialog();
+    expect(d.warning()).toBe("Its worktree has 2 uncommitted changes. Deleting the agent discards them. Its branch and commits stay.");
+    await d.go();
+    expect(s.posts).toEqual([{ confirm: "delete dev", discard_changes: true }]);
+    expect(d.deleted).toHaveBeenCalledOnce();
+  });
+  it.each([0, "none"] as const)("a clean worktree (%s), or none: no line, and the delete never asks to discard", async (c) => {
+    const s = server([c]); const d = await dialog();
+    expect(d.warning()).toBeNull();
+    await d.go();
+    expect(s.posts).toEqual([{ confirm: "delete dev" }]);
+  });
+  it("a state it couldn't read: says so, and deleting goes ahead only as the person's choice", async () => {
+    const s = server([null]); const d = await dialog();
+    expect(d.warning()).toContain("couldn't check its worktree");
+    await d.go();
+    expect(s.posts[0].discard_changes).toBe(true);
+  });
+  it("changed while open: the refusal keeps the dialog, asks again and shows what is there now", async () => {
+    const s = server([0, 3], 409, { error: "uncommitted_changes", code: "uncommitted_changes", changes: 3 }); const d = await dialog();
+    expect(d.warning()).toBeNull();
+    await d.go();
+    expect(s.posts).toEqual([{ confirm: "delete dev" }]);
+    expect(d.deleted).not.toHaveBeenCalled();
+    expect(s.asked()).toBe(2);
+    expect(d.warning()).toBe("Its worktree has 3 uncommitted changes. Deleting the agent discards them. Its branch and commits stay.");
+  });
+  it("the words in zh-TW, one change and several", () => {
+    i18n.setLang("zh-TW");
+    expect(wd.discardWarning({ changes: 1 })).toBe("它的 worktree 有 1 項未提交的變更。刪除這個 Agent 會捨棄這項變更，分支和已提交的內容會保留。");
+    expect(wd.discardWarning({ changes: 4 })).toBe("它的 worktree 有 4 項未提交的變更。刪除這個 Agent 會捨棄這些變更，分支和已提交的內容會保留。");
+    expect(wd.discardWarning({ changes: 0 })).toBeNull();
+    expect(wd.discardWarning(null)).toBeNull();
+  });
+});

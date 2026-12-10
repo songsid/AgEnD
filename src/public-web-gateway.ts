@@ -184,6 +184,8 @@ function isPublicPrivilegedRoute(method: string, path: string): boolean {
   if (["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].includes(method) && /^\/ui\/(?:runtimes|windows-cli)(?:\/[A-Za-z0-9_-]+)*$/.test(path)) return true;
   if (reads && /^\/ui\/windows-agents\/[a-f0-9-]{36}$/i.test(path)) return true;
   if ((method === "GET" || method === "POST") && /^\/ui\/instances\/[^/]+\/runtime$/.test(path)) return true;
+  // M-4350: the delete dialogs ask what a delete would discard (a count only, never the path or file names).
+  if (method === "GET" && /^\/ui\/instances\/[^/]+\/worktree-changes$/.test(path)) return true;
   if ((method === "GET" || method === "PATCH") && /^\/ui\/instances\/[^/]+$/.test(path)) return true;
   if (method === "POST" && /^\/ui\/instances\/[^/]+\/(?:messages|cancel|recover|recover-pane|new-conversation)$/.test(path)) return true;
   return false;

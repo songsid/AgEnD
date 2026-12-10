@@ -2279,6 +2279,11 @@ function defaultReportsTo(ctx: Pick<OutboundContext, "fleetConfig">, caller: str
   return caller;
 }
 
+/** M-4350: who made an instance — `created_by`, or `deployed_by` for entries written before it. Both are Fleet-written. */
+function creatorOf(config: { created_by?: string; deployed_by?: string } | undefined): string | undefined {
+  return config?.created_by || config?.deployed_by || undefined;
+}
+
 const deleteInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(DeleteInstanceArgs, rawArgs, "delete_instance");
   if (!v.ok) { respond(null, v.error); return; }
@@ -2287,8 +2292,10 @@ const deleteInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   const callerConfig = ctx.fleetConfig?.instances[caller];
   const isSelf = targetName === caller;
   const isCoordinator = callerConfig?.general_topic === true;
-  if (!isSelf && !isCoordinator) {
-    respond(null, `delete_instance denied: '${caller}' may only delete itself (coordinator instances may delete any)`);
+  // M-4350 (sub-topic chats §3): the agent that made it may delete it too.
+  const isCreator = !!caller && creatorOf(ctx.fleetConfig?.instances[targetName]) === caller;
+  if (!isSelf && !isCoordinator && !isCreator) {
+    respond(null, `delete_instance denied: '${caller}' may delete only itself and the agents it created (General may delete any)`);
     return;
   }
   await ctx.lifecycle.handleDelete(v.data, respond);
@@ -2753,11 +2760,12 @@ const teardownDeployment: Handler = async (ctx, rawArgs, respond, meta) => {
     respond(null, `No deployment found with name "${name}"`);
     return;
   }
-  // M-4283 (H2): as delete_instance — General, or the agent that deployed every one of its instances. The tag alone proves
-  // nothing (any create_instance can carry it); deployed_by is written only by deploy_template.
+  // M-4283 (H2): as delete_instance — General, or the agent that made every one of its instances. The tag alone proves
+  // nothing (any create_instance can carry it); created_by (M-4350; deployed_by for older entries) is written only by
+  // the Fleet from the authenticated caller.
   const caller = meta?.instanceName ?? "";
   if (ctx.fleetConfig.instances[caller]?.general_topic !== true) {
-    const creators = deploymentInstances.map(n => ctx.fleetConfig!.instances[n]?.deployed_by);
+    const creators = deploymentInstances.map(n => creatorOf(ctx.fleetConfig!.instances[n]));
     if (creators.some(c => !c)) {
       respond(null, `teardown_deployment denied: AgEnD has no record of who deployed "${name}", so only General can tear it down. Nothing was deleted.`);
       return;
