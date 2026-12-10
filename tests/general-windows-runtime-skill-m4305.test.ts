@@ -70,5 +70,15 @@ describe("instance-lifecycle: Windows Runtime agents (M-4305)", () => {
     expect(WINDOWS).toMatch(/\*\*Ask where it runs\.\*\*/);
     expect(WINDOWS).toMatch(/`windows_cli` or `remote_runtime` is on/);
     expect(WINDOWS).toMatch(/\*\*State the choice\.\*\*/);
+    // Prism #5042: report the returned state (a repeat answers applied/applying/failed, not pending).
+    const handlers = read("src/outbound-handlers.ts");
+    expect(handlers).toMatch(/view\.state === "applied" \|\| view\.state === "applying"/);
+    for (const state of ["`pending`", "`applied`", "`applying`", "`failed`"]) expect(WINDOWS).toContain(state);
+    // Prism #5042: never swap WSL or exec in for an explicit Windows request without asking.
+    expect(WINDOWS).not.toMatch(/Otherwise, create the agent in WSL/);
+    expect(WINDOWS).toMatch(/ask before you create anything else in its place/);
+    // The private-folder button is rendered for this PC only.
+    expect(read("src/ui/panel-runtimes.js")).toMatch(/\$\{local \? html`<\$\{LocalPaneFolder\}/);
+    expect(WINDOWS).toMatch(/The button is for this PC only/);
   });
 });
