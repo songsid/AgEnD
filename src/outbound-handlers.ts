@@ -2248,7 +2248,7 @@ const createInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   else await ctx.lifecycle.handleCreate(v.data, respond, callerAdapterId);
 };
 
-export const WINDOWS_REPORTS_TO_REFUSED = "reports_to is not available on a Windows runtime request. Once a fleet admin confirms it, set the new agent's reports_to in Settings › Advanced › Configuration editor.";
+export const WINDOWS_REPORTS_TO_REFUSED = "reports_to is not available when creating a Windows agent. After it's created, set its reports_to in Settings › Advanced › Configuration editor.";
 
 /**
  * #5051: the creating agent, when it is an instance of this fleet. General is the front desk, not a manager: its

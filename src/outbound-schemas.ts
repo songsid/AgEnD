@@ -627,7 +627,7 @@ export const CreateInstanceArgs = z.object({
   workflow: z.string().optional().describe(
     "Workflow template. 'builtin' (default), 'false' to disable, or custom text.",
   ),
-  reports_to: z.string().min(1).nullable().optional().describe("Org-chart parent instance; not with runtime windows. Default: you (General: none); null: none."),
+  reports_to: z.string().min(1).nullable().optional().describe("Org-chart parent instance; not for runtime windows. Default: you (General: none); null: none."),
 }).passthrough();
 
 /**
