@@ -259,7 +259,8 @@ describe("M-4326: a chat fleet's web-verified admin decides an agent's request i
       expect((await c.decide(s, view.id, "confirm")).status).toBe(403);
       c.verified.account = "2";
       expect((await c.list(s.cookie)).proposals).toEqual([]);
-      expect((await c.decide(s, view.id, "confirm")).status).toBe(403);
+      const refused = await c.decide(s, view.id, "confirm");
+      expect([refused.status, refused.body.error]).toEqual([403, "owner_required"]);   // refused before any decide is tried
       expect(apply).not.toHaveBeenCalled();
       expect(c.any.settingsGate().store.inspect(view.id).state).toBe("pending");
     } finally { await c.stop(); }

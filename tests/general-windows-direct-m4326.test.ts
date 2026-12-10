@@ -147,10 +147,13 @@ describe("M-4326: General's own Windows requests apply directly", () => {
 
   it("General's authority is asked throughout: no longer the General before the identity is written creates nothing", async () => {
     let r!: ReturnType<typeof rig>;
-    r = rig({ prepareHook: () => { r.fm.fleetConfig!.instances.general_a!.general_topic = false; } });
+    // General moves to another instance mid-request: a General still exists, only this requester is no longer it.
+    r = rig({ prepareHook: () => { const fleet = r.fm.fleetConfig!; fleet.instances.general_b = { ...fleet.instances.general_a!, general_topic: true }; fleet.instances.general_a!.general_topic = false; } });
     const out = await mcp("create_instance", r, CREATE);
     expect(out.result.state).not.toBe("applied");
-    expect(out.result.message).toMatch(/^Not applied: /);
+    // Moving General is a configuration change, so the request's own baseline fence refuses it (the General fence
+    // behind it is defence in depth: nothing takes General away without changing the configuration).
+    expect(out.result.message).toMatch(/^Not applied: .*\(settings_execution_stale\)$/);
     expect(windowsNames(r)).toEqual([]);
     expect(r.save).not.toHaveBeenCalled();
   });
