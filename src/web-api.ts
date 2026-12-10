@@ -529,7 +529,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   acknowledgeContactSuggestion?(instance: string, actor: import("./contact-auth-types.js").ContactPerson): void;
   acknowledgeContactSuggestionFromWeb?(instance: string, req: IncomingMessage, url: URL): void;
   contactSuggestionActor?(req: IncomingMessage, url: URL): import("./contact-auth-types.js").ContactPerson | null;
-  recoverNativePane?(name:string,launchId:string,authorized:()=>boolean):Promise<void>;
+  recoverNativePane?(name:string,launchId:string,authorized:()=>boolean,consent?:"stopped"|"close"):Promise<void>;
   startFreshNativePane?(name:string,launchId:string,sessionId:string|null,authorized:()=>boolean):Promise<void>;
   nativeInstanceRuntime?(): import("./fleet-windows-runtime.js").FleetWindowsRuntime;
   agentRuntimeChanges?(): import("./agent-runtime-change.js").AgentRuntimeChanges;

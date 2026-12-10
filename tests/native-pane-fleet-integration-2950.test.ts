@@ -287,8 +287,9 @@ it('the real admin pane recovery retires only the orphan and ordinary Start resu
  // A dead local relay stays dead on the old binding even though recovery discovers a fresh endpoint.
  daemon.nativePaneLifecycle.options.endpoint.online=()=>false;
  expect(f.store.get(f.agent.id).paneRecovery).toBeUndefined();
- expect(f.fleet.getUiStatus().instances.find((row:any)=>row.name==='native').native_recovery).toMatchObject({kind:'exit-unconfirmed',launchId:old.launchId});
- await f.fleet.recoverNativePane('native',old.launchId,()=>true);
+ expect(f.fleet.getUiStatus().instances.find((row:any)=>row.name==='native').native_recovery).toMatchObject({kind:'exit-unconfirmed',launchId:old.launchId,closes:true});   // M-4344: AgEnD may close it itself
+ const poke=vi.fn();f.fleet.needsYou={poke};                          // M-4344: Needs you hears of it at once
+ await f.fleet.recoverNativePane('native',old.launchId,()=>true);expect(poke).toHaveBeenCalled();f.fleet.needsYou=undefined;
  expect(f.fleet.daemons.has('native')).toBe(false);expect(f.store.get(f.agent.id).activeId).toBeUndefined();expect(f.store.get(f.agent.id).threadId).toBe(pin);expect(f.cli.kill).not.toHaveBeenCalled();expect(replacement.kill).not.toHaveBeenCalled();
  await f.fleet.startInstance('native',f.config,true);expect(f.store.get(f.agent.id).threadId).toBe(pin);expect(f.fleet.daemons.get('native').nativePaneLifecycle.snapshot().launchId).not.toBe(old.launchId);expect(f.spawn).toHaveBeenCalledTimes(2);await f.fleet.stopInstance('native');
 });
@@ -356,4 +357,27 @@ it("Codex automatic absence fresh notice is posted once and an interrupted profi
  await f.fleet.startInstance("native",f.config,true);expect(f.store.get(f.agent.id).threadId).not.toBe(original);expect(notice).toHaveBeenCalledExactlyOnceWith("native","Windows Codex started a new conversation for this agent: its first turn ended before a conversation was saved.");await f.fleet.stopInstance("native");await expect(f.fleet.startInstance("native",f.config,true)).rejects.toThrow("Windows Codex");
  const hold=f.store.get(f.agent.id).paneRecovery!,pin=vi.spyOn(f.store,"pinFreshCodexSession");pin.mockImplementationOnce(()=>{throw Error("Scratch profile commit interrupted");});
  await expect(f.fleet.startFreshNativePane("native",hold.launchId!,hold.sessionId!,()=>true)).rejects.toThrow("Scratch profile commit interrupted");const retained=f.store.get(f.agent.id).activeId,writes=f.cli.write.mock.calls.length;expect(retained).toBeTruthy();await f.fleet.startInstance("native",f.config,true);expect(f.store.get(f.agent.id).activeId).toBe(retained);expect(f.cli.write.mock.calls.length).toBe(writes);expect(f.spawn).toHaveBeenCalledTimes(3);await f.fleet.stopInstance("native");await expect(f.fleet.startInstance("native",f.config,true)).rejects.toThrow("Windows Codex");expect(f.spawn).toHaveBeenCalledTimes(3);expect(notice).toHaveBeenCalledOnce();
+});
+import {outboundHandlers} from "../src/outbound-handlers.js";
+import {PANE_UNSEEN_GRACE_MS} from "../src/fleet-manager.js";
+it("M-4344: a running pane the fleet can no longer see reads crashed everywhere (web, describe, list) and, past the grace, is in Needs you",async()=>{
+ const f=await fixture();await f.fleet.startInstance("native",f.config,true);f.models.mockReturnValue({model:"default",source:"instance",display:"default"} as never);   // describe reads it; the start never did
+ const describe=async()=>{let out:any;await outboundHandlers.get("describe_instance")!(f.fleet,{name:"native"},(r:any)=>{out=r;},{instanceName:"other"} as never);return out;};
+ expect(f.fleet.getInstanceStatus("native")).toBe("running");expect((await describe()).status).toBe("running");
+ const machine=f.hub.machine;f.hub.machine=()=>({...machine(),status:"offline"});        // the transport to that pane is lost
+ expect(f.fleet.getInstanceStatus("native")).toBe("crashed");
+ const row=f.fleet.getUiStatus().instances.find((value:any)=>value.name==="native");expect(row.native_recovery).toMatchObject({kind:"exit-unconfirmed",closes:true});
+ const d=await describe();expect([d.status,d.execution_state]).toEqual(["crashed",null]);  // was running / idle
+ const pane=()=>f.fleet.needsYouInstances().find((i:any)=>i.name==="native").paneRecovery;
+ expect(pane()).toBeNull();                                                               // within the grace: a transient loss renews by itself
+ const start=performance.now(),now=vi.spyOn(performance,"now").mockReturnValue(start+PANE_UNSEEN_GRACE_MS+1);
+ const launchId=f.store.get(f.agent.id).paneLaunchId;
+ expect(pane()).toMatchObject({key:`exit-unconfirmed:${launchId}`});
+ expect(pane().detail).toMatch(/can't see this agent's Windows pane/);
+ now.mockRestore();f.hub.machine=machine;                                                // seen again: the item goes, the status is running
+ expect(pane()).toBeNull();expect(f.fleet.getInstanceStatus("native")).toBe("running");
+ const later=vi.spyOn(performance,"now").mockReturnValue(start+10*PANE_UNSEEN_GRACE_MS);f.hub.machine=()=>({...machine(),status:"offline"});
+ expect(pane()).toBeNull();                                                               // a new loss starts a new grace: the old one is forgotten
+ later.mockRestore();f.hub.machine=machine;
+ await f.fleet.stopInstance("native");
 });
