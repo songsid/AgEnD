@@ -62,6 +62,8 @@ function rig(backend = "codex") {
 
 const click = (id: string, messageId = "prompt") => ({ callbackData: id, chatId: "fleet-group", threadId: "worker-topic", messageId, userId: "admin", ack: vi.fn() });
 const lastEdit = (adapter: any) => adapter.editMessage.mock.calls.at(-1)?.[2];
+const withTitle = (adapter: any, outcome: string) =>
+  `${String(adapter.notifyAlert.mock.calls[0][1].message).split("\n")[0]}\n${outcome}`;
 
 describe("hang / clean-exit Restart: the lifecycle the click was for (#1490 row 27)", () => {
   const kinds = [
@@ -82,7 +84,7 @@ describe("hang / clean-exit Restart: the lifecycle the click was for (#1490 row 
       gate.release();
       await running;
       expect(transitions).not.toHaveBeenCalled();
-      expect(lastEdit(adapter)).toBe(t("restart.superseded", "worker"));
+      expect(lastEdit(adapter)).toBe(withTitle(adapter, t("restart.superseded", "worker")));
     });
     it(`${k.kind}: replaced between the offer and the click (removal leaves the prompt) — nothing restarted, said so`, async () => {
       const { fm, any, adapter, transitions, replace } = rig();
@@ -91,7 +93,7 @@ describe("hang / clean-exit Restart: the lifecycle the click was for (#1490 row 
       replace();                                                    // lifecycle.remove → stop → invalidate; no prompt clearing
       await any[k.handle](click(id), "telegram-main");
       expect(transitions).not.toHaveBeenCalled();
-      expect(adapter.editMessageRemoveButtons.mock.calls.at(-1)?.[2]).toBe(t("restart.superseded", "worker"));
+      expect(adapter.editMessageRemoveButtons.mock.calls.at(-1)?.[2]).toBe(withTitle(adapter, t("restart.superseded", "worker")));
     });
     it(`${k.kind}: unchanged — the click restarts it (control)`, async () => {
       const { fm, any, adapter, transitions } = rig();
@@ -112,7 +114,7 @@ describe("a refusal names the agent as the chat list does (#1490 row 27, leader)
     replace();
     await any.handleHangPrompt(click(id), "telegram-main");
     expect(transitions).not.toHaveBeenCalled();
-    expect(adapter.editMessageRemoveButtons.mock.calls.at(-1)?.[2]).toBe(t("restart.superseded", "Worker Bee"));
+    expect(adapter.editMessageRemoveButtons.mock.calls.at(-1)?.[2]).toBe(withTitle(adapter, t("restart.superseded", "Worker Bee")));
     expect(await fm.applyModel("worker", "gpt-5.5", { current: () => false })).toBe(t("menu.instance_replaced", "Worker Bee"));
     await expect(fm.restartSingleInstance("worker", { ownerCurrent: () => false })).rejects.toThrow(t("restart.superseded", "Worker Bee"));
   });
