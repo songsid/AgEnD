@@ -301,10 +301,11 @@ describe("deploy_template: a role's Agent instructions travel as systemPrompt on
     expect(args).toMatchObject({ description: "d", systemPrompt: "# Role\nBe exact." });
     expect(args).not.toHaveProperty("instructions");
   });
-  it("a template with no systemPrompt creates exactly what it did before", async () => {
+  it("a template with no systemPrompt creates exactly what it did before (plus #5051's default parent: the caller)", async () => {
     const { handleCreate } = await deploy({ description: "d", tool_set: "worker", lightweight: false, tags: ["t"] });
     const args = handleCreate.mock.calls[0][0] as Record<string, unknown>;
-    expect(Object.keys(args).sort()).toEqual(["description", "directory", "lightweight", "tags", "tool_set", "topic_name"]);
+    expect(Object.keys(args).sort()).toEqual(["description", "directory", "lightweight", "reports_to", "tags", "tool_set", "topic_name"]);
+    expect(args.reports_to).toBe("x");
   });
 });
 
