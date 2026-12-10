@@ -1,5 +1,4 @@
 import {
-  REPLY_BUTTON_PREFIX,
   SECRET_ASK_BUTTON_PREFIX,
   SECRET_CANCEL_CALLBACK_PREFIX,
   promptCallbackPattern,
@@ -25,6 +24,8 @@ import { t } from "../../locale.js";
 import { promptReason } from "../../prompts/reasons.js";
 import { isTelegramEditNotModified, ReplyTargetGoneError, StrictReplyRefusedError } from "../message-edit-errors.js";
 import { POLL_STATUS_CALLBACK, pollRemaining, type PollRender } from "../../reply-polls.js";
+import { replyButtonStatus } from "../reply-button-status.js";
+export { REPLY_BUTTONS_CLOSED } from "../reply-button-status.js";
 
 const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"]);
 const TELEGRAM_NETWORK_RETRY_MS = 250;
@@ -1368,11 +1369,11 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     return { messageId: first!, chatId, threadId: opts.threadId, buttonsMessageId: last };
   }
 
-  /** #1266: the keyboard becomes one inert button saying how it ended (Telegram cannot disable a button). */
-  async settleReplyButtons(chatId: string, messageId: string, _threadId: string | undefined, labels: readonly string[], outcome: ReplyButtonsOutcome): Promise<void> {
-    const label = "expired" in outcome ? t("reply_buttons.expired") : t("reply_buttons.chosen", labels[outcome.chosenIndex] ?? "?", outcome.by);
+  /** Telegram can display the final label as a button; the bound set handles a late tap. */
+  async settleReplyButtons(chatId: string, messageId: string, _threadId: string | undefined, labels: readonly string[], outcome: ReplyButtonsOutcome, setId?: string): Promise<void> {
+    const status = replyButtonStatus(labels, outcome, setId);
     await this.editButtons(Number(chatId), Number(messageId), {
-      reply_markup: { inline_keyboard: [[{ text: label.length > 64 ? `${label.slice(0, 63)}…` : label, callback_data: REPLY_BUTTONS_CLOSED }]] },
+      reply_markup: { inline_keyboard: [[{ text: status.label, callback_data: status.id }]] },
     });
   }
 
@@ -1953,11 +1954,10 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
  */
 export function telegramPollKeyboard(poll: PollRender, now: number): Array<Array<{ text: string; callback_data: string }>> {
   const status = poll.closed ? poll.status : `${poll.status} · ⏳ ${pollRemaining(poll.deadline - now)}`;
-  return [...telegramReplyKeyboard(poll.options), [{ text: status, callback_data: POLL_STATUS_CALLBACK }]];
+  const options = poll.closed ? poll.options.map(option => ({ ...option, id: POLL_STATUS_CALLBACK })) : poll.options;
+  return [...telegramReplyKeyboard(options), [{ text: status, callback_data: POLL_STATUS_CALLBACK }]];
 }
 
-/** #1266: the callback a settled reply-button set carries — inert (the fleet answers it "closed"). */
-export const REPLY_BUTTONS_CLOSED = `${REPLY_BUTTON_PREFIX}closed`;
 /** Telegram's limit on callback_data. */
 const TELEGRAM_CALLBACK_DATA_MAX = 64;
 /**

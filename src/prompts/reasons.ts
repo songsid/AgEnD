@@ -4,6 +4,7 @@ const REASON_KEYS = {
   unknown: "prompt.reason.unknown",
   "wrong-place": "prompt.reason.wrong_place",
   busy: "prompt.reason.busy",
+  posting: "prompt.reason.posting",
   "queued-offline": "prompt.reason.queued_offline",
   "ended-expired": "prompt.reason.expired",
   "ended-answered": "prompt.reason.answered",

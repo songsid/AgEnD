@@ -78,10 +78,10 @@ describe("Telegram", () => {
   });
   it("settled: one inert button says who chose what (or that it expired)", async () => {
     const { adapter, calls } = telegram();
-    await adapter.settleReplyButtons!("-100", "101", "42", ["Deploy", "Wait"], { chosenIndex: 0, by: "alice" });
+    await adapter.settleReplyButtons!("-100", "101", "42", ["Deploy", "Wait"], { chosenIndex: 0, by: "alice" }, SET);
     await adapter.settleReplyButtons!("-100", "102", "42", ["Deploy"], { expired: true });
     expect(calls.map(c => c.opts.reply_markup.inline_keyboard)).toEqual([
-      [[{ text: "✓ Deploy — alice", callback_data: REPLY_BUTTONS_CLOSED }]],
+      [[{ text: "✓ Deploy — alice", callback_data: `${REPLY_BUTTONS_CLOSED}:${SET}` }]],
       [[{ text: "⌛ Expired — reply in text", callback_data: REPLY_BUTTONS_CLOSED }]],
     ]);
     expect(calls.map(c => c.opts.messageId)).toEqual([101, 102]);
@@ -140,12 +140,12 @@ describe("Discord", () => {
     await expect(adapter.sendText("guild-1", "x", { replyButtons: buttons(26) })).rejects.toThrow(/at most 25 buttons/);
     expect(sends).toEqual([]);
   });
-  it("settled: the same buttons, all disabled; the chosen one marked with who chose it", async () => {
+  it("settled: one disabled status with the same text and bound callback as Telegram", async () => {
     const { adapter, edits } = discord();
-    await adapter.settleReplyButtons!("guild-1", "m2", "chan", ["Deploy", "Wait"], { chosenIndex: 1, by: "alice" });
+    await adapter.settleReplyButtons!("guild-1", "m2", "chan", ["Deploy", "Wait"], { chosenIndex: 0, by: "alice" }, SET);
     const [row] = edits[0].rows;
-    expect(row.components.map((c: any) => [c.label, c.disabled, c.style])).toEqual([["Deploy", true, 2], ["✓ Wait — alice", true, 3]]);
+    expect(row.components.map((c: any) => [c.label, c.disabled, c.custom_id])).toEqual([["✓ Deploy — alice", true, `${REPLY_BUTTONS_CLOSED}:${SET}`]]);
     await adapter.settleReplyButtons!("guild-1", "m3", "chan", ["Deploy"], { expired: true });
-    expect(edits[1].rows[0].components.map((c: any) => [c.label, c.disabled])).toEqual([["Deploy", true]]);
+    expect(edits[1].rows[0].components.map((c: any) => [c.label, c.disabled])).toEqual([["⌛ Expired — reply in text", true]]);
   });
 });
