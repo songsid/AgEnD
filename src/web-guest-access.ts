@@ -204,6 +204,10 @@ export function guestStatus(status: unknown, scope: ReadonlySet<string>): { inst
     if (typeof i.last_reply_channel === "string") out.last_reply = i.last_reply_channel;
     // #2855: the web commands a guest may run on it (its palette) — the table's "anyone" cells, worked out by the fleet.
     if (Array.isArray(i.guest_commands)) out.commands = i.guest_commands;
+    // M-4327: whether it has a terminal (its View) and usage — only those two booleans, so a trusted guest's View never
+    // opens a terminal a Windows agent does not have. Nothing else of its runtime or capabilities.
+    const caps = i.capabilities && typeof i.capabilities === "object" ? i.capabilities as Record<string, unknown> : null;
+    if (caps && typeof caps.terminal === "boolean") out.capabilities = { terminal: caps.terminal, ...(typeof caps.usage === "boolean" ? { usage: caps.usage } : {}) };
     instances.push(out);
   }
   return { instances };

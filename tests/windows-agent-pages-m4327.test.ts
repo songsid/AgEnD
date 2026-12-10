@@ -58,8 +58,12 @@ const PANELS = () => new Map<string, unknown>([
   ["view", { load: async () => view.ViewPanel }], ["fleet", { Component: () => h("div", { class: "stub-fleet" }, "fleet") }],
   ["settings", { Component: () => h("div", { class: "stub-settings" }, "settings") }], ["needs", { Component: () => h("div", { class: "stub-needs" }, "needs") }],
 ]);
-async function app(path: string, instances = INSTANCES(), opts: { viewOnly?: boolean } = {}) {
+async function app(path: string, instances: unknown[] = INSTANCES(), opts: { viewOnly?: boolean; guest?: "chat" | "trusted" } = {}) {
   const pg = page({ url: `http://127.0.0.1:19280${path}`, storage: { agend_tour_done: "1" } });
+  if (opts.guest) {
+    pg.document.body.setAttribute("data-tier", "guest"); pg.document.body.setAttribute("data-guest-name", "Alice"); pg.document.body.setAttribute("data-guest-platform", "discord");
+    if (opts.guest === "trusted") pg.document.body.setAttribute("data-guest-level", "trusted");
+  }
   mounted.push(pg);
   (globalThis as any).fetch = fakeFetch;
   const { startRouter } = await import("/assets/app-nav.js");
@@ -124,6 +128,40 @@ describe("M-4327: a Windows agent's Log, Details and View follow what its status
     await settle(8);
     expect((await route()).panel).toBe("view");
     expect(pg.root.querySelector(".p-view")?.textContent ?? "").not.toContain("This agent runs on Windows");
+  });
+
+  // Prism r2: a guest's page reads only its projected status frame (guestStatus), never /api/profiles.
+  const guestFrame = async () => (await import("../src/web-guest-access.js")).guestStatus({ instances: INSTANCES() }, new Set(["web-dev", WIN])).instances;
+
+  it("the guest projection passes a Windows agent's terminal and usage booleans, and nothing else of its runtime", async () => {
+    const rows = Object.fromEntries((await guestFrame()).map(r => [r.name as string, r]));
+    expect(rows[WIN].capabilities).toEqual({ terminal: false, usage: false });
+    expect(rows[WIN].runtime).toBeUndefined();
+    expect(rows["web-dev"].capabilities).toBeUndefined();
+  });
+
+  it("a trusted guest's View of a Windows agent goes to its chat, never a terminal", async () => {
+    await app(`/view/${WIN}`, await guestFrame(), { guest: "trusted" });
+    await settle(8);
+    expect((await route()).panel).toBe("chat");
+    expect(calls.some(c => c.includes("/pane") || c.includes("/terminal") || c.includes("/ui/view/"))).toBe(false);
+  });
+
+  it("control: a trusted guest's View of a Linux agent stays in View", async () => {
+    const pg = await app("/view/web-dev", await guestFrame(), { guest: "trusted" });
+    await settle(8);
+    expect((await route()).panel).toBe("view");
+    expect(pg.root.querySelector(".p-view")?.textContent ?? "").not.toContain("This agent runs on Windows");
+  });
+
+  it("a Chat-level guest keeps its own View answer (Trusted access needed), for a Windows agent too", async () => {
+    const pg = await app(`/view/${WIN}`, await guestFrame(), { guest: "chat" });
+    await settle(8);
+    expect((await route()).panel).toBe("view");
+    const body = pg.root.querySelector(".p-view .panel-body")?.textContent ?? "";
+    expect(body).toContain("Watching needs Trusted access");
+    expect(body).not.toContain("This agent runs on Windows");
+    expect(calls.some(c => c.includes("/pane") || c.includes("/terminal") || c.includes("/ui/view/"))).toBe(false);
   });
 
   it("Chat: the switch and its header agree with the other pages", async () => {

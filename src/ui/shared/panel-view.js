@@ -237,7 +237,8 @@ export function ViewPanel({ route, navKey }) {
   const rec = name ? (instances || []).find((i) => i.name === name) || null : null;
   const cap = rec || (it && it.capabilities ? it : null);
   const noView = !!cap && !supportsInstanceFeature(cap, "view");
-  const toChat = noView && !viewOnly;
+  // A Chat-level guest keeps its own answer (View needs Trusted access), never a redirect.
+  const toChat = noView && !viewOnly && !(guest && !trusted);
   useEffect(() => { if (toChat) go(chatPath(name), { replace: true }); }, [name, toChat]);
   // /view on its own: the instance this browser looked at last, else the first one.
   useEffect(() => {
@@ -270,8 +271,8 @@ export function ViewPanel({ route, navKey }) {
   else if (!name) body = html`<div data-trust="panel-content" class="panel-body"><${Skeleton} lines=${6} /></div>`;
   else if (!it) body = html`<div data-trust="panel-content" class="panel-body center"><${Empty} icon="alert" title=${tn("notFound", { name })} hint=${tn("notFoundHint")} /></div>`;
   else if (toChat) body = html`<div data-trust="panel-content" class="panel-body"><${Skeleton} lines=${6} /></div>`;   // M-4327: on its way to Chat
-  else if (noView) body = html`<div data-trust="panel-content" class="panel-body center"><${Empty} icon="view" title=${tn("noTerminalTitle")} hint=${tn("noTerminalHint")} /></div>`;
   else if (guest && !trusted) body = html`<div data-trust="panel-content" class="panel-body center"><${Empty} icon="view" title=${tn("guestNeedsTrusted")} hint=${tn("guestNeedsTrustedHint")} /></div>`;
+  else if (noView) body = html`<div data-trust="panel-content" class="panel-body center"><${Empty} icon="view" title=${tn("noTerminalTitle")} hint=${tn("noTerminalHint")} /></div>`;
   else if (guest) body = html`<p data-trust="panel-content" class="v-watching" role="note">${tn("guestWatching")}</p>
     <${Terminal} key=${name} name=${name} lease=${lease} density=${density} every=${GUEST_PANE_MS} backend=${it.backend || ""} signedIn=${false} />`;
   else body = html`<${Terminal} key=${name} name=${name} lease=${lease} density=${density} backend=${it.backend || ""} signedIn=${!viewOnly} />
