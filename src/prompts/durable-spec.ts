@@ -59,6 +59,12 @@ export type PromptActor = z.infer<typeof promptActorSchema>;
 export type PromptOutcome = z.infer<typeof promptOutcomeBaseSchema>;
 export type SafePromptFields = PromptOutcome["fields"];
 
+export interface DurablePromptPost {
+  kind: string;
+  owner: DurablePrompt["owner"];
+  display: SafePromptFields;
+}
+
 /** A prompt kind declares the only fields its titles and outcomes may read. */
 export interface DurablePromptKind {
   ownerService: string;
@@ -72,6 +78,7 @@ export interface DurablePromptKind {
   outcomes: ReadonlyMap<string, {
     state: PromptOutcome["state"];
     fields: z.ZodType<SafePromptFields>;
+    line(fields: SafePromptFields): string;
   }>;
 }
 

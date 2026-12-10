@@ -7,7 +7,7 @@ type ReconciledOutcome = Omit<PromptOutcome, "state" | "time"> & {
 
 export interface PromptRecoveryOwner {
   reconcile(ref: string, executionKey: string): Promise<ReconciledOutcome | null>;
-  stillOpen?(ref: string): Promise<boolean>;
+  stillOpen?(ref: string, row: DurablePrompt): Promise<boolean>;
 }
 
 interface RecoveryHost {
@@ -44,7 +44,7 @@ export async function recoverPromptRows(store: PromptStore, host: RecoveryHost):
     let live = false;
     if (host.mayResume(row.kind)) {
       try {
-        live = await owner?.stillOpen?.(row.owner.ref) === true;
+        live = await owner?.stillOpen?.(row.owner.ref, row) === true;
       } catch {
         // An unverified owner reference cannot re-arm the prompt.
       }

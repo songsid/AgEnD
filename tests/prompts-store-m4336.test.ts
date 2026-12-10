@@ -19,8 +19,8 @@ const definition: DurablePromptKind = {
   displayFields: z.strictObject({ name: z.literal("Sample") }),
   title: ({ name }) => `Confirm ${name}`,
   outcomes: new Map([
-    ["try-again", { state: "open", fields: z.object({}) }],
-    ["applied", { state: "done", fields: z.object({ count: z.number().int() }) }],
+    ["try-again", { state: "open", fields: z.object({}), line: () => "Try again." }],
+    ["applied", { state: "done", fields: z.object({ count: z.number().int() }), line: ({ count }) => `Applied ${count}.` }],
   ]),
 };
 const create = {
@@ -104,12 +104,12 @@ it("reconciles a crash before expiry, expires an old open attempt, and re-arms o
       : null);
     await recoverPromptRows(store, { ownerFor: () => ({ reconcile, stillOpen }), mayResume: () => true, now: () => 1000, rearm });
     expect(reconcile.mock.calls).toEqual([["applied", `${wasClaimed}:1`], ["lost", `${noProof}:1`]]);
-    expect(stillOpen.mock.calls).toEqual([["live"]]);
+    expect(stillOpen).toHaveBeenCalledExactlyOnceWith("live", expect.objectContaining({ id: stillLive }));
     expect(rearm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: stillLive }), 100);
     expect(store.pendingSettlements()).toEqual([
-      expect.objectContaining({ row: expect.objectContaining({ id: wasClaimed, state: "done" }), claimed: true }),
-      expect.objectContaining({ row: expect.objectContaining({ id: triedWrong, state: "expired" }), claimed: true, outcome: expect.objectContaining({ state: "open" }) }),
-      expect.objectContaining({ row: expect.objectContaining({ id: noProof, state: "uncertain" }), claimed: true }),
+      expect.objectContaining({ row: expect.objectContaining({ id: wasClaimed, state: "done" }), claim: expect.objectContaining({ actor }) }),
+      expect.objectContaining({ row: expect.objectContaining({ id: triedWrong, state: "expired" }), claim: expect.objectContaining({ actor }), outcome: expect.objectContaining({ state: "open" }) }),
+      expect.objectContaining({ row: expect.objectContaining({ id: noProof, state: "uncertain" }), claim: expect.objectContaining({ actor }) }),
     ]);
     store.markSettled(wasClaimed, 1001);
     expect(store.pendingSettlements().map(({ row }) => row.id)).toEqual([triedWrong, noProof]);

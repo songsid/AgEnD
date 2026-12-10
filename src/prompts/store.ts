@@ -42,6 +42,7 @@ export class PromptStore {
           ended_at INTEGER,
           settled_at INTEGER
         );
+        CREATE INDEX IF NOT EXISTS prompts_settlement ON prompts(settled_at, ended_at);
         CREATE TABLE IF NOT EXISTS prompt_attempts (
           prompt_id TEXT NOT NULL REFERENCES prompts(id) ON DELETE CASCADE,
           attempt INTEGER NOT NULL,
@@ -135,13 +136,13 @@ export class PromptStore {
   }
 
   openRows(): DurablePrompt[] {
-    const rows = this.db.prepare("SELECT row FROM prompts WHERE ended_at IS NULL").pluck().all() as string[];
+    const rows = this.db.prepare("SELECT row FROM prompts WHERE ended_at IS NULL ORDER BY id").pluck().all() as string[];
     return rows.map(row => durablePromptSchema.parse(JSON.parse(row)));
   }
 
-  pendingSettlements(): { row: DurablePrompt; time: number; claimed: boolean; outcome: PromptOutcome | null }[] {
+  pendingSettlements(): { row: DurablePrompt; time: number; claim: PromptClaim | null; outcome: PromptOutcome | null }[] {
     const rows = this.db.prepare(
-      "SELECT row, ended_at FROM prompts WHERE ended_at IS NOT NULL AND settled_at IS NULL",
+      "SELECT row, ended_at FROM prompts WHERE ended_at IS NOT NULL AND settled_at IS NULL ORDER BY id",
     ).all() as { row: string; ended_at: number }[];
     return rows.map(({ row, ended_at }) => {
       const prompt = durablePromptSchema.parse(JSON.parse(row));
@@ -149,7 +150,7 @@ export class PromptStore {
       return {
         row: prompt,
         time: ended_at,
-        claimed: !!latest,
+        claim: latest ? promptClaimSchema.parse(JSON.parse(latest.claim)) : null,
         outcome: latest?.outcome ? checkedPromptOutcome(this.requireKind(prompt.kind), JSON.parse(latest.outcome)) : null,
       };
     });
@@ -158,6 +159,10 @@ export class PromptStore {
   markSettled(id: string, time: number): void {
     this.db.prepare("UPDATE prompts SET settled_at = ? WHERE id = ? AND ended_at IS NOT NULL AND settled_at IS NULL")
       .run(time, id);
+  }
+
+  pruneSettled(before: number): void {
+    this.db.prepare("DELETE FROM prompts WHERE settled_at < ?").run(before);
   }
 
   private requireKind(kind: string): DurablePromptKind {

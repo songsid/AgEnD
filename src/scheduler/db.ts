@@ -92,6 +92,11 @@ export class SchedulerDb {
         ON tips_feedback(feedback_type, tip_id);
     `);
 
+    const tipUnlockColumns = this.db.prepare("PRAGMA table_info(tips_advanced_unlocked)").all() as { name: string }[];
+    if (!tipUnlockColumns.some(column => column.name === "prompt_execution_key")) {
+      this.db.exec("ALTER TABLE tips_advanced_unlocked ADD COLUMN prompt_execution_key TEXT");
+    }
+
     this.migrateScheduleTimingColumns();
 
     // Migration: add silent column to existing schedules tables
@@ -491,12 +496,18 @@ export class SchedulerDb {
     ).get() !== undefined;
   }
 
-  unlockAdvancedTips(userId: string): void {
+  unlockAdvancedTips(userId: string, executionKey?: string): void {
     this.db.prepare(`
-      INSERT INTO tips_advanced_unlocked (fleet_scope, unlocked_at, unlocked_by)
-      VALUES ('fleet', ?, ?)
+      INSERT INTO tips_advanced_unlocked (fleet_scope, unlocked_at, unlocked_by, prompt_execution_key)
+      VALUES ('fleet', ?, ?, ?)
       ON CONFLICT(fleet_scope) DO NOTHING
-    `).run(new Date().toISOString(), userId);
+    `).run(new Date().toISOString(), userId, executionKey ?? null);
+  }
+
+  /** The key and the effect are written by the same SQLite statement. */
+  advancedTipUnlockApplied(executionKey: string): boolean {
+    return this.db.prepare("SELECT 1 FROM tips_advanced_unlocked WHERE fleet_scope = 'fleet' AND prompt_execution_key = ?")
+      .get(executionKey) !== undefined;
   }
 
   recordTipFeedback(userId: string, tipId: string, feedbackType: "confused"): void {
