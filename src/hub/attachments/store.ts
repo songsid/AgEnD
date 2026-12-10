@@ -151,6 +151,10 @@ export class HubAttachmentStore {
   forMessage(db: Database.Database, messageId: string, direction: "question" | "answer"): HubAttachmentRef[] {
     return (db.prepare("SELECT * FROM hub_attachments WHERE message_id=? AND direction=? AND state='bound' ORDER BY position").all(messageId, direction) as Row[]).map(refOf);
   }
+  countForMessage(db: Database.Database, roomId: string, messageId: string): number {
+    return (db.prepare("SELECT COUNT(*) AS count FROM hub_attachments WHERE message_id=? AND room_id=? AND state='bound'")
+      .get(messageId, roomId) as { count: number }).count;
+  }
   row(db: Database.Database, id: string): HubAttachmentRow | undefined { return db.prepare("SELECT * FROM hub_attachments WHERE id=?").get(id) as Row | undefined; }
 
   /** One chunk of an answer's file from the member, in order. Returns the next offset; the last chunk checks the digest. */

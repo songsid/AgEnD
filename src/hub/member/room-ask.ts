@@ -16,17 +16,17 @@ import {budgetRoomContext} from "./room-context-budget.js";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { epoch, HubProtocolError, plain, uuid, validated } from "../validation.js";
-import { answerButtonsSchema, HUB_LIMITS, HUB_ROOM_BUTTONS_CAPABILITY, HUB_ROOM_REACT_CAPABILITY, attachmentRefSchema, roomFilesNegotiated } from "../protocol.js";
+import { answerButtonsSchema, HUB_LIMITS, HUB_ROOM_BUTTONS_CAPABILITY, HUB_ROOM_REACT_CAPABILITY, attachmentRefSchema, roomContextSchema, roomFilesNegotiated } from "../protocol.js";
 import { prepareHubAnswerButtons } from "../buttons-model.js";
 import { HubFileRefusal, type HubMemberFiles } from "./attachments.js";
-import type { HubAnswerButtons, HubAttachmentChunk, HubAttachmentRef } from "../types.js";
+import type { HubAnswerButtons, HubAttachmentChunk, HubAttachmentRef, HubRoomContextRow } from "../types.js";
 import {HUB_ROOM_MENTION_FEEDBACK_CAPABILITY,type HubRoomMentionFeedback} from "../room-mention-feedback-model.js";
 import type {RoomFeedbackSource} from "./room-mention-feedback.js";
 import type { HubRepresentativeDelivery } from "../representative.js";
 import type { HubReportExtras, HubReportOutcome } from "../../hub-report-target.js";
 import { HUB_ROOM_CONTEXT_CAPABILITY, roomContextStateSchema, type HubRoomContextState, type HubRoomContextRequest,
   type HubRoomContextResult, type HubRoomContextInput, type HubRoomContextInputResult } from "../room-context-model.js";
-export interface RoomContextRow { author: string; text: string; at: number; repliedTo?: true }
+export type RoomContextRow = HubRoomContextRow;
 export interface RoomAsk {
   messageId: string; roomId: string; roomName: string; exposureId: string;
   asker: { name: string }; text: string; context: readonly RoomContextRow[];
@@ -103,7 +103,7 @@ export const HUB_ROOM_CONTEXT_RECEIPTS_MIGRATION = Object.freeze({ component: "r
 // Persisted payload shape matches Track R #3858. R2 validates frames with its shared roomAskSchema before dispatch.
 const askSchema = z.strictObject({ messageId: uuid, roomId: uuid, exposureId: uuid, roomName: plain(120),
   asker: z.strictObject({ name: plain(256) }), text: plain(HUB_LIMITS.question),
-  context: z.array(z.strictObject({ author: plain(256), text: plain(HUB_LIMITS.question), at: epoch, repliedTo: z.literal(true).optional() })).max(31)
+  context: z.array(roomContextSchema).max(31)
     .refine(rows => rows.length <= 30 || rows.filter(r => r.repliedTo).length === 1),
   attachments: z.array(attachmentRefSchema).min(1).max(10).optional(),
   contextState: roomContextStateSchema.optional(),
@@ -664,7 +664,15 @@ export class HubRoomAskAdapter {
 
 export function formatRoomAskPrompt(ask: RoomAsk, correlationId: string, locale: "en" | "zh-TW" = "en", { react = false, reactAck = false, fileLines = [], maxContextBytes }: { react?: boolean; reactAck?: boolean; fileLines?: readonly string[]; maxContextBytes?: number } = {}): string {
   const zh = locale === "zh-TW";
-  const bounded=budgetRoomContext(ask.context,maxContextBytes);
+  const context = ask.context.map(row => {
+    const n = row.fileCount;
+    if (n === undefined) return row;
+    const fileNote = zh
+      ? `[${n} 個檔案，沒有交給你。請對方把檔案附在 @ 你的那則訊息。]`
+      : `[${n} ${n === 1 ? "file" : "files"}, not given to you. Ask the sender to attach them to a message that @mentions you.]`;
+    return { ...row, fileNote };
+  });
+  const bounded=budgetRoomContext(context,maxContextBytes);
   const data = JSON.stringify({ ...(bounded.context!==undefined?{context:bounded.context}:{}), question: { asker: ask.asker.name, text: ask.text } }, null, 2);
   return [zh ? `Hub 房間 ${JSON.stringify(ask.roomName)}｜${JSON.stringify(ask.asker.name)} 提問`
     : `Hub room ${JSON.stringify(ask.roomName)} | Question from ${JSON.stringify(ask.asker.name)}`,

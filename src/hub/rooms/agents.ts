@@ -17,6 +17,7 @@ import type { HubLinkContext } from "../server.js";
 import type { HubAgentState, HubAnswerButtons, HubAttachmentChunk, HubAttachmentRef, HubRoomAsk, HubRoomAnswer, HubRoomAnswerAck, HubTx } from "../types.js";
 import { HubProtocolError, validated } from "../validation.js";
 import { boundedRoomText as trim, roomContext } from "./context.js";
+import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
 import { RoomAutomation } from "./automation.js";
 import { RoomContextCursor } from "./context-cursor.js";
 import { HUB_ROOM_CONTEXT_CAPABILITY, roomContextRequestSchema, roomContextInputSchema,
@@ -215,7 +216,7 @@ export class HubRoomAgents {
       if(previous&&!previous.some(row=>row.id===m.id))previous=null;
       if(roster&&!previous&&contextState)contextState={...contextState,after:0};
       const brief=roster?buildRoomBrief(room.purpose??"",roster,previous):undefined;
-      const context = roomContext(this.core, db, parent, Math.max(m.joined_sequence, sourceMember.joined_sequence),contextState?.after);
+      const context = roomContext(this.core, db, parent, Math.max(m.joined_sequence, sourceMember.joined_sequence),contextState?.after,true);
       const id = randomUUID(), replyId = randomUUID(), now = this.core.now();
       // M-3125: a person's post carries its files; a Hub-made post on someone's behalf (`as`) has none.
       const files = as ? [] : this.postFiles(db, parent.id);
@@ -402,6 +403,9 @@ export class HubRoomAgents {
           if(ask.brief&&!link.features.has(HUB_ROOM_BRIEF_CAPABILITY))delete ask.brief;
           // M-3125: an older member's strict schema refuses `attachments`; it gets the words only.
           if (ask.attachments && !roomFilesNegotiated(link.features)) delete ask.attachments;
+          if (!link.features.has(HUB_ROOM_FILE_COUNT_CAPABILITY) && ask.context.some(row => row.fileCount !== undefined)) {
+            ask.context = ask.context.map(({ fileCount, ...row }) => row);
+          }
           if(link.features.has(HUB_ROOM_ASKER_IDENTITY_CAPABILITY)){
             const signer=this.core.deps.issuer.signRoomAsker;
             const parent=db.prepare("SELECT * FROM hub_room_posts WHERE id=? AND room_id=?").get(d.parent_id,d.room_id)as RoomPostRow|undefined;
