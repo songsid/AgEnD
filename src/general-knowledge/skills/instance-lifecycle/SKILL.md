@@ -1,6 +1,6 @@
 ---
 name: instance-lifecycle
-description: creating an instance (working directory, tool profile); restart vs replace vs pause/wake and when to use each
+description: "creating an instance (working directory, tool profile, Windows Runtime agents: where it runs, how it runs, sandbox, account); restart vs replace vs pause/wake and when to use each"
 roles: [general]
 ---
 
@@ -11,6 +11,32 @@ Any creator may supply `tool_set` to `create_instance` or `deploy_template`, wit
 ## Choose a working directory
 
 Give each instance a dedicated directory, such as `~/projects/my-project`, or leave `directory` out and let AgEnD create a workspace (then pass `topic_name`). `create_instance` refuses `.`, `./`, `~`, `/root` and `/`: an agent started there would write its CLI's configuration into shared places (kiro, for example, would write MCP settings into the global `~/.kiro/`) and affect every instance. When the fleet sets `project_roots`, the directory must sit inside one of them. A directory another instance already uses returns `already_exists` with that instance, so reuse it. After creating, confirm with `describe_instance` that the instance reached "running", and read its log if it stopped.
+
+## Create a Windows Runtime agent
+
+`create_instance` without `runtime` makes an ordinary agent on the host. On a Windows PC, that agent runs in WSL. `runtime: "windows"` asks for an agent that runs a Windows-side CLI. That call creates nothing yet: it returns `pending`, and AgEnD creates the agent only after a fleet admin confirms the request on General's card. On a fleet with no chat connection, the owner confirms it in Needs you.
+
+**Ask where it runs.** Check `get_fleet_config` `scope:"settings"` → `runtimes`. If `windows_cli` or `remote_runtime` is on and the person didn't say where the agent should run, ask before creating: WSL or Windows, and on Windows, this PC or which connected computer. "A Codex agent on Windows" is still ambiguous on a PC where AgEnD itself runs in WSL. If both switches are off and the person didn't ask for Windows, create the ordinary agent and don't bring Windows up. If they did ask for Windows, say the switch is off, and ask before you create anything else in its place.
+
+What each choice means (defaults first):
+- **Where:** leave out `machineId` for this PC. That needs Settings → Runtime's Windows CLIs turned on. To use a connected computer, give its `machineId`. That needs remote runtime turned on and the computer online. No tool lists connected computers. The id is on the computer's card in Settings → Runtime, or in an existing Windows agent's `machine_id` (`get_fleet_config` `scope:"instance"`). Ask the person if you don't have it.
+- **`backend`:** the default is `codex`, not claude-code. Always pass the backend the person asked for.
+- **`native_adapter`:**
+  - `exec` (default, "Run once per message") starts the CLI for each message, keeps its own conversation and creates no chat topic.
+  - `pane` ("Persistent terminal session", alpha) keeps a session running and, when chat is set up, gets its own topic on the first chat connection. `channel_id` picks a different Telegram or Discord connection.
+  - Persistent sessions take Codex and Claude Code only, and `channel_id` works only with `pane`.
+- **`sandbox`:** `read-only` (default) or `workspace-write`. With read-only the agent can read but not change files. An agent that should edit code needs `workspace-write`. Only Codex and Claude Code support read-only, so any other backend needs `workspace-write`, or creation fails after the admin confirms.
+- **`directory`:** an absolute Windows path such as `C:\work\app`. Leave it out and AgEnD makes a workspace on that computer. The name comes from `topic_name`, or else the last folder of the path.
+- **Account:** by default, the CLI's own sign-in on that Windows computer, which is that Windows user's login. `credentialProfile` (a name) picks a Claude Code or Antigravity sign-in saved on a connected computer. It needs `machineId` and is not one of the host's credential profiles.
+- **`tool_set`:** refused for a Windows agent. Only a person can set it, in Settings on the host, after the agent exists. Tell them this instead of retrying.
+- **Other fields:** the request takes only `runtime`, `native_adapter`, `channel_id`, `topic_name`, `machineId`, `directory`, `backend`, `model`, `description`, `systemPrompt`, `sandbox`, `tags` and `credentialProfile`. Any other field, such as `branch`, `worktree_path` or `workflow`, fails as "Invalid Windows agent request".
+
+**State the choice.** Before the call, tell the person in one line what you will request: where it runs, backend and model, how it runs (once per message or a persistent session), sandbox (read-only or can edit its folder), folder and account. After the call, report the `state` it returns. Only `pending` means it is waiting for an admin to confirm it in General, or in Needs you on a fleet with no chat connection. A repeat of the same request can return `applied`, `applying` or `failed` instead.
+
+When the request is refused:
+- "This PC's Windows CLIs are turned off" or "Remote runtime is not enabled": a person turns the switch on in Settings → Runtime. Running it in WSL instead is a different machine and account, so ask the person before you do that.
+- A persistent session on this PC refused because another Windows account (such as Codex's Windows sandbox) can change its folder: don't suggest changing folder permissions. Point the person to Settings → Runtime → "Use a private folder for persistent terminal sessions" (zh-TW: 「持續執行的終端工作階段改用私人資料夾」). A person does that on this computer's own dashboard: it isn't available over a public link. Ask again once the setting says persistent terminal sessions use the private folder. If it says to restart Windows first, the person does that and confirms the setting again. The button is for this PC only, not for a connected computer. Running once per message or in WSL instead changes what the person asked for, so offer them and let the person choose.
+- The same request sent again within about ten minutes returns the earlier outcome, even after a setting changed. Change something (the name, the folder or the model), or wait.
 
 ## Restart vs Replace vs Stop / Delete
 
