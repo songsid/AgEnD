@@ -10,13 +10,25 @@ export interface OwnerAppHost {
   agents(): OwnerAgent[];
   /** A removed/replaced configuration must not acquire an older send. */
   identity(agent: string): unknown;
-  deliver(agent: string, text: string, messageId: string, current: () => boolean): Promise<boolean | void>;
+  deliver(agent: string, text: string, messageId: string, current: () => boolean, via?: DeliverVia): Promise<boolean | void>;
   history: WebChatHistory;
   board(): TaskBoard | null;
 }
+
+/**
+ * M-4320 (#5053): who an external door delivers as. The host keeps its
+ * default attribution when absent; a door passes its own label plus an extra
+ * authority check (a revoked token stops carrying authority at once).
+ */
+export interface DeliverVia {
+  user: string;
+  userId: string;
+  source: string;
+  authorityCurrent?: () => boolean;
+}
 const brief = (c: Card | CardView) => ({ id: "code" in c ? c.code : c.id, title: c.title.slice(0, 240), status: c.status, agent: c.assignee, priority: c.priority, updated_at: c.updatedAt });
 
-export function createOwnerAppService(host: OwnerAppHost): OwnerAppService {
+export function createOwnerAppService(host: OwnerAppHost, via?: DeliverVia): OwnerAppService {
   // Retained for this Fleet process. Never evict an uncertain operation and silently execute it again.
   const sends = new Map<string, { image: string; result: Promise<unknown> }>();
   const requireAgent = (name: string) => {
@@ -42,7 +54,7 @@ export function createOwnerAppService(host: OwnerAppHost): OwnerAppService {
       const result = Promise.resolve().then(async () => {
         if (!stillCurrent()) return { ok: false, code: "unavailable", operation_id: operationId, after };
         try {
-          const sent = await host.deliver(input.agent, input.text, messageId, stillCurrent);
+          const sent = await host.deliver(input.agent, input.text, messageId, stillCurrent, via);
           return { ok: sent !== false, status: sent === false ? "not_sent" : "handed_off", operation_id: operationId, after,
             message: sent === false ? "The agent changed before handoff. Read its current status." : "Read answers with read_answer; handoff does not mean the turn has finished." };
         } catch {

@@ -12,6 +12,7 @@ import "./settings-public-session-strings.js";   // #3708: publicSessionAbsolute
 import "./settings-access-strings.js";   // …and this one (webLoginQr), added by Access & security (#3061)
 import "/assets/chat-strings.js";
 import { GUESTS_SETTINGS } from "./settings-guests-entries.js";
+import { MUSE_DOOR_SETTINGS } from "./settings-muse-door-entries.js";
 import { hostMonitoringVisible } from "./settings-capabilities.js";
 import { CLI_CAPS } from "./cli-caps.js";
 
@@ -154,6 +155,9 @@ export const SETTINGS_REGISTRY = Object.freeze([
   ...ROWS.map(([id, section, target, labelKey, key, en, zh, label]) => Object.freeze({ id, section, target, labelKey, label: label || null, key, words: { en, "zh-TW": zh } })),
   // dev-claude2's Guests section (#2348): its entries, brought to the same shape (the card itself is the target).
   ...GUESTS_SETTINGS.map((g) => Object.freeze({ id: g.id, section: g.section, target: g.target || (g.id === "guests.enabled" ? "#guestsEnabled" : g.id === "guests.chat" ? "#guestsChat" : "#guests"),
+    labelKey: null, label: g.label, key: g.key || null, words: g.words })),
+  // M-4320: the Muse access card (the card itself is the target).
+  ...MUSE_DOOR_SETTINGS.map((g) => Object.freeze({ id: g.id, section: g.section, target: g.target || "#museDoor",
     labelKey: null, label: g.label, key: g.key || null, words: g.words })),
 ]);
 
