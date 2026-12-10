@@ -158,9 +158,10 @@ describe("M-4326: General's own Windows requests apply directly", () => {
 
 describe("M-4326: another agent's Windows request is unchanged", () => {
   it("create_instance stays pending for a fleet admin's General card; its tool_set is refused before anything", async () => {
-    const r = rig();
+    const r = rig(), forwarded = vi.spyOn(r.fm, "requestWindowsCreate");
     const refused = await mcp("create_instance", r, { ...CREATE, tool_set: "worker" }, "dev");
     expect(refused.error).toBe(WINDOWS_TOOL_SET_REFUSED);
+    expect(forwarded).not.toHaveBeenCalled();                  // refused by the handler itself, not only by FleetManager
     const out = await mcp("create_instance", r, CREATE, "dev");
     expect(out.result.state).toBe("pending");
     expect(out.result.message).toContain("waiting for a fleet admin to confirm");
