@@ -5905,7 +5905,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    */
   private answeringNonceMessages = new Map<string, string>();
   /** A queued duplicate must not overwrite the outcome of a recently ended prompt. */
-  private readonly endedNonceButtons = new Set<string>();
+  private endedNonceButtons?: Set<string>;
   /** #2598 B2: the kiro moves waiting on a fleet admin's Confirm in General, by prompt nonce. */
   private pendingKiroMigrations = new Map<string, KiroMigrationPlan>();
   /** M-3140: a posted Hub-update notice's advice (by its nonce) — which advice the button was offered for. */
@@ -26943,7 +26943,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
 
   private rememberEndedNonce(entry: NonceButtonEntry): void {
     if (!entry.nonce || !entry.messageId) return;
-    const ended = this.endedNonceButtons;
+    const ended = this.endedNonceButtons ??= new Set<string>();
     ended.add(nonceMessageKey(entry.adapterId, entry.chatId, entry.messageId) + "\0" + entry.nonce);
     if (ended.size > 1024) ended.delete(ended.values().next().value!);
   }

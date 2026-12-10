@@ -86,8 +86,8 @@ describe("one /login picker for installing and signing in", () => {
     const { fm, adapter } = makeFleet([]);
     for (const callbackData of [`install-select:${"a".repeat(32)}:codex`, `install-login:${"b".repeat(32)}:go`]) {
       const ack = vi.fn();
-      await fm.receiveAdapterCallback({ callbackData, chatId: "g1", threadId: "t1", messageId: "old", ack }, "telegram", adapter, () => true);
-      expect(ack).toHaveBeenCalledWith(t("buttons.stale_notice"));
+      await fm.receiveAdapterCallback({ callbackData, chatId: "g1", threadId: "t1", messageId: "old", ack, clickedText: "Install a CLI?" }, "telegram", adapter, () => true);
+      expect(ack).toHaveBeenCalledWith(t("buttons.stale_named", "Install a CLI?"));
     }
     expect(adapter.editMessageRemoveButtons).toHaveBeenCalledTimes(2);
     expect(fm.startInstallSession).not.toHaveBeenCalled();
