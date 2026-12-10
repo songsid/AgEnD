@@ -29,7 +29,7 @@ const groupHit=z.strictObject({objectId:uuid,cn:plain(256),dn:plain(4096)});
 const auditActor=z.discriminatedUnion("kind",[
  z.object({kind:z.literal("person"),person}),z.object({kind:z.literal("local-host")}),z.object({kind:z.literal("member"),fleetId:identifier}),
 ]);
-function actorId(raw:string){
+export function actorId(raw:string){
  try{const actor=auditActor.parse(parseStrictJson(raw,4096));return actor.kind==="person"?personKeyString(actor.person):actor.kind==="local-host"?"local-host":`fleet:${actor.fleetId}`;}catch{return "unknown";}
 }
 

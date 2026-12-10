@@ -24,6 +24,8 @@ export interface HubDirectoryProofContext {
   adminPermit?:HubManagementPermit;
   current(): boolean;
   signal?: AbortSignal;
+  /** M-4301: a host-owner change over the fixed link: its admin session's label, for the Hub audit only (never stored). */
+  overLink?: { readonly who: string };
 }
 export interface HubDirectoryProofSource {
   directory: HubDirectory;
@@ -140,7 +142,7 @@ export function createHubDirectorySettingsProof(deps: HubDirectoryProofDeps): Hu
   const context = (input: HubDirectoryProofContext) => {
     const actor = parseHubDirectoryDecisionMetadata({ actor: input.actor, changes: ["search"], recipients: [{ kind: "host", sink: "owner" }] }).actor;
     // Capture callback/signal and nested identity before any await; later input replacement cannot retarget a proof.
-    return { actor, current: input.current, signal: input.signal,adminPermit:input.adminPermit };
+    return { actor, current: input.current, signal: input.signal,adminPermit:input.adminPermit, ...(input.overLink ? { overLink: { who: input.overLink.who } } : {}) };
   };
   const capture = (): CapturedSource => {
     const s = deps.source(), config = structuredClone(s.config), administrator = validated(person, s.administrator);
@@ -293,7 +295,8 @@ export function createHubDirectorySettingsProof(deps: HubDirectoryProofDeps): Hu
       }
       if (effect !== undefined && typeof effect !== "number") refuse("invalid");
       current(d, ctx);
-      return typeof effect === "number" ? writer.commit(prepared.ref, ctx.actor, proof, rotation, effect) : writer.commit(prepared.ref, ctx.actor, proof, rotation);
+      // The decision names the link only for a host-owner change (a Hub administrator's is audited as that person).
+      return writer.commit(prepared.ref, ctx.actor, proof, rotation, typeof effect === "number" ? effect : undefined, ctx.overLink);
     },
     cancel(ref, inputContext) { const ctx = context(inputContext); get(ref, ctx); drafts.delete(ref); },
     close() { stopped = true; drafts.clear(); recent.clear(); attempts.clear(); },

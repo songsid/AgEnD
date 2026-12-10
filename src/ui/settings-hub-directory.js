@@ -4,7 +4,7 @@ import { api } from "./settings-confirm.js";
 import { HubDirectoryEditor } from "./hub-directory-editor.js";
 const PREFIX = "/api/settings/hub/directory";
 export function hubDirectoryMarked(doc = typeof document !== "undefined" ? document : null) {
-  return doc?.body?.dataset.hubDirectorySettings === "1" && doc.body.dataset.publicLink !== "1" && doc.body.dataset.hub !== "hub";
+  return doc?.body?.dataset.hubDirectorySettings === "1" && doc.body.dataset.hub !== "hub";
 }
 export function createHostDirectoryClient() {
   const call = async (action, body, signal) => {

@@ -10,6 +10,7 @@ export type PaneStdioInput =
  | { type:"mcp.result"; epoch:string; id:string; ok:boolean; result?:unknown };
 export type PaneStdioOutput =
  | { type:"hello"; epoch:string; hostBootId:string; requestContextProtocol?:1 }
+ | { type:"privacy-refused"; epoch:string; depth:number; mask:number; sid:string }
  | { type:"response"; epoch:string; id:string; ok:boolean; result?:unknown }
  | { type:"output"; epoch:string; snapshot:RuntimePaneSnapshot }
  | { type:"mcp.request"; epoch:string; id:string; body:PaneMcpBody; requestContext?:RequestContextCallStamp };
@@ -30,9 +31,13 @@ export function paneStdioInput(value:unknown):PaneStdioInput{
  }return v as unknown as PaneStdioInput;
 }
 export function paneStdioOutput(value:unknown):PaneStdioOutput{
- const v=frame(value,["type","epoch","hostBootId","id","ok","result","snapshot","body","requestContextProtocol","requestContext"]);
+ const v=frame(value,["type","epoch","hostBootId","id","ok","result","snapshot","body","requestContextProtocol","requestContext","depth","mask","sid"]);
  switch(v.type){
  case"hello":frame(v,["type","epoch","hostBootId","requestContextProtocol"]);if(v.requestContextProtocol!==undefined&&v.requestContextProtocol!==1)throw Error("Invalid originating-call negotiation");if(!uuid(v.hostBootId))throw Error("Invalid local pane host");break;
+ case"privacy-refused":
+  frame(v,["type","epoch","depth","mask","sid"]);
+  if(!Number.isInteger(v.depth)||(v.depth as number)<0||(v.depth as number)>9999||!Number.isInteger(v.mask)||(v.mask as number)<1||(v.mask as number)>0xffffffff||typeof v.sid!=="string"||!/^S-1(?:-\d{1,10}){1,15}$/.test(v.sid))throw Error("Invalid local pane privacy refusal");
+  break;
  case"response":frame(v,["type","epoch","id","ok","result"]);if(!uuid(v.id)||typeof v.ok!=="boolean"||!v.ok&&v.result!==undefined)throw Error("Invalid local pane response");break;
  case"output":frame(v,["type","epoch","snapshot"]);validateRuntimePaneSnapshot(v.snapshot);break;
  case"mcp.request":frame(v,["type","epoch","id","body","requestContext"]);if(v.requestContext!==undefined)validateRequestContextCallStamp(v.requestContext);if(!uuid(v.id))throw Error("Invalid local pane MCP request");validatePaneMcpBody(v.body);break;

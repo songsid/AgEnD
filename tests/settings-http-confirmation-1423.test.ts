@@ -10,10 +10,11 @@ import { SettingsBaselines } from "../src/settings-baseline.js";
 import { handleSettingsRequest, type SettingsApiContext } from "../src/settings-api.js";
 import { prepareSettingsEffect } from "../src/settings-effect.js";
 import { noteSettingsWrite } from "../src/settings-transaction.js";
+import { bindGatewayRequest } from "../src/web-request-context.js";
 
 const roots: string[] = [], stores: SettingsConfirmationStore[] = [];
 afterEach(() => { for (const store of stores.splice(0)) store.close(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
-function harness() {
+function harness(options: { localAdmin?: boolean; source?: "web_session" | "public_link"; namedLink?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), "agend-test-confirm-")); roots.push(root);
   const path = join(root, "fleet.yaml");
   const config: any = { defaults: {}, instances: {}, channels: [{ id: "dc", type: "discord", mode: "topic", bot_token_env: "DISCORD_TOKEN", group_id: "100",
@@ -27,13 +28,16 @@ function harness() {
   const store = new SettingsConfirmationStore({ audit: vi.fn() }); stores.push(store);
   const baselines = new SettingsBaselines({ dataDir: root, configPath: () => path, config: () => config, current: () => revision });
   const gate = new SettingsHttpConfirmation(store, {
-    principal: req => req.headers.cookie ? { id: session, label: "browser", source: "web_session", current: () => alive } : null,
+    principal: req => req.headers.cookie ? { id: session, label: "browser", source: options.source ?? "web_session", current: () => alive, localAdmin: () => options.localAdmin === true } : null,
     baseline: () => baselines.read(), snapshot: () => baselines.snapshot(),
   });
   async function request(method: string, target: string, body?: unknown, cookie = true, key = "same-request-key") {
     return new Promise<{ status: number; body: any }>((resolve, reject) => {
       const req = new EventEmitter() as any;
       req.method = method; req.url = target; req.headers = { "idempotency-key": key, ...(cookie ? { cookie: "opaque" } : {}) };
+      if (options.namedLink !== undefined) {
+        bindGatewayRequest(req, { surface: "gateway", exposureId: "e".repeat(32), expectedOrigin: "https://link.example", isCurrent: () => true, named: options.namedLink });
+      }
       req.destroy = () => undefined;
       let status = 0;
       const res = { headersSent: false, destroyed: false, writeHead(code: number) { status = code; this.headersSent = true; }, setHeader: vi.fn(),
@@ -161,4 +165,65 @@ it("a Classic projection preserves an own __proto__ request field as visible dat
   expect(JSON.stringify(effect.diff)).not.toContain("SECRET-PROJECTION-SENTINEL");
   expect(classic.channels["-100:10"]).toEqual({ model: "old" });
   expect(Object.getPrototypeOf(classic.channels["-100:10"])).toBe(Object.prototype);
+});
+
+it("holds the private pane folder selection for the local admin and presents an authorized restart step", async () => {
+  const h = harness({ localAdmin: true });
+  h.ctx.selectLocalPaneRoot = vi.fn<NonNullable<SettingsApiContext["selectLocalPaneRoot"]>>(async (current, execution) => {
+    expect(current()).toBe(true);
+    execution.complete();
+    return { state: "restart-required" };
+  });
+  const path = "/api/settings/local-pane-root";
+  const pending = await h.request("POST", path, {});
+  expect(pending.status).toBe(202);
+  expect(h.ctx.selectLocalPaneRoot).not.toHaveBeenCalled();
+  const confirmed = await h.store.decide(pending.body.pending_change.id, "confirm", actor());
+  expect(confirmed.outcome).toMatchObject({
+    reason_code: "local_pane_restart_required",
+    result: { local_pane_root: "restart-required" },
+  });
+  expect(h.ctx.selectLocalPaneRoot).toHaveBeenCalledOnce();
+});
+
+it("refuses a linked session even with claimed admin privileges and a caller-selected path", async () => {
+  const linked = harness({ localAdmin: true, source: "public_link" });
+  const local = harness({ localAdmin: true });
+  const path = "/api/settings/local-pane-root";
+  expect((await linked.request("POST", path, {})).status).toBe(403);
+  expect((await local.request("POST", path, { path: "C:\\arbitrary" })).status).toBe(400);
+});
+
+it.each([false, true])("withholds the private-folder button status on a linked dashboard (named=%s)", async namedLink => {
+  const local = harness({ localAdmin: true });
+  const linked = harness({ localAdmin: true, source: "public_link", namedLink });
+  local.ctx.localPaneRootStatus = () => null;
+  linked.ctx.localPaneRootStatus = vi.fn(() => null);
+  const path = "/api/settings/local-pane-root";
+  expect(await local.request("GET", path)).toEqual({ status: 200, body: { state: null } });
+  expect(await linked.request("GET", path)).toEqual({ status: 403, body: { error: "not_over_public_link" } });
+  expect(linked.ctx.localPaneRootStatus).not.toHaveBeenCalled();
+});
+
+it("leaves the local private-folder action available after a confirmed switch is held", async () => {
+  const h = harness({ localAdmin: true });
+  h.ctx.localPaneRootStatus = () => null;
+  h.ctx.selectLocalPaneRoot = vi.fn<NonNullable<SettingsApiContext["selectLocalPaneRoot"]>>()
+    .mockRejectedValueOnce(Error("local_pane_legacy_busy"))
+    .mockImplementationOnce(async (current, execution) => {
+      expect(current()).toBe(true);
+      execution.complete();
+      return { state: "private" };
+    });
+  const path = "/api/settings/local-pane-root";
+  const first = await h.request("POST", path, {});
+  expect(first.status).toBe(202);
+  const held = await h.store.decide(first.body.pending_change.id, "confirm", actor());
+  expect(held.outcome?.reason_code).toBe("local_pane_legacy_busy");
+  expect(await h.request("GET", path)).toMatchObject({ status: 200, body: { state: null } });
+  const retry = await h.request("POST", path, {}, true, "private-folder-retry");
+  expect(retry.status).toBe(202);
+  const completed = await h.store.decide(retry.body.pending_change.id, "confirm", actor());
+  expect(completed.outcome?.result).toMatchObject({ local_pane_root: "private" });
+  expect(h.ctx.selectLocalPaneRoot).toHaveBeenCalledTimes(2);
 });

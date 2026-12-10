@@ -17,6 +17,8 @@ export interface HubHttpConfig {
   readonly name: string;
   readonly memberOrigin: string;
   readonly webOrigin: string;
+  /** M-4300: other browser addresses accepted for pages and sign-in (hub.webAliases); links keep using webOrigin. */
+  readonly webAliases?: readonly string[];
   readonly administrator: PersonKey;
 }
 /** S1's `signAsker` over `hub/keys/issuer-key.pem`; S3 never opens a key file. */

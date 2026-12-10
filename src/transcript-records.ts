@@ -7,9 +7,10 @@ export interface ClaudePromptObservation { at: number | null; fromNewInput: bool
 
 export type TranscriptRecordEvent =
   | ["tool_use", string, unknown] | ["tool_result", string, unknown]
-  | ["assistant_text", string] | ["system_informational", string, number | null]
+  | ["assistant_text", string] | ["model_answer"] | ["system_informational", string, number | null]
   | ["api_error", string, number | null, number | null, string | null] | ["user_prompt", ClaudePromptObservation?]
   | ["codex_model_status", "unavailable" | "available", string | undefined]
+  | ["codex_reviewer_override", string]
   | ["claude_session_refused", string, number]
   | ["workspace_follow", FollowObservation]
   | ["model_observation", ClaudeModelRecord, undefined, boolean]
@@ -22,6 +23,25 @@ export function codexCodeModeHostMissingRoot(output: unknown): string | null {
   return typeof output === "string" ? CODE_MODE_HOST_SPAWN_FAILED.exec(output)?.[1] ?? null : null;
 }
 
+/**
+ * M-4299: the reviewer Codex actually routes on-request approvals to, when it is not the person. AgEnD launches every
+ * on-request Codex with `approvals_reviewer="user"` (CODEX_HUMAN_REVIEWER); a managed requirement (requirements.toml,
+ * cloud or MDM) can still resolve it to automatic review. `thread_settings_applied` records the effective reviewer
+ * (`approvals_reviewer`) next to the one asked for (`requested_approvals_reviewer`, 0.174+), measured on 0.174 and 0.175.
+ * Bypass launches record `approval_policy: "never"` and are never reported.
+ * #5026 review: only an override is reported — the person was asked for (`requested_approvals_reviewer: "user"`) and
+ * something else was applied. Automatic review asked for (a thread from before AgEnD pinned the reviewer, or one chosen
+ * in Codex) proves the routing, not a managed setting, so the notice's cause would be a guess: nothing is said.
+ * Codex writes the line on every turn, so a launch's own settings arrive after the transcript attaches.
+ */
+export function codexReviewerOverride(settings: unknown): string | null {
+  const s = settings as { approval_policy?: unknown; approvals_reviewer?: unknown; requested_approvals_reviewer?: unknown } | null | undefined;
+  const reviewer = s?.approvals_reviewer;
+  if (s?.approval_policy !== "on-request" || s.requested_approvals_reviewer !== "user"
+      || typeof reviewer !== "string" || !/^[a-z_]{1,40}$/.test(reviewer)) return null;
+  return reviewer === "user" ? null : reviewer;
+}
+
 export function codexTurnRecord(entry: Record<string, unknown>, state: CodexRecordState, turns: TranscriptTurnEvent[], records?: TranscriptRecordEvent[]): boolean {
     const p = entry.payload as Record<string, unknown> | undefined;
     if (!p) return false;
@@ -29,6 +49,8 @@ export function codexTurnRecord(entry: Record<string, unknown>, state: CodexReco
       if (p.type === "thread_settings_applied") {
         const model = (p.thread_settings as { model?: unknown } | undefined)?.model;
         state.appliedModel = typeof model === "string" && /^[a-zA-Z0-9._:/-]{1,160}$/.test(model) ? model : undefined;
+        const reviewer = codexReviewerOverride(p.thread_settings);
+        if (reviewer) records?.push(["codex_reviewer_override", reviewer]);
       }
       if (p.type === "task_complete") {
         const info = (p.error as { codex_error_info?: unknown } | null)?.codex_error_info;
@@ -179,6 +201,12 @@ export function claudeTranscriptRecord(entry: any, emit: (...event: TranscriptRe
       });
     }
     const contents = Array.isArray(msg.content) ? msg.content : [{ type: "text", text: msg.content }];
+    // M-4293: the model itself answered in the main conversation — text or a tool call, never a sidechain's, a
+    // subagent's or one of Claude's own synthetic records. Only this proves a sign-in works again.
+    if (entry.type === "assistant" && msg.role === "assistant" && isClaudeMainRecord(entry) && msg.model !== "<synthetic>"
+      && contents.some((b: any) => b?.type === "tool_use" || (b?.type === "text" && typeof b.text === "string" && b.text.trim() !== ""))) {
+      emit("model_answer");
+    }
 
     for (const block of contents) {
       if (block.type === "tool_use") {

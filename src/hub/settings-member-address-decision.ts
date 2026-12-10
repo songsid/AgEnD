@@ -11,6 +11,7 @@ import { hash, uuid, epoch, person, plain, parseStrictJson, HubProtocolError } f
 import { retireCompanyJoinForWebAddress, CompanyJoinWindowError } from "./join/store.js";
 import { HubMemberAddressError, hubMemberAddressBoundary } from "./settings-member-address-policy.js";
 import type { PersonKey } from "./types.js";
+import { hostAuditActor } from "./audit/host-actor.js";
 
 const actor = z.strictObject({ kind: z.literal("host-owner"), sessionId: z.string().min(1).max(256), requestId: z.string().min(1).max(256) });
 export type HubMemberAddressActor = z.infer<typeof actor>;
@@ -173,7 +174,7 @@ export function createHubMemberAddressDecision(options: { db: Database.Database;
       uuid.parse(id); api.head(); // Floor failure is uncertain, never mistaken for an uncommitted file stage.
       return db.prepare("SELECT 1 FROM hub_member_address_operations WHERE id=?").get(id) ? readOperation(db, id) : null;
     },
-    commit(raw: HubMemberAddressOperation, current: () => boolean, held?: HubRelocationHeld): HubMemberAddressOperation {
+    commit(raw: HubMemberAddressOperation, current: () => boolean, held?: HubRelocationHeld, link?: { readonly who: string }): HubMemberAddressOperation {
       // Invalidation is hygiene; exact fresh SQL bytes remain the correctness boundary.
       headDecode.clear();
       try {
@@ -217,7 +218,7 @@ export function createHubMemberAddressDecision(options: { db: Database.Database;
         const revokedOwners = op.affected.filter(f => !keptNow.has(f.id)).map(f => personKeyString(f.owner));
         const targets = new Set([personKeyString(op.administrator), ...revokedOwners]);
         let expectedState = "";
-        transport.mutate({ at: op.at, requestId: op.actor.requestId, actor: { kind: "local-host" }, action: "hub.member-address.changed", result: "completed" }, (s, owning) => {
+        transport.mutate({ at: op.at, requestId: op.actor.requestId, actor: hostAuditActor(link), action: "hub.member-address.changed", result: "completed" }, (s, owning) => {
           if (owning !== db || s.revision !== op.expected.transportRevision || s.revocationVersion === Number.MAX_SAFE_INTEGER) return refuse();
           // The last point before the version floor moves: a link lost by now aborts cleanly (stale; prepare again).
           if (!linksHeld(0)) throw new HubMemberAddressError("stale");

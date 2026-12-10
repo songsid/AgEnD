@@ -197,6 +197,19 @@ describe("one SQL decision and narrow browser successor", () => {
       expect(body).not.toContain(next.token); expect(body).not.toContain(successor.csrf);
     }
   });
+  it("M-4300 (Fable #5024): the successor keeps the alias its predecessor signed in at, so removing that alias ends it too", async () => {
+    const { r, input, rotation } = await setup();
+    const alias = "https://hub.example.org";
+    r.db.prepare("INSERT INTO hub_session_origins(session_id, origin) VALUES(?,?)").run(input.actor.sessionId, alias);   // signed in at an alias
+    r.decision.decide(input, () => {}, rotation);
+    await r.remount();
+    const next = r.sessions.completeDirectoryRotation(rotation, input.id);
+    const successorId = (r.db.prepare("SELECT id FROM hub_sessions WHERE state='active'").get() as { id: string }).id;
+    expect(r.db.prepare("SELECT origin FROM hub_session_origins WHERE session_id=?").get(successorId)).toEqual({ origin: alias });
+    // this rig's Hub lists no aliases: the alias is gone, so the successor is ended at its next lookup
+    expect(r.sessions.session(next.token)).toBeNull();
+    expect(r.db.prepare("SELECT state FROM hub_sessions WHERE id=?").get(successorId)).toEqual({ state: "ended" });
+  });
   it("an abandoned/crashed originating response has no cookie-based retrieval route; ordinary sign-in still works after restart", async () => {
     const { r, browser, input, rotation } = await setup();
     r.decision.decide(input, () => {}, rotation); rotation.discard(); await r.restart();

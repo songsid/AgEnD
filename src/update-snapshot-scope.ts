@@ -12,6 +12,7 @@
  *   logs are meaningless after a restore and don't count.
  */
 
+import { LOCAL_PANE_LAYOUT_FLOOR } from "./local-pane-layout-floor.js";
 import { HUB_OWNER_LEASE_FILES } from "./hub/owner-lease-paths.js";
 
 /** Why a path is left out of the snapshot. */
@@ -53,6 +54,7 @@ export const EXCLUDED: readonly Rule[] = [
   { rule: "fleet.pid, fleet.lock (+ its reclaim/handoff/tmp files)", kind: "runtime", match: rel => rel === "fleet.pid" || rel === "fleet.lock" || rel.startsWith("fleet.lock.") },
   { rule: ".update.lock, .service.lock (+ reclaim markers)", kind: "runtime", match: rel => /^\.(update|service)\.lock(\.reclaim)?$/.test(rel) },
   { rule: "tunnel.lease, web.token, view.token", kind: "runtime", match: exactly("tunnel.lease", "web.token", "view.token") },
+  { rule: LOCAL_PANE_LAYOUT_FLOOR, kind: "user-state", match: exactly(LOCAL_PANE_LAYOUT_FLOOR) },
   { rule: ".state-lease.sqlite (+ -journal)", kind: "lease", match: exactly(".state-lease.sqlite", ".state-lease.sqlite-journal") },
   { rule: ".hub-owner.sqlite (+ -journal)", kind: "lease", match: exactly(...HUB_OWNER_LEASE_FILES) },
 ];
@@ -94,6 +96,7 @@ const outside = (path: string, phase: Phase, by: string, restoredBy?: Writer["re
  */
 export const WRITER_INVENTORY: readonly Writer[] = [
   // ── Fleet startup and migrations (pre-commit: the trial fleet starts before commit) ──
+  home(LOCAL_PANE_LAYOUT_FLOOR, "post-commit", "local Windows pane layout selection"),
   home("fleet.yaml", "pre-commit", "config load and migrations (fleet-yaml-patch, cli)"),
   home("fleet.pid", "pre-commit", "fleet start"),
   home("fleet.lock", "pre-commit", "fleet start (fleet-lock)"),

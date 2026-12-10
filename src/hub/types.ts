@@ -285,7 +285,8 @@ export interface HubDeputy { // P2 schema sketch ONLY; no P1 writes/authorizatio
 }
 export interface HubAuditRecord {
   id: string; sequence: Epoch; at: Millis; requestId: string;
-  actor: { kind: "person"; person: PersonKey } | { kind: "local-host" } | { kind: "member"; fleetId: FleetId };
+  // M-4301: a host change committed over the fixed link adds `via: "link"` and the link session's label (`who`).
+  actor: { kind: "person"; person: PersonKey } | { kind: "local-host"; via?: "link"; who?: string } | { kind: "member"; fleetId: FleetId };
   action: string; result: "allowed" | "denied" | "held" | "completed";
   messageId?: MessageId; roomId?: RoomId; fleetId?: FleetId; exposureId?: ExposureId;
   ownerAtEvent?: PersonKey; grantId?: GrantId; grantRevision?: Epoch;

@@ -196,6 +196,22 @@ mock: every turn shows `Reconnecting... waiting for network`, and the captures l
 error frames. `netns.sh` raises `lo` as mapped root, maps back to the caller's uid and refuses to run with a
 non-loopback route.
 
+## Codex 0.175.0
+
+The [0.174.0 → 0.175.0 audit](../../../tests/fixtures/codex-audit-0175/README.md) reran `pass1.sh` + `pass2.sh` and
+the real-CLI e2e (7/7) on both versions. It also covered what the leader's precheck notes asked for:
+
+- **The approvals reviewer.** `/status` → Right (the Configuration tab) shows `Permissions: Workspace (Ask for
+  approval|Approve for me)`. The `mode approval` mock asks for an escalation and shows the human prompt. Run fresh,
+  resume and `/new` with `GEN_ASK=1`. In a git folder `/new` opens the worktree picker first: press Enter on
+  "Use current Git worktree" only after checking that row has the cursor. Org requirements were tested with an overlay
+  `/etc` (`unshare -rnm`, `mount -t overlay … /etc`, then `/etc/codex/requirements.toml`). Never touch the real `/etc`.
+- **`-c`.** 0.175 rejects unknown keys and splits keys on literal dots. Pass each key AgEnD builds through
+  `codex -c <key> mcp list` on both versions, inside the namespace.
+- **The installer picker.** It renders offline from `$CODEX_HOME/version.json` with a `latest_version` above the
+  installed one and a fresh `last_checked_at`, launched without `check_for_update_on_startup=false`. Capture it and
+  press only Escape. Its option 1 runs `npm install -g`, so never press Enter or a digit there.
+
 ## M-3804: policy recourse is not context exhaustion
 
 On Codex 0.169.0 the exact title “You can choose a rewrite to start a new chat with your earlier context” belongs to

@@ -93,6 +93,7 @@ import { PAGE_SHARE_LIMITS, htmlFences, htmlTitle } from "./page-share.js";
 import { attachmentDelivery, createPartFile, displayName, fileTooLargeText, INLINE_MIME, isFileId, MEDIA_RANGE_MAX, publicAttachment, removeQuietly, UPLOAD_LIMITS, UPLOAD_MAX_MS, UPLOAD_STALL_MS, UploadSniffer, uploadLimits, wellFormed, type ServedFile, type UploadEntry, type WebFileLedger } from "./web-upload.js";
 import { getAgendHome } from "./paths.js";
 import { workspaceChanges, workspaceFile, workspaceFileDiff, workspaceImage, workspaceList, workspaceRoot, WorkspaceError } from "./agent-workspace.js";
+import { AgentSecretError, SECRETS_DIR, agentSecretDeletedLine, agentSecretSavedLine, deleteAgentSecret, listAgentSecrets, saveAgentSecret } from "./agent-secrets.js";
 import { readReplyPreview, ReplyPreviewError } from "./reply-preview-files.js";
 import { REMOTE_PREVIEW_REFUSAL } from "./reply-preview-spec.js";
 import { resolveFollowSteps, type FollowStep } from "./workspace-follow.js";
@@ -592,6 +593,10 @@ export interface WebApiContext extends ClaudeCredentialApi {
   signOutAccount?(backend: string, profile: unknown, confirm: unknown, by: string, machine?: AccountMachine): Promise<AccountWriteResult & { keychainLeft?: true; unverified?: true }>;
   /** #3292: Keep sign-in alive (signin-keepalive.ts): `profile` null for the CLI's default sign-in. */
   setAccountKeepAlive?(backend: unknown, profile: unknown, enabled: unknown, fallback: unknown, by: string): { ok: true } | { ok: false; error: string };
+  /** M-4298: a usage-only Claude sign-in's Keep sign-in alive switch (false: no such sign-in is offered for the profile). */
+  setUsageSigninKeepAlive?(profile: string, enabled: boolean, by: string): boolean;
+  /** M-4298: a usage-only Claude sign-in's Disconnect (false: there was none). */
+  disconnectUsageSignin?(profile: string, by: string): Promise<boolean>;
   readonly eventLog: { logActivity(event: string, sender: string, summary: string, receiver?: string, detail?: string): void; listActivity(opts?: { since?: string; limit?: number }): unknown[] } | null;
   readonly logger: { info(obj: unknown, msg?: string): void; debug(obj: unknown, msg?: string): void; error(obj: unknown, msg?: string): void };
   getInstanceDir(name: string): string;
@@ -635,6 +640,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   /** #1723: the same for a page of the public link (exposure `exposureId`, at `dashboardOrigin`); absent: none there. */
   publicPreviewForUi?(exposureId: string, dashboardOrigin: string): PublicPreviewForUi;
   emitSseEvent(event: string, data: unknown): void;
+  /** M-4302 P2: an answer to an agent's ask for a secret, from the person asked (FleetManager.answerSecretRequest). */
+  answerSecretRequest?(id: string, actor: { adapterId: string; userId: string }, value: unknown): Promise<{ ok: true; name: string } | { refused: "gone" | "not_for_you" | "invalid_value" | "folder" | "write" }>;
   /** The web chat's recent messages (history + SSE replay); absent in contexts that have no chat. */
   readonly webChatHistory?: WebChatHistory;
   /** #2293: the global search index (null or absent: off — web.search.enabled false — or not started). */
@@ -2050,9 +2057,11 @@ function handleBackendLogin(req: IncomingMessage, res: ServerResponse, url: URL,
     if (now.handle !== first.handle) { json(res, 409, { error: "sign_in_session_changed" }); return; }
     let body: unknown; try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); } catch { json(res, 400, { error: "sign_in_json" }); return; }
     if (action === "check") {
-      const parsed = z.strictObject({ backend: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/i), profile: z.string().min(1).max(64).optional() }).safeParse(body);
+      // M-4298: `usage` (with a profile) signs in that profile's usage-only Claude login.
+      const parsed = z.strictObject({ backend: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/i), profile: z.string().min(1).max(64).optional(), usage: z.literal(true).optional() })
+        .refine(b => !b.usage || b.profile !== undefined).safeParse(body);
       if (!parsed.success) { json(res, 400, { error: "sign_in_args" }); return; }
-      json(res, 200, await logins.check(now, parsed.data.backend, parsed.data.profile));
+      json(res, 200, await logins.check(now, parsed.data.backend, parsed.data.profile, parsed.data.usage));
     } else if (action === "start") {
       const parsed = z.strictObject({ confirm: z.string().regex(/^[0-9a-f]{32}$/), tunnel: z.boolean().optional() }).safeParse(body);
       if (!parsed.success) { json(res, 400, { error: "sign_in_args" }); return; }
@@ -2245,6 +2254,42 @@ function handleAccountKeepAlive(req: IncomingMessage, res: ServerResponse, url: 
     const r = ctx.setAccountKeepAlive!(parsed.data.backend, parsed.data.profile, parsed.data.enabled, parsed.data.fallback, now.label);
     if (r.ok) json(res, 200, { backend: parsed.data.backend, profile: parsed.data.profile, enabled: parsed.data.enabled });
     else json(res, KEEPALIVE_STATUS[r.error] ?? 409, { error: r.error });
+  })().catch(() => { try { json(res, 500, { error: "accounts_request_failed" }); } catch { /* response ended */ } });
+  return true;
+}
+
+/**
+ * M-4298: Settings → Accounts, a setup-token profile's usage-only sign-in — `{ profile, keepAlive }` sets its Keep sign-in
+ * alive switch, `{ profile, disconnect: true }` signs it out and removes it. The gate is Keep sign-in alive's own: a
+ * signed-in admin session, asked again once the body is in. Connect is the sign-in window's (`/ui/backend-login/check`
+ * with `usage: true`).
+ */
+function handleAccountUsageSignin(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, method: string): boolean {
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (method !== "POST") { json(res, 405, { error: "method_not_allowed" }); return true; }
+  const who = (): { handle: string; label: string } | { error: string; status: number } => {
+    const v = evaluateWebRequest(req as unknown as WebGateRequest, url, ctx.webToken ?? null, ctx.webSessions, { touch: false });
+    if (v.kind !== "allow") return { error: WEB_TOKEN_INVALID_MESSAGE, status: 401 };
+    if (v.via !== "session" || v.session.tier !== "admin") return { error: "accounts_need_a_local_admin", status: 403 };   // M-3278: any listener
+    return { handle: v.session.handle, label: v.session.label };
+  };
+  const first = who(); if ("error" in first) { json(res, first.status, { error: first.error }); return true; }
+  if (typeof ctx.setUsageSigninKeepAlive !== "function" || typeof ctx.disconnectUsageSignin !== "function") { json(res, 404, { error: "not_found" }); return true; }
+  (async () => {
+    let bytes: Buffer;
+    try { bytes = await readBoundedWebBody(req, 1024); } catch { json(res, 413, { error: "accounts_body_bound" }); return; }
+    if (!permitWebContinuation(req, res, ctx)) return;
+    const now = who(); if ("error" in now) { json(res, now.status, { error: now.error }); return; }
+    if (now.handle !== first.handle) { json(res, 409, { error: "accounts_session_changed" }); return; }
+    let body: unknown; try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); } catch { json(res, 400, { error: "accounts_json" }); return; }
+    const profile = z.string().min(1).max(64);
+    const parsed = z.union([z.strictObject({ profile, keepAlive: z.boolean() }), z.strictObject({ profile, disconnect: z.literal(true) })]).safeParse(body);
+    if (!parsed.success) { json(res, 400, { error: "accounts_args" }); return; }
+    const ok = "disconnect" in parsed.data
+      ? await ctx.disconnectUsageSignin!(parsed.data.profile, now.label)
+      : ctx.setUsageSigninKeepAlive!(parsed.data.profile, parsed.data.keepAlive, now.label);
+    json(res, ok ? 200 : 404, ok ? { ok: true } : { error: "usage_signin_not_found" });
   })().catch(() => { try { json(res, 500, { error: "accounts_request_failed" }); } catch { /* response ended */ } });
   return true;
 }
@@ -3575,6 +3620,17 @@ export function handleWebRequest(
     return true;
   }
 
+  // M-4302 P2 (§4.2): the web chat's answer to an agent's ask — the person asked, web-verified; the id in the body.
+  if (method === "POST" && path === "/ui/secret-request") {
+    handleSecretRequestAnswer(req, res, url, ctx);
+    return true;
+  }
+  // M-4302 (docs/design/agent-secrets.md §2–§3): a secret for an agent — its own route, never /ui/send or its retry queue.
+  if ((method === "GET" && path === "/ui/secrets") || (method === "POST" && (path === "/ui/secrets" || path === "/ui/secrets/delete"))) {
+    handleAgentSecrets(req, res, url, ctx, path === "/ui/secrets/delete" ? "delete" : method === "GET" ? "list" : "save");
+    return true;
+  }
+
   // M-3293 (#4119): "Tell" — an Office pat or feed, for the agent's next real message (never a turn, never a wake). The
   // Office is an admin's (decision 7933bf90: over the public link too), as the archive's reads: a guest (no Office) or a
   // read-only session is refused; a registered instance; a person (a session revoked meanwhile: 401).
@@ -4090,6 +4146,7 @@ export function handleWebRequest(
   if (path === "/ui/host-install" || path === "/ui/host-install/cancel" || HOST_CLI_PATHS.has(path)) return handleHostInstall(req, res, url, ctx, path, method);
   // #3292: before the accounts prefix — its Add pattern (`POST /ui/accounts/<backend>`) would read "keep-alive" as a backend.
   if (path === "/ui/accounts/keep-alive") return handleAccountKeepAlive(req, res, url, ctx, method);
+  if (path === "/ui/accounts/claude-usage") return handleAccountUsageSignin(req, res, url, ctx, method);
   if (handleClaudeCredentials(req, res, url, ctx)) return true;
   if (path.startsWith("/ui/accounts/")) return handleAccountWrite(req, res, url, ctx, path, method);
 
@@ -5590,6 +5647,125 @@ async function handleResendMessage(req: IncomingMessage, res: ServerResponse, ct
   }
 }
 
+/** M-4302 §2: a secret's body — a name and up to 4000 characters, with room for JSON escapes; nothing bigger is read. */
+const SECRET_BODY_MAX = 16 * 1024;
+/** M-4302 §2: a page's repeat of a save (its answer lost) is that save, for ten minutes — never a second "exists". */
+const SECRET_REPEAT_MS = 10 * 60_000;
+const secretSavesByServer = new WeakMap<WebApiContext, Map<string, { at: number; answer: Promise<[number, Record<string, unknown>]> }>>();
+/**
+ * M-4302 (docs/design/agent-secrets.md §2–§3): list, save or delete an agent's secrets. Who: a web-verified admin
+ * session (on this computer, the LAN, or a link the policy lets verify) — never a guest, an unverified session, the CLI's
+ * header token or a non-admin. The value is read once from a body of at most 16 KiB and goes only to the saver: never
+ * into an answer, a log, the chat's history, the channel, the search index or the receipt. The agent gets one line
+ * (its name and path), delivered as the person, the line being all any of those keep.
+ */
+function handleAgentSecrets(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext, op: "list" | "save" | "delete"): void {
+  const arrival = webAuthorityOf(req, url, ctx);
+  const answer = (status: number, body: Record<string, unknown>) => { if (!res.headersSent && !res.destroyed) json(res, status, body); };
+  void (async () => {
+    let body: Record<string, unknown> = {};
+    if (op !== "list") {
+      // Any failure here is answered with a fixed word: the body (the value) is never logged, echoed or kept.
+      let raw: unknown;
+      try { raw = JSON.parse((await readBoundedWebBody(req, SECRET_BODY_MAX)).toString("utf8")); }
+      catch { answer(400, { error: "invalid_body" }); return; }
+      if (!permitWebContinuation(req, res, ctx)) return;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) { answer(400, { error: "invalid_body" }); return; }
+      body = raw as Record<string, unknown>;
+    }
+    const instance = op === "list" ? url.searchParams.get("instance") ?? "" : body.instance;
+    if (typeof instance !== "string" || !instance) { answer(400, { error: "instance required" }); return; }
+    if (guestRequestOf(req)) { answer(403, { error: "secret_not_allowed" }); return; }
+    const cfg = ctx.fleetConfig?.instances && Object.hasOwn(ctx.fleetConfig.instances, instance) ? ctx.fleetConfig.instances[instance] : undefined;
+    if (!cfg) { answer(404, { error: "not_found" }); return; }
+    // §5: a Windows agent's folder has no owner-only mode, and a remote machine's folder is not here.
+    if (cfg.runtime === "windows" || (cfg as { machine_id?: unknown }).machine_id) { answer(404, { error: "secret_not_supported" }); return; }
+    const { authority } = op === "list" ? webAuthorityOf(req, url, ctx, instance) : confirmAfterBody(arrival, webAuthorityOf(req, url, ctx, instance));
+    if (authority.kind !== "web-verified") { answer(403, { error: "secret_not_verified" }); return; }
+    const person = webPersonOf(req, url, ctx);
+    if (!person) { answer(401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
+    let root: string;
+    try { root = (await workspaceRoot(String(cfg.working_directory ?? "").replace(/^~(?=$|\/)/, process.env.HOME ?? "~"), getAgendHome())).root; }
+    catch { answer(404, { error: "secret_no_folder" }); return; }
+    if (op === "list") { answer(200, { secrets: await listAgentSecrets(root), folder: join(root, SECRETS_DIR) }); return; }
+    const refused = (err: unknown) => {
+      const code = err instanceof AgentSecretError ? err.code : "write";
+      return [code === "exists" ? 409 : code === "not_found" ? 404 : code === "invalid_name" || code === "invalid_value" ? 400 : 500, { error: `secret_${code}` }] as [number, Record<string, unknown>];
+    };
+    const tell = async (line: string): Promise<boolean> => {
+      // The same delivery and the same receipt as a web chat message, holding only the line.
+      const syncAdapter = ctx.getAdapterForInstance ? ctx.getAdapterForInstance(instance) : ctx.adapter;
+      const groupId = ctx.getGroupIdForInstance?.(instance) ?? String(ctx.fleetConfig?.channel?.group_id ?? "");
+      const topicId = cfg.topic_id;
+      const ts = new Date().toISOString(), messageId = newWebMessageId();
+      const payload = { type: "fleet_inbound", content: line, targetSession: instance,
+        meta: { chat_id: groupId ? String(groupId) : "", message_id: messageId, user: person.name, user_id: person.userId, ts,
+          thread_id: topicId != null ? String(topicId) : "", source: "web", adapter_id: syncAdapter?.id } };
+      let delivered: boolean | void = false;
+      try {
+        delivered = ctx.deliverHumanToInstance
+          ? await ctx.deliverHumanToInstance(instance, payload, webHumanOrigin(false, authority, webIdentityOf(req, url, ctx), false, webSessionHandleOf(req, url, ctx)), line, { stillCurrent: () => true })
+          : await ctx.deliverToInstance(instance, payload, { stillCurrent: () => true });
+      } catch { delivered = false; }
+      ctx.eventLog?.logActivity("message", person.name, line.slice(0, 200), instance);
+      ctx.emitSseEvent("message", { instance, sender: person.name, role: "user", text: line, ts, messageId, ...(person.bound ? { from: person.voterKey } : {}) });
+      return delivered !== false;
+    };
+    if (op === "delete") {
+      try { await deleteAgentSecret(root, body.name); } catch (err) { answer(...refused(err)); return; }
+      const told = await tell(agentSecretDeletedLine(person.name, body.name as string));
+      answer(200, { deleted: true, told }); return;
+    }
+    const clientId = typeof body.clientId === "string" && body.clientId.length <= 100 ? body.clientId : "";
+    let secretSaves = secretSavesByServer.get(ctx);
+    if (!secretSaves) secretSavesByServer.set(ctx, secretSaves = new Map());
+    const now = Date.now();
+    for (const [k, v] of secretSaves) if (now - v.at > SECRET_REPEAT_MS) secretSaves.delete(k);
+    const key = clientId ? `${person.key}\0${instance}\0${clientId}` : "";
+    const seen = key ? secretSaves.get(key) : undefined;
+    if (seen) { const [status, out] = await seen.answer; answer(status, out); return; }
+    const value = body.value; body.value = undefined;
+    const save = (async (): Promise<[number, Record<string, unknown>]> => {
+      let saved: { name: string; path: string };
+      try { saved = await saveAgentSecret(root, body.name, value, { replace: body.replace === true }); } catch (err) { return refused(err); }
+      const told = await tell(agentSecretSavedLine(person.name, saved.name, saved.path));
+      return [200, { saved: true, name: saved.name, path: saved.path, told }];
+    })();
+    if (key) secretSaves.set(key, { at: now, answer: save });
+    const [status, out] = await save;
+    if (key && status !== 200) secretSaves.delete(key);
+    answer(status, out);
+  })().catch(() => answer(500, { error: "secret_write" }));
+}
+
+/**
+ * M-4302 P2 (docs/design/agent-secrets.md §4.2): `{ id, value }` — the answer to an agent's ask, from the web person it
+ * names (the session's own account, web-verified). Read once from a body of at most 16 KiB; the value goes to the fleet's
+ * saver only: never into an answer, a log or an event. The agent is told by the fleet (a notice with the path).
+ */
+function handleSecretRequestAnswer(req: IncomingMessage, res: ServerResponse, url: URL, ctx: WebApiContext): void {
+  const arrival = webAuthorityOf(req, url, ctx);
+  const answer = (status: number, body: Record<string, unknown>) => { if (!res.headersSent && !res.destroyed) json(res, status, body); };
+  void (async () => {
+    let raw: unknown;
+    try { raw = JSON.parse((await readBoundedWebBody(req, SECRET_BODY_MAX)).toString("utf8")); }
+    catch { answer(400, { error: "invalid_body" }); return; }
+    if (!permitWebContinuation(req, res, ctx)) return;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) { answer(400, { error: "invalid_body" }); return; }
+    const body = raw as Record<string, unknown>;
+    if (!ctx.answerSecretRequest) { answer(404, { error: "secret_request_gone" }); return; }
+    if (guestRequestOf(req)) { answer(403, { error: "secret_not_allowed" }); return; }
+    const { authority } = confirmAfterBody(arrival, webAuthorityOf(req, url, ctx));
+    if (authority.kind !== "web-verified") { answer(403, { error: "secret_not_verified" }); return; }
+    const person = webPersonOf(req, url, ctx);
+    if (!person) { answer(401, { error: WEB_TOKEN_INVALID_MESSAGE }); return; }
+    const out = await ctx.answerSecretRequest(String(body.id ?? ""), { adapterId: "web", userId: person.userId }, body.value);
+    body.value = undefined;
+    if ("ok" in out) { answer(200, { saved: true, name: out.name }); return; }
+    answer(out.refused === "gone" ? 410 : out.refused === "not_for_you" ? 403 : out.refused === "invalid_value" ? 400 : 500, { error: `secret_request_${out.refused}` });
+  })().catch(() => answer(500, { error: "secret_request_write" }));
+}
+
 function handleSendMessage(req: IncomingMessage, res: ServerResponse, ctx: WebApiContext): void {
   const arrival = webAuthorityOf(req, new URL(req.url ?? "/", "http://localhost"), ctx);   // #1939 §3: again after the body
   let body = "";
@@ -6227,7 +6403,7 @@ function shellOwnerCss(ctx: AppShellContext, mode: AppShellMode, viewer: PrefsVi
  * `hub_member.enabled` (over the public link, an admin session's only: M-3278). `hub` is only the Hub listener's own workspace page
  * (serveHubWorkspaceShell). Nothing otherwise: no Hub UI is drawn and no Hub module loads.
  */
-function hubBodyAttrs(req: IncomingMessage, ctx: AppShellContext): string {
+export function hubBodyAttrs(req: IncomingMessage, ctx: AppShellContext): string {   // exported for M-4292's tests
   // alpha.6 user report: the mark read the parsed FleetConfig, which never has `hub_member` — a saved switch (or one in the
   // file at start) never marked the page, so Connect to a Hub never loaded. It reads what the runtime reads: the raw file.
   let config: HubSwitches = null;
@@ -6243,19 +6419,25 @@ function hubBodyAttrs(req: IncomingMessage, ctx: AppShellContext): string {
   // learned in this process, never by reading a Hub session across origins. Never over the public link.
   let groups = false;
   try { groups = ctx.hubGroupPermissions?.() === true; } catch { groups = false; }
+  // M-4292: `setup` is the AgEnD computer's own host session, or (over the fixed link only) its verified admin —
+  // FleetManager.hubLinkHostSession; never the temporary link, an unverified session or a guest.
+  // Over a gateway, only an owner the link gate made (`overLink`) marks the cards.
   let setup = false;
-  try { setup = !!ctx.hubSetupSession?.(req); } catch { /* unavailable authority never offers setup */ }
+  try {
+    const owner = ctx.hubSetupSession?.(req) as { overLink?: unknown } | null | undefined;
+    setup = !!owner && (!gatewayRequestContext(req) || !!owner.overLink);
+  } catch { /* unavailable authority never offers setup */ }
   return member + (groups && !gatewayRequestContext(req) ? ' data-hub-groups="1"' : "")
-    + (setup && !gatewayRequestContext(req) ? ' data-hub-setup="1"' : "")
-    + (setup && !gatewayRequestContext(req) && typeof ctx.hubDirectorySettings === "function"
+    + (setup ? ' data-hub-setup="1"' : "")
+    + (setup && typeof ctx.hubDirectorySettings === "function"
       && !!(config as { hub?: { hubId?: unknown } } | null)?.hub?.hubId ? ' data-hub-directory-settings="1"' : "")
-    + (setup && !gatewayRequestContext(req) && typeof ctx.hubDirectoryNotices === "function"
+    + (setup && typeof ctx.hubDirectoryNotices === "function"
       && !!(config as { hub?: { hubId?: unknown } } | null)?.hub?.hubId ? ' data-hub-directory-notices="1"' : "")
     // M-2901 (#3428): Settings → Hub's "Hub address" card, for the same host owner on a fleet whose Hub is set up.
-    + (setup && !gatewayRequestContext(req) && typeof ctx.hubWebAddress === "function"
+    + (setup && typeof ctx.hubWebAddress === "function"
       && !!(config as { hub?: { hubId?: unknown } } | null)?.hub?.hubId ? ' data-hub-web-address="1"' : "")
     // #3429: Settings → Hub's "Fleet connection address" card, for the same host owner on a fleet whose Hub is set up.
-    + (setup && !gatewayRequestContext(req) && typeof ctx.hubMemberAddress === "function"
+    + (setup && typeof ctx.hubMemberAddress === "function"
       && !!(config as { hub?: { hubId?: unknown } } | null)?.hub?.hubId ? ' data-hub-member-address="1"' : "");
 }
 function guestBodyAttrs(ctx: AppShellContext, owner: WebAccount, attr: (v: string | null | undefined) => string): string {

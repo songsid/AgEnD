@@ -347,6 +347,22 @@
      "seconds"
     ],
     "additionalProperties": false
+   },
+   "secret_request": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "for": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "for"
+    ],
+    "additionalProperties": false
    }
   },
   "additionalProperties": false

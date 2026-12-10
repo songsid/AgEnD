@@ -1388,6 +1388,9 @@ img.amb-p { object-fit: contain; }
 .rb-row.poll .poll-left { font-variant-numeric: tabular-nums; }
 .poll-voters { margin: var(--s-1) 0 0; padding-left: var(--s-4); color: var(--text-2); font-size: var(--fs-sm); }
 .rb-note { font-size: var(--fs-xs); color: var(--text-3); }
+/* M-4302 P2: an agent's ask for a secret — a masked field, Save, and what happened. */
+.rb-row.secret-ask .sr-value { flex: 1 1 12rem; min-width: 0; max-width: 24rem; }
+.rb-row.secret-ask .sr-status { flex-basis: 100%; }
 .pv-menu { position: relative; }
 .pv-menu > summary { list-style: none; cursor: pointer; padding: 2px var(--s-2); border-radius: var(--r-sm); color: var(--text-3); }
 .pv-menu > summary::-webkit-details-marker { display: none; }
@@ -5350,7 +5353,24 @@ html.oo-immersive .p-fleet > .panel-body { z-index: 50; }
   .s-hub-section .hub-web-address input:not([type="radio"]) { font-size: var(--fs-md); }
   .s-hub-section .hub-web-address .grid2 { grid-template-columns: minmax(0, 1fr); }
   .s-hub-section .hub-web-address label.check { display: flex; align-items: center; gap: var(--s-2); }
+  /* M-4300: the other addresses' field and buttons are phone tap targets too. */
+  .s-hub-section .hub-web-aliases :is(input, .btn) { min-height: var(--tap); }
+  .s-hub-section .hub-web-aliases input { font-size: var(--fs-md); }
 }
+/* M-4302: the send-a-secret dialog (the value field with its show/hide beside it) and the agent page's list of secrets. */
+.secret-dialog .field input { display: block; width: 100%; max-width: 100%; min-width: 0; }
+.secret-dialog .secret-value { display: flex; align-items: center; gap: var(--s-2); }
+.secret-dialog .secret-value input { flex: 1 1 auto; }
+.agent-secrets .agent-secrets-list { list-style: none; margin: 0 0 var(--s-3); padding: 0; display: grid; gap: var(--s-2); }
+.agent-secrets .agent-secrets-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-3); min-width: 0; }
+.agent-secrets .agent-secrets-list .mono { overflow-wrap: anywhere; min-width: 0; }
+.agent-secrets .note { overflow-wrap: anywhere; text-wrap-style: pretty; }
+/* M-4300: Settings → Hub → Also accept these addresses. One address per row with its Remove; the field fills the row. */
+.hub-web-aliases .hub-alias-list { list-style: none; margin: 0 0 var(--s-3); padding: 0; display: grid; gap: var(--s-2); }
+.hub-web-aliases .hub-alias-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-width: 0; }
+.hub-web-aliases .hub-alias-list code { overflow-wrap: anywhere; min-width: 0; }
+.hub-web-aliases form.s-row input { flex: 1 1 auto; min-width: 0; }
+.hub-web-aliases :is(.note, [role="status"], .err) { text-wrap-style: pretty; }
 /* M-2901: Settings → Hub → Hub address. Fields fill the card; a fingerprint breaks only after a colon (<wbr>), never inside a
    byte; an end date stays on one line; notes avoid a one-character last line (the longhand: the text-wrap shorthand would
    reset the end date's nowrap). Chinese text keeps breaking between characters (keep-all left long clauses with a lone

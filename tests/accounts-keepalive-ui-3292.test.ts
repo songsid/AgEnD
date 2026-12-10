@@ -73,8 +73,9 @@ describe("Keep sign-in alive on the Accounts rows (#3292)", () => {
     expect(off.querySelector(".s-keepalive-fallback")).toBeNull();                         // the fallback only once it is on
     expect([off.querySelector(".s-keepalive-ends"), on.querySelector(".s-keepalive-ends")]).toEqual([null, null]);   // the rows still carry endsAt
     expect(text(on.querySelector(".s-keepalive-fallback"))).toContain("smallest model");
-    expect(on.querySelector(".s-keepalive-last").className).toContain("is-bad");
-    expect(text(on.querySelector(".s-keepalive-last"))).toMatch(/^Last check .+: not renewed$/);
+    // M-4316: a check that left the token unmoved is no alarm (Claude Code renews it on use): neutral, not red.
+    expect(on.querySelector(".s-keepalive-last").className).not.toContain("is-bad");
+    expect(text(on.querySelector(".s-keepalive-last"))).toMatch(/^Last check .+: checked, Claude Code renews it when next used$/);
     expect(text(cx.querySelector('[role="tooltip"]'))).toContain("Codex's own refresh");
     expect([text(cx.querySelector(".s-keepalive-plan")), cx.querySelector(".s-keepalive-ends"), cx.querySelector(".s-keepalive-fallback")]).toEqual(["Plan: free", null, null]);
   });
@@ -187,8 +188,55 @@ describe("Keep sign-in alive on the Accounts rows (#3292)", () => {
     await mount();
     const on = ka("claude-code", "work");
     expect(text(on.querySelector("label"))).toBe("保持連接");
-    expect(text(on.querySelector(".s-keepalive-last"))).toMatch(/：沒有續期$/);
+    expect(text(on.querySelector(".s-keepalive-last"))).toMatch(/：已檢查，Claude Code 下次使用時會續期$/);
     expect(on.querySelector(".s-keepalive-ends")).toBeNull();
     expect(p.document.querySelectorAll('link[data-accounts-keepalive-css="1"]').length).toBe(1);
+  });
+});
+
+describe("M-4296: in use, the card says keep connected is on standby, and never contradicts the row's agent line", () => {
+  const inUse = (usedBy: any, extra: Record<string, unknown> = {}) => {
+    const row = view.clis[0].rows[1];
+    row.usedBy = usedBy;
+    row.keepAlive = { enabled: true, fallback: false, lastAt: new Date().toISOString(), lastOutcome: "in_use", ...extra };
+  };
+  it("agents on it: the standby sentence with their names and the idle look, no 'last check: in use' line", async () => {
+    inUse({ agents: [{ name: "ridge" }], classic: [], fleetDefault: false }, { keptBy: ["ridge", "cairn"], idleLookAt: new Date().toISOString() });
+    await mount();
+    const k = ka("claude-code", "work");
+    expect(text(k.querySelector(".s-keepalive-standby"))).toBe("On standby: its agents (ridge, cairn) renew this sign-in while they work. Keep connection alive checks it once they've all been idle for an hour, and takes over when no agent uses this account.");
+    expect(text(k.querySelector(".s-keepalive-idle-look"))).toMatch(/^Checked .+ while they were all idle: still signed in\.$/);
+    expect(k.querySelectorAll(".s-keepalive-last").map(text).filter((s: string) => s.startsWith("Last check"))).toEqual([]);
+    expect(k.querySelector(".s-keepalive-takeover")).toBeNull();
+  });
+  it("agents still running on it from before their setting changed (the 12/9 card): named as such beside 'used by no agent'", async () => {
+    inUse({ agents: [], classic: [], fleetDefault: false }, { keptBy: ["ridge"] });
+    await mount();
+    const k = ka("claude-code", "work");
+    expect(text(k.querySelector(".s-keepalive-standby"))).toMatch(/^On standby: ridge still run on this sign-in \(they started before their account setting changed\)/);
+    expect(k.querySelector(".s-keepalive-takeover")).toBeNull();
+  });
+  it("no agent uses it any more: the take-over line, not 'in use' beside 'used by no agent'", async () => {
+    inUse({ agents: [], classic: [], fleetDefault: false });
+    await mount();
+    const k = ka("claude-code", "work");
+    expect(text(k.querySelector(".s-keepalive-takeover"))).toBe("No agent uses this account now. Keep connection alive takes over at its next check, within the hour.");
+    expect([k.querySelector(".s-keepalive-standby"), k.querySelector(".s-keepalive-idle-look")]).toEqual([null, null]);
+    expect(text(k)).not.toMatch(/in use|kept alive by its agents/);
+  });
+  it("a ClassicBot room still on it is a user: standby, not take-over", async () => {
+    inUse({ agents: [], classic: [{ name: "room" }], fleetDefault: false });
+    await mount();
+    expect(ka("claude-code", "work").querySelector(".s-keepalive-takeover")).toBeNull();
+    expect(text(ka("claude-code", "work").querySelector(".s-keepalive-standby"))).toMatch(/^On standby: its agents renew/);
+  });
+  it("zh-TW", async () => {
+    i18n.setLang("zh-TW", { store: false });
+    inUse({ agents: [{ name: "ridge" }], classic: [], fleetDefault: false });
+    await mount();
+    expect(text(ka("claude-code", "work").querySelector(".s-keepalive-standby"))).toBe("待命中：它的 Agent 運作時會自行續期這個登入。它們都閒置一小時後，保持連接會檢查這個登入，沒有 Agent 使用這個帳號時就由它接手。");
+    inUse({ agents: [], classic: [], fleetDefault: false });
+    await mount();
+    expect(text(ka("claude-code", "work").querySelector(".s-keepalive-takeover"))).toBe("現在沒有 Agent 使用這個帳號。保持連接會在一小時內的下次檢查接手。");
   });
 });

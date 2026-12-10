@@ -43,7 +43,8 @@ export interface HubMemberAddressSettingsWriter {
         summary: HubMemberAddressSummary;
     };
     /** #3429 B: `relocation` names the Fleets that followed (kept); every other affected Fleet is revoked as before. */
-    commit(ref: string, actor: HubMemberAddressActor, current: () => boolean, relocation?: HubMemberAddressRelocation, held?: HubRelocationHeld): {
+    /** `link`: M-4301, committed over the fixed link (the Hub audit names it; never stored in the operation or journal). */
+    commit(ref: string, actor: HubMemberAddressActor, current: () => boolean, relocation?: HubMemberAddressRelocation, held?: HubRelocationHeld, link?: { readonly who: string }): {
         receiptId: string;
         summary: HubMemberAddressSummary;
     };
@@ -249,7 +250,7 @@ export function createHubMemberAddressSettingsOperation(deps: Deps) {
             refs.set(ref, p);
             return { ref, expiresAt: p.expiresAt, summary: summary(p) };
         },
-        commit(ref, rawActor, current, relocation, held) {
+        commit(ref, rawActor, current, relocation, held, link) {
             const p = refs.get(ref);
             refs.delete(ref);
             if (!p)
@@ -289,7 +290,7 @@ export function createHubMemberAddressSettingsOperation(deps: Deps) {
             journal(j);
             deps.step("member-staged");
             // The only decision: file journals are recovery indexes, not authority. Revocation/audit/notices/head share this COMMIT.
-            d.commit(op, () => { assert(); load(j); return true; }, held);
+            d.commit(op, () => { assert(); load(j); return true; }, held, link);
             deps.step("member-decision");
             journal({ ...j, phase: "installing" });
             install(j, s);

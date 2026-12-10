@@ -81,6 +81,8 @@ export interface AccountUsage { groups: AccountUsageGroup[]; stale?: true; stale
 export interface AccountRow {
   credential?: ClaudeCredentialMetadata;
   credentialUnavailable?: boolean;
+  /** M-4298: a setup-token profile's usage-only sign-in (claude-usage-signin.ts): its state, never a token. */
+  usageSignin?: import("./usage/claude-usage-signin.js").UsageSigninView;
   scope: AccountScope;
   /** AGEND-124: the computer's OWN login row of a CLI whose Runtime signs it out (Antigravity): the Sign out button is offered on it (never on Claude Code's, #3212 Q3). Only on such a row. */
   signOutOwn?: true;
@@ -119,6 +121,11 @@ export interface AccountRow {
   keepAlive?: AccountKeepAlive;
   /** M-2825: not signed in because the sign-in is over (its file says so): the badge says to reconnect. */
   reconnect?: true;
+  /**
+   * M-4297: a Team or Enterprise Claude login within 10 days of its stored end date (claude-login-ends.ts): it may end
+   * from `from` until `to` (ISO). Never set for a login Claude has recorded as ended (that is `reconnect`).
+   */
+  loginEnds?: { from: string; to: string };
 }
 /** Dates are ISO strings; `lastOutcome` is signin-keepalive.ts's Outcome. No token, path or output is in it. */
 export interface AccountKeepAlive { enabled: boolean; fallback?: boolean; expiresAt?: string; lastAt?: string; lastOutcome?: string; planType?: string }

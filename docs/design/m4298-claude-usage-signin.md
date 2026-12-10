@@ -1,0 +1,103 @@
+# M-4298: a usage-only Claude sign-in beside a setup-token
+
+Status: design note for review (leader; Fable for the credential parts). Nothing is built.
+
+## Problem
+
+A Claude profile that runs its agents on a setup-token (`claude setup-token`, managed binding kind `setup-token`)
+shows only Session and Weekly in Usage, from its agents' statusline (M-4084). The setup-token's own `/usage` says
+"Other limits and usage credits aren't shown for this sign-in", and `api/oauth/usage` is out of its reach. The
+per-model weekly limits (Fable today) need a normal Claude sign-in.
+
+## What step 1 proved (12-10, read-only, the user's own scratch sign-in)
+
+- **Same seat, by usage fingerprint.** In the same minute, the normal sign-in's `api/oauth/usage` and the setup-token's
+  `/usage` gave the same weekly percentage (59.3 / 59) and the same reset instants (weekly and session, to the minute).
+  Identity ids can't be compared: a setup-token's `auth status` has no email, account or organization fields.
+- **Fable is in `limits[]`, not in a `seven_day_*` key.** `{kind:"weekly_scoped", scope.model.display_name:"Fable", percent,
+  resets_at, is_active}`. The `seven_day_opus`, `seven_day_sonnet` and similar keys are null. The usage reader's existing
+  `limits[]` loop (src/usage/providers.ts, `weekly_scoped` → "<name> (weekly)", scope "model") already renders it.
+  No parser change is needed.
+- The normal sign-in's access token lasts ~8 h. Its refresh token keeps it alive for weeks (`loginExpiresAt` about four
+  weeks out).
+
+## Design
+
+### 1. Where the usage sign-in lives
+
+- **A config dir of its own:** `<AGEND_HOME>/credential-profiles/claude-code-usage/<profile>/`, mode 0700. It is a second,
+  separate OAuth grant.
+  - It is never the profile's runner dir (`credential-profiles/claude-code/<profile>`).
+  - It is never in the credential vault: the vault keeps one runner credential per profile, and that stays so.
+- **Agents never see it:**
+  - The managed launch sets `CLAUDE_CONFIG_DIR` to the runner dir only.
+  - Its competing-env check already refuses `CLAUDE_CODE_OAUTH_TOKEN` and the like.
+  - Only three commands ever run with the usage dir: `claude auth login`, `claude auth status` and `claude auth logout`.
+    A test pins this: every `CLAUDE_CONFIG_DIR` built from the usage-dir helper goes to one of those three.
+- **The token is used for one request only:** `GET api/oauth/usage`. Its scopes include `user:inference`, so the rule
+  "never a model call" is ours to keep. It is pinned the same way, and Fable reviews it.
+
+### 2. Accounts card
+
+- **Connect:** on a Claude profile whose source is a setup-token, a "Usage sign-in" line offers **Connect**.
+  - It runs the existing dashboard sign-in window (`WebBackendLogins`, the same URL + code flow as a profile sign-in).
+    The command is `claude auth login --claudeai` with `CLAUDE_CONFIG_DIR` set to the usage dir.
+  - Local verified admin only, like the other sign-ins.
+- **The line shows:**
+  - the plan and seat from `auth status` (no e-mail on the card; the e-mail stays in the admin-only identity field, as
+    today);
+  - when the sign-in ends (`loginExpiresAt`);
+  - **Disconnect**, which runs `claude auth logout` and then removes the usage dir.
+- **Same-seat check:** once both readings are fresh, the card compares the usage sign-in's weekly percentage and reset
+  with the setup-token agents' statusline (M-4084 `tokenStatusline`).
+  - If the reset instants differ, or the percentages differ by more than 2 points, the line says the usage sign-in
+    looks like a different account.
+  - Usage then keeps showing the agents' own numbers. It is a notice, not a lock.
+  - With no fresh statusline reading, the line says "not compared yet".
+
+### 3. Usage panel
+
+- A setup-token profile with a usage sign-in reads `api/oauth/usage` with the usage dir's token: session, weekly,
+  per-model (Fable) and extra usage, through the existing API path.
+  - It is the same row (`claude:<profile>`). Its hint says the numbers come from the usage sign-in.
+- Without a usage sign-in, or while it is signed out, expired or refused, the row stays exactly as today: the statusline
+  Session/Weekly from M-4084 and the managed-source hint. A broken usage sign-in never hides the runner's numbers.
+
+### 4. Refresh: never beside a runner
+
+- AgEnD still never calls a token endpoint.
+- The usage sign-in is refreshed only by `claude auth status --json` run with `CLAUDE_CONFIG_DIR` set to the **usage
+  dir**:
+  - by Keep sign-in alive (#3292), when the person turns it on for this line;
+  - by the usage reader, when the access token is within 5 minutes of its end, at most once per usage poll.
+- Keep-alive gets a separate target, `claude-code-usage:<profile>`.
+  - The runner refusal stays as it is: a setup-token profile is still refused, `in_use`.
+  - The new target is never refused for in-use agents, because no agent uses its dir.
+  - It never runs the "tiny model call" fallback. That fallback is off for this target and pinned.
+- Refreshing rotates only the usage grant's own tokens. The setup-token has no refresh and can't collide with it.
+
+### 5. Expiry and failure
+
+| State | Card | Usage row |
+| --- | --- | --- |
+| Signed in | plan, ends on <date> | API numbers incl. Fable |
+| Access token expired, refresh worked | unchanged | unchanged |
+| Within 3 days of `loginExpiresAt` | "Usage sign-in ends on <date>: sign in again" + Connect | API numbers |
+| Over / refused (401/403, refresh failed) | "Usage sign-in is over: sign in again" + Connect | statusline fallback, as today |
+| Different seat (fingerprint) | notice, Disconnect | statusline fallback |
+
+None of these states affects the agents. They run on the setup-token whatever happens to the usage sign-in.
+
+## Out of scope
+
+- Usage sign-ins for profiles that sign in normally: they already read `api/oauth/usage`.
+- Codex or other backends.
+- Any change to how agents launch or to the credential vault.
+
+## Open points for review
+
+1. **The fingerprint threshold** (reset instants must match, at most 2 points apart). Alternatively, show both numbers
+   and leave the judgement to the person.
+2. **Keep-alive on by default.** Proposed: off, like every other sign-in, with the 3-day notice as the safety net.
+3. **Strings:** to the leader once the design is approved (the card line, the hint, the expiry and different-seat
+   notices).

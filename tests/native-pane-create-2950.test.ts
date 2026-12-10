@@ -1,5 +1,7 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';
+import {raiseLocalPaneLayoutFloor} from "../src/local-pane-layout-floor.js";
+import {FleetManager} from '../src/fleet-manager.js';
 import {createNativePane,type NativePaneCreateHost} from '../src/native-pane-create.js';
 import {parseNativeInstanceCreate,nativePaneTopicTarget} from '../src/native-instance-input.js';
 import {FleetWindowsRuntime} from '../src/fleet-windows-runtime.js';import {WindowsAgents} from '../src/windows-agents.js';
@@ -12,7 +14,7 @@ function fixture(){
  const store=new WindowsAgents(root,bridge),runtime=new FleetWindowsRuntime({owner:{dataDir:root},fleet:()=>fleet,save,emit,stopping:()=>false},{store,bridge});let valid=true,world=true,epoch=0;
  const execution=new SettingsExecution({current:()=>valid,snapshot:()=>fleet});clean.push(()=>execution.close());
  const create=vi.fn(async()=>123),remove=vi.fn(async()=>{}),topic=vi.fn(()=>({current:()=>world,create,remove}));
- const host:NativePaneCreateHost={fleet:()=>fleet,runtime,topic,epoch:()=>epoch,start:vi.fn(async(_name,_cfg,current)=>{if(!current())throw Error('stale');}),close:vi.fn(async()=>true),routes:vi.fn(),warn:vi.fn()};
+ const host:NativePaneCreateHost={fleet:()=>fleet,runtime,topic,prepareLocal:vi.fn(async()=>{}),epoch:()=>epoch,start:vi.fn(async(_name,_cfg,current)=>{if(!current())throw Error('stale');}),close:vi.fn(async()=>true),routes:vi.fn(),warn:vi.fn()};
  const profile={name:'Pane',cli:'claude-code',cwd:'C:\\scratch',sandbox:'read-only'};
  return{fleet,store,runtime,save,bridge,execution,host,profile,create,remove,topic,expire:()=>{valid=false;},replaceWorld:()=>{world=false;},advance:()=>{epoch++;}};
 }
@@ -30,6 +32,49 @@ it('approval names the adapter and exact effect-owner connection; an exec approv
 it('the approved topic, adapter and channel commit together before ordinary persistent start',async()=>{
  const f=fixture(),result=await createNativePane(f.host,f.profile,undefined,()=>true,f.execution);
  expect(f.fleet.instances[result.name]).toMatchObject({native_adapter:'pane',topic_id:123,channel_id:'chosen',runtime:'windows'});expect(f.store.get(result.agent.id).fleet_instance).toBe(result.name);expect(f.host.start).toHaveBeenCalledExactlyOnceWith(result.name,f.fleet.instances[result.name],expect.any(Function));expect(f.execution.completed).toBe(true);expect(f.remove).not.toHaveBeenCalled();expect(f.bridge.start).not.toHaveBeenCalled();
+});
+it('refuses local pane creation before allocating a topic, workspace or config when preflight fails',async()=>{
+ const f=fixture();
+ vi.mocked(f.host.prepareLocal).mockRejectedValue(new Error('local_pane_profile_privacy'));
+ const {cwd,...withoutWorkspace}=f.profile;
+ const workspace=vi.spyOn(f.bridge,'prepareWorkspace');
+ await expect(createNativePane(f.host,withoutWorkspace,undefined,()=>true,f.execution)).rejects.toThrow('local_pane_profile_privacy');
+ expect(f.create).not.toHaveBeenCalled();
+ expect(workspace).not.toHaveBeenCalled();
+ expect(f.save).not.toHaveBeenCalled();
+ expect(f.host.start).not.toHaveBeenCalled();
+ expect(f.store.list()).toEqual([]);
+});
+it('wires the preflight into confirmed pane creation through FleetManager',async()=>{
+ const f=fixture();
+ const preflight=vi.fn(async(current:()=>boolean)=>{
+  expect(current()).toBe(true);
+  throw Error('local_pane_profile_privacy');
+ });
+ const manager=Object.assign(Object.create(FleetManager.prototype),{
+  fleetConfig:f.fleet,
+  nativeInstanceRuntime:()=>f.runtime,
+  localNativePaneEndpoint:preflight,
+  worlds:new Map([['chosen',{adapter:{createTopic:f.create,deleteTopic:f.remove}}]]),
+ }) as FleetManager;
+ await expect(manager.createNativePaneInstance(f.profile,undefined,()=>true,f.execution)).rejects.toThrow('local_pane_profile_privacy');
+ expect(preflight).toHaveBeenCalledOnce();
+ expect(f.create).not.toHaveBeenCalled();
+ expect(f.save).not.toHaveBeenCalled();
+});
+it('holds a pane start at the real entry point until an interrupted folder selection is finished',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'agend-pane-select-pending-'));
+ clean.push(()=>rmSync(root,{recursive:true,force:true}));
+ raiseLocalPaneLayoutFloor(root);
+ const manager=Object.assign(Object.create(FleetManager.prototype),{dataDir:root});
+ await expect(manager.localNativePaneEndpoint()).rejects.toThrow('local_pane_selection_pending');
+});
+it('rechecks the approved destination and actor after local pane preflight',async()=>{
+ const f=fixture();
+ vi.mocked(f.host.prepareLocal).mockImplementation(async()=>{f.expire();});
+ await expect(createNativePane(f.host,f.profile,undefined,()=>true,f.execution)).rejects.toThrow('authority or topic destination changed');
+ expect(f.create).not.toHaveBeenCalled();
+ expect(f.save).not.toHaveBeenCalled();
 });
 it('a web-only pane starts without fabricating a topic or connection',async()=>{
  const f=fixture();f.fleet.channels=[]; // Start a new baseline after changing the fixture configuration.

@@ -58,6 +58,8 @@ export const ReplyArgs = z.object({
     .describe("Up to 3 sticker ids from list_stickers; never write them in the text"),
   buttons: ReplyButtonsArg,
   poll: ReplyPollArg,
+  secret_request: z.object({ name: z.string().describe("File name"), for: z.string().describe("Their header: name@dc#ID, name@tg#ID or name@web#ID") }).optional()
+    .describe("Ask them for a secret in a private form; it is saved to .agend-secrets/<name> and you get the path. Not with buttons or a poll."),
 });
 
 // #1823: early close of one of the caller's polls.

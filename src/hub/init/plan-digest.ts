@@ -41,6 +41,8 @@ export function normalizedHubSettings(hub: unknown): Record<string, unknown> {
     // Absent on older initialized Hubs. Derived by the address writer, never an editable authority field.
     ...(h.webAddress === undefined ? {} : { webAddress: h.webAddress }),
     ...(h.memberAddress === undefined ? {} : { memberAddress: h.memberAddress }),
+    // M-4300: the other browser addresses the Hub accepts; absent (never an empty list) on a Hub without any.
+    ...(h.webAliases === undefined ? {} : { webAliases: h.webAliases }),
     directory: Object.fromEntries(DIRECTORY_KEYS.map((k) => [k, d[k]])),
     administrator: { realm: admin.realm, objectId: typeof admin.objectId === "string" ? admin.objectId.toLowerCase() : admin.objectId },
     retention: { contentDays: obj(h.retention).contentDays, eventDays: obj(h.retention).eventDays },

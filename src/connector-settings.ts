@@ -130,6 +130,12 @@ export interface ConnectorPlan {
    * for a review, which reads the tools again first (`review`).
    */
   commit?(cfg: FleetConfig, save: (patches: RawPatch[]) => void): { warnings: string[] };
+  /**
+   * M-4291: this saves a stdio server whose run differs from the saved one — a new one, a change to anything but its
+   * display name (command, arguments, environment …), or a key value typed or brought in — arbitrary code run as the
+   * Fleet's account. Confirmed off the AgEnD computer, it posts the never-silent security Notice with its summary.
+   */
+  stdioCommand?: true;
 }
 type RawPatch = { path: Array<string | number>; value?: unknown; remove?: boolean };
 
@@ -141,6 +147,12 @@ export function isConnectorMutation(method: string, path: string): boolean {
   return m[2] === "/agents" ? method === "PUT" : m[2] === "/review" ? method === "POST" : method === "PUT" || method === "DELETE";
 }
 
+/** A value as one string, object keys in order: two definitions that run the same compare equal. */
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object") return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(",")}}`;
+  return JSON.stringify(v) ?? "null";
+}
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === "string");
 const commandLine = (def: { command: string; args?: string[] }) => [def.command, ...(def.args ?? [])].map(a => /[\s"']/.test(a) ? JSON.stringify(a) : a).join(" ");
@@ -303,10 +315,15 @@ export class ConnectorSettings {
     return def;
   }
 
+  /** M-4291 (Fable): the servers being tested now — one test per server at a time (each starts its command). */
+  private readonly testing = new Set<string>();
   /** Start a saved server once and read its tools. The first list is recorded; a changed one waits for review. */
   async test(id: string): Promise<Record<string, unknown>> {
     const def = this.saved(id);
-    const raw = await this.readLive(id, def);
+    if (this.testing.has(id)) throw new ConnectorSettingsError(409, "test_running");
+    this.testing.add(id);
+    let raw: unknown[];
+    try { raw = await this.readLive(id, def); } finally { this.testing.delete(id); }
     const values = this.secrets.valuesFor(id);
     let live;
     try { live = liveConnectorTools(raw, values); } catch { throw new ConnectorSettingsError(502, "test_bad_tools"); }
@@ -501,8 +518,13 @@ export class ConnectorSettings {
       ...(choice ? this.agentLines(choice) : []),
       translatedSummary("connectors.restart"),
     ];
+    const runOf = (d: ConnectorServerConfig | undefined) => { if (!d) return null; const { display_name: _shown, ...run } = d as ConnectorServerConfig & { display_name?: string }; return canonical(run); };
+    // A key typed for an unchanged server is a value the command reads (NODE_OPTIONS …): code too. An import is always a new
+    // server (a saved one answers 409 above), so `!exists` covers the keys it brings in.
+    const stdioCommand = def.type === "stdio" && (!exists || runOf(cfg.mcp_servers?.[id]) !== runOf(def) || secretRefs.length > 0);
     return {
       summary,
+      ...(stdioCommand ? { stdioCommand: true as const } : {}),
       // The held values are named by their ids, which are new for every value typed or found.
       fingerprint: ["save", id, def, secretRefs, importRef ?? null, input.plain ?? null, choice],
       commit: (live, save) => {

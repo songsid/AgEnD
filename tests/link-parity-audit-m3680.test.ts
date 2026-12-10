@@ -7,9 +7,10 @@
  *  2. Needs you's "Try again" on held Hub work (M-3632), the one admin route the audit found missing besides the contact
  *     routes (#4433): routed, an admin session's over the link, refused to a read-only session there.
  * Found but kept (each by its own earlier decision, listed for the user): Claude credentials stay on this computer
- * (credential_local_verified_required); the Hub host owner's setup surfaces (M-3278: "this computer only"); a web-only
+ * (credential_local_verified_required); the Hub host owner's setup surfaces (M-3278; M-4292: now routed on the fixed link only, for a verified admin); a web-only
  * fleet's outside switch and strict mode (#3008, host-only); a settings change that opens a link is never confirmed over
- * a link; the runtime installer files. PUT /ui/offices was reported as refused (M-3692) — it is not: on the list since
+ * a link; the runtime installer files. AgEnD connectors (M-4291): routed on the fixed link only, for a verified admin
+ * (the temporary link answers 404; public-web-gateway.ts, connectorsOverLink). PUT /ui/offices was reported as refused (M-3692) — it is not: on the list since
  * M-3278 and saved over the link in web-offices-api.test.ts; the comment that said otherwise is corrected.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -45,21 +46,8 @@ const NAMED: Record<string, string> = {
   "/api/settings": "a prefix the page builds paths from",
   "/api/settings/connections/x/binding": "base of …/binding/verify and …/binding/apply: routed",
   "/api/settings/connections/x/secret": "base of …/secret/verify and …/secret/apply: routed",
-  "/api/settings/connectors": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
-  "/api/settings/connectors/stage": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
-  "/api/settings/connectors/servers/x": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
-  "/api/settings/connectors/servers/x/agents": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
-  "/api/settings/connectors/servers/x/test": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
-  "/api/settings/connectors/servers/x/review": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
-  "/api/settings/connectors/import": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
-  "/api/settings/connectors/import/preview": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
-  "/api/settings/connectors/import/reveal": "S-340 AgEnD connectors: this computer only (a stdio connector is a command run as the Fleet's account, like a CLI install)",
   "/api/settings/host-clock/sync": "M-4267 Sync time now: this computer only (it sets the clock as root; the route and its confirmation refuse the link)",
-  "/api/settings/hub/directory": "the Hub host owner's surface: this computer only (M-3278)",
-  "/api/settings/hub/member-address": "the Hub host owner's surface: this computer only (M-3278)",
-  "/api/settings/hub/security-notices/directory": "the Hub host owner's surface: this computer only (M-3278)",
-  "/api/settings/hub/setup": "the Hub host owner's surface: this computer only (M-3278)",
-  "/api/settings/hub/web-address": "the Hub host owner's surface: this computer only (M-3278)",
+  "/api/settings/local-pane-root": "Switches the Windows persistent-terminal private folder on this PC, a local security change. Like the Runtime installer (M-3278), it's done on this computer's dashboard only.",
   "/api/settings/instances/x/x": "…/instances/<name>/<pause|wake>: routed",
   "/api/settings/secrets/x": "base of …/secrets/<id>/verify and …/apply: routed",
   "/auth": "a prefix",
@@ -116,8 +104,14 @@ describe("1. every route the dashboard calls is on the public link's list, or na
       ["GET", "/api/hub/member/agents"], ["GET", "/api/hub/member/agents/a1111111-1111-4111-8111-111111111111/grants"], ["GET", "/api/hub/member/agents/a1111111-1111-4111-8111-111111111111/rooms"]] as const) {
       expect([m, p, isPublicWebRoute(m, p)]).toEqual([m, p, true]);
     }
-    // Credentials and Hub setup stay local. The retired owner-notice route is gone.
-    for (const [m, p] of [["GET", "/ui/claude-credentials"], ["POST", "/ui/claude-credentials/setup-token"], ["GET", "/api/settings/hub/setup"], ["GET", "/api/settings/hub/web-address"], ["POST", `/api/settings/hub/sharing-notices/${H}${H}/undo`]] as const) {
+    // M-4292: the Hub host surfaces are routed (the fixed link only: the gateway answers 404 on the temporary one).
+    for (const [m, p] of [["GET", "/api/settings/hub/setup"], ["POST", "/api/settings/hub/setup/commit"], ["GET", "/api/settings/hub/web-address"], ["POST", "/api/settings/hub/directory/save"],
+      ["POST", "/api/settings/hub/member-address/commit"], ["GET", "/api/settings/hub/security-notices/directory"],
+      ["GET", "/api/settings/hub/web-aliases"], ["POST", "/api/settings/hub/web-aliases/commit"]] as const) {
+      expect([m, p, isPublicWebRoute(m, p)]).toEqual([m, p, true]);
+    }
+    // Credentials stay local. The retired owner-notice route is gone.
+    for (const [m, p] of [["GET", "/ui/claude-credentials"], ["POST", "/ui/claude-credentials/setup-token"], ["POST", `/api/settings/hub/sharing-notices/${H}${H}/undo`]] as const) {
       expect([m, p, isPublicWebRoute(m, p)]).toEqual([m, p, false]);
     }
   });

@@ -83,6 +83,22 @@ describe("#3428 shared sealed writer", () => {
         expect(r.decision.head().revision).toBe(0); expect(r.verify()).toBeTruthy();
     });
 
+    it("M-4301: a commit's fixed link travels from the control's context through the writer to the decision; never stored in the operation", async () => {
+        for (const overLink of [{ who: "Alex" }, undefined]) {
+            const r = await rig(), writer = r.writer();
+            const { createHubWebAddressControl } = await import("../src/hub/settings-web-address-control.js");
+            const control = createHubWebAddressControl({ home: r.home, readConfig: () => ({ hub: r.hub() }), writer,
+                withDecision: async (work, current) => { if (!current()) throw Error("retired"); return work(r.decision); },
+                running: () => true, settle: async () => {}, probe: async () => {} });
+            const commit = vi.spyOn(r.decision, "commit");
+            const ctx = { actor: owner, ownerKey: {}, authorityEpoch: 1, current: () => true, ...(overLink ? { overLink } : {}) };
+            const p = await control.prepare({ origin: r.candidate.origin, listen: r.candidate.listen, certificate: { mode: "keep" } }, ctx);
+            await control.commit({ ref: p.ref }, ctx);
+            expect(commit).toHaveBeenCalledOnce();
+            expect(commit.mock.calls[0]![2]).toEqual(overLink);
+            expect(JSON.stringify(commit.mock.calls[0]![0])).not.toContain("Alex");
+        }
+    });
     it("a retired preparation proof cannot be replaced by a fresh true callback", async () => {
         const r = await rig(), w = r.writer();
         let original = true;
