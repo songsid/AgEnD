@@ -27,6 +27,7 @@ export const GENERAL_SKILL_NAMES = [
   "task-board",
   "tui-effort",
   "web-appearance",
-  "web-dashboard"
+  "web-dashboard",
+  "web-dashboard-settings"
 ] as const;
 export const GENERAL_KNOWLEDGE_FILES = ["steering/core-rules.md", ...GENERAL_SKILL_NAMES.map(name => `skills/${name}/SKILL.md`)] as const;
