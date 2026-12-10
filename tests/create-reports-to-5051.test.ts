@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
 import { FleetManager } from "../src/fleet-manager.js";
-import { outboundHandlers } from "../src/outbound-handlers.js";
+import { WINDOWS_REPORTS_TO_REFUSED, outboundHandlers } from "../src/outbound-handlers.js";
+import { NativeInstanceCreateArgs } from "../src/native-instance-input.js";
 
 const dirs: string[] = [];
 const temp = (prefix: string) => { const dir = mkdtempSync(join(tmpdir(), prefix)); dirs.push(dir); return dir; };
@@ -79,6 +80,25 @@ describe("create_instance reports_to (#5051)", () => {
     const outside = await call(fm, "create_instance", { topic_name: "outside" }, "not-in-fleet");
     expect(outside.error).toBeUndefined();
     expect(saved()[outside.result.name]).not.toHaveProperty("reports_to");
+  });
+});
+
+describe("create_instance reports_to on a Windows request (#5051 review)", () => {
+  it("never adds a default, passes null through as nothing, and refuses a named parent", async () => {
+    const { fm } = fleet({ lead: { working_directory: temp("agend-lead-") } });
+    const requestWindowsCreate = vi.fn(async (_caller: string, _args: Record<string, unknown>) => ({ id: "native-create", state: "pending" }));
+    Object.assign(fm, { requestWindowsCreate });
+    const named = await call(fm, "create_instance", { runtime: "windows", topic_name: "win", reports_to: "lead" }, "lead");
+    expect(named.error).toBe(WINDOWS_REPORTS_TO_REFUSED);
+    expect(requestWindowsCreate).not.toHaveBeenCalled();
+    for (const extra of [{}, { reports_to: null }]) {
+      requestWindowsCreate.mockClear();
+      const out = await call(fm, "create_instance", { runtime: "windows", topic_name: "win", ...extra }, "lead");
+      expect(out.error).toBeUndefined();
+      const args = requestWindowsCreate.mock.calls[0]![1];
+      expect(args).not.toHaveProperty("reports_to");
+      expect(NativeInstanceCreateArgs.safeParse(args).success).toBe(true);
+    }
   });
 });
 

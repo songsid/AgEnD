@@ -101,4 +101,27 @@ describe("Advanced Settings applies a reporting edit in any row order (#5051)", 
     expect(outcomes.every(line => line.endsWith(" 200")), outcomes.join("\n")).toBe(true);
     expect(saved(path)).toEqual(edited);
   });
+
+  // Prism r2: an edit the fleet refuses is one write, so the refusal keeps the old parent.
+  it.each([
+    ["a misspelled parent", { lead: { working_directory: "/tmp/lead" }, worker: { working_directory: "/tmp/worker", reports_to: "leda" } }],
+    ["a misspelled parent with another field changed", { lead: { working_directory: "/tmp/lead" }, worker: { working_directory: "/tmp/worker", description: "New", reports_to: "leda" } }],
+    ["a cycle", { lead: { working_directory: "/tmp/lead", reports_to: "worker" }, worker: { working_directory: "/tmp/worker", reports_to: "lead" } }],
+    ["a parent on itself", { lead: { working_directory: "/tmp/lead" }, worker: { working_directory: "/tmp/worker", reports_to: "worker" } }],
+  ])("keeps the old parent when the edit is refused: %s", async (_label, edited) => {
+    const start = { lead: { working_directory: "/tmp/lead" }, worker: { working_directory: "/tmp/worker", reports_to: "lead" } };
+    const { path, fm } = fixture(start);
+    const outcomes = await apply(fm, edited);
+    expect(outcomes.at(-1), outcomes.join("\n")).not.toMatch(/ 200$/);
+    expect(saved(path).worker.reports_to).toBe("lead");
+    expect(fm.fleetConfig!.instances.worker.reports_to).toBe("lead");
+  });
+
+  it("refuses a parent on General as one write", async () => {
+    const { path, fm } = fixture({ general: { working_directory: "/tmp/g", general_topic: true }, lead: { working_directory: "/tmp/lead" } });
+    const outcomes = await apply(fm, { general: { working_directory: "/tmp/g", general_topic: true, reports_to: "lead" }, lead: { working_directory: "/tmp/lead" } });
+    expect(outcomes, outcomes.join("\n")).toHaveLength(1);
+    expect(outcomes[0]).not.toMatch(/ 200$/);
+    expect(saved(path).general).not.toHaveProperty("reports_to");
+  });
 });

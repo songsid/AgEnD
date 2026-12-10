@@ -365,6 +365,36 @@ function canon(v) {
 }
 export const sameConfig = (a, b) => canon(a) === canon(b);
 
+/** #5051: one write for an agent. A PATCH keeps a key it leaves out, so a removed parent is cleared explicitly. */
+function wholeBody(cfg, previous) {
+  if (!previous || typeof previous !== "object" || !cfg || typeof cfg !== "object" || Array.isArray(cfg)) return cfg;
+  const { reports_to, ...fields } = cfg, { reports_to: previousParent, ...previousFields } = previous;
+  if (reports_to === previousParent) return cfg;
+  const reporting = { reports_to: reports_to === undefined ? null : reports_to };
+  // A reporting-only change stays a reporting-only write (it takes effect now, with no restart).
+  return sameConfig(fields, previousFields) ? reporting : { ...cfg, ...reporting };
+}
+
+/**
+ * #5051: the fleet validator's reporting rules, for the edited model as a whole: each parent is another agent in it,
+ * General has none, and no chain loops.
+ */
+function validReportingGraph(instances) {
+  const parents = new Map();
+  for (const [n, cfg] of Object.entries(instances)) {
+    if (!cfg || typeof cfg !== "object" || Array.isArray(cfg) || cfg.reports_to === undefined) continue;
+    const parent = cfg.reports_to;
+    const general = cfg.general_topic === true || (n === "general" && cfg.general_topic !== false);
+    if (typeof parent !== "string" || !parent.trim() || parent === n || general || !Object.hasOwn(instances, parent)) return false;
+    parents.set(n, parent);
+  }
+  for (const start of parents.keys()) {
+    const seen = new Set();
+    for (let n = start; n !== undefined; n = parents.get(n)) { if (seen.has(n)) return false; seen.add(n); }
+  }
+  return true;
+}
+
 /**
  * The requests an edited full model makes — only for what it changes against the configuration it was edited from
  * (#1408 step 5: an unchanged section is not written again): defaults, channels, then each instance added, changed
@@ -380,11 +410,14 @@ export function fullModelRequests(model, current) {
     const cur = fleet.instances || {};
     const url = (n) => `/api/settings/fleet/instances/${encodeURIComponent(n)}`;
     // #5051 review: the writes apply one by one and each must leave a valid fleet. A changed parent is cleared first and
-    // set last, after every new agent exists, so no intermediate graph has a cycle or an unknown parent.
+    // set last, after every new agent exists, so no intermediate graph has a cycle or an unknown parent. That split is
+    // only for a final graph that is valid: an edit the fleet will refuse is written whole, so the refusal keeps the old
+    // parent instead of landing the clear alone.
+    const split = validReportingGraph(model.instances);
     const parents = [];
     for (const [n, cfg] of Object.entries(model.instances)) {
       if (cur[n] && sameConfig(cfg, cur[n])) continue;
-      if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) { out.push({ method: cur[n] ? "PATCH" : "POST", url: url(n), body: cfg }); continue; }
+      if (!split || !cfg || typeof cfg !== "object" || Array.isArray(cfg)) { out.push({ method: cur[n] ? "PATCH" : "POST", url: url(n), body: wholeBody(cfg, cur[n]) }); continue; }
       const { reports_to, ...fields } = cfg;
       const previous = cur[n] && typeof cur[n] === "object" ? cur[n] : {};
       const { reports_to: previousParent, ...previousFields } = previous;

@@ -2212,8 +2212,11 @@ const createInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   // #2942: a Windows agent from an agent's request is only ever held as a pending change for a fleet admin's General card.
   if ((rawArgs as any)?.runtime === "windows") {
     if ((rawArgs as any)?.tool_set !== undefined) { respond(null, WINDOWS_TOOL_SET_REFUSED); return; }
+    // #5051 review: reporting lines are for ordinary agents' creates; a Windows request gets no default and no parent.
+    const { reports_to: windowsParent, ...windowsArgs } = rawArgs as Record<string, unknown>;
+    if (windowsParent !== undefined && windowsParent !== null) { respond(null, WINDOWS_REPORTS_TO_REFUSED); return; }
     if (!ctx.requestWindowsCreate || !meta?.instanceName) { respond(null, WINDOWS_CREATE_REFUSED); return; }
-    try { respond(windowsRequestAnswer(await ctx.requestWindowsCreate(meta.instanceName, rawArgs as Record<string, unknown>))); }
+    try { respond(windowsRequestAnswer(await ctx.requestWindowsCreate(meta.instanceName, windowsArgs))); }
     catch (err) { respond(null, err instanceof Error ? err.message : WINDOWS_CREATE_REFUSED); }
     return;
   }
@@ -2244,6 +2247,8 @@ const createInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   } else if (meta?.instanceName) await ctx.lifecycle.handleCreate(v.data, respond, callerAdapterId, undefined, undefined, meta.instanceName);
   else await ctx.lifecycle.handleCreate(v.data, respond, callerAdapterId);
 };
+
+export const WINDOWS_REPORTS_TO_REFUSED = "reports_to is not available on a Windows runtime request. Once a fleet admin confirms it, set the new agent's reports_to in Settings › Advanced › Configuration editor.";
 
 /**
  * #5051: the creating agent, when it is an instance of this fleet. General is the front desk, not a manager: its
