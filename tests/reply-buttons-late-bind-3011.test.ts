@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReplyButtonStore } from "../src/reply-buttons.js";
-import { ReplyButtonsController } from "../src/reply-buttons-controller.js";
+import { ReplyButtonsController, type ReplyButtonsDeps } from "../src/reply-buttons-controller.js";
 import type { PollConfig } from "../src/reply-polls.js";
 
 const cleanup: Array<() => void> = [];
@@ -23,17 +23,21 @@ function rig() {
   const admitted: Array<{ key: string; text: string }> = [];
   const infos: Array<[object, string | undefined]> = [];
   const settled: unknown[] = [];
-  const adapter = { settleReplyButtons: vi.fn(async (...a: unknown[]) => { settled.push(a); }), settleReplyPoll: vi.fn(async () => {}), editReplyPoll: vi.fn(async () => {}) };
-  const ctl = new ReplyButtonsController({
+  const adapter = { settleReplyButtons: vi.fn(async (...a: unknown[]) => { settled.push(a); }), renderPoll: vi.fn(async () => {}) };
+  const deliver = vi.fn(async () => true);
+  const deps: ReplyButtonsDeps = {
     store, now: () => now, monotonic: () => now,
-    adapterFor: () => adapter as never, mayClick: () => true, deliver: async () => true, publish: () => {},
+    adapterFor: () => adapter as never, mayClick: (_set, user) => user === "alice", deliver, publish: () => {},
     admitResults: (_set, key, text) => { admitted.push({ key, text }); return true; },
     logger: { info: (o, m) => { infos.push([o, m]); }, warn() {} },
     setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; },
     clearTimer: (h) => { const i = timers.indexOf(h as never); if (i >= 0) timers.splice(i, 1); },
-  });
+  };
+  let ctl = new ReplyButtonsController(deps);
   cleanup.push(() => { ctl.stop(); store.close(); rmSync(dir, { recursive: true, force: true }); });
-  return { store, ctl, timers, admitted, infos, settled, adapter, advance: (ms: number) => { now += ms; }, now: () => now };
+  return { store, get ctl() { return ctl; }, timers, admitted, infos, settled, adapter, deliver,
+    restart: () => { ctl.stop(); ctl = new ReplyButtonsController(deps); },
+    advance: (ms: number) => { now += ms; }, now: () => now };
 }
 const where = { instance: "quiz", adapterId: "dc", chatId: "guild", threadId: "room" };
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await new Promise(r => setImmediate(r)); };
@@ -78,4 +82,87 @@ describe("#3011: a set bound after its own deadline", () => {
     expect(r.timers.some(t => t.ms >= 19_000 && t.ms <= 19_200)).toBe(true);   // the sweep timer for the deadline
     expect(r.infos.find(([, m]) => m === "Reply buttons bound")?.[0]).toMatchObject({ bindDelayMs: 800 });
   });
+});
+
+it("explains an authorized pre-link press without accepting it or naming an answer", async () => {
+  const r = rig();
+  const p = r.ctl.prepare(where, [{ label: "Yes", value: "yes" }]);
+  const ack = vi.fn();
+  const click = { callbackData: p.callbacks[0]!.id, chatId: "guild", threadId: "room", messageId: "m1", userId: "alice", ack };
+  await r.ctl.handleCallback({ ...click, threadId: "other-room" }, "dc");
+  expect(ack).toHaveBeenLastCalledWith("Use the card where it was posted.");
+  await r.ctl.handleCallback({ ...click, chatId: "other-chat" }, "dc");
+  expect(ack).toHaveBeenLastCalledWith("Use the card where it was posted.");
+  await r.ctl.handleCallback({ ...click, userId: "outsider" }, "dc");
+  expect(ack).toHaveBeenLastCalledWith("Only people who can message this agent here can answer.");
+  await r.ctl.handleCallback(click, "dc");
+  expect(ack).toHaveBeenLastCalledWith("This card is still being posted. Try again in a moment.");
+  expect(r.deliver).not.toHaveBeenCalled();
+  expect(r.store.get(p.id)?.consumedAt).toBeNull();
+  r.ctl.bind(p.id, "m1");
+  await r.ctl.handleCallback({ ...click, callbackData: `rb:closed:${p.id}` }, "dc");
+  expect(ack).toHaveBeenLastCalledWith("This card can’t be used here.");
+  expect(r.deliver).not.toHaveBeenCalled();
+  await r.ctl.handleCallback(click, "dc");
+  expect(r.deliver).toHaveBeenCalledTimes(1);
+  for (const callbackData of [click.callbackData, `rb:closed:${p.id}`, "rb:closed"]) {
+    await r.ctl.handleCallback({ ...click, callbackData }, "dc");
+    expect(ack).toHaveBeenLastCalledWith("alice already answered this card.");
+  }
+  expect(r.deliver).toHaveBeenCalledTimes(1);
+});
+
+it("retries a failed final edit without delivering the choice again", async () => {
+  const r = rig();
+  const p = r.ctl.prepare(where, [{ label: "Yes", value: "yes" }]);
+  r.ctl.bind(p.id, "m1");
+  r.adapter.settleReplyButtons.mockRejectedValueOnce(new Error("temporary edit failure"));
+  const ack = vi.fn();
+  const click = { callbackData: p.callbacks[0]!.id, chatId: "guild", threadId: "room", messageId: "m1", userId: "alice", ack };
+  await r.ctl.handleCallback(click, "dc");
+  expect(r.store.get(p.id)).toMatchObject({ settledAt: null, deliveredAt: r.now(), closedAt: r.now() });
+  expect(r.ctl.viewOf(p.id)).toMatchObject({ state: "chosen", by: "alice" });
+  await r.ctl.handleCallback(click, "dc");
+  expect(ack).toHaveBeenLastCalledWith("alice already answered this card.");
+  expect(r.deliver).toHaveBeenCalledTimes(1);
+  await r.ctl.sweep();
+  expect(r.adapter.settleReplyButtons).toHaveBeenCalledTimes(1);
+  r.advance(30_000);
+  r.timers.find(t => t.ms === 30_000)!.fn();
+  await flush();
+  expect(r.adapter.settleReplyButtons).toHaveBeenCalledTimes(2);
+  expect(r.store.get(p.id)?.settledAt).toBe(r.now());
+});
+
+it("retries the final poll edit without admitting its results again", async () => {
+  const r = rig();
+  const poll: PollConfig = { seconds: 20, multi: false, reveal: "close", showVoters: false, question: "Q?" };
+  const p = r.ctl.prepare(where, [{ label: "A", value: "a" }, { label: "B", value: "b" }], poll);
+  r.ctl.bind(p.id, "m1");
+  r.adapter.renderPoll.mockRejectedValueOnce(new Error("temporary edit failure"));
+  expect(await r.ctl.closeEarly(where.instance, p.id)).toEqual({ ok: true, voted: 0 });
+  expect(r.store.get(p.id)).toMatchObject({ settledAt: null, resultsAt: r.now(), closedAt: r.now() });
+  r.advance(30_000);
+  r.timers.find(t => t.ms === 30_000)!.fn();
+  await flush();
+  expect(r.adapter.renderPoll).toHaveBeenCalledTimes(2);
+  expect(r.admitted).toHaveLength(1);
+  expect(r.store.get(p.id)?.settledAt).toBe(r.now());
+});
+
+it("an expired reply remains closed across controller restart even if the wall clock moves back", async () => {
+  const r = rig();
+  const p = r.ctl.prepare(where, [{ label: "Yes", value: "yes" }]);
+  r.ctl.bind(p.id, "m1");
+  const due = r.store.get(p.id)!.expiresAt;
+  r.advance(due - r.now());
+  r.adapter.settleReplyButtons.mockRejectedValueOnce(new Error("temporary edit failure"));
+  await r.ctl.sweep();
+  expect(r.store.get(p.id)).toMatchObject({ closedAt: due, settledAt: null });
+  r.advance(-1_000);
+  r.restart();
+  expect(r.store.consume(p.id, 0, "alice", r.now())).toMatchObject({ ok: false, reason: "expired" });
+  await r.ctl.sweep();
+  expect(r.adapter.settleReplyButtons).toHaveBeenCalledTimes(2);
+  expect(r.store.get(p.id)).toMatchObject({ closedAt: due, settledAt: r.now() });
 });

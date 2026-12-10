@@ -7,6 +7,8 @@ import type { ChannelAdapter } from "./channel/types.js";
 import { webHumanOrigin, type HumanOrigin, type WebSessionIdentity } from "./human-delivery-receipts.js";
 import type { HumanAuthority } from "./authority/web-authority.js";
 import { t } from "./locale.js";
+import { promptReason } from "./prompts/reasons.js";
+import { REPLY_BUTTONS_CLOSED } from "./channel/reply-button-status.js";
 import {
   REPLY_BUTTON_PREFIX, newReplyButtonsId, parseReplyButtonCallback, replyButtonCallback, replyButtonsClickPlace,
   type ReplyButton, type ReplyButtonSet, type ReplyButtonStore,
@@ -85,6 +87,7 @@ const DEFAULT_POLL_EDIT_INTERVAL_MS = 3_000;
 const WEB_POLL_PUBLISH_MS = 1_000;
 /** #1823: how soon results the outbox could not take are offered again. */
 const RESULTS_RETRY_MS = 30_000;
+const SETTLEMENT_RETRY_MS = 30_000;
 
 /** #1823: a poll's redraw state in this process (the store is the truth; this only paces the edits). */
 interface PollPace { timer: unknown; tick: unknown; dirty: boolean; lastAt: number; inflight: Promise<void> | null }
@@ -99,6 +102,9 @@ export class ReplyButtonsController {
   /** #1823: per chat, the earliest a next poll redraw may go out (monotonic): polls in one chat share its edit limit. */
   private readonly chatNextFree = new Map<string, number>();
   private resultsRetry: unknown = null;
+  private settlementRetry: unknown = null;
+  private readonly settling = new Set<string>();
+  private readonly retryingSettlement = new Set<string>();
   constructor(private readonly deps: ReplyButtonsDeps) {}
 
   /**
@@ -147,7 +153,7 @@ export class ReplyButtonsController {
     }
     if (set.deliveredAt !== null && set.chosenIndex !== null) return { id: set.id, labels, state: "chosen", chosen: set.chosenIndex, by: set.chosenBy ?? "" };
     // Settled without a delivered choice: expired, or a claim a stopped process never delivered (closed as expired).
-    if (set.settledAt !== null) return { id: set.id, labels, state: "expired" };
+    if (set.closedAt !== null || set.settledAt !== null) return { id: set.id, labels, state: "expired" };
     return { id: set.id, labels, state: now >= set.expiresAt && set.consumedAt === null ? "expired" : "open" };
   }
   viewOf(id: string): ReplyButtonsView | null {
@@ -162,18 +168,31 @@ export class ReplyButtonsController {
     if (data.callbackData === POLL_STATUS_CALLBACK) { data.ack?.(); return true; }
     if (data.callbackData.startsWith(`${POLL_CLOSED_CALLBACK}:`)) { data.ack?.(t("poll.closed")); return true; }
     const parsed = parseReplyButtonCallback(data.callbackData);
-    const set = parsed ? this.deps.store.get(parsed.id) : null;
-    if (!parsed || !set) { data.ack?.(t("reply_buttons.closed")); return true; }
-    if (!replyButtonsClickPlace(set, { adapterId, chatId: data.chatId, threadId: data.threadId, messageId: data.messageId })) {
+    const endedId = data.callbackData.startsWith(`${REPLY_BUTTONS_CLOSED}:`) ? data.callbackData.slice(REPLY_BUTTONS_CLOSED.length + 1) : "";
+    const set = parsed ? this.deps.store.get(parsed.id)
+      : /^[0-9a-f]{32}$/.test(endedId) ? this.deps.store.get(endedId)
+      : data.callbackData === REPLY_BUTTONS_CLOSED ? this.deps.store.settledAtPlace(adapterId, data.chatId, data.threadId, data.messageId)
+        : null;
+    if (!set) { data.ack?.(promptReason("unknown")); return true; }
+    // Until the message id is known, recognize only the original adapter and destination.
+    const pending = set.messageId === null && set.adapterId === adapterId && set.chatId === data.chatId
+      && (!set.threadId || set.threadId === data.threadId);
+    if (!pending && !replyButtonsClickPlace(set, { adapterId, chatId: data.chatId, threadId: data.threadId, messageId: data.messageId })) {
       this.deps.logger.warn({ adapterId, set: set.id }, "Refused reply-button click: not on the message the buttons were sent on");
-      data.ack?.(t("buttons.wrong_place"));
+      data.ack?.(promptReason("wrong-place"));
       return true;
     }
     if (!data.userId || !this.deps.mayClick(set, data.userId)) {
       this.deps.logger.warn({ adapterId, set: set.id, userId: data.userId }, "Refused reply-button click: not someone who may message this instance here");
-      data.ack?.(t("buttons.not_allowed"));
+      data.ack?.(promptReason("allowed-users"));
       return true;
     }
+    if (!parsed) {
+      if (set.closedAt === null && set.settledAt === null) data.ack?.(promptReason("unknown"));
+      else data.ack?.(set.deliveredAt !== null && set.chosenBy ? promptReason("ended-answered", set.chosenBy) : t("reply_buttons.closed"));
+      return true;
+    }
+    if (pending) { data.ack?.(promptReason("posting")); return true; }
     if (set.poll) {
       this.vote(set.id, `${adapterId}:${data.userId}`, data.username || data.userId, parsed.index, data.ack);
       return true;
@@ -190,7 +209,7 @@ export class ReplyButtonsController {
     const result = this.deps.store.vote(id, voter, name, index, this.deps.now());
     if (!result.ok) {
       // Sent but not yet bound to its message (a click in that instant): not closed — try again in a moment.
-      const error = result.reason === "pending" ? t("poll.not_ready") : t("poll.closed");
+      const error = result.reason === "pending" ? promptReason("posting") : t("poll.closed");
       ack?.(error);
       if (result.reason === "closed") void this.sweep();                 // a deadline the timer has not reached yet
       return { ok: false, error };
@@ -208,7 +227,7 @@ export class ReplyButtonsController {
   async clickWeb(instance: string, id: string, index: number, voter?: { key: string; userId: string; name: string; guest?: true; authority?: HumanAuthority; identity?: WebSessionIdentity; sessionHandle?: string }): Promise<{ status: 200 | 400 | 403 | 409; error?: string; options?: number[] }> {
     if (!/^[0-9a-f]{32}$/.test(id) || !Number.isInteger(index) || index < 0) return { status: 400, error: "Malformed button" };
     const set = this.deps.store.get(id);
-    if (!set) return { status: 409, error: t("reply_buttons.closed") };
+    if (!set) return { status: 409, error: promptReason("unknown") };
     if (set.instance !== instance) return { status: 403, error: "This button belongs to another instance" };
     if (set.poll) {
       if (!voter) return { status: 403, error: "A vote needs a signed-in session" };
@@ -227,7 +246,14 @@ export class ReplyButtonsController {
     const now = this.deps.now();
     const result = this.deps.store.consume(id, index, by.username, now);
     if (!result.ok) {
-      ack?.(result.reason === "used" ? t("reply_buttons.answered") : t("reply_buttons.closed"));
+      const set = result.set;
+      const notice = result.reason === "pending" ? promptReason("posting")
+        : result.reason === "used" && set && set.deliveredAt !== null && set.chosenBy
+          ? promptReason("ended-answered", set.chosenBy)
+          : result.reason === "used" && this.inFlight.has(id) ? promptReason("busy")
+            : result.reason === "expired" || result.reason === "used" ? t("reply_buttons.closed")
+              : promptReason("invalid-answer");
+      ack?.(notice);
       if (result.reason === "expired" && result.set) void this.settle(result.set);
       return false;
     }
@@ -248,7 +274,7 @@ export class ReplyButtonsController {
   }
 
   /**
-   * Show how a set ended on its platform message and in the web chat; once. A failed edit is not retried. Ended is: a
+   * Show how a set ended on its platform message and in the web chat. Ended is: a
    * delivered choice, an expiry with no claim, or (`closeClaim`) a claim no process is delivering any more.
    */
   async settle(set: ReplyButtonSet, closeClaim = false): Promise<void> {
@@ -257,17 +283,44 @@ export class ReplyButtonsController {
     const now = this.deps.now();
     // Invariant (#1500 review r2): an orphan close only closes a set that is STILL claimed and not delivered. A claim
     // released while a sweep was awaiting another set's edit is open again — re-read here, it is not an orphan.
-    const ended = fresh.deliveredAt !== null || (fresh.consumedAt === null && now >= fresh.expiresAt)
+    const ended = fresh.closedAt !== null || fresh.deliveredAt !== null || (fresh.consumedAt === null && now >= fresh.expiresAt)
       || (closeClaim && fresh.consumedAt !== null && fresh.deliveredAt === null && !this.inFlight.has(fresh.id));
     if (!ended) return;                                                     // open, or a claim being delivered
-    this.deps.store.markSettled(fresh.id, now);                             // first: a concurrent settle does nothing
-    const view = this.view({ ...fresh, settledAt: now }, now);
-    this.deps.publish(fresh.instance, view);
-    const adapter = this.deps.adapterFor(fresh.adapterId);
-    if (!adapter?.settleReplyButtons) return;
-    const outcome = view.state === "chosen" ? { chosenIndex: view.chosen!, by: view.by ?? "" } : { expired: true as const };
-    try { await adapter.settleReplyButtons(fresh.chatId, fresh.messageId, fresh.threadId || undefined, view.labels, outcome); }
-    catch (err) { this.deps.logger.warn({ err: (err as Error).message, set: fresh.id }, "Could not update a reply's buttons on the platform"); }
+    const messageId = fresh.messageId;
+    this.deps.store.closeReply(fresh.id, now);
+    const view = this.view({ ...fresh, closedAt: now }, now);
+    await this.finishSettlement(fresh, async adapter => {
+      const outcome = view.state === "chosen" ? { chosenIndex: view.chosen!, by: view.by ?? "" } : { expired: true as const };
+      await adapter?.settleReplyButtons?.(fresh.chatId, messageId, fresh.threadId || undefined, view.labels, outcome, fresh.id);
+    }, view);
+  }
+
+  /** An unconfirmed edit remains pending in the store. Only one process-local edit at a time may confirm it. */
+  private async finishSettlement(set: ReplyButtonSet, edit: (adapter: ChannelAdapter | undefined) => Promise<void>, view: ReplyButtonsView): Promise<boolean> {
+    if (this.stopped || this.settling.has(set.id) || this.retryingSettlement.has(set.id)) return false;
+    this.settling.add(set.id);
+    try {
+      this.deps.publish(set.instance, view);
+      const adapter = this.deps.adapterFor(set.adapterId);
+      if (!adapter && set.adapterId !== "web") throw new Error("Reply platform is unavailable");
+      await edit(adapter);
+      if (this.stopped) return false;
+      this.deps.store.markSettled(set.id, this.deps.now());
+      return true;
+    } catch (err) {
+      this.deps.logger.warn({ err: (err as Error).message, set: set.id }, "Could not settle a reply on the platform");
+      if (!this.stopped) {
+        this.retryingSettlement.add(set.id);
+        this.settlementRetry ??= this.deps.setTimer(() => {
+          this.settlementRetry = null;
+          this.retryingSettlement.clear();
+          void this.sweep();
+        }, SETTLEMENT_RETRY_MS);
+      }
+      return false;
+    } finally {
+      this.settling.delete(set.id);
+    }
   }
 
   /**
@@ -331,25 +384,26 @@ export class ReplyButtonsController {
     return { ok: true, voted: this.deps.store.ballots(id).length };
   }
 
-  /** #1823: a closed poll's message shows the tally, once (a failed edit is logged, not retried); with show_voters, who. */
+  /** #1823: a closed poll's message shows the tally; with show_voters, who. */
   private async settlePoll(set: ReplyButtonSet): Promise<void> {
     const fresh = this.deps.store.get(set.id);
     if (!fresh?.poll || fresh.closedAt === null || fresh.settledAt !== null || fresh.messageId === null) return;
-    this.deps.store.markSettled(fresh.id, this.deps.now());               // first: a concurrent settle does nothing
-    const pace = this.pace.get(fresh.id);
-    this.dropPace(fresh.id);                                                 // a redraw waiting to go now stands down
-    this.deps.publish(fresh.instance, this.view(fresh));
-    while (pace?.inflight) await pace.inflight;                              // the one going lands before the closed one
-    const adapter = this.deps.adapterFor(fresh.adapterId);
-    if (!adapter?.renderPoll) return;
-    try { await adapter.renderPoll(fresh.chatId, fresh.messageId, fresh.threadId || undefined, this.pollRenderOf(fresh, true)); }
-    catch (err) { this.deps.logger.warn({ err: (err as Error).message, set: fresh.id }, "Could not show a closed poll on the platform"); }
-    if (!fresh.poll.showVoters) return;
+    const messageId = fresh.messageId;
+    let renderedBy: ChannelAdapter | undefined;
+    const settled = await this.finishSettlement(fresh, async adapter => {
+      const pace = this.pace.get(fresh.id);
+      this.dropPace(fresh.id);
+      while (pace?.inflight) await pace.inflight;                            // open edit lands before the final one
+      if (this.stopped || !adapter?.renderPoll) return;
+      await adapter.renderPoll(fresh.chatId, messageId, fresh.threadId || undefined, this.pollRenderOf(fresh, true));
+      renderedBy = adapter;
+    }, this.view(fresh));
+    if (!settled || !renderedBy || !fresh.poll.showVoters) return;
     const ballots = this.deps.store.ballots(fresh.id);
     if (!ballots.length) return;
     try {
-      await adapter.sendText(fresh.chatId, pollVotersText(fresh.buttons.map(b => b.label), ballots),
-        { threadId: fresh.threadId || undefined, replyTo: fresh.messageId, allowedMentions: { parse: [] } });
+      await renderedBy.sendText(fresh.chatId, pollVotersText(fresh.buttons.map(b => b.label), ballots),
+        { threadId: fresh.threadId || undefined, replyTo: messageId, allowedMentions: { parse: [] } });
     } catch (err) { this.deps.logger.warn({ err: (err as Error).message, set: fresh.id }, "Could not post a closed poll's voters"); }
   }
 
@@ -449,6 +503,9 @@ export class ReplyButtonsController {
     this.timer = null;
     if (this.resultsRetry !== null) this.deps.clearTimer(this.resultsRetry);
     this.resultsRetry = null;
+    if (this.settlementRetry !== null) this.deps.clearTimer(this.settlementRetry);
+    this.settlementRetry = null;
+    this.retryingSettlement.clear();
     for (const id of [...this.pace.keys()]) this.dropPace(id);
   }
 }

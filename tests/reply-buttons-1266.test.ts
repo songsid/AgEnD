@@ -277,10 +277,10 @@ describe("a click", () => {
     expect(h.fm.webChatHistory.list("w").find(m => m.role === "user")!.click).toEqual({ label: "Deploy", of: setOf });
 
     const second = await h.click(wait!.id, { userId: "owner" });
-    expect([second.acks, h.delivered.length, h.rec.settles.length]).toEqual([["Already answered."], 1, 1]);
+    expect([second.acks, h.delivered.length, h.rec.settles.length]).toEqual([["alice already answered this card."], 1, 1]);
     // …and from the web chat too.
     const setId = deploy!.id.split(":")[1]!;
-    expect(await h.fm.clickWebReplyButton("w", setId, 1)).toEqual({ status: 409, error: "Already answered." });
+    expect(await h.fm.clickWebReplyButton("w", setId, 1)).toEqual({ status: 409, error: "alice already answered this card." });
     expect(h.delivered).toHaveLength(1);
   });
 
@@ -288,8 +288,8 @@ describe("a click", () => {
     const h = fleet();
     await h.reply({ text: "Deploy now?", buttons: [{ label: "Deploy" }] });
     const [deploy] = callbacksOf(h.rec);
-    expect((await h.click(deploy!.id, { userId: "stranger" })).acks).toEqual(["⛔ You can't use this button."]);
-    expect((await h.click(deploy!.id, { userId: "bot-self" })).acks, "a fleet bot never answers").toEqual(["⛔ You can't use this button."]);
+    expect((await h.click(deploy!.id, { userId: "stranger" })).acks).toEqual(["Only people who can message this agent here can answer."]);
+    expect((await h.click(deploy!.id, { userId: "bot-self" })).acks, "a fleet bot never answers").toEqual(["Only people who can message this agent here can answer."]);
     expect(h.delivered).toEqual([]);
     expect((await h.click(deploy!.id)).acks).toEqual(["Sent: Deploy"]);
   });
@@ -306,16 +306,16 @@ describe("a click", () => {
     const h = fleet();
     await h.reply({ text: "Deploy now?", buttons: [{ label: "Deploy" }] });
     const [deploy] = callbacksOf(h.rec);
-    expect((await h.click(deploy!.id, { messageId: "msg-9" })).acks).toEqual(["⚠️ This button does not match the prompt it belongs to. Run the command again."]);
-    expect((await h.click(deploy!.id, { chatId: "other", threadId: "elsewhere" })).acks[0]).toMatch(/does not match/);
+    expect((await h.click(deploy!.id, { messageId: "msg-9" })).acks).toEqual(["Use the card where it was posted."]);
+    expect((await h.click(deploy!.id, { chatId: "other", threadId: "elsewhere" })).acks[0]).toBe("Use the card where it was posted.");
     expect(h.delivered).toEqual([]);
     expect((await h.click(deploy!.id)).acks).toEqual(["Sent: Deploy"]);
   });
 
-  it("an unknown or closed callback is answered 'closed', never left spinning", async () => {
+  it("an unknown callback gets the shared private response", async () => {
     const h = fleet();
-    expect((await h.click(`rb:${"f".repeat(32)}:0`)).acks).toEqual(["This choice is closed — reply in text."]);
-    expect((await h.click("rb:closed")).acks).toEqual(["This choice is closed — reply in text."]);
+    expect((await h.click(`rb:${"f".repeat(32)}:0`)).acks).toEqual(["This card can’t be used here."]);
+    expect((await h.click("rb:closed")).acks).toEqual(["This card can’t be used here."]);
   });
 
   it("a choice the agent could not be given reopens the set (nothing is shown as chosen)", async () => {
@@ -350,7 +350,7 @@ describe("a click", () => {
     const after = fleet({ dir: h.dir });                         // a new FleetManager on the same data dir
     after.rec.sends.push(h.rec.sends[0]!);                       // (the click helper reads the message from here)
     expect((await after.click(deploy!.id)).acks).toEqual(["Sent: Deploy"]);
-    expect((await after.click(deploy!.id)).acks).toEqual(["Already answered."]);
+    expect((await after.click(deploy!.id)).acks).toEqual(["alice already answered this card."]);
     expect(after.delivered).toHaveLength(1);
   });
 
@@ -517,7 +517,7 @@ describe("a claim is not a choice until delivered (#1500 review P2)", () => {
     await h.any.replyButtons().sweep();
     expect(h.rec.settles.map(s => s.outcome)).toEqual([{ expired: true }]);
     expect(h.fm.webChatHistory.list("w").find(m => m.role === "agent")!.buttons!.state).toBe("expired");
-    expect((await h.click(callbacksOf(h.rec)[0]!.id)).acks).toEqual(["Already answered."]);
+    expect((await h.click(callbacksOf(h.rec)[0]!.id)).acks).toEqual(["This choice is closed — reply in text."]);
     expect(h.delivered).toEqual([]);
   });
 });

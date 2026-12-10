@@ -278,7 +278,8 @@ marked; secret-looking files stay hidden.
 
 **Buttons and polls.** An agent's reply can carry up to 10 buttons ("Choices"); a click shows as a 🔘 chip and the
 agent receives `[button] <label>` (with `(value: …)` when it differs). Buttons expire after 24 h ("Expired — reply in
-text"). Polls show "Poll", "Time left", "🗳 N answered"; voter names only when it closes.
+text"). A late press on an answered set says who answered. Polls show "Poll", "Time left", "🗳 N answered"; voter
+names only when it closes. Telegram and Discord show the same final choice or poll tally.
 
 **HTML and Markdown previews.** A Markdown file opens in the side panel as **Markdown preview** (#3155). An agent's ` ```html ` block or `.html` file gets a card: **Preview**, **Stop**, **Download**,
 **Open in panel** (side panel: **Page** / **Code** / **Reload** / **Close**). Previews need a one-time opt-in, **Allow

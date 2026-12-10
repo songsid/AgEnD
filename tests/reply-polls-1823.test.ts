@@ -414,7 +414,7 @@ describe("voting", () => {
     const h = fleet();
     h.ctl();
     await h.reply({ text: "Q?", buttons: BUTTONS, poll: { seconds: 30 } });
-    expect((await h.vote(0, String(over.userId), "x")).acks).toEqual(["⛔ You can't use this button."]);
+    expect((await h.vote(0, String(over.userId), "x")).acks).toEqual(["Only people who can message this agent here can answer."]);
     expect((h.any.replyButtonsStore as ReplyButtonStore).ballots(setIdOf(h))).toEqual([]);
   });
   it("in a ClassicBot room anyone there may vote", async () => {
@@ -429,7 +429,7 @@ describe("voting", () => {
     const h = fleet();
     h.ctl();
     await h.reply({ text: "Q?", buttons: BUTTONS, poll: { seconds: 30 } });
-    expect((await h.vote(0, "owner", "alice", { messageId: "elsewhere" })).acks).toEqual(["⚠️ This button does not match the prompt it belongs to. Run the command again."]);
+    expect((await h.vote(0, "owner", "alice", { messageId: "elsewhere" })).acks).toEqual(["Use the card where it was posted."]);
     expect((h.any.replyButtonsStore as ReplyButtonStore).ballots(setIdOf(h))).toEqual([]);
   });
   it("a late vote (after the deadline, before the sweep) is told the poll is closed and not counted", async () => {
@@ -448,7 +448,7 @@ describe("voting", () => {
     const { id } = c.prepare({ instance: "w", adapterId: "dc", chatId: "guild", threadId: "42" }, BUTTONS, POLL);
     const acks: Array<string | undefined> = [];
     expect(c.vote(id, "dc:owner", "alice", 0, (n?: string) => acks.push(n))).toMatchObject({ ok: false });
-    expect(acks).toEqual(["This poll is still being posted — try again in a moment."]);
+    expect(acks).toEqual(["This card is still being posted. Try again in a moment."]);
   });
   it("the status button and a closed poll's options answer without counting anything", async () => {
     const h = fleet();
@@ -870,7 +870,7 @@ describe("Telegram", () => {
     await adapter.renderPoll!("-100", "7", "5", render(true));
     expect(calls[1]).toMatchObject({ method: "editMessageReplyMarkup", opts: { messageId: 7 } });
     expect(calls[1]!.opts.reply_markup.inline_keyboard.at(-1)).toEqual([{ text: "🗳 Closed · 2 answered", callback_data: POLL_STATUS_CALLBACK }]);
-    expect(calls[1]!.opts.reply_markup.inline_keyboard[0]![0]).toEqual({ text: "Paris · 2 (100%)", callback_data: `${POLL_CLOSED_CALLBACK}:0` });
+    expect(calls[1]!.opts.reply_markup.inline_keyboard[0]![0]).toEqual({ text: "Paris · 2 (100%)", callback_data: POLL_STATUS_CALLBACK });
   });
   it("the keyboard for a long wait reads hours and minutes", () => {
     const k = telegramPollKeyboard({ ...render(false), deadline: 1_000_000 + 3 * 3600_000 }, 1_000_000);
@@ -911,13 +911,13 @@ describe("Discord", () => {
     ]);
     expect(sent.buttonsMessageId).toBe("m1");
   });
-  it("redrawn while open: the components only; at close also the deadline line, which says closed", async () => {
+  it("redrawn while open: the components only; at close the status row replaces the countdown", async () => {
     const { adapter, edits } = discord();
     await adapter.sendText("guild-1", "Capital?", { threadId: "chan", replyPoll: render(false) });
     await adapter.renderPoll!("guild-1", "m1", "chan", render(false, "🗳 3 answered"));
     expect(edits[0]).toMatchObject({ messageId: "m1", how: "edit", content: undefined });
     await adapter.renderPoll!("guild-1", "m1", "chan", render(true));
-    expect(edits[1]).toMatchObject({ messageId: "m1", how: "fetch+edit", content: "Capital?\n\n🔒 Poll closed" });
+    expect(edits[1]).toMatchObject({ messageId: "m1", how: "fetch+edit", content: "Capital?" });
     expect(edits[1].rows.flatMap((r: any) => r.components.map((c: any) => [c.custom_id, c.label, c.disabled]))).toEqual([
       [`${POLL_CLOSED_CALLBACK}:0`, "Paris · 2 (100%)", true], [`${POLL_CLOSED_CALLBACK}:1`, "London · 0 (0%)", true],
       [POLL_STATUS_CALLBACK, "🗳 Closed · 2 answered", true],
