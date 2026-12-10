@@ -165,7 +165,7 @@ describe("/effort and /model menus: the lifecycle the menu was offered to (#1490
     replace();
     await select(); await settle();
     expect(apply).not.toHaveBeenCalled();
-    expect(adapter.sendText).toHaveBeenCalledWith("fleet-group", t("menu.instance_replaced", "worker"), { threadId: "worker-topic" });
+    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "menu", t("menu.instance_replaced", "worker"), "worker-topic");
   });
   it("effort: replaced during the progress edit — not applied", async () => {
     const { apply, replace, select, adapter } = await effortMenu();
@@ -204,7 +204,7 @@ describe("/effort and /model menus: the lifecycle the menu was offered to (#1490
     await select(); await settle();
     expect(apply).not.toHaveBeenCalled();
     expect(persist).not.toHaveBeenCalled();
-    expect(adapter.sendText).toHaveBeenCalledWith("fleet-group", t("menu.instance_replaced", "worker"), { threadId: "worker-topic" });
+    expect(adapter.editMessageRemoveButtons).toHaveBeenCalledWith("fleet-group", "menu", t("menu.instance_replaced", "worker"), "worker-topic");
   });
   it("model: replaced during the progress edit — not applied, nothing saved", async () => {
     const { apply, persist, replace, select, adapter } = await modelMenu();

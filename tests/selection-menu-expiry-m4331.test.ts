@@ -33,7 +33,7 @@ function rig(platform: "telegram" | "discord") {
   const post = vi.fn<(text: string, choices: { id: string; label: string }[]) => Promise<string>>().mockResolvedValue("menu");
   const retireButtons = vi.fn().mockResolvedValue(undefined);
   const adapter = {
-    id: platform, type: platform, sendText, editMessageRemoveButtons,
+    id: platform, type: platform, sendText, editMessageRemoveButtons, editMessage: vi.fn().mockResolvedValue(undefined),
     promptUser: (chatId: string, text: string, choices: { id: string; label: string }[]) => post(text, choices),
   };
   const slash = {
@@ -89,6 +89,7 @@ it.each(cases)("%s %s retires at five minutes and answers an expired or post-res
   }
   const choice = r.post.mock.calls[0]![1].find(c => !c.id.endsWith(":__refresh__"))!.id;
   expect(await r.press(choice, "other")).toHaveBeenCalledExactlyOnceWith(t("menu.only_opener"));
+  expect(await r.press(choice, "owner", undefined, "other-message")).toHaveBeenCalledExactlyOnceWith(t("menu.wrong_place"));
   expect(await rig(platform).press(choice)).toHaveBeenCalledExactlyOnceWith(t(expired));
 
   await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
@@ -119,22 +120,40 @@ it("retires a Telegram keyboard even if the post finishes after the menu expired
   expect(r.editMessageRemoveButtons).toHaveBeenCalledExactlyOnceWith("room", "slow-menu", t("effort.selection_expired"), undefined);
 });
 
-it.each([true, false])("binds a refreshed Discord model menu to the same message's fresh interaction: %s", async sameMessage => {
+it("rejects a mismatched Discord model refresh and lets the genuine click redraw and retire it", async () => {
   vi.useFakeTimers();
   const r = rig("discord");
-  vi.spyOn(r.fm, "getModelOptionsWithSource").mockResolvedValue({ models: [{ id: "sonnet", label: "Sonnet" }], source: "live" });
+  const catalog = vi.spyOn(r.fm, "getModelOptionsWithSource").mockResolvedValue({ models: [{ id: "sonnet", label: "Sonnet" }], source: "live" });
   await r.fm.handleModelSlash(r.slash, "discord");
   const freshEdit = vi.fn().mockResolvedValue("menu");
   const refresh = r.post.mock.calls[0]![1].find(c => c.id.endsWith(":__refresh__"))!.id;
-  await r.press(refresh, "owner", freshEdit, sameMessage ? "menu" : "different");
+  expect(await r.press(refresh, "owner", freshEdit, "different")).toHaveBeenCalledExactlyOnceWith(t("menu.wrong_place"));
+  expect(catalog).not.toHaveBeenCalled();
+  expect(freshEdit).not.toHaveBeenCalled();
+  await r.press(refresh, "owner", freshEdit);
+  expect(catalog).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(5 * 60_000);
-  if (sameMessage) {
-    expect(freshEdit).toHaveBeenCalledTimes(2);
-    expect(freshEdit.mock.calls[0]![2]).toBe("select");
-    expect(freshEdit.mock.calls[1]).toEqual([t("model.selection_expired")]);
-    expect(r.retireButtons).not.toHaveBeenCalled();
-  } else {
-    expect(freshEdit).not.toHaveBeenCalled();
-    expect(r.retireButtons).toHaveBeenCalledExactlyOnceWith(t("model.selection_expired"));
-  }
+  expect(freshEdit).toHaveBeenCalledTimes(2);
+  expect(freshEdit.mock.calls[0]![2]).toBe("select");
+  expect(freshEdit.mock.calls[1]).toEqual([t("model.selection_expired")]);
+  expect(r.retireButtons).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("checks the posted message and pending nonce after a slow post, expired=%s", async expired => {
+  vi.useFakeTimers();
+  const r = rig("telegram");
+  let posted!: (id: string) => void;
+  r.post.mockReturnValueOnce(new Promise(resolve => { posted = resolve; }));
+  const opening = r.fm.promptEffortMenu("worker", "owner", "room", r.adapter, "room", undefined, "telegram");
+  const choice = r.post.mock.calls[0]![1][0]!.id;
+  const wrong = r.press(choice, "owner", undefined, "other-message");
+  const genuine = r.press(choice, "owner", undefined, "slow-menu");
+  expect(r.switchEffort).not.toHaveBeenCalled();
+  if (expired) await vi.advanceTimersByTimeAsync(5 * 60_000);
+  posted("slow-menu");
+  await opening;
+  expect(await wrong).toHaveBeenCalledExactlyOnceWith(t(expired ? "effort.selection_expired" : "menu.wrong_place"));
+  await genuine;
+  if (expired) expect(r.switchEffort).not.toHaveBeenCalled();
+  else expect(r.switchEffort).toHaveBeenCalledExactlyOnceWith("worker", "low", { current: expect.any(Function) });
 });

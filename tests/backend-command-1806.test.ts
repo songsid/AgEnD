@@ -445,7 +445,7 @@ describe("the Telegram flow", () => {
     await f.any.handleBackendSelection({ callbackData: id, userId: "stranger", chatId: "chan", ack }, "telegram");
     expect(ack).toHaveBeenCalledWith(t("menu.only_opener"));
     expect(f.promptUser).toHaveBeenCalledTimes(1);
-    await f.any.handleBackendSelection({ callbackData: id, userId: "admin", chatId: "chan" }, "telegram");
+    await f.any.handleBackendSelection({ callbackData: id, userId: "admin", chatId: "chan", messageId: "menu-1" }, "telegram");
     expect(f.promptUser).toHaveBeenCalledTimes(2);
   });
 
@@ -569,7 +569,7 @@ describe("Discord", () => {
     const pick = async (from: ReturnType<typeof vi.fn>, label: string) => {
       const buttons = from.mock.calls.at(-1)![1] as Array<{ id: string; label: string }>;
       const id = buttons.find(b => b.label === label || b.label.startsWith(`${label} `))!.id;
-      await f.any.handleBackendSelection({ callbackData: id, userId: "admin", chatId: "chan" }, "discord");
+      await f.any.handleBackendSelection({ callbackData: id, userId: "admin", chatId: "chan", messageId: "reply" }, "discord");
     };
     await pick(s.respondChoices, "codex");
     await pick(s.respondChoices, "GPT-5.5");
