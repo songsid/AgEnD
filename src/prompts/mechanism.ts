@@ -228,7 +228,9 @@ export abstract class PromptMechanism {
       else if (this.promptOverdue(entry)) this.expireNoncePrompt(nonce, entry);
       // Offered on the dashboard only once it is live on the platform (a failed post is disarmed above),
       // and only if nothing claimed or expired it meanwhile.
-      if (!opts.keepBodyOnEnd && webPromptKind(opts.prefix) === "answer" && this.pendingNonceButtons.get(nonce) === entry) {
+      const webKind = webPromptKind(opts.prefix);
+      if (!opts.keepBodyOnEnd && (webKind === "answer" || (webKind === "settings" && entry.settingsWebAnswer))
+          && this.pendingNonceButtons.get(nonce) === entry) {
         // #1990: on the dashboard an instance's name opens its terminal View (where the prompt is answered by hand).
         const web = opts.extra?.policySave ? { text: opts.message, textLinks: [] } : renderPlaceRefs(opts.message, "web", target => {
           const route = target.kind === "instance" && Object.hasOwn(this.fleetConfig?.instances ?? {}, target.name) ? webRoute("view", target.name) : undefined;
@@ -242,9 +244,8 @@ export abstract class PromptMechanism {
           actions: [...opts.choices.map(c => ({ id: c.action, label: c.webLabel ?? c.label, ...(c.hint ? { hint: c.hint } : {}), ...(c.role ? { role: c.role } : {}), ...(c.confirmation ? { confirmation: c.confirmation } : {}) })), ...(opts.webInput ? [{ id: opts.webInput.action, label: opts.webInput.label, input: true as const }] : [])],
           expiresAt: entry.deadline!,
         };
-        this.emitSseEvent("prompt", webPromptFrame(entry, { instance: entry.instanceName, nonce, ...entry.web }));
-      }
-      if (webPromptKind(entry.prefix) === "settings" && this.pendingNonceButtons.get(nonce) === entry) {
+        this.emitSseEvent("prompt", webPromptFrame(entry, webKind === "settings" ? { nonce } : { instance: entry.instanceName, nonce, ...entry.web }));
+      } else if (webKind === "settings" && this.pendingNonceButtons.get(nonce) === entry) {
         this.emitSseEvent("prompt", webPromptFrame(entry, { nonce }));
       }
       return nonce;
@@ -455,7 +456,9 @@ export abstract class PromptMechanism {
     // Claim before any await: double clicks and duplicate callback delivery
     // can never act twice for state-changing actions.
     this.pendingNonceButtons.delete(match[1]);
-    this.recordPromptDecision(pending, fromWeb ? this.policyWebActors.get(data)?.()?.label ?? data.username ?? webActorLabel : data.username || data.userId);
+    this.recordPromptDecision(pending, fromWeb
+      ? (pending.settingsWebAnswer ? webActorLabel : this.policyWebActors.get(data)?.()?.label ?? data.username ?? webActorLabel)
+      : data.username || data.userId);
     this.rememberEndedNonce(pending);
     if (pending.timer) clearTimeout(pending.timer);
     if (fromWeb) this.webPromptClaims.add(data);
@@ -675,6 +678,15 @@ export abstract class PromptMechanism {
     if (entry.adapterId !== "web" && this.adapters.get(entry.adapterId) !== entry.adapter) return undefined;
     if (kind === "settings") {
       const platform = entry.adapter.type;
+      if (entry.settingsWebAnswer) {
+        if (!entry.messageId || (platform !== "discord" && platform !== "telegram") || entry.deadline === undefined
+            || entry.confirmationCurrent?.() !== true) return undefined;
+        if (entry.web && actor?.platform === platform && this.adapters.get(actor.adapterId)?.type === platform
+            && entry.confirmationAdmin?.(actor.userId) === true) {
+          return { kind: "answer", instance: entry.instanceName, nonce, since: entry.createdAt ?? 0, ...entry.web };
+        }
+        return { kind: "status", status: "settings", platform, instance: entry.instanceName, nonce, expiresAt: entry.deadline, since: entry.createdAt ?? 0 };
+      }
       if (!entry.messageId || !actor || actor.adapterId !== entry.adapterId || actor.platform !== platform || !entry.confirmationAdmin?.(actor.userId)
           || (platform !== "discord" && platform !== "telegram") || entry.deadline === undefined) return undefined;
       return { kind: "status", status: "settings", platform, instance: entry.instanceName, nonce, expiresAt: entry.deadline, since: entry.createdAt ?? 0 };
@@ -719,10 +731,25 @@ export abstract class PromptMechanism {
     return !!entry?.policySave || entry?.remoteCard?.humanOnly === true;
   }
 
+  protected verifiedPromptActor(data: AdapterCallbackData): ContactPerson | null {
+    return this.webPromptViewers.get(data)?.()?.actor ?? null;
+  }
+
   async clickWebPrompt(instance: string, nonce: string, action: string, text?: string, humanSession = false, verifiedActor?: () => ContactPerson | null, displayName?: string, readViewer?: () => WebPromptViewer | undefined): Promise<{ status: 200 | 400 | 403 | 409; error?: string; reason?: PromptReason; completion?: WebPromptCompletion }> {
     if (!/^[0-9a-f]{32}$/.test(nonce) || !/^[a-z][a-z0-9-]{0,23}$/.test(action)) return { status: 400, error: promptReason("invalid-answer"), reason: "invalid-answer" };
     const entry = this.visibleWebPrompt(instance, nonce);
     if (!entry?.web) return { status: 409, error: promptReason("unknown"), reason: "unknown" };
+    if (entry.settingsWebAnswer) {
+      const read = readViewer, viewer = read?.();
+      if (!viewer?.actor || this.projectWebPrompt(entry, viewer)?.kind !== "answer") {
+        return { status: 409, error: promptReason("unknown"), reason: "unknown" };
+      }
+      const { platform, adapterId, userId } = viewer.actor;
+      readViewer = () => {
+        const live = read?.(), actor = live?.actor;
+        return actor?.platform === platform && actor.adapterId === adapterId && actor.userId === userId ? live : undefined;
+      };
+    }
     if (entry.remoteCard?.humanOnly && !humanSession) return { status: 403, error: promptReason("verified-admin"), reason: "verified-admin" };
     const choice = entry.web.actions.find(a => a.id === action);
     if (!choice) return { status: 400, error: promptReason("invalid-answer"), reason: "invalid-answer" };
