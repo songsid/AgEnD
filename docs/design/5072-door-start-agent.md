@@ -1,13 +1,13 @@
 # Start a new agent from an AI App over the Fleet door (#5072, M-4349)
 
-Status: approved (leader, Fable), 2026-12-10. The direction is approved, with the leader's answers in section 10 and Fable's review in sections 5 and 7. Nothing is built.
+Status: approved (leader, Fable), 2026-12-10; tool_set corrected at build time (section 3). The direction is approved, with the leader's answers in section 10 and Fable's review in sections 5 and 7. Nothing is built.
 
 Decision (maintainer, 2026-12-10, on #5072): the handoff is one new tool on the Fleet MCP door from #5056. There is no separate
 App integration. Selection, preview and confirmation happen in the App's own chat, and nothing reaches the Fleet before the
 person confirms. The tool creates a **new** agent and delivers the confirmed content as its first task. It makes no
 same-session claim. One operation creates at most one agent and delivers at most one first task, across retries and
 crashes. An optional Hub room uses the existing share, request and accept steps. The first slice requires an installed and
-connected Fleet. The new agent is top-level with no team unless asked, and its tool_set follows create_instance's rules.
+connected Fleet. The new agent is top-level with no team unless asked, and it gets the Fleet's default tool_set (section 3).
 Line: 2.4.x (`release/2.3.5-alpha`).
 
 Facts about today's code come from `release/2.3.5-alpha` (December 10). Section 1 lists them with their files.
@@ -48,7 +48,6 @@ start_agent {
   context: string               // required, 1–65,536 bytes of UTF-8: the confirmed content, as the person previewed it.
   description?: string          // ≤ 200 characters. Default: "Started from an AI App by <person>."
   backend?: string              // a backend this Fleet can run. Default: the Fleet default.
-  tool_set?: string             // a profile a person may choose in Settings (never `general`). Default: as Settings' New agent.
 }
 ```
 
@@ -80,8 +79,14 @@ second agent or sends a second task. The same `operation_id` with different argu
   ended before the create, the operation is refused and its task is never queued. If it has ended after the create
   but before the settle, the agent stays (it was made with authority) and the task is not queued: state `started`, task
   `failed`, message `"The agent was started, but its first task wasn't sent because this connection is no longer allowed."`
-- **No new capability:** `tool_set` goes through the same grant check as Settings' New agent. `general` is never accepted,
-  and neither is a second General. `backend` must be one this Fleet can run.
+- **No new capability: no `tool_set` argument** (corrected at build time, leader and Fable, 2026-12-10). The earlier
+  drafts said a door `tool_set` would go through Settings' New agent grant check. There is none: the New agent form never
+  sends `tool_set`, and a web create that carries one is held for confirmation (`settings-http-confirmation.ts`, the
+  ordinary-create keys). A door argument would have let a token choose `full` or `coordinator` without that step. So
+  the new agent gets what an ordinary web create gets: `defaults.tool_set`, else `worker`, and never `full` (if the
+  default is `full`, it gets `worker`). The person changes it in Settings. A `tool_set` argument can come later through
+  the held-change path, on its own card.
+- **No second General**, and `backend` must be one this Fleet can run.
 - **Limits:** one handoff runs at a time per token. A second, different operation while one is `in_progress` is refused
   with `"Another handoff is still starting. Try again when it finishes."` There is no new Fleet-wide agent cap.
 
@@ -94,7 +99,11 @@ These are the same as Settings' New agent, except where noted:
 - **Channel:** a topic named after `name` on the Fleet's chat connection. A web-only Fleet gets none.
 - **`only_agend_connectors`:** the new-agent default.
 - **Description:** `description`, else `"Started from an AI App by <person>."`.
-- **The first task's text:** what the agent receives, attributed `<person>@muse-door` like a door message:
+- **The first task's text:** what the agent receives, attributed `<person>@muse-door` like a door message. Door sends
+  don't use the outbox, so this is the door's first outbox row: a new kind, `fleet_door_task`, delivered through the
+  pump's ordinary `fleet_inbound` path without a `from_instance`, so the agent sees the person, not `agend-system`. The
+  pump accepts it only from `agend-system` with a `fleet-door:` source key. It is never a `human_control` row and
+  carries no human receipt:
 
   ```
   [Handed over from an AI App by <person>. You are a new agent: this is not a continuation of that App's session.]
@@ -221,6 +230,7 @@ The tool's description, which the App's model reads, in English:
 
 > Start a new agent in this Fleet and give it the content the person confirmed as its first task. Use it only after the
 > person has seen exactly what will be sent and agreed. It starts a new agent; it does not continue this chat's session.
+> The new agent gets this Fleet's default tools: tell the person, and that they can change them in Settings.
 > Reuse the same operation_id when you retry.
 
 The result messages are the ones quoted above, plus:
@@ -266,7 +276,7 @@ Reviewers: Fable (an authority change: agents created from outside the dashboard
 
 From Fable's review, answered by the leader (2026-12-10):
 
-5. **`tool_set` in the App:** the tool description tells the App to show the person the `tool_set` before confirming.
-   Left out, it is Settings' New agent default, never `full`.
+5. **`tool_set`:** no argument in the first slice (corrected at build time, section 3). The tool description says the
+   new agent gets the Fleet's default tools, which the person can change in Settings.
 6. **A daily cap:** none. The token is the owner's, and every new agent is visible in the Fleet: a cap would gate
    without a named threat.
