@@ -1,5 +1,6 @@
 import {requireRequestContextPolicy,type RequestContextPolicyPort} from "./request-context-policy.js";
 import { redactForAgent } from "./settings-redaction.js";
+import { ROOM_HISTORY_AGENT_NOTE } from "./hub/room-history-model.js";
 import { ProposeContactChangeArgs, ContactStateArgs, contactProposalRefusal } from "./contact-change-proposals.js";
 import { compactDeliveryStatus, compactSendAck } from "./tool-receipt-output.js";
 import { ContactHeldError } from "./contact-auth-service.js";
@@ -2922,7 +2923,9 @@ const hubRoom = (kind: "list"|"post"|"members"|"history"|"people"|"intro"): Hand
       ...(value.receipt_id ? {receiptId:value.receipt_id} : {})}) ?? {ok:false as const,code:"unavailable"};
     const reasons:Record<string,string>={uncertain:"Not confirmed: this message may already have arrived; do not resend as a fresh call.",stale:"The sending agent or its sharing changed; check hub_room_list before trying again.",invalid:"Check the room, message and files; files are supported only in a compatible one-to-one chat.",conflict:"This operation or duplicate message was already used; check the chat before sending anything else.",unavailable:"No compatible connected Hub is available for this agent.",denied:"This agent is not allowed to post in that chat.",revoked:"The person's permission to ask this agent is no longer current.","not-found":"Use a current chat ID from hub_room_list."};
     respond(!result.ok&&!("message" in result)?{...result,message:reasons[result.code]??"This Hub refused the message; check hub_room_list before trying again."}:result);
-  } else if(kind === "history") {const {room,...options}=parsed.data as {room:string}&import("./hub/room-history-model.js").RoomHistoryOptions;respond(await ctx.hubRoomHistory?.(caller,room,options)??{ok:false,code:"unavailable"});}
+  } else if(kind === "history") {const {room,...options}=parsed.data as {room:string}&import("./hub/room-history-model.js").RoomHistoryOptions;const result=await ctx.hubRoomHistory?.(caller,room,options)??{ok:false as const,code:"unavailable" as const};
+    // M-4354: the agent reads the note in today's words; the wire keeps ROOM_HISTORY_NOTE so Hubs and Fleets of either version still agree.
+    respond(result.ok?{...result,note:ROOM_HISTORY_AGENT_NOTE}:result);}
   else if(kind === "members") {const {room,...options}=parsed.data as {room:string}&import("./hub/room-members-model.js").RoomMemberOptions;respond(await ctx.hubRoomMembers?.(caller,room,...(Object.keys(options).length?[options]:[]))??{ok:false,code:"unavailable"});}
   else if(kind === "people") respond(await ctx.hubPeopleSearch?.(caller,(parsed.data as {q:string}).q)??{ok:false,code:"unavailable"});
   else respond(await ctx.hubRoomList?.(caller) ?? {ok:false,code:"unavailable"});
