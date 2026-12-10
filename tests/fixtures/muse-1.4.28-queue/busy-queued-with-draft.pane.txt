@@ -1,0 +1,40 @@
+
+  Muse Code 1.4.28
+
+❯ QRunH start
+
+◇ Ran sleep 15 — running (3s · esc to interrupt)
+└ (ctrl+b to send to background)
+
+◆ Queued input
+└ [agend-delivery-id:QMsgH-0000-4000-8000-000000000001] [from:AgEnD Leader (agend-leader-t1)] QMsgH: please read this.
+  line 0 of QMsgH body text (message_id: xmsg-QMsgH | correlation_id: c-QMsgH)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ a short draft
+  second line
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  mock-model · high · /home/u/work · Launch overrides                                          steering the running turn
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,0 +1,40 @@
+
+  Muse Code 1.4.28
+
+❯ QRunA start the long run
+
+◈ Ran sleep 5 — running (3s · esc to interrupt)
+└ (ctrl+b to send to background)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ [agend-delivery-id:QMsgOne-0000-4000-8000-000000000001]
+  [from:AgEnD Leader (agend-leader-t1)] QMsgOne: please read this.
+  line 0 of QMsgOne body text
+  line 1 of QMsgOne body text
+  (message_id: xmsg-QMsgOne | correlation_id: c-QMsgOne)
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  mock-model · high · /home/u/work · Launch overrides
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

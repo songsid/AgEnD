@@ -1,0 +1,40 @@
+
+  Muse Code 1.4.28
+
+❯ QRunG start
+
+◈ Ran sleep 20 — running (2s · esc to interrupt)
+└ (ctrl+b to send to background)
+
+◆ Queued input · ↑ to edit · esc to send now
+└ [Pasted Content 1366 chars]
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  mock-model · high · /home/u/work · Launch overrides                                          steering the running turn
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
