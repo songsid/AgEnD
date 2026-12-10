@@ -8,9 +8,14 @@ export type SetupTokenRequest =
  | { operation: "start"; profile: string | null; revision: number; restart?: boolean; consumersRevision?: string }
  | { operation: "read" | "cancel"; id: string }
  | { operation: "input"; id: string; revision: number; action: SignInAction };
-export type SetupTokenView = { login: StructuredSignInView; credential?: ClaudeCredentialMetadata; pending?: string[]; started?: string };
+/**
+ * M-4314: the sign-in ended with a token but saving it was refused — said as what it is (nothing was saved, and why),
+ * not as a sign-in that could not be confirmed. `agent`: the one that blocked an in-use refusal, when known.
+ */
+export type SetupTokenSaveRefusal = { code: ClaudeCredentialError["code"]; agent?: string };
+export type SetupTokenView = { login: StructuredSignInView; credential?: ClaudeCredentialMetadata; pending?: string[]; started?: string; saveRefused?: SetupTokenSaveRefusal };
 export type SetupTokenOwner = { handle: string; actor: CredentialActor; current(): boolean };
-type TokenRun = { owner: SetupTokenOwner; profile: string | null; revision: number; session: StructuredSignIn; result?: { credential: ClaudeCredentialMetadata; pending: string[] } };
+type TokenRun = { owner: SetupTokenOwner; profile: string | null; revision: number; session: StructuredSignIn; result?: { credential: ClaudeCredentialMetadata; pending: string[] }; saveRefused?: SetupTokenSaveRefusal };
 export class ClaudeSetupTokens {
  private run: TokenRun | null = null;
  constructor(private readonly deps: {
@@ -22,7 +27,7 @@ export class ClaudeSetupTokens {
  private same(owner: SetupTokenOwner): boolean { return !!this.run && this.run.owner.handle === owner.handle && JSON.stringify(this.run.owner.actor) === JSON.stringify(owner.actor) && owner.current(); }
  private view(owner: SetupTokenOwner): SetupTokenView {
   if (!this.same(owner)) throw new ClaudeCredentialError("session-changed");
-  const run = this.run!; return { login: run.session.view(run.owner), ...(run.result ? { credential: run.result.credential, pending: run.result.pending } : {}) };
+  const run = this.run!; return { login: run.session.view(run.owner), ...(run.result ? { credential: run.result.credential, pending: run.result.pending } : {}), ...(run.saveRefused ? { saveRefused: run.saveRefused } : {}) };
  }
  async operation(owner: SetupTokenOwner, request: SetupTokenRequest): Promise<SetupTokenView> {
   if (!owner.current()) throw new ClaudeCredentialError("session-changed");
@@ -51,7 +56,12 @@ export class ClaudeSetupTokens {
       await transport.close();
       const claim = ownClaim;
       if (!current() || !claim || claim.kind !== "web") throw new ClaudeCredentialError("session-changed");
-      run.result = await this.deps.commit(request.profile, request.revision, token, owner.actor, request, current, claim);
+      try { run.result = await this.deps.commit(request.profile, request.revision, token, owner.actor, request, current, claim); }
+      catch (error) {
+       // The session still ends failed (the throw below); the dialog reads why the save was refused from the view.
+       if (error instanceof ClaudeCredentialError && error.code !== "session-changed") run.saveRefused = { code: error.code, ...(error.code === "in-use" && error.agent ? { agent: error.agent } : {}) };
+       throw error;
+      }
       return "valid";
      } finally { token = null; }
     },

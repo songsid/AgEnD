@@ -44,7 +44,7 @@ import { thinkingOn } from "./log-service.js";
 import type { TmuxControlClient } from "./tmux-control.js";
 import type { FleetInstructionsParams } from "./instructions.js";
 import type { DeliveryStatus } from "./status-emojis.js";
-import { clearPausedMarker, hasPausedMarker, readPausedAt, readPauseReason, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
+import { clearPausedMarker, hasPausedMarker, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker, type PauseReason, type WakeReason } from "./pause-marker.js";
 import { antigravityCapKey, reportProviderRateLimit } from "./usage/provider-alerts.js";
 import { isFleetStartCommandLine } from "./fleet-lock.js";
 import { GENERAL_PAUSE_ERROR, isGeneralInstance, GENERAL_NAME } from "./general-instance.js";
@@ -2273,6 +2273,12 @@ export class InstanceLifecycle {
     }, this.ctx.logger, `autoPause[${name}]`));
 
     daemon.on("auto_paused", (data: { pausedAt: number; reason: PauseReason }) => {
+      // M-4314: a sign-in pause is for the login this daemon was launched with. If the agent is moved to another login,
+      // the pause (and its Needs you item) no longer applies; the manager compares against this record.
+      if (isSignInPause(data.reason)) {
+        try { writePausedLogin(this.ctx.getInstanceDir(name), launchBinding); }
+        catch (err) { this.ctx.logger.warn({ name, err: (err as Error).message }, "Could not record the login a sign-in pause is for"); }
+      }
       this.ctx.eventLog?.insert(name, "instance_paused", { reason: data.reason, paused_at: data.pausedAt });
       this.ctx.logger.info({ name, ...data }, "Instance paused");
       this.ctx.setTopicIcon(name, "remove");
@@ -2442,10 +2448,12 @@ export class InstanceLifecycle {
       const instanceDir = this.ctx.getInstanceDir(name);
       const pausedAt = this.getLastPausedAt(name) ?? Date.now();
       const reason = readPauseReason(instanceDir);
+      const pausedLogin = readPausedLogin(instanceDir);
       await this.stop(name, transition);
       // Our stop invalidates once; a newer stop/restart must not be revived.
       if (this.epochOf(name) !== epoch + 1) throw new SupersededStartError(name);
       writePausedMarker(instanceDir, pausedAt, reason);
+      if (pausedLogin && isSignInPause(reason)) writePausedLogin(instanceDir, pausedLogin);
       daemon = undefined;
     }
     if (daemon) {
@@ -2462,6 +2470,7 @@ export class InstanceLifecycle {
       if (!hasPausedMarker(instanceDir)) throw new Error(`Cannot wake stopped instance '${name}'`);
       const pausedAt = readPausedAt(instanceDir) ?? Date.now();
       const reason = readPauseReason(instanceDir);
+      const pausedLogin = readPausedLogin(instanceDir);
       clearPausedMarker(instanceDir);
       this.markActivitySeedNow(name);
       const startedAt = performance.now();
@@ -2471,6 +2480,7 @@ export class InstanceLifecycle {
       } catch (err) {
         this.clearActivitySeedNow(name);
         writePausedMarker(instanceDir, pausedAt, reason);
+        if (pausedLogin && isSignInPause(reason)) writePausedLogin(instanceDir, pausedLogin);
         if (isNativePaneInstance(this.ctx.fleetConfig?.instances[name])) this.ctx.setNativePanePaused?.(name, true);
         throw err;
       }

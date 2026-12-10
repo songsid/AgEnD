@@ -13,7 +13,8 @@ export interface ClaudeCredentialMetadata {
 }
 export type CredentialActor = { adapterId: string; userId: string };
 export class ClaudeCredentialError extends Error {
-  constructor(readonly code: "invalid" | "conflict" | "unavailable" | "in-use" | "profile-unknown" | "session-changed") { super(code); }
+  /** M-4314: `agent` — for in-use, the agent on the account that could not take the change (busy or paused). Never a value. */
+  constructor(readonly code: "invalid" | "conflict" | "unavailable" | "in-use" | "profile-unknown" | "session-changed", readonly agent?: string) { super(code); }
 }
 interface Row { id: string; profile: string; revision: number; kind: ClaudeCredentialKind | null; payload: Buffer | null; updated_at: string; source: "managed" | "subscription"; }
 function fail(): never { throw new ClaudeCredentialError("unavailable"); }
