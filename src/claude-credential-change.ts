@@ -30,11 +30,11 @@ export async function changeIdleClaudeCredential(port:{
   for(const consumer of port.consumers){
    const release=consumer.holdPaused?.()??null;
    if(release){paused.push({name:consumer.name,release});port.assertCurrent();continue;}
-   if(consumer.ready&&!await consumer.ready())throw new ClaudeCredentialError("in-use");
+   if(consumer.ready&&!await consumer.ready())throw new ClaudeCredentialError("in-use",consumer.name);
    active.push(consumer);port.assertCurrent();
   }
   for(const consumer of active){
-   if(!await consumer.quiesce())throw new ClaudeCredentialError("in-use");
+   if(!await consumer.quiesce())throw new ClaudeCredentialError("in-use",consumer.name);
    held.push(consumer);port.assertCurrent();
   }
   for(const consumer of held){await consumer.stop();stopped.push(consumer.name);port.assertCurrent();}
