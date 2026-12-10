@@ -5295,8 +5295,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try { open = typeof turn === "string" || this.hubContactRestricted(agent); } catch { open = true; }
     if (!open) return null;
     if (turn === null && ["reply", "edit_message", "react"].includes(tool)) return null;
-    this.logger.warn({ instance: agent, tool, code }, "hub-turn floor: refused");
-    return new RequestContextPolicyError(code).message;
+    // M-4356 (Prism): "this turn answers a Hub question" only for a known Hub answer turn. With no known turn (an open
+    // window, or one that can't be read) the refusal says only that AgEnD couldn't confirm the post may go.
+    const said = code === "hubturn" && typeof turn !== "string" ? "hubunknown" : code;
+    this.logger.warn({ instance: agent, tool, code: said }, "hub-turn floor: refused");
+    return new RequestContextPolicyError(said).message;
   }
   hubContactQuestion(agent: string): string | null { return this.contactWindows().restrictingQuestion(agent, this.hubSettledOutsideTurn()); }
   /**
