@@ -303,14 +303,14 @@ describe("Discord slash and component placement", () => {
       expect(start).toHaveBeenCalledWith(expect.objectContaining({ adapterId: adapter.id, channelId, guildId: GUILD }), "codex");
       vi.spyOn(fm, "getModelOptions").mockResolvedValue([{ id: "fixture-model", label: "Fixture model" }]);
       vi.spyOn(fm, "effortLevelsFor").mockReturnValue(["high"]);
-      for (const [command, handler, pending] of [
-        ["model", "handleModelSlash", fm.pendingModelSelects],
-        ["effort", "handleEffortSlash", fm.pendingEffortSelects],
+      for (const [command, handler] of [
+        ["model", "handleModelSlash"],
+        ["effort", "handleEffortSlash"],
       ] as const) {
         await fm[handler](event(command), adapter.id);
-        const entries = [...pending.values()];
+        const entries = [...fm.pendingNonceButtons.values()].filter((entry: any) => entry.prefix === command + "-select:");
         expect(entries, command).toHaveLength(1);
-        expect(entries[0]).toMatchObject({ channelId, adapterId: adapter.id });
+        expect(entries[0]).toMatchObject({ chatId: channelId, adapterId: adapter.id });
         clearTimeout(entries[0].timer);
       }
       const place = { guildId: GUILD, channel, channelId, user: { id: "700000000000000004" },

@@ -24,7 +24,7 @@ const fleets: FleetManager[] = [];
 afterEach(async () => {
   setLocale("en");
   for (const fleet of fleets.splice(0)) {
-    for (const pending of (fleet as any).pendingClassicStarts.values()) clearTimeout(pending.timer);
+    for (const pending of (fleet as any).pendingNonceButtons.values()) clearTimeout(pending.timer);
   }
   // No adapter.start/polling was called. Stop only the private in-memory
   // grammy object and its HTTP agents; never a fleet/process lifecycle.

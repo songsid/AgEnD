@@ -2,22 +2,29 @@ import { afterEach, expect, it } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
 import { setLocale } from "../src/locale.js";
 
-afterEach(() => setLocale("en"));
+const homes: string[] = [];
+afterEach(() => {
+  setLocale("en");
+  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+});
 function rig() {
   const events: string[] = [];
-  const state = Object.assign(Object.create(FleetManager.prototype), {
+  const adapter = { id: "fake-adapter", type: "telegram" };
+  const home = mkdtempSync(join(tmpdir(), "agend-3339-"));
+  homes.push(home);
+  const state = Object.assign(new FleetManager(home), {
+    adapter,
     validateClassicStart: () => undefined,
     getMissingBackendWarning: () => undefined,
     handleClassicStart: async () => { events.push("registered"); return "Started"; },
-    pendingClassicStarts: new Map(),
-    logger: { warn() {} },
+    isBackendInstalled: () => true,
   }) as any;
   const respond = async (text: string) => { events.push(text); return "fake-message"; };
-  return { state, events, respond };
+  return { state, events, respond, adapter };
 }
 async function pickRestricted(state: any, userId = "fake-admin") {
-  const nonce = [...state.pendingClassicStarts.keys()].at(-1);
-  const pending = state.pendingClassicStarts.get(nonce);
+  const nonce = [...state.pendingNonceButtons.keys()].at(-1);
+  const pending = state.pendingNonceButtons.get(nonce);
   await state.handleClassicModeSelection({
     callbackData: `classic-mode:${nonce}:restricted`,
     chatId: "fake-room", messageId: "menu", userId,
@@ -43,24 +50,22 @@ for (const locale of ["en", "zh-TW"] as const) {
   });
   it(`${locale}: the backend chooser discloses fallback before creating the restricted room`, async () => {
     setLocale(locale);
-    const { state, events, respond } = rig();
-    const timer = setTimeout(() => {}, 60_000);
+    const { state, events, respond, adapter } = rig();
     const showMenu = async (text: string, choices: { id: string }[]) => {
       events.push(text);
       events.push(choices.map((choice) => choice.id).join(" "));
       return "menu";
     };
-    try {
-      state.pendingClassicStarts.set("fake-nonce", {
-        channelId: "fake-room", channelName: "fake-room", userId: "fake-admin", adapterId: "fake-adapter",
-        timer, complete: respond, phase: "backend", showMenu,
-      });
-      await state.finishClassicBackendSelection("fake-nonce", "codex");
-      expect(events.some((value) => String(value).includes(phrase))).toBe(true);
-      expect(events).not.toContain("registered");
-      expect(state.pendingClassicStarts.has("fake-nonce")).toBe(false);
-      await pickRestricted(state);
-      expect(events.filter((value) => value === "registered")).toHaveLength(1);
-    } finally { clearTimeout(timer); }
+    Object.assign(adapter, { promptUser: (_chat: string, text: string, choices: { id: string }[]) => showMenu(text, choices) });
+    await state.beginClassicBackendSelection({
+      channelId: "fake-room", channelName: "fake-room", userId: "fake-admin", respond,
+    }, adapter);
+    const backend = events.flatMap(line => line.split(" ")).find(id => /^classic-backend:.*:codex$/.test(id))!;
+    await state.handleClassicBackendSelection({ callbackData: backend, chatId: "fake-room", messageId: "menu", userId: "fake-admin" });
+    expect(events.some(value => value.includes(phrase))).toBe(true);
+    expect(events).not.toContain("registered");
+    expect(state.pendingNonceButtons.has(backend.split(":")[1])).toBe(false);
+    await pickRestricted(state);
+    expect(events.filter(value => value === "registered")).toHaveLength(1);
   });
 }

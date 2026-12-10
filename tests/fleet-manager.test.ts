@@ -1563,6 +1563,7 @@ describe("FleetManager", () => {
         editMessageRemoveButtons: vi.fn().mockResolvedValue(undefined),
       } as any;
 
+      fm.adapter = adapter;
       await (fm as any).beginClassicBackendSelection({
         command: "start",
         channelId: "12345",
@@ -1616,6 +1617,7 @@ describe("FleetManager", () => {
       const respondButtons = vi.fn().mockResolvedValue("mode-1");
       const retireButtons = vi.fn().mockResolvedValue(undefined);
 
+      fm.adapter = { id: "discord", type: "discord" } as any;
       await (fm as any).handleClassicStartSlash({
         command: "start",
         channelId: "channel-1",
@@ -1697,6 +1699,7 @@ describe("FleetManager", () => {
     const editMessageRemoveButtons = vi.fn().mockResolvedValue(undefined);
     const adapter = { id: "telegram", type: "telegram", promptUser, editMessageRemoveButtons } as any;
 
+    fm.adapter = adapter;
     await (fm as any).beginClassicBackendSelection({
       command: "start",
       channelId: "12345",
@@ -1759,6 +1762,7 @@ describe("FleetManager", () => {
         editMessageRemoveButtons: vi.fn().mockResolvedValue(undefined),
       } as any;
 
+      fm.adapter = adapter;
       await (fm as any).beginClassicBackendSelection({
         command: "start",
         channelId: "12345",
