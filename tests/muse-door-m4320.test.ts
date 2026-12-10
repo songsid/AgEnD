@@ -76,8 +76,90 @@ describe("muse-door responder", () => {
     const { formatHumanInboundMessage } = await import("../src/human-delivery-receipts.js");
     const wire = formatHumanInboundMessage("hello", { source: "muse-door", user: "Owner (via Muse)", user_id: "muse-door:abc", message_id: "m", chat_id: "c" }, "mcp");
     expect(wire.startsWith("[user:Owner \\(via Muse\\)@muse-door#muse-door:abc]\n[App origin: ")).toBe(true);
+    expect(wire).toContain("bound owner's connector");
+    expect(wire).not.toContain("unverified local app");
     const app = formatHumanInboundMessage("hello", { source: "app", user: "Local app", user_id: "local-connector", message_id: "m", chat_id: "c" }, "mcp");
     expect(app.startsWith("[user:Local app@app#local-connector]\n[App origin: ")).toBe(true);
+  });
+
+  it("parses owner and session bindings, and rejects anything else", async () => {
+    const { parseMuseDoorBinding } = await import("../src/muse-door.js");
+    expect(parseMuseDoorBinding("person:discord:123")).toEqual({ kind: "owner", adapterId: "discord", userId: "123" });
+    expect(parseMuseDoorBinding("session:abc")).toEqual({ kind: "session", handle: "abc" });
+    for (const bad of ["person-1", "person:", "person:a:", "session:", "operator", "", "person:a:b:c:d"]) {
+      if (bad === "person:a:b:c:d") {
+        expect(parseMuseDoorBinding(bad)).toEqual({ kind: "owner", adapterId: "a", userId: "b:c:d" });
+      } else expect(parseMuseDoorBinding(bad)).toBeNull();
+    }
+  });
+
+  it("the call gate needs a live token, a current link and a live binding", async () => {
+    const { checkMuseDoorCall, parseMuseDoorBinding } = await import("../src/muse-door.js");
+    const { MuseDoorTokens } = await import("../src/muse-door-tokens.js");
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "muse-door-gate-"));
+    try {
+      const tokens = new MuseDoorTokens(dir);
+      const live = tokens.create("t", "person:d:1", "O");
+      const dead = tokens.create("t", "session:gone", "O");
+      tokens.revoke(dead.record.id);
+      const { checkMuseDoorBinding } = await import("../src/muse-door.js");
+      let admin = true, liveSession = true;
+      const realBinding = (r: { personId: string }) => checkMuseDoorBinding(r as never, {
+        isOwnerAdmin: () => admin, isSessionLive: (h: string) => liveSession && h === "here",
+      });
+      const sess = tokens.create("t", "session:here", "O");
+      expect(checkMuseDoorCall(tokens, sess.secret, null, realBinding)?.id).toBe(sess.record.id);
+      liveSession = false;
+      expect(checkMuseDoorCall(tokens, sess.secret, null, realBinding)).toBeNull();
+      liveSession = true; admin = false;
+      expect(checkMuseDoorCall(tokens, live.secret, null, realBinding)).toBeNull();
+      const gate = (named: boolean, current: boolean) => ({ named, isCurrent: () => current });
+      const bindingOk = (r: { personId: string }) => parseMuseDoorBinding(r.personId)?.kind === "owner";
+      // Live owner token, local: passes; revoked: fails; ex-admin binding: fails.
+      expect(checkMuseDoorCall(tokens, live.secret, null, () => true)?.id).toBe(live.record.id);
+      expect(checkMuseDoorCall(tokens, dead.secret, null, () => true)).toBeNull();
+      expect(checkMuseDoorCall(tokens, live.secret, null, () => false)).toBeNull();
+      // Link: unnamed and rotated links fail even with a live token.
+      expect(checkMuseDoorCall(tokens, live.secret, gate(false, true), () => true)).toBeNull();
+      expect(checkMuseDoorCall(tokens, live.secret, gate(true, false), () => true)).toBeNull();
+      expect(checkMuseDoorCall(tokens, live.secret, gate(true, true), bindingOk)?.id).toBe(live.record.id);
+      // Unknown binding shape fails closed, even with admin rights.
+      admin = true;
+      const odd = tokens.create("t", "legacy-id", "O");
+      expect(checkMuseDoorCall(tokens, odd.secret, null, realBinding)).toBeNull();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("a message is accepted, the token is then revoked, and authority reads false", async () => {
+    const { checkMuseDoorBinding, museDoorVia } = await import("../src/muse-door.js");
+    const { MuseDoorTokens } = await import("../src/muse-door-tokens.js");
+    const { createOwnerAppService } = await import("../src/connect/service.js");
+    const { mkdtempSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const dir = mkdtempSync(join(tmpdir(), "muse-door-revoke-"));
+    try {
+      const tokens = new MuseDoorTokens(dir);
+      const { record, secret } = tokens.create("t", "person:d:1", "O");
+      const seen: unknown[] = [];
+      const svc = createOwnerAppService({
+        current: () => true,
+        agents: () => [{ name: "General" }],
+        identity: (n: string) => n,
+        deliver: async (agent: string, text: string, _m: string, _c: () => boolean, via?: unknown) => { seen.push(via); return true; },
+        history: { pollCursor: () => "c0-0", cursorOf: () => "c0-0", replayFor: () => [] } as never, board: () => null,
+      } as never, museDoorVia(record, tokens, secret));
+      const sent = await svc.send({ agent: "General", text: "hi" } as never, () => true);
+      expect((sent as { ok: boolean }).ok).toBe(true);
+      const via = seen[0] as { authorityCurrent: () => boolean };
+      expect(via.authorityCurrent()).toBe(true);
+      expect(tokens.revoke(record.id)).toBe(true);
+      expect(via.authorityCurrent()).toBe(false);
+      expect(checkMuseDoorBinding(record, { isOwnerAdmin: () => true, isSessionLive: () => true })).toBe(true);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   it("an unknown agent surfaces as an invalid-params error, not a crash", async () => {

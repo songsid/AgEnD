@@ -48,6 +48,8 @@ const NAMED: Record<string, string> = {
   "/api/settings/connections/x/secret": "base of …/secret/verify and …/secret/apply: routed",
   "/api/settings/host-clock/sync": "M-4267 Sync time now: this computer only (it sets the clock as root; the route and its confirmation refuse the link)",
   "/api/settings/local-pane-root": "Switches the Windows persistent-terminal private folder on this PC, a local security change. Like the Runtime installer (M-3278), it's done on this computer's dashboard only.",
+  "/api/settings/muse-door": "M-4320 Muse door tokens: this computer only — the one-time secret must not cross a tunnel (never routed; the route refuses a gateway request)",
+  "/api/settings/muse-door/revoke": "M-4320 Muse door tokens: this computer only — revocation is a local security change (never routed; the route refuses a gateway request)",
   "/api/settings/instances/x/x": "…/instances/<name>/<pause|wake>: routed",
   "/api/settings/secrets/x": "base of …/secrets/<id>/verify and …/apply: routed",
   "/auth": "a prefix",

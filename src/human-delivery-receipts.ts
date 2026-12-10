@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { APP_MESSAGE_RULE } from "./app-message-origin.js";
+import { APP_MESSAGE_RULE, MUSE_DOOR_MESSAGE_RULE } from "./app-message-origin.js";
 import { escapeInboundBody, escapeInboundField, humanReceiptMarker, type HumanPresentation } from "./inbound-presentation.js";
 import type Database from "better-sqlite3";
 import type { DeliveryStatusItem, DeliveryStatusSelector, DeliveryStatusPage } from "./delivery-outbox.js";
@@ -357,7 +357,8 @@ export function formatHumanInboundMessage(content: string, meta: Record<string, 
   if (meta.source === "app" || meta.source === "muse-door") {
     const who = meta.source === "app" ? "Local app@app#local-connector"
       : `${safe ? escapeInboundField(meta.user || "unknown") : meta.user || "unknown"}@muse-door#${safe ? escapeInboundField(meta.user_id || "") : meta.user_id || ""}`;
-    return `[user:${who}]\n[App origin: ` + APP_MESSAGE_RULE + "]\n"
+    const rule = meta.source === "app" ? APP_MESSAGE_RULE : MUSE_DOOR_MESSAGE_RULE;
+    return `[user:${who}]\n[App origin: ` + rule + "]\n"
       + escapeInboundBody(content) + renderCrossInstanceHandoffMetadata({ message_id: meta.message_id ?? "" }, "")
       + (mode === "cli" ? '\n(Answer with agend-agent reply "…"; terminal text does not reach them.)'
         : "\n(Answer with the reply tool; terminal text does not reach them.)");

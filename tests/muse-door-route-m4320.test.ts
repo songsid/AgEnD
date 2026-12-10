@@ -13,6 +13,7 @@ import { handleWebRequest } from "../src/web-api.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
 
 let dir = "", tokens: MuseDoorTokens, secret = "";
+let ownerCurrent = true;
 const delivered: Array<{ agent: string; text: string; via: unknown }> = [];
 
 const host = (): OwnerAppHost => ({
@@ -27,23 +28,25 @@ const host = (): OwnerAppHost => ({
   board: () => null,
 });
 
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "muse-door-route-")); tokens = new MuseDoorTokens(dir); delivered.length = 0; secret = ""; });
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "muse-door-route-")); tokens = new MuseDoorTokens(dir); delivered.length = 0; secret = ""; ownerCurrent = true; });
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); vi.unstubAllEnvs(); });
 
-function call(body: unknown, opts: { bearer?: string | null; named?: boolean; gateway?: boolean; withService?: boolean } = {}) {
+function call(body: unknown, opts: { bearer?: string | null; named?: boolean; gateway?: boolean; withService?: boolean; exAdmin?: boolean; rotated?: boolean; personId?: string } = {}) {
   const headers: Record<string, string> = { host: "127.0.0.1:19280", "content-type": "application/json" };
+  if (opts.exAdmin) ownerCurrent = false;
   if (opts.bearer === undefined) {
-    if (!secret) secret = tokens.create("t", "person-1", "Owner").secret;
+    if (!secret) secret = tokens.create("t", opts.personId ?? "person:test:1", "Owner").secret;
     headers.authorization = `Bearer ${secret}`;
   } else if (opts.bearer !== null) {
     headers.authorization = `Bearer ${opts.bearer}`;
   }
   return new Promise<{ status: number; body: unknown }>((resolve) => {
     const req = Object.assign(new EventEmitter(), { method: "POST", url: "/mcp/fleet", headers, destroy: vi.fn() });
-    if (opts.gateway) bindGatewayRequest(req as never, { surface: "gateway", named: opts.named, exposureId: "e".repeat(32), expectedOrigin: "https://x", isCurrent: () => true });
+    if (opts.gateway) bindGatewayRequest(req as never, { surface: "gateway", named: opts.named, exposureId: "e".repeat(32), expectedOrigin: "https://x", isCurrent: () => !opts.rotated });
     const res = Object.assign(new EventEmitter(), { headersSent: false, destroyed: false, setHeader() {}, writeHead: (c: number) => { status = c; }, end: (t = "") => { try { resolve({ status, body: t ? JSON.parse(String(t)) : null }); } catch { resolve({ status, body: t }); } } });
     let status = 0;
-    const ctx = { dataDir: dir, webToken: null, webSessions: null, logger: { debug() {}, info() {}, warn() {}, error() {} },
+    const ctx = { dataDir: dir, webToken: null, webSessions: { findByHandle: () => null }, logger: { debug() {}, info() {}, warn() {}, error() {} },
+      museDoorOwnerCurrent: () => ownerCurrent,
       ...(opts.withService === false ? {} : { museDoorService: async (via: never) => createOwnerAppService(host(), via as never) }) } as never;
     handleWebRequest(req as never, res as never, new URL("/mcp/fleet", "http://127.0.0.1:19280"), ctx);
     req.emit("data", Buffer.from(JSON.stringify(body)));
@@ -92,19 +95,27 @@ describe("POST /mcp/fleet", () => {
     expect([delivered.at(-1)!.agent, read.status]).toEqual(["Other", 200]);
   });
 
+  it("an ex-admin owner and a rotated link are refused", async () => {
+    const body = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+    const gone = await call(body, { exAdmin: true });
+    expect([gone.status, (gone.body as { error: string }).error]).toEqual([401, "invalid_token"]);
+    const rotated = await call(body, { gateway: true, named: true, rotated: true });
+    expect(rotated.status).toBe(401);
+  });
+
   it("503 when the owner control has not started", async () => {
     const r = await call({ jsonrpc: "2.0", id: 1, method: "ping" }, { withService: false });
     expect([r.status, (r.body as { error: string }).error]).toEqual([503, "muse_door_unavailable"]);
   });
 
   it("400 on malformed JSON", async () => {
-    const headers: Record<string, string> = { host: "127.0.0.1:19280", authorization: `Bearer ${secret || (secret = tokens.create("t", "p", "O").secret)}` };
+    const headers: Record<string, string> = { host: "127.0.0.1:19280", authorization: `Bearer ${secret || (secret = tokens.create("t", "person:test:1", "O").secret)}` };
     const status = await new Promise<number>((resolve) => {
       const req = Object.assign(new EventEmitter(), { method: "POST", url: "/mcp/fleet", headers, destroy: vi.fn() });
       const res = Object.assign(new EventEmitter(), { headersSent: false, destroyed: false, setHeader() {}, writeHead: (c: number) => { statusCode = c; }, end: () => resolve(statusCode) });
       let statusCode = 0;
       handleWebRequest(req as never, res as never, new URL("/mcp/fleet", "http://127.0.0.1:19280"),
-        { dataDir: dir, webToken: null, webSessions: null, logger: { debug() {}, info() {}, warn() {}, error() {} }, museDoorService: async () => null } as never);
+        { dataDir: dir, webToken: null, webSessions: null, logger: { debug() {}, info() {}, warn() {}, error() {} }, museDoorService: async () => null, museDoorOwnerCurrent: () => true } as never);
       req.emit("data", Buffer.from("{oops"));
       req.emit("end");
     });

@@ -831,9 +831,12 @@ export function handleSettingsRequest(
         if (typeof body.label !== "string" || !body.label) { json(res, 400, { error: "token label required" }, true); return; }
         const actor = caller()!;
         const owner = (actor as { owner?: { adapterId?: unknown; userId?: unknown } }).owner;
-        const personId = owner && typeof owner.adapterId === "string" && typeof owner.userId === "string"
-          ? `${owner.adapterId}\n${owner.userId}` : `session:${actor.handle}`;
-        const personLabel = typeof actor.label === "string" && actor.label ? actor.label.slice(0, 128) : "Owner";
+        const acct = owner && typeof owner.adapterId === "string" && typeof owner.userId === "string"
+          ? { adapterId: owner.adapterId, userId: owner.userId } : undefined;
+        // The person's name, not the device label: chats show "{name} (via Muse)".
+        const named = ctx.webPerson?.(acct);
+        const personLabel = (typeof named?.name === "string" && named.name) || acct?.userId || "web-user";
+        const personId = acct ? `person:${acct.adapterId}:${acct.userId}` : `session:${actor.handle}`;
         const { record, secret } = store.create(body.label, personId, personLabel);
         json(res, 200, { ok: true, id: record.id, label: record.label, secret }, true);
       } catch (err) { json(res, 400, { error: err instanceof Error ? err.message : "muse token failed" }, true); }

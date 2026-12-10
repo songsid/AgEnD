@@ -8,15 +8,18 @@
  * filtered list, relayed calls) without its computer routing: there is one
  * Fleet, and the token already names the owner.
  */
+import type { IncomingMessage } from "node:http";
 import {
   OWNER_APP_TOOLS,
   dispatchOwnerApp,
   type OwnerAppService,
 } from "./connect/protocol.js";
+import type { DeliverVia } from "./connect/service.js";
 import {
   MuseDoorTokens,
   type MuseDoorTokenRecord,
 } from "./muse-door-tokens.js";
+import { readBoundedWebBody } from "./web-body.js";
 
 export const MUSE_DOOR_PATH = "/mcp/fleet";
 export const MUSE_DOOR_PROTOCOL = "2025-06-18";
@@ -110,6 +113,88 @@ export function verifyMuseDoorBearer(tokens: MuseDoorTokens, header: unknown): M
   const bearer = museDoorBearer(header);
   if (!bearer) return null;
   return tokens.verify(bearer);
+}
+
+/**
+ * M-4320 (#5053): who a token is bound to. An owner account (`person:<adapter>:<user>`,
+ * stable across sessions and re-checked against the chats on every call) or the creating
+ * session (`session:<handle>`, which must still be live on every call).
+ */
+export type MuseDoorBinding =
+  | { kind: "owner"; adapterId: string; userId: string }
+  | { kind: "session"; handle: string };
+
+export function parseMuseDoorBinding(personId: string): MuseDoorBinding | null {
+  if (typeof personId !== "string") return null;
+  if (personId.startsWith("person:")) {
+    const rest = personId.slice("person:".length);
+    const cut = rest.indexOf(":");
+    if (cut < 1 || cut === rest.length - 1) return null;
+    return { kind: "owner", adapterId: rest.slice(0, cut), userId: rest.slice(cut + 1) };
+  }
+  if (personId.startsWith("session:")) {
+    const handle = personId.slice("session:".length);
+    return handle ? { kind: "session", handle } : null;
+  }
+  return null;
+}
+
+/** The door's attribution, built per call: authority re-verifies the token live. */
+export function museDoorVia(record: MuseDoorTokenRecord, tokens: MuseDoorTokens, bearer: string): DeliverVia {
+  return {
+    user: `${record.personLabel} (via Muse)`, userId: `muse-door:${record.id}`, source: "muse-door",
+    authorityCurrent: () => tokens.verify(bearer) !== null,
+  };
+}
+
+export interface MuseDoorLink {
+  readonly named: boolean;
+  isCurrent(): boolean;
+}
+
+/**
+ * The call-time gate, run before the body read and again after it, before acting:
+ * the bearer still verifies, over the link the named link is still the one in use,
+ * and the binding still holds (an owner still an admin, a session still live).
+ */
+export function checkMuseDoorCall(
+  tokens: MuseDoorTokens,
+  bearer: string | null,
+  link: MuseDoorLink | null,
+  bindingOk: (record: MuseDoorTokenRecord) => boolean,
+): MuseDoorTokenRecord | null {
+  if (!bearer) return null;
+  const record = tokens.verify(bearer);
+  if (!record) return null;
+  if (link && (!link.named || !link.isCurrent())) return null;
+  return bindingOk(record) ? record : null;
+}
+
+/** A binding check needs only these two fleet facts. */
+export function checkMuseDoorBinding(
+  record: MuseDoorTokenRecord,
+  deps: { isOwnerAdmin(userId: string): boolean; isSessionLive(handle: string): boolean },
+): boolean {
+  const binding = parseMuseDoorBinding(record.personId);
+  if (!binding) return false;
+  return binding.kind === "session" ? deps.isSessionLive(binding.handle) : deps.isOwnerAdmin(binding.userId);
+}
+
+export class MuseDoorBodyError extends Error {
+  constructor(readonly status: 400 | 413) { super(status === 413 ? "muse_door_too_large" : "muse_door_bad_request"); this.name = "MuseDoorBodyError"; }
+}
+
+/**
+ * The door reads its own body (web-api.ts must not: its continuation scan is
+ * session-based, while this door is bearer-authed — the recheck above is its
+ * equivalent, run before the read and again after it).
+ */
+export async function readMuseDoorMessage(req: IncomingMessage): Promise<unknown> {
+  let bytes: Buffer;
+  try { bytes = await readBoundedWebBody(req, MAX_BODY); }
+  catch { throw new MuseDoorBodyError(413); }
+  try { return JSON.parse(bytes.toString("utf8")); }
+  catch { throw new MuseDoorBodyError(400); }
 }
 
 export { MAX_BODY };

@@ -99,7 +99,8 @@ export class MuseDoorTokens {
     if (typeof personId !== "string" || personId.length < 1 || personId.length > 128) throw new MuseDoorTokenError("token owner is not valid");
     if (typeof personLabel !== "string" || personLabel.length < 1 || personLabel.length > 128) throw new MuseDoorTokenError("token owner name is not valid");
     const file = this.read();
-    if (file.tokens.length >= 16) throw new MuseDoorTokenError("too many muse tokens");
+    // Revoked tokens do not count: without this, 16 creations lock the feature for good.
+    if (file.tokens.filter(t => t.revokedAt === null).length >= 16) throw new MuseDoorTokenError("too many muse tokens");
     const secret = generateMuseDoorToken();
     const record: MuseDoorTokenRecord = {
       id: randomUUID(), verifier: museDoorVerifierOf(secret), label,

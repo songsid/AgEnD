@@ -7825,6 +7825,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   }
 
   /**
+   * M-4320 (#5053): the bound owner is still an administrator of one of the
+   * fleet's chats. An ex-admin keeps no use of the door under their name.
+   */
+  isMuseDoorOwnerCurrent(userId: string): boolean {
+    return [...this.worlds.keys()].some(adapterId => this.adminGate(userId, adapterId) === "ok");
+  }
+
+  /**
    * M-4320 (#5053): the Muse door's owner service — the shared owner-app host
    * with the door's attribution baked in. Null before the owner control starts.
    */
