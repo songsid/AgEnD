@@ -105,7 +105,9 @@ describe("normal CLI exit restart controls", () => {
   it("admin Restart is consumed once and restarts the stopped instance", async () => {
     const { fm, notifyAlert, editMessageRemoveButtons, editMessage, restartSingleInstance } = setup();
     await fm.notifyNormalExit("worker");
-    const restartId = notifyAlert.mock.calls[0][1].choices[0].id as string;
+    const { message, choices } = notifyAlert.mock.calls[0][1];
+    const title = message.split("\n")[0];
+    const restartId = choices[0].id as string;
 
     await (fm as any).handleExitRestartPrompt(callback(restartId), "telegram-main");
     await (fm as any).handleExitRestartPrompt(callback(restartId), "telegram-main");
@@ -113,7 +115,7 @@ describe("normal CLI exit restart controls", () => {
     expect(editMessageRemoveButtons).toHaveBeenCalledWith(
       "fleet-group",
       "exit-message",
-      "🔄 Restarting worker...",
+      title + "\n🔄 Restarting worker...",
       "general-topic",
     );
     expect(restartSingleInstance).toHaveBeenCalledOnce();
@@ -121,7 +123,7 @@ describe("normal CLI exit restart controls", () => {
     expect(editMessage).toHaveBeenCalledWith(
       "fleet-group",
       "exit-message",
-      "✅ worker restarted.",
+      title + "\n✅ worker restarted.",
       "general-topic",
     );
   });

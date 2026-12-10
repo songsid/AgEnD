@@ -567,11 +567,11 @@ describe("stale tip buttons (restart-orphaned)", () => {
     await vi.waitFor(() => expect(sendText).toHaveBeenCalledTimes(1));
   });
 
-  it("falls back to the legacy collapse when the adapter lacks keyboard-only removal", async () => {
+  it("leaves the tip intact when the adapter lacks keyboard-only removal", async () => {
     const { fm, adapter, editMessageRemoveButtons } = makeFm();
     delete (adapter as any).removeMessageButtons;
     await (fm as any).handleTipDismiss(staleClick, "tg-main", adapter);
-    expect(editMessageRemoveButtons).toHaveBeenCalled();
+    expect(editMessageRemoveButtons).not.toHaveBeenCalled();
   });
 
   it("stale unlock buttons behave the same", async () => {
@@ -584,16 +584,16 @@ describe("stale tip buttons (restart-orphaned)", () => {
     expect(sendText).toHaveBeenCalledWith("fleet", expect.stringContaining("/tips"), { threadId: "general-topic" });
   });
 
-  it("non-tip stale prompts keep the original collapse semantics (no hint spam)", async () => {
+  it("non-tip stale prompts keep their first line without a public hint", async () => {
     const { fm, adapter, editMessageRemoveButtons, removeMessageButtons, sendText } = makeFm();
     const consumed = (fm as any).consumeNonceCallback(
       "hang:", /^hang:([0-9a-f]+):(restart|wait)$/,
-      { ...staleClick, callbackData: "hang:00000000000000000000000000000000:restart" },
+      { ...staleClick, callbackData: "hang:00000000000000000000000000000000:restart", clickedText: "Agent looks stuck\nDetails" },
       "tg-main", adapter,
     );
     expect(consumed).toBe("consumed");
-    expect(editMessageRemoveButtons).toHaveBeenCalled();
-    expect(removeMessageButtons).not.toHaveBeenCalled();
+    expect(editMessageRemoveButtons).not.toHaveBeenCalled();
+    expect(removeMessageButtons).toHaveBeenCalledWith("fleet", "old-tip", "general-topic");
     expect(sendText).not.toHaveBeenCalled();
   });
 });

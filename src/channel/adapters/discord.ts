@@ -21,6 +21,7 @@ import {
   StringSelectMenuBuilder,
   ApplicationCommandOptionType,
   ChannelType,
+  ComponentType,
   PermissionFlagsBits,
   MessageFlags,
   ModalBuilder,
@@ -858,6 +859,10 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
             chatId: interaction.guildId ? this.guildId : interaction.channelId,
             threadId: interaction.guildId ? interaction.channelId : undefined,
             messageId: interaction.message.id,
+            clickedText: interaction.message.content,
+            clickedButtonPresent: interaction.message.components?.some(row =>
+              row.type === ComponentType.ActionRow && row.components.some(button =>
+                button.type === ComponentType.Button && button.customId === interaction.customId)),
             userId: interaction.user.id,
             username: interaction.user.username,
             ack: privateNotice(interaction, this.id),
@@ -1905,7 +1910,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
     try {
       const channel = await this._fetchTextChannel(threadId ?? chatId);
       const msg = await channel.messages.fetch(messageId);
-      await msg.edit({ content: truncatePreview(text, DISCORD_MAX_LENGTH), components: [] });
+      await msg.edit({ content: truncatePreview(text, DISCORD_MAX_LENGTH), components: [], allowedMentions: { parse: [] } });
       return;
     } catch (err) { exactError = err; /* not in that channel — fall through to scan */ }
     try {
@@ -1915,7 +1920,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
         try {
           const textCh = ch as TextChannel;
           const msg = await textCh.messages.fetch(messageId);
-          await msg.edit({ content: truncatePreview(text, DISCORD_MAX_LENGTH), components: [] });
+          await msg.edit({ content: truncatePreview(text, DISCORD_MAX_LENGTH), components: [], allowedMentions: { parse: [] } });
           return;
         } catch {
           continue;
