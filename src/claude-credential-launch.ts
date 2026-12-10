@@ -79,6 +79,19 @@ export function managedClaudeEnv(base: NodeJS.ProcessEnv, extra: Record<string,s
  for(const [key,value] of Object.entries(extra)) { if(competingClaudeEnv(key)&&value)throw unavailable();env[key]=value; }
  if(token!==undefined)env.CLAUDE_CODE_OAUTH_TOKEN=token;return env;
 }
+/**
+ * M-4319 (Fable): the environment the runner launches the CLI with. A spec that pins CLAUDE_CONFIG_DIR carries it. One that
+ * does not (the default login) must give the CLI exactly the config dir the auth-input proof read: any CLAUDE_CONFIG_DIR
+ * inherited from the pane is dropped, and HOME must resolve to it (`$HOME/.claude`), or the launch is refused.
+ */
+export function managedClaudeLaunchEnv(base: NodeJS.ProcessEnv, spec: Pick<ManagedClaudeSpec,"env"|"configDir">, token?: string): NodeJS.ProcessEnv {
+ const env=managedClaudeEnv(base,spec.env,token);
+ if(spec.env.CLAUDE_CONFIG_DIR===undefined){
+  delete env.CLAUDE_CONFIG_DIR;
+  if(!env.HOME||!isAbsolute(env.HOME)||resolve(env.HOME,".claude")!==resolve(spec.configDir))throw unavailable();
+ }
+ return env;
+}
 function boundedFile(path: string, max: number): Buffer {
  let fd:number|undefined;
  try{fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW);const s=fstatSync(fd);if(!s.isFile()||s.size>max)throw unavailable();
