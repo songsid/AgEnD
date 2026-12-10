@@ -6,7 +6,7 @@ import { NativePaneCrashBudget } from "./native-pane-crash-budget.js";
 import { localWindowsCliEnabled, remoteRuntimeEnabled } from "./runtime-switches.js";
 import type { RuntimePaneSnapshot } from "./runtime-pane-protocol.js";
 import type { InteractionOwner } from "./backend/types.js";
-import { clearReportingParent } from "./reporting-lines.js";
+import { clearCreator, clearReportingParent } from "./reporting-lines.js";
 import { SettingsExecution, settingsUndo, undoSettingsPaths, type SettingsUndo } from "./settings-transaction.js";
 import { instanceTeams } from "./team-membership.js";
 import { classifyInstanceChange } from "./instance-config-impact.js";
@@ -2667,6 +2667,18 @@ export class InstanceLifecycle {
     }
   }
 
+  /**
+   * M-4350: throws UncommittedWorktreeError when removing `name` would discard uncommitted work in its own worktree
+   * (or that can't be read), unless the caller chose to discard it. Nothing is changed either way.
+   */
+  async refuseUncommittedWork(name: string, authorization: ExplicitInstanceRemoval): Promise<void> {
+    if (authorization.discardChanges) return;
+    const config = this.ctx.fleetConfig?.instances[name];
+    if (!config || config.general_topic) return;
+    const state = await worktreeChanges(config, this.ctx.getInstanceDir(name));
+    if (state && state.changes !== 0) throw new UncommittedWorktreeError(name, state.path, state.changes);
+  }
+
   async remove(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution, transition?: TransitionHandle): Promise<void> {
     // Automatic topology reconciliation must never reach the destructive path.
     assertExplicitInstanceRemoval(authorization);
@@ -2684,10 +2696,8 @@ export class InstanceLifecycle {
 
     // M-4350 (sub-topic chats §3): uncommitted work in the agent's own worktree stops the removal here, before anything
     // is stopped, unless the caller was told and chose to discard it. Commits are safe either way (the branch stays).
-    if (!authorization.discardChanges) {
-      const state = await worktreeChanges(config, this.ctx.getInstanceDir(name)); check();
-      if (state && state.changes !== 0) throw new UncommittedWorktreeError(name, state.path, state.changes);
-    }
+    // FleetManager asks first too (refuseUncommittedWork), before its own clean-up; this is for every other caller.
+    await this.refuseUncommittedWork(name, authorization); check();
 
     // Clean up schedules
     // Access scheduler through fleetConfig — scheduler is managed by FleetManager
@@ -2695,6 +2705,9 @@ export class InstanceLifecycle {
 
     // Stop daemon and clean up tmux window (handles both in-memory and orphaned cases)
     await this.stop(name, transition); check();
+    // M-4350 (#5082 review): asked again once the agent can no longer write — something written while it stopped would
+    // otherwise go with the worktree. A refusal here leaves the agent stopped, and all of it still there.
+    await this.refuseUncommittedWork(name, authorization); check();
 
     // Clean up backend config files (MCP config, instructions, etc.)
     // This is needed even when daemon is not in memory — stop() only calls
@@ -2751,7 +2764,10 @@ export class InstanceLifecycle {
           // Only rm if directory is in the expected location (sibling of source repo or under ~/.agend/).
           const expectedParent = dirname(config.working_directory);
           const sourceParent = dirname(config.worktree_source);
-          if (expectedParent === sourceParent || config.working_directory.startsWith(getAgendHome())) {
+          // M-4350: never in place of git when nobody chose to discard (git refusing may be what keeps the work).
+          if (!authorization.discardChanges) {
+            this.ctx.logger.warn({ worktree: config.working_directory }, "Worktree removal failed and nobody chose to discard its changes — skipping rm");
+          } else if (expectedParent === sourceParent || config.working_directory.startsWith(getAgendHome())) {
             const { rm } = await import("node:fs/promises");
             check(); await rm(config.working_directory, { recursive: true, force: true }); check();
             this.ctx.logger.info({ worktree: config.working_directory }, "Removed orphaned worktree directory");
@@ -2787,12 +2803,13 @@ export class InstanceLifecycle {
     const persist = (): void => {
       const instances = this.ctx.fleetConfig!.instances;
       delete instances[name];
-      const children = clearReportingParent(instances, name);
+      const children = clearReportingParent(instances, name), restoreCreators = clearCreator(instances, name);
       try {
         this.ctx.saveFleetConfig();
       } catch (error) {
         instances[name] = config;
         for (const child of children) child.reports_to = name;
+        restoreCreators();
         throw error;
       }
     };

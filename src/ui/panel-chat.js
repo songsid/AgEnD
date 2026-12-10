@@ -1783,8 +1783,13 @@ export function DeleteDialog({ name, inst, onClose, onDeleted = () => navigate("
       const res = await confirmedWrite(inst?.runtime === "windows" ? `/ui/instances/${encodeURIComponent(name)}` : `/ui/instances/${encodeURIComponent(name)}/delete`, { method: inst?.runtime === "windows" ? "DELETE" : "POST", body: inst?.runtime === "windows" ? {} : { confirm: typed, ...(discards(worktree) ? { discard_changes: true } : {}) }, label: t("chat.deleteTitle", name),
         onPending: (_id, view) => { handedOver = true; toast(t(selfConfirmed(view) ? "app.pendingSelfSent" : "app.pendingSent")); if (lease.current()) { setBusy(false); onClose(); } } });
       r = res.ok ? res.body || {} : { error: refusedForChanges(res.body) ? refusedText() : (res.body && res.body.error) || `HTTP ${res.status}` };
-      // Changed while the dialog was open: show what is there now, so the next Delete is an informed one.
-      if (refusedForChanges(res.body)) void worktreeChangesOf(name).then((w) => { if (lease.current()) setWorktree(w); });
+      // Changed while the dialog was open: the refusal's own count is shown at once, then what is there now (a failed
+      // re-read keeps the refusal's). Delete stays held until then, so the next one is an informed one.
+      if (refusedForChanges(res.body)) {
+        if (lease.current()) setWorktree({ changes: typeof res.body.changes === "number" ? res.body.changes : null });
+        const now = await worktreeChangesOf(name);
+        if (now && lease.current()) setWorktree(now);
+      }
     } catch (err) { r = { error: err && err.message ? err.message : t("chat.disconnected") }; }
     if (r && r.error) { toast(r.error, false); if (!handedOver && lease.current()) setBusy(false); return; }
     toast(t("chat.instanceDeleted", name));

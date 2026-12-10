@@ -22757,6 +22757,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private async removeInstanceOwned(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution, transition?: TransitionHandle): Promise<void> {
     execution?.assert();
     assertExplicitInstanceRemoval(authorization);
+    // M-4350 (#5082 review): uncommitted work refuses the removal before anything below changes the fleet (schedules,
+    // teams, its Hub incarnation): a refused delete leaves it exactly as it was.
+    await this.lifecycle.refuseUncommittedWork(name, authorization);
+    execution?.assert();
+    // …and once more after the agent stopped, so nothing it wrote while stopping is lost (the lifecycle asks again too).
+    // A refusal then leaves it stopped, and all of it still there.
+    if (!authorization.discardChanges && this.fleetConfig?.instances[name]?.worktree_source) {
+      await this.lifecycle.stop(name, transition); execution?.assert();
+      await this.lifecycle.refuseUncommittedWork(name, authorization); execution?.assert();
+    }
     const beforeRemoval = (): void => {
     // Drop cached pane context — the map is keyed by instance name and nothing
     // else evicted deleted entries, so it grew for the life of the process.

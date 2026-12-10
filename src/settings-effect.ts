@@ -3,7 +3,7 @@ import { RequestContextControlDecisionSchema, RequestContextControlViewSchema, t
 import {parseHostAlertSettings,type HostAlertSettings} from './host-monitoring-alert-settings.js';
 import { applyUpdatesPatch } from "./update-settings.js";
 import { monitoringConfig, parseMonitoringSettings } from "./host-monitoring-config.js";
-import { clearReportingParent } from "./reporting-lines.js";
+import { clearCreator, clearReportingParent } from "./reporting-lines.js";
 import { officeInputPatch } from "./dashboard-permissions.js";
 import { addsSecondGeneral, generalNames, isWebOnlyFleetConfig } from "./web-only-fleet.js";
 
@@ -437,7 +437,7 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     return { diff: scoped({ ...diff, affectedConnections: connection ? [target] : [] },
       settingsSecretAuthority(cfg, connection ? target : undefined, proof.key)), proof };
   }
-  let force = false;
+  let force = false, discarding: string | undefined;
   if (path === "/api/settings/fleet/channels") {
     if (!cfg || !Array.isArray(body)) throw new SettingsConfirmationError(400, "invalid_channels");
     after.fleet.channels = body.map((item: unknown) => {
@@ -609,7 +609,10 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     if (method === "DELETE" || path.endsWith("/delete")) {
       delete after.fleet.instances[name];
       clearReportingParent(after.fleet.instances, name);
+      clearCreator(after.fleet.instances, name);
       force = true;
+      // M-4350: the person chose to discard the worktree's uncommitted work: the confirmer is shown that, too.
+      if (record(body).discard_changes === true) discarding = name;
     }
     else {
       const patch = { ...payload }; delete patch.name;
@@ -626,5 +629,5 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
   if (after.fleet) assertOneGeneral(before.fleet, after.fleet);
   if (after.fleet && !validateFleetConfig(after.fleet).valid && validateFleetConfig(before.fleet).valid) throw new SettingsConfirmationError(400, "invalid_settings_effect");
   if (!validateClassicBotConfig(after.classic).valid && validateClassicBotConfig(before.classic).valid) throw new SettingsConfirmationError(400, "invalid_classic_effect");
-  return { diff: scoped(settingsChangeDiff(before, after, { operation, force })) };
+  return { diff: scoped(settingsChangeDiff(before, after, { operation, force, ...(discarding ? { discarding } : {}) })) };
 }

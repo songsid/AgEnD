@@ -84,6 +84,25 @@ describe("delete_instance: self, General, or the agent that created it", () => {
     expect(Object.keys(saved()).sort()).toEqual(["admin", "lead", "other"]);
   });
 
+  it("#5082 review F1: a removed creator's name, given to a new agent, brings no authority over what the old one made", async () => {
+    const { saved, call } = await fleet();
+    const mid = (await call("create_instance", { directory: temp("agend-m4350-dir-"), topic_name: "mid" }, "lead")).result.name as string;
+    const child = (await call("create_instance", { directory: temp("agend-m4350-dir-") }, mid)).result.name as string;
+    expect(saved()[child]!.created_by).toBe(mid);
+    expect((await call("delete_instance", { name: mid }, "lead")).error).toBeUndefined();
+    expect(saved()[child]!.created_by, "cleared with its creator").toBeUndefined();
+    const again = (await call("create_instance", { directory: temp("agend-m4350-dir-"), topic_name: "mid" }, "other")).result.name as string;
+    expect(again).toBe(mid);
+    expect((await call("delete_instance", { name: child }, again)).error).toMatch(/denied/);
+    expect(saved()[child]).toBeDefined();
+  });
+
+  it("#5082 review F1: an older deployed_by naming a removed agent goes too", async () => {
+    const { saved, call } = await fleet({ dep: { working_directory: temp("agend-m4350-dep-"), deployed_by: "other" } });
+    expect((await call("delete_instance", { name: "other" }, "admin")).error).toBeUndefined();
+    expect(saved().dep!.deployed_by).toBeUndefined();
+  });
+
   it("an older entry's deployed_by still counts as its creator", async () => {
     const { saved, call } = await fleet({ old: { working_directory: temp("agend-m4350-old-"), deployed_by: "lead" } });
     expect((await call("delete_instance", { name: "old" }, "other")).error).toMatch(/denied/);
@@ -129,6 +148,41 @@ describe("deleting an agent with uncommitted work in its worktree", () => {
     expect(saved()[name]).toBeUndefined();
     expect(existsSync(wt)).toBe(false);
     expect(git(r, "log", "--format=%s", "feat/x").split("\n")[0]).toBe("keep me");
+  });
+
+  it("#5082 review: a refusal changes nothing in the fleet — its teams, schedules and Hub incarnation stay", async () => {
+    const { fm, call, saved, name, wt } = await withWorktree();
+    (fm.fleetConfig as any).teams = { crew: { members: [name, "lead"] } };
+    const forgetHub = vi.spyOn(fm as any, "forgetHubAgentIncarnation");
+    const schedules = (fm as any).scheduler ? vi.spyOn((fm as any).scheduler, "deleteByInstanceOrThread") : null;
+    writeFileSync(join(wt, "notes.txt"), "mine\n");
+    expect((await call("delete_instance", { name }, "lead")).error).toMatch(/refused/);
+    expect((fm.fleetConfig as any).teams.crew.members).toEqual([name, "lead"]);
+    expect(forgetHub).not.toHaveBeenCalled();
+    if (schedules) expect(schedules).not.toHaveBeenCalled();
+    expect(saved()[name]).toBeDefined();
+  });
+
+  it("#5082 review: work written while the agent stops is caught after it stopped — refused, the agent stopped and kept", async () => {
+    const { fm, call, saved, name, wt } = await withWorktree();
+    (fm.fleetConfig as any).teams = { crew: { members: [name, "lead"] } };
+    const stop = vi.spyOn(fm.lifecycle, "stop").mockImplementation(async () => { writeFileSync(join(wt, "last-words.txt"), "written while stopping\n"); });
+    const out = await call("delete_instance", { name }, "lead");
+    expect(stop).toHaveBeenCalled();
+    expect(out.error).toBe(`delete_instance refused: ${name}: its worktree ${wt} has 1 uncommitted change, so nothing was deleted. `
+      + "Commit the work on its branch, or call again with discard_changes: true to discard it (its branch and commits stay).");
+    expect(readFileSync(join(wt, "last-words.txt"), "utf8")).toBe("written while stopping\n");
+    expect(saved()[name]).toBeDefined();
+    expect((fm.fleetConfig as any).teams.crew.members).toEqual([name, "lead"]);
+  });
+
+  it("a worktree git can't read is refused as unknown, never deleted unasked", async () => {
+    const { call, saved, name, wt } = await withWorktree();
+    writeFileSync(join(wt, ".git"), "gitdir: /nowhere/at/all\n");
+    expect((await call("delete_instance", { name }, "lead")).error).toBe(`delete_instance refused: ${name}: AgEnD couldn't read whether its worktree ${wt} `
+      + "has uncommitted changes, so nothing was deleted. Commit the work on its branch, or call again with discard_changes: true to discard it (its branch and commits stay).");
+    expect(saved()[name]).toBeDefined();
+    expect(existsSync(wt)).toBe(true);
   });
 
   it("AgEnD's own files and blocks in the worktree don't count: the delete goes ahead", async () => {
@@ -201,12 +255,48 @@ describe("worktreeChanges: what counts", () => {
     writeFileSync(join(w, ".mcp.json"), JSON.stringify({ mcpServers: { mine: { command: "other-server" } } })); expect((await at())!.changes).toBe(1);
   });
 
-  it("skills: only names in the manifest are AgEnD's; a person's own skill counts", async () => {
+  it("skills: only a manifest name's SKILL.md is AgEnD's; a person's own skill, or a file added beside a managed SKILL.md, counts", async () => {
     const { w, at } = await wt();
     const skills = join(w, ".agents", "skills"); mkdirSync(join(skills, "managed"), { recursive: true }); mkdirSync(join(skills, "mine"));
     writeFileSync(join(skills, "managed", "SKILL.md"), "a"); writeFileSync(join(skills, "mine", "SKILL.md"), "b");
     writeFileSync(join(skills, ".agend-managed-skills.json"), JSON.stringify(["managed"]));
     expect((await at())!.changes).toBe(1);
+    writeFileSync(join(skills, "managed", "notes.md"), "my notes"); expect((await at())!.changes).toBe(2);
+    mkdirSync(join(skills, "managed", "refs")); writeFileSync(join(skills, "managed", "refs", "x.md"), "x"); expect((await at())!.changes).toBe(3);
+  });
+
+  it("#5082 review: a staged edit counts even when the worktree copy was put back (instructions and MCP files)", async () => {
+    const { w, at } = await wt();
+    writeFileSync(join(w, "AGENTS.md"), "# Project rules\nBe kind.\nStaged rule."); git(w, "add", "AGENTS.md");
+    writeFileSync(join(w, "AGENTS.md"), "# Project rules\nBe kind.");
+    expect((await at())!.changes).toBe(1);
+    git(w, "reset", "-q", "AGENTS.md"); expect((await at())!.changes).toBe(0);
+    writeFileSync(join(w, ".mcp.json"), JSON.stringify({ mcpServers: { mine: { command: "staged-server" } } })); git(w, "add", ".mcp.json");
+    writeFileSync(join(w, ".mcp.json"), JSON.stringify({ mcpServers: { mine: { command: "my-server" } } }, null, 2));
+    expect((await at())!.changes).toBe(1);
+    git(w, "reset", "-q", ".mcp.json");
+    // A new instruction file staged with a person's text counts; staged with AgEnD's block alone it doesn't.
+    writeFileSync(join(w, "CLAUDE.md"), "Mine."); git(w, "add", "CLAUDE.md"); writeFileSync(join(w, "CLAUDE.md"), "");
+    expect((await at())!.changes).toBe(1);
+  });
+
+  it("a deleted file counts even where AgEnD's own files live (a tracked managed SKILL.md, kiro's core rules)", async () => {
+    const r = repo(); mkdirSync(join(r, ".kiro", "steering"), { recursive: true }); writeFileSync(join(r, ".kiro", "steering", "core-rules.md"), "rules");
+    mkdirSync(join(r, ".claude", "skills", "kept"), { recursive: true }); writeFileSync(join(r, ".claude", "skills", "kept", "SKILL.md"), "s");
+    writeFileSync(join(r, ".claude", "skills", ".agend-managed-skills.json"), JSON.stringify(["kept"]));
+    git(r, "add", "-A"); git(r, "commit", "-q", "-m", "tracked");
+    const w = join(temp("agend-m4350-wt-"), "w"); git(r, "worktree", "add", "-q", "-b", "b2", w);
+    const at = () => worktreeChanges({ worktree_source: r, working_directory: w }, "/srv/agend/instances/dev");
+    expect((await at())!.changes).toBe(0);
+    rmSync(join(w, ".kiro", "steering", "core-rules.md")); rmSync(join(w, ".claude", "skills", "kept", "SKILL.md"));
+    expect((await at())!.changes).toBe(2);
+  });
+
+  it("ignored files don't count, as git's own clean worktree (build output, dependencies)", async () => {
+    const { w, at } = await wt();
+    writeFileSync(join(w, ".gitignore"), "dist/\n"); git(w, "add", ".gitignore"); git(w, "commit", "-q", "-m", "ignore");
+    mkdirSync(join(w, "dist")); writeFileSync(join(w, "dist", "out.js"), "x");
+    expect((await at())!.changes).toBe(0);
   });
 
   it("no worktree of its own, or its folder gone → null; a folder git can't read → changes null", async () => {

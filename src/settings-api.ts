@@ -14,7 +14,7 @@ import { setNoticeMode } from "./notice-delivery.js";
 import { DEFAULT_REPLY_TRIGGERS } from "./reply-triggers.js";
 import { PUBLIC_TUNNEL_SECRET_ID, PUBLIC_TUNNEL_TOKEN_HINT } from "./public-tunnel-config.js";
 import { withSpawnHoldReply } from "./spawn-hold-reply.js";
-import { clearReportingParent } from "./reporting-lines.js";
+import { clearCreator, clearReportingParent } from "./reporting-lines.js";
 import { normalizeSettingsInstancePatch, removesInstanceOverride } from "./settings-instance-patch.js";
 import { credentialHomeSpec, credentialProfileHome, instanceCredentialProfile, isSharedCredentialProfile, signedOutCredentialProfile } from "./backend/credential-profile.js";
 import { isSettingsReplay, settingsRequestExecution, settingsRequestLocalAdmin, settingsRequestLocalAdminCurrent, settingsRequestJoinAuthority, settingsWrite } from "./settings-request-capability.js";
@@ -2788,6 +2788,7 @@ export function handleSettingsRequest(
       settingsWrite(req, () => {
         delete cfg.instances[name];
         clearReportingParent(cfg.instances, name);
+        clearCreator(cfg.instances, name);
         clearPausedMarker(join(ctx.dataDir, "instances", name));
         ctx.saveFleetConfig();
       });

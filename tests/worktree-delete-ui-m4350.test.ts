@@ -61,6 +61,28 @@ describe("the chat's Delete dialog and the agent's worktree", () => {
     await d.go();
     expect(s.posts[0].discard_changes).toBe(true);
   });
+  it("#5082 review: the refusal's own count shows at once and stays when the re-read fails; Delete is held until it answers", async () => {
+    let release!: () => void; let asked = 0; const posts: any[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: { method?: string; body?: string } = {}) => {
+      const json = (status: number, body: unknown) => ({ ok: status < 300, status, json: async () => body, headers: { get: () => null } });
+      if (url.endsWith("/worktree-changes")) {
+        if (asked++ === 0) return json(200, { worktree: true, changes: 0 });
+        await new Promise<void>((r) => { release = r; });
+        return json(500, { error: "boom" });
+      }
+      if (url.endsWith("/delete")) { posts.push(JSON.parse(init.body || "{}")); return json(409, { error: "uncommitted_changes", code: "uncommitted_changes", changes: 4 }); }
+      return json(404, {});
+    }));
+    const d = await dialog();
+    await d.go();
+    expect(posts).toEqual([{ confirm: "delete dev" }]);
+    expect(d.warning(), "the refusal's count, before the re-read answers").toBe("Its worktree has 4 uncommitted changes. Deleting the agent discards them. Its branch and commits stay.");
+    const del = () => [...d.p.root.querySelectorAll("button")].find((b: any) => b.className.includes("btn-danger")) as any;
+    expect(del().disabled, "held until the re-read answers").toBe(true);
+    release(); await settle(30);
+    expect(d.warning(), "a failed re-read keeps it").toBe("Its worktree has 4 uncommitted changes. Deleting the agent discards them. Its branch and commits stay.");
+    expect(del().disabled).toBe(false);
+  });
   it("changed while open: the refusal keeps the dialog, asks again and shows what is there now", async () => {
     const s = server([0, 3], 409, { error: "uncommitted_changes", code: "uncommitted_changes", changes: 3 }); const d = await dialog();
     expect(d.warning()).toBeNull();

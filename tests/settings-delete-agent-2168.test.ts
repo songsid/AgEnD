@@ -37,6 +37,23 @@ describe("a deleted agent is one line in its confirmation, whatever its config h
       expect(effect.diff!.summary.slice(1)).toEqual(["fleet.instances.indexer: deleted"]);
       expect(effect.diff!.summary.join("\n")).not.toMatch(/custom|description|display|alpha/);
     });
+  it.each([["Settings' DELETE (its query, as the confirmation layer reads it)", "DELETE", "/api/settings/fleet/instances/indexer"], ["the chat's Delete", "POST", "/ui/instances/indexer/delete"]])(
+    "M-4350 (#5082 review): %s choosing to discard says so in the confirmation, and is another change than keeping", (_n, method, path) => {
+      const base = method === "POST" ? { confirm: "delete indexer" } : {};
+      const keep = prepareSettingsEffect(method, path, base, { config: config() as any, classic: {} }).diff!;
+      const discard = prepareSettingsEffect(method, path, { ...base, discard_changes: true }, { config: config() as any, classic: {} }).diff!;
+      expect(discard.summary.slice(1)).toEqual(["fleet.instances.indexer: deleted, discarding uncommitted worktree changes"]);
+      expect(discard.summary_i18n![1]!.parts.at(-1)).toEqual({ key: "settings_confirm.summary.deleted_discarding", args: [] });
+      expect(discard.fingerprint).not.toBe(keep.fingerprint);
+    });
+  it("#5082 review F1: the held delete's after-state clears what the removed agent created or deployed", () => {
+    const cfg: any = config(); cfg.instances.made = { working_directory: "/w/m", created_by: "indexer" }; cfg.instances.dep = { working_directory: "/w/d", deployed_by: "indexer" };
+    const effect = prepareSettingsEffect("DELETE", "/api/settings/fleet/instances/indexer", {}, { config: cfg, classic: {} });
+    expect(effect.diff!.summary.slice(1)).toEqual(["fleet.instances.indexer: deleted"]);
+    // Setting one is still an unknown field, refused.
+    expect(() => prepareSettingsEffect("PATCH", "/api/settings/fleet/instances/keep", { created_by: "indexer" }, { config: config() as any, classic: {} }))
+      .toThrow(expect.objectContaining({ message: "unsupported_sensitive_effect" }));
+  });
   it("a change that keeps the agent is still walked field by field: an unknown free-text field is refused as before", () => {
     expect(() => prepareSettingsEffect("PATCH", "/api/settings/fleet/instances/indexer", { custom_secretish: "x" }, { config: config() as any, classic: {} }))
       .toThrow(expect.objectContaining({ message: "unsupported_sensitive_effect" }));
@@ -67,8 +84,8 @@ function harness(withRemove = true, withTopic = false) {
   const store = new SettingsConfirmationStore({ audit: vi.fn() }); stores.push(store);
   const gate = new SettingsHttpConfirmation(store, { principal: () => ({ id: "browser", label: "browser", source: "web_session", current: () => true }),
     baseline: () => baseline.read(), snapshot: () => baseline.snapshot() });
-  const request = (method: string, target: string) => new Promise<any>((resolve, reject) => {
-    const req: any = new EventEmitter(); req.method = method; req.url = target; req.headers = { cookie: "opaque", "idempotency-key": `${method} ${target}` }; req.destroy = vi.fn();
+  const request = (method: string, target: string, key = `${method} ${target}`) => new Promise<any>((resolve, reject) => {
+    const req: any = new EventEmitter(); req.method = method; req.url = target; req.headers = { cookie: "opaque", "idempotency-key": key }; req.destroy = vi.fn();
     const res: any = { destroyed: false, headersSent: false, setHeader: vi.fn(), once: vi.fn(), writeHead(status: number) { this.status = status; this.headersSent = true; },
       end(text: string) { resolve({ status: this.status, body: JSON.parse(text) }); } };
     try { expect(gate.handle(req, res, new URL(target, "http://localhost"), (rq, rs, u) => handleSettingsRequest(rq, rs, u, ctx))).toBe(true);
@@ -105,6 +122,16 @@ describe("confirmed, Settings' DELETE removes the agent the way delete_instance 
       expect((await h.store.decide(held.body.pending_change.id, "confirm", { label: "F", current: () => true })).state).toBe("applied");
       expect((h.remove.mock.calls[0]![1] as { discardChanges: boolean }).discardChanges, target).toBe(discard);
     }
+  });
+  it("M-4350 (#5082 review): the held DELETE shows that it discards; the same key with the other intent is never that held change", async () => {
+    const h = harness(), held = await h.request("DELETE", "/api/settings/fleet/instances/indexer?discard_changes=1", "k1");
+    expect(held.status).toBe(202);
+    expect(held.body.pending_change.summary).toContain("fleet.instances.indexer: deleted, discarding uncommitted worktree changes");
+    const again = await h.request("DELETE", "/api/settings/fleet/instances/indexer?discard_changes=1", "k1");
+    expect(again.body.pending_change?.id, "a retry of the same request rejoins it").toBe(held.body.pending_change.id);
+    const other = await h.request("DELETE", "/api/settings/fleet/instances/indexer", "k1");
+    expect(other.body.pending_change?.id).not.toBe(held.body.pending_change.id);
+    expect(h.remove).not.toHaveBeenCalled();
   });
   it("M-4350: a removal refused for uncommitted work answers 409 uncommitted_changes, and the agent stays", async () => {
     const h = harness();

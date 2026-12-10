@@ -6,14 +6,20 @@
  * go with it. Before a removal, while the agent still runs, the worktree is asked with `git status`.
  *
  * What AgEnD itself writes into an agent's folder is not the person's work and is left out:
- * - the skills it publishes (the names in each skills folder's `.agend-managed-skills.json`, and that file);
+ * - the skills it publishes: the `SKILL.md` of each name in a skills folder's `.agend-managed-skills.json`, and that
+ *   file (AgEnD rewrites that `SKILL.md` on every sync). Any other file in such a skill's folder is the person's;
  * - kiro's agent, steering and core-rules files it names `agend-…`;
  * - its marked blocks inside instruction files (`AGENTS.md`, `CLAUDE.md`, …): such a file counts only when something
  *   other than those blocks changed;
  * - its MCP entries in `.mcp.json`, `.kiro/settings/mcp.json` and `opencode.json` (each names a launcher in the
  *   agent's own instance folder) and opencode's instructions entry there: such a file counts only when something else
  *   changed.
- * When in doubt (a file that can't be read or parsed), it counts: the person is asked rather than their work lost.
+ * Such a file is compared in the worktree and, when it is staged, in the index too: a staged edit counts even when the
+ * worktree copy was put back. When in doubt (a file that can't be read or parsed), it counts: the person is asked
+ * rather than their work lost.
+ *
+ * Ignored files are not counted, as git itself counts them (a worktree with only ignored files is "clean" to
+ * `git worktree remove`): build output and dependencies would otherwise make every worktree read as holding work.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,7 +35,7 @@ export interface WorktreeState {
 
 const run = promisify(execFile);
 const GIT_TIMEOUT_MS = 15_000;
-const SKILLS = /^(\.claude|\.agents|\.grok|\.kiro)\/skills\/([^/]+)(\/|$)/;
+const SKILLS = /^(\.claude|\.agents|\.grok|\.kiro)\/skills\/([^/]+)(?:\/(.*))?$/;
 const KIRO_OWNED = [/^\.kiro\/agents\/agend-[^/]+\.json(\.bak)?$/, /^\.kiro\/steering\/agend-[^/]+\.md$/, /^\.kiro\/steering\/core-rules\.md$/];
 const INSTRUCTION_FILES = new Set(["AGENTS.md", "CLAUDE.md", ".agents/AGENTS.md", ".agents/agents.md", ".kiro/steering/project.md"]);
 const MCP_FILES = new Set([".mcp.json", ".kiro/settings/mcp.json", "opencode.json"]);
@@ -50,7 +56,8 @@ function stripMcp(text: string, instanceDir: string): unknown {
   const out = { ...(doc as Record<string, unknown>) };
   const ours = (v: unknown): boolean => {
     const s = JSON.stringify(v) ?? "";
-    return s.includes(instanceDir) || s.includes("AGEND_GROK_MCP_DIR");
+    // The folder itself or a path inside it ("…/dev" never matches "…/dev-2/…").
+    return s.includes(`${instanceDir}/`) || s.includes(JSON.stringify(instanceDir)) || s.includes("AGEND_GROK_MCP_DIR");
   };
   for (const key of ["mcpServers", "mcp"]) {
     const servers = out[key];
@@ -59,7 +66,7 @@ function stripMcp(text: string, instanceDir: string): unknown {
     if (Object.keys(kept).length) out[key] = kept; else delete out[key];
   }
   if (Array.isArray(out.instructions)) {
-    const kept = out.instructions.filter(p => !(typeof p === "string" && p.startsWith(instanceDir)));
+    const kept = out.instructions.filter(p => !(typeof p === "string" && (p === instanceDir || p.startsWith(`${instanceDir}/`))));
     if (kept.length) out.instructions = kept; else delete out.instructions;
   }
   delete out.$schema;
@@ -83,8 +90,9 @@ export async function worktreeChanges(config: { worktree_source?: string; workin
     // AgEnD's own files can be told apart from a person's new files beside them.
     const { stdout } = await run("git", ["-C", path, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"],
       { timeout: GIT_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" });
-    const head = async (file: string): Promise<string> =>
-      String((await run("git", ["-C", path, "show", `HEAD:${file}`], { timeout: GIT_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" })).stdout);
+    // `HEAD:<file>` the committed copy, `:<file>` the staged one.
+    const show = async (spec: string): Promise<string> =>
+      String((await run("git", ["-C", path, "show", spec], { timeout: GIT_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" })).stdout);
     const managed = new Map<string, Set<string>>();
     const managedSkills = (dir: string): Set<string> => {
       let names = managed.get(dir);
@@ -101,19 +109,21 @@ export async function worktreeChanges(config: { worktree_source?: string; workin
     const agendOwned = async (code: string, file: string): Promise<boolean> => {
       if (code.includes("D")) return false;                 // a deleted file is never AgEnD's doing
       const skill = SKILLS.exec(file);
-      if (skill) return skill[2] === ".agend-managed-skills.json" || managedSkills(skill[1]!).has(skill[2]!);
+      if (skill) return skill[3] === undefined ? skill[2] === ".agend-managed-skills.json"
+        : skill[3] === "SKILL.md" && managedSkills(skill[1]!).has(skill[2]!);
       if (KIRO_OWNED.some(re => re.test(file))) return true;
-      const untracked = code === "??";
+      // The copies to judge: the worktree's, and the index's when something is staged ("A"/"M" in the first column).
+      // They must match the committed copy (none for a new file) once AgEnD's own parts are taken out.
+      const isNew = code === "??" || code[0] === "A", staged = code[0] !== " " && code[0] !== "?";
+      const copies = async (): Promise<string[]> => [readFileSync(join(path, file), "utf8"), ...(staged ? [await show(`:${file}`)] : [])];
       if (INSTRUCTION_FILES.has(file)) {
-        const now = stripBlocks(readFileSync(join(path, file), "utf8"));
-        return untracked ? now === "" : now === stripBlocks(await head(file));
+        const base = isNew ? "" : stripBlocks(await show(`HEAD:${file}`));
+        return (await copies()).every(text => stripBlocks(text) === base);
       }
       if (MCP_FILES.has(file)) {
-        const now = stripMcp(readFileSync(join(path, file), "utf8"), instanceDir);
-        if (now === undefined) return false;
-        if (untracked) return Object.keys(now as object).length === 0;
-        const before = stripMcp(await head(file), instanceDir);
-        return before !== undefined && stable(now) === stable(before);
+        const base = isNew ? {} : stripMcp(await show(`HEAD:${file}`), instanceDir);
+        if (base === undefined) return false;
+        return (await copies()).every(text => { const now = stripMcp(text, instanceDir); return now !== undefined && stable(now) === stable(base); });
       }
       return false;
     };

@@ -477,6 +477,8 @@ export interface SettingsChangeDiff {
 /** Compare the entire normalized effect, including removals and primary/order. */
 export function settingsChangeDiff(before: unknown, after: unknown, options: {
   operation: string; force?: boolean; secret?: { key: string; before?: string; after: string };
+  /** M-4350: the agent deleted here goes with its worktree's uncommitted work (the person chose to discard it). */
+  discarding?: string;
 }): SettingsChangeDiff | null {
   const summary: string[] = [], display: Array<string | SettingsSummaryLine> = []; const affected = new Set<string>();
   let section: SettingsChangeSection = options.secret ? "secret" : "channel";
@@ -490,7 +492,15 @@ export function settingsChangeDiff(before: unknown, after: unknown, options: {
     // An agent deleted whole is one line: its fields go with it — nothing in it is set or shown — so none of them is
     // classified. Walking them refused every agent with a free-text or unknown field (a description, a display name),
     // and an agent could not be deleted from Settings at all.
-    if (path.at(-2) === "instances" && old !== undefined && next === undefined) { add(summaryLine(`${settingsDisplay(path.join("."))}: deleted`, settingsDisplay(path.join(".")), ": ", word("deleted"))); return; }
+    if (path.at(-2) === "instances" && old !== undefined && next === undefined) {
+      if (options.discarding !== undefined && path.at(-1) === options.discarding) {
+        add(summaryLine(`${settingsDisplay(path.join("."))}: deleted, discarding uncommitted worktree changes`, settingsDisplay(path.join(".")), ": ", word("deleted_discarding")));
+      } else add(summaryLine(`${settingsDisplay(path.join("."))}: deleted`, settingsDisplay(path.join(".")), ": ", word("deleted")));
+      return;
+    }
+    // M-4350 (#5082 review F1): a creator record going with its creator (an agent deleted here) only narrows who may delete
+    // or tear down; it is no line of its own. Setting one is never this: that stays an unknown field.
+    if ((path.at(-1) === "created_by" || path.at(-1) === "deployed_by") && path.at(-3) === "instances" && typeof old === "string" && next === undefined) return;
     if (path.length === SESSION_LOCAL.length && SESSION_LOCAL.every((k, i) => path[i] === k)) {
       const looser = sessionChange(old, next);
       if (looser) {
@@ -655,5 +665,5 @@ export function settingsChangeDiff(before: unknown, after: unknown, options: {
   if (!summary.length) return null;
   summary.unshift(settingsDisplay(options.operation)); display.unshift(settingsDisplay(options.operation));
   if (summary.length > SETTINGS_DIFF_RECORDS || summary.join("\n").length > SETTINGS_DIFF_UNITS) throw new SettingsConfirmationError(413, "confirmation_diff_too_large");
-  return { section, ...settingsSummary(display), fingerprint: settingsFingerprint([options.operation, before, after, options.secret]), affectedConnections: [...affected] };
+  return { section, ...settingsSummary(display), fingerprint: settingsFingerprint([options.operation, before, after, options.secret, ...(options.discarding !== undefined ? [{ discarding: options.discarding }] : [])]), affectedConnections: [...affected] };
 }
