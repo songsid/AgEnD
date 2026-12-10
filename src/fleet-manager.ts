@@ -161,6 +161,7 @@ import { access, realpath } from "node:fs/promises";
 import { lstat as lstatAsync } from "node:fs/promises";
 import { workspaceRoot } from "./agent-workspace.js";
 import { AgentSecretError, SECRETS_DIR, agentSecretAnsweredLine, saveAgentSecret, validSecretName } from "./agent-secrets.js";
+import { claudeLoginEnds, LOGIN_ENDS_ASK_MS, type ClaudeLoginEnds } from "./claude-login-ends.js";
 import { SecretRequests, secretRequestView, type SecretAskWhere, type SecretRequest, type SecretRequestView } from "./secret-requests.js";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { Worker } from "node:worker_threads";
@@ -25100,7 +25101,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       acknowledgeMcpMissing: instance => this.acknowledgeMcpMissing(instance),
       tasks: () => this.needsYouTaskItems(),
       backendSignIns: () => this.needsYouBackendSignIns(),
-      signInKeepAlive: () => this.keepAliveAttention(),
+      signInKeepAlive: () => { const kept = this.keepAliveAttention(); return [...kept, ...this.loginEndsAttention(kept)]; },
       hubExecution: () => this.hubExecutionAttention?.() ?? [],
       hubShareLapses: () => this.hubShareLapses(),
       hubPolicyHolds: () => this.hubPolicyHolds(),
@@ -28570,6 +28571,10 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if(row.backend!=="claude-code"||row.scope.kind!=="host")continue;
       try{const selected=readClaudeCredentialSelection(this.dataDir,row.profile);if(selected)row.credential=selected;}
       catch{row.credentialUnavailable=true;}
+      // M-4297: a Team or Enterprise login near its stored end date: when it may end (never that it ended).
+      if(!row.reconnect&&row.state==="usable"&&row.credential?.source!=="managed"&&!row.credentialUnavailable){
+        const ends=this.claudeLoginEndsOf(row.profile);if(ends)row.loginEnds={from:new Date(ends.from).toISOString(),to:new Date(ends.to).toISOString()};
+      }
       // M-4298: a setup-token profile's usage-only sign-in line.
       if(!row.credentialUnavailable&&row.profile&&this.usageSigninOffered(row.profile)){try{row.usageSignin=usageSigninView(this.dataDir,row.profile);}catch{/* the row without it */}}
       if(row.credentialUnavailable||row.credential?.source==="managed"){
@@ -28914,7 +28919,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const p2 = (n: number) => String(n).padStart(2, "0");
     const day = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
     const owner = this.worlds.keys().next().value;
-    // M-2932: only what a refresh showed (needs_sign_in, not_renewed, transient) — never a stored end date.
+    // M-2932: only what a refresh showed (needs_sign_in, not_renewed, transient) — never a stored end date (M-4297's
+    // early warning, below, is the one exception: Team and Enterprise logins, as the CLI warns).
     return ka.attention().map(a => ({
       backend: a.backend, profile: a.profile, kind: a.kind, since: a.since, signIn: this.signInFromDashboard(a.backend, a.profile),
       ...(owner ? { owner } : {}),
@@ -29287,6 +29293,43 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       broadcastSseEvent(this.sseClients, "backend_login", {}, err => this.logger.debug({ err }, "backend_login event failed"));
     } else this.logger.info({ backend, profile: shown, by, refused: result.error }, "Account sign-out refused");
     return result;
+  }
+
+  /** M-4297: when a host Claude login (null: the default one) may end, if it is one to warn about now (claude-login-ends.ts). */
+  private claudeLoginEndsOf(profile: string | null, now: number = Date.now()): ClaudeLoginEnds | null {
+    try {
+      if (readClaudeCredentialSelection(this.dataDir, profile)?.source === "managed") return null;   // a setup token: no such date
+      const home = profile ? credentialProfileStoreHome(this.dataDir, "claude-code", profile) : credentialHomeSpec("claude-code")?.sharedRoot();
+      return home ? claudeLoginEnds(home, now) : null;
+    } catch { return null; }
+  }
+  /** M-4297: the logins' early warnings, read at most once a minute (Needs you recomputes every 10 s). */
+  private loginEndsCache: { at: number; list: Array<{ profile: string | null; ends: ClaudeLoginEnds }> } | null = null;
+  /**
+   * M-4297: Needs you's line for a Team or Enterprise Claude login within 3 days of its stored end date, with Connect
+   * account — the CLI's "can end at any time until". A login keep-alive already has a line for is left to that line.
+   */
+  private loginEndsAttention(kept: readonly import("./needs-you.js").SignInKeepAliveInput[]): import("./needs-you.js").SignInKeepAliveInput[] {
+    const mono = performance.now();
+    if (!this.loginEndsCache || mono - this.loginEndsCache.at >= 60_000) {
+      const list: Array<{ profile: string | null; ends: ClaudeLoginEnds }> = [];
+      for (const profile of [null, ...profilesOnDisk(this.dataDir, "claude-code")]) {
+        const ends = this.claudeLoginEndsOf(profile); if (ends) list.push({ profile, ends });
+      }
+      this.loginEndsCache = { at: mono, list };
+    }
+    const owner = this.worlds.keys().next().value;
+    const p2 = (n: number) => String(n).padStart(2, "0");
+    const when = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+    const now = Date.now();
+    return this.loginEndsCache.list
+      .filter(({ profile, ends }) => ends.to - now <= LOGIN_ENDS_ASK_MS && ends.to > now
+        && !kept.some(k => k.backend === "claude-code" && (k.profile ?? null) === profile))
+      .map(({ profile, ends }) => ({
+        backend: "claude-code", profile, kind: "ends_soon", since: ends.to - LOGIN_ENDS_ASK_MS, signIn: this.signInFromDashboard("claude-code", profile),
+        ...(owner ? { owner } : {}),
+        detail: t("keepalive.ends_soon", BACKEND_LABELS["claude-code"] ?? "Claude Code", profile ?? t("keepalive.default_name"), when(ends.to)),
+      }));
   }
 
   /** M-2825: a host Claude sign-in whose own file says it is over (credential-profile.ts claudeStoreEnded); false for other CLIs. */

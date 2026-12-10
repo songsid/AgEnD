@@ -116,7 +116,7 @@ export function KeepAliveControl({ row, onSaved }) {
       if (live.current) setBusy(false);
     }
   };
-  // M-2932: no end date — a Claude login's stored one is not a deadline (it renews), so it is not shown.
+  // M-2932: no end date (M-4297's "may end" note is the row's own, for Team and Enterprise logins) — a Claude login's stored one is not a deadline (it renews), so it is not shown.
   // M-4296: in use, keep connected is on standby — said as such (with the agents keeping it, and its last idle look), not as a check.
   // M-4296: "in use" from a check before its agents went away would contradict the row's "used by no agent": until the
   // next wake (within the hour) takes it over, the card says that instead.

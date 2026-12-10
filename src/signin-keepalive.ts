@@ -10,7 +10,8 @@
  *   refuses (`invalid_grant`) blanks the stored login (`expiresAt` 0, no refresh token) while `auth status` still says
  *   signed in, so "sign in again" is read from the file too, never from the answer. The stored `refreshTokenExpiresAt`
  *   is not a deadline (M-2932): a refresh keeps min(old, new), so it stays the first sign-in's date while the server keeps
- *   renewing, and Claude Code ignores it once a refresh landed past it. Nothing is said from it.
+ *   renewing, and Claude Code ignores it once a refresh landed past it. Keep-alive says nothing from it; for Team and
+ *   Enterprise logins (ENDS_AT_DATE_PLANS) the early warning in claude-login-ends.ts (M-4297) does, as the CLI does.
  * - Codex: `codex login status` never refreshes. `codex app-server` → `account/read {refreshToken:true}` forces one with
  *   no model call. It answers the same either way; what happened is read back: `last_refresh` in `auth.json` moved (it
  *   refreshed), the answer's account is null (the server refused the refresh token: sign in again), else a transient
@@ -208,7 +209,7 @@ export function attentionOf(entries: readonly KeepAliveEntry[], now: number): Ke
 export interface InUseLook { users: string[] | null; idleSince: number | null; signInLost: boolean; usageRejected: boolean }
 
 /** Team and Enterprise logins stop at their stored end date (Claude Code 2.1.340, M-4293); other plans may run past it. */
-const ENDS_AT_DATE_PLANS: ReadonlySet<string> = new Set(["team", "enterprise"]);
+export const ENDS_AT_DATE_PLANS: ReadonlySet<string> = new Set(["team", "enterprise"]);
 
 /**
  * M-4296: an in-use Claude sign-in's record, from reading only — never a CLI, never a refresh, so nothing races the
