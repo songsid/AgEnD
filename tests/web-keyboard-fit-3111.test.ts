@@ -9,7 +9,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire } from "./helpers/mini-dom.js";
 
@@ -191,8 +191,9 @@ describe("M-3111: with the keyboard up the shell is the visible view", () => {
     expect([...vars(), closing()]).toEqual(["844px", null, true]);
     vv.height = 844; vv.emit("resize"); await frames();
     expect([...vars(), closing()], "the ease runs its own time, whenever the reading comes").toEqual(["844px", null, true]);
-    await new Promise((r) => setTimeout(r, 900));                         // settled: the stylesheet's height again
-    expect([...vars(), closing()]).toEqual([null, null, false]);
+    // Settled: the stylesheet's height again once the follow window (800 ms) has run out and its last frame has run.
+    // M-4366: wait for that state, not a fixed 900 ms — under CI load the last frame came after the timer (got '844px').
+    await vi.waitFor(() => expect([...vars(), closing()]).toEqual([null, null, false]), { timeout: 5000, interval: 20 });
   });
   it("M-3327: a tap on a box that already had the focus (no focus event): a keyboard-sized pan is undone at once, not held", async () => {
     const { vv, vars, focus, scrolls } = await phone();
