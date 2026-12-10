@@ -221,7 +221,7 @@ describe("2. where the request shows, and each way to decide it", () => {
       expect((await w.click(card, "approve", BOSS_A)).handled).toBe(true);
       expect(w.fm.contactAuthorization(id, BOSS_B).state).toBe("approved");
       expect(w.deliveriesTo("m365").map((d: any) => d.payload.content)).toEqual(["What is on the release checklist?"]);
-      expect(w.retired.map((r) => r.text)).toEqual([expect.stringMatching(/^Approved once by boss/)]);
+      expect(w.retired.map((r) => r.text)).toEqual([`${card.message.split("\n")[0]}\nApproved once by boss. The message was sent.`]);
       const again = await w.browser(BOSS_B).request("POST", `/ui/api/contact-authorizations/${id}/decision`, { revision: 1, decision: "approve-once" });
       expect(again.status).toBeGreaterThanOrEqual(400);
       expect(w.deliveriesTo("m365")).toHaveLength(1);
@@ -236,12 +236,13 @@ describe("2. where the request shows, and each way to decide it", () => {
     it.each([["this computer", false], ["the fixed link", true]] as const)("approved on the dashboard (%s): admitted for delivery once; the General card says it was approved elsewhere", async (_where, link) => {
       const { w, id } = await held(kind);
       const b = w.browser(BOSS_B, { link });
+      const [card] = w.cards();
       const ticket = (await b.request("GET", `/ui/api/contact-authorizations/${id}`)).body;
       const decided = await b.request("POST", `/ui/api/contact-authorizations/${id}/decision`, { revision: ticket.revision, decision: "approve-once" });
       expect([decided.status, decided.body.state]).toEqual([200, "approved"]);
       await w.settle();
       expect(w.deliveriesTo("m365")).toHaveLength(1);
-      expect(w.retired.map((r) => r.text)).toEqual(["Approved elsewhere (the dashboard or another card)."]);
+      expect(w.retired.map((r) => r.text)).toEqual([`${card!.message.split("\n")[0]}\nApproved elsewhere (the dashboard or another card).`]);
     });
     it("declined from the card: never admitted for delivery; the requester is told", async () => {
       const { w, id, source } = await held(kind);

@@ -11,7 +11,7 @@
 // every second under a "watching only" line, no identity card, Edit profile or Help. A chat-level guest is told it needs
 // Trusted access; nothing is read.
 import { html, useEffect, useRef, useState } from "./app-html.js";
-import { t } from "./app-i18n.js";
+import { register, t } from "./app-i18n.js";
 import { appStore, createStore, guestPage, guestTrusted, useStore } from "./app-store.js";
 import { useLease, createLease } from "./app-ctx.js";
 import * as paneContext from "./app-ctx.js";
@@ -22,14 +22,14 @@ import { HeaderTools, VIEW_SCALE, textSizeStore } from "./header-tools.js";
 import { readStream } from "./read-stream.js";
 // The usage dialog's metric row lives with the dialog now (usage-dialog.js); re-exported for what imported it here.
 export { UsageMetric } from "./usage-dialog.js";
-import { STATUS_KEYS } from "./instance-nav.js";
+import { STATUS_KEYS, supportsInstanceFeature } from "./instance-nav.js";
 import { viewStore } from "./view-roster-store.js";
 import * as rosterOwner from "./view-roster-store.js";
 
 /** #1580: the app's stream says the fleet is not answering (a restart): the View's polls skip their turn until it is. */
 const fleetUnreachable = () => appStore.get().connection === "reconnecting";
 import { navigate } from "./app-nav.js";
-import { logPath, sectionPath, viewPath } from "./app-route.js";
+import { chatPath, logPath, sectionPath, viewPath } from "./app-route.js";
 import { Dialog } from "./ui-dialog.js";
 import { Empty, ErrorState, Skeleton } from "./ui-states.js";
 import { Icon } from "./ui-icons.js";
@@ -37,6 +37,16 @@ import "./view-strings.js";
 import { BannerFocusPreview, checkCard, fitPicture, IdentityCard, useBannerPreview, useCard } from "./identity-card.js";
 import { confirmDialog } from "./ui-confirm.js";
 import { openColorDialog } from "./identity-color.js";
+
+// M-4327: what View's anonymous reader sees for an agent with no terminal (a signed-in reader goes to its chat instead;
+// this reader has no chat, so the words name none).
+// Here, with their one consumer, not in view-strings.js.
+register("view", {
+  en: { noTerminalTitle: "This agent runs on Windows",
+    noTerminalHint: "A Windows agent has no terminal to show here." },
+  "zh-TW": { noTerminalTitle: "這個 Agent 在 Windows 上執行",
+    noTerminalHint: "Windows 上的 Agent 沒有可以在這裡顯示的終端畫面。" },
+});
 
 /** view.* text with named values: tn("paneFailed", { name, status }). */
 function tn(key, values = {}) {
@@ -221,6 +231,15 @@ export function ViewPanel({ route, navKey }) {
     });
     start(lease);
   }, [lease]);
+  // M-4327: an agent with no terminal (a Windows agent) has no View, never a blank terminal. What it has comes from
+  // whichever answers first: its status frame or this roster (which carries the same capabilities; the anonymous
+  // reader has only the roster). A signed-in reader goes to its chat; the View-only reader stays and is told.
+  const rec = name ? (instances || []).find((i) => i.name === name) || null : null;
+  const cap = rec || (it && it.capabilities ? it : null);
+  const noView = !!cap && !supportsInstanceFeature(cap, "view");
+  // A Chat-level guest keeps its own answer (View needs Trusted access), never a redirect.
+  const toChat = noView && !viewOnly && !(guest && !trusted);
+  useEffect(() => { if (toChat) go(chatPath(name), { replace: true }); }, [name, toChat]);
   // /view on its own: the instance this browser looked at last, else the first one.
   useEffect(() => {
     if (name || !v.loaded || !v.roster.length) return;
@@ -238,7 +257,7 @@ export function ViewPanel({ route, navKey }) {
   })), [lease]);
 
   // Aa and ◔ are every page's (HeaderTools); Help is View's own.
-  const actions = html`<${HeaderTools} view=${true} navKey=${navKey} />
+  const actions = html`<${HeaderTools} view=${true} navKey=${navKey} usage=${!cap || supportsInstanceFeature(cap, "usage")} />
     ${guest ? null : html`<button type="button" class="icon-btn" onClick=${() => setDialog("help")} aria-label=${tn("helpButton")} title=${tn("helpButton")}><${Icon} name="info" /></button>`}`;
 
   // M-3166 PR 5: the ⋯ sheet, for a signed-in admin on a phone (a guest's or an anonymous reader's View keeps its own header).
@@ -251,14 +270,16 @@ export function ViewPanel({ route, navKey }) {
   else if (!v.roster.length) body = html`<div data-trust="panel-content" class="panel-body center"><${Empty} icon="view" title=${tn("noInstances")} /></div>`;
   else if (!name) body = html`<div data-trust="panel-content" class="panel-body"><${Skeleton} lines=${6} /></div>`;
   else if (!it) body = html`<div data-trust="panel-content" class="panel-body center"><${Empty} icon="alert" title=${tn("notFound", { name })} hint=${tn("notFoundHint")} /></div>`;
+  else if (toChat) body = html`<div data-trust="panel-content" class="panel-body"><${Skeleton} lines=${6} /></div>`;   // M-4327: on its way to Chat
   else if (guest && !trusted) body = html`<div data-trust="panel-content" class="panel-body center"><${Empty} icon="view" title=${tn("guestNeedsTrusted")} hint=${tn("guestNeedsTrustedHint")} /></div>`;
+  else if (noView) body = html`<div data-trust="panel-content" class="panel-body center"><${Empty} icon="view" title=${tn("noTerminalTitle")} hint=${tn("noTerminalHint")} /></div>`;
   else if (guest) body = html`<p data-trust="panel-content" class="v-watching" role="note">${tn("guestWatching")}</p>
     <${Terminal} key=${name} name=${name} lease=${lease} density=${density} every=${GUEST_PANE_MS} backend=${it.backend || ""} signedIn=${false} />`;
   else body = html`<${Terminal} key=${name} name=${name} lease=${lease} density=${density} backend=${it.backend || ""} signedIn=${!viewOnly} />
     <${ViewIdentity} it=${it} viewOnly=${viewOnly} onEdit=${() => setDialog("edit")} />`;
 
   return html`<div data-effect-panel="view" class="panel p-view">
-    <${PanelHeader} title=${it ? (it.display_name || it.instance_name) : tn("title")} pageControls=${{ navKey, view: true }}
+    <${PanelHeader} title=${it ? (it.display_name || it.instance_name) : tn("title")} pageControls=${{ navKey, view: true, usage: !cap || supportsInstanceFeature(cap, "usage") }}
       pageActions=${guest ? [] : [{ key: "viewHelp", label: tn("helpButton"), icon: "info", onSelect: () => setDialog("help") }]}
       sub=${it ? html`<span class="status"><span class=${`dot ${it.status === "running" ? "ok" : it.status === "crashed" ? "bad" : "off"}`} aria-hidden="true"></span>${tn(STATUS_KEYS[it.status] || "statusUnknown")}</span>` : null}
       nav=${it && (guest ? trusted : !viewOnly) ? html`<${InstanceSwitch} name=${name} current="view" guest=${guest} />` : null}>${actions}${sheet}</${PanelHeader}>
