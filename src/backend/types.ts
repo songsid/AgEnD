@@ -795,8 +795,8 @@ export interface CliBackend {
   busyHandOffNeedsEmptyBox?(): boolean;
   /**
    * #5068: whether `shown` — the box's text or one queue entry, as the reader returns them — is exactly `pasted` as this
-   * CLI draws it (muse: the same text with its line breaks and wrapping as spaces, or the one collapsed label for a
-   * paste of exactly this many code points). Attribution of a queue entry to this paste.
+   * CLI draws it (muse: the same text with its line breaks and wrapping as spaces; never a collapsed label, which is
+   * only a length). Attribution of a queue entry to this paste.
    */
   pasteShownAs?(pasted: string, shown: string): boolean;
   /**

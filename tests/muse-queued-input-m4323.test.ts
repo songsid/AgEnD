@@ -218,7 +218,8 @@ function makeDaemon(root: string, backend: MuseBackend, screen: (s: Screen) => s
   return { daemon, tmux, control, s };
 }
 
-async function deliverToMuse(screen: (s: Screen) => string, messageId = "xmsg-QMsgOne", readiness: "busy" | "ready" = "busy", content = "hello") {
+async function deliverToMuse(screen: (s: Screen) => string, messageId = "xmsg-QMsgOne", readiness: "busy" | "ready" = "busy", content = "hello",
+  opts: { steer?: boolean; before?: (daemon: Daemon) => void } = {}) {
   vi.useFakeTimers();
   const root = mkdtempSync(join(tmpdir(), "agend-m4323-")); roots.push(root);
   const outbox = new DeliveryOutbox(join(root, "delivery-outbox.db"), "manager-test");
@@ -230,7 +231,8 @@ async function deliverToMuse(screen: (s: Screen) => string, messageId = "xmsg-QM
   }).delivery;
   const claimed = outbox.claimNext("manager-test", () => daemon.bootId, new Set())!;
   const failed = vi.fn(); daemon.on("message_failed", failed);
-  daemon.pushChannelMessage(content, {
+  opts.before?.(daemon);
+  (opts.steer ? daemon.steerMessage.bind(daemon) : daemon.pushChannelMessage.bind(daemon))(content, {
     delivery_id: row.deliveryId, delivery_attempt: String(claimed.attemptNo), from_instance: "source", correlation_id: "c",
     user: "instance:source", user_id: "instance:source", message_id: messageId, chat_id: "chat", thread_id: "", ts: new Date().toISOString(),
   });
@@ -398,6 +400,30 @@ describe("#5068: a busy hand-off never takes a person's draft, and two hand-offs
 
   it("#5068: the box shows this paste on the proof read, then a person's draft by the Enter's final capture: zero Enters", async () => {
     const r = await deliverToMuse(s => (!s.pasted ? BUSY_EMPTY : s.captures <= s.pastedAt + 1 ? museScreen([], s.text) : museScreen([], DRAFT)));
+    expect(r.tmux.pasteBuffer).toHaveBeenCalledTimes(1);
+    expect(r.s.enters).toBe(0);
+    expect(r.state).not.toBe("delivered");
+  });
+
+  it("#5068: a long /steer muse would collapse is not pasted into the busy box either: it waits for idle", async () => {
+    const long = Array.from({ length: 40 }, (_, k) => `line ${k} of a long steer that muse shows collapsed`).join("\n");
+    const r = await deliverToMuse(s => (s.waited === 0 ? BUSY_EMPTY : IDLE), "xmsg-QSteerLong", "busy", long, { steer: true });
+    expect(r.s.waited).toBeGreaterThan(0);
+    expect(r.s.pastedAfterWaits ?? Infinity).toBeGreaterThanOrEqual(1);   // never pasted into the busy pane
+    expect(r.mode).not.toBe("native_queue_handoff");
+  });
+
+  it("#5068: the write goes stale during the Enter's transient wait, its paste still in the box: zero Enters", async () => {
+    const r = await deliverToMuse(s => (!s.pasted ? BUSY_EMPTY : museScreen([], s.text)), "xmsg-QStale", "busy", "hello", {
+      before: daemon => {
+        const d = daemon as any;
+        // the wait before the Enter (after the paste): a respawn lands during it; the box still shows the paste
+        vi.spyOn(d, "waitForInputTransientToClear").mockImplementation(async () => {
+          if (d.tmux.pasteBuffer.mock.calls.length > 0) d.spawnGeneration++;
+          return true;
+        });
+      },
+    });
     expect(r.tmux.pasteBuffer).toHaveBeenCalledTimes(1);
     expect(r.s.enters).toBe(0);
     expect(r.state).not.toBe("delivered");

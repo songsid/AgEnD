@@ -1633,7 +1633,7 @@ export class MuseBackend implements CliBackend {
     return readMuseTakenMarkers(pane, this.getBusyPattern());
   }
 
-  /** #5068: `shown` is exactly this paste: the same text (line breaks and wrapping as spaces), or its collapsed label. */
+  /** #5068: `shown` is exactly this paste: the same text (line breaks and wrapping as spaces); never a collapsed label. */
   pasteShownAs(pasted: string, shown: string): boolean {
     return museShowsPaste(pasted, shown);
   }
