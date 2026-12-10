@@ -73,13 +73,9 @@ describe("prompt callback prefixes", () => {
       findNamedIds(source);
       function visit(node: ts.Node): void {
         const prefix = literalPrefix(node);
-        // M-4343 removes the adapter-local approval handlers. Their existing
-        // private component IDs are registered here until that removal lands.
-        const pendingRemoval = prefix === CALLBACK_PREFIXES.LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX
-          && path.startsWith("channel/adapters/");
         const knownParserOrDeclaration = prefix && registered.has(prefix)
           && (ts.isRegularExpressionLiteral(node) || (ts.isStringLiteralLike(node) && node.text === prefix));
-        if (prefix && !pendingRemoval && (knownParserOrDeclaration || isCallbackPosition(node, callbackNames))) {
+        if (prefix && (knownParserOrDeclaration || isCallbackPosition(node, callbackNames))) {
           const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
           duplicates.push(`${path}:${line} ${prefix}`);
         }

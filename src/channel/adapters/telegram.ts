@@ -1,4 +1,5 @@
 import {
+  LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX,
   REPLY_BUTTON_PREFIX,
   SECRET_ASK_BUTTON_PREFIX,
   SECRET_CANCEL_CALLBACK_PREFIX,
@@ -1584,9 +1585,9 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
     const COUNTDOWN_INTERVAL_MS = 30_000;
 
     const nonce = randomBytes(5).toString("hex");
-    const approveData = `approval:approve:${nonce}`;
-    const alwaysData = `approval:approve_always:${nonce}`;
-    const denyData = `approval:deny:${nonce}`;
+    const approveData = `${LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX}approve:${nonce}`;
+    const alwaysData = `${LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX}approve_always:${nonce}`;
+    const denyData = `${LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX}deny:${nonce}`;
 
     const makeKeyboard = (remainingSecs: number) => {
       const mm = Math.floor(remainingSecs / 60);

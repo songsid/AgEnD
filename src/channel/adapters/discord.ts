@@ -1,4 +1,5 @@
 import {
+  LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX,
   BACKEND_SELECT_CALLBACK_PREFIX,
   CLASSIC_START_BACKEND_SELECT_ID,
   DASHBOARD_CALLBACK_PREFIX,
@@ -2174,9 +2175,9 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
     threadId?: string,
   ): Promise<ApprovalHandle> {
     const nonce = randomBytes(5).toString("hex");
-    const approveData = `approval:approve:${nonce}`;
-    const alwaysData = `approval:approve_always:${nonce}`;
-    const denyData = `approval:deny:${nonce}`;
+    const approveData = `${LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX}approve:${nonce}`;
+    const alwaysData = `${LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX}approve_always:${nonce}`;
+    const denyData = `${LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX}deny:${nonce}`;
 
     const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
       new ButtonBuilder()
