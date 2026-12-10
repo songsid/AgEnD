@@ -558,7 +558,7 @@ import { evaluateSettingsRole, type SettingsRole } from "./authority/settings-ro
 import { authorityNow, classifyWebPeer, evaluateGuestIdentity, evaluateWebAuthority, HOST_OPERATOR, hostSessionHere, VERIFIED_SESSION_HOURS, webAuthorityPolicy, type HumanAuthority, type WebAuthorityRefusal, type WebAuthorityResult, type WebPeer } from "./authority/web-authority.js";
 import { AuthorityStateStore, namedLinkLastTurnedOff, type AuthorityState } from "./authority/authority-state.js";
 import { SessionAuthorizations, type SessionAuthorization } from "./authority/session-authorizations.js";
-import { SessionAuthorizationRequests, type AuthorizationAskRefusal } from "./web-session-authorization.js";
+import { SessionAuthorizationRequests, fileAuthorizationCardStore, type AuthorizationAskRefusal } from "./web-session-authorization.js";
 import { GuestLoginCodes, WebLoginCodes, LOGIN_CODE_TTL_MS } from "./web-login.js";
 import { listOptions, scheduleListAnswer, taskListAnswer, taskTitle } from "./agent-list-output.js";
 import { decisionListAnswer } from "./decision-list.js";
@@ -10912,6 +10912,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.announceToolPermissionsChange();
 
     this.tightenInstanceDirectories();
+    // M-4333: the web-authorization cards a previous run left: pending ones keep their time, ended ones are marked.
+    try { this.sessionAuthorizationRequests().restore(); }
+    catch (err) { this.logger.warn({ err: (err as Error)?.message }, "Web authorization cards could not be restored"); }
 
     // #1723: the public link's preview tunnel keeps its own lease beside it; a leftover one is reaped the same way (and
     // #2636's Office share tunnel's).
@@ -26500,6 +26503,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         return { durable: session.durable, authorizationDurable: authorization.durable };
       },
       event: (type, payload) => { try { this.eventLog?.insert("web", type, payload); } catch { /* the event log is best effort */ } },
+      // M-4333: live cards survive a restart (Not me still signs the session out).
+      ...(this.dataDir ? { store: fileAuthorizationCardStore(join(this.dataDir, "web-authorization-cards.json"), this.logger) } : {}),
+      removeButtons: async (adapterId, at) => { await adapterOf(adapterId)?.removeMessageButtons?.(at.chatId, at.messageId, at.threadId); },
       text: {
         ask: (c) => t("web_auth.card_ask", c.label, where(c.peer), when(c.askedAt), when(c.until)),
         confirmed: (c) => t("web_auth.card_confirmed", c.label, where(c.peer), when(c.until)),
@@ -26515,6 +26521,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         confirmLabel: () => t("web_auth.confirm"),
         notMeLabel: () => t("web_auth.not_me"),
         notYours: () => t("web_auth.not_yours"),
+        spent: () => t("web_auth.card_spent"),
       },
       log: this.logger,
     });
