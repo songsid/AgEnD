@@ -15,6 +15,7 @@ import { homedir } from "node:os";
 import { existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { writeFileAtomic } from "./kiro-engine-ledger.js";
+import { recordAgendWrite } from "../agend-written.js";
 
 /** An MCP server name AgEnD writes: one plain path component (no separators, no `..`). */
 const SERVER_NAME = /^(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/;
@@ -139,7 +140,9 @@ export function writeKiroAgent(spec: KiroAgentSpec, instructions: string | undef
     permissions: { rules: [] },
   };
   mkdirSync(dirname(path), { recursive: true });
-  writeFileAtomic(path, JSON.stringify(agent, null, 2) + "\n");
+  const bytes = JSON.stringify(agent, null, 2) + "\n";
+  writeFileAtomic(path, bytes);
+  recordAgendWrite(spec.instanceDir, spec.workingDirectory, path, bytes);   // M-4350: provably AgEnD's while unchanged
   return path;
 }
 
@@ -292,7 +295,9 @@ export function writeTaggedKiroSteering(spec: KiroAgentSpec, instructions: strin
   const path = kiroSteeringPath(spec.workingDirectory, spec.instance);
   try {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileAtomic(path, `${kiroSteeringTag(spec)}\n${instructions}`);
+    const bytes = `${kiroSteeringTag(spec)}\n${instructions}`;
+    writeFileAtomic(path, bytes);
+    recordAgendWrite(spec.instanceDir, spec.workingDirectory, path, bytes);   // M-4350: provably AgEnD's while unchanged
   } catch { return "failed"; }
   return "written";
 }

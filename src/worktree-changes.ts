@@ -2,16 +2,20 @@
  * M-4350 (sub-topic chats §3): does deleting this agent discard work nobody committed?
  *
  * An agent created on its own branch (`worktree_source`) works in a git worktree, and deleting the agent removes that
- * worktree with `git worktree remove --force`. Commits are safe (the branch stays), but uncommitted and untracked files
- * go with it. Before a removal, while the agent still runs, the worktree is asked with `git status`.
+ * worktree. Commits are safe (the branch stays); uncommitted and untracked files would go with it, so without the
+ * person's choice to discard them the removal happens only when this finds none (instance-lifecycle.ts,
+ * removeWorktreeKeepingWork: on a frozen copy, see there).
  *
- * What AgEnD itself writes into an agent's folder is not the person's work and is left out:
- * - the skills it publishes: the `SKILL.md` of each name in a skills folder's `.agend-managed-skills.json`, and that
- *   file (AgEnD rewrites that `SKILL.md` on every sync, so an edit there is overwritten at the next start anyway). Any
- *   other file in such a skill's folder is the person's, and so is a staged copy of any of these (AgEnD never stages);
- * - kiro's agent, steering and core-rules files it names `agend-…`;
- * - its marked blocks inside instruction files (`AGENTS.md`, `CLAUDE.md`, …): such a file counts only when something
- *   other than those blocks changed;
+ * What AgEnD itself writes into an agent's folder is not the person's work and is left out — decided by content, never by
+ * a file's name alone (#5082 review r3): a whole file is AgEnD's only while its bytes are what AgEnD writes there.
+ * - a published skill's `SKILL.md` and the skills folder's `.agend-managed-skills.json`, and kiro's copies of the
+ *   bundled steering (`core-rules.md`): recomputed from the bundled source, as the sync renders them (each request-
+ *   context mode). Any other file in a skill's folder is the person's;
+ * - kiro's per-agent files (`agents/agend-….json`, V3's `.bak` of it, `steering/agend-….md`): their sha256 must be one
+ *   AgEnD recorded when it wrote them (agend-written.ts);
+ * - a staged copy of any of those is the person's (AgEnD never stages);
+ * - its marked blocks inside instruction files (`AGENTS.md`, `CLAUDE.md`, …; each says that edits inside it are
+ *   overwritten): such a file counts only when something other than those blocks changed;
  * - its MCP entries in `.mcp.json`, `.kiro/settings/mcp.json` and `opencode.json` (each names a launcher in the
  *   agent's own instance folder) and opencode's instructions entry there: such a file counts only when something else
  *   changed.
@@ -22,8 +26,11 @@
  * Ignored files are not counted, as git itself counts them (a worktree with only ignored files is "clean" to
  * `git worktree remove`): build output and dependencies would otherwise make every worktree read as holding work.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { agendWrittenHashes, sha256 } from "./agend-written.js";
+import { BUNDLED_SKILLS_DIR, bundledSkillContents } from "./bundled-skills.js";
+import { requestContextSkillText, requestContextSteeringText, type RequestContextKnowledgeMode } from "./request-context-knowledge.js";
 import { promisify } from "node:util";
 import { execFile } from "./child-process.js";
 
@@ -32,14 +39,46 @@ export interface WorktreeState {
   path: string;
   /** Uncommitted entries (tracked changes and untracked files) that aren't AgEnD's own; null: the state couldn't be read. */
   changes: number | null;
-  /** AgEnD's own entries (paths relative to the worktree): what a removal without consent takes out before git's own. */
-  owned?: Array<{ file: string; code: string }>;
 }
 
 const run = promisify(execFile);
 const GIT_TIMEOUT_MS = 15_000;
 const SKILLS = /^(\.claude|\.agents|\.grok|\.kiro)\/skills\/([^/]+)(?:\/(.*))?$/;
-const KIRO_OWNED = [/^\.kiro\/agents\/agend-[^/]+\.json(\.bak)?$/, /^\.kiro\/steering\/agend-[^/]+\.md$/, /^\.kiro\/steering\/core-rules\.md$/];
+const KIRO_RECORDED = [/^(\.kiro\/agents\/agend-[^/]+\.json)(?:\.bak)?$/, /^(\.kiro\/steering\/agend-[^/]+\.md)$/];
+const KIRO_STEERING = /^\.kiro\/steering\/([^/]+\.md)$/;
+const MODES: RequestContextKnowledgeMode[] = [null, "active", "draining", "off"];
+const STEERING_DIR = join(dirname(BUNDLED_SKILLS_DIR), "steering");
+
+/** Every text AgEnD's sync could have written: each request-context mode's rendering, the ones that render. */
+const images = (render: (mode: RequestContextKnowledgeMode) => string): Set<string> => {
+  const out = new Set<string>();
+  for (const mode of MODES) { try { out.add(render(mode)); } catch { /* that mode doesn't render this source */ } }
+  return out;
+};
+const bundledNames = (): Set<string> => {
+  try { return new Set(readdirSync(BUNDLED_SKILLS_DIR).filter(n => existsSync(join(BUNDLED_SKILLS_DIR, n, "SKILL.md")))); } catch { return new Set(); }
+};
+/** A published skill's SKILL.md, as the sync writes it; none for a name AgEnD doesn't ship. */
+const skillImages = (name: string): Set<string> => {
+  if (!bundledNames().has(name)) return new Set();
+  const source = bundledSkillContents(join(BUNDLED_SKILLS_DIR, name));
+  return images(mode => requestContextSkillText(name, source, mode));
+};
+/** kiro's copy of a bundled steering file, as the sync writes it (only core-rules.md varies with the mode). */
+const steeringImages = (file: string): Set<string> => {
+  let source: string;
+  try { source = readFileSync(join(STEERING_DIR, file), "utf8"); } catch { return new Set(); }
+  return file === "core-rules.md" ? images(mode => requestContextSteeringText(source, mode)) : new Set([source]);
+};
+/** The manifest the sync writes: bundled names, in order, each once. */
+const isManifest = (text: string): boolean => {
+  let names: unknown;
+  try { names = JSON.parse(text); } catch { return false; }
+  if (!Array.isArray(names) || !names.every((n): n is string => typeof n === "string")) return false;
+  const shipped = bundledNames();
+  return names.every(n => shipped.has(n)) && [...names].sort().join("\n") === names.join("\n") && new Set(names).size === names.length
+    && text === JSON.stringify(names, null, 2) + "\n";
+};
 const INSTRUCTION_FILES = new Set(["AGENTS.md", "CLAUDE.md", ".agents/AGENTS.md", ".agents/agents.md", ".kiro/steering/project.md"]);
 const MCP_FILES = new Set([".mcp.json", ".kiro/settings/mcp.json", "opencode.json"]);
 // The per-agent block (codex, grok, muse, antigravity: backend/marker-utils.ts) and General's two managed blocks.
@@ -96,28 +135,23 @@ export async function worktreeChanges(config: { worktree_source?: string; workin
     // `HEAD:<file>` the committed copy, `:<file>` the staged one.
     const show = async (spec: string): Promise<string> =>
       String((await run("git", ["-C", path, "show", spec], { timeout: GIT_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" })).stdout);
-    const managed = new Map<string, Set<string>>();
-    const managedSkills = (dir: string): Set<string> => {
-      let names = managed.get(dir);
-      if (!names) {
-        names = new Set();
-        try {
-          const parsed: unknown = JSON.parse(readFileSync(join(path, dir, "skills", ".agend-managed-skills.json"), "utf8"));
-          if (Array.isArray(parsed)) for (const n of parsed) if (typeof n === "string") names.add(n);
-        } catch { /* no manifest: none of them is AgEnD's */ }
-        managed.set(dir, names);
-      }
-      return names;
-    };
     const agendOwned = async (code: string, file: string): Promise<boolean> => {
       if (code.includes("D")) return false;                 // a deleted file is never AgEnD's doing
       // A staged copy is something a person did (AgEnD never stages): it counts, whatever the path.
       const staged = code[0] !== " " && code[0] !== "?";
+      // Whole files AgEnD writes: its bytes, exactly, or the person's.
+      const bytes = (): Buffer => readFileSync(join(path, file));
+      const oneOf = (texts: Set<string>): boolean => { const now = bytes(); return [...texts].some(t => now.equals(Buffer.from(t, "utf8"))); };
       const skill = SKILLS.exec(file);
-      if (skill && staged) return false;
-      if (skill) return skill[3] === undefined ? skill[2] === ".agend-managed-skills.json"
-        : skill[3] === "SKILL.md" && managedSkills(skill[1]!).has(skill[2]!);
-      if (KIRO_OWNED.some(re => re.test(file))) return !staged;
+      if (skill) {
+        if (staged) return false;
+        if (skill[3] === undefined) return skill[2] === ".agend-managed-skills.json" && isManifest(bytes().toString("utf8"));
+        return skill[3] === "SKILL.md" && oneOf(skillImages(skill[2]!));
+      }
+      const recorded = KIRO_RECORDED.map(re => re.exec(file)).find(Boolean);
+      if (recorded) return !staged && agendWrittenHashes(instanceDir, recorded[1]!).includes(sha256(bytes()));
+      const steering = KIRO_STEERING.exec(file);
+      if (steering && !INSTRUCTION_FILES.has(file)) return !staged && oneOf(steeringImages(steering[1]!));
       // The copies to judge: the worktree's, and the index's when something is staged ("A"/"M" in the first column).
       // They must match the committed copy (none for a new file) once AgEnD's own parts are taken out.
       const isNew = code === "??" || code[0] === "A";
@@ -134,14 +168,13 @@ export async function worktreeChanges(config: { worktree_source?: string; workin
       return false;
     };
     let changes = 0;
-    const owned: Array<{ file: string; code: string }> = [];
     for (const entry of String(stdout).split("\0")) {
       if (entry.length < 4) continue;
       let ours = false;
       try { ours = await agendOwned(entry.slice(0, 2), entry.slice(3)); } catch { /* unreadable: it counts */ }
-      if (ours) owned.push({ file: entry.slice(3), code: entry.slice(0, 2) }); else changes++;
+      if (!ours) changes++;
     }
-    return { path, changes, owned };
+    return { path, changes };
   } catch {
     return { path, changes: null };
   }

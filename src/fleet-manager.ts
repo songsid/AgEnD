@@ -17229,6 +17229,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     }
 
     await this.cleanUpFleetTmuxWindows(fleet);
+    // M-4350: a worktree a delete had set aside to check when AgEnD stopped goes back before any agent starts.
+    try { await this.lifecycle.restoreInterruptedWorktreeRemovals(); }
+    catch (err) { this.logger.error({ err }, "Couldn't check for worktrees set aside by an interrupted delete"); }
 
     const pidPath = join(this.dataDir, "fleet.pid");
     writeFileSync(pidPath, String(process.pid), "utf-8");
@@ -22767,7 +22770,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // incarnation as they were; the agent stays, stopped. (The lifecycle then finds the folder gone.)
     if (!authorization.discardChanges && this.fleetConfig?.instances[name]?.worktree_source) {
       await this.lifecycle.stop(name, transition); execution?.assert();
-      await this.lifecycle.removeWorktreeKeepingWork(name); execution?.assert();
+      await this.lifecycle.removeWorktreeKeepingWork(name, execution); execution?.assert();
     }
     const beforeRemoval = (): void => {
     // Drop cached pane context — the map is keyed by instance name and nothing

@@ -8,13 +8,21 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import yaml from "js-yaml";
 import { FleetManager } from "../src/fleet-manager.js";
 import { outboundHandlers } from "../src/outbound-handlers.js";
 import { worktreeChanges } from "../src/worktree-changes.js";
+import { recordAgendWrite } from "../src/agend-written.js";
+import { writeKiroAgent, writeTaggedKiroSteering } from "../src/backend/kiro-agent.js";
+import { requestContextSkillText, requestContextSteeringText } from "../src/request-context-knowledge.js";
+
+/** What AgEnD's sync writes: a bundled skill's SKILL.md, the manifest, kiro's core-rules.md (mode null: the shipped bytes). */
+const SKILL = (name: string) => readFileSync(join("src", "general-knowledge", "skills", name, "SKILL.md"), "utf8");
+const MANIFEST = (...names: string[]) => JSON.stringify(names, null, 2) + "\n";
+const CORE_RULES = readFileSync(join("src", "general-knowledge", "steering", "core-rules.md"), "utf8");
 
 const dirs: string[] = [];
 const temp = (prefix: string) => { const d = mkdtempSync(join(tmpdir(), prefix)); dirs.push(d); return d; };
@@ -190,14 +198,16 @@ describe("deleting an agent with uncommitted work in its worktree", () => {
     const instanceDir = fm.getInstanceDir(name);
     // A managed skill and its manifest; the per-agent block in a tracked AGENTS.md (appended the way marker-utils does,
     // after a file with no final newline); AgEnD's MCP entry beside the person's in the tracked .mcp.json; kiro's own files.
-    mkdirSync(join(wt, ".claude", "skills", "fleet-ops"), { recursive: true });
-    writeFileSync(join(wt, ".claude", "skills", "fleet-ops", "SKILL.md"), "skill");
-    writeFileSync(join(wt, ".claude", "skills", ".agend-managed-skills.json"), JSON.stringify(["fleet-ops"]));
+    mkdirSync(join(wt, ".claude", "skills", "scheduling"), { recursive: true });
+    writeFileSync(join(wt, ".claude", "skills", "scheduling", "SKILL.md"), SKILL("scheduling"));
+    writeFileSync(join(wt, ".claude", "skills", ".agend-managed-skills.json"), MANIFEST("scheduling"));
     writeFileSync(join(wt, "AGENTS.md"), `# Project rules\nBe kind.\n\n<!-- AGEND:${name}:BEGIN -->\nfleet text\n<!-- AGEND:${name}:END -->\n`);
     writeFileSync(join(wt, ".mcp.json"), JSON.stringify({ mcpServers: { mine: { command: "my-server" },
       agend: { command: "/bin/bash", args: ["-c", "exec \"$AGEND_GROK_MCP_DIR/agend\""] } } }, null, 2));
     mkdirSync(join(wt, ".kiro", "agents"), { recursive: true });
     writeFileSync(join(wt, ".kiro", "agents", `agend-${name}-f.json`), "{}");
+    mkdirSync(instanceDir, { recursive: true });          // kiro's wrappers live there; so does its record of writes
+    recordAgendWrite(instanceDir, wt, join(wt, ".kiro", "agents", `agend-${name}-f.json`), "{}");
     mkdirSync(join(wt, ".kiro", "settings"), { recursive: true });
     writeFileSync(join(wt, ".kiro", "settings", "mcp.json"), JSON.stringify({ mcpServers: { [`agend-${name}`]: { command: join(instanceDir, "kiro-mcp-wrapper") } } }));
     expect(await worktreeChanges({ worktree_source: "x", working_directory: wt }, instanceDir)).toMatchObject({ path: wt, changes: 0 });
@@ -263,29 +273,57 @@ describe("worktreeChanges: what counts", () => {
     expect((await at())!.changes, "the folder itself, as a whole value").toBe(0);
   });
 
-  it("skills: only a manifest name's SKILL.md is AgEnD's; a person's own skill, or a file added beside a managed SKILL.md, counts", async () => {
+  it("#5082 review r3: skills by content — a bundled skill's SKILL.md as AgEnD renders it is AgEnD's; edited, a person's own skill, a file beside it, or an altered manifest counts", async () => {
     const { w, at } = await wt();
-    const skills = join(w, ".agents", "skills"); mkdirSync(join(skills, "managed"), { recursive: true }); mkdirSync(join(skills, "mine"));
-    writeFileSync(join(skills, "managed", "SKILL.md"), "a"); writeFileSync(join(skills, "mine", "SKILL.md"), "b");
-    writeFileSync(join(skills, ".agend-managed-skills.json"), JSON.stringify(["managed"]));
-    expect((await at())!.changes).toBe(1);
-    writeFileSync(join(skills, "managed", "notes.md"), "my notes"); expect((await at())!.changes).toBe(2);
-    mkdirSync(join(skills, "managed", "refs")); writeFileSync(join(skills, "managed", "refs", "x.md"), "x"); expect((await at())!.changes).toBe(3);
+    const skills = join(w, ".agents", "skills"); mkdirSync(join(skills, "scheduling"), { recursive: true }); mkdirSync(join(skills, "mine"));
+    writeFileSync(join(skills, "scheduling", "SKILL.md"), SKILL("scheduling")); writeFileSync(join(skills, "mine", "SKILL.md"), "b");
+    writeFileSync(join(skills, ".agend-managed-skills.json"), MANIFEST("scheduling"));
+    expect((await at())!.changes, "only the person's own skill").toBe(1);
+    writeFileSync(join(skills, "scheduling", "SKILL.md"), SKILL("scheduling") + "\nMy own note.\n");
+    expect((await at())!.changes, "a hand edit to a published SKILL.md is the person's").toBe(2);
+    writeFileSync(join(skills, "scheduling", "SKILL.md"), requestContextSkillText("cross-instance-messaging", SKILL("cross-instance-messaging"), "active"));
+    expect((await at())!.changes, "another skill's text under this name").toBe(2);
+    mkdirSync(join(skills, "cross-instance-messaging"));
+    writeFileSync(join(skills, "cross-instance-messaging", "SKILL.md"), requestContextSkillText("cross-instance-messaging", SKILL("cross-instance-messaging"), "active"));
+    writeFileSync(join(skills, "scheduling", "SKILL.md"), SKILL("scheduling"));
+    writeFileSync(join(skills, ".agend-managed-skills.json"), MANIFEST("cross-instance-messaging", "scheduling"));
+    expect((await at())!.changes, "a request-context rendering is AgEnD's too").toBe(1);
+    writeFileSync(join(skills, "scheduling", "notes.md"), "my notes"); expect((await at())!.changes).toBe(2);
+    writeFileSync(join(skills, ".agend-managed-skills.json"), MANIFEST("cross-instance-messaging", "mine", "scheduling"));
+    expect((await at())!.changes, "a manifest claiming a name AgEnD doesn't ship").toBe(3);
   });
 
-  it("#5082 review r2: a staged copy in AgEnD's own paths is a person's (a managed SKILL.md, kiro's files); a worktree-only edit to a managed SKILL.md is AgEnD's to rewrite", async () => {
-    const r = repo(); mkdirSync(join(r, ".claude", "skills", "kept"), { recursive: true }); writeFileSync(join(r, ".claude", "skills", "kept", "SKILL.md"), "s");
-    writeFileSync(join(r, ".claude", "skills", ".agend-managed-skills.json"), JSON.stringify(["kept"]));
-    git(r, "add", "-A"); git(r, "commit", "-q", "-m", "tracked");
-    const w = join(temp("agend-m4350-wt-"), "w"); git(r, "worktree", "add", "-q", "-b", "b3", w);
-    const at = () => worktreeChanges({ worktree_source: r, working_directory: w }, "/srv/agend/instances/dev");
-    writeFileSync(join(w, ".claude", "skills", "kept", "SKILL.md"), "rewritten at the next sync");
+  it("#5082 review r3: kiro by content — core-rules.md as rendered, per-agent files only while their bytes are a recorded write (a .bak: an earlier one); staged copies are the person's", async () => {
+    const { w, at } = await wt();
+    mkdirSync(join(w, ".kiro", "steering"), { recursive: true }); mkdirSync(join(w, ".kiro", "agents"), { recursive: true });
+    writeFileSync(join(w, ".kiro", "steering", "core-rules.md"), requestContextSteeringText(CORE_RULES, "draining"));
     expect((await at())!.changes).toBe(0);
-    git(w, "add", ".claude/skills/kept/SKILL.md"); expect((await at())!.changes).toBe(1);
-    git(w, "reset", "-q", ".claude/skills/kept/SKILL.md");
-    mkdirSync(join(w, ".kiro", "steering"), { recursive: true }); writeFileSync(join(w, ".kiro", "steering", "agend-dev.md"), "k");
-    expect((await at())!.changes).toBe(0);
-    git(w, "add", ".kiro/steering/agend-dev.md"); expect((await at())!.changes).toBe(1);
+    writeFileSync(join(w, ".kiro", "steering", "core-rules.md"), CORE_RULES + "mine\n"); expect((await at())!.changes).toBe(1);
+    writeFileSync(join(w, ".kiro", "steering", "core-rules.md"), CORE_RULES);
+    const agent = join(w, ".kiro", "agents", "agend-dev.json"), steering = join(w, ".kiro", "steering", "agend-dev.md");
+    writeFileSync(agent, '{"v":2}'); writeFileSync(`${agent}.bak`, '{"v":1}'); writeFileSync(steering, "<!-- agend-agent:x -->\nhi");
+    expect((await at())!.changes, "nothing recorded: the person's").toBe(3);
+    const ledger = temp("agend-m4350-ledger-");
+    const atDir = () => worktreeChanges({ worktree_source: "x", working_directory: w }, ledger);
+    recordAgendWrite(ledger, w, agent, '{"v":1}'); recordAgendWrite(ledger, w, agent, '{"v":2}'); recordAgendWrite(ledger, w, steering, "<!-- agend-agent:x -->\nhi");
+    expect((await atDir())!.changes).toBe(0);
+    writeFileSync(steering, "<!-- agend-agent:x -->\nhi, edited"); expect((await atDir())!.changes, "a hand edit under the tag").toBe(1);
+    writeFileSync(steering, "<!-- agend-agent:x -->\nhi");
+    writeFileSync(`${agent}.bak`, '{"v":0}'); expect((await atDir())!.changes, "a .bak AgEnD never wrote").toBe(1);
+    writeFileSync(`${agent}.bak`, '{"v":1}');
+    git(w, "add", "-f", ".kiro/steering/core-rules.md"); expect((await atDir())!.changes, "staged: the person's").toBe(1);
+  });
+
+  it("#5082 review r3: kiro's real writers record what they write — its agent and steering files are AgEnD's until edited", async () => {
+    const { w } = await wt();
+    const instanceDir = temp("agend-m4350-kiro-inst-");
+    const spec = { workingDirectory: w, instance: "dev", fleet: "f", instanceDir, serverNames: ["agend"] };
+    const agentFile = writeKiroAgent(spec, "Be useful.");
+    expect(writeTaggedKiroSteering(spec, "Be useful.")).toBe("written");
+    const atKiro = () => worktreeChanges({ worktree_source: "x", working_directory: w }, instanceDir);
+    expect((await atKiro())!.changes).toBe(0);
+    appendFileSync(agentFile, " ");
+    expect((await atKiro())!.changes).toBe(1);
   });
 
   it("#5082 review: a staged edit counts even when the worktree copy was put back (instructions and MCP files)", async () => {
