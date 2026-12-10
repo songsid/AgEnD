@@ -276,9 +276,10 @@ choosing a file pauses it (**Paused · Resume**). **Files** leaves out what git 
 folder's top (marked "ignored by git"). **Show git-ignored files** lists the rest too (`node_modules`, build output…), each
 marked; secret-looking files stay hidden.
 
-**Buttons and polls.** Replies can have up to 10 choices. A press adds a 🔘 chip and sends `[button] <label>` plus
-`(value: …)` if different. Choices expire in 24 h. A late press says who answered. Polls show time left and how many
-answered. Voter names appear only at close. Telegram and Discord show the same final result.
+**Buttons and polls.** A reply can carry up to 10 buttons ("Choices"); a press shows a 🔘 chip and the agent gets
+`[button] <label>` (with `(value: …)` if different). Buttons expire after 24 h ("Expired — reply in text"); a late
+press says who answered. Polls show "Poll", "Time left", "🗳 N answered"; voters only at close. Telegram and Discord
+match.
 
 **HTML and Markdown previews.** A Markdown file opens in the side panel as **Markdown preview** (#3155). An agent's ` ```html ` block or `.html` file gets a card: **Preview**, **Stop**, **Download**,
 **Open in panel** (side panel: **Page** / **Code** / **Reload** / **Close**). Previews need a one-time opt-in, **Allow
