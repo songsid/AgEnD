@@ -49,7 +49,7 @@ register("musedoor", {
     once: "請現在複製，之後不會再顯示。",
     copy: "複製",
     copied: "已複製。",
-    copyFailed: "無法複製；請選取文字手動複製。",
+    copyFailed: "無法複製。請選取文字手動複製。",
     createdOn: "建立於 {0}",
     revoke: "撤銷",
     revokeTitle: "撤銷 {0}？",
