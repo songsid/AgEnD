@@ -211,32 +211,14 @@ describe("interactive prompt General assistance", () => {
     expect(ipcSend).toHaveBeenCalledOnce();
   });
 
-  it("Confirm on General's own prompt retires the buttons without delivering; copy names View as inspection", async () => {
-    const { fm, notifyAlert, editMessageRemoveButtons, ipcSend } = setup();
+  it("sends General terminal instructions without offering to ask General for help", async () => {
+    const { fm, sendText, notifyAlert, ipcSend } = setup();
     await fm.notifyInteractivePrompt("general", "password");
-    const alert = notifyAlert.mock.calls[0][1];
-    expect(alert.choices.map((c: { id: string }) => c.id.split(":").at(-1))).toEqual(["confirm", "cancel"]);
-    const confirmId = alert.choices[0].id as string;
 
-    await (fm as any).handleInteractivePromptAssist(callback(confirmId), "telegram-main");
-
+    expect(notifyAlert).not.toHaveBeenCalled();
+    expect(sendText).toHaveBeenCalledWith("fleet-group", t("interactive.self_assist", "general"), expect.objectContaining({ threadId: "general-topic" }));
     expect(ipcSend).not.toHaveBeenCalled();
-    expect(editMessageRemoveButtons).toHaveBeenCalledWith(
-      "fleet-group",
-      "assist-message",
-      t("interactive.self_assist", "general"),
-      "general-topic",
-    );
-    const text = t("interactive.self_assist", "general");
-    expect(text).toMatch(/View shows the prompt/);
-    expect(text).not.toMatch(/buttons in General/);
-    expect(text).not.toMatch(/agend attach/);
-    expect(text).not.toMatch(/Open its View/);
     expect((fm as any).pendingNonceButtons.size).toBe(0);
-    setLocale("zh-TW");
-    expect(t("interactive.self_assist", "general")).toMatch(/「檢視」可以看提示/);
-    expect(t("interactive.self_assist", "general")).not.toMatch(/按按鈕/);
-    setLocale("en");
   });
 
   it("rejects a non-admin click without consuming the valid button", async () => {

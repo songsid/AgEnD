@@ -1020,6 +1020,7 @@ interface NonceButtonEntry {
    */
   lifecycleCurrent?: () => boolean;
   pendingChangeId?: string;
+  hubFleetUpdate?: import("./hub/member/updates.js").MemberUpdateNotice;
   sessionOomRetry?: SessionOomRetry;
   confirmationCurrent?: () => boolean;
   confirmationAdmin?: (userId: string) => boolean;
@@ -4256,7 +4257,6 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private localIdleBootProgress: ReturnType<typeof readUpdateProgress> = null;
   /** M-3887 §6: this boot's update outcome is in the Hub audit (once per process, across Hub remounts). */
   private hubSelfUpdateOutcomeRecorded = false;
-  private pendingHubFleetUpdates = new Map<string, string>();
   hubFleetUpdates(): import("./hub/member/updates.js").HubMemberUpdates | null { return this.hubUpdates; }
   /** M-4267: the Hub's time minus this computer's (ms), measured on the member link while it is up; undefined otherwise. */
   private hubClockRead: (() => number | undefined) | null = null;
@@ -4403,24 +4403,43 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const adapter = this.getAdapterForInstance(general), adapterId = this.getInstanceAdapterId(general), chatId = this.getGroupIdForInstance(general);
     if (!adapter || !adapterId || !chatId) return;
     const threadId = String(this.fleetConfig?.instances[general]?.topic_id ?? "");
-    const nonce = await this.postNonceButtonPromptOrThrow({ prefix: HUB_FLEET_UPDATE_CALLBACK_PREFIX, alertType: "tip", instanceName: general,
+    await this.postNonceButtonPromptOrThrow({ prefix: HUB_FLEET_UPDATE_CALLBACK_PREFIX, alertType: "tip", instanceName: general,
       adapter, adapterId, chatId, ...(threadId ? { threadId } : {}), message: text,
       choices: [{ action: "update", label: t("hub_update.button") }, ...(n.state === "waiting" ? [{ action: "cancel", label: t("hub_fleet_update.cancel") }] : [])],
-      expiredText: t("hub_update.expired"), timeoutMs: 24 * 60 * 60_000 });
-    this.pendingHubFleetUpdates.set(nonce, n.requestId);
-    const timer = setTimeout(() => this.pendingHubFleetUpdates.delete(nonce), 24 * 60 * 60_000 + 60_000); timer.unref();
+      expiredText: t("hub_update.expired"), timeoutMs: 24 * 60 * 60_000, extra: { hubFleetUpdate: n } });
   }
   private async handleHubFleetUpdateCallback(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
     const claimed = this.consumeNonceCallback(HUB_FLEET_UPDATE_CALLBACK_PREFIX, /^hub-fleet-update:([0-9a-f]{32}):(update|cancel)$/, data, adapterId, adapter,
       undefined, userId => this.fleetAdminGate(userId, adapterId) === "ok");
     if (claimed === null) return false; if (claimed === "consumed") return true;
-    const nonce = data.callbackData.slice(HUB_FLEET_UPDATE_CALLBACK_PREFIX.length, HUB_FLEET_UPDATE_CALLBACK_PREFIX.length + 32);
-    const id = this.pendingHubFleetUpdates.get(nonce); this.pendingHubFleetUpdates.delete(nonce);
-    const owner = this.hubUpdates, value = id ? owner?.view(id) : null;
-    await this.retireNonceButtons(claimed.entry, claimed.entry.messageId ?? data.messageId, t("hub_update.expired"));
-    if (!id || !owner || !value) return true;
-    if (claimed.action === "cancel") owner.cancel({ id, version: value.version });
-    else await this.startHubRequestedUpdateOnce(`chat:${nonce}`, `${adapterId}:${data.userId}`, () => this.fleetAdminGate(data.userId ?? "", adapterId) === "ok" && !this.shuttingDown, id);
+    const { entry, action } = claimed;
+    const notice = entry.hubFleetUpdate, owner = this.hubUpdates;
+    const value = notice ? owner?.view(notice.requestId) : null;
+    const current = () => this.hubUpdates === owner && !this.shuttingDown && this.fleetAdminGate(data.userId ?? "", adapterId) === "ok";
+    let outcome = t("update.chatcard.expired");
+    if (owner && notice && value?.version === notice.version && current()) {
+      try {
+        if (action === "cancel") {
+          if (notice.state === "waiting" && owner.cancelWaiting(notice.requestId)) {
+            outcome = t("hub_fleet_update.cancelled", notice.hubName, notice.requestedBy);
+          } else if (value.state === "updating") {
+            outcome = t("hub_fleet_update.cancel_running");
+          }
+        } else {
+          const result = await this.startHubRequestedUpdateOnce(`chat:${entry.nonce}`, `${adapterId}:${data.userId}`, current, notice.requestId);
+          outcome = result.ok ? t("hub_fleet_update.accepted", value.version) : t(
+            result.error === "update_running" ? "update.failure.busy" :
+            result.error === "pinned" ? "update.offer.pinned" :
+            result.error === "not_authorized" ? "not_authorized" :
+            ["request_changed", "request_not_found"].includes(result.error) ? "update.chatcard.expired" : "hub_fleet_update.not_started",
+          );
+        }
+      } catch (err) {
+        this.logger.warn({ err }, "Could not apply the Hub update card answer");
+        outcome = t("hub_fleet_update.not_started");
+      }
+    }
+    await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, outcome, data.editClicked);
     return true;
   }
 
@@ -15821,6 +15840,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       if (this.pendingNonceButtons.get(nonce) === entry) this.pendingNonceButtons.delete(nonce);
       clearTimeout(entry.timer);
       this.logger.warn({ err: (err as Error)?.message }, "Could not swap the public link's close buttons; the link stays open");
+      await this.retireNonceButtons(prev, prev.messageId ?? data.messageId, t("dashboard.public_controls_failed"), data.editClicked);
     }
   }
 
@@ -15876,20 +15896,30 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (claimed === "consumed") return true;
     const { entry, action } = claimed;
     const owner = entry.dashboardOwner;
-    if (!owner || !this.publicOwnerCurrent(owner)) { data.ack?.(t("not_authorized")); return true; }
-    if (action === "close" || action === "keep") {
-      // A tap on 關閉公開連結 closes nothing: it offers 確定關閉 / 取消 on the same message (the button sits right above
-      // the code a phone taps to copy). 取消 puts the close button back. Both only re-arm the same, owner-gated prompt.
-      if (!entry.publicExposureId) return true;
-      await this.armDashboardCloseStep(entry, action === "close", data);
+    const messageId = entry.messageId ?? data.messageId;
+    if (!owner || !this.publicOwnerCurrent(owner)) {
+      await this.retireNonceButtons(entry, messageId, t("not_authorized"), data.editClicked);
       return true;
     }
-    if (action === "confirm") {
-      if (!entry.publicExposureId) return true;
-      const result = await this.publicWebLink?.close("admin close", entry.publicExposureId);
+    if (action === "close" || action === "keep" || action === "confirm") {
+      const link = this.publicWebLink;
+      if (!entry.publicExposureId || link?.exposureId !== entry.publicExposureId) {
+        await this.retireNonceButtons(entry, messageId, t("buttons.stale_notice"), data.editClicked);
+        return true;
+      }
+      // A tap on 關閉公開連結 closes nothing: it offers 確定關閉 / 取消 on the same message (the button sits right above
+      // the code a phone taps to copy). 取消 puts the close button back. Both only re-arm the same, owner-gated prompt.
+      if (action !== "confirm") {
+        await this.armDashboardCloseStep(entry, action === "close", data);
+        return true;
+      }
       this.forgetPublicLinkOwner();
-      if (result?.confirmed === false) data.ack?.(t("dashboard.public_cleanup"));
-      await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, t("dashboard.public_closed"), data.editClicked); return true;
+      const result = await link.close("admin close", entry.publicExposureId).catch(err => {
+        this.logger.warn({ err }, "Could not confirm the public link stopped");
+        return null;
+      });
+      await this.retireNonceButtons(entry, messageId, t(result?.confirmed ? "dashboard.public_closed" : "dashboard.public_cleanup"), data.editClicked);
+      return true;
     }
     // The click is claimed and its buttons are spent: say so on the menu now. A public link follows each of its steps
     // there (the first one installs cloudflared, which can take a minute): on Discord through the interaction, on
@@ -24300,7 +24330,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     view?: import("./backend/types.js").RemoteCardView;
     expiredText: string;
     deliver?: (choices: Choice[]) => Promise<PrivateSentMessage>;
-    extra?: Pick<NonceButtonEntry, "contactChange" | "policyOffer" | "policySave" | "contactTicketId" | "contactSnapshot" | "contactProposalCurrent" | "contactActions" | "sessionOomRetry" | "loginProfile" | "pendingChangeId" | "confirmationCurrent" | "confirmationAdmin" | "confirmationStop" | "requesterUserId" | "publicExposureId" | "dashboardOwner" | "generalName" | "promptKind" | "authChannelId" | "allowAnyUser" | "tipId" | "classicGroupId" | "classicUserId" | "classicScope" | "classicReplyTo" | "assistFor" | "remoteCard">;
+    extra?: Pick<NonceButtonEntry, "contactChange" | "policyOffer" | "policySave" | "contactTicketId" | "contactSnapshot" | "contactProposalCurrent" | "contactActions" | "sessionOomRetry" | "loginProfile" | "pendingChangeId" | "hubFleetUpdate" | "confirmationCurrent" | "confirmationAdmin" | "confirmationStop" | "requesterUserId" | "publicExposureId" | "dashboardOwner" | "generalName" | "promptKind" | "authChannelId" | "allowAnyUser" | "tipId" | "classicGroupId" | "classicUserId" | "classicScope" | "classicReplyTo" | "assistFor" | "remoteCard">;
     timeoutMs?: number;
     /** #2675: an action the dashboard offers beyond the platform's buttons (a typed answer, which the platform takes as a reply). */
     webInput?: { action: string; label: string } | null;
@@ -24415,7 +24445,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
        * button — so a fresh message is the only guaranteed feedback. */
       notice?: string;
     },
-    authorize?: (userId: string, entry: NonceButtonEntry) => boolean,
+    authorize?: (userId: string, entry: NonceButtonEntry) => boolean | string,
   ): { entry: NonceButtonEntry; action: string } | "consumed" | null {
     if (!data.callbackData.startsWith(prefix)) return null;
     const match = data.callbackData.match(actionRe);
@@ -24473,7 +24503,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // A dashboard click carries the full-fleet web session (checked by the web gate before it got here),
     // and is good only for a prompt that was offered on the dashboard.
     const fromWeb = this.webPromptClicks.has(data);
-    const isAuthorized = fromWeb
+    const authorization = fromWeb
       ? pending.web !== undefined
       : data.userId
       ? authorize
@@ -24484,6 +24514,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         ? this.isModelAdmin(data.userId, pending.authChannelId, callbackAdapterId)
         : this.isFleetAdmin(data.userId, callbackAdapterId)
       : false;
+    const isAuthorized = authorization === true;
     const mismatchedFields: string[] = [];
     if (pending.adapterId !== callbackAdapterId) mismatchedFields.push("adapterId");
     if (data.chatId !== pending.chatId) mismatchedFields.push("chatId");
@@ -24499,7 +24530,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         userId: data.userId,
         mismatchedFields: mismatchedFields.join(","),
       }, "Rejected unauthorized or mismatched button callback");
-      data.ack?.(t(isAuthorized ? "buttons.wrong_place" : "buttons.admin_only"));
+      data.ack?.(typeof authorization === "string" ? authorization : t(isAuthorized ? "buttons.wrong_place" : "buttons.admin_only"));
       return "consumed";
     }
 
@@ -27064,15 +27095,22 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * contain usernames or secret-adjacent text and stays in daemon.log.
    */
   async notifyInteractivePrompt(instanceName: string, kind: string): Promise<void> {
+    const web = this.webOnlyPromptPlace();
+    const generalName = this.findGeneralInstance(this.getInstanceAdapterId(instanceName));
+    if (instanceName === generalName) {
+      const text = t("interactive.self_assist", instanceName);
+      if (web) this.recordWebNotice("instance", text, instanceName);
+      else this.notifyInstanceTopic(instanceName, text);
+      return;
+    }
     // #2910 D2: on a web-only fleet the assist prompt is in Needs you; there is no General to point to.
-    if (!this.webOnlyPromptPlace()) this.notifyInstanceTopic(instanceName, t("interactive.instance_notice", instanceName) + placeSuffix({ kind: "general" }, "General"));
+    if (!web) this.notifyInstanceTopic(instanceName, t("interactive.instance_notice", instanceName) + placeSuffix({ kind: "general" }, "General"));
     // Multi-world fleets can have one General per bot/platform. Route the assist
     // request to the General bound to the same adapter as the blocked instance.
-    const generalName = this.findGeneralInstance(this.getInstanceAdapterId(instanceName));
     if (!generalName) {
       // #2910 D4: a web-only fleet with no General to ask for help — and a password or sudo prompt is not answered from a
       // web page: a Notice says where it waits (its View, where the person types it).
-      if (this.webOnlyPromptPlace()) {
+      if (web) {
         this.recordWebNotice("instance", t("interactive.web_only_notice", instanceName, this.interactivePromptLabel(kind)), instanceName);
         return;
       }
@@ -27088,7 +27126,6 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       extra: { generalName, promptKind: kind, assistFor: this.interactionWaitKey(instanceName) },
     };
     // No chat platform: the dashboard is where it is asked; Confirm still asks General to help.
-    const web = this.webOnlyPromptPlace();
     if (web) { await this.postNonceButtonPrompt({ ...prompt, ...web }); return; }
 
     const adapterId = this.getInstanceAdapterId(generalName);
@@ -27526,22 +27563,29 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       return;
     }
     if (live) {
-      this.cancelInstance(instanceName);
+      const cancelled = this.cancelInstance(instanceName);
+      data.ack?.(t(cancelled ? "cancel.sent" : "cancel.not_running", instanceName));
       return;
     }
 
     const lastAt = this.staleCancelClickAt.get(instanceName) ?? 0;
-    if (Date.now() - lastAt < STALE_CANCEL_CLICK_COOLDOWN_MS) return;
+    if (Date.now() - lastAt < STALE_CANCEL_CLICK_COOLDOWN_MS) {
+      data.ack?.(t("cancel.button_cooldown"));
+      return;
+    }
     this.staleCancelClickAt.set(instanceName, Date.now());
 
     // cancelInstance returns false when there is no daemon — i.e. nothing to
     // cancel, which is the one case where the button really is dead.
     if (this.cancelInstance(instanceName)) {
       this.logger.info({ instanceName }, "Cancel click honoured with no live button entry");
+      data.ack?.(t("cancel.sent", instanceName));
       return;
     }
     this.logger.info({ instanceName }, "Cancel click on an expired button — instance not running");
-    adapter?.editMessage(data.chatId, data.messageId, t("cancel.button_stale", instanceName), data.threadId)
+    const stale = t("cancel.button_stale", instanceName);
+    data.ack?.(stale);
+    adapter?.editMessage(data.chatId, data.messageId, stale, data.threadId)
       .catch(() => { /* the message may already be gone */ });
   }
 
@@ -28281,7 +28325,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
             prefix, alertType: "login", instanceName,
             adapter: chat.adapter, adapterId: chat.adapterId, chatId: chat.chatId, threadId: chat.threadId,
             message, choices, expiredText,
-            ...(profile ? { extra: { loginProfile: profile } } : {}),
+            extra: { ...(profile ? { loginProfile: profile } : {}), ...(prefix === LOGIN_TOKEN_RESEND_PREFIX ? { requesterUserId: chat.userId } : {}) },
           });
         },
       });
@@ -30034,12 +30078,14 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       data,
       callbackAdapterId,
       receivingAdapter,
+      undefined,
+      (userId, entry) => entry.requesterUserId === userId ? this.isFleetAdmin(userId, callbackAdapterId) : t("buttons.not_allowed"),
     );
     if (claimed === null) return false;
     if (claimed === "consumed") return true;
     const { entry } = claimed;
     const text = await this.webLogin.resendToken(data.userId);
-    await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text);
+    await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, text, data.editClicked);
     return true;
   }
 

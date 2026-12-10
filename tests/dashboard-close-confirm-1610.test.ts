@@ -201,6 +201,23 @@ describe("#1610: closing the public link takes two steps", () => {
     await dmClick(h, close.nonce, "close");
     expect(h.s.publicWebLink.status().state).toBe("open");
     expect(pending(h, true)).toBeUndefined();
+    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", t("dashboard.public_controls_failed"), undefined);
+  });
+
+  it("retires a close prompt with no exposure to close", async () => {
+    const h = rig(); const close = await openLink(h);
+    delete close.publicExposureId;
+    await dmClick(h, close.nonce, "close");
+    expect(h.manager.stop).not.toHaveBeenCalled();
+    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", t("buttons.stale_notice"), undefined);
+  });
+
+  it("shows unconfirmed cleanup on the message even after the click was acknowledged", async () => {
+    const h = rig(); const close = await openLink(h);
+    await dmClick(h, close.nonce, "close");
+    h.manager.stop.mockResolvedValueOnce({ confirmed: false } as never);
+    await dmClick(h, pending(h, true).nonce, "confirm");
+    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", t("dashboard.public_cleanup"), undefined);
   });
 
   it("an unanswered confirm step lapses after 5 minutes and closes nothing", async () => {
