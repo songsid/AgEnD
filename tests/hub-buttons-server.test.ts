@@ -64,7 +64,7 @@ describe("Hub buttons use ordinary durable question delivery", () => {
     expect(first.json.receipt.stage).toBe("queued");
     expect((await w.click(b, { index: 0, idempotencyKey: key })).json.receipt).toEqual(first.json.receipt);
     expect((await w.click(b, { index: 1, idempotencyKey: key })).status).toBe(409);
-    expect((await w.click(b, { index: 1 })).status).toBe(410);
+    expect(await w.click(b, { index: 1 })).toMatchObject({ status: 409, json: { code: "already-answered" } });
     expect(w.questions()).toEqual(["[button] Yes (value: yes)"]);
     const read = await r!.call(w.a, "GET", `/hub/v1/rooms/${w.roomId}/messages`);
     expect(read.json.entries[0]).toMatchObject({ question: "Question", answer: "Choose", buttons: { id: b.id, labels: b.labels, state: "chosen", chosen: 0, by: "asker" } });
@@ -73,7 +73,7 @@ describe("Hub buttons use ordinary durable question delivery", () => {
   it.each([undefined, {}, { multi: true }])("neither an owner nor admin can bypass the exact room asker (%j)", async poll => {
     const w = await world(), b = wire(poll); await w.answer(b);
     const selection = poll ? { options: [0] } : { index: 0 };
-    expect((await w.click(b, selection, w.o)).status).toBe(403);
+    expect(await w.click(b, selection, w.o)).toMatchObject({ status: 403, json: { code: "not-asker" } });
     expect((await w.click(b, selection, w.admin)).status).toBe(403);
     expect(w.questions()).toEqual([]);
   });
@@ -85,7 +85,8 @@ describe("Hub buttons use ordinary durable question delivery", () => {
   it("concurrent distinct keys have only one winning choice", async () => {
     const w = await world(), b = wire(); await w.answer(b);
     const results = await Promise.all([w.click(b, { index: 0 }), w.click(b, { index: 1 })]);
-    expect(results.map(r => r.status).sort()).toEqual([200, 410]);
+    expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+    expect(results.find(r => r.status === 409)?.json.code).toBe("already-answered");
     expect(w.questions()).toHaveLength(1);
   });
   it("rolls back both choice and question if the button audit fails", async () => {
@@ -222,7 +223,7 @@ describe("Hub buttons use ordinary durable question delivery", () => {
     expect(w.questions()[0]).toContain("Yes (value: yes) — 1");
     expect(w.questions()[0]).toContain("No (value: no) — 1");
     expect(r!.audits.find(a => a.action === "poll.results")?.actor.kind).toBe("local-host");
-    expect((await w.click(b, { options: [1] })).status).toBe(410);
+    expect(await w.click(b, { options: [1] })).toMatchObject({ status: 410, json: { code: "expired" } });
     await vi.advanceTimersByTimeAsync(30_000);
     expect(w.questions()).toHaveLength(1);
   });

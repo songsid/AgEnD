@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 // @ts-expect-error browser module
-import { createHubButtonActions } from "../src/ui/hub-button-actions.js";
+import { createHubButtonActions, hubButtonFailureKey } from "../src/ui/hub-button-actions.js";
 // @ts-expect-error browser module
 import { createHubWebClient } from "../src/ui/hub-client.js";
 const id = "a".repeat(32), roomId = "11111111-1111-4111-8111-111111111111";
@@ -15,6 +15,16 @@ function fixture(multi?: boolean) {
   return { saved, refresh, changed, client, entry, room, options, actions: createHubButtonActions(room, options) };
 }
 describe("Hub button chat-store actions", () => {
+  it.each([
+    ["expired", "buttonExpired"], ["already-answered", "buttonAlreadyAnswered"], ["not-asker", "buttonNotAsker"],
+  ])("preserves the server's %s outcome for the shared Hub toast", async (code, key) => {
+    const f = fixture();
+    f.client.chooseButtons.mockResolvedValueOnce({ ok: false, status: 409, code });
+    const result = await f.actions.clickButton(id, 1);
+    expect(hubButtonFailureKey(result.code)).toBe(key);
+    expect(f.refresh).not.toHaveBeenCalled();
+  });
+
   it("posts a fixed intent and refreshes through the existing store path", async () => {
     const f = fixture();
     expect((await f.actions.clickButton(id, 1)).ok).toBe(true);
@@ -26,6 +36,8 @@ describe("Hub button chat-store actions", () => {
     const f = fixture(); f.room.features = [];
     expect((await f.actions.clickButton(id, 0)).code).toBe("unsupported");
     f.room.features = ["buttons-v1"]; f.entry.buttons.state = "chosen";
+    expect((await f.actions.clickButton(id, 0)).code).toBe("already-answered");
+    f.entry.buttons.state = "expired";
     expect((await f.actions.clickButton(id, 0)).code).toBe("expired");
     expect((await f.actions.clickButton(id, 9)).code).toBe("invalid");
     expect(f.client.chooseButtons).not.toHaveBeenCalled();

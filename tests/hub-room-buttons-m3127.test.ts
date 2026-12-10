@@ -54,7 +54,8 @@ it("plain buttons answer only their asker: the first press is the asker's own po
   expect(asks().at(-1)!.asker).toEqual({ name: "Alex" });
   // The same press again (its key): no second post. Another press: the set is answered.
   expect((await press(w, w.a, { setId: id, index: 1, idempotencyKey: key })).status).toBe(200);
-  expect((await press(w, w.a, { setId: id, index: 0 })).json.code).toBe("expired");
+  expect((await press(w, w.a, { setId: id, index: 0 })).json.code).toBe("already-answered");
+  expect((await press(w, w.b, { setId: id, index: 0 })).json.code).toBe("not-asker");
   expect((await page(w)).filter((m: any) => m.replyTo === answer.id)).toHaveLength(1);
   expect((await press(w, w.a, { setId: id, index: 0, idempotencyKey: key })).json.code).toBe("conflict");
 });

@@ -49,6 +49,7 @@ import { HubRoomRows, readRoomList, unreadRow } from "./hub-room-list.js";
 import * as roomFavorites from "./hub-room-favorites.js";
 const { useRoomStar } = roomFavorites;
 import { HubRoomPage } from "./hub-room-thread.js";
+import { hubButtonFailureKey } from "./hub-button-actions.js";
 import { TEXT_SIZES, TextSizeButton, setTextSize, textSizeStore } from "/assets/header-tools.js";
 import { notifyStore, notifySupport, refreshNotify } from "/assets/app-needs.js";
 import { setHubNotify } from "./hub-notify-keep.js";
@@ -1442,7 +1443,11 @@ function HubThread({ store, name, panelKey, threadRef, extra = null, emptyView =
       setPreviewOptIn: setHubPreviewOptIn, copyText, download: downloadHtml, toggleWrap: () => {}, notice: (text) => toast(text, false),
       panel: roomPanelOpts(panelKey),
       clickReplyButton: (id, index) => { void store.clickButton(id, index).then((r) => {
-        if (!r.ok && r.code !== "busy" && r.code !== "stopped") { toast(errText(r), false); store.refresh(); }
+        if (!r.ok && r.code !== "busy" && r.code !== "stopped") {
+          const key = hubButtonFailureKey(r.code);
+          toast(key ? newer(key, [], () => errText(r)) : errText(r), false);
+          store.refresh();
+        }
       }); },
       replyButtonBusy: (id) => store.busy(id), pollMine: (id) => store.mine(id), serverNow: () => Date.now(),
       retryOutgoing: () => {}, deleteOutgoing: () => {}, putBackOutgoing: () => {}, startReply: () => {}, findQuoted: () => null,
