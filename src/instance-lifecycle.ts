@@ -6,7 +6,7 @@ import { NativePaneCrashBudget } from "./native-pane-crash-budget.js";
 import { localWindowsCliEnabled, remoteRuntimeEnabled } from "./runtime-switches.js";
 import type { RuntimePaneSnapshot } from "./runtime-pane-protocol.js";
 import type { InteractionOwner } from "./backend/types.js";
-import { clearCreator, clearReportingParent } from "./reporting-lines.js";
+import { clearReportingParent } from "./reporting-lines.js";
 import { SettingsExecution, settingsUndo, undoSettingsPaths, type SettingsUndo } from "./settings-transaction.js";
 import { instanceTeams } from "./team-membership.js";
 import { classifyInstanceChange } from "./instance-config-impact.js";
@@ -3008,13 +3008,12 @@ export class InstanceLifecycle {
     const persist = (): void => {
       const instances = this.ctx.fleetConfig!.instances;
       delete instances[name];
-      const children = clearReportingParent(instances, name), restoreCreators = clearCreator(instances, name);
+      const children = clearReportingParent(instances, name);
       try {
         this.ctx.saveFleetConfig();
       } catch (error) {
         instances[name] = config;
         for (const child of children) child.reports_to = name;
-        restoreCreators();
         throw error;
       }
     };
@@ -3351,7 +3350,6 @@ export class InstanceLifecycle {
         ...(args.tags ? { tags: args.tags } : {}),
         ...(reportsTo !== undefined ? { reports_to: reportsTo } : {}),
         ...(deployedBy ? { deployed_by: deployedBy } : {}),   // M-4283: from deploy_template's caller, never from args
-        ...(originCaller ? { created_by: originCaller } : {}),   // M-4350: the authenticated creating agent, never from args
         ...(worktreePath ? { worktree_source: directory } : {}),
       } as InstanceConfig;
       // Match the loader: a shared model belongs to its declaring backend,

@@ -164,13 +164,8 @@ export interface InstanceConfig {
   /** Which channel adapter this instance is bound to (matches channel `id` field). Used for multi-channel general routing. */
   channel_id?: string;
   general_topic?: boolean;
-  /** M-4283 (H2): the agent whose deploy_template made this instance. Written only by deploy_template, never from tool args.
-   *  Kept for entries written before `created_by`; readers take `created_by` first. */
+  /** M-4283 (H2): the agent whose deploy_template made this instance. Written only by deploy_template, never from tool args. */
   deployed_by?: string;
-  /** M-4350 (sub-topic chats §3): the agent whose create_instance or deploy_template made this instance, from the
-   *  authenticated caller, never from tool args. Absent when a person made it (dashboard) or for older entries. That
-   *  agent may delete it, and tear down a deployment made of its instances. */
-  created_by?: string;
   restart_policy: {
     max_retries: number;
     backoff: "exponential" | "linear";

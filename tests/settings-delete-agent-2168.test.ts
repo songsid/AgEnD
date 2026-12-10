@@ -46,14 +46,6 @@ describe("a deleted agent is one line in its confirmation, whatever its config h
       expect(discard.summary_i18n![1]!.parts.at(-1)).toEqual({ key: "settings_confirm.summary.deleted_discarding", args: [] });
       expect(discard.fingerprint).not.toBe(keep.fingerprint);
     });
-  it("#5082 review F1: the held delete's after-state clears what the removed agent created or deployed", () => {
-    const cfg: any = config(); cfg.instances.made = { working_directory: "/w/m", created_by: "indexer" }; cfg.instances.dep = { working_directory: "/w/d", deployed_by: "indexer" };
-    const effect = prepareSettingsEffect("DELETE", "/api/settings/fleet/instances/indexer", {}, { config: cfg, classic: {} });
-    expect(effect.diff!.summary.slice(1)).toEqual(["fleet.instances.indexer: deleted"]);
-    // Setting one is still an unknown field, refused.
-    expect(() => prepareSettingsEffect("PATCH", "/api/settings/fleet/instances/keep", { created_by: "indexer" }, { config: config() as any, classic: {} }))
-      .toThrow(expect.objectContaining({ message: "unsupported_sensitive_effect" }));
-  });
   it("a change that keeps the agent is still walked field by field: an unknown free-text field is refused as before", () => {
     expect(() => prepareSettingsEffect("PATCH", "/api/settings/fleet/instances/indexer", { custom_secretish: "x" }, { config: config() as any, classic: {} }))
       .toThrow(expect.objectContaining({ message: "unsupported_sensitive_effect" }));

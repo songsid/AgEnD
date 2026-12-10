@@ -51,7 +51,7 @@ async function setup() {
   git(r, "init", "-q", "-b", "main"); writeFileSync(join(r, "README.md"), "hello\n"); writeFileSync(join(r, "AGENTS.md"), "# Rules\n");
   git(r, "add", "-A"); git(r, "commit", "-q", "-m", "init");
   const dataDir = temp("agend-m4350-late-fleet-"), configPath = join(dataDir, "fleet.yaml");
-  writeFileSync(configPath, yaml.dump({ instances: { lead: { working_directory: temp("agend-m4350-lead-"), tool_set: "coordinator" } } }));
+  writeFileSync(configPath, yaml.dump({ instances: { lead: { working_directory: temp("agend-m4350-lead-"), tool_set: "coordinator", general_topic: true } } }));
   const fm = new FleetManager(dataDir);
   vi.spyOn(fm as any, "startCliEnvProbeWorker").mockReturnValue({ promise: Promise.resolve(null), stopped: Promise.resolve(), terminate() {} });
   fm.loadConfig(configPath);

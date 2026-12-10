@@ -498,9 +498,6 @@ export function settingsChangeDiff(before: unknown, after: unknown, options: {
       } else add(summaryLine(`${settingsDisplay(path.join("."))}: deleted`, settingsDisplay(path.join(".")), ": ", word("deleted")));
       return;
     }
-    // M-4350 (#5082 review F1): a creator record going with its creator (an agent deleted here) only narrows who may delete
-    // or tear down; it is no line of its own. Setting one is never this: that stays an unknown field.
-    if ((path.at(-1) === "created_by" || path.at(-1) === "deployed_by") && path.at(-3) === "instances" && typeof old === "string" && next === undefined) return;
     if (path.length === SESSION_LOCAL.length && SESSION_LOCAL.every((k, i) => path[i] === k)) {
       const looser = sessionChange(old, next);
       if (looser) {

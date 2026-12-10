@@ -56,6 +56,9 @@ From the 12/9 review, still open after #5014:
    (keeping `deployed_by` as an alias for existing entries).
 2. **A creator can't delete what it made.** `delete_instance` allows only self or General. Add: the instance's
    `created_by`.
+
+   *Items 1 and 2 moved out of PR 1 (#5082), into a PR of their own. Review found that `created_by` must first be
+   protected from Settings writes, and that teardown must keep its `deployed_by`-only check.*
 3. **Deletion force-removes the worktree.** `lifecycle.remove` runs `git worktree remove --force` with no dirty check,
    then `rm -rf` on failure. Change:
    - before removal, check `git status --porcelain` (tracked and untracked) in the worktree;
@@ -403,7 +406,7 @@ Five PRs, about six and a half agent-days for one dev agent, including reviews. 
 
 | PR | Scope | Effort | Needs |
 |---|---|---|---|
-| 1 | Phase 0 gaps (§3): `created_by`, creator may delete, clean-only worktree removal | ~0.5 day | — |
+| 1 | Phase 0 gaps (§3): clean-only worktree removal (#5082). `created_by` and creator delete follow in a PR of their own | ~0.5 day | — |
 | 2 | Child instances on the web, workers included. Covers: `parent`; start from the web and by proposal; the handoff; its own worktree or folder; skills and `soul.md` copied in, read-only; the uncommitted-work card; Close with a conclusion; informing the parent without a turn (§9); idle archive after 24 h; reopen; delete 30 days after archive; caps (3 per agent, 10 per Fleet) and depth; restart reconcile; sidebar nesting. Reserves the card-bound fields and `card_sub_chats` (read as off). | ~2.5 days | PR 1 |
 
 **Phase 2: task-card sub-chats (PR 3, ~1.5 days).** Right after phase 1 (user 12/10). This is the #4459 case: one dev

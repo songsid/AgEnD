@@ -3,7 +3,7 @@ import { RequestContextControlDecisionSchema, RequestContextControlViewSchema, t
 import {parseHostAlertSettings,type HostAlertSettings} from './host-monitoring-alert-settings.js';
 import { applyUpdatesPatch } from "./update-settings.js";
 import { monitoringConfig, parseMonitoringSettings } from "./host-monitoring-config.js";
-import { clearCreator, clearReportingParent } from "./reporting-lines.js";
+import { clearReportingParent } from "./reporting-lines.js";
 import { officeInputPatch } from "./dashboard-permissions.js";
 import { addsSecondGeneral, generalNames, isWebOnlyFleetConfig } from "./web-only-fleet.js";
 
@@ -609,7 +609,6 @@ export function prepareSettingsEffect(method: string, path: string, body: unknow
     if (method === "DELETE" || path.endsWith("/delete")) {
       delete after.fleet.instances[name];
       clearReportingParent(after.fleet.instances, name);
-      clearCreator(after.fleet.instances, name);
       force = true;
       // M-4350: the person chose to discard the worktree's uncommitted work: the confirmer is shown that, too.
       if (record(body).discard_changes === true) discarding = name;

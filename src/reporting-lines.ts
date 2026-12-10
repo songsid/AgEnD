@@ -27,20 +27,6 @@ export function clearReportingParent<T extends Pick<InstanceConfig, "reports_to"
   return children;
 }
 
-/**
- * M-4350 (#5082 review F1): the agents a removed instance created (or deployed) lose that record in the same save, so a
- * later agent given the freed name never inherits authority over them (delete_instance, teardown_deployment). Returns
- * the undo for a save that fails.
- */
-export function clearCreator<T extends Pick<InstanceConfig, "created_by" | "deployed_by">>(instances: Record<string, T>, creator: string): () => void {
-  const undo: Array<() => void> = [];
-  for (const instance of Object.values(instances)) {
-    if (instance.created_by === creator) { delete instance.created_by; undo.push(() => { instance.created_by = creator; }); }
-    if (instance.deployed_by === creator) { delete instance.deployed_by; undo.push(() => { instance.deployed_by = creator; }); }
-  }
-  return () => { for (const u of undo) u(); };
-}
-
 /** Fleet-only display metadata. Invalid edges are omitted even when a hand-edited config reaches a reader. */
 export function reportingLines(
   instances: Readonly<Record<string, unknown>> | undefined,

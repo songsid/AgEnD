@@ -1,9 +1,7 @@
 /**
  * M-4350 — sub-topic chats phase 0 (docs/design/sub-topic-chats.md §3):
- * 1. create_instance records the authenticated creating agent as `created_by` (never from arguments);
- * 2. that agent may delete what it created, and tear down a deployment made of its instances;
- * 3. deleting an agent whose own worktree holds uncommitted work is refused before anything stops, unless the caller
- *    chose to discard it; AgEnD's own files in the worktree don't count. The branch and its commits always stay.
+ * Deleting an agent whose own worktree holds uncommitted work is refused before anything stops, unless the caller
+ * chose to discard it; AgEnD's own files in the worktree don't count. The branch and its commits always stay.
  * Real FleetManager and real git; agent starts are stubbed (no CLI, no tmux).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -62,71 +60,6 @@ async function fleet(extra: Record<string, Record<string, unknown>> = {}) {
   return { fm, saved, call };
 }
 
-describe("created_by: written by the Fleet from the caller", () => {
-  it("create_instance records the creating agent; arguments and update_instance_config can't set it", async () => {
-    const { saved, call } = await fleet();
-    const out = await call("create_instance", { directory: temp("agend-m4350-dir-"), created_by: "other" }, "lead");
-    expect(out.error).toBeUndefined();
-    const name = out.result.name as string;
-    expect(saved()[name]!.created_by).toBe("lead");
-    await call("update_instance_config", { name, config: { created_by: "other" } }, "lead");
-    expect(saved()[name]!.created_by).toBe("lead");
-    expect(saved().lead!.created_by).toBeUndefined();
-  });
-});
-
-describe("delete_instance: self, General, or the agent that created it", () => {
-  it("the creator may delete; another agent may not; General and the agent itself still may", async () => {
-    const { saved, call } = await fleet();
-    const made = async () => (await call("create_instance", { directory: temp("agend-m4350-dir-") }, "lead")).result.name as string;
-    const a = await made();
-    const denied = await call("delete_instance", { name: a }, "other");
-    expect(denied.error).toBe("delete_instance denied: 'other' may delete only itself and the agents it created (General may delete any)");
-    expect(saved()[a]).toBeDefined();
-    expect((await call("delete_instance", { name: a }, "lead")).error).toBeUndefined();
-    expect(saved()[a]).toBeUndefined();
-    const b = await made();
-    expect((await call("delete_instance", { name: b }, "admin")).error).toBeUndefined();
-    const c = await made();
-    expect((await call("delete_instance", { name: c }, c)).error).toBeUndefined();
-    expect(Object.keys(saved()).sort()).toEqual(["admin", "lead", "other"]);
-  });
-
-  it("#5082 review F1: a removed creator's name, given to a new agent, brings no authority over what the old one made", async () => {
-    const { saved, call } = await fleet();
-    const mid = (await call("create_instance", { directory: temp("agend-m4350-dir-"), topic_name: "mid" }, "lead")).result.name as string;
-    const child = (await call("create_instance", { directory: temp("agend-m4350-dir-") }, mid)).result.name as string;
-    expect(saved()[child]!.created_by).toBe(mid);
-    expect((await call("delete_instance", { name: mid }, "lead")).error).toBeUndefined();
-    expect(saved()[child]!.created_by, "cleared with its creator").toBeUndefined();
-    const again = (await call("create_instance", { directory: temp("agend-m4350-dir-"), topic_name: "mid" }, "other")).result.name as string;
-    expect(again).toBe(mid);
-    expect((await call("delete_instance", { name: child }, again)).error).toMatch(/denied/);
-    expect(saved()[child]).toBeDefined();
-  });
-
-  it("#5082 review F1: an older deployed_by naming a removed agent goes too", async () => {
-    const { saved, call } = await fleet({ dep: { working_directory: temp("agend-m4350-dep-"), deployed_by: "other" } });
-    expect((await call("delete_instance", { name: "other" }, "admin")).error).toBeUndefined();
-    expect(saved().dep!.deployed_by).toBeUndefined();
-  });
-
-  it("an older entry's deployed_by still counts as its creator", async () => {
-    const { saved, call } = await fleet({ old: { working_directory: temp("agend-m4350-old-"), deployed_by: "lead" } });
-    expect((await call("delete_instance", { name: "old" }, "other")).error).toMatch(/denied/);
-    expect((await call("delete_instance", { name: "old" }, "lead")).error).toBeUndefined();
-    expect(saved().old).toBeUndefined();
-  });
-
-  it("teardown_deployment: a deployment whose agents the caller created with create_instance is its to tear down", async () => {
-    const { saved, call } = await fleet();
-    for (let i = 0; i < 2; i++) await call("create_instance", { directory: temp("agend-m4350-dir-"), tags: ["deployment:pack"] }, "lead");
-    expect((await call("teardown_deployment", { name: "pack" }, "other")).error).toMatch(/only the agent that deployed/);
-    expect((await call("teardown_deployment", { name: "pack" }, "lead")).error).toBeUndefined();
-    expect(Object.keys(saved()).sort()).toEqual(["admin", "lead", "other"]);
-  });
-});
-
 describe("deleting an agent with uncommitted work in its worktree", () => {
   async function withWorktree() {
     const r = repo(), f = await fleet();
@@ -145,14 +78,14 @@ describe("deleting an agent with uncommitted work in its worktree", () => {
     git(wt, "add", "README.md"); git(wt, "commit", "-q", "-m", "keep me");
     writeFileSync(join(wt, "README.md"), "edited again\n");
     const stop = vi.spyOn(fm.lifecycle, "stop");
-    const refused = await call("delete_instance", { name }, "lead");
+    const refused = await call("delete_instance", { name }, "admin");
     expect(refused.error).toBe(`delete_instance refused: ${name}: its worktree ${wt} has 2 uncommitted changes, so nothing was deleted. `
       + "Commit the work on its branch, or call again with discard_changes: true to discard it (its branch and commits stay).");
     expect(stop).not.toHaveBeenCalled();
     expect(saved()[name]).toBeDefined();
     expect(readFileSync(join(wt, "notes.txt"), "utf8")).toBe("work in progress\n");
 
-    expect((await call("delete_instance", { name, discard_changes: true }, "lead")).error).toBeUndefined();
+    expect((await call("delete_instance", { name, discard_changes: true }, "admin")).error).toBeUndefined();
     expect(saved()[name]).toBeUndefined();
     expect(existsSync(wt)).toBe(false);
     expect(git(r, "log", "--format=%s", "feat/x").split("\n")[0]).toBe("keep me");
@@ -164,7 +97,7 @@ describe("deleting an agent with uncommitted work in its worktree", () => {
     const forgetHub = vi.spyOn(fm as any, "forgetHubAgentIncarnation");
     const schedules = (fm as any).scheduler ? vi.spyOn((fm as any).scheduler, "deleteByInstanceOrThread") : null;
     writeFileSync(join(wt, "notes.txt"), "mine\n");
-    expect((await call("delete_instance", { name }, "lead")).error).toMatch(/refused/);
+    expect((await call("delete_instance", { name }, "admin")).error).toMatch(/refused/);
     expect((fm.fleetConfig as any).teams.crew.members).toEqual([name, "lead"]);
     expect(forgetHub).not.toHaveBeenCalled();
     if (schedules) expect(schedules).not.toHaveBeenCalled();
@@ -175,7 +108,7 @@ describe("deleting an agent with uncommitted work in its worktree", () => {
     const { fm, call, saved, name, wt } = await withWorktree();
     (fm.fleetConfig as any).teams = { crew: { members: [name, "lead"] } };
     const stop = vi.spyOn(fm.lifecycle, "stop").mockImplementation(async () => { writeFileSync(join(wt, "last-words.txt"), "written while stopping\n"); });
-    const out = await call("delete_instance", { name }, "lead");
+    const out = await call("delete_instance", { name }, "admin");
     expect(stop).toHaveBeenCalled();
     expect(out.error).toBe(`delete_instance refused: ${name}: its worktree ${wt} has 1 uncommitted change, so nothing was deleted. `
       + "Commit the work on its branch, or call again with discard_changes: true to discard it (its branch and commits stay).");
@@ -187,7 +120,7 @@ describe("deleting an agent with uncommitted work in its worktree", () => {
   it("a worktree git can't read is refused as unknown, never deleted unasked", async () => {
     const { call, saved, name, wt } = await withWorktree();
     writeFileSync(join(wt, ".git"), "gitdir: /nowhere/at/all\n");
-    expect((await call("delete_instance", { name }, "lead")).error).toBe(`delete_instance refused: ${name}: AgEnD couldn't read whether its worktree ${wt} `
+    expect((await call("delete_instance", { name }, "admin")).error).toBe(`delete_instance refused: ${name}: AgEnD couldn't read whether its worktree ${wt} `
       + "has uncommitted changes, so nothing was deleted. Commit the work on its branch, or call again with discard_changes: true to discard it (its branch and commits stay).");
     expect(saved()[name]).toBeDefined();
     expect(existsSync(wt)).toBe(true);
@@ -211,7 +144,7 @@ describe("deleting an agent with uncommitted work in its worktree", () => {
     mkdirSync(join(wt, ".kiro", "settings"), { recursive: true });
     writeFileSync(join(wt, ".kiro", "settings", "mcp.json"), JSON.stringify({ mcpServers: { [`agend-${name}`]: { command: join(instanceDir, "kiro-mcp-wrapper") } } }));
     expect(await worktreeChanges({ worktree_source: "x", working_directory: wt }, instanceDir)).toMatchObject({ path: wt, changes: 0 });
-    expect((await call("delete_instance", { name }, "lead")).error).toBeUndefined();
+    expect((await call("delete_instance", { name }, "admin")).error).toBeUndefined();
     expect(saved()[name]).toBeUndefined();
     expect(existsSync(wt)).toBe(false);
   });
@@ -221,7 +154,7 @@ describe("deleting an agent with uncommitted work in its worktree", () => {
     const dir = temp("agend-m4350-plain-");
     const name = (await call("create_instance", { directory: dir }, "lead")).result.name as string;
     writeFileSync(join(dir, "notes.txt"), "mine");
-    expect((await call("delete_instance", { name }, "lead")).error).toBeUndefined();
+    expect((await call("delete_instance", { name }, "admin")).error).toBeUndefined();
     expect(saved()[name]).toBeUndefined();
     expect(readFileSync(join(dir, "notes.txt"), "utf8")).toBe("mine");
   });
