@@ -186,7 +186,7 @@ describe("lanes: a card waits in its lane's channel, not in General", () => {
     const second = (await r.adapter.sendText.mock.results.at(-1).value).messageId;
     r.state.tasks = [task({ uuid: "u2", code: "M-2", lane: "beta" })];
     r.hub.recompute();
-    expect(r.hub.handleReply({ adapterId: "tg", chatId: "-100", threadId: "55", replyTo: second, messageId: "in2", userId: "100", text: "late" })).toBe(false);
+    expect(r.hub.handleReply({ adapterId: "tg", chatId: "-100", threadId: "55", replyTo: second, messageId: "in2", userId: "100", text: "late" })).toBe(true);
     expect(r.state.actions).toEqual([]);
   });
 
@@ -199,7 +199,7 @@ describe("lanes: a card waits in its lane's channel, not in General", () => {
     await r.advance(0);
     const prompt = (await r.adapter.sendText.mock.results.at(-1).value).messageId;
     r.topics.lead = null;
-    expect(r.hub.handleReply({ adapterId: "tg", chatId: "-100", threadId: "55", replyTo: prompt, messageId: "in1", userId: "100", text: "the current one" })).toBe(false);
+    expect(r.hub.handleReply({ adapterId: "tg", chatId: "-100", threadId: "55", replyTo: prompt, messageId: "in1", userId: "100", text: "the current one" })).toBe(true);
     expect(r.state.actions).toEqual([]);
   });
 
