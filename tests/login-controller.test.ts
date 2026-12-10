@@ -141,7 +141,7 @@ describe("Codex device-auth presentation", () => {
     expect(createHttp).not.toHaveBeenCalled();
     expect(adapter.sendDirect).not.toHaveBeenCalled();
     expect(buttons).toHaveLength(0);
-    expect(await controller.resendToken("admin-1")).toBe(t("login.no_session"));
+    expect(await controller.resendToken("admin-1", undefined)).toBe(t("login.no_session"));
     expect(adapter.sendDirect).not.toHaveBeenCalled();
     expect(await controller.cancel()).toBe(t("login.cancelled", "codex"));
     expect(lock.isHeld).toBe(false);
@@ -411,14 +411,36 @@ describe("two messages: link to the chat, token only privately", () => {
     expect(buttons[0].choices[0].action).toBe("resend");
     expect(JSON.stringify(events)).toContain("login_web_token_dm_failed");
 
-    expect(await controller.resendToken("someone-else")).toBe(t("permission.denied"));
+    expect(await controller.resendToken("someone-else", buttons[0]!.resendClaim)).toBe(t("permission.denied"));
     expect(JSON.stringify(events)).toContain("login_web_token_resend_denied");
     adapter.sendDirect!.mockImplementation(async () => ({ messageId: "d2", chatId: "u1" }));   // DMs enabled meanwhile
-    expect(await controller.resendToken("admin-1")).toBe(t("login.web_token_resent"));
+    expect(await controller.resendToken("admin-1", buttons[0]!.resendClaim)).toBe(t("login.web_token_resent"));
     expect(buttons).toHaveLength(1);                                                            // resend never re-posts a button
     sessions[0].token = null;
-    expect(await controller.resendToken("admin-1")).toBe(t("login.web_token_already_used"));
+    expect(await controller.resendToken("admin-1", buttons[0]!.resendClaim)).toBe(t("login.web_token_already_used"));
     for (const call of adapter.sendText.mock.calls) expect(String(call[1])).not.toContain(TOKEN);
+  });
+
+  it("a stale Resend card cannot deliver or abort a later login for the same requester", async () => {
+    const adapter = adapterOf("discord", { directFails: true });
+    const { controller, sessions, buttons, lock } = make();
+    await controller.start("claude-code", chat(adapter), CONFIRMED);
+    const first = buttons[0]!.resendClaim;
+    expect(first).toBe(lock.heldFor("claude-code"));
+    await controller.cancel();
+    await controller.start("claude-code", chat(adapter), CONFIRMED);
+    const second = buttons[1]!.resendClaim;
+    expect(second).toBe(lock.heldFor("claude-code"));
+    expect(second).not.toBe(first);
+    adapter.sendDirect!.mockClear();
+    expect(await controller.resendToken("admin-1", first)).toBe(t("buttons.stale_notice"));
+    expect(adapter.sendDirect).not.toHaveBeenCalled();
+    expect(sessions[1]!.cancelled).toEqual([]);
+    expect(controller.isActive()).toBe(true);
+    adapter.sendDirect!.mockResolvedValue({ messageId: "sent", chatId: "u1" });
+    expect(await controller.resendToken("admin-1", second)).toBe(t("login.web_token_resent"));
+    expect(adapter.sendDirect).toHaveBeenCalledOnce();
+    await controller.cancel();
   });
 
   it("an adapter without sendDirect behaves like a DM failure (button, no token in channel)", async () => {
@@ -525,9 +547,9 @@ describe("two messages: link to the chat, token only privately", () => {
 
   it("M1 (round 2): a failed resend closes the session instead of leaving a token-less window holding the lock", async () => {
     const adapter = adapterOf("discord", { directFails: true });
-    const { controller, sessions, lock } = make();
+    const { controller, sessions, lock, buttons } = make();
     await controller.start("claude-code", chat(adapter), CONFIRMED);       // DM failed → resend button
-    const text = await controller.resendToken("admin-1");            // DMs still off
+    const text = await controller.resendToken("admin-1", buttons[0]!.resendClaim);            // DMs still off
     expect(text).toBe(t("login.web_token_resend_failed", "claude-code"));
     expect(sessions[0].cancelled).toEqual(["token resend failed"]);
     expect(controller.isActive()).toBe(false);
