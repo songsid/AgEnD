@@ -451,6 +451,9 @@ export interface IncidentEventSource {
 
 /** Arguments accepted by handleCreate — mirrors CreateInstanceArgs in outbound-schemas.ts
  *  plus internal-only fields forwarded by deploy_template (profile-derived). */
+/** M-4349: handleCreate with an exact id answers this when the id is taken. */
+export const EXACT_NAME_TAKEN = "name_taken";
+
 export interface LifecycleCreateArgs {
   runtime?: "wsl" | "windows";
   sandbox?: "read-only" | "workspace-write";
@@ -2799,8 +2802,13 @@ export class InstanceLifecycle {
     toolSetCaller?: string,
     originCaller?: string,
     deployedBy?: string,
+    /** M-4349: the Fleet door's start_agent reserved this exact id. It is used as it is, and a taken id is refused, never renamed. */
+    exact?: { name: string },
   ): Promise<void> {
     const check = (): void => execution?.assert(); check();
+    const exactTaken = (candidate: string) => candidate === GENERAL_NAME || Object.hasOwn(this.ctx.fleetConfig?.instances ?? {}, candidate)
+      || existsSync(this.ctx.getInstanceDir(candidate));
+    if (exact && (exact.name !== sanitizeInstanceName(exact.name) || exactTaken(exact.name))) { respond(null, EXACT_NAME_TAKEN); return; }
     if (args.runtime !== undefined && args.runtime !== "wsl" && args.runtime !== "windows") { respond(null,"Unknown instance runtime"); return; }
     // M-2239 P1-1: a Windows agent is created only from the admin web dashboard (native-instance-api.ts), never through
     // create_instance, deploy_template or any other path that reaches here — an agent holding create_instance could
@@ -3045,7 +3053,10 @@ export class InstanceLifecycle {
       // (#1305 P1): full topic_id string equality, plus the adapter/world
       // check when the existing entry records one (channel_id). A dir-only
       // collision (no config entry) can never prove that.
-      if (webOnly) {
+      if (exact) {
+        if (exactTaken(exact.name)) throw new Error(EXACT_NAME_TAKEN);   // taken while the topic was created
+        newInstanceName = exact.name;
+      } else if (webOnly) {
         // No topic to suffix with: the name as asked, else the first free "-2", "-3"…. "general" is never handed out
         // here (#2919 review): that name alone makes an instance the General (its create/start tools, never paused).
         const instances = this.ctx.fleetConfig?.instances ?? {};

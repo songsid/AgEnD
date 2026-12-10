@@ -792,6 +792,9 @@ function realPathThroughAncestors(p: string): string | null {
  * #2163: whether `dir` is inside AgEnD's own workspaces (<AGEND_HOME>/workspaces/<name>/…), compared after resolving
  * symlinks on both sides — including a missing folder's existing ancestors — so a link elsewhere is not inside, nor is a broken link.
  */
+/** M-4349: the outbox kind of a Fleet door start_agent first task. */
+export const FLEET_DOOR_TASK_KIND = "fleet_door_task";
+
 export function insideManagedWorkspaces(dir: string, agendHome: string = getAgendHome()): boolean {
   const root = realPathThroughAncestors(join(agendHome, "workspaces")), real = realPathThroughAncestors(dir);
   if (root === null || real === null) return false;
@@ -7969,6 +7972,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       },
     };
     this.ownerAppHost = host;
+    void this.reconcileFleetDoorOperations();
     const service = this.ownerAppService = createOwnerAppService(host);
     const control = this.ownerAppControl = new OwnerAppControl(this.dataDir, service);
     try { await control.listen(); }
@@ -8008,6 +8012,73 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     return this.museDoorServices.get(host, tokenId, liveTokenIds, () => createOwnerAppService(host, via));
   }
   private museDoorServices: import("./muse-door.js").MuseDoorServices<import("./connect/protocol.js").OwnerAppService> | null = null;
+
+  /**
+   * M-4349 (#5072): the Fleet door's start_agent. `current` is the door call's own authority (the route's live check);
+   * `via` is the door's attribution for the first task.
+   */
+  async museDoorStartAgent(tokenId: string, person: string, via: { user: string; userId: string; source: string }, args: unknown,
+    current: () => boolean): Promise<unknown> {
+    const starter = await this.fleetDoorStarter();
+    if (!starter) throw new Error("The Fleet is not ready to start agents. Try again shortly.");
+    return starter.start({ tokenId, person, via }, args, () => !this.shuttingDown && current());
+  }
+
+  private fleetDoorStartAgentImpl: import("./fleet-door-start-agent.js").FleetDoorStartAgent | null = null;
+  private async fleetDoorStarter(): Promise<import("./fleet-door-start-agent.js").FleetDoorStartAgent | null> {
+    const [{ FleetDoorStartAgent, startAgentFirstTask, doorCreateToolSet }, { museDoorAuthority, checkMuseDoorBinding }, { MuseDoorTokens }, { EXACT_NAME_TAKEN }, { sanitizeInstanceName }] = await Promise.all([
+      import("./fleet-door-start-agent.js"), import("./muse-door.js"), import("./muse-door-tokens.js"), import("./instance-lifecycle.js"),
+      import("./instance-names.js")]);
+    const outbox = this.deliveryOutbox;
+    if (this.shuttingDown || !outbox?.isOpen || !this.lifecycle) return null;
+    if (this.fleetDoorStartAgentImpl) return this.fleetDoorStartAgentImpl;
+    const store = outbox.fleetDoorOperations;
+    return this.fleetDoorStartAgentImpl = new FleetDoorStartAgent({
+      store,
+      // The door's one evaluator (museDoorAuthority), with the route's binding facts.
+      authority: tokenId => !this.shuttingDown && museDoorAuthority(new MuseDoorTokens(this.dataDir), tokenId, record => checkMuseDoorBinding(record, {
+        isOwnerAdmin: (userId, adapterId) => this.museDoorOwnerCurrent(userId, adapterId),
+        isSessionLive: handle => !!this.webSessions?.findByHandle(handle),
+      })) !== null,
+      instances: () => (this.fleetConfig?.instances ?? {}) as Record<string, { working_directory?: string; description?: string }>,
+      reservedId: id => id === GENERAL_NAME || existsSync(this.getInstanceDir(id)),
+      slug: name => sanitizeInstanceName(name),
+      workspaceFor: id => join(getAgendHome(), "workspaces", id),
+      // An ordinary web create's default, with a broad one capped to worker (#5079 §3).
+      defaultToolSet: () => doorCreateToolSet(this.fleetConfig?.defaults?.tool_set),
+      create: (agent, spec) => new Promise(resolve => {
+        const lifecycle = this.lifecycle;
+        if (!lifecycle) { resolve({ ok: false, reason: "The Fleet is stopping." }); return; }
+        lifecycle.handleCreate({ topic_name: spec.name, description: spec.description, tool_set: spec.tool_set, ...(spec.backend ? { backend: spec.backend } : {}) },
+          (_result, error) => {
+            if (!error) { this.markStatusDirty(); resolve({ ok: true }); return; }
+            resolve({ ok: false, reason: error.includes(EXACT_NAME_TAKEN) ? EXACT_NAME_TAKEN : error.replace(/^Failed to create instance: /, "") });
+          }, undefined, undefined, undefined, undefined, undefined, { name: agent })
+          .catch(err => resolve({ ok: false, reason: err instanceof Error ? err.message : String(err) }));
+      }),
+      taskFor: (agent, caller, operationId, context) => {
+        const key = `fleet-door:${caller.tokenId}:${operationId}`, text = startAgentFirstTask(caller.person, context);
+        return { operationId: key, sourceKey: key, sourceInstance: "agend-system", sourceDaemonBootId: this.managerBootId,
+          targetInstance: agent, kind: FLEET_DOOR_TASK_KIND,
+          payload: { type: "fleet_inbound", targetSession: agent, content: text,
+            meta: { message_id: `fleet-door-${operationId}`, user: caller.via.user, user_id: caller.via.userId, source: caller.via.source } } };
+      },
+      taskState: id => this.deliveryOutbox?.get(id)?.state,
+      pump: () => this.scheduleDeliveryOutboxPump(),
+      audit: e => this.eventLog?.logActivity("fleet_door_start_agent", `${e.person} (via Muse)`,
+        `token ${e.tokenId} op ${e.operationId} ${e.state} ${e.agent}${e.reason ? ` ${e.reason}` : ""}`, e.agent),
+    });
+  }
+
+  /** M-4349 §5.3: at startup, settle every start_agent operation a crash left reserved. Never throws. */
+  async reconcileFleetDoorOperations(): Promise<void> {
+    try {
+      const starter = await this.fleetDoorStarter();
+      if (!starter) return;
+      await starter.reconcile();
+      this.deliveryOutbox?.fleetDoorOperations.prune();
+    } catch (err) { this.logger.warn({ err }, "Fleet door start_agent reconcile failed; reserved operations settle on their next retry"); }
+  }
 
   private get webToken(): string | null { return readWebToken(this.dataDir); }
   /**
@@ -10653,6 +10724,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       return;
     }
     const humanControl = claimed.kind === "human_control";
+    // M-4349: a Fleet door start_agent first task is a person's message via the door, like its send_message.
+    const doorTask = claimed.kind === FLEET_DOOR_TASK_KIND;
     const target = claimed.targetInstance;
     const attempt = claimed.attemptNo;
     const payload = { ...claimed.payload };
@@ -10664,6 +10737,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // including time spent waiting for a handoff/idle gate to return.
     try {
     if (humanControl && (claimed.sourceInstance !== "agend-system" || claimed.sourceKey !== claimed.operationId || !claimed.sourceKey.startsWith("human-control:"))) throw Error("Invalid retained human control");
+    if (doorTask && (claimed.sourceInstance !== "agend-system" || claimed.sourceKey !== claimed.operationId || !claimed.sourceKey.startsWith("fleet-door:"))) throw Error("Invalid Fleet door task");
       let sent: boolean | void;
       if (claimed.kind === WORKING_RECOVERY_KIND) {
         const daemon = this.daemons.get(target), key = claimed.sourceKey.replace(/^working-recovery:/, "");
@@ -10699,18 +10773,21 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
           ...(isSilentScheduleDelivery(claimed) ? { silent_schedule: true } : {}),
         }, { waitForIdle: false, noInlineWake: this.deliveryWorkerMode(target) !== "off" });
       } else {
+        const config = doorTask ? this.fleetConfig?.instances[target] : undefined;
         payload.meta = {
           ...rawMeta,
+          ...(doorTask ? { chat_id: String(this.getGroupIdForInstance(target) ?? ""), thread_id: String(config?.topic_id ?? ""),
+            adapter_id: this.getAdapterForInstance(target)?.id, ts: new Date().toISOString() } : {}),
           delivery_id: claimed.deliveryId,
           delivery_attempt: String(claimed.attemptNo),
-          ...(!humanControl ? { from_instance: typeof rawMeta.from_instance === "string" && rawMeta.from_instance
+          ...(!humanControl && !doorTask ? { from_instance: typeof rawMeta.from_instance === "string" && rawMeta.from_instance
             ? rawMeta.from_instance : claimed.sourceInstance } : {}),
           correlation_id: claimed.correlationId ?? String(rawMeta.correlation_id ?? ""),
         };
         if (humanControl) { payload.delivery_id = claimed.deliveryId; payload.delivery_attempt = String(claimed.attemptNo); markRetainedHumanControl(payload, claimed); }
         if(this.requestContextBoot){const proof=this.requestContextDeliveryContinuation(outbox.get(claimed.deliveryId)!);if(proof)requestPayloadContinuations.set(payload,proof);}
         sent = await this.deliverToInstance(target, payload, {
-          isCrossInstance: !humanControl,
+          isCrossInstance: !humanControl && !doorTask,
           stillCurrent: () => this.contactDeliveryCurrent(claimed),
           waitForIdle: !humanControl && claimed.kind !== "steer",
           noInlineWake: this.deliveryWorkerMode(target) !== "off",
