@@ -200,17 +200,17 @@ export function isPublicConnectorsRoute(method: string, path: string): boolean {
 }
 /**
  * M-4292 (user 12/9): Settings → Hub's host surfaces — set up a Hub, its directory, the Hub and Fleet connection addresses
- * and the directory security notices — on the fixed link only (the temporary link answers 404 below), for its verified
+ * (M-4309: and the Hub address's other accepted addresses) and the directory security notices — on the fixed link only (the temporary link answers 404 below), for its verified
  * admin (FleetManager.hubLinkHostSession; every handler asks it again). No slash-word is quoted here: see above.
  */
 export function isPublicHubHostRoute(method: string, path: string): boolean {
-  const m = /^\/api\/settings\/hub\/(setup|directory|web-address|member-address|security-notices\/directory)(?:\/(.+))?$/.exec(path);
+  const m = /^\/api\/settings\/hub\/(setup|directory|web-address|web-aliases|member-address|security-notices\/directory)(?:\/(.+))?$/.exec(path);
   if (!m) return false;
   const [, card, action] = m;
   if (action === undefined) return method === "GET";
   if (card === "setup" || card === "directory")
     return method === "POST" && ["prepare", "test", "cancel", "ca/inspect", "ca/fetch", card === "setup" ? "commit" : "save"].includes(action);
-  if (card === "web-address") return method === "POST" && (action === "prepare" || action === "commit");
+  if (card === "web-address" || card === "web-aliases") return method === "POST" && (action === "prepare" || action === "commit");
   if (card === "member-address") return action === "notices" ? method === "GET"
     : method === "POST" && (action === "prepare" || action === "commit" || /^notices\/[0-9a-f-]{36}\/ack$/.test(action));
   return method === "POST" && /^[0-9a-f-]{36}\/ack$/.test(action);

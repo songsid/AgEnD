@@ -18,6 +18,7 @@ const { WebSessionStore, tokenEpoch, csrfTokenFor } = await import("../src/web-s
 const { FleetManager } = await import("../src/fleet-manager.js");
 const { HubLinkNoticeBook, hubLinkNoticeText } = await import("../src/hub-link-notice.js");
 const { handleHubWebAddressHttp } = await import("../src/hub/settings-web-address-http.js");
+const { handleHubWebAliasesHttp } = await import("../src/hub/settings-web-aliases-http.js");
 const { handleHubMemberAddressHttp } = await import("../src/hub/settings-member-address-http.js");
 const { handleHubDirectoryHostSettingsHttp } = await import("../src/hub/settings-directory-host-http.js");
 const { handleHubWebInitHttp } = await import("../src/hub/init/web-http.js");
@@ -31,6 +32,7 @@ const ROUTES: Array<[string, string]> = [
   ["GET", "/api/settings/hub/setup"], ...["prepare", "test", "commit", "cancel", "ca/inspect", "ca/fetch"].map(a => ["POST", `/api/settings/hub/setup/${a}`] as [string, string]),
   ["GET", "/api/settings/hub/directory"], ...["prepare", "test", "save", "cancel", "ca/inspect", "ca/fetch"].map(a => ["POST", `/api/settings/hub/directory/${a}`] as [string, string]),
   ["GET", "/api/settings/hub/web-address"], ["POST", "/api/settings/hub/web-address/prepare"], ["POST", "/api/settings/hub/web-address/commit"],
+  ["GET", "/api/settings/hub/web-aliases"], ["POST", "/api/settings/hub/web-aliases/prepare"], ["POST", "/api/settings/hub/web-aliases/commit"],   // M-4309
   ["GET", "/api/settings/hub/member-address"], ["GET", "/api/settings/hub/member-address/notices"], ["POST", "/api/settings/hub/member-address/prepare"],
   ["POST", "/api/settings/hub/member-address/commit"], ["POST", `/api/settings/hub/member-address/notices/${UUID}/ack`],
   ["GET", "/api/settings/hub/security-notices/directory"], ["POST", `/api/settings/hub/security-notices/directory/${UUID}/ack`],
@@ -43,6 +45,7 @@ describe("M-4292: the gateway passes the Hub host surfaces on the fixed link onl
     }
     for (const [m, p] of [["POST", "/api/settings/hub/setup"], ["GET", "/api/settings/hub/setup/commit"], ["POST", "/api/settings/hub/setup/save"],
       ["POST", "/api/settings/hub/directory/commit"], ["DELETE", "/api/settings/hub/directory"], ["POST", "/api/settings/hub/web-address/test"],
+      ["POST", "/api/settings/hub/web-aliases"], ["GET", "/api/settings/hub/web-aliases/commit"], ["POST", "/api/settings/hub/web-aliases/test"], ["DELETE", "/api/settings/hub/web-aliases"],
       ["POST", "/api/settings/hub/member-address/notices"], ["GET", `/api/settings/hub/member-address/notices/${UUID}/ack`],
       ["POST", "/api/settings/hub/security-notices/directory/x/ack"], ["GET", "/api/settings/hub/security-notices"], ["POST", "/api/settings/hub/setup/prepare/x"]] as const) {
       expect([m, p, isPublicHubHostRoute(m, p)]).toEqual([m, p, false]);
@@ -229,6 +232,33 @@ describe("M-4292: each surface tells the book what a change typed or moved", () 
       await drive(handleHubWebAddressHttp, deps, "POST", "/api/settings/hub/web-address/commit", { ref: REF });
       expect(posted).toEqual(overLink ? [{ kind: "link", keys: ["hub_link_notice.web_address", "hub_link_notice.web_address_key"], args: ["https://hub.example.org"], who: "Alex" }] : []);
     }
+  });
+  it("M-4309 Hub address aliases: each added address, once committed over the link; a removal, the computer, a failed commit: nothing", async () => {
+    const writer = (summary: { from: string[]; to: string[] }, fail = false) => ({ readHub: () => ({}), settle() {}, writer: {
+      prepare: () => ({ ref: REF, summary: { field: "web-aliases", ...summary }, expiresAt: 1 }),
+      commit: () => { if (fail) throw Error("x"); return { receiptId: "r", summary: { field: "web-aliases", ...summary } }; } } });
+    const run = async (overLink: boolean, summary: { from: string[]; to: string[] }, o: { prepare?: boolean; fail?: boolean } = {}) => {
+      const { posted, o: owner_, book } = setup(overLink);
+      const deps = { hubSetupSession: () => owner_, hubWebAliases: async () => writer(summary, o.fail), hubLinkNotices: book };
+      if (o.prepare !== false) {
+        expect((await drive(handleHubWebAliasesHttp, deps, "POST", "/api/settings/hub/web-aliases/prepare", { aliases: summary.to })).status).toBe(200);
+        expect(posted, "nothing before the commit").toEqual([]);
+      }
+      const done = await drive(handleHubWebAliasesHttp, deps, "POST", "/api/settings/hub/web-aliases/commit", { ref: REF });
+      return { posted, status: done.status };
+    };
+    const add = { from: ["https://a.example.org"], to: ["https://a.example.org", "https://b.example.org", "https://c.example.org"] };
+    expect((await run(true, add)).posted).toEqual([{ kind: "link", keys: ["hub_link_notice.web_alias", "hub_link_notice.web_alias"], args: ["https://b.example.org", "https://c.example.org"], who: "Alex" }]);
+    expect((await run(true, add, { prepare: false })).posted, "a commit with no prepare in this session: the same").toEqual([{ kind: "link", keys: ["hub_link_notice.web_alias", "hub_link_notice.web_alias"], args: ["https://b.example.org", "https://c.example.org"], who: "Alex" }]);
+    expect((await run(false, add)).posted, "on the AgEnD computer").toEqual([]);
+    expect((await run(true, { from: ["https://a.example.org", "https://b.example.org"], to: ["https://a.example.org"] })).posted, "a removal opens nothing").toEqual([]);
+    expect((await run(true, { from: ["https://A.example.org"], to: ["https://a.example.org"] }, { prepare: false })).posted, "the same address in other case").toEqual([]);
+    const failed = await run(true, add, { fail: true });
+    expect([failed.status >= 400, failed.posted]).toEqual([true, []]);    const line = { kind: "link" as const, lines: [{ key: "hub_link_notice.web_alias", args: ["https://b.example.org"] }] };
+    expect(hubLinkNoticeText(line, "Alex")).toContain("Hub address: now also accepts https://b.example.org.");
+    setLocale("zh-TW");
+    expect(hubLinkNoticeText(line, "Alex")).toContain("Hub 位址：現在也接受 https://b.example.org。");
+    setLocale("en");
   });
   it("Hub address: a commit that fails posts nothing", async () => {
     const { posted, o, book } = setup(true);

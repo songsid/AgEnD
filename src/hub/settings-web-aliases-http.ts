@@ -3,6 +3,9 @@
  * owner only — the web-address routes' gate (`hubSetupSession`), never the Hub directory administrator, a header token,
  * a guest or a public link. GET reads the list; prepare checks a new list; commit seals it (the writer's v5 op) and
  * remounts the Hub. Design: docs/design/hub-web-aliases.md.
+ *
+ * M-4309: also over the fixed public link, for its verified admin (`hubSetupSession` admits them, as for the Hub address);
+ * a change made there that adds an address posts the security Notice (HubLinkNoticeBook), naming each address added.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { HubInitHostOwner } from "./init/types.js";
@@ -10,6 +13,7 @@ import { readBoundedWebBody } from "../web-body.js";
 import { parseStrictJson } from "./validation.js";
 import { HubSettingsError, type HubWebAliasesSettingsWriter } from "./settings-commit.js";
 import { HUB_WEB_ALIASES_MAX, type HubWebAliasProblem } from "./web-aliases.js";
+import type { HubLinkNoticeDeps, HubLinkNoticeLine } from "../hub-link-notice.js";
 
 export interface HubWebAliasesControl {
   /** The hub.* block in force (raw). */
@@ -18,13 +22,19 @@ export interface HubWebAliasesControl {
   /** After a commit: the Hub mounts again with the sealed list. */
   settle(): void;
 }
-export interface HubWebAliasesHttpDeps {
+export interface HubWebAliasesHttpDeps extends HubLinkNoticeDeps {
   hubSetupSession?(req: IncomingMessage): HubInitHostOwner | null;
   hubWebAliases?(): Promise<HubWebAliasesControl>;
 }
 
 const prefix = "/api/settings/hub/web-aliases";
 const PROBLEMS: ReadonlySet<string> = new Set<HubWebAliasProblem>(["not-a-list", "too-many", "invalid", "trailing-dot", "duplicate", "hub-address", "member-address", "preview-address"]);
+/** M-4309: the Notice's lines — one per address the change adds (a removal opens nothing, so it has none). */
+function addedLines(summary: unknown): HubLinkNoticeLine[] {
+  const s = obj(summary), list = (v: unknown) => (Array.isArray(v) ? v.filter((a): a is string => typeof a === "string" && a.trim() !== "") : []);
+  const had = new Set(list(s.from).map(a => a.toLowerCase()));
+  return list(s.to).filter(a => !had.has(a.toLowerCase())).map(a => ({ key: "hub_link_notice.web_alias", args: [a] }));
+}
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 
 function send(res: ServerResponse, status: number, body: unknown) {
@@ -70,6 +80,10 @@ export function handleHubWebAliasesHttp(req: IncomingMessage, res: ServerRespons
       return;
     }
     const out = control.writer.commit(String(input.ref ?? ""), actor, current);
+    // Told as soon as it is sealed (as the Hub address does): a closed connection or a lapse after it still posts. The
+    // sealed change's own summary names what it added, so nothing is remembered from the prepare (no book entry to bound).
+    const added = addedLines(out.summary);
+    deps.hubLinkNotices?.committed(source, input.ref, added.length ? { kind: "link", lines: added } : undefined);
     try { control.settle(); } catch { /* the sealed change stands; the next apply mounts it */ }
     send(res, 200, { ok: true, ...out });
   })().catch((error: unknown) => {
