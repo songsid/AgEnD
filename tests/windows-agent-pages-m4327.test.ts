@@ -22,7 +22,8 @@ async function fakeFetch(url: string, init: { method?: string } = {}) {
   const m = init.method || "GET";
   calls.push(`${m} ${url}`);
   const body: unknown = url === "/api/profiles"
-    ? [{ instance_name: "web-dev", status: "running", backend: "claude-code", tags: [] }, { instance_name: WIN, display_name: "win-codex-cu", status: "running", backend: "codex", tags: [] }]
+    ? [{ instance_name: "web-dev", status: "running", backend: "claude-code", tags: [] },
+      { instance_name: WIN, display_name: "win-codex-cu", status: "running", backend: "codex", tags: [], capabilities: { terminal: false, usage: false } }]
     : m === "POST" ? { ok: true } : {};
   return { ok: true, status: 200, json: async () => structuredClone(body), text: async () => JSON.stringify(body) };
 }
@@ -48,6 +49,7 @@ beforeAll(async () => {
 });
 afterEach(async () => {
   for (const p of mounted.splice(0)) { await p.unmount(); p.restore(); }
+  (await import("/assets/app-store.js")).appStore.set({ viewOnly: false });
   calls = [];
 });
 
@@ -56,7 +58,7 @@ const PANELS = () => new Map<string, unknown>([
   ["view", { load: async () => view.ViewPanel }], ["fleet", { Component: () => h("div", { class: "stub-fleet" }, "fleet") }],
   ["settings", { Component: () => h("div", { class: "stub-settings" }, "settings") }], ["needs", { Component: () => h("div", { class: "stub-needs" }, "needs") }],
 ]);
-async function app(path: string, instances = INSTANCES()) {
+async function app(path: string, instances = INSTANCES(), opts: { viewOnly?: boolean } = {}) {
   const pg = page({ url: `http://127.0.0.1:19280${path}`, storage: { agend_tour_done: "1" } });
   mounted.push(pg);
   (globalThis as any).fetch = fakeFetch;
@@ -65,6 +67,7 @@ async function app(path: string, instances = INSTANCES()) {
   const { Shell } = await import("/assets/app-shell.js");
   startRouter(pg.window);
   applyStatus({ instances, usage_offered: true });
+  if (opts.viewOnly) (await import("/assets/app-store.js")).appStore.set({ viewOnly: true });
   await pg.mount(h(Shell, { panels: PANELS(), onNewInstance() {} }));
   await settle(8);
   return pg;
@@ -97,6 +100,30 @@ describe("M-4327: a Windows agent's Log, Details and View follow what its status
     expect((await route()).panel).toBe("chat");
     expect((await route()).instance).toBe(WIN);
     expect(calls.some(c => c.includes("/pane") || c.includes("/terminal") || c.includes("/ui/view/"))).toBe(false);
+  });
+
+  it("View, roster first: before the status frame lists the agent, View's roster alone keeps the terminal shut", async () => {
+    await app(`/view/${WIN}`, [live("web-dev")]);
+    await settle(8);
+    expect((await route()).panel).toBe("chat");
+    expect(calls.some(c => c.includes("/pane") || c.includes("/terminal") || c.includes("/ui/view/"))).toBe(false);
+  });
+
+  it("View's anonymous reader (no status frame, no Chat) stays in View and is told the agent has no terminal", async () => {
+    const pg = await app(`/view/${WIN}`, [], { viewOnly: true });
+    await settle(8);
+    expect((await route()).panel).toBe("view");
+    const body = pg.root.querySelector(".p-view")?.textContent ?? "";
+    expect(body).toContain("This agent runs on Windows");
+    expect(body).toContain("A Windows agent has no terminal to show here.");
+    expect(calls.some(c => c.includes("/pane") || c.includes("/terminal") || c.includes("/ui/view/"))).toBe(false);
+  });
+
+  it("control: View's anonymous reader still gets a Linux agent's terminal view", async () => {
+    const pg = await app("/view/web-dev", [], { viewOnly: true });
+    await settle(8);
+    expect((await route()).panel).toBe("view");
+    expect(pg.root.querySelector(".p-view")?.textContent ?? "").not.toContain("This agent runs on Windows");
   });
 
   it("Chat: the switch and its header agree with the other pages", async () => {
