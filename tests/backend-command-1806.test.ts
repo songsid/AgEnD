@@ -198,6 +198,9 @@ function fleet(instance: Record<string, unknown> = {}, opts: { status?: string; 
   const editMessage = vi.fn().mockResolvedValue(undefined);
   const editMessageRemoveButtons = vi.fn().mockResolvedValue(undefined);
   const adapter = { id: "telegram", type: "telegram", promptUser, sendText, editMessage, editMessageRemoveButtons } as any;
+  fm.adapter = adapter;
+  fm.adapters.set("telegram", adapter);
+  fm.adapters.set("discord", { ...adapter, id: "discord", type: "discord" });
   return { fm, any, saves, adapter, promptUser, sendText, editMessage, editMessageRemoveButtons, worker: () => fm.fleetConfig!.instances.worker as any };
 }
 
@@ -206,7 +209,7 @@ async function click(f: ReturnType<typeof fleet>, label: string): Promise<void> 
   const call = f.promptUser.mock.calls.at(-1)!;
   const button = (call[2] as Array<{ id: string; label: string }>).find(b => b.label === label || b.label.startsWith(`${label} `));
   expect(button, `a "${label}" button on "${call[1]}"`).toBeTruthy();
-  expect(await f.any.handleBackendSelection({ callbackData: button!.id, userId: "admin", chatId: "chan", messageId: `menu-${f.promptUser.mock.calls.length}` }, "telegram")).toBe(true);
+  expect(await f.any.handleBackendSelection({ callbackData: button!.id, userId: "admin", chatId: "chat", threadId: "topic", messageId: `menu-${f.promptUser.mock.calls.length}` }, "telegram")).toBe(true);
 }
 const settle = () => new Promise(r => setTimeout(r, 0));
 
@@ -430,7 +433,7 @@ describe("the Telegram flow", () => {
     await click(f, t("backend.cancel_button"));
     expect(f.editMessageRemoveButtons.mock.calls.at(-1)![2]).toBe(t("backend.cancelled"));
     const consumed = f.promptUser.mock.calls[0][2][0].id;
-    await f.any.handleBackendSelection({ callbackData: consumed, userId: "admin", chatId: "chan" }, "telegram");
+    await f.any.handleBackendSelection({ callbackData: consumed, userId: "admin", chatId: "chat", threadId: "topic", messageId: "menu-1" }, "telegram");
     await settle();
     expect(f.any.saveFleetConfig).not.toHaveBeenCalled();
     expect(f.any.restartSingleInstance).not.toHaveBeenCalled();
@@ -442,10 +445,10 @@ describe("the Telegram flow", () => {
     await f.fm.runBackendCommand("worker", "/backend", "admin", "chan", f.adapter, "chat", "topic", "telegram");
     const ack = vi.fn();
     const id = f.promptUser.mock.calls[0][2][1].id;
-    await f.any.handleBackendSelection({ callbackData: id, userId: "stranger", chatId: "chan", ack }, "telegram");
+    await f.any.handleBackendSelection({ callbackData: id, userId: "stranger", chatId: "chat", threadId: "topic", messageId: "menu-1", ack }, "telegram");
     expect(ack).toHaveBeenCalledWith(t("menu.only_opener"));
     expect(f.promptUser).toHaveBeenCalledTimes(1);
-    await f.any.handleBackendSelection({ callbackData: id, userId: "admin", chatId: "chan", messageId: "menu-1" }, "telegram");
+    await f.any.handleBackendSelection({ callbackData: id, userId: "admin", chatId: "chat", threadId: "topic", messageId: "menu-1" }, "telegram");
     expect(f.promptUser).toHaveBeenCalledTimes(2);
   });
 

@@ -80,7 +80,7 @@ describe("F12: shutdown clears every notice batch and both update timers", () =>
       updateHandbackTimer: timer(),
       updateControlTimer: setInterval(fired, 20),
       cancelButtons: new Map(), cancelButtonPublications: new Map(), cancelButtonIdleRetireTimers: new Map(),
-      pendingClassicStarts: new Map(), pendingNonceButtons: new Map(), mirrorBuffer: new Map(),
+      pendingNonceButtons: new Map(), mirrorBuffer: new Map(),
       adapterState: new Map(), adapters: new Map(), adapter: null,
       lifecycle: { daemons: new Map() }, instanceIpcClients: new Map(), worlds: new Map(),
       topicArchiver: { stop: noop }, clearStatuslineWatchers: noop, shutdownLoginWindows: async () => {},

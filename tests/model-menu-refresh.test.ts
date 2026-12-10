@@ -56,10 +56,10 @@ function setup(backend = "codex") {
 const ids = (choices: Array<{ id: string }>) => choices.map(c => c.id.split(":").slice(2).join(":"));
 
 async function openAndRefresh(ctx: ReturnType<typeof setup>) {
-  await ctx.fm.promptModelMenu("worker", "admin", "chan", ctx.adapter, "chat", "topic");
+  await ctx.fm.promptModelMenu("worker", "admin", "chan", ctx.adapter, "chat", "chan");
   const refreshId = (ctx.promptUser.mock.calls[0][2] as Array<{ id: string }>)[0].id;
   const consumed = await (ctx.fm as any).handleModelSelection({
-    callbackData: refreshId, userId: "admin", chatId: "chan", threadId: undefined, messageId: "menu-1",
+    callbackData: refreshId, userId: "admin", chatId: "chat", threadId: "chan", messageId: "menu-1",
   }, "telegram");
   expect(consumed).toBe(true);
   return {
@@ -87,7 +87,7 @@ describe("the /model picker's refresh item", () => {
     seedCache("codex", CACHED);
     const ctx = setup();
 
-    await ctx.fm.promptModelMenu("worker", "admin", "chan", ctx.adapter, "chat", "topic");
+    await ctx.fm.promptModelMenu("worker", "admin", "chan", ctx.adapter, "chat", "chan");
 
     const choices = ctx.promptUser.mock.calls[0][2] as Array<{ id: string; label: string }>;
     expect(ids(choices)[0]).toBe("__refresh__");
@@ -110,7 +110,7 @@ describe("the /model picker's refresh item", () => {
     expect(ids(redrawn.choices!)).toEqual(["__refresh__", "gpt-6-astra", "gpt-5.6-sol"]);
     expect(redrawn.text).toContain("refreshed");
     // The new rows are selectable: a pending entry exists for the redrawn menu.
-    expect((ctx.fm as any).pendingModelSelects.size).toBe(1);
+    expect((ctx.fm as any).pendingNonceButtons.size).toBe(1);
   });
 
   it("keeps the previous list and says so when the refresh fails", async () => {
@@ -141,7 +141,7 @@ describe("the /model picker's refresh item", () => {
     seedCache("claude-code", many);
     const ctx = setup("claude-code");
 
-    await ctx.fm.promptModelMenu("worker", "admin", "chan", ctx.adapter, "chat", "topic");
+    await ctx.fm.promptModelMenu("worker", "admin", "chan", ctx.adapter, "chat", "chan");
 
     const choices = ids(ctx.promptUser.mock.calls[0][2]);
     expect(choices).toHaveLength(25);
@@ -152,6 +152,7 @@ describe("the /model picker's refresh item", () => {
   it("appears first in the Discord slash menu too", async () => {
     seedCache("codex", CACHED);
     const ctx = setup();
+    ctx.fm.adapters.set("discord", { ...ctx.adapter, id: "discord", type: "discord" });
     vi.spyOn(ctx.fm as any, "isModelAdmin").mockReturnValue(true);
     vi.spyOn(ctx.fm as any, "resolveSlashTarget").mockReturnValue("worker");
     const respondChoices = vi.fn().mockResolvedValue("menu");
