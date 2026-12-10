@@ -79,6 +79,26 @@ function held() {
 }
 
 describe("Retry after a failed first load of the chat", () => {
+  it("waits for a scoped prompt to settle before showing its localized result", async () => {
+    const s = await scenario([answer(SNAPSHOT)]);
+    const { setLang } = await import("/assets/app-i18n.js");
+    setLang("zh-TW");
+    try {
+      const close = { webPrompt: true, instance: "alpha", nonce: P2 };
+      s.send("prompt_resolved", close);
+      await settle(4);
+      expect(s.app.querySelectorAll(".toast")).toHaveLength(0);
+      const result = { ...close, result: "refused", decision: { actor: "Alice", at: Date.now() } };
+      s.send("prompt_resolved", result);
+      s.send("prompt_resolved", result);
+      await vi.waitFor(() => expect(s.app.querySelectorAll(".toast.err")).toHaveLength(1));
+      const text = s.app.querySelector(".toast.err")?.textContent;
+      expect(text).toContain("無法送出回覆，請再試一次。");
+      expect(text).toMatch(/Alice 已於 .+ 嘗試回覆，但沒有成功。/);
+      expect(s.app.querySelector(".toast.ok")).toBeNull();
+    } finally { setLang("en"); }
+  });
+
   it("shows the prompt still open, not the one resolved in the gap, with the current tick — on one live stream", async () => {
     const s = await scenario([answer(SNAPSHOT)]);
     s.send("prompt_resolved", { instance: "alpha", nonce: P2, outcome: "done on Telegram" });
