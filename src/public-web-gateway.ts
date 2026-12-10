@@ -31,6 +31,8 @@ export const PUBLIC_GATEWAY_WAIT_MS = 4_000;
 export function isPublicWebRoute(method: string, path: string): boolean {
   const reads = method === "GET" || method === "HEAD";
   if (method === "POST" && path === "/ui/host-alert-action") return true;
+  // M-4320 (#5053): the Muse door rides the fixed link only (named check below).
+  if (isPublicMuseDoorRoute(method, path)) return true;
   if (method === "GET" && (path === "/ui/host-health" || path === "/ui/host-history")) return true; // cached only; handler requires a current admin session
   if (reads && isWebIconPath(path)) return true;
   if (method === "GET" && path === "/ui/reply-preview") return true; // handler requires an admin session on every read
@@ -190,6 +192,13 @@ function isPublicPrivilegedRoute(method: string, path: string): boolean {
  * these on the fixed link only (below; the temporary link answers 404, as #4946 had it everywhere), and the handler admits a
  * verified admin only (settings-api.ts, connectorsOverLink). A stdio connector is a command run as the Fleet's account.
  */
+/**
+ * M-4320 (#5053): the Fleet's Muse door — one MCP route for a bound owner
+ * token. Passed on the fixed (named) link only; the quick tunnel refuses it.
+ */
+export function isPublicMuseDoorRoute(method: string, path: string): boolean {
+  return method === "POST" && path === "/mcp/fleet";
+}
 export function isPublicConnectorsRoute(method: string, path: string): boolean {
   if (method === "GET" && (path === "/api/settings/connectors" || path === "/api/settings/connectors/import")) return true;
   if (method === "POST" && /^\/api\/settings\/connectors\/(?:stage|import\/preview|import\/reveal)$/.test(path)) return true;
@@ -345,6 +354,8 @@ export function createPublicWebGateway(opts: {
       // M-4291: AgEnD connectors only on the fixed link; the temporary link refuses them as before.
       if (!named && isPublicConnectorsRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);
       if (!named && isPublicHubHostRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);
+      // M-4320 (#5053): the Muse door only on the fixed link.
+      if (!named && isPublicMuseDoorRoute(req.method ?? "GET", url.pathname)) return reject(res, 404);
       bindGatewayRequest(req, { surface: "gateway", named, exposureId: opts.exposureId, expectedOrigin: `https://${host}`, isCurrent: () => opts.isCurrent() && opts.isOpen() });
       opts.dispatch(req, res);
     } catch {

@@ -34,6 +34,7 @@ register("accessov", {
     on: "On", goOwner: "Owner verification settings", twoStepNone: "Without it, changes from other devices are confirmed with Apply now.",
     otherTitle: "Other connections", otherLead: "Disconnect or remove each one on its own page.",
     hub: "Hub", hubHint: "Your team's Hub and the agents shared there", windows: "Windows computers", windowsHint: "Windows computers connected to run agents",
+    muse: "Muse", museHint: "Your own Muse assistant calling this Fleet's agents",
     hubOn: "Connected", paired: "{0} connected",
     loading: "Checking…", unknown: "Couldn't check", checkAgain: "Check again",
     signOutUnknown: "No answer came back, so it isn't known whether {0} was signed out. The list has been read again.",
@@ -56,6 +57,7 @@ register("accessov", {
     on: "開啟", goOwner: "擁有者驗證設定", twoStepNone: "未設定時，其他裝置上的變更以「立即套用」確認。",
     otherTitle: "其他連線", otherLead: "到各自的頁面中斷或移除。",
     hub: "Hub", hubHint: "你的團隊 Hub，以及在那裡分享的 Agent", windows: "Windows 電腦", windowsHint: "連上這裡、用來執行 Agent 的 Windows 電腦",
+    muse: "Muse", museHint: "呼叫這台 Fleet 的 Agent 的你自己的 Muse 助理",
     hubOn: "已連接", paired: "已連上 {0} 台",
     loading: "確認中…", unknown: "無法確認", checkAgain: "重新確認",
     signOutUnknown: "沒有收到回應，不確定 {0} 是否已登出。已重新讀取清單。",
@@ -254,6 +256,8 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
         ${[["plug", "hub", "hubHint", "hub", hub ? to("hubOn") : null], ["code", "windows", "windowsHint", "runtimes", machines ? to("paired", machines) : null]].map(([icon, k, hint, sec, state]) => html`
           <button type="button" class="s-ov-tile" data-ov-go=${sec} onClick=${() => navigate(sectionPath(sec))}><${Icon} name=${icon} size=${18} />
             <span><strong>${to(k)}</strong><small>${to(hint)}</small>${state ? html`<small class="s-ov-state">${state}</small>` : null}</span><${Icon} name="chevron" size=${16} /></button>`)}
+        <button type="button" class="s-ov-tile" data-ov-go="muse" onClick=${() => openTab && openTab("muse")}><${Icon} name="bot" size=${18} />
+          <span><strong>${to("muse")}</strong><small>${to("museHint")}</small></span><${Icon} name="chevron" size=${16} /></button>
       </div>
     </section>
     ${askClose ? html`<${Dialog} title=${to("closeTitle")} onClose=${() => { if (!busy) setAskClose(false); }} busy=${busy} actions=${html`

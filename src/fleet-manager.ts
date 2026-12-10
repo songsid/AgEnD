@@ -6610,6 +6610,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private settingsConfirmation: SettingsHttpConfirmation | null = null;
   private settingsControl: SettingsControlServer | null = null;
   private ownerAppControl: import("./connect/control.js").OwnerAppControl | null = null;
+  private ownerAppHost: import("./connect/service.js").OwnerAppHost | null = null;
+  private ownerAppService: import("./connect/protocol.js").OwnerAppService | null = null;
   private settingsJobSettlements = new Map<string, Promise<void>>();
   private classicSettingsOwners = new WeakMap<SettingsExecution, { instanceName: string; epoch: number; daemon: object | undefined }>();
 
@@ -7793,29 +7795,43 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     if (this.shuttingDown || this.ownerAppControl) return;
     const [{ OwnerAppControl }, { createOwnerAppService }] = await Promise.all([import("./connect/control.js"), import("./connect/service.js")]);
     if (this.shuttingDown || this.ownerAppControl) return;
-    const service = createOwnerAppService({
+    const host: import("./connect/service.js").OwnerAppHost = {
       current: () => !this.shuttingDown && !!this.fleetConfig,
       agents: () => Object.entries(this.fleetConfig?.instances ?? {}).map(([name, config]) => ({ name,
         display_name: config.display_name, backend: config.backend ?? "claude-code", status: this.getInstanceStatus(name) })),
       identity: name => this.fleetConfig?.instances[name],
       history: this.webChatHistory,
       board: () => this.scheduler?.db.board ?? null,
-      deliver: async (name, text, messageId, current) => {
+      deliver: async (name, text, messageId, current, via) => {
         if (!current()) return false;
         const config = this.fleetConfig!.instances[name]!;
         const adapter = this.getAdapterForInstance(name);
+        const sender = via?.user ?? "Local app";
         const result = await this.deliverHumanToInstance(name, { type: "fleet_inbound", targetSession: name, content: text,
           meta: { chat_id: String(this.getGroupIdForInstance(name) ?? ""), thread_id: String(config.topic_id ?? ""),
-            message_id: messageId, user: "Local app", user_id: "local-connector", source: "app", adapter_id: adapter?.id,
-            ts: new Date().toISOString() } }, undefined, text, { stillCurrent: current, authorityCurrent: () => !this.shuttingDown && this.fleetConfig?.instances[name] === config });
+            message_id: messageId, user: sender, user_id: via?.userId ?? "local-connector", source: via?.source ?? "app", adapter_id: adapter?.id,
+            ts: new Date().toISOString() } }, undefined, text, { stillCurrent: current,
+            authorityCurrent: () => !this.shuttingDown && this.fleetConfig?.instances[name] === config && (via?.authorityCurrent?.() ?? true) });
         // No web-verified origin or human receipt authority is manufactured for an external app.
-        if (result !== false) this.emitSseEvent("message", { instance: name, sender: "Local app", role: "user", text, messageId, ts: new Date().toISOString() });
+        if (result !== false) this.emitSseEvent("message", { instance: name, sender, role: "user", text, messageId, ts: new Date().toISOString() });
         return result;
       },
-    });
+    };
+    this.ownerAppHost = host;
+    const service = this.ownerAppService = createOwnerAppService(host);
     const control = this.ownerAppControl = new OwnerAppControl(this.dataDir, service);
     try { await control.listen(); }
     catch (error) { if (this.ownerAppControl === control) this.ownerAppControl = null; throw error; }
+  }
+
+  /**
+   * M-4320 (#5053): the Muse door's owner service — the shared owner-app host
+   * with the door's attribution baked in. Null before the owner control starts.
+   */
+  async museDoorService(via: import("./connect/service.js").DeliverVia): Promise<import("./connect/protocol.js").OwnerAppService | null> {
+    if (!this.ownerAppHost || this.shuttingDown) return null;
+    const { createOwnerAppService } = await import("./connect/service.js");
+    return createOwnerAppService(this.ownerAppHost, via);
   }
 
   private get webToken(): string | null { return readWebToken(this.dataDir); }

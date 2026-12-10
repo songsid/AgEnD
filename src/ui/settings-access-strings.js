@@ -18,10 +18,12 @@ import { register } from "/assets/app-i18n.js";
 
 register("settings", {
   en: {
+    accessMuse: "Muse access",
     webLoginQr: "Show a QR code when a new device signs in with another device",
     webLoginQrHint: "On the new device's sign-in page, beside the 8-character code. It holds only that page's address and the code, never a credential, and approving still takes a device signed in as the owner. Off by default; it has no effect on a fleet with a chat connection.",
   },
   "zh-TW": {
+    accessMuse: "Muse 存取",
     webLoginQr: "新裝置用其他裝置登入時顯示 QR Code",
     webLoginQrHint: "顯示在新裝置登入頁、8 字元裝置登入碼旁邊。裡面只有該頁面的網址和裝置登入碼，沒有任何憑證；核准仍需要已登入並驗證擁有者的裝置。預設關閉；有連接聊天平台的 fleet 不受影響。",
   },

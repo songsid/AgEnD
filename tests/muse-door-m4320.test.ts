@@ -1,0 +1,89 @@
+/**
+ * M-4320 (#5053): the Muse door responder — MCP shape, bearer handling, and
+ * the General default. A fake owner service stands in for the Fleet.
+ */
+import { describe, expect, it } from "vitest";
+import {
+  MUSE_DOOR_DEFAULT_AGENT,
+  answerMuseDoor,
+  museDoorBearer,
+  museDoorToolsList,
+} from "../src/muse-door.js";
+import type { OwnerAppService } from "../src/connect/protocol.js";
+import type { MuseDoorTokenRecord } from "../src/muse-door-tokens.js";
+
+const record = { id: "11111111-1111-4111-8111-111111111111", verifier: "sha256:0", label: "t",
+  personId: "p", personLabel: "Owner", createdAt: "x", revokedAt: null } as MuseDoorTokenRecord;
+const authed = { record };
+
+function fakeService(seen: unknown[] = [], agents = ["General"]): OwnerAppService {
+  return {
+    current: () => true,
+    listAgents: () => ({ agents: agents.map(name => ({ name })) }),
+    send: async (input: { agent: string; text: string }) => {
+      if (!agents.includes(input.agent)) throw new Error("That agent does not belong to this Fleet.");
+      seen.push(input);
+      return { ok: true, status: "handed_off", operation_id: "op", after: "cursor" };
+    },
+    readAnswers: () => ({ agent: "General", answers: [], after: "cursor", more: false, note: "" }),
+    readBoard: () => ({ available: false, message: "not ready" }),
+  } as unknown as OwnerAppService;
+}
+
+describe("muse-door bearer", () => {
+  it("accepts only a 64-hex bearer", () => {
+    expect(museDoorBearer("Bearer " + "b".repeat(64))).toBe("b".repeat(64));
+    expect(museDoorBearer("bearer " + "a".repeat(64))).toBe("a".repeat(64));
+    expect(museDoorBearer("Basic abc")).toBeNull();
+    expect(museDoorBearer("Bearer short")).toBeNull();
+    expect(museDoorBearer(undefined)).toBeNull();
+  });
+});
+
+describe("muse-door responder", () => {
+  it("answers initialize and ping, and refuses unknown methods", async () => {
+    const svc = fakeService();
+    const init = await answerMuseDoor(svc, authed, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } });
+    expect((init!.result as { protocolVersion: string }).protocolVersion).toBe("2025-03-26");
+    expect(await answerMuseDoor(svc, authed, { jsonrpc: "2.0", id: 2, method: "ping" })).toEqual({ jsonrpc: "2.0", id: 2, result: {} });
+    const bad = await answerMuseDoor(svc, authed, { jsonrpc: "2.0", id: 3, method: "tools/delete" });
+    expect((bad!.error as { code: number }).code).toBe(-32601);
+  });
+
+  it("passes notifications through silently", async () => {
+    expect(await answerMuseDoor(fakeService(), authed, { jsonrpc: "2.0", method: "ping" })).toBeNull();
+  });
+
+  it("lists the four connect tools with send_message's agent optional", async () => {
+    const names = museDoorToolsList().map(t => t.name).sort();
+    expect(names).toEqual(["list_agents", "read_answer", "send_message", "task_board"]);
+    const send = museDoorToolsList().find(t => t.name === "send_message")!;
+    expect((send.inputSchema as { required: string[] }).required).not.toContain("agent");
+  });
+
+  it("defaults a missing agent to General, and keeps a named one", async () => {
+    const seen: unknown[] = [];
+    const svc = fakeService(seen, ["General", "Other"]);
+    await answerMuseDoor(svc, authed, { jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "send_message", arguments: { text: "hi" } } });
+    expect(seen).toEqual([{ text: "hi", agent: MUSE_DOOR_DEFAULT_AGENT }]);
+    await answerMuseDoor(svc, authed, { jsonrpc: "2.0", id: 2, method: "tools/call",
+      params: { name: "send_message", arguments: { agent: "Other", text: "hi" } } });
+    expect(seen[1]).toEqual({ agent: "Other", text: "hi" });
+  });
+
+  it("the agent wire names the bound owner with the same app-origin rule block", async () => {
+    const { formatHumanInboundMessage } = await import("../src/human-delivery-receipts.js");
+    const wire = formatHumanInboundMessage("hello", { source: "muse-door", user: "Owner (via Muse)", user_id: "muse-door:abc", message_id: "m", chat_id: "c" }, "mcp");
+    expect(wire.startsWith("[user:Owner \\(via Muse\\)@muse-door#muse-door:abc]\n[App origin: ")).toBe(true);
+    const app = formatHumanInboundMessage("hello", { source: "app", user: "Local app", user_id: "local-connector", message_id: "m", chat_id: "c" }, "mcp");
+    expect(app.startsWith("[user:Local app@app#local-connector]\n[App origin: ")).toBe(true);
+  });
+
+  it("an unknown agent surfaces as an invalid-params error, not a crash", async () => {
+    const svc = fakeService();
+    const res = await answerMuseDoor(svc, authed, { jsonrpc: "2.0", id: 1, method: "tools/call",
+      params: { name: "send_message", arguments: { agent: "Nobody", text: "hi" } } });
+    expect((res!.error as { code: number }).code).toBe(-32602);
+  });
+});

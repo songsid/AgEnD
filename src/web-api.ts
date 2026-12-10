@@ -9,6 +9,8 @@ import { projectRequestContextControl, projectRequestContextNeeds, requestContex
 import { historyQuery } from './host-monitoring-history-policy.js';
 import { instructionFileSizes } from "./instruction-file-sizes.js";
 import { handleClaudeCredentials, type ClaudeCredentialApi } from "./web-claude-credentials.js";
+import { answerMuseDoor, museDoorBearer, MAX_BODY } from "./muse-door.js";
+import { MuseDoorTokens } from "./muse-door-tokens.js";
 import { pipeline } from "node:stream/promises";
 import { handleContactAuthorizationApi, type ContactApiHost } from "./contact-auth-api.js";
 import { buildAgentExport, parseAgentExport } from "./agent-export.js";
@@ -814,6 +816,12 @@ export interface WebApiContext extends ClaudeCredentialApi {
   saveFleetConfig(): void;
   readonly lifecycle: { handleCreate(args: LifecycleCreateArgs, respond: (result: unknown, error?: string) => void, adapterId?: string, execution?: SettingsExecution): Promise<void> };
   connectIpcToInstance(name: string): Promise<void>;
+  /**
+   * M-4320 (#5053): the Muse door's owner service with the calling token's
+   * attribution baked in. Null when the owner control has not started.
+   * The door route (POST /mcp/fleet) is its only caller.
+   */
+  museDoorService?(via: { user: string; userId: string; source: string; authorityCurrent?: () => boolean }): Promise<import("./connect/protocol.js").OwnerAppService | null>;
   /** Human-readable model string (aligned with /ctx). */
   modelDisplayForInstance?(name: string): string;
   modelObservationForInstance?(name: string): import("./claude-model-observation.js").ModelObservation | null;
@@ -2913,6 +2921,43 @@ export function handleWebRequest(
 ): boolean {
   const path = url.pathname;
   const method = req.method ?? "GET";
+  // M-4320 (#5053): the Fleet's Muse door — MCP over HTTPS for one bound
+  // owner token. Local dashboard and the fixed (named) public link only; a
+  // quick tunnel is answered 404 as if the route did not exist.
+  if (method === "POST" && path === "/mcp/fleet") {
+    res.setHeader("Cache-Control", "no-store");
+    const gw = gatewayRequestContext(req);
+    if (gw && !gw.named) { json(res, 404, { error: "not_found" }); return true; }
+    if (!ctx.museDoorService) { json(res, 503, { error: "muse_door_unavailable" }); return true; }
+    void (async () => {
+      const tokens = new MuseDoorTokens(ctx.dataDir);
+      const bearer = museDoorBearer(req.headers.authorization);
+      const record = bearer ? tokens.verify(bearer) : null;
+      if (!bearer || !record) {
+        if (res.destroyed) return;
+        res.setHeader("WWW-Authenticate", `Bearer realm="fleet-muse-door"`);
+        json(res, 401, { error: "invalid_token", message: "Register a Muse token in Settings." });
+        return;
+      }
+      let bytes: Buffer;
+      try { bytes = await readBoundedWebBody(req, MAX_BODY); }
+      catch { if (!res.destroyed) json(res, 413, { error: "muse_door_too_large" }); return; }
+      let message: unknown;
+      try { message = JSON.parse(bytes.toString("utf8")); }
+      catch { if (!res.destroyed) json(res, 400, { error: "muse_door_bad_request" }); return; }
+      const service = await ctx.museDoorService!({
+        user: `${record.personLabel} (via Muse)`, userId: `muse-door:${record.id}`, source: "muse-door",
+        authorityCurrent: () => tokens.verify(bearer) !== null,
+      });
+      if (res.destroyed) return;
+      if (!service) { json(res, 503, { error: "muse_door_unavailable" }); return; }
+      const answer = await answerMuseDoor(service, { record }, message);
+      if (res.destroyed) return;
+      if (!answer) { res.writeHead(202); res.end(); return; }
+      json(res, 200, answer);
+    })().catch(() => { if (!res.headersSent && !res.destroyed) json(res, 500, { error: "muse_door_failed" }); });
+    return true;
+  }
   if (path === "/ui/host-history") {
     res.setHeader("Cache-Control", "private, no-store");
     const auth=()=>evaluateWebRequest(req as unknown as WebGateRequest,url,ctx.webToken??null,ctx.webSessions,{touch:false});

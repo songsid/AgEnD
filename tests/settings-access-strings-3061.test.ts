@@ -39,7 +39,7 @@ const OLD = Object.fromEntries(NAMESPACES.map(({ ns, old }) => [ns, words(old, n
 const placeholders = (s: string) => (s.match(/\{\d+\}/g) ?? []).sort().join(",");
 
 /** The words this review found missing in a stale tab (the review's probe printed the first two as raw keys). */
-const KEYS = { settings: ["webLoginQr", "webLoginQrHint"], settingsLayout: ["revAuthorityBriefWeb", "revAuthorityEnabledWeb", "revAuthorityRule"] } as const;
+const KEYS = { settings: ["accessMuse", "webLoginQr", "webLoginQrHint"], settingsLayout: ["revAuthorityBriefWeb", "revAuthorityEnabledWeb", "revAuthorityRule"] } as const;
 
 const modules = (d = UI): string[] => readdirSync(d).flatMap((n) => {
   const p = join(d, n);
