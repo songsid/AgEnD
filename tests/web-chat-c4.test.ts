@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fire, settle } from "./helpers/mini-dom.js";
 import type { AppPage } from "./helpers/app-harness.js";
 import { broadcastSseEvent, handleWebRequest, type WebApiContext } from "../src/web-api.js";
-import { webPromptFrame } from "../src/prompts/web.js";
+import { recordWebPromptCompletion, webPromptFrame } from "../src/prompts/web.js";
 import type { NonceButtonEntry } from "../src/prompts/spec.js";
 import { csrfTokenFor, WebSessionStore, tokenEpoch } from "../src/web-session.js";
 
@@ -55,6 +55,37 @@ async function fleet() {
 }
 
 describe("a fleet prompt is offered on the dashboard too", () => {
+  it.each<{ rule: string; denied: string; entry: Partial<NonceButtonEntry> }>([
+    { rule: "requester binding", denied: "43", entry: { requesterUserId: "42" } },
+    { rule: "remote-card administration", denied: "99", entry: {
+      prefix: "card-answer:", remoteCard: { identity: "fixture", kind: "question", options: [], requiresAdmin: true },
+    } },
+    { rule: "Hub policy administration", denied: "43", entry: { prefix: "hub-policy:", policySave: async () => {} } },
+    { rule: "settings confirmation authority", denied: "43", entry: {
+      prefix: "settings-confirm:", confirmationAdmin: id => id === "42",
+    } },
+  ])("applies $rule even with a verified dashboard identity", async ({ denied, entry }) => {
+    const { fm, any, post, adapter } = await fleet();
+    fm.adapters.set("tg", adapter as never);
+    vi.mocked(fm.isFleetAdmin).mockImplementation(id => id === "42" || id === "43");
+    vi.spyOn(fm, "fleetAdminGate").mockImplementation(id => id === "42" ? "ok" : "denied");
+    const nonce = await post("hang:");
+    const pending: NonceButtonEntry = { ...any.pendingNonceButtons.get(nonce), ...entry };
+    const viewer = (userId: string) => ({ actor: { platform: "telegram" as const, adapterId: "tg", userId, label: "Fixture" } });
+    expect(fm.projectWebPrompt(pending, viewer("42"))).toMatchObject({ nonce });
+    expect(fm.projectWebPrompt(pending, viewer(denied))).toBeUndefined();
+  });
+
+  it("refuses to project a private body even if its entry includes Web card data", async () => {
+    const { fm, any, post, adapter } = await fleet();
+    fm.adapters.set("tg", adapter as never);
+    const nonce = await post("hang:");
+    const pending: NonceButtonEntry = any.pendingNonceButtons.get(nonce);
+    const viewer = { actor: { platform: "telegram" as const, adapterId: "tg", userId: "42", label: "Fixture" } };
+    expect(fm.projectWebPrompt(pending, viewer)).toMatchObject({ nonce });
+    expect(fm.projectWebPrompt({ ...pending, privateBody: true }, viewer)).toBeUndefined();
+  });
+
   it("hang / exit-restart / interactive-assist: once posted, with its text and its answers — the nonce only in the event", async () => {
     const { fm, events, post } = await fleet();
     const before = Date.now();
@@ -382,6 +413,52 @@ describe("GET /ui/prompts and POST /ui/prompt", () => {
     const { c } = ctx();
     expect((await call("GET", "/ui/poll?after=", c)).body.prompts).toEqual([ROUTE_PROMPT]);
     expect((await call("GET", "/ui/poll?after=", ctx({ projectWebPrompts: undefined }).c)).body.prompts).toEqual([]);
+  });
+
+  it("drops an invisible prompt from the Needs you response", async () => {
+    const hidden = { type: "prompt", id: "hidden", nonce: "b".repeat(32), detail: "Hidden fixture" };
+    const visible = { type: "prompt", id: "visible", nonce: ROUTE_PROMPT.nonce };
+    const { c } = ctx({ needsYouItems: () => [hidden, visible] });
+    expect((await call("GET", "/ui/poll", c)).body.needs).toEqual([{ ...visible, prompt: ROUTE_PROMPT }]);
+  });
+
+  it("only sends claim and outcome events to a stream that saw the prompt", () => {
+    vi.useFakeTimers();
+    const { c } = ctx({ projectWebPrompts: () => [], projectWebPrompt: () => ROUTE_PROMPT });
+    const writes: string[] = [];
+    const route = "/ui/events";
+    const req = Object.assign(new EventEmitter(), { method: "GET", url: route, headers: routeHeaders(c), socket: null });
+    const res = Object.assign(new EventEmitter(), { writeHead() { return res; }, write(value: string) { writes.push(value); return true; } });
+    handleWebRequest(req as unknown as IncomingMessage, res as unknown as ServerResponse, new URL(route, "http://localhost"), c);
+    try {
+      const { nonce } = ROUTE_PROMPT;
+      const entry = { nonce, decision: { actor: "Fixture", at: Date.now() } } as NonceButtonEntry;
+      const claim = webPromptFrame(entry, { nonce }, "pending");
+      recordWebPromptCompletion(entry, "answered");
+      const outcome = webPromptFrame(entry, { nonce }, "answered");
+      expect(writes.join("")).toContain("event: prompts\ndata: []");
+      const start = writes.length;
+      broadcastSseEvent(c.sseClients, "prompt_resolved", claim);
+      expect(writes).toHaveLength(start);
+      broadcastSseEvent(c.sseClients, "prompt_resolved", outcome);
+      expect(writes).toHaveLength(start);
+
+      broadcastSseEvent(c.sseClients, "prompt", webPromptFrame(entry, { nonce }));
+      expect(writes.at(-1)).toContain("event: prompt\n");
+      broadcastSseEvent(c.sseClients, "prompt_resolved", claim);
+      expect(writes.at(-1)).toContain(`event: prompt_resolved\ndata: {"webPrompt":true,"instance":"w","nonce":"${nonce}"}`);
+      broadcastSseEvent(c.sseClients, "prompt_resolved", outcome);
+      expect(writes.at(-1)).toContain('"result":"answered"');
+    } finally { res.emit("close"); }
+  });
+
+  it("omits a tagged prompt on a stream that has no viewer projection", () => {
+    const write = vi.fn();
+    const clients = new Set([{ write } as unknown as ServerResponse]);
+    broadcastSseEvent(clients, "activity", { instance: "w" });
+    expect(write).toHaveBeenCalledTimes(1);
+    broadcastSseEvent(clients, "prompt", webPromptFrame({ nonce: ROUTE_PROMPT.nonce } as NonceButtonEntry, { ...ROUTE_PROMPT }));
+    expect(write).toHaveBeenCalledTimes(1);
   });
 
   it("refreshes a pushed prompt away when its audience loses access before the heartbeat", () => {
