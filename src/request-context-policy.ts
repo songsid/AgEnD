@@ -119,7 +119,12 @@ export function assertRequestContextOperation(input:RequestContextOperation,loca
  * daemon-owned Hub input. The ordinary Hub route still verifies and delivers the result. */
 export function assertSharingPolicyAnswer(correlationId: string, tool: string, args: Record<string, unknown>): void {
  const call = expandCompositeCall(tool, args);
- if ("error" in call || call.name !== "report_result") throw new RequestContextPolicyError("settings");
+ if ("error" in call) throw new RequestContextPolicyError("settings");
+ // M-4356: a channel post in this (known) Hub answer turn says why and what to do; a react on the Hub room question keeps
+ // its earlier text (M-4370).
+ if (["reply","edit_message","react"].includes(call.name) && !(call.name==="react" && typeof call.args.message_id==="string" && /^hub-room-[a-f0-9-]{36}$/.test(call.args.message_id)))
+  throw new RequestContextPolicyError("hubturn");
+ if (call.name !== "report_result") throw new RequestContextPolicyError("settings");
  if (hasForward(call.args)) throw new RequestContextPolicyError("forwards");
  if (call.args.target_instance !== "agend-hub" || call.args.correlation_id !== correlationId) {
   throw new RequestContextPolicyError("audience");

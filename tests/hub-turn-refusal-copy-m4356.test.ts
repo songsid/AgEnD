@@ -2,7 +2,7 @@
 // instead), not the catch-all "ask the owner to start a new request". Behaviour is unchanged: they are still refused.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { hubTurnFloorCode, REQUEST_CONTEXT_POLICY_COPY, RequestContextPolicyError } from "../src/request-context-policy.js";
+import { assertSharingPolicyAnswer, hubTurnFloorCode, REQUEST_CONTEXT_POLICY_COPY, RequestContextPolicyError } from "../src/request-context-policy.js";
 
 describe("M-4356: a channel post refused in a Hub turn says why and what to do", () => {
   it("the sentence, in both languages", () => {
@@ -17,6 +17,14 @@ describe("M-4356: a channel post refused in a Hub turn says why and what to do",
   it("reply, edit_message and react get it; a react on a Hub room question is still allowed by the floor", () => {
     for (const tool of ["reply", "edit_message", "react"]) expect(hubTurnFloorCode(tool, { message_id: "m1", text: "x" }), tool).toBe("hubturn");
     expect(hubTurnFloorCode("react", { message_id: "hub-room-0f2c7a1e-3b4d-4c5e-8f9a-0b1c2d3e4f5a", emoji: "👍" })).toBeNull();
+  });
+  it("under a sharing policy's answer-only turn (the path the rule-3 rig found), too", () => {
+    const cid = "hub-room-0f2c7a1e-3b4d-4c5e-8f9a-0b1c2d3e4f5a";
+    for (const tool of ["reply", "edit_message", "react"])
+      expect(() => assertSharingPolicyAnswer(cid, tool, { text: "x", message_id: "m1", emoji: "👍" }), tool).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.hubturn);
+    expect(() => assertSharingPolicyAnswer(cid, "react", { message_id: cid, emoji: "👍" })).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.settings);   // M-4370
+    expect(() => assertSharingPolicyAnswer(cid, "set_display_name", { name: "x" })).toThrow(REQUEST_CONTEXT_POLICY_COPY.en.settings);
+    expect(() => assertSharingPolicyAnswer(cid, "report_result", { target_instance: "agend-hub", correlation_id: cid, summary: "ok" })).not.toThrow();
   });
   it("other refusals keep their text", () => {
     expect(REQUEST_CONTEXT_POLICY_COPY.en.settings).toBe("Nothing changed: ask the owner to start a new request.");
