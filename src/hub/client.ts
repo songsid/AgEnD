@@ -1,3 +1,4 @@
+import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "./room-file-count-model.js";
 import { HUB_SHARING_WAIT_CAPABILITY } from "./sharing-wait-model.js";
 import {HUB_ROOM_HISTORY_CAPABILITY} from "./room-history-model.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "./room-react-ack-model.js";
@@ -144,7 +145,7 @@ export class HubMemberClient implements HubMemberTransport {
     if (!this.current() || !this.profile || this.connecting) return;
     this.connecting = true; this.ready = false; this.deferred = []; this.deferredBytes = 0;
     const profile = this.profile, handshake = randomUUID();
-    const offered = [...(this.options.capabilities ?? HUB_OPTIONAL_CAPABILITIES)].filter(c => !this.legacyHello || c !== HUB_FLEET_UPDATE_CAPABILITY && c !== HUB_ASKER_NAME_CAPABILITY && c !== HUB_DIRECT_POST_CAPABILITY && c !== HUB_QUESTION_CLOSE_CAPABILITY && c !== HUB_ROOM_ASKER_IDENTITY_CAPABILITY && c !== HUB_WELCOME_WIDE_CAPABILITY && c !== HUB_NO_REPLY_RECEIPT_CAPABILITY && c !== HUB_SHARING_WAIT_CAPABILITY && c !== HUB_PAIRING_NOTICE_REVIEW_CAPABILITY && c !== HUB_RESTART_NOTICE_CAPABILITY);
+    const offered = [...(this.options.capabilities ?? HUB_OPTIONAL_CAPABILITIES)].filter(c => !this.legacyHello || c !== HUB_FLEET_UPDATE_CAPABILITY && c !== HUB_ASKER_NAME_CAPABILITY && c !== HUB_DIRECT_POST_CAPABILITY && c !== HUB_QUESTION_CLOSE_CAPABILITY && c !== HUB_ROOM_ASKER_IDENTITY_CAPABILITY && c !== HUB_WELCOME_WIDE_CAPABILITY && c !== HUB_NO_REPLY_RECEIPT_CAPABILITY && c !== HUB_SHARING_WAIT_CAPABILITY && c !== HUB_PAIRING_NOTICE_REVIEW_CAPABILITY && c !== HUB_RESTART_NOTICE_CAPABILITY && c !== HUB_ROOM_FILE_COUNT_CAPABILITY);
     const origins = this.options.dial ? this.options.dial() : [profile.hub.memberOrigin];
     if (!origins.length) {                                       // a relocation state that does not verify: fail closed
       this.connecting = false; this.stopped = true; this.options.hold("key-changed");
@@ -315,6 +316,10 @@ export class HubMemberClient implements HubMemberTransport {
     if ((frame.type === "agent.pictures-result" || frame.type === "agent.picture-result") && !view.features.has(HUB_AGENT_PICTURES_CAPABILITY)) throw new HubProtocolError("incompatible");
     if (frame.type === "room.react-result" && (!view.features.has(HUB_ROOM_REACT_CAPABILITY) || !view.features.has(HUB_ROOM_ASK_CAPABILITY) || frame.payload.acknowledged && !view.features.has(HUB_ROOM_REACT_ACK_CAPABILITY))) throw new HubProtocolError("incompatible");
     if(frame.type==="room.history-result"&&!view.features.has(HUB_ROOM_HISTORY_CAPABILITY))throw new HubProtocolError("incompatible");
+    if (!view.features.has(HUB_ROOM_FILE_COUNT_CAPABILITY) && (
+      frame.type === "room.ask" && frame.payload.context.some(row => row.fileCount !== undefined)
+      || frame.type === "room.history-result" && frame.payload.ok && frame.payload.messages.some(row => row.fileCount !== undefined)
+    )) throw new HubProtocolError("incompatible");
     const pending = this.pending.get(frame.requestId);
     // The Hub can retry its request while our result waits for an ACK with the same operation id.
     if (pending && !(frame.type === "exposure.request" && pending.expected === "exposure.request-ack")) {

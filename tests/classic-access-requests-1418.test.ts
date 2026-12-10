@@ -15,7 +15,7 @@ const USER = "42", ADMIN = "7", FLEET_ADMIN = "99";
 afterEach(() => {
   for (const fm of fleets.splice(0)) {
     for (const p of fm.pendingNonceButtons.values()) clearTimeout(p.timer);
-    for (const p of fm.pendingClassicStarts.values()) clearTimeout(p.timer);
+    for (const p of fm.pendingNonceButtons.values()) clearTimeout(p.timer);
   }
   vi.restoreAllMocks();
   setLocale("en");

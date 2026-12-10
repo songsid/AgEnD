@@ -185,9 +185,9 @@ describe("the model an instance runs is always a choice", () => {
   });
   it("the /model menu carries it, with the ✓ of the current model", async () => {
     const fm = await makeFleet({ w: { backend: "claude-code" } });
-    const choices = fm.modelMenuChoices("w", "n", [{ id: "opus", label: "opus" }], "claude-legacy-9");
+    const choices = fm.modelMenuChoices("w", [{ id: "opus", label: "opus" }], "claude-legacy-9");
     expect(choices[1].label.startsWith("✓ claude-legacy-9")).toBe(true);
-    expect(choices.map((c: any) => c.id.split(":").pop())).toEqual(["__refresh__", "claude-legacy-9", "opus", "__more__"]);
+    expect(choices.map((c: { action: string }) => c.action)).toEqual(["__refresh__", "claude-legacy-9", "opus", "__more__"]);
   });
 });
 

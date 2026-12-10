@@ -24,7 +24,7 @@ const fleets: FleetManager[] = [];
 afterEach(async () => {
   setLocale("en");
   for (const fleet of fleets.splice(0)) {
-    for (const pending of (fleet as any).pendingClassicStarts.values()) clearTimeout(pending.timer);
+    for (const pending of (fleet as any).pendingNonceButtons.values()) clearTimeout(pending.timer);
   }
   // No adapter.start/polling was called. Stop only the private in-memory
   // grammy object and its HTTP agents; never a fleet/process lifecycle.
@@ -73,6 +73,7 @@ function setup(sharedFleetGroup = false) {
     world.botUsername = username;
     world.botUserId = String(index + 100);
     fleet.worlds.set(channel.id!, world);
+    fleet.adapters.set(channel.id!, adapter);
     const pending: Promise<void>[] = [];
     adapter.on("message", (message: InboundMessage) => {
       inbound.push(message);
@@ -126,7 +127,7 @@ async function chooseRestricted(h: ReturnType<typeof setup>, world: ReturnType<t
     chatId: String(last![0]),
     messageId: "menu",
     userId,
-  });
+  }, world.adapter.id);
 }
 
 describe("Telegram ClassicBot onboarding dedup (#1104)", () => {
