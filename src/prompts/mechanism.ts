@@ -616,7 +616,7 @@ export abstract class PromptMechanism {
   protected async retireNonceButtons(
     pending: NonceButtonEntry,
     messageId: string,
-    outcome: string | { text: string; web: WebPromptProgress },
+    outcome: string | { text: string; web: WebPromptProgress; includeChatDecision?: false },
     /** The click's own edit of a private prompt (AdapterCallbackData.editClicked); preferred over the prompt's. */
     editClicked?: (text: string) => Promise<void>,
     /** #1686: URL buttons to attach when editing the outcome (Telegram only; ignored when editClicked or retire is set). */
@@ -624,7 +624,8 @@ export abstract class PromptMechanism {
     respondPrivate?: AdapterCallbackData["respondPrivate"],
   ): Promise<void> {
     const text = typeof outcome === "string" ? outcome : outcome.text;
-    await this.settle(pending, { kind: "answered", text, decision: pending.decision },
+    const decision = typeof outcome === "string" || outcome.includeChatDecision !== false ? pending.decision : undefined;
+    await this.settle(pending, { kind: "answered", text, decision },
       { messageId, editClicked, urlButtons, fallback: this.logger, respondPrivate }, typeof outcome === "string" ? "answered" : outcome.web);
   }
 

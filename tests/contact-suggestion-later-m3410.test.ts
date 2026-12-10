@@ -21,7 +21,7 @@ function rig() {
     getAdapterForInstance: () => adapter, getInstanceAdapterId: () => adapter.id,
     isFleetAdmin: (user: string, bot: string) => user === "fake-admin" && bot === adapter.id,
     webAuthority: vi.fn(() => ({ authority: { kind: "none", actor: null }, refusal: "not_authorized" })),
-    emitSseEvent: vi.fn(), needsYouItems: () => [], logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    pendingNonceButtons: new Map(), emitSseEvent: vi.fn(), needsYouItems: () => [], logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   }) as any;
   Object.defineProperty(m, "webToken", { value: token });
   return { m, sessions, store: outbox.contactAuthorizations };
@@ -73,7 +73,7 @@ it("an unverified admin's passive list includes room suggestions but never pendi
   const r = rig(), s = r.sessions.create({ tier: "admin", surface: "local", label: "Synthetic browser", tokenEpoch: tokenEpoch(token), owner: { adapterId: adapter.id, userId: "fake-admin" } });
   const suggestion = { id: `contact-suggest:${room}`, type: "contact", reason: "contact_restricted_suggestion", instance: room };
   r.m.contactNeeds = () => [{ id: "contact:Rfake", type: "contact", reason: "contact_request", detail: "private pending work" }, suggestion];
-  r.m.getUiStatus = () => ({ instances: [] }); r.m.listWebPrompts = () => [];
+  r.m.getUiStatus = () => ({ instances: [] });
   const req = Object.assign(new EventEmitter(), { method: "GET", url: "/ui/poll", headers: { host: "localhost", cookie: `agend_session=${s.sessionId}` }, socket: { remoteAddress: "127.0.0.1" } });
   let data: any;
   const res = { setHeader() {}, writeHead() {}, end(body: string) { data = JSON.parse(body); } };

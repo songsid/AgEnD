@@ -26940,7 +26940,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
     const action = remoteCardAction(claimed.action, this.webPromptTexts.get(data));
     const who = this.webPromptClicks.has(data) ? t("card.someone_on_dashboard") : (data.username ?? data.userId ?? "?");
-    await this.answerRemoteCardFor(claimed.entry, action, who, data.messageId, data.editClicked);
+    await this.answerRemoteCardFor(claimed.entry, action, who, data.messageId, { editClicked: data.editClicked });
     return true;
   }
 
@@ -26967,7 +26967,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       this.recordPromptDecision(entry, msg.username ?? msg.userId);
       this.webPromptGone(entry);
       this.takenCardReplies.set(key, now + REMOTE_CARD_TAKEN_TTL_MS);
-      await this.answerRemoteCardFor(entry, action, msg.username ?? msg.userId, entry.messageId ?? msg.replyTo);
+      await this.answerRemoteCardFor(entry, action, msg.username ?? msg.userId, entry.messageId ?? msg.replyTo, { typedReply: true });
       return true;
     }
     return false;
@@ -26979,7 +26979,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    * or stopped part-way — it is posted again, so it can still be answered from here.
    */
   private async answerRemoteCardFor(entry: NonceButtonEntry, action: RemoteCardAction | null, who: string, messageId: string,
-    editClicked?: (text: string) => Promise<void>): Promise<void> {
+    { editClicked, typedReply }: { editClicked?: (text: string) => Promise<void>; typedReply?: boolean }): Promise<void> {
     if (this.remoteCardPosts.get(entry.instanceName) === entry.nonce) this.remoteCardPosts.delete(entry.instanceName);
     const daemon = this.daemons.get(entry.instanceName);
     const card = entry.remoteCard;
@@ -26999,7 +26999,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     this.eventLog?.insert(entry.instanceName, "remote_card_answer", { action: action?.kind ?? null, outcome: outcome.outcome });
     const choice = card && action ? remoteCardChoiceLabel(card, action) : "?";
     const web = outcome.outcome === "suboptions" || outcome.outcome === "back" ? "continued" : outcome.outcome;
-    await this.retireNonceButtons(entry, messageId, { text: remoteCardOutcomeText(entry.instanceName, who, choice, outcome), web }, editClicked);
+    // The typed reply's existing chat outcome already names the answerer. Keep its decision for the browser.
+    await this.retireNonceButtons(entry, messageId, {
+      text: remoteCardOutcomeText(entry.instanceName, who, choice, outcome), web,
+      includeChatDecision: typedReply ? false : undefined,
+    }, editClicked);
     if (outcome.outcome === "refused" || outcome.outcome === "stopped") daemon?.repostRemoteCard?.();
   }
 
