@@ -200,7 +200,9 @@ describe("tip button flow", () => {
     expect(editMessageRemoveButtons).toHaveBeenCalledWith(
       "fleet", "tip-message", expect.stringContaining(alert.message + "\nFeedback recorded. Thank you. reader answered at "), "general-topic",
     );
-    expect(sendText).not.toHaveBeenCalled();
+    expect(sendText).toHaveBeenCalledWith(
+      "fleet", "Feedback recorded. Thank you.", { threadId: "general-topic" },
+    );
 
     // Confusion records feedback without dismissing the Tip. A later draw gets
     // a fresh one-shot prompt that can still be acknowledged normally.
