@@ -2,7 +2,7 @@
  * #2163: a ClassicBot room's agent was told by what's-new to "load the `web-appearance` skill", which AgEnD never gave
  * it; and an entry for General reached every instance.
  * - A Classic workspace AgEnD manages (<AGEND_HOME>/workspaces/<name>) gets the skills marked `classic` (web-appearance,
- *   persona-emoji, web-dashboard) and nothing about running the fleet; one elsewhere gets nothing; a user's own skill of
+ *   persona-emoji, web-dashboard, web-dashboard-settings) and nothing about running the fleet; one elsewhere gets nothing; a user's own skill of
  *   the same name is never touched.
  * - `agend-agent skill [name]` reads any bundled skill, anywhere, with no fleet.
  * - What's-new entries have an audience: an entry for General/coordinators is recorded, not told, elsewhere; a notice
@@ -32,7 +32,7 @@ afterEach(() => {
   for (const d of roots.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-const CLASSIC = ["hub", "persona-emoji", "web-appearance", "web-dashboard"];
+const CLASSIC = ["hub", "persona-emoji", "web-appearance", "web-dashboard", "web-dashboard-settings"];
 
 async function startClassic(workDir: string, backend = "codex", restricted = false) {
   const fm = new FleetManager(scratch("agend-2163-data-")) as any;
@@ -65,14 +65,14 @@ describe("#2163: skills for a ClassicBot room's agent", () => {
     const home = scratch(); process.env.AGEND_HOME = home;
     const work = join(home, "workspaces", "example-room");
     await startClassic(work, backend, true);
-    expect(published(join(work, folder, "skills"))).toEqual(["hub", "web-dashboard"]);
+    expect(published(join(work, folder, "skills"))).toEqual(["hub", "web-dashboard", "web-dashboard-settings"]);
   });
   it("removes only previously managed appearance skills when a room becomes restricted", async () => {
     const home = scratch(); process.env.AGEND_HOME = home;
     const work = join(home, "workspaces", "example-room");
     await startClassic(work);
     await startClassic(work, "codex", true);
-    expect(published(join(work, ".agents", "skills"))).toEqual(["hub", "web-dashboard"]);
+    expect(published(join(work, ".agents", "skills"))).toEqual(["hub", "web-dashboard", "web-dashboard-settings"]);
   });
   it("does not delete a user-owned appearance skill while restricting managed skills", async () => {
     const home = scratch(); process.env.AGEND_HOME = home;
@@ -91,7 +91,7 @@ describe("#2163: skills for a ClassicBot room's agent", () => {
     await startClassic(work);
     expect(readFileSync(join(work, ".agents", "skills", "web-appearance", "SKILL.md"), "utf8")).toBe("mine\n");
     expect(readFileSync(join(work, "notes.md"), "utf8")).toBe("my notes\n");
-    expect(published(join(work, ".agents", "skills"))).toEqual(CLASSIC);   // the other two published beside it
+    expect(published(join(work, ".agents", "skills"))).toEqual(CLASSIC);
   });
   it("a workspace outside <AGEND_HOME>/workspaces/ — or a link pointing out of it — gets nothing written", async () => {
     const home = scratch(); process.env.AGEND_HOME = home;
@@ -184,7 +184,7 @@ describe("#2163: skills for a ClassicBot room's agent", () => {
     await startClassic(work);
     expect(published(skills)).toEqual(CLASSIC);
   });
-  it("the bundled frontmatter marks exactly those three for classic", () => {
+  it("the bundled frontmatter marks exactly the supported skills for ClassicBot", () => {
     const classic = listBundledSkills().map(s => s.name).filter(n => /roles:\s*\[[^\]]*\bclassic\b/.test(readFileSync(join(__dirname, "..", "src", "general-knowledge", "skills", n, "SKILL.md"), "utf8")));
     expect(classic).toEqual(CLASSIC);
   });

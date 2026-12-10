@@ -105,9 +105,9 @@ describe("P2-8 / P3 (round 2): the skills agents read do not contradict themselv
     expect(text).toMatch(/Antigravity is the exception: never tell the user to type `\/login` for it\./);
     expect(text).toMatch(/send the user there; a chat `\/login agy …` is refused/);
   });
-  it("P3: web-dashboard no longer equates 'names no account' with the computer's default login", () => {
-    const text = skill("web-dashboard");
-    expect(text).not.toContain("the default connection is what an agent that names none uses");
+  it("P3: the dashboard Settings skill explains inherited defaults", () => {
+    const text = skill("web-dashboard-settings");
+    expect(skill("web-dashboard") + text).not.toContain("the default connection is what an agent that names none uses");
     expect(text).toContain("an agent that names no account may inherit a named default set for the whole Fleet, so it is not necessarily the computer's own default login");
   });
 });
