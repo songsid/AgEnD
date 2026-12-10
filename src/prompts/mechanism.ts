@@ -131,15 +131,8 @@ export abstract class PromptMechanism {
    * tell them the truth instead (#1133).
    */
   protected async postNonceButtonPromptOrThrow(opts: PostNonceButtonPromptOptions): Promise<string> {
-    // 16 bytes = the 128-bit capability the design claims. Telegram's 64-byte
-    // callback_data cap still holds, with two prefixes tied at the longest:
-    // "interactive-assist:" (19) + 32 hex + ":confirm" (8) = 59, and
-    // "install-select:" (15) + 32 hex + ":" + the longest backend name
-    // ("claude-code"/"antigravity", 11) = 59. The longest overall is
-    // "classic-approve:" (16) + 32 hex + ":allow-admin" (12) = 60, leaving 4
-    // bytes. A longer prefix or action would be silently rejected by Telegram —
-    // both sets are pinned by callback_data assertions in
-    // install-backend-menu.test.ts and classic-approve-buttons.test.ts.
+    // The 16-byte nonce uses 32 hex characters on the wire, leaving 32 bytes
+    // of Telegram's callback budget for the prefix, action and separators.
     const nonce = randomBytes(16).toString("hex");
     const entry: NonceButtonEntry = {
       nonce,
