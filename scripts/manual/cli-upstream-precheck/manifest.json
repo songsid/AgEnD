@@ -826,7 +826,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1321,
+     "line": 1327,
      "symbol": "claudeBashPermissionActive"
     },
     {
@@ -834,7 +834,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1324,
+     "line": 1330,
      "symbol": "claudeBashPermissionActive"
     },
     {
@@ -842,7 +842,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1324,
+     "line": 1330,
      "symbol": "claudeBashPermissionActive"
     },
     {
@@ -850,7 +850,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1324,
+     "line": 1330,
      "symbol": "claudeBashPermissionActive"
     },
     {
@@ -858,7 +858,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1324,
+     "line": 1330,
      "symbol": "claudeBashPermissionActive"
     },
     {
@@ -866,7 +866,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1325,
+     "line": 1331,
      "symbol": "claudeBashPermissionActive"
     },
     {
@@ -874,7 +874,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/backend/claude-code.ts",
-     "line": 1344,
+     "line": 1350,
      "symbol": "CLAUDE_BACKGROUND_WORK_EXIT"
     },
     {
@@ -882,7 +882,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/backend/claude-code.ts",
-     "line": 1352,
+     "line": 1358,
      "symbol": "claudeBackgroundWorkExitActive"
     },
     {
@@ -890,7 +890,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/backend/claude-code.ts",
-     "line": 1353,
+     "line": 1359,
      "symbol": "claudeBackgroundWorkExitActive"
     },
     {
@@ -898,7 +898,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1362,
+     "line": 1368,
      "symbol": "CLAUDE_AUTO_DENY_COUNTDOWN"
     },
     {
@@ -906,7 +906,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1362,
+     "line": 1368,
      "symbol": "CLAUDE_AUTO_DENY_COUNTDOWN"
     },
     {
@@ -914,7 +914,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1362,
+     "line": 1368,
      "symbol": "CLAUDE_AUTO_DENY_COUNTDOWN"
     },
     {
@@ -922,7 +922,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1362,
+     "line": 1368,
      "symbol": "CLAUDE_AUTO_DENY_COUNTDOWN"
     },
     {
@@ -930,7 +930,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1362,
+     "line": 1368,
      "symbol": "CLAUDE_AUTO_DENY_COUNTDOWN"
     },
     {
@@ -938,7 +938,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/claude-code.ts",
-     "line": 1362,
+     "line": 1368,
      "symbol": "CLAUDE_AUTO_DENY_COUNTDOWN"
     },
     {
@@ -946,7 +946,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 1400,
+     "line": 1406,
      "symbol": "FILE_SEND_ONLY_QUESTION"
     },
     {
@@ -954,7 +954,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 1400,
+     "line": 1406,
      "symbol": "FILE_SEND_ONLY_QUESTION"
     },
     {
@@ -962,7 +962,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1411,
+     "line": 1417,
      "symbol": "FILE_SEND_MARK"
     },
     {
@@ -970,7 +970,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1411,
+     "line": 1417,
      "symbol": "FILE_SEND_MARK"
     },
     {
@@ -978,7 +978,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1411,
+     "line": 1417,
      "symbol": "FILE_SEND_MARK"
     },
     {
@@ -986,7 +986,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1411,
+     "line": 1417,
      "symbol": "FILE_SEND_MARK"
     },
     {
@@ -994,7 +994,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1411,
+     "line": 1417,
      "symbol": "FILE_SEND_MARK"
     },
     {
@@ -1002,7 +1002,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1411,
+     "line": 1417,
      "symbol": "FILE_SEND_MARK"
     },
     {
@@ -1010,7 +1010,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1411,
+     "line": 1417,
      "symbol": "FILE_SEND_MARK"
     },
     {
@@ -1018,7 +1018,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 1505,
+     "line": 1511,
      "symbol": "claudeMcpToolPrompt"
     },
     {
@@ -1026,7 +1026,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 1539,
+     "line": 1545,
      "symbol": "claudeMcpToolPrompt"
     },
     {
@@ -1034,7 +1034,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 1546,
+     "line": 1552,
      "symbol": "claudeMcpToolPrompt.isNote"
     },
     {
@@ -1042,7 +1042,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 1546,
+     "line": 1552,
      "symbol": "claudeMcpToolPrompt.isNote"
     },
     {
@@ -1050,7 +1050,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1585,
+     "line": 1591,
      "symbol": "claudeMcpToolCardRowsAccounted"
     },
     {
@@ -1058,7 +1058,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1613,
+     "line": 1619,
      "symbol": "claudeMcpToolCard"
     },
     {
@@ -1066,7 +1066,7 @@
      "kind": "regex",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 1619,
+     "line": 1625,
      "symbol": "claudeMcpToolCard.cutRow2"
     },
     {
@@ -1074,7 +1074,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 1622,
+     "line": 1628,
      "symbol": "claudeMcpToolCard.question"
     },
     {
@@ -1082,7 +1082,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1917,
+     "line": 1923,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.type"
     },
     {
@@ -1090,7 +1090,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1919,
+     "line": 1925,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1098,7 +1098,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1919,
+     "line": 1925,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.type"
     },
     {
@@ -1106,7 +1106,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1926,
+     "line": 1932,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1114,7 +1114,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1930,
+     "line": 1936,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1122,7 +1122,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1930,
+     "line": 1936,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1130,7 +1130,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1930,
+     "line": 1936,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1138,7 +1138,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1930,
+     "line": 1936,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.type"
     },
     {
@@ -1146,7 +1146,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1933,
+     "line": 1939,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.type"
     },
     {
@@ -1154,7 +1154,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1936,
+     "line": 1942,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1162,7 +1162,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1945,
+     "line": 1951,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1170,7 +1170,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1945,
+     "line": 1951,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1178,7 +1178,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1945,
+     "line": 1951,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1186,7 +1186,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1945,
+     "line": 1951,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1194,7 +1194,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1945,
+     "line": 1951,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1202,7 +1202,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1946,
+     "line": 1952,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.type"
     },
     {
@@ -1210,7 +1210,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1950,
+     "line": 1956,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1218,7 +1218,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1954,
+     "line": 1960,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1226,7 +1226,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1995,
+     "line": 2001,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1234,7 +1234,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1995,
+     "line": 2001,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1242,7 +1242,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 1995,
+     "line": 2001,
      "symbol": "ClaudePaneDetectors.getErrorPatterns.pattern"
     },
     {
@@ -1250,7 +1250,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 2018,
+     "line": 2024,
      "symbol": "ClaudePaneDetectors.getStartupDialogs.pattern"
     },
     {
@@ -1258,7 +1258,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 2018,
+     "line": 2024,
      "symbol": "ClaudePaneDetectors.getStartupDialogs.pattern"
     },
     {
@@ -1266,7 +1266,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 2063,
+     "line": 2069,
      "symbol": "ClaudePaneDetectors.getStartupDialogs.pattern"
     },
     {
@@ -1274,7 +1274,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 2150,
+     "line": 2156,
      "symbol": "ClaudePaneDetectors.getRuntimeDialogs.interactionKind"
     },
     {
@@ -1282,7 +1282,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 2256,
+     "line": 2262,
      "symbol": "ClaudePaneDetectors.getRuntimeDialogs.pattern"
     },
     {
@@ -1290,7 +1290,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/claude-code.ts",
-     "line": 2256,
+     "line": 2262,
      "symbol": "ClaudePaneDetectors.getRuntimeDialogs.pattern"
     },
     {
@@ -1298,7 +1298,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/claude-code.ts",
-     "line": 2294,
+     "line": 2300,
      "symbol": "ClaudeCodeBackend.getErrorPatterns"
     },
     {
@@ -1306,7 +1306,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 2481,
+     "line": 2487,
      "symbol": "ClaudeCodeBackend.checkOnlyAgendConnectors.code"
     },
     {
@@ -1314,7 +1314,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/claude-code.ts",
-     "line": 2481,
+     "line": 2487,
      "symbol": "ClaudeCodeBackend.checkOnlyAgendConnectors.detail"
     },
     {
@@ -1322,7 +1322,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/claude-code.ts",
-     "line": 2569,
+     "line": 2575,
      "symbol": "ClaudeCodeBackend.resumeMissingPattern"
     },
     {
@@ -1330,7 +1330,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/claude-code.ts",
-     "line": 2569,
+     "line": 2575,
      "symbol": "ClaudeCodeBackend.resumeMissingPattern"
     },
     {
@@ -1338,7 +1338,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/claude-code.ts",
-     "line": 2569,
+     "line": 2575,
      "symbol": "ClaudeCodeBackend.resumeMissingPattern"
     },
     {
@@ -2334,7 +2334,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/codex.ts",
-     "line": 868,
+     "line": 867,
      "symbol": "codexUpdatePromptScreenVisible"
     },
     {
@@ -3006,7 +3006,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/daemon.ts",
-     "line": 6473,
+     "line": 6737,
      "symbol": "Daemon.isCodexResumeScreen"
     },
     {
@@ -3162,7 +3162,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15921,
+     "line": 16226,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3170,7 +3170,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15922,
+     "line": 16227,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3178,7 +3178,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15922,
+     "line": 16227,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3186,7 +3186,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15922,
+     "line": 16227,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3194,7 +3194,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15922,
+     "line": 16227,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3202,7 +3202,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15922,
+     "line": 16227,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3210,7 +3210,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15922,
+     "line": 16227,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3218,7 +3218,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 15923,
+     "line": 16228,
      "symbol": "Daemon.dismissDialogsUntilReady.startupDialogs.pattern"
     },
     {
@@ -3226,7 +3226,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16025,
+     "line": 16330,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -3234,7 +3234,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16156,
+     "line": 16461,
      "symbol": "Daemon.dismissDialogsUntilReady"
     },
     {
@@ -3242,7 +3242,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/daemon.ts",
-     "line": 16156,
+     "line": 16461,
      "symbol": "Daemon.dismissDialogsUntilReady"
     }
    ]
@@ -3306,63 +3306,39 @@
      "symbol": "MUSE_BUSY"
     },
     {
+     "text": "Queued input",
+     "kind": "regex",
+     "surface": "input-box",
+     "file": "src/backend/muse.ts",
+     "line": 127,
+     "symbol": "MUSE_QUEUE_HEADER"
+    },
+    {
+     "text": "esc to send now",
+     "kind": "regex",
+     "surface": "input-box",
+     "file": "src/backend/muse.ts",
+     "line": 127,
+     "symbol": "MUSE_QUEUE_HEADER"
+    },
+    {
+     "text": "to edit",
+     "kind": "regex",
+     "surface": "input-box",
+     "file": "src/backend/muse.ts",
+     "line": 127,
+     "symbol": "MUSE_QUEUE_HEADER"
+    },
+    {
+     "text": "Pasted Content",
+     "kind": "regex",
+     "surface": "input-box",
+     "file": "src/backend/muse.ts",
+     "line": 129,
+     "symbol": "MUSE_COLLAPSED_PASTE"
+    },
+    {
      "text": "Type @ to search and insert workspace file paths",
-     "kind": "string",
-     "surface": "input-box",
-     "file": "src/backend/muse.ts",
-     "line": 141,
-     "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
-    },
-    {
-     "text": "Start a message with ! to run a shell command yourself",
-     "kind": "string",
-     "surface": "input-box",
-     "file": "src/backend/muse.ts",
-     "line": 142,
-     "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
-    },
-    {
-     "text": "Paste an image with Ctrl+V — file paths and URLs work too",
-     "kind": "string",
-     "surface": "input-box",
-     "file": "src/backend/muse.ts",
-     "line": 143,
-     "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
-    },
-    {
-     "text": "Press Alt+V to dictate instead of typing",
-     "kind": "string",
-     "surface": "input-box",
-     "file": "src/backend/muse.ts",
-     "line": 144,
-     "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
-    },
-    {
-     "text": "Tab queues or steers while a run is active",
-     "kind": "string",
-     "surface": "input-box",
-     "file": "src/backend/muse.ts",
-     "line": 145,
-     "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
-    },
-    {
-     "text": "Press ? on an empty composer to see keyboard shortcuts",
-     "kind": "string",
-     "surface": "input-box",
-     "file": "src/backend/muse.ts",
-     "line": 146,
-     "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
-    },
-    {
-     "text": "Press Ctrl+O to expand collapsed tool output",
-     "kind": "string",
-     "surface": "input-box",
-     "file": "src/backend/muse.ts",
-     "line": 147,
-     "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
-    },
-    {
-     "text": "Ask to monitor a running build or log and get pinged on changes",
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
@@ -3370,7 +3346,7 @@
      "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
     },
     {
-     "text": "Ask to 'use a workflow' to fan out parallel agents on big tasks",
+     "text": "Start a message with ! to run a shell command yourself",
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
@@ -3378,7 +3354,7 @@
      "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
     },
     {
-     "text": "Say 'use a workflow' to fan out agents on big tasks",
+     "text": "Paste an image with Ctrl+V — file paths and URLs work too",
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
@@ -3386,7 +3362,7 @@
      "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
     },
     {
-     "text": "/side asks a quick question without touching this thread",
+     "text": "Press Alt+V to dictate instead of typing",
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
@@ -3394,7 +3370,7 @@
      "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
     },
     {
-     "text": "/fork branches the conversation from the latest point",
+     "text": "Tab queues or steers while a run is active",
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
@@ -3402,7 +3378,7 @@
      "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
     },
     {
-     "text": "/goal pins a session objective with a progress bar",
+     "text": "Press ? on an empty composer to see keyboard shortcuts",
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
@@ -3410,7 +3386,7 @@
      "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
     },
     {
-     "text": "/resume reopens a past session (--last for the latest)",
+     "text": "Press Ctrl+O to expand collapsed tool output",
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
@@ -3418,7 +3394,7 @@
      "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
     },
     {
-     "text": "/agent opens the subagent command center",
+     "text": "Ask to monitor a running build or log and get pinged on changes",
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
@@ -3426,7 +3402,7 @@
      "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
     },
     {
-     "text": "/tasks shows workflows, subagents and terminals in one place",
+     "text": "Ask to 'use a workflow' to fan out parallel agents on big tasks",
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
@@ -3434,7 +3410,7 @@
      "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
     },
     {
-     "text": "/loop 10m <prompt> schedules a recurring prompt",
+     "text": "Say 'use a workflow' to fan out agents on big tasks",
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
@@ -3442,7 +3418,7 @@
      "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
     },
     {
-     "text": "Ctrl+B sends the selected task to the background queue",
+     "text": "/side asks a quick question without touching this thread",
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
@@ -3450,7 +3426,7 @@
      "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
     },
     {
-     "text": "/skills browses ready-made skills for repeatable procedures",
+     "text": "/fork branches the conversation from the latest point",
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
@@ -3458,7 +3434,7 @@
      "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
     },
     {
-     "text": "/plugins marketplace installs new commands and skills",
+     "text": "/goal pins a session objective with a progress bar",
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
@@ -3466,7 +3442,7 @@
      "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
     },
     {
-     "text": "/effort adjusts reasoning depth vs speed",
+     "text": "/resume reopens a past session (--last for the latest)",
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
@@ -3474,7 +3450,7 @@
      "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
     },
     {
-     "text": "/usage shows this session's token usage",
+     "text": "/agent opens the subagent command center",
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
@@ -3482,7 +3458,7 @@
      "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
     },
     {
-     "text": "/export saves the conversation to a text file",
+     "text": "/tasks shows workflows, subagents and terminals in one place",
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
@@ -3490,11 +3466,67 @@
      "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
     },
     {
+     "text": "/loop 10m <prompt> schedules a recurring prompt",
+     "kind": "string",
+     "surface": "input-box",
+     "file": "src/backend/muse.ts",
+     "line": 164,
+     "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
+    },
+    {
+     "text": "Ctrl+B sends the selected task to the background queue",
+     "kind": "string",
+     "surface": "input-box",
+     "file": "src/backend/muse.ts",
+     "line": 165,
+     "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
+    },
+    {
+     "text": "/skills browses ready-made skills for repeatable procedures",
+     "kind": "string",
+     "surface": "input-box",
+     "file": "src/backend/muse.ts",
+     "line": 166,
+     "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
+    },
+    {
+     "text": "/plugins marketplace installs new commands and skills",
+     "kind": "string",
+     "surface": "input-box",
+     "file": "src/backend/muse.ts",
+     "line": 167,
+     "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
+    },
+    {
+     "text": "/effort adjusts reasoning depth vs speed",
+     "kind": "string",
+     "surface": "input-box",
+     "file": "src/backend/muse.ts",
+     "line": 168,
+     "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
+    },
+    {
+     "text": "/usage shows this session's token usage",
+     "kind": "string",
+     "surface": "input-box",
+     "file": "src/backend/muse.ts",
+     "line": 169,
+     "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
+    },
+    {
+     "text": "/export saves the conversation to a text file",
+     "kind": "string",
+     "surface": "input-box",
+     "file": "src/backend/muse.ts",
+     "line": 170,
+     "symbol": "MUSE_EMPTY_COMPOSER_HINTS"
+    },
+    {
      "text": "Esc to quit",
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/muse.ts",
-     "line": 459,
+     "line": 519,
      "symbol": "museLoginScreenActive"
     },
     {
@@ -3502,7 +3534,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/muse.ts",
-     "line": 469,
+     "line": 529,
      "symbol": "MUSE_LOGIN_MENU.pattern"
     },
     {
@@ -3510,7 +3542,7 @@
      "kind": "regex",
      "surface": "onboarding",
      "file": "src/backend/muse.ts",
-     "line": 469,
+     "line": 529,
      "symbol": "MUSE_LOGIN_MENU.pattern"
     },
     {
@@ -3518,7 +3550,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/muse.ts",
-     "line": 520,
+     "line": 580,
      "symbol": "MUSE_APPROVAL_PROMPT"
     },
     {
@@ -3526,7 +3558,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/muse.ts",
-     "line": 522,
+     "line": 582,
      "symbol": "MUSE_APPROVAL_ARGV"
     },
     {
@@ -3534,7 +3566,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/muse.ts",
-     "line": 524,
+     "line": 584,
      "symbol": "MUSE_APPROVAL_FOOTER"
     },
     {
@@ -3542,7 +3574,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/muse.ts",
-     "line": 565,
+     "line": 625,
      "symbol": "museApprovalBlock"
     },
     {
@@ -3550,7 +3582,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/muse.ts",
-     "line": 566,
+     "line": 626,
      "symbol": "museApprovalBlock"
     },
     {
@@ -3558,7 +3590,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/muse.ts",
-     "line": 570,
+     "line": 630,
      "symbol": "museApprovalBlock"
     },
     {
@@ -3566,7 +3598,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/muse.ts",
-     "line": 571,
+     "line": 631,
      "symbol": "museApprovalBlock"
     },
     {
@@ -3574,7 +3606,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/muse.ts",
-     "line": 573,
+     "line": 633,
      "symbol": "museApprovalBlock"
     },
     {
@@ -3582,7 +3614,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/muse.ts",
-     "line": 574,
+     "line": 634,
      "symbol": "museApprovalBlock"
     },
     {
@@ -3590,7 +3622,7 @@
      "kind": "regex",
      "surface": "approval",
      "file": "src/backend/muse.ts",
-     "line": 575,
+     "line": 635,
      "symbol": "museApprovalBlock"
     },
     {
@@ -3598,7 +3630,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/backend/muse.ts",
-     "line": 608,
+     "line": 668,
      "symbol": "MUSE_LOCAL_WORK_QUIT"
     },
     {
@@ -3606,7 +3638,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/backend/muse.ts",
-     "line": 609,
+     "line": 669,
      "symbol": "MUSE_QUIT_HINT"
     },
     {
@@ -3614,7 +3646,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/backend/muse.ts",
-     "line": 610,
+     "line": 670,
      "symbol": "MUSE_QUIT_OPT_1"
     },
     {
@@ -3622,7 +3654,7 @@
      "kind": "regex",
      "surface": "exit",
      "file": "src/backend/muse.ts",
-     "line": 611,
+     "line": 671,
      "symbol": "MUSE_QUIT_OPT_2"
     },
     {
@@ -3630,7 +3662,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 670,
+     "line": 730,
      "symbol": "MUSE_QUESTION_RUNNING"
     },
     {
@@ -3638,7 +3670,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 674,
+     "line": 734,
      "symbol": "MUSE_QUESTION_PATTERN"
     },
     {
@@ -3646,7 +3678,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 674,
+     "line": 734,
      "symbol": "MUSE_QUESTION_PATTERN"
     },
     {
@@ -3654,7 +3686,7 @@
      "kind": "regex",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
-     "line": 676,
+     "line": 736,
      "symbol": "MUSE_QUESTION_FOOTER"
     },
     {
@@ -3662,7 +3694,7 @@
      "kind": "string",
      "surface": "input-box",
      "file": "src/backend/muse.ts",
-     "line": 677,
+     "line": 737,
      "symbol": "MUSE_QUESTION_SINGLE_FOOTER"
     },
     {
@@ -3670,7 +3702,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 679,
+     "line": 739,
      "symbol": "MUSE_QUESTION_REVIEW"
     },
     {
@@ -3678,7 +3710,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 680,
+     "line": 740,
      "symbol": "MUSE_QUESTION_REVIEW_LAST"
     },
     {
@@ -3686,7 +3718,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 687,
+     "line": 747,
      "symbol": "MUSE_QUESTION_NONE_WIDE"
     },
     {
@@ -3694,7 +3726,7 @@
      "kind": "regex",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 688,
+     "line": 748,
      "symbol": "MUSE_QUESTION_NONE_NARROW"
     },
     {
@@ -3702,7 +3734,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 792,
+     "line": 852,
      "symbol": "MUSE_QUESTION_NONE_HINT"
     },
     {
@@ -3710,7 +3742,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 793,
+     "line": 853,
      "symbol": "MUSE_QUESTION_INSTRUCTION"
     },
     {
@@ -3718,7 +3750,7 @@
      "kind": "string",
      "surface": "dialog",
      "file": "src/backend/muse.ts",
-     "line": 794,
+     "line": 854,
      "symbol": "MUSE_QUESTION_INSTRUCTION_HINT"
     },
     {
@@ -3726,7 +3758,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/muse.ts",
-     "line": 1061,
+     "line": 1121,
      "symbol": "MuseBackend.mirrorSharedConfigEntries"
     },
     {
@@ -3734,7 +3766,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/muse.ts",
-     "line": 1116,
+     "line": 1176,
      "symbol": "MuseBackend.checkOnlyAgendConnectors.detail"
     },
     {
@@ -3742,7 +3774,7 @@
      "kind": "string",
      "surface": "other",
      "file": "src/backend/muse.ts",
-     "line": 1120,
+     "line": 1180,
      "symbol": "MuseBackend.checkOnlyAgendConnectors.detail"
     },
     {
@@ -3750,7 +3782,7 @@
      "kind": "regex",
      "surface": "idle-busy",
      "file": "src/backend/muse.ts",
-     "line": 1221,
+     "line": 1281,
      "symbol": "MuseBackend.getReadyPattern"
     },
     {
@@ -3758,7 +3790,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1301,
+     "line": 1361,
      "symbol": "MuseBackend.getErrorPatterns.type"
     },
     {
@@ -3766,7 +3798,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1301,
+     "line": 1361,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -3774,7 +3806,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1314,
+     "line": 1374,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -3782,7 +3814,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1315,
+     "line": 1375,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -3790,7 +3822,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1316,
+     "line": 1376,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -3798,7 +3830,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1317,
+     "line": 1377,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -3806,7 +3838,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1317,
+     "line": 1377,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -3814,7 +3846,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1318,
+     "line": 1378,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -3822,7 +3854,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1318,
+     "line": 1378,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -3830,7 +3862,7 @@
      "kind": "string",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1320,
+     "line": 1380,
      "symbol": "MuseBackend.getErrorPatterns.type"
     },
     {
@@ -3838,7 +3870,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1322,
+     "line": 1382,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -3846,7 +3878,7 @@
      "kind": "regex",
      "surface": "error",
      "file": "src/backend/muse.ts",
-     "line": 1322,
+     "line": 1382,
      "symbol": "MuseBackend.getErrorPatterns.pattern"
     },
     {
@@ -3854,7 +3886,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/muse.ts",
-     "line": 1334,
+     "line": 1394,
      "symbol": "MuseBackend.getStartupDialogs.pattern"
     },
     {
@@ -3862,7 +3894,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/muse.ts",
-     "line": 1343,
+     "line": 1403,
      "symbol": "MuseBackend.getStartupDialogs.pattern"
     },
     {
@@ -3870,7 +3902,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/muse.ts",
-     "line": 1343,
+     "line": 1403,
      "symbol": "MuseBackend.getStartupDialogs.pattern"
     },
     {
@@ -3878,7 +3910,7 @@
      "kind": "regex",
      "surface": "trust",
      "file": "src/backend/muse.ts",
-     "line": 1343,
+     "line": 1403,
      "symbol": "MuseBackend.getStartupDialogs.pattern"
     },
     {
@@ -3886,7 +3918,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/muse.ts",
-     "line": 1491,
+     "line": 1551,
      "symbol": "MuseBackend.resumeMissingPattern"
     },
     {
@@ -3894,7 +3926,7 @@
      "kind": "regex",
      "surface": "resume",
      "file": "src/backend/muse.ts",
-     "line": 1491,
+     "line": 1551,
      "symbol": "MuseBackend.resumeMissingPattern"
     }
    ]
