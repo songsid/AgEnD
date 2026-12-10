@@ -501,8 +501,8 @@ Click a team header to fold it. **Find** dims everything that doesn't match. A c
 and backend; clicking it opens the chat. List mode adds the description, model, a link to the Discord thread or
 Telegram topic, and **Open chat**.
 
-Set `instances.<name>.reports_to` in fleet.yaml or Settings → Advanced to name another fleet instance as the agent's
-direct manager. General stays at the top. Canvas ranks reports within a team by depth and draws dashed reporting
+Set `instances.<name>.reports_to` in fleet.yaml, Settings → Advanced, or the agent's page (Advanced → Org chart →
+**Reports to**: any agent not already under it, or no one) to name the agent's direct manager. General stays at the top. Canvas ranks reports within a team by depth and draws dashed reporting
 lines, including across teams. List nests reports in the same group and names each visible manager. Check `docs/configuration.md`
 for validation rules.
 
