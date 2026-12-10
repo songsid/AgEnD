@@ -10,7 +10,7 @@ import {
  * text. The store (reply-buttons.ts) and the controller (reply-buttons-controller.ts) do the rest.
  */
 import { t } from "./locale.js";
-import type { ReplyButton } from "./reply-buttons.js";
+import type { ReplyButton } from "./reply-button-format.js";
 
 export const POLL_SECONDS_MIN = 10;
 export const POLL_SECONDS_MAX = 24 * 60 * 60;
