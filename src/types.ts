@@ -166,6 +166,11 @@ export interface InstanceConfig {
   general_topic?: boolean;
   /** M-4283 (H2): the agent whose deploy_template made this instance. Written only by deploy_template, never from tool args. */
   deployed_by?: string;
+  /**
+   * M-4349: the Fleet door start_agent operation that made this instance ("<token id>:<operation id>"). Written only by
+   * handleCreate's exact-id path, never from tool args; the operation's settle and its first task require it.
+   */
+  door_operation?: string;
   restart_policy: {
     max_retries: number;
     backoff: "exponential" | "linear";

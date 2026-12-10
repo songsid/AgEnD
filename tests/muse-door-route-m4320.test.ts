@@ -15,13 +15,15 @@ import { bindGatewayRequest } from "../src/web-request-context.js";
 
 let dir = "", tokens: MuseDoorTokens, secret = "";
 let ownerCurrent = true;
+let deliverGate: Promise<void> | null = null;
 const delivered: Array<{ agent: string; text: string; via: unknown }> = [];
 
 const host = (): OwnerAppHost => ({
   current: () => true,
   agents: () => [{ name: "general-tg", backend: "muse", status: "idle" }, { name: "Other", backend: "muse", status: "idle" }],
   identity: (name: string) => name,
-  deliver: async (agent, text, _messageId, _current, via) => {
+  deliver: async (agent, text, _messageId, current, via) => {
+    if (deliverGate) { await deliverGate; if (!current()) return false; }   // as FleetManager's host: no handoff once not current
     delivered.push({ agent, text, via: via ? { user: (via as { user: string }).user, userId: (via as { userId: string }).userId, source: (via as { source: string }).source } : null });
     return true;
   },
@@ -31,7 +33,7 @@ const host = (): OwnerAppHost => ({
 
 // M-4357: the route's services, kept per token as FleetManager.museDoorService keeps them.
 let services = new MuseDoorServices<ReturnType<typeof createOwnerAppService>>(), hostObj = host();
-beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "muse-door-route-")); tokens = new MuseDoorTokens(dir); delivered.length = 0; secret = ""; ownerCurrent = true;
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "muse-door-route-")); tokens = new MuseDoorTokens(dir); delivered.length = 0; secret = ""; ownerCurrent = true; deliverGate = null;
   services = new MuseDoorServices(); hostObj = host(); });
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); vi.unstubAllEnvs(); });
 
@@ -209,6 +211,17 @@ describe("M-4357: a retry over the door reaches the send it repeats", () => {
     expect(services.has(b.record.id)).toBe(true);
     expect(resultOf(await send({ text: "from b", operation_id: firstB.operation_id }, { bearer: b.secret }))).toEqual(firstB);
     expect(delivered.map(d => d.text)).toEqual(["from a", "from b"]);
+  });
+  it("a token revoked while its send is being handed off: no handoff, and the call reports the change (#5083 Fable follow-up)", async () => {
+    await send({ text: "warm" });                                      // the token and its service exist
+    const id = tokens.list()[0]!.id;
+    let release!: () => void; deliverGate = new Promise(r => { release = r; });
+    const pending = send({ text: "late" });
+    await new Promise(r => setTimeout(r, 20));                         // the send is inside host.deliver
+    tokens.revoke(id); release();
+    const r = await pending;
+    expect((r.body as any).error.message).toMatch(/connection changed/);
+    expect(delivered.map(d => d.text)).toEqual(["warm"]);
   });
   it("a token revoked while its call waits for the service gets 401: no read-back, no send (#5083 review)", async () => {
     const first = resultOf(await send({ text: "hello" }));
