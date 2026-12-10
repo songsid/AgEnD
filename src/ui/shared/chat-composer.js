@@ -134,7 +134,8 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
   // Lower-case props below: an element has no oncomposition… property, so Preact would listen for "CompositionStart".
   const onCompositionEnd = (e) => { if (!composing.current) return; composing.current = false; if (remeasure.current) refit(); onValue(e.target.value); };
   return html`<div class="composer" data-composer-focus onPointerDown=${(e) => focusComposerPadding(e, input.current)} onClick=${(e) => focusComposerPadding(e, input.current)}>
-      ${attach && secret && attach.disabled !== true
+      ${/* A retained older Menu (no triggerId: the chat tour could not find #attachBtn) keeps the plain picker and its own 🔑. */ ""}
+      ${attach && secret && attach.disabled !== true && Menu.triggerIdVersion === 1
         ? html`<${Menu} cls="composer-attach" icon="attach" label=${attach.title} triggerId=${ids.attachBtn || "attachBtn"}
             items=${[{ key: "file", label: attach.menuLabel || attach.title, icon: "attach", onSelect: pickFiles },
               { key: "secret", label: secret.title, icon: "key", onSelect: secret.onClick }]} />`
@@ -142,7 +143,7 @@ export function ComposerInput({ inputRef, value, placeholder, onValue, onKeyDown
       ${attach ? html`<input ref=${fileIn} type="file" multiple hidden
         onChange=${(e) => { attach.onFiles(e.target.files); e.target.value = ""; }} />` : null}
       ${/* An agent that takes no files: Send a secret is the row's one extra action, its own 🔑 (no menu of one). */ ""}
-      ${!attach && secret ? html`<button type="button" class="icon-btn composer-secret" title=${secret.title} aria-label=${secret.title} onClick=${secret.onClick}><${Icon} name="key" /></button>` : null}
+      ${secret && (!attach || attach.disabled === true || Menu.triggerIdVersion !== 1) ? html`<button type="button" class="icon-btn composer-secret" title=${secret.title} aria-label=${secret.title} onClick=${secret.onClick}><${Icon} name="key" /></button>` : null}
       ${/* #2478: the placeholder is drawn beside the box, one line ending in "…" — a textarea's own placeholder is clipped,
           never ellipsized, and a long name wrapped it to two lines. The box keeps the words as its accessible name. Its own
           placeholder is one space: :placeholder-shown hides the drawn one (app.css) the moment the box holds text, an

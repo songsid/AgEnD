@@ -1463,7 +1463,7 @@ function Composer({ name, inst, label = name, lease, busy, bindings, ids = {}, f
   // M-4302: "Send a secret" — a verified administrator's, for an agent on this computer (the server decides; the item is
   // offered only where it would be taken). M-4312: it is an item in 📎's menu, so phones (M-3115's one row) have it too.
   const [secretOpen, setSecretOpen] = useState(false);
-  const webAuth = useWebAuthorization();
+  const webAuth = useWebAuthorization({ live: true });   // verified from the line under the composer: 📎 offers Send a secret at once
   const secretsHere = !guest && webAuth.st?.state === "verified" && !inst?.machine_id && inst?.runtime !== "windows";
   const machineUnavailable = !!inst?.machine_id && inst.machine_status !== "online";
   const sendingBlocked = machineUnavailable || inst?.native_blocked || inst?.native_busy || (busy && !supportsInstanceFeature(inst,"send_while_busy"));

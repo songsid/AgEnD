@@ -4,6 +4,8 @@
  * attaches at once; the secret item is offered only where a secret would be taken (a verified administrator, an agent on
  * this computer that isn't a Windows one), and 📎 opens the picker directly otherwise.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fire, settle } from "./helpers/mini-dom.js";
 import type { AppPage } from "./helpers/app-harness.js";
@@ -18,7 +20,10 @@ describe("M-4312: 📎's menu in the chat composer (the real page modules)", () 
   const pages: AppPage[] = [];
   afterEach(async () => { for (const pg of pages.splice(0)) { await pg.unmount(); pg.restore(); } delete (globalThis as any).fetch; });
 
-  async function chatPage(o: { phone?: boolean; verified?: boolean; over?: Record<string, unknown>; lang?: string } = {}) {
+  // What /ui/authorization answers: verified, none (not verified, with Authorize), or pending (a card was sent).
+  let authState: "verified" | "none" | "pending" = "verified";
+  async function chatPage(o: { phone?: boolean; verified?: boolean; over?: Record<string, unknown>; lang?: string; oldMenu?: boolean } = {}) {
+    authState = o.verified === false ? "none" : "verified";
     for (const pg of pages.splice(0)) { await pg.unmount(); pg.restore(); }
     vi.resetModules();
     const harness = await import("./helpers/app-harness.js");
@@ -26,10 +31,14 @@ describe("M-4312: 📎's menu in the chat composer (the real page modules)", () 
     pages.push(p);
     (globalThis as any).matchMedia = (q: string) => ({ matches: !!o.phone && (/pointer:\s*coarse/.test(q) || /max-width:\s*899px/.test(q)) && !/min-width/.test(q),
       addEventListener() {}, removeEventListener() {} });
-    (globalThis as any).fetch = async (path: string) => ({ ok: true, status: 200,
-      json: async () => (String(path).startsWith("/ui/authorization") ? (o.verified === false ? { state: "none", reason: "not_authorized" } : { state: "verified", until: Date.now() + 3_600_000 }) : {}) });
+    (globalThis as any).fetch = async (path: string, init: { method?: string } = {}) => ({ ok: true, status: 200,
+      json: async () => !String(path).startsWith("/ui/authorization") ? {}
+        : init.method === "POST" ? { ok: true, expiresInMs: 120_000 }
+        : authState === "verified" ? { state: "verified", until: Date.now() + 3_600_000 }
+        : authState === "pending" ? { state: "pending", expiresInMs: 120_000 } : { state: "none", reason: "not_authorized" } });
     if (o.lang) (await import("/assets/app-i18n.js" as string)).setLang(o.lang);
     (await import("/assets/web-authorize.js" as string)).resetWebAuthorization();
+    if (o.oldMenu) delete (await import("/assets/ui-menu.js" as string)).Menu.triggerIdVersion;   // a retained older ui-menu.js
     const app = await import("/assets/app-store.js" as string);
     const panel = await import("/ui/js/panel-chat.js" as string);
     const fetch = async (path: string) => ({ ok: true, status: 200, json: async () => (path.startsWith("/ui/history") ? { messages: [] } : {}) });
@@ -94,11 +103,43 @@ describe("M-4312: 📎's menu in the chat composer (the real page modules)", () 
     expect(c.picked).toHaveBeenCalledTimes(1);
     expect(c.q(".composer-secret")).toBeNull();
   });
+  it("verified from the open chat (Authorize → pending → verified): Send a secret joins 📎's menu without a reload (Prism #5043)", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const c = await chatPage({ verified: false });
+      expect(c.q("#attachBtn").getAttribute("aria-haspopup")).toBeNull();
+      authState = "pending";
+      fire(c.q(".webauth-ask"), "click"); await settle(8);
+      expect(c.q(".webauth-row")?.getAttribute("data-state")).toBe("pending");
+      authState = "verified";
+      await vi.advanceTimersByTimeAsync(3_000); await settle(8);
+      expect(c.q(".webauth-row")?.getAttribute("data-state")).toBe("verified");
+      expect(c.q("#attachBtn").getAttribute("aria-haspopup")).toBe("menu");
+      fire(c.q("#attachBtn"), "click"); await settle(4);
+      expect(c.items()).toEqual(["Attach files", "Send a secret"]);
+    } finally { vi.useRealTimers(); }
+  });
+  it("a retained older Menu (no triggerId): the plain picker and its own 🔑, so #attachBtn stays findable (Prism #5043)", async () => {
+    const c = await chatPage({ oldMenu: true });
+    const btn = c.q("#attachBtn");
+    expect(btn.getAttribute("aria-haspopup")).toBeNull();
+    fire(btn, "click"); await settle(4);
+    expect(c.picked).toHaveBeenCalledTimes(1);
+    fire(c.q(".composer-secret"), "click"); await settle(6);
+    expect(c.q(".secret-dialog")).not.toBeNull();
+  });
   it("paste still attaches at once, without the menu", async () => {
     const c = await chatPage();
     const file = { name: "a.txt", size: 3, type: "text/plain" };
     fire(c.q("#msgIn"), "paste", { clipboardData: { files: [file], items: [{ kind: "file", getAsFile: () => file }], getData: () => "" } }); await settle(6);
     expect(c.items()).toEqual([]);
     expect(c.q(".pending-files")?.textContent ?? "").toContain("a.txt");
+  });
+  it("its styles ride in chat-work-bar.css, which the chat links itself — a tab keeping an older app.css still opens it upward (Prism #5043)", () => {
+    const css = (f: string) => readFileSync(join(process.cwd(), "src/ui/shared", f), "utf8");
+    const bar = css("chat-work-bar.css");
+    expect(bar).toMatch(/\.composer > \.composer-attach > \.menu-list \{[^}]*left: 0;[^}]*top: auto;[^}]*bottom: calc\(100% \+ var\(--s-1, 4px\)\)/);
+    expect(bar).toMatch(/\.composer > \.composer-attach > \.icon-btn \{[^}]*width: var\(--composer-ctl, 36px\)/);
+    expect(css("app.css")).not.toContain("composer-attach");
   });
 });

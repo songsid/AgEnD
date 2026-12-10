@@ -104,6 +104,11 @@ const mmss = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Ma
 // An answer of any kind counts as this page's read (one that isn't a state hides the line); only a network failure lets a
 // later mount try again. Signed out (401: the session ended, e.g. Not me), the line goes.
 let shared = null, answered = false, inflight = null, signedOut = false;
+// M-4312 (Prism #5043): a `live` reader hears every read of this page's status, not only its own — the composer's 📎 menu
+// offers Send a secret once this page is verified, from whichever line verified it (Authorize under the composer polls
+// in its own reader). Opt-in: the contact cards already tell each other (announceVerified) and read themselves once.
+const listeners = new Set();
+const tell = () => { for (const fn of [...listeners]) fn(signedOut ? null : shared); };
 async function readStatus() {
   inflight ??= (async () => {
     try {
@@ -112,6 +117,7 @@ async function readStatus() {
       if (r.status === 401) { signedOut = true; shared = null; }
       const body = r.ok ? await r.json().catch(() => null) : null;
       if (body && typeof body.state === "string") shared = body;
+      tell();
     } catch { /* the line stays as it was; a later mount may try again */ }
     finally { inflight = null; }
     return shared;
@@ -141,8 +147,11 @@ function watchPending(w) {
   };
 }
 
-/** This browser's authorization, kept fresh while a card is pending (every 3 s, until it is decided or expires). */
-export function useWebAuthorization() {
+/**
+ * This browser's authorization, kept fresh while a card is pending (every 3 s, until it is decided or expires).
+ * `live`: also take every other line's read of it (M-4312: the composer's 📎 menu, verified from the line under it).
+ */
+export function useWebAuthorization({ live = false } = {}) {
   const [st, setSt] = useState(shared), [notice, setNotice] = useState(null);
   const [deadline, setDeadline] = useState(0), [now, setNow] = useState(() => Date.now());
   const alive = useRef(true);
@@ -159,6 +168,12 @@ export function useWebAuthorization() {
     if (body.state === "pending" && typeof body.expiresInMs === "number") setDeadline(Date.now() + body.expiresInMs);
   };
   useEffect(() => { alive.current = true; if (!answered) load(); return () => { alive.current = false; }; }, []);
+  useEffect(() => {
+    if (!live) return undefined;
+    const heard = (v) => { if (alive.current) setSt(v); };
+    listeners.add(heard);
+    return () => { listeners.delete(heard); };
+  }, []);
   useEffect(() => {
     if (!st || st.state !== "pending") return undefined;
     setNow(Date.now());

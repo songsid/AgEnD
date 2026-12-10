@@ -1468,12 +1468,6 @@ img.amb-p { object-fit: contain; }
 .composer { --composer-line: calc(var(--lh-md) + 14px); --composer-ctl: 36px; }
 @media (max-width: 899px), (pointer: coarse) { .composer { --composer-line: var(--tap); --composer-ctl: var(--tap); } }
 .composer > .icon-btn { width: var(--composer-ctl); height: var(--composer-ctl); margin-bottom: calc((var(--composer-line) - var(--composer-ctl)) / 2); }
-/* M-4312: 📎 as a menu (Attach files / Send a secret): its button sized as Attach was; its list opens upward from the row,
-   left-aligned with it (the composer sits at the page's foot and 📎 at its left). */
-.composer > .composer-attach { flex: none; }
-.composer > .composer-attach > .icon-btn { width: var(--composer-ctl); height: var(--composer-ctl); margin-bottom: calc((var(--composer-line) - var(--composer-ctl)) / 2); }
-.composer > .composer-attach > .menu-list { left: 0; right: auto; top: auto; bottom: calc(100% + var(--s-1)); max-width: calc(100vw - var(--s-4)); }
-@media (pointer: coarse) { .composer > .composer-attach .menu-item { min-height: var(--tap); } }
 .composer > .btn-send { width: var(--composer-ctl); min-width: var(--composer-ctl); min-height: var(--composer-ctl); margin-bottom: calc((var(--composer-line) - var(--composer-ctl)) / 2); }
 .composer textarea {
   flex: 1; min-width: 0; background: transparent; color: var(--text); border: 0; padding: calc((var(--composer-line) - var(--lh-md)) / 2) var(--s-1); outline: none; user-select: text; -webkit-user-select: text;

@@ -96,5 +96,6 @@ export function Menu({ items, label, icon = "more", cls = "", active = false, tr
   </div>`;
 }
 Menu.workspaceVersion = 1;
+Menu.triggerIdVersion = 1;   // M-4312: `triggerId` names the button (a retained older Menu ignores it)
 
 Menu.contextVersion = 1;
