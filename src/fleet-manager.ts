@@ -8011,6 +8011,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       }
       adapterId = outAdapter.id;
       if (!this.mayBeAskedForSecret(adapterId, userId)) return { error: `secret_request: ${personName} can't talk to you here, so they can't be asked` };
+    } else if (!this.mayAnswerSecretOnWeb(platform, userId)) {
+      // S-372 (Fable #5038): the web answer needs a verified administrator; anyone else's ask would only wait 15 minutes.
+      return { error: `secret_request: ${personName} can't send a secret from the web (only a verified administrator can), so they can't be asked` };
     }
     // §4.4: on Telegram the value is sent privately — a group's button opens the person's private chat with this bot
     // (`/start sr_<id>`, so its username is needed); in that private chat itself the button asks there directly.
@@ -8131,6 +8134,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * never a fleet bot. Unlike {@link mayAnswerReplyButtons} there is no ClassicBot-room shortcut: an ask goes to one
    * known person, never to a bystander in the room.
    */
+  /**
+   * S-372: whether a web person could ever answer a secret ask — the answer route takes only a web-verified session
+   * (handleSecretRequestAnswer): never a guest; the host operator ("web-user") only on a web-only fleet; an account only
+   * while it is an administrator of one of the fleet's chats (evaluateWebAuthority's isAdmin).
+   */
+  private mayAnswerSecretOnWeb(platform: string, userId: string): boolean {
+    if (platform === "web:g") return false;
+    if (userId === WEB_NAME_FALLBACK) return this.isWebOnlyFleet();
+    return [...this.worlds.keys()].some(adapterId => this.adminGate(userId, adapterId) === "ok");
+  }
   private mayBeAskedForSecret(adapterId: string, userId: string): boolean {
     if ([...this.worlds.values()].some(w => w.botUserId && w.botUserId === userId)) return false;
     const access = this.worlds.get(adapterId)?.accessManager ?? (adapterId === this.getPrimaryAdapterId() ? this.accessManager : null);
