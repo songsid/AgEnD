@@ -751,8 +751,14 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
       };
       const fallback = setTimeout(() => answer(), CALLBACK_ANSWER_FALLBACK_MS);
       fallback.unref?.();
+      const clickedMessage = ctx.callbackQuery.message;
+      const callbackData = ctx.callbackQuery.data;
       this.emit("callback_query", {
-        callbackData: ctx.callbackQuery.data,
+        callbackData,
+        clickedText: clickedMessage && "text" in clickedMessage ? clickedMessage.text : undefined,
+        clickedButtonPresent: clickedMessage?.date ? "reply_markup" in clickedMessage
+          && !!clickedMessage.reply_markup?.inline_keyboard.some(row => row.some(button =>
+            "callback_data" in button && button.callback_data === callbackData)) : undefined,
         chatId: String(ctx.callbackQuery.message?.chat.id ?? ""),
         threadId: ctx.callbackQuery.message?.message_thread_id != null
           ? String(ctx.callbackQuery.message.message_thread_id)

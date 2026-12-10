@@ -98,7 +98,31 @@ describe("#1610: closing the public link takes two steps", () => {
     await dmClick(h, close.nonce, "close");
     await dmClick(h, pending(h, true).nonce, "confirm");
     expect(h.s.publicWebLink.status().state).toBe("closed");
-    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", t("dashboard.public_closed"), undefined);
+    const signIn = h.adapter.sendDirect.mock.calls[0][1];
+    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", signIn + "\n" + t("dashboard.public_closed"), undefined);
+  });
+
+  it("keeps the Telegram sign-in link and code when its close button expires", async () => {
+    const h = rig(); await openLink(h);
+    const signIn = h.adapter.sendDirect.mock.calls[0][1];
+    expect(signIn).toContain("https://sample.trycloudflare.com/signin");
+    expect(signIn).toMatch(/Code: [A-Z0-9]{4}-[A-Z0-9]{4}/);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", signIn + "\n" + t("buttons.stale"), undefined);
+  });
+
+  it("does not log the private edit payload if expiry of the re-armed close step fails", async () => {
+    const h = rig(), close = await openLink(h);
+    await dmClick(h, close.nonce, "close");
+    const signIn = h.adapter.sendDirect.mock.calls[0][1];
+    const attempted = signIn + "\n" + t("buttons.stale");
+    h.adapter.editMessageRemoveButtons.mockRejectedValueOnce(Object.assign(new Error(attempted), { payload: { text: attempted } }));
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", attempted, undefined);
+    expect(h.fm.logger.debug).toHaveBeenCalledWith({ prefix: "dashboard:" }, "Failed to expire the public link's close prompt");
+    const debug = vi.mocked(h.fm.logger.debug);
+    expect(debug.mock.calls.some(([fields]) => fields && typeof fields === "object" && "err" in fields)).toBe(false);
+    expect(JSON.stringify(debug.mock.calls)).not.toContain(signIn.split("\n")[0]);
   });
 
   it("取消 puts the close button back (a fresh nonce), the link stays open, and the restored button again takes two steps", async () => {
@@ -168,12 +192,12 @@ describe("#1610: closing the public link takes two steps", () => {
     const h = rig(); const close = await openLink(h);
     await dmClick(h, close.nonce, "close");                                   // bot "owner" now has a live confirm step on DM "dm"
     // A second bot, same user, same DM message id: its stale button is collapsed as any stale button is.
-    const other = { id: "other", type: "telegram", editMessageRemoveButtons: vi.fn(async () => {}), sendText: vi.fn(async () => ({ messageId: "x", chatId: "admin" })) };
+    const other = { id: "other", type: "telegram", removeMessageButtons: vi.fn(async () => {}), sendText: vi.fn(async () => ({ messageId: "x", chatId: "admin" })) };
     const ack = vi.fn();
     const claimed = h.s.consumeNonceCallback("dashboard:", /^dashboard:([0-9a-f]{32}):(local|public|close|confirm|keep)$/,
-      { callbackData: `dashboard:${close.nonce}:close`, chatId: "admin", messageId: "dm", userId: "admin", ack }, "other", other);
+      { callbackData: `dashboard:${close.nonce}:close`, chatId: "admin", messageId: "dm", userId: "admin", ack, clickedText: "Old menu" }, "other", other);
     expect(claimed).toBe("consumed");
-    expect(other.editMessageRemoveButtons).toHaveBeenCalledWith("admin", "dm", t("buttons.stale"), undefined);
+    expect(other.removeMessageButtons).toHaveBeenCalledWith("admin", "dm", undefined);
     // …while the same click through the bot that owns the live step leaves the message alone (#1610).
     h.adapter.editMessageRemoveButtons.mockClear();
     await dmClick(h, close.nonce, "close", { ack: vi.fn() });
@@ -244,7 +268,8 @@ describe("#1610: closing the public link takes two steps", () => {
     await dmClick(h, close.nonce, "close");
     h.manager.stop.mockResolvedValueOnce({ confirmed: false } as never);
     await dmClick(h, pending(h, true).nonce, "confirm");
-    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", t("dashboard.public_cleanup"), undefined);
+    const signIn = h.adapter.sendDirect.mock.calls[0][1];
+    expect(h.adapter.editMessageRemoveButtons).toHaveBeenLastCalledWith("admin", "dm", signIn + "\n" + t("dashboard.public_cleanup"), undefined);
   });
 
   it("an unanswered confirm step lapses after 5 minutes and closes nothing", async () => {

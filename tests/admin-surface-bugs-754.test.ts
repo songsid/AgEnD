@@ -337,7 +337,7 @@ it("only the requester can spend the Resend token button for their current login
   expect(editMessageRemoveButtons).not.toHaveBeenCalled();
   await r.any.handleLoginTokenResend({ ...data, callbackData: second.callbackData, userId: ADMIN_A }, "tg-a", r.a);
   expect(resendToken).toHaveBeenCalledExactlyOnceWith(ADMIN_A, second.claim);
-  expect(editMessageRemoveButtons).toHaveBeenCalledExactlyOnceWith(GROUP, "resend", t("login.web_token_resent"), "30");
+  expect(editMessageRemoveButtons).toHaveBeenCalledExactlyOnceWith(GROUP, "resend", "resend\n" + t("login.web_token_resent"), "30");
 });
 
 describe("a ClassicBot instance's cancel button is pressed by whoever its ClassicBot chat lets talk, as typed /cancel there", () => {

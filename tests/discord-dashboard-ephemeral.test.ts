@@ -13,7 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { ChannelType, MessageFlags } from "discord.js";
+import { ChannelType, ComponentType, MessageFlags } from "discord.js";
 vi.mock("node:child_process", async original => ({ ...await original<typeof import("node:child_process")>(),
   spawn: () => { throw Error("No process"); }, execFile: () => { throw Error("No CLI"); }, execFileSync: () => { throw Error("No CLI"); }, execSync: () => { throw Error("No CLI"); }, spawnSync: () => { throw Error("No CLI"); } }));
 vi.mock("node:inspector", () => ({ Session: class { constructor() { throw Error("No inspector"); } } }));
@@ -119,7 +119,14 @@ class FakeDiscord {
     return {
       isButton: () => true, isStringSelectMenu: () => false, isChatInputCommand: () => false,
       customId, guildId: "G", channelId: message.channelId, user: { id: userId, username: userId }, createdTimestamp,
-      message: { id: message.id, flags: { has: (f: MessageFlags) => f === MessageFlags.Ephemeral && message.ephemeral } },
+      message: {
+        id: message.id, content: message.content, flags: { has: (f: MessageFlags) => f === MessageFlags.Ephemeral && message.ephemeral },
+        components: (JSON.parse(JSON.stringify(message.components)) as Array<{ components: Array<{ custom_id?: string }> }>).map(row => ({
+          type: ComponentType.ActionRow, components: row.components.map(button => ({
+            type: ComponentType.Button, customId: button.custom_id,
+          })),
+        })),
+      },
       deferUpdate: async () => { token.ack(); },
       editReply: this.editReplyOf(token, () => message.id, ids),
       followUp: this.followUpOf(token, message.channelId, ids),
@@ -203,6 +210,7 @@ describe("Discord /dashboard: the ephemeral menu is answered and edited through 
   it("a local sign-in click: the DM goes, and the menu itself says so — no channel fetch, no public post", async () => {
     const h = rig();
     const menu = await h.slash();
+    const queuedClickMessage = { ...menu };
     expect(menu.content).toContain(t("dashboard.public_risk"));
     expect(buttons(menu)).toBeGreaterThan(0);
     await h.click(menu, "local"); await h.settle();
@@ -210,11 +218,15 @@ describe("Discord /dashboard: the ephemeral menu is answered and edited through 
     expect(h.discord.dms()).toHaveLength(2);
     expect(h.discord.dms()[0].content).toMatch(CODE);
     expect(h.discord.dms()[1].content).toBe(`\`${CODE.exec(h.discord.dms()[0].content)![0]}\``);
-    expect(menu.content).toBe(t("dashboard.private_sent_dm"));
+    expect(menu.content).toBe(t("dashboard.menu_instruction") + "\n" + t("dashboard.private_sent_dm"));
     expect(buttons(menu), "the spent buttons are gone").toBe(0);
     expect(h.discord.channelFetches, "an ephemeral message is never looked up in a channel (10008 + a scan)").toBe(0);
     expect(h.discord.publicIn("T0"), "nothing is posted publicly in General").toEqual([]);
     expect(logs.filter(l => l.level === "warn")).toEqual([]);
+    await h.click(queuedClickMessage, "local"); await h.settle();
+    expect(menu.content).toBe(t("dashboard.menu_instruction") + "\n" + t("dashboard.private_sent_dm"));
+    expect(h.discord.dms()).toHaveLength(2);
+    expect([...h.discord.messages.values()].some(m => m.ephemeral && m.content === t("buttons.stale_named", t("dashboard.title")))).toBe(true);
   });
 
   it("a public link while the tunnel starts: the menu shows progress at once; the link lands here when DMs are refused", async () => {
@@ -244,7 +256,7 @@ describe("Discord /dashboard: the ephemeral menu is answered and edited through 
     expect(JSON.stringify(here[0].components)).toMatch(/dashboard:[0-9a-f]{32}:confirm/);
     await h.click(here[0], "confirm"); await h.settle();
     expect(h.s.publicWebLink.status().state).toBe("closed");
-    expect(here[0].content).toBe(t("dashboard.public_closed"));
+    expect(here[0].content).toBe(signIn + "\n" + t("dashboard.public_closed"));
     expect(buttons(here[0])).toBe(0);
     expect(h.discord.publicIn("T0")).toEqual([]);
   });
@@ -253,7 +265,7 @@ describe("Discord /dashboard: the ephemeral menu is answered and edited through 
     const h = rig();
     const menu = await h.slash();
     await vi.advanceTimersByTimeAsync(5 * 60_000); await h.settle();
-    expect(menu.content).toBe(t("buttons.stale"));
+    expect(menu.content).toBe(t("dashboard.menu_instruction") + "\n" + t("buttons.stale"));
     expect(buttons(menu)).toBe(0);
     expect(h.discord.channelFetches).toBe(0);
     expect(h.discord.publicIn("T0")).toEqual([]);
@@ -264,9 +276,10 @@ describe("Discord /dashboard: the ephemeral menu is answered and edited through 
     const menu = await h.slash();
     await h.click(menu, "public"); h.tunnelUp(); await h.settle();
     const here = [...h.discord.messages.values()].find(m => m.ephemeral && m.content.includes("https://sample.trycloudflare.com/signin"))!;
+    const signIn = here.content;
     expect(buttons(here)).toBeGreaterThan(0);
     await vi.advanceTimersByTimeAsync(5 * 60_000); await h.settle();
-    expect(here.content).toBe(t("buttons.stale"));
+    expect(here.content).toBe(signIn + "\n" + t("buttons.stale"));
     expect(buttons(here)).toBe(0);
     expect(h.discord.channelFetches).toBe(0);
     expect(h.discord.publicIn("T0")).toEqual([]);
@@ -275,12 +288,13 @@ describe("Discord /dashboard: the ephemeral menu is answered and edited through 
   it("a stale button (its nonce is gone) collapses on the clicked ephemeral message and tells the clicker", async () => {
     const h = rig();
     const menu = await h.slash();
+    const originalText = menu.content;
     for (const e of h.s.pendingNonceButtons.values()) clearTimeout(e.timer);
     h.s.pendingNonceButtons.clear(); // e.g. a fleet restart since the menu was posted
     await h.click(menu, "local"); await h.settle();
-    expect(menu.content).toBe(t("buttons.stale"));
+    expect(menu.content).toBe(originalText);
     expect(buttons(menu)).toBe(0);
-    expect([...h.discord.messages.values()].some(m => m.ephemeral && m.content === t("buttons.stale_notice"))).toBe(true);
+    expect([...h.discord.messages.values()].some(m => m.ephemeral && m.content === t("buttons.stale_named", t("dashboard.title")))).toBe(true);
     expect(h.discord.channelFetches).toBe(0);
     expect(h.discord.dms()).toEqual([]);
   });
@@ -351,7 +365,7 @@ describe("Discord /dashboard public link: each step on the clicked menu, throttl
     expect(line(final, "✅", "④")).toBe(`✅ ④ ${t("dashboard.progress.tunnel")} · 3 s`);
     expect(line(final, "✅", "⑤")).toBe(`✅ ⑤ ${t("dashboard.progress.address")} · 4 s`);
     expect(line(final, "✅", "⑥")).toMatch(/^✅ ⑥ /);
-    expect(final.split("\n")[0]).toBe(t("dashboard.progress.title", 20));
+    expect(final.split("\n").slice(0, 2)).toEqual([t("dashboard.menu_instruction"), t("dashboard.progress.title", 20)]);
     expect(final.endsWith(`\n\n${t("dashboard.private_sent_dm")}`)).toBe(true);
     for (const e of edits) { expect(e.content).not.toContain("trycloudflare"); expect(e.content).not.toMatch(CODE); }
     expect(h.discord.dms()[0].content).toContain("https://sample.trycloudflare.com/signin");

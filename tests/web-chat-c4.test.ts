@@ -98,10 +98,10 @@ describe("FleetManager.clickWebPrompt", () => {
     const { fm, events, edits, post } = await fleet();
     const nonce = await post("hang:");
     expect(await fm.clickWebPrompt("w", nonce, "wait")).toEqual({ status: 200 });
-    expect(edits).toEqual([["-100", "100", expect.stringContaining("w")]]);
+    expect(edits).toEqual([["-100", "100", "w looks hung\n⏳ Continuing to wait for w."]]);
     const resolved = events.filter(e => e.event === "prompt_resolved").map(e => e.data);
     expect(resolved[0]).toEqual({ instance: "w", nonce });
-    expect(resolved.at(-1)).toEqual({ instance: "w", nonce, outcome: edits[0]![2] });
+    expect(resolved.at(-1)).toEqual({ instance: "w", nonce, outcome: "⏳ Continuing to wait for w." });
     expect(fm.listWebPrompts()).toEqual([]);
     expect(await fm.clickWebPrompt("w", nonce, "wait"), "twice").toMatchObject({ status: 409 });
   });
