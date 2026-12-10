@@ -44,6 +44,16 @@ export const CALLBACK_PREFIXES = {
 
 export type PromptCallbackPrefix = typeof CALLBACK_PREFIXES[keyof typeof CALLBACK_PREFIXES];
 
+export const SELECTION_MENU_EXPIRY = {
+  [CALLBACK_PREFIXES.MODEL_SELECT_CALLBACK_PREFIX]: "model.selection_expired",
+  [CALLBACK_PREFIXES.EFFORT_SELECT_CALLBACK_PREFIX]: "effort.selection_expired",
+  [CALLBACK_PREFIXES.BACKEND_SELECT_CALLBACK_PREFIX]: "backend.selection_expired",
+  [CALLBACK_PREFIXES.CLASSIC_BACKEND_CALLBACK_PREFIX]: "classic.selection_expired",
+  [CALLBACK_PREFIXES.CLASSIC_MODE_CALLBACK_PREFIX]: "classic.mode_selection_expired",
+} as const;
+
+export type SelectionMenuPrefix = keyof typeof SELECTION_MENU_EXPIRY;
+
 export const {
   AUTHORIZATION_CALLBACK_PREFIX,
   BACKEND_SELECT_CALLBACK_PREFIX,

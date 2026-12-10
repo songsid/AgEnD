@@ -29,7 +29,7 @@ const fleets: any[] = [];
 const adapters: DiscordAdapter[] = [];
 
 afterEach(async () => {
-  for (const fm of fleets.splice(0)) for (const pending of fm.pendingClassicStarts.values()) clearTimeout(pending.timer);
+  for (const fm of fleets.splice(0)) for (const pending of fm.pendingNonceButtons.values()) clearTimeout(pending.timer);
   await Promise.all(adapters.splice(0).map(a => a.stop()));
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -107,7 +107,7 @@ describe("M-4008: /start's mode menu in a new channel of a secondary guild, thro
     await r.click(r.button(kind));
     expect(r.dropped).not.toHaveBeenCalledWith(expect.stringContaining("ignored a button outside the primary guild"));
     expect(r.start).toHaveBeenCalledOnce();
-    expect(r.fm.pendingClassicStarts.size).toBe(0);
+    expect(r.fm.pendingNonceButtons.size).toBe(0);
   });
 
   it("another user's click creates nothing, and the menu stays for its owner", async () => {
@@ -115,7 +115,7 @@ describe("M-4008: /start's mode menu in a new channel of a secondary guild, thro
     await r.slash();
     await r.click(r.button("restricted"), { userId: "99" });
     expect(r.start).not.toHaveBeenCalled();
-    expect(r.fm.pendingClassicStarts.size).toBe(1);
+    expect(r.fm.pendingNonceButtons.size).toBe(1);
     await r.click(r.button("restricted"));
     expect(r.start).toHaveBeenCalledOnce();
   });
@@ -125,7 +125,7 @@ describe("M-4008: /start's mode menu in a new channel of a secondary guild, thro
     await r.slash();
     await r.click(r.button("restricted"), { channelId: "300000000000000099" });
     expect(r.start).not.toHaveBeenCalled();
-    expect(r.fm.pendingClassicStarts.size).toBe(1);
+    expect(r.fm.pendingNonceButtons.size).toBe(1);
   });
 
   it("a stale menu (already answered) creates nothing more", async () => {
