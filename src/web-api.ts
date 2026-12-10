@@ -3409,7 +3409,7 @@ export function handleWebRequest(
         }
         const wasClaimed = awaitingPromptResults.delete(nonce);
         if (!wasOpen && !wasClaimed) return undefined;
-        return { webPrompt: true, instance, nonce, ...webPromptCompletion(entry) };
+        return { webPrompt: true, instance, nonce, ...(prompt.kind === "answer" ? webPromptCompletion(entry) : {}) };
       }
       if (event === "request-context-control") return projectRequestContextControl(req, url, ctx.requestContextControl, value) ?? null;
       if (event === "needs") return { items: contactNeedsFor(req, url, ctx,
