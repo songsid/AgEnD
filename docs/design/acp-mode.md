@@ -1,6 +1,6 @@
 # ACP mode on the 2.5 alpha line: integration note (M-4318)
 
-Status: integration note for review. Nothing here is built. It does **not** redesign ACP mode. It adopts the
+Status: integration note, reviewed by the leader (12-10, §5 decided). Nothing here is built. It does **not** redesign ACP mode. It adopts the
 reviewed design and adds only what the 2.5 alpha line needs.
 
 - **The design:** issue #3731 and the colleague's design document `docs/design/3731-acp-execution-mode.md`
@@ -83,9 +83,10 @@ set: same backend, model, AI account and tool set".
   grok `response_completed`), so the child's context shows from the first turn.
 - **Surfaces.** The child's web sub-chat, Discord thread and Telegram topic don't depend on the adapter. One
   difference: a permission card for an ACP child goes to the child's own thread or topic, and remains admin-only.
-- **Build order.** Sub-topic Phase 0 (`created_by`, creator delete, the dirty-worktree rule) doesn't touch the
-  adapter, so it can go first. ACP PR A (the seam) should land **before** sub-topic Phase 1 creates children. The
-  child-creation path then calls `selectAdapter` once, instead of being written for tmux and changed later.
+- **Build order (decided, §5 item 4).** Sub-topic chats don't wait for ACP. Sub-topic Phase 0 doesn't touch the
+  adapter, and Phase 1 ships for tmux-adapter agents. For an agent with `cli_adapter: acp`, starting a sub-topic is
+  refused with a clear reason until ACP PR A has merged. After that, children inherit the adapter and the
+  child-creation path calls `selectAdapter`.
 
 ### 3.2 Needs you
 
@@ -129,7 +130,7 @@ isolated real-CLI acceptance at their head, with the grok and agy versions used.
 
 | PR | Content (from the review) | Must-fix | Sub-topic touchpoint | Effort, author (agent-days) | Review |
 |---|---|---|---|---|---|
-| A | The seam: `CliAdapter`, `InstanceRunner`, `TmuxAdapter`, `selectAdapter`; the `cli_adapter` field (tmux only). No behaviour change. Start goes through `selectAdapter` in one place. | — | Lands before sub-topic Phase 1, so child creation uses `selectAdapter` | 1 | Fable (shared code paths) |
+| A | The seam: `CliAdapter`, `InstanceRunner`, `TmuxAdapter`, `selectAdapter`; the `cli_adapter` field (tmux only). No behaviour change. Start goes through `selectAdapter` in one place. | — | After it merges, sub-topics are allowed for ACP agents and child creation uses `selectAdapter` | 1 | Fable (shared code paths) |
 | B | The protocol layer, not wired: client, decoder, reducer, grok/agy profiles, fixtures | 4 | — | 1.5 | Prism |
 | C | The runner behind `cli_adapter: acp`: lifetime, resume, delivery outcomes, permission policy, step-id binding, the admin card | 5, 1, 2 | The child's adapter inheritance and its tests | 3 | Fable (process lifetime, auth, permissions) |
 | D | Web: the Terminal/ACP setting, live feed, context %, the unverified state, "no terminal" wording | — | The sub-chat's activity block uses the same feed | 2 | Prism, with the leader's copy check |
@@ -140,17 +141,17 @@ build order with sub-topic Phase 1) at about 1 agent-day. Most of the code exist
 remaining cost is the must-fixes, the merge to the current base and fresh acceptance on current CLI versions. A
 current agy fixture is part of B.
 
-## 5. Open questions for the user
+## 5. Decisions (leader, 12-10)
 
-1. **Who builds A–E?** The design and the test build are the colleague's. Do they open A–E against
-   `release/2.5-alpha` as planned, with fleet reviewers, or does a fleet dev take any of them?
-2. **The version gap.** The newest versions verified for ACP are agy 1.5.10 and grok 1.0.77. Today's agy is 1.5.27,
-   and it updates itself, and the repo already audits grok 1.0.89. Should v1 wait until B carries fixtures for a
-   current agy and grok, or ship with the floor and the "unverified version" safe path? I recommend current fixtures
-   in B.
-3. **kiro and muse now have ACP.** Schedule their one-day verification spikes as the first 2.5 follow-up after E,
-   ahead of the stream-json and app-server adapters?
-4. **Sub-topic order.** Hold sub-topic Phase 1 (children) until ACP PR A has merged, so children are created through
-   `selectAdapter` from the start? Sub-topic Phase 0 isn't affected.
-5. **Default permission policy for ACP children.** A child inherits the parent's `skipPermissions`. Confirm that a
-   child never gets a looser policy than its parent.
+These were the open questions. The leader answered them on 12-10.
+
+1. **Who builds A–E:** the colleague who wrote the design builds A–E against `release/2.5-alpha`, as they said on
+   #3731, and the fleet reviews them.
+2. **Fixtures:** PR B requires fixtures for a current agy and a current grok, not only the older verified versions.
+3. **kiro and muse:** their one-day verification spikes are the first follow-up after E, ahead of the stream-json and
+   app-server adapters.
+4. **Sub-topic order:** no hold. Sub-topic Phase 1 ships for tmux-adapter agents. For an agent with
+   `cli_adapter: acp`, a sub-topic is refused with a clear reason until PR A has merged. After that, children
+   inherit the adapter (§3.1).
+5. **Child permission policy:** a child inherits the parent's `skipPermissions` and never gets a looser policy than
+   its parent.
