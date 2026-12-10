@@ -582,8 +582,7 @@ export const DeleteInstanceArgs = z.strictObject({
       + "topic another agent uses are never deleted. The result's topic_deleted is true only when the platform "
       + "confirmed it; otherwise topic_reason says why the topic stayed (the agent is deleted either way)."),
   discard_changes: z.boolean().optional()
-    .describe("Delete even if its worktree has uncommitted changes, discarding them (its branch and commits stay). "
-      + "Without it, such a delete is refused."),
+    .describe("Discard uncommitted worktree changes (branch and commits stay). Without it, such a delete is refused."),
 });
 
 export const ReplaceInstanceArgs = z.object({
