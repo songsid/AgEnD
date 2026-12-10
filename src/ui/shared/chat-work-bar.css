@@ -56,7 +56,7 @@
      it as before), its drawn placeholder on the same line, and 📎 a tap target of the same height. */
   .p-chat .composer textarea { padding-block: calc((var(--tap) - var(--lh-md)) / 2); }
   .p-chat .composer-ph { top: calc((var(--tap) - var(--lh-md)) / 2); }
-  .p-chat .composer > .icon-btn { width: var(--tap); height: var(--tap); }
+  .p-chat .composer > .icon-btn, .p-chat .composer > .composer-attach > .icon-btn { width: var(--tap); height: var(--tap); }
   .p-chat .work-bar .btn-stop .stop-label { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: nowrap; }
 }
 /* M-3167: between a phone and a wide desk the composer has the model (above), so the header's chips (backend, model,
