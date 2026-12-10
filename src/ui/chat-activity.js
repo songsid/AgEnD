@@ -252,7 +252,9 @@ export function composeActivity(name, rows, now = Date.now(), opts = {}) {
   // in yet (`supported` null): nothing.
   if (s.info.supported === false || (s.info.supported !== null && !s.dead && !s.steps.length)) return busy ? statusRows(rows, opts.since, s.info.supported === false, s.phase) : rows;
   if (s.dead || !s.steps.length) return rows;
-  return composeRows(rows, groupSteps(rows, s.steps, { now, complete: s.complete, busy, phase: s.phase }));
+  // M-4321: `stale` — held from an earlier showing, not yet read again: an unfinished turn in it is live only if the page
+  // knows the agent is busy (else it may have ended since: a switch back drew a finished turn as working until the read).
+  return composeRows(rows, groupSteps(rows, s.steps, { now, complete: s.complete, busy, phase: s.phase, stale: s.stale === true }));
 }
 
 /**
@@ -285,7 +287,7 @@ function statusRows(rows, since, statusOnly, phase) {
 export function observeActivity(name, opts) {
   const { fetcher = (u, o) => fetch(u, o), changed, streamOn, polling: pollingOpt = false, wantThinking = () => true, working = () => false, setTimer = setInterval, clearTimer = clearInterval, shown = () => !globalThis.document?.hidden, now = Date.now } = opts;
   let s = memory.get(name);
-  if (!s) memory.set(name, s = { steps: [], key: null, after: null, skip: false, before: null, ev: 0, complete: false, asked: null, info: { supported: null, thinking: false }, dead: false });
+  if (!s) memory.set(name, s = { steps: [], key: null, after: null, skip: false, before: null, ev: 0, complete: false, asked: null, info: { supported: null, thinking: false }, dead: false, stale: false, watchers: 0 });
   let running = false, busy = false, again = false;
   const offs = [];
   const polling = () => (typeof pollingOpt === "function" ? !!pollingOpt() : !!pollingOpt);
@@ -293,6 +295,7 @@ export function observeActivity(name, opts) {
   const askThinking = () => (wantThinking() && thinkingOffered() ? "1" : "0");
 
   const take = (j, replace) => {
+    s.stale = false;   // M-4321: read since this showing — what it holds is now
     if (!j || !j.enabled) { s.dead = true; return; }
     const was = s.info.thinking;
     const wasLevel = s.info.level;
@@ -359,6 +362,8 @@ export function observeActivity(name, opts) {
   function start() {
     if (running || s.dead) return;
     running = true;
+    // M-4321: steps held from an earlier showing, while no other feed kept them current, are stale until the first read.
+    if (s.watchers++ === 0 && s.steps.length) s.stale = true;
     if (streamOn) offs.push(streamOn("steps_tick", (d) => { if (d && d.instance === name) void pull(); }));
     { const h = setTimer(() => { if (polling() && shown()) void pull(); }, POLL_MS); offs.push(() => clearTimer(h)); }
     const r = setTimer(() => { if (shown()) void pull(); }, RENEW_MS); offs.push(() => clearTimer(r));
@@ -366,7 +371,7 @@ export function observeActivity(name, opts) {
     if (doc && doc.addEventListener) { const v = () => { if (shown()) void pull(); }; doc.addEventListener("visibilitychange", v); offs.push(() => doc.removeEventListener("visibilitychange", v)); }
     void (s.steps.length ? pull() : open());
   }
-  function stop() { running = false; while (offs.length) offs.pop()(); }
+  function stop() { if (running) s.watchers = Math.max(0, (s.watchers || 0) - 1); running = false; while (offs.length) offs.pop()(); }
   /** The thread's rows with each turn's group put in (the rows themselves untouched). */
   const compose = (rows) => composeActivity(name, rows, now(), { busy: !!working() });
   /** Read what is new now (a message came or went): once, serialized with every other read. */
