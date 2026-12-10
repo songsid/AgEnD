@@ -58,6 +58,9 @@ describe("the choices", () => {
     expect(field.isGeneralForm("general", false, {})).toBe(true);
     expect(field.isGeneralForm("general", false, { general_topic: false })).toBe(false);
     expect(field.isGeneralForm("x", false, {})).toBe(false);
+    // #5078 review: a saved true unticked in the draft is saved as false, so the agent stops being General.
+    expect(field.isGeneralForm("general", false, { general_topic: true })).toBe(false);
+    expect(field.isGeneralForm("general", true, { general_topic: true })).toBe(true);
   });
 });
 
@@ -79,6 +82,16 @@ describe("the save", () => {
     // A form kept from before this field (no reports_to key) writes nothing for it.
     const { reports_to: _dropped, ...old } = fo;
     expect(agentPatch(old, ops, {}, null, null)).toEqual({});
+  });
+  it("unticking a saved General box and choosing a parent saves both in one write, which the fleet accepts", () => {
+    const inst = { working_directory: "/g", general_topic: true };
+    const form: any = agentForm(inst, {}, "general");
+    const patch = agentPatch({ ...form, general_topic: false, reports_to: "lead" }, inst, {}, null, null);
+    expect(patch).toEqual({ general_topic: false, reports_to: "lead" });
+    const problems: string[] = [];
+    const next = { ...INSTANCES, general: { ...inst, ...patch } };
+    reportingLines(next, (n) => next[n]?.general_topic === true || (n === "general" && next[n]?.general_topic !== false), (path, message) => problems.push(`${path}: ${message}`));
+    expect(problems).toEqual([]);
   });
   it("a saved parent this fleet no longer has is kept as it is unless a person picks another", () => {
     const inst = { working_directory: "/x", reports_to: "gone" };
@@ -113,6 +126,14 @@ describe("the picker in the Advanced drawer", () => {
     expect(select.disabled).toBe(true);
     expect(select.value).toBe("");
     expect(select.closest("section").textContent).toContain("General is always at the top of the org chart.");
+  });
+  it("turns on for an agent called general once its saved General box is unticked (#5078 review)", async () => {
+    const sets: Array<[string, unknown]> = [];
+    const select = await mount("en", "general", { reports_to: "", general_topic: false }, sets);
+    expect(select.disabled).toBeFalsy();
+    expect(select.closest("section").textContent).not.toContain("General is always at the top");
+    select.value = "lead"; fire(select, "change"); await settle();
+    expect(sets).toEqual([["reports_to", "lead"]]);
   });
   it("shows a saved parent this fleet no longer has, so opening the page changes nothing", async () => {
     const select = await mount("en", "qa", { reports_to: "gone", general_topic: false }, []);

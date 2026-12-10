@@ -25,11 +25,14 @@ register("reportsTo", {
 export const rt = (key, ...values) => t(`reportsTo.${key}`, ...values);
 
 /**
- * Whether `name` is its fleet's General, as the form has it: the General box ticked, or the agent called `general` whose
- * saved box was never unticked (the fleet's own rule: general-instance.ts; unticking it here writes nothing, so it stays).
+ * Whether `name` is its fleet's General after this form is saved (the fleet's own rule: general-instance.ts). The box
+ * ticked: yes. A saved true or false: the box decides (unticking a saved true writes `general_topic: false`). No saved
+ * value: the agent called `general` stays General, since an unticked box then writes nothing.
  */
 export function isGeneralForm(name, generalTopic, inst) {
-  return generalTopic === true || (name === "general" && !(inst && inst.general_topic === false));
+  if (generalTopic === true) return true;
+  if (inst && typeof inst.general_topic === "boolean") return false;
+  return name === "general";
 }
 
 /**
