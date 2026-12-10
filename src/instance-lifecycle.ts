@@ -2679,6 +2679,39 @@ export class InstanceLifecycle {
     if (state && state.changes !== 0) throw new UncommittedWorktreeError(name, state.path, state.changes);
   }
 
+  /**
+   * M-4350 (#5082 review r2): the removal of a stopped agent's worktree when nobody chose to discard anything. AgEnD's own
+   * entries are taken out (untracked ones deleted, tracked ones put back as committed: both already shown to differ
+   * only in AgEnD's parts), then git removes the worktree WITHOUT --force: anything a person or process wrote since the
+   * check makes git refuse, and that is a refusal here too — the worktree and everything in it stay. Ignored files go
+   * with the worktree, as git's own clean removal takes them. Nothing to do when the agent has no worktree of its own.
+   */
+  async removeWorktreeKeepingWork(name: string): Promise<void> {
+    const config = this.ctx.fleetConfig?.instances[name];
+    if (!config?.worktree_source || !config.working_directory) return;
+    const path = config.working_directory, source = config.worktree_source;
+    const state = await worktreeChanges(config, this.ctx.getInstanceDir(name));
+    if (!state) return;                                                         // already gone
+    if (state.changes !== 0) throw new UncommittedWorktreeError(name, path, state.changes);
+    const { execFile } = await import("./child-process.js");
+    const { promisify } = await import("node:util");
+    const { rm } = await import("node:fs/promises");
+    const git = promisify(execFile);
+    try {
+      for (const { file, code } of state.owned ?? []) {
+        if (code === "??") await rm(join(path, file), { force: true });
+        else if (code[0] === "A") await git("git", ["-C", path, "rm", "-q", "-f", "--", file], { timeout: 15_000 });
+        else await git("git", ["-C", path, "checkout", "-q", "HEAD", "--", file], { timeout: 15_000 });
+      }
+      await git("git", ["worktree", "remove", path], { cwd: source, timeout: 30_000 });
+    } catch {
+      // git refused (something is there now) or a step failed: say what is there, and keep all of it.
+      const now = await worktreeChanges(config, this.ctx.getInstanceDir(name)).catch(() => null);
+      throw new UncommittedWorktreeError(name, path, now && now.changes !== 0 ? now.changes : null);
+    }
+    this.ctx.logger.info({ worktree: path }, "Removed git worktree (nothing uncommitted)");
+  }
+
   async remove(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution, transition?: TransitionHandle): Promise<void> {
     // Automatic topology reconciliation must never reach the destructive path.
     assertExplicitInstanceRemoval(authorization);
@@ -2705,9 +2738,6 @@ export class InstanceLifecycle {
 
     // Stop daemon and clean up tmux window (handles both in-memory and orphaned cases)
     await this.stop(name, transition); check();
-    // M-4350 (#5082 review): asked again once the agent can no longer write — something written while it stopped would
-    // otherwise go with the worktree. A refusal here leaves the agent stopped, and all of it still there.
-    await this.refuseUncommittedWork(name, authorization); check();
 
     // Clean up backend config files (MCP config, instructions, etc.)
     // This is needed even when daemon is not in memory — stop() only calls
@@ -2747,6 +2777,11 @@ export class InstanceLifecycle {
     } catch { /* best effort */ }
 
     // Clean up git worktree if applicable
+    // M-4350 (#5082 review r2): without the person's choice to discard, git removes it only when nothing but AgEnD's own
+    // files is there (no --force); a refusal keeps the agent's entry and its worktree, the agent stopped.
+    if (config.worktree_source && config.working_directory && !authorization.discardChanges) {
+      check(); await this.removeWorktreeKeepingWork(name); check();
+    }
     if (config.worktree_source && config.working_directory) {
       if (!existsSync(config.working_directory)) {
         this.ctx.logger.info({ worktree: config.working_directory }, "Worktree directory already gone, skipping removal");
@@ -2765,6 +2800,7 @@ export class InstanceLifecycle {
           const expectedParent = dirname(config.working_directory);
           const sourceParent = dirname(config.worktree_source);
           // M-4350: never in place of git when nobody chose to discard (git refusing may be what keeps the work).
+          // (Without that choice the worktree was removed above, or the removal refused; this is a backstop.)
           if (!authorization.discardChanges) {
             this.ctx.logger.warn({ worktree: config.working_directory }, "Worktree removal failed and nobody chose to discard its changes — skipping rm");
           } else if (expectedParent === sourceParent || config.working_directory.startsWith(getAgendHome())) {

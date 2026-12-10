@@ -83,6 +83,23 @@ describe("the chat's Delete dialog and the agent's worktree", () => {
     expect(d.warning(), "a failed re-read keeps it").toBe("Its worktree has 4 uncommitted changes. Deleting the agent discards them. Its branch and commits stay.");
     expect(del().disabled).toBe(false);
   });
+  it("#5082 review r2: a slow first read answering after the refusal's re-read never replaces the newer count", async () => {
+    let first!: () => void; let asked = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: { method?: string } = {}) => {
+      const json = (status: number, body: unknown) => ({ ok: status < 300, status, json: async () => body, headers: { get: () => null } });
+      if (url.endsWith("/worktree-changes")) {
+        if (asked++ === 0) { await new Promise<void>((r) => { first = r; }); return json(200, { worktree: true, changes: 0 }); }
+        return json(200, { worktree: true, changes: 5 });
+      }
+      if (url.endsWith("/delete") && init.method === "POST") return json(409, { error: "uncommitted_changes", code: "uncommitted_changes", changes: 5 });
+      return json(404, {});
+    }));
+    const d = await dialog();
+    await d.go();
+    expect(d.warning()).toBe("Its worktree has 5 uncommitted changes. Deleting the agent discards them. Its branch and commits stay.");
+    first(); await settle(30);
+    expect(d.warning(), "the old answer (clean) is retired").toBe("Its worktree has 5 uncommitted changes. Deleting the agent discards them. Its branch and commits stay.");
+  });
   it("changed while open: the refusal keeps the dialog, asks again and shows what is there now", async () => {
     const s = server([0, 3], 409, { error: "uncommitted_changes", code: "uncommitted_changes", changes: 3 }); const d = await dialog();
     expect(d.warning()).toBeNull();

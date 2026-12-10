@@ -7,7 +7,8 @@
  *
  * What AgEnD itself writes into an agent's folder is not the person's work and is left out:
  * - the skills it publishes: the `SKILL.md` of each name in a skills folder's `.agend-managed-skills.json`, and that
- *   file (AgEnD rewrites that `SKILL.md` on every sync). Any other file in such a skill's folder is the person's;
+ *   file (AgEnD rewrites that `SKILL.md` on every sync, so an edit there is overwritten at the next start anyway). Any
+ *   other file in such a skill's folder is the person's, and so is a staged copy of any of these (AgEnD never stages);
  * - kiro's agent, steering and core-rules files it names `agend-…`;
  * - its marked blocks inside instruction files (`AGENTS.md`, `CLAUDE.md`, …): such a file counts only when something
  *   other than those blocks changed;
@@ -31,6 +32,8 @@ export interface WorktreeState {
   path: string;
   /** Uncommitted entries (tracked changes and untracked files) that aren't AgEnD's own; null: the state couldn't be read. */
   changes: number | null;
+  /** AgEnD's own entries (paths relative to the worktree): what a removal without consent takes out before git's own. */
+  owned?: Array<{ file: string; code: string }>;
 }
 
 const run = promisify(execFile);
@@ -108,13 +111,16 @@ export async function worktreeChanges(config: { worktree_source?: string; workin
     };
     const agendOwned = async (code: string, file: string): Promise<boolean> => {
       if (code.includes("D")) return false;                 // a deleted file is never AgEnD's doing
+      // A staged copy is something a person did (AgEnD never stages): it counts, whatever the path.
+      const staged = code[0] !== " " && code[0] !== "?";
       const skill = SKILLS.exec(file);
+      if (skill && staged) return false;
       if (skill) return skill[3] === undefined ? skill[2] === ".agend-managed-skills.json"
         : skill[3] === "SKILL.md" && managedSkills(skill[1]!).has(skill[2]!);
-      if (KIRO_OWNED.some(re => re.test(file))) return true;
+      if (KIRO_OWNED.some(re => re.test(file))) return !staged;
       // The copies to judge: the worktree's, and the index's when something is staged ("A"/"M" in the first column).
       // They must match the committed copy (none for a new file) once AgEnD's own parts are taken out.
-      const isNew = code === "??" || code[0] === "A", staged = code[0] !== " " && code[0] !== "?";
+      const isNew = code === "??" || code[0] === "A";
       const copies = async (): Promise<string[]> => [readFileSync(join(path, file), "utf8"), ...(staged ? [await show(`:${file}`)] : [])];
       if (INSTRUCTION_FILES.has(file)) {
         const base = isNew ? "" : stripBlocks(await show(`HEAD:${file}`));
@@ -128,13 +134,14 @@ export async function worktreeChanges(config: { worktree_source?: string; workin
       return false;
     };
     let changes = 0;
+    const owned: Array<{ file: string; code: string }> = [];
     for (const entry of String(stdout).split("\0")) {
       if (entry.length < 4) continue;
       let ours = false;
       try { ours = await agendOwned(entry.slice(0, 2), entry.slice(3)); } catch { /* unreadable: it counts */ }
-      if (!ours) changes++;
+      if (ours) owned.push({ file: entry.slice(3), code: entry.slice(0, 2) }); else changes++;
     }
-    return { path, changes };
+    return { path, changes, owned };
   } catch {
     return { path, changes: null };
   }

@@ -22761,11 +22761,13 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     // teams, its Hub incarnation): a refused delete leaves it exactly as it was.
     await this.lifecycle.refuseUncommittedWork(name, authorization);
     execution?.assert();
-    // …and once more after the agent stopped, so nothing it wrote while stopping is lost (the lifecycle asks again too).
-    // A refusal then leaves it stopped, and all of it still there.
+    // …then, with nobody's choice to discard, the agent stops and its worktree is removed the way git keeps work: only
+    // when nothing but AgEnD's own files is there, without --force (anything written meanwhile makes git refuse). All of
+    // it before anything below changes the fleet, so a refusal at any point leaves its schedules, teams and Hub
+    // incarnation as they were; the agent stays, stopped. (The lifecycle then finds the folder gone.)
     if (!authorization.discardChanges && this.fleetConfig?.instances[name]?.worktree_source) {
       await this.lifecycle.stop(name, transition); execution?.assert();
-      await this.lifecycle.refuseUncommittedWork(name, authorization); execution?.assert();
+      await this.lifecycle.removeWorktreeKeepingWork(name); execution?.assert();
     }
     const beforeRemoval = (): void => {
     // Drop cached pane context — the map is keyed by instance name and nothing

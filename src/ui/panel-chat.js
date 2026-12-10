@@ -1766,15 +1766,20 @@ export function DeleteDialog({ name, inst, onClose, onDeleted = () => navigate("
   const [busy, setBusy] = useState(false);
   // M-4350: what the delete would discard from the agent's own worktree, asked when the dialog opens.
   const [worktree, setWorktree] = useState(null);
+  // Each answer is kept only while it is the newest thing known: a delete started (or a later read) retires an
+  // earlier read, so a slow first answer never replaces the count a refusal brought.
+  const asked = useRef(0);
   useEffect(() => {
     if (inst?.runtime === "windows") return;
-    let live = true; void worktreeChangesOf(name).then((w) => { if (live) setWorktree(w); });
+    const mine = ++asked.current;
+    let live = true; void worktreeChangesOf(name).then((w) => { if (live && asked.current === mine) setWorktree(w); });
     return () => { live = false; };
   }, [name]);
   const want = `delete ${name}`;
   async function go() {
     if (typed !== want || busy) return;
     setBusy(true);
+    asked.current++;                                   // what was asked before now is no longer news
     let r, handedOver = false;
     // Deleting an instance may need a fleet admin's confirmation (#1423): then the dialog goes at once and the shell
     // follows the request. From then on the dialog is done: the decision is said in a toast, and it never closes or
@@ -1787,8 +1792,8 @@ export function DeleteDialog({ name, inst, onClose, onDeleted = () => navigate("
       // re-read keeps the refusal's). Delete stays held until then, so the next one is an informed one.
       if (refusedForChanges(res.body)) {
         if (lease.current()) setWorktree({ changes: typeof res.body.changes === "number" ? res.body.changes : null });
-        const now = await worktreeChangesOf(name);
-        if (now && lease.current()) setWorktree(now);
+        const mine = ++asked.current, now = await worktreeChangesOf(name);
+        if (now && lease.current() && asked.current === mine) setWorktree(now);
       }
     } catch (err) { r = { error: err && err.message ? err.message : t("chat.disconnected") }; }
     if (r && r.error) { toast(r.error, false); if (!handedOver && lease.current()) setBusy(false); return; }

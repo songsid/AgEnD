@@ -200,7 +200,7 @@ describe("deleting an agent with uncommitted work in its worktree", () => {
     writeFileSync(join(wt, ".kiro", "agents", `agend-${name}-f.json`), "{}");
     mkdirSync(join(wt, ".kiro", "settings"), { recursive: true });
     writeFileSync(join(wt, ".kiro", "settings", "mcp.json"), JSON.stringify({ mcpServers: { [`agend-${name}`]: { command: join(instanceDir, "kiro-mcp-wrapper") } } }));
-    expect(await worktreeChanges({ worktree_source: "x", working_directory: wt }, instanceDir)).toEqual({ path: wt, changes: 0 });
+    expect(await worktreeChanges({ worktree_source: "x", working_directory: wt }, instanceDir)).toMatchObject({ path: wt, changes: 0 });
     expect((await call("delete_instance", { name }, "lead")).error).toBeUndefined();
     expect(saved()[name]).toBeUndefined();
     expect(existsSync(wt)).toBe(false);
@@ -227,7 +227,7 @@ describe("worktreeChanges: what counts", () => {
 
   it("clean → 0; a person's untracked file, edit or deletion each count", async () => {
     const { w, at } = await wt();
-    expect(await at()).toEqual({ path: w, changes: 0 });
+    expect(await at()).toMatchObject({ path: w, changes: 0 });
     writeFileSync(join(w, "new.txt"), "x"); expect((await at())!.changes).toBe(1);
     rmSync(join(w, "README.md")); expect((await at())!.changes).toBe(2);
   });
@@ -271,6 +271,21 @@ describe("worktreeChanges: what counts", () => {
     expect((await at())!.changes).toBe(1);
     writeFileSync(join(skills, "managed", "notes.md"), "my notes"); expect((await at())!.changes).toBe(2);
     mkdirSync(join(skills, "managed", "refs")); writeFileSync(join(skills, "managed", "refs", "x.md"), "x"); expect((await at())!.changes).toBe(3);
+  });
+
+  it("#5082 review r2: a staged copy in AgEnD's own paths is a person's (a managed SKILL.md, kiro's files); a worktree-only edit to a managed SKILL.md is AgEnD's to rewrite", async () => {
+    const r = repo(); mkdirSync(join(r, ".claude", "skills", "kept"), { recursive: true }); writeFileSync(join(r, ".claude", "skills", "kept", "SKILL.md"), "s");
+    writeFileSync(join(r, ".claude", "skills", ".agend-managed-skills.json"), JSON.stringify(["kept"]));
+    git(r, "add", "-A"); git(r, "commit", "-q", "-m", "tracked");
+    const w = join(temp("agend-m4350-wt-"), "w"); git(r, "worktree", "add", "-q", "-b", "b3", w);
+    const at = () => worktreeChanges({ worktree_source: r, working_directory: w }, "/srv/agend/instances/dev");
+    writeFileSync(join(w, ".claude", "skills", "kept", "SKILL.md"), "rewritten at the next sync");
+    expect((await at())!.changes).toBe(0);
+    git(w, "add", ".claude/skills/kept/SKILL.md"); expect((await at())!.changes).toBe(1);
+    git(w, "reset", "-q", ".claude/skills/kept/SKILL.md");
+    mkdirSync(join(w, ".kiro", "steering"), { recursive: true }); writeFileSync(join(w, ".kiro", "steering", "agend-dev.md"), "k");
+    expect((await at())!.changes).toBe(0);
+    git(w, "add", ".kiro/steering/agend-dev.md"); expect((await at())!.changes).toBe(1);
   });
 
   it("#5082 review: a staged edit counts even when the worktree copy was put back (instructions and MCP files)", async () => {
