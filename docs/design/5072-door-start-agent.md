@@ -1,6 +1,6 @@
 # Start a new agent from an AI App over the Fleet door (#5072, M-4349)
 
-Status: third draft, 2026-12-10. The direction is approved, with the leader's answers in section 10 and Fable's review in sections 5 and 7. Nothing is built.
+Status: approved (leader, Fable), 2026-12-10. The direction is approved, with the leader's answers in section 10 and Fable's review in sections 5 and 7. Nothing is built.
 
 Decision (maintainer, 2026-12-10, on #5072): the handoff is one new tool on the Fleet MCP door from #5056. There is no separate
 App integration. Selection, preview and confirmation happen in the App's own chat, and nothing reaches the Fleet before the
@@ -163,7 +163,7 @@ agent whose task is lost or sent twice. `source_key` is unique, so a settle that
 
 ### 5.3 Retries and crashes
 
-With the task enqueued at the reserve, there are only two states to recover.
+With the task kept in the operation row until the settle, there are only two states to recover.
 
 **Authority first (Fable, #5079 review).** A retry carries its own bearer, so the call-time gate has just run. The
 startup reconcile has no caller, so it rebuilds authority from the row's `token_id` before it re-runs a create or
@@ -264,8 +264,9 @@ door text. They go to the leader for a copy PASS with the build.
 
 Reviewers: Fable (an authority change: agents created from outside the dashboard) and Prism.
 
-Still open, for the leader (from Fable's review):
+From Fable's review, answered by the leader (2026-12-10):
 
-5. **`tool_set` in the App:** should the App have to show the person the `tool_set` before confirming? The door can ask
-   for `full`, the same as Settings' New agent can.
-6. **A daily cap:** an optional limit on agents started per token per day.
+5. **`tool_set` in the App:** the tool description tells the App to show the person the `tool_set` before confirming.
+   Left out, it is Settings' New agent default, never `full`.
+6. **A daily cap:** none. The token is the owner's, and every new agent is visible in the Fleet: a cap would gate
+   without a named threat.
