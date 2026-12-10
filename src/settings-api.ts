@@ -27,6 +27,7 @@ import { mbText, servedCeilingBytes, uploadLimits } from "./web-upload.js";
 import { APPEARANCE_BOUNDS, APPEARANCE_DEFAULTS, effectiveAppearanceLimits } from "./web-appearance-limits.js";
 import { permitWebContinuation } from "./web-continuation.js";
 import { isConnectorMutation } from "./connector-settings.js";
+import { WEB_NAME_FALLBACK } from "./web-profile.js";
 import { MuseDoorTokens } from "./muse-door-tokens.js";
 import { parseRuntimesSettingsBody, runtimeSettingsView } from "./runtime-switches.js";
 import { hubPilotTrustSettings } from "./hub-pilot-trust-settings.js";
@@ -834,9 +835,11 @@ export function handleSettingsRequest(
         const acct = owner && typeof owner.adapterId === "string" && typeof owner.userId === "string"
           ? { adapterId: owner.adapterId, userId: owner.userId } : undefined;
         // The person's name, not the device label: chats show "{name} (via Muse)".
-        // Never a raw id: without a display name the token speaks as the Owner.
+        // Never a raw id, and never the unset default: without a real name the
+        // token speaks as the Owner ("web-user" cannot be chosen as a name).
         const named = ctx.webPerson?.(acct);
-        const personLabel = (typeof named?.name === "string" && named.name) || "Owner";
+        const given = (typeof named?.name === "string" && named.name) || "";
+        const personLabel = (given && given !== WEB_NAME_FALLBACK) ? given : "Owner";
         const personId = acct ? `person:${acct.adapterId}:${acct.userId}` : `session:${actor.handle}`;
         const { record, secret } = store.create(body.label, personId, personLabel);
         json(res, 200, { ok: true, id: record.id, label: record.label, secret }, true);

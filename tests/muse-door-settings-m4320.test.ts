@@ -89,6 +89,23 @@ describe("settings muse-door tokens", () => {
     expect(row.person).toBe("Pat");
   });
 
+  it("treats the unset default name as no name: the token speaks as the Owner", async () => {
+    const created = await call("POST", "/api/settings/muse-door", { label: "t" }, { personName: "web-user" });
+    expect(created.status).toBe(200);
+    const listed = (await call("GET", "/api/settings/muse-door", undefined, { personName: "web-user" })).body as { tokens: Array<{ id: string; person: string }> };
+    const row = listed.tokens.find(t => t.id === (created.body as { id: string }).id)!;
+    expect(row.person).toBe("Owner");
+  });
+
+  it("uses a real name once one is set", async () => {
+    const me = { adapterId: "discord", userId: "999" };
+    const created = await call("POST", "/api/settings/muse-door", { label: "t" }, { owner: me, personName: "Pat" });
+    expect(created.status).toBe(200);
+    const listed = (await call("GET", "/api/settings/muse-door", undefined, { owner: me, personName: "Pat" })).body as { tokens: Array<{ id: string; person: string }> };
+    const row = listed.tokens.find(t => t.id === (created.body as { id: string }).id)!;
+    expect(row.person).toBe("Pat");
+  });
+
   it("revoked tokens free the cap: 16 live is the limit", async () => {
     const ids: string[] = [];
     for (let i = 0; i < 16; i++) {
