@@ -4,7 +4,6 @@ import {
   DASHBOARD_CALLBACK_PREFIX,
   DISCORD_PROMPT_SELECT_PREFIX,
   MODEL_SELECT_CALLBACK_PREFIX,
-  REPLY_BUTTON_PREFIX,
   SECRET_ASK_BUTTON_PREFIX,
   SECRET_ASK_MODAL_PREFIX,
   promptCallbackPattern,
@@ -75,6 +74,7 @@ import { splitTextFenceAware, truncatePreview } from "../markdown-chunk.js";
 import { stripPlaceRefs } from "../../topic-link.js";
 import { CROSS_INSTANCE_VISIBILITY_MODES } from "../../cross-instance-notice.js";
 import { POLL_STATUS_CALLBACK, type PollRender } from "../../reply-polls.js";
+import { replyButtonStatus } from "../reply-button-status.js";
 import { protectDiscordClientRetirement, retireDiscordClient } from "./discord-client-retirement.js";
 import { ReplyTargetGoneError, StrictReplyRefusedError } from "../message-edit-errors.js";
 
@@ -1790,20 +1790,14 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
   /** #1266: this adapter puts a reply's buttons (message components) on its last message. */
   get supportsReplyButtons(): boolean { return true; }
 
-  /** #1266: the same buttons, all disabled; the chosen one is marked and names who chose it. */
-  async settleReplyButtons(chatId: string, messageId: string, threadId: string | undefined, labels: readonly string[], outcome: ReplyButtonsOutcome): Promise<void> {
+  /** The same final label as Telegram, using Discord's disabled state. */
+  async settleReplyButtons(chatId: string, messageId: string, threadId: string | undefined, labels: readonly string[], outcome: ReplyButtonsOutcome, setId?: string): Promise<void> {
     const channel = await this._fetchTextChannel(threadId ?? chatId);
     const msg = await channel.messages.fetch(messageId);
-    const rows: ActionRowBuilder<ButtonBuilder>[] = [];
-    for (let i = 0; i < labels.length; i += BUTTONS_PER_ROW) {
-      rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(labels.slice(i, i + BUTTONS_PER_ROW).map((label, j) => {
-        const chosen = "chosenIndex" in outcome && outcome.chosenIndex === i + j;
-        const text = chosen ? t("reply_buttons.chosen", label, (outcome as { by: string }).by) : label;
-        return new ButtonBuilder().setCustomId(`${REPLY_BUTTON_PREFIX}closed:${i + j}`).setLabel(text.length > 80 ? `${text.slice(0, 79)}…` : text)
-          .setStyle(chosen ? ButtonStyle.Success : ButtonStyle.Secondary).setDisabled(true);
-      })));
-    }
-    await msg.edit({ components: rows });
+    const status = replyButtonStatus(labels, outcome, setId);
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(status.id)
+      .setLabel(status.label).setStyle(ButtonStyle.Secondary).setDisabled(true));
+    await msg.edit({ components: [row] });
   }
 
   /** #1823: polls — the options as buttons, a disabled status button, and a deadline line Discord counts down itself. */
@@ -1816,7 +1810,7 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
     const channel = await this._fetchTextChannel(threadId ?? chatId);
     if (!poll.closed) { await channel.messages.edit(messageId, { components: discordPollRows(poll) }); return; }
     const msg = await channel.messages.fetch(messageId);
-    const content = msg.content.replace(DISCORD_POLL_LINE, `\n\n${t("poll.closed_line")}`);
+    const content = msg.content.replace(DISCORD_POLL_LINE, "");
     await msg.edit({ components: discordPollRows(poll), ...(content !== msg.content ? { content } : {}) });
   }
 

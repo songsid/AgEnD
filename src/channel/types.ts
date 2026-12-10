@@ -151,7 +151,7 @@ export interface ChannelAdapter extends EventEmitter {
   /** #1266: this adapter puts `SendOpts.replyButtons` on the message it sends. */
   readonly supportsReplyButtons?: boolean;
   /** #1266: show a reply's buttons as ended — the choice and who made it, or expired — on the message carrying them. */
-  settleReplyButtons?(chatId: string, messageId: string, threadId: string | undefined, labels: readonly string[], outcome: ReplyButtonsOutcome): Promise<void>;
+  settleReplyButtons?(chatId: string, messageId: string, threadId: string | undefined, labels: readonly string[], outcome: ReplyButtonsOutcome, setId?: string): Promise<void>;
   /** #1823: this adapter shows a poll (`SendOpts.replyPoll`) and redraws it (`renderPoll`). */
   readonly supportsPolls?: boolean;
   /** #1823: redraw a poll's buttons and status (its options, "N answered", the countdown; at close, the tally). */

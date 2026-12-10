@@ -74,7 +74,7 @@ export interface ReplyButtonSet {
    * buttons, the first click answers for everyone.
    */
   poll: PollConfig | null;
-  /** #1823: when the poll stopped taking votes (at or after its deadline). */
+  /** When the set stopped accepting answers, independently of its platform edit. */
   closedAt: number | null;
   /** #1823: when the results were handed to the delivery outbox (idempotent per poll: the agent gets them once). */
   resultsAt: number | null;
@@ -173,6 +173,13 @@ export class ReplyButtonStore {
     return r ? fromRow(r) : null;
   }
 
+  /** Older Telegram keyboards had one generic callback on the settled message. */
+  settledAtPlace(adapterId: string, chatId: string, threadId: string | undefined, messageId: string): ReplyButtonSet | null {
+    const row = this.db.prepare(`SELECT * FROM reply_buttons WHERE adapter_id=? AND chat_id=? AND thread_id=?
+      AND message_id=? AND poll IS NULL AND settled_at IS NOT NULL`).get(adapterId, chatId, threadId ?? "", messageId) as Row | undefined;
+    return row ? fromRow(row) : null;
+  }
+
   /**
    * One click, already placed on this set's message by the caller (replyButtonsClickPlace). The first permitted click
    * consumes the whole set, atomically: of two clicks racing here only one changes the row.
@@ -182,12 +189,13 @@ export class ReplyButtonStore {
     if (!set) return { ok: false, reason: "missing" };
     if (set.messageId === null) return { ok: false, reason: "pending", set };
     if (set.consumedAt !== null) return { ok: false, reason: "used", set };
-    if (now >= set.expiresAt) return { ok: false, reason: "expired", set };
+    if (set.closedAt !== null || set.settledAt !== null || now >= set.expiresAt) return { ok: false, reason: "expired", set };
     const button = set.buttons[index];
     if (!button) return { ok: false, reason: "missing", set };
     if (set.poll) return { ok: false, reason: "missing", set };          // a poll is voted on, never consumed
     const won = this.db.prepare(`UPDATE reply_buttons SET consumed_at = ?, chosen_index = ?, chosen_by = ?
-      WHERE id = ? AND consumed_at IS NULL AND message_id IS NOT NULL AND expires_at > ? AND poll IS NULL`).run(now, index, by, id, now).changes === 1;
+      WHERE id = ? AND consumed_at IS NULL AND closed_at IS NULL AND settled_at IS NULL AND message_id IS NOT NULL
+        AND expires_at > ? AND poll IS NULL`).run(now, index, by, id, now).changes === 1;
     const after = this.get(id)!;
     return won ? { ok: true, set: after, button } : { ok: false, reason: after.consumedAt !== null ? "used" : "expired", set: after };
   }
@@ -203,17 +211,22 @@ export class ReplyButtonStore {
   /** Claims never delivered nor released — in flight now, or left by a process that stopped mid-delivery. */
   undeliveredClaims(): ReplyButtonSet[] {
     return (this.db.prepare(`SELECT * FROM reply_buttons WHERE settled_at IS NULL AND message_id IS NOT NULL
-      AND consumed_at IS NOT NULL AND delivered_at IS NULL ORDER BY created_at, id`).all() as Row[]).map(fromRow);
+      AND closed_at IS NULL AND consumed_at IS NOT NULL AND delivered_at IS NULL ORDER BY created_at, id`).all() as Row[]).map(fromRow);
   }
   /** The platform message shows the final state now (chosen or expired). */
   markSettled(id: string, now: number): void { this.db.prepare("UPDATE reply_buttons SET settled_at = ? WHERE id = ? AND settled_at IS NULL").run(now, id); }
+  /** End a reply's interaction independently of whether the platform edit succeeds. */
+  closeReply(id: string, now: number): void {
+    this.db.prepare("UPDATE reply_buttons SET closed_at = ? WHERE id = ? AND poll IS NULL AND closed_at IS NULL").run(now, id);
+  }
   /**
    * Sets that ended and whose message does not show it yet: a delivered choice, or an expiry nobody claimed. A claim
-   * still being delivered is neither (#1500 review): it may yet be released.
+   * still being delivered is neither (#1500 review): it may yet be released. A recorded close also stays pending
+   * across restart or a clock change.
    */
   unsettled(now: number): ReplyButtonSet[] {
     return (this.db.prepare(`SELECT * FROM reply_buttons WHERE settled_at IS NULL AND message_id IS NOT NULL AND poll IS NULL
-      AND (delivered_at IS NOT NULL OR (consumed_at IS NULL AND expires_at <= ?))`).all(now) as Row[]).map(fromRow);
+      AND (closed_at IS NOT NULL OR delivered_at IS NOT NULL OR (consumed_at IS NULL AND expires_at <= ?))`).all(now) as Row[]).map(fromRow);
   }
   /**
    * The earliest expiry or poll deadline not yet handled, for the one sweep timer — one already past included (#3197):
@@ -222,7 +235,7 @@ export class ReplyButtonStore {
    */
   nextExpiry(): number | null {
     const r = this.db.prepare(`SELECT MIN(expires_at) AS t FROM reply_buttons WHERE settled_at IS NULL AND message_id IS NOT NULL
-      AND ((poll IS NULL AND consumed_at IS NULL) OR (poll IS NOT NULL AND closed_at IS NULL))`).get() as { t: number | null };
+      AND closed_at IS NULL AND (poll IS NOT NULL OR consumed_at IS NULL)`).get() as { t: number | null };
     return r.t ?? null;
   }
 
@@ -294,10 +307,10 @@ export class ReplyButtonStore {
       .all(instance, ...messageIds) as Row[];
     return rows.map(fromRow);
   }
-  /** Settled sets older than `before` are history the store no longer needs. */
+  /** Ended sets older than `before` are history the store no longer needs. */
   prune(before: number): number {
     // A poll's results not yet handed over are kept whatever its age: they are owed to the agent.
-    const n = this.db.prepare("DELETE FROM reply_buttons WHERE settled_at IS NOT NULL AND settled_at < ? AND (poll IS NULL OR results_at IS NOT NULL)").run(before).changes;
+    const n = this.db.prepare("DELETE FROM reply_buttons WHERE COALESCE(settled_at, closed_at) < ? AND (poll IS NULL OR results_at IS NOT NULL)").run(before).changes;
     if (n) this.db.prepare("DELETE FROM poll_ballots WHERE poll_id NOT IN (SELECT id FROM reply_buttons)").run();
     return n;
   }
