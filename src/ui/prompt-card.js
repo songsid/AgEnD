@@ -14,8 +14,9 @@ function PromptText({ action, busy, answer }) {
 }
 
 export function PromptCard({ prompt, answer, title, busy = false, confirming = false, skipAction, compact = false }) {
-  const when = Number.isFinite(prompt.expiresAt)
-    ? html`<time class="muted" dateTime=${new Date(prompt.expiresAt).toISOString()}>${t("webPrompt.until", promptClock(prompt.expiresAt))}</time>`
+  const expiry = typeof prompt.expiresAt === "number" ? new Date(prompt.expiresAt) : null;
+  const when = expiry && Number.isFinite(expiry.getTime())
+    ? html`<time class="muted" dateTime=${expiry.toISOString()}>${t("webPrompt.until", promptClock(expiry))}</time>`
     : null;
   if (prompt.kind === "status") return html`<div class="prompt" role="group">
     <div class="txt">${t("webPrompt.settings", `${prompt.platform === "discord" ? "Discord" : "Telegram"} · General`)}</div>
