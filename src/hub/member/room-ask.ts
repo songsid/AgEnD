@@ -10,6 +10,7 @@ import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY,type RoomAskerDestination,type Verifi
 import type {HubRoomAskerStore,RoomAskerAccepted} from "./room-asker-store.js";
 import {HUB_ROOM_ANSWER_STATUS_CAPABILITY} from "../room-answer-status-model.js";
 import {HUB_ROOM_BRIEF_CAPABILITY,roomBriefSchema,formatRoomBrief,type RoomBrief} from "../room-brief-model.js";
+import { sameRoomAskReplay } from "../room-file-count-model.js";
 /** Track C / seam2: injectable Fleet adapter. Track R owns the negotiated wire schemas and socket routing. */
 import type Database from "better-sqlite3";
 import {budgetRoomContext} from "./room-context-budget.js";
@@ -237,9 +238,9 @@ export class HubRoomAskAdapter {
     }
     return items;
   }
-  private prepareAsker(proof:HubRoomAskerIdentity,saved:Saved,source:RoomAskLink,replay:boolean):void{
+  private prepareAsker(proof:HubRoomAskerIdentity,saved:Saved,source:RoomAskLink,replay:boolean,replayProjection?:RoomAsk):void{
     try{
-      this.options.askerStore!.prepare(proof,this.accepted(saved),{linkEpoch:source.linkEpoch!,exposureRevision:saved.local.revision},{replay,legacyAbsent:!replay,canCollect:id=>{const row=this.row(id);if(!row)return true;this.read(row);return ["answered","acked","held"].includes(row.state);}});
+      this.options.askerStore!.prepare(proof,this.accepted(saved),{linkEpoch:source.linkEpoch!,exposureRevision:saved.local.revision},{replay,replayProjection,legacyAbsent:!replay,canCollect:id=>{const row=this.row(id);if(!row)return true;this.read(row);return ["answered","acked","held"].includes(row.state);}});
       if(this.clockHolds.delete(saved.ask.exposureId))this.options.attentionChanged?.();
     }catch(error){
       if(error instanceof HubRoomAskerClockError&&(!replay||["queued","dispatching"].includes(this.row(saved.ask.messageId)?.state??""))){
@@ -276,9 +277,10 @@ export class HubRoomAskAdapter {
     const old = this.row(ask.messageId);
     if (old) {
       const saved = this.read(old);
-      if (JSON.stringify(saved.ask) !== JSON.stringify(ask)) throw new HubProtocolError("conflict");
+      const projected = JSON.stringify(saved.ask) !== JSON.stringify(ask);
+      if (projected && !sameRoomAskReplay(saved.ask, ask)) throw new HubProtocolError("conflict");
       if (!this.current(saved)) throw new HubProtocolError("stale");
-      if(askerIdentity!==undefined)this.prepareAsker(askerIdentity,saved,source,true);
+      if(askerIdentity!==undefined)this.prepareAsker(askerIdentity,saved,source,true,projected?ask:undefined);
       // Finish only an exact previously prepared binding; a proofless retry cannot invent one.
       if(askerIdentity!==undefined)this.options.askerStore!.commit(ask.messageId,this.accepted(saved));
       if(!this.provenanceReady(saved))throw new HubProtocolError("uncertain");
