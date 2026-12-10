@@ -6,11 +6,10 @@
  */
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { CLI_IDS } from "./cli-registry.js";
 import type { FleetDoorOperation, FleetDoorOperationStore, FleetDoorCreateSpec } from "./fleet-door-operations.js";
 
 export const START_AGENT_CONTEXT_MAX_BYTES = 65_536;
-
-const BACKENDS = ["claude-code", "codex", "opencode", "kiro-cli", "antigravity", "grok", "muse"] as const;
 
 /** A topic title: no control characters or line breaks, no mentions, and more than spaces and punctuation. */
 const agentName = z.string().min(1).max(40).refine(v => v.trim() === v && !/[\u0000-\u001f\u007f\u2028\u2029]/.test(v)
@@ -23,7 +22,7 @@ export const startAgentSchema = z.strictObject({
     "context: 1 to 65,536 bytes of text").describe("The content the person confirmed, exactly as they previewed it. It becomes the new agent's first task."),
   description: z.string().min(1).max(200).refine(v => !/[\u0000-\u001f\u007f]/.test(v)).optional()
     .describe("A short description of the agent. Default: where it came from."),
-  backend: z.enum(BACKENDS).optional().describe("The agent's CLI. Default: this Fleet's default backend."),
+  backend: z.enum(CLI_IDS).optional().describe("The agent's CLI. Default: this Fleet's default backend."),
 });
 export type StartAgentInput = z.infer<typeof startAgentSchema>;
 
