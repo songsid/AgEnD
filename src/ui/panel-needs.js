@@ -123,7 +123,7 @@ register("needs", {
     r_expired: "這個請求在決定前就過期了：沒有任何變更。", r_fleet_stopped: "套用前 fleet 已停止：沒有任何變更。",
     r_request_no_longer_current: "這個請求已不再有效（fleet 或 Windows 開關已改變）：沒有任何變更。",
     r_settings_changed: "提出請求後設定已變更：沒有任何變更。", r_apply_failed: "無法套用。",
-    e_owner_required: "只有網頁登入已驗證的 fleet 管理員，或在 AgEnD 這台電腦上的 fleet 擁有者，才能決定 agent 的請求。",
+    e_owner_required: "只有網頁登入已驗證的 Fleet 管理員，或在 AgEnD 這台電腦上的 Fleet 擁有者，才能決定 Agent 的請求。",
     e_confirmation_not_pending: "這個請求已經被決定或已過期。", e_not_found: "這個請求已不在這裡。",
   },
 });
