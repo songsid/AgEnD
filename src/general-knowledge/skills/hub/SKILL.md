@@ -801,7 +801,7 @@ sub-tabs (角色與指派 / 允許清單). In **Roles and assignments**, use the
 
 ### Earlier room messages sent to a Fleet agent
 
-An @agent reads the text of up to 30 recent messages since it joined the room. Files reach it only when attached to the message that @mentions it; files on earlier messages are not given to it. The first question carries the recent room window; later questions carry only messages after its confirmed input marker. On an updated Fleet, the rendered earlier-message JSON obeys `defaults.max_cross_instance_message_bytes` (12 KiB by default). Newest messages are kept, older omissions are counted, and a single oversized newest message is cut with a missing-byte note. The current question is not cut by this history rule. This is local Fleet rendering: no new wire field is required, and older Fleets keep their existing behavior.
+An @agent reads the text of up to 30 recent messages since it joined the room, plus the message being replied to. Files reach it only when attached to the message that @mentions it; files on earlier messages are not given to it. The first question carries the recent room window; later questions carry only messages after its confirmed input marker. On an updated Fleet, the rendered earlier-message JSON obeys `defaults.max_cross_instance_message_bytes` (12 KiB by default). Newest messages are kept, older omissions are counted, and a single oversized newest message is cut with a missing-byte note. The current question is not cut by this history rule. This is local Fleet rendering: no new wire field is required, and older Fleets keep their existing behavior.
 
 ## Room assistant administration
 
