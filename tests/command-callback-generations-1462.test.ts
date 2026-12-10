@@ -17,7 +17,7 @@ const GROUP = "-1001462";
 const rigs: Array<{ dir: string; any: any }> = [];
 afterEach(() => {
   for (const r of rigs.splice(0)) {
-    for (const map of [r.any.pendingModelSelects, r.any.pendingEffortSelects]) {
+    for (const map of [r.any.pendingNonceButtons]) {
       for (const entry of map.values()) clearTimeout(entry.timer);
     }
     rmSync(r.dir, { recursive: true, force: true });

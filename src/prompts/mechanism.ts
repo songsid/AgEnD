@@ -1,7 +1,12 @@
 import {
   CANCEL_CALLBACK_PREFIX,
+  BACKEND_SELECT_CALLBACK_PREFIX,
+  CLASSIC_BACKEND_CALLBACK_PREFIX,
+  CLASSIC_MODE_CALLBACK_PREFIX,
   CONTACT_CHANGE_CALLBACK_PREFIX,
   CONTACT_TICKET_PREFIX,
+  EFFORT_SELECT_CALLBACK_PREFIX,
+  MODEL_SELECT_CALLBACK_PREFIX,
   REMOTE_CARD_CALLBACK_PREFIX,
   SETTINGS_CONFIRM_CALLBACK_PREFIX,
   TIP_DISMISS_CALLBACK_PREFIX,
@@ -9,8 +14,11 @@ import {
   UPDATE_NOW_CALLBACK_PREFIX,
   REPLY_BUTTON_PREFIX,
   RETIRED_PROMPT_PREFIXES,
+  SELECTION_MENU_EXPIRY,
   WEB_MIRRORED_PROMPT_PREFIXES,
+  promptCallbackPattern,
   type PromptCallbackPrefix,
+  type SelectionMenuPrefix,
 } from "./registry.js";
 import { randomBytes } from "node:crypto";
 import type { ChannelAdapter, SendOpts } from "../channel/types.js";
@@ -34,6 +42,7 @@ import { promptReason, type PromptReason } from "./reasons.js";
 import { recordWebPromptCompletion, webPromptCompletion, webPromptFrame, webPromptKind, type WebPrompt, type WebPromptCompletion, type WebPromptProgress, type WebPromptViewer } from "./web.js";
 
 type RecentPrompt = Pick<NonceButtonEntry, "adapterId" | "chatId" | "threadId" | "messageId" | "prefix" | "requesterUserId" | "authChannelId" | "privateBody" | "allowAnyUser" | "decision"> & {
+  selectionExpired?: string;
   title: string;
   end: PromptEnd["kind"] | undefined;
   at: number | undefined;
@@ -79,6 +88,7 @@ export abstract class PromptMechanism {
   abstract sessionAuthorizationRequests(): SessionAuthorizationRequests;
   protected abstract lifecyclePin(name: string): () => boolean;
   protected abstract isModelAdmin(userId: string, channelId: string, adapterId?: string): boolean;
+  protected abstract selectionAdapter(adapterId: string): ChannelAdapter | undefined;
   protected abstract isHubPolicyAdmin(actor: ContactPerson): boolean;
   protected abstract mayAnswerRemoteCard(userId: string, entry: NonceButtonEntry): boolean;
   protected abstract handleTipDismiss(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean>;
@@ -104,11 +114,6 @@ export abstract class PromptMechanism {
   protected abstract handleExitRestartPrompt(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean>;
   protected abstract handleInteractivePromptAssist(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean>;
   protected abstract handleRemoteCardClick(data: AdapterCallbackData, callbackAdapterId: string, receivingAdapter?: ChannelAdapter): Promise<boolean>;
-  protected abstract handleClassicBackendSelection(data: AdapterCallbackData): Promise<boolean>;
-  protected abstract handleClassicModeSelection(data: AdapterCallbackData): Promise<boolean>;
-  protected abstract handleModelSelection(data: AdapterCallbackData, adapterId: string): Promise<boolean>;
-  protected abstract handleEffortSelection(data: AdapterCallbackData, adapterId: string): Promise<boolean>;
-  protected abstract handleBackendSelection(data: AdapterCallbackData, adapterId: string): Promise<boolean>;
   protected abstract handleHangPrompt(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean>;
   protected abstract handleCancelClick(instanceName: string, adapter: ChannelAdapter | null, data: AdapterCallbackData, adapterId: string): void;
 
@@ -174,6 +179,7 @@ export abstract class PromptMechanism {
       createdAt,
       deadline: createdAt + lifetime,
       durableKind: opts.durable?.kind,
+      selection: opts.selection,
     };
     entry.timer = setTimeout(() => this.expireNoncePrompt(nonce, entry), lifetime);
     entry.timer.unref?.();
@@ -183,13 +189,15 @@ export abstract class PromptMechanism {
       const choices = opts.choices.map(c => ({ id: `${opts.prefix}${nonce}:${c.action}`, label: c.label }));
       // #1990: place names link for the group the prompt is posted in; the dashboard's copy is plain (for now).
       const posted = opts.extra?.policySave ? { text: opts.message, opts: { threadId: opts.threadId } } : this.renderPlaces(opts.adapterId, opts.message, opts.threadId ? { threadId: opts.threadId } : undefined);
-      const sent: PrivateSentMessage = opts.deliver ? await opts.deliver(choices) : await opts.adapter.notifyAlert(opts.chatId, {
+      const posting: Promise<PrivateSentMessage> = opts.deliver ? opts.deliver(choices) : opts.adapter.notifyAlert(opts.chatId, {
         type: opts.alertType,
         instanceName: opts.instanceName,
         message: posted.text,
         ...(opts.extra?.policySave ? { literalText: true as const } : {}),
         choices,
       }, posted.opts);
+      if (entry.selection) entry.selectionPost = posting;
+      const sent = await posting;
       // Bind the nonce to the provider's canonical delivery address, not the
       // logical routing input. Telegram, for example, represents General as
       // AgEnD topic "1" on input but omits message_thread_id on the wire and in
@@ -298,8 +306,9 @@ export abstract class PromptMechanism {
        * button — so a fresh message is the only guaranteed feedback. */
       notice?: string;
       durableKind?: string;
+      selectionExpired?: string;
     },
-    authorize?: (userId: string, entry: NonceButtonEntry) => boolean | string,
+    authorize?: (userId: string, entry: NonceButtonEntry, action: string) => boolean | string,
   ): { entry: NonceButtonEntry; action: string } | "consumed" | null {
     if (!data.callbackData.startsWith(prefix)) return null;
     const match = data.callbackData.match(actionRe);
@@ -333,10 +342,12 @@ export abstract class PromptMechanism {
       // The same message may already carry the next step. Only its live
       // nonce can replace those controls.
       if ([...this.pendingNonceButtons.values()].some(e => e.prefix === prefix && e.messageId === data.messageId && this.promptPlaceMatches(e, data, callbackAdapterId))) {
-        data.ack?.(promptReason("unknown"));
+        data.ack?.(staleHandling?.selectionExpired && recent?.prefix === prefix
+          ? this.endedPressReason(recent, data, callbackAdapterId, key) : promptReason("unknown"));
         return "consumed";
       }
-      data.ack?.(this.endedPressReason(recent?.prefix === prefix ? recent : undefined, data, callbackAdapterId, key));
+      data.ack?.(!recent && staleHandling?.selectionExpired
+        ? staleHandling.selectionExpired : this.endedPressReason(recent?.prefix === prefix ? recent : undefined, data, callbackAdapterId, key));
       const adapter = receivingAdapter ?? this.adapter;
       const collapseFailed = () => this.logger.info({ prefix },
         "Could not collapse an expired prompt's buttons");
@@ -365,6 +376,12 @@ export abstract class PromptMechanism {
       webActorLabel = viewer.actor?.label;
     }
     const matchesPlace = this.promptPlaceMatches(pending, data, callbackAdapterId);
+    if (pending.selection) {
+      // A selection can arrive before its post resolves. An unbound menu is never actionable.
+      if (!pending.messageId) { data.ack?.(staleHandling?.selectionExpired); return "consumed"; }
+      if (!matchesPlace || pending.threadId !== data.threadId) { data.ack?.(promptReason("menu-place")); return "consumed"; }
+      if (!data.userId || pending.requesterUserId !== data.userId) { data.ack?.(promptReason("menu-opener")); return "consumed"; }
+    }
     const audience = this.promptAudience(pending, pending.adapterId, pending.remoteCard?.requiresAdmin);
     const addressee: PromptAudience | undefined = pending.requesterUserId
       ? { rule: "addressee", userId: pending.requesterUserId } : undefined;
@@ -388,7 +405,7 @@ export abstract class PromptMechanism {
       data.ack?.(promptReason("addressee"));
       return "consumed";
     }
-    const allowed = fromWeb || (!!data.userId && (authorize ? authorize(data.userId, pending) : mayPress(audience, data.userId)));
+    const allowed = fromWeb || (!!data.userId && (authorize ? authorize(data.userId, pending, match[2]) : mayPress(audience, data.userId)));
     if (allowed !== true) {
       this.logger.warn({ prefix, userId: data.userId }, "Rejected an unauthorized button callback");
       data.ack?.(typeof allowed === "string" ? allowed : promptReason(audience.rule));
@@ -398,7 +415,7 @@ export abstract class PromptMechanism {
     if (this.promptOverdue(pending)) {
       this.expireNoncePrompt(match[1], pending);
       const title = this.endedPromptTitle(pending);
-      data.ack?.(title ? promptReason("ended-expired", title, promptTime(pending.deadline!)) : promptReason("unknown"));
+      data.ack?.(staleHandling?.selectionExpired ?? (title ? promptReason("ended-expired", title, promptTime(pending.deadline!)) : promptReason("unknown")));
       return "consumed";
     }
 
@@ -430,7 +447,7 @@ export abstract class PromptMechanism {
       }
     }
 
-    data.ack?.();
+    if (!pending.selection) data.ack?.();
     // Claim before any await: double clicks and duplicate callback delivery
     // can never act twice for state-changing actions.
     this.pendingNonceButtons.delete(match[1]);
@@ -471,6 +488,7 @@ export abstract class PromptMechanism {
   private endedPressReason(recent: RecentPrompt | undefined, data: AdapterCallbackData, adapterId: string, messageKey: string): string {
     // An old client snapshot is not evidence that the person can be told a title or decision.
     if (!recent || !this.promptPlaceMatches(recent, data, adapterId)
+        || (recent.selectionExpired !== undefined && recent.threadId !== data.threadId)
         || (recent.requesterUserId && recent.requesterUserId !== data.userId)) return promptReason("unknown");
     const audience = this.promptAudience(recent, adapterId);
     // These owners decide against the live request. Its private plan or
@@ -478,8 +496,9 @@ export abstract class PromptMechanism {
     if (audience.rule === "authority-admin" || audience.rule === "allowed-users"
         || !maySee(audience, data.userId, "same-as-press", false)) return promptReason("unknown");
     if (this.answeringNonceMessages?.has(messageKey)) return promptReason("busy");
+    if (recent.selectionExpired && recent.end !== "answered") return recent.selectionExpired;
     if (recent.end === "expired" && recent.title && recent.at !== undefined) return promptReason("ended-expired", recent.title, promptTime(recent.at));
-    if (recent.end === "answered" && recent.decision) return promptReason("ended-answered", recent.decision.actor);
+    if ((recent.end === "answered" || recent.selectionExpired) && recent.decision) return promptReason("ended-answered", recent.decision.actor);
     return promptReason("unknown");
   }
 
@@ -560,17 +579,61 @@ export abstract class PromptMechanism {
     if (await this.handleExitRestartPrompt(data, adapterId, adapter)) return true;
     if (await this.handleInteractivePromptAssist(data, adapterId, adapter)) return true;
     if (await this.handleRemoteCardClick(data, adapterId, adapter)) return true;
-    if (await this.handleClassicBackendSelection(data)) return true;
-    if (await this.handleClassicModeSelection(data)) return true;
-    if (await this.handleModelSelection(data, adapterId)) return true;
-    if (await this.handleEffortSelection(data, adapterId)) return true;
-    if (await this.handleBackendSelection(data, adapterId)) return true;
+    if (await this.handleClassicBackendSelection(data, adapterId, adapter)) return true;
+    if (await this.handleClassicModeSelection(data, adapterId, adapter)) return true;
+    if (await this.handleModelSelection(data, adapterId, adapter)) return true;
+    if (await this.handleEffortSelection(data, adapterId, adapter)) return true;
+    if (await this.handleBackendSelection(data, adapterId, adapter)) return true;
     if (await this.handleHangPrompt(data, adapterId, adapter)) return true;
     if (data.callbackData.startsWith(CANCEL_CALLBACK_PREFIX)) {
       this.handleCancelClick(data.callbackData.slice(CANCEL_CALLBACK_PREFIX.length), adapter ?? null, data, adapterId);
       return true;
     }
     return false;
+  }
+
+  protected handleModelSelection(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
+    return this.handleSelectionMenu(MODEL_SELECT_CALLBACK_PREFIX, data, adapterId, adapter);
+  }
+
+  protected handleEffortSelection(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
+    return this.handleSelectionMenu(EFFORT_SELECT_CALLBACK_PREFIX, data, adapterId, adapter);
+  }
+
+  protected handleBackendSelection(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean> {
+    return this.handleSelectionMenu(BACKEND_SELECT_CALLBACK_PREFIX, data, adapterId, adapter);
+  }
+
+  protected handleClassicBackendSelection(data: AdapterCallbackData, adapterId = this.adapter?.id ?? "", adapter?: ChannelAdapter): Promise<boolean> {
+    return this.handleSelectionMenu(CLASSIC_BACKEND_CALLBACK_PREFIX, data, adapterId, adapter);
+  }
+
+  protected handleClassicModeSelection(data: AdapterCallbackData, adapterId = this.adapter?.id ?? "", adapter?: ChannelAdapter): Promise<boolean> {
+    return this.handleSelectionMenu(CLASSIC_MODE_CALLBACK_PREFIX, data, adapterId, adapter);
+  }
+
+  private async handleSelectionMenu(prefix: SelectionMenuPrefix, data: AdapterCallbackData, adapterId: string, adapter = this.selectionAdapter(adapterId)): Promise<boolean> {
+    if (!data.callbackData.startsWith(prefix)) return false;
+    // Discord ephemeral menus bind to the channel snowflake, also unique in secondary guilds.
+    const click = adapter?.type === "discord" ? { ...data, chatId: data.threadId ?? data.chatId, threadId: undefined }
+      : adapter?.type === "telegram" && data.threadId === "1" ? { ...data, threadId: undefined } : data;
+    const pattern = promptCallbackPattern(prefix, /([0-9a-f]{32}):([a-zA-Z0-9_.-]+)$/);
+    const nonce = pattern.exec(click.callbackData)?.[1];
+    const posting = nonce ? this.pendingNonceButtons.get(nonce) : undefined;
+    if (posting?.prefix === prefix && !posting.messageId && posting.adapterId === adapterId
+      && posting.requesterUserId === click.userId) await posting.selectionPost?.catch(() => {});
+    const result = this.consumeNonceCallback(prefix, pattern, click, adapterId, adapter,
+      { selectionExpired: t(SELECTION_MENU_EXPIRY[prefix]) }, (userId, entry, actionId) => {
+        const selection = entry.selection;
+        const action = selection?.actions.get(actionId);
+        return !selection || action === undefined ? promptReason("menu-option") : selection.authorize(userId, action);
+      });
+    if (result === null) return false;
+    if (result !== "consumed") {
+      const selection = result.entry.selection!;
+      await selection.apply(selection.actions.get(result.action)!, result.entry, click);
+    }
+    return true;
   }
 
   /**
@@ -730,6 +793,10 @@ export abstract class PromptMechanism {
     }, progress);
   }
 
+  protected settleSelectionMenu(entry: NonceButtonEntry, text: string, edit: (text: string) => Promise<void>): Promise<void> | undefined {
+    return this.settle(entry, { kind: "answered", text }, { editClicked: edit });
+  }
+
   /**
    * Collapse every still-armed button prompt, for a fleet that is going away.
    *
@@ -807,11 +874,12 @@ export abstract class PromptMechanism {
         return;
       }
     }
-    const status = claimed && end.kind === "expired"
+    const status = entry.selection && end.kind !== "answered" ? entry.expiredText
+      : claimed && end.kind === "expired"
       ? t("prompt.outcome.expired_after_press", promptTime(end.at))
       : claimed && end.kind === "stopped" ? t("prompt.outcome.restarted_after_press") : promptOutcome(end);
     if (first || end.kind === "answered") this.webPromptGone(entry, status, progress);
-    if (!store || !id) return settlePrompt(entry, status, options);
+    if (!store || !id) return settlePrompt(entry.selection ? { ...entry, endContext: undefined } : entry, status, options);
     // A failed edit leaves the durable settlement pending. Do not announce it elsewhere.
     if (this.durablePromptEdits.has(id)) return;
     const pending = settlePrompt(entry, status, { ...options, fallback: undefined });
@@ -835,6 +903,7 @@ export abstract class PromptMechanism {
     const title = this.endedPromptTitle(entry);
     ended.set(nonceMessageKey(adapterId, chatId, messageId!) + "\0" + nonce, {
       adapterId, chatId, threadId, messageId, prefix, requesterUserId, authChannelId, privateBody, allowAnyUser, decision,
+      selectionExpired: entry.selection ? entry.expiredText : undefined,
       title, end: end?.kind, at: end && end.kind !== "answered" ? end.at : decision?.at,
     });
     if (ended.size > 1024) ended.delete(ended.keys().next().value!);
