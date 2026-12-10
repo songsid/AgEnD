@@ -22,6 +22,7 @@ import { PanelHeader, setTitle, statusClass, statusLabel, openDrawer } from "/as
 import { InstanceSwitch } from "/assets/instance-switch.js";
 import { AgentSheetButton, usePhone } from "/assets/agent-sheet.js";
 import { HeaderSlot, HeaderTools } from "/assets/header-tools.js";
+import { namesOf, supportsInstanceFeature } from "/assets/instance-nav.js";
 import { Empty, ErrorState, Skeleton } from "/assets/ui-states.js";
 import { toast } from "/assets/ui-toast.js";
 import { confirmedWrite } from "./settings-confirm.js";
@@ -103,12 +104,19 @@ export const PAGE_MAX = 1000;
 
 const isError = (x) => x.kind === "error" || (x.kind === "event" && x.type !== "working_state") || x.status === "failed" || x.status === "interrupted";
 
+// M-4327: the name this page shows for the agent — its chat header's: a Windows agent's display name, else the
+// person's names choice. Kept here, not exported from instance-nav.js: a tab opened before an upgrade still has the
+// older instance-nav.js, and a page loaded later may take only what that one has (chat-stale-shell-3052).
+const shownName = (it, name) => !it ? name : it.runtime === "windows" ? (typeof it.display_name === "string" && it.display_name.trim()) || name
+  : namesOf(it).primary || name;
+
 export function LogPanel({ route, navKey }) {
   const pane = paneContext.usePane?.();
   const app = useStore(appStore);
   const name = route.instance;
   const inst = app.instances.find((i) => i.name === name) || null;
-  useEffect(() => { if (pane?.focused !== false) setTitle(`${name} · ${t("app.log")}`); }, [name, navKey, pane?.focused]);
+  const shown = shownName(inst, name);
+  useEffect(() => { if (pane?.focused !== false) setTitle(`${shown} · ${t("app.log")}`); }, [shown, navKey, pane?.focused]);
   if (!app.ready) return html`<div data-effect-panel="log" class="panel p-log"><${PanelHeader} title=${name} /><div data-trust="panel-content" class="panel-body"><${Skeleton} lines=${6} /></div></div>`;
   if (!inst) {
     return html`<div data-effect-panel="log" class="panel p-log"><${PanelHeader} title=${name} />
@@ -122,6 +130,7 @@ export function LogPanel({ route, navKey }) {
 function LogView({ name, inst, navKey, exec, awaiting }) {
   const phone = usePhone();   // M-3166 PR 5: a phone's header is "← name ● ⋯" (the ⋯ sheet holds the rest)
   const lease = useLease(`log:${name}`);
+  const usage = supportsInstanceFeature(inst, "usage");   // M-4327: as Chat's header (a Windows agent reports none)
   const [state, setState] = useState({ phase: "loading" });   // loading | off | on | failed
   const [steps, setSteps] = useState([]);
   const [events, setEvents] = useState([]);
@@ -284,7 +293,7 @@ function LogView({ name, inst, navKey, exec, awaiting }) {
       ${["all", "tools", "errors"].map((k) => html`<button key=${k} type="button" class=${`chip-btn${filter === k ? " on" : ""}`} aria-pressed=${filter === k ? "true" : "false"} onClick=${() => setFilter(k)}>${tl(k)}</button>`)}
       <span class="grow"></span><span class="log-live" title=${tl("live")}><span class="dot running" aria-hidden="true"></span>${tl("live")}</span></div>` : null;
   return html`<div data-effect-panel="log" class="panel p-log">
-    <${PanelHeader} title=${name} sub=${sub} pageControls=${{ navKey }} nav=${html`<${InstanceSwitch} name=${name} current="log" />`}><${HeaderTools} navKey=${navKey} /><${HeaderSlot} />${phone ? html`<${AgentSheetButton} name=${name} inst=${inst} current="log" navKey=${navKey} />` : null}</${PanelHeader}>
+    <${PanelHeader} title=${shownName(inst, name)} sub=${sub} pageControls=${{ navKey, usage }} nav=${html`<${InstanceSwitch} name=${name} instance=${inst} current="log" />`}><${HeaderTools} navKey=${navKey} usage=${usage} /><${HeaderSlot} />${phone ? html`<${AgentSheetButton} name=${name} inst=${inst} current="log" navKey=${navKey} />` : null}</${PanelHeader}>
     ${tools}
     <div data-trust="panel-content" class="panel-body log-body" ref=${scroller} onScroll=${onScroll}><div class="col log-col">${content}</div></div>
   </div>`;
