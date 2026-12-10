@@ -32270,7 +32270,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private async postSelectionMenu(
-    origin: SelectionMenuMessage & { instanceName: string; userId: string; channelId: string; adapterId?: string },
+    origin: SelectionMenuMessage & { instanceName: string; userId: string; channelId: string; adapterId?: string; instanceCurrent?: () => boolean },
     prefix: SelectionMenuPrefix,
     message: string,
     options: Array<{ action: string; label: string }>,
@@ -32300,7 +32300,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       expiredText: t(SELECTION_MENU_EXPIRY[prefix]),
       timeoutMs: SELECTION_MENU_TIMEOUT_MS,
       extra: { requesterUserId: origin.userId, allowAnyUser: true },
-      selection: { actions, authorize, apply },
+      selection: { actions, authorize, apply: async (action, entry, data) => {
+        if (origin.instanceCurrent && !origin.instanceCurrent()) {
+          const notice = t("menu.instance_replaced", this.shownInstanceName(origin.instanceName));
+          data.ack?.(notice);
+          const consumed = this.withSelectionReply({ ...origin, prompt: entry, menuMessageId: entry.messageId }, data);
+          await this.endSelectionMenu(consumed, notice).catch(() => {});
+          return;
+        }
+        data.ack?.();
+        await apply(action, entry, data);
+      } },
       deliver: async buttons => {
         const messageId = await post(buttons);
         if (!messageId) throw new Error("The selection menu has no message id");
@@ -32310,8 +32320,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   private authorizeInstanceSelection(origin: EffortMenu, userId: string, adapterId: string): true | string {
-    if (!this.menuClickStillCurrent(origin.instanceName, userId, origin.channelId, adapterId, origin.adapterChatId)) return t("menu.click_stale");
-    return origin.instanceCurrent() || t("menu.instance_replaced", this.shownInstanceName(origin.instanceName));
+    return this.menuClickStillCurrent(origin.instanceName, userId, origin.channelId, adapterId, origin.adapterChatId)
+      || t("menu.click_stale");
   }
 
   private withSelectionReply<T extends SelectionMenuMessage>(pending: T, data: AdapterCallbackData): T {

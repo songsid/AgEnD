@@ -430,7 +430,7 @@ export abstract class PromptMechanism {
       }
     }
 
-    data.ack?.();
+    if (!pending.selection) data.ack?.();
     // Claim before any await: double clicks and duplicate callback delivery
     // can never act twice for state-changing actions.
     this.pendingNonceButtons.delete(match[1]);
