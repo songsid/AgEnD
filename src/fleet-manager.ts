@@ -8079,6 +8079,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       store,
       now: () => Date.now(),
       adapterFor: (adapterId) => this.worlds.get(adapterId)?.adapter ?? (adapterId === this.getPrimaryAdapterId() ? this.adapter ?? undefined : undefined),
+      adapterConfigured: (adapterId) => {
+        const fleet = this.fleetConfig;
+        return !fleet || (fleet.channels ?? (fleet.channel ? [fleet.channel] : [])).some(ch => (ch.id ?? ch.type) === adapterId);
+      },
       mayClick: (set, userId) => this.mayAnswerReplyButtons(set.instance, set.adapterId, userId),
       deliver: (set, button, by) => this.deliverReplyButtonChoice(set, button, by),
       publish: (instance, view) => this.emitSseEvent("reply_buttons", { instance, buttons: view }),
