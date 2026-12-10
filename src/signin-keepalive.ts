@@ -77,7 +77,8 @@ const WORK_DIR = "signin-keepalive";
 export type Outcome =
   | "refreshed" | "fallback_refreshed" | "not_needed" | "checked"   // fine ("checked": signed in, the renewal not readable — macOS Keychain)
   | "in_use" | "unsupported" | "keyring"                           // left alone ("keyring": Antigravity's default sign-in is in the system keyring: no file to renew or read back)
-  | "not_renewed" | "needs_sign_in" | "transient";                 // wants attention (transient: after a while)
+  | "not_renewed"                                                  // M-4316: not moved by the check, nothing proves it ended (Claude Code renews it on use): no Needs you
+  | "needs_sign_in" | "transient";                                 // wants attention (transient: after a while)
 
 export interface KeepAliveRecord {
   lastAt?: number;
@@ -174,13 +175,13 @@ export function nextRecord(prev: KeepAliveRecord | undefined, outcome: Outcome, 
   }
   const { failCount: _c, failSince: _s, attentionSince: _a, keptBy: _k, idleLookAt: _i, endedInUse: _e, ...rest } = base;
   if (outcome === "in_use") return { ...rest, ...(facts.keptBy ? { keptBy: facts.keptBy } : {}), ...(facts.idleLookAt !== undefined ? { idleLookAt: facts.idleLookAt } : {}) };
-  if (outcome === "needs_sign_in" || outcome === "not_renewed") {
-    return { ...rest, ...(outcome === "needs_sign_in" && facts.endedInUse ? { endedInUse: true as const } : {}), attentionSince: prev?.outcome === outcome && prev.attentionSince !== undefined ? prev.attentionSince : now };
+  if (outcome === "needs_sign_in") {
+    return { ...rest, ...(facts.endedInUse ? { endedInUse: true as const } : {}), attentionSince: prev?.outcome === outcome && prev.attentionSince !== undefined ? prev.attentionSince : now };
   }
   return rest;
 }
 
-export type AttentionKind = "needs_sign_in" | "not_renewed" | "transient";
+export type AttentionKind = "needs_sign_in" | "transient";
 export interface KeepAliveAttention { backend: KeepAliveBackend; profile: string | null; kind: AttentionKind; since: number; endsAt?: number; failedSince?: number; endedInUse?: true }
 
 /** What wants a person now, from the switched-on sign-ins' records (pure; the end date is recomputed on each read). */
@@ -189,7 +190,9 @@ export function attentionOf(entries: readonly KeepAliveEntry[], now: number): Ke
   for (const e of entries) {
     if (!e.enabled || !e.record) continue;
     const r = e.record;
-    if ((r.outcome === "needs_sign_in" || r.outcome === "not_renewed" || r.outcome === "transient") && r.attentionSince !== undefined) {
+    // M-4316: `not_renewed` is not here (a record stored by an older version with its attentionSince included): the status
+    // check not moving the token proves nothing (a server gate can keep it from refreshing), and Claude Code renews it on use.
+    if ((r.outcome === "needs_sign_in" || r.outcome === "transient") && r.attentionSince !== undefined) {
       out.push({ backend: e.backend, profile: e.profile, kind: r.outcome, since: r.attentionSince, ...(r.outcome === "transient" && r.failSince !== undefined ? { failedSince: r.failSince } : {}),
         ...(r.outcome === "needs_sign_in" && r.endedInUse ? { endedInUse: true as const } : {}) });
     }
@@ -646,7 +649,7 @@ export class SignInKeepAlive {
       if (!quiet) notify = true;
       // M-4296: an hourly look that found it still in use, as before, is not logged again.
       if (record.outcome === "in_use" && sameState(e.record, record)) continue;
-      this.deps.log(record.outcome === "transient" || record.outcome === "needs_sign_in" || record.outcome === "not_renewed" ? "warn" : "info", "Sign-in keep-alive", {
+      this.deps.log(record.outcome === "transient" || record.outcome === "needs_sign_in" ? "warn" : "info", "Sign-in keep-alive", {
         backend: e.backend, profile: e.profile ?? "(default)", outcome: record.outcome,
         // M-2932: no endsAt — the stored end date is not a deadline, and a log line naming it reads like one.
         ...(record.expiresAt ? { expiresAt: iso(record.expiresAt) } : {}),

@@ -84,11 +84,17 @@ describe("failures into Needs you", () => {
     const ok = nextRecord(two, "refreshed", NOW + 3 * DAY);
     expect(ok.failCount).toBeUndefined(); expect(ok.attentionSince).toBeUndefined(); expect(ok.outcome).toBe("refreshed");
   });
-  it("needs_sign_in and not_renewed want attention at once, dated by their first run", () => {
+  it("needs_sign_in wants attention at once, dated by its first run; not_renewed never does (M-4316)", () => {
     const a = nextRecord(undefined, "needs_sign_in", NOW);
     expect(a.attentionSince).toBe(NOW);
     expect(nextRecord(a, "needs_sign_in", NOW + DAY).attentionSince).toBe(NOW);
-    expect(nextRecord(a, "not_renewed", NOW + DAY).attentionSince).toBe(NOW + DAY);
+    expect(nextRecord(a, "not_renewed", NOW + DAY).attentionSince).toBeUndefined();
+    expect(nextRecord(undefined, "not_renewed", NOW).attentionSince).toBeUndefined();
+    expect(nextRecord(nextRecord(undefined, "not_renewed", NOW), "needs_sign_in", NOW + DAY).attentionSince).toBe(NOW + DAY);
+  });
+  it("M-4316: a not_renewed record an older version stored with its attentionSince raises no line", () => {
+    const e = { backend: "claude-code" as const, profile: "work", enabled: true, record: { outcome: "not_renewed" as const, attentionSince: NOW - DAY, expiresAt: NOW - 3600e3 } };
+    expect(attentionOf([e], NOW)).toEqual([]);
   });
   it("M-2932: no line from the stored end date (it renews: not a deadline), near or past; a refused refresh still asks", () => {
     const e = (endsAt: number, outcome = "refreshed" as const, enabled = true) => ({ backend: "claude-code" as const, profile: "work", enabled, record: { outcome, endsAt } });
@@ -139,12 +145,13 @@ describe("Claude Code runs", () => {
     expect(recordOf(f)?.outcome).toBe("not_needed");
     expect(f.runners.claudeStatus).not.toHaveBeenCalled();
   });
-  it("not renewed and no fallback allowed → not_renewed (Needs you at once); allowed → the tiny request, then fallback_refreshed", async () => {
+  it("M-4316: the status check left the token unmoved, no fallback allowed → not_renewed, no Needs you (Claude Code renews it on use); allowed → the tiny request, then fallback_refreshed", async () => {
     const f = fixture("claude-code");
     claudeCreds(f.home, { expiresAt: NOW - 3600e3 });
     await f.ka.tick({ force: true });
-    expect(recordOf(f)).toMatchObject({ outcome: "not_renewed", attentionSince: NOW });
-    expect(f.ka.attention().map(a => a.kind)).toEqual(["not_renewed"]);
+    expect(recordOf(f)?.outcome).toBe("not_renewed");
+    expect(recordOf(f)?.attentionSince).toBeUndefined();
+    expect(f.ka.attention()).toEqual([]);
     expect(f.runners.claudeFallback).not.toHaveBeenCalled();
     const g = fixture("claude-code", { fallback: true });
     claudeCreds(g.home, { expiresAt: NOW - 3600e3 });
@@ -152,6 +159,18 @@ describe("Claude Code runs", () => {
     await g.ka.tick({ force: true });
     expect(recordOf(g)).toMatchObject({ outcome: "fallback_refreshed" });
     expect(g.ka.attention()).toEqual([]);
+  });
+  it("M-4316: the allowed fallback also leaves the token unmoved → not_renewed, still no Needs you; a later blanked login asks at once", async () => {
+    const f = fixture("claude-code", { fallback: true });
+    claudeCreds(f.home, { expiresAt: NOW - 3600e3 });
+    f.runners.claudeFallback.mockImplementation(async () => ({ code: 0 }));
+    await f.ka.tick({ force: true });
+    expect(f.runners.claudeFallback).toHaveBeenCalledTimes(1);
+    expect(recordOf(f)?.outcome).toBe("not_renewed");
+    expect(f.ka.attention()).toEqual([]);
+    f.runners.claudeStatus.mockImplementation(async () => { claudeCreds(f.home, { expiresAt: 0, accessToken: "", refreshToken: "" }); return { code: 0, loggedIn: true }; });
+    await f.ka.tick({ force: true });
+    expect(f.ka.attention().map(x => x.kind)).toEqual(["needs_sign_in"]);
   });
   it("the server refused the refresh token (the CLI blanked the login, yet says signed in) → needs_sign_in; the fallback never runs", async () => {
     const f = fixture("claude-code", { fallback: true });

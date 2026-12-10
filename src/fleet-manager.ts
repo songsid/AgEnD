@@ -28919,7 +28919,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     const p2 = (n: number) => String(n).padStart(2, "0");
     const day = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
     const owner = this.worlds.keys().next().value;
-    // M-2932: only what a refresh showed (needs_sign_in, not_renewed, transient) — never a stored end date (M-4297's
+    // M-2932: only what a refresh showed (needs_sign_in, transient) — never a stored end date (M-4297's
     // early warning, below, is the one exception: Team and Enterprise logins, as the CLI warns).
     return ka.attention().map(a => ({
       backend: a.backend, profile: a.profile, kind: a.kind, since: a.since, signIn: this.signInFromDashboard(a.backend, a.profile),
