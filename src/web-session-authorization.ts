@@ -144,7 +144,8 @@ export interface SessionAuthorizationDeps {
   /** Edit the card in place: new text, these buttons (none: removed). */
   editCard(owner: AuthorizationOwner, where: { chatId: string; messageId: string }, text: string, choices: Array<{ id: string; label: string }>): Promise<void>;
   /** §3 at the tap, then record it (FleetManager.authorizeWebSession); the session read again by its handle. */
-  authorize(handle: string, peer: WebPeer): { ok: true; until: number } | { ok: false; refusal: WebAuthorityRefusal | "session_gone" };
+  /** M-4333: `owner` is the account the card was sent to; a session owned by another account is not authorized. */
+  authorize(handle: string, peer: WebPeer, owner: AuthorizationOwner): { ok: true; until: number } | { ok: false; refusal: WebAuthorityRefusal | "session_gone" };
   /**
    * Not me: sign this session out and end its authorization. `durable`: the sign-out is recorded (WebSessionStore:
    * false only when the file could neither be rewritten nor removed — a restart may bring the session back);
@@ -379,7 +380,7 @@ export class SessionAuthorizationRequests {
       return true;
     }
     this.forget(c);
-    const r = this.deps.authorize(c.handle, c.peer);
+    const r = this.deps.authorize(c.handle, c.peer, c.owner);
     data.ack?.();
     if (!r.ok) {
       c.state = "refused";

@@ -170,6 +170,7 @@ export const WRITER_INVENTORY: readonly Writer[] = [
   home("skipped-skills.json", "post-commit", "skill sync"),
   home("web-app-icon", "post-commit", "web settings"),
   home("web-authority.json", "post-commit", "web sign-in"),
+  home("web-authorization-cards.json", "post-commit", "web sign-in"),
   home("web-authorizations.json", "post-commit", "web sign-in"),
   home("web-devices.json", "post-commit", "web sign-in"),
   home("web-host-authorized", "post-commit", "web host"),

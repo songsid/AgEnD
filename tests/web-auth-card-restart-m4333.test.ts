@@ -136,6 +136,17 @@ describe("a pending card after a restart", () => {
   });
 });
 
+describe("Confirm authorizes only the session of the account the card was sent to (Fable)", () => {
+  it("the owner is handed to authorize, which judges it", async () => {
+    const seen: unknown[] = [];
+    const h = rig({ cards: [] }, clockAt(), { authorize: (_h, _p, owner) => { seen.push(owner); return { ok: false, refusal: "session_gone" }; } });
+    await ask(h);
+    await h.press(h.sent[0]!.choices[0]!);
+    expect(seen).toEqual([OWNER]);
+    expect(h.edits.at(-1)).toEqual({ text: "REFUSED", choices: [] });
+  });
+});
+
 describe("a press on a card nobody holds", () => {
   it("is told so, and the buttons come off with the text kept", async () => {
     const h = rig({ cards: [] }, clockAt());
@@ -213,6 +224,21 @@ describe("the FleetManager wiring across a restart (two real managers on one dat
     expect(b.s.webSessions.authenticate(sessionId, tokenEpoch(TOKEN), { touch: false }), "Not me signed it out").toBeNull();
     expect(b.adapter.editMessageRemoveButtons).toHaveBeenCalledWith("dm-admin", "m1", expect.stringContaining("signed out"));
     expect(JSON.parse(readFileSync(join(dir, "web-authorization-cards.json"), "utf8")).cards).toEqual([]);
+    b.close();
+  });
+  it("a stored card naming a session owned by another account authorizes nothing (Fable)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agend-m4333-fm-")); dirs.push(dir);
+    writeFileSync(join(dir, "web.token"), TOKEN, { mode: 0o600 });
+    const b = manager(dir);
+    (b.fm.fleetConfig as any).channel.access.allowed_users.push("admin2");              // another admin: §3 alone would pass
+    const { sessionId, record } = b.s.webSessions.create({ tier: "admin", surface: "local", label: "Firefox on Mac", tokenEpoch: tokenEpoch(TOKEN), owner: { adapterId: "owner", userId: "admin2" } });
+    const nonce = "d".repeat(32);
+    writeFileSync(join(dir, "web-authorization-cards.json"), JSON.stringify({ v: 1, cards: [{ nonce, handle: record.handle, owner: OWNER, label: "Firefox on Mac", peer: "loopback",
+      state: "pending", where: { chatId: "dm-admin", messageId: "m5" }, expiresAtWall: Date.now() + 60_000 }] }), { mode: 0o600 });
+    await b.s.dispatchAdapterCallback({ callbackData: `wauth:${nonce}:confirm`, chatId: "dm-admin", messageId: "m5", userId: "admin", ack: vi.fn() }, "owner", b.adapter);
+    expect(b.adapter.editMessageRemoveButtons, "the card says it was not authorized").toHaveBeenCalledWith("dm-admin", "m5", expect.stringContaining("Not authorized"));
+    const again = b.s.webSessions.authenticate(sessionId, tokenEpoch(TOKEN), { touch: false });
+    expect(b.s.webAuthority({ session: again, gateway: false, peer: "loopback", instance: "general" }).authority.kind).not.toBe("web-verified");
     b.close();
   });
   it("a press on a card from before storage (unknown here) is answered in the person's language and its buttons removed", async () => {
