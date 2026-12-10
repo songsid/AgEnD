@@ -45,11 +45,40 @@ function isCallbackPosition(node: ts.Node, callbackNames: ReadonlySet<string>): 
       return parent.parent.properties.some(p => ts.isPropertyAssignment(p) && propertyName(p.name) === "choices");
     }
   }
-  if (ts.isCallExpression(parent) && parent.arguments[0] === value && ts.isPropertyAccessExpression(parent.expression)) {
-    if (parent.expression.name.text === "setCustomId" || parent.expression.name.text === "consumeNonceCallback") return true;
-    if (parent.expression.expression.getText().endsWith("callbackData")) return true;
+  if (ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression)) {
+    const method = parent.expression.name.text;
+    // InlineKeyboard.text(label, callbackId) sends only its second argument as an ID.
+    if (method === "text" && value.getSourceFile().fileName === "channel/adapters/telegram.ts") {
+      return parent.arguments[1] === value;
+    }
+    return parent.arguments[0] === value
+      && (method === "setCustomId" || method === "consumeNonceCallback" || parent.expression.expression.getText().endsWith("callbackData"));
   }
   return false;
+}
+
+function unregisteredCallbackLiterals(path: string, text: string): string[] {
+  const registered = new Set<string>(Object.values(CALLBACK_PREFIXES));
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  const callbackNames = new Set<string>();
+  const duplicates: string[] = [];
+  function findNamedIds(node: ts.Node): void {
+    if (ts.isIdentifier(node) && isCallbackPosition(node, callbackNames)) callbackNames.add(node.text);
+    ts.forEachChild(node, findNamedIds);
+  }
+  function visit(node: ts.Node): void {
+    const prefix = literalPrefix(node);
+    const knownParserOrDeclaration = prefix && registered.has(prefix)
+      && (ts.isRegularExpressionLiteral(node) || (ts.isStringLiteralLike(node) && node.text === prefix));
+    if (prefix && (knownParserOrDeclaration || isCallbackPosition(node, callbackNames))) {
+      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+      duplicates.push(`${path}:${line} ${prefix}`);
+    }
+    ts.forEachChild(node, visit);
+  }
+  findNamedIds(source);
+  visit(source);
+  return duplicates;
 }
 
 describe("prompt callback prefixes", () => {
@@ -61,28 +90,21 @@ describe("prompt callback prefixes", () => {
   });
 
   it("uses the registry for emitted IDs and their parsers", () => {
-    const registered = new Set<string>(Object.values(CALLBACK_PREFIXES));
-    const duplicates: string[] = [];
-    for (const path of callbackSources) {
-      const source = ts.createSourceFile(path, readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
-      const callbackNames = new Set<string>();
-      function findNamedIds(node: ts.Node): void {
-        if (ts.isIdentifier(node) && isCallbackPosition(node, callbackNames)) callbackNames.add(node.text);
-        ts.forEachChild(node, findNamedIds);
-      }
-      findNamedIds(source);
-      function visit(node: ts.Node): void {
-        const prefix = literalPrefix(node);
-        const knownParserOrDeclaration = prefix && registered.has(prefix)
-          && (ts.isRegularExpressionLiteral(node) || (ts.isStringLiteralLike(node) && node.text === prefix));
-        if (prefix && (knownParserOrDeclaration || isCallbackPosition(node, callbackNames))) {
-          const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-          duplicates.push(`${path}:${line} ${prefix}`);
-        }
-        ts.forEachChild(node, visit);
-      }
-      visit(source);
-    }
+    const duplicates = callbackSources.flatMap(path =>
+      unregisteredCallbackLiterals(path, readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8")),
+    );
     expect(duplicates).toEqual([]);
+  });
+
+  it("catches direct and named Telegram keyboard IDs while allowing ordinary labels", () => {
+    const path = "channel/adapters/telegram.ts";
+    const fixture = [
+      'const id = `named-id:${nonce}`;',
+      'new InlineKeyboard().text("label: direct button", "direct-id:fixture").text("Named button", id);',
+    ].join("\n");
+    expect(unregisteredCallbackLiterals(path, fixture)).toEqual([
+      `${path}:1 named-id:`,
+      `${path}:2 direct-id:`,
+    ]);
   });
 });
