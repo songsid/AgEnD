@@ -16,9 +16,9 @@ export function roomContext(core: HubCore, db: Database.Database, post: { id: st
     .all(post.room_id, post.sequence, floor, after, floor) as Row[];
   const anchor = post.reply_to ? db.prepare("SELECT * FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=? AND COALESCE((SELECT audience_sequence FROM hub_room_post_lineage l WHERE l.post_id=hub_room_posts.id),sequence)>=? AND deleted_at IS NULL").get(post.reply_to, post.room_id, floor, floor) as Row | undefined : undefined;
   if (anchor && !rows.some(r => r.id === anchor.id)) rows.push(anchor);
-  const store = includeFileCount ? core.deps.attachments : undefined;
+  const files = includeFileCount ? core.deps.attachments?.countsForMessages(db, post.room_id, rows.map(row => row.id)) : undefined;
   return rows.sort((a, b) => a.sequence - b.sequence).map(row => {
-    const fileCount = store?.countForMessage(db, post.room_id, row.id);
+    const fileCount = files?.get(row.id);
     return { author: boundedRoomText(row.author_name, 256),
       text: boundedRoomText(core.deps.content.get(row.content_ref)?.question ?? "", 2048), at: row.created_at,
       ...(row.id === post.reply_to ? { repliedTo: true as const } : {}), ...(fileCount ? { fileCount } : {}) };
