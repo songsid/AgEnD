@@ -89,7 +89,7 @@ describe("the save", () => {
     const patch = agentPatch({ ...form, general_topic: false, reports_to: "lead" }, inst, {}, null, null);
     expect(patch).toEqual({ general_topic: false, reports_to: "lead" });
     const problems: string[] = [];
-    const next = { ...INSTANCES, general: { ...inst, ...patch } };
+    const next: Record<string, any> = { ...INSTANCES, general: { ...inst, ...patch } };
     reportingLines(next, (n) => next[n]?.general_topic === true || (n === "general" && next[n]?.general_topic !== false), (path, message) => problems.push(`${path}: ${message}`));
     expect(problems).toEqual([]);
   });
