@@ -29052,6 +29052,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         commit:()=>{check();const result=this.withClaudeVault(v=>v.write(profile,revision,change,actor));committed=true;return result;},
         consumers:records.map(record=>({name:record.name,
           quiesce:()=>record.daemon.quiesceClaudeCredential(),
+          ready:async()=>(await record.daemon.claudeCredentialReady?.())??true,
+          holdPaused:()=>record.daemon.holdPausedClaudeCredential?.()??null,
           stop:async()=>{const stopping=this.stopInstance(record.name,handles.get(record.name));record.epoch++;await stopping;record.stopped=true;
             record.retired=await record.daemon.claudeCredentialRetired();
             if(!record.retired){this.credentialOrphans.set(Symbol(record.name),{key,backend:"claude-code",profile,ended:()=>record.daemon.claudeCredentialRetired()});throw new ClaudeCredentialError("unavailable");}
