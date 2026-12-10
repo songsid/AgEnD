@@ -264,7 +264,7 @@ describe("Classic /start mode menu (M-3682)", () => {
     vi.useFakeTimers();
     const r = rig("telegram", true);
     await telegramMenu(r);
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
     expect(r.start).not.toHaveBeenCalled();
     expect(r.classic.getAll()).toHaveLength(0);
     expect(r.adapter.editMessageRemoveButtons).toHaveBeenCalledWith("12345", "menu", t("classic.mode_selection_expired"));

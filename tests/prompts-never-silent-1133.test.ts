@@ -190,22 +190,24 @@ describe("Telegram answers a click once the fleet has decided", () => {
     const bot = adapter.getBot() as any;
     bot.botInfo = { id: 42, is_bot: true, first_name: "agend", username: "agend_bot", can_join_groups: true, can_read_all_group_messages: true, supports_inline_queries: false };
     const answers: unknown[] = [];
+    const edits: unknown[] = [];
     bot.api.config.use(async (_prev: unknown, method: string, payload: any) => {
       if (method === "answerCallbackQuery") {
         answers.push(payload);
         if (answerFails) throw new Error("query is too old");
       }
+      if (method === "editMessageText" || method === "editMessageReplyMarkup") edits.push({ method, payload });
       return { ok: true, result: true };
     });
-    const update = (data: string) => bot.handleUpdate({
+    const update = (data: string, content: object = {}) => bot.handleUpdate({
       update_id: 1,
       callback_query: {
         id: "q1", chat_instance: "ci", data,
         from: { id: 7, is_bot: false, first_name: "admin" },
-        message: { message_id: 9, date: 1, chat: { id: -100123, type: "supergroup", title: "fleet", is_forum: true }, message_thread_id: 5 },
+        message: { message_id: 9, date: 1, chat: { id: -100123, type: "supergroup", title: "fleet", is_forum: true }, message_thread_id: 5, ...content },
       },
     });
-    return { adapter, answers, update };
+    return { adapter, answers, edits, update };
   }
 
   it("a refusal is the answer's text, answered exactly once", async () => {
@@ -214,6 +216,19 @@ describe("Telegram answers a click once the fleet has decided", () => {
     await update("login:abc:codex");
     await vi.waitFor(() => expect(answers).toHaveLength(1));
     expect(answers[0]).toMatchObject({ callback_query_id: "q1", text: "⛔ not for you" });
+  });
+
+  it("a late press after restart names the Telegram card and retains its first line", async () => {
+    const { adapter, answers, edits, update } = telegram();
+    const fm = new FleetManager(scratch("fm"));
+    adapter.on("callback_query", data => (fm as any).dispatchAdapterCallback(data, adapter.id, adapter));
+    const callback = `login-confirm:${"0".repeat(32)}:cancel`;
+    await update(callback, { text: "Sign in to Codex?\nChoose an account.", reply_markup: {
+      inline_keyboard: [[{ text: "Cancel", callback_data: callback }]],
+    } });
+    await vi.waitFor(() => expect(edits).toHaveLength(1));
+    expect(answers).toEqual([expect.objectContaining({ text: t("buttons.stale_named", "Sign in to Codex?") })]);
+    expect(edits).toEqual([{ method: "editMessageReplyMarkup", payload: expect.objectContaining({ reply_markup: { inline_keyboard: [] } }) }]);
   });
 
   it("an unanswered click is answered anyway", async () => {

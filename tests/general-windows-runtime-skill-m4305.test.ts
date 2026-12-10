@@ -56,7 +56,7 @@ describe("instance-lifecycle: Windows Runtime agents (M-4305)", () => {
     expect(read("src/windows-cli.ts")).toContain("This PC's Windows CLIs are turned off");
     expect(read("src/fleet-manager.ts")).toContain("Remote runtime is not enabled");
     expect(read("src/fleet-manager.ts")).toContain("Invalid Windows agent request");
-    expect(handlers).toMatch(/tool_set is set by a person in Settings on the host/);
+    expect(read("src/native-instance-registry.ts")).toMatch(/tool_set is set by General, or by a person in Settings on the host/);
     expect(locale).toMatch(/Codex's Windows sandbox, can change the folder/);
     for (const label of ["Use a private folder for persistent terminal sessions", "持續執行的終端工作階段改用私人資料夾"]) {
       expect(runtimes).toContain(label);
