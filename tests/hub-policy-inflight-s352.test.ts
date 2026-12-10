@@ -18,7 +18,7 @@ function rig() {
   const fm = Object.create(FleetManager.prototype) as any;
   const view = { exposureId: "exposure", consentId: "consent", policy: null as { version: number } | null, legacy: false };
   const hold = { holdId: "hold", since: 1, expiresAt: Date.now() + 60_000, exposureId: "exposure", consentId: "consent" };
-  fm.hubMemberExposureApi = { sharingPolicy: () => view, sharingPolicyHold: () => hold, saveSharingPolicy: vi.fn() };
+  fm.hubMemberExposureApi = { sharingPolicy: () => view, sharingPolicyHold: () => hold, saveSharingPolicy: vi.fn(() => ({ passedOn: 0 })) };
   fm.hubAnswerTurns = new Map(); fm.hubPolicyAttempts = new Map(); fm.hubPolicyPosting = new Set();
   fm.hubPolicyCards = new Map(); fm.pendingNonceButtons = new Map(); fm.shuttingDown = false;
   fm.hubContactRestricted = () => false;

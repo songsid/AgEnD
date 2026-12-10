@@ -43,7 +43,7 @@ function rig() {
     sharingPolicy: () => ({ exposureId: "exposure", consentId: "consent", policy: null, legacy: false }),
     sharingPolicyHold: () => open ? first : null,
     sharingPolicyHolds: () => open ? [first] : [],
-    saveSharingPolicy: vi.fn(),
+    saveSharingPolicy: vi.fn(() => ({ passedOn: 0 })), // M-4353: the API answers how many waiting questions went on
   } as any);
   const save = (fm as any).hubMemberExposureApi.saveSharingPolicy as ReturnType<typeof vi.fn>;
   const offer = () => fm.hubPolicyTool("agent", "offer", { levels, recommended: 2, message: "Someone on the Hub asked me something." }, () => true);
