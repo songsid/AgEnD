@@ -111,10 +111,8 @@ export { MyAppAdapter } from "./myapp-adapter.js";
 import { EventEmitter } from "node:events";
 import type {
   ChannelAdapter,
-  ApprovalHandle,
   SendOpts,
   SentMessage,
-  PermissionPrompt,
   Choice,
   AlertData,
 } from "@songsid/agend/channel";
@@ -152,6 +150,8 @@ export class MyAppAdapter extends EventEmitter implements ChannelAdapter {
 
 ### 3. The ChannelAdapter Interface
 
+AgEnD removed the legacy `sendApproval` method from `ChannelAdapter`. Adapter authors can remove their implementation. The `PermissionPrompt`, `ApprovalHandle` and `ApprovalResponse` type exports remain available as deprecated types for existing imports.
+
 Every adapter must implement these methods:
 
 | Method | Purpose |
@@ -162,7 +162,6 @@ Every adapter must implement these methods:
 | `sendFile(chatId, filePath, opts?)` | Send a file attachment |
 | `editMessage(chatId, messageId, text)` | Edit a previously sent message |
 | `react(chatId, messageId, emoji)` | Add emoji reaction |
-| `sendApproval(prompt, callback, signal?, threadId?)` | Send permission request with approve/deny buttons |
 | `downloadAttachment(fileId)` | Download a file to local path |
 | `setChatId(chatId)` | Set the default chat ID |
 | `getChatId()` | Get the current chat ID |
