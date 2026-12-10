@@ -1,4 +1,3 @@
-import { setTimeout } from "node:timers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FleetManager } from "../src/fleet-manager.js";
 import { setLocale, t } from "../src/locale.js";
@@ -59,8 +58,9 @@ describe("shared prompt outcomes", () => {
   it("refuses an authorized press at the deadline even when the timer has not run", () => {
     const h = fixture();
     const deadline = h.entry.deadline!;
+    // Model an overdue timer queued behind the click on the event loop.
     const timer = vi.fn();
-    h.entry.timer = setTimeout(timer, 1000);
+    setTimeout(timer, 1000);
     vi.setSystemTime(deadline);
     expect(h.press("viewer").ack).toHaveBeenCalledWith(promptReason("model-admin"));
     expect(h.fm.pendingNonceButtons.get(nonce)).toBe(h.entry);
