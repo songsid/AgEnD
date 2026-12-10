@@ -514,6 +514,11 @@ export interface IncidentEventSource {
 
 /** Arguments accepted by handleCreate — mirrors CreateInstanceArgs in outbound-schemas.ts
  *  plus internal-only fields forwarded by deploy_template (profile-derived). */
+/** M-4349: handleCreate with an exact id answers this when the id is taken. */
+export const EXACT_NAME_TAKEN = "name_taken";
+/** M-4349: handleCreate with an exact id answers this when the door call's authority ended before the config write. */
+export const EXACT_AUTHORITY_ENDED = "authority_ended";
+
 export interface LifecycleCreateArgs {
   runtime?: "wsl" | "windows";
   sandbox?: "read-only" | "workspace-write";
@@ -3044,8 +3049,18 @@ export class InstanceLifecycle {
     toolSetCaller?: string,
     originCaller?: string,
     deployedBy?: string,
+    /**
+     * M-4349: the Fleet door's start_agent reserved this exact id. It is used as it is, and a taken id is refused, never
+     * renamed. `marker` is written on the instance (door_operation); `current` is the door call's authority, asked again
+     * right before the config write (after every await), so a revoke during the topic's creation creates nothing.
+     */
+    exact?: { name: string; marker: string; current: () => boolean },
   ): Promise<void> {
     const check = (): void => execution?.assert(); check();
+    const exactTaken = (candidate: string) => candidate === GENERAL_NAME || Object.hasOwn(this.ctx.fleetConfig?.instances ?? {}, candidate)
+      || existsSync(this.ctx.getInstanceDir(candidate));
+    if (exact && (exact.name !== sanitizeInstanceName(exact.name) || exactTaken(exact.name))) { respond(null, EXACT_NAME_TAKEN); return; }
+    if (exact && !exact.current()) { respond(null, EXACT_AUTHORITY_ENDED); return; }
     if (args.runtime !== undefined && args.runtime !== "wsl" && args.runtime !== "windows") { respond(null,"Unknown instance runtime"); return; }
     // M-2239 P1-1: a Windows agent is created only from the admin web dashboard (native-instance-api.ts), never through
     // create_instance, deploy_template or any other path that reaches here — an agent holding create_instance could
@@ -3290,7 +3305,10 @@ export class InstanceLifecycle {
       // (#1305 P1): full topic_id string equality, plus the adapter/world
       // check when the existing entry records one (channel_id). A dir-only
       // collision (no config entry) can never prove that.
-      if (webOnly) {
+      if (exact) {
+        if (exactTaken(exact.name)) throw new Error(EXACT_NAME_TAKEN);   // taken while the topic was created
+        newInstanceName = exact.name;
+      } else if (webOnly) {
         // No topic to suffix with: the name as asked, else the first free "-2", "-3"…. "general" is never handed out
         // here (#2919 review): that name alone makes an instance the General (its create/start tools, never paused).
         const instances = this.ctx.fleetConfig?.instances ?? {};
@@ -3350,6 +3368,7 @@ export class InstanceLifecycle {
         ...(args.tags ? { tags: args.tags } : {}),
         ...(reportsTo !== undefined ? { reports_to: reportsTo } : {}),
         ...(deployedBy ? { deployed_by: deployedBy } : {}),   // M-4283: from deploy_template's caller, never from args
+        ...(exact ? { door_operation: exact.marker } : {}),   // M-4349: from start_agent's reserve, never from args
         ...(worktreePath ? { worktree_source: directory } : {}),
       } as InstanceConfig;
       // Match the loader: a shared model belongs to its declaring backend,
@@ -3367,6 +3386,8 @@ export class InstanceLifecycle {
       createdConfig = instanceConfig;
       const beforeCreate = structuredClone(this.ctx.fleetConfig);
       const persist = (): void => {
+        // M-4349: the door call's authority, synchronously before the write (no await between this and the save).
+        if (exact && !exact.current()) throw new Error(EXACT_AUTHORITY_ENDED);
         // #3021 review r2: asked again at the commit, after every await — two creates that both saw no General at entry
         // (defaults.general_topic: true) must not both become one.
         if (addsSecondGeneral(this.ctx.fleetConfig as never, { general_topic: instanceConfig.general_topic })) {
@@ -3527,6 +3548,9 @@ export class InstanceLifecycle {
     // only genuinely new instances get short names (#1301).
     const newName = instanceName;
     const instanceConfig = { ...savedConfig } as InstanceConfig;
+    // M-4349: the replacement is not the agent a Fleet door operation made, so it never carries that operation's marker
+    // (its first task, if still waiting, then fails instead of reaching the replacement). A rollback restores it.
+    delete instanceConfig.door_operation;
     try {
       this.ctx.fleetConfig!.instances[newName] = instanceConfig;
       if (topicId != null) this.ctx.routing.register(topicId, { kind: "instance", name: newName });

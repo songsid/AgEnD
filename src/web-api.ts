@@ -861,6 +861,8 @@ export interface WebApiContext extends ClaudeCredentialApi {
   museDoorService?(tokenId: string, liveTokenIds: () => ReadonlySet<string>, via: { user: string; userId: string; source: string; authorityCurrent?: () => boolean }): Promise<import("./connect/protocol.js").OwnerAppService | null>;
   /** M-4320 (#5053): the bound owner is still an administrator of the token's own chat. */
   museDoorOwnerCurrent?(userId: string, adapterId: string): boolean;
+  /** M-4349: the door's start_agent (FleetManager.museDoorStartAgent). */
+  museDoorStartAgent?(tokenId: string, person: string, via: { user: string; userId: string; source: string }, args: unknown, current: () => boolean): Promise<unknown>;
   /** M-4320 (#5053): the fleet's actual General instance for the door's agent-less default. */
   museDoorDefaultAgent?(): string | null;
   /** Human-readable model string (aligned with /ctx). */
@@ -2997,11 +2999,15 @@ export function handleWebRequest(
       // and inside a send's handoff. The live token ids are read when the service cache changes, not before the wait.
       const authorized = () => checkMuseDoorCall(tokens, bearer, link, bindingOk)?.id === record.id;
       const liveIds = () => new Set(tokens.list().filter(t => t.revokedAt === null).map(t => t.id));
-      const service = await ctx.museDoorService!(record.id, liveIds, museDoorVia(record, tokens, bearer, bindingOk));
+      const via = museDoorVia(record, tokens, bearer, bindingOk);
+      const service = await ctx.museDoorService!(record.id, liveIds, via);
       if (res.destroyed) return;
       if (!authorized()) { refused(); return; }
       if (!service) { json(res, 503, { error: "muse_door_unavailable" }); return; }
-      const answer = await answerMuseDoor(service, { record, current: authorized }, message, ctx.museDoorDefaultAgent?.() ?? MUSE_DOOR_DEFAULT_AGENT);
+      const startAgent = ctx.museDoorStartAgent
+        ? (args: unknown, current: () => boolean) => ctx.museDoorStartAgent!(record.id, record.personLabel, { user: via.user, userId: via.userId, source: via.source }, args, current)
+        : undefined;
+      const answer = await answerMuseDoor(service, { record, current: authorized, startAgent }, message, ctx.museDoorDefaultAgent?.() ?? MUSE_DOOR_DEFAULT_AGENT);
       if (res.destroyed) return;
       if (!answer) { res.writeHead(202); res.end(); return; }
       json(res, 200, answer);

@@ -79,7 +79,7 @@ describe("POST /mcp/fleet on the real fleet request path", () => {
     const r = await post(fm, { jsonrpc: "2.0", id: 1, method: "tools/list" }, secret);
     expect(r.status).toBe(200);
     expect(((r.body as { result: { tools: { name: string }[] } }).result.tools.map(t => t.name)).sort())
-      .toEqual(["list_agents", "read_answer", "send_message", "task_board"]);
+      .toEqual(["list_agents", "read_answer", "send_message", "start_agent", "task_board"]);   // M-4349: the door adds start_agent
   });
 
   it("a wrong bearer is the door's 401, not a gate refusal", async () => {
