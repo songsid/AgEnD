@@ -14,6 +14,8 @@ import {
 } from "./registry.js";
 import { randomBytes } from "node:crypto";
 import type { ChannelAdapter, SendOpts } from "../channel/types.js";
+import type { PromptOutcome } from "./durable-spec.js";
+import type { PromptStore } from "./store.js";
 import type { ContactPerson } from "../contact-auth-types.js";
 import type { Logger } from "../logger.js";
 import type { PromptInput } from "../needs-you.js";
@@ -111,6 +113,8 @@ export abstract class PromptMechanism {
   protected abstract handleCancelClick(instanceName: string, adapter: ChannelAdapter | null, data: AdapterCallbackData, adapterId: string): void;
 
   /** nonce → pending button prompt (hang restart, interactive assist, clean-exit restart). */
+  protected durablePromptStore?: PromptStore;
+  protected readonly durablePromptEdits = new Set<string>();
   protected pendingNonceButtons = new Map<string, NonceButtonEntry>();
   /**
    * M-4211: a claimed update prompt whose launch is still running. An
@@ -169,6 +173,7 @@ export abstract class PromptMechanism {
       ...opts.extra,
       createdAt,
       deadline: createdAt + lifetime,
+      durableKind: opts.durable?.kind,
     };
     entry.timer = setTimeout(() => this.expireNoncePrompt(nonce, entry), lifetime);
     entry.timer.unref?.();
@@ -198,6 +203,19 @@ export abstract class PromptMechanism {
       }
       entry.messageId = sent.messageId;
       if (sent.retire) entry.retire = sent.retire;
+      if (opts.durable) {
+        const platform = entry.adapter.type;
+        if (!this.durablePromptStore || !entry.messageId || entry.retire || (platform !== "telegram" && platform !== "discord")) {
+          throw new Error("The prompt cannot be saved at this place");
+        }
+        this.durablePromptStore.create({
+          ...opts.durable,
+          id: nonce,
+          deadline: entry.deadline!,
+          place: { platform, adapterId: entry.adapterId, chatId: entry.chatId, threadId: entry.threadId, messageId: entry.messageId },
+        });
+      }
+
       if (entry.end?.kind === "expired") this.editExpiredPrompt(entry);
       else if (this.promptOverdue(entry)) this.expireNoncePrompt(nonce, entry);
       // Offered on the dashboard only once it is live on the platform (a failed post is disarmed above),
@@ -225,8 +243,19 @@ export abstract class PromptMechanism {
     } catch (err) {
       this.pendingNonceButtons.delete(nonce);
       if (entry.timer) clearTimeout(entry.timer);
+      if (opts.durable && entry.messageId) {
+        void entry.adapter.removeMessageButtons?.(entry.chatId, entry.messageId, entry.threadId).catch(() => {});
+      }
       throw err;
     }
+  }
+
+  protected rearmDurablePrompt(entry: NonceButtonEntry, remainingMs: number): void {
+    if (!entry.nonce || !entry.durableKind) throw new Error("Cannot re-arm an unbound prompt");
+    const id = entry.nonce;
+    entry.timer = setTimeout(() => this.expireNoncePrompt(id, entry), remainingMs);
+    entry.timer.unref?.();
+    this.pendingNonceButtons.set(id, entry);
   }
 
   protected promptOverdue(entry: NonceButtonEntry): boolean {
@@ -268,6 +297,7 @@ export abstract class PromptMechanism {
        * ANY edit on messages older than 48h, exactly the age of a restart-orphaned
        * button — so a fresh message is the only guaranteed feedback. */
       notice?: string;
+      durableKind?: string;
     },
     authorize?: (userId: string, entry: NonceButtonEntry) => boolean | string,
   ): { entry: NonceButtonEntry; action: string } | "consumed" | null {
@@ -282,6 +312,24 @@ export abstract class PromptMechanism {
       const key = nonceMessageKey(callbackAdapterId, data.chatId, data.messageId);
       const endedKey = match && key + "\0" + match[1];
       const recent = endedKey ? this.endedNonceButtons?.get(endedKey) : undefined;
+      if (match && staleHandling?.durableKind && this.durablePromptStore) {
+        try {
+          const row = this.durablePromptStore.get(match[1]);
+          if (row?.kind === staleHandling.durableKind) {
+            const exact = row.place.platform === receivingAdapter?.type && row.place.adapterId === callbackAdapterId
+              && row.place.chatId === data.chatId && row.place.threadId === data.threadId && row.place.messageId === data.messageId;
+            const authorized = exact && !!data.userId && this.isFleetAdmin(data.userId, callbackAdapterId);
+            const busy = authorized && (this.answeringNonceMessages.has(key) || this.durablePromptStore.latestClaim(row.id)?.unsettled);
+            data.ack?.(busy ? promptReason("busy")
+              : authorized && recent?.prefix === prefix ? this.endedPressReason(recent, data, callbackAdapterId, key) : promptReason("unknown"));
+            // A durable card's own settlement is the only path that edits it.
+            return "consumed";
+          }
+        } catch {
+          data.ack?.(promptReason("unknown"));
+          return "consumed";
+        }
+      }
       // The same message may already carry the next step. Only its live
       // nonce can replace those controls.
       if ([...this.pendingNonceButtons.values()].some(e => e.prefix === prefix && e.messageId === data.messageId && this.promptPlaceMatches(e, data, callbackAdapterId))) {
@@ -352,6 +400,34 @@ export abstract class PromptMechanism {
       const title = this.endedPromptTitle(pending);
       data.ack?.(title ? promptReason("ended-expired", title, promptTime(pending.deadline!)) : promptReason("unknown"));
       return "consumed";
+    }
+
+    if (pending.durableKind) {
+      const platform = pending.adapter.type;
+      if (fromWeb || !data.userId || (platform !== "telegram" && platform !== "discord")) {
+        data.ack?.(promptReason("unknown"));
+        return "consumed";
+      }
+      try {
+        const row = this.durablePromptStore?.get(match[1]);
+        if (!row || row.kind !== pending.durableKind || row.place.platform !== platform
+            || row.place.adapterId !== callbackAdapterId || row.place.chatId !== data.chatId
+            || row.place.threadId !== data.threadId || row.place.messageId !== data.messageId) {
+          data.ack?.(promptReason("unknown"));
+          return "consumed";
+        }
+        const result = this.durablePromptStore?.claim(match[1], match[2], { platform, userId: data.userId }, Date.now());
+        if (!result?.ok) {
+          data.ack?.(promptReason(result?.reason === "busy" ? "busy" : "unknown"));
+          return "consumed";
+        }
+        pending.durableClaim = result.claim;
+        this.answeringNonceMessages.add(nonceMessageKey(callbackAdapterId, data.chatId, data.messageId));
+      } catch {
+        this.logger.warn({ prefix }, "Could not record a prompt claim");
+        data.ack?.(promptReason("unknown"));
+        return "consumed";
+      }
     }
 
     data.ack?.();
@@ -613,6 +689,24 @@ export abstract class PromptMechanism {
     return { status: 409, error: notice ?? promptReason("unknown"), reason: "unknown", ...visibleCompletion };
   }
 
+  /** The owner declares and proves an outcome before any visible settlement. */
+  protected recordDurablePromptOutcome(entry: NonceButtonEntry, outcome: Omit<PromptOutcome, "time">): boolean {
+    if (!entry.durableKind) return true;
+    if (!entry.durableClaim || !entry.nonce) return false;
+    const at = Date.now();
+    if (!this.durablePromptStore?.record(entry.nonce, entry.durableClaim.executionKey, { ...outcome, time: at })) return false;
+    const key = nonceMessageKey(entry.adapterId, entry.chatId, entry.messageId ?? "");
+    if (outcome.state === "open") {
+      this.answeringNonceMessages.delete(key);
+      entry.durableClaim = undefined;
+      entry.decision = undefined;
+      this.endedNonceButtons?.delete(key + "\0" + entry.nonce);
+      this.rearmDurablePrompt(entry, Math.max(0, (entry.deadline ?? at) - at));
+      if (entry.web) this.emitSseEvent("prompt", { instance: entry.instanceName, nonce: entry.nonce, ...entry.web });
+    }
+    return true;
+  }
+
   protected async retireNonceButtons(
     pending: NonceButtonEntry,
     messageId: string,
@@ -656,6 +750,7 @@ export abstract class PromptMechanism {
     for (const entry of entries) if (entry.timer) clearTimeout(entry.timer);
 
     const collapses = entries
+      .filter(entry => !entry.durableKind)
       .map(entry => this.collapseNoncePrompt(entry, "AgEnD")?.catch(() => this.logger.debug(
         { instanceName: entry.instanceName, prefix: entry.prefix },
         "Failed to retire button prompt during shutdown",
@@ -695,9 +790,36 @@ export abstract class PromptMechanism {
     const first = !entry.end;
     entry.end = end;
     this.rememberEndedNonce(entry);
-    const status = promptOutcome(end);
+    const id = entry.nonce;
+    const store = entry.durableKind && id ? this.durablePromptStore : undefined;
+    let claimed = false;
+    if (store && id) {
+      try {
+        if (end.kind === "answered") {
+          const row = store.get(id);
+          if (!row || row.state === "open") return;
+        } else {
+          claimed = store.latestClaim(id) !== null;
+          if (!store.endOpen(id, end.kind === "expired" ? "expired" : "ended-restart", end.at)) return;
+        }
+      } catch {
+        this.logger.warn({ prefix: entry.prefix }, "Could not record prompt settlement");
+        return;
+      }
+    }
+    const status = claimed && end.kind === "expired"
+      ? t("prompt.outcome.expired_after_press", promptTime(end.at))
+      : claimed && end.kind === "stopped" ? t("prompt.outcome.restarted_after_press") : promptOutcome(end);
     if (first || end.kind === "answered") this.webPromptGone(entry, status, progress);
-    return settlePrompt(entry, status, options);
+    if (!store || !id) return settlePrompt(entry, status, options);
+    // A failed edit leaves the durable settlement pending. Do not announce it elsewhere.
+    if (this.durablePromptEdits.has(id)) return;
+    const pending = settlePrompt(entry, status, { ...options, fallback: undefined });
+    if (!pending) return;
+    this.durablePromptEdits.add(id);
+    return pending.then(() => {
+      if (this.durablePromptStore === store) store.markSettled(id, Date.now());
+    }).finally(() => this.durablePromptEdits.delete(id));
   }
 
   private endedPromptTitle(entry: NonceButtonEntry): string {

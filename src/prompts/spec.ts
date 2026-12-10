@@ -1,3 +1,4 @@
+import type { DurablePromptPost, PromptClaim } from "./durable-spec.js";
 import type { PromptDecision, PromptEnd } from "./settle.js";
 import type { RemoteCard } from "../backend/types.js";
 import type { AlertData, ChannelAdapter, Choice } from "../channel/types.js";
@@ -9,6 +10,8 @@ import type { SessionOomRetry } from "../session-oom-stop.js";
 import type { LoginCodeOwner } from "../web-login.js";
 
 export interface NonceButtonEntry {
+  durableKind?: string;
+  durableClaim?: PromptClaim;
   policyOffer?: {holdId?: string; fallback: boolean; exposureId: string; consentId: string; version: number};
   policySave?: (action: string, actor: ContactPerson, current: () => boolean, web: boolean) => Promise<void>;
   contactChange?: { plan: PreparedContactChange; current(): boolean };
@@ -132,6 +135,8 @@ export interface AdapterCallbackData {
 export type PrivateSentMessage = import("../channel/types.js").SentMessage & { retire?: (text: string) => Promise<void> };
 
 export interface PostNonceButtonPromptOptions {
+  /** Only kinds with a declared safe title and an owning service can opt in. */
+  durable?: DurablePromptPost;
   prefix: string;
   alertType: AlertData["type"];
   instanceName: string;

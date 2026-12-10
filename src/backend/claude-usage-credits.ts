@@ -22,7 +22,7 @@ import type { RemoteCardOption, RemoteCardRole, RemoteQuestionCard } from "./typ
 import { t } from "../locale.js";
 
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
-const FOOTER = /^[ \t]*Enter to confirm · Esc to cancel[ \t]*$/;
+const FOOTER = /^[ \t]*[Ee]nter to confirm · [Ee]sc to cancel[ \t]*$/;   // M-4359: 2.1.341 lower-cases the keys
 const TITLE = /^[ \t]*(\S.* now uses usage credits|\S.* now runs on usage credits|You've reached your Fable limit|Switch to \S.*\?)[ \t]*$/;
 /** The first option: the one that keeps the turn off usage credits. */
 // M-4285: 2.1.339 ended "No, keep my current model" with a period, 2.1.340 does not: either is the same choice.

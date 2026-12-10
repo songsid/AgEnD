@@ -10,17 +10,21 @@ import { expect, it } from "vitest";
 import { WebSocketServer } from "ws";
 import { PERSONAL_AGENT_RETIRED, PERSONAL_AGENT_RETIRED_MESSAGE, RUNTIME_CONNECT_PATH, RUNTIME_ENROLL_HELLO_PATH } from "../src/runtime-protocol.js";
 
+// Allow the shipped ACL check (30s), boot identity query (30s) and loopback handshake (15s) to finish on a cold runner.
+const CLI_TIMEOUT_MS = 90_000;
+
 function runCli(home: string, args: string[], stdin?: string) {
   const cli = resolve("dist/runtime-cli.js");
   const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, AGEND_RUNTIME_HOME: "" };
-  return new Promise<{ status: number | null; signal: NodeJS.Signals | null; output: string }>((done, reject) => {
-    const child = spawn(process.execPath, [cli, ...args], { env, stdio: ["pipe", "pipe", "pipe"], timeout: 15_000, windowsHide: true });
+  const started = performance.now();
+  return new Promise<{ status: number | null; signal: NodeJS.Signals | null; output: string; elapsedMs: number }>((done, reject) => {
+    const child = spawn(process.execPath, [cli, ...args], { env, stdio: ["pipe", "pipe", "pipe"], timeout: CLI_TIMEOUT_MS, windowsHide: true });
     let output = "";
     child.stdout.setEncoding("utf8").on("data", line => { output += line; });
     child.stderr.setEncoding("utf8").on("data", line => { output += line; });
     child.stdin.on("error", reject);
     child.once("error", reject);
-    child.once("close", (status, signal) => done({ status, signal, output }));
+    child.once("close", (status, signal) => done({ status, signal, output, elapsedMs: Math.round(performance.now() - started) }));
     child.stdin.end(stdin);
   });
 }
@@ -63,7 +67,7 @@ it.skipIf(process.platform !== "win32")("the shipped Windows Runtime stops at a 
     const pairing = { server: origin, machineId: randomUUID(), credential: randomBytes(32).toString("hex"), name: "Sample Runtime" };
     saved.saveCredentials(pairing);
     const reconnect = await runCli(home, ["run", "--profile", saved.directory]);
-    expect(reconnect, reconnect.output).toMatchObject({ status: 1, signal: null });
+    expect(reconnect, `Reconnect after ${reconnect.elapsedMs}ms, upgrades: ${sockets.length}\n${reconnect.output}`).toMatchObject({ status: 1, signal: null });
     expect(reconnect.output).toContain(PERSONAL_AGENT_RETIRED_MESSAGE);
     expect(reconnect.output).not.toContain("Connected to AgEnD.");
     expect(sockets).toEqual([RUNTIME_CONNECT_PATH]);
@@ -73,7 +77,7 @@ it.skipIf(process.platform !== "win32")("the shipped Windows Runtime stops at a 
     const fresh = join(home, "fresh");
     const enroll = await runCli(home, ["connect", "--profile", fresh, "--server", origin, "--foreground",
       "--name", "Sample Runtime", "--enroll-stdin", "--server-fingerprint", "a".repeat(64)], token + "\n");
-    expect(enroll, enroll.output).toMatchObject({ status: 1, signal: null });
+    expect(enroll, `Enrollment after ${enroll.elapsedMs}ms, requests: ${requests.length}\n${enroll.output}`).toMatchObject({ status: 1, signal: null });
     expect(enroll.output).toContain(PERSONAL_AGENT_RETIRED_MESSAGE);
     expect(requests).toEqual([`POST ${RUNTIME_ENROLL_HELLO_PATH}`]);
     expect(sentToken).toBe(false);
@@ -85,4 +89,4 @@ it.skipIf(process.platform !== "win32")("the shipped Windows Runtime stops at a 
     await new Promise<void>(done => http.close(() => done()));
     rmSync(home, { recursive: true, force: true });
   }
-}, 60_000);
+}, 2 * CLI_TIMEOUT_MS + 90_000); // The test process also performs two real ACL checks on the profiles.

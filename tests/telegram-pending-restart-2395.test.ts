@@ -3,7 +3,7 @@
  * drop_pending_updates stays false; the mock honours deleteWebhook(drop);
  * recent pending updates go through the existing handlers once; a crash
  * mid-batch cannot inject a duplicate; older than 2h become Needs-you;
- * stale queued callback_query is ignored.
+ * a queued callback_query gets a private notice and stays out of dispatch.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,6 +22,7 @@ import {
 import { AccessManager } from "../src/channel/access-manager.js";
 import { MissedOfflineStore } from "../src/missed-offline.js";
 import { deriveNeedsYou, renderLiveMessage, type MissedOfflineInput, type NeedsYouInputs } from "../src/needs-you.js";
+import { setLocale } from "../src/locale.js";
 import type { InboundMessage } from "../src/channel/types.js";
 
 const GROUP = -1001234567890;
@@ -74,6 +75,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await adapter?.stop().catch(() => {});
   adapter = undefined;
+  setLocale("en");
   await mock.stop();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -174,10 +176,16 @@ describe("TelegramAdapter pending updates after a restart (M-2395)", () => {
     expect(missed).toEqual([]);
   });
 
-  it("a queued callback_query is ignored even when the card is recent", async () => {
+  it.each([
+    ["en", "AgEnD was offline when you pressed this, so the press didn't count. If the card still has buttons, press again."],
+    ["zh-TW", "你按下時 AgEnD 沒有上線，這次按下沒有生效。卡片上還有按鈕的話，請再按一次。"],
+  ] as const)("answers a queued callback in %s without dispatch, even when the card is recent", async (locale, notice) => {
+    setLocale(locale);
     mock.injectCallbackQuery({ data: "needs-ack:dead", chatId: GROUP, messageId: 9, date: Math.floor(Date.now() / 1000) });
     const { callbacks, messages } = await startListening();
-    await new Promise(r => setTimeout(r, 400));
+    const answers = () => mock.getCallsFor("answerCallbackQuery");
+    await waitFor(() => answers().length === 1, { timeout: 5000, interval: 20, label: "queued callback notice" });
+    expect(answers()[0]?.params.text).toBe(notice);
     expect(callbacks).toEqual([]);
     expect(messages).toEqual([]);
   });
