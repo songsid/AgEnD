@@ -1,6 +1,6 @@
 # Start a new agent from an AI App over the Fleet door (#5072, M-4349)
 
-Status: second draft, 2026-12-10. The direction is approved, with the leader's answers in section 10. Nothing is built.
+Status: third draft, 2026-12-10. The direction is approved, with the leader's answers in section 10 and Fable's review in sections 5 and 7. Nothing is built.
 
 Decision (maintainer, 2026-12-10, on #5072): the handoff is one new tool on the Fleet MCP door from #5056. There is no separate
 App integration. Selection, preview and confirmation happen in the App's own chat, and nothing reaches the Fleet before the
@@ -43,6 +43,8 @@ One new door tool: **`start_agent`**. It is listed only on the door, not on the 
 start_agent {
   operation_id: uuid            // required. The App makes one per confirmed handoff and reuses it on every retry.
   name: string                  // required, 1–40 characters: the agent's display name. Its id is derived from it.
+                                //   Validated as a topic title: no control characters, line breaks or mentions
+                                //   (@user, @everyone, <@id>), and not only spaces or punctuation.
   context: string               // required, 1–65,536 bytes of UTF-8: the confirmed content, as the person previewed it.
   description?: string          // ≤ 200 characters. Default: "Started from an AI App by <person>."
   backend?: string              // a backend this Fleet can run. Default: the Fleet default.
@@ -74,9 +76,9 @@ second agent or sends a second task. The same `operation_id` with different argu
   is no new token tier (leader, 2026-12-10). Both kinds of binding can create agents in Settings today, so the tool
   adds no new right. It does let that right be used from outside the dashboard, which is why Fable reviews this design.
 - **When authority is checked:** the binding and `authorityCurrent()` are checked again before each step that changes
-  something: before the reserve, before the create, and before the held first task is released. If authority has
-  ended before the create, the operation is refused and its held task is cancelled. If it has ended after the create
-  but before the release, the agent stays (it was made with authority) and the task is cancelled: state `started`, task
+  something: before the reserve, before the create, and before the settle that queues the first task. If authority has
+  ended before the create, the operation is refused and its task is never queued. If it has ended after the create
+  but before the settle, the agent stays (it was made with authority) and the task is not queued: state `started`, task
   `failed`, message `"The agent was started, but its first task wasn't sent because this connection is no longer allowed."`
 - **No new capability:** `tool_set` goes through the same grant check as Settings' New agent. `general` is never accepted,
   and neither is a second General. `backend` must be one this Fleet can run.
@@ -104,8 +106,8 @@ These are the same as Settings' New agent, except where noted:
 
 ### 5.1 The operation record
 
-A new table in `delivery-outbox.db` (leader, 2026-12-10), so that the operation and its first task are written in the
-same SQLite transaction:
+A new table in `delivery-outbox.db` (leader, 2026-12-10), so that the operation and its first task's delivery are
+written in the same SQLite transaction:
 
 ```
 fleet_door_operations(
@@ -113,44 +115,73 @@ fleet_door_operations(
   image,                             -- sha256 of the canonical arguments
   state,                             -- reserved | created | refused
   agent, workspace,                  -- fixed at "reserved", before anything is created
-  delivery_id,                       -- the first task's row in `deliveries`, written in the same transaction
+  task,                              -- the first task's payload while "reserved"; cleared when the operation settles
+  delivery_id,                       -- the first task's row in `deliveries`, inserted when the operation becomes "created"
   reason, person, created_at, updated_at)
 ```
 
-The first task's `deliveries` row gets a new column, `held_by_operation`. The pump skips a row while it is set. It is
-cleared in the transaction that moves the operation to `created`. A refused operation cancels its row in the same
-transaction.
+**No held rows in `deliveries`** (changed after Fable's review). The first draft enqueued the task at the reserve, with
+a hold flag on its `deliveries` row. A survey of `src/delivery-outbox.ts` found eleven groups of code that select, move
+or end a `deliveries` row. These include the pump's lane heads (a held head would block its target's whole lane), the
+thread supersede, the 24 h expiry and its timer, the boot and generation recovery, failing before begin, five system
+cancels, the wake coordinator's stuck notices, the pending-work counts, and `delivery_status` and Fleet traffic. Each
+would need the hold, now and in every later change.
 
-- **Kept:** `reserved` rows are never removed. Final ones (`created` with a final delivery, `refused`) are kept for 30 days,
-  up to 1,000 rows, oldest first.
+Instead, the task waits in the operation row, and `deliveries` gets it only when the agent exists:
+
+- **At the reserve:** the operation row keeps the task's payload (the attributed text, at most 64 KiB). No `deliveries`
+  row exists yet, so no outbox path can pick, expire, cancel, count or show it.
+- **At a successful settle:** one transaction moves the operation to `created`, inserts the `deliveries` row through the
+  outbox's own admit (`source_key = fleet-door:<token id>:<operation_id>`, `sourceInstance: "agend-system"`), stores its
+  `delivery_id`, and clears `task`. From then on it's an ordinary queued message, with every existing rule.
+- **At a refused settle:** one transaction moves the operation to `refused` and clears `task`. Nothing was ever queued.
+
+The leader's aim holds: the operation and its task are written in the same transaction, and no crash can leave an
+agent whose task is lost or sent twice. `source_key` is unique, so a settle that runs twice can't admit twice.
+
+- **What ends a stale `reserved` row:** the reconcile (section 5.3) settles every `reserved` row at startup, and a retry
+  settles its own. A row whose token is gone or whose authority fails is refused there. A `reserved` row is never left
+  waiting indefinitely: a startup with the reconcile done has none.
+- **Kept:** final rows (`created`, `refused`) are kept for 30 days, up to 1,000 rows, oldest first. `reserved` rows are
+  never removed, but the reconcile settles them.
 - **Read:** a retry, and the reconcile after a restart, read the row. They never recompute it.
-- **Context:** the first task's text lives only in its `deliveries` row, as any queued message's does. The operation
-  row holds the image hash, not the content.
+- **Context:** the task's text sits in the operation row only between the reserve and the settle. After that it lives
+  only in its `deliveries` row, as any queued message's does, and the operation row keeps only the image hash.
 
 ### 5.2 The steps
 
-1. **Check, reserve and enqueue, in one transaction.** Take the per-token lock. If a row exists, compare the image: if
-   it differs, refuse; if it matches, return the row's state (section 5.3). Otherwise choose the id: the slug of
-   `name`, with a suffix if it is taken or reserved by another row. Then write the operation as `reserved`, with that id
-   and its workspace path, and admit the first task to `deliveries` with `source_key = fleet-door:<token id>:<operation_id>`,
-   `sourceInstance: "agend-system"`, the door's attribution, target = the reserved id, and `held_by_operation` set.
-   Both rows commit together, or neither does.
+1. **Check and reserve, in one transaction.** Take the per-token lock. If a row exists, compare the image: if it
+   differs, refuse; if it matches, return the row's state (section 5.3). Otherwise choose the id: the slug of `name`,
+   with a suffix if it is taken or reserved by another row. Then write the operation as `reserved`, with that id, its
+   workspace path and the task's payload.
 2. **Create.** Call `handleCreate` with the exact id. A new option makes it **refuse** rather than rename when the id is
    taken.
-3. **Settle, in one transaction.** On success: the operation becomes `created`, and its task's hold is cleared. The
-   outbox's pump then delivers the task once the agent is up, as it does for any queued message. On a refusal (a bad
-   backend, a grant, a second General): the operation becomes `refused` with the reason, and its task is cancelled.
-   A refusal is final: the App starts a new operation.
+3. **Settle, in one transaction**, after a synchronous authority check (section 5.3). On success: the operation becomes
+   `created` and its task is admitted to the outbox, whose pump delivers it once the agent is up. On a refusal (a bad
+   backend, a grant, a second General, authority ended): the operation becomes `refused` with the reason. A refusal is
+   final: the App starts a new operation.
 
 ### 5.3 Retries and crashes
 
-With the task enqueued at the reserve, there are only two states to recover:
+With the task enqueued at the reserve, there are only two states to recover.
+
+**Authority first (Fable, #5079 review).** A retry carries its own bearer, so the call-time gate has just run. The
+startup reconcile has no caller, so it rebuilds authority from the row's `token_id` before it re-runs a create or
+releases a task. The token must exist and not be revoked, and its binding must hold now: an owner binding still an
+administrator, or a session binding whose session is still live. A session-bound row found after a restart usually
+fails this, which is the intended result. Without authority:
+
+- **Not yet created:** the operation becomes `refused` (`"authority_ended"`). Its task was never queued.
+- **Already created:** it becomes `created` without admitting the task. The result reads `started`, task `failed`, as
+  in section 3.
+
+Then:
 
 - **`reserved`, found by a retry or at startup:** look at fleet.yaml.
   - If the reserved id exists **and** its working folder is the recorded workspace, the create finished: run step 3 as
     a success.
   - If the id doesn't exist, nothing was persisted: run step 2 again. It is safe, because the id is still reserved and
-    the task is still held.
+    the task is still only in the operation row.
   - If the id exists with a different working folder, someone else took it: run step 3 as a refusal, `"name_taken"`.
 - **`created` or `refused`:** final. Report the state, and the task's outbox state as `task`.
 - **A crash inside a transaction:** SQLite rolls it back. Before step 1 commits, the operation doesn't exist and a
@@ -158,6 +189,8 @@ With the task enqueued at the reserve, there are only two states to recover:
 - **A create that may still be running** (a retry arrives while step 2 is in progress in this process): answer
   `in_progress`. The per-token lock is in memory, and a restart ends it, which is why the row, not the lock, is the
   truth.
+- **The settle's own check:** step 3 checks authority synchronously, right before its transaction, with no `await`
+  between the check and the commit. A revoke can't land between them.
 - **Not knowable:** a crash after the topic was created but before fleet.yaml was written leaves an empty topic, as any
   `handleCreate` crash does today. The rerun of step 2 makes its own topic. That is a stray topic, never a second
   agent. Answer `uncertain` only if the database can't be read or written: `"The Fleet couldn't confirm this handoff.
@@ -174,12 +207,13 @@ to the room manager and the owner.
 
 ## 7. Audit
 
-- **Event log:** each operation writes one entry when it reaches `created` or `refused`:
-  `logActivity("fleet_door_start_agent", "<person> (via Muse)", "<operation_id> <state> <agent>", <agent>)`.
+- **Event log:** each operation writes one entry when it reaches `created` or `refused`, and one for each reconcile outcome, refusals included:
+  `logActivity("fleet_door_start_agent", "<person> (via Muse)", "token <token_id> op <operation_id> <state> <agent> <reason>", <agent>)`.
+  The token id ties the entry to the token listed in Settings, without its secret.
 - **On the agent:** the description says where it came from.
 - **On the first task:** it carries the door's attribution, like any door message.
 
-The operation row holds no context, only the image hash.
+Once settled, the operation row holds no context, only the image hash.
 
 ## 8. Copy (user-visible)
 
@@ -204,14 +238,16 @@ door text. They go to the leader for a copy PASS with the build.
   - Different arguments under the same id are refused.
   - The id is reserved before the create.
   - `handleCreate` with the exact-id option refuses a taken name.
-  - The reserve and the held enqueue commit together, or neither does.
-  - The pump skips a held row, and the settle clears the hold or cancels the row in the same transaction.
+  - No `deliveries` row exists before the settle, and the settle's state change and admit commit together, or neither does.
+  - A settle run twice admits once (unique `source_key`), and the task payload is cleared at either settle.
   - The reconcile handles the three `reserved` cases in 5.3.
   - Authority lost between the steps gives `started` with task `failed`.
   - The per-token lock answers `in_progress`.
   - The caps hold.
 - **Crash tests:** kill the Fleet at each step boundary, using the test hooks the outbox tests already use, then call the
   tool again with the same `operation_id`. The result must always be exactly one agent and one outbox row.
+  Repeat each with the authority gone before the restart: the session ended, the token revoked, the owner no longer an
+  administrator. The reconcile must then refuse as in 5.3, and never create or queue.
 - **Rule 3:** an isolated `--network none` container runs the real app. A real MCP client calls `start_agent` over
   `/mcp/fleet` with a door token. It must create one agent, and that agent's mock CLI must receive the first task with
   the header. Then repeat the call, restart the Fleet, and repeat it again: the agent list must still have one new agent
@@ -227,3 +263,9 @@ door text. They go to the leader for a copy PASS with the build.
 4. **`name`:** required.
 
 Reviewers: Fable (an authority change: agents created from outside the dashboard) and Prism.
+
+Still open, for the leader (from Fable's review):
+
+5. **`tool_set` in the App:** should the App have to show the person the `tool_set` before confirming? The door can ask
+   for `full`, the same as Settings' New agent can.
+6. **A daily cap:** an optional limit on agents started per token per day.
