@@ -206,14 +206,3 @@ export function splitTextFenceAware(text: string, limit: number): string[] {
 
   return chunks;
 }
-
-/**
- * Wrap `content` in a fenced block whose marker is longer than any backtick
- * run inside it, so content that itself contains ``` cannot break out of the
- * block.
- */
-export function fenceBlock(content: string, info = ""): string {
-  const longest = Math.max(0, ...(content.match(/`+/g) ?? []).map(run => run.length));
-  const marker = "`".repeat(Math.max(3, longest + 1));
-  return `${marker}${info}\n${content}\n${marker}`;
-}

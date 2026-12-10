@@ -1,5 +1,4 @@
 import {
-  LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX,
   BACKEND_SELECT_CALLBACK_PREFIX,
   CLASSIC_START_BACKEND_SELECT_ID,
   DASHBOARD_CALLBACK_PREFIX,
@@ -57,11 +56,9 @@ import {
 } from "discord.js";
 import type {
   ChannelAdapter,
-  ApprovalHandle,
   SendOpts,
   ReplyButtonsOutcome,
   SentMessage,
-  PermissionPrompt,
   Choice,
   AlertData,
   AdapterHealthSnapshot,
@@ -74,7 +71,7 @@ import type {
 import { downloadStickerImage } from "../sticker-download.js";
 import type { AccessManager } from "../access-manager.js";
 import { MessageQueue } from "../message-queue.js";
-import { splitTextFenceAware, truncatePreview, fenceBlock } from "../markdown-chunk.js";
+import { splitTextFenceAware, truncatePreview } from "../markdown-chunk.js";
 import { stripPlaceRefs } from "../../topic-link.js";
 import { CROSS_INSTANCE_VISIBILITY_MODES } from "../../cross-instance-notice.js";
 import { POLL_STATUS_CALLBACK, type PollRender } from "../../reply-polls.js";
@@ -2164,90 +2161,6 @@ export class DiscordAdapter extends EventEmitter implements ChannelAdapter {
         );
       }
     }
-  }
-
-  // ── Approval ───────────────────────────────────────────────────────────
-
-  async sendApproval(
-    prompt: PermissionPrompt,
-    callback: (decision: "approve" | "approve_always" | "deny") => void,
-    signal?: AbortSignal,
-    threadId?: string,
-  ): Promise<ApprovalHandle> {
-    const nonce = randomBytes(5).toString("hex");
-    const approveData = `${LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX}approve:${nonce}`;
-    const alwaysData = `${LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX}approve_always:${nonce}`;
-    const denyData = `${LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX}deny:${nonce}`;
-
-    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder()
-        .setCustomId(approveData)
-        .setLabel("Allow")
-        .setStyle(ButtonStyle.Success),
-      new ButtonBuilder()
-        .setCustomId(alwaysData)
-        .setLabel("Always")
-        .setStyle(ButtonStyle.Success),
-      new ButtonBuilder()
-        .setCustomId(denyData)
-        .setLabel("Deny")
-        .setStyle(ButtonStyle.Danger),
-    );
-
-    let text = `⚠️ **Permission Request**\nTool: \`${prompt.tool_name}\``;
-    if (prompt.input_preview) {
-      // The preview is inside a fence. Choose a marker longer than any run in
-      // the tool input so embedded backticks cannot escape the permission block.
-      const preview = truncatePreview(prompt.input_preview, 200);
-      text += `\n${fenceBlock(preview)}`;
-    } else if (prompt.description) {
-      text += `\n${prompt.description}`;
-    }
-
-    const cleanup = () => {
-      this.off("callback_query", handler);
-    };
-
-    const handler = (query: { callbackData?: string; chatId?: string; threadId?: string; messageId?: string }) => {
-      if (!query.callbackData) return;
-      const isApprove = query.callbackData === approveData;
-      const isAlways = query.callbackData === alwaysData;
-      const isDeny = query.callbackData === denyData;
-      if (!isApprove && !isAlways && !isDeny) return;
-
-      cleanup();
-
-      // Update the message to show the decision
-      if (query.threadId && query.messageId) {
-        this._fetchTextChannel(query.threadId).then((ch) => {
-          ch.messages.fetch(query.messageId!).then((msg: Message) => {
-            const label = isDeny ? "❌ Denied" : isAlways ? "✅ Always Allowed" : "✅ Allowed";
-            msg.edit({
-              content: `${label}\nTool: \`${prompt.tool_name}\``,
-              components: [],
-            }).catch(() => {});
-          }).catch(() => {});
-        }).catch(() => {});
-      }
-
-      callback(isDeny ? "deny" : isAlways ? "approve_always" : "approve");
-    };
-
-    this.on("callback_query", handler);
-
-    if (signal) {
-      signal.addEventListener("abort", () => cleanup());
-    }
-
-    const channelId = threadId ?? this.generalChannelId;
-    if (channelId) {
-      const channel = await this._fetchTextChannel(channelId);
-      await channel.send({ content: text, components: [row] });
-    } else {
-      this.emit("approval_request", { prompt: text, components: [row], nonce });
-    }
-
-    return { cancel: cleanup };
   }
 
   // ── Chat ID management ──────────────────────────────────────────────────

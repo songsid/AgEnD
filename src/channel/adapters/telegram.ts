@@ -1,5 +1,4 @@
 import {
-  LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX,
   REPLY_BUTTON_PREFIX,
   SECRET_ASK_BUTTON_PREFIX,
   SECRET_CANCEL_CALLBACK_PREFIX,
@@ -7,7 +6,6 @@ import {
 } from "../../prompts/registry.js";
 import { nativeHumanOrigin } from "../../human-delivery-receipts.js";
 import { EventEmitter } from "node:events";
-import { randomBytes } from "node:crypto";
 import { inboxTempName } from "../inbox-temp-name.js";
 import { Agent as HttpAgent } from "node:http";
 import { Agent as HttpsAgent } from "node:https";
@@ -18,7 +16,7 @@ import { Bot, GrammyError, HttpError, InputFile } from "grammy";
 import type { Context, InlineKeyboard as InlineKeyboardType } from "grammy";
 import { InlineKeyboard } from "grammy";
 import { stripPlaceRefs, type TextLink } from "../../topic-link.js";
-import type { ChannelAdapter, ApprovalHandle, SendOpts, SentMessage, PermissionPrompt, Choice, AlertData, TopicPresence, TopicProbePolicy, StickerInfo, StickerList, StickerPreview, StickerTarget, ReplyButtonsOutcome } from "../types.js";
+import type { ChannelAdapter, SendOpts, SentMessage, Choice, AlertData, TopicPresence, TopicProbePolicy, StickerInfo, StickerList, StickerPreview, StickerTarget, ReplyButtonsOutcome } from "../types.js";
 import { downloadStickerImage } from "../sticker-download.js";
 import { isTelegramParseRefusal, markdownToTelegramHtml } from "../telegram-markdown.js";
 import type { AccessManager } from "../access-manager.js";
@@ -740,7 +738,6 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
       });
     });
 
-    // Handle callback queries from approval inline keyboards and directory browser
     this.bot.on("callback_query:data", async (ctx: Context) => {
       if (!ctx.callbackQuery?.data) return;
       if (this.takeSecretCallback(ctx)) return;   // M-4302 P3
@@ -1571,146 +1568,6 @@ export class TelegramAdapter extends EventEmitter implements ChannelAdapter {
       if (!this.telegramReactions?.get(`${chatId}:${messageId}`)?.emojis.includes(emoji)) return;
       await this.setTrackedReaction(chatId, messageId, [], "other");
     });
-  }
-
-  // ── Approval ─────────────────────────────────────────────────────────────
-
-  async sendApproval(
-    prompt: PermissionPrompt,
-    callback: (decision: "approve" | "approve_always" | "deny") => void,
-    signal?: AbortSignal,
-    threadId?: string,
-  ): Promise<ApprovalHandle> {
-    const TIMEOUT_SECS = 120;
-    const COUNTDOWN_INTERVAL_MS = 30_000;
-
-    const nonce = randomBytes(5).toString("hex");
-    const approveData = `${LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX}approve:${nonce}`;
-    const alwaysData = `${LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX}approve_always:${nonce}`;
-    const denyData = `${LEGACY_TOOL_APPROVAL_CALLBACK_PREFIX}deny:${nonce}`;
-
-    const makeKeyboard = (remainingSecs: number) => {
-      const mm = Math.floor(remainingSecs / 60);
-      const ss = remainingSecs % 60;
-      const ts = `${mm}:${String(ss).padStart(2, "0")}`;
-      return new InlineKeyboard()
-        .text(`✅ Allow (${ts})`, approveData)
-        .text("✅ Always", alwaysData)
-        .text(`❌ Deny`, denyData);
-    };
-
-    // Format the permission message
-    let text = `⚠️ *Permission Request*\nTool: \`${prompt.tool_name}\``;
-    if (prompt.input_preview) {
-      const preview = prompt.input_preview.length > 200
-        ? prompt.input_preview.slice(0, 200) + "…"
-        : prompt.input_preview;
-      text += `\n\`\`\`\n${preview}\n\`\`\``;
-    } else if (prompt.description) {
-      text += `\n${prompt.description}`;
-    }
-
-    let sentChatId: number | undefined;
-    let sentMessageId: number | undefined;
-    let countdownTimer: ReturnType<typeof setInterval> | undefined;
-    const startTime = Date.now();
-
-    const stopCountdown = () => {
-      if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = undefined; }
-    };
-
-    const cleanup = () => {
-      stopCountdown();
-      this.off("callback_query", handler);
-    };
-
-    const handler = (query: { callbackData?: string; chatId?: string; messageId?: string }) => {
-      if (!query.callbackData) return;
-      const isApprove = query.callbackData === approveData;
-      const isAlways = query.callbackData === alwaysData;
-      const isDeny = query.callbackData === denyData;
-      if (!isApprove && !isAlways && !isDeny) return;
-
-      cleanup();
-      // Post-decision feedback: update message with decision result
-      const editChatId = query.chatId ? Number(query.chatId) : sentChatId;
-      const editMsgId = query.messageId ? Number(query.messageId) : sentMessageId;
-      if (editChatId && editMsgId) {
-        const label = isDeny ? "❌ Denied" : isAlways ? "✅ Always Allowed" : "✅ Allowed";
-        this.editText(editChatId, editMsgId,
-          `${label}\nTool: \`${prompt.tool_name}\``,
-          { parse_mode: "Markdown" },
-        ).catch(() => { /* UI update only */ });
-      }
-      callback(isDeny ? "deny" : isAlways ? "approve_always" : "approve");
-    };
-
-    this.on("callback_query", handler);
-
-    if (signal) {
-      signal.addEventListener("abort", () => {
-        // On timeout/abort, update message to show expiry
-        stopCountdown();
-        if (sentChatId && sentMessageId) {
-          this.editText(sentChatId, sentMessageId,
-            `⏱ Timed out\nTool: \`${prompt.tool_name}\``,
-            { parse_mode: "Markdown" },
-          ).catch(() => { /* UI update only */ });
-        }
-        this.off("callback_query", handler);
-      });
-    }
-
-    const keyboard = makeKeyboard(TIMEOUT_SECS);
-
-    if (threadId) {
-      const chatId = this.getChatId();
-      if (chatId) {
-        let sent;
-        try {
-          sent = await this.bot.api.sendMessage(Number(chatId), text, {
-            ...threadOptions(threadId),
-            reply_markup: keyboard,
-            parse_mode: "Markdown",
-          });
-        } catch (err) {
-          if (!isDefiniteTelegramRejection(err)) {
-            console.warn(
-              `[telegram] approval send failed with unknown delivery outcome; refusing duplicate fallback: ${errorMessage(err)}`,
-            );
-            throw err;
-          }
-          console.warn(
-            `[telegram] approval Markdown send was rejected before delivery; retrying without parse mode: ${errorMessage(err)}`,
-          );
-          sent = await this.bot.api.sendMessage(Number(chatId), text, {
-            ...threadOptions(threadId),
-            reply_markup: keyboard,
-          });
-        }
-        sentChatId = sent.chat.id;
-        sentMessageId = sent.message_id;
-      }
-    } else {
-      this.emit("approval_request", { prompt: text, keyboard, nonce });
-    }
-
-    // Start countdown timer — update buttons every 30s with remaining time
-    if (sentChatId && sentMessageId) {
-      const chatIdForEdit = sentChatId;
-      const msgIdForEdit = sentMessageId;
-      countdownTimer = setInterval(() => {
-        const elapsed = Math.floor((Date.now() - startTime) / 1000);
-        const remaining = Math.max(0, TIMEOUT_SECS - elapsed);
-        if (remaining <= 0) { stopCountdown(); return; }
-        const updatedKeyboard = makeKeyboard(remaining);
-        this.editButtons(chatIdForEdit, msgIdForEdit, {
-          reply_markup: updatedKeyboard,
-        }).catch(() => { /* rate limit or already edited */ });
-      }, COUNTDOWN_INTERVAL_MS);
-    }
-
-    return { cancel: cleanup };
   }
 
   /** Get the last known chatId (group ID for topic mode) */
