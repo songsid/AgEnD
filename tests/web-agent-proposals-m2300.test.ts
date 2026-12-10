@@ -249,6 +249,28 @@ describe("M-4326: a chat fleet's web-verified admin decides an agent's request i
       expect((await c.list(s.cookie)).proposals).toEqual([]);
     } finally { await c.stop(); }
   }, 20_000);
+  it("a mixed Discord and Telegram fleet: a Telegram-verified admin decides only requests whose card is a Telegram card", async () => {
+    const c = await startFleet({ channels: [
+      { id: "tg", type: "telegram", mode: "topic", bot_token_env: "T", group_id: "-100", access: { mode: "locked", allowed_users: ["1"] } },
+      { id: "dc", type: "discord", mode: "topic", bot_token_env: "D", group_id: "200", access: { mode: "locked", allowed_users: ["1"] } }],
+      instances: { general: { general_topic: true, topic_id: 1, channel_id: "tg" } } });
+    c.fm.adapters.set("tg", { id: "tg", type: "telegram" } as never); c.fm.adapters.set("dc", { id: "dc", type: "discord" } as never);
+    vi.spyOn(c.fm, "webAuthority").mockImplementation(((input: { session: SessionRecord | null }) => input.session
+      ? { authority: { kind: "web-verified", actor: { adapter_id: "tg", user_id: "1" }, session: { handle: input.session.handle } } }
+      : { authority: { kind: "none" }, refusal: "not_verified" }) as never);
+    vi.spyOn(c.fm, "adminGate").mockImplementation((userId: string) => userId === "1" ? "ok" : "denied");   // "1" is an admin on both
+    try {
+      const s = await c.signIn();
+      const onDiscord = c.propose({ authority: { connections: ["dc"], primaryGeneral: false, unknown: false } });
+      const onTelegram = c.propose({ authority: { connections: ["tg"], primaryGeneral: false, unknown: false } });
+      expect((await c.list(s.cookie)).proposals.map((p: { id: string }) => p.id)).toEqual([onTelegram.view.id]);
+      const refused = await c.decide(s, onDiscord.view.id, "confirm");
+      expect([refused.status, refused.body.error, onDiscord.apply.mock.calls.length]).toEqual([403, "owner_required", 0]);
+      expect(c.any.settingsGate().store.inspect(onDiscord.view.id).state).toBe("pending");
+      const allowed = await c.decide(s, onTelegram.view.id, "confirm");
+      expect([allowed.status, allowed.body.view.state]).toEqual([200, "applied"]);
+    } finally { await c.stop(); }
+  }, 20_000);
   it("not verified, or verified as an account that is not an admin: reads nothing, decides nothing", async () => {
     const c = await chatFleet();
     try {
