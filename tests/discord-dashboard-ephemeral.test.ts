@@ -210,6 +210,7 @@ describe("Discord /dashboard: the ephemeral menu is answered and edited through 
   it("a local sign-in click: the DM goes, and the menu itself says so — no channel fetch, no public post", async () => {
     const h = rig();
     const menu = await h.slash();
+    const queuedClickMessage = { ...menu };
     expect(menu.content).toContain(t("dashboard.public_risk"));
     expect(buttons(menu)).toBeGreaterThan(0);
     await h.click(menu, "local"); await h.settle();
@@ -222,6 +223,10 @@ describe("Discord /dashboard: the ephemeral menu is answered and edited through 
     expect(h.discord.channelFetches, "an ephemeral message is never looked up in a channel (10008 + a scan)").toBe(0);
     expect(h.discord.publicIn("T0"), "nothing is posted publicly in General").toEqual([]);
     expect(logs.filter(l => l.level === "warn")).toEqual([]);
+    await h.click(queuedClickMessage, "local"); await h.settle();
+    expect(menu.content).toBe(t("dashboard.menu_instruction") + "\n" + t("dashboard.private_sent_dm"));
+    expect(h.discord.dms()).toHaveLength(2);
+    expect([...h.discord.messages.values()].some(m => m.ephemeral && m.content === t("buttons.stale_named", t("dashboard.title")))).toBe(true);
   });
 
   it("a public link while the tunnel starts: the menu shows progress at once; the link lands here when DMs are refused", async () => {
