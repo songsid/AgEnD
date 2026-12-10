@@ -26856,7 +26856,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       await pending.adapter.editMessage(
         pending.chatId,
         pending.messageId ?? data.messageId,
-        result,
+        endedPromptText(pending.endContext, result),
         pending.threadId,
       );
     } catch (err) {
@@ -26865,7 +26865,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       await pending.adapter.editMessage(
         pending.chatId,
         pending.messageId ?? data.messageId,
-        t("clear.failed", pending.instanceName, message),
+        endedPromptText(pending.endContext, t("clear.failed", pending.instanceName, message)),
         pending.threadId,
       ).catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
         "Failed to show clear command error"));
@@ -27061,7 +27061,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       await pending.adapter.editMessage(
         pending.chatId,
         pending.messageId ?? data.messageId,
-        t("exit.restarted", pending.instanceName),
+        endedPromptText(pending.endContext, t("exit.restarted", pending.instanceName)),
         pending.threadId,
       );
     } catch (err) {
@@ -27070,7 +27070,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       await pending.adapter.editMessage(
         pending.chatId,
         pending.messageId ?? data.messageId,
-        err instanceof RestartSupersededError ? message : t("exit.restart_failed", pending.instanceName, message),
+        endedPromptText(pending.endContext, err instanceof RestartSupersededError ? message : t("exit.restart_failed", pending.instanceName, message)),
         pending.threadId,
       ).catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
         "Failed to show normal-exit restart error"));
@@ -27265,7 +27265,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       await pending.adapter.editMessage(
         pending.chatId,
         pending.messageId ?? data.messageId,
-        t("interactive.delivery_failed", pending.instanceName),
+        endedPromptText(pending.endContext, t("interactive.delivery_failed", pending.instanceName)),
         pending.threadId,
       );
     }
@@ -30968,7 +30968,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       await pending.adapter.editMessage(
         pending.chatId,
         pending.messageId ?? data.messageId,
-        t("hang.restarted", pending.instanceName),
+        endedPromptText(pending.endContext, t("hang.restarted", pending.instanceName)),
         pending.threadId,
       );
     } catch (err) {
@@ -30977,7 +30977,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       await pending.adapter.editMessage(
         pending.chatId,
         pending.messageId ?? data.messageId,
-        err instanceof RestartSupersededError ? message : t("hang.restart_failed", pending.instanceName, message),
+        endedPromptText(pending.endContext, err instanceof RestartSupersededError ? message : t("hang.restart_failed", pending.instanceName, message)),
         pending.threadId,
       ).catch(editErr => this.logger.warn({ err: editErr, instanceName: pending.instanceName },
         "Failed to show hang restart error"));

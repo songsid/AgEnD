@@ -235,7 +235,7 @@ describe("/clear nonce confirmation", () => {
     expect(editMessage).toHaveBeenCalledWith(
       "fleet-group",
       "clear-message",
-      "🧹 Clear command sent (`/clear`).",
+      t("clear.confirm_message", "worker") + "\n🧹 Clear command sent (`/clear`).",
       "worker-topic",
     );
   });
