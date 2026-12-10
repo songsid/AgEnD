@@ -1,3 +1,4 @@
+import { promptReason } from "../src/prompts/reasons.js";
 /**
  * #754 / #1148 audit, PR-A: the bugs it found in who may do what. Each case is the old behaviour, which these assertions
  * refuse, next to the control that still works.
@@ -326,18 +327,18 @@ it("only the requester can spend the Resend token button for their current login
   const data = { callbackData, chatId: GROUP, threadId: "30", messageId: "resend" };
   const denied = vi.fn();
   await r.any.handleLoginTokenResend({ ...data, userId: ADMIN_B, ack: denied }, "tg-a", r.a);
-  expect(denied).toHaveBeenCalledWith(t("buttons.not_allowed"));
+  expect(denied).toHaveBeenCalledWith(promptReason("addressee"));
   expect(resendToken).not.toHaveBeenCalled();
   r.any.loginWindow.release(first.claim);
   const second = await post();
   const stale = vi.fn();
   await r.any.handleLoginTokenResend({ ...data, userId: ADMIN_A, ack: stale }, "tg-a", r.a);
-  expect(stale).toHaveBeenCalledWith(t("buttons.stale_notice"));
+  expect(stale).toHaveBeenCalledWith(promptReason("unknown"));
   expect(resendToken).not.toHaveBeenCalled();
   expect(editMessageRemoveButtons).not.toHaveBeenCalled();
   await r.any.handleLoginTokenResend({ ...data, callbackData: second.callbackData, userId: ADMIN_A }, "tg-a", r.a);
   expect(resendToken).toHaveBeenCalledExactlyOnceWith(ADMIN_A, second.claim);
-  expect(editMessageRemoveButtons).toHaveBeenCalledExactlyOnceWith(GROUP, "resend", "resend\n" + t("login.web_token_resent"), "30");
+  expect(editMessageRemoveButtons).toHaveBeenCalledExactlyOnceWith(GROUP, "resend", expect.stringContaining("resend\n" + t("login.web_token_resent") + " " + ADMIN_A + " answered at "), "30");
 });
 
 describe("a ClassicBot instance's cancel button is pressed by whoever its ClassicBot chat lets talk, as typed /cancel there", () => {

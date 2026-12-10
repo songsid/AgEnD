@@ -1,6 +1,12 @@
 import {
   CANCEL_CALLBACK_PREFIX,
-  DASHBOARD_CALLBACK_PREFIX,
+  CONTACT_CHANGE_CALLBACK_PREFIX,
+  CONTACT_TICKET_PREFIX,
+  REMOTE_CARD_CALLBACK_PREFIX,
+  SETTINGS_CONFIRM_CALLBACK_PREFIX,
+  TIP_DISMISS_CALLBACK_PREFIX,
+  UPDATE_CARD_CALLBACK_PREFIX,
+  UPDATE_NOW_CALLBACK_PREFIX,
   REPLY_BUTTON_PREFIX,
   RETIRED_PROMPT_PREFIXES,
   WEB_MIRRORED_PROMPT_PREFIXES,
@@ -18,7 +24,17 @@ import type { FleetConfig } from "../types.js";
 import { t } from "../locale.js";
 import { REMOTE_CARD_TEXT_MAX } from "../remote-card-prompt.js";
 import { renderPlaceRefs, stripPlaceRefs, webRoute, webTextLinks } from "../topic-link.js";
+import { promptOutcome, promptTime, settlePrompt, type PromptEnd } from "./settle.js";
 import type { AdapterCallbackData, NonceButtonEntry, PostNonceButtonPromptOptions, PrivateSentMessage } from "./spec.js";
+
+import { mayPress, maySee, type PromptAudience } from "./audience.js";
+import { promptReason } from "./reasons.js";
+
+type RecentPrompt = Pick<NonceButtonEntry, "adapterId" | "chatId" | "threadId" | "messageId" | "prefix" | "requesterUserId" | "authChannelId" | "privateBody" | "allowAnyUser" | "decision"> & {
+  title: string;
+  end: PromptEnd["kind"] | undefined;
+  at: number | undefined;
+};
 
 const NEVER_MATCHES = /(?!)/;
 
@@ -29,10 +45,6 @@ const NONCE_RETIRE_BUDGET_MS = 5_000;
 
 function firstPromptLine(text: string): string {
   return text.split(/\r?\n/).map(line => line.trim()).find(line => line && !/^```[\w-]*$/.test(line)) ?? "";
-}
-
-export function endedPromptText(context: string | undefined, status: string): string {
-  return !context || status === context || status.startsWith(context + "\n") ? status : context + "\n" + status;
 }
 
 /** The prefix of a button's callback data, for logs (never the nonce). */
@@ -56,6 +68,7 @@ export abstract class PromptMechanism {
   abstract logger: Logger;
   protected abstract needsYou: NeedsYouHub | null;
   abstract isFleetAdmin(userId: string, adapterId?: string): boolean;
+  abstract fleetAdminGate(userId: string, adapterId?: string): "ok" | "disabled" | "denied";
   abstract renderPlaces(worldId: string | undefined, text: string, opts?: SendOpts): { text: string; opts?: SendOpts };
   abstract emitSseEvent(event: string, data: unknown): void;
   abstract replyButtons(): ReplyButtonsController | null;
@@ -97,12 +110,12 @@ export abstract class PromptMechanism {
   /** nonce → pending button prompt (hang restart, interactive assist, clean-exit restart). */
   protected pendingNonceButtons = new Map<string, NonceButtonEntry>();
   /**
-   * M-4211: a claimed prompt whose answer is still running (adapterId, chat and message → what the clicker is told).
-   * A later press on that message gets this line, and the message keeps the text its answer put there.
+   * M-4211: a claimed update prompt whose launch is still running. An
+   * authorized repeat press gets the busy reason without changing the card.
    */
-  protected answeringNonceMessages = new Map<string, string>();
+  protected answeringNonceMessages = new Set<string>();
   /** A queued duplicate must not overwrite the outcome of a recently ended prompt. */
-  protected endedNonceButtons?: Set<string>;
+  protected endedNonceButtons?: Map<string, RecentPrompt>;
   /**
    * Clicks that came from the web dashboard (clickWebPrompt). Only that method adds to it, so nothing an
    * adapter emits — whatever fields its payload carries — can claim a dashboard click's authority.
@@ -134,6 +147,8 @@ export abstract class PromptMechanism {
     // The 16-byte nonce uses 32 hex characters on the wire, leaving 32 bytes
     // of Telegram's callback budget for the prefix, action and separators.
     const nonce = randomBytes(16).toString("hex");
+    const createdAt = Date.now();
+    const lifetime = opts.timeoutMs ?? NONCE_BUTTON_TIMEOUT_MS;
     const entry: NonceButtonEntry = {
       nonce,
       prefix: opts.prefix,
@@ -143,22 +158,15 @@ export abstract class PromptMechanism {
       chatId: opts.chatId,
       threadId: opts.threadId,
       expiredText: opts.expiredText,
-      endContext: opts.keepBodyOnEnd ? opts.message : firstPromptLine(stripPlaceRefs(opts.message)),
-      createdAt: Date.now(),
+      endContext: opts.keepBodyOnEnd || opts.prefix === TIP_DISMISS_CALLBACK_PREFIX
+        ? opts.message : firstPromptLine(stripPlaceRefs(opts.message)),
+      privateBody: opts.keepBodyOnEnd,
       lifecycleCurrent: this.lifecyclePin(opts.instanceName),
       ...opts.extra,
+      createdAt,
+      deadline: createdAt + lifetime,
     };
-    let expired = false;
-    const collapse = () => this.collapseNoncePrompt(entry)?.catch(() => this.logger.debug(
-      { instanceName: entry.instanceName, prefix: entry.prefix }, "Failed to expire button prompt"));
-    entry.timer = setTimeout(() => {
-      const pending = this.pendingNonceButtons.get(nonce);
-      if (pending !== entry) return;
-      this.pendingNonceButtons.delete(nonce);
-      expired = true;
-      this.webPromptGone(entry, entry.expiredText);
-      void collapse();
-    }, opts.timeoutMs ?? NONCE_BUTTON_TIMEOUT_MS);
+    entry.timer = setTimeout(() => this.expireNoncePrompt(nonce, entry), lifetime);
     entry.timer.unref?.();
     this.pendingNonceButtons.set(nonce, entry);
 
@@ -186,7 +194,8 @@ export abstract class PromptMechanism {
       }
       entry.messageId = sent.messageId;
       if (sent.retire) entry.retire = sent.retire;
-      if (expired) void collapse();
+      if (entry.end?.kind === "expired") this.editExpiredPrompt(entry);
+      else if (this.promptOverdue(entry)) this.expireNoncePrompt(nonce, entry);
       // Offered on the dashboard only once it is live on the platform (a failed post is disarmed above),
       // and only if nothing claimed or expired it meanwhile.
       if (!opts.keepBodyOnEnd && WEB_MIRRORED_PROMPT_PREFIXES.has(opts.prefix) && this.pendingNonceButtons.get(nonce) === entry) {
@@ -201,7 +210,7 @@ export abstract class PromptMechanism {
           ...(links ? { links } : {}),
           ...(opts.view ? { view: opts.view } : {}),
           actions: [...opts.choices.map(c => ({ id: c.action, label: c.webLabel ?? c.label, ...(c.hint ? { hint: c.hint } : {}), ...(c.role ? { role: c.role } : {}), ...(c.confirmation ? { confirmation: c.confirmation } : {}) })), ...(opts.webInput ? [{ id: opts.webInput.action, label: opts.webInput.label, input: true as const }] : [])],
-          expiresAt: Date.now() + (opts.timeoutMs ?? NONCE_BUTTON_TIMEOUT_MS),
+          expiresAt: entry.deadline!,
         };
         this.emitSseEvent("prompt", { instance: entry.instanceName, nonce, ...entry.web });
       }
@@ -211,6 +220,22 @@ export abstract class PromptMechanism {
       if (entry.timer) clearTimeout(entry.timer);
       throw err;
     }
+  }
+
+  protected promptOverdue(entry: NonceButtonEntry): boolean {
+    return entry.deadline !== undefined && Date.now() >= entry.deadline;
+  }
+
+  private expireNoncePrompt(nonce: string, entry: NonceButtonEntry): void {
+    if (this.pendingNonceButtons.get(nonce) !== entry) return;
+    this.pendingNonceButtons.delete(nonce);
+    if (entry.timer) clearTimeout(entry.timer);
+    this.editExpiredPrompt(entry);
+  }
+
+  private editExpiredPrompt(entry: NonceButtonEntry): void {
+    void this.collapseNoncePrompt(entry)?.catch(() => this.logger.debug(
+      { instanceName: entry.instanceName, prefix: entry.prefix }, "Failed to expire button prompt"));
   }
 
   /**
@@ -247,79 +272,68 @@ export abstract class PromptMechanism {
     // it as stale rather than acting across kinds (fail closed).
     if (pending && pending.prefix !== prefix) pending = undefined;
     if (!match || !pending) {
-      // M-4211: the first press is still being answered (Update now's launch takes a while): this press is told so,
-      // and the message keeps what that answer showed (never the expired text over it). Optional: harnesses call this on a
-      // bare object that only carries pendingNonceButtons.
-      const answering = this.answeringNonceMessages?.get(nonceMessageKey(callbackAdapterId, data.chatId, data.messageId));
-      if (answering !== undefined) {
-        data.ack?.(answering);
+      const key = nonceMessageKey(callbackAdapterId, data.chatId, data.messageId);
+      const endedKey = match && key + "\0" + match[1];
+      const recent = endedKey ? this.endedNonceButtons?.get(endedKey) : undefined;
+      // The same message may already carry the next step. Only its live
+      // nonce can replace those controls.
+      if ([...this.pendingNonceButtons.values()].some(e => e.prefix === prefix && e.messageId === data.messageId && this.promptPlaceMatches(e, data, callbackAdapterId))) {
+        data.ack?.(promptReason("unknown"));
         return "consumed";
       }
-      // #1610 (Fable r1): the same message may already carry the prompt's NEXT step (the public link's 確定關閉 / 取消
-      // on the sign-in DM, armed by the first tap). A double tap, or a late second one from an old keyboard, lands
-      // here with the spent nonce — and collapsing would wipe the message's text and the live buttons. The clicker is
-      // told; the message is left alone.
-      // #1617: and of the same bot — two bots' DM message ids can collide; another bot's live prompt says nothing here.
-      const clickedTitle = firstPromptLine(data.clickedText ?? "");
-      const signIn = prefix === DASHBOARD_CALLBACK_PREFIX && /^https?:\/\//i.test(clickedTitle);
-      const title = prefix === DASHBOARD_CALLBACK_PREFIX && clickedTitle
-        ? t(signIn ? "dashboard.public_close" : "dashboard.title")
-        : noticePreview(clickedTitle);
-      data.ack?.(title ? t("buttons.stale_named", title) : t("buttons.stale_notice"));
-      if ([...this.pendingNonceButtons.values()].some(e => e.prefix === prefix && e.adapterId === callbackAdapterId && e.chatId === data.chatId && e.messageId === data.messageId)) {
-        return "consumed";
-      }
+      data.ack?.(this.endedPressReason(recent?.prefix === prefix ? recent : undefined, data, callbackAdapterId, key));
       const adapter = receivingAdapter ?? this.adapter;
       const collapseFailed = () => this.logger.info({ prefix },
         "Could not collapse an expired prompt's buttons");
-      const endedKey = match && nonceMessageKey(callbackAdapterId, data.chatId, data.messageId) + "\0" + match[1];
       if (data.clickedButtonPresent !== false && !(endedKey && this.endedNonceButtons?.has(endedKey))) {
         // The click can carry an old snapshot. It can name the card, but only
         // the authoritative expiry or decision may replace the visible text.
         if (data.replaceClickedButtons) data.replaceClickedButtons([]).catch(collapseFailed);
         else adapter?.removeMessageButtons?.(data.chatId, data.messageId, data.threadId).catch(collapseFailed);
       }
-      if (staleHandling?.notice) {
+      if (!recent && staleHandling?.notice) {
         adapter?.sendText(data.chatId, staleHandling.notice, { threadId: data.threadId })
           .catch(() => { /* channel gone — nothing else to do */ });
       }
       return "consumed";
     }
 
-    // Bind the capability to the exact message/world that created it. Telegram
-    // keyboards are visible to everyone, so mutating actions require fleet admin;
-    // a Tip acknowledgement only records that the shared content was read.
-    // A dashboard click carries the full-fleet web session (checked by the web gate before it got here),
-    // and is good only for a prompt that was offered on the dashboard.
     const fromWeb = this.webPromptClicks.has(data);
-    const authorization = fromWeb
-      ? pending.web !== undefined
-      : data.userId
-      ? authorize
-        ? authorize(data.userId, pending)
-        : pending.allowAnyUser
-        ? true
-        : pending.authChannelId
-        ? this.isModelAdmin(data.userId, pending.authChannelId, callbackAdapterId)
-        : this.isFleetAdmin(data.userId, callbackAdapterId)
-      : false;
-    const isAuthorized = authorization === true;
-    const mismatchedFields: string[] = [];
-    if (pending.adapterId !== callbackAdapterId) mismatchedFields.push("adapterId");
-    if (data.chatId !== pending.chatId) mismatchedFields.push("chatId");
-    if (pending.threadId != null && data.threadId !== pending.threadId) mismatchedFields.push("threadId");
-    if (pending.messageId != null && data.messageId !== pending.messageId) mismatchedFields.push("messageId");
-    if (!isAuthorized) mismatchedFields.push("authorization");
-    if (pending.requesterUserId && pending.requesterUserId !== data.userId) mismatchedFields.push("requester");
-    if (mismatchedFields.length > 0) {
-      // Deliberately does NOT consume the nonce: the real admin can still click.
-      this.logger.warn({
-        instanceName: pending.instanceName,
-        prefix,
-        userId: data.userId,
-        mismatchedFields: mismatchedFields.join(","),
-      }, "Rejected unauthorized or mismatched button callback");
-      data.ack?.(typeof authorization === "string" ? authorization : t(isAuthorized ? "buttons.wrong_place" : "buttons.admin_only"));
+    const matchesPlace = this.promptPlaceMatches(pending, data, callbackAdapterId);
+    const audience = this.promptAudience(pending, pending.adapterId, pending.remoteCard?.requiresAdmin);
+    const addressee: PromptAudience | undefined = pending.requesterUserId
+      ? { rule: "addressee", userId: pending.requesterUserId } : undefined;
+    const visible = fromWeb ? pending.web !== undefined
+      : pending.privateBody ? !!pending.messageId && matchesPlace && !!addressee && maySee(addressee, data.userId, "same-as-press", false)
+      : pending.adapterId === callbackAdapterId && (maySee(audience, data.userId, "posted-message", matchesPlace)
+        || ((!addressee || mayPress(addressee, data.userId)) && audience.rule !== "authority-admin" && audience.rule !== "allowed-users"
+          && maySee(audience, data.userId, "same-as-press", false)));
+    if (!visible) {
+      data.ack?.(promptReason("unknown"));
+      return "consumed";
+    }
+    if (!matchesPlace) {
+      this.logger.warn({ prefix, userId: data.userId }, "Rejected a button callback in a different place");
+      data.ack?.(promptReason("wrong-place"));
+      return "consumed";
+    }
+
+    // Keep the owner's stricter authorization and rechecks on the original path.
+    if (addressee && !mayPress(addressee, data.userId)) {
+      data.ack?.(promptReason("addressee"));
+      return "consumed";
+    }
+    const allowed = fromWeb || (!!data.userId && (authorize ? authorize(data.userId, pending) : mayPress(audience, data.userId)));
+    if (allowed !== true) {
+      this.logger.warn({ prefix, userId: data.userId }, "Rejected an unauthorized button callback");
+      data.ack?.(typeof allowed === "string" ? allowed : promptReason(audience.rule));
+      return "consumed";
+    }
+
+    if (this.promptOverdue(pending)) {
+      this.expireNoncePrompt(match[1], pending);
+      const title = this.endedPromptTitle(pending);
+      data.ack?.(title ? promptReason("ended-expired", title, promptTime(pending.deadline!)) : promptReason("unknown"));
       return "consumed";
     }
 
@@ -327,12 +341,50 @@ export abstract class PromptMechanism {
     // Claim before any await: double clicks and duplicate callback delivery
     // can never act twice for state-changing actions.
     this.pendingNonceButtons.delete(match[1]);
+    const actor = (fromWeb ? this.policyWebActors.get(data)?.()?.label ?? t("card.someone_on_dashboard") : data.username || data.userId || "")
+      .replace(/[\p{Cc}\p{Cf}<>@*_~`|]/gu, "").trim().slice(0, 80);
+    pending.decision = { actor: actor || t("card.someone_on_dashboard"), at: Date.now() };
     this.rememberEndedNonce(pending);
     if (pending.timer) clearTimeout(pending.timer);
     if (fromWeb) this.webPromptClaims.add(data);
     // The dashboard's copy goes now; the outcome line follows from retireNonceButtons.
     this.webPromptGone(pending);
     return { entry: pending, action: match[2] };
+  }
+
+  private promptAudience(entry: Pick<RecentPrompt, "prefix" | "authChannelId" | "allowAnyUser">, adapterId: string, requiresAdmin = false): PromptAudience {
+    if (entry.allowAnyUser) return { rule: "anyone" };
+    if (entry.authChannelId) return { rule: "model-admin", current: userId => this.isModelAdmin(userId, entry.authChannelId!, adapterId) };
+    const current = (userId: string) => this.isFleetAdmin(userId, adapterId);
+    if (entry.prefix === UPDATE_CARD_CALLBACK_PREFIX || entry.prefix === UPDATE_NOW_CALLBACK_PREFIX) {
+      return { rule: "fleet-admin", current: userId => this.fleetAdminGate(userId, adapterId) === "ok" };
+    }
+    if (entry.prefix === SETTINGS_CONFIRM_CALLBACK_PREFIX || entry.prefix === CONTACT_CHANGE_CALLBACK_PREFIX || entry.prefix === CONTACT_TICKET_PREFIX) {
+      return { rule: "authority-admin", current };
+    }
+    if (entry.prefix === REMOTE_CARD_CALLBACK_PREFIX && !requiresAdmin) return { rule: "allowed-users", current };
+    return { rule: "fleet-admin", current };
+  }
+
+  private promptPlaceMatches(entry: Pick<RecentPrompt, "adapterId" | "chatId" | "threadId" | "messageId">, data: AdapterCallbackData, adapterId: string): boolean {
+    return entry.adapterId === adapterId && entry.chatId === data.chatId
+      && (entry.threadId == null || entry.threadId === data.threadId)
+      && (entry.messageId == null || entry.messageId === data.messageId);
+  }
+
+  private endedPressReason(recent: RecentPrompt | undefined, data: AdapterCallbackData, adapterId: string, messageKey: string): string {
+    // An old client snapshot is not evidence that the person can be told a title or decision.
+    if (!recent || !this.promptPlaceMatches(recent, data, adapterId)
+        || (recent.requesterUserId && recent.requesterUserId !== data.userId)) return promptReason("unknown");
+    const audience = this.promptAudience(recent, adapterId);
+    // These owners decide against the live request. Its private plan or
+    // routing data is not retained with an ended card.
+    if (audience.rule === "authority-admin" || audience.rule === "allowed-users"
+        || !maySee(audience, data.userId, "same-as-press", false)) return promptReason("unknown");
+    if (this.answeringNonceMessages?.has(messageKey)) return promptReason("busy");
+    if (recent.end === "expired" && recent.title && recent.at !== undefined) return promptReason("ended-expired", recent.title, promptTime(recent.at));
+    if (recent.end === "answered" && recent.decision) return promptReason("ended-answered", recent.decision.actor);
+    return promptReason("unknown");
   }
 
   /**
@@ -437,7 +489,7 @@ export abstract class PromptMechanism {
   protected needsYouPrompts(): PromptInput[] {
     const out: PromptInput[] = [];
     for (const [nonce, e] of this.pendingNonceButtons) {
-      if (!e.web || !WEB_MIRRORED_PROMPT_PREFIXES.has(e.prefix)) continue;
+      if (!e.web || !WEB_MIRRORED_PROMPT_PREFIXES.has(e.prefix) || this.promptOverdue(e)) continue;
       out.push({
         nonce, prefix: e.prefix, instance: e.instanceName, text: e.web.text, actions: e.web.actions,
         createdAt: e.createdAt ?? Date.now(), adapterId: e.adapterId, chatId: e.chatId,
@@ -450,24 +502,31 @@ export abstract class PromptMechanism {
     return out;
   }
 
-  webPromptNeedsPolicyActor(nonce: string): boolean { return !!this.pendingNonceButtons.get(nonce)?.policySave; }
-
-  webPromptNeedsHuman(nonce: string): boolean {
+  private visibleWebPrompt(instance: string, nonce: string): NonceButtonEntry | undefined {
     const entry = this.pendingNonceButtons.get(nonce);
+    if (entry?.web && entry.instanceName === instance && !this.promptOverdue(entry)) return entry;
+    return undefined;
+  }
+
+  webPromptNeedsPolicyActor(instance: string, nonce: string): boolean {
+    return !!this.visibleWebPrompt(instance, nonce)?.policySave;
+  }
+
+  webPromptNeedsHuman(instance: string, nonce: string): boolean {
+    const entry = this.visibleWebPrompt(instance, nonce);
     return !!entry?.policySave || entry?.remoteCard?.humanOnly === true;
   }
 
   async clickWebPrompt(instance: string, nonce: string, action: string, text?: string, humanSession = false, verifiedActor?: () => ContactPerson | null): Promise<{ status: 200 | 400 | 403 | 409; error?: string; outcome?: string }> {
-    if (!/^[0-9a-f]{32}$/.test(nonce) || !/^[a-z][a-z0-9-]{0,23}$/.test(action)) return { status: 400, error: "Malformed prompt answer" };
-    // #2675: only an action the page shows a text box for takes text, and it must say something.
-    const input = this.pendingNonceButtons.get(nonce)?.web?.actions.find(a => a.id === action)?.input === true;
-    if (input !== (text !== undefined) || (input && (!text!.trim() || text!.length > REMOTE_CARD_TEXT_MAX))) return { status: 400, error: "Malformed prompt answer" };
-    const entry = this.pendingNonceButtons.get(nonce);
-    // Unknown is the same answer as answered or expired: the page drops the buttons either way.
-    if (!entry || !entry.web) return { status: 409, error: "This prompt is no longer open" };
-    if (entry.instanceName !== instance) return { status: 403, error: "This prompt belongs to another instance" };
-    if (!entry.web.actions.some(a => a.id === action)) return { status: 400, error: "Not one of this prompt's answers" };
-    if (entry.remoteCard?.humanOnly && !humanSession) return { status: 403, error: "This decision needs a signed-in administrator" };
+    if (!/^[0-9a-f]{32}$/.test(nonce) || !/^[a-z][a-z0-9-]{0,23}$/.test(action)) return { status: 400, error: promptReason("invalid-answer") };
+    const entry = this.visibleWebPrompt(instance, nonce);
+    if (!entry?.web) return { status: 409, error: promptReason("unknown") };
+    if (entry.remoteCard?.humanOnly && !humanSession) return { status: 403, error: promptReason("verified-admin") };
+    const choice = entry.web.actions.find(a => a.id === action);
+    if (!choice) return { status: 400, error: promptReason("invalid-answer") };
+    // Only an action the page shows a text box for accepts a typed answer.
+    const input = choice.input === true;
+    if (input !== (text !== undefined) || (input && (!text!.trim() || text!.length > REMOTE_CARD_TEXT_MAX))) return { status: 400, error: promptReason("invalid-answer") };
     let notice: string | undefined;
     const data: AdapterCallbackData = {
       callbackData: `${entry.prefix}${nonce}:${action}`,
@@ -480,14 +539,14 @@ export abstract class PromptMechanism {
     };
     if (entry.policySave) {
       const actor = verifiedActor?.();
-      if (!actor || !this.isHubPolicyAdmin(actor)) return {status:403, error:"This decision needs a verified Fleet administrator"};
+      if (!actor || !this.isHubPolicyAdmin(actor)) return {status:403, error:promptReason("verified-admin")};
       this.policyWebActors.set(data, verifiedActor!);
     }
     this.webPromptClicks.add(data);
     if (text !== undefined) this.webPromptTexts.set(data, text);
     await this.dispatchAdapterCallback(data, entry.adapterId, entry.adapter);
     if (this.webPromptClaims.has(data)) return { status: 200 };
-    return { status: 409, error: notice ?? "This prompt is no longer open" };
+    return { status: 409, error: notice ?? promptReason("unknown") };
   }
 
   protected async retireNonceButtons(
@@ -498,29 +557,16 @@ export abstract class PromptMechanism {
     editClicked?: (text: string) => Promise<void>,
     /** #1686: URL buttons to attach when editing the outcome (Telegram only; ignored when editClicked or retire is set). */
     urlButtons?: Array<{ label: string; url: string }>,
+    respondPrivate?: AdapterCallbackData["respondPrivate"],
   ): Promise<void> {
-    this.webPromptGone(pending, text);
-    this.rememberEndedNonce(pending);
-    const ended = endedPromptText(pending.endContext, text);
-    try {
-      const retire = editClicked ?? pending.retire;
-      if (retire) { await retire(ended); return; }
-      if (!pending.adapter.editMessageRemoveButtons) throw new Error("adapter cannot remove prompt buttons");
-      if (urlButtons) {
-        await pending.adapter.editMessageRemoveButtons(pending.chatId, messageId, ended, pending.threadId, urlButtons);
-      } else {
-        await pending.adapter.editMessageRemoveButtons(pending.chatId, messageId, ended, pending.threadId);
-      }
-    } catch {
-      // The action was already atomically consumed. An edit failure must not
-      // undo that or make the button actionable again — but the edit is the
-      // only place some outcomes are told (cancel, later, a resend's result),
-      // so the text goes out as a message instead (#1133).
-      this.logger.warn({ instanceName: pending.instanceName, prefix: pending.prefix }, "Failed to retire prompt buttons; posting the outcome instead");
-      // #1742: with its link button, if it had one — the outcome may be the only way to the DM.
-      await pending.adapter.sendText(pending.chatId, text, { threadId: pending.threadId, ...(urlButtons ? { urlButtons } : {}) })
-        .catch(sendErr => this.logger.warn({ err: sendErr, instanceName: pending.instanceName }, "Could not post a prompt's outcome"));
-    }
+    await this.settle(pending, { kind: "answered", text, decision: pending.decision }, { messageId, editClicked, urlButtons, fallback: this.logger, respondPrivate });
+  }
+
+  protected async updateSettledPrompt(entry: NonceButtonEntry, messageId: string, text: string): Promise<void> {
+    await this.settle(entry, { kind: "answered", text, decision: entry.decision }, {
+      messageId,
+      editClicked: status => entry.adapter.editMessage(entry.chatId, messageId, status, entry.threadId),
+    });
   }
 
   /**
@@ -540,10 +586,10 @@ export abstract class PromptMechanism {
   protected async retirePendingNoncePrompts(budgetMs = NONCE_RETIRE_BUDGET_MS): Promise<void> {
     const entries = [...this.pendingNonceButtons.values()];
     this.pendingNonceButtons.clear();
-    for (const entry of entries) { if (entry.timer) clearTimeout(entry.timer); this.webPromptGone(entry, entry.expiredText); }
+    for (const entry of entries) if (entry.timer) clearTimeout(entry.timer);
 
     const collapses = entries
-      .map(entry => this.collapseNoncePrompt(entry)?.catch(() => this.logger.debug(
+      .map(entry => this.collapseNoncePrompt(entry, "AgEnD")?.catch(() => this.logger.debug(
         { instanceName: entry.instanceName, prefix: entry.prefix },
         "Failed to retire button prompt during shutdown",
       )))
@@ -564,25 +610,44 @@ export abstract class PromptMechanism {
       if (entry.instanceName !== instanceName) continue;
       this.pendingNonceButtons.delete(nonce);
       if (entry.timer) clearTimeout(entry.timer);
-      this.webPromptGone(entry, entry.expiredText);
-      this.collapseNoncePrompt(entry)?.catch(() => this.logger.debug({ instanceName, prefix: entry.prefix },
+      this.collapseNoncePrompt(entry, instanceName)?.catch(() => this.logger.debug({ instanceName, prefix: entry.prefix },
         "Failed to collapse prompt during instance stop"));
     }
   }
 
   /** A lapsed prompt's buttons collapsed to its expired text — through its own interaction when it is private. */
-  protected collapseNoncePrompt(entry: NonceButtonEntry): Promise<void> | undefined {
+  protected collapseNoncePrompt(entry: NonceButtonEntry, stoppedOwner?: string): Promise<void> | undefined {
+    const at = Date.now();
+    const end = entry.end ?? (stoppedOwner
+      ? { kind: "stopped", at, owner: stoppedOwner }
+      : { kind: "expired", at: entry.deadline ?? at });
+    return this.settle(entry, end);
+  }
+
+  private settle(entry: NonceButtonEntry, end: PromptEnd, options?: Parameters<typeof settlePrompt>[2]): Promise<void> | undefined {
+    const first = !entry.end;
+    entry.end = end;
     this.rememberEndedNonce(entry);
-    const text = endedPromptText(entry.endContext, entry.expiredText);
-    if (entry.retire) return entry.retire(text);
-    return entry.messageId && entry.adapter.editMessageRemoveButtons
-      ? entry.adapter.editMessageRemoveButtons(entry.chatId, entry.messageId, text, entry.threadId) : undefined;
+    const status = promptOutcome(end);
+    if (first || end.kind === "answered") this.webPromptGone(entry, status);
+    return settlePrompt(entry, status, options);
+  }
+
+  private endedPromptTitle(entry: NonceButtonEntry): string {
+    return entry.privateBody ? t("dashboard.public_close") : noticePreview(firstPromptLine(entry.endContext ?? ""));
   }
 
   protected rememberEndedNonce(entry: NonceButtonEntry): void {
     if (!entry.nonce || !entry.messageId) return;
-    const ended = this.endedNonceButtons ??= new Set<string>();
-    ended.add(nonceMessageKey(entry.adapterId, entry.chatId, entry.messageId) + "\0" + entry.nonce);
-    if (ended.size > 1024) ended.delete(ended.values().next().value!);
+    const ended = this.endedNonceButtons ??= new Map<string, RecentPrompt>();
+    const { adapterId, chatId, threadId, messageId, nonce, prefix, requesterUserId, authChannelId, privateBody, allowAnyUser, decision, end } = entry;
+    // Only retain an actor, time and short title. Private sign-in bodies and
+    // feature outcomes remain on the original message or with their owner.
+    const title = this.endedPromptTitle(entry);
+    ended.set(nonceMessageKey(adapterId, chatId, messageId!) + "\0" + nonce, {
+      adapterId, chatId, threadId, messageId, prefix, requesterUserId, authChannelId, privateBody, allowAnyUser, decision,
+      title, end: end?.kind, at: end && end.kind !== "answered" ? end.at : decision?.at,
+    });
+    if (ended.size > 1024) ended.delete(ended.keys().next().value!);
   }
 }
