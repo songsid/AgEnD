@@ -210,18 +210,19 @@ describe("without consent: what was checked is what is deleted", () => {
 
   it("#5082 r6: the leader gone and a process in the group that wasn't there before the stop: not provably ours, never signalled", async () => {
     const s = await setup();
-    const file = join(tmpdir(), `m4350-member-${process.pid}-${Date.now()}`);
-    const child = spawn("bash", ["-c", `sleep 0.8; ${member(file)} & sleep 0.5; exit 0`], { detached: true, stdio: "ignore" });
+    const tag = `${process.pid}-${Date.now()}`, old = join(tmpdir(), `m4350-old-${tag}`), file = join(tmpdir(), `m4350-new-${tag}`);
+    // One member from before the stop and one that joins after it: the group is no longer only what was there.
+    const child = spawn("bash", ["-c", `${member(old)} & sleep 0.8; ${member(file)} & sleep 0.5; exit 0`], { detached: true, stdio: "ignore" });
     try {
-      await new Promise(r => setTimeout(r, 200));
-      const group = await capture(child.pid!);                // before the member: only the leader (and its sleep)
+      await new Promise(r => setTimeout(r, 400));
+      const group = await capture(child.pid!);                // the leader, its sleep and the first member
       await exitOf(child);
       vi.spyOn(s.fm.lifecycle, "agentProcessGroup").mockResolvedValue(group);
       expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toBe(`delete_instance refused: ${s.name}: one of its processes is still running, so nothing was deleted. Stop it and call again, or call again with discard_changes: true (its branch and commits stay).`);
-      expect(existsSync(file)).toBe(false);
-      expect(() => process.kill(-group.pid, 0), "the newcomer still runs").not.toThrow();
+      expect(existsSync(file) || existsSync(old), "nothing in the group was signalled").toBe(false);
+      expect(() => process.kill(-group.pid, 0), "both still run").not.toThrow();
       untouched(s);
-    } finally { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* gone */ } rmSync(file, { force: true }); }
+    } finally { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* gone */ } rmSync(file, { force: true }); rmSync(old, { force: true }); }
   }, 20_000);
 
   it("#5082 r6: a start time this host can't read now (a read failure, a ps timeout) is never taken as gone: no signal, refused", async () => {
