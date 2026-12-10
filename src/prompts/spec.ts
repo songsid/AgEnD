@@ -36,6 +36,8 @@ export interface NonceButtonEntry {
    */
   lifecycleCurrent?: () => boolean;
   pendingChangeId?: string;
+  /** Agent-request cards may be decided by their verified dashboard audience. */
+  settingsWebAnswer?: boolean;
   hubFleetUpdate?: import("../hub/member/updates.js").MemberUpdateNotice;
   sessionOomRetry?: SessionOomRetry;
   confirmationCurrent?: () => boolean;
@@ -160,7 +162,7 @@ export interface PostNonceButtonPromptOptions {
   /** A private delivery whose body remains useful after its controls end. */
   keepBodyOnEnd?: true;
   deliver?: (choices: Choice[]) => Promise<PrivateSentMessage>;
-  extra?: Pick<NonceButtonEntry, "contactChange" | "policyOffer" | "policySave" | "contactTicketId" | "contactSnapshot" | "contactProposalCurrent" | "contactActions" | "sessionOomRetry" | "loginProfile" | "loginResendClaim" | "pendingChangeId" | "hubFleetUpdate" | "confirmationCurrent" | "confirmationAdmin" | "confirmationStop" | "requesterUserId" | "publicExposureId" | "dashboardOwner" | "generalName" | "promptKind" | "authChannelId" | "allowAnyUser" | "tipId" | "classicGroupId" | "classicUserId" | "classicScope" | "classicReplyTo" | "assistFor" | "remoteCard">;
+  extra?: Pick<NonceButtonEntry, "contactChange" | "policyOffer" | "policySave" | "contactTicketId" | "contactSnapshot" | "contactProposalCurrent" | "contactActions" | "sessionOomRetry" | "loginProfile" | "loginResendClaim" | "pendingChangeId" | "settingsWebAnswer" | "hubFleetUpdate" | "confirmationCurrent" | "confirmationAdmin" | "confirmationStop" | "requesterUserId" | "publicExposureId" | "dashboardOwner" | "generalName" | "promptKind" | "authChannelId" | "allowAnyUser" | "tipId" | "classicGroupId" | "classicUserId" | "classicScope" | "classicReplyTo" | "assistFor" | "remoteCard">;
   timeoutMs?: number;
   /** #2675: an action the dashboard offers beyond the platform's buttons (a typed answer, which the platform takes as a reply). */
   webInput?: { action: string; label: string } | null;

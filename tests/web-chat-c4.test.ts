@@ -427,7 +427,10 @@ describe("GET /ui/prompts and POST /ui/prompt", () => {
 
   it("only sends claim and outcome events to a stream that saw the prompt", () => {
     vi.useFakeTimers();
-    const { c } = ctx({ projectWebPrompts: () => [], projectWebPrompt: () => ROUTE_PROMPT });
+    let canAnswer = true;
+    const { c } = ctx({ projectWebPrompts: () => [], projectWebPrompt: () => canAnswer ? ROUTE_PROMPT : {
+      kind: "status", status: "settings", instance: ROUTE_PROMPT.instance, nonce: ROUTE_PROMPT.nonce, platform: "discord",
+    } });
     const writes: string[] = [];
     const route = "/ui/events";
     const req = Object.assign(new EventEmitter(), { method: "GET", url: route, headers: routeHeaders(c), socket: null });
@@ -452,6 +455,12 @@ describe("GET /ui/prompts and POST /ui/prompt", () => {
       expect(writes.at(-1)).toContain(`event: prompt_resolved\ndata: {"webPrompt":true,"instance":"w","nonce":"${nonce}"}`);
       broadcastSseEvent(c.sseClients, "prompt_resolved", outcome);
       expect(writes.at(-1)).toContain('"result":"answered"');
+
+      broadcastSseEvent(c.sseClients, "prompt", webPromptFrame(entry, { nonce }));
+      broadcastSseEvent(c.sseClients, "prompt_resolved", claim);
+      canAnswer = false; // Settings status stays visible when this viewer loses decision authority.
+      broadcastSseEvent(c.sseClients, "prompt_resolved", outcome);
+      expect(writes.at(-1)).toContain(`event: prompt_resolved\ndata: {"webPrompt":true,"instance":"w","nonce":"${nonce}"}`);
     } finally { res.emit("close"); }
   });
 

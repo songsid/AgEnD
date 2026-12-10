@@ -6629,15 +6629,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const store: SettingsConfirmationStore = new SettingsConfirmationStore({
       audit: (event, fields) => this.logger.info({ event: `settings_confirmation.${event}`, ...fields }, "Settings confirmation audit"),
       notify: view => view.state === "pending" ? this.promptSettingsChange(store, view) : Promise.resolve(),
-      // alpha.2 (M-2300): an agent's request came, was decided or ran out — the open pages read the list again (a ping
-      // with nothing in it: only a web-only fleet's verified owner may read it, GET /ui/agent-proposals).
       changed: view => {
-        if (view.source !== "agent_request") return;
-        this.agentProposalsRev++;
-        broadcastSseEvent(this.sseClients, "agent_proposals", {}, err => this.logger.debug({ err }, "agent_proposals event failed"));
-        // …and a status frame with the new revision: a tab from before the upgrade (its stream knows no `agent_proposals`)
-        // applies status frames, and a polling page reads the same frame at its next /ui/poll.
-        this.markStatusDirty();
+        if (view.source === "agent_request") this.agentProposalsChanged();
       },
     });
     const gate = new SettingsHttpConfirmation(store, {
@@ -7155,7 +7148,24 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   webAgentProposals(req: IncomingMessage): SettingsPendingView[] | null {
     const decider = this.agentProposalDecider(req);
     if (!decider) return null;
-    return this.settingsGate().store.listBySource("agent_request").filter(view => decider.may(view.id));
+    // A chat-backed request with shared Web buttons already appears in Needs you.
+    const mirrored = new Set<string>();
+    if (!this.isWebOnlyFleet()) {
+      const actor = this.contactActor(req, new URL(req.url ?? "/", "http://localhost"));
+      for (const entry of this.pendingNonceButtons.values()) {
+        if (entry.settingsWebAnswer && entry.pendingChangeId && this.projectWebPrompt(entry, { actor })?.kind === "answer") {
+          mirrored.add(entry.pendingChangeId);
+        }
+      }
+    }
+    return this.settingsGate().store.listBySource("agent_request").filter(view => !mirrored.has(view.id) && decider.may(view.id));
+  }
+
+  private agentProposalsChanged(): void {
+    this.agentProposalsRev++;
+    // The event carries no proposal data. Polling tabs see the same revision in their status.
+    broadcastSseEvent(this.sseClients, "agent_proposals", {}, err => this.logger.debug({ err }, "agent_proposals event failed"));
+    this.markStatusDirty();
   }
 
   /**
@@ -7459,7 +7469,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             t("settings_confirm.requester", view.requested_by), ...view.summary].join("\n"),
           choices: [{ action: "confirm", label: t("settings_confirm.confirm_button") }, { action: "reject", label: t("settings_confirm.reject_button") }],
           expiredText: t("settings_confirm.no_longer_pending"), timeoutMs: view.remaining_ms,
-          extra: { pendingChangeId: view.id, confirmationCurrent: current, confirmationAdmin: userId => current() && authority.admin(userId), confirmationStop: route.followStop },
+          extra: { pendingChangeId: view.id, settingsWebAnswer: view.source === "agent_request",
+            confirmationCurrent: current, confirmationAdmin: userId => current() && authority.admin(userId), confirmationStop: route.followStop },
         });
         void posted.then(nonce => {
           if (!retired) return;
@@ -7475,7 +7486,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           void this.retireNonceButtons(entry, entry.messageId ?? "", t("settings_confirm.no_longer_pending"));
         };
         if (!current()) { retire(); continue; }
-        if (store.attachPrompt(view.id, retire, { platform: adapter.type, connection: adapterId })) return;
+        if (store.attachPrompt(view.id, retire, { platform: adapter.type, connection: adapterId })) {
+          // A list read during posting may still contain the fallback row.
+          if (view.source === "agent_request") this.agentProposalsChanged();
+          return;
+        }
       } catch { retired = true; this.logger.info({ id: view.id, adapterId }, "Settings confirmation prompt unavailable; trying another General or host CLI"); }
     }
     // No platform confirmation was reachable. Host inspection is still required.
@@ -7767,15 +7782,32 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!result) return false;
     if (result === "consumed") return true;
     const { entry, action } = result;
+    const fromWeb = this.webPromptClicks.has(data);
+    const actor = fromWeb ? this.verifiedPromptActor(data) : null;
+    const current = (): boolean => {
+      if (entry.confirmationCurrent?.() !== true || this.getAdapterForInstance(entry.instanceName) !== entry.adapter) return false;
+      if (!fromWeb) return !!data.userId && entry.confirmationAdmin?.(data.userId) === true;
+      const live = this.verifiedPromptActor(data);
+      return !!actor && !!live && live.adapterId === actor.adapterId && sameContactPerson(live, actor)
+        && this.projectWebPrompt(entry, { actor: live }, true)?.kind === "answer";
+    };
     try {
       const view = await this.settingsGate().store.decide(entry.pendingChangeId!, action as "confirm" | "reject", {
-        label: t("settings_confirm.admin_label", data.userId ?? ""),
+        label: actor?.label ?? t("settings_confirm.admin_label", data.userId ?? ""),
+        ...(fromWeb ? { via: "web" as const } : {}),
         followStop: entry.confirmationStop,
-        current: () => entry.confirmationCurrent?.() === true && this.getAdapterForInstance(entry.instanceName) === entry.adapter
-          && !!data.userId && entry.confirmationAdmin?.(data.userId) === true,
+        current,
       });
-      await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, view.outcome?.message ?? t("settings_confirm.applying"));
-    } catch { await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, t("settings_confirm.rejected_or_expired")); }
+      await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, {
+        text: settingsOutcomeText(view),
+        web: view.state === "applied" || view.state === "rejected" ? "answered" : "refused",
+      });
+    } catch {
+      if (fromWeb) this.webPromptClaims.delete(data);
+      await this.retireNonceButtons(entry, entry.messageId ?? data.messageId, {
+        text: t("settings_confirm.rejected_or_expired"), web: "refused",
+      });
+    }
     return true;
   }
 
