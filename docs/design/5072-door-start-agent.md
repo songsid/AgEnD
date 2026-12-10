@@ -1,6 +1,6 @@
 # Start a new agent from an AI App over the Fleet door (#5072, M-4349)
 
-Status: approved (leader, Fable), 2026-12-10; tool_set corrected at build time (section 3). Built in #5089. The direction is approved, with the leader's answers in section 10 and Fable's review in sections 5 and 7. Nothing is built.
+Status: approved (leader, Fable), 2026-12-10; tool_set corrected at build time (section 3). Built in #5089. The direction is approved, with the leader's answers in section 10 and Fable's review in sections 5 and 7.
 
 Decision (maintainer, 2026-12-10, on #5072): the handoff is one new tool on the Fleet MCP door from #5056. There is no separate
 App integration. Selection, preview and confirmation happen in the App's own chat, and nothing reaches the Fleet before the
