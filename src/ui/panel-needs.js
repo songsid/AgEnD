@@ -29,7 +29,9 @@ import { toast } from "/assets/ui-toast.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import { notifyStore, notifySupport, configDetail, reasonText, refreshNotify, setNotify } from "/assets/app-needs.js";
 import { openSignIn, signInOffered } from "./backend-signin.js";
-import { usageCreditsActions, usageCreditsTitle, usageCreditsDetail, kindClass, showRawLabel } from "./usage-credits-card.js";
+import { usageCreditsActions } from "./usage-credits-card.js";
+import { PromptCard } from "./prompt-card.js";
+import { promptRefusalText } from "/assets/prompt-words.js";
 import { decideProposal, installProposals } from "./agent-proposals.js";
 import { GeneralLocation } from "./general-location.js";
 import { runtimeUpdateText } from "./runtime-update-status.js";
@@ -299,9 +301,9 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
   // M-3757: Claude's usage-credits prompt, compact: a one-line title, its options named by what they do, its own words folded.
   const ucView = item.type === "prompt" && item.view && item.view.kind === "usage-credits" ? item.view : null;
   const shownActions = ucView ? usageCreditsActions(ucView, item.actions) : item.actions;
-  const answer = async (action) => {
+  const answer = async (action, text) => {
     const store = chatOwner();
-    if (store) { store.answerByNonce(item, action); return; }
+    if (store) { store.answerByNonce(item, action, text); return; }
     // Only before Chat has booted: the page's own claim on this nonce, taken now (synchronously), kept until the
     // server's list drops the prompt (or the answer fails).
     if (claims.get().prompts[item.nonce]) return;
@@ -317,7 +319,7 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
     let r = null;
     try {
       const res = await fetch("/ui/prompt", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ instance: item.instance, nonce: item.nonce, action }) });
+        body: JSON.stringify({ instance: item.instance, nonce: item.nonce, action, ...(text !== undefined ? { text } : {}) }) });
       r = await res.json().catch(() => ({}));
     } catch (err) { r = { error: err && err.message ? err.message : t("app.failed") }; }
     // The chat store may have arrived meanwhile and taken this claim over: its outcome is settled there.
@@ -328,7 +330,7 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
     }
     setClaim("prompts", item.nonce, null);
     if (now) now.releasePrompt(item.nonce);
-    toast((r && r.error) || t("app.failed"), false);
+    toast(r?.reason || item.prompt ? promptRefusalText(r?.reason) : r?.error || t("app.failed"), false);
   };
   const ack = c.acks[item.id];
   const acknowledge = async () => {
@@ -426,20 +428,12 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
     <p class="n-detail">${item.ownerQuestion.asker}</p><pre class="n-raw-text">${item.ownerQuestion.text}</pre>
     <div class="n-actions"><button type="button" class="btn btn-sm btn-primary" disabled=${!!ack} onClick=${() => decideOwnerQuestion("allow")}>${tn("ownerAllow", item.instance)}</button>
     <button type="button" class="btn btn-sm" disabled=${!!ack} onClick=${() => decideOwnerQuestion("decline")}>${tn("ownerDecline")}</button></div></div></article>`;
-  const answering = (p ? p.busy && !p.confirming : fallback === "busy");
-  // M-3757: Claude's usage-credits prompt in the standard layout: the question, one sentence on the bill, Claude's own
-  // words folded, then its choices (named by what they do) and Open chat.
-  if (ucView) return html`<article data-trust="permission" class="n-item n-usage-credits">
-    <span class="n-icon"><${Icon} name=${ICON[item.type] || "alert"} size=${18} /></span>
+  const sharedPrompt = item.prompt ?? (ucView ? { view: ucView, text: item.detail, actions: item.actions } : null);
+  if (sharedPrompt && !policyRecourse) return html`<article class="n-item" data-trust="permission">
     <div class="n-body">
-      <div class="n-title"><strong>${usageCreditsTitle(ucView, { named: false })}</strong><span class="n-age">${age(item.since, nowMs)}</span></div>
-      <p class="n-detail">${usageCreditsDetail(ucView)}</p>
-      <details class="n-raw"><summary>${showRawLabel()}</summary><pre class="n-raw-text">${ucView.raw}</pre></details>
-      <div class="n-actions">
-        ${shownActions.filter((a) => !a.input).map((a) => html`<button key=${a.id} type="button" class=${`btn btn-sm${kindClass(a.kind)}`}
-            disabled=${promptBusy} onClick=${() => answer(a.id)}>${answering ? tn("answering") : a.label}</button>`)}
-        ${item.instance ? html`<a class="btn btn-sm btn-ghost" href=${chatPath(item.instance)}>${tn("open")}</a>` : null}
-      </div>
+      <${PromptCard} prompt=${sharedPrompt} title=${item.reason === "web_prompt" ? undefined : itemReason(item)} answer=${answer} compact=${true}
+        busy=${promptBusy} confirming=${p?.confirming || fallback === "confirming"} />
+      ${sharedPrompt.kind !== "status" && item.instance ? html`<a class="btn btn-sm btn-ghost" href=${chatPath(item.instance)}>${tn("open")}</a>` : null}
     </div>
   </article>`;
   return html`<article data-trust="permission" class=${`n-item${BAD.has(item.reason) ? " bad" : ""}${item.reason === "codex_policy_recourse" ? " n-policy-recourse" : ""}`}>
@@ -466,7 +460,7 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
         ${!policyHanded && item.actions?.some(a => /^opt-/.test(a.id)) ? html`<p class="muted">${t("app.needs_policy_recourse_suggestions")}</p>` : null}
       ` : null}
       <div class="n-actions">
-        ${!policyHanded && item.type === "prompt" && Array.isArray(item.actions) ? item.actions.filter((a) => !a.input && !(item.reason === "codex_policy_recourse" && a.id === "handoff")).map((a) => html`<button key=${a.id} type="button" class="btn btn-sm"
+        ${sharedPrompt && !policyHanded ? html`<${PromptCard} prompt=${sharedPrompt} answer=${answer} compact=${true} busy=${promptBusy} skipAction="handoff" />` : !policyHanded && item.type === "prompt" && Array.isArray(item.actions) ? item.actions.filter((a) => !a.input && !(item.reason === "codex_policy_recourse" && a.id === "handoff")).map((a) => html`<button key=${a.id} type="button" class="btn btn-sm"
             disabled=${promptBusy} onClick=${() => answer(a.id)}>${!handingOff && (p ? p.busy && !p.confirming : fallback === "busy") ? tn("answering") : a.label}${a.hint ? html`<span class="btn-hint">${a.hint}</span>` : null}</button>`) : null}
         ${item.type === "hub" && item.hubRetry ? html`<button type="button" class="btn btn-sm btn-primary" disabled=${!!hubAck || !!closeAck} onClick=${retryHub}>
             <${Icon} name="restart" size=${14} />${hubAck === "busy" ? tn("hubRetrying") : tn("hubRetry")}</button>` : null}

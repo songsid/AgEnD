@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fire, settle } from "./helpers/mini-dom.js";
 import type { AppPage } from "./helpers/app-harness.js";
 import { handleWebRequest, type WebApiContext } from "../src/web-api.js";
-import { csrfTokenFor } from "../src/web-session.js";
+import { csrfTokenFor, WebSessionStore, tokenEpoch } from "../src/web-session.js";
 
 /**
  * Web track C4 (C-1 + C-3) — the fleet's own prompts (hang, clean exit, interactive prompt) answerable from
@@ -141,8 +141,8 @@ describe("FleetManager.clickWebPrompt", () => {
   it("refuses — and leaves open — another instance's prompt, an answer it does not have, a malformed one", async () => {
     const { fm, post } = await fleet();
     const nonce = await post("hang:");
-    expect(await fm.clickWebPrompt("other", nonce, "wait")).toEqual({ status: 409, error: promptReason("unknown") });
-    expect(await fm.clickWebPrompt("w", nonce, "ignore")).toEqual({ status: 400, error: promptReason("invalid-answer") });
+    expect(await fm.clickWebPrompt("other", nonce, "wait")).toEqual({ status: 409, error: promptReason("unknown"), reason: "unknown" });
+    expect(await fm.clickWebPrompt("w", nonce, "ignore")).toEqual({ status: 400, error: promptReason("invalid-answer"), reason: "invalid-answer" });
     for (const [n, a] of [["../x", "wait"], [nonce.toUpperCase(), "wait"], [nonce + "0", "wait"], [nonce, "WAIT"], [nonce, "wait:restart"], [nonce, ""]]) {
       expect((await fm.clickWebPrompt("w", n!, a!)).status, `${n} ${a}`).toBe(400);
     }
@@ -335,8 +335,13 @@ describe("replies on a web-only fleet", () => {
 // ── the routes ─────────────────────────────────────────────────────────────────────────────────────────────
 
 const TOKEN = "u".repeat(48);
+const ROUTE_PROMPT = { kind: "answer", instance: "w", nonce: "a".repeat(32), text: "t", actions: [], expiresAt: 1, since: 0 };
+function routeHeaders(c: WebApiContext) {
+  const session = c.webSessions!.create({ tier: "admin", surface: "local", label: "tester", tokenEpoch: tokenEpoch(TOKEN) });
+  return { cookie: `agend_session=${session.sessionId}` };
+}
 function call(method: string, url: string, c: WebApiContext, body?: string) {
-  const req = Object.assign(new EventEmitter(), { method, url, headers: { "x-agend-token": TOKEN }, destroy() {}, resume() {} });
+  const req = Object.assign(new EventEmitter(), { method, url, headers: routeHeaders(c), destroy() {}, resume() {} });
   const res = Object.assign(new EventEmitter(), {
     status: 0, body: "",
     setHeader() {}, writeHead(s: number) { res.status = s; return res; }, write() { return true; },
@@ -352,8 +357,8 @@ function ctx(over: Record<string, unknown> = {}) {
     webToken: TOKEN, dataDir: dir, sseClients: new Set(), fleetConfig: { instances: {} }, instanceIpcClients: new Map(), daemons: new Map(),
     adapter: null, logger: { info() {}, debug() {}, error() {} }, eventLog: null, lastInboundUser: new Map(),
     emitSseEvent() {}, getUiStatus: () => ({}),
-    listWebPrompts: () => [{ instance: "w", nonce: "a".repeat(32), text: "t", actions: [], expiresAt: 1 }],
-    clickWebPrompt: async (...a: unknown[]) => { clicks.push(a); return a[2] === "wait" ? { status: 200 } : { status: 409, error: "gone" }; },
+    webSessions: new WebSessionStore(), projectWebPrompts: () => [ROUTE_PROMPT],
+    clickWebPrompt: async (...a: unknown[]) => { clicks.push(a); return a[2] === "wait" ? { status: 200 } : { status: 409, reason: "unknown" }; },
     ...over,
   } as unknown as WebApiContext;
   return { c, clicks };
@@ -362,26 +367,26 @@ function ctx(over: Record<string, unknown> = {}) {
 describe("GET /ui/prompts and POST /ui/prompt", () => {
   it("lists the open prompts", async () => {
     const { c } = ctx();
-    expect(await call("GET", "/ui/prompts", c)).toEqual({ status: 200, body: { prompts: [{ instance: "w", nonce: "a".repeat(32), text: "t", actions: [], expiresAt: 1 }] } });
-    expect(await call("GET", "/ui/prompts", ctx({ listWebPrompts: undefined }).c)).toEqual({ status: 200, body: { prompts: [] } });
+    expect(await call("GET", "/ui/prompts", c)).toEqual({ status: 200, body: { prompts: [ROUTE_PROMPT] } });
+    expect(await call("GET", "/ui/prompts", ctx({ projectWebPrompts: undefined }).c)).toEqual({ status: 200, body: { prompts: [] } });
   });
 
   it("GET /ui/poll carries the open prompts too", async () => {
     const { c } = ctx();
-    expect((await call("GET", "/ui/poll?after=", c)).body.prompts).toEqual([{ instance: "w", nonce: "a".repeat(32), text: "t", actions: [], expiresAt: 1 }]);
-    expect((await call("GET", "/ui/poll?after=", ctx({ listWebPrompts: undefined }).c)).body.prompts).toEqual([]);
+    expect((await call("GET", "/ui/poll?after=", c)).body.prompts).toEqual([ROUTE_PROMPT]);
+    expect((await call("GET", "/ui/poll?after=", ctx({ projectWebPrompts: undefined }).c)).body.prompts).toEqual([]);
   });
 
   it("passes the answer through, from the body; a gone prompt says so", async () => {
     const { c, clicks } = ctx();
-    expect(await call("POST", "/ui/prompt", c, JSON.stringify({ instance: "w", nonce: "b".repeat(32), action: "wait" }))).toEqual({ status: 200, body: { answered: true } });
-    expect(await call("POST", "/ui/prompt", c, JSON.stringify({ instance: "w", nonce: "b".repeat(32), action: "restart" }))).toEqual({ status: 409, body: { error: "gone", gone: true } });
-    expect(clicks).toEqual([["w", "b".repeat(32), "wait"], ["w", "b".repeat(32), "restart"]]);
+    expect(await call("POST", "/ui/prompt", c, JSON.stringify({ instance: "w", nonce: ROUTE_PROMPT.nonce, action: "wait" }))).toEqual({ status: 200, body: { answered: true } });
+    expect(await call("POST", "/ui/prompt", c, JSON.stringify({ instance: "w", nonce: ROUTE_PROMPT.nonce, action: "restart" }))).toEqual({ status: 409, body: { reason: "unknown", gone: true } });
+    expect(clicks.map(call => call.slice(0, 3))).toEqual([["w", ROUTE_PROMPT.nonce, "wait"], ["w", ROUTE_PROMPT.nonce, "restart"]]);
   });
 
   it("anything else is 400 and answers nothing", async () => {
     const { c, clicks } = ctx();
-    for (const body of ["not json", "null", "[]", "5", JSON.stringify({ instance: "w", nonce: 5, action: "wait" }), JSON.stringify({ nonce: "b".repeat(32), action: "wait" })]) {
+    for (const body of ["not json", "null", "[]", "5", JSON.stringify({ instance: "w", nonce: 5, action: "wait" }), JSON.stringify({ nonce: ROUTE_PROMPT.nonce, action: "wait" })]) {
       expect((await call("POST", "/ui/prompt", c, body)).status, body).toBe(400);
     }
     expect(clicks).toEqual([]);
@@ -389,9 +394,9 @@ describe("GET /ui/prompts and POST /ui/prompt", () => {
   });
 
   it("refusals other than gone carry no `gone`", async () => {
-    const { c } = ctx({ clickWebPrompt: async () => ({ status: 403, error: promptReason("verified-admin") }) });
-    expect(await call("POST", "/ui/prompt", c, JSON.stringify({ instance: "x", nonce: "b".repeat(32), action: "wait" })))
-      .toEqual({ status: 403, body: { error: promptReason("verified-admin") } });
+    const { c } = ctx({ clickWebPrompt: async () => ({ status: 403, reason: "verified-admin" }) });
+    expect(await call("POST", "/ui/prompt", c, JSON.stringify({ instance: "w", nonce: ROUTE_PROMPT.nonce, action: "wait" })))
+      .toEqual({ status: 403, body: { reason: "verified-admin" } });
   });
 });
 
@@ -424,10 +429,15 @@ describe("POST /ui/prompt through the real gate", () => {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("missing TCP address");
     const port = address.port, origin = `http://127.0.0.1:${port}`;
+    const { adapter } = await fleet();
+    const webNonce = await (fm as any).postNonceButtonPromptOrThrow({
+      prefix: "hang:", alertType: "hang", instanceName: "w", adapter, adapterId: "web", chatId: "web",
+      message: "Waiting", choices: [{ action: "wait", label: "Wait" }], expiredText: "expired",
+    });
     try {
       const login = await raw(port, "POST", "/auth/login", { "content-type": "application/json", origin }, JSON.stringify({ code: fm.issueDashboardLogin()!.display }));
       const cookie = login.setCookie.split(";")[0]!, csrf = csrfTokenFor(cookie.split("=")[1]!);
-      const body = JSON.stringify({ instance: "w", nonce: "c".repeat(32), action: "wait" });
+      const body = JSON.stringify({ instance: "w", nonce: webNonce, action: "wait" });
       const json = { "content-type": "application/json" };
       expect((await raw(port, "POST", "/ui/prompt", { ...json, origin }, body)).status, "no session").toBe(401);
       expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, cookie }, body)).status, "no CSRF token").toBe(403);
@@ -435,20 +445,19 @@ describe("POST /ui/prompt through the real gate", () => {
       expect((await raw(port, "GET", "/ui/prompts", {})).status, "listing needs a session too").toBe(401);
       expect(click).not.toHaveBeenCalled();
       expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, cookie, "x-agend-csrf": csrf }, body)).status).toBe(200);
-      expect(click).toHaveBeenCalledWith("w", "c".repeat(32), "wait");
+      expect(click.mock.calls.at(-1)?.slice(0, 6)).toEqual(["w", webNonce, "wait", undefined, false, undefined]);
       // Safety decisions accept an admin session, never the script token. A JSON claim grants nothing.
       const preflight = vi.spyOn(fm, "webPromptNeedsHuman").mockReturnValue(true);
       click.mockClear();
       const token = (fm as unknown as { webToken: string }).webToken;
-      expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, "x-agend-token": token }, body)).status).toBe(403);
-      expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, "x-agend-token": token }, JSON.stringify({ ...JSON.parse(body), humanSession: true }))).status).toBe(403);
+      expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, "x-agend-token": token }, body)).status).toBe(409);
+      expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, "x-agend-token": token }, JSON.stringify({ ...JSON.parse(body), humanSession: true }))).status).toBe(409);
       expect(click).not.toHaveBeenCalled();
       expect((await raw(port, "POST", "/ui/prompt", { ...json, origin, cookie, "x-agend-csrf": csrf }, body)).status).toBe(200);
-      expect(click).toHaveBeenCalledWith("w", "c".repeat(32), "wait", undefined, true);
+      expect(click.mock.calls.at(-1)?.slice(0, 6)).toEqual(["w", webNonce, "wait", undefined, true, undefined]);
 
       preflight.mockRestore();
       click.mockRestore();
-      const { adapter } = await fleet();
       const nonce = await (fm as any).postNonceButtonPromptOrThrow({
         prefix: "card-answer:", alertType: "hang", instanceName: "w", adapter, adapterId: "tg", chatId: "-100", threadId: "7",
         message: "Decision", choices: [{ action: "wait", label: "Wait" }], expiredText: "expired",
@@ -459,13 +468,106 @@ describe("POST /ui/prompt through the real gate", () => {
       const missing = await answer("other", "0".repeat(32));
       expect(missing.status).toBe(409);
       expect(await answer("other", nonce)).toEqual(missing);
-      expect((await answer("w", nonce)).status).toBe(403);
+      expect(await answer("w", nonce)).toEqual(missing);
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));
       (fm as unknown as { healthServer: Server | null }).healthServer = null;
     }
   }, 30_000);
 });
+
+it("projects prompt lists, status rows, pushes and presses to the current session", async () => {
+  const { fm, any, adapter } = await fleet();
+  vi.mocked(fm.emitSseEvent).mockRestore();
+  any.initializeWebAuthTokens();
+  any.startHealthServer(0);
+  const server: Server = any.healthServer;
+  await vi.waitFor(() => expect(fm.getDashboardAccess().ready).toBe(true));
+  const port = (server.address() as { port: number }).port;
+  const origin = `http://127.0.0.1:${port}`;
+  const clients: Array<ReturnType<typeof request>> = [];
+  const login = async () => {
+    const r = await raw(port, "POST", "/auth/login", { "content-type": "application/json", origin },
+      JSON.stringify({ code: fm.issueDashboardLogin()!.display }));
+    const cookie = r.setCookie.split(";")[0]!;
+    return { cookie, origin, "content-type": "application/json", "x-agend-csrf": csrfTokenFor(cookie.split("=")[1]!) };
+  };
+  const openStream = (headers: Record<string, string>) => {
+    const stream = { data: "" };
+    const req = request({ host: "127.0.0.1", port, path: "/ui/events", headers }, res => {
+      res.on("data", chunk => { stream.data += chunk.toString(); });
+    });
+    clients.push(req);
+    req.on("error", () => {});
+    req.end();
+    return stream;
+  };
+  const post = (prefix: string, message: string, extra?: Record<string, unknown>) =>
+    any.postNonceButtonPromptOrThrow({
+      prefix, alertType: "hang", instanceName: "w", adapter, adapterId: "tg", chatId: "-100", threadId: "7",
+      message, choices: [{ action: "wait", label: "Wait" }], expiredText: "expired", extra,
+    }) as Promise<string>;
+  try {
+    const alice = await login(), bob = await login();
+    let aliceAllowed = true;
+    vi.spyOn(fm, "contactActor").mockImplementation(req =>
+      aliceAllowed && req.headers.cookie?.includes(alice.cookie)
+        ? { platform: "telegram", adapterId: "tg", userId: "42", label: "Alice" }
+        : { platform: "telegram", adapterId: "other", userId: "42", label: "Bob" });
+    const nonce = await post("hang:", "open fixture");
+    const settings = await post("settings-confirm:", "private settings fixture", { confirmationAdmin: (id: string) => id === "42" });
+    await post("dashboard:", "private sign-in fixture");
+    const own = JSON.parse((await raw(port, "GET", "/ui/prompts", alice)).body).prompts;
+    expect(own).toEqual([
+      expect.objectContaining({ kind: "answer", nonce, text: "open fixture", expiresAt: expect.any(Number) }),
+      expect.objectContaining({ kind: "status", nonce: settings, status: "settings", platform: "telegram", expiresAt: expect.any(Number) }),
+    ]);
+    expect(own[1]).not.toHaveProperty("text");
+    expect(own[1]).not.toHaveProperty("actions");
+    expect(JSON.parse((await raw(port, "GET", "/ui/prompts", bob)).body).prompts).toEqual([]);
+    for (const headers of [alice, bob]) {
+      const poll = JSON.parse((await raw(port, "GET", "/ui/poll", headers)).body);
+      expect(poll.needs.filter((i: any) => i.type === "prompt")).toHaveLength(headers === alice ? 2 : 0);
+    }
+    const press = (headers: Record<string, string>, id: string, instance = "w") =>
+      raw(port, "POST", "/ui/prompt", headers, JSON.stringify({ instance, nonce: id, action: "wait" }));
+    const unknown = await press(bob, "0".repeat(32));
+    expect(unknown.status).toBe(409);
+    expect(JSON.parse(unknown.body)).toEqual({ reason: "unknown", gone: true });
+    expect(await press(bob, nonce)).toEqual(unknown);
+    expect(await press(bob, nonce, "other")).toEqual(unknown);
+    expect(await press(alice, settings)).toEqual(unknown);
+
+    const a = openStream(alice), b = openStream(bob);
+    await vi.waitFor(() => expect(a.data).toContain("open fixture"));
+    await vi.waitFor(() => expect(b.data).toContain("event: prompts"));
+    const live = await post("hang:", "live fixture");
+    await vi.waitFor(() => expect(a.data).toContain("live fixture"));
+    expect(b.data).not.toContain(live);
+    expect(a.data).not.toContain("private settings fixture");
+    expect(a.data).not.toContain("private sign-in fixture");
+    const entry = any.pendingNonceButtons.get(live);
+    await any.dispatchAdapterCallback({
+      callbackData: `hang:${live}:wait`, chatId: "-100", threadId: "7", messageId: entry.messageId,
+      userId: "42", username: "Alice", ack() {},
+    }, "tg", adapter);
+    await vi.waitFor(() => expect(a.data).toContain('"decision":{"actor":"Alice"'));
+    expect(b.data).not.toContain(live);
+    expect(b.data).not.toContain('"decision"');
+
+    const dispatch = any.dispatchAdapterCallback.bind(fm);
+    vi.spyOn(any, "dispatchAdapterCallback").mockImplementationOnce((...args: any[]) => {
+      aliceAllowed = false; // Authority changes after the HTTP projection and before the shared claim.
+      return dispatch(...args);
+    });
+    expect(await press(alice, nonce)).toEqual(unknown);
+    expect(any.pendingNonceButtons.has(nonce)).toBe(true);
+  } finally {
+    for (const stream of clients) stream.destroy();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    any.healthServer = null;
+  }
+}, 30_000);
 
 // ── the page ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -547,6 +649,33 @@ describe("the chat panel's prompts (the real page modules)", () => {
     expect(txt(card)).toBe("<img src=x onerror=alert(1)> looks hung");
     expect(buttons(card).map((b: any) => [b.textContent, b.type])).toEqual([["Restart", "button"], ["Wait", "button"]]);
     expect(card.querySelector("img"), "the text is text, never markup").toBeNull();
+  });
+
+  it("localizes the deadline and refusal and removes an ended prompt even after a stale snapshot", async () => {
+    const c = await chatPage();
+    const { setLang } = await load("/assets/app-i18n.js");
+    setLang("zh-TW");
+    try {
+      c.stream.emit("status", frame(inst("w")));
+      await c.mount("w");
+      const prompt = { kind: "answer", instance: "w", nonce: NONCE, text: "Prompt", expiresAt: 1770000000000,
+        actions: [{ id: "wait", label: "等候" }] };
+      c.stream.emit("prompt", prompt);
+      await settle();
+      expect(cards(c)[0].querySelector("time").textContent).toMatch(/前可回覆/);
+      c.fx.respond = () => ({ reason: "busy", error: "English server refusal" });
+      fire(buttons(cards(c)[0])[0], "click");
+      await settle();
+      expect(c.toasts.at(-1)).toEqual(["AgEnD 還在處理前一次的選擇。", false]);
+      c.stream.emit("prompt_resolved", { webPrompt: true, instance: "w", nonce: NONCE, decision: { actor: "Alice", at: 1770000000000 } });
+      c.stream.emit("prompts", [prompt]);
+      await settle();
+      expect(cards(c)).toHaveLength(0);
+      c.stream.emit("prompt", { kind: "status", status: "settings", platform: "telegram", instance: "w", nonce: "e".repeat(32), expiresAt: 1770000000000 });
+      await settle();
+      expect(cards(c)[0].textContent).toContain("Fleet 管理員可以在 Telegram · General 確認這項設定變更。");
+      expect(cards(c)[0].querySelector("button")).toBeNull();
+    } finally { setLang("en"); }
   });
 
   it("#1990: the prompt's instance name opens its View — an in-app link, the rest text; a foreign link is text", async () => {
@@ -769,9 +898,9 @@ describe("the chat panel's prompts (the real page modules)", () => {
   it("a prompt posted while the stream was down is caught up on reconnect — through the real /ui/events handler, with no poll", async () => {
     const c = await chatPage("events");
     const open = [{ instance: "w", nonce: NONCE, text: "w looks hung", actions: [{ id: "wait", label: "Wait" }], expiresAt: 1 }];
-    const { c: server } = ctx({ listWebPrompts: () => open, getUiStatus: () => ({ uptime: 1, instances: [inst("w")] }) });
+    const { c: server } = ctx({ projectWebPrompts: () => open, getUiStatus: () => ({ uptime: 1, instances: [inst("w")] }) });
     const writes: string[] = [];
-    const req = Object.assign(new EventEmitter(), { method: "GET", url: "/ui/events", headers: { "x-agend-token": TOKEN, "last-event-id": "b1-1" }, socket: null });
+    const req = Object.assign(new EventEmitter(), { method: "GET", url: "/ui/events", headers: { ...routeHeaders(server), "last-event-id": "b1-1" }, socket: null });
     const res = Object.assign(new EventEmitter(), { setHeader() {}, writeHead() { return res; }, write(x: string) { writes.push(x); return true; }, end() { return res; } });
     handleWebRequest(req as unknown as IncomingMessage, res as unknown as ServerResponse, new URL("http://localhost/ui/events"), server);
     res.emit("close");

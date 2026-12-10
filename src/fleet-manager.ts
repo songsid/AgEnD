@@ -6255,7 +6255,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         offices: () => this.officeStore.list(),
         acts: () => this.officeActs.live(),
         traffic: () => this.trafficSnapshot(),
-        needs: () => this.needsYouItems().map(i => i.instance),
+        needs: () => this.needsYouItems().filter(i => i.type !== "prompt").map(i => i.instance),
         hidden: name => crossInstanceVisibility(this.fleetConfig, name) === "hidden",
         skins: this.officeSkins,
         levels: () => this.officeLevelsSnapshot(),
@@ -6396,7 +6396,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   private officePeople(): { stateOf(name: string): string; displayName(name: string): string | undefined; level(name: string): number | undefined } {
     const needs = new Map<string, number>();
-    for (const item of this.needsYouItems()) needs.set(item.instance, (needs.get(item.instance) ?? 0) + 1);
+    for (const item of this.needsYouItems()) if (item.type !== "prompt") needs.set(item.instance, (needs.get(item.instance) ?? 0) + 1);
     const classicRooms = new Map((this.classicChannels?.getAll() ?? []).map(ch => [ch.instanceName, ch]));
     let profiles: ReturnType<typeof profileIdentities> | null = null;
     // #2661: the levels as last worked out (never waits; none while off or not worked out yet).
@@ -26880,7 +26880,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   /** CLI-owned dialogs need the owning adapter's fleet admin; ordinary agent questions follow conversation access. */
-  private mayAnswerRemoteCard(userId: string, entry: NonceButtonEntry): boolean {
+  protected mayAnswerRemoteCard(userId: string, entry: NonceButtonEntry): boolean {
     if (entry.remoteCard?.requiresAdmin) return this.isFleetAdmin(userId, entry.adapterId);
     if (this.classicChannels?.getChannelIdByInstance(entry.instanceName) === entry.chatId) return true;
     const am = this.worlds.get(entry.adapterId)?.accessManager ?? this.accessManager;

@@ -9,6 +9,7 @@
 // navigation — it counts as use, as the old click did). Coming back to it reads nothing; the stream keeps it current.
 import "/assets/chat-render.js";
 import { createLiveAgentReplies } from "./chat-live-replies.js";
+import { promptRefusalText } from "/assets/prompt-words.js";
 import { usageCreditsActions } from "./usage-credits-card.js";
 import { register } from "/assets/app-i18n.js";
 
@@ -259,18 +260,19 @@ export function createChatStore(deps) {
   }
 
   // ── Prompts the fleet has open (hang / clean exit / interactive input): the same buttons the platform shows.
+  const endedPrompts = new Set();
   function onPrompt(p) {
-    if (!p || typeof p.nonce !== "string") return;
+    if (!p || typeof p.nonce !== "string" || endedPrompts.has(p.nonce)) return;
     const had = s.prompts[p.nonce];
     const fresh = !had;
     // A prompt already held (being answered, or claimed from Needs you) keeps its busy/answered state: a repeat of it
     // only refreshes its text and buttons (#1463 review).
     if (!had) s.prompts[p.nonce] = { ...p, resolved: false, busy: false };
-    else if (!had.resolved) Object.assign(had, { text: p.text, links: p.links, actions: p.actions, view: p.view, expiresAt: p.expiresAt });
+    else if (!had.resolved) Object.assign(had, p);
     // #4936 review: its chat redraws whenever the prompt changed — also in the moment a chat is drawn but not yet counted as
     // shown (store.show runs in an effect, after the first render). A chat elsewhere also gets the toast.
     if (fresh || !had.resolved) changed(p.instance);
-    if (fresh && !shown().has(p.instance)) deps.toast(tf("chat.promptFor", p.instance, p.text), false);
+    if (fresh && p.kind !== "status" && !shown().has(p.instance)) deps.toast(tf("chat.promptFor", p.instance, p.text), false);
   }
   /** The open prompts, on every stream (re)connect and with every poll: a prompt answered or expired while this page
    *  was not listening is caught up here, and no timer ever re-reads anything. */
@@ -278,16 +280,29 @@ export function createChatStore(deps) {
     if (!Array.isArray(list)) return;
     const open = new Set(list.map(p => p.nonce));
     for (const p of list) {
+      if (endedPrompts.has(p.nonce)) continue;
       const had = s.prompts[p.nonce];
       if (!had) s.prompts[p.nonce] = { ...p, resolved: false, busy: false };
-      else if (!had.resolved) Object.assign(had, { text: p.text, links: p.links, actions: p.actions, view: p.view, expiresAt: p.expiresAt });
+      else if (!had.resolved) Object.assign(had, p);
     }
-    for (const n of Object.keys(s.prompts)) if (!s.prompts[n].resolved && !open.has(n)) s.prompts[n].resolved = true;
+    for (const n of Object.keys(s.prompts)) if (!s.prompts[n].resolved && !open.has(n)) {
+      if (s.prompts[n].kind) delete s.prompts[n];
+      else s.prompts[n].resolved = true;
+    }
     changed(null);
   }
   function resolvePrompt(d) {
+    if (d?.webPrompt && typeof d.nonce === "string") {
+      endedPrompts.add(d.nonce);
+      if (endedPrompts.size > 1024) endedPrompts.delete(endedPrompts.values().next().value);
+    }
     const p = d && s.prompts[d.nonce];
     if (!p) return;
+    if (p.kind) {
+      delete s.prompts[d.nonce];
+      changed(p.instance);
+      return;
+    }
     p.resolved = true; p.busy = false;
     if (d.outcome) p.outcome = d.outcome;
     deps.setTimeout(() => { if (s.prompts[d.nonce] === p) { delete s.prompts[d.nonce]; changed(p.instance); } }, 60000);
@@ -295,7 +310,7 @@ export function createChatStore(deps) {
   }
   /** `text`: #2675 — the typed answer, for an action the prompt shows a text box for. */
   async function answerPrompt(p, action, text) {
-    if (p.busy || p.resolved) return;
+    if (p.busy || p.resolved || p.kind === "status") return;
     const confirmation = (p.view && p.view.kind === "usage-credits" ? usageCreditsActions(p.view, p.actions) : p.actions)?.find(a => a.id === action)?.confirmation;
     p.busy = true; p.confirming = !!confirmation; p.answerAction = action; changed(p.instance);
     if (confirmation) {
@@ -312,25 +327,26 @@ export function createChatStore(deps) {
     if (r && r.answered) return;   // the outcome arrives as prompt_resolved
     const latest = s.prompts[p.nonce];
     for (const q of latest && latest !== p ? [p, latest] : [p]) { q.busy = false; if (r && r.gone) q.resolved = true; }
+    if (r?.gone && (latest ?? p).kind) delete s.prompts[p.nonce];
     changed(p.instance);
-    deps.toast(r && r.error ? r.error : t("chat.disconnected"), false);
+    deps.toast(r?.reason || p.kind ? promptRefusalText(r?.reason) : r?.error || t("chat.disconnected"), false);
   }
   /**
    * Answer a prompt known only by its nonce (Needs you, #1386): the page's one claim on it. A prompt this store does not
    * hold yet is entered now, busy, so the chat, a second click and a later hydration all see the same claim; the next
    * prompts list or prompt_resolved settles it, as for any prompt.
    */
-  function answerByNonce(item, action) {
+  function answerByNonce(item, action, text) {
     if (!item || typeof item.nonce !== "string") return Promise.resolve();
     let p = s.prompts[item.nonce];
-    if (!p) p = s.prompts[item.nonce] = { instance: item.instance, nonce: item.nonce, text: item.text || item.detail || "", actions: item.actions || [], ...(item.view ? { view: item.view } : {}), resolved: false, busy: false };
-    return answerPrompt(p, action);
+    if (!p) p = s.prompts[item.nonce] = item.prompt ? { ...item.prompt, resolved: false, busy: false } : { instance: item.instance, nonce: item.nonce, text: item.text || item.detail || "", actions: item.actions || [], ...(item.view ? { view: item.view } : {}), resolved: false, busy: false };
+    return answerPrompt(p, action, text);
   }
   /** A claim taken elsewhere before this store existed (Needs you, before Chat booted): held here from now on. */
   function holdPrompt(item, confirming = false, answerAction) {
     if (!item || typeof item.nonce !== "string") return;
     let p = s.prompts[item.nonce];
-    if (!p) p = s.prompts[item.nonce] = { instance: item.instance, nonce: item.nonce, text: item.text || item.detail || "", actions: item.actions || [], resolved: false, busy: false };
+    if (!p) p = s.prompts[item.nonce] = item.prompt ? { ...item.prompt, resolved: false, busy: false } : { instance: item.instance, nonce: item.nonce, text: item.text || item.detail || "", actions: item.actions || [], resolved: false, busy: false };
     if (!p.resolved) { p.busy = true; p.confirming = confirming; p.answerAction = answerAction; changed(p.instance); }
   }
   /** That claim's answer was refused: the prompt can be answered again (unless it was settled meanwhile). */

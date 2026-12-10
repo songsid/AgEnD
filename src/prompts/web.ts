@@ -1,0 +1,38 @@
+import type { ContactPerson } from "../contact-auth-types.js";
+import { SETTINGS_CONFIRM_CALLBACK_PREFIX, WEB_MIRRORED_PROMPT_PREFIXES } from "./registry.js";
+import type { NonceButtonEntry } from "./spec.js";
+
+export interface WebPromptViewer {
+  actor: ContactPerson | null;
+}
+
+type WebPromptCard = NonNullable<NonceButtonEntry["web"]> & { kind: "answer"; instance: string; nonce: string; since: number };
+type WebPromptStatus = {
+  kind: "status";
+  status: "settings";
+  platform: "discord" | "telegram";
+  instance: string;
+  nonce: string;
+  expiresAt: number;
+  since: number;
+};
+export type WebPrompt = WebPromptCard | WebPromptStatus;
+
+export function webPromptKind(prefix: string): "answer" | "settings" | undefined {
+  if (prefix === SETTINGS_CONFIRM_CALLBACK_PREFIX) return "settings";
+  if (WEB_MIRRORED_PROMPT_PREFIXES.has(prefix)) return "answer";
+  return undefined;
+}
+
+// Transport metadata is held beside the frame. The card's authority, keys
+// and private body never enter the serialized event.
+const entries = new WeakMap<object, NonceButtonEntry>();
+
+export function webPromptFrame<T extends object>(entry: NonceButtonEntry, frame: T): T {
+  entries.set(frame, entry);
+  return frame;
+}
+
+export function webPromptEntry(frame: unknown): NonceButtonEntry | undefined {
+  return frame && typeof frame === "object" ? entries.get(frame) : undefined;
+}
