@@ -250,7 +250,7 @@ Instance 透過權限組允許的工具協作。一般 worker 可以找到同儕
 - `send_to_instance` — 傳訊息給另一個 fleet instance；支援結構化的 metadata（`request_kind`、`requires_reply`、`correlation_id`、`task_summary`）
 - `start_instance` — 喚醒已停止的 instance，好讓你傳訊息給它
 - `create_instance` — 建立新 instance 和它的 topic（目錄可省略；省略時自動建立 `~/.agend/workspaces/<name>`）；支援用 `branch` 建立 git worktree 隔離
-- `delete_instance` — 移除 instance，並預設一併刪除它自己的 topic（`delete_topic: false` 會保留；在 Discord 上 topic 是頻道，訊息記錄也會一起刪除；General topic 永遠不會刪除；結果會說明平台是否真的刪掉了 topic，沒刪的話原因是什麼）。只有 instance 自己、General，或建立它的 Agent（`created_by`）可以刪除它。它自己的 git worktree 有未提交的變更時，刪除會被拒絕，直到變更提交，或呼叫時加上 `discard_changes: true`。儀表板的刪除對話框會先顯示有幾項。worktree 裡 AgEnD 自己的檔案不算在內，分支和已提交的內容一律保留。git 忽略的檔案（例如 `node_modules`）不算在內，會隨 worktree 一起移除。
+- `delete_instance` — 移除 instance，並預設一併刪除它自己的 topic（`delete_topic: false` 會保留；在 Discord 上 topic 是頻道，訊息記錄也會一起刪除；General topic 永遠不會刪除；結果會說明平台是否真的刪掉了 topic，沒刪的話原因是什麼）。只有 Agent 自己、General，或建立它的 Agent（`created_by`）可以刪除它。它自己的 git worktree 有未提交的變更時，刪除會被拒絕，直到變更提交，或呼叫時加上 `discard_changes: true`。儀表板的刪除對話框會先顯示有幾項。worktree 裡 AgEnD 自己的檔案不算在內，分支和已提交的內容一律保留。git 忽略的檔案（例如 `node_modules`）不算在內，會隨 worktree 一起移除。
 - `replace_instance` — 把 instance 換成全新的（交接 + 刪除 + 建立）
 - `describe_instance` — 取得某個 instance 的詳細資訊（描述、模型、最後活動）
 - `set_display_name` — 設定顯示名稱，會出現在訊息、活動紀錄與其他 agent 看到的地方
