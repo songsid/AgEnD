@@ -986,7 +986,7 @@ const enMessages = {
     "codex.policy_recourse.agent": "Agent: {0}",
     "codex.policy_recourse.handoff": "Hand to the dispatcher",
     "codex.policy_recourse.handed": "Handed to the dispatcher",
-    "codex.policy_recourse.handoff_partial": "Some tasks were handed off; the remaining dispatchers could not be notified.",
+    "codex.policy_recourse.handoff_partial": "Some tasks were handed off. The remaining dispatchers could not be notified.",
     "codex.policy_recourse.handoff_failed": "AgEnD could not reach the dispatcher; the CLI stays as it was. Check the task and try again.",
     "codex.policy_recourse.handoff_notice": "[Task board] A person handed {0}’s {1} \"{2}\" to you: Codex’s safety check blocked the turn. Review the task and reassign it. No CLI choice was made.",
     "codex.policy_recourse.explain": "{0} are rewordings Codex suggests: picking one continues in a new chat with that narrower request.",

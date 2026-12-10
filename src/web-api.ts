@@ -1,4 +1,4 @@
-import { webPromptDelivery, type WebPrompt, type WebPromptCompletion, type WebPromptViewer } from "./prompts/web.js";
+import { webPromptCompletion, webPromptDelivery, type WebPrompt, type WebPromptCompletion, type WebPromptViewer } from "./prompts/web.js";
 import type { NonceButtonEntry } from "./prompts/spec.js";
 import type { PromptReason } from "./prompts/reasons.js";
 import { mayPress } from "./prompts/audience.js";
@@ -3402,8 +3402,7 @@ export function handleWebRequest(
         }
         const wasClaimed = awaitingPromptResults.delete(nonce);
         if (!wasOpen && !wasClaimed) return undefined;
-        return { webPrompt: true, instance, nonce,
-          ...(progress && entry.decision ? { result: progress, decision: entry.decision } : {}) };
+        return { webPrompt: true, instance, nonce, ...webPromptCompletion(entry) };
       }
       if (event === "request-context-control") return projectRequestContextControl(req, url, ctx.requestContextControl, value) ?? null;
       if (event === "needs") return { items: contactNeedsFor(req, url, ctx,
