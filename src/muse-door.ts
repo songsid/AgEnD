@@ -30,6 +30,8 @@ const MAX_BODY = 128 * 1024;
 export interface MuseDoorRequest {
   /** Bound owner record, or null when the bearer is missing, wrong or revoked. */
   record: MuseDoorTokenRecord | null;
+  /** M-4357: this request's authority, checked live before and after the call and carried into a send. */
+  current?: () => boolean;
 }
 
 export function museDoorBearer(header: unknown): string | null {
@@ -101,7 +103,8 @@ export async function answerMuseDoor(
         ? { ...args, agent: defaultAgent }
         : args;
       try {
-        const result = await dispatchOwnerApp(service, params.name, filled, () => service.current());
+        const authority = auth.current ?? (() => true);
+        const result = await dispatchOwnerApp(service, params.name, filled, () => authority() && service.current());
         return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: false } };
       } catch (err) {
         return rpcError(id, -32602, err instanceof Error ? err.message : "the call failed");
@@ -158,14 +161,17 @@ export function museDoorVia(
  * M-4357: one owner-app service per door token, kept for this Fleet process. A service holds its sends' operation_ids
  * in memory, so a retry with the operation_id a send returned has to reach the same service. Services for tokens that
  * are no longer live (revoked, or replaced by a new token) are dropped on the next door call. A new owner-app host
- * (the control restarted) starts over.
+ * (the control restarted) starts over. The live token ids are read here, at the change, never from a caller's earlier
+ * snapshot: a token that is not live gets no service (null).
  */
 export class MuseDoorServices<S> {
   private readonly byToken = new Map<string, S>();
   private host: object | null = null;
-  get(host: object, tokenId: string, liveTokenIds: ReadonlySet<string>, make: () => S): S {
+  get(host: object, tokenId: string, liveTokenIds: () => ReadonlySet<string>, make: () => S): S | null {
     if (host !== this.host) { this.byToken.clear(); this.host = host; }
-    for (const id of [...this.byToken.keys()]) if (!liveTokenIds.has(id)) this.byToken.delete(id);
+    const live = liveTokenIds();
+    for (const id of [...this.byToken.keys()]) if (!live.has(id)) this.byToken.delete(id);
+    if (!live.has(tokenId)) return null;
     let service = this.byToken.get(tokenId);
     if (!service) { service = make(); this.byToken.set(tokenId, service); }
     return service;

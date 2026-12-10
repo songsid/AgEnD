@@ -35,7 +35,7 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "muse-door-route-")); tokens
   services = new MuseDoorServices(); hostObj = host(); });
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); vi.unstubAllEnvs(); });
 
-function call(body: unknown, opts: { bearer?: string | null; named?: boolean; gateway?: boolean; withService?: boolean; exAdmin?: boolean; rotated?: boolean; personId?: string } = {}) {
+function call(body: unknown, opts: { bearer?: string | null; named?: boolean; gateway?: boolean; withService?: boolean; exAdmin?: boolean; rotated?: boolean; personId?: string; hold?: () => Promise<void> } = {}) {
   const headers: Record<string, string> = { host: "127.0.0.1:19280", "content-type": "application/json" };
   if (opts.exAdmin) ownerCurrent = false;
   if (opts.bearer === undefined) {
@@ -52,7 +52,7 @@ function call(body: unknown, opts: { bearer?: string | null; named?: boolean; ga
     const ctx = { dataDir: dir, webToken: null, webSessions: { findByHandle: () => null }, logger: { debug() {}, info() {}, warn() {}, error() {} },
       museDoorOwnerCurrent: (_u: string, a: string) => ownerCurrent && a === "test",
       museDoorDefaultAgent: () => "general-tg",
-      ...(opts.withService === false ? {} : { museDoorService: async (id: string, live: ReadonlySet<string>, via: never) => services.get(hostObj, id, live, () => createOwnerAppService(hostObj, via as never)) }) } as never;
+      ...(opts.withService === false ? {} : { museDoorService: async (id: string, live: () => ReadonlySet<string>, via: never) => { await opts.hold?.(); return services.get(hostObj, id, live, () => createOwnerAppService(hostObj, via as never)); } }) } as never;
     handleWebRequest(req as never, res as never, new URL("/mcp/fleet", "http://127.0.0.1:19280"), ctx);
     req.emit("data", Buffer.from(JSON.stringify(body)));
     req.emit("end");
@@ -150,6 +150,13 @@ describe("POST /mcp/fleet", () => {
   });
 });
 
+// Hold a call where it waits for its service: \`reached\` resolves once it is waiting there.
+function holdPoint() {
+  let release!: () => void, arrived!: () => void;
+  const gate = new Promise<void>(r => { release = r; }), reached = new Promise<void>(r => { arrived = r; });
+  return { hold: () => { arrived(); return gate; }, reached, release };
+}
+
 describe("M-4357: a retry over the door reaches the send it repeats", () => {
   const send = (args: Record<string, unknown>, opts: { bearer?: string | null } = {}) =>
     call({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: args } }, opts);
@@ -189,5 +196,32 @@ describe("M-4357: a retry over the door reaches the send it repeats", () => {
     expect(services.has(oldId)).toBe(false);
     expect(services.has(next.record.id)).toBe(true);
     expect((await send({ text: "hello", operation_id: first.operation_id })).status).toBe(401);   // the revoked bearer itself
+  });
+  it("a call held while getting its service does not drop a token issued and used meanwhile (#5083 review)", async () => {
+    const firstA = resultOf(await send({ text: "from a" }));
+    const { hold, reached, release } = holdPoint();
+    const held = send({ text: "from a", operation_id: firstA.operation_id }, { bearer: secret, hold } as never);
+    await reached;                                   // A is waiting for its service
+    const b = tokens.create("t2", "person:test:1", "Owner");
+    const firstB = resultOf(await send({ text: "from b" }, { bearer: b.secret }));
+    release();
+    expect(resultOf(await held)).toEqual(firstA);
+    expect(services.has(b.record.id)).toBe(true);
+    expect(resultOf(await send({ text: "from b", operation_id: firstB.operation_id }, { bearer: b.secret }))).toEqual(firstB);
+    expect(delivered.map(d => d.text)).toEqual(["from a", "from b"]);
+  });
+  it("a token revoked while its call waits for the service gets 401: no read-back, no send (#5083 review)", async () => {
+    const first = resultOf(await send({ text: "hello" }));
+    const id = tokens.list()[0]!.id;
+    const a = holdPoint();
+    const retry = send({ text: "hello", operation_id: first.operation_id }, { hold: a.hold } as never);
+    const b = holdPoint();
+    const fresh = send({ text: "new" }, { hold: b.hold } as never);
+    await a.reached; await b.reached;                // both calls passed the token check and wait for the service
+    tokens.revoke(id); a.release(); b.release();
+    expect((await retry).status).toBe(401);
+    expect((await fresh).status).toBe(401);
+    expect(delivered.map(d => d.text)).toEqual(["hello"]);
+    expect(services.has(id)).toBe(false);
   });
 });

@@ -7998,7 +7998,7 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
    * M-4320 (#5053): the Muse door's owner service — the shared owner-app host
    * with the door's attribution baked in. Null before the owner control starts.
    */
-  async museDoorService(tokenId: string, liveTokenIds: ReadonlySet<string>, via: import("./connect/service.js").DeliverVia): Promise<import("./connect/protocol.js").OwnerAppService | null> {
+  async museDoorService(tokenId: string, liveTokenIds: () => ReadonlySet<string>, via: import("./connect/service.js").DeliverVia): Promise<import("./connect/protocol.js").OwnerAppService | null> {
     if (!this.ownerAppHost || this.shuttingDown) return null;
     const [{ createOwnerAppService }, { MuseDoorServices }] = await Promise.all([import("./connect/service.js"), import("./muse-door.js")]);
     const host = this.ownerAppHost;
