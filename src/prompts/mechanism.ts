@@ -38,7 +38,8 @@ import { promptOutcome, promptTime, settlePrompt, type PromptEnd } from "./settl
 import type { AdapterCallbackData, NonceButtonEntry, PostNonceButtonPromptOptions, PrivateSentMessage } from "./spec.js";
 
 import { mayPress, maySee, type PromptAudience } from "./audience.js";
-import { promptReason } from "./reasons.js";
+import { promptReason, type PromptReason } from "./reasons.js";
+import { recordWebPromptCompletion, webPromptCompletion, webPromptFrame, webPromptKind, type WebPrompt, type WebPromptCompletion, type WebPromptProgress, type WebPromptViewer } from "./web.js";
 
 type RecentPrompt = Pick<NonceButtonEntry, "adapterId" | "chatId" | "threadId" | "messageId" | "prefix" | "requesterUserId" | "authChannelId" | "privateBody" | "allowAnyUser" | "decision"> & {
   selectionExpired?: string;
@@ -75,6 +76,7 @@ export function noticePreview(text: string): string {
 /** Shared prompt state and transport mechanics. The Fleet owns the decisions behind each callback. */
 export abstract class PromptMechanism {
   abstract adapter: ChannelAdapter | null;
+  abstract readonly adapters: Map<string, ChannelAdapter>;
   abstract fleetConfig: FleetConfig | null;
   abstract logger: Logger;
   protected abstract needsYou: NeedsYouHub | null;
@@ -88,6 +90,7 @@ export abstract class PromptMechanism {
   protected abstract isModelAdmin(userId: string, channelId: string, adapterId?: string): boolean;
   protected abstract selectionAdapter(adapterId: string): ChannelAdapter | undefined;
   protected abstract isHubPolicyAdmin(actor: ContactPerson): boolean;
+  protected abstract mayAnswerRemoteCard(userId: string, entry: NonceButtonEntry): boolean;
   protected abstract handleTipDismiss(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean>;
   protected abstract handleTipUnlock(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean>;
   protected abstract handleLoginBackendSelect(data: AdapterCallbackData, adapterId: string, adapter?: ChannelAdapter): Promise<boolean>;
@@ -130,6 +133,7 @@ export abstract class PromptMechanism {
    * adapter emits — whatever fields its payload carries — can claim a dashboard click's authority.
    */
   protected readonly webPromptClicks = new WeakSet<AdapterCallbackData>();
+  private readonly webPromptViewers = new WeakMap<AdapterCallbackData, () => WebPromptViewer | undefined>();
   /** #2675: a dashboard click's typed answer, for the click it came with. */
   protected readonly webPromptTexts = new WeakMap<AdapterCallbackData, string>();
   /** The web clicks consumeNonceCallback actually claimed (the others were refused or lost a race). */
@@ -224,7 +228,7 @@ export abstract class PromptMechanism {
       else if (this.promptOverdue(entry)) this.expireNoncePrompt(nonce, entry);
       // Offered on the dashboard only once it is live on the platform (a failed post is disarmed above),
       // and only if nothing claimed or expired it meanwhile.
-      if (!opts.keepBodyOnEnd && WEB_MIRRORED_PROMPT_PREFIXES.has(opts.prefix) && this.pendingNonceButtons.get(nonce) === entry) {
+      if (!opts.keepBodyOnEnd && webPromptKind(opts.prefix) === "answer" && this.pendingNonceButtons.get(nonce) === entry) {
         // #1990: on the dashboard an instance's name opens its terminal View (where the prompt is answered by hand).
         const web = opts.extra?.policySave ? { text: opts.message, textLinks: [] } : renderPlaceRefs(opts.message, "web", target => {
           const route = target.kind === "instance" && Object.hasOwn(this.fleetConfig?.instances ?? {}, target.name) ? webRoute("view", target.name) : undefined;
@@ -238,7 +242,10 @@ export abstract class PromptMechanism {
           actions: [...opts.choices.map(c => ({ id: c.action, label: c.webLabel ?? c.label, ...(c.hint ? { hint: c.hint } : {}), ...(c.role ? { role: c.role } : {}), ...(c.confirmation ? { confirmation: c.confirmation } : {}) })), ...(opts.webInput ? [{ id: opts.webInput.action, label: opts.webInput.label, input: true as const }] : [])],
           expiresAt: entry.deadline!,
         };
-        this.emitSseEvent("prompt", { instance: entry.instanceName, nonce, ...entry.web });
+        this.emitSseEvent("prompt", webPromptFrame(entry, { instance: entry.instanceName, nonce, ...entry.web }));
+      }
+      if (webPromptKind(entry.prefix) === "settings" && this.pendingNonceButtons.get(nonce) === entry) {
+        this.emitSseEvent("prompt", webPromptFrame(entry, { nonce }));
       }
       return nonce;
     } catch (err) {
@@ -358,6 +365,16 @@ export abstract class PromptMechanism {
     }
 
     const fromWeb = this.webPromptClicks.has(data);
+    const readViewer = fromWeb ? this.webPromptViewers?.get(data) : undefined;
+    let webActorLabel: string | undefined;
+    if (readViewer) {
+      const viewer = readViewer();
+      if (!viewer || this.projectWebPrompt(pending, viewer)?.kind !== "answer") {
+        data.ack?.(promptReason("unknown"));
+        return "consumed";
+      }
+      webActorLabel = viewer.actor?.label;
+    }
     const matchesPlace = this.promptPlaceMatches(pending, data, callbackAdapterId);
     if (pending.selection) {
       // A selection can arrive before its post resolves. An unbound menu is never actionable.
@@ -434,15 +451,18 @@ export abstract class PromptMechanism {
     // Claim before any await: double clicks and duplicate callback delivery
     // can never act twice for state-changing actions.
     this.pendingNonceButtons.delete(match[1]);
-    const actor = (fromWeb ? this.policyWebActors.get(data)?.()?.label ?? t("card.someone_on_dashboard") : data.username || data.userId || "")
-      .replace(/[\p{Cc}\p{Cf}<>@*_~`|]/gu, "").trim().slice(0, 80);
-    pending.decision = { actor: actor || t("card.someone_on_dashboard"), at: Date.now() };
+    this.recordPromptDecision(pending, fromWeb ? this.policyWebActors.get(data)?.()?.label ?? data.username ?? webActorLabel : data.username || data.userId);
     this.rememberEndedNonce(pending);
     if (pending.timer) clearTimeout(pending.timer);
     if (fromWeb) this.webPromptClaims.add(data);
     // The dashboard's copy goes now; the outcome line follows from retireNonceButtons.
     this.webPromptGone(pending);
     return { entry: pending, action: match[2] };
+  }
+
+  protected recordPromptDecision(entry: NonceButtonEntry, name?: string): void {
+    const actor = name?.replace(/[\p{Cc}\p{Cf}<>@*_~`|]/gu, "").trim().slice(0, 80);
+    entry.decision = { actor: actor || t("card.someone_on_dashboard"), at: Date.now() };
   }
 
   private promptAudience(entry: Pick<RecentPrompt, "prefix" | "authChannelId" | "allowAnyUser">, adapterId: string, requiresAdmin = false): PromptAudience {
@@ -620,9 +640,10 @@ export abstract class PromptMechanism {
    * A prompt the dashboard was offered is no longer open (answered on either surface, expired, or its
    * instance stopped): every page drops its buttons, and shows `outcome` when there is one.
    */
-  protected webPromptGone(entry: NonceButtonEntry, outcome?: string): void {
-    if (!entry.web || !entry.nonce) return;
-    this.emitSseEvent("prompt_resolved", { instance: entry.instanceName, nonce: entry.nonce, ...(outcome ? { outcome } : {}) });
+  protected webPromptGone(entry: NonceButtonEntry, outcome?: string, progress?: WebPromptProgress): void {
+    if ((!entry.web && webPromptKind(entry.prefix) !== "settings") || !entry.nonce) return;
+    if (progress && progress !== "pending") recordWebPromptCompletion(entry, progress);
+    this.emitSseEvent("prompt_resolved", webPromptFrame(entry, { instance: entry.instanceName, nonce: entry.nonce, ...(outcome ? { outcome } : {}) }, progress ?? (outcome === undefined ? "pending" : undefined)));
   }
 
   protected needsYouPrompts(): PromptInput[] {
@@ -641,6 +662,44 @@ export abstract class PromptMechanism {
     return out;
   }
 
+  projectWebPrompt(entry: NonceButtonEntry, viewer: WebPromptViewer, ending = false): WebPrompt | undefined {
+    const kind = webPromptKind(entry.prefix);
+    const actor = viewer.actor;
+    const nonce = entry.nonce;
+    if (!kind || !nonce || entry.privateBody || (!ending && this.promptOverdue(entry))) return undefined;
+    // The same adapter ID can be re-used after its account or channel changes.
+    if (entry.adapterId !== "web" && this.adapters.get(entry.adapterId) !== entry.adapter) return undefined;
+    if (kind === "settings") {
+      const platform = entry.adapter.type;
+      if (!entry.messageId || !actor || actor.adapterId !== entry.adapterId || actor.platform !== platform || !entry.confirmationAdmin?.(actor.userId)
+          || (platform !== "discord" && platform !== "telegram") || entry.deadline === undefined) return undefined;
+      return { kind: "status", status: "settings", platform, instance: entry.instanceName, nonce, expiresAt: entry.deadline, since: entry.createdAt ?? 0 };
+    }
+    if (!entry.web) return undefined;
+    if (entry.policySave || entry.remoteCard?.humanOnly || entry.adapterId !== "web") {
+      if (!actor) return undefined;
+      if (entry.policySave) {
+        if (!this.isHubPolicyAdmin(actor)) return undefined;
+      } else if (entry.adapterId !== "web") {
+        const audience = this.promptAudience(entry, entry.adapterId, entry.remoteCard?.requiresAdmin);
+        if (actor.adapterId !== entry.adapterId || actor.platform !== entry.adapter.type
+            || (entry.requesterUserId && entry.requesterUserId !== actor.userId)) return undefined;
+        if (entry.remoteCard ? !this.mayAnswerRemoteCard(actor.userId, entry)
+          : !maySee(audience, actor.userId, "same-as-press", false)) return undefined;
+      }
+    }
+    return { kind: "answer", instance: entry.instanceName, nonce, since: entry.createdAt ?? 0, ...entry.web };
+  }
+
+  projectWebPrompts(viewer: WebPromptViewer): WebPrompt[] {
+    const result: WebPrompt[] = [];
+    for (const entry of this.pendingNonceButtons.values()) {
+      const prompt = this.projectWebPrompt(entry, viewer);
+      if (prompt) result.push(prompt);
+    }
+    return result;
+  }
+
   private visibleWebPrompt(instance: string, nonce: string): NonceButtonEntry | undefined {
     const entry = this.pendingNonceButtons.get(nonce);
     if (entry?.web && entry.instanceName === instance && !this.promptOverdue(entry)) return entry;
@@ -656,16 +715,16 @@ export abstract class PromptMechanism {
     return !!entry?.policySave || entry?.remoteCard?.humanOnly === true;
   }
 
-  async clickWebPrompt(instance: string, nonce: string, action: string, text?: string, humanSession = false, verifiedActor?: () => ContactPerson | null): Promise<{ status: 200 | 400 | 403 | 409; error?: string; outcome?: string }> {
-    if (!/^[0-9a-f]{32}$/.test(nonce) || !/^[a-z][a-z0-9-]{0,23}$/.test(action)) return { status: 400, error: promptReason("invalid-answer") };
+  async clickWebPrompt(instance: string, nonce: string, action: string, text?: string, humanSession = false, verifiedActor?: () => ContactPerson | null, displayName?: string, readViewer?: () => WebPromptViewer | undefined): Promise<{ status: 200 | 400 | 403 | 409; error?: string; reason?: PromptReason; completion?: WebPromptCompletion }> {
+    if (!/^[0-9a-f]{32}$/.test(nonce) || !/^[a-z][a-z0-9-]{0,23}$/.test(action)) return { status: 400, error: promptReason("invalid-answer"), reason: "invalid-answer" };
     const entry = this.visibleWebPrompt(instance, nonce);
-    if (!entry?.web) return { status: 409, error: promptReason("unknown") };
-    if (entry.remoteCard?.humanOnly && !humanSession) return { status: 403, error: promptReason("verified-admin") };
+    if (!entry?.web) return { status: 409, error: promptReason("unknown"), reason: "unknown" };
+    if (entry.remoteCard?.humanOnly && !humanSession) return { status: 403, error: promptReason("verified-admin"), reason: "verified-admin" };
     const choice = entry.web.actions.find(a => a.id === action);
-    if (!choice) return { status: 400, error: promptReason("invalid-answer") };
+    if (!choice) return { status: 400, error: promptReason("invalid-answer"), reason: "invalid-answer" };
     // Only an action the page shows a text box for accepts a typed answer.
     const input = choice.input === true;
-    if (input !== (text !== undefined) || (input && (!text!.trim() || text!.length > REMOTE_CARD_TEXT_MAX))) return { status: 400, error: promptReason("invalid-answer") };
+    if (input !== (text !== undefined) || (input && (!text!.trim() || text!.length > REMOTE_CARD_TEXT_MAX))) return { status: 400, error: promptReason("invalid-answer"), reason: "invalid-answer" };
     let notice: string | undefined;
     const data: AdapterCallbackData = {
       callbackData: `${entry.prefix}${nonce}:${action}`,
@@ -674,18 +733,23 @@ export abstract class PromptMechanism {
       threadId: entry.threadId,
       messageId: entry.messageId ?? "",
       userId: "web-user",
+      username: displayName,
       ack: n => { if (notice === undefined && n) notice = n; },
     };
     if (entry.policySave) {
       const actor = verifiedActor?.();
-      if (!actor || !this.isHubPolicyAdmin(actor)) return {status:403, error:promptReason("verified-admin")};
+      if (!actor || !this.isHubPolicyAdmin(actor)) return {status:403, error:promptReason("verified-admin"), reason:"verified-admin"};
       this.policyWebActors.set(data, verifiedActor!);
     }
     this.webPromptClicks.add(data);
+    if (readViewer) this.webPromptViewers.set(data, readViewer);
     if (text !== undefined) this.webPromptTexts.set(data, text);
     await this.dispatchAdapterCallback(data, entry.adapterId, entry.adapter);
-    if (this.webPromptClaims.has(data)) return { status: 200 };
-    return { status: 409, error: notice ?? promptReason("unknown") };
+    const completion = webPromptCompletion(entry);
+    const viewer = completion && readViewer?.();
+    const visibleCompletion = viewer && this.projectWebPrompt(entry, viewer, true)?.kind === "answer" ? { completion } : {};
+    if (this.webPromptClaims.has(data)) return { status: 200, ...visibleCompletion };
+    return { status: 409, error: notice ?? promptReason("unknown"), reason: "unknown", ...visibleCompletion };
   }
 
   /** The owner declares and proves an outcome before any visible settlement. */
@@ -709,21 +773,24 @@ export abstract class PromptMechanism {
   protected async retireNonceButtons(
     pending: NonceButtonEntry,
     messageId: string,
-    text: string,
+    outcome: string | { text: string; web: WebPromptProgress; includeChatDecision?: false },
     /** The click's own edit of a private prompt (AdapterCallbackData.editClicked); preferred over the prompt's. */
     editClicked?: (text: string) => Promise<void>,
     /** #1686: URL buttons to attach when editing the outcome (Telegram only; ignored when editClicked or retire is set). */
     urlButtons?: Array<{ label: string; url: string }>,
     respondPrivate?: AdapterCallbackData["respondPrivate"],
   ): Promise<void> {
-    await this.settle(pending, { kind: "answered", text, decision: pending.decision }, { messageId, editClicked, urlButtons, fallback: this.logger, respondPrivate });
+    const text = typeof outcome === "string" ? outcome : outcome.text;
+    const decision = typeof outcome === "string" || outcome.includeChatDecision !== false ? pending.decision : undefined;
+    await this.settle(pending, { kind: "answered", text, decision },
+      { messageId, editClicked, urlButtons, fallback: this.logger, respondPrivate }, typeof outcome === "string" ? "answered" : outcome.web);
   }
 
-  protected async updateSettledPrompt(entry: NonceButtonEntry, messageId: string, text: string): Promise<void> {
+  protected async updateSettledPrompt(entry: NonceButtonEntry, messageId: string, text: string, progress: WebPromptProgress = "answered"): Promise<void> {
     await this.settle(entry, { kind: "answered", text, decision: entry.decision }, {
       messageId,
       editClicked: status => entry.adapter.editMessage(entry.chatId, messageId, status, entry.threadId),
-    });
+    }, progress);
   }
 
   protected settleSelectionMenu(entry: NonceButtonEntry, text: string, edit: (text: string) => Promise<void>): Promise<void> | undefined {
@@ -786,7 +853,7 @@ export abstract class PromptMechanism {
     return this.settle(entry, end);
   }
 
-  private settle(entry: NonceButtonEntry, end: PromptEnd, options?: Parameters<typeof settlePrompt>[2]): Promise<void> | undefined {
+  private settle(entry: NonceButtonEntry, end: PromptEnd, options?: Parameters<typeof settlePrompt>[2], progress?: WebPromptProgress): Promise<void> | undefined {
     const first = !entry.end;
     entry.end = end;
     this.rememberEndedNonce(entry);
@@ -811,7 +878,7 @@ export abstract class PromptMechanism {
       : claimed && end.kind === "expired"
       ? t("prompt.outcome.expired_after_press", promptTime(end.at))
       : claimed && end.kind === "stopped" ? t("prompt.outcome.restarted_after_press") : promptOutcome(end);
-    if (first || end.kind === "answered") this.webPromptGone(entry, status);
+    if (first || end.kind === "answered") this.webPromptGone(entry, status, progress);
     if (!store || !id) return settlePrompt(entry.selection ? { ...entry, endContext: undefined } : entry, status, options);
     // A failed edit leaves the durable settlement pending. Do not announce it elsewhere.
     if (this.durablePromptEdits.has(id)) return;
