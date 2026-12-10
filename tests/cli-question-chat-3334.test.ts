@@ -238,7 +238,7 @@ it("#3334 the web-only control retains the same choices, exact instance binding 
   expect(h.currentPrompt().actions.map(a => a.id)).toEqual(["opt-1", "opt-2", "opt-3", "opt-4"]);
   expect(h.adapter.notifyAlert).not.toHaveBeenCalled(); expect(h.keys).toEqual([]);
   const nonce = h.currentPrompt().nonce;
-  expect((await h.fm.clickWebPrompt("other-worker", nonce, "opt-4")).status).toBe(403);
+  expect((await h.fm.clickWebPrompt("other-worker", nonce, "opt-4")).status).toBe(409);
   expect((await h.fm.clickWebPrompt("worker", nonce, "skip")).status).toBe(400);
   expect((await h.fm.clickWebPrompt("worker", nonce, "opt-4")).status).toBe(200);
   expect(h.keys).toEqual(["Down", "Down", "Down", "Enter"]);
@@ -253,7 +253,7 @@ describe("precaution cards require a person", () => {
     h.answer.mockResolvedValue({ outcome: "answered" });
     await h.fm.postRemoteCard("worker", card);
     const nonce = h.currentPrompt().nonce;
-    expect(h.fm.webPromptNeedsHuman(nonce)).toBe(true);
+    expect(h.fm.webPromptNeedsHuman("worker", nonce)).toBe(true);
     expect((await h.fm.clickWebPrompt("worker", nonce, "opt-1")).status).toBe(403);
     expect(h.answer).not.toHaveBeenCalled();
     expect(h.fm.listWebPrompts()).toHaveLength(1);

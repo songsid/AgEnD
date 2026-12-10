@@ -84,7 +84,7 @@ describe("hang / clean-exit Restart: the lifecycle the click was for (#1490 row 
       gate.release();
       await running;
       expect(transitions).not.toHaveBeenCalled();
-      expect(lastEdit(adapter)).toBe(withTitle(adapter, t("restart.superseded", "worker")));
+      expect(lastEdit(adapter)).toContain(withTitle(adapter, t("restart.superseded", "worker")) + " admin answered at ");
     });
     it(`${k.kind}: replaced between the offer and the click (removal leaves the prompt) — nothing restarted, said so`, async () => {
       const { fm, any, adapter, transitions, replace } = rig();
@@ -93,7 +93,7 @@ describe("hang / clean-exit Restart: the lifecycle the click was for (#1490 row 
       replace();                                                    // lifecycle.remove → stop → invalidate; no prompt clearing
       await any[k.handle](click(id), "telegram-main");
       expect(transitions).not.toHaveBeenCalled();
-      expect(adapter.editMessageRemoveButtons.mock.calls.at(-1)?.[2]).toBe(withTitle(adapter, t("restart.superseded", "worker")));
+      expect(adapter.editMessageRemoveButtons.mock.calls.at(-1)?.[2]).toContain(withTitle(adapter, t("restart.superseded", "worker")) + " admin answered at ");
     });
     it(`${k.kind}: unchanged — the click restarts it (control)`, async () => {
       const { fm, any, adapter, transitions } = rig();
@@ -114,7 +114,7 @@ describe("a refusal names the agent as the chat list does (#1490 row 27, leader)
     replace();
     await any.handleHangPrompt(click(id), "telegram-main");
     expect(transitions).not.toHaveBeenCalled();
-    expect(adapter.editMessageRemoveButtons.mock.calls.at(-1)?.[2]).toBe(withTitle(adapter, t("restart.superseded", "Worker Bee")));
+    expect(adapter.editMessageRemoveButtons.mock.calls.at(-1)?.[2]).toContain(withTitle(adapter, t("restart.superseded", "Worker Bee")) + " admin answered at ");
     expect(await fm.applyModel("worker", "gpt-5.5", { current: () => false })).toBe(t("menu.instance_replaced", "Worker Bee"));
     await expect(fm.restartSingleInstance("worker", { ownerCurrent: () => false })).rejects.toThrow(t("restart.superseded", "Worker Bee"));
   });
@@ -157,7 +157,7 @@ describe("/effort and /model menus: the lifecycle the menu was offered to (#1490
     expect(await r.fm.promptEffortMenu("worker", "admin", "worker-topic", r.adapter, "fleet-group", "worker-topic", "telegram-main")).toBeNull();
     const ids = r.adapter.promptUser.mock.calls[0][2].map((c: { id: string }) => c.id) as string[];
     const high = ids.find(id => id.endsWith(":high"))!;
-    for (const tm of r.any.pendingEffortSelects.values()) timers.push(tm.timer);
+    for (const tm of r.any.pendingNonceButtons.values()) timers.push(tm.timer);
     return { ...r, apply, select: () => r.any.handleEffortSelection(click(high, "menu"), "telegram-main") };
   }
   const settle = () => new Promise(res => setTimeout(res, 20));
@@ -196,7 +196,7 @@ describe("/effort and /model menus: the lifecycle the menu was offered to (#1490
     expect(await r.fm.promptModelMenu("worker", "admin", "worker-topic", r.adapter, "fleet-group", "worker-topic", "telegram-main")).toBeNull();
     const ids = r.adapter.promptUser.mock.calls[0][2].map((c: { id: string }) => c.id) as string[];
     const pick = ids.find(id => id.endsWith(":gpt-5.4"))!;
-    for (const tm of r.any.pendingModelSelects.values()) timers.push(tm.timer);
+    for (const tm of r.any.pendingNonceButtons.values()) timers.push(tm.timer);
     return { ...r, apply, persist, select: () => r.any.handleModelSelection(click(pick, "menu"), "telegram-main") };
   }
 

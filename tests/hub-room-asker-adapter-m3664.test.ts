@@ -1,7 +1,8 @@
 import {prepareHubRequestInput,labelHubRequest} from "../src/request-hub-context.js";
 import {requestContextDigest} from "../src/request-context-store.js";
 import {deriveNeedsYou} from "../src/needs-you.js";
-import {afterEach,describe,it,expect,vi} from 'vitest';import Database from 'better-sqlite3';import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createHash,generateKeyPairSync,randomUUID} from 'node:crypto';
+import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../src/hub/room-file-count-model.js";
+import {afterEach,describe,it,expect,vi} from 'vitest';import Database from 'better-sqlite3';import {mkdtempSync,rmSync} from 'node:fs';import {tmpdir} from 'node:os';import {join} from 'node:path';import {createDecipheriv,createHash,generateKeyPairSync,randomUUID} from 'node:crypto';
 import {HubRoomAskAdapter,migrateRoomAsks,verifyRoomAskJournal,type RoomAskOptions,type RoomAskLink} from '../src/hub/member/room-ask.js';import {HubRoomAskerStore} from '../src/hub/member/room-asker-store.js';import {issuerKeyId} from '../src/hub/identity.js';import {signRoomAsker,roomAskIdentityDigest} from '../src/hub/room-asker-identity.js';import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY as cap} from '../src/hub/room-asker-identity-model.js';import type {HubRepresentativeDelivery} from '../src/hub/representative.js';
 const cleanup:(()=>void)[]=[];afterEach(()=>{vi.restoreAllMocks();for(const f of cleanup.splice(0).reverse())f();});
 function fixture(maxRows=4096){const home=mkdtempSync(join(tmpdir(),'room-accepted-'));cleanup.push(()=>rmSync(home,{recursive:true,force:true}));const db=new Database(':memory:');cleanup.push(()=>db.close());migrateRoomAsks(db);const key=Buffer.alloc(32,5),keys=generateKeyPairSync('ed25519'),hubId=randomUUID(),fleetId=randomUUID(),generation=randomUUID();let now=1_000_000;
@@ -13,6 +14,56 @@ function fixture(maxRows=4096){const home=mkdtempSync(join(tmpdir(),'room-accept
  return{db,store,ask,proof,keys,options,inputs,answers,link,expected,get adapter(){return adapter;},now:(n:number)=>{now=n;},restart(){adapter.close();adapter=new HubRoomAskAdapter(options);adapter.connected(link);}};
 }
 describe('M3664 real room journal/delivery seam',()=>{
+ it.each([true, false])("resumes a signed queued ask after the link changes file-count negotiation (first link count-aware: %s)", async firstCountAware => {
+  const f = fixture();
+  const row = { author: "Earlier sender", text: "", at: 1 };
+  const stable = { ...f.ask, context: [row] };
+  const firstAsk = { ...f.ask, context: [{ ...row, ...(firstCountAware ? { fileCount: 2 } : {}) }] };
+  const replay = { ...f.ask, context: [{ ...row, ...(firstCountAware ? {} : { fileCount: 2 }) }] };
+  const features = new Set(f.link.features);
+  if (firstCountAware) features.add(HUB_ROOM_FILE_COUNT_CAPABILITY);
+  const first = { ...f.link, features };
+  f.adapter.connected(first);
+  f.options.updateHeld = () => true;
+  const proof = signRoomAsker({ ...f.proof, contentDigest: roomAskIdentityDigest(stable) }, f.keys.privateKey);
+  expect(f.adapter.accept({ ...firstAsk, askerIdentity: proof }, first)).toBe("accepted");
+  await f.adapter.settled();
+  const journal = f.db.prepare("SELECT message_id,binding,cid,state,value FROM hub_room_asks");
+  const saved = journal.get() as { message_id: string; binding: string; cid: string; state: string; value: string };
+  expect(saved).toMatchObject({ state: "queued" });
+  expect(f.inputs).toHaveLength(0);
+  expect(() => verifyRoomAskJournal(f.db, f.options)).not.toThrow();
+  const bytes = Buffer.from(saved.value, "base64");
+  const decrypt = createDecipheriv("aes-256-gcm", f.options.encryptionKey, bytes.subarray(0, 12));
+  decrypt.setAAD(Buffer.from(JSON.stringify(["hub-room-ask-v1", saved.binding, saved.message_id, saved.state])));
+  decrypt.setAuthTag(bytes.subarray(12, 28));
+  const retained = JSON.parse(Buffer.concat([decrypt.update(bytes.subarray(28)), decrypt.final()]).toString("utf8"));
+  expect(retained.ask.context).toEqual([row]);
+  const nextFeatures = new Set(f.link.features);
+  if (!firstCountAware) nextFeatures.add(HUB_ROOM_FILE_COUNT_CAPABILITY);
+  const next = { ...f.link, linkEpoch: 3, features: nextFeatures };
+  f.restart();
+  f.adapter.connected(next);
+  const signed = (payload: typeof stable) => signRoomAsker({ ...proof, linkEpoch: 3, nonce: "b".repeat(64),
+    contentDigest: roomAskIdentityDigest(payload) }, f.keys.privateKey);
+  const changedText = { ...replay, text: "Different question" };
+  const wrongProof = signed({ ...stable, text: changedText.text });
+  if (firstCountAware) expect(() => f.adapter.accept({ ...firstAsk, askerIdentity: signed(stable) }, next)).toThrow("incompatible");
+  expect(() => f.adapter.accept({ ...changedText, askerIdentity: wrongProof }, next)).toThrow("conflict");
+  expect(() => f.adapter.accept({ ...replay, askerIdentity: wrongProof }, next)).toThrow("denied");
+  expect(f.adapter.accept({ ...replay, askerIdentity: signed(stable) }, next)).toBe("duplicate");
+  await f.adapter.settled();
+  expect(journal.get()).toEqual(saved);
+  expect(f.adapter.verifiedAsker(f.ask.messageId, f.expected)?.id).toBe(proof.subject.id);
+
+  f.options.updateHeld = () => false;
+  expect(f.adapter.accept({ ...replay, askerIdentity: signed(stable) }, next)).toBe("duplicate");
+  await f.adapter.settled();
+  expect(f.inputs).toHaveLength(1);
+  expect(f.inputs[0]!.correlationId).toBe(saved.cid);
+  expect(f.inputs[0]!.text.includes("2 files, not given to you")).toBe(!firstCountAware);
+  expect(f.inputs[0]!.verifiedHubAsker?.id).toBe(proof.subject.id);
+ });
  it('captures exact signed author before input, preserves it through answered/acked and restart without reviving a turn',async()=>{const f=fixture(1);expect(f.adapter.accept({...f.ask,askerIdentity:f.proof},f.link)).toBe('accepted');await f.adapter.settled();expect(f.inputs).toHaveLength(1);expect(f.inputs[0]!.verifiedHubAsker).toEqual({hubId:f.proof.issuer,...f.proof.subject});expect(f.inputs[0]!.roomAskerDestination).toEqual(f.expected);expect(f.adapter.verifiedAsker(f.ask.messageId,f.expected)?.kind).toBe('assistant');expect(f.adapter.questionSettled(f.inputs[0]!.correlationId,'example')).toBe(false);
   await f.adapter.report({caller:'example',correlationId:f.inputs[0]!.correlationId,text:'An answer'});expect(f.db.prepare('SELECT state FROM hub_room_asks').get()).toEqual({state:'answered'});expect(f.adapter.questionSettled(f.inputs[0]!.correlationId,'example')).toBe(true);expect(f.adapter.verifiedAsker(f.ask.messageId,f.expected)?.id).toBe(f.proof.subject.id);f.adapter.acknowledge(f.answers[0],f.link);expect(f.db.prepare('SELECT state FROM hub_room_asks').get()).toEqual({state:'acked'});f.now(f.proof.expiresAt+1);f.restart();expect(f.adapter.questionSettled(f.inputs[0]!.correlationId,'example')).toBe(true);expect(f.adapter.verifiedAsker(f.ask.messageId,f.expected)?.id).toBe(f.proof.subject.id);expect(f.inputs).toHaveLength(1);expect(()=>verifyRoomAskJournal(f.db,f.options)).not.toThrow();f.now(f.proof.retainedUntil);expect(f.adapter.verifiedAsker(f.ask.messageId,f.expected)).toBeNull();const now=f.proof.retainedUntil,ask={...f.ask,messageId:randomUUID()};const proof=signRoomAsker({...f.proof,messageId:ask.messageId,contentDigest:roomAskIdentityDigest(ask),issuedAt:now,expiresAt:now+120000,retainedUntil:now+3600000},f.keys.privateKey);f.adapter.accept({...ask,askerIdentity:proof},f.link);await f.adapter.settled();expect(f.inputs).toHaveLength(2);});
  it.each(['agent','exposureId','incarnation']as const)('never lets a caller stamp another %s',async field=>{const f=fixture();f.adapter.accept({...f.ask,askerIdentity:f.proof},f.link);await f.adapter.settled();expect(f.adapter.verifiedAsker(f.ask.messageId,{...f.expected,[field]:randomUUID()})).toBeNull();});

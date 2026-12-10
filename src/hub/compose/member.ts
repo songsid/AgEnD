@@ -1,3 +1,4 @@
+import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../room-file-count-model.js";
 import { OWNER_QUESTION_MIGRATION, OwnerQuestionDecisions, type OwnerQuestionGate, type OwnerQuestionInbox } from "../member/owner-question-decision.js";
 import { HUB_SHARING_WAIT_CAPABILITY, type HubSharingWait } from "../sharing-wait-model.js";
 import { clearHubReadStatements } from "../read-statement.js";
@@ -944,7 +945,14 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
       options.attachAgentIntro?.(intro);
       teardown.add("agent introductions",()=>{intro.close();options.attachAgentIntro?.(null);});
       const api = exposureMods.api.createHubMemberExposureApi({
-        policySaved: () => { sharingAttentionChanged(); service.pump(); },
+        // M-4353: every question held for this share's policy goes on now: one-to-one by the pump, room asks on the link they came by.
+        policySaved: (exposureId) => {
+          const waiting = (db.prepare("SELECT count(*) AS n FROM hub_sharing_waits WHERE exposure_id=? AND expires_at>?").get(exposureId, now()) as { n: number }).n;
+          sharingAttentionChanged(); service.pump();
+          for (const r of room.releasePolicyWaits()) if (online) void sendSharingPolicyWait(online, randomUUID(), { scope: "room", messageId: r.messageId, exposureId: r.exposureId, waiting: false })
+            .catch(() => options.log("info", "Hub sharing progress awaits the next question replay"));
+          return waiting;
+        },
         store: exposures,
         // P1 representative agent (docs/design/hub-representative-agent.md): the owner shares a configured agent.
         agents: options.agents,
@@ -1172,5 +1180,5 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
 export function memberLinkCapabilities(f: { updates: boolean; askerIdentity: boolean; roomAsk: boolean; roomPost: boolean }): string[] {
   return [...HUB_OPTIONAL_CAPABILITIES, HUB_PAIRING_NOTICE_REVIEW_CAPABILITY, HUB_WELCOME_WIDE_CAPABILITY, HUB_NO_REPLY_RECEIPT_CAPABILITY, HUB_SHARING_WAIT_CAPABILITY, HUB_RESTART_NOTICE_CAPABILITY,
     ...(f.updates ? [HUB_FLEET_UPDATE_CAPABILITY, HUB_ASKER_NAME_CAPABILITY, HUB_QUESTION_CLOSE_CAPABILITY, ...(f.askerIdentity ? [HUB_ROOM_ASKER_IDENTITY_CAPABILITY] : []), ...(f.roomAsk && f.roomPost ? [HUB_DIRECT_POST_CAPABILITY] : [])] : []),
-    ...(f.roomAsk ? [HUB_ROOM_ASK_CAPABILITY, ...(f.roomPost ? [HUB_ROOM_POST_CAPABILITY] : [])] : [])];
+    ...(f.roomAsk ? [HUB_ROOM_ASK_CAPABILITY, HUB_ROOM_FILE_COUNT_CAPABILITY, ...(f.roomPost ? [HUB_ROOM_POST_CAPABILITY] : [])] : [])];
 }

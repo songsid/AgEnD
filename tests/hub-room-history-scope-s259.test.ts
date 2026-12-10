@@ -1,6 +1,7 @@
 /** Actual policy proxy + member adapter; no service, browser, account or model. */
 import Database from 'better-sqlite3';
-import {FleetManager} from '../src/fleet-manager.js';
+import {FleetManager,HUB_ROOM_HISTORY_OFF} from '../src/fleet-manager.js';
+import {getLocale,setLocale} from '../src/locale.js';
 import {randomUUID} from 'node:crypto';
 import {afterEach,expect,it,vi} from 'vitest';
 import {HubRoomPostAdapter} from '../src/hub/member/room-post.js';
@@ -37,7 +38,7 @@ it('Hub request A can read A only, even when the return audience is B; direct/un
 });
 it('owner turns with On remain ordinary; Off refuses history without a reliable active ask lease',async()=>{
  const owner=world('owner');expect(await owner.call(owner.b)).toMatchObject({ok:true});
- const off=world('off');expect(await off.call(off.b)).toMatchObject({ok:false,code:'denied'});expect(off.history).not.toHaveBeenCalled();
+ const off=world('off');expect(await off.call(off.b)).toEqual({ok:false,code:'denied',reason:HUB_ROOM_HISTORY_OFF.en});expect(off.history).not.toHaveBeenCalled();
 });
 it('binds the original Hub and retires held history when the captured lease ends',async()=>{
  const wrong=world('room','other-hub');expect(await wrong.call(wrong.a)).toEqual({ok:false,code:'denied'});expect(wrong.history).not.toHaveBeenCalled();
@@ -54,7 +55,17 @@ it('discards a held result when request-context is turned Off rather than keepin
 });
 
 it.each(['capable-off','draining'] as const)('actual Fleet history refuses %s even with a current captured owner and retained policy',async mode=>{
- const w=world(mode);expect(await w.call(w.b)).toEqual({ok:false,code:'denied'});expect(w.history).not.toHaveBeenCalled();
+ const w=world(mode);expect(await w.call(w.b)).toEqual({ok:false,code:'denied',reason:HUB_ROOM_HISTORY_OFF.en});expect(w.history).not.toHaveBeenCalled();
+});
+it('M-4354: the switch-off refusal names the setting that turns history on, in the Fleet language',async()=>{
+ const before=getLocale();
+ try{
+  expect(HUB_ROOM_HISTORY_OFF.en).toBe('Not available: room history is off on this Fleet. Its owner can turn on Request-based contact approvals in Settings.');
+  setLocale('zh-TW');const w=world('capable-off');
+  expect(await w.call(w.b)).toEqual({ok:false,code:'denied',reason:'無法使用：這個 Fleet 沒有開啟房間歷史。擁有者可以在設定開啟「依請求核准聯絡」。'});
+  // A refusal for another reason (another Hub) carries no such sentence.
+  setLocale('en');const wrong=world('room','other-hub');expect(await wrong.call(wrong.a)).toEqual({ok:false,code:'denied'});
+ }finally{setLocale(before);}
 });
 it.each(['off','draining'] as const)('actual Fleet history drops a result when the same policy changes from Active to %s during the read',async mode=>{
  const w=world('owner');let finish!:(v:Awaited<ReturnType<typeof w.history>>)=>void;

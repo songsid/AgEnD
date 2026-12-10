@@ -5,19 +5,12 @@
  * This scan fails when fleet code (src/**, not the web UI) builds a chat button whose label is English text written in
  * place instead of t("…"): a prompt choice `{ action, label: "…" }`, a Discord `.setLabel("…")`, a Telegram keyboard
  * `.text("…", data)`. Text inside `${…}` is a value, not wording, and a label of symbols only (emoji, "·") is not English.
- * The allowlist is the few labels that predate the audit; each names why it stays.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const ROOT = join(__dirname, "..", "src");
-/** file: literal — kept on purpose. */
-const ALLOWED = new Set([
-  // Tool-permission prompts (before v2.2.6; out of the #2390 scope, which is what 2.2.6 → 2.3 added).
-  "channel/adapters/discord.ts: Allow", "channel/adapters/discord.ts: Always", "channel/adapters/discord.ts: Deny",
-  "channel/adapters/telegram.ts: ✅ Allow (${…})", "channel/adapters/telegram.ts: ✅ Always", "channel/adapters/telegram.ts: ❌ Deny",
-]);
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((n) => {
@@ -52,13 +45,8 @@ export function englishButtonLabels(root = ROOT): string[] {
 }
 
 describe("#2390 chat buttons go through the locale layer", () => {
-  it("no chat button label is English written in place (allowlist: the pre-2.2.6 permission prompt)", () => {
-    expect(englishButtonLabels().filter((f) => !ALLOWED.has(f))).toEqual([]);
-  });
-
-  it("the allowlist is still needed: every entry is a label the scan finds", () => {
-    const found = new Set(englishButtonLabels());
-    expect([...ALLOWED].filter((a) => !found.has(a))).toEqual([]);
+  it("no chat button label is English written in place", () => {
+    expect(englishButtonLabels()).toEqual([]);
   });
 
   it("the scan sees each shape (so a pass means something)", () => {

@@ -58,12 +58,10 @@ describe("who the 「讓成員加入」 card serves (the server's own rule)", ()
     expect(f.p.root.textContent).not.toContain("Manage joining");
     expect(f.p.root.querySelector(".hub-join-card .err")).toBeNull();
     expect(f.p.root.textContent).not.toContain("Could not refresh the Hub settings");
-    // Join codes are theirs: step 2's code list (S-306) is read and its Create button is live (step 1 is on). The code module loads
-    // lazily, so wait for it (under a loaded machine it can land after the switch).
-    const create = () => [...f.p.root.querySelectorAll('li[data-step="2"] button')].find((b: any) => b.textContent === "Create join code") as any;
-    await until(() => create());
+    // The lazy code module can render the Create button before its list request settles.
+    const create = () => [...f.p.root.querySelectorAll('li[data-step="2"] button')].find((b) => b.textContent === "Create join code") as HTMLButtonElement | undefined;
+    await until(() => create()?.disabled === false);
     expect(f.c.enrolmentCodes).toHaveBeenCalled();
-    expect(create().disabled).toBe(false);
   });
   it("admin: step 2 is the allowed-list editor (its read is the administrator's)", async () => {
     const f = await mount("admin");

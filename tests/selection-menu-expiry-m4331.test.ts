@@ -36,6 +36,8 @@ function rig(platform: "telegram" | "discord") {
     id: platform, type: platform, sendText, editMessageRemoveButtons, editMessage: vi.fn().mockResolvedValue(undefined),
     promptUser: (chatId: string, text: string, choices: { id: string; label: string }[]) => post(text, choices),
   };
+  fm.adapter = adapter;
+  fm.adapters.set(platform, adapter);
   const slash = {
     channelId: "room", channelName: "Room", userId: "owner",
     respond: vi.fn().mockResolvedValue(undefined),
@@ -70,9 +72,7 @@ function rig(platform: "telegram" | "discord") {
   return { fm, slash, adapter, post, retireButtons, editMessageRemoveButtons, sendText, switchModel, switchEffort, switchBackend, start, press };
 }
 
-it.each(cases)("%s %s retires at five minutes and answers an expired or post-restart press", async (platform, menu, expired) => {
-  vi.useFakeTimers();
-  const r = rig(platform);
+async function openMenu(r: ReturnType<typeof rig>, platform: typeof cases[number][0], menu: typeof cases[number][1]) {
   if (menu === "model") {
     if (platform === "discord") await r.fm.handleModelSlash(r.slash, platform);
     else await r.fm.promptModelMenu("worker", "owner", "room", r.adapter, "room", undefined, platform);
@@ -87,7 +87,13 @@ it.each(cases)("%s %s retires at five minutes and answers an expired or post-res
   } else {
     await r.fm.beginClassicModeSelection(r.slash, platform === "telegram" ? r.adapter : undefined, "codex", platform);
   }
-  const choice = r.post.mock.calls[0]![1].find(c => !c.id.endsWith(":__refresh__"))!.id;
+  return r.post.mock.calls[0]![1].find(choice => !choice.id.endsWith(":__refresh__"))!.id;
+}
+
+it.each(cases)("%s %s retires at five minutes and answers an expired or post-restart press", async (platform, menu, expired) => {
+  vi.useFakeTimers();
+  const r = rig(platform);
+  const choice = await openMenu(r, platform, menu);
   expect(await r.press(choice, "other")).toHaveBeenCalledExactlyOnceWith(t("menu.only_opener"));
   expect(await r.press(choice, "owner", undefined, "other-message")).toHaveBeenCalledExactlyOnceWith(t("menu.wrong_place"));
   expect(await rig(platform).press(choice)).toHaveBeenCalledExactlyOnceWith(t(expired));
@@ -98,11 +104,46 @@ it.each(cases)("%s %s retires at five minutes and answers an expired or post-res
   await vi.advanceTimersByTimeAsync(1);
   if (platform === "discord") expect(r.retireButtons).toHaveBeenCalledExactlyOnceWith(t(expired));
   else expect(r.editMessageRemoveButtons).toHaveBeenCalledExactlyOnceWith(
-    ...((menu === "classic-mode" || menu === "classic-backend") ? ["room", "menu", t(expired)] : ["room", "menu", t(expired), undefined]),
+    "room", "menu", t(expired), undefined,
   );
   expect(r.sendText).not.toHaveBeenCalled();
   expect(await r.press(choice)).toHaveBeenCalledExactlyOnceWith(t(expired));
   for (const effect of [r.switchModel, r.switchEffort, r.switchBackend, r.start]) expect(effect).not.toHaveBeenCalled();
+});
+
+it.each(cases)("%s %s claims a choice once and names the earlier answer", async (platform, menu) => {
+  const r = rig(platform);
+  vi.spyOn(r.fm, "backendTargetIs").mockReturnValue(true);
+  const choice = await openMenu(r, platform, menu);
+  expect(choice).toMatch(/^[a-z-]+:[0-9a-f]{32}:[a-zA-Z0-9_.-]+$/);
+  await r.press(choice);
+  const duplicate = await r.press(choice);
+  expect(duplicate).toHaveBeenCalledExactlyOnceWith(t("prompt.reason.answered", "owner"));
+  const effects = { model: r.switchModel, effort: r.switchEffort, backend: r.switchBackend, "classic-mode": r.start, "classic-backend": r.post };
+  await vi.waitFor(() => expect(effects[menu]).toHaveBeenCalledTimes(menu === "classic-backend" ? 2 : 1));
+});
+
+it("bounds a long model callback and applies the original model ID", async () => {
+  const r = rig("telegram");
+  const model = "vendor/" + "model-name-".repeat(12);
+  vi.spyOn(r.fm, "getModelOptions").mockResolvedValue([{ id: model, label: "Long model" }]);
+  await openMenu(r, "telegram", "model");
+  const choice = r.post.mock.calls[0]![1].find(button => button.label.includes("Long model"))!.id;
+  expect(Buffer.byteLength(choice)).toBeLessThanOrEqual(64);
+  await r.press(choice);
+  await vi.waitFor(() => expect(r.switchModel).toHaveBeenCalledExactlyOnceWith("worker", model, { current: expect.any(Function) }));
+});
+
+it("binds a Telegram General menu to its root message and refuses another topic", async () => {
+  const r = rig("telegram");
+  await r.fm.promptEffortMenu("worker", "owner", "1", r.adapter, "room", "1", "telegram");
+  const choice = r.post.mock.calls[0]![1][0]!.id;
+  const ack = vi.fn();
+  await r.fm.handleEffortSelection({ callbackData: choice, chatId: "room", threadId: "2", messageId: "menu", userId: "owner", ack }, "telegram");
+  expect(ack).toHaveBeenCalledExactlyOnceWith(t("menu.wrong_place"));
+  expect(r.switchEffort).not.toHaveBeenCalled();
+  await r.press(choice);
+  await vi.waitFor(() => expect(r.switchEffort).toHaveBeenCalledOnce());
 });
 
 it("retires a Telegram keyboard even if the post finishes after the menu expired", async () => {

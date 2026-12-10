@@ -6,13 +6,16 @@
  * released alpha Fleets list both, and their strict room.ask schema refuses `attachments`.
  */
 import { afterEach, expect, it, vi } from "vitest";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHubMemberFactory } from "../src/hub/compose/member.js";
+import { createHubMemberFactory, memberLinkCapabilities } from "../src/hub/compose/member.js";
 import { hubLinkCapabilities } from "../src/hub/compose/server.js";
 import { MEMBER_COMPONENTS } from "../src/hub/runtime.js";
 import { roomFilesNegotiated } from "../src/hub/protocol.js";
+import { HUB_ROOM_FILE_COUNT_CAPABILITY } from "../src/hub/room-file-count-model.js";
+import type { HubRoomAsk } from "../src/hub/types.js";
 import type { HubMountedService } from "../src/hub/mount.js";
 import { hubRig } from "./helpers/hub-rig.js";
 
@@ -40,8 +43,40 @@ it("the fullest member (files + agent rooms) is accepted by the encoder, and on 
   await vi.waitFor(() => expect(links.length).toBeGreaterThan(0), { timeout: 10_000 });
   const link = links.at(-1)!;
   expect(roomFilesNegotiated(link.features)).toBe(true);
+  expect(link.features.has(HUB_ROOM_FILE_COUNT_CAPABILITY)).toBe(true);
   expect(link.features.has("room-ask-v1") && link.features.has("room-post-v1")).toBe(true);
 });
+
+it.each([[false, true], [true, false], [true, true]])(
+  "exchanges a question and answer with count-aware Hub=%s and Fleet=%s over TLS",
+  async (hubNew, fleetNew) => {
+    const newerHub = hubLinkCapabilities({ features: ["room-ask-v1", "room-post-v1"] });
+    const newerFleet = memberLinkCapabilities({ updates: true, askerIdentity: false, roomAsk: true, roomPost: true });
+    const cap = HUB_ROOM_FILE_COUNT_CAPABILITY;
+    const r = await hubRig({ serverCapabilities: hubNew ? newerHub : newerHub.filter(c => c !== cap),
+      clientCapabilities: fleetNew ? newerFleet : newerFleet.filter(c => c !== cap) });
+    rigs.push(r);
+    const profile = await r.pair(), delivered: HubRoomAsk[] = [];
+    const c = r.client(async (frame, link) => {
+      if (frame.type !== "room.ask") return;
+      delivered.push(frame.payload);
+      const { messageId, roomId, exposureId } = frame.payload;
+      await link.send({ v: 1, type: "room.answer", requestId: randomUUID(), linkEpoch: link.linkEpoch,
+        payload: { messageId, roomId, exposureId, answerId: randomUUID(), text: "Fixture answer" } });
+    });
+    await c.value.start();
+    const wire = c.state.link!;
+    const negotiated = hubNew && fleetNew;
+    expect(wire.features.has(cap)).toBe(negotiated);
+    expect(r.server.features(profile.fleetId)?.has(cap)).toBe(negotiated);
+    const ask: HubRoomAsk = { messageId: randomUUID(), roomId: randomUUID(), exposureId: randomUUID(),
+      roomName: "Fixture room", asker: { name: "Fixture asker" }, text: "What did I share?",
+      context: [{ author: "Fixture asker", text: "", at: 1, ...(negotiated ? { fileCount: 2 } : {}) }] };
+    await r.server.send(profile.fleetId, { v: 1, type: "room.ask", requestId: randomUUID(), linkEpoch: wire.linkEpoch, payload: ask });
+    await vi.waitFor(() => expect(r.received.some(frame => frame.type === "room.answer" && frame.payload.messageId === ask.messageId)).toBe(true));
+    expect(delivered).toEqual([ask]);
+  },
+);
 
 it("room files need room-answer-buttons-v1 and attachments-v1 — never room-ask-v1 + attachments-v1 alone (a released alpha lists both)", () => {
   expect(roomFilesNegotiated(new Set(["room-ask-v1", "attachments-v1"]))).toBe(false);

@@ -59,7 +59,7 @@ export interface HubAnswer {
   buttons?: HubAnswerButtons; // buttons-v1 links only; all choices/settings bound through contentDigest
 }
 /** Group room delivery has its own durable per-agent ID; it is not a direct grant-backed question. */
-export interface HubRoomContextRow { author: string; text: string; at: Millis; repliedTo?: true }
+export interface HubRoomContextRow { author: string; text: string; at: Millis; repliedTo?: true; fileCount?: number }
 export interface HubRoomAsk { askerIdentity?: import('./room-asker-identity-model.js').HubRoomAskerIdentity; messageId: MessageId; roomId: RoomId; roomName: string; exposureId: ExposureId;
   asker: { name: string }; text: string; context: readonly HubRoomContextRow[]; attachments?: HubAttachmentRef[];
   contextState?: import("./room-context-model.js").HubRoomContextState;brief?:import("./room-brief-model.js").RoomBrief }

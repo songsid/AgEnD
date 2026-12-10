@@ -80,12 +80,35 @@ it("shows a waiting reason only on the reporting Fleet's pending room delivery, 
   await frame(body);
   expect(await page()).toMatchObject({reasonCode:"sharing-policy-wait"});
   await frame({...body, waiting:false});
-  expect((await page()).reasonCode).toBeUndefined();
+  expect((await page()).reasonCode).toBe("sharing-policy-released"); // M-4353: the asker is told the policy is set
   await frame(body);
   w.advance(86_400_001);
   w.a = await r!.signIn("alex");
   await reconnect(w, 2);
   await vi.waitFor(async () => expect(await page()).toMatchObject({stage:"not-answered",reasonCode:"sharing-policy-expired"}));
+});
+
+it("M-4353: a released policy wait says so until the answer comes, and can still go to the owner", async () => {
+  const w = await world(), parent = await send(w);
+  await vi.waitFor(() => expect(asks()).toHaveLength(1));
+  const input = lastAsk(), body = {scope: "room", messageId: input.messageId, exposureId: w.e.id, waiting:true};
+  const page = async () => (await r!.call(w.a, "GET", `/hub/v1/rooms/${w.id}/messages`)).json.messages.find((m:any) => m.answerTo === parent.id);
+  const frame = (payload: Record<string, unknown>) => r!.http.receive(r!.frame("sharing-policy.wait", payload, w.link) as never, w.link);
+  (w.link.features as Set<string>).add("sharing-policy-wait-v1");
+  await frame(body); await frame({...body, waiting:false});
+  expect(await page()).toMatchObject({reasonCode:"sharing-policy-released", stage:"working"});
+  await frame({...body, waiting:false}); // a repeat changes nothing
+  expect((await page()).reasonCode).toBe("sharing-policy-released");
+  await frame({...body, reason:"owner-decision"}); // an "ask me" policy sends it to the owner
+  expect((await page()).reasonCode).toBe("sharing-owner-decision");
+  await frame({...body, reason:"owner-decision", waiting:false});
+  expect((await page()).reasonCode).toBeUndefined(); // the owner's go-ahead shows the plain working state, as before
+  await frame(body); await frame({...body, waiting:false});
+  const answer = { messageId: input.messageId, roomId: w.id, exposureId: w.e.id, answerId: randomUUID(), text: "Ready" };
+  await r!.http.receive(r!.frame("room.answer", answer, w.link) as never, w.link);
+  const done = (await r!.call(w.a, "GET", `/hub/v1/rooms/${w.id}/messages`)).json.messages.find((m:any) => m.answerTo === parent.id);
+  expect(done).toMatchObject({text:"Ready", stage:"answered"});
+  expect(done.reasonCode).toBeUndefined();
 });
 
 it("persists one exact answer and ACKs retries without duplicate room posts", async () => {
