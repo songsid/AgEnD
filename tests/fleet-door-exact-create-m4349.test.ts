@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FleetManager } from "../src/fleet-manager.js";
 import { CreateInstanceArgs } from "../src/outbound-schemas.js";
-import { EXACT_NAME_TAKEN } from "../src/instance-lifecycle.js";
+import { EXACT_AUTHORITY_ENDED, EXACT_NAME_TAKEN } from "../src/instance-lifecycle.js";
 
 const dirs: string[] = [];
 const temp = (prefix: string) => { const d = mkdtempSync(join(tmpdir(), prefix)); dirs.push(d); return d; };
@@ -26,9 +26,10 @@ function fleet(extra = "") {
   vi.spyOn(fm as any, "getForumTopicDeleter").mockReturnValue(deleteTopic);
   vi.spyOn(fm.lifecycle, "start").mockResolvedValue(undefined);
   vi.spyOn(fm, "connectIpcToInstance").mockResolvedValue(undefined);
-  const create = async (args: Record<string, unknown>, exact?: { name: string }) => {
+  const create = async (args: Record<string, unknown>, exact?: { name: string; current?: () => boolean }) => {
     let result: any; let error: string | undefined;
-    await fm.lifecycle.handleCreate(CreateInstanceArgs.parse(args), (r, e) => { result = r; error = e; }, undefined, undefined, undefined, undefined, undefined, exact);
+    const option = exact ? { name: exact.name, marker: `tok:${exact.name}`, current: exact.current ?? (() => true) } : undefined;
+    await fm.lifecycle.handleCreate(CreateInstanceArgs.parse(args), (r, e) => { result = r; error = e; }, undefined, undefined, undefined, undefined, undefined, option);
     return { result, error };
   };
   return { fm, dataDir, topic, deleteTopic, create };
@@ -42,6 +43,26 @@ describe("handleCreate with an exact id (M-4349)", () => {
     expect([error, result.name, result.topic_id]).toEqual([undefined, "release-notes", "901"]);
     expect(h.fm.fleetConfig!.instances["release-notes"]!.working_directory).toBe(join(h.dataDir, "workspaces", "release-notes"));
     expect(h.fm.fleetConfig!.instances["release-notes"]!.tool_set).toBe("worker");
+    expect(h.fm.fleetConfig!.instances["release-notes"]!.door_operation).toBe("tok:release-notes");   // the ownership marker, with the config
+  });
+  it("a door call revoked while its topic is being made creates nothing: refused before the config write, topic removed (#5089 review)", async () => {
+    const h = fleet(CHANNEL);
+    let allowed = true;
+    h.topic.mockImplementation(async () => { allowed = false; return "903"; });
+    const { error } = await h.create({ topic_name: "Revoked" }, { name: "revoked", current: () => allowed });
+    expect(error).toMatch(new RegExp(EXACT_AUTHORITY_ENDED));
+    expect("revoked" in h.fm.fleetConfig!.instances).toBe(false);
+    expect(h.deleteTopic).toHaveBeenCalled();
+  });
+  it("a door call with no authority at the start makes no topic", async () => {
+    const h = fleet(CHANNEL);
+    expect((await h.create({ topic_name: "X" }, { name: "x", current: () => false })).error).toBe(EXACT_AUTHORITY_ENDED);
+    expect(h.topic).not.toHaveBeenCalled();
+  });
+  it("an ordinary create never writes door_operation, whatever its arguments say", async () => {
+    const h = fleet();
+    await h.create({ topic_name: "plain", door_operation: "tok:forged" });
+    expect(h.fm.fleetConfig!.instances["plain"]!.door_operation).toBeUndefined();
   });
   it("refuses a taken id before making a topic: an existing agent, a leftover folder, General's name", async () => {
     const h = fleet(CHANNEL);

@@ -2239,7 +2239,9 @@ export function handleSettingsRequest(
       if (typeof body !== "object" || body === null || Array.isArray(body)) return json(res, 400, { error: "expected an object" });
       const restored = restoreRedactedSecrets(body, cfg.defaults);
       if ("path" in restored) return json(res, 400, { error: `redacted value has no stored credential: defaults.${restored.path}` });
-      const merged = { ...cfg.defaults, ...officeInputPatch(restored.value) };
+      // M-4349: door_operation is never a fleet default (getEffectiveInstanceDefaults strips it too).
+      const { door_operation: _doorOperation, ...defaultsPatch } = officeInputPatch(restored.value) as Record<string, unknown>;
+      const merged = { ...cfg.defaults, ...defaultsPatch };
       // A backend-only edit must not relabel the previous backend's model as a
       // default for the new CLI. An explicitly supplied model still passes through.
       if ((body.backend !== undefined && body.backend !== cfg.defaults.backend && !Object.hasOwn(body, "model"))
@@ -2713,7 +2715,8 @@ export function handleSettingsRequest(
     const base = (exists ? cfg!.instances[name] : {}) as Record<string, unknown>;
     const restored = restoreRedactedSecrets(body as Record<string, unknown>, base);
     if ("path" in restored) { json(res, 400, { error: `redacted value has no stored credential: instances.${name}.${restored.path}` }); return; }
-    const patch = officeInputPatch(restored.value);
+    // M-4349: door_operation is written only by a Fleet door create; a Settings write keeps the stored one, whatever it sends.
+    const { door_operation: _doorOperation, ...patch } = officeInputPatch(restored.value) as Record<string, unknown>;
     let mergedInst: Record<string, any>;
     try { mergedInst = normalizeSettingsInstancePatch(base, patch); }
     catch { json(res, 400, { error: "unsupported_instance_null" }); return; }

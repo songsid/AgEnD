@@ -46,9 +46,6 @@ const mapRow = (r: Row): FleetDoorOperation => ({
   deliveryId: r.delivery_id, reason: r.reason, person: r.person, createdAt: r.created_at, updatedAt: r.updated_at,
 });
 
-/** Final rows are kept this long, and at most this many (oldest removed first). Reserved rows are never removed. */
-export const FLEET_DOOR_OPERATION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
-export const FLEET_DOOR_OPERATION_MAX_FINAL = 1000;
 
 export interface FleetDoorReserveInput {
   tokenId: string;
@@ -62,6 +59,9 @@ export interface FleetDoorReserveInput {
    */
   pickAgent(reservedElsewhere: (id: string) => boolean): { agent: string; workspace: string; task: Record<string, unknown> };
 }
+
+/** A token's lifetime handoffs: each one is a person-confirmed new agent, so this is far past real use. */
+export const FLEET_DOOR_OPERATIONS_PER_TOKEN = 1000;
 
 export class FleetDoorOperationStore {
   constructor(
@@ -93,10 +93,14 @@ export class FleetDoorOperationStore {
    * Step 1: check and reserve, in one transaction. An existing row is returned as it is (the caller compares the image);
    * otherwise the agent id is chosen and the operation written as `reserved` with the task's payload.
    */
-  reserve(input: FleetDoorReserveInput): { existing: FleetDoorOperation } | { reserved: FleetDoorOperation } {
+  reserve(input: FleetDoorReserveInput): { existing: FleetDoorOperation } | { reserved: FleetDoorOperation } | { full: true } {
     return this.db.transaction(() => {
       const existing = this.get(input.tokenId, input.operationId);
       if (existing) return { existing };
+      // The replay fence never shrinks for a live token, so a token holds at most this many operations: past it, new
+      // handoffs are refused rather than old rows pruned (#5089 review).
+      const count = (this.db.prepare("SELECT COUNT(*) AS n FROM fleet_door_operations WHERE token_id=?").get(input.tokenId) as { n: number }).n;
+      if (count >= FLEET_DOOR_OPERATIONS_PER_TOKEN) return { full: true as const };
       const held = this.db.prepare("SELECT 1 FROM fleet_door_operations WHERE state='reserved' AND agent=? LIMIT 1");
       const { agent, workspace, task } = input.pickAgent(id => held.get(id) !== undefined);
       const at = new Date(this.now()).toISOString();
@@ -136,14 +140,17 @@ export class FleetDoorOperationStore {
     })();
   }
 
-  /** Removes final rows past the retention, then the oldest past the count cap. Reserved rows stay. */
-  prune(): number {
+  /**
+   * A final row is the replay fence for its operation_id: kept as long as its token can still call (#5089 review), so a
+   * late retry always finds it and never starts a second agent. Only a token that no longer exists or is revoked loses
+   * its rows; it can never call again. A row holds no context once settled, and each one stands for an agent started.
+   */
+  prune(liveTokenIds: ReadonlySet<string>): number {
     return this.db.transaction(() => {
-      const cutoff = new Date(this.now() - FLEET_DOOR_OPERATION_RETENTION_MS).toISOString();
-      let removed = this.db.prepare("DELETE FROM fleet_door_operations WHERE state<>'reserved' AND updated_at<?").run(cutoff).changes;
-      removed += this.db.prepare(`DELETE FROM fleet_door_operations WHERE state<>'reserved' AND rowid IN (
-        SELECT rowid FROM fleet_door_operations WHERE state<>'reserved' ORDER BY updated_at DESC LIMIT -1 OFFSET ?)`)
-        .run(FLEET_DOOR_OPERATION_MAX_FINAL).changes;
+      let removed = 0;
+      const del = this.db.prepare("DELETE FROM fleet_door_operations WHERE token_id=? AND state<>'reserved'");
+      const tokens = this.db.prepare("SELECT DISTINCT token_id FROM fleet_door_operations WHERE state<>'reserved'").all() as Array<{ token_id: string }>;
+      for (const { token_id } of tokens) if (!liveTokenIds.has(token_id)) removed += del.run(token_id).changes;
       return removed;
     })();
   }

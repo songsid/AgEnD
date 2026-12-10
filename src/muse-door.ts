@@ -110,7 +110,7 @@ export async function answerMuseDoor(
       if (typeof params.name !== "string") return rpcError(id, -32602, "tool name is required");
       const args = (params.arguments ?? {}) as Record<string, unknown>;
       if (params.name === "start_agent" && auth.startAgent) {
-        const authority = auth.current ?? (() => true);
+        const authority = auth.current ?? (() => false);   // fails closed: start_agent needs the route's per-request check
         try {
           if (!authority()) throw new Error("This connection is no longer allowed. Create a new token in Settings › Access & security › Muse access.");
           const result = await auth.startAgent(args, authority);

@@ -4,9 +4,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
-import { FleetDoorOperationStore, FLEET_DOOR_OPERATION_MAX_FINAL } from "../src/fleet-door-operations.js";
+import { FleetDoorOperationStore, FLEET_DOOR_OPERATIONS_PER_TOKEN } from "../src/fleet-door-operations.js";
 import {
-  FleetDoorStartAgent, HandoffError, doorCreateToolSet, HANDOFF_BUSY, HANDOFF_MISMATCH, STARTED_TASK_NOT_SENT, startAgentFirstTask, type StartAgentDeps,
+  FleetDoorStartAgent, HandoffError, doorCreateToolSet, HANDOFF_BUSY, HANDOFF_MISMATCH, HANDOFF_TOKEN_FULL, STARTED_TASK_NOT_SENT, startAgentFirstTask, type StartAgentDeps,
 } from "../src/fleet-door-start-agent.js";
 import { answerMuseDoor, museDoorToolsList } from "../src/muse-door.js";
 import { OWNER_APP_TOOLS } from "../src/connect/protocol.js";
@@ -33,7 +33,7 @@ function makeStore(): FleetDoorOperationStore {
 }
 
 interface World {
-  instances: Record<string, { working_directory?: string; description?: string }>;
+  instances: Record<string, { working_directory?: string; description?: string; door_operation?: string }>;
   created: string[];
   authority: boolean;
   audits: string[];
@@ -51,11 +51,12 @@ function deps(store: FleetDoorOperationStore, over: Partial<StartAgentDeps> = {}
     slug: name => name.toLowerCase().replace(/[^\p{L}\d-]/gu, "-").replace(/-+/g, "-").replace(/^-|-$/g, ""),
     workspaceFor: id => `/home/x/.agend/workspaces/${id}`,
     defaultToolSet: () => "worker",
-    create: async (agent, spec) => {
+    create: async (agent, spec, marker, current) => {
       if (world.hold) await world.hold;
       if (world.createFails) return { ok: false, reason: world.createFails };
       if (world.instances[agent]) return { ok: false, reason: "name_taken" };
-      world.instances[agent] = { working_directory: `/home/x/.agend/workspaces/${agent}`, description: spec.description };
+      if (!current()) return { ok: false, reason: "authority_ended" };            // as handleCreate: asked again before the config write
+      world.instances[agent] = { working_directory: `/home/x/.agend/workspaces/${agent}`, description: spec.description, door_operation: marker };
       world.created.push(agent);
       return { ok: true };
     },
@@ -131,10 +132,31 @@ describe("start_agent: one operation, one agent, one first task", () => {
     expect((await first).state).toBe("started");
     expect((await s.start(caller, args({ operation_id: OP2, name: "Other" }), () => true)).state).toBe("started");
   });
-  it("authority lost after the create: the agent stays, its task is not queued", async () => {
+  it("a mismatched retry is refused even while the operation is starting; an exact one is in_progress (#5089 review)", async () => {
     const s = new FleetDoorStartAgent(deps(makeStore()));
+    let release!: () => void; world.hold = new Promise(r => { release = r; });
+    const first = s.start(caller, args(), () => true);
+    await Promise.resolve();
+    await expect(s.start(caller, args({ context: "changed" }), () => true)).rejects.toThrow(HANDOFF_MISMATCH);
+    expect(await s.start(caller, args(), () => true)).toMatchObject({ state: "in_progress" });
+    release();
+    expect((await first).state).toBe("started");
+  });
+  it("authority ended while the create waits (before its config write): refused, no agent, nothing queued (#5089 review)", async () => {
+    const store = makeStore(), s = new FleetDoorStartAgent(deps(store));
+    let allowed = true, release!: () => void; world.hold = new Promise(r => { release = r; });
+    const pending = s.start(caller, args(), () => allowed);
+    await Promise.resolve();
+    allowed = false; release();
+    expect(await pending).toMatchObject({ state: "refused" });
+    expect(store.get("tok-1", OP)).toMatchObject({ state: "refused", reason: "authority_ended" });
+    expect([world.created, deliveries.length]).toEqual([[], 0]);
+  });
+  it("authority lost after the create: the agent stays, its task is not queued", async () => {
     let allowed = true;
-    world.hold = Promise.resolve().then(() => { allowed = false; });
+    const base = deps(makeStore());
+    const s = new FleetDoorStartAgent({ ...base, create: async (a, spec, marker, current) => {
+      const made = await base.create(a, spec, marker, current); allowed = false; return made; } });   // revoked right after the config write
     const r = await s.start(caller, args(), () => allowed);
     expect(r).toMatchObject({ state: "started", agent: "release-notes", task: "failed", message: STARTED_TASK_NOT_SENT });
     expect(world.created).toEqual(["release-notes"]);
@@ -215,7 +237,7 @@ describe("start_agent: the startup reconcile (crash recovery)", () => {
   });
   it("the create had finished: settled as a success without a second create", async () => {
     const store = await crashAfterReserve();
-    world.instances["release-notes"] = { working_directory: "/home/x/.agend/workspaces/release-notes", description: "Started from an AI App by Han." };
+    world.instances["release-notes"] = { working_directory: "/home/x/.agend/workspaces/release-notes", description: "Started from an AI App by Han.", door_operation: `tok-1:${OP}` };
     await new FleetDoorStartAgent(deps(store)).reconcile();
     expect(world.created).toEqual([]);
     expect(deliveries).toHaveLength(1);
@@ -230,11 +252,19 @@ describe("start_agent: the startup reconcile (crash recovery)", () => {
     expect(store.get("tok-1", OP)).toMatchObject({ state: "refused", reason: "name_taken", task: null });
     expect(deliveries).toHaveLength(0);
   });
-  it("the same folder but not our description is not ours either", async () => {
+  it("a same-name replacement in the same folder with the same description is not ours: no task (#5089 review)", async () => {
     const store = await crashAfterReserve();
-    world.instances["release-notes"] = { working_directory: "/home/x/.agend/workspaces/release-notes", description: "Made in Settings" };
+    world.instances["release-notes"] = { working_directory: "/home/x/.agend/workspaces/release-notes", description: "Started from an AI App by Han." };
+    await new FleetDoorStartAgent(deps(store)).reconcile();
+    expect(store.get("tok-1", OP)).toMatchObject({ state: "refused", reason: "name_taken" });
+    expect(deliveries).toHaveLength(0);
+  });
+  it("another operation's agent under the id is not ours either", async () => {
+    const store = await crashAfterReserve();
+    world.instances["release-notes"] = { door_operation: `tok-2:${OP}` };
     await new FleetDoorStartAgent(deps(store)).reconcile();
     expect(store.get("tok-1", OP)!.reason).toBe("name_taken");
+    expect(deliveries).toHaveLength(0);
   });
   it("authority gone before the restart, not yet created: refused, never created or queued", async () => {
     const store = await crashAfterReserve();
@@ -247,7 +277,7 @@ describe("start_agent: the startup reconcile (crash recovery)", () => {
   });
   it("authority gone before the restart, already created: the agent stays, its task is not queued", async () => {
     const store = await crashAfterReserve();
-    world.instances["release-notes"] = { working_directory: "/home/x/.agend/workspaces/release-notes", description: "Started from an AI App by Han." };
+    world.instances["release-notes"] = { working_directory: "/home/x/.agend/workspaces/release-notes", description: "Started from an AI App by Han.", door_operation: `tok-1:${OP}` };
     world.authority = false;
     await new FleetDoorStartAgent(deps(store)).reconcile();
     expect(store.get("tok-1", OP)).toMatchObject({ state: "created", deliveryId: null, reason: "authority_ended" });
@@ -272,28 +302,46 @@ describe("a door-started agent's tool_set", () => {
   it("is what the create receives", async () => {
     const specs: string[] = [];
     const store = makeStore(), base = deps(store);
-    const s = new FleetDoorStartAgent({ ...base, defaultToolSet: () => doorCreateToolSet("full"), create: async (a, spec) => { specs.push(spec.tool_set); return base.create(a, spec); } });
+    const s = new FleetDoorStartAgent({ ...base, defaultToolSet: () => doorCreateToolSet("full"), create: async (a, spec, marker, current) => { specs.push(spec.tool_set); return base.create(a, spec, marker, current); } });
     await s.start(caller, args(), () => true);
     expect(specs).toEqual(["worker"]);
   });
 });
 
-describe("the operation record's retention", () => {
-  it("keeps reserved rows, and at most the newest final rows", () => {
-    let now = Date.parse("2026-12-10T00:00:00Z");
-    const store = new FleetDoorOperationStore(db, () => ({ deliveryId: "d" }), () => now);
-    const reserve = (op: string) => store.reserve({ tokenId: "t", operationId: op, image: "i", create: { name: "A", description: "d", tool_set: "worker" }, person: "Han",
-      pickAgent: () => ({ agent: `a-${op}`, workspace: "/w", task: {} }) });
-    reserve("open");
-    for (let i = 0; i < FLEET_DOOR_OPERATION_MAX_FINAL + 5; i++) { reserve(`f${i}`); store.settleRefused("t", `f${i}`, "x"); now += 1000; }
-    store.prune();
-    expect(store.get("t", "open")!.state).toBe("reserved");
-    expect(store.get("t", "f0")).toBeUndefined();
-    expect(store.get("t", `f${FLEET_DOOR_OPERATION_MAX_FINAL + 4}`)).toBeDefined();
-    now += 31 * 24 * 60 * 60 * 1000;
-    store.prune();
-    expect(store.get("t", `f${FLEET_DOOR_OPERATION_MAX_FINAL + 4}`)).toBeUndefined();
-    expect(store.get("t", "open")).toBeDefined();
+describe("the operation record is the replay fence (#5089 review)", () => {
+  it("a final row stays while its token can call: a late retry never starts a second agent, with its task present or gone", async () => {
+    const store = makeStore(), s = new FleetDoorStartAgent(deps(store));
+    const first = await s.start(caller, args(), () => true);
+    expect(store.prune(new Set(["tok-1"]))).toBe(0);
+    expect(await s.start(caller, args(), () => true)).toEqual(first);                          // the delivery is still there
+    deliveries.length = 0;                                                                    // the delivery row was pruned
+    expect(await s.start(caller, args(), () => true)).toMatchObject({ state: "started", agent: "release-notes", task: "uncertain" });
+    expect(world.created).toEqual(["release-notes"]);
+  });
+  it("a token at its cap is refused a new handoff; its existing operations still answer; other tokens are unaffected", async () => {
+    const store = makeStore(), s = new FleetDoorStartAgent(deps(store));
+    const first = await s.start(caller, args(), () => true);
+    for (let i = 1; i < FLEET_DOOR_OPERATIONS_PER_TOKEN; i++) {
+      store.reserve({ tokenId: "tok-1", operationId: `filler-${i}`, image: "i", create: { name: "A", description: "d", tool_set: "worker" }, person: "Han",
+        pickAgent: () => ({ agent: `f-${i}`, workspace: "/w", task: {} }) });
+      store.settleRefused("tok-1", `filler-${i}`, "x");
+    }
+    await expect(s.start(caller, args({ operation_id: OP2, name: "Another" }), () => true)).rejects.toThrow(HANDOFF_TOKEN_FULL);
+    expect(await s.start(caller, args(), () => true)).toEqual(first);                       // the fence still answers
+    expect(world.created).toEqual(["release-notes"]);
+    expect((await s.start({ ...caller, tokenId: "tok-2" }, args({ operation_id: OP2, name: "Another" }), () => true)).state).toBe("started");
+  });
+  it("only a token that can no longer call loses its rows; reserved rows always stay", () => {
+    const store = makeStore();
+    const reserve = (token: string, op: string) => store.reserve({ tokenId: token, operationId: op, image: "i", create: { name: "A", description: "d", tool_set: "worker" }, person: "Han",
+      pickAgent: () => ({ agent: `a-${token}-${op}`, workspace: "/w", task: {} }) });
+    reserve("live", "1"); store.settleRefused("live", "1", "x");
+    reserve("gone", "1"); store.settleRefused("gone", "1", "x");
+    reserve("gone", "2");
+    expect(store.prune(new Set(["live"]))).toBe(1);
+    expect(store.get("live", "1")).toBeDefined();
+    expect(store.get("gone", "1")).toBeUndefined();
+    expect(store.get("gone", "2")!.state).toBe("reserved");
   });
 });
 
@@ -320,6 +368,10 @@ describe("the door lists start_agent; the local owner-app control does not", () 
     const unoffered = await answerMuseDoor(service, { record, current: () => true },
       { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "start_agent", arguments: {} } }) as any;
     expect(unoffered.error).toBeDefined();
+    const noCheck = await answerMuseDoor(service, { record, startAgent } as never,     // a caller that forgets current fails closed
+      { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "start_agent", arguments: {} } }) as any;
+    expect(noCheck.error.message).toMatch(/no longer allowed/);
+    expect(seen).toHaveLength(1);
   });
   it("a refused handoff's reason reaches the App; other failures stay generic", async () => {
     const record = { id: "tok-1" } as never, service = { current: () => true } as never;

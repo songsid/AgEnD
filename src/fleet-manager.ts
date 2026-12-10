@@ -7858,9 +7858,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   private fleetDoorStartAgentImpl: import("./fleet-door-start-agent.js").FleetDoorStartAgent | null = null;
   private async fleetDoorStarter(): Promise<import("./fleet-door-start-agent.js").FleetDoorStartAgent | null> {
-    const [{ FleetDoorStartAgent, startAgentFirstTask, doorCreateToolSet }, { museDoorAuthority, checkMuseDoorBinding }, { MuseDoorTokens }, { EXACT_NAME_TAKEN }, { sanitizeInstanceName }] = await Promise.all([
-      import("./fleet-door-start-agent.js"), import("./muse-door.js"), import("./muse-door-tokens.js"), import("./instance-lifecycle.js"),
-      import("./instance-names.js")]);
+    const [{ FleetDoorStartAgent, startAgentFirstTask, doorCreateToolSet }, { museDoorAuthority, checkMuseDoorBinding }, { MuseDoorTokens }, { sanitizeInstanceName }] = await Promise.all([
+      import("./fleet-door-start-agent.js"), import("./muse-door.js"), import("./muse-door-tokens.js"), import("./instance-names.js")]);
     const outbox = this.deliveryOutbox;
     if (this.shuttingDown || !outbox?.isOpen || !this.lifecycle) return null;
     if (this.fleetDoorStartAgentImpl) return this.fleetDoorStartAgentImpl;
@@ -7872,20 +7871,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         isOwnerAdmin: (userId, adapterId) => this.museDoorOwnerCurrent(userId, adapterId),
         isSessionLive: handle => !!this.webSessions?.findByHandle(handle),
       })) !== null,
-      instances: () => (this.fleetConfig?.instances ?? {}) as Record<string, { working_directory?: string; description?: string }>,
+      instances: () => this.fleetConfig?.instances ?? {},
       reservedId: id => id === GENERAL_NAME || existsSync(this.getInstanceDir(id)),
       slug: name => sanitizeInstanceName(name),
       workspaceFor: id => join(getAgendHome(), "workspaces", id),
       // An ordinary web create's default, with a broad one capped to worker (#5079 §3).
       defaultToolSet: () => doorCreateToolSet(this.fleetConfig?.defaults?.tool_set),
-      create: (agent, spec) => new Promise(resolve => {
+      create: (agent, spec, marker, current) => new Promise(resolve => {
         const lifecycle = this.lifecycle;
         if (!lifecycle) { resolve({ ok: false, reason: "The Fleet is stopping." }); return; }
         lifecycle.handleCreate({ topic_name: spec.name, description: spec.description, tool_set: spec.tool_set, ...(spec.backend ? { backend: spec.backend } : {}) },
           (_result, error) => {
             if (!error) { this.markStatusDirty(); resolve({ ok: true }); return; }
-            resolve({ ok: false, reason: error.includes(EXACT_NAME_TAKEN) ? EXACT_NAME_TAKEN : error.replace(/^Failed to create instance: /, "") });
-          }, undefined, undefined, undefined, undefined, undefined, { name: agent })
+            // name_taken and authority_ended come back as they are; any other reason is the create's own.
+            resolve({ ok: false, reason: error.replace(/^Failed to create instance: /, "") });
+          }, undefined, undefined, undefined, undefined, undefined, { name: agent, marker, current: () => !this.shuttingDown && current() })
           .catch(err => resolve({ ok: false, reason: err instanceof Error ? err.message : String(err) }));
       }),
       taskFor: (agent, caller, operationId, context) => {
@@ -7908,7 +7908,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       const starter = await this.fleetDoorStarter();
       if (!starter) return;
       await starter.reconcile();
-      this.deliveryOutbox?.fleetDoorOperations.prune();
+      const { MuseDoorTokens } = await import("./muse-door-tokens.js");
+      this.deliveryOutbox?.fleetDoorOperations.prune(new Set(new MuseDoorTokens(this.dataDir).list().filter(t => t.revokedAt === null).map(t => t.id)));
     } catch (err) { this.logger.warn({ err }, "Fleet door start_agent reconcile failed; reserved operations settle on their next retry"); }
   }
 
@@ -8681,6 +8682,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     return {context,binding:operation.binding};
   }
   /** #4975: cancel a claimed or queued Hub team task that is stale, before any continuation or input; true when cancelled. */
+  /** M-4349: the target is still the agent this door task's operation made (its door_operation marker). */
+  private fleetDoorTaskCurrent(row: { targetInstance: string; sourceKey: string }): boolean {
+    return row.sourceKey.startsWith("fleet-door:")
+      && this.fleetConfig?.instances[row.targetInstance]?.door_operation === row.sourceKey.slice("fleet-door:".length);
+  }
   private cancelStaleHubTeamTask(row:OutboxDelivery):boolean{
     if(row.payload.contactTicket||this.hubTeamTaskCurrent(row))return false;
     return this.deliveryOutbox?.cancelUnsubmittedRequestTask(row.deliveryId,"The target left the shared agent's team before input")===true;
@@ -10552,6 +10558,11 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     if (!outbox) return;
     // #4975: before the continuation is built (it fences on the same check and would throw into a retry).
     if (this.cancelStaleHubTeamTask(claimed)) return;
+    // M-4349: a Fleet door first task goes only to the agent its operation made; a same-name replacement never gets it.
+    if (claimed.kind === FLEET_DOOR_TASK_KIND && !this.fleetDoorTaskCurrent(claimed)) {
+      outbox.failBeforeBegin(claimed.deliveryId, "The agent this first task was for was replaced");
+      return;
+    }
     if (isNativeExecInstance(this.fleetConfig?.instances[claimed.targetInstance])) {
       await this.dispatchNativeDurableDelivery(claimed);
       return;
@@ -10621,7 +10632,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         if(this.requestContextBoot){const proof=this.requestContextDeliveryContinuation(outbox.get(claimed.deliveryId)!);if(proof)requestPayloadContinuations.set(payload,proof);}
         sent = await this.deliverToInstance(target, payload, {
           isCrossInstance: !humanControl && !doorTask,
-          stillCurrent: () => this.contactDeliveryCurrent(claimed),
+          // A door task is also fenced to its agent up to input: a replacement made while it waits gets nothing.
+          stillCurrent: () => this.contactDeliveryCurrent(claimed) && (!doorTask || this.fleetDoorTaskCurrent(claimed)),
           waitForIdle: !humanControl && claimed.kind !== "steer",
           noInlineWake: this.deliveryWorkerMode(target) !== "off",
         });

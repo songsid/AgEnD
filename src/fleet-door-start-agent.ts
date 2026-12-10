@@ -52,15 +52,18 @@ export interface StartAgentDeps {
   store: FleetDoorOperationStore;
   /** The door's authority for a token, rebuilt from its id (the reconcile has no caller). */
   authority(tokenId: string): boolean;
-  instances(): Record<string, { working_directory?: string; description?: string }>;
+  instances(): Record<string, { door_operation?: string }>;
   /** True when an id may not be handed out: General's name, or an instance's leftover folder. */
   reservedId(id: string): boolean;
   slug(name: string): string;
   workspaceFor(id: string): string;
   /** The tool_set Settings' New agent would give, never `full`. */
   defaultToolSet(): string;
-  /** Step 2: handleCreate with this exact id; it refuses, never renames, when the id is taken. */
-  create(agent: string, spec: FleetDoorCreateSpec): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /**
+   * Step 2: handleCreate with this exact id; it refuses, never renames, when the id is taken. It writes `marker` on the
+   * instance and asks `current` again right before the config write.
+   */
+  create(agent: string, spec: FleetDoorCreateSpec, marker: string, current: () => boolean): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** The first task's outbox admission for a reserved operation (target: the reserved id). */
   taskFor(agent: string, caller: StartAgentCaller, operationId: string, context: string): Record<string, unknown>;
   taskState(deliveryId: string): string | undefined;
@@ -77,6 +80,7 @@ const REFUSALS: Record<string, string> = {
 export const STARTED_TASK_NOT_SENT = "The agent was started, but its first task wasn't sent because this connection is no longer allowed.";
 export const HANDOFF_BUSY = "Another handoff is still starting. Try again when it finishes.";
 export const HANDOFF_MISMATCH = "This operation_id belongs to a different handoff.";
+export const HANDOFF_TOKEN_FULL = "This token has started as many agents as one token can. Create a new token in Settings › Access & security › Muse access.";
 export const HANDOFF_UNCERTAIN = "The Fleet couldn't confirm this handoff. Check the Fleet's agent list before trying again with a new operation.";
 export const HUB_ROOM_NEXT = "To add it to a Hub room, share the agent from Settings › Hub, then ask the room's manager to request it. You'll be asked to accept.";
 
@@ -109,14 +113,15 @@ export class FleetDoorStartAgent {
     const input = startAgentSchema.parse(raw);
     const image = startAgentImage(input);
     const busy = this.running.get(caller.tokenId);
-    if (busy === input.operation_id) return { operation_id: input.operation_id, state: "in_progress", message: "This handoff is still starting. Check again shortly." };
     let row: FleetDoorOperation;
     try {
+      // The stored image first: a mismatched retry is refused even while its operation is still starting (#5089 review).
       const found = this.deps.store.get(caller.tokenId, input.operation_id);
       if (found) {
         if (found.image !== image) throw new HandoffError(HANDOFF_MISMATCH);
         if (found.state !== "reserved") return this.report(found);
       }
+      if (busy === input.operation_id) return { operation_id: input.operation_id, state: "in_progress", message: "This handoff is still starting. Check again shortly." };
       if (busy !== undefined) throw new HandoffError(HANDOFF_BUSY);
       if (found) row = found;   // a reserved row: advance settles it, checking authority itself
       else if (!current()) return this.refusedBeforeReserve(input.operation_id);
@@ -131,6 +136,7 @@ export class FleetDoorStartAgent {
             for (let n = 2; taken(agent); n++) agent = `${base}-${n}`;
             return { agent, workspace: this.deps.workspaceFor(agent), task: this.deps.taskFor(agent, caller, input.operation_id, input.context) };
           } });
+        if ("full" in reserved) throw new HandoffError(HANDOFF_TOKEN_FULL);
         if ("existing" in reserved) {   // a concurrent first call won the reserve
           if (reserved.existing.image !== image) throw new HandoffError(HANDOFF_MISMATCH);
           return this.report(reserved.existing);
@@ -163,26 +169,26 @@ export class FleetDoorStartAgent {
   private async advance(row: FleetDoorOperation, authority: () => boolean, via = "call"): Promise<StartAgentResult> {
     const { store } = this.deps;
     try {
-      const existing = this.deps.instances()[row.agent];
-      if (existing) {
-        // Ours only if it is in the recorded folder with the recorded description; anything else took the id.
-        if (existing.working_directory !== row.workspace || existing.description !== row.create.description) return this.final(store.settleRefused(row.tokenId, row.operationId, "name_taken"), via);
-        return this.final(this.settleSuccess(row, authority), via);
-      }
+      if (this.deps.instances()[row.agent]) return this.final(this.settleSuccess(row, authority), via);
       if (!authority()) return this.final(store.settleRefused(row.tokenId, row.operationId, "authority_ended"), via);
-      const made = await this.deps.create(row.agent, row.create);
-      if (!made.ok) {
-        // A create that failed after the id was taken by someone else is a name refusal; any other failure is final too.
-        return this.final(store.settleRefused(row.tokenId, row.operationId, made.reason), via);
-      }
+      const made = await this.deps.create(row.agent, row.create, operationMarker(row), authority);
+      // A refused create is final (name_taken, authority_ended or the create's own reason).
+      if (!made.ok) return this.final(store.settleRefused(row.tokenId, row.operationId, made.reason), via);
       return this.final(this.settleSuccess(row, authority), via);
     } catch {
       return { operation_id: row.operationId, state: "uncertain", message: HANDOFF_UNCERTAIN };
     }
   }
 
-  /** Step 3: authority checked synchronously, with no await before the transaction. */
+  /**
+   * Step 3. The agent under the reserved id must be the one this operation made (its door_operation marker, written with
+   * the config): a same-name replacement, however alike, is someone else's and gets no task. Authority is checked
+   * synchronously, with no await before the transaction.
+   */
   private settleSuccess(row: FleetDoorOperation, authority: () => boolean): FleetDoorOperation {
+    if (this.deps.instances()[row.agent]?.door_operation !== operationMarker(row)) {
+      return this.deps.store.settleRefused(row.tokenId, row.operationId, "name_taken");
+    }
     const allowed = authority();
     const settled = this.deps.store.settleCreated(row.tokenId, row.operationId, allowed, allowed ? null : "authority_ended");
     if (settled.deliveryId) this.deps.pump();
@@ -216,3 +222,8 @@ export class FleetDoorStartAgent {
 }
 
 export class HandoffError extends Error {}
+
+/** The door_operation marker an operation writes on the agent it makes. */
+export function operationMarker(row: { tokenId: string; operationId: string }): string {
+  return `${row.tokenId}:${row.operationId}`;
+}
