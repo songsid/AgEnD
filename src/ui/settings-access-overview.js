@@ -256,7 +256,7 @@ export function AccessOverview({ web = {}, hub, openTab, overPublicLink, active 
         ${[["plug", "hub", "hubHint", "hub", hub ? to("hubOn") : null], ["code", "windows", "windowsHint", "runtimes", machines ? to("paired", machines) : null]].map(([icon, k, hint, sec, state]) => html`
           <button type="button" class="s-ov-tile" data-ov-go=${sec} onClick=${() => navigate(sectionPath(sec))}><${Icon} name=${icon} size=${18} />
             <span><strong>${to(k)}</strong><small>${to(hint)}</small>${state ? html`<small class="s-ov-state">${state}</small>` : null}</span><${Icon} name="chevron" size=${16} /></button>`)}
-        <button type="button" class="s-ov-tile" data-ov-go="muse" onClick=${() => openTab && openTab("muse")}><${Icon} name="bot" size=${18} />
+        <button type="button" class="s-ov-tile" onClick=${() => openTab && openTab("muse")}><${Icon} name="bot" size=${18} />
           <span><strong>${to("muse")}</strong><small>${to("museHint")}</small></span><${Icon} name="chevron" size=${16} /></button>
       </div>
     </section>

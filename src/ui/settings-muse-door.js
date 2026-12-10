@@ -11,6 +11,7 @@ import { api } from "./settings-confirm.js";
 
 register("musedoor", {
   en: {
+    tab: "Muse access",
     title: "Muse access",
     lead: "Let your own Muse assistant call this Fleet's agents through Muse's custom connector. The token works only on this computer's local dashboard or your named link.",
     tokens: "Tokens",
@@ -35,6 +36,7 @@ register("musedoor", {
     done: "Done",
   },
   "zh-TW": {
+    tab: "Muse 存取",
     title: "Muse 存取",
     lead: "讓你自己的 Muse 助理透過 Muse 的自訂連接器呼叫這個 Fleet 的 Agent。權杖只在這台電腦的本機儀表板或固定網址上有效。",
     tokens: "權杖",

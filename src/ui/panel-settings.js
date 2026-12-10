@@ -1547,7 +1547,7 @@ function WebSection({ ctx, staged, part = "all" }) {
     { id: "overview", label: accessOverviewLabel() },
     { id: "login", label: layoutText("accessLogin") },
     { id: "guests", label: layoutText("accessGuests") },
-    { id: "muse", label: tn("accessMuse") },
+    { id: "muse", label: t("musedoor.tab") },
     { id: "sharing", label: layoutText("accessSharing") },
   ];
   const toggleRow = (key, id, label, hint, impact, disabled = false, disclosure = true) => html`<div class=${fc("s-setting-row", key)}>
