@@ -11,6 +11,9 @@ import { fire, settle } from "./helpers/mini-dom.js";
 import type { AppPage } from "./helpers/app-harness.js";
 import { broadcastSseEvent, handleWebRequest, type WebApiContext } from "../src/web-api.js";
 import { recordWebPromptCompletion, webPromptFrame } from "../src/prompts/web.js";
+import { advancedTipPrompt } from "../src/prompts/advanced-tip.js";
+import { recoverPromptRows } from "../src/prompts/recovery.js";
+import { PromptStore } from "../src/prompts/store.js";
 import type { NonceButtonEntry } from "../src/prompts/spec.js";
 import { csrfTokenFor, WebSessionStore, tokenEpoch } from "../src/web-session.js";
 
@@ -486,6 +489,67 @@ describe("GET /ui/prompts and POST /ui/prompt", () => {
       expect(writes.join("")).toContain("event: prompts\ndata: []");
       expect(writes.join("")).toContain('event: needs\ndata: {"items":[]}');
     } finally { res.emit("close"); }
+  });
+
+  it("projects a recovered durable prompt only to the authorized dashboard stream", async () => {
+    vi.useFakeTimers();
+    const now = Date.now(), deadline = now + 60_000, nonce = "d".repeat(32);
+    const path = join(dir, "prompts.db");
+    const kinds = new Map([["mirrored-fixture", advancedTipPrompt]]);
+    const beforeRestart = new PromptStore(path, kinds);
+    try {
+      beforeRestart.create({
+        id: nonce, kind: "mirrored-fixture", deadline,
+        place: { platform: "telegram", adapterId: "tg", chatId: "-100", messageId: "100" },
+        owner: { service: advancedTipPrompt.ownerService, ref: "w" }, display: {},
+      });
+    } finally { beforeRestart.close(); }
+
+    const { fm, any: manager, adapter } = await fleet();
+    fm.adapters.set("tg", adapter as never);
+    const { c } = ctx({
+      projectWebPrompts: fm.projectWebPrompts.bind(fm),
+      projectWebPrompt: fm.projectWebPrompt.bind(fm),
+      contactActor: (req: IncomingMessage) => ({ platform: "telegram", adapterId: "tg", userId: req.headers["x-fixture-user"] }),
+    });
+    const openStream = (user: string) => {
+      const url = "/ui/events";
+      const req = Object.assign(new EventEmitter(), {
+        method: "GET", url, headers: { ...routeHeaders(c), "x-fixture-user": user }, socket: null,
+      });
+      const writes: string[] = [];
+      const res = Object.assign(new EventEmitter(), { writeHead() { return res; }, write(value: string) { writes.push(value); return true; } });
+      handleWebRequest(req as unknown as IncomingMessage, res as unknown as ServerResponse, new URL(url, "http://localhost"), c);
+      expect(writes.join("")).toContain("event: prompts\ndata: []");
+      return { writes, res };
+    };
+    const allowed = openStream("42"), denied = openStream("99");
+    vi.mocked(fm.emitSseEvent).mockImplementation((event, data) => broadcastSseEvent(c.sseClients, event, data));
+    const restored = new PromptStore(path, kinds);
+    const text = "Recovered fixture prompt";
+    try {
+      await recoverPromptRows(restored, {
+        now: () => now,
+        mayResume: kind => kind === "mirrored-fixture",
+        ownerFor: () => ({ reconcile: async () => null, stillOpen: async () => true }),
+        rearm: (row, remaining) => manager.rearmDurablePrompt({
+          nonce: row.id, durableKind: row.kind, prefix: "hang:", instanceName: row.owner.ref,
+          adapter, adapterId: row.place.adapterId, chatId: row.place.chatId, messageId: row.place.messageId,
+          deadline: row.deadline, expiredText: "Expired",
+          web: { text, actions: [{ id: "unlock", label: "Unlock" }], expiresAt: row.deadline },
+        }, remaining),
+      });
+      expect(allowed.writes.at(-1)).toContain("event: prompt\n");
+      expect(allowed.writes.at(-1)).toContain(text);
+      expect(allowed.writes.at(-1)).toContain(nonce);
+      expect(denied.writes.join("")).not.toContain(text);
+      expect(denied.writes.join("")).not.toContain(nonce);
+    } finally {
+      clearTimeout(manager.pendingNonceButtons.get(nonce)?.timer);
+      allowed.res.emit("close");
+      denied.res.emit("close");
+      restored.close();
+    }
   });
 
   it("passes the answer through, from the body; a gone prompt says so", async () => {

@@ -26,6 +26,7 @@ import { dirname } from "node:path";
 import { t } from "./locale.js";
 import type { QueueResumePolicy } from "./delivery-queue-evidence.js";
 import { ContactAuthStore } from "./contact-auth-store.js";
+import { FleetDoorOperationStore } from "./fleet-door-operations.js";
 import { RequestContextStore, requestContextDigest, requestContextJson } from "./request-context-store.js";
 import { RequestContextRecoveryStore } from "./request-context-recovery.js";
 import { RequestOperationBindingV1Schema, type RequestContextV1, type RequestOperationBindingV1 } from "./request-context-protocol.js";
@@ -690,6 +691,12 @@ export class DeliveryOutbox extends EventEmitter {
   private contactAuthStore?: ContactAuthStore;
   /** Shares the outbox transaction: approval cannot commit without its exact delivery. */
   get contactAuthorizations(): ContactAuthStore { return this.contactAuthStore ??= new ContactAuthStore(this.db); }
+  private fleetDoorStore?: FleetDoorOperationStore;
+  /** M-4349: a Fleet door start_agent operation and its first task's admission settle in one outbox transaction. */
+  get fleetDoorOperations(): FleetDoorOperationStore {
+    return this.fleetDoorStore ??= new FleetDoorOperationStore(this.db,
+      task => ({ deliveryId: this.admit(task as unknown as NewOutboxDelivery).delivery.deliveryId }));
+  }
   /** A stale contact approval may drop only work whose input submission never began. */
   cancelUnsubmittedContact(deliveryId: string, reason: string): boolean {
     const changed = this.db.transaction(() => {

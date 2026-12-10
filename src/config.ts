@@ -178,8 +178,10 @@ export function getEffectiveInstanceDefaults(
     webhooks: _webhooks,
     // Fleet-level only (#2804: its daily summary is gone; an old summary_at is accepted and ignored).
     task_board: _taskBoard,
+    // M-4349: an operation's own marker, written only on the agent its create made; never a default for every agent.
+    door_operation: _doorOperation,
     ...instanceDefaults
-  } = fleetDefaults as FleetDefaults & { reports_to?: unknown };
+  } = fleetDefaults as FleetDefaults & { reports_to?: unknown; door_operation?: unknown };
   return deepMergeGeneric(
     DEFAULT_INSTANCE_CONFIG as Partial<InstanceConfig>,
     instanceDefaults,

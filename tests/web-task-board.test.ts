@@ -1203,7 +1203,7 @@ describe("#2355 review: a click or a reply is judged by where the card routes NO
     const reply = (prompt: string, thread: string, text: string) => h.s.handleInboundMessage({ source: "telegram", adapterId: "owner", chatId: "G", threadId: thread, messageId: `in-${++n}`,
       userId: "admin", username: "admin", replyTo: prompt, text, timestamp: new Date() });
     const status = (code: string) => h.db.board.getCard(code).status;
-    // A refused answer is the topic's ordinary input: recorded here instead of reaching an instance.
+    // Track whether a refused answer reaches the topic's ordinary input.
     const routedInput: string[] = [];
     h.s.topicCommands.handleInstanceCommand = vi.fn(async (msg: { text: string }) => { routedInput.push(msg.text); return true; });
     return { h, project, blocked: blocked!, review: review!, settle, message, click, reply, status, adapter, routedInput };
@@ -1224,7 +1224,8 @@ describe("#2355 review: a click or a reply is judged by where the card routes NO
     expect(await r.click("T5", /Answer/)).toEqual([tr("needs.task_moved")]);
     expect(await r.click("T5", /Send back/)).toEqual([tr("needs.task_moved")]);
     await r.reply(prompt, "T5", "tick the list");
-    expect([r.status(r.review.code), r.status(r.blocked.code), r.routedInput]).toEqual(["review", "blocked", ["tick the list"]]);
+    expect(r.adapter.sendText.mock.calls.at(-1)?.[1]).toBe(tr("needs.task_reply_ended", r.review.code));
+    expect([r.status(r.review.code), r.status(r.blocked.code), r.routedInput]).toEqual(["review", "blocked", []]);
 
     // The project change itself pokes the hub: its list follows the new lead at once (no backstop tick needed).
     await r.settle();
