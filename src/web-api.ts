@@ -4109,7 +4109,9 @@ export function handleWebRequest(
       }
       const needsHuman = ctx.webPromptNeedsHuman?.(instance, nonce) === true;
       const policyActor = ctx.webPromptNeedsPolicyActor?.(instance, nonce) ? () => ctx.hubPolicyAdminActor?.(req, url) ?? null : undefined;
-      const r = await click(instance, nonce, action, text, needsHuman, policyActor, webPersonOf(req, url, ctx)?.name, () => webPromptViewer(req, url, ctx));
+      const name = webPersonOf(req, url, ctx)?.name;
+      const r = await click(instance, nonce, action, text, needsHuman, policyActor, name === WEB_NAME_FALLBACK ? undefined : name,
+        () => webPromptViewer(req, url, ctx));
       // 409: answered elsewhere first, expired, or never open — the page drops the buttons on `gone`.
       json(res, r.status, r.status === 200 ? { answered: true } : {
         reason: r.reason ?? "unknown",

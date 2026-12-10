@@ -306,12 +306,14 @@ export abstract class PromptMechanism {
 
     const fromWeb = this.webPromptClicks.has(data);
     const readViewer = fromWeb ? this.webPromptViewers?.get(data) : undefined;
+    let webActorLabel: string | undefined;
     if (readViewer) {
       const viewer = readViewer();
       if (!viewer || this.projectWebPrompt(pending, viewer)?.kind !== "answer") {
         data.ack?.(promptReason("unknown"));
         return "consumed";
       }
+      webActorLabel = viewer.actor?.label;
     }
     const matchesPlace = this.promptPlaceMatches(pending, data, callbackAdapterId);
     const audience = this.promptAudience(pending, pending.adapterId, pending.remoteCard?.requiresAdmin);
@@ -355,7 +357,7 @@ export abstract class PromptMechanism {
     // Claim before any await: double clicks and duplicate callback delivery
     // can never act twice for state-changing actions.
     this.pendingNonceButtons.delete(match[1]);
-    const actor = (fromWeb ? this.policyWebActors.get(data)?.()?.label ?? data.username ?? t("card.someone_on_dashboard") : data.username || data.userId || "")
+    const actor = (fromWeb ? this.policyWebActors.get(data)?.()?.label ?? data.username ?? webActorLabel ?? t("card.someone_on_dashboard") : data.username || data.userId || "")
       .replace(/[\p{Cc}\p{Cf}<>@*_~`|]/gu, "").trim().slice(0, 80);
     pending.decision = { actor: actor || t("card.someone_on_dashboard"), at: Date.now() };
     this.rememberEndedNonce(pending);

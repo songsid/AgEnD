@@ -596,6 +596,10 @@ it("projects prompt lists, status rows, pushes and presses to the current sessio
     });
     expect(await press(alice, nonce)).toEqual(unknown);
     expect(any.pendingNonceButtons.has(nonce)).toBe(true);
+    aliceAllowed = true;
+    expect((await press(alice, nonce)).status).toBe(200);
+    await vi.waitFor(() => expect(a.data).toContain(`"nonce":"${nonce}","decision":{"actor":"Alice"`));
+    expect(b.data).not.toContain(nonce);
   } finally {
     for (const stream of clients) stream.destroy();
     await new Promise<void>(resolve => server.close(() => resolve()));
