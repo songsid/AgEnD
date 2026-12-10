@@ -26,7 +26,7 @@ export class LocalPaneEndpoint implements NativeMachineEndpoint {
  }
  requestContextPhysicallyIdle():boolean{return this.mcpPending===0&&this.pending.size===0;}
 
- readonly machineId="local";private readonly attachment=randomUUID();private child:ChildProcess|undefined;private connected=false;private stopped=false;private mcpPending=0;private cleanupOnly=false;private lastLease=0;
+ readonly machineId="local";private readonly attachment=randomUUID();private child:ChildProcess|undefined;private connected=false;private stopped=false;private mcpPending=0;private cleanupOnly=false;private lastLease=0;private leaseEpoch=0;
  private pending=new Map<string,Pending>();private listeners=new Set<(event:RuntimeCoordinatorEvent)=>void>();private interval:ReturnType<typeof setInterval>|undefined;
  private hostBootId:string|undefined;private requestContextProtocol=false;
  private resolveRelayClosed!:()=>void;
@@ -46,11 +46,12 @@ export class LocalPaneEndpoint implements NativeMachineEndpoint {
  online():boolean{if(this.stopped||!this.connected||performance.now()-this.lastLease>=15_000)return false;if(this.cleanupOnly)return true;try{this.options.admit();return true;}catch{return false;}}
  /** Irreversible transport drain: only exact snapshot/close RPC remains; no new helper work or input. */
  beginCleanup():void{this.cleanupOnly=true;}
- epoch():string|null{return this.online()?this.attachment:null;}
+ /** M-4344: the attachment and its lease epoch — work that began before a lapsed lease never counts as current after it. */
+ epoch():string|null{return this.online()?`${this.attachment}:${this.leaseEpoch}`:null;}
  /** Read-only negotiation from this attachment. Cleanup ownership can never count as serving readiness. */
  requestContextReadiness(){
   if(this.cleanupOnly||!this.online())return null;
-  return Object.freeze({id:this.machineId,generation:this.attachment,connected:true as const,requestContextVersion:this.requestContextProtocol?1:0});
+  return Object.freeze({id:this.machineId,generation:`${this.attachment}:${this.leaseEpoch}`,connected:true as const,requestContextVersion:this.requestContextProtocol?1:0});
  }
  version(provider:string):string|null{return this.options.version(provider);}
  subscribe(listener:(event:RuntimeCoordinatorEvent)=>void):()=>void{this.listeners.add(listener);return()=>this.listeners.delete(listener);}
@@ -78,13 +79,36 @@ export class LocalPaneEndpoint implements NativeMachineEndpoint {
     if(value.requestContext!==undefined&&!this.requestContextProtocol||this.requestContextProtocol&&value.requestContext===undefined)throw Error("Originating-call protocol not negotiated or stamp missing");
     const stamp=value.requestContext?validateRequestContextCallStamp(value.requestContext):undefined;
     if(this.cleanupOnly){this.send({type:"mcp.result",epoch:this.attachment,id:value.id,ok:false});return;}
-    if(this.mcpPending>=32)throw Error("Local pane MCP backlog");this.mcpPending++;const current=()=>!this.cleanupOnly&&this.online();
+    if(this.mcpPending>=32)throw Error("Local pane MCP backlog");this.mcpPending++;const leaseEpoch=this.leaseEpoch,current=()=>!this.cleanupOnly&&this.online()&&this.leaseEpoch===leaseEpoch;
     void (stamp?this.options.mcp(value.body,current,stamp):this.options.mcp(value.body,current)).then(result=>{if(current())this.send({type:"mcp.result",epoch:this.attachment,id:value.id,ok:true,result});},()=>{if(current())this.send({type:"mcp.result",epoch:this.attachment,id:value.id,ok:false});}).catch(()=>this.stop()).finally(()=>{this.mcpPending--;});
    });}catch{lost();}});
    try{this.send({type:"init",scope:this.options.scope,epoch:this.attachment,maxAgents:this.options.maxAgents(),...(this.options.requestContextProtocol===1?{requestContextProtocol:1 as const}:{})});}catch(error){clearTimeout(timer);reject(error);this.stop();}
   });
  }
- private lease():void{if(this.stopped)return;if(!this.online()){this.stop();return;}this.lastLease=performance.now();try{this.send({type:"lease",epoch:this.attachment,online:this.online(),maxAgents:this.options.maxAgents()});}catch{this.stop();}}
+ /**
+  * The main loop's lease, every 5 s. M-4344: a tick that finds it lapsed (the fleet's main thread was blocked — an 18 s
+  * filesystem stall did this) used to stop the relay for good, leaving a live Windows pane "exit-unconfirmed" until a
+  * person stopped its process by hand. The host side is built to come back: it went offline at the lapse and fenced
+  * every request then in flight (runtime-pane-stdio's leaseGeneration), and a new lease turns it on again. So a relay
+  * still attached renews: a new lease epoch (what began before the lapse is no longer current here either), one event
+  * while it is lapsed (observation resets its fences, as on any reconnect) and one once it is renewed. A switch turned
+  * off, a lost child or a closed stdin still stop it.
+  */
+ private lease():void{
+  if(this.stopped)return;
+  const lapsed=!this.online();
+  if(lapsed){
+   let allowed=true;try{this.options.admit();}catch{allowed=false;}
+   if(!allowed||!this.connected||!this.child||this.child.exitCode!=null||this.child.signalCode!=null||!this.child.stdin?.writable){this.stop();return;}
+   this.leaseEpoch++;this.emitMachine();
+  }
+  // A renewal first retires the lapsed remote lease: the relay's own 15 s expiry may not have run yet (its timer was as
+  // late as ours), and an offline lease is what moves its request fence, so nothing begun before the lapse turns current.
+  if(lapsed)try{this.send({type:"lease",epoch:this.attachment,online:false,maxAgents:this.options.maxAgents()});}catch{this.stop();return;}
+  this.lastLease=performance.now();try{this.send({type:"lease",epoch:this.attachment,online:this.online(),maxAgents:this.options.maxAgents()});}catch{this.stop();return;}
+  if(lapsed)this.emitMachine();
+ }
+ private emitMachine():void{for(const listener of [...this.listeners]){try{listener({type:"machine",machineId:"local"});}catch{/* a listener never breaks the lease */}}}
  call(request:RuntimePaneRequest):Promise<unknown>{
   if(request.action==="input"&&request.requestContext&&!this.requestContextProtocol)return Promise.reject(Error("Originating-call protocol not negotiated"));
   if(this.cleanupOnly&&!["snapshot","close","list","shutdown"].includes(request.action))return Promise.reject(Error("Local pane relay only permits owned cleanup"));

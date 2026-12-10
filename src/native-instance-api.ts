@@ -127,8 +127,9 @@ export function handleNativeInstanceRequest(req:IncomingMessage,res:ServerRespon
     }
     if(method==="POST" && operation==="recover-pane"){
       if(!isNativePaneInstance(ctx.fleetConfig?.instances[name])||!ctx.recoverNativePane)throw Error(t("native_pane.unavailable"));
-      const input=z.object({confirmedStopped:z.literal(true),launchId:z.string().uuid()}).strict().parse(body);
-      await ctx.recoverNativePane(name,input.launchId,allowed);
+      // Either an attestation that every Windows process stopped, or leave to close the pane AgEnD still binds (M-4344).
+      const input=z.union([z.object({confirmedStopped:z.literal(true),launchId:z.string().uuid()}).strict(),z.object({closePane:z.literal(true),launchId:z.string().uuid()}).strict()]).parse(body);
+      await ctx.recoverNativePane(name,input.launchId,allowed,"closePane" in input?"close":"stopped");
       if(!allowed()){json(res,403,{error:"Authorization expired"});return;}
       statusChanged(ctx);json(res,200,{agent:service.get(name)});return;
     }

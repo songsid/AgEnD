@@ -135,7 +135,7 @@ it("repeating an admin decision after an interrupted pin save consumes its exist
 it("an old tab's stopped-process recovery refuses with refresh guidance instead of changing the held session",async()=>{
  const f=await fixture();await expect(f.start()).rejects.toBeInstanceOf(NativePaneRecoveryError);
  const hold=f.store.get(f.agent.id).paneRecovery!;
- await expect(f.make().recover("unwritten",f.config,hold.launchId!,true,()=>{})).rejects.toThrow("Refresh this page");
+ await expect(f.make().recover("unwritten",f.config,hold.launchId!,"stopped",()=>{})).rejects.toThrow("Refresh this page");
  expect(f.store.get(f.agent.id).threadId).toBe(f.pin);expect(f.spawn).toHaveBeenCalledOnce();
 });
 
