@@ -77,7 +77,7 @@ describe("#1774 ordering: a reply's place is when it was sent, not when its file
 
 describe("#1774 removal: an instance removed while its reply's files are copied", () => {
   async function removed(fm: any, name: string) {
-    fm.lifecycle = { daemons: new Map(), remove: async () => {} };
+    fm.lifecycle = { refuseUncommittedWork: async () => {}, daemons: new Map(), remove: async () => {} };
     fm.statuslineWatcher = { unwatch() {} };
     await fm.removeInstance(name, authorizeExplicitInstanceRemoval("dashboard-confirmed"));
   }
@@ -122,7 +122,7 @@ describe("#1774 removal: an instance removed while its reply's files are copied"
     const old = fm.afterReplyRouted("twin", { text: "OLD INSTANCE REPLY", files: [agentFile("old.md")] });
     await vi.waitFor(() => expect(snapshots("twin").length).toBe(1));      // the old one's copy is made, not yet shown
     let fresh: Promise<void> | undefined;
-    fm.lifecycle = { daemons: new Map(), isPaused: () => false, hasWorkLease: () => false, remove: async () => {
+    fm.lifecycle = { refuseUncommittedWork: async () => {}, daemons: new Map(), isPaused: () => false, hasWorkLease: () => false, remove: async () => {
       fm.fleetConfig.instances.twin = { working_directory: "/y" };          // the replacement, while the old one goes
       fresh = fm.afterReplyRouted("twin", { text: "NEW INSTANCE REPLY", files: [agentFile("new.md")] });
     } };
@@ -140,7 +140,7 @@ describe("#1774 removal: an instance removed while its reply's files are copied"
     const hold = gate();
     slowCopies(fm, hold.promise, "before");
     let late: Promise<void> | undefined, fresh: Promise<void> | undefined;
-    fm.lifecycle = { daemons, isPaused: () => false, hasWorkLease: () => false, remove: async () => {
+    fm.lifecycle = { refuseUncommittedWork: async () => {}, daemons, isPaused: () => false, hasWorkLease: () => false, remove: async () => {
       late = fm.afterReplyRouted("dup", { text: "OLD, MID-REMOVAL", files: [agentFile("late.md")] });   // still the old daemon
       daemons.set("dup", newDaemon);                                       // the replacement registers
       fm.fleetConfig.instances.dup = { working_directory: "/y" };
@@ -156,7 +156,7 @@ describe("#1774 removal: an instance removed while its reply's files are copied"
     const hold = gate();
     slowCopies(fm, hold.promise, "before");
     const done = fm.afterReplyRouted("stays", { text: "still mine", files: [agentFile("f.md")] });
-    fm.lifecycle = { daemons: new Map(), remove: async () => { throw new Error("lifecycle refused"); } };
+    fm.lifecycle = { refuseUncommittedWork: async () => {}, daemons: new Map(), remove: async () => { throw new Error("lifecycle refused"); } };
     await expect(fm.removeInstance("stays", authorizeExplicitInstanceRemoval("dashboard-confirmed"))).rejects.toThrow("lifecycle refused");
     hold.open(); await done;
     expect([texts(fm, "stays"), snapshots("stays").length]).toEqual([["still mine"], 1]);
@@ -169,7 +169,7 @@ describe("#1774 removal: an instance removed while its reply's files are copied"
     const old = fm.afterReplyRouted("mid", { text: "OLD INSTANCE REPLY", files: [agentFile("o.md")] });
     const oldIdentity = fm.webChatIdentity("mid");                          // a file-less reply of the old one, sent now…
     let fresh: Promise<void> | undefined, oldNoFiles: Promise<void> | undefined;
-    fm.lifecycle = { daemons: new Map(), isPaused: () => false, hasWorkLease: () => false, remove: async () => {
+    fm.lifecycle = { refuseUncommittedWork: async () => {}, daemons: new Map(), isPaused: () => false, hasWorkLease: () => false, remove: async () => {
       fm.fleetConfig.instances.mid = { working_directory: "/y" };          // the replacement
       oldNoFiles = fm.afterReplyRouted("mid", { text: "OLD, NO FILES" }, undefined, null, false, undefined, oldIdentity);   // …landing mid-removal
       fresh = fm.afterReplyRouted("mid", { text: "NEW INSTANCE REPLY" });
@@ -187,7 +187,7 @@ describe("#1774 removal: an instance removed while its reply's files are copied"
     fm.fleetConfig = { instances: { bare: { working_directory: "/x" } } };
     const oldIdentity = fm.webChatIdentity("bare");
     let late: Promise<void> | undefined;
-    fm.lifecycle = { daemons: new Map(), isPaused: () => false, hasWorkLease: () => false, remove: async () => {
+    fm.lifecycle = { refuseUncommittedWork: async () => {}, daemons: new Map(), isPaused: () => false, hasWorkLease: () => false, remove: async () => {
       fm.fleetConfig.instances.bare = { working_directory: "/y" };         // the replacement
       late = fm.afterReplyRouted("bare", { text: "OLD, NO FILES" }, undefined, null, false, undefined, oldIdentity);
       await new Promise((r) => setTimeout(r, 20));
@@ -202,7 +202,7 @@ describe("#1774 removal: an instance removed while its reply's files are copied"
     const hold = gate();
     slowCopies(fm, hold.promise, "before");
     const old = fm.afterReplyRouted("kept2", { text: "still mine", files: [agentFile("k.md")] });
-    fm.lifecycle = { daemons: new Map(), remove: async () => {
+    fm.lifecycle = { refuseUncommittedWork: async () => {}, daemons: new Map(), remove: async () => {
       hold.open(); await vi.waitFor(() => expect(snapshots("kept2").length).toBe(1)); await new Promise((r) => setTimeout(r, 20));
       throw new Error("lifecycle refused");
     } };
@@ -223,7 +223,7 @@ describe("#1774 removal: an instance removed while its reply's files are copied"
     fm.adapter = adapter; fm.adapters.set("tg", adapter); fm.worlds.set("tg", { id: "tg", adapter, channelConfig: cfg, groupId: "G" });
     fm.routing.rebuild(fm.fleetConfig);
     const daemons = new Map<string, unknown>([["pal", { name: "old daemon" }]]);
-    fm.lifecycle = { daemons, isPaused: () => false, hasWorkLease: () => false, remove: async () => {
+    fm.lifecycle = { refuseUncommittedWork: async () => {}, daemons, isPaused: () => false, hasWorkLease: () => false, remove: async () => {
       daemons.set("pal", { name: "new daemon" });                           // the replacement registers
       fm.fleetConfig.instances.pal = { working_directory: "/y", topic_id: "T" };
     } };
@@ -252,7 +252,7 @@ describe("#1774 removal: an instance removed while its reply's files are copied"
     fm.adapter = adapter; fm.adapters.set("dc", adapter); fm.worlds.set("dc", { id: "dc", adapter, channelConfig: cfg, groupId: "G" });
     fm.routing.rebuild(fm.fleetConfig);
     const daemons = new Map<string, unknown>([["stk", { name: "old daemon" }]]);
-    fm.lifecycle = { daemons, isPaused: () => false, hasWorkLease: () => false, remove: async () => {
+    fm.lifecycle = { refuseUncommittedWork: async () => {}, daemons, isPaused: () => false, hasWorkLease: () => false, remove: async () => {
       daemons.set("stk", { name: "new daemon" });
       fm.fleetConfig.instances.stk = { working_directory: "/y", topic_id: "T" };
     } };
