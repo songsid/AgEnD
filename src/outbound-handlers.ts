@@ -154,6 +154,8 @@ export interface OutboundContext {
   /** M-3943: the account an agent signs in with — a profile name, "default", "invalid", or null when its backend has none. */
   credentialProfileLabel?(name: string, backend?: string): string | null;
   restartSingleInstance(name: string, opts?: { freshStart?: boolean; explicit?: boolean; carry?: { backend: string; from: string | null; to: string | null; result?: CarryResult | null } }): Promise<void>;
+  /** M-4314: an agent paused for a sign-in it no longer uses becomes an ordinary pause (its Needs you item clears). */
+  liftSignInPauseAfterLoginChange?(name: string, opts?: { force?: boolean }): boolean;
   /** Phase 2b: an operator wake that respects the warm hard cap (FleetManager.explicitWake). */
   explicitWake?(name: string, timeoutMs?: number, retryStoppedSession?: boolean): Promise<void>;
   connectIpcToInstance(name: string): Promise<void>;
@@ -1894,12 +1896,19 @@ export function applyInstanceConfigPatch(ctx: OutboundContext, name: string, pat
   // next comes up on its own.
   const status = targetState(ctx, name);
   if (status !== "running") {
+    // M-4314: an agent paused because its OLD login could not sign in is not waiting for that login any more. Its pause
+    // becomes an ordinary one (the next message wakes it on the new login) and its Needs you item clears.
+    const signInPauseLifted = status === "paused" && (profileSwitched || backendSwitched)
+      && ctx.liftSignInPauseAfterLoginChange?.(name, { force: true }) === true;
     respond({
       success: true,
       name,
       applied: patch,
       restarted: false,
-      note: `Instance is ${status}; the new ${backendSwitched ? "backend" : "backend_options"} apply when it next starts.`,
+      note: signInPauseLifted
+        ? `Instance is paused; its sign-in pause was for the previous login, so it is now an ordinary pause and the next message wakes it with the new ${backendSwitched ? "backend" : "backend_options"}.`
+        : `Instance is ${status}; the new ${backendSwitched ? "backend" : "backend_options"} apply when it next starts.`,
+      ...(signInPauseLifted ? { sign_in_pause_lifted: true } : {}),
     });
     return;
   }

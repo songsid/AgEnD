@@ -509,7 +509,7 @@ import { DEFAULT_STUCK_TIMEOUT_MS, readLastInboundAt, type Daemon, type OwnSwitc
 import { CODEX_INLINE_MODEL_MIN, codexModelCommand } from "./backend/codex-model-switch.js";
 import { CLI_RUNTIME_SWITCH, type CliSwitchWant } from "./backend/cli-runtime-switch.js";
 import { readKiroLedger } from "./backend/kiro-engine-ledger.js";
-import { clearPausedMarker, readPausedAt, readPauseReason, writePausedMarker } from "./pause-marker.js";
+import { clearPausedMarker, isSignInPause, readPausedAt, readPausedLogin, readPauseReason, writePausedLogin, writePausedMarker } from "./pause-marker.js";
 import { readBackgroundWorkEndedMarker } from "./background-work-ended.js";
 import { DEFAULT_WARM_OVERFLOW, WakeCoordinator } from "./wake-coordinator.js";
 import { TargetQueueWorker } from "./target-queue-worker.js";
@@ -13856,7 +13856,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
       available: () => !this.shuttingDown && this.deliveryOutbox?.isOpen === true,
       listPending: () => this.deliveryOutbox?.listPending().filter(row => row.kind !== WORKING_RECOVERY_KIND) ?? [],
       isPaused: target => !this.sessionOomStopped(target) && this.lifecycle.isPaused(target),
-      pauseReason: target => readPauseReason(this.getInstanceDir(target)),
+      // M-4314: a sign-in pause for a login the agent has since left is lifted first, so its waiting work wakes it.
+      pauseReason: target => { this.liftSignInPauseAfterLoginChange(target); return readPauseReason(this.getInstanceDir(target)); },
       isRestarting: target => this.isInstanceRestarting(target),
       wake: async target => {
         await this.lifecycle.wake(target, 30_000, undefined, { source: "coordinator" });
@@ -15147,12 +15148,16 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   private async startAfterRestart(name: string, wasPaused: boolean, pausedAt: number | null,
     reason: ReturnType<typeof readPauseReason>, start: () => Promise<void>): Promise<void> {
     const instanceDir = this.getInstanceDir(name);
+    const pausedLogin = wasPaused ? readPausedLogin(instanceDir) : null;
     if (wasPaused) clearPausedMarker(instanceDir);
     this.lifecycle.markActivitySeedNow(name);
     try {
       await start();
     } catch (err) {
-      if (wasPaused && !this.daemons.has(name)) writePausedMarker(instanceDir, pausedAt ?? Date.now(), reason);
+      if (wasPaused && !this.daemons.has(name)) {
+        writePausedMarker(instanceDir, pausedAt ?? Date.now(), reason);
+        if (pausedLogin && isSignInPause(reason)) writePausedLogin(instanceDir, pausedLogin);
+      }
       throw err;
     } finally {
       this.lifecycle.clearActivitySeedNow(name);
@@ -24642,6 +24647,38 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
     this.needsYou?.poke();
   }
 
+  /**
+   * M-4314: a sign-in pause is about the login the agent was paused on. Once the agent has been moved to another login
+   * (General's update_instance_config, Settings, the fleet default), that pause and its Needs you item ("Connect
+   * account") point at a login the agent no longer uses: the item would open Connect for the agent's NEW login, and
+   * nothing wakes a sign-in pause on its own. Lift it to an ordinary pause instead: the item clears, the next message
+   * wakes the agent on its current login, and if that login cannot sign in either, the new pause names it.
+   * `force`: the caller has just changed this agent's login (the recorded one may be missing: paused before M-4314).
+   * Returns true when it lifted one. Never starts the agent; never throws (it runs from read paths too).
+   */
+  liftSignInPauseAfterLoginChange(name: string, opts: { force?: boolean } = {}): boolean {
+    try {
+      if (!this.lifecycle.isPaused(name)) return false;
+      const dir = this.getInstanceDir(name);
+      const reason = readPauseReason(dir);
+      if (!isSignInPause(reason)) return false;
+      const backend = this.backendNameForInstance(name);
+      const now = { backend, profile: this.credentialProfileOf(name, backend) ?? null };
+      const was = readPausedLogin(dir);
+      const moved = was ? was.backend !== now.backend || was.profile !== now.profile : opts.force === true;
+      if (!moved) return false;
+      writePausedMarker(dir, readPausedAt(dir) ?? Date.now(), "idle");
+      this.logger.info({ name, reason, was, now }, "Sign-in pause lifted: the agent now uses another login");
+      this.eventLog?.insert(name, "instance_pause_lifted", { reason, ...(was ? { from_backend: was.backend, from_profile: was.profile } : {}), to_backend: now.backend, to_profile: now.profile });
+      this.onAttentionChanged(name);
+      this.wakeCoordinator?.kick();
+      return true;
+    } catch (err) {
+      this.logger.warn({ name, err: (err as Error).message }, "Could not check a sign-in pause against the agent's login");
+      return false;
+    }
+  }
+
   /** M-3749: the credential profile a Claude config dir belongs to, for people and agents: its name, or "default". */
   private claudeProfileLabel(configDir: string): string {
     const dir = resolvePath(configDir);
@@ -24979,6 +25016,8 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
         let cached = this.needsPauseCache.get(name);
         if (!cached || now - cached.readAt >= NEEDS_PAUSE_TTL_MS) {
           const dir = this.getInstanceDir(name);
+          // M-4314: a sign-in pause for a login the agent has since left is not listed (and is lifted).
+          this.liftSignInPauseAfterLoginChange(name);
           cached = { reason: readPauseReason(dir), pausedAt: readPausedAt(dir), readAt: now };
           this.needsPauseCache.set(name, cached);
         }
@@ -29073,7 +29112,9 @@ export class FleetManager implements FleetContext, LifecycleContext, ArchiverCon
   claudeSetupTokenOperation(owner: SetupTokenOwner, request: SetupTokenRequest) {
     this.claudeSetupTokensInstance ??= new ClaudeSetupTokens({ lock:this.loginWindow,
       metadata:profile=>this.claudeCredentialMetadata(profile),
-      commit:(profile,revision,value,actor,confirmation,current,claim)=>this.changeClaudeCredential(profile,revision,{kind:"setup-token",value},actor,confirmation,()=>!this.shuttingDown&&current(),claim),
+      commit:(profile,revision,value,actor,confirmation,current,claim)=>this.changeClaudeCredential(profile,revision,{kind:"setup-token",value},actor,confirmation,()=>!this.shuttingDown&&current(),claim)
+        // M-4314: a refused save after a successful sign-in left no trace anywhere but the dialog. Name and code only.
+        .catch((error:unknown)=>{this.logger.warn({profile:profile??"default",code:error instanceof ClaudeCredentialError?error.code:"unavailable",...(error instanceof ClaudeCredentialError&&error.agent?{agent:error.agent}:{})},"Setup-token sign-in finished, but saving the token was refused; nothing was saved");throw error;}),
     });
     return this.claudeSetupTokensInstance.operation({...owner,current:()=>!this.shuttingDown&&owner.current()},request);
   }
