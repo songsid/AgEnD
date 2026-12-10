@@ -23,7 +23,8 @@ Office. Use the exact key of an existing fleet instance. General stays a root; s
 Set this on the instance in fleet.yaml or Settings → Advanced. A reporting-only edit takes effect without restarting
 agents. Reopen Org chart to refresh its structure. When an instance is deleted through AgEnD, its direct reports
 return to their existing groups. Team membership and message routing have their own settings.
-An agent that calls `create_instance` or `deploy_template` becomes the new agents' `reports_to` by default. Pass
+An agent other than General that calls `create_instance` or `deploy_template` becomes the new agents' `reports_to`
+by default (General's creations stay top-level). Pass
 `reports_to` with another instance's name to choose the parent, or `null` for none.
 
 **classicBot.yaml** — manages classic bot channels (separate from fleet.yaml):

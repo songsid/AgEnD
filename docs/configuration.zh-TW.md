@@ -375,7 +375,7 @@ Context 監控設定。Guardian 輪詢 CLI 的 statusline 以取得 context 使�
 
 ### 回報關係
 
-每個 instance 可以用 `reports_to` 填寫直屬上級的 fleet instance 名稱。Dashboard 的組織圖（Canvas 和 List）、使用自訂排序的側欄，以及 Office 都會呈現這項關係。Team 成員、delegate 目標和 broadcast 對象沿用各自的設定。General 一律是根節點。自我引用、未知名稱或循環都會被拒絕。透過 Settings 或 `delete_instance` 刪除上級時，同一次儲存會一併清掉直接下級的引用。Agent 用 `create_instance` 或 `deploy_template` 建立的 instance，預設 `reports_to` 是建立它的 Agent。呼叫時可以指定另一個 instance，或傳 `null` 表示不設上級。
+每個 instance 可以用 `reports_to` 填寫直屬上級的 fleet instance 名稱。Dashboard 的組織圖（Canvas 和 List）、使用自訂排序的側欄，以及 Office 都會呈現這項關係。Team 成員、delegate 目標和 broadcast 對象沿用各自的設定。General 一律是根節點。自我引用、未知名稱或循環都會被拒絕。透過 Settings 或 `delete_instance` 刪除上級時，同一次儲存會一併清掉直接下級的引用。Agent 用 `create_instance` 或 `deploy_template` 建立的 Agent，預設 `reports_to` 是建立它的 Agent（General 建立的除外）。呼叫時可以指定另一個 Agent，或傳 `null` 表示不設上級。
 
 以下範例假設 fleet 已有 `general`。請把欄位加在原有的 instance 項目下。
 

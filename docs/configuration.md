@@ -307,7 +307,7 @@ defaults and no effect.
 
 #### Reporting lines
 
-An instance may set `reports_to` to the exact name of another fleet instance. The dashboard uses it to show who reports to whom in Org chart (Canvas and List), the Custom sidebar and Office. Team membership, delegate targets and broadcast recipients follow their existing settings. A General is always a root. Self-references, unknown names and cycles are invalid. Removing a parent from Settings or with `delete_instance` clears its direct reports in the same save. An agent that creates instances with `create_instance` or `deploy_template` becomes their `reports_to` by default; the call can name another instance, or pass `null` for none.
+An instance may set `reports_to` to the exact name of another fleet instance. The dashboard uses it to show who reports to whom in Org chart (Canvas and List), the Custom sidebar and Office. Team membership, delegate targets and broadcast recipients follow their existing settings. A General is always a root. Self-references, unknown names and cycles are invalid. Removing a parent from Settings or with `delete_instance` clears its direct reports in the same save. An agent other than General that creates instances with `create_instance` or `deploy_template` becomes their `reports_to` by default (General's creations stay top-level); the call can name another instance, or pass `null` for none.
 
 Add the fields to your existing instance entries. This example assumes `general` already exists.
 

@@ -46,11 +46,13 @@ describe("create_instance reports_to (#5051)", () => {
     expect(fm.orgChart().instances[out.result.name].reports_to).toBe("lead");
   });
 
-  it("files General's new agent under General, and General itself stays a root", async () => {
-    const { fm, saved } = fleet({ general: { working_directory: temp("agend-general-"), general_topic: true } });
+  it("leaves General's new agents top-level, unless General names a parent", async () => {
+    const { fm, saved } = fleet({ general: { working_directory: temp("agend-general-"), general_topic: true }, lead: { working_directory: temp("agend-lead-") } });
     const out = await call(fm, "create_instance", { topic_name: "helper" }, "general");
     expect(out.error).toBeUndefined();
-    expect(saved()[out.result.name].reports_to).toBe("general");
+    expect(saved()[out.result.name]).not.toHaveProperty("reports_to");
+    const named = await call(fm, "create_instance", { topic_name: "under-lead", reports_to: "lead" }, "general");
+    expect(saved()[named.result.name].reports_to).toBe("lead");
     expect(saved().general).not.toHaveProperty("reports_to");
   });
 
@@ -82,6 +84,14 @@ describe("create_instance reports_to (#5051)", () => {
 
 describe("deploy_template reports_to (#5051)", () => {
   const template = { templates: { pack: { instances: { dev: {} } } } };   // one role: roles share a directory unless given a branch
+
+  it("leaves General's deployed agents top-level", async () => {
+    const { fm, saved } = fleet({ general: { working_directory: temp("agend-general-"), general_topic: true } }, template);
+    const out = await call(fm, "deploy_template", { template: "pack", directory: temp("agend-deploy-general-"), name: "gen" }, "general");
+    expect(out.error).toBeUndefined();
+    expect(out.result.instances).toHaveLength(1);
+    for (const { name } of out.result.instances) expect(saved()[name]).not.toHaveProperty("reports_to");
+  });
 
   it("files every deployed agent under the caller", async () => {
     const repo = temp("agend-deploy-repo-"), { fm, saved } = fleet({ lead: { working_directory: temp("agend-lead-") } }, template);

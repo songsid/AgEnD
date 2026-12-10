@@ -2245,9 +2245,13 @@ const createInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   else await ctx.lifecycle.handleCreate(v.data, respond, callerAdapterId);
 };
 
-/** #5051: the creating agent, when it is an instance of this fleet; anyone else's create has no default parent. */
-function defaultReportsTo(ctx: { fleetConfig?: { instances: Record<string, unknown> } | null }, caller: string | undefined): string | undefined {
-  return caller && Object.hasOwn(ctx.fleetConfig?.instances ?? {}, caller) ? caller : undefined;
+/**
+ * #5051: the creating agent, when it is an instance of this fleet. General is the front desk, not a manager: its
+ * creations stay top-level (leader 12-10). Anyone else's create has no default parent.
+ */
+function defaultReportsTo(ctx: Pick<OutboundContext, "fleetConfig">, caller: string | undefined): string | undefined {
+  if (!caller || !Object.hasOwn(ctx.fleetConfig?.instances ?? {}, caller) || isGeneralInstance(ctx.fleetConfig, caller)) return undefined;
+  return caller;
 }
 
 const deleteInstance: Handler = async (ctx, rawArgs, respond, meta) => {
