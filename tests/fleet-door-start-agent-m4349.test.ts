@@ -301,7 +301,7 @@ describe("the door lists start_agent; the local owner-app control does not", () 
   it("is listed only when the Fleet offers it, and never in the local control's tools", () => {
     expect(museDoorToolsList().map(t => t.name)).not.toContain("start_agent");
     const listed = museDoorToolsList({ startAgent: true }).find(t => t.name === "start_agent")!;
-    expect(listed.description).toMatch(/default tools: tell the person/);
+    expect(listed.description).toMatch(/default tools \(never more than worker\): tell the person/);
     expect(Object.keys((listed.inputSchema as { properties: object }).properties).sort()).toEqual(["backend", "context", "description", "name", "operation_id"]);
     expect(OWNER_APP_TOOLS.map(t => t.name)).not.toContain("start_agent");
   });

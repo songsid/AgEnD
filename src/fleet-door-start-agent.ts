@@ -29,7 +29,7 @@ export type StartAgentInput = z.infer<typeof startAgentSchema>;
 
 export const START_AGENT_DESCRIPTION = "Start a new agent in this Fleet and give it the content the person confirmed as its first task. "
   + "Use it only after the person has seen exactly what will be sent and agreed. It starts a new agent; it does not continue this chat's session. "
-  + "The new agent gets this Fleet's default tools: tell the person, and that they can change them in Settings. "
+  + "The new agent gets this Fleet's default tools (never more than worker): tell the person, and that they can change them in Settings. "
   + "Reuse the same operation_id when you retry.";
 
 export type StartAgentTask = "queued" | "delivered" | "failed" | "uncertain";

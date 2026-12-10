@@ -112,7 +112,7 @@ export async function answerMuseDoor(
       if (params.name === "start_agent" && auth.startAgent) {
         const authority = auth.current ?? (() => true);
         try {
-          if (!authority()) throw new Error("This connection is no longer allowed. Register a Muse token in Settings.");
+          if (!authority()) throw new Error("This connection is no longer allowed. Create a new token in Settings › Access & security › Muse access.");
           const result = await auth.startAgent(args, authority);
           return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: false } };
         } catch (err) {
