@@ -256,6 +256,10 @@ export abstract class PromptMechanism {
     entry.timer = setTimeout(() => this.expireNoncePrompt(id, entry), remainingMs);
     entry.timer.unref?.();
     this.pendingNonceButtons.set(id, entry);
+    const kind = webPromptKind(entry.prefix);
+    if (kind === "settings" || (kind === "answer" && entry.web)) {
+      this.emitSseEvent("prompt", webPromptFrame(entry, { nonce: id }));
+    }
   }
 
   protected promptOverdue(entry: NonceButtonEntry): boolean {
@@ -702,7 +706,6 @@ export abstract class PromptMechanism {
       entry.decision = undefined;
       this.endedNonceButtons?.delete(key + "\0" + entry.nonce);
       this.rearmDurablePrompt(entry, Math.max(0, (entry.deadline ?? at) - at));
-      if (entry.web) this.emitSseEvent("prompt", { instance: entry.instanceName, nonce: entry.nonce, ...entry.web });
     }
     return true;
   }
