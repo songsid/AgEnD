@@ -58,11 +58,14 @@ function rig(platform: "telegram" | "discord") {
   const switchBackend = vi.spyOn(fm, "applyBackendSwitch").mockResolvedValue("switched");
   const start = vi.spyOn(fm, "handleClassicStart").mockResolvedValue("started");
   async function press(callbackData: string, userId = "owner", editSelection?: (text: string, choices?: { id: string }[]) => Promise<string>, messageId = "menu") {
-    const ack = vi.fn();
+    const notice = vi.fn();
+    const ack = (text?: string) => {
+      if (!notice.mock.calls.length) notice(text);
+    };
     const chatId = platform === "telegram" ? "room" : "guild";
     const threadId = platform === "discord" ? "room" : undefined;
     await fm.receiveAdapterCallback({ callbackData, chatId, threadId, messageId, userId, ack, editSelection }, platform, adapter, () => true);
-    return ack;
+    return notice;
   }
   return { fm, slash, adapter, post, retireButtons, editMessageRemoveButtons, sendText, switchModel, switchEffort, switchBackend, start, press };
 }
