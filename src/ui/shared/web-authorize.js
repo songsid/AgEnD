@@ -172,6 +172,8 @@ export function useWebAuthorization({ live = false } = {}) {
     if (!live) return undefined;
     const heard = (v) => { if (alive.current) setSt(v); };
     listeners.add(heard);
+    // Prism #5043: a read that ended between this render and now told nobody here — take the page's copy at once.
+    if (answered) heard(signedOut ? null : shared);
     return () => { listeners.delete(heard); };
   }, []);
   useEffect(() => {

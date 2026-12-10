@@ -142,4 +142,31 @@ describe("M-4312: 📎's menu in the chat composer (the real page modules)", () 
     expect(bar).toMatch(/\.composer > \.composer-attach > \.icon-btn \{[^}]*width: var\(--composer-ctl, 36px\)/);
     expect(css("app.css")).not.toContain("composer-attach");
   });
+  it("a read that ends after a live reader renders but before it listens still reaches it (Prism #5043)", async () => {
+    vi.resetModules();
+    const { page, h } = await import("./helpers/app-harness.js");
+    const p = page({ storage: { agend_tour_done: "1" } }); pages.push(p);
+    let state: unknown = { state: "pending", expiresInMs: 120_000 };
+    (globalThis as any).fetch = async () => ({ ok: true, status: 200, json: async () => state });
+    const wa = await import("/assets/web-authorize.js" as string);
+    const { render } = await import("/assets/preact.module.js" as string);
+    wa.resetWebAuthorization();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const Line = ({ live, cls }: { live: boolean; cls: string }) => { const a = wa.useWebAuthorization({ live }); return h("i", { class: cls }, a.st ? a.st.state : "-"); };
+      await p.mount(h(Line, { live: false, cls: "other" }));                 // the line under the composer: pending, polling
+      await settle(6);
+      expect(p.root.querySelector(".other")!.textContent).toBe("pending");
+      const box = p.document.createElement("div"); p.document.body.appendChild(box);
+      render(h(Line, { live: true, cls: "late" }), box);                     // the composer renders with "pending"…
+      expect(box.querySelector(".late")!.textContent).toBe("pending");
+      state = { state: "verified", until: Date.now() + 3_600_000 };
+      vi.advanceTimersByTime(3_000);                                         // …the other line's poll verifies before its effects run
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      await settle(6);
+      expect(p.root.querySelector(".other")!.textContent).toBe("verified");
+      expect(box.querySelector(".late")!.textContent).toBe("verified");
+      render(null, box);
+    } finally { vi.useRealTimers(); }
+  });
 });
