@@ -29,7 +29,7 @@ import type { AdapterCallbackData, NonceButtonEntry, PostNonceButtonPromptOption
 
 import { mayPress, maySee, type PromptAudience } from "./audience.js";
 import { promptReason, type PromptReason } from "./reasons.js";
-import { webPromptFrame, webPromptKind, type WebPrompt, type WebPromptProgress, type WebPromptViewer } from "./web.js";
+import { recordWebPromptCompletion, webPromptCompletion, webPromptFrame, webPromptKind, type WebPrompt, type WebPromptCompletion, type WebPromptProgress, type WebPromptViewer } from "./web.js";
 
 type RecentPrompt = Pick<NonceButtonEntry, "adapterId" | "chatId" | "threadId" | "messageId" | "prefix" | "requesterUserId" | "authChannelId" | "privateBody" | "allowAnyUser" | "decision"> & {
   title: string;
@@ -503,6 +503,7 @@ export abstract class PromptMechanism {
    */
   protected webPromptGone(entry: NonceButtonEntry, outcome?: string, progress?: WebPromptProgress): void {
     if ((!entry.web && webPromptKind(entry.prefix) !== "settings") || !entry.nonce) return;
+    if (progress && progress !== "pending") recordWebPromptCompletion(entry, progress);
     this.emitSseEvent("prompt_resolved", webPromptFrame(entry, { instance: entry.instanceName, nonce: entry.nonce, ...(outcome ? { outcome } : {}) }, progress ?? (outcome === undefined ? "pending" : undefined)));
   }
 
@@ -575,7 +576,7 @@ export abstract class PromptMechanism {
     return !!entry?.policySave || entry?.remoteCard?.humanOnly === true;
   }
 
-  async clickWebPrompt(instance: string, nonce: string, action: string, text?: string, humanSession = false, verifiedActor?: () => ContactPerson | null, displayName?: string, readViewer?: () => WebPromptViewer | undefined): Promise<{ status: 200 | 400 | 403 | 409; error?: string; reason?: PromptReason; outcome?: string }> {
+  async clickWebPrompt(instance: string, nonce: string, action: string, text?: string, humanSession = false, verifiedActor?: () => ContactPerson | null, displayName?: string, readViewer?: () => WebPromptViewer | undefined): Promise<{ status: 200 | 400 | 403 | 409; error?: string; reason?: PromptReason; completion?: WebPromptCompletion }> {
     if (!/^[0-9a-f]{32}$/.test(nonce) || !/^[a-z][a-z0-9-]{0,23}$/.test(action)) return { status: 400, error: promptReason("invalid-answer"), reason: "invalid-answer" };
     const entry = this.visibleWebPrompt(instance, nonce);
     if (!entry?.web) return { status: 409, error: promptReason("unknown"), reason: "unknown" };
@@ -605,8 +606,11 @@ export abstract class PromptMechanism {
     if (readViewer) this.webPromptViewers.set(data, readViewer);
     if (text !== undefined) this.webPromptTexts.set(data, text);
     await this.dispatchAdapterCallback(data, entry.adapterId, entry.adapter);
-    if (this.webPromptClaims.has(data)) return { status: 200 };
-    return { status: 409, error: notice ?? promptReason("unknown"), reason: "unknown" };
+    const completion = webPromptCompletion(entry);
+    const viewer = completion && readViewer?.();
+    const visibleCompletion = viewer && this.projectWebPrompt(entry, viewer, true)?.kind === "answer" ? { completion } : {};
+    if (this.webPromptClaims.has(data)) return { status: 200, ...visibleCompletion };
+    return { status: 409, error: notice ?? promptReason("unknown"), reason: "unknown", ...visibleCompletion };
   }
 
   protected async retireNonceButtons(

@@ -9,7 +9,7 @@
 // navigation — it counts as use, as the old click did). Coming back to it reads nothing; the stream keeps it current.
 import "/assets/chat-render.js";
 import { createLiveAgentReplies } from "./chat-live-replies.js";
-import { promptRefusalText } from "/assets/prompt-words.js";
+import { promptRefusalText, showPromptResult } from "/assets/prompt-words.js";
 import { usageCreditsActions } from "./usage-credits-card.js";
 import { register } from "/assets/app-i18n.js";
 
@@ -324,7 +324,11 @@ export function createChatStore(deps) {
     let r;
     try { r = await api("POST", "/ui/prompt", { instance: p.instance, nonce: p.nonce, action, ...(text !== undefined ? { text } : {}) }); }
     catch (err) { r = { error: err && err.message ? err.message : t("chat.disconnected") }; }
-    if (r && r.answered) return;   // the outcome arrives as prompt_resolved
+    if (showPromptResult(r?.completion, deps.toast)) {
+      resolvePrompt({ webPrompt: true, nonce: p.nonce });
+      return;
+    }
+    if (r && r.answered) return;   // a scoped outcome also arrives as prompt_resolved
     const latest = s.prompts[p.nonce];
     for (const q of latest && latest !== p ? [p, latest] : [p]) { q.busy = false; if (r && r.gone) q.resolved = true; }
     if (r?.gone && (latest ?? p).kind) delete s.prompts[p.nonce];

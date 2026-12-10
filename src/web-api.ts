@@ -1,4 +1,4 @@
-import { webPromptDelivery, type WebPrompt, type WebPromptViewer } from "./prompts/web.js";
+import { webPromptDelivery, type WebPrompt, type WebPromptCompletion, type WebPromptViewer } from "./prompts/web.js";
 import type { NonceButtonEntry } from "./prompts/spec.js";
 import type { PromptReason } from "./prompts/reasons.js";
 import { mayPress } from "./prompts/audience.js";
@@ -838,7 +838,7 @@ export interface WebApiContext extends ClaudeCredentialApi {
   hubPolicyAdminActor?(req: IncomingMessage, url: URL): import("./contact-auth-types.js").ContactPerson | null;
   webPromptNeedsPolicyActor?(instance: string, nonce: string): boolean;
   webPromptNeedsHuman?(instance: string, nonce: string): boolean;
-  clickWebPrompt?(instance: string, nonce: string, action: string, text?: string, humanSession?: boolean, verifiedActor?: () => import("./contact-auth-types.js").ContactPerson | null, displayName?: string, readViewer?: () => WebPromptViewer | undefined): Promise<{ status: number; error?: string; reason?: PromptReason }>;
+  clickWebPrompt?(instance: string, nonce: string, action: string, text?: string, humanSession?: boolean, verifiedActor?: () => import("./contact-auth-types.js").ContactPerson | null, displayName?: string, readViewer?: () => WebPromptViewer | undefined): Promise<{ status: number; error?: string; reason?: PromptReason; completion?: WebPromptCompletion }>;
   /** #1266: a click on an agent reply's button. */
   clickWebReplyButton?(instance: string, id: string, index: number, voter?: { key: string; userId: string; name: string; guest?: true; authority?: HumanAuthority; identity?: WebSessionIdentity; sessionHandle?: string }): Promise<{ status: number; error?: string; options?: number[] }>;
   /** Interrupt the current reply and drop what was queued for it; false when the instance is not running. */
@@ -4126,10 +4126,9 @@ export function handleWebRequest(
       const r = await click(instance, nonce, action, text, needsHuman, policyActor, name === WEB_NAME_FALLBACK ? undefined : name,
         () => webPromptViewer(req, url, ctx));
       // 409: answered elsewhere first, expired, or never open — the page drops the buttons on `gone`.
-      json(res, r.status, r.status === 200 ? { answered: true } : {
-        reason: r.reason ?? "unknown",
-        ...(r.status === 409 ? { gone: true } : {}),
-      });
+      const bodyOut = r.status === 200 ? { answered: true }
+        : { reason: r.reason ?? "unknown", ...(r.status === 409 ? { gone: true } : {}) };
+      json(res, r.status, { ...bodyOut, ...(r.completion ? { completion: r.completion } : {}) });
     })().catch(err => {
       ctx.logger.error({ err: (err as Error).message }, "Web prompt answer failed");
       try { json(res, 500, { reason: "failed" }); } catch { /* already answered */ }

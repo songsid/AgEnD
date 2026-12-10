@@ -629,7 +629,9 @@ it("projects prompt lists, status rows, pushes and presses to the current sessio
       finish?.({ outcome: "refused", reason: "fixture" });
       any.daemons.delete("w");
     }
-    await pressing;
+    expect(JSON.parse((await pressing).body)).toMatchObject({
+      completion: { nonce: held, result: "refused", decision: { actor: "Alice", at: expect.any(Number) } },
+    });
     await vi.waitFor(() => expect(a.data.slice(start)).toContain(`"nonce":"${held}","result":"refused","decision":{"actor":"Alice"`));
     expect(b.data).not.toContain(held);
   } finally {
@@ -746,6 +748,21 @@ describe("the chat panel's prompts (the real page modules)", () => {
       expect(cards(c)[0].textContent).toContain("Fleet 管理員可以在 Telegram · General 確認這項設定變更。");
       expect(cards(c)[0].querySelector("button")).toBeNull();
     } finally { setLang("en"); }
+  });
+
+  it("uses a settled press response when the dashboard is polling", async () => {
+    const c = await chatPage();
+    c.stream.emit("status", frame(inst("w")));
+    await c.mount("w");
+    const nonce = "f".repeat(32);
+    c.stream.emit("prompt", { kind: "answer", instance: "w", nonce, text: "Choose", expiresAt: Date.now() + 60_000,
+      actions: [{ id: "wait", label: "Wait" }] });
+    c.fx.respond = () => ({ answered: true, completion: { nonce, result: "refused", decision: { actor: "Alice", at: Date.now() } } });
+    await settle();
+    fire(buttons(cards(c)[0])[0], "click");
+    await settle();
+    expect(cards(c)).toHaveLength(0);
+    expect(c.toasts).toEqual([[expect.stringContaining("It didn't go through."), false]]);
   });
 
   it("#1990: the prompt's instance name opens its View — an in-app link, the rest text; a foreign link is text", async () => {

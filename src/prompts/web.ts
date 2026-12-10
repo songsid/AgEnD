@@ -1,5 +1,6 @@
 import type { ContactPerson } from "../contact-auth-types.js";
 import { SETTINGS_CONFIRM_CALLBACK_PREFIX, WEB_MIRRORED_PROMPT_PREFIXES } from "./registry.js";
+import type { PromptDecision } from "./settle.js";
 import type { NonceButtonEntry } from "./spec.js";
 
 export interface WebPromptViewer {
@@ -17,8 +18,9 @@ type WebPromptStatus = {
   since: number;
 };
 export type WebPrompt = WebPromptCard | WebPromptStatus;
-export type WebPromptResult = "answered" | "continued" | "refused" | "stale" | "stopped";
+export type WebPromptResult = "answered" | "continued" | "refused" | "stale" | "stopped" | "partial";
 export type WebPromptProgress = WebPromptResult | "pending";
+export type WebPromptCompletion = { nonce: string; result: WebPromptResult; decision: PromptDecision };
 
 export function webPromptKind(prefix: string): "answer" | "settings" | undefined {
   if (prefix === SETTINGS_CONFIRM_CALLBACK_PREFIX) return "settings";
@@ -37,4 +39,14 @@ export function webPromptFrame<T extends object>(entry: NonceButtonEntry, frame:
 
 export function webPromptDelivery(frame: unknown) {
   return frame && typeof frame === "object" ? entries.get(frame) : undefined;
+}
+
+const completed = new WeakMap<NonceButtonEntry, WebPromptCompletion>();
+
+export function recordWebPromptCompletion(entry: NonceButtonEntry, result: WebPromptResult): void {
+  if (entry.nonce && entry.decision) completed.set(entry, { nonce: entry.nonce, result, decision: entry.decision });
+}
+
+export function webPromptCompletion(entry: NonceButtonEntry): WebPromptCompletion | undefined {
+  return completed.get(entry);
 }

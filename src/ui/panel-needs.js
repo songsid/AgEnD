@@ -31,7 +31,7 @@ import { notifyStore, notifySupport, configDetail, reasonText, refreshNotify, se
 import { openSignIn, signInOffered } from "./backend-signin.js";
 import { usageCreditsActions } from "./usage-credits-card.js";
 import { PromptCard } from "./prompt-card.js";
-import { promptRefusalText } from "/assets/prompt-words.js";
+import { promptRefusalText, showPromptResult } from "/assets/prompt-words.js";
 import { decideProposal, installProposals } from "./agent-proposals.js";
 import { GeneralLocation } from "./general-location.js";
 import { runtimeUpdateText } from "./runtime-update-status.js";
@@ -354,7 +354,12 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
     } catch (err) { r = { error: err && err.message ? err.message : t("app.failed") }; }
     // The chat store may have arrived meanwhile and taken this claim over: its outcome is settled there.
     const now = chatOwner();
-    if (r && r.answered) {
+    const settled = showPromptResult(r?.completion, toast);
+    if (settled || r?.answered) {
+      if (settled) {
+        now?.resolvePrompt({ webPrompt: true, nonce: item.nonce });
+        appStore.set({ needs: appStore.get().needs.filter(row => row.nonce !== item.nonce) });
+      }
       setClaim("prompts", item.nonce, now ? null : action === "handoff" ? "handoff-done" : "done");
       return;
     }

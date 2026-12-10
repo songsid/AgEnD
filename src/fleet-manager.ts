@@ -26926,7 +26926,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }
       const text = t(done ? "codex.policy_recourse.handed" : partial ? "codex.policy_recourse.handoff_partial" : "codex.policy_recourse.handoff_failed");
       if (!done) this.webPromptClaims.delete(data); // a failed handoff must return the error to the page, not look applied
-      await this.retireNonceButtons(entry, data.messageId, { text, web: done ? "answered" : partial ? "stopped" : "refused" }, data.editClicked);
+      await this.retireNonceButtons(entry, data.messageId, { text, web: done ? "answered" : partial ? "partial" : "refused" }, data.editClicked);
       if (this.remoteCardPosts.get(entry.instanceName) === entry.nonce) this.remoteCardPosts.delete(entry.instanceName);
       daemon?.repostRemoteCard?.(); // re-observe/repost only; never answers, keys or pastes into the pane
       this.needsYou?.poke();
