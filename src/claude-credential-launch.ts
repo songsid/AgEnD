@@ -137,8 +137,14 @@ export function managedClaudeAuthInputs(spec:ManagedClaudeSpec):string {
 }
 export interface ManagedClaudeRuntime { runner?:string; nodeArgs?:string[]; policyPaths?:string[]; settingsPaths?:string[]; }
 export interface ManagedClaudeLaunch { binding:Readonly<ManagedClaudeBinding>; path:string; helper:string; sourceCurrent():boolean; command(args:string[], env:Record<string,string>, binary:string):string; }
+/**
+ * M-4319: `pinConfigDir` false — the default login with no CLAUDE_CONFIG_DIR of the fleet's own — leaves the CLI on its own
+ * default (`~/.claude.json` with `~/.claude`), as a subscription launch of the same agent is: pinning CLAUDE_CONFIG_DIR to
+ * `~/.claude` moves its global config to `~/.claude/.claude.json`, where no trust, onboarding or key approval was recorded.
+ * `configDir` is the same directory either way, so the settings and policy proofs read what the CLI reads.
+ */
 export function prepareManagedClaudeLaunch(binding:ManagedClaudeBinding, instanceDir:string, cwd:string, configDir:string,
- runtime?:ManagedClaudeRuntime):ManagedClaudeLaunch {
+ runtime?:ManagedClaudeRuntime, pinConfigDir=true):ManagedClaudeLaunch {
  const adjacent=fileURLToPath(new URL("./claude-credential-runner.js",import.meta.url));
  const nodeArgs=runtime?.nodeArgs??[],runner=runtime?.runner??(existsSync(adjacent)?adjacent:join(dirname(adjacent),"..","dist","claude-credential-runner.js"));
  const policyPaths=runtime?.policyPaths??[process.platform==="darwin"?"/Library/Application Support/ClaudeCode/managed-settings.json":process.platform==="win32"?join(process.env.ProgramFiles||"C:\\Program Files","ClaudeCode","managed-settings.json"):"/etc/claude-code/managed-settings.json"];
@@ -165,7 +171,7 @@ export function prepareManagedClaudeLaunch(binding:ManagedClaudeBinding, instanc
   try{const spec=readManagedClaudeSpec(path);return authInputs!==undefined&&fingerprint(spec)===specFingerprint&&currentManagedClaude(frozenBinding)&&managedClaudeAuthInputs(spec)===authInputs;}catch{return false;}
  },command(args,env,binary){
   if(!isAbsolute(binary))throw unavailable();
-  const spec=specSchema.parse({...ref,ready:true,binary,args,env:{...env,CLAUDE_CONFIG_DIR:resolve(configDir)}});
+  const spec=specSchema.parse({...ref,ready:true,binary,args,env:{...env,...(pinConfigDir?{CLAUDE_CONFIG_DIR:resolve(configDir)}:{})}});
   if(!currentManagedClaude(frozenBinding))throw unavailable();managedClaudeEnv(process.env,spec.env);authInputs=managedClaudeAuthInputs(spec);specFingerprint=fingerprint(spec);write(spec);
   return [...prefix,"launch",path].map(shellQuote).join(" ");
  }};

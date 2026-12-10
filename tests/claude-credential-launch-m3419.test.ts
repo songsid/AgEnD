@@ -89,6 +89,22 @@ it("production backend writes only the opaque helper and bypasses ambient key ap
  }finally{for(const [key,old] of [['ANTHROPIC_API_KEY',oldKey],['ANTHROPIC_BASE_URL',oldBase],['CLAUDE_CONFIG_DIR',oldConfig]]){if(old===undefined)delete process.env[key!];else process.env[key!]=old;}}
 });
 
+it("M-4319: the default login's key launch stays on the CLI's own ~/.claude.json (where preTrust records the folder); a profile or the fleet's CLAUDE_CONFIG_DIR still pins it",()=>{
+ const f=fixture('api-key',null),backend=new ClaudeCodeBackend(f.instance,{policyPaths:[join(f.root,"policy.json")]});
+ const config:CliBackendConfig={instanceDir:f.instance,workingDirectory:f.cwd,instanceName:'helper',mcpServers:{},managedClaudeCredential:f.binding,skipPermissions:true};
+ const spec=()=>{const name=readdirSync(f.instance).filter(n=>/^claude-credential-.*\.json$/.test(n)).sort((x,y)=>fs.statSync(join(f.instance,x)).mtimeMs-fs.statSync(join(f.instance,y)).mtimeMs).at(-1)!;return readManagedClaudeSpec(join(f.instance,name));};
+ // the default login, no CLAUDE_CONFIG_DIR of the fleet's own: nothing pinned; the proofs still read ~/.claude
+ vi.stubEnv('CLAUDE_CONFIG_DIR',undefined);
+ backend.preTrust(f.cwd,config);backend.writeConfig(config);backend.buildCommand(config);
+ expect(spec().env.CLAUDE_CONFIG_DIR).toBeUndefined();
+ expect(spec().configDir).toBe(resolve(f.root,'.claude'));
+ expect(JSON.parse(readFileSync(join(f.root,'.claude.json'),'utf8')).projects[resolve(f.cwd)].hasTrustDialogAccepted).toBe(true);
+ // the fleet names a config dir: pinned to it, as before
+ vi.stubEnv('CLAUDE_CONFIG_DIR',f.config);
+ backend.writeConfig(config);backend.buildCommand(config);
+ expect(spec().env.CLAUDE_CONFIG_DIR).toBe(resolve(f.config));
+});
+
 it("retains the private-pipe buffer until acceptance and erases it on success or error",async()=>{
  const raw=Buffer.from(value);let accept!:(error?:Error|null)=>void;
  const done=writeClaudeCredentialPipe(raw,{write:(b,callback)=>{expect(b).toBe(raw);accept=callback;return false;}});

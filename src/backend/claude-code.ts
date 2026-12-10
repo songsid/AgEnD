@@ -2532,8 +2532,12 @@ export class ClaudeCodeBackend extends ClaudePaneDetectors implements CliBackend
     // AGEND-181: without this the interactive TUI writes empty thinking blocks to its transcript (the API returns no
     // summary unless asked); with it they carry text the chat timeline can show. Applies at the next launch.
     if (config.thinkingSummaries === true) settings.showThinkingSummaries = true;
+    // M-4319: the config dir is pinned only where this launch names one (a profile, or the fleet's CLAUDE_CONFIG_DIR):
+    // the default login stays on the CLI's own `~/.claude.json`, where preTrust recorded this folder's trust.
+    const managedProfileDir = claudeProfileConfigDir(config.backendOptions);
     this.managedLaunch = config.managedClaudeCredential ? prepareManagedClaudeLaunch(config.managedClaudeCredential,
-      this.instanceDir, config.workingDirectory, claudeConfigDirFor(claudeProfileConfigDir(config.backendOptions)), this.managedRuntime) : undefined;
+      this.instanceDir, config.workingDirectory, claudeConfigDirFor(managedProfileDir), this.managedRuntime,
+      !!managedProfileDir || !!process.env.CLAUDE_CONFIG_DIR?.trim()) : undefined;
     if (config.managedClaudeCredential?.kind === "api-key") settings.apiKeyHelper = this.managedLaunch!.helper;
     this.classicGuardLaunch = undefined;
     if (config.classicRestriction) {
