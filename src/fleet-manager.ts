@@ -17176,6 +17176,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     }
 
     await this.cleanUpFleetTmuxWindows(fleet);
+    // M-4350: a worktree a delete had set aside to check when AgEnD stopped goes back before any agent starts.
+    try { await this.lifecycle.restoreInterruptedWorktreeRemovals(); }
+    catch (err) { this.logger.error({ err }, "Couldn't check for worktrees set aside by an interrupted delete"); }
 
     const pidPath = join(this.dataDir, "fleet.pid");
     writeFileSync(pidPath, String(process.pid), "utf-8");
@@ -22706,6 +22709,19 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   private async removeInstanceOwned(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution, transition?: TransitionHandle): Promise<void> {
     execution?.assert();
     assertExplicitInstanceRemoval(authorization);
+    // M-4350 (#5082 review): uncommitted work refuses the removal before anything below changes the fleet (schedules,
+    // teams, its Hub incarnation): a refused delete leaves it exactly as it was.
+    await this.lifecycle.refuseUncommittedWork(name, authorization);
+    execution?.assert();
+    // …then, with nobody's choice to discard, the agent stops and its worktree is removed the way git keeps work: only
+    // when nothing but AgEnD's own files is there, without --force (anything written meanwhile makes git refuse). All of
+    // it before anything below changes the fleet, so a refusal at any point leaves its schedules, teams and Hub
+    // incarnation as they were; the agent stays, stopped. (The lifecycle then finds the folder gone.)
+    if (!authorization.discardChanges && this.fleetConfig?.instances[name]?.worktree_source) {
+      const group = await this.lifecycle.agentProcessGroup(name); execution?.assert();
+      await this.lifecycle.stop(name, transition); execution?.assert();
+      await this.lifecycle.removeWorktreeKeepingWork(name, execution, group); execution?.assert();
+    }
     const beforeRemoval = (): void => {
     // Drop cached pane context — the map is keyed by instance name and nothing
     // else evicted deleted entries, so it grew for the life of the process.

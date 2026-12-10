@@ -62,7 +62,9 @@ import type { CapacityNudgePauseGuard } from "./daemon.js";
 import type { SpawnGate } from "./spawn-gate.js";
 import type { StormWindow } from "./storm-window.js";
 import type { BackendOutageTracker } from "./backend-outage.js";
-import { assertExplicitInstanceRemoval, authorizeExplicitInstanceRemoval, type ExplicitInstanceRemoval } from "./instance-removal.js";
+import { AgentProcessRunningError, assertExplicitInstanceRemoval, authorizeExplicitInstanceRemoval, UncommittedWorktreeError, WorktreeInUseError, type ExplicitInstanceRemoval } from "./instance-removal.js";
+import { groupMembers, processStart, worktreeInUse } from "./worktree-in-use.js";
+import { worktreeChanges } from "./worktree-changes.js";
 import type { DeliveryOutbox } from "./delivery-outbox.js";
 import { WINDOWS_CREATE_REFUSED, isNativePaneInstance, isWindowsInstance } from "./native-instance-registry.js";
 import {
@@ -74,6 +76,64 @@ import {
 } from "./delivery-reconciliation.js";
 
 import { noPlaceMarkers, placeRef } from "./topic-link.js";
+
+/** M-4350: where a worktree waits while it is checked for removal, and its marker: fixed, so startup finds both. */
+export const worktreeAside = (path: string): string => `${path}.agend-removing`;
+export const worktreeAsideMarker = (path: string): string => `${path}.agend-removing.json`;
+/** M-4350: the agent's pane process (its process group's leader) and when it started, read before its stop. */
+/**
+ * M-4350: the agent's pane process (its process group's leader) as read before its stop: its start time, and every
+ * process then in its group with theirs (null: this host couldn't tell).
+ */
+export interface AgentProcessGroup { pid: number; start: string | null; members: Array<[number, string]> | null }
+/**
+ * M-4350: wait for the agent's process group (captured before its stop) to exit, ending it if it doesn't (TERM, then
+ * KILL): true once it is gone. #5082 review r5/r6: a signal goes only to a group proven to be the same —
+ *  - its leader still the process read before the stop (the same start time), or
+ *  - its leader provably gone, and every process now in the group one that was in it before the stop (pid and start
+ *    time; a process it forked since makes it unprovable);
+ * and only while `current` says this removal still stands. Anything this host can't tell is never signalled: a group
+ * still there then refuses.
+ */
+async function processGroupGone(group: AgentProcessGroup, current: () => void): Promise<boolean> {
+  const gone = (): boolean | null => {
+    try { process.kill(-group.pid, 0); return false; } catch (err) { return (err as NodeJS.ErrnoException).code === "ESRCH" ? true : null; }
+  };
+  const waitGone = async (ms: number): Promise<boolean> => {
+    for (const end = performance.now() + ms; ; await new Promise(r => setTimeout(r, 100))) {
+      const now = gone();
+      if (now !== false) return now === true;
+      if (performance.now() >= end) return false;
+    }
+  };
+  const same = async (): Promise<boolean> => {
+    if (group.start === null) return false;                 // never read: not provable
+    const leader = await processStart(group.pid);
+    if (leader === null) return false;                      // can't tell now: not provable
+    if (leader !== "gone") return leader.start === group.start;
+    const now = await groupMembers(group.pid);              // the leader has exited: who holds its group now?
+    const before = group.members;
+    return !!now && !!before && now.length > 0 && now.every(([pid, start]) => before.some(([p, s]) => p === pid && s === start));
+  };
+  if (await waitGone(2_000)) return true;
+  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+    if (!(await same())) return gone() === true;
+    current();
+    try { process.kill(-group.pid, signal); } catch { /* gone meanwhile */ }
+    if (await waitGone(2_000)) return true;
+  }
+  return false;
+}
+/** The reason AgEnD locks a worktree with while it removes it; only a lock with this reason is ever AgEnD's to unlock. */
+const AGEND_WORKTREE_LOCK = "agend-removing";
+/** Unlocks a worktree (git's record: its gitdir) only when the lock is AgEnD's own, never anyone else's. */
+async function unlockOwnWorktree(gitdir: string): Promise<void> {
+  const { readFile, unlink } = await import("node:fs/promises");
+  try { if ((await readFile(join(gitdir, "locked"), "utf8")).trim() === AGEND_WORKTREE_LOCK) await unlink(join(gitdir, "locked")); }
+  catch { /* not locked */ }
+}
+const gitAsync = (args: string[], cwd: string): Promise<unknown> =>
+  new Promise((resolve, reject) => { execFile("git", args, { cwd, timeout: 30_000 }, (err) => err ? reject(err) : resolve(undefined)); });
 
 export { isFleetStartCommandLine } from "./fleet-lock.js";
 
@@ -490,6 +550,8 @@ export interface LifecycleCreateArgs {
 export interface LifecycleDeleteArgs {
   name: string;
   delete_topic?: boolean;
+  /** M-4350: discard the worktree's uncommitted changes (the caller was told about them). */
+  discard_changes?: boolean;
 }
 
 export interface LifecycleReplaceArgs {
@@ -2669,6 +2731,161 @@ export class InstanceLifecycle {
     }
   }
 
+  /**
+   * M-4350: throws UncommittedWorktreeError when removing `name` would discard uncommitted work in its own worktree
+   * (or that can't be read), unless the caller chose to discard it. Nothing is changed either way.
+   */
+  async refuseUncommittedWork(name: string, authorization: ExplicitInstanceRemoval): Promise<void> {
+    if (authorization.discardChanges) return;
+    const config = this.ctx.fleetConfig?.instances[name];
+    if (!config || config.general_topic) return;
+    const state = await worktreeChanges(config, this.ctx.getInstanceDir(name));
+    if (state && state.changes !== 0) throw new UncommittedWorktreeError(name, state.path, state.changes);
+  }
+
+  /**
+   * M-4350 (#5082 review r3): the removal of a stopped agent's worktree when nobody chose to discard anything. Never
+   * forced, and only what was checked is deleted:
+   * 0. the agent's own process group has exited (ended if need be, only while it is provably the same group);
+   * 1. checked in place (worktree-changes.ts): anything that isn't provably AgEnD's refuses, and nothing changes;
+   * 2. a marker naming the agent (and git's record of the worktree) is written next to it, before anything else changes;
+   * 3. locked in git (`git worktree lock`, reason `agend-removing`): a prune anywhere in the repo, while its folder is
+   *    away, keeps its record; one locked by someone else is not ours to remove (refused). Then the folder is renamed
+   *    to `<path>.agend-removing` in one step:
+   *    a writer going by its path can't reach the copy any more (one already inside it, a shell or an open file,
+   *    still can until the delete);
+   * 4. no process may have the copy open (a shell's current folder, an editor's open file: worktree-in-use.ts; where
+   *    the host can't tell, that is the stated limit), and only then is it checked again, whole: anything written into
+   *    it after that check came from a process that had it open when it was looked for (a new one gets in only by its
+   *    aside name). Anything that counts, an open one, or any failure renames it back (then the lock and the marker
+   *    go) and refuses;
+   * 5. otherwise the copy is deleted, then unlocked and pruned (the branch stays), then the marker goes.
+   * If AgEnD stops between 3 and 5, startup puts the copy back (restoreInterruptedWorktreeRemovals); it never deletes
+   * it. The execution and the instance are re-checked after every await, before anything moves. Ignored files go with
+   * the worktree, as git's own clean removal takes them.
+   */
+  /** M-4350: the agent's own process group, to be captured before it is stopped (removeWorktreeKeepingWork). */
+  async agentProcessGroup(name: string): Promise<AgentProcessGroup | null> {
+    try {
+      const pid = await this.daemons.get(name)?.processGroup?.();
+      if (!pid) return null;
+      const leader = await processStart(pid);
+      return { pid, start: leader && leader !== "gone" ? leader.start : null, members: await groupMembers(pid) };
+    } catch { return null; }
+  }
+
+  async removeWorktreeKeepingWork(name: string, execution?: SettingsExecution, group?: AgentProcessGroup | null): Promise<void> {
+    const config = this.ctx.fleetConfig?.instances[name];
+    if (!config?.worktree_source || !config.working_directory) return;
+    let superseded = false;
+    const check = (): void => {
+      try { execution?.assert(); if (this.ctx.fleetConfig?.instances[name] !== config) throw new Error("instance removal superseded"); }
+      catch (err) { superseded = true; throw err; }
+    };
+    const path = config.working_directory, source = config.worktree_source, instanceDir = this.ctx.getInstanceDir(name);
+    const aside = worktreeAside(path), marker = worktreeAsideMarker(path);
+    const refused = (changes: number | null) => new UncommittedWorktreeError(name, path, changes);
+    const { readFile, rename, rm, unlink, writeFile } = await import("node:fs/promises"); check();
+    // The agent's own processes (its pane's process group, captured before the stop) have exited before anything is
+    // looked at: whatever they wrote is in the check, and they write nothing after it. Any still there are ended (only
+    // while provably the same group); a group that won't end refuses.
+    if (group && !(await processGroupGone(group, check))) { check(); throw new AgentProcessRunningError(name); }
+    check();
+    const first = await worktreeChanges(config, instanceDir); check();
+    if (!first) return;                                                     // already gone
+    if (first.changes !== 0) throw refused(first.changes);
+    // Only a real worktree is moved (its `.git` is git's pointer file), and never over an earlier attempt's copy.
+    const dotGit = await readFile(join(path, ".git"), "utf8").catch(() => ""); check();
+    if (!dotGit.startsWith("gitdir: ") || existsSync(aside) || existsSync(marker)) throw refused(null);
+    const gitdir = resolve(path, dotGit.slice("gitdir: ".length).trim());
+    const why = (err: unknown): unknown => superseded || err instanceof UncommittedWorktreeError || err instanceof WorktreeInUseError ? err : refused(null);
+    // The marker first (#5082 review r4): a stop at any later point — locked, renamed aside, deleting — leaves it for
+    // startup, which undoes only what is AgEnD's own.
+    let stage: "none" | "marked" | "locked" | "aside" = "none";
+    try {
+      await writeFile(marker, JSON.stringify({ agent: name, worktree: path, source, gitdir }) + "\n", { flag: "wx" }); stage = "marked"; check();
+      // Locked so a prune anywhere in the repo keeps its record while the folder is away; one someone else locked is
+      // not ours to remove.
+      await gitAsync(["worktree", "lock", "--reason", AGEND_WORKTREE_LOCK, path], source).catch(() => { throw refused(null); });
+      stage = "locked"; check();
+      await rename(path, aside); stage = "aside"; check();
+      // Open in a shell or editor (a current folder or an open file in it): the person is at work there. Back it goes,
+      // no waiting. Looked for BEFORE the last check (#5082 review r5): a process that writes and quits after that
+      // check had it open now. Where this host can't tell (null), the delete goes ahead: the limit the design note states.
+      const open = await worktreeInUse(realpathSync(aside)); check();
+      if (open === true) throw new WorktreeInUseError(name, path);
+      const frozen = await worktreeChanges({ ...config, working_directory: aside }, instanceDir); check();
+      if (!frozen || frozen.changes !== 0) throw refused(frozen ? frozen.changes : null);
+    } catch (err) {
+      if (stage === "aside") {
+        try { await rename(aside, path); stage = "locked"; } catch (back) {
+          // Kept, with its marker and lock: startup puts it back. Said, so it is never silently lost.
+          this.ctx.logger.error({ err: back, worktree: path, aside }, "Couldn't put a checked worktree back; kept beside it, startup puts it back");
+          throw why(err);
+        }
+      }
+      if (stage === "locked") await unlockOwnWorktree(gitdir);          // before the marker goes: a stop between is still found
+      if (stage !== "none") await unlink(marker).catch(() => undefined);
+      throw why(err);
+    }
+    // What was checked is what goes. From here nothing is put back.
+    await rm(aside, { recursive: true, force: true });
+    await unlockOwnWorktree(gitdir);
+    await gitAsync(["worktree", "prune"], source).catch(() => undefined);
+    await unlink(marker).catch(() => undefined);
+    this.ctx.logger.info({ worktree: path }, "Removed git worktree (nothing uncommitted)");
+  }
+
+  /**
+   * M-4350: startup's half of removeWorktreeKeepingWork. A worktree AgEnD had renamed aside to check (`<path>.agend-
+   * removing`, with its marker naming this agent) when it stopped is renamed back and unlocked. It is never deleted
+   * here: what can't be put back (something is at its path again, or its marker doesn't name this agent) stays where
+   * it is and is said in the log. Never throws.
+   */
+  async restoreInterruptedWorktreeRemovals(): Promise<void> {
+    for (const [name, config] of Object.entries(this.ctx.fleetConfig?.instances ?? {})) {
+      try {
+        if (!config.worktree_source || !config.working_directory) continue;
+        const path = config.working_directory, aside = worktreeAside(path), marker = worktreeAsideMarker(path);
+        if (!existsSync(aside) && !existsSync(marker)) continue;
+        const record = ((): { agent?: unknown; worktree?: unknown } | null => {
+          try { return JSON.parse(readFileSync(marker, "utf8")) as { agent?: unknown; worktree?: unknown }; } catch { return null; }
+        })();
+        if (!record || record.agent !== name || record.worktree !== path) {
+          this.ctx.logger.error({ name, worktree: path, aside, marker }, "A worktree copy set aside for removal has no marker naming this agent; left as it is");
+          continue;
+        }
+        // The folder the marker is about (the copy aside, else the path) must point at the git record the marker names,
+        // before anything moves (#5082 review r5): another record's folder is neither put back nor unlocked.
+        const here = existsSync(aside) ? aside : path;
+        const dotGit = existsSync(join(here, ".git")) ? readFileSync(join(here, ".git"), "utf8") : "";
+        const now = dotGit.startsWith("gitdir: ") ? resolve(here, dotGit.slice("gitdir: ".length).trim()) : null;
+        const named = typeof (record as { gitdir?: unknown }).gitdir === "string" ? (record as { gitdir: string }).gitdir : now;
+        // A copy aside goes back only with a pointer that is there, readable, and the marker's (#5082 review r6).
+        if ((now && named && now !== named) || (here === aside && (!now || !named))) {
+          this.ctx.logger.error({ name, worktree: path, folder: here, marker }, "A worktree set aside for removal doesn't point at the git record its marker names; left as it is, its lock and marker too");
+          continue;
+        }
+        // Stopped before the rename (marked, maybe locked): only AgEnD's own lock goes. Renamed aside: back first.
+        if (existsSync(aside)) {
+          if (existsSync(path)) {
+            this.ctx.logger.error({ name, worktree: path, aside }, "A worktree copy set aside for removal can't go back: its path is in use; both kept");
+            continue;
+          }
+          const { rename } = await import("node:fs/promises");
+          await rename(aside, path);
+          this.ctx.logger.warn({ name, worktree: path }, "Put back a worktree AgEnD had set aside to delete when it stopped (nothing was deleted)");
+        }
+        // Only AgEnD's own lock, on the record the marker names.
+        if (named) await unlockOwnWorktree(named);
+        const { unlink } = await import("node:fs/promises");
+        await unlink(marker).catch(() => undefined);
+      } catch (err) {
+        this.ctx.logger.error({ err, name }, "Couldn't put back a worktree set aside for removal; left as it is");
+      }
+    }
+  }
+
   async remove(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution, transition?: TransitionHandle): Promise<void> {
     // Automatic topology reconciliation must never reach the destructive path.
     assertExplicitInstanceRemoval(authorization);
@@ -2684,11 +2901,17 @@ export class InstanceLifecycle {
       return;
     }
 
+    // M-4350 (sub-topic chats §3): uncommitted work in the agent's own worktree stops the removal here, before anything
+    // is stopped, unless the caller was told and chose to discard it. Commits are safe either way (the branch stays).
+    // FleetManager asks first too (refuseUncommittedWork), before its own clean-up; this is for every other caller.
+    await this.refuseUncommittedWork(name, authorization); check();
+
     // Clean up schedules
     // Access scheduler through fleetConfig — scheduler is managed by FleetManager
     // We just clean up instance-related data here
 
     // Stop daemon and clean up tmux window (handles both in-memory and orphaned cases)
+    const group = await this.agentProcessGroup(name); check();
     await this.stop(name, transition); check();
 
     // Clean up backend config files (MCP config, instructions, etc.)
@@ -2729,7 +2952,15 @@ export class InstanceLifecycle {
     } catch { /* best effort */ }
 
     // Clean up git worktree if applicable
-    if (config.worktree_source && config.working_directory) {
+    // M-4350: without the person's choice to discard, nothing is forced, whatever is at the path now (one that
+    // reappeared included): checked, then removed or refused (removeWorktreeKeepingWork); a refusal keeps the agent's
+    // entry and its worktree, the agent stopped. A record left by a folder already gone is pruned (a worktree set
+    // aside by a removal is locked, so a prune keeps it).
+    if (config.worktree_source && config.working_directory && !authorization.discardChanges) {
+      check(); await this.removeWorktreeKeepingWork(name, execution, group); check();
+      await gitAsync(["worktree", "prune"], config.worktree_source).catch(() => undefined); check();
+    } else if (config.worktree_source && config.working_directory) {
+      // The person chose to discard what is there: git removes it with --force, or rm as the backstop.
       if (!existsSync(config.working_directory)) {
         this.ctx.logger.info({ worktree: config.working_directory }, "Worktree directory already gone, skipping removal");
       } else {
@@ -3236,7 +3467,28 @@ export class InstanceLifecycle {
     }
 
     // topic_deleted is the platform's answer, never the request; when the topic stays, topic_reason says why.
-    const topic = await this.ctx.removeInstanceAndTopic(instanceName, authorizeExplicitInstanceRemoval("delete-instance-tool"), { deleteTopic });
+    let topic: TopicDeleteOutcome;
+    try {
+      topic = await this.ctx.removeInstanceAndTopic(instanceName,
+        authorizeExplicitInstanceRemoval("delete-instance-tool", { discardChanges: args.discard_changes === true }), { deleteTopic });
+    } catch (err) {
+      // M-4350: refused before anything stopped. Say what is at stake and how to go ahead; the branch is never touched.
+      if (err instanceof UncommittedWorktreeError) {
+        respond(null, `delete_instance refused: ${err.message}. Commit the work on its branch, or call again with `
+          + `discard_changes: true to discard it (its branch and commits stay).`);
+        return;
+      }
+      if (err instanceof WorktreeInUseError) {
+        respond(null, `delete_instance refused: ${err.message}. Close it, then call again.`);
+        return;
+      }
+      if (err instanceof AgentProcessRunningError) {
+        respond(null, `delete_instance refused: ${err.message}. Stop it and call again, or call again with discard_changes: true `
+          + `(its branch and commits stay).`);
+        return;
+      }
+      throw err;
+    }
     respond({ success: true, name: instanceName, topic_deleted: topic.deleted, ...(topic.deleted ? {} : { topic_reason: topic.reason }) });
   }
 

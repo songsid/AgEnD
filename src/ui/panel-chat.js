@@ -1,6 +1,7 @@
 import { focusComposerStrip } from "/assets/composer-focus.js";
 import { previewReplyFile, replyPreviewLabel } from "./reply-file-preview.js";
 import { NativePaneRecovery } from "./native-pane-recovery.js";
+import { discards, discardWarning, inUseText, refusedForChanges, refusedInUse, refusedRunning, refusedText, runningText, worktreeChangesOf } from "./worktree-delete.js";
 import { applyColumns, ClearColumns, ColumnMenu, columnsActive, columnsLabel, loadColumns, NO_COLUMNS, saveColumns } from "./report-columns.js";
 import { GeneralLocation } from "./general-location.js";
 // #1408 step 1: the chat panel. Behind the session gate (/ui/js/), loaded by the app with a dynamic import in "full"
@@ -1731,25 +1732,45 @@ function FileChip({ f, i, name, bindings }) {
 
 // ── Dialogs ──
 
-function DeleteDialog({ name, inst, onClose, onDeleted = () => navigate("/ui") }) {
+export function DeleteDialog({ name, inst, onClose, onDeleted = () => navigate("/ui") }) {
   // The dialog's own lease: it ends when the dialog goes (closed, or the chat left for another page). The delete
   // may still finish on the server, and says so, but a dialog that is gone never closes or navigates the page the
   // person is on now (#1425 review).
   const lease = useLease(`delete:${name}`);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
+  // M-4350: what the delete would discard from the agent's own worktree, asked when the dialog opens.
+  const [worktree, setWorktree] = useState(null);
+  // Each answer is kept only while it is the newest thing known: a delete started (or a later read) retires an
+  // earlier read, so a slow first answer never replaces the count a refusal brought.
+  const asked = useRef(0);
+  useEffect(() => {
+    if (inst?.runtime === "windows") return;
+    const mine = ++asked.current;
+    let live = true; void worktreeChangesOf(name).then((w) => { if (live && asked.current === mine) setWorktree(w); });
+    return () => { live = false; };
+  }, [name]);
   const want = `delete ${name}`;
   async function go() {
     if (typed !== want || busy) return;
     setBusy(true);
+    asked.current++;                                   // what was asked before now is no longer news
     let r, handedOver = false;
     // Deleting an instance may need a fleet admin's confirmation (#1423): then the dialog goes at once and the shell
     // follows the request. From then on the dialog is done: the decision is said in a toast, and it never closes or
     // navigates anything (the person may be anywhere by then).
     try {
-      const res = await confirmedWrite(inst?.runtime === "windows" ? `/ui/instances/${encodeURIComponent(name)}` : `/ui/instances/${encodeURIComponent(name)}/delete`, { method: inst?.runtime === "windows" ? "DELETE" : "POST", body: inst?.runtime === "windows" ? {} : { confirm: typed }, label: t("chat.deleteTitle", name),
+      const res = await confirmedWrite(inst?.runtime === "windows" ? `/ui/instances/${encodeURIComponent(name)}` : `/ui/instances/${encodeURIComponent(name)}/delete`, { method: inst?.runtime === "windows" ? "DELETE" : "POST", body: inst?.runtime === "windows" ? {} : { confirm: typed, ...(discards(worktree) ? { discard_changes: true } : {}) }, label: t("chat.deleteTitle", name),
         onPending: (_id, view) => { handedOver = true; toast(t(selfConfirmed(view) ? "app.pendingSelfSent" : "app.pendingSent")); if (lease.current()) { setBusy(false); onClose(); } } });
-      r = res.ok ? res.body || {} : { error: (res.body && res.body.error) || `HTTP ${res.status}` };
+      r = res.ok ? res.body || {} : { error: refusedForChanges(res.body) ? refusedText() : refusedInUse(res.body) ? inUseText()
+        : refusedRunning(res.body) ? runningText() : (res.body && res.body.error) || `HTTP ${res.status}` };
+      // Changed while the dialog was open: the refusal's own count is shown at once, then what is there now (a failed
+      // re-read keeps the refusal's). Delete stays held until then, so the next one is an informed one.
+      if (refusedForChanges(res.body)) {
+        if (lease.current()) setWorktree({ changes: typeof res.body.changes === "number" ? res.body.changes : null });
+        const mine = ++asked.current, now = await worktreeChangesOf(name);
+        if (now && lease.current() && asked.current === mine) setWorktree(now);
+      }
     } catch (err) { r = { error: err && err.message ? err.message : t("chat.disconnected") }; }
     if (r && r.error) { toast(r.error, false); if (!handedOver && lease.current()) setBusy(false); return; }
     toast(t("chat.instanceDeleted", name));
@@ -1764,6 +1785,7 @@ function DeleteDialog({ name, inst, onClose, onDeleted = () => navigate("/ui") }
     actions=${html`<button type="button" class="btn" onClick=${onClose} disabled=${busy}>${t("chat.cancel")}</button>
       <button type="button" class="btn btn-danger" disabled=${typed !== want || busy} onClick=${go}>${t("chat.deleteGo")}</button>`}>
     <p>${t("chat.deleteHelp", name)}</p>
+    ${discardWarning(worktree) ? html`<p class="feedback warning" role="status" data-worktree-changes=${worktree.changes ?? "unknown"}>${discardWarning(worktree)}</p>` : null}
     <label class="field"><span class="sr-only">${t("chat.deleteHelp", name)}</span>
       <input type="text" value=${typed} autocomplete="off" spellcheck=${false} placeholder=${want} onInput=${(e) => setTyped(e.target.value)}
         onKeyDown=${(e) => { if (e.key === "Enter") go(); }} /></label>

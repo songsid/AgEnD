@@ -56,6 +56,9 @@ From the 12/9 review, still open after #5014:
    (keeping `deployed_by` as an alias for existing entries).
 2. **A creator can't delete what it made.** `delete_instance` allows only self or General. Add: the instance's
    `created_by`.
+
+   *Items 1 and 2 moved out of PR 1 (#5082), into a PR of their own. Review found that `created_by` must first be
+   protected from Settings writes, and that teardown must keep its `deployed_by`-only check.*
 3. **Deletion force-removes the worktree.** `lifecycle.remove` runs `git worktree remove --force` with no dirty check,
    then `rm -rf` on failure. Change:
    - before removal, check `git status --porcelain` (tracked and untracked) in the worktree;
@@ -64,6 +67,17 @@ From the 12/9 review, still open after #5014:
    - dirty on an explicit `delete_instance`: refuse with the file count, unless the call says `discard_changes: true`.
      A person's dashboard delete asks first.
    - Commits on the worktree's branch are safe either way: `git worktree remove` keeps the branch.
+   - **As built (PR 1, #5082).** Without `discard_changes` nothing is forced:
+     1. the agent's own process group has exited. It is ended if need be, but only while it's provably the same group: its leader has the start time read before the stop, or, with the leader provably gone, every process in the group was already in it then. Otherwise the delete refuses with "one of its processes is still running";
+     2. the worktree is checked in place;
+     3. a marker naming the agent is written beside it;
+     4. git locks it (reason `agend-removing`);
+     5. it is renamed to `<path>.agend-removing`;
+     6. no process may have the copy open (a shell's current folder or an editor's open file; `/proc` on Linux and WSL, `lsof` on macOS), and only then is it checked again, whole. So anything written after that check comes from a process that had the copy open when it was looked for;
+     7. only then is it deleted, unlocked and pruned.
+
+     Anything that counts, an open one, or any failure puts it back and refuses. Startup puts back a copy a stop left aside, but only when its `.git` pointer matches the marker, and never deletes one. AgEnD's own files count as AgEnD's by content only: recomputed from the bundled source, or a sha256 recorded when AgEnD wrote them. An initialized submodule counts, even when clean.
+   - **Stated limits.** Where the host can't be inspected (another OS, or the inspection fails), or for another user's processes, a process already inside the folder could still write into the copy between the last check and the delete. A `SKILL.md`, the manifest or `core-rules.md` written by an older AgEnD counts as the person's (the delete asks) until the next start rewrites it.
 
 Effort (agent wall-clock, one dev agent, including review): about half a day.
 
@@ -392,7 +406,7 @@ Five PRs, about six and a half agent-days for one dev agent, including reviews. 
 
 | PR | Scope | Effort | Needs |
 |---|---|---|---|
-| 1 | Phase 0 gaps (§3): `created_by`, creator may delete, clean-only worktree removal | ~0.5 day | — |
+| 1 | Phase 0 gaps (§3): clean-only worktree removal (#5082). `created_by` and creator delete follow in a PR of their own | ~0.5 day | — |
 | 2 | Child instances on the web, workers included. Covers: `parent`; start from the web and by proposal; the handoff; its own worktree or folder; skills and `soul.md` copied in, read-only; the uncommitted-work card; Close with a conclusion; informing the parent without a turn (§9); idle archive after 24 h; reopen; delete 30 days after archive; caps (3 per agent, 10 per Fleet) and depth; restart reconcile; sidebar nesting. Reserves the card-bound fields and `card_sub_chats` (read as off). | ~2.5 days | PR 1 |
 
 **Phase 2: task-card sub-chats (PR 3, ~1.5 days).** Right after phase 1 (user 12/10). This is the #4459 case: one dev

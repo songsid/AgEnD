@@ -2875,6 +2875,13 @@ export class Daemon extends EventEmitter {
   private nativeFleetBridge?: { current(): boolean; send(message: Record<string, unknown>): void };
   private nativeTranscriptSource?: TranscriptSource;
   usesNativePane(): boolean { return !!this.nativePaneLifecycle; }
+  /** M-4350: the agent's own process group (its tmux pane's process); null for a native pane or with no pane. */
+  async processGroup(): Promise<number | null> {
+    const windowId = this.nativePaneLifecycle ? null : this.tmux?.getWindowId();
+    if (!windowId?.trim()) return null;
+    const pid = await this.paneHost.getPanePid(this.tmuxSessionName, windowId).catch(() => null);
+    return pid && Number.isSafeInteger(pid) && pid > 1 ? pid : null;
+  }
   /** cc3ce4fe: the CLI version this pane's launch actually ran, as its helper recorded it (undefined: not known). */
   nativePaneCliVersion(): string | undefined { try { return this.nativePaneLifecycle?.snapshot?.()?.cliVersion; } catch { return undefined; } }
   logNativeInputRefusal(details: import("./pane-port.js").PaneInputDiagnostic): void {

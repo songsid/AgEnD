@@ -25,6 +25,7 @@ import "./agent-page-strings.js";
 import { pt } from "./agent-page-strings.js";
 import { operationActive, startOperation, takeLeftover } from "./settings-apply.js";
 import { batchImpact, impactOf, shortName } from "./settings-model.js";
+import { discards, discardWarning, worktreeChangesOf } from "./worktree-delete.js";
 import { stagedChangeCount } from "./settings-change-count.js";
 import { AGENT_CATEGORIES, AgentFields, CLASSIC_CATEGORIES, ClassicFields, ask, useAgentForm, useClassicForm } from "./settings-dialogs.js";
 import { NATIVE_CATEGORIES, NativeFields, useNativeForm } from "./native-instance-settings.js";
@@ -329,10 +330,14 @@ export function AgentSettingsPanels({ name, kind, cat, sess, onDirty }) {
   if (!inst && !room) return html`<p class="note">${pt("notConfigured")}</p>`;
   // A deletion is staged on the same key as this agent's edits: say so, and stop staging edits over it.
   const onDelete = async () => {
-    if (!(await ask(tn("deleteAgent", name), { confirmLabel: tn("deleteAgentMenu"), danger: true }))) return;
     const native = inst.runtime === "windows";
+    // M-4350: the agent's own worktree is asked first; the question says what the delete would discard.
+    const worktree = native ? null : await worktreeChangesOf(name);
+    const warning = discardWarning(worktree);
+    if (!(await ask(warning ? `${tn("deleteAgent", name)} ${warning}` : tn("deleteAgent", name), { confirmLabel: tn("deleteAgentMenu"), danger: true }))) return;
     stage(`agent:${name}`, { label: tn("deleteAgentLabel", name), impact: native ? "now" : impactOf(ctx.schema, "instance.delete"),
-      request: { method: "DELETE", url: native ? `/ui/instances/${encodeURIComponent(name)}` : `/api/settings/fleet/instances/${encodeURIComponent(name)}` } }, false);
+      request: { method: "DELETE", url: native ? `/ui/instances/${encodeURIComponent(name)}`
+        : `/api/settings/fleet/instances/${encodeURIComponent(name)}${discards(worktree) ? "?discard_changes=1" : ""}` } }, false);
   };
   return html`${kind === "classic" ? html`<p class="s-info"><span aria-hidden="true">ⓘ</span><span>${pt("classicNote")}</span></p>` : null}
     ${deleting ? html`<p class="feedback warning" role="status">${tn("deleteAgentLabel", name)}</p>` : null}
