@@ -341,30 +341,55 @@ describe("#1555 review", () => {
     expect(leftovers(dataDir)).toEqual([]);
   });
 
-  /** The first bytes, then the event loop held for `holdMs` (the stall timer cannot run), then the rest at once. */
-  const late = (holdMs: number) => () => {
-    let sent = false;
-    return new Response(new ReadableStream<Uint8Array>({
-      start(c) { c.enqueue(new Uint8Array(BINARY.subarray(0, 5))); },
-      pull(c) {
-        if (sent) return;
-        sent = true;
-        const until = performance.now() + holdMs; while (performance.now() < until) { /* hold the loop */ }
-        c.enqueue(new Uint8Array(BINARY.subarray(5))); c.close();
-      },
-    }), { status: 200, headers: { "content-length": String(BINARY.length) } });
-  };
   it("bytes that arrive after the stall deadline are not accepted, even though the timer has not run yet", async () => {
     const { deb: _none, ...githubOnly } = LINUX;
-    const dataDir = scratch();
-    const err = await ensureCloudflared(base(dataDir, { fetchImpl: network({ github: late(140) }).fetchImpl, pin: pin(githubOnly), stallMs: 80 })).catch(e => e);
-    expect(err).toMatchObject({ kind: "download-failed" });
-    expect(err.message).toMatch(/^stalled/);
-    expect(existsSync(join(dataDir, "bin", "cloudflared"))).toBe(false);
-    expect(leftovers(dataDir)).toEqual([]);
-    const ok = scratch(); // control: inside the deadline
-    await ensureCloudflared(base(ok, { fetchImpl: network({ github: late(10) }).fetchImpl, pin: pin(githubOnly), stallMs: 80 }));
-    expect(installed(ok)).toEqual(BINARY);
+    const stallMs = 80;
+    let now = 0;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      const download = (dataDir: string, gap: number, received: number[]) => {
+        // Move the admission clock without dispatching timer callbacks. With no
+        // read-ahead, the second pull waits until the first chunk is written.
+        now = 0;
+        let first = true;
+        const net = network({ github: () => new Response(new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (first) {
+              first = false;
+              now = 60;
+              controller.enqueue(new Uint8Array(BINARY.subarray(0, 5)));
+              return;
+            }
+            now += gap;
+            controller.enqueue(new Uint8Array(BINARY.subarray(5)));
+            controller.close();
+          },
+        }, { highWaterMark: 0 })) });
+        return ensureCloudflared(base(dataDir, {
+          fetchImpl: net.fetchImpl, pin: pin(githubOnly), stallMs,
+          onProgress: (p: CloudflaredInstallProgress) => { if (p.phase === "downloading") received.push(p.received); },
+        }));
+      };
+
+      const dataDir = scratch();
+      const lateBytes: number[] = [];
+      await expect(download(dataDir, stallMs + 1, lateBytes)).rejects.toMatchObject({
+        kind: "download-failed", message: expect.stringMatching(/^stalled/),
+      });
+      expect(lateBytes).toEqual([0, 5]);
+      expect(existsSync(join(dataDir, "bin", "cloudflared"))).toBe(false);
+      expect(leftovers(dataDir)).toEqual([]);
+
+      const ok = scratch();
+      const onTimeBytes: number[] = [];
+      await download(ok, stallMs - 1, onTimeBytes);
+      expect(onTimeBytes).toEqual([0, 5, BINARY.length]);
+      expect(installed(ok)).toEqual(BINARY);
+    } finally {
+      clock.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("a wrong package, then GitHub: ② is active again (no ③) while GitHub downloads, and a GitHub 404 fails at ②", async () => {
