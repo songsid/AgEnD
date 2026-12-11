@@ -144,7 +144,8 @@ interface RecordEntry {
   execution?: SettingsExecution;
 }
 export class SettingsConfirmationError extends Error {
-  constructor(readonly status: number, readonly code: string) { super(code); }
+  /** `detail`: a plain sentence for the requester, when the code alone would not tell them what to fix (M-4386). */
+  constructor(readonly status: number, readonly code: string, readonly detail?: string) { super(code); }
 }
 
 /** One memory-only owner for chat and host claims. No HTTP confirmation method. */

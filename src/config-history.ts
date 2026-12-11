@@ -8,6 +8,7 @@ import yaml from "js-yaml";
 import { ensureAgendHome } from "./agend-home.js";
 import { validateClassicBotConfig, validateFleetConfig } from "./config-validator.js";
 import { unshareParsed } from "./yaml-shared-nodes.js";
+import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 import { t } from "./locale.js";
 
 export type ConfigFile = "fleet.yaml" | "classicBot.yaml";
@@ -61,8 +62,7 @@ export function checkConfigSyntax(source: string, file: ConfigFile): unknown {
     throw new ConfigSyntaxError(file, where.line, where.col, safeYamlReason(error.code));
   }
   try {
-    const safe = file === "fleet.yaml" ? source.replace(/(?<=:\s+|[-]\s+)(\d{16,})(?=\s*$)/gm, (_, d) => `"${d}"`) : source;
-    return unshareParsed(yaml.load(safe), file);
+    return unshareParsed(file === "fleet.yaml" ? loadYamlKeepingIds(source) : yaml.load(source), file);
   } catch (error) {
     if (error instanceof yaml.YAMLException) throw new ConfigSyntaxError(file, (error.mark?.line ?? 0) + 1,
       (error.mark?.column ?? 0) + 1, safeYamlReason(undefined, error.reason));
