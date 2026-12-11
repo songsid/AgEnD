@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "id": "star-tavern",
+  "name": "星象酒館",
+  "entryRegion": "star-tavern",
+  "welcome": false,
+  "unmetNames": "？？？",
+  "messenger": {
+    "name": "傳訊水晶",
+    "app": "星語",
+    "art": {
+      "idle": "ui/crystal/crystal-idle.webp",
+      "unread": "ui/crystal/crystal-unread.webp",
+      "frame": "ui/crystal/star-chart-frame.webp",
+      "surface": "ui/crystal/star-chart-surface.webp",
+      "incoming": "ui/crystal/message-incoming.webp",
+      "outgoing": "ui/crystal/message-outgoing.webp",
+      "avatarFrame": "ui/crystal/avatar-frame.webp",
+      "appointment": "ui/crystal/appointment-idle.webp",
+      "appointmentActive": "ui/crystal/appointment-active.webp",
+      "seal": "ui/crystal/commission-seal.webp",
+      "bondCard": "ui/crystal/bond-card-9slice.webp",
+      "bondMark": "ui/crystal/bond-constellation.webp"
+    }
+  },
+  "openings": {
+    "standard": {
+      "name": "新來的冒險者",
+      "playerName": "冒險者",
+      "switches": {
+        "agent": false,
+        "pat": false,
+        "outfit": false
+      },
+      "hideCharacters": [
+        "sparrow"
+      ],
+      "lockedCharacters": [
+        "sparrow"
+      ],
+      "questionAffection": 10,
+      "emptyInbox": "傳訊水晶還沒有和任何人連上。"
+    },
+    "thorne": {
+      "name": "索恩",
+      "playerName": "索恩",
+      "hidden": true,
+      "hideCharacters": [
+        "thorn"
+      ],
+      "keyAgents": [
+        "sparrow"
+      ]
+    }
+  }
+}

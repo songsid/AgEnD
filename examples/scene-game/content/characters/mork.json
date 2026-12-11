@@ -1,0 +1,220 @@
+{
+  "version": 1,
+  "id": "mork",
+  "name": "莫克",
+  "affiliation": "公會櫃檯兼訓練場教官",
+  "npc": true,
+  "homeLocationId": "star-tavern-hall",
+  "schedule": {
+    "night": "star-tavern-bar"
+  },
+  "absent": [
+    "morning",
+    "noon"
+  ],
+  "idleImage": "chars/mork/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/mork/default/normal.webp",
+        "happy": "chars/mork/default/happy.webp",
+        "angry": "chars/mork/default/angry.webp",
+        "shy": "chars/mork/default/shy.webp",
+        "sleepy": "chars/mork/default/sleepy.webp",
+        "surprised": "chars/mork/default/surprised.webp",
+        "troubled": "chars/mork/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 150,
+      "y": 29,
+      "w": 300,
+      "h": 300
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "哈哈！新面孔！先讓我看看你握劍的手！",
+            "expression": "happy"
+          },
+          {
+            "text": "要登記找櫃檯！要練功找我！",
+            "expression": "normal"
+          },
+          {
+            "text": "別怕，我只咬壞人！",
+            "expression": "happy"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "哈哈！又是你小子！今天手上的繭有沒有多一點？",
+            "expression": "happy"
+          },
+          {
+            "text": "來訓練場的路認得了吧！別偷懶！",
+            "expression": "normal"
+          },
+          {
+            "text": "別怕，今天我沒喝酒！……大概！",
+            "expression": "happy"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（一巴掌拍在肩上）你小子，站得比上次穩了！",
+            "expression": "happy"
+          },
+          {
+            "text": "晚上有空？老規矩，我請！……才、才不是擔心你有沒有吃飯！",
+            "expression": "shy"
+          },
+          {
+            "text": "有事就說，莫克耳朵大，聽得見！",
+            "expression": "normal"
+          }
+        ]
+      }
+    ],
+    "pat": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "喂！誰准你摸的！",
+            "expression": "angry"
+          },
+          {
+            "text": "（獠牙露了一下）膽子不小啊你！",
+            "expression": "surprised"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "哈哈！也罷，今天心情好！",
+            "expression": "happy"
+          },
+          {
+            "text": "（大手一揮）要摸就摸，輕點，別被人看見！",
+            "expression": "shy"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（笑得肩膀直抖）你小子！想摸就摸！",
+            "expression": "happy"
+          },
+          {
+            "text": "（耳朵紅了）……別告訴別人我讓你摸！",
+            "expression": "shy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "q1",
+      "ask": "你在公會做什麼？",
+      "answer": [
+        "他管紙，我管人！",
+        "新人要練功，來訓練場找我。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q2",
+      "ask": "能教我幾招嗎？",
+      "answer": [
+        "哈哈！先學挨打！學會卸力再說！",
+        "手臂放鬆，別硬撐。"
+      ],
+      "expression": "happy"
+    },
+    {
+      "id": "q3",
+      "ask": "那把巨錘是？",
+      "answer": [
+        "碎顎。放在訓練場，不帶進大廳。",
+        "當年勇？下回喝酒再講！"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q5",
+      "ask": "訓練場幾點開？",
+      "answer": [
+        "天一亮就開！",
+        "遲到的，先挨三下！"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "happy",
+      "minLevel": 3
+    },
+    {
+      "id": "q6",
+      "ask": "你的傷疤怎麼來的？",
+      "answer": [
+        "這道？當年勇！",
+        "……下回喝酒再講，細節我會記得更帥！"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "happy",
+      "minLevel": 3
+    },
+    {
+      "id": "q7",
+      "ask": "你為什麼退役？",
+      "answer": [
+        "……我怕自己失控。",
+        "打架我不怕，怕的是分不清敵友。",
+        "別露出那種表情！我現在好得很！"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "troubled",
+      "minLevel": 6
+    },
+    {
+      "id": "q8",
+      "ask": "我會好好練的。",
+      "answer": [
+        "哈哈！這才像話！",
+        "記住，真正的強者，是保護弱者的！"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "happy",
+      "minLevel": 6
+    }
+  ]
+}

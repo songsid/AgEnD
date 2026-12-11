@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "heise",
+  "name": "黑瀨",
+  "affiliation": "公會的冒險者",
+  "npc": true,
+  "homeLocationId": "star-tavern-bar",
+  "absent": [
+    "morning",
+    "noon",
+    "night"
+  ],
+  "idleImage": "chars/heise/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/heise/default/normal.webp",
+        "happy": "chars/heise/default/happy.webp",
+        "angry": "chars/heise/default/angry.webp",
+        "shy": "chars/heise/default/shy.webp",
+        "sleepy": "chars/heise/default/sleepy.webp",
+        "surprised": "chars/heise/default/surprised.webp",
+        "troubled": "chars/heise/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 137,
+      "y": 87,
+      "w": 247,
+      "h": 247
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "我只是想看看你水壺的花紋——很漂亮嘛。不好意思不好意思。",
+            "expression": "happy"
+          },
+          {
+            "text": "嘿嘿——想要？自個兒過來拿呀！",
+            "expression": "happy"
+          },
+          {
+            "text": "沒牙，別啄人家。……抱歉，牠只是好奇。",
+            "expression": "troubled"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

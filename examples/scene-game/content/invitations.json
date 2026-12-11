@@ -1,0 +1,18 @@
+{
+  "silverbeard-old-seat": {
+    "version": 1,
+    "id": "silverbeard-old-seat",
+    "name": "留了位子",
+    "kind": "invitation",
+    "characterId": "silverbeard",
+    "locationId": "star-tavern-bar",
+    "timeSlots": [
+      "evening"
+    ],
+    "messages": [
+      "今晚來坐坐。",
+      "窖裡有一桶開了。",
+      "老位子，留著。"
+    ]
+  }
+}

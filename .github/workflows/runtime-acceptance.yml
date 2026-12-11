@@ -8,7 +8,8 @@
 # covers the Mac.
 # Pull requests (the user, 2026-11-02: fewer checks): one Linux x64 runner — install-run on the oldest and the newest
 # system Node (16, 22), the hop on 18 (the oldest Node where both of its legs run). The full matrix — arm64, the Macs,
-# every Node — runs on a release tag, weekly and on demand, before anything ships.
+# every Node — runs on a release tag, weekly and on demand, before anything ships. Manual dispatch can also
+# select just the Intel macOS install matrix.
 name: Runtime acceptance
 
 on:
@@ -35,6 +36,11 @@ on:
   schedule:
     - cron: '17 3 * * 1'   # weekly, Monday 03:17 UTC: the macOS cells
   workflow_dispatch:
+    inputs:
+      intel_install_only:
+        description: Run only the Intel macOS install matrix
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -74,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","macos-15-intel"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || inputs.intel_install_only && '["macos-15-intel"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","macos-15-intel"]') }}
         # The system Node is never a reason to refuse where a bundled Node applies (#1450, user 2026-10-09): 16 and 18
         # install and run too — AgEnD runs on the bundled Node, whatever Node runs npm. A pull request runs the two
         # ends: 16 (npm 8, node-gyp) and 22.
@@ -104,13 +110,44 @@ jobs:
         with:
           python-version: '3.11'
       - name: tmux for the scratch daemon
-        run: command -v tmux || { if [ "$(uname)" = Darwin ]; then brew install tmux; else sudo apt-get install -y tmux; fi; }
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          trap 'echo "::error::Could not provision tmux for the scratch daemon. Check the download, integrity, or package manager output above."' ERR
+          echo "Checking tmux for the scratch daemon (5-minute setup limit)."
+          if ! command -v tmux; then
+            if [[ "$RUNNER_OS" == macOS && "$RUNNER_ARCH" == X64 ]]; then
+              # Homebrew can build from source on Intel. Use the same prebuilt package the candidate pins.
+              tmux_dir="$(mktemp -d "$RUNNER_TEMP/scratch-tmux.XXXXXX")"
+              read -r url integrity < <(node -p '
+                const { resolved, integrity } = require("./package-lock.json").packages["node_modules/@songsid/agend-tmux-darwin-x64"];
+                resolved + " " + integrity
+              ')
+              curl --fail --silent --show-error --location --connect-timeout 15 --max-time 120 \
+                "$url" --output "$tmux_dir/tmux.tgz"
+              node -e '
+                const fs = require("node:fs");
+                const { createHash } = require("node:crypto");
+                const actual = "sha512-" + createHash("sha512").update(fs.readFileSync(process.argv[1])).digest("base64");
+                if (actual !== process.argv[2]) throw new Error("Intel tmux archive does not match package-lock.json");
+              ' "$tmux_dir/tmux.tgz" "$integrity"
+              tar -xzf "$tmux_dir/tmux.tgz" -C "$tmux_dir"
+              export PATH="$tmux_dir/package/bin:$PATH"
+              echo "$tmux_dir/package/bin" >> "$GITHUB_PATH"
+            elif [[ "$RUNNER_OS" == macOS ]]; then
+              brew install tmux
+            else
+              sudo apt-get install -y tmux
+            fi
+          fi
+          tmux -V
       - name: Install, select, open the DB, run the daemon — on the bundled Node
         run: bash scripts/ci/runtime-acceptance/install-run.sh "$RUNNER_TEMP/packages"
       - name: The service file starts the bundled Node
         run: bash scripts/ci/runtime-acceptance/install-run.sh "$RUNNER_TEMP/packages" service
 
   hop:
+    if: ${{ !inputs.intel_install_only }}
     needs: build
     strategy:
       fail-fast: false
@@ -154,6 +191,7 @@ jobs:
         run: bash scripts/ci/runtime-acceptance/hop.sh "$RUNNER_TEMP/packages"
 
   native-managers:
+    if: ${{ !inputs.intel_install_only }}
     # #1450 C6 (design "Tests"): the restart guard, systemd activation rollback and launchd single activation/recovery
     # against this runner's REAL service manager — private unit names/labels, a dummy long-running program, a real
     # package preimage; never com.agend.fleet. scripts/ci/runtime-acceptance/native-c6.mjs.

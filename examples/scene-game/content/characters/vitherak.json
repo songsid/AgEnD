@@ -1,0 +1,216 @@
+{
+  "version": 1,
+  "id": "vitherak",
+  "name": "維瑟拉克",
+  "affiliation": "流動商人",
+  "npc": true,
+  "homeLocationId": "star-tavern-bar",
+  "absent": [
+    "morning",
+    "noon",
+    "evening"
+  ],
+  "idleImage": "chars/vitherak/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/vitherak/default/normal.webp",
+        "happy": "chars/vitherak/default/happy.webp",
+        "angry": "chars/vitherak/default/angry.webp",
+        "shy": "chars/vitherak/default/shy.webp",
+        "sleepy": "chars/vitherak/default/sleepy.webp",
+        "surprised": "chars/vitherak/default/surprised.webp",
+        "troubled": "chars/vitherak/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 132,
+      "y": 30,
+      "w": 285,
+      "h": 285
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "您好，需要什麼嗎？",
+            "expression": "normal"
+          },
+          {
+            "text": "新客人？請坐。這取決於……您想買什麼。",
+            "expression": "normal"
+          },
+          {
+            "text": "稀奇的小東西，一律公道價。",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "啊，又見面了。這次，需要什麼嗎？",
+            "expression": "normal"
+          },
+          {
+            "text": "常客了呢。價錢方面，可以談談。",
+            "expression": "normal"
+          },
+          {
+            "text": "您上次看的那只小鏡子，我替您留著。這取決於……您想不想要。",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（推來一只小盒）樣品。不收費。……這是投資，不是人情。",
+            "expression": "happy"
+          },
+          {
+            "text": "您守信，這在我這行很少見。我記得。",
+            "expression": "normal"
+          },
+          {
+            "text": "通路最近不太穩。……這話，請當作沒聽過。",
+            "expression": "troubled"
+          }
+        ]
+      }
+    ],
+    "pat": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "……這項服務不在價目表上。",
+            "expression": "troubled"
+          },
+          {
+            "text": "（影子慢了半拍才閃開）您太失禮了。",
+            "expression": "surprised"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "（沒閃開）……這次，算您贈送。",
+            "expression": "normal"
+          },
+          {
+            "text": "您膽子不小。這點，我記下了。",
+            "expression": "happy"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（笑意到了眼睛）……下不為例。這是真話。",
+            "expression": "happy"
+          },
+          {
+            "text": "這筆不算帳。……不必說謝謝。",
+            "expression": "shy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "q1",
+      "ask": "你賣些什麼？",
+      "answer": [
+        "各地來的稀奇小東西，還有鑑定。",
+        "碎鏡碎片，能照出另一邊的風景。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q2",
+      "ask": "有什麼小道消息？",
+      "answer": [
+        "哪裡有好材料、誰在找人幫忙。",
+        "如果您願意付出相應的代價……"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q3",
+      "ask": "你是什麼種族？",
+      "answer": [
+        "種族？這個問題，不在今天的價目表上。"
+      ],
+      "expression": "troubled"
+    },
+    {
+      "id": "q4",
+      "ask": "最近生意如何？",
+      "answer": [
+        "有賺有賠。",
+        "您願意買東西，就是好消息。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 3
+    },
+    {
+      "id": "q5",
+      "ask": "你的影子……",
+      "answer": [
+        "影子？您累了。",
+        "……坐下喝點水吧。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "surprised",
+      "minLevel": 3
+    },
+    {
+      "id": "q6",
+      "ask": "你為什麼一直旅行？",
+      "answer": [
+        "通路就是生意，生意就是我。",
+        "停下來的商人，就不是商人了。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "troubled",
+      "minLevel": 6
+    },
+    {
+      "id": "q7",
+      "ask": "你有想去的地方嗎？",
+      "answer": [
+        "……這個問題，沒有人問過我。",
+        "價目表上沒有，我晚點算算看。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "shy",
+      "minLevel": 6
+    }
+  ]
+}

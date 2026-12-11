@@ -1,0 +1,216 @@
+{
+  "version": 1,
+  "id": "herbert",
+  "name": "赫伯特",
+  "affiliation": "冒險者公會會長（資深文書官）",
+  "npc": true,
+  "homeLocationId": "star-tavern-hall",
+  "absent": [
+    "morning"
+  ],
+  "idleImage": "chars/herbert/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/herbert/default/normal.webp",
+        "happy": "chars/herbert/default/happy.webp",
+        "angry": "chars/herbert/default/angry.webp",
+        "shy": "chars/herbert/default/shy.webp",
+        "sleepy": "chars/herbert/default/sleepy.webp",
+        "surprised": "chars/herbert/default/surprised.webp",
+        "troubled": "chars/herbert/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 133,
+      "y": 72,
+      "w": 294,
+      "h": 294
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "名字、職業，簽這裡。下一位。",
+            "expression": "normal"
+          },
+          {
+            "text": "（推了推眼鏡）新人？手續別漏。",
+            "expression": "normal"
+          },
+          {
+            "text": "……北邊那份委託，上一隊少了一個人。我只是在唸檔案。",
+            "expression": "troubled"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "又是你。報告記得交。",
+            "expression": "normal"
+          },
+          {
+            "text": "（推眼鏡）……卷宗裡剛好有你上次那份。剛好。",
+            "expression": "normal"
+          },
+          {
+            "text": "南邊那條路，上週有人回報落石。我只是整理資料。",
+            "expression": "troubled"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（把一份文件放在桌角）這份你可能用得上。我沒放過。",
+            "expression": "happy"
+          },
+          {
+            "text": "你坐一下。……不是命令。桌上有點心，小雀留的，我吃不完。",
+            "expression": "shy"
+          },
+          {
+            "text": "你的名字，我已經不用查檔案了。……去忙吧。",
+            "expression": "normal"
+          }
+        ]
+      }
+    ],
+    "pat": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "……（眼鏡滑到鼻尖）把手放下。",
+            "expression": "surprised"
+          },
+          {
+            "text": "公會內禁止肢體接觸。這是規定。",
+            "expression": "angry"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "（推了推眼鏡）……我只當沒看見。",
+            "expression": "troubled"
+          },
+          {
+            "text": "（嘆氣）今天文件多，別鬧。",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "……（眼神柔了一瞬，馬上推眼鏡蓋過去）",
+            "expression": "happy"
+          },
+          {
+            "text": "（別過臉翻卷宗）……咳。去忙你的。",
+            "expression": "shy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "q1",
+      "ask": "公會怎麼運作？",
+      "answer": [
+        "接委託，交報告，領報酬。",
+        "報告寫完整，是對自己負責。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q2",
+      "ask": "你一直在整理什麼？",
+      "answer": [
+        "卷宗。資訊就是生命。",
+        "知道得越多越安全，也越危險。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q3",
+      "ask": "委託有要注意的嗎？",
+      "answer": [
+        "……我看過回報，帶繩子。",
+        "我只是自言自語。"
+      ],
+      "expression": "troubled"
+    },
+    {
+      "id": "q5",
+      "ask": "會長平常做什麼？",
+      "answer": [
+        "整理、簽名、再整理。",
+        "你看到的，就是全部。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 3
+    },
+    {
+      "id": "q6",
+      "ask": "檔案可以看嗎？",
+      "answer": [
+        "可以看的，已經擺在櫃檯了。",
+        "不能看的……就沒放出來。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "troubled",
+      "minLevel": 3
+    },
+    {
+      "id": "q7",
+      "ask": "您年輕時去過哪？",
+      "answer": [
+        "到處跑過。",
+        "比文書該懂的，多一點。",
+        "……這句，請你保密。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "troubled",
+      "minLevel": 6
+    },
+    {
+      "id": "q8",
+      "ask": "有需要我幫忙的嗎？",
+      "answer": [
+        "……有。這疊卷宗，幫我分類。",
+        "不問為什麼，謝謝。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "happy",
+      "minLevel": 6
+    }
+  ]
+}

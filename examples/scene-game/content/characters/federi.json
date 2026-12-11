@@ -1,0 +1,216 @@
+{
+  "version": 1,
+  "id": "federi",
+  "name": "費德里神父",
+  "affiliation": "星霜鎮神父（傍晚駐吧台棋桌）",
+  "npc": true,
+  "homeLocationId": "star-tavern-bar",
+  "absent": [
+    "morning",
+    "noon"
+  ],
+  "idleImage": "chars/federi/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/federi/default/normal.webp",
+        "happy": "chars/federi/default/happy.webp",
+        "angry": "chars/federi/default/angry.webp",
+        "shy": "chars/federi/default/shy.webp",
+        "sleepy": "chars/federi/default/sleepy.webp",
+        "surprised": "chars/federi/default/surprised.webp",
+        "troubled": "chars/federi/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 100,
+      "y": 125,
+      "w": 300,
+      "h": 300
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "願光明照亮你的路。",
+            "expression": "normal"
+          },
+          {
+            "text": "旅人，坐下歇歇吧。茶還熱著。",
+            "expression": "happy"
+          },
+          {
+            "text": "要不要下一盤棋？不急。",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "願光明照耀你，我又見到你了。",
+            "expression": "happy"
+          },
+          {
+            "text": "旅人，棋盤已經擺好。你執白？",
+            "expression": "normal"
+          },
+          {
+            "text": "今天的茶是我泡的，味道淡了點。別客氣。",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（念珠在指間轉了一圈）說來慚愧，我最近又在想那個老問題。",
+            "expression": "troubled"
+          },
+          {
+            "text": "你的棋路，比第一次來的時候，更像在下自己的棋了。",
+            "expression": "happy"
+          },
+          {
+            "text": "（茶杯還握在手裡，眼皮慢慢垂下）……抱歉，剛才在想事情。",
+            "expression": "sleepy"
+          }
+        ]
+      }
+    ],
+    "pat": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "呵……這老頭的頭髮可禁不起摸。",
+            "expression": "troubled"
+          },
+          {
+            "text": "（微微一怔）孩子，這樣會嚇到人的。",
+            "expression": "surprised"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "（微微一笑）願光明也照耀你。",
+            "expression": "happy"
+          },
+          {
+            "text": "你這樣，讓我想起孤兒院的孩子們。",
+            "expression": "happy"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（低頭喝茶）……謝謝你。這世上，不多人這樣待我。",
+            "expression": "shy"
+          },
+          {
+            "text": "（眼角的皺紋全笑開）願光明一直陪著你。",
+            "expression": "happy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "q1",
+      "ask": "神父信奉誰？",
+      "answer": [
+        "拉桑德，黎明之神。",
+        "祂說，不放棄任何人。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q2",
+      "ask": "你為什麼來酒館？",
+      "answer": [
+        "離開了教會，但沒離開信仰。",
+        "這裡有棋，也有人需要聽聽話。"
+      ],
+      "expression": "troubled"
+    },
+    {
+      "id": "q3",
+      "ask": "能陪我下棋嗎？",
+      "answer": [
+        "當然。你的兵走錯了——不，你自己想想。",
+        "救贖是個人的事，棋也一樣。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q4",
+      "ask": "神父會下棋嗎？",
+      "answer": [
+        "會，但贏不了赫伯特。",
+        "他的兵，每次都走得很準。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 3
+    },
+    {
+      "id": "q5",
+      "ask": "孤兒院還好嗎？",
+      "answer": [
+        "孩子們都很好，吵得很。",
+        "有空來看看，他們喜歡新面孔。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "happy",
+      "minLevel": 3
+    },
+    {
+      "id": "q6",
+      "ask": "你還相信祂嗎？",
+      "answer": [
+        "……我還在祈禱。這算不算答案？",
+        "如果你找到答案……告訴我。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "troubled",
+      "minLevel": 6
+    },
+    {
+      "id": "q7",
+      "ask": "我想聽你說說煩惱。",
+      "answer": [
+        "你願意聽，我已經很感謝了。",
+        "那就……喝完這杯茶再說。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "happy",
+      "minLevel": 6
+    }
+  ]
+}

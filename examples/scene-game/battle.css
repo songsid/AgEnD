@@ -1,0 +1,161 @@
+#battle-hub {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: clamp(14px, 2.5vw, 40px);
+  border: 0;
+  color: #f5f9ff;
+  background: #101e2c;
+  overflow: auto;
+}
+#battle-hub[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+}
+#battle-hub:has([data-battle-page=fight]) {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+#battle-hub::backdrop {
+  background: #101e2c;
+}
+#battle-hub :is(h2, h3, p) {
+  margin: 0;
+}
+#battle-hub button {
+  min-height: 44px;
+  border: 1px solid #73a4c1;
+  border-radius: 9px;
+  background: #eaf5fc;
+  color: #19344b;
+  font-weight: 700;
+  padding: .5em .8em;
+}
+#battle-hub button:hover:not(:disabled) {
+  background: #c4eaff;
+}
+#battle-hub button:focus-visible {
+  outline: 3px solid #bdf0ff;
+  outline-offset: 2px;
+}
+#battle-hub button:disabled {
+  color: #536373;
+  background: #d0d9dd;
+  opacity: .75;
+  cursor: default;
+}
+#battle-hub button[aria-pressed=true] {
+  background: #afdeff;
+  border-color: #f1f9ff;
+}
+#battle-hub .battle-primary:not(:disabled) {
+  color: #05233c;
+  background: #83dcff;
+}
+.battle-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.battle-header h2 {
+  font-size: clamp(1.4rem, 3vw, 2rem);
+}
+.battle-body {
+  position: relative;
+  isolation: isolate;
+  min-height: 0;
+  flex: 0 0 auto;
+}
+.battle-body[data-battle-page=fight] {
+  width: 100%;
+  height: 100%;
+}
+.battle-card {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  border: 1px solid #67869d;
+  border-radius: 14px;
+  padding: clamp(13px, 2vw, 26px);
+  min-width: 0;
+  background: #152d43f5;
+}
+.battle-note {
+  color: #c6eaff;
+}
+.battle-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: -1;
+}
+#battle-hub .avatar-icon {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 auto;
+}
+.battle-phone-app {
+  flex: none;
+  min-height: 44px;
+  margin: .35rem .7rem 0;
+}
+.battle-map-entrance .pin-label {
+  border-color: #89d1fb;
+  background: #163149;
+}
+.battle-entrance-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+.battle-entrance-icon:empty {
+  display: none;
+}
+.battle-entrance-icon canvas {
+  display: none;
+  width: 100%;
+  height: 100%;
+}
+.battle-entrance-icon .battle-icon-normal {
+  display: block;
+}
+:is(.battle-map-entrance.is-locked, .battle-phone-app:disabled) .battle-entrance-icon .battle-icon-normal,
+:is(.battle-map-entrance.is-hovered, .battle-phone-app:is(:hover, :focus-visible)):not(:disabled) .battle-entrance-icon:has(.battle-icon-focus) .battle-icon-normal {
+  display: none;
+}
+:is(.battle-map-entrance.is-locked, .battle-phone-app:disabled) .battle-entrance-icon .battle-icon-locked,
+:is(.battle-map-entrance.is-hovered, .battle-phone-app:is(:hover, :focus-visible)):not(:disabled) .battle-entrance-icon .battle-icon-focus {
+  display: block;
+}
+.battle-phone-app {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5em;
+}
+.battle-phone-app:disabled {
+  background: #e4e9ec;
+  color: #53636e;
+}
+.is-region-map .battle-map-entrance .pin-dot {
+  width: 28px;
+  height: 28px;
+}
+.is-region-map .battle-map-entrance.is-locked .pin-label {
+  color: #f6f8fa;
+  background: #465661;
+  border-color: #abb5ba;
+}
