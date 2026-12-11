@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -77,7 +77,10 @@ it("preserves the separator and child arguments through the registered CLI", asy
   const { home, store } = setup();
   store.put("token", long, options);
   const config = join(home, "fleet.yaml");
-  writeFileSync(config, "instances:\n  atlas:\n    backend: codex\n");
+  const workspace = join(home, "workspace");
+  mkdirSync(workspace);
+  writeFileSync(config, `instances:\n  atlas:\n    working_directory: ${workspace}\n`);
+  vi.stubEnv("AGEND_HOME", home);
   vi.stubEnv("AGEND_INSTANCE_NAME", "atlas");
   vi.stubEnv("AGEND_FLEET_DATA_DIR", home);
   vi.stubEnv("AGEND_FLEET_CONFIG_PATH", config);
