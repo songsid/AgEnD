@@ -4,7 +4,7 @@ import { Dialog } from "/assets/ui-dialog.js";
 import { toast } from "/assets/ui-toast.js";
 import { clockFormat } from "/assets/clock-text.js";
 import { AudienceAdminCard } from "./hub-ai-apps.js";
-import { DURATIONS, tp } from "./page-share-strings.js";
+import { DURATIONS, tp } from "/assets/page-share-strings.js";
 
 register("hubPreviewShare", {
   en: {

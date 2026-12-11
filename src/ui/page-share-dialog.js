@@ -9,8 +9,8 @@ import { Dialog } from "/assets/ui-dialog.js";
 import { toast } from "/assets/ui-toast.js";
 import { clockFormat } from "/assets/clock-text.js";
 
-import { DURATIONS, tp } from "./page-share-strings.js";
-export { DURATIONS } from "./page-share-strings.js";
+import { DURATIONS, tp } from "/assets/page-share-strings.js";
+export { DURATIONS } from "/assets/page-share-strings.js";
 const JSON_HEADERS = { "Content-Type": "application/json" };
 const when = (ms) => { try { return clockFormat({ hour: "2-digit", minute: "2-digit" }, undefined).format(new Date(ms)); } catch { return ""; } };
 /** The end of a share for the bar: the time today, with the day when it is not today (a share may last 24 h). */

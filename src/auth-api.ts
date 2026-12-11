@@ -265,7 +265,7 @@ const ASSETS: Readonly<Record<string, { file: string; type: string }>> = {
     // with it from the fleet's /ui/js/preview-panel.js; the Hub never loads those.
     "preview-panel.js", "preview-panel-actions.js", "preview-versions.js", "preview-pages.js",
     // …and the chat's words (static tables), so the Hub draws the same thread in the same words.
-    "chat-strings.js", "chat-md-strings.js",
+    "chat-strings.js", "chat-md-strings.js", "page-share-strings.js",
     "preact.module.js", "preact-hooks.module.js", "htm.module.js",
     // #3008: the QR code of an authenticator's setup (qrcode-generator 2.0.4, MIT; shared/vendor/vendor.json, byte-checked).
     // Static code, no data — the secret is drawn by Settings behind the gate; loaded only when an app is being set up.
