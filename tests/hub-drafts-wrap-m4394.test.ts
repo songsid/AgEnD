@@ -199,19 +199,17 @@ describe("#5146 review: a send's outcome after the person left, the retry key, t
     expect(box(pg).value).toBe("Newer words");
   });
 
-  it("room: an ambiguous send (stored, answer lost), the room left and opened again: Retry of the same words is the same post", async () => {
+  it("room: an ambiguous send (stored, answer lost): the Hub's copy replaces the sending bubble — nothing comes back to retry, stored once (M-4396)", async () => {
     const { pg, fx, posts, release } = await heldRoom();
     await type(box(pg), "Stored but unanswered");
     sendNow(pg);
     await until(() => posts.length === 1);
     release("lost");
-    await until(() => pg.root.querySelector(".hub-room-page p.err"));
+    const mine = () => [...pg.root.querySelectorAll(".hub-room-page .thread .msg")].filter((m: any) => m.textContent.includes("Stored but unanswered"));
+    await until(() => mine().length === 1 && !pg.root.querySelector(".hub-room-page .thread .msg.out"));
     await open(pg, "room-rd"); await open(pg, "room-weekly");
-    expect(box(pg).value).toBe("Stored but unanswered");
-    sendNow(pg);
-    await until(() => posts.length === 2);
-    expect(posts[1].idempotencyKey).toBe(posts[0].idempotencyKey);
-    release(503);                                                       // (its answer does not matter here)
+    expect(box(pg).value).toBe("");
+    expect(posts).toHaveLength(1);
     expect(fx.rooms.find((r: any) => r.id === "room-weekly")!.messages.filter((m: any) => m.text === "Stored but unanswered")).toHaveLength(1);
   });
 
@@ -330,7 +328,7 @@ describe("#5146 review: a send's outcome after the person left, the retry key, t
     await until(() => ask(p).value === "Back before the answer?");
   });
 
-  it("#5146 review: a key's files travel with it — the same words retried after a room switch with other files are a new post", async () => {
+  it("#5146 review + M-4396: a stored send with a file whose answer was lost: the Hub's copy stands, nothing comes back to send twice", async () => {
     const FILE_ID = "aaaaaaaa-0000-4000-8000-0000000000f1";
     const posts: any[] = [];
     let lose = true;
@@ -359,14 +357,12 @@ describe("#5146 review: a send's outcome after the person left, the retry key, t
     await until(() => [...pg.root.querySelectorAll(".hub-room-page .hub-pending-files .file-chip")].some((c: any) => c.getAttribute("data-state") === "ready"));
     await type(box(pg), "See the plan");
     sendNow(pg);
-    await until(() => pg.root.querySelector(".hub-room-page p.err"));
+    // M-4396: stored, its answer lost — the Hub's copy (with its file) replaces the sending bubble; nothing to retry.
+    await until(() => posts.length === 1 && !pg.root.querySelector(".hub-room-page .thread .msg.out"));
     expect(posts[0]).toMatchObject({ text: "See the plan", files: [FILE_ID] });
-    await open(pg, "room-rd"); await open(pg, "room-weekly");           // the file chip is gone with the old page
-    expect(box(pg).value).toBe("See the plan");
-    sendNow(pg);                                                        // the same words, without the file
-    await until(() => posts.length === 2);
-    expect(posts[1].files).toBeUndefined();
-    expect(posts[1].idempotencyKey).not.toBe(posts[0].idempotencyKey);
+    await open(pg, "room-rd"); await open(pg, "room-weekly");
+    expect(box(pg).value).toBe("");
+    expect(posts).toHaveLength(1);
   });
 
   it("#5146 review: Wrap turns over on each press even when this browser refuses to store it", async () => {

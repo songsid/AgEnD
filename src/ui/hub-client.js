@@ -484,13 +484,31 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     },
     /** #3226 D: one file for a later question in this room, sent as is (the server types it by its name, images by
      * their bytes). → { ok: true, file: { id, name, size, mime, url } } or { ok: false, status, code }. */
-    async upload(roomId, file) {
+    async upload(roomId, file, { onProgress = null, xhr: makeXhr = null } = {}) {
       const mine = generation;
       const headers = { Accept: "application/json", "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(String(file && file.name || "")) };
       if (csrf) headers["X-AgEnD-Hub-CSRF"] = csrf;
+      const url = `/hub/v1/rooms/${id(roomId)}/files`;
       let r;
-      try { r = await fetchImpl(`/hub/v1/rooms/${id(roomId)}/files`, { method: "POST", headers, credentials: "same-origin", cache: "no-store", body: file }); }
-      catch { return { ok: false, status: 0, code: "unreachable" }; }
+      // M-4396: a sending bubble's bar moves with the upload — fetch reports no upload progress, so with `onProgress` the
+      // same request goes by XMLHttpRequest (same headers, same answers). Without it, fetch as before.
+      const Xhr = makeXhr || (typeof onProgress === "function" ? globalThis.XMLHttpRequest : null);
+      if (typeof Xhr === "function") {
+        try {
+          r = await new Promise((resolve, reject) => {
+            const x = new Xhr();
+            x.open("POST", url, true);
+            for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v);
+            if (x.upload && typeof onProgress === "function") x.upload.onprogress = (e) => { try { onProgress(e.loaded || 0, e.lengthComputable ? e.total : (file?.size || 0)); } catch { /* the page's own */ } };
+            x.onload = () => { let body = null; try { body = JSON.parse(x.responseText || "null"); } catch { body = null; } resolve({ status: x.status, ok: x.status >= 200 && x.status < 300, json: async () => body }); };
+            x.onerror = () => reject(new Error("network")); x.onabort = () => reject(new Error("aborted"));
+            x.send(file);
+          });
+        } catch { return { ok: false, status: 0, code: "unreachable" }; }
+      } else {
+        try { r = await fetchImpl(url, { method: "POST", headers, credentials: "same-origin", cache: "no-store", body: file }); }
+        catch { return { ok: false, status: 0, code: "unreachable" }; }
+      }
       let json = null;
       try { json = await r.json(); } catch { json = null; }
       if (r.status === 401 && mine === generation) { retireReads(); csrf = null; for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }

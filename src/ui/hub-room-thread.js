@@ -339,7 +339,7 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
   // M-3340: `pins` — my own pins in this group room (null: this Hub offers none, or not read yet); nobody else's, ever.
   // `error`: the room read's (a refusal, or a read that failed with nothing read yet); `pageError`: the message pages'. Kept
   // apart (Prism on #4841): a page's outcome never writes over, or clears, what the room's read said.
-  const st = { live: true, detail: null, messages: [], loaded: false, error: null, pageError: null, removed: false, more: false, view: [], pins: null };
+  const st = { live: true, detail: null, messages: [], loaded: false, error: null, pageError: null, removed: false, more: false, view: [], pins: null, outgoing: [] };
   let loadingOlder = false;
   // The room's committed order (Ridge: `sequence`, from the stored row): a waiting answer replaced in place, or an event that
   // arrives out of order, is drawn where the room has it. Rows without it (a direct chat, an older Hub) keep arrival order.
@@ -349,7 +349,12 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     summarise: st.detail?.room?.kind === "group" && (st.detail?.members || []).some((x) => x.kind === "assistant") && !closedNow(),
     names: new Map((st.detail?.members || []).filter((x) => x && typeof x.id === "string").map((x) => [x.id, x.kind === "assistant" ? hroom("roomAssistant") : String(x.name || "")])),
     // M-4127: a 1:1's agent reported (by its fleet) as working on a turn; the Hub's room.changed keeps it current.
-    agentBusy: st.detail?.room?.kind === "direct" && st.detail.room.agent?.reported === true && st.detail.room.agent?.presence === "working" }); for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } };
+    agentBusy: st.detail?.room?.kind === "direct" && st.detail.room.agent?.reported === true && st.detail.room.agent?.presence === "working" });
+    // M-4396: my messages still being sent (or failed), after the room's rows — the shared thread's sending bubble. One the
+    // Hub already has (its key came back on the stream, even when the send's own answer was lost) gives way to that copy.
+    if (st.outgoing.length) st.outgoing = st.outgoing.filter((e) => !st.messages.some((m) => m.idempotencyKey === e.key && !String(m.id).startsWith("local:")));
+    if (st.outgoing.length) st.view = [...st.view, ...st.outgoing.map((e) => ({ ...e, files: e.files.map((f) => ({ ...f })) }))];
+    for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } };
   const upsert = (m) => {
     if (!m || m.roomId !== roomId || typeof m.id !== "string") return;
     const i = st.messages.findIndex((x) => x.id === m.id || (m.idempotencyKey && x.idempotencyKey === m.idempotencyKey));
@@ -577,7 +582,12 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
     room: () => ({ ...(st.detail?.room || {}), ownerName: "" }),
     // M-3125: this store carries files (pageCarriesFiles reads the mark), sent as the post's `files`.
     filesV1: true,
-    async send(text, { mentions = [], replyTo, files, idempotencyKey: retryKey } = {}) {
+    // M-4396: my messages being sent, drawn as the shared thread's sending bubble (the room page owns their sending).
+    outgoing: () => st.outgoing,
+    addOutgoing(e) { st.outgoing = [...st.outgoing, e]; changed(); },
+    patchOutgoing(clientId, fn) { let hit = false; st.outgoing = st.outgoing.map((e) => (e.clientId === clientId ? (hit = true, fn(e)) : e)); if (hit) changed(); return hit; },
+    dropOutgoing(clientId) { const n = st.outgoing.length; st.outgoing = st.outgoing.filter((e) => e.clientId !== clientId); if (st.outgoing.length !== n) changed(); },
+    async send(text, { mentions = [], replyTo, files, idempotencyKey: retryKey, draw = true } = {}) {
       // M-4027: a retry of the same draft passes the key its first try used — the Hub stores one post per key, so a post
       // that was committed but whose answer was lost is not stored twice. Anything else is a new post with a new key.
       const idempotencyKey = typeof retryKey === "string" && /^[A-Za-z0-9-]{8,128}$/.test(retryKey) ? retryKey
@@ -586,7 +596,8 @@ export function createRoomStore(roomId, { client, meId = "", pinsOn = false } = 
       // Files keep today's path (their chips stay in the composer until the Hub has them).
       // Prism #4676 (3): a retry whose first try the stream already delivered (only its answer was lost) draws nothing new.
       const confirmed = st.messages.some((m) => m.idempotencyKey === idempotencyKey && !m.id.startsWith("local:"));
-      const me = st.detail?.me?.id || meId, local = `local:${idempotencyKey}`, draws = !files?.length && !!text && !!me && !confirmed;
+      // M-4396: `draw: false` — the room page already shows this message as its sending bubble.
+      const me = st.detail?.me?.id || meId, local = `local:${idempotencyKey}`, draws = draw && !files?.length && !!text && !!me && !confirmed;
       if (draws) { st.messages.push({ id: local, roomId, at: Date.now(), author: { kind: "person", id: me, name: "" }, text, mentions, idempotencyKey,
         ...(replyTo ? { replyTo } : {}), ...(st.detail?.room?.kind === "direct" ? { receiptStage: "queued" } : {}) }); changed(); }
       let r;
@@ -828,11 +839,108 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
   // M-3125: Attach only where this page and this room carry files and the room is open; chosen files ride the next send.
   // M-4169: the room's files from this visit's read; while it is out, Attach's place is held (disabled) where the Hub takes files.
   const pageFiles = pageCarriesFiles(client, store), takesFiles = pageFiles && roomTakesFiles(detail?.room) && !closed;
+  // M-4396: my message is drawn at once as the Fleet chat's sending bubble (chat-thread.js outgoingHtml), its files with
+  // their upload bars; a failed one offers Retry (the same post key: never stored twice), Put back and Delete.
+  // The composer's own words for a refusal and its put-back, through a ref it fills (an older composer a tab kept has
+  // neither: the code itself, and the words straight into the box).
+  const bubbleRef = useRef(null);
+  const refusalOf = (r) => bubbleRef.current?.refusal?.(r) || (r && (r.error || r.code)) || "failed";
+  const outTake = (clientId) => store.outgoing().find((x) => x.clientId === clientId) || null;
+  const outImage = (f) => (/^image\//.test(String(f.mime || f.file?.type || "")) ? (f.preview || f.url) : undefined);
+  const outFile = (f) => {
+    const preview = !f.url && f.file && /^image\//.test(String(f.file.type || "")) && globalThis.URL?.createObjectURL ? globalThis.URL.createObjectURL(f.file) : undefined;
+    const x = { key: f.key, name: f.name, size: f.size || 0, mime: f.mime, file: f.file, id: f.id || null, hubUrl: f.url, preview, loaded: f.loaded || 0,
+      total: f.total || f.size || 0, state: f.state === "ready" ? "done" : f.state === "failed" ? "failed" : "uploading", ...(f.text ? { text: f.text } : {}) };
+    return { ...x, url: outImage(x) };
+  };
+  const freeOut = (e) => { for (const f of e?.files || []) if (f.preview) { try { globalThis.URL?.revokeObjectURL?.(f.preview); } catch { /* gone */ } } };
+  const outPatchFile = (key, fields) => {
+    const e = store.outgoing().find((x) => x.files.some((f) => f.key === key));
+    if (!e) return false;
+    const next = { ...fields, ...(fields.state === "ready" ? { state: "done" } : {}), ...(fields.url ? { hubUrl: fields.url } : {}) };
+    store.patchOutgoing(e.clientId, (x) => ({ ...x, files: x.files.map((f) => (f.key === key ? (() => { const y = { ...f, ...next }; return { ...y, url: outImage(y) }; })() : f)) }));
+    return true;
+  };
+  const inBox = (key) => filesRef.current.some((f) => f.key === key);
+  // A chip sent while it uploads goes on in its bubble: uploadChosen asks where it is now.
+  const follow = {
+    live: (key) => inBox(key) || store.outgoing().some((e) => e.files.some((f) => f.key === key)),
+    patch: (key, fields) => { if (inBox(key)) setFiles(filesRef.current.map((f) => (f.key === key ? { ...f, ...fields } : f))); else outPatchFile(key, fields); },
+    failed: (key, text) => !inBox(key) && outPatchFile(key, { state: "failed", error: text }),
+  };
+  const reupload = async (clientId, f) => {
+    if (!f.file) { outPatchFile(f.key, { state: "failed", error: hf("failed", f.name, "") }); return; }
+    outPatchFile(f.key, { state: "uploading", loaded: 0 });
+    let r, last = 0;
+    try {
+      r = await client.upload(room.id || roomId, f.file, { onProgress: (loaded, total) => { const at = Date.now(); if (at - last < 80 && loaded < total) return; last = at; outPatchFile(f.key, { loaded, total }); } });
+    } catch { r = { ok: false, status: 0, code: "unreachable" }; }
+    if (r && r.ok && r.file) outPatchFile(f.key, { state: "ready", id: r.file.id, name: r.file.name, size: r.file.size, mime: r.file.mime, url: r.file.url, loaded: r.file.size || f.size, total: r.file.size || f.size });
+    else outPatchFile(f.key, { state: "failed", error: hf("failed", f.name, "") });
+  };
+  // #5146 review: a send that fails (or is cut off uploading) after the person left the room goes back into the room's
+  // draft with its key, as before the bubble: the bubble lives in this page's store and would go with it.
+  const keepAfterLeaving = (e) => bubbleRef.current?.restore?.(e.ask.draftKey, { text: e.ask.source, bindings: e.ask.bindings, reply: e.ask.reply,
+    retry: { draft: JSON.stringify([e.text, e.ask.mentions, e.ask.replyTo ?? null]), key: e.key } }, e.ask.since, e.ask.epoch);
+  // This send's room is no longer the page's (closed, or another room opened in its place).
+  const storeNow = useRef(store); storeNow.current = store;
+  const left = () => !alive.current || storeNow.current !== store;
+  /** One sending bubble out: its files up (each with its bar), then the post — with its key, as a retry of it must. */
+  const deliver = async (clientId) => {
+    let e = outTake(clientId);
+    if (!e) return;
+    store.patchOutgoing(clientId, (x) => ({ ...x, outgoing: { state: "sending" } }));
+    for (const f of e.files) if (f.state === "failed" || f.state === "waiting") void reupload(clientId, f);
+    for (;;) {
+      e = outTake(clientId);
+      if (!e) return;
+      if (left()) { keepAfterLeaving(e); return; }
+      const bad = e.files.find((f) => f.state === "failed");
+      if (bad) { store.patchOutgoing(clientId, (x) => ({ ...x, outgoing: { state: "failed", error: bad.error || hf("failed", bad.name, "") } })); return; }
+      if (!e.files.some((f) => f.state !== "done")) break;
+      await new Promise((res) => setTimeout(res, 150));
+    }
+    const ids = e.files.map((f) => f.id);
+    // #5146 review: a key carries exactly the files it was first sent with; other files are another post, with a new key.
+    let key = e.key;
+    if (keyFilesSent.has(key) && keyFilesSent.get(key) !== ids.join(",")) key = freshPostKey();
+    noteKeyFiles(key, ids.join(","));
+    const r = await store.send(e.text, { mentions: e.ask.mentions, ...(e.ask.replyTo ? { replyTo: e.ask.replyTo } : {}), ...(ids.length ? { files: ids } : {}), idempotencyKey: key, draw: false });
+    // Stored after all (its key came back on the stream though the answer was lost): sent — nothing comes back.
+    const stored = !r?.ok && store.raw().some((m) => m.idempotencyKey === (typeof r?.sentKey === "string" ? r.sentKey : key) && !String(m.id).startsWith("local:"));
+    if (stored) { freeOut(outTake(clientId)); store.dropOutgoing(clientId); return; }
+    if (!r?.ok && left()) { keepAfterLeaving({ ...e, key: typeof r?.sentKey === "string" ? r.sentKey : key }); return; }
+    if (!outTake(clientId)) return;                       // deleted meanwhile
+    if (r?.ok) { freeOut(outTake(clientId)); store.dropOutgoing(clientId); return; }
+    store.patchOutgoing(clientId, (x) => ({ ...x, key: typeof r?.sentKey === "string" ? r.sentKey : key, outgoing: { state: "failed", error: refusalOf(r || {}) } }));
+  };
+  const outSeq = useRef(0);
+  const retryOut = (clientId) => { const e = outTake(clientId); if (e?.outgoing.state === "failed") void deliver(clientId); };
+  const deleteOut = (clientId) => { const e = outTake(clientId); if (e?.outgoing.state !== "failed") return; freeOut(e); store.dropOutgoing(clientId); };
+  /** A failed send back in the box: its words before what is typed there now, its mentions, its reply (if none is started), its files. */
+  const putBackOut = (clientId) => {
+    const e = outTake(clientId);
+    if (!e || e.outgoing.state !== "failed") return;
+    store.dropOutgoing(clientId);
+    const put = { text: e.ask.source, bindings: e.ask.bindings, reply: e.ask.reply, retry: { draft: JSON.stringify([e.text, e.ask.mentions, e.ask.replyTo ?? null]), key: e.key } };
+    if (!bubbleRef.current?.putBack?.(put) && e.ask.source) putBackText(input.current, e.ask.source);
+    if (e.ask.reply && !reply) setReply(e.ask.reply);
+    const room0 = Math.max(0, MAX_FILES - filesRef.current.length), back = e.files.slice(0, room0);
+    const ready = back.filter((f) => f.state === "done").map((f) => ({ key: f.key, name: f.name, size: f.size, state: "ready", id: f.id, mime: f.mime, url: f.hubUrl, file: f.file, ...(f.text ? { text: f.text } : {}) }));
+    if (ready.length) setFiles([...filesRef.current, ...ready]);
+    const again = back.filter((f) => f.state !== "done" && f.file).map((f) => f.file);
+    for (const f of e.files) if (f.preview) { try { globalThis.URL?.revokeObjectURL?.(f.preview); } catch { /* gone */ } }
+    if (again.length) void uploadChosen(client, room.id || roomId, again, { current: () => filesRef.current, set: setFiles, alive: () => alive.current, ...follow });
+    setTimeout(() => input.current?.focus(), 0);
+  };
+  // The thread keeps its options from its first render: its buttons reach this render's handlers through here.
+  const retryRef = useRef(null);
+  retryRef.current = { retry: retryOut, putBack: putBackOut, remove: deleteOut };
   // M-3311: `left` (what still fits) and `notice` serve a paste and a drop as the Fleet chat's (hub-attachments.js pasteToAttach).
   const attach = takesFiles ? { title: hf("attach"), left: () => MAX_FILES - filesRef.current.length, notice: (text) => { if (alive.current) toast(text); },
     onFiles: async (list) => {
       setFileMsg("");
-      const refused = await uploadChosen(client, room.id || roomId, list, { current: () => filesRef.current, set: setFiles, alive: () => alive.current });
+      const refused = await uploadChosen(client, room.id || roomId, list, { current: () => filesRef.current, set: setFiles, alive: () => alive.current, ...follow });
       if (alive.current && refused.length) setFileMsg(refused.join(" "));
       return refused;
     } } : waiting && pageFiles ? { title: hf("attach"), disabled: true, onFiles: () => [] } : null;
@@ -851,7 +959,7 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
     const message = store.messages().find((x) => `${x.boot}-${x.id}` === key) || null;
     return { notice: (text) => setFileMsg(text), targets: [{ key: "self", label: t("hubRoomAnnotate.quote"), quote: (file, live = () => true) => {
       if (!live() || !alive.current || store.closed()) return false;
-      void uploadChosen(client, room.id || roomId, [file], { current: () => filesRef.current, set: setFiles, alive: () => alive.current })
+      void uploadChosen(client, room.id || roomId, [file], { current: () => filesRef.current, set: setFiles, alive: () => alive.current, ...follow })
         .then((refused) => { if (alive.current && refused.length) setFileMsg(refused.join(" ")); });
       if (message) setReply(message);
       setTimeout(() => input.current?.focus(), 0);
@@ -862,14 +970,21 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
   // differ from that key's try, it is a different post and takes a new key. #5146 review: kept by key for the page's life
   // (keyFilesSent), so a draft brought back to a room opened again — with its key — still knows what that key carried.
   const sendStore = useMemo(() => ({ ...store, send: async (text, opts = {}) => {
-    if (filesRef.current.some((f) => f.state === "uploading")) { setFileMsg(hf("waitUpload")); return { ok: false, code: "uploading" }; }
-    const chosen = filesRef.current.filter((f) => f.state === "ready");
-    const files = chosen.map((f) => f.id).join(",");
-    if (opts.idempotencyKey && keyFilesSent.has(opts.idempotencyKey) && keyFilesSent.get(opts.idempotencyKey) !== files) opts = { ...opts, idempotencyKey: freshPostKey() };
-    if (opts.idempotencyKey) noteKeyFiles(opts.idempotencyKey, files);
-    const r = await store.send(text, { ...opts, ...(chosen.length ? { files: chosen.map((f) => f.id) } : {}) });
-    if (r?.ok && chosen.length) { const sent = new Set(chosen.map((f) => f.key)); setFiles(filesRef.current.filter((f) => !sent.has(f.key))); }
-    return r;
+    // M-4396: drawn at once as my sending bubble, with the box's files (still uploading or ready) — the box empties now and
+    // the bubble owns the send from here: its bars, its post when the files are up, and Retry / Put back / Delete.
+    const chips = filesRef.current;
+    const clientId = typeof opts.idempotencyKey === "string" && opts.idempotencyKey ? opts.idempotencyKey : freshPostKey();
+    const r0 = opts.reply || null;
+    const e = { boot: "out", id: ++outSeq.current, role: "user", mine: true, pending: true, sender: store.detail()?.me?.name || "", text, clientId, key: clientId,
+      ts: new Date().toISOString(), ...(r0 ? { replyTo: { boot: r0.boot, id: r0.id, sender: r0.sender, text: r0.text } } : {}),
+      files: chips.map(outFile), outgoing: { state: "sending" },
+      ask: { mentions: opts.mentions || [], replyTo: opts.replyTo, bindings: (opts.bindings || []).map((b) => ({ ...b })), reply: r0, source: typeof opts.source === "string" ? opts.source : text,
+        draftKey: typeof opts.draftKey === "string" ? opts.draftKey : draftKey, since: opts.since, epoch: opts.epoch } };
+    if (chips.length) setFiles([]);
+    setFileMsg("");
+    store.addOutgoing(e);
+    void deliver(clientId);
+    return { ok: true, sentKey: clientId };
   } }), [store]);
   // The Hub assistant's one-to-one is named by its flag, in this viewer's words (its stored name is a fallback).
   const title = room.assistant ? hroom("hubAssistant") : String(room.name || "");
@@ -926,6 +1041,9 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
     // A line's one action: 「展開其餘 N 則」, or 「請房間助理整理」 (spec §10: the same as sending 「@房間助理 整理上面的回答」).
     statusAction: (arg) => { if (String(arg).startsWith("summarise:")) { if (!store.closed()) void store.send(hroom("summarisePrompt"), { mentions: ["assistant"] }); } else store.expand(arg); },
     startReply: (x) => { if (x?.pending) return; setReply(x); setTimeout(() => input.current?.focus(), 0); },
+    // M-4396: a failed send's own buttons (the shared bubble's Retry, Put back and Delete).
+    retryOutgoing: (clientId) => retryRef.current.retry(clientId), putBackOutgoing: (clientId) => retryRef.current.putBack(clientId),
+    deleteOutgoing: (clientId) => retryRef.current.remove(clientId),
     findQuoted: (key) => store.findQuoted(key),
     // M-3127: people's reactions — a group room's messages (not a room line), while the room is open to me. Read when the
     // thread draws: these options are kept from the first render, before the room's kind is known.
@@ -1083,7 +1201,7 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
         ${room.kind==="direct"&&room.directMessagesMuted?html`<p class="note" role="status">${t("hubDirectPosts.mutedNotice",title)}</p>`:null}
         ${/* The room's read failed while the thread is in (the thread says it itself when it is not): the shared retry. */ ""}
         ${readFailed && store.loaded() ? html`<${ErrorState} onRetry=${() => { void store.refresh(); }} />` : null}
-        <${RoomComposer} draftKey=${draftKey} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${reply} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
+        <${RoomComposer} bubbleRef=${bubbleRef} draftKey=${draftKey} store=${sendStore} detail=${detail || (waiting && room.kind ? { room: { id: roomId, kind: room.kind } } : null)} waiting=${waiting} readFailed=${readFailed} reply=${reply} onReply=${setReply} closed=${closed} blockedNote=${sharePaused ? pausedNote : null} inputRef=${input} insertRef=${insert} editRef=${editDraft}
           attach=${attach} pending=${pending} canSendEmpty=${files.some((f) => f.state === "ready")} />
       </div></div>`}
     </section>

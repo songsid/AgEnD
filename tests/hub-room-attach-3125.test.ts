@@ -2,7 +2,7 @@
  * M-3125 PR1b: the Attach button in a group room (src/ui/hub-room-thread.js → RoomComposer's `attach`/`pending`, #3923), on the
  * whole Hub page against tests/support/hub-rooms-fixture.ts. A room whose detail says `attachments-v1` shows the Fleet's Attach;
  * a chosen file uploads at once to the room's file route and shows as a chip; Send names the ready file ids and clears the chips.
- * A room without the feature (an older Hub) shows no Attach, and Send waits while a file is still uploading.
+ * A room without the feature (an older Hub) shows no Attach. Send while a file uploads: the message shows at once with its bar (M-4396).
  */
 import { afterEach, beforeAll, expect, it } from "vitest";
 import { page, h, settle, type AppPage } from "./helpers/app-harness.js";
@@ -85,14 +85,23 @@ it("files alone: Send is on with ready files and an empty box, and posts the fil
   expect(posts[0]).toMatchObject({ text: "", files: [FILE_ID] });
 });
 
-it("Send waits while a file is still uploading, and says so", async () => {
+it("M-4396: Send while a file is still uploading — the message shows at once as Sending, with the file's bar, and posts once the file is up", async () => {
   const { pg, posts, release } = await roomPage({ features: true, hold: true });
   await choose(pg);
   expect(chips(pg)).toEqual(["uploading"]);
-  await send(pg, "Too soon");
-  expect(posts).toEqual([]);
-  expect(pg.root.querySelector(".hub-room-page [role=alert]")?.textContent).toBe("Wait until the files are uploaded.");
-  release(); await until(() => chips(pg).includes("ready"));
+  await send(pg, "Not waiting");
+  const bubble = () => pg.root.querySelector(".hub-room-page .thread .msg.out") as any;
+  await until(() => bubble());
+  expect(bubble().className).toMatch(/\bout-sending\b/);
+  expect(bubble().textContent).toContain("Not waiting");
+  expect(bubble().querySelectorAll(".out-file .out-bar[role=progressbar]")).toHaveLength(1);
+  expect(chips(pg)).toEqual([]);                    // the file left the box with its message
+  expect(posts).toEqual([]);                        // nothing posted while its file uploads
+  release();
+  await until(() => posts.length);
+  expect(posts[0]).toMatchObject({ text: "Not waiting", files: [FILE_ID] });
+  await until(() => !bubble());                     // the Hub's copy replaces it
+  expect(posts).toHaveLength(1);
 });
 
 it("a room without the files feature (an older Hub) shows no Attach, and Send carries no files", async () => {
