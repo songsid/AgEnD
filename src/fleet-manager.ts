@@ -19233,8 +19233,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             // gate reads it, observed after the child's last delivery (a send still in transit then has to be answered
             // first, as the gate fences it), and the daemon's own queue for the pane empty.
             if (opts.stillCurrent && !opts.stillCurrent()) return false;
-            const daemon = this.daemons.get(name), seen = this.instanceStateCache.get(name);
-            if (daemon && seen?.state === "idle" && seen.observedAt > (this.lastDeliveryAt.get(name) ?? 0) && daemon.deliveryQueueEmpty?.() !== false) {
+            // Every input the child received has gone into its pane, and it was observed idle after the last of them
+            // finished: each earlier turn ended before this stamp, so a reply after it is the conclusion turn's.
+            const daemon = this.daemons.get(name), seen = this.instanceStateCache.get(name), queue = daemon?.deliveryQueueState?.();
+            if (daemon && queue?.empty && seen?.state === "idle" && seen.observedAt > Math.max(this.lastDeliveryAt.get(name) ?? 0, queue.settledAt)) {
               opts.onInput!(Date.now()); return true;
             }
             // A fresh observation, as the idle gate asks for one.
@@ -19242,7 +19244,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             if (ipc?.connected) ipc.send({ type: "query_instance_state", requestId: `sub-topic-quiet-${Date.now()}`, deliveryIdle: true });
             if (!told && performance.now() - began > 10_000) {
               told = true;
-              this.logger.info({ instance: name, state: this.instanceStateCache.get(name)?.state, queueEmpty: daemon?.deliveryQueueEmpty?.() },
+              this.logger.info({ instance: name, state: this.instanceStateCache.get(name)?.state, queue: daemon?.deliveryQueueState?.() },
                 "The sub-topic's conclusion prompt is waiting for the child to be quiet");
             }
             if (this.shuttingDown || performance.now() >= until || subTopicOf(this.fleetConfig?.instances[name])?.state !== "closing") {

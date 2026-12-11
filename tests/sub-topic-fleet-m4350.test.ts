@@ -147,7 +147,8 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     let quiet = false, stamped: number | null = null;
     // Idle in the Fleet's state cache, and the daemon's queue empty: both, or it waits.
     h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() });
-    h.fm.daemons.set("dev-sub1", { deliveryQueueEmpty: () => quiet, getInstanceState: () => "idle" });
+    let settledAt = 0;
+    h.fm.daemons.set("dev-sub1", { deliveryQueueState: () => ({ empty: quiet, settledAt }), getInstanceState: () => "idle" });
     const host = (h.fm as any).subTopicHost();
     // Never quiet within its wait: not sent, no stamp.
     expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 50, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
@@ -170,6 +171,15 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 50, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
     expect(stamped).toBeNull();
     h.fm.lastDeliveryAt.delete("dev-sub1");
+    // An earlier input held before the daemon queued it (Prism #5126 r4): the queue says it is on its way, so a fresh idle
+    // observation alone lets nothing through; once it settles later than the last observation, it waits for a newer one.
+    quiet = false;
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() + 1 });
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 50, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
+    quiet = true; settledAt = Date.now() + 60_000;
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 50, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
+    expect(stamped).toBeNull();
+    settledAt = 0;
     // The close ends on the very poll that first sees it quiet: the close is asked first, so nothing goes in.
     let current = true;
     expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 5000, stillCurrent: () => { const was = current; current = false; return was && false; },
