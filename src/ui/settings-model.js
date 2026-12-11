@@ -342,17 +342,55 @@ export const classicWebEchoEffective = (room, fleet) => (room?.web_echo === unde
 // ── Developer YAML: the config subset's writer and reader, exactly as settings.html had them (round-trip verified) ──
 export function toYaml(value, indent = 0) {
   const pad = "  ".repeat(indent);
-  const scalar = (v) => { if (v === null || v === undefined) return "null"; if (typeof v === "boolean" || typeof v === "number") return String(v); const s = String(v); if (s === "") return '""'; if (/^(true|false|null|~|-?\d+(\.\d+)?)$/i.test(s) || /[:#\[\]{}&*!|>'"%@`]/.test(s) || /^[\s-]/.test(s) || /\s$/.test(s) || s.includes("\n")) return '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"'; return s; };
+  const scalar = (v) => { if (v === null || v === undefined) return "null"; if (typeof v === "boolean" || typeof v === "number") return String(v); const s = String(v); if (s === "") return '""'; if (needsQuotes(s) || /[:#\[\]{}&*!|>'"%@`]/.test(s) || /^[\s-]/.test(s) || /\s$/.test(s) || s.includes("\n")) return '"' + s.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"'; return s; };
   if (Array.isArray(value)) { if (!value.length) return "[]"; return value.map(item => { if (item !== null && typeof item === "object") { const d = toYaml(item, indent + 1); const lines = d.split("\n"); return pad + "- " + lines[0].slice((indent + 1) * 2) + (lines.length > 1 ? "\n" + lines.slice(1).join("\n") : ""); } return pad + "- " + scalar(item); }).join("\n"); }
   if (value !== null && typeof value === "object") { const keys = Object.keys(value); if (!keys.length) return "{}"; return keys.map(k => { const v = value[k]; if (v !== null && typeof v === "object" && (Array.isArray(v) ? v.length : Object.keys(v).length)) return pad + k + ":\n" + toYaml(v, indent + 1); if (v !== null && typeof v === "object") return pad + k + ": " + (Array.isArray(v) ? "[]" : "{}"); return pad + k + ": " + scalar(v); }).join("\n"); }
   return pad + scalar(value);
 }
-// M-4386: a bare integer of 16+ digits is a platform ID (a Discord snowflake): kept as its text, as fleet.yaml's loader
-// keeps it, never rounded by parseInt. `!!int` / `!!str` read as the loader reads them. A flat flow list (`[a, "b", 3]`)
-// is read item by item as YAML reads it (a trailing comma ends it, `[ ]` is empty, a quote escaped inside quotes stays in
-// its item); anything else (an empty item, nesting, another tag, a flow mapping) stays the text it was, which the
-// settings validation then refuses before anything is written.
-function flowItems(inner) {
+// M-4386: the editor reads a value as fleet.yaml's loader does (js-yaml's core schema, long IDs kept as text), or refuses
+// the edit: an ID it read differently would be written as a different ID. A bare integer of 16+ digits is a platform ID
+// (a Discord snowflake) and stays its text. A form the loader reads as something this editor does not model (a date, an
+// infinity, an unknown escape) throws an UnsupportedYaml before anything is staged.
+export class UnsupportedYaml extends Error { constructor(value) { super(`unsupported YAML value: ${value}`); this.name = "UnsupportedYaml"; this.value = value; } }
+const ESCAPES = { "0": "\0", a: "\x07", b: "\b", t: "\t", "\t": "\t", n: "\n", v: "\v", f: "\f", r: "\r", e: "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", N: "\x85", _: "\xa0", L: " ", P: " " };
+const HEX = { x: 2, u: 4, U: 8 };
+function doubleQuoted(body, whole) {
+  let out = "";
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (c === '"') throw new UnsupportedYaml(whole);
+    if (c !== "\\") { out += c; continue; }
+    const e = body[++i];
+    if (e !== undefined && Object.hasOwn(ESCAPES, e)) { out += ESCAPES[e]; continue; }
+    const n = e !== undefined && HEX[e], hex = n ? body.slice(i + 1, i + 1 + n) : "";
+    if (!n || !new RegExp(`^[0-9a-fA-F]{${n}}$`).test(hex)) throw new UnsupportedYaml(whole);
+    out += String.fromCodePoint(parseInt(hex, 16)); i += n;
+  }
+  return out;
+}
+function unquote(s) {
+  if (s.length > 1 && s.startsWith('"') && s.endsWith('"')) return doubleQuoted(s.slice(1, -1), s);
+  if (s.length > 1 && s.startsWith("'") && s.endsWith("'")) { const body = s.slice(1, -1); if (body.replace(/''/g, "").includes("'")) throw new UnsupportedYaml(s); return body.replace(/''/g, "'"); }
+  return null;
+}
+// A plain (unquoted) value as js-yaml's core schema resolves it; UnsupportedYaml for a form this editor does not model.
+function plain(s) {
+  if (s === "" || s === "~" || /^(null|Null|NULL)$/.test(s)) return null;
+  if (/^(true|True|TRUE)$/.test(s)) return true;
+  if (/^(false|False|FALSE)$/.test(s)) return false;
+  if (/^[-+]?\d{16,}$/.test(s)) return s.replace(/^\+/, "");
+  if (/^[-+]?\d+$/.test(s)) return Number(s);
+  const based = /^([-+]?)0([xob])([0-9a-fA-F]+)$/.exec(s);
+  if (based) { const radix = { x: 16, o: 8, b: 2 }[based[2]], digits = based[3]; if (!new RegExp(radix === 16 ? "^[0-9a-fA-F]+$" : radix === 8 ? "^[0-7]+$" : "^[01]+$").test(digits)) throw new UnsupportedYaml(s); return (based[1] === "-" ? -1 : 1) * parseInt(digits, radix); }
+  if (/^[-+]?(\.[0-9]+|[0-9]+(\.[0-9]*)?)([eE][-+]?[0-9]+)?$/.test(s)) return Number(s);
+  if (/^[-+]?\.(inf|Inf|INF)$|^\.(nan|NaN|NAN)$/.test(s) || /^\d{4}-\d\d?-\d\d?/.test(s)) throw new UnsupportedYaml(s);
+  return s;
+}
+/** Whether a string must be quoted to be read back as that same string. */
+const needsQuotes = (s) => { try { return plain(s) !== s; } catch { return true; } };
+// A flat flow list (`[a, "b", 3]`) is read item by item as YAML reads it (a trailing comma ends it, `[ ]` is empty, a quote
+// escaped inside quotes stays in its item); anything else (an empty item, nesting, a tag, a flow mapping) is refused.
+function flowItems(inner, whole) {
   const out = []; let cur = "", q = "";
   for (let i = 0; i < inner.length; i++) {
     const c = inner[i];
@@ -362,31 +400,27 @@ function flowItems(inner) {
     else if (c === ",") { out.push(cur.trim()); cur = ""; }
     else cur += c;
   }
-  if (q || out.some((item) => item === "")) return null;      // an open quote, or an empty item before a comma (`[,]`, `[a,,b]`)
+  if (q || out.some((item) => item === "")) throw new UnsupportedYaml(whole);
   const last = cur.trim();
   if (last !== "") out.push(last);                              // `[a, b,]` ends at b; `[ ]` is empty
-  return out.some((item) => /^[\[{&*]/.test(item) || /^![^!]|^!!(?!int\s|str\s)/.test(item) || /^[^"'].*:(\s|$)/.test(item)) ? null : out;
+  if (out.some((item) => /^[\[{&*|>]/.test(item) || /^![^!]|^!!(?!int\s|str\s)/.test(item) || /^[^"'!].*:(\s|$)/.test(item))) throw new UnsupportedYaml(whole);
+  return out;
 }
-const unquote = (s) => (s.startsWith('"') && s.endsWith('"') && s.length > 1 ? s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\")
-  : s.startsWith("'") && s.endsWith("'") && s.length > 1 ? s.slice(1, -1).replace(/''/g, "'") : null);
 function parseScalar(s) {
   s = s.trim();
-  if (/^!!int\s/.test(s)) { const v = s.slice(5).trim(), digits = unquote(v) ?? v; return /^[-+]?\d+$/.test(digits) ? parseScalar(digits) : s; }
+  if (/^!!int\s/.test(s)) { const v = s.slice(5).trim(), text = unquote(v) ?? v, n = /^[-+]?\d+$/.test(text) || /^[-+]?0[xob]/.test(text) ? plain(text) : undefined; if (typeof n !== "number" && typeof n !== "string") throw new UnsupportedYaml(s); return n; }
   if (/^!!str\s/.test(s)) { const v = s.slice(5).trim(); return unquote(v) ?? v; }
-  if (s === "" || s === "~" || s === "null") return null; if (s === "true") return true; if (s === "false") return false;
-  if (/^[-+]?\d{16,}$/.test(s)) return s.replace(/^\+/, ""); if (/^-?\d+$/.test(s)) return parseInt(s, 10); if (/^-?\d+\.\d+$/.test(s)) return parseFloat(s);
+  if (/^[!&*|>]/.test(s)) throw new UnsupportedYaml(s);
   const quoted = unquote(s); if (quoted !== null) return quoted;
+  if (/^["']/.test(s)) throw new UnsupportedYaml(s);           // a quote that does not close
   if (s === "[]") return []; if (s === "{}") return {};
-  if (/^\[[^\[\]{}]*\]$/.test(s)) {
-    const items = flowItems(s.slice(1, -1)), values = items && items.map(parseScalar);
-    // A `!!int` that is not a decimal (`!!int 0x1F`) is left as its text by parseScalar: the list is then not read either.
-    if (values && !values.some((v, i) => /^!!int\s/.test(items[i]) && v === items[i])) return values;
-  }
-  return s;
+  if (s.startsWith("[") && s.endsWith("]")) { if (/[\[\]{}]/.test(s.slice(1, -1))) throw new UnsupportedYaml(s); return flowItems(s.slice(1, -1), s).map(parseScalar); }
+  if (s.startsWith("{") || s.startsWith("[")) throw new UnsupportedYaml(s);
+  return plain(s);
 }
 export function fromYaml(text) {
   const lines = [];
-  for (const raw of text.replace(/\r/g, "").split("\n")) { let inS = false, inD = false, out = ""; for (let i = 0; i < raw.length; i++) { const c = raw[i]; if (c === "'" && !inD) inS = !inS; else if (c === '"' && !inS) inD = !inD; else if (c === "#" && !inS && !inD) break; out += c; } if (out.trim() === "") continue; lines.push({ indent: out.match(/^ */)[0].length, text: out.trim() }); }
+  for (const raw of text.replace(/\r/g, "").split("\n")) { let inS = false, inD = false, out = ""; for (let i = 0; i < raw.length; i++) { const c = raw[i]; if (c === "\\" && inD) { out += c + (raw[i + 1] ?? ""); i++; continue; } if (c === "'" && !inD) inS = !inS; else if (c === '"' && !inS) inD = !inD; else if (c === "#" && !inS && !inD) break; out += c; } if (out.trim() === "") continue; lines.push({ indent: out.match(/^ */)[0].length, text: out.trim() }); }
   let pos = 0;
   function block() { if (pos >= lines.length) return null; const first = lines[pos]; if (first.text.startsWith("- ")) { const arr = []; while (pos < lines.length && lines[pos].indent === first.indent && lines[pos].text.startsWith("- ")) { const at = lines[pos].indent, rest = lines[pos].text.slice(2); if (rest.includes(":") && !/^".*"$/.test(rest) && !rest.startsWith("[") && !rest.startsWith("{")) { lines[pos] = { indent: at + 2, text: rest }; arr.push(map(at + 2)); } else { arr.push(parseScalar(rest)); pos++; } } return arr; } return map(first.indent); }
   function map(indent) { const obj = {}; while (pos < lines.length && lines[pos].indent === indent) { const line = lines[pos].text, ci = line.indexOf(":"); if (ci < 0) { pos++; continue; } const key = line.slice(0, ci).trim(), val = line.slice(ci + 1).trim(); if (val === "") { pos++; if (pos < lines.length && lines[pos].indent > indent) obj[key] = block(); else obj[key] = null; } else { obj[key] = parseScalar(val); pos++; } } return obj; }

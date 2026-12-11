@@ -7,43 +7,44 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { h, page, settle, type AppPage } from "./helpers/app-harness.js";
+import { loadYamlKeepingIds } from "../src/yaml-id-safe.js";
 
 const ID = "1234567890123456789", ID2 = "1234567890123456780";
 const MESSAGE = `The ID 1234567890123456800 in fleet.channels.discord.access.allowed_users is a number too long to keep exactly.`;
 
-describe("Prism #5128 P2: the Configuration editor keeps long IDs as written", () => {
-  let p: AppPage;
-  beforeAll(() => { p = page({ url: "http://127.0.0.1:19280/settings" }); });
+describe("Prism #5128 P2: the Configuration editor reads a value as fleet.yaml's loader does, or refuses the edit", () => {
+  let p: AppPage, model: any;
+  beforeAll(async () => { p = page({ url: "http://127.0.0.1:19280/settings" }); model = await import("/ui/js/settings-model.js"); });
   afterAll(() => p.restore());
 
-  it("an unquoted block or flow list ID is read as its text, and the staged request carries it", async () => {
-    const model = await import("/ui/js/settings-model.js");
+  it("an unquoted block or flow list ID is read as its text, and the staged request carries it", () => {
     const block = model.fromYaml(`channels:\n  - id: main\n    type: discord\n    access:\n      allowed_users:\n        - ${ID}\n        - +${ID2}\n`);
     expect(block.channels[0].access.allowed_users).toEqual([ID, ID2]);
-    const flow = model.fromYaml(`channels:\n  - id: main\n    type: discord\n    access:\n      allowed_users: [${ID}, "${ID2}", 'x, y', 42]   # owner\n`);
-    expect(flow.channels[0].access.allowed_users).toEqual([ID, ID2, "x, y", 42]);
-    expect(model.fromYaml("a: [[1], 2]").a).toBe("[[1], 2]");              // a nested flow is not a list this reader parses
-  });
-
-  // Prism #5128 (80734f8a): the editor reads a flat flow list as YAML does, or leaves the text for validation to refuse.
-  it.each([
-    [`[${ID},]`, [ID]],                                   // a trailing comma ends the list
-    ["[ ]", []], ["[]", []],                              // whitespace only: empty
-    [`["a\\", b", c]`, ['a", b', "c"]],                 // an escaped quote stays inside its item
-    ["['it''s', x]", ["it's", "x"]],
-    [`[!!int ${ID}, !!int "12", !!str 5]`, [ID, 12, "5"]],
-    ["[http://x, y]", ["http://x", "y"]],
-    // Not read: an empty item, an open quote, another tag, a non-decimal !!int, a flow mapping — the text is staged and
-    // the settings validation refuses it (an ID list must be a list).
-    ["[,]", "[,]"], ["[a,,b]", "[a,,b]"], ['["open, x]', '["open, x]'], ["[!foo x]", "[!foo x]"], ["[!!int 0x1F]", "[!!int 0x1F]"], ["[a: b]", "[a: b]"],
-  ])("%s", async (text, expected) => {
-    const model = await import("/ui/js/settings-model.js");
-    expect(model.fromYaml(`k: ${text}`).k).toEqual(expected);
     const fleet = { channels: [{ id: "main", type: "discord", access: { mode: "locked", allowed_users: [ID] } }], defaults: {}, instances: {} };
-    const edited = model.fromYaml(`channels:\n  - id: main\n    type: discord\n    access:\n      mode: locked\n      allowed_users: [${ID}, ${ID2}]\ndefaults: {}\ninstances: {}\n`);
+    const edited = model.fromYaml(`channels:\n  - id: main\n    type: discord\n    access:\n      mode: locked\n      allowed_users: [${ID}, ${ID2}]   # owner\ndefaults: {}\ninstances: {}\n`);
     const requests = model.fullModelRequests(edited, fleet);
     expect(requests.map((r: any) => `${r.method} ${r.url}`)).toEqual(["PUT /api/settings/fleet/channels"]);
     expect(JSON.stringify(requests[0].body)).toContain(`"allowed_users":["${ID}","${ID2}"]`);
+  });
+
+  // Prism #5128 (77c8c03f): every value the editor reads is what loadYamlKeepingIds reads from the same text.
+  it.each([
+    `[${ID},]`, "[ ]", "[]", `["a\\", b", c]`, "['it''s', x]", `[!!int ${ID}, !!int "12", !!str 5]`, "[!!int +12]", "[!!int 0x1F]",
+    "[http://x, y]", `["\\u0031234567890123456789"]`, `["\\x31\\t"]`, `"\\U0001F600"`, `+${ID}`, `-${ID}`, "+12", "012", "0o17", "0x1F",
+    "-0x1F", "0b101", "1_000", "1e3", ".5", "1.", "True", "NULL", "~", "12abc", "x # comment", `"a\\" # not a comment"`, "!!int +12", "!!str 012",
+    `[${ID}, "${ID2}", 'x, y', 42]`,
+  ])("%s", (text) => {
+    expect(model.fromYaml(`k: ${text}`).k).toEqual((loadYamlKeepingIds(`k: ${text}`) as any).k);
+  });
+
+  it.each(["[,]", "[a,,b]", '["open, x]', "'open", "[!foo x]", "[a: b]", "[1, [2]]", "{a: 1}", "&a x", "*a", "2001-12-14", ".inf", ".NaN",
+    `"\\q"`, `"\\u00"`, "!!int 1.5"])("%s is refused before anything is staged", (text) => {
+    expect(() => model.fromYaml(`k: ${text}`)).toThrow(model.UnsupportedYaml);
+  });
+
+  it("a string the reader would read as something else is written in quotes, so the editor's text reads back the same", () => {
+    const fleet = { channels: [{ id: "main", type: "discord", access: { mode: "locked", allowed_users: [ID, "+12", "0x1F", "1e3", "True", "2001-12-14", "x"] } }], defaults: {}, instances: {} };
+    expect(model.fullModelRequests(model.fromYaml(model.toYaml(model.fleetModel(fleet))), fleet)).toEqual([]);
   });
 });
 

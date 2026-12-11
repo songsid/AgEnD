@@ -13,7 +13,7 @@ import { SettingsBuildVersion } from "./settings-build-version.js";
 // - Not the Apply: confirming hands the staged changes to the app's runner (settings-apply.js) before the first write.
 //   This panel renders that operation from the store, and finds it again when it mounts.
 import { html, useEffect, useMemo, useRef, useState } from "/assets/app-html.js";
-import { t, lang } from "/assets/app-i18n.js";
+import { t, lang, register } from "/assets/app-i18n.js";
 import { hostText } from "/assets/setup-host-text.js";
 import { appStore, useStore } from "/assets/app-store.js";
 import { useLease } from "/assets/app-ctx.js";
@@ -92,6 +92,11 @@ import { GeneralLocation } from "./general-location.js";
 import { SettingsConnector } from "./settings-connector.js";
 import { ca } from "./contact-auth-strings.js";
 
+// M-4386: the editor's refusal of a value it cannot read as fleet.yaml's loader does (its own words: an open tab may hold older string files).
+register("settingsYamlEditor", {
+  en: { unsupported: "The editor can't read {0} reliably. Put it in quotes, or change it directly in fleet.yaml." },
+  "zh-TW": { unsupported: "編輯器無法準確讀取 {0}。請加上引號，或直接在 fleet.yaml 裡修改。" },
+});
 const tn = (k, ...v) => k === "sec_notifications" ? quotaNoticeText().title : t(`settings.${k}`, ...v);
 /**
  * M-2733: tool_progress in the words its segment says (settings.seg_*; the value saved is the word). Local, not
@@ -1711,7 +1716,9 @@ function Developer({ ctx }) {
   };
   const save = () => {
     let parsed;
-    try { parsed = fmt === "yaml" ? fromYaml(draft) : JSON.parse(draft || "{}"); } catch (e) { setMsg({ error: e.message }); return; }
+    try { parsed = fmt === "yaml" ? fromYaml(draft) : JSON.parse(draft || "{}"); }
+    // By name, not by import: an open tab may hold the release settings-model.js, which has no UnsupportedYaml (#4688 skew).
+    catch (e) { setMsg({ error: e && e.name === "UnsupportedYaml" ? t("settingsYamlEditor.unsupported", e.value) : e.message }); return; }
     if (!parsed || typeof parsed !== "object") { setMsg({ error: tn("expectedMapping") }); return; }
     if (formsStaged(ctx.staged)) { setMsg({ error: tn("devFormsUnsaved") }); return; }
     const requests = fullModelRequests(parsed, ctx.fleet);
