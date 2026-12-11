@@ -55,7 +55,7 @@ describe("where the shared chat modules are served (#3226 PR A)", () => {
       "hub-room-working.js", "hub-teams.js", "hub-teams-strings.js", "hub-roles.js", "hub-permissions-summary.js", "hub-ad-groups-note.js", "hub-roles-strings.js", "hub-role-view.js", "hub-role-forms.js", "hub-role-audit.js", "hub-role-notices.js",   // S-148
       "hub-room-search.js",   // M-3127 C: Ctrl K's search dialog
       "hub-fleet-versions.js",   // M-3137: Fleet versions
-      "hub-admin-overview.js", "hub-ai-apps.js", "hub-ai-apps-strings.js", "hub-room-source.js", "hub-room-source-strings.js",   // M3256 source badges
+      "hub-admin-overview.js", "hub-preview-sharing.js", "hub-ai-apps.js", "hub-ai-apps-strings.js", "hub-room-source.js", "hub-room-source-strings.js",   // M3256 source badges
       "hub-session-limits.js",   // M-3592: Administration → Sign-in
       "hub-email.js", "hub-email-strings.js", "hub-email-unsubscribe.js",
       "hub-people-index.js", "hub-people-query.js", "hub-people-paste.js",   // M-3975: Administration → People and Fleets → People search; the pickers' search rule

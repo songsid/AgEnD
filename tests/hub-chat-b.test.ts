@@ -26,7 +26,7 @@ describe("hubEntryToMessages", () => {
     const m = S.hubEntryToMessages({ messageId: "m", sequence: 3, askedAt: Date.UTC(2026, 10, 6, 9), receipt: { stage: "answered", at: Date.UTC(2026, 10, 6, 10) }, question: "Q?", answer: "A." }, room, { me: "Alex", reason });
     expect(m).toEqual([
       { boot: "hub", id: 6, role: "user", sender: "Alex", ts: "2026-11-06T09:00:00.000Z", text: "Q?", delivery: "delivered" },
-      { boot: "hub", id: 7, role: "agent", sender: "Sales numbers", ts: "2026-11-06T10:00:00.000Z", text: "A." },
+      { boot: "hub", id: 7, role: "agent", sender: "Sales numbers", ts: "2026-11-06T10:00:00.000Z", text: "A.", roomMessage: "m:answer", shareablePreview: true },
     ]);
   });
   it("the stages as delivery marks; a question not answered for good says why in a status line", () => {

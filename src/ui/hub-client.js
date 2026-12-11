@@ -304,13 +304,14 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     let json = null;
     try { json = await r.json(); } catch { json = null; }
     if (method === "GET" && signal?.aborted) return unreachable();
-    if (r.status === 401 && mine === generation) { retireReads(); csrf = null; codeNotices = false; roomsLive = false; teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
+    if (r.status === 401 && mine === generation) { retireReads(); csrf = null; previewSharesLive = false; codeNotices = false; roomsLive = false; teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; for (const fn of ended) { try { fn(); } catch { /* a listener's own failure */ } } }
     if (!r.ok) return { ok: false, status: r.status, code: (json && typeof json.code === "string" && json.code) || "failed", retryAfter: Number(r.headers.get("Retry-After")) || 0,
       ...(method === "POST" && path === "/hub/v1/admin/enrolment-codes" && r.status === 429 && json?.code === "backpressure"
         && ["live-code-limit", "hourly-code-limit"].includes(json.reason) ? { reason: json.reason } : {}), ...roomRefusal(json), ...hubUpdateRefusal(method, path, json), ...addressRefusal(json) };
     return { ok: true, ...(json && typeof json === "object" ? json : {}) };
   }
   const id = (v) => encodeURIComponent(String(v));
+  let previewSharesLive = false;
   const ownerRequestCall = async (scope, method, path, body) => {
     if (!scope || scope !== csrf) return retired();
     const mine = generation, result = await call(method, path, body);
@@ -403,9 +404,18 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     stub: false, web: true,
     /** Hear the session end (a 401 anywhere). @returns {() => void} */
     onSignedOut(fn) { ended.add(fn); return () => ended.delete(fn); },
-    async session() { const r = await call("GET", "/hub/v1/session"); if (r.ok) { csrf = r.signedIn ? r.csrf || null : null; codeNotices = r.signedIn === true && r.features?.includes("enrolment-code-v1") === true; roomsLive = r.signedIn === true && r.features?.includes(ROOMS_FEATURE) === true; teamsLive = r.signedIn === true && r.features?.includes(TEAMS_FEATURE) === true; hubAdmin = r.signedIn === true && r.admin === true; ownerRequestsLive = r.signedIn === true && r.features?.includes("room-owner-requests-v1") === true; roomDiscoveryLive = r.signedIn === true && r.features?.includes("room-agent-discovery-v1") === true; } return r; },
-    async signIn(login, password) { retireReads(); teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; const r = await call("POST", "/hub/v1/session", { login, password }); if (r.ok) { csrf = r.csrf || null; codeNotices = r.features?.includes("enrolment-code-v1") === true; roomsLive = r.features?.includes(ROOMS_FEATURE) === true; teamsLive = r.features?.includes(TEAMS_FEATURE) === true; hubAdmin = r.admin === true; ownerRequestsLive = r.features?.includes("room-owner-requests-v1") === true; roomDiscoveryLive = r.features?.includes("room-agent-discovery-v1") === true; } return r; },
-    async signOut() { retireReads(); const r = await call("DELETE", "/hub/v1/session"); csrf = null; codeNotices = false; roomsLive = false; teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; return r; },
+    async session() { const r = await call("GET", "/hub/v1/session"); if (r.ok) { csrf = r.signedIn ? r.csrf || null : null; codeNotices = r.signedIn === true && r.features?.includes("enrolment-code-v1") === true; previewSharesLive = r.signedIn === true && r.features?.includes("preview-shares-v1") === true; roomsLive = r.signedIn === true && r.features?.includes(ROOMS_FEATURE) === true; teamsLive = r.signedIn === true && r.features?.includes(TEAMS_FEATURE) === true; hubAdmin = r.signedIn === true && r.admin === true; ownerRequestsLive = r.signedIn === true && r.features?.includes("room-owner-requests-v1") === true; roomDiscoveryLive = r.signedIn === true && r.features?.includes("room-agent-discovery-v1") === true; } return r; },
+    async signIn(login, password) { retireReads(); teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; const r = await call("POST", "/hub/v1/session", { login, password }); if (r.ok) { csrf = r.csrf || null; codeNotices = r.features?.includes("enrolment-code-v1") === true; previewSharesLive = r.features?.includes("preview-shares-v1") === true; roomsLive = r.features?.includes(ROOMS_FEATURE) === true; teamsLive = r.features?.includes(TEAMS_FEATURE) === true; hubAdmin = r.admin === true; ownerRequestsLive = r.features?.includes("room-owner-requests-v1") === true; roomDiscoveryLive = r.features?.includes("room-agent-discovery-v1") === true; } return r; },
+    async signOut() { retireReads(); const r = await call("DELETE", "/hub/v1/session"); csrf = null; previewSharesLive = false; codeNotices = false; roomsLive = false; teamsLive = false; hubAdmin = false; ownerRequestsLive = false; roomDiscoveryLive = false; return r; },
+    previewSharesOffered() { return previewSharesLive; },
+    previewShareScope() { return csrf; },
+    previewShares(scope, admin = false) { return ownerRequestCall(scope, "GET", admin ? "/hub/v1/admin/preview-shares" : "/hub/v1/preview-shares"); },
+    createPreviewShare(scope, input) { return ownerRequestCall(scope, "POST", "/hub/v1/preview-shares", input); },
+    stopPreviewShare(scope, share, admin = false) { return ownerRequestCall(scope, "DELETE", `/hub/v1/${admin ? "admin/" : ""}preview-shares/${id(share)}`); },
+    previewShareSettings(scope) { return ownerRequestCall(scope, "GET", "/hub/v1/admin/preview-shares/settings"); },
+    savePreviewShareSettings(scope, input) { return ownerRequestCall(scope, "PUT", "/hub/v1/admin/preview-shares/settings", input); },
+    searchPreviewShareSubjects(scope, kind, q) { return ownerRequestCall(scope, "POST", "/hub/v1/admin/preview-shares/search", { kind, q }); },
+    resolvePreviewSharePeople(scope, entries) { return ownerRequestCall(scope, "POST", "/hub/v1/admin/preview-shares/resolve", { entries }); },
     aiAppsScope() { return csrf; },
     roomAgentRequestScope() { return csrf; },
     requestRoomAgent(scope, roomId, input) { return ownerRequestCall(scope, "POST", "/hub/v1/rooms/" + id(roomId) + "/agent-requests", input); },

@@ -39,6 +39,11 @@ export interface HubContentStore {
   get(ref: string): { question?: string; answer?: string; buttons?: HubAnswerButtons; pollBallot?: HubPollBallot } | undefined;
 }
 export interface HubHttpDeps {
+  previewShares?: {
+    store: import("../preview-shares.js").HubPreviewShares;
+    origin: string;
+    current(): boolean;
+  };
   /** Production supplies this only from the mounted, exclusive SQLite owner. */
   roomStreamAuthority?(): import("./stream-authority.js").RoomStreamAuthority | undefined;
   /** Mount-owned key material for encrypting SMTP credentials and authenticating unsubscribe links. */

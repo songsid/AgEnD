@@ -1,3 +1,6 @@
+import { z } from "zod";
+import { HubAudiencePolicy } from "../mcp/policy.js";
+import { previewPageSchema } from "../preview-share-source.js";
 import { HUB_PAIRING_NOTICE_REVIEW_CAPABILITY } from "../protocol.js";
 import { HubEmail } from "../email/service.js";
 import {HUB_ROOM_HISTORY_CAPABILITY} from "../room-history-model.js";
@@ -47,7 +50,7 @@ import { fileURLToPath } from "node:url";
 import { DIRECTORY_TOTAL } from "../directory/admission.js";
 import type { RoomEvent } from "../rooms/types.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { HubProtocolError, parseStrictJson } from "../validation.js";
+import { HubProtocolError, parseStrictJson, validated, uuid as uuidSchema } from "../validation.js";
 import { personKeyString } from "../identity.js";
 import { causeOf, createLogLimiter, personTag, routePattern } from "../log-lines.js";
 import { parsePersonPrefs, readPersonPrefs, writePersonPrefs } from "../person-prefs.js";
@@ -127,7 +130,7 @@ export const HUB_UI_MODULES = Object.freeze(["panel-hub.js", "hub-notify-keep.js
   // M-3137: Fleet versions (Connected fleets' columns and summary, the older-Fleet banner) with its own words.
   "hub-fleet-versions.js",
   // M-3162: Administration → Overview (the counts dashboard), its own words.
-  "hub-admin-overview.js", "hub-ai-apps.js", "hub-ai-apps-strings.js", "hub-room-source.js", "hub-room-source-strings.js",
+  "hub-admin-overview.js", "hub-preview-sharing.js", "hub-ai-apps.js", "hub-ai-apps-strings.js", "hub-room-source.js", "hub-room-source-strings.js",
   // M-3592: Administration → Sign-in.
   "hub-session-limits.js", "hub-email.js", "hub-email-strings.js", "hub-email-unsubscribe.js",
   // M-3975: Administration → People search, and the people-search rule the pickers share.
@@ -269,6 +272,8 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
 
   const rooms = new HubRoomsService(core, policy);
   const groupRooms = new HubGroupRooms(core, deps.roomOffice === true);
+  const previewShares = deps.previewShares;
+  const previewPolicy = previewShares && new HubAudiencePolicy(core, () => previewShares.store.endAll(), "previewShares");
   const directPosts=new HubDirectPosts(core,(roomId,asker,id)=>{
     if(id){groupRooms.publish({type:"message.added",roomId,data:{roomId,messageId:id},audiencePerson:asker});groupRooms.publish({type:"unread.changed",roomId,data:{roomId},audiencePerson:asker});}
     else groupRooms.publish({type:"room.changed",roomId,data:{roomId},audiencePerson:asker});
@@ -416,6 +421,90 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
       try { return await work(); } catch (e) { if (e instanceof HubProtocolError && e.code === "revoked" && !sessions.session(ctx.token)) throw new SignedOut(); throw e; }
     };
     const m = (re: RegExp) => re.exec(path);
+    if (previewShares && previewPolicy && (path === "/hub/v1/preview-shares" || path.startsWith("/hub/v1/preview-shares/") ||
+        path === "/hub/v1/admin/preview-shares" || path.startsWith("/hub/v1/admin/preview-shares/"))) {
+      const admin = path.startsWith("/hub/v1/admin/");
+      const suffix = path.split("/preview-shares")[1];
+      const exactId = /^\/([0-9a-f]{8})$/.exec(suffix ?? "");
+      if (query.size) throw new HubProtocolError("invalid");
+      if (mutation) csrf(); else signedIn();
+      if (!previewShares.current()) throw new HubProtocolError("unavailable");
+      if (admin && suffix === "/settings" && method === "GET") return send(res, 200, await guard(() => previewPolicy.settings(ctx)));
+      if (admin && suffix === "/settings" && method === "PUT") {
+        const input = await body();
+        return send(res, 200, await guard(() => previewPolicy.save(ctx, input)));
+      }
+      if (admin && (suffix === "/search" || suffix === "/resolve") && method === "POST") {
+        const input = await body();
+        return send(res, 200, suffix === "/search" ? await guard(() => previewPolicy.search(ctx, input)) : await guard(() => previewPolicy.resolve(ctx, input)));
+      }
+      if ((method === "GET" && suffix === "") || (method === "DELETE" && exactId)) {
+        const actor = admin ? await guard(() => ctx.requireAdmin()) : null;
+        const person = admin ? null : await guard(() => ctx.requirePerson());
+        const owner = person && personKeyString(person);
+        const shares = previewShares.store;
+        if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
+        if (method === "GET") {
+          let canShare = false;
+          if (person && previewPolicy.read().enabled) {
+            try { await previewPolicy.authorize(person, () => ctx.isCurrent?.() === true); canShare = true; }
+            catch (error) { if (!(error instanceof HubProtocolError)) throw error; }
+          }
+          if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked");
+          return send(res, 200, { shares: shares.list(owner, admin), canShare, ...(admin ? { origin: previewShares.origin } : {}) });
+        }
+        const id = exactId![1]!;
+        if (!shares.list(owner, admin).some(share => share.id === id)) throw new HubProtocolError("not-found");
+        const directoryActor = person ?? (actor?.kind === "directory" ? actor.person : null);
+        core.atomic((_db, tx) => core.audit(tx, {
+          requestId: ctx.requestId, actor: directoryActor ? { kind: "person", person: directoryActor } : { kind: "local-host" },
+          action: "preview-share.stopped", result: "completed", reasonCode: id,
+        }));
+        shares.revoke(id, owner, admin);
+        return send(res, 200, { ok: true });
+      }
+      if (!admin && method === "POST" && suffix === "") {
+        const input = validated(z.strictObject({
+          kind: z.enum(["direct", "group"]), room: uuidSchema, answer: z.string().max(43),
+          page: previewPageSchema, minutes: z.number().int(),
+        }), await body());
+        const session = signedIn();
+        const who = await guard(() => ctx.requirePerson());
+        const owner = personKeyString(who);
+        const permit = await guard(() => previewPolicy.authorize(who, () => ctx.isCurrent?.() === true));
+        const prepare = input.kind === "group"
+          ? await guard(() => groupRooms.preparePreviewShare(ctx, input.room, input.answer, input.page))
+          : await guard(() => rooms.preparePreviewShare(ctx, input.room, input.answer, input.page));
+        let createdId: string | undefined;
+        try {
+          const output = core.atomic((db, tx) => {
+            if (!previewShares.current() || ctx.isIdentityCurrent?.(who, session.sessionId) !== true)
+              throw new HubProtocolError("revoked");
+            const source = prepare(db);
+            const deadline = Math.min(source.expiresAt, permit.factsUntil);
+            const now = core.now();
+            const current = () => live() && previewShares.current() && core.now() >= now && core.now() < deadline;
+            const result = previewShares.store.create({
+              owner, ownerLabel: session.displayName,
+              html: source.html, title: source.title, minutes: input.minutes, maxLifetimeMs: Math.min(source.expiresAt, deadline) - now,
+              keys: { person: owner, session: session.sessionId, room: input.room, exposure: source.exposure,
+                grant: source.grant, posts: source.posts, content: source.content, attachment: source.attachment },
+              current,
+            });
+            if (!result.ok) return { ...result, code: result.error };
+            createdId = result.share.id;
+            core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: who },
+              action: "preview-share.created", result: "completed", reasonCode: createdId });
+            return { ok: true, share: result.share, url: `${previewShares.origin}/p/${result.token}` } as const;
+          }, permit);
+          return send(res, output.ok ? 201 : 400, output);
+        } catch (error) {
+          if (createdId) previewShares.store.revoke(createdId, owner, false);
+          throw error;
+        }
+      }
+      throw new HttpError(405, "method");
+    }
     if (email && path === "/hub/v1/email/unsubscribe") {
       if (method !== "POST") throw new HttpError(405, "method");
       if (query.size) throw new HubProtocolError("invalid");
@@ -463,7 +552,7 @@ export function createHubHttp(deps: HubHttpDeps, sql: HubTxDatabase): HubHttp {
         send(res, 200, { fleets });
       });
     }
-    const offered = ["agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "rooms-v1", "room-purpose-v1", "room-pins-v1", "person-prefs-v1", "person-directory-check-v1", "person-permissions-v1", ...(email ? ["email-notifications-v1"] : []), ...(deps.peopleIndex ? ["people-index-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []), "owner-who-may-ask-v1", ...(grantSubjectsOffered() ? ["grant-subjects-v1"] : []),
+    const offered = [...(previewPolicy && previewShares?.current() ? ["preview-shares-v1"] : []), "agent-intro-defaults-v1", "agent-sharing-v1", "agent-intros-v1", "admin-dashboard-v1", "rooms-v1", "room-purpose-v1", "room-pins-v1", "person-prefs-v1", "person-directory-check-v1", "person-permissions-v1", ...(email ? ["email-notifications-v1"] : []), ...(deps.peopleIndex ? ["people-index-v1"] : []), ...(roomAgentRequests ? ["room-owner-requests-v1"] : []), ...(roomDiscovery ? ["room-agent-discovery-v1"] : []), ...(teams ? ["teams-v1"] : []), ...(deps.roleAdmin ? ["role-settings-v1"] : []), ...(deps.roomAssistant && deps.assistantAdmin ? ["room-assistant-v1"] : []), ...(deps.refreshAuthorization ? ["sharing-pause-v1"] : []), ...(deps.groupHttp ? [GROUP_POLICY_FEATURE, ...(deps.pairingNotices ? ["quick-pairing-v1", HUB_PAIRING_NOTICE_REVIEW_CAPABILITY] : [])] : []), "owner-who-may-ask-v1", ...(grantSubjectsOffered() ? ["grant-subjects-v1"] : []),
       ...(deps.companyJoin ? ["company-join-v1", "enrolment-code-v1"] : []), ...(deps.directoryNotices ? ["directory-security-notices-v1"] : []), ...(deps.memberAddressNotices ? ["member-address-notices-v1"] : []),
       ...(deps.directorySettings ? [HUB_DIRECTORY_SETTINGS_FEATURE, HUB_DIRECTORY_CA_FEATURE, HUB_DIRECTORY_EDITOR_FEATURE] : [])];
     offered.push("mcp-apps-v1");

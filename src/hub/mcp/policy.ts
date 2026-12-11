@@ -36,11 +36,20 @@ export function aiAppSources(settings:{enabled:boolean;everyone:boolean},rules:r
   return {outcome:sources.length?"allow":groups===null&&groupRules.length?"unknown":"deny",sources};
 }
 
-export class HubMcpPolicy implements HubMcpAppPolicy {
+const audiencePolicies = {
+  apps: { table: "hub_mcp_settings", action: "mcp.settings-changed" },
+  previewShares: { table: "hub_preview_share_settings", action: "preview-share.settings-changed" },
+} as const;
+
+export class HubAudiencePolicy implements HubMcpAppPolicy {
   private readonly searches=new Map<string,{at:number;used:number}>();
-  constructor(private readonly core:HubCore,private readonly endAll:(reason:"feature-disabled"|"not-allowed")=>void) {}
+  constructor(
+    protected readonly core: HubCore,
+    private readonly endAll: (reason: "feature-disabled" | "not-allowed") => void,
+    private readonly feature: keyof typeof audiencePolicies,
+  ) {}
   private row():Row { return this.core.atomic(db=>{
-    const row=db.prepare("SELECT revision,enabled,everyone,subjects FROM hub_mcp_settings WHERE singleton=1").get() as Row|undefined;
+    const row=db.prepare(`SELECT revision,enabled,everyone,subjects FROM ${audiencePolicies[this.feature].table} WHERE singleton=1`).get() as Row|undefined;
     if(!row)throw new HubProtocolError("unavailable");return row;
   }); }
   read() {const row=this.row();return {revision:row.revision,enabled:row.enabled===1,everyone:row.everyone===1,subjects:JSON.parse(row.subjects) as z.infer<typeof subject>[]};}
@@ -91,9 +100,9 @@ export class HubMcpPolicy implements HubMcpAppPolicy {
       }
       fence();
     }
-    this.core.atomic((db,tx)=>{
+    const narrows = this.core.atomic((db,tx)=>{
       fence();
-      db.prepare("UPDATE hub_mcp_settings SET revision=revision+1,enabled=?,everyone=?,subjects=? WHERE singleton=1")
+      db.prepare(`UPDATE ${audiencePolicies[this.feature].table} SET revision=revision+1,enabled=?,everyone=?,subjects=? WHERE singleton=1`)
         .run(Number(value.enabled),Number(value.everyone),JSON.stringify(value.subjects));
       const auditActor=actor.kind==="directory"?{kind:"person" as const,person:actor.person}:{kind:"local-host" as const};
       // A possible narrowing ends all grants, including unused apps, so remove/re-add
@@ -102,12 +111,14 @@ export class HubMcpPolicy implements HubMcpAppPolicy {
       const narrows=before.enabled===1&&(
         !value.enabled||(!value.everyone&&(before.everyone===1||previous.some(s=>!kept.has(`${s.kind}:${s.id}`))))
       );
-      if(narrows)this.endAll(value.enabled?"not-allowed":"feature-disabled");
-      this.core.audit(tx,{requestId:ctx.requestId,actor:auditActor,action:"mcp.settings-changed",result:"completed"});
+      if(narrows && this.feature === "apps")this.endAll(value.enabled?"not-allowed":"feature-disabled");
+      this.core.audit(tx,{requestId:ctx.requestId,actor:auditActor,action:audiencePolicies[this.feature].action,result:"completed"});
+      return narrows;
     });
+    if (narrows && this.feature === "previewShares") this.endAll(value.enabled ? "not-allowed" : "feature-disabled");
     return this.read();
   }
-  async authorize(who:PersonKey,current:()=>boolean):Promise<HubOperationPermit> {
+  async authorize(who:PersonKey,current:()=>boolean):Promise<HubOperationPermit & { factsUntil: number }> {
     const before=this.row(), rules=JSON.parse(before.subjects) as z.infer<typeof subject>[], key=personKeyString(who);
     if(before.enabled!==1 || !current())throw new HubProtocolError("denied");
     const teams=this.core.deps.roomTeams, directory=this.core.deps.directory;
@@ -133,8 +144,15 @@ export class HubMcpPolicy implements HubMcpAppPolicy {
       allowed=facts.kind==="complete" && aiAppSources(settings,rules,key,member,facts.groups).outcome==="allow";
       if(allowed && facts.kind==="complete")factsUntil=facts.observedAt+HUB_ELIGIBILITY_STALE_MS;
     }
-    assertCurrent();if(!allowed)throw new HubProtocolError("denied");return {assertCurrent};
+    assertCurrent();if(!allowed)throw new HubProtocolError("denied");return {assertCurrent, factsUntil};
   }
+}
+
+export class HubMcpPolicy extends HubAudiencePolicy {
+  constructor(core: HubCore, endAll: (reason: "feature-disabled" | "not-allowed") => void) {
+    super(core, endAll, "apps");
+  }
+
   roomEnabled(id:string):boolean {return this.core.atomic(db=>(db.prepare("SELECT enabled FROM hub_mcp_room_policy WHERE room_id=?").get(id) as {enabled:number}|undefined)?.enabled!==0);}
   async saveRoom(ctx:HubRequestContext,id:string,enabled:unknown) {
     const person=await ctx.requirePerson();validated(uuid,id);if(typeof enabled!=="boolean")throw new HubProtocolError("invalid");

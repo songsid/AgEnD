@@ -1,3 +1,4 @@
+import { previewSharePage, type PreviewPage } from "../preview-share-source.js";
 import { ownerPreview, type OwnerMessagePreview } from "./owner-preview.js";
 import { redactSavedRoomContext } from "./context.js";
 import {HUB_ROOM_HISTORY_CAPABILITY,ROOM_HISTORY_BYTES,ROOM_HISTORY_NOTE,roomHistorySchema,type HubRoomHistoryResult} from "../room-history-model.js";
@@ -1431,6 +1432,28 @@ export class HubGroupRooms {
     if (!post || post.answer_to && !db.prepare("SELECT 1 FROM hub_room_posts WHERE id=? AND room_id=? AND sequence>=?").get(post.answer_to, roomId, member.joined_sequence)) throw new HubRoomRefusal(404, "not-found");
     return post;
   }
+  async preparePreviewShare(ctx: HubRequestContext, roomId: string, answerId: string, page: PreviewPage) {
+    const me = await this.who(ctx);
+    validated(uuid, answerId);
+    return (db: DB) => {
+      this.fence(ctx).assertCurrent();
+      if (this.room(db, roomId).archived) throw new HubProtocolError("not-found");
+      const member = this.member(db, roomId, me);
+      const answer = this.visiblePost(db, roomId, member, answerId);
+      if (answer.author_kind !== "agent" || !answer.answer_to || answer.stage !== "answered" || answer.deleted_at != null)
+        throw new HubProtocolError("not-found");
+      const ask = this.visiblePost(db, roomId, member, answer.answer_to);
+      const exposure = readExposure(db, answer.author_id);
+      if (ask.author_kind !== "person" || ask.author_subject !== me || db.prepare("SELECT 1 FROM hub_mcp_room_posts WHERE post_id=?").get(ask.id) || ask.deleted_at != null || !exposure || exposureOf(exposure).state !== "published")
+        throw new HubProtocolError("not-found");
+      const content = [ask.content_ref, answer.content_ref];
+      if (content.some(ref => !this.core.deps.content.get(ref))) throw new HubProtocolError("not-found");
+      const result = previewSharePage(db, this.core.deps, roomId, answer.id, answer.content_ref, "question", page);
+      return { ...result, title: result.title || exposure.display_name, exposure: exposure.id, grant: undefined,
+        posts: [ask.id, answer.id], content, expiresAt: Infinity };
+    };
+  }
+
   /** M-3127: a member's name as the room shows it (a person's display name, an agent's exposure name, the assistant). */
   private memberName(db: DB, memberId: string): string {
     const m = db.prepare("SELECT * FROM hub_room_members WHERE id=?").get(memberId) as MemberRow | undefined;
