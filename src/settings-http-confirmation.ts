@@ -69,7 +69,7 @@ export class SettingsHttpConfirmation {
     remote?(req: IncomingMessage): boolean;
     /** M-4291: a public-link request may propose an AgEnD connectors change (the fixed link, a verified admin). */
     connectorsOverLink?(req: IncomingMessage): boolean;
-    fixedLinkAdmin?(req: IncomingMessage): boolean;
+    verifiedNamedLinkAdmin?(req: IncomingMessage): boolean;
     /** A running Fleet may admit an ordinary New Agent request from its current local-dashboard admin.
      * Still uses the store's exact request claim, replay and execution fences; never grants this to agent requests. */
     directAgentCreation?: boolean;
@@ -218,7 +218,7 @@ export class SettingsHttpConfirmation {
     // Both dashboard delete routes use this held change. For Windows, a public requester must remain an admin of the fixed link.
     const windowsLinkDelete = !!deleteTarget && baseline.config?.instances[decodeURIComponent(deleteTarget[1]!)]?.runtime === "windows";
     const stillAllowed = () => !windowsLinkDelete ||
-      (link?.named === true && link.isCurrent() && localAdmin?.() === true && this.options.fixedLinkAdmin?.(req) === true);
+      (link?.named === true && link.isCurrent() && localAdmin?.() === true && this.options.verifiedNamedLinkAdmin?.(req) === true);
     if (!stillAllowed()) throw new SettingsConfirmationError(403, link?.named === true ? "admin_required" : "windows_delete_fixed_link_required");
     if (deleteTarget && reusePending()) return;
     if (method === "POST" && url.pathname === "/api/hub/member/agents/changes" && this.options.hubOwnerLabels && baseline.hubOwnerChanges) {

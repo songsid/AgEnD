@@ -71,7 +71,7 @@ function harness(withRemove = true, withTopic = false, windows = false) {
   let verified = true;
   const gate = new SettingsHttpConfirmation(store, { principal: req => ({ id: "browser", label: "browser",
     source: req.headers.host ? "public_link" : "web_session", current: () => true, localAdmin: () => req.headers.cookie !== "guest" }),
-    fixedLinkAdmin: () => verified, baseline: () => baseline.read(), snapshot: () => baseline.snapshot() });
+    verifiedNamedLinkAdmin: () => verified, baseline: () => baseline.read(), snapshot: () => baseline.snapshot() });
   const request = (method: string, target: string, link?: { named: boolean; guest?: boolean }) => new Promise<any>((resolve, reject) => {
     const req: any = new EventEmitter(); req.method = method; req.url = target; req.headers = { cookie: "opaque", "idempotency-key": `${method} ${target}` }; req.destroy = vi.fn();
     if (link) {
