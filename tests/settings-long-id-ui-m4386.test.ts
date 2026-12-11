@@ -42,6 +42,22 @@ describe("Prism #5128 P2: the Configuration editor reads a value as fleet.yaml's
     expect(() => model.fromYaml(`k: ${text}`)).toThrow(model.UnsupportedYaml);
   });
 
+  // Prism #5128 (d024be97): whitespace as YAML trims it, and no document read only in part.
+  it.each([
+    ["a trailing no-break space stays in a flow item", `k: [${ID}\u00a0]\n`],
+    ["a trailing no-break space stays in a block item", `k:\n  - ${ID}\u00a0\n`],
+    ["a # with no space before it is part of the value", "k:\n  - 123#x\n"],
+    ["a # after a space starts a comment", "k:\n  - 123 #x\n"],
+  ])("%s, as the loader reads it", (_name, doc) => {
+    expect(model.fromYaml(doc)).toEqual(loadYamlKeepingIds(doc));
+  });
+  it.each([
+    ["an indented continuation of a list ID", `k:\n  - ${ID}\n    01\n  - 42\n`],
+    ["a line that is not a key", "a: 1\nbogus\n"],
+  ])("%s is refused before anything is staged", (_name, doc) => {
+    expect(() => model.fromYaml(doc)).toThrow(model.UnsupportedYaml);
+  });
+
   it("a string the reader would read as something else is written in quotes, so the editor's text reads back the same", () => {
     const fleet = { channels: [{ id: "main", type: "discord", access: { mode: "locked", allowed_users: [ID, "+12", "0x1F", "1e3", "True", "2001-12-14", "x"] } }], defaults: {}, instances: {} };
     expect(model.fullModelRequests(model.fromYaml(model.toYaml(model.fleetModel(fleet))), fleet)).toEqual([]);

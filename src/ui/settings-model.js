@@ -390,6 +390,8 @@ function plain(s) {
 const needsQuotes = (s) => { try { return plain(s) !== s; } catch { return true; } };
 // A flat flow list (`[a, "b", 3]`) is read item by item as YAML reads it (a trailing comma ends it, `[ ]` is empty, a quote
 // escaped inside quotes stays in its item); anything else (an empty item, nesting, a tag, a flow mapping) is refused.
+// YAML trims only spaces and tabs: a no-break space (or any other) around a value is part of it, as the loader keeps it.
+const yt = (s) => s.replace(/^[ \t]+|[ \t]+$/g, "");
 function flowItems(inner, whole) {
   const out = []; let cur = "", q = "";
   for (let i = 0; i < inner.length; i++) {
@@ -397,19 +399,19 @@ function flowItems(inner, whole) {
     if (q === '"' && c === "\\") { cur += c + (inner[i + 1] ?? ""); i++; }
     else if (q) { cur += c; if (c === q) q = ""; }
     else if (c === '"' || c === "'") { q = c; cur += c; }
-    else if (c === ",") { out.push(cur.trim()); cur = ""; }
+    else if (c === ",") { out.push(yt(cur)); cur = ""; }
     else cur += c;
   }
   if (q || out.some((item) => item === "")) throw new UnsupportedYaml(whole);
-  const last = cur.trim();
+  const last = yt(cur);
   if (last !== "") out.push(last);                              // `[a, b,]` ends at b; `[ ]` is empty
   if (out.some((item) => /^[\[{&*|>]/.test(item) || /^![^!]|^!!(?!int\s|str\s)/.test(item) || /^[^"'!].*:(\s|$)/.test(item))) throw new UnsupportedYaml(whole);
   return out;
 }
 function parseScalar(s) {
-  s = s.trim();
-  if (/^!!int\s/.test(s)) { const v = s.slice(5).trim(), text = unquote(v) ?? v, n = /^[-+]?\d+$/.test(text) || /^[-+]?0[xob]/.test(text) ? plain(text) : undefined; if (typeof n !== "number" && typeof n !== "string") throw new UnsupportedYaml(s); return n; }
-  if (/^!!str\s/.test(s)) { const v = s.slice(5).trim(); return unquote(v) ?? v; }
+  s = yt(s);
+  if (/^!!int\s/.test(s)) { const v = yt(s.slice(5)), text = unquote(v) ?? v, n = /^[-+]?\d+$/.test(text) || /^[-+]?0[xob]/.test(text) ? plain(text) : undefined; if (typeof n !== "number" && typeof n !== "string") throw new UnsupportedYaml(s); return n; }
+  if (/^!!str\s/.test(s)) { const v = yt(s.slice(5)); return unquote(v) ?? v; }
   if (/^[!&*|>]/.test(s)) throw new UnsupportedYaml(s);
   const quoted = unquote(s); if (quoted !== null) return quoted;
   if (/^["']/.test(s)) throw new UnsupportedYaml(s);           // a quote that does not close
@@ -420,11 +422,15 @@ function parseScalar(s) {
 }
 export function fromYaml(text) {
   const lines = [];
-  for (const raw of text.replace(/\r/g, "").split("\n")) { let inS = false, inD = false, out = ""; for (let i = 0; i < raw.length; i++) { const c = raw[i]; if (c === "\\" && inD) { out += c + (raw[i + 1] ?? ""); i++; continue; } if (c === "'" && !inD) inS = !inS; else if (c === '"' && !inS) inD = !inD; else if (c === "#" && !inS && !inD) break; out += c; } if (out.trim() === "") continue; lines.push({ indent: out.match(/^ */)[0].length, text: out.trim() }); }
+  for (const raw of text.replace(/\r/g, "").split("\n")) { let inS = false, inD = false, out = ""; for (let i = 0; i < raw.length; i++) { const c = raw[i]; if (c === "\\" && inD) { out += c + (raw[i + 1] ?? ""); i++; continue; } if (c === "'" && !inD) inS = !inS; else if (c === '"' && !inS) inD = !inD; else if (c === "#" && !inS && !inD && (i === 0 || raw[i - 1] === " " || raw[i - 1] === "\t")) break; out += c; } if (yt(out) === "") continue; lines.push({ indent: out.match(/^ */)[0].length, text: yt(out) }); }
   let pos = 0;
   function block() { if (pos >= lines.length) return null; const first = lines[pos]; if (first.text.startsWith("- ")) { const arr = []; while (pos < lines.length && lines[pos].indent === first.indent && lines[pos].text.startsWith("- ")) { const at = lines[pos].indent, rest = lines[pos].text.slice(2); if (rest.includes(":") && !/^".*"$/.test(rest) && !rest.startsWith("[") && !rest.startsWith("{")) { lines[pos] = { indent: at + 2, text: rest }; arr.push(map(at + 2)); } else { arr.push(parseScalar(rest)); pos++; } } return arr; } return map(first.indent); }
-  function map(indent) { const obj = {}; while (pos < lines.length && lines[pos].indent === indent) { const line = lines[pos].text, ci = line.indexOf(":"); if (ci < 0) { pos++; continue; } const key = line.slice(0, ci).trim(), val = line.slice(ci + 1).trim(); if (val === "") { pos++; if (pos < lines.length && lines[pos].indent > indent) obj[key] = block(); else obj[key] = null; } else { obj[key] = parseScalar(val); pos++; } } return obj; }
-  return block();
+  function map(indent) { const obj = {}; while (pos < lines.length && lines[pos].indent === indent) { const line = lines[pos].text, ci = line.indexOf(":"); if (ci < 0) throw new UnsupportedYaml(line); const key = yt(line.slice(0, ci)), val = yt(line.slice(ci + 1)); if (val === "") { pos++; if (pos < lines.length && lines[pos].indent > indent) obj[key] = block(); else obj[key] = null; } else { obj[key] = parseScalar(val); pos++; } } return obj; }
+  // M-4386: a document read only in part (a continuation line, an indent this reader does not follow) is refused: the
+  // rest of it would silently not be written.
+  const value = block();
+  if (pos < lines.length) throw new UnsupportedYaml(lines[pos].text);
+  return value;
 }
 
 /** The fleet model the Developer view shows and edits. */
