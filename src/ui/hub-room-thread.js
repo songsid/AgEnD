@@ -866,7 +866,8 @@ function outboxHolds(holds, list) {
     pageReload.holdSend?.(holds.send, list.some((e) => e.outgoing?.state === "sending" || e.outgoing?.state === "queued"));
     const failed = list.filter((e) => e.outgoing?.state === "failed");
     pageReload.holdFiles?.(holds.files, failed.flatMap((e) => (e.files || []).map((f) => ({ key: `out:${e.clientId}:${f.key}` }))));
-    pageReload.holdMessages?.(holds.words, failed.filter((e) => String(e.text || "").trim()).map((e) => e.clientId));
+    pageReload.holdMessages?.(holds.words, failed.filter((e) => String(e.text || "").trim())
+      .map((e) => ({ id: e.clientId, files: (e.files || []).map((f) => `out:${e.clientId}:${f.key}`) })));
   } catch { /* the page's reload check is never a reason a send fails */ }
 }
 function makeOutbox() {

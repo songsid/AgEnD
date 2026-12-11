@@ -624,4 +624,15 @@ describe("M-4396: the Hub's sending bubble", () => {
     await until(() => posts.length === 1 && !bubble(pg));
     expect((await askedOnReload()).asked).toEqual([]);                  // nothing held any more
   });
+
+  it("a failed bubble's words and an unrelated file in the box: asked about the message, then about the file — declining the file keeps the page", async () => {
+    const { pg } = await roomPage("room-weekly");
+    await type(msgIn(pg), "Words only, refused"); sendBtn(pg);
+    await until(() => bubble(pg)?.classList.contains("out-failed"));
+    await attach(pg);                                                   // another file, in the box: not the bubble's
+    const pr = await import("/assets/page-reload.js" as string), asked: string[] = [];
+    let reloaded = 0;
+    const went = await pr.reloadPage({ ask: async (q: any) => { asked.push(q.message); return q.message === MSG_Q; }, reload: () => { reloaded++; }, say: () => {}, waitMs: 200 });
+    expect({ asked, went, reloaded }).toEqual({ asked: [MSG_Q, FILES_Q], went: false, reloaded: 0 });
+  });
 });
