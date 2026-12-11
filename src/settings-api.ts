@@ -15,7 +15,7 @@ import { DEFAULT_REPLY_TRIGGERS } from "./reply-triggers.js";
 import { PUBLIC_TUNNEL_SECRET_ID, PUBLIC_TUNNEL_TOKEN_HINT } from "./public-tunnel-config.js";
 import { withSpawnHoldReply } from "./spawn-hold-reply.js";
 import { clearReportingParent } from "./reporting-lines.js";
-import { FLEET_WRITTEN_INSTANCE_KEYS, normalizeSettingsInstancePatch, removesInstanceOverride } from "./settings-instance-patch.js";
+import { FLEET_WRITTEN_INSTANCE_KEYS, normalizeSettingsDefaultsPatch, normalizeSettingsInstancePatch, removesInstanceOverride } from "./settings-instance-patch.js";
 import { credentialHomeSpec, credentialProfileHome, instanceCredentialProfile, isSharedCredentialProfile, signedOutCredentialProfile } from "./backend/credential-profile.js";
 import { isSettingsReplay, settingsRequestExecution, settingsRequestLocalAdmin, settingsRequestLocalAdminCurrent, settingsRequestJoinAuthority, settingsWrite } from "./settings-request-capability.js";
 import { noteSettingsWrite, settingsUndo, undoSettingsPaths, type SettingsExecution } from "./settings-transaction.js";
@@ -2237,12 +2237,9 @@ export function handleSettingsRequest(
       let body: Record<string, unknown>;
       try { body = JSON.parse(buf.toString("utf-8") || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); }
       if (typeof body !== "object" || body === null || Array.isArray(body)) return json(res, 400, { error: "expected an object" });
-      const restored = restoreRedactedSecrets(body, cfg.defaults);
+      const restored = restoreRedactedSecrets(normalizeSettingsDefaultsPatch(body), cfg.defaults);
       if ("path" in restored) return json(res, 400, { error: `redacted value has no stored credential: defaults.${restored.path}` });
-      // M-4349, M-4372: door_operation and deployed_by are never fleet defaults (getEffectiveInstanceDefaults strips them too).
-      const defaultsPatch = { ...(officeInputPatch(restored.value) as Record<string, unknown>) };
-      for (const key of FLEET_WRITTEN_INSTANCE_KEYS) delete defaultsPatch[key];
-      const merged = { ...cfg.defaults, ...defaultsPatch };
+      const merged = { ...cfg.defaults, ...restored.value };
       // A backend-only edit must not relabel the previous backend's model as a
       // default for the new CLI. An explicitly supplied model still passes through.
       if ((body.backend !== undefined && body.backend !== cfg.defaults.backend && !Object.hasOwn(body, "model"))

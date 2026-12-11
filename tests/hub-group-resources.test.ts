@@ -183,8 +183,13 @@ describe("group-derived resource suspension, separate from underlying consent an
   });
   it("M-4227 a check repairs a switch-off suspension the upgrade did not reach; it never repairs one with other evidence", async () => {
     const { f, own } = await preFix();
-    expect(await f.resources.check(resource, { ...f.ctx, requestId: "after" })).toMatchObject({ outcome: "allow" });
+    expect(await f.resources.check(resource, { ...f.ctx, requestId: "after", listingRead: true })).toMatchObject({ outcome: "allow" });
     expect(f.resources.read(resource)).toMatchObject({ state: "active" });
+    expect(f.db.prepare(`SELECT a.action, g.id IS NOT NULL AS companion FROM hub_audit a
+      LEFT JOIN hub_group_events g ON g.id=a.id WHERE a.request_id='after' ORDER BY a.sequence`).all()).toEqual([
+      { action: "group-policy.publish-agents", companion: 1 },
+      { action: "group-resource.resumed", companion: 0 },
+    ]);
     expect(await f.resources.check(own, { ...f.ctx, requestId: "after-own" })).toMatchObject({ outcome: "resume-required" });
     // Retention removed the evidence: the record stays for an administrator rather than being guessed from its shape.
     const { f: g, other } = await preFix();

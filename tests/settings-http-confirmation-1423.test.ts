@@ -87,6 +87,43 @@ describe("#1423 actual Settings handler behind confirmation", () => {
     const response = await h.request("PUT", "/api/settings/fleet/defaults", { model: "new" }, false);
     expect(response.status).toBe(200); expect(h.config.defaults.model).toBe("new"); expect(h.save).toHaveBeenCalledOnce();
   });
+  const fleetWrittenDefaults = {
+    deployed_by: "replacement",
+    door_operation: "door-marker",
+    agent_nonce: "a".repeat(32),
+    created_by: "replacement",
+    creator_nonce: "b".repeat(32),
+  };
+  const defaultsPath = "/api/settings/fleet/defaults";
+
+  it.each(Object.entries(fleetWrittenDefaults))("applies an ordinary defaults edit while dropping %s", async (key, value) => {
+    const h = harness();
+    const response = await h.request("PUT", defaultsPath, { model: "new", [key]: value });
+    expect(response.status).toBe(200);
+    expect(h.save).toHaveBeenCalledOnce();
+    expect(h.config.defaults).toEqual({ model: "new" });
+    expect(yaml.load(readFileSync(h.path, "utf8"))).toMatchObject({ defaults: { model: "new" } });
+    expect(readFileSync(h.path, "utf8")).not.toContain(key);
+  });
+
+  it("keeps a sensitive defaults edit held and strips Fleet-written keys from the card and confirmed save", async () => {
+    const h = harness();
+    const ordinary = { skipPermissions: true, model: "new" };
+    const effect = prepareSettingsEffect("PUT", defaultsPath, ordinary, { config: h.config, classic: {} });
+    const response = await h.request("PUT", defaultsPath, { ...ordinary, ...fleetWrittenDefaults });
+    expect(response.status).toBe(202);
+    const { id, summary } = response.body.pending_change;
+    expect(summary).toEqual(effect.diff!.summary);
+    expect(h.save).not.toHaveBeenCalled();
+    expect(h.config.defaults).toEqual({});
+
+    const confirmed = await h.store.decide(id, "confirm", actor());
+    expect(confirmed.state).toBe("applied");
+    expect(h.save).toHaveBeenCalledOnce();
+    expect(h.config.defaults).toEqual(ordinary);
+    expect((yaml.load(readFileSync(h.path, "utf8")) as { defaults: unknown }).defaults).toEqual(ordinary);
+  });
+
   it("rejects non-admin, revoked session and a changed actual baseline without writing", async () => {
     const h = harness(), first = await h.request("PUT", "/api/settings/fleet/channels", candidate(h));
     await expect(h.store.decide(first.body.pending_change.id, "confirm", { label: "not F", current: () => false })).rejects.toThrow("admin_required");
