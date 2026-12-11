@@ -2602,13 +2602,17 @@ export class InstanceLifecycle {
     return true;
   }
 
-  async stop(name: string, transition?: TransitionHandle, advance?: SettingsStopAdvance): Promise<void> {
+  async stop(name: string, transition?: TransitionHandle, advance?: SettingsStopAdvance,
+    /** M-4372 (#5104 review): asked now and again when the queued stop begins, before any of its side effects (a
+     *  creator delete's grant); a throw stops nothing. */
+    guard?: () => void): Promise<void> {
+    guard?.();
     // Synchronously, before queueing: a start still spawning must see this and
     // not publish when it finishes (Phase 2a publication fence).
     if (!this.holds(name, transition)) {
       const before = this.epochOf(name); this.invalidate(name); advance?.(before, this.epochOf(name));
     }
-    return this.runTransition(name, () => this.stopInTransition(name, undefined, advance), transition);
+    return this.runTransition(name, () => { guard?.(); return this.stopInTransition(name, undefined, advance); }, transition);
   }
 
   private async stopInTransition(name: string,nativeOwner?:symbol,advance?:SettingsStopAdvance): Promise<void> {
@@ -2892,7 +2896,10 @@ export class InstanceLifecycle {
     }
   }
 
-  async remove(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution, transition?: TransitionHandle): Promise<void> {
+  async remove(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution, transition?: TransitionHandle,
+    /** M-4372 (#5104 review): the caller's clean-up of what a refusal couldn't give back (schedules, team places, Hub
+     *  consent), run in the commit itself: after the last check, before the entry goes, with no await between. */
+    inCommit?: () => void): Promise<void> {
     // Automatic topology reconciliation must never reach the destructive path.
     assertExplicitInstanceRemoval(authorization);
     this.missingBinaries.delete(name);
@@ -2921,7 +2928,7 @@ export class InstanceLifecycle {
 
     // Stop daemon and clean up tmux window (handles both in-memory and orphaned cases)
     const group = await this.agentProcessGroup(name); check();
-    await this.stop(name, transition); check();
+    await this.stop(name, transition, undefined, () => assertRemovalGranted(authorization, name)); check();
 
     // Clean up backend config files (MCP config, instructions, etc.)
     // This is needed even when daemon is not in memory — stop() only calls
@@ -3012,12 +3019,6 @@ export class InstanceLifecycle {
       if (this.ctx.instanceIpcClients.get(name) === ipc) this.ctx.instanceIpcClients.delete(name);
     }
 
-    // Remove from routing table (this instance only: #1085, another Telegram
-    // world may own the same topic number)
-    if (config.topic_id != null) {
-      this.ctx.routing.unregister(config.topic_id, name);
-    }
-
     // Remove from fleet config and save
     const persist = (): void => {
       const instances = this.ctx.fleetConfig!.instances;
@@ -3031,8 +3032,15 @@ export class InstanceLifecycle {
         throw error;
       }
     };
-    // M-4372: check() asks a creator delete's grant the last time, synchronously in the commit (no await before persist).
-    if (execution) execution.mutate(persist); else { check(); persist(); }
+    // M-4372: check() asks a creator delete's grant the last time, synchronously in the commit (no await before it).
+    // Everything a refused delete couldn't give back happens only here, after it: the caller's clean-up, then routing.
+    const commit = (): void => {
+      inCommit?.();
+      // Remove from routing table (this instance only: #1085, another Telegram world may own the same topic number)
+      if (config.topic_id != null) this.ctx.routing.unregister(config.topic_id, name);
+      persist();
+    };
+    if (execution) execution.mutate(commit); else { check(); commit(); }
     clearPausedMarker(this.ctx.getInstanceDir(name));
 
     this.ctx.logger.info({ name }, "Instance removed");

@@ -278,7 +278,8 @@ describe("topic cleanup data-loss firewall", () => {
     expect(remove).not.toHaveBeenCalled();
 
     await fm.removeInstance("worker", authorizeExplicitInstanceRemoval("dashboard-confirmed"));
-    expect(remove).toHaveBeenCalledWith("worker", expect.objectContaining({ source: "dashboard-confirmed" }));
+    // M-4372: the FleetManager's clean-up rides along, run in the lifecycle's commit.
+    expect(remove).toHaveBeenCalledWith("worker", expect.objectContaining({ source: "dashboard-confirmed" }), undefined, undefined, expect.any(Function));
   });
 
   // ── #777: on-demand adapters are left alone by the periodic scan, but still confirm hints ──
