@@ -38,7 +38,7 @@ describe("M-4381 PR2: unsent text crosses a reload once, and is gone after", () 
     await tick();                                                      // who the page is signed in as: known
     R.keepForNextPage();
     a.off();
-    expect(JSON.parse(sessionStorage.getItem(KEY)!)).toEqual({ drafts: { chat: { who: "session:A", v: { text: "half a thought" } } } });
+    expect(JSON.parse(sessionStorage.getItem(KEY)!).drafts).toEqual({ chat: { who: "session:A", v: { text: "half a thought" } } });
     R.takeCarried();                                                   // the next page loads
     expect(sessionStorage.getItem(KEY)).toBeNull();                    // removed at once, before anything is restored
     const b = composer("chat"); offs.push(b.off);
@@ -68,13 +68,13 @@ describe("M-4381 PR2: unsent text crosses a reload once, and is gone after", () 
     const u = composer("chat", { text: "nobody known", who: null }); offs.push(u.off);
     await tick();
     R.keepForNextPage();
-    expect(JSON.parse(sessionStorage.getItem(KEY)!)).toEqual({ drafts: {} });   // no person: nothing is kept
+    expect(JSON.parse(sessionStorage.getItem(KEY)!).drafts).toEqual({});   // no person: nothing is kept
   });
   it("sent before any reload: nothing was stored, so nothing can come back", async () => {
     const a = composer("chat", { text: "" }); offs.push(a.off);       // the message went: the composer holds nothing
     await tick();
     R.keepForNextPage();
-    expect(JSON.parse(sessionStorage.getItem(KEY)!)).toEqual({ drafts: {} });
+    expect(JSON.parse(sessionStorage.getItem(KEY)!).drafts).toEqual({});
     R.takeCarried();
     const b = composer("chat"); offs.push(b.off);
     await tick();
@@ -389,15 +389,27 @@ describe("#5160 leader (Lumen): a reload the page didn't start, and a Hub sign-i
     expect(sessionStorage.getItem(KEY)).toBeNull();
     fire("pageshow", { persisted: false });
   });
-  it("#5163 review: A → B → Back — a page the browser keeps stores nothing, and shown again it never takes a later page's copy", async () => {
-    const a = composer("chat", { text: "A's draft" }); offs.push(a.off);
+  it("#5163 review: A → B → Back → reload — B's newer snapshot (a Hub draft) is taken in by A and kept through A's reload", async () => {
+    const a = composer("chat", { text: "A's chat draft" }); offs.push(a.off);
     await tick();
     fire("pagehide", { persisted: true });                            // A goes into the back/forward cache: still alive
     expect(sessionStorage.getItem(KEY)).toBeNull();                    // so B (a fresh page) can't take A's live draft
-    const bCopy = JSON.stringify({ drafts: { chat: { who: "session:A", v: { text: "B's newer draft" } } } });
-    sessionStorage.setItem(KEY, bCopy);                                 // B, a second document, stores its own copy as it goes
-    fire("pageshow", { persisted: true });                             // Back: A is shown again
-    expect(sessionStorage.getItem(KEY)).toBe(bCopy);                  // B's copy is not A's to remove
+    // B, a second document, stores its own unsent Hub draft as it goes (its own write id).
+    sessionStorage.setItem(KEY, JSON.stringify({ drafts: { hub: { who: "hub-login:ann", v: { "room\nr1": { text: "B's Hub draft" } } } }, w: "b-write" }));
+    fire("pageshow", { persisted: true });                             // Back: A is shown again and takes B's snapshot in
+    expect(R.keepForNextPage()).toBe(true);                            // A reloads
+    const kept = JSON.parse(sessionStorage.getItem(KEY)!).drafts;
+    expect(kept).toEqual({ chat: { who: "session:A", v: { text: "A's chat draft" } }, hub: { who: "hub-login:ann", v: { "room\nr1": { text: "B's Hub draft" } } } });
+    sessionStorage.removeItem(KEY);
+  });
+  it("#5163 review: authorship is the write id, not the content — the same content written by another document is taken in", async () => {
+    const a = composer("chat"); offs.push(a.off);
+    await tick();
+    expect(R.keepForNextPage()).toBe(true);                            // A's own write: { drafts: {} , w: <A's id> }
+    sessionStorage.setItem(KEY, JSON.stringify({ drafts: { hub: { who: "hub-login:ann", v: { "room\nr2": { text: "x" } } } }, w: "another" }));
+    fire("pageshow", { persisted: true });
+    expect(R.keepForNextPage()).toBe(true);
+    expect(Object.keys(JSON.parse(sessionStorage.getItem(KEY)!).drafts)).toEqual(["hub"]);
     sessionStorage.removeItem(KEY);
   });
   it("#5163 review: a page shown again from the cache takes back the copy it stored itself", async () => {

@@ -67,22 +67,28 @@ export function registerDraftSource(source) {
   sources.set(source.id, entry);
   const whoNow = Promise.resolve().then(() => source.who()).then((w) => (typeof w === "string" && w ? w : null), () => null);
   void whoNow.then((w) => { entry.who = w; });
+  entry.whoReady = whoNow;
   const saved = carried?.drafts?.[source.id];
-  if (saved !== undefined) {
-    // Held in `carried` (and carried on by a reload) until the person is known; then restored or dropped, once.
-    void whoNow.then((w) => {
+  if (saved !== undefined) handOver(entry, saved);
+  return () => { if (sources.get(source.id) === entry) sources.delete(source.id); };
+}
+
+/**
+ * Held in `carried` (and carried on by a reload) until the composer's person is known; then restored or dropped, once.
+ * #5160 review: the person may have changed since `who()` answered (the Hub's sign-in): asked again now, and the
+ * composer is handed the owner it must restore for — it checks that against its own state as it builds anything.
+ */
+function handOver(entry, saved) {
+  const source = entry.source;
+  void entry.whoReady.then((w) => {
       if (carried?.drafts?.[source.id] !== saved) return;
       delete carried.drafts[source.id];
       if (!w || !saved || saved.who !== w || sources.get(source.id) !== entry) return;           // not the same person: dropped
-      // #5160 review: the person may have changed since `who()` answered (the Hub's sign-in): asked again now, and the
-      // composer is handed the owner it must restore for — it checks that against its own state as it builds anything.
       let now = w;
       try { if (typeof source.whoNow === "function") now = source.whoNow() || null; } catch { now = null; }
       if (now !== saved.who) return;
       try { source.restore(saved.v, saved.who); } catch { /* a composer that changed shape: its text is lost, never the page */ }
-    });
-  }
-  return () => { if (sources.get(source.id) === entry) sources.delete(source.id); };
+  });
 }
 
 /** The notice a quiet reload left, shown once (the app's toast). */
@@ -138,7 +144,10 @@ export function pageIdle(doc = globalThis.document) {
  * (the Hub panel loads late) goes on with it.
  */
 let goingFor = null;   // the notice of a quiet reload under way: the pagehide save below keeps it
-let wrote = null;      // the copy this document last stored (only that one is ever taken back by it)
+let wrote = null;      // the id of the copy this document stored, while it may still be there
+let lastWrite = null;  // the id of this document's last write (kept across a bfcache round trip)
+let writeSeq = 0;
+const writeId = () => { const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${++writeSeq}`; lastWrite = id; return id; };
 export function keepForNextPage(notice = goingFor) {
   // #5163 review (Fable): a signed-out or ended session keeps nothing — its copy could never come back (the next sign-in
   // has a new handle), and on a shared computer it would sit in the tab after the person left. Any copy goes too.
@@ -154,10 +163,12 @@ export function keepForNextPage(notice = goingFor) {
     if (!who) { complete = false; continue; }                  // nobody to keep it for: never kept (fail closed)
     drafts[s.id] = { who, v };
   }
-  const body = JSON.stringify({ drafts, ...(notice ? { notice } : {}) });
+  // #5163 review: each write carries its own id (`w`), so a page knows a stored copy is its own by that, not by content.
+  const id = writeId();
+  const body = JSON.stringify({ drafts, ...(notice ? { notice } : {}), w: id });
   try { const st = storage(); if (!st) return false; st.setItem(RELOAD_KEY, body); if (st.getItem(RELOAD_KEY) !== body) return false; }
   catch { return false; }
-  wrote = body;
+  wrote = id;
   return complete;
 }
 
@@ -240,6 +251,22 @@ pageWindow.addEventListener?.("pagehide", (e) => { if (!(e && e.persisted)) keep
 pageWindow.addEventListener?.("pageshow", (e) => {
   if (!(e && e.persisted)) return;
   goingFor = null;
-  try { const st = storage(); if (st && wrote !== null && st.getItem(RELOAD_KEY) === wrote) st.removeItem(RELOAD_KEY); } catch { /* */ }
+  // A copy this page wrote (a reload of its own, undone) goes. One a later page wrote is that page's unsent text (it is
+  // gone now): taken in as a reload's would be — its own composers get it through the owner checks, the rest is carried
+  // on — so this page's next save keeps it instead of writing over it (#5163 review).
+  let stored = null;
+  try { stored = storage()?.getItem(RELOAD_KEY) ?? null; } catch { stored = null; }
+  let v = null;
+  try { v = stored ? JSON.parse(stored) : null; } catch { v = null; }
+  try { if (stored !== null) storage()?.removeItem(RELOAD_KEY); } catch { /* */ }
   wrote = null;
+  if (!v || typeof v !== "object" || v.w === undefined) return;
+  const mine = v.w === lastWrite;
+  if (mine || !v.drafts || typeof v.drafts !== "object") return;
+  carried = { drafts: { ...(carried?.drafts || {}) }, notice: null };
+  for (const [id, saved] of Object.entries(v.drafts)) {
+    carried.drafts[id] = saved;
+    const entry = sources.get(id);
+    if (entry) handOver(entry, saved);
+  }
 });
