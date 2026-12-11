@@ -133,14 +133,14 @@ function LocalAccountUsage({ p, lease }) {
 export function AgentsTip({ p, name, lease }) {
   const { instances } = useStore(appStore);
   const agents = agentsOnRow(p, instances);
-  const details = lease && !guestPage() && globalThis.location?.pathname.startsWith("/ui") && p.backend
+  const details = agents !== null && lease && !guestPage() && globalThis.location?.pathname.startsWith("/ui") && p.backend
     ? () => html`<${LocalAccountUsage} p=${p} lease=${lease}/>` : undefined;
   const isDefault = !(typeof p.profile === "string" && p.profile);
   // Nobody on it: a profile's "No agents on this profile" (M-3248's words), the default sign-in's, or a CLI's only login's.
   const none = word(!isDefault ? "none" : p.defaultLogin ? "noneDefault" : "noneAccount");
   if (!agents) {
     // As before (M-3248): the server's own mark, when this page cannot list the agents.
-    return p.noAgents || details ? html`<${InfoTip} text=${p.noAgents ? word("none") : null} label=${word("label", { name })} details=${details} cls="u-na-tip u-agents-tip" below=".u-crow" />` : null;
+    return p.noAgents ? html`<${InfoTip} text=${word("none")} label=${word("none")} cls="u-na-tip u-agents-tip" below=".u-crow" />` : null;
   }
   const label = word("label", { name });
   if (!agents.length) {
