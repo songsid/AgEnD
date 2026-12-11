@@ -1,4 +1,4 @@
-// M-4320 (#5053): Settings → Access & security → Muse access. The Fleet's
+// M-4320 (#5053): Settings → Access & security → Personal assistant. The Fleet's
 // Muse door tokens — list, create (the secret shows once), revoke. Local
 // dashboard only: over a public link the tab shows the refused note instead
 // (the API answers 403 there). All words in the module's own table.
@@ -12,9 +12,9 @@ import { bareHost } from "./settings-preview-address.js";
 
 register("musedoor", {
   en: {
-    tab: "Muse access",
-    title: "Muse access",
-    lead: "Let your own Muse assistant call this Fleet's agents through Muse's custom connector. The token works only on this computer's local dashboard or your named link.",
+    tab: "Personal assistant",
+    title: "Personal assistant",
+    lead: "Connect your personal assistant (for example Muse, Grok Bot, Dot, Claude Duet) to this Fleet's agents. The token works only on this computer's local dashboard or your named link.",
     tokens: "Tokens",
     empty: "No tokens yet.",
     address: "Address",
@@ -43,9 +43,9 @@ register("musedoor", {
     done: "Done",
   },
   "zh-TW": {
-    tab: "Muse 存取",
-    title: "Muse 存取",
-    lead: "讓你自己的 Muse 助理透過 Muse 的自訂連接器呼叫這個 Fleet 的 Agent。權杖只在這台電腦的本機儀表板或固定網址上有效。",
+    tab: "個人助理",
+    title: "個人助理",
+    lead: "連接你的個人助理（例如 Muse、Grok Bot、Dot、Claude Duet），讓它呼叫這個 Fleet 的 Agent。權杖只在這台電腦的本機儀表板或固定網址上有效。",
     tokens: "權杖",
     empty: "還沒有權杖。",
     address: "網址",
@@ -96,7 +96,7 @@ async function copyText(text) {
 /** M-4378 (#5111 review): while the tab is shown, the list is read again this often, so "Last used" follows a connection. */
 export const MUSE_REFRESH_MS = 15_000;
 /**
- * The Muse access card: the token list with create (secret once) and revoke. `hostname`: the saved fixed hostname.
+ * The Personal assistant card: the token list with create (secret once) and revoke. `hostname`: the saved fixed hostname.
  * `active`: its tab is shown — the list is read again each time it is, and every MUSE_REFRESH_MS while it stays shown.
  */
 export function MuseDoorCard({ hostname = "", active = true } = {}) {
