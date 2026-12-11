@@ -37,8 +37,11 @@ describe("M-4350: the daemon's input count for the conclusion fence", () => {
     const before = d.deliveryQueueState();
     expect(before.empty).toBe(true);
     d.handleFleetMessage({ type: "fleet_inbound", content: "sent before Close", meta: {} }, () => {});
-    // Received, held on the wake: counted, though nothing is in the paste queue yet.
+    // Received, held on the wake: counted, though nothing is in the paste queue yet — and a probe behind it says so.
     expect(d.deliveryQueueState().empty).toBe(false);
+    const answers: any[] = [];
+    d.handleFleetMessage({ type: "sub_topic_quiet_probe", id: "p1" }, (m: unknown) => { answers.push(m); });
+    expect(answers).toEqual([{ type: "sub_topic_quiet", id: "p1", empty: false, settledAt: before.settledAt }]);
     const heldAt = Date.now();
     wake();
     await vi.waitFor(() => expect(pushed).toEqual(["sent before Close"]));

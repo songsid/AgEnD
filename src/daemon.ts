@@ -7330,6 +7330,9 @@ export class Daemon extends EventEmitter {
       });
     } else if (msg.type === "query_instance_state") {
       void this.respondToInstanceStateQuery(msg, undefined, send);
+    } else if (msg.type === "sub_topic_quiet_probe") {
+      // M-4350: answered in order on this connection, so every input the Fleet wrote before it is counted, or settled.
+      send({ type: "sub_topic_quiet", id: msg.id, ...this.deliveryQueueState() });
     } else return false;
     return true;
   }

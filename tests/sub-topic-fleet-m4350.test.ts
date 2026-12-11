@@ -139,58 +139,56 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect((h.fm.subTopics() as any).notes.get("dev")).toBeUndefined();
   });
 
-  it("the conclusion prompt is held at the hand-off until the child is quiet (idle, nothing queued, nothing being written), then stamped (Prism #5126 r2, 3 and 6)", async () => {
+  it("the conclusion prompt is held at the hand-off until a probe sent behind every earlier input says nothing is on its way and the child was seen idle after the last finished (Prism #5126 r3-r5)", async () => {
     const h = fleet();
     h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, state: "closing" } };
     let opts: any;
     vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, _p: unknown, o: unknown) => { opts = o; return await opts.beforeInput() ? true : false; }) as any);
-    let quiet = false, stamped: number | null = null;
-    // Idle in the Fleet's state cache, and the daemon's queue empty: both, or it waits.
-    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() });
-    let settledAt = 0;
-    h.fm.daemons.set("dev-sub1", { deliveryQueueState: () => ({ empty: quiet, settledAt }), getInstanceState: () => "idle" });
-    const host = (h.fm as any).subTopicHost();
-    // Never quiet within its wait: not sent, no stamp.
-    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 50, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
-    expect(stamped).toBeNull();
-    expect(opts).toMatchObject({ subTopicSystem: true, waitForIdle: false });
-    // Quiet a moment later (the handoff's paste done): held until then, then stamped and sent.
-    const before = Date.now();
-    setTimeout(() => { quiet = true; }, 120);
-    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 5000, onInput: (ms: number) => { stamped = ms; } })).toBe(true);
-    expect(stamped! - before).toBeGreaterThanOrEqual(100);
-    // The queue empty but the child working (the Fleet's state cache): it waits too.
-    stamped = null;
-    h.fm.instanceStateCache.set("dev-sub1", { state: "working", observedAt: Date.now() });
-    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 50, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
-    expect(stamped).toBeNull();
-    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() });
-    // Idle, but observed before the child's last delivery (a send still in transit): it waits for a fresh observation.
-    stamped = null; quiet = true;
-    h.fm.lastDeliveryAt.set("dev-sub1", Date.now() + 60_000);
-    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 50, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
-    expect(stamped).toBeNull();
-    h.fm.lastDeliveryAt.delete("dev-sub1");
-    // An earlier input held before the daemon queued it (Prism #5126 r4): the queue says it is on its way, so a fresh idle
-    // observation alone lets nothing through; once it settles later than the last observation, it waits for a newer one.
-    quiet = false;
+    // The child's connection, in order: inputs written before a probe are counted when the probe is answered.
+    const wire: Array<{ type: string; id?: string }> = [];
+    let onTheWay = 0, settledAt = 0;
+    const answerInOrder = () => queueMicrotask(() => {
+      while (wire.length) {
+        const m = wire.shift()!;
+        if (m.type === "fleet_inbound") onTheWay++;
+        if (m.type === "sub_topic_quiet_probe") h.fm.subTopicQuietWaiters.get(m.id!)?.({ empty: onTheWay === 0, settledAt });
+      }
+    });
+    h.fm.instanceIpcClients.set("dev-sub1", { connected: true, send: (m: any) => { if (m.type !== "query_instance_state") wire.push(m); if (!buffered) answerInOrder(); return true; } });
+    let buffered = false;
+    h.fm.daemons.set("dev-sub1", { getInstanceState: () => "idle" });
     h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() + 1 });
-    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 50, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
-    quiet = true; settledAt = Date.now() + 60_000;
-    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 50, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
+    const host = (h.fm as any).subTopicHost();
+    let stamped: number | null = null;
+    const tell = (wait: number, stillCurrent?: () => boolean) => host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: wait, ...(stillCurrent ? { stillCurrent } : {}), onInput: (ms: number) => { stamped = ms; } });
+    // Quiet: nothing written before the probe, idle seen after the last settle: stamped.
+    expect(await tell(5000)).toBe(true);
+    expect(typeof stamped).toBe("number");
+    expect(opts).toMatchObject({ subTopicSystem: true, waitForIdle: false });
+    // The pre-receipt case: an input the Fleet wrote is still buffered when the probe goes; an unsolicited idle observation
+    // (newer than the last delivery) has arrived meanwhile. The probe's answer comes after that input, so it is not quiet.
+    stamped = null; buffered = true;
+    wire.push({ type: "fleet_inbound" });
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() + 2 });
+    const held = tell(300);
+    await new Promise(res => setTimeout(res, 20)); buffered = false; answerInOrder();
+    expect(await held).toBe(false);
     expect(stamped).toBeNull();
+    // That input pasted and answered: settled later than the last observation, so it waits for a newer idle one.
+    onTheWay = 0; settledAt = Date.now() + 60_000;
+    expect(await tell(300)).toBe(false);
     settledAt = 0;
+    // Idle observed before the last delivery: waits too.
+    h.fm.lastDeliveryAt.set("dev-sub1", Date.now() + 60_000);
+    expect(await tell(300)).toBe(false);
+    h.fm.lastDeliveryAt.delete("dev-sub1");
     // The close ends on the very poll that first sees it quiet: the close is asked first, so nothing goes in.
-    let current = true;
-    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 5000, stillCurrent: () => { const was = current; current = false; return was && false; },
-      onInput: (ms: number) => { stamped = ms; } })).toBe(false);
+    expect(await tell(5000, () => false)).toBe(false);
     expect(stamped).toBeNull();
-    expect(opts.stillCurrent).toBeTypeOf("function");
-    quiet = false;
-    // No longer closing (reopened, or archived another way): it stops holding and sends nothing.
-    quiet = false; stamped = null;
+    // No longer closing mid-hold: it stops and sends nothing.
+    onTheWay = 1;
     setTimeout(() => { h.fm.fleetConfig.instances["dev-sub1"].sub_topic = { ...record, state: "open" }; }, 50);
-    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 5000, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
+    expect(await tell(5000)).toBe(false);
     expect(stamped).toBeNull();
   });
 

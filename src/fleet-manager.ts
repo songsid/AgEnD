@@ -18857,6 +18857,10 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           if (typeof msg.at === "number") this.noteTurnActivity(name, msg.at);
         } else if (msg.type === "turn_ended") {
           if (typeof msg.startedAt === "number" && typeof msg.text === "string") this.onTurnEndedQuietly(name, msg.startedAt, msg.text);
+        } else if (msg.type === "sub_topic_quiet") {
+          // M-4350: the answer to a sub-topic quiet probe (subTopicQuietProbe), by its id.
+          const waiter = typeof msg.id === "string" ? this.subTopicQuietWaiters.get(msg.id) : undefined;
+          if (waiter) { this.subTopicQuietWaiters.delete(msg.id as string); waiter({ empty: msg.empty === true, settledAt: typeof msg.settledAt === "number" ? msg.settledAt : Number.MAX_SAFE_INTEGER }); }
         } else if (msg.type === "instance_state" || msg.type === "instance_state_response") {
           this.cacheInstanceExecutionState(name, msg);
           if (msg.type === "instance_state_response") {
@@ -19166,6 +19170,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
 
   // ── M-4350 PR 2: sub-topics (docs/design/sub-topic-chats.md, sub-topic-controller.ts) ──────────────────────────
   private subTopicsCtl: SubTopicController | null = null;
+  private subTopicQuietWaiters = new Map<string, (answer: { empty: boolean; settledAt: number }) => void>();
+  /**
+   * Prism #5126 r5: ask the child's daemon, on the same connection as every earlier input, whether any input is still on
+   * its way and when the last finished. IPC is ordered, so its answer covers every input written before it — even one
+   * still buffered when the probe was sent. Null: no answer in `waitMs` (or no connection).
+   */
+  private subTopicQuietProbe(name: string, waitMs: number): Promise<{ empty: boolean; settledAt: number } | null> {
+    const ipc = this.instanceIpcClients.get(name);
+    if (!ipc?.connected) return Promise.resolve(null);
+    const id = `sub-topic-quiet-${randomUUID()}`;
+    return new Promise(resolve => {
+      const timer = setTimeout(() => { this.subTopicQuietWaiters.delete(id); resolve(null); }, waitMs);
+      this.subTopicQuietWaiters.set(id, answer => { clearTimeout(timer); resolve(answer); });
+      if (!ipc.send({ type: "sub_topic_quiet_probe", id })) { clearTimeout(timer); this.subTopicQuietWaiters.delete(id); resolve(null); }
+    });
+  }
   private subTopicSweepTimer: ReturnType<typeof setInterval> | null = null;
 
   /** The sub-topic lifecycle (made on first use). */
@@ -19229,22 +19249,24 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           const began = performance.now(), until = began + (opts.quietWaitMs ?? 9 * 60_000);
           let told = false;
           for (;;) {
-            // This close first (the same child, the same close, within its time), then quiet: idle as the Fleet's idle
-            // gate reads it, observed after the child's last delivery (a send still in transit then has to be answered
-            // first, as the gate fences it), and the daemon's own queue for the pane empty.
+            // This close first (the same child, the same close, within its time).
             if (opts.stillCurrent && !opts.stillCurrent()) return false;
-            // Every input the child received has gone into its pane, and it was observed idle after the last of them
-            // finished: each earlier turn ended before this stamp, so a reply after it is the conclusion turn's.
-            const daemon = this.daemons.get(name), seen = this.instanceStateCache.get(name), queue = daemon?.deliveryQueueState?.();
-            if (daemon && queue?.empty && seen?.state === "idle" && seen.observedAt > Math.max(this.lastDeliveryAt.get(name) ?? 0, queue.settledAt)) {
-              opts.onInput!(Date.now()); return true;
-            }
-            // A fresh observation, as the idle gate asks for one.
+            // A fresh observation, as the idle gate asks for one, then the probe behind it and behind every earlier input
+            // on this connection. Quiet only on the probe's own answer: nothing on its way, and the child observed idle
+            // after the last input finished (and after its last delivery). Every earlier turn then ended before this
+            // stamp, so a reply after it is the conclusion turn's.
             const ipc = this.instanceIpcClients.get(name);
             if (ipc?.connected) ipc.send({ type: "query_instance_state", requestId: `sub-topic-quiet-${Date.now()}`, deliveryIdle: true });
+            const answer = await this.subTopicQuietProbe(name, 2000);
+            if (opts.stillCurrent && !opts.stillCurrent()) return false;
+            const seen = this.instanceStateCache.get(name);
+            if (answer?.empty && seen?.state === "idle" && seen.observedAt > Math.max(this.lastDeliveryAt.get(name) ?? 0, answer.settledAt)) {
+              opts.onInput!(Date.now()); return true;
+            }
+            const daemon = this.daemons.get(name);
             if (!told && performance.now() - began > 10_000) {
               told = true;
-              this.logger.info({ instance: name, state: this.instanceStateCache.get(name)?.state, queue: daemon?.deliveryQueueState?.() },
+              this.logger.info({ instance: name, state: this.instanceStateCache.get(name)?.state, queue: answer, connected: !!daemon },
                 "The sub-topic's conclusion prompt is waiting for the child to be quiet");
             }
             if (this.shuttingDown || performance.now() >= until || subTopicOf(this.fleetConfig?.instances[name])?.state !== "closing") {
