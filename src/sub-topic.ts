@@ -202,7 +202,7 @@ export function handoffText(input: HandoffInput): string {
     `- You are a copy of ${field(input.parent)}, working in a folder of your own: ${where}`,
     `- soul.md and the skills copied from ${field(input.parent)} are read-only for your work. Put any changes you want to them in your conclusion.`,
     "- Don't create agents or start sub-topics.",
-    `- You may read ${field(input.parent)}'s web chat history for more context: ${input.historyPath}`,
+    `- ${field(input.parent)}'s web chat history is at ${input.historyPath}. You may read it for more context.`,
     `- When the person closes this sub-topic, you'll be asked for a conclusion for ${field(input.parent)}.`,
   );
   return lines.join("\n");

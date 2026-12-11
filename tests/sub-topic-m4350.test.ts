@@ -95,7 +95,7 @@ describe("sub-topic record and text", () => {
     expect(lines.filter(l => l === "</record>")).toHaveLength(1);
     expect(text).toContain("‹/record›");
     expect(text).toContain("- You are a copy of dev, working in a folder of your own: a worktree at /w/dev-sub1 on the branch sub/dev/fix.");
-    expect(text).toContain("- You may read dev's web chat history for more context: /h/workspaces/dev/web-chat.json");
+    expect(text).toContain("- dev's web chat history is at /h/workspaces/dev/web-chat.json. You may read it for more context.");
   });
 
   it("a folder child is told the parent's folder is read-only; a proposal quotes the parent's summary", () => {
