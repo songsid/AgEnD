@@ -76,6 +76,7 @@ function Get-FileVersionString { return $null }
 function Invoke-Watched { param($Label, $Usually, $File, [string[]]$Arguments, $UpperMinutes, $Encoding, $OnLine) if ($File -eq 'msiexec.exe') { return 0 }; return 1 }
 function Get-LatestWslReleaseTag { return '3.1.7' }
 function Invoke-InstallDownload { param($Uri, $OutFile, [switch]$UseBasicParsing, $TimeoutSec) $script:urls += "$Uri timeout=$TimeoutSec" }
+function Get-AuthenticodeSignature { @{ Status = 'Valid'; SignerCertificate = @{ Subject = 'CN=Microsoft Corporation, O=Microsoft Corporation, C=US' } } }
 function Invoke-BoundedWsl {return @{Code=0;Text=''}}
 $r = Invoke-WslUpdateStage
 Write-Output ('RESULT=' + $r + ' URLS=' + ($script:urls -join ','))` };

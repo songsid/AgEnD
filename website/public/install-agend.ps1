@@ -1495,6 +1495,16 @@ function Invoke-WslUpdateStage {
             }
         }
         try {
+            $signature = Get-AuthenticodeSignature -LiteralPath $wslMsi -ErrorAction Stop
+            # Ignore text inside quoted DN values. A comma there does not start an organization field.
+            $signer = [string]$signature.SignerCertificate.Subject -replace '"(?:[^"]|"")*"', '""'
+            $microsoftSigned = $signature.Status -eq 'Valid' -and $signer -match '(?:^|,)\s*O=Microsoft Corporation\s*(?:,|$)'
+        } catch { $microsoftSigned = $false }
+        if (-not $microsoftSigned) {
+            Write-Err "下載的 WSL 安裝檔沒有微軟的有效簽章，所以沒有安裝。請再執行一次 AgEnD 安裝程式。"
+            return 'failed'
+        }
+        try {
             $msiCode = Invoke-Watched -Label "安裝 WSL" -Usually "通常需要 1–2 分鐘" -UpperMinutes 5 -TimeoutSeconds 1800 -NoProgressSeconds 0 -Encoding oem -File "msiexec.exe" -Arguments @("/i", $wslMsi, "/quiet", "/norestart")
         } catch {
             Write-Err "Windows 無法啟動 WSL 安裝程式。請再執行一次 AgEnD 安裝程式。"
