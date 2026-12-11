@@ -15,33 +15,37 @@ import yaml from "js-yaml";
 
 // `before[n]` / `after[n]` run around the n-th look (0: FleetManager's first; then the lifecycle's own looks), as if a
 // person or process wrote just then.
-const looks = vi.hoisted(() => ({ n: 0, before: {} as Record<number, () => void>, after: {} as Record<number, () => void | Promise<void>> }));
+const looks = vi.hoisted(() => ({ n: 0, before: {} as Record<number, () => void>, override: {} as Record<number, { path: string; changes: number }>, after: {} as Record<number, () => void | Promise<void>> }));
 vi.mock("../src/worktree-changes.js", async (original) => {
   const real = await original<typeof import("../src/worktree-changes.js")>();
   return { ...real, worktreeChanges: async (config: any, dir: string) => {
     const n = looks.n++;
     looks.before[n]?.();
-    const state = await real.worktreeChanges(config, dir);
+    const state = looks.override[n] ?? await real.worktreeChanges(config, dir);
     await looks.after[n]?.();
     return state;
   } };
 });
-// #5082 r6: a host that can't read a process's start time (as on a read failure or a ps timeout).
-const ident = vi.hoisted(() => ({ unreadable: false }));
-vi.mock("../src/worktree-in-use.js", async (original) => {
-  const real = await original<typeof import("../src/worktree-in-use.js")>();
-  return { ...real, processStart: async (pid: number) => ident.unreadable ? null : real.processStart(pid) };
+const writtenMarkers = vi.hoisted(() => [] as string[]);
+vi.mock("node:fs/promises", async original => {
+  const real = await original<typeof import("node:fs/promises")>();
+  return { ...real, writeFile: (...args: Parameters<typeof real.writeFile>) => {
+    if (typeof args[0] === "string" && args[0].endsWith(".agend-removing.json")) writtenMarkers.push(args[0]);
+    return real.writeFile(...args);
+  } };
 });
 import { FleetManager } from "../src/fleet-manager.js";
 import { outboundHandlers } from "../src/outbound-handlers.js";
 import { worktreeAside, worktreeAsideMarker } from "../src/instance-lifecycle.js";
-import { AgentProcessRunningError, WorktreeInUseError } from "../src/instance-removal.js";
-import { groupMembers, processStart } from "../src/worktree-in-use.js";
+import { AgentProcessRunningError, UncommittedWorktreeError, WorktreeInUseError } from "../src/instance-removal.js";
+import { kiroFleetTag, writeSharedKiroMcpEntries, writeTaggedKiroSteering } from "../src/backend/kiro-agent.js";
+import { getAgendHome } from "../src/paths.js";
+import { Scheduler } from "../src/scheduler/index.js";
 import { uncommittedBody } from "../src/web-api.js";
 
 const dirs: string[] = [];
 const temp = (prefix: string) => { const d = mkdtempSync(join(tmpdir(), prefix)); dirs.push(d); return d; };
-afterEach(() => { vi.restoreAllMocks(); ident.unreadable = false; looks.n = 0; looks.before = {}; looks.after = {}; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { vi.restoreAllMocks(); writtenMarkers.length = 0; looks.n = 0; looks.override = {}; looks.before = {}; looks.after = {}; for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.email=t@example.test", "-c", "user.name=t", ...args], { cwd, encoding: "utf8" });
 const locked = (r: string, wt: string) => git(r, "worktree", "list", "--porcelain").split("\n\n").some(b => b.includes(`worktree ${wt}\n`) && b.includes("\nlocked"));
 const listed = (r: string, wt: string) => git(r, "worktree", "list", "--porcelain").includes(`worktree ${wt}\n`);
@@ -86,7 +90,7 @@ describe("without consent: what was checked is what is deleted", () => {
   it("a file written after the last look in place is seen in the frozen copy: refused, and everything stays", async () => {
     const s = await setup();
     const forgetHub = vi.spyOn(s.fm as any, "forgetHubAgentIncarnation");
-    looks.after[1] = () => writeFileSync(join(s.wt, "late.txt"), "written after the look\n");   // after the in-place look before the rename
+    looks.after[2] = () => writeFileSync(join(s.wt, "late.txt"), "written after the look\n");   // after the in-place look before the rename
     const out = await s.call("delete_instance", { name: s.name }, "lead");
     expect(out.error).toBe(`delete_instance refused: ${s.name}: its worktree ${s.wt} has 1 uncommitted change, so nothing was deleted. `
       + "Commit the work on its branch, or call again with discard_changes: true to discard it (its branch and commits stay).");
@@ -98,7 +102,7 @@ describe("without consent: what was checked is what is deleted", () => {
   it("a late edit INTO a file that was AgEnD's (a block-only AGENTS.md) is seen too: its bytes stay", async () => {
     const s = await setup();
     writeFileSync(join(s.wt, "AGENTS.md"), `# Rules\n\n<!-- AGEND:${s.name}:BEGIN -->\nfleet\n<!-- AGEND:${s.name}:END -->\n`);
-    looks.after[1] = () => appendFileSync(join(s.wt, "AGENTS.md"), "My own rule.\n");
+    looks.after[2] = () => appendFileSync(join(s.wt, "AGENTS.md"), "My own rule.\n");
     expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toContain("has 1 uncommitted change");
     expect(readFileSync(join(s.wt, "AGENTS.md"), "utf8")).toContain("My own rule.\n");
     untouched(s);
@@ -115,7 +119,7 @@ describe("without consent: what was checked is what is deleted", () => {
 
   it("a prune elsewhere in the repo while the copy is aside keeps git's record (it is locked): the copy goes back working", async () => {
     const s = await setup();
-    looks.before[2] = () => { git(s.r, "worktree", "prune"); writeFileSync(join(worktreeAside(s.wt), "seen.txt"), "x"); };   // the frozen look
+    looks.before[3] = () => { git(s.r, "worktree", "prune"); writeFileSync(join(worktreeAside(s.wt), "seen.txt"), "x"); };   // the frozen look
     expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toContain("has 1 uncommitted change");
     expect(git(s.wt, "status", "--porcelain").trim()).toBe("?? seen.txt");
     untouched(s);
@@ -144,100 +148,146 @@ describe("without consent: what was checked is what is deleted", () => {
     expect(s.saved()[s.name]).toBeDefined();
   });
 
-  const capture = async (pid: number) => {
-    const leader = await processStart(pid);
-    return { pid, start: leader && leader !== "gone" ? leader.start : null, members: await groupMembers(pid) };
-  };
-  /** A member that never forks (so the group holds only what was there), writing `file` when it is ended. */
-  const member = (file: string) => `${JSON.stringify(process.execPath)} -e 'process.on("SIGTERM",()=>{require("fs").writeFileSync(${JSON.stringify(file)},"bye\\n");process.exit(0)});setInterval(()=>{},1000)'`;
-  const exitOf = (child: ReturnType<typeof spawn>) => new Promise<void>(r => { if (child.exitCode !== null || child.signalCode) r(); else child.once("exit", () => r()); });
+  const exitOf = (child: ReturnType<typeof spawn>) => new Promise<void>(r => {
+    if (child.exitCode !== null || child.signalCode) r(); else child.once("exit", () => r());
+  });
 
-  it("#5082 r4: the agent's own process group has exited before the first look — what it writes as it ends is seen", async () => {
+  async function ownProcess(s: Awaited<ReturnType<typeof setup>>) {
+    const file = join(s.wt, "on-exit.txt");
+    const child = spawn(process.execPath, ["-e", `
+      process.on("SIGTERM", () => { require("fs").writeFileSync(${JSON.stringify(file)}, "bye"); process.exit(0); });
+      console.log("ready");
+      setInterval(() => {}, 1000);
+    `], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    await new Promise<void>((resolve, reject) => {
+      child.stdout.once("data", () => resolve());
+      child.once("error", reject);
+    });
+    const group = vi.fn(async () => child.pid);
+    s.fm.lifecycle.daemons.set(s.name, { processGroup: group } as never);
+    return { child, file, group };
+  }
+
+  it.skipIf(process.platform === "win32")("delete_instance captures the real group and refuses if normal stop leaves it running", async () => {
     const s = await setup();
-    // A process of the agent's that outlives its CLI and writes on its way out (its own group, as the pane's would be).
-    const child = spawn("bash", ["-c", `trap 'echo bye > "${s.wt}/on-exit.txt"; exit 0' TERM; while :; do sleep 0.1; done`], { detached: true, stdio: "ignore" });
-    await new Promise(r => setTimeout(r, 300));
-    vi.spyOn(s.fm.lifecycle, "agentProcessGroup").mockResolvedValue(await capture(child.pid!));
+    const { child, file, group } = await ownProcess(s);
+    vi.spyOn(s.fm.lifecycle, "stop").mockResolvedValue(undefined);
+    try {
+      const result = await s.call("delete_instance", { name: s.name }, "lead");
+      expect(group).toHaveBeenCalledOnce();
+      expect(result.error).toContain("one of its processes is still running");
+      expect(() => process.kill(-child.pid!, 0)).not.toThrow();
+      expect(existsSync(file)).toBe(false);
+      untouched(s);
+    } finally { child.kill("SIGKILL"); await exitOf(child); }
+  }, 10_000);
+
+  it.skipIf(process.platform === "win32")("checks the work a process wrote while normal stop ended the group", async () => {
+    const s = await setup();
+    const { child, file } = await ownProcess(s);
+    vi.spyOn(s.fm.lifecycle, "stop").mockImplementation(async () => {
+      child.kill("SIGTERM");
+      await exitOf(child);
+    });
+    try {
+      expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toContain("has 1 uncommitted change");
+      expect(readFileSync(file, "utf8")).toBe("bye");
+      untouched(s);
+    } finally { child.kill("SIGKILL"); await exitOf(child); }
+  });
+
+  it.each(["missing pointer", "malformed pointer", "existing aside", "existing marker"])("refuses %s before writing or locking", async problem => {
+    const s = await setup();
+    const aside = worktreeAside(s.wt), marker = worktreeAsideMarker(s.wt);
+    const pointer = join(s.wt, ".git");
+    if (problem === "missing pointer") rmSync(pointer);
+    if (problem === "malformed pointer") writeFileSync(pointer, "gitdir: \n");
+    if (problem === "existing aside") { mkdirSync(aside); writeFileSync(join(aside, "keep"), "prior copy"); }
+    if (problem === "existing marker") writeFileSync(marker, "prior marker");
+    // Bypass git status in this fixture to exercise the independent pre-check itself.
+    looks.override[0] = { path: s.wt, changes: 0 };
+    const removal = await s.fm.lifecycle.removeWorktreeKeepingWork(s.name).then(() => null, error => error);
+    expect(removal).toBeInstanceOf(UncommittedWorktreeError);
+    expect(writtenMarkers).toEqual([]);
+    expect(existsSync(s.wt)).toBe(true);
+    expect(locked(s.r, s.wt)).toBe(false);
+    expect(existsSync(aside)).toBe(problem === "existing aside");
+    expect(existsSync(marker)).toBe(problem === "existing marker");
+    if (existsSync(aside)) expect(readFileSync(join(aside, "keep"), "utf8")).toBe("prior copy");
+    if (existsSync(marker)) expect(readFileSync(marker, "utf8")).toBe("prior marker");
+  });
+
+  it("config save runs with the worktree aside and a failed save restores it", async () => {
+    const s = await setup();
+    const save = vi.spyOn(s.fm, "saveFleetConfig").mockImplementationOnce(() => {
+      expect(existsSync(s.wt)).toBe(false);
+      expect(readFileSync(join(worktreeAside(s.wt), "README.md"), "utf8")).toBe("hello\n");
+      expect(existsSync(worktreeAsideMarker(s.wt))).toBe(true);
+      expect(locked(s.r, s.wt)).toBe(true);
+      throw new Error("scratch save failed");
+    });
+    await expect(s.call("delete_instance", { name: s.name }, "lead")).rejects.toThrow("scratch save failed");
+    expect(save).toHaveBeenCalledOnce();
+    expect(s.saved()[s.name]).toBeDefined();
+    expect(s.fm.fleetConfig!.instances[s.name]).toBeDefined();
+    expect(existsSync(worktreeAside(s.wt))).toBe(false);
+    expect(existsSync(worktreeAsideMarker(s.wt))).toBe(false);
+    expect(locked(s.r, s.wt)).toBe(false);
+    expect(readFileSync(join(s.wt, "README.md"), "utf8")).toBe("hello\n");
+  });
+
+  it("preserves the bytes of Kiro steering edited during a no-discard stop", async () => {
+    const s = await setup();
+    s.fm.fleetConfig!.instances[s.name]!.backend = "kiro-cli";
+    const instanceDir = s.fm.getInstanceDir(s.name);
+    mkdirSync(instanceDir, { recursive: true });
+    const spec = { workingDirectory: s.wt, instance: s.name, fleet: kiroFleetTag(getAgendHome()),
+      instanceDir, serverNames: ["agend"] };
+    expect(writeTaggedKiroSteering(spec, "generated rule\n")).toBe("written");
+    const path = join(s.wt, ".kiro", "steering", `agend-${s.name}.md`);
+    const stop = vi.spyOn(s.fm.lifecycle, "stop").mockImplementation(async () => {
+      appendFileSync(path, "Person's late work.\n");
+    });
     expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toContain("has 1 uncommitted change");
-    expect(readFileSync(join(s.wt, "on-exit.txt"), "utf8")).toBe("bye\n");
-    expect(() => process.kill(-child.pid!, 0)).toThrow();
+    expect(stop).toHaveBeenCalledWith(s.name, undefined, undefined, expect.any(Function), true);
+    expect(readFileSync(path, "utf8")).toContain("Person's late work.\n");
     untouched(s);
   });
 
-  it("#5082 r5: a group whose leader is no longer the process read before the stop (its number reused) is never signalled: refused", async () => {
+  it("preserves Kiro MCP arguments edited alongside an AgEnD wrapper", async () => {
     const s = await setup();
-    const child = spawn("bash", ["-c", `trap 'echo signalled > "${tmpdir()}/m4350-signalled-$$"' TERM HUP INT; sleep 30 & wait`], { detached: true, stdio: "ignore", cwd: tmpdir() });
-    try {
-      await new Promise(r => setTimeout(r, 300));
-      vi.spyOn(s.fm.lifecycle, "agentProcessGroup").mockResolvedValue({ ...(await capture(child.pid!)), start: "an earlier process's start" });
-      expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toBe(`delete_instance refused: ${s.name}: one of its processes is still running, so nothing was deleted. Stop it and call again, or call again with discard_changes: true (its branch and commits stay).`);
-      expect(() => process.kill(-child.pid!, 0), "still running: nothing was sent to it").not.toThrow();
-      expect(existsSync(join(tmpdir(), `m4350-signalled-${child.pid}`))).toBe(false);
-      untouched(s);
-    } finally { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* gone */ } await exitOf(child); }
-  }, 20_000);
-
-  it("#5082 r5: a removal superseded while it waits on the group sends it nothing", async () => {
-    const s = await setup();
-    const child = spawn("bash", ["-c", `trap 'echo signalled > "${tmpdir()}/m4350-signalled-$$"; exit 0' TERM; sleep 30 & wait`], { detached: true, stdio: "ignore", cwd: tmpdir() });
-    try {
-      await new Promise(r => setTimeout(r, 300));
-      let asserts = 0;
-      const execution = { assert: () => { if (++asserts > 1) throw new Error("held change superseded"); } } as any;
-      await expect(s.fm.lifecycle.removeWorktreeKeepingWork(s.name, execution, await capture(child.pid!)))
-        .rejects.toThrow("held change superseded");
-      expect(existsSync(join(tmpdir(), `m4350-signalled-${child.pid}`))).toBe(false);
-      expect(() => process.kill(-child.pid!, 0)).not.toThrow();
-      untouched(s);
-    } finally { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* gone */ } await exitOf(child); }
-  }, 20_000);
-
-  it("#5082 r5: the leader gone, its group's members all ones it had before the stop: still the agent's group, ended", async () => {
-    const s = await setup();
-    // A leader that leaves a member behind in its group and exits (as a pane's shell does, its dev server running on).
-    const child = spawn("bash", ["-c", `${member(join(s.wt, "member-exit.txt"))} & sleep 1; exit 0`], { detached: true, stdio: "ignore" });
-    await new Promise(r => setTimeout(r, 500));
-    const group = await capture(child.pid!);
-    expect(group.members!.some(([pid]) => pid === child.pid), "the leader is listed with its members").toBe(true);
-    expect(group.members!.length, "the leader, its sleep and its member").toBeGreaterThanOrEqual(3);
-    await exitOf(child);
-    expect(() => process.kill(-group.pid, 0), "its member is still in the group").not.toThrow();
-    vi.spyOn(s.fm.lifecycle, "agentProcessGroup").mockResolvedValue(group);
+    s.fm.fleetConfig!.instances[s.name]!.backend = "kiro-cli";
+    const instanceDir = s.fm.getInstanceDir(s.name);
+    const spec = { workingDirectory: s.wt, instance: s.name, fleet: kiroFleetTag(getAgendHome()),
+      instanceDir, serverNames: ["agend"] };
+    expect(writeSharedKiroMcpEntries(spec)).toBe("written");
+    const path = join(s.wt, ".kiro", "settings", "mcp.json");
+    const stop = vi.spyOn(s.fm.lifecycle, "stop").mockImplementation(async () => {
+      const config = JSON.parse(readFileSync(path, "utf8"));
+      config.mcpServers[`agend-${s.name}`].args = ["user's argument"];
+      writeFileSync(path, JSON.stringify(config));
+    });
     expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toContain("has 1 uncommitted change");
-    expect(readFileSync(join(s.wt, "member-exit.txt"), "utf8")).toBe("bye\n");
-    expect(() => process.kill(-group.pid, 0)).toThrow();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(readFileSync(path, "utf8")).toContain("user's argument");
+    untouched(s);
   });
 
-  it("#5082 r6: the leader gone and a process in the group that wasn't there before the stop: not provably ours, never signalled", async () => {
+  it("deletes a topic-less agent's schedules by name without touching other topic-less schedules", async () => {
     const s = await setup();
-    const tag = `${process.pid}-${Date.now()}`, old = join(tmpdir(), `m4350-old-${tag}`), file = join(tmpdir(), `m4350-new-${tag}`);
-    // One member from before the stop and one that joins after it: the group is no longer only what was there.
-    const child = spawn("bash", ["-c", `${member(old)} & sleep 0.8; ${member(file)} & sleep 0.5; exit 0`], { detached: true, stdio: "ignore" });
+    delete s.fm.fleetConfig!.instances[s.name]!.topic_id;
+    const scheduler = new Scheduler(join(temp("agend-m4373-schedules-"), "scheduler.db"), () => {},
+      { max_schedules: 100, default_timezone: "UTC", retry_count: 3, retry_interval_ms: 1000 }, () => false);
+    (s.fm as unknown as { scheduler: Scheduler }).scheduler = scheduler;
     try {
-      await new Promise(r => setTimeout(r, 400));
-      const group = await capture(child.pid!);                // the leader, its sleep and the first member
-      await exitOf(child);
-      vi.spyOn(s.fm.lifecycle, "agentProcessGroup").mockResolvedValue(group);
-      expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toBe(`delete_instance refused: ${s.name}: one of its processes is still running, so nothing was deleted. Stop it and call again, or call again with discard_changes: true (its branch and commits stay).`);
-      expect(existsSync(file) || existsSync(old), "nothing in the group was signalled").toBe(false);
-      expect(() => process.kill(-group.pid, 0), "both still run").not.toThrow();
-      untouched(s);
-    } finally { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* gone */ } rmSync(file, { force: true }); rmSync(old, { force: true }); }
-  }, 20_000);
-
-  it("#5082 r6: a start time this host can't read now (a read failure, a ps timeout) is never taken as gone: no signal, refused", async () => {
-    const s = await setup();
-    const child = spawn("bash", ["-c", `trap 'echo signalled > "${tmpdir()}/m4350-signalled-$$"; exit 0' TERM; sleep 30 & wait`], { detached: true, stdio: "ignore", cwd: tmpdir() });
-    try {
-      await new Promise(r => setTimeout(r, 300));
-      vi.spyOn(s.fm.lifecycle, "agentProcessGroup").mockResolvedValue(await capture(child.pid!));
-      ident.unreadable = true;
-      expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toBe(`delete_instance refused: ${s.name}: one of its processes is still running, so nothing was deleted. Stop it and call again, or call again with discard_changes: true (its branch and commits stay).`);
-      expect(existsSync(join(tmpdir(), `m4350-signalled-${child.pid}`))).toBe(false);
-      expect(() => process.kill(-child.pid!, 0)).not.toThrow();
-      untouched(s);
-    } finally { try { process.kill(-child.pid!, "SIGKILL"); } catch { /* gone */ } await exitOf(child); }
-  }, 20_000);
+      const schedule = { cron: "0 7 * * *", message: "check", source: "web", reply_chat_id: "", reply_thread_id: null };
+      const deleted = scheduler.db.create({ ...schedule, target: s.name });
+      const kept = scheduler.db.create({ ...schedule, target: "lead" });
+      expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toBeUndefined();
+      expect(scheduler.db.get(deleted.id)).toBeNull();
+      expect(scheduler.db.get(kept.id)).not.toBeNull();
+    } finally { scheduler.db.close(); }
+  });
 
   it("#5082 r5: a shell inside that writes and quits right after the last look is found before that look: refused, the file never lost", async () => {
     const s = await setup();
@@ -245,7 +295,7 @@ describe("without consent: what was checked is what is deleted", () => {
     const shell = spawn("sh", ["-c", "read x; echo late > late.txt"], { cwd: join(s.wt, "src"), stdio: ["pipe", "ignore", "ignore"] });
     await new Promise(r => setTimeout(r, 200));
     // Look 2 is the frozen copy's: if it came first, this shell would write and be gone before anything looked for it.
-    looks.after[2] = async () => { shell.stdin!.end("go\n"); await exitOf(shell); };
+    looks.after[3] = async () => { shell.stdin!.end("go\n"); await exitOf(shell); };
     try {
       expect((await s.call("delete_instance", { name: s.name }, "lead")).error).toContain("a shell or editor has its worktree");
       untouched(s);

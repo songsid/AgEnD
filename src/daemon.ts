@@ -6860,7 +6860,7 @@ export class Daemon extends EventEmitter {
     return true;
   }
 
-  async stop(options: { nativePane?: "detach" | "close" } = {}): Promise<void> {
+  async stop(options: { nativePane?: "detach" | "close"; preserveWorkspace?: boolean } = {}): Promise<void> {
     this.publishWorkingState("before_stop");
     this.logger.info("Stopping daemon instance");
     this.clearQuitRelaunchWatch();
@@ -6950,7 +6950,7 @@ export class Daemon extends EventEmitter {
     await this.ipcServer?.close();
 
     // Clean up backend config files
-    if (this.backend?.cleanup) {
+    if (!options.preserveWorkspace && this.backend?.cleanup) {
       this.backend.cleanup(this.buildBackendConfig(false));
     }
     // Clean up checked-out repos

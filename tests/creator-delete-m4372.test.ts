@@ -446,7 +446,7 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
       f.fm.fleetConfig!.instances.kid = { working_directory: path, worktree_source: source } as never;
       let asked = 0;
       const authorization = authorizeExplicitInstanceRemoval("delete-instance-tool", { stillGranted: () => endsAt === null || asked++ < endsAt });
-      const err = await f.fm.lifecycle.removeWorktreeKeepingWork("kid", undefined, null, authorization).then(() => null, (e: unknown) => e);
+      const err = await f.fm.lifecycle.removeWorktreeKeepingWork("kid", undefined, null, authorization).then(async prepared => { await prepared?.finish(); return null; }, (e: unknown) => e);
       return { err, kept: existsSync(join(path, ".git")), asked };
     };
     const all = await run(null);
@@ -503,7 +503,7 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
     expect(vi.mocked(f.fm.lifecycle.stop)).toHaveBeenCalledWith("other", undefined, undefined, guard);
   });
 
-  it("(b) a creator delete of a worktree agent hands its grant to the worktree helper, from both removal steps", async () => {
+  it("(b) a creator delete of a worktree agent hands its grant to the worktree helper", async () => {
     const f = fleet();
     const kid = await f.create("lead");
     f.fm.fleetConfig!.instances[kid]!.worktree_source = temp("agend-4372-src-");
@@ -513,7 +513,7 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
     const grants: unknown[] = [];
     vi.spyOn(lifecycle, "removeWorktreeKeepingWork").mockImplementation(async (...a: unknown[]) => { grants.push((a[3] as { stillGranted?: unknown } | undefined)?.stillGranted); });
     expect((await f.call("delete_instance", { name: kid }, "lead")).error).toBeUndefined();
-    expect(grants).toHaveLength(2);                                          // FleetManager's step, then the lifecycle's
+    expect(grants).toHaveLength(1);
     for (const g of grants) expect(typeof g).toBe("function");
   });
 

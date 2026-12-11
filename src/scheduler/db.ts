@@ -331,7 +331,7 @@ export class SchedulerDb {
     this.db.prepare("DELETE FROM schedules WHERE id = ?").run(id);
   }
 
-  deleteByInstanceOrThread(instanceName: string, threadId: string): number {
+  deleteByInstanceOrThread(instanceName: string, threadId: string | null): number {
     const result = this.db.prepare("DELETE FROM schedules WHERE target = ? OR reply_thread_id = ?").run(instanceName, threadId);
     return result.changes;
   }
