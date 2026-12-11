@@ -5634,10 +5634,12 @@ export class Daemon extends EventEmitter {
             const SPECIAL_KEYS = new Set(["Up", "Down", "Enter", "Escape", "Right", "Left"]);
             for (const [keyIndex, key] of dialog.keys.entries()) {
               if (stale()) return;
-              const keyScreen = this.nativePaneLifecycle ? await pollTmux.capturePane() : currentPane;
+              // M-4417 (Prism #5144): a proof-bearing answer's baseline first, then the screen read and checked at the key —
+              // fresh (not the earlier capture) whatever the pane lifecycle, since the read in between takes time.
+              const proofKey = keyIndex === dialog.keys.length - 1 && !!dialog.answerConfirmed;
+              if (proofKey) { await this.takeAnswerBaseline(dialog, pollTmux); if (stale()) return; }
+              const keyScreen = this.nativePaneLifecycle || proofKey ? await pollTmux.capturePane() : currentPane;
               if (stale() || !Daemon.dialogMatches(dialog, keyScreen)) return;
-              if (keyIndex === dialog.keys.length - 1) await this.takeAnswerBaseline(dialog, pollTmux);
-              if (stale()) return;
               let sent = false;
               if (SPECIAL_KEYS.has(key)) {
                 sent = await (this.nativePaneLifecycle ? pollTmux.sendSpecialKey(key as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left", undefined, { kind: "dialog", screen: keyScreen }) : pollTmux.sendSpecialKey(key as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left"));
@@ -16532,10 +16534,11 @@ export class Daemon extends EventEmitter {
                 // Before every key, synchronously: the lock wait, the capture and the gap after the previous key can
                 // each have seen a respawn, pause or stop.
                 if (!owned()) return false;
-                const keyScreen = this.nativePaneLifecycle ? await this.tmux!.capturePane() : answeredPane;
+                // M-4417 (Prism #5144): as in the runtime loop — the baseline first, then a fresh screen check at the key.
+                const proofKey = keyIndex === dialog.keys.length - 1 && !!dialog.answerConfirmed;
+                if (proofKey) { await this.takeAnswerBaseline(dialog, this.tmux!); if (!owned()) return false; }
+                const keyScreen = this.nativePaneLifecycle || proofKey ? await this.tmux!.capturePane() : answeredPane;
                 if (!owned() || !Daemon.dialogMatches(dialog, keyScreen)) return false;
-                if (keyIndex === dialog.keys.length - 1) await this.takeAnswerBaseline(dialog, this.tmux!);
-                if (!owned()) return false;
                 if (key === "Up" || key === "Down" || key === "Enter" || key === "Escape" || key === "Right") {
                   if (!await (this.nativePaneLifecycle ? this.tmux!.sendSpecialKey(key, undefined, { kind: "dialog", screen: keyScreen }) : this.tmux!.sendSpecialKey(key))) return false;
                 } else {

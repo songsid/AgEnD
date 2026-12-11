@@ -420,6 +420,22 @@ describe("M-4238 one key per screen through the real daemon", () => {
     await vi.advanceTimersByTimeAsync(2_000);
     expect(fast).toHaveLength(1);
 
+    // Prism #5144: the dialog closes (a composer) while the baseline read is held: the final Enter is never pressed.
+    const closes = rig({ advance: true });
+    const read0 = closes.daemon.tmux.capturePaneWithHistory;
+    closes.daemon.tmux.capturePaneWithHistory = vi.fn(async () => { const text = await read0(); closes.state.screen = "next-message"; return text; });
+    await startupScan(closes.daemon, 30_000);
+    expect(closes.keys).toEqual(["Down", "Down", "Enter", "Up"]);
+    expect([closes.logged, closes.plain, closes.unconfirmed]).toEqual([[], [], []]);
+
+    // Fable #5144: no baseline (its read failed): the answer goes on, and can never be proved — "not confirmed" at once.
+    const noBase = rig({ advance: true });
+    noBase.daemon.tmux.capturePaneWithHistory = vi.fn(async () => { throw new Error("capture failed"); });
+    await startupScan(noBase.daemon, 30_000);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(noBase.keys).toEqual(["Down", "Down", "Enter", "Up", "Enter"]);
+    expect([noBase.logged, noBase.plain, noBase.unconfirmed.length]).toEqual([[], [], 1]);
+
     // Another spawn (or launch) after the answer: the proof on its pane is not this answer's — nothing confirmed.
     const respawned = rig({ advance: true });
     const after: unknown[] = [];
@@ -472,6 +488,17 @@ describe("M-4238 one key per screen through the real daemon", () => {
     expect(keys).toEqual(["Down", "Down", "Enter", "Up", "Enter"]);
     expect(state.screen).toBe("copied");
     expect(logged).toEqual([{ name: "worker", event: "claude_account_copied", detail: { account: CROSS, recorded: false } }]);
+  });
+
+  it("Prism #5144 runtime: the dialog closes while the baseline read is held — no final Enter", async () => {
+    vi.useFakeTimers();
+    const closes = rig({ advance: true });
+    const read0 = closes.daemon.tmux.capturePaneWithHistory;
+    closes.daemon.tmux.capturePaneWithHistory = vi.fn(async () => { const text = await read0(); closes.state.screen = "next-message"; return text; });
+    closes.daemon.startErrorMonitor();
+    await vi.advanceTimersByTimeAsync(90_000);
+    closes.daemon.freezeRuntimeMonitors();
+    expect(closes.keys).toEqual(["Down", "Down", "Enter", "Up"]);
   });
 
   it("runtime: the captured walk gets exactly Down, Down, Enter, Up, Enter", async () => {
