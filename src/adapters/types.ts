@@ -116,6 +116,8 @@ type OptionalRunnerMembers = Partial<Pick<Daemon,
   | "claudeSignInLostIssue" | "holdForEndedSignIn" | "claudeCredentialReady" | "holdPausedClaudeCredential"
   // M-4350: the agent's own process group, ended before its worktree is removed (none: nothing to wait for).
   | "processGroup"
+  // M-4350: idle with nothing queued or being written — a sub-topic's conclusion prompt goes in only then.
+  | "deliveryQuiet"
 >>;
 
 /** What the fleet holds per running instance. Events are the existing daemon events (`on`/`once`/`off`). */

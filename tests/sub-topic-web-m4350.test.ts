@@ -56,7 +56,7 @@ describe("sub-topic web routes", () => {
     expect((await r.call("/ui/sub-topics/close", { child: "dev-sub1" })).status).toBe(200);
     expect((await r.call("/ui/sub-topics/reopen", { child: "dev-sub1" })).status).toBe(200);
     expect((await r.call("/ui/sub-topics/proposal", { parent: "dev", id: "p1", action: "decline" })).status).toBe(200);
-    expect((await r.call("/ui/sub-topics/pending", { child: "dev-sub1", action: "keep" })).status).toBe(200);
+    expect((await r.call("/ui/sub-topics/pending", { child: "dev-sub1", id: "c1", action: "keep" })).status).toBe(200);
     expect(r.calls.map(c => c[0])).toEqual(["start", "close", "reopen", "answer", "pending"]);
     const listed = await r.call("/ui/sub-topics?parent=dev");
     expect(await listed.json()).toEqual({ proposals: [{ id: "p1", title: "Idea", state: "pending" }], pending: [] });
@@ -68,7 +68,8 @@ describe("sub-topic web routes", () => {
     expect([full.status, await full.json()]).toEqual([409, { error: "dev already has 3 open sub-topics." }]);
     expect((await r.call("/ui/sub-topics/start", { parent: "nobody", title: "x" })).status).toBe(404);
     expect((await r.call("/ui/sub-topics/close", {})).status).toBe(400);
-    expect((await r.call("/ui/sub-topics/pending", { child: "dev-sub1", action: "burn" })).status).toBe(400);
+    expect((await r.call("/ui/sub-topics/pending", { child: "dev-sub1", id: "c1", action: "burn" })).status).toBe(400);
+    expect((await r.call("/ui/sub-topics/pending", { child: "dev-sub1", action: "keep" })).status).toBe(400);   // no card id
     expect((await r.call("/ui/sub-topics/proposal", { parent: "dev", id: "p1", action: "maybe" })).status).toBe(400);
   });
 

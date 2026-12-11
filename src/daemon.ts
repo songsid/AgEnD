@@ -7048,6 +7048,8 @@ export class Daemon extends EventEmitter {
   private workingRecoveryInputOwner: string | null = null;
 
   noteLegacyRestartReminder(): void { this.recoveryLegacyCovered = true; }
+  /** M-4350: idle, with no input queued for the pane and none being written — a sub-topic's conclusion prompt goes in only then. */
+  deliveryQuiet(): boolean { return this.instanceState === "idle" && this.pasteQueueDepth === 0 && !this.paneWriteLock.isBusy; }
 
   getWorkingRecoveryState(): RecoveryLive {
     const observation = this.getWorkingStateObservation();

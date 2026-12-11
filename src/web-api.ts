@@ -3860,9 +3860,9 @@ export function handleWebRequest(
             return;
           }
           case "pending": {
-            const child = name("child"), action = b.action;
-            if (!child || (action !== "keep" && action !== "commit" && action !== "discard")) { json(res, 400, { error: "child and action (keep, commit or discard) required" }); return; }
-            done(await ctl.resolvePendingDelete(child, action));
+            const child = name("child"), action = b.action, id = typeof b.id === "string" && /^[\w-]{1,32}$/.test(b.id) ? b.id : "";
+            if (!child || !id || (action !== "keep" && action !== "commit" && action !== "discard")) { json(res, 400, { error: "child, id and action (keep, commit or discard) required" }); return; }
+            done(await ctl.resolvePendingDelete(child, action, id, stillAdmitted));
             return;
           }
         }

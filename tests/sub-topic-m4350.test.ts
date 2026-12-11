@@ -171,8 +171,9 @@ function harness(opts: { git?: boolean; instances?: Record<string, InstanceConfi
     paused: n => state.paused.has(n),
     wake: async n => { calls.woken.push(n); },
     lastActive: n => state.active[n] ?? 0,
-    remove: async (n, discard) => {
+    remove: async (n, discard, stillGranted) => {
       if (state.removeGate) await state.removeGate;
+      if (!stillGranted()) throw Object.assign(new Error(`grant ended: ${n}`), { code: "grant_ended" });
       if (state.removeError && !discard) throw state.removeError;
       calls.removed.push([n, discard]); delete instances[n];
     },
@@ -363,10 +364,10 @@ describe("SubTopicController", () => {
     const h = harness({ instances: { "dev-sub1": child("dev", { title: "Gone", branch: "sub/dev/gone", copied: ["soul.md"] }) } });
     h.state.removeError = Object.assign(new Error("dirty"), { code: "uncommitted_changes", path: "/w/dev-x", changes: 2 });
     await h.ctl.sweep();
-    expect(h.ctl.pendingDeletions()).toEqual([{ child: "dev-sub1", parent: "dev", title: "Gone", path: "/w/dev-x", branch: "sub/dev/gone", changes: 2, since: T0, identity: expect.stringMatching(/^\d{4}-.*\|\d{4}-/) }]);
+    expect(h.ctl.pendingDeletions()).toEqual([{ child: "dev-sub1", parent: "dev", title: "Gone", path: "/w/dev-x", branch: "sub/dev/gone", changes: 2, since: T0, identity: expect.stringMatching(/^\d{4}-.*\|\d{4}-/), id: expect.stringMatching(/^[\w-]{12}$/) }]);
     await h.ctl.sweep();                                                           // asked once: no second attempt meanwhile
     expect(h.calls.removed).toEqual([]);
-    expect(await h.ctl.resolvePendingDelete("dev-sub1", "keep")).toEqual({ ok: true });
+    expect(await h.ctl.resolvePendingDelete("dev-sub1", "keep", cardId(h.ctl))).toEqual({ ok: true });
     expect(h.instances["dev-sub1"]?.sub_topic?.keep).toBe(true);
     expect(h.ctl.pendingDeletions()).toEqual([]);
 
@@ -374,7 +375,7 @@ describe("SubTopicController", () => {
     c.state.removeError = Object.assign(new Error("dirty"), { code: "uncommitted_changes", path: "/w/dev-x", changes: 1 });
     await c.ctl.sweep();
     c.state.removeError = null;
-    expect(await c.ctl.resolvePendingDelete("dev-sub1", "commit")).toEqual({ ok: true });
+    expect(await c.ctl.resolvePendingDelete("dev-sub1", "commit", cardId(c.ctl))).toEqual({ ok: true });
     expect(c.calls.git).toContainEqual(["/w/dev-x", "add", "-A", "--", ".", ":(exclude,literal)soul.md", ":(exclude,literal).claude/skills/x/SKILL.md"]);
     expect(c.calls.git).toContainEqual(["/w/dev-x", "commit", "-q", "-m", "Sub-topic Gone: work left uncommitted when it was deleted"]);
     expect(c.calls.removed).toEqual([["dev-sub1", false]]);
@@ -382,7 +383,7 @@ describe("SubTopicController", () => {
     const d = harness({ instances: { "dev-sub1": child("dev") } });
     d.state.removeError = Object.assign(new Error("dirty"), { code: "uncommitted_changes", path: "/w/dev-x", changes: 1 });
     await d.ctl.sweep();
-    expect(await d.ctl.resolvePendingDelete("dev-sub1", "discard")).toEqual({ ok: true });
+    expect(await d.ctl.resolvePendingDelete("dev-sub1", "discard", cardId(d.ctl))).toEqual({ ok: true });
     expect(d.calls.removed).toEqual([["dev-sub1", true]]);
   });
 
@@ -472,6 +473,9 @@ describe("notes in the envelopes, and the chat row's card", () => {
 });
 
 /** Waits (real microtasks, no real time: the host's sleep advances its own clock) until `done()` holds. */
+/** The id of the one pending card. */
+function cardId(ctl: SubTopicController): string { return ctl.pendingDeletions()[0]?.id ?? "none"; }
+
 /** The parent's held notes, delivered (their receipt says so). */
 function consumeNotes(h: ReturnType<typeof harness>, parent: string): void {
   const key = `human:${Math.random()}`;
@@ -502,22 +506,24 @@ describe("Prism #5126 r1: races and boundaries", () => {
     expect(await h.ctl.reopen("dev-sub1")).toEqual({ error: "dev-sub1 is being deleted" });
     open(); await sweep;
     expect(h.calls.removed).toEqual([["dev-sub1", false]]);
-    // A pending choice about a child that was reopened (and archived again) since: nothing is done.
+    // A pending choice about a child that was reopened (and archived again) since: nothing is done. (The deleted child's
+    // folder is still there, so the new one is dev-sub2.)
     h.state.removeGate = null;
-    await h.ctl.start({ parent: "dev", title: "B", startedBy: "Ann" });
-    archive(h, "dev-sub1");
+    expect(await h.ctl.start({ parent: "dev", title: "B", startedBy: "Ann" })).toEqual({ child: "dev-sub2" });
+    archive(h, "dev-sub2");
     h.state.removeError = Object.assign(new Error("uncommitted"), { code: "uncommitted_changes", path: "/w/b", changes: 1 });
     await h.ctl.sweep();
-    expect(h.ctl.pendingDeletions().map(p => p.child)).toEqual(["dev-sub1"]);
+    expect(h.ctl.pendingDeletions().map(p => p.child)).toEqual(["dev-sub2"]);
+    const staleCard = cardId(h.ctl);
     // Reopened: the choice is gone with it.
-    expect(await h.ctl.reopen("dev-sub1")).toEqual({ ok: true });
-    expect(await h.ctl.resolvePendingDelete("dev-sub1", "discard")).toEqual({ error: "nothing is waiting for this sub-topic" });
+    expect(await h.ctl.reopen("dev-sub2")).toEqual({ ok: true });
+    expect(await h.ctl.resolvePendingDelete("dev-sub2", "discard", staleCard)).toEqual({ error: "nothing is waiting for this sub-topic" });
     // A choice that outlives its child (another dev-sub1, started since): nothing is done to the new one.
-    archive(h, "dev-sub1", 40);
+    archive(h, "dev-sub2", 40);
     await h.ctl.sweep();
-    expect(h.ctl.pendingDeletions().map(p => p.child)).toEqual(["dev-sub1"]);
-    h.instances["dev-sub1"]!.sub_topic = { ...h.instances["dev-sub1"]!.sub_topic!, started_at: "2026-12-12T00:00:00.000Z" };
-    expect(await h.ctl.resolvePendingDelete("dev-sub1", "discard")).toEqual({ error: "dev-sub1 changed; nothing was done" });
+    expect(h.ctl.pendingDeletions().map(p => p.child)).toEqual(["dev-sub2"]);
+    h.instances["dev-sub2"]!.sub_topic = { ...h.instances["dev-sub2"]!.sub_topic!, started_at: "2026-12-12T00:00:00.000Z" };
+    expect(await h.ctl.resolvePendingDelete("dev-sub2", "discard", cardId(h.ctl))).toEqual({ error: "dev-sub2 changed; nothing was done" });
     expect(h.calls.removed.filter(([, d]) => d)).toEqual([]);
     expect(h.ctl.pendingDeletions()).toEqual([]);
   });
@@ -536,7 +542,7 @@ describe("Prism #5126 r1: races and boundaries", () => {
     (h.ctl as any).host.git = async (cwd: string, args: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd, encoding: "utf8" });
     h.state.removeError = Object.assign(new Error("uncommitted"), { code: "uncommitted_changes", path: repo, changes: 2 });
     await h.ctl.sweep();
-    const r = await h.ctl.resolvePendingDelete("dev-sub1", "commit");
+    const r = await h.ctl.resolvePendingDelete("dev-sub1", "commit", cardId(h.ctl));
     expect("error" in r && r.error).toMatch(/^copied files are staged in .* \(soul\.md\): commit there yourself, or Discard$/);
     expect(git("rev-list", "--count", "HEAD").trim()).toBe("1");
     expect(git("diff", "--cached", "--name-only").trim()).toBe("soul.md");   // the person's staging is left as it was
@@ -570,7 +576,8 @@ describe("Prism #5126 r1: races and boundaries", () => {
     open();
     const results = await Promise.all([c, d]);
     expect(results.filter(r => "child" in r)).toHaveLength(1);
-    expect(results.find(r => "error" in r)).toMatchObject({ error: expect.stringMatching(/^dev already has 3 open sub-topics/) });
+    // The other is refused: at the commit (the cap), or before it (the same fresh folder taken first).
+    expect(results.find(r => "error" in r)).toMatchObject({ error: expect.stringMatching(/^dev already has 3 open sub-topics|EEXIST/) });
     // The parent replaced while the start waited: refused at the commit.
     const h2 = harness();
     h2.instances.dev!.agent_nonce = "n1";
@@ -607,5 +614,88 @@ describe("Prism #5126 r1: races and boundaries", () => {
     expect(await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann", branchMessage: "b-9" })).toEqual({ error: "That message is no longer in the chat." });
     expect(h.calls.created).toEqual([]);
     expect(h.calls.git).toEqual([]);
+  });
+});
+
+describe("Prism #5126 r2: the remaining fences", () => {
+  const archive = (h: ReturnType<typeof harness>, name: string, daysAgo = 31) => {
+    h.instances[name]!.sub_topic = { ...h.instances[name]!.sub_topic!, state: "archived", archived_by: "close",
+      archived_at: new Date(h.state.now - daysAgo * 86_400_000).toISOString() };
+  };
+
+  it("1: a click names its card — an old card never answers a newer one; the grant is asked through the removal itself", async () => {
+    const h = harness();
+    await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann" });
+    archive(h, "dev-sub1");
+    h.state.removeError = Object.assign(new Error("uncommitted"), { code: "uncommitted_changes", path: "/w/a", changes: 1 });
+    await h.ctl.sweep();
+    const oldCard = cardId(h.ctl);
+    await h.ctl.reopen("dev-sub1"); archive(h, "dev-sub1", 32);
+    await h.ctl.sweep();
+    const newCard = cardId(h.ctl);
+    expect(newCard).not.toBe(oldCard);
+    expect(await h.ctl.resolvePendingDelete("dev-sub1", "discard", oldCard)).toEqual({ error: "nothing is waiting for this sub-topic" });
+    expect(h.ctl.pendingDeletions().map(p => p.id)).toEqual([newCard]);
+    // The person's admission ends while the discard runs: the removal stops at its own check.
+    h.state.removeError = null;
+    let admitted = true, open!: () => void; h.state.removeGate = new Promise<void>(res => { open = res; });
+    const discard = h.ctl.resolvePendingDelete("dev-sub1", "discard", newCard, () => admitted);
+    admitted = false; open();
+    expect(await discard).toMatchObject({ error: expect.stringMatching(/grant ended/) });
+    expect(h.instances["dev-sub1"]).toBeDefined();
+  });
+
+  it("3: the conclusion prompt is asked again until it goes in (the child quiet); only a reply after that is the conclusion", async () => {
+    const h = harness();
+    await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann" });
+    const asked = h.state.now;
+    let refusals = 2;
+    (h.ctl as any).host.tell = async (n: string, t: string, opts?: { onInput?: (ms: number) => void }) => {
+      h.calls.told.push([n, t]);
+      if (refusals-- > 0) return false;               // busy: the Fleet dropped it unsent
+      opts?.onInput?.(h.state.now); return true;
+    };
+    h.state.replies = [{ at: asked + 3000, text: "the earlier turn's answer" }, { at: asked + 60_000, text: "We chose X." }];
+    h.ctl.close("dev-sub1");
+    await viWait(() => h.instances["dev-sub1"]?.sub_topic?.state === "archived");
+    expect(h.calls.told.filter(([n]) => n === "dev-sub1").length).toBe(4);   // the handoff, then three tries
+    expect(h.calls.lines.at(-1)).toMatchObject({ kind: "closed", meta: { conclusion: "We chose X." } });
+  });
+
+  it("4: a folder-kind child never takes a name whose folder is still there, nor a linked root", async () => {
+    const h = harness();
+    mkdirSync(join(h.home, "sub-topics", "dev-sub1"), { recursive: true });
+    writeFileSync(join(h.home, "sub-topics", "dev-sub1", "left.txt"), "a deleted child's");
+    expect(await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann" })).toEqual({ child: "dev-sub2" });
+    const h2 = harness();
+    const elsewhere = tmp(); symlinkSync(elsewhere, join(h2.home, "sub-topics"));
+    const r = await h2.ctl.start({ parent: "dev", title: "A", startedBy: "Ann" });
+    expect("error" in r && r.error).toMatch(/sub-topics is not a folder$/);
+    expect(h2.calls.created).toEqual([]);
+  });
+
+  it("5: a parent from before nonces, removed and made again with the same folder and CLI, is another; Not now during a Start is already answered", async () => {
+    const h = harness();
+    let open!: () => void; h.state.createGate = new Promise<void>(res => { open = res; });
+    const s = h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann" });
+    h.instances.dev = { ...h.instances.dev! };            // the same values, a new entry
+    open();
+    expect(await s).toEqual({ error: "dev changed while the sub-topic was starting." });
+    const h2 = harness();
+    const { id } = h2.ctl.propose("dev", { title: "Idea", summary: "S" }) as { id: string };
+    h2.state.createGate = new Promise<void>(res => { open = res; });
+    const started = h2.ctl.answer(id, "dev", "start", "Ann");
+    expect(await h2.ctl.answer(id, "dev", "decline", "Bob")).toEqual({ error: "already answered" });
+    open();
+    expect(await started).toEqual({ child: "dev-sub1" });
+    expect(h2.ctl.proposal(id)).toMatchObject({ state: "started", child: "dev-sub1", by: "Ann" });
+    // A Start that fails leaves it pending, for another try.
+    const h3 = harness();
+    const p3 = (h3.ctl.propose("dev", { title: "Idea", summary: "S" }) as { id: string }).id;
+    h3.instances["dev-sub1"] = { working_directory: "/x", parent: "dev", sub_topic: { title: "a", started_by: "a", started_at: "x", state: "open", folder: "folder" } } as InstanceConfig;
+    h3.instances["dev-sub2"] = { working_directory: "/x", parent: "dev", sub_topic: { title: "a", started_by: "a", started_at: "x", state: "open", folder: "folder" } } as InstanceConfig;
+    h3.instances["dev-sub3"] = { working_directory: "/x", parent: "dev", sub_topic: { title: "a", started_by: "a", started_at: "x", state: "open", folder: "folder" } } as InstanceConfig;
+    expect(await h3.ctl.answer(p3, "dev", "start", "Ann")).toMatchObject({ error: expect.stringMatching(/open sub-topics/) });
+    expect(h3.ctl.proposal(p3)?.state).toBe("pending");
   });
 });

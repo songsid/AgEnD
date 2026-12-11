@@ -122,6 +122,39 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect(restarted.pendingReactionsMeta("dev", "hi").meta.sub_topic_notes).toContain("- Closed: Fix (dev-sub1). Conclusion: B.");
   });
 
+  it("an instance's message carries notes for its attempt only: a later attempt (a retry rebuilt from the row) holds them again (Prism #5126 r2, 2)", () => {
+    const h = fleet();
+    (h.fm.subTopics() as any).hold("dev", { kind: "started", title: "Fix", child: "dev-sub1" });
+    const first = h.fm.subTopicNotesMeta("dev", "a message");
+    first.carry("delivery:D1:1");
+    const rows: Record<string, { state: string; attemptNo: number }> = { D1: { state: "retry_wait", attemptNo: 1 } };
+    h.fm.deliveryOutbox = { get: (id: string) => rows[id] };
+    expect(h.fm.subTopicNotesMeta("dev", "x")).toBeNull();                         // on its way
+    rows.D1 = { state: "delivering", attemptNo: 2 };                                 // the retry: attempt 2 carries nothing yet
+    const retry = h.fm.subTopicNotesMeta("dev", "a message");
+    expect(retry.meta.sub_topic_notes).toContain("- Started: Fix");                 // held again, for attempt 2
+    retry.carry("delivery:D1:2");
+    rows.D1 = { state: "delivered", attemptNo: 2 };
+    expect(h.fm.subTopicNotesMeta("dev", "x")).toBeNull();                         // dropped: attempt 2 delivered them
+    expect((h.fm.subTopics() as any).notes.get("dev")).toBeUndefined();
+  });
+
+  it("the conclusion prompt goes in only while the child is quiet (idle, nothing queued, nothing being written) (Prism #5126 r2, 3 and 6)", async () => {
+    const h = fleet();
+    h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, state: "closing" } };
+    let opts: any;
+    vi.spyOn(h.fm, "deliverToInstance").mockImplementation((async (_n: string, _p: unknown, o: unknown) => { opts = o; return await opts.beforeInput() ? true : false; }) as any);
+    let quiet = false, stamped: number | null = null;
+    h.fm.daemons.set("dev-sub1", { deliveryQuiet: () => quiet, getInstanceState: () => "idle" });
+    const host = (h.fm as any).subTopicHost();
+    expect(await host.tell("dev-sub1", "conclude", { system: true, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
+    expect(stamped).toBeNull();
+    expect(opts).toMatchObject({ subTopicSystem: true, waitForIdle: true });
+    quiet = true;
+    expect(await host.tell("dev-sub1", "conclude", { system: true, onInput: (ms: number) => { stamped = ms; } })).toBe(true);
+    expect(typeof stamped).toBe("number");
+  });
+
   it("an archived or closing sub-topic takes no delivery but the Fleet's own sub-topic work, at entry and at the input boundary (Prism #5126 r1, 7)", async () => {
     const h = fleet();
     h.fm.fleetConfig.instances["dev-sub1"] = { working_directory: "/tmp/x", parent: "dev", sub_topic: { ...record, state: "archived" } };

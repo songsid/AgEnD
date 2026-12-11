@@ -10722,7 +10722,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const from = String((payload.meta as Record<string, unknown>).from_instance ?? "");
         const notes = !humanControl && !doorTask && typeof payload.content === "string" && from !== HUB_REPORT_TARGET
           && this.fleetConfig?.instances[from]?.parent !== target ? this.subTopicNotesMeta(target, payload.content) : null;
-        if (notes) { payload.meta = { ...(payload.meta as Record<string, unknown>), ...notes.meta }; notes.carry(`delivery:${claimed.deliveryId}`); }
+        if (notes) { payload.meta = { ...(payload.meta as Record<string, unknown>), ...notes.meta }; notes.carry(`delivery:${claimed.deliveryId}:${claimed.attemptNo}`); }
         sent = await this.deliverToInstance(target, payload, {
           isCrossInstance: !humanControl && !doorTask,
           // A door task is also fenced to its agent up to input: a replacement made while it waits gets nothing.
@@ -10731,7 +10731,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           noInlineWake: this.deliveryWorkerMode(target) !== "off",
         });
         // Dropped once the daemon completes it as delivered (carryState); held again at once when it didn't go.
-        if (!sent) notes?.release(`delivery:${claimed.deliveryId}`);
+        if (!sent) notes?.release(`delivery:${claimed.deliveryId}:${claimed.attemptNo}`);
       }
       if (!sent) {
         if (payload.contactTicket && !this.contactDeliveryCurrent(claimed)) {
@@ -19219,7 +19219,13 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         isCrossInstance: true,
         ...(opts?.system ? { subTopicSystem: true } : {}),
         // The conclusion prompt: after the child's running turn, and the moment it goes in, for the reply's fence.
-        ...(opts?.onInput ? { waitForIdle: true, beforeInput: async () => { opts.onInput!(Date.now()); return true; } } : {}),
+        // Dropped unsent (the controller asks again) unless the child is quiet right then: idle, nothing queued for its
+        // pane, nothing being written. No earlier turn's reply can then come after the stamp.
+        ...(opts?.onInput ? { waitForIdle: true, beforeInput: async () => {
+          const daemon = this.daemons.get(name);
+          if (!daemon || (daemon.deliveryQuiet ? !daemon.deliveryQuiet() : daemon.getInstanceState() !== "idle")) return false;
+          opts.onInput!(Date.now()); return true;
+        } } : {}),
       })) !== false,
       carryState: key => {
         const at = key.indexOf(":"), kind = key.slice(0, at), id = key.slice(at + 1);
@@ -19227,9 +19233,12 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           const state = this.deliveryOutbox?.getHumanReceipt(id)?.state;
           return state === "delivered" ? "delivered" : state === "queued" ? "pending" : "failed";
         }
-        const state = this.deliveryOutbox?.get(id)?.state;
-        if (state === "delivered") return "delivered";
-        return state && (DELIVERY_ON_ITS_WAY_STATES as readonly string[]).includes(state) ? "pending" : "failed";
+        // delivery:<outbox id>:<attempt>: only the attempt that carried them. A later attempt means this one never went
+        // in (a retry rebuilds the payload from the row, without these notes): they are held again for it.
+        const cut = id.lastIndexOf(":"), row = this.deliveryOutbox?.get(id.slice(0, cut)), attempt = Number(id.slice(cut + 1));
+        if (!row || row.attemptNo !== attempt) return "failed";
+        if (row.state === "delivered") return "delivered";
+        return (DELIVERY_ON_ITS_WAY_STATES as readonly string[]).includes(row.state) ? "pending" : "failed";
       },
       chatLine: (instance, text, link, meta) => {
         const at = link ? text.indexOf(link.label) : -1;
@@ -19261,8 +19270,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
         const rows = history(name), last = rows.length ? Date.parse(rows[rows.length - 1]!.ts) || 0 : 0;
         return Math.max(this.lastActivityMs(name), last);
       },
-      remove: async (name, discard) => {
-        await this.removeInstance(name, authorizeExplicitInstanceRemoval(discard ? "dashboard-confirmed" : "sub-topic-retention", { discardChanges: discard }));
+      remove: async (name, discard, stillGranted) => {
+        await this.removeInstance(name, authorizeExplicitInstanceRemoval(discard ? "dashboard-confirmed" : "sub-topic-retention", { discardChanges: discard, stillGranted }));
         this.markStatusDirty();
       },
       git: async (cwd, args) => {

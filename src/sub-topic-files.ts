@@ -36,7 +36,7 @@ function noLinksUnder(root: string, rel: string): boolean {
   return true;
 }
 /** Whether anything is at `p`: a dangling symlink counts (existsSync follows it and says no). */
-function present(p: string): boolean {
+export function present(p: string): boolean {
   try { lstatSync(p); return true; } catch (err) { if ((err as NodeJS.ErrnoException).code === "ENOENT") return false; throw err; }
 }
 /** `childDir`/`relDir`'s folders made one at a time, none of them (old or new) a link. False when one is. */

@@ -15,7 +15,7 @@
  * Held notes (§9): the last 10 per parent, delivered with the parent's next eligible message and consumed only once that
  * delivery is accepted.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { InstanceConfig } from "./types.js";
@@ -26,7 +26,7 @@ import {
   SUB_TOPIC_INHERITED_KEYS, SUB_TOPIC_NOTES_HELD, SUB_TOPIC_RETENTION_MS, SUB_TOPIC_SUMMARY_MAX, SUB_TOPIC_TITLE_REFUSAL,
   type HandoffMessage, type SubTopicNote, type SubTopicRecord,
 } from "./sub-topic.js";
-import { copyParentFiles } from "./sub-topic-files.js";
+import { copyParentFiles, present } from "./sub-topic-files.js";
 import { WEB_CHAT_FILE } from "./web-chat-store.js";
 
 /** What a status line in a web chat may carry for the page (sub-topic cards). */
@@ -69,8 +69,9 @@ export interface SubTopicHost {
   paused(name: string): boolean;
   wake(name: string): Promise<void>;
   lastActive(name: string): number;
-  /** Delete a child by the clean-only rule; throws UncommittedWorktreeError (and the other refusals) as a delete does. */
-  remove(name: string, discard: boolean): Promise<void>;
+  /** Delete a child by the clean-only rule; throws UncommittedWorktreeError (and the other refusals) as a delete does.
+   *  `stillGranted` is asked through the removal itself (its stop, its worktree check, its delete), as a creator's delete is. */
+  remove(name: string, discard: boolean, stillGranted: () => boolean): Promise<void>;
   /** `git -C <cwd> <args>`: stdout, or throws. */
   git(cwd: string, args: string[]): Promise<string>;
   event(instance: string, kind: "sub_topic_started" | "sub_topic_closed" | "sub_topic_archived" | "sub_topic_reopened" | "sub_topic_deleted", data: Record<string, unknown>): void;
@@ -98,12 +99,14 @@ export interface SubTopicStart {
   stillAdmitted?: () => boolean;
 }
 
-export interface SubTopicProposal { id: string; parent: string; title: string; brief: string; summary: string; at: number; state: "pending" | "started" | "declined"; child?: string; by?: string }
+export interface SubTopicProposal { id: string; parent: string; title: string; brief: string; summary: string; at: number; state: "pending" | "starting" | "started" | "declined"; child?: string; by?: string }
 
 /** A child whose deletion is waiting on a person: its worktree holds uncommitted work (§8). */
 export interface SubTopicPendingDelete { child: string; parent: string; title: string; path: string; branch?: string; changes: number | null; since: number;
   /** The archived child this choice is about: its start and archive times (a reopened or replaced child is another). */
-  identity: string }
+  identity: string;
+  /** This card's own id: a click names it, so an old card's click never answers a newer card for the same name. */
+  id: string }
 
 type UncommittedLike = Error & { code?: string; path?: string; changes?: number | null };
 
@@ -218,16 +221,19 @@ export class SubTopicController {
       history = handoffWindow(upTo);
     }
     // The parent pinned at admission: the same agent (its nonce, else its folder) must still be there at the commit.
-    const parentPin = parentConfig.agent_nonce ?? `${parentConfig.working_directory}\0${parentConfig.backend ?? ""}`;
+    // Its nonce, else (an agent from before nonces) its very entry: a removed and re-made parent is another, whatever its folder.
+    const samePinned = (now: InstanceConfig | undefined): boolean => !!now && (parentConfig.agent_nonce ? now.agent_nonce === parentConfig.agent_nonce : now === parentConfig);
     const admit = (): string | null => {
       if (input.stillAdmitted && !input.stillAdmitted()) return "admin_only";
-      const now = this.config(input.parent);
-      if (!now || (now.agent_nonce ?? `${now.working_directory}\0${now.backend ?? ""}`) !== parentPin) return `${input.parent} changed while the sub-topic was starting.`;
+      if (!samePinned(this.config(input.parent))) return `${input.parent} changed while the sub-topic was starting.`;
       return capRefusal(this.host.instances(), input.parent, this.active);
     };
 
     const instances = this.host.instances();
-    const name = childName(instances, input.parent, n => existsSync(this.host.instanceDir(n)));
+    // A name whose folder is still there (a deleted folder-kind child keeps its folder) is skipped too: never a
+    // previous child's files or CLI session.
+    const subTopicsRoot = join(this.host.agendHome, "sub-topics");
+    const name = childName(instances, input.parent, n => existsSync(this.host.instanceDir(n)) || present(join(subTopicsRoot, n)));
     const parentDir = parentConfig.working_directory.replace(/^~/, process.env.HOME || "~");
     let top: string | null = null;
     try { top = (await this.host.git(parentDir, ["rev-parse", "--show-toplevel"])).trim() || null; } catch { top = null; }
@@ -245,8 +251,13 @@ export class SubTopicController {
       Object.assign(args, { directory: top, branch, worktree_path: childDir, ...(head ? { start_point: head } : {}) });
     } else {
       folder = "folder";
-      childDir = join(this.host.agendHome, "sub-topics", name);
-      mkdirSync(childDir, { recursive: true, mode: 0o700 });
+      childDir = join(subTopicsRoot, name);
+      // A new folder of its own: the root is a real folder (not a link), and the child's folder is made here, fresh.
+      try {
+        if (!present(subTopicsRoot)) mkdirSync(subTopicsRoot, { mode: 0o700 });
+        if (lstatSync(subTopicsRoot).isSymbolicLink() || !lstatSync(subTopicsRoot).isDirectory()) return { error: `${subTopicsRoot} is not a folder` };
+        mkdirSync(childDir, { mode: 0o700 });
+      } catch (err) { return { error: `the sub-topic's folder could not be made: ${(err as Error).message}` }; }
       args.directory = childDir;
     }
     const record: SubTopicRecord = {
@@ -315,9 +326,11 @@ export class SubTopicController {
       this.store("sub-topic-proposals.json", this.proposals);
       return {};
     }
+    // Claimed while it starts: a Not now (or a second Start) meanwhile is "already answered", never overwritten.
+    this.proposals.set(id, { ...p, state: "starting", by: person });
     const started = await this.start({ parent: p.parent, title: p.title, brief: p.brief, startedBy: `${person} (proposed by ${p.parent})`, summary: p.summary,
-      ...(stillAdmitted ? { stillAdmitted } : {}) });
-    if ("error" in started) return started;
+      ...(stillAdmitted ? { stillAdmitted } : {}) }).catch((err: unknown) => ({ error: (err as Error).message }));
+    if ("error" in started) { this.proposals.set(id, { ...p, state: "pending" }); return started; }
     this.proposals.set(id, { ...p, state: "started", child: started.child, by: person });
     this.store("sub-topic-proposals.json", this.proposals);
     return started;
@@ -347,8 +360,17 @@ export class SubTopicController {
       let conclusion: string | null = null;
       try {
         await this.host.wake(child);
-        if (await this.host.tell(child, conclusionPrompt(config.parent!), { system: true, onInput: ms => { since = ms; } }) && since !== null) {
-          const deadline = asked + SUB_TOPIC_CONCLUSION_TIMEOUT_MS;
+        const deadline = asked + SUB_TOPIC_CONCLUSION_TIMEOUT_MS;
+        const sleep = this.host.sleep ?? (ms => new Promise<void>(res => setTimeout(res, ms)));
+        // The prompt goes in only when the child is quiet (idle, nothing queued for its pane): until then the Fleet drops
+        // it unsent, and it is asked again. A message the person sent before Close is answered first, never taken for
+        // the conclusion.
+        let told = false;
+        while (!told && this.host.now() < deadline && this.record(child)?.state === "closing") {
+          told = await this.host.tell(child, conclusionPrompt(config.parent!), { system: true, onInput: ms => { since = ms; } });
+          if (!told) await sleep(5000);
+        }
+        if (told && since !== null) {
           while (this.host.now() < deadline) {
             conclusion = this.host.replyAfter(child, since!);
             if (conclusion !== null || this.record(child)?.state !== "closing") break;
@@ -473,17 +495,20 @@ export class SubTopicController {
    * Delete by the clean-only rule; uncommitted work holds it for a person's choice (Needs you). Only the archived child
    * `identity` names (its start and archive): a reopened or replaced one is left alone. Reopen waits while it runs.
    */
-  private async deleteChild(name: string, discard: boolean, identity: string): Promise<{ ok: true } | { error: string }> {
+  private async deleteChild(name: string, discard: boolean, identity: string, stillAdmitted?: () => boolean): Promise<{ ok: true } | { error: string }> {
     if (this.removing.has(name)) return { error: `${name} is being deleted` };
     this.removing.add(name);
-    try { return await this.deleteNow(name, discard, identity); } finally { this.removing.delete(name); }
+    try { return await this.deleteNow(name, discard, identity, stillAdmitted); } finally { this.removing.delete(name); }
   }
-  private async deleteNow(name: string, discard: boolean, identity: string): Promise<{ ok: true } | { error: string }> {
+  private async deleteNow(name: string, discard: boolean, identity: string, stillAdmitted?: () => boolean): Promise<{ ok: true } | { error: string }> {
     const config = this.config(name), r = subTopicOf(config);
     if (!config || !r) return { error: `not a sub-topic: ${name}` };
-    if (r.state !== "archived" || identityOf(r) !== identity) return { error: `${name} changed; it was not deleted` };
+    // Asked now and all through the removal: the same archived child (a Settings removal or a replacement meanwhile
+    // makes it another), and the person's admission for a choice they made.
+    const stillGranted = (): boolean => { const now = this.record(name); return !!now && now.state === "archived" && identityOf(now) === identity && (!stillAdmitted || stillAdmitted()); };
+    if (!stillGranted()) return { error: `${name} changed; it was not deleted` };
     try {
-      await this.host.remove(name, discard);
+      await this.host.remove(name, discard, stillGranted);
       this.pendingDeletes.delete(name);
       this.host.event(name, "sub_topic_deleted", { parent: config.parent, title: r.title });
       this.host.needsYouChanged();
@@ -491,7 +516,7 @@ export class SubTopicController {
     } catch (err) {
       const e = err as UncommittedLike;
       if (e?.code === "uncommitted_changes") {
-        this.pendingDeletes.set(name, { child: name, parent: config.parent!, title: r.title, path: e.path ?? config.working_directory, ...(r.branch ? { branch: r.branch } : {}), changes: e.changes ?? null, since: this.host.now(), identity });
+        this.pendingDeletes.set(name, { child: name, parent: config.parent!, title: r.title, path: e.path ?? config.working_directory, ...(r.branch ? { branch: r.branch } : {}), changes: e.changes ?? null, since: this.host.now(), identity, id: randomBytes(9).toString("base64url") });
         this.host.needsYouChanged();
         return { error: e.message };
       }
@@ -507,10 +532,10 @@ export class SubTopicController {
   }
 
   /** A person's choice on the uncommitted-work card: Keep, Commit to the branch, or Discard. */
-  async resolvePendingDelete(child: string, action: "keep" | "commit" | "discard"): Promise<{ ok: true } | { error: string }> {
+  async resolvePendingDelete(child: string, action: "keep" | "commit" | "discard", id: string, stillAdmitted?: () => boolean): Promise<{ ok: true } | { error: string }> {
     const pending = this.pendingDeletes.get(child);
     const config = this.config(child), r = subTopicOf(config);
-    if (!pending || !config || !r) return { error: "nothing is waiting for this sub-topic" };
+    if (!pending || pending.id !== id || !config || !r) return { error: "nothing is waiting for this sub-topic" };
     if (r.state !== "archived" || identityOf(r) !== pending.identity) {
       this.pendingDeletes.delete(child);
       this.host.needsYouChanged();
@@ -537,11 +562,11 @@ export class SubTopicController {
           await this.host.git(dir, ["commit", "-q", "-m", `Sub-topic ${r.title}: work left uncommitted when it was deleted`]);
         } catch (err) { return { error: `the commit failed: ${(err as Error).message}` }; }
         this.pendingDeletes.delete(child);
-        return await this.deleteNow(child, false, pending.identity);
+        return await this.deleteNow(child, false, pending.identity, stillAdmitted);
       } finally { this.removing.delete(child); }
     }
     this.pendingDeletes.delete(child);
-    return this.deleteChild(child, true, pending.identity);
+    return this.deleteChild(child, true, pending.identity, stillAdmitted);
   }
 }
 

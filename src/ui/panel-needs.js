@@ -466,7 +466,7 @@ function NeedsItem({ item, nowMs, owner, agentName }) {
     let res = null, body = {};
     try {
       res = await fetch("/ui/sub-topics/pending", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ child: item.subTopicPending.child, action }) });
+        body: JSON.stringify({ child: item.subTopicPending.child, id: item.subTopicPending.id, action }) });   // this card's decision, not whichever card has the name now
       body = await res.json().catch(() => ({}));
     } catch { /* the generic failure below */ }
     setClaim("acks", pendingKey, res?.ok ? "done" : null);
