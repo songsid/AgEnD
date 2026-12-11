@@ -433,6 +433,21 @@ describe("§4.2 POST /ui/secret-request", () => {
     h.s.updateTrial = null;
     expect(await post(h, who, body)).toMatchObject({ status: 200, body: { saved: true, name: "gh" } });
   });
+  it("an answered ask keeps a replacement top secret even if the submission includes a lower level", async () => {
+    const h = webRig(), who = webSession(h), r = webAsk(h);
+    const store = new AgentSecretStore(h.fm.dataDir, "general");
+    store.put("gh", "existing-fixture", { savedBy: "owner", level: "top_secret" });
+
+    const response = await post(h, who, { instance: "general", id: r.id, value: CANARY, level: "secret" });
+
+    // The existing answer route accepts the value but has no authority to choose a level.
+    expect(response).toMatchObject({ status: 200, body: { saved: true, name: "gh" } });
+    expect(store.use("gh")).toMatchObject({ level: "top_secret", fields: { raw: CANARY } });
+    expect(() => store.get("gh", "raw")).toThrow("refused");
+    expect(h.notices).toHaveLength(1);
+    expect(h.notices[0]).toContain("(top secret)");
+    expect(response.out + JSON.stringify(h.notices)).not.toContain(CANARY);
+  });
   it("is on the public link's route list (the handler's authority decides)", () => {
     expect(isPublicWebRoute("POST", "/ui/secret-request")).toBe(true);
   });

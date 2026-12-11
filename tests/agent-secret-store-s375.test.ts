@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -29,6 +29,18 @@ it("stores ciphertext and metadata privately with a separate key and isolates in
   expect(store.get.bind(store, "token", "raw")).toThrow("refused");
   expect(new AgentSecretStore(home, "other").list()).toEqual([]);
   expect(() => new AgentSecretStore(home, "other", [home])).toThrow("folder");
+});
+
+it("binds ciphertext to its agent even when the filename and Fleet key match", () => {
+  const { home, store } = world();
+  const other = new AgentSecretStore(home, "other");
+  store.put("token", sample, owner);
+  other.put("token", "other-fixture", owner);
+  copyFileSync(join(store.directory, "token.enc"), join(other.directory, "token.enc"));
+
+  expect(other.list()).toEqual([{ name: "token", state: "broken" }]);
+  expect(() => other.use("token")).toThrow("write");
+  expect(store.use("token").fields.raw).toBe(sample);
 });
 
 it("refuses get if the encrypted replacement commits before the old sidecar can be rewritten", () => {

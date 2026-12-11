@@ -231,6 +231,24 @@ describe("§2 POST /ui/secrets", () => {
     expect(h.sse.some(([e, d]: any) => e === "message" && d.text === h.got[0]!.payload.content)).toBe(true);
     nowhere(h, r.out);
   });
+  it("refuses to lower a top-secret record on replacement", async () => {
+    const h = rig(), a = session(h);
+    const store = new AgentSecretStore(h.dir, "general");
+    const name = "gh";
+    store.put(name, "existing-fixture", { savedBy: "owner", level: "top_secret" });
+    const old = store.use(name);
+
+    const response = await web(h, "POST", "/ui/secrets", a, {
+      instance: "general", name, value: CANARY, replace: true, level: "secret",
+    });
+
+    expect(response).toMatchObject({ status: 403, body: { error: "secret_refused" } });
+    expect(store.use(name)).toEqual(old);
+    expect(store.list()).toMatchObject([{ name, level: "top_secret" }]);
+    expect(() => store.get(name, "raw")).toThrow("refused");
+    expect(h.got).toHaveLength(0);
+    nowhere(h, response.out);
+  });
   it("the same clientId again is that save (its answer), never a second delivery or an exists", async () => {
     const h = rig(), a = session(h);
     const one = await web(h, "POST", "/ui/secrets", a, { instance: "general", name: "gh", value: CANARY, clientId: "c1" });
