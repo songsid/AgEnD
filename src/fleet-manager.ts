@@ -10342,6 +10342,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       noticeState: (key) => (this.deliveryOutbox?.isOpen ? this.deliveryOutbox.noticeStateByKey(key) : null),
       personChanged: () => this.needsYou?.poke(),
       ledger: db.liveness,
+      requests: { waits: () => this.deliveryOutbox?.requestLivenessWaits() ?? [], ledger: db.requestLiveness },
       log: (level, message, extra) => this.logger[level](extra ?? {}, message),
     });
     void this.dispatcherLiveness.tick();
