@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -48,5 +48,43 @@ it("reads the outgoing Claude file under its old profile and never charges the c
     expect(sources.map(s => [s.profile, Object.values(s.m)[0]]).sort()).toEqual([
       ["new", [1, 100, 0, 0, 0, 0, 13]], ["old", [2, 200, 0, 0, 0, 0, 23]],
     ]);
+  } finally { await service.stop(); rmSync(home, { recursive: true, force: true }); }
+});
+
+it.each(["shared project", "symlinked project"] as const)("does not read a %s when switching profiles", async (project) => {
+  const home = mkdtempSync(join(tmpdir(), "agend-claude-usage-skip-"));
+  const cwd = join(home, "work"), config = join(home, "old"), projects = join(config, "projects");
+  const projectDir = join(projects, claudeProjectKey(cwd));
+  const transcriptDir = project === "symlinked project" ? join(home, "outside-old-profile") : projectDir;
+  const id = "38875b68-1cbc-4cb3-942c-9fe07036a6db";
+  const old = { name: "agent", backend: "claude-code", workingDirectory: cwd,
+    ledgerPath: join(home, "cache-ledger.json"), claudeConfigDir: config, profile: "old" };
+  const instances = [old];
+  if (project === "shared project") {
+    instances.push({ ...old, name: "other-agent", ledgerPath: join(home, "other-cache-ledger.json") });
+  }
+  const now = Date.now();
+  const service = new CacheService({
+    instances: () => instances, claudeProjectsDir: () => projects, claudeKey: claudeProjectKey,
+    codexSessionsDir: () => join(home, "codex"), listRollouts: () => [],
+    metaPath: join(home, "meta.json"), now: () => now, zone: () => "UTC",
+  });
+  try {
+    mkdirSync(transcriptDir, { recursive: true });
+    if (project === "symlinked project") {
+      mkdirSync(projects, { recursive: true });
+      symlinkSync(transcriptDir, projectDir, "junction");
+    }
+    writeFileSync(join(transcriptDir, id + ".jsonl"), JSON.stringify({
+      type: "assistant", timestamp: new Date(now).toISOString(),
+      message: { id: "unread", model: "claude-opus-4-5", usage: { input_tokens: 100, output_tokens: 11 } },
+    }) + "\n");
+
+    const result = await service.withClaudeProfileSwitch(old, id, async () => "switch continued");
+
+    expect(result).toBe("switch continued");
+    const ledger = reviveLedger(JSON.parse(readFileSync(old.ledgerPath, "utf8")));
+    expect(ledger.files, "the catch-up must not open the transcript").toEqual({});
+    expect(ledger.hours, "the catch-up must not charge the old profile").toEqual({});
   } finally { await service.stop(); rmSync(home, { recursive: true, force: true }); }
 });
