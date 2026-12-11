@@ -6656,6 +6656,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       totp: { state: (req, id) => this.settingsTotpState(store, req, id), confirm: (req, id, code, digest) => this.settingsTotpConfirm(store, req, id, code, digest) },
       remote: req => this.settingsPageIsRemote(req),
       connectorsOverLink: req => this.connectorsOverLink(req),
+      fixedLinkAdmin: req => this.settingsRole(req).role.ok,
       directCreationPolicy: req => this.settingsDirectCreationAllowed(req),
       directAgentCreation: true,
       directHostInstall: true,

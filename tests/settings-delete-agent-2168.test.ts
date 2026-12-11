@@ -15,6 +15,8 @@ import { join } from "node:path";
 import yaml from "js-yaml";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { installDom } from "./helpers/mini-dom.js";
+import { bindGatewayRequest } from "../src/web-request-context.js";
+import { handleWebRequest } from "../src/web-api.js";
 import { handleSettingsRequest } from "../src/settings-api.js";
 import { SettingsBaselines } from "../src/settings-baseline.js";
 import { SettingsConfirmationStore } from "../src/settings-confirmation.js";
@@ -45,9 +47,10 @@ describe("a deleted agent is one line in its confirmation, whatever its config h
 
 const roots: string[] = [], stores: SettingsConfirmationStore[] = [];
 afterEach(() => { for (const s of stores.splice(0)) s.close(); for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true }); });
-function harness(withRemove = true, withTopic = false) {
+function harness(withRemove = true, withTopic = false, windows = false) {
   const root = mkdtempSync(join(tmpdir(), "agend-test-2168-")); roots.push(root);
   const path = join(root, "fleet.yaml"), cfg: any = config();
+  if (windows) Object.assign(cfg.instances.indexer, { runtime: "windows" });
   writeFileSync(path, yaml.dump(cfg));
   const save = vi.fn(() => { noteSettingsWrite(path, yaml.load(readFileSync(path, "utf8")), cfg); writeFileSync(path, yaml.dump(cfg)); });
   const remove = vi.fn(async (name: string, _auth: unknown, execution?: SettingsExecution) => {
@@ -59,23 +62,65 @@ function harness(withRemove = true, withTopic = false) {
     return { deleted: true as const };
   });
   const ctx: any = { fleetConfig: cfg, dataDir: root, configPath: path, webToken: "t".repeat(48), webSessions: undefined,
-    logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, getRawFleetConfig: () => cfg, saveFleetConfig: save,
+    markStatusDirty: vi.fn(), logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, getRawFleetConfig: () => cfg, saveFleetConfig: save,
     lifecycle: { isPaused: () => false, pause: vi.fn(), wake: vi.fn() }, ...(withRemove ? { removeInstance: remove } : {}),
     // #3054: the fleet's removal that also deletes the agent's topic (by default), as delete_instance does.
     ...(withTopic ? { removeInstanceAndTopic: removeWithTopic } : {}) };
   const baseline = new SettingsBaselines({ dataDir: root, configPath: () => path, config: () => cfg, current: () => null });
   const store = new SettingsConfirmationStore({ audit: vi.fn() }); stores.push(store);
-  const gate = new SettingsHttpConfirmation(store, { principal: () => ({ id: "browser", label: "browser", source: "web_session", current: () => true }),
-    baseline: () => baseline.read(), snapshot: () => baseline.snapshot() });
-  const request = (method: string, target: string) => new Promise<any>((resolve, reject) => {
+  let verified = true;
+  const gate = new SettingsHttpConfirmation(store, { principal: req => ({ id: "browser", label: "browser",
+    source: req.headers.host ? "public_link" : "web_session", current: () => true, localAdmin: () => req.headers.cookie !== "guest" }),
+    fixedLinkAdmin: () => verified, baseline: () => baseline.read(), snapshot: () => baseline.snapshot() });
+  const request = (method: string, target: string, link?: { named: boolean; guest?: boolean }) => new Promise<any>((resolve, reject) => {
     const req: any = new EventEmitter(); req.method = method; req.url = target; req.headers = { cookie: "opaque", "idempotency-key": `${method} ${target}` }; req.destroy = vi.fn();
+    if (link) {
+      req.headers.host = "fleet.example";
+      if (link.guest) req.headers.cookie = "guest";
+      bindGatewayRequest(req, { surface: "gateway", exposureId: "e", named: link.named, expectedOrigin: "https://fleet.example", isCurrent: () => true });
+    }
     const res: any = { destroyed: false, headersSent: false, setHeader: vi.fn(), once: vi.fn(), writeHead(status: number) { this.status = status; this.headersSent = true; },
       end(text: string) { resolve({ status: this.status, body: JSON.parse(text) }); } };
-    try { expect(gate.handle(req, res, new URL(target, "http://localhost"), (rq, rs, u) => handleSettingsRequest(rq, rs, u, ctx))).toBe(true);
-      queueMicrotask(() => req.emit("end")); } catch (e) { reject(e); }
+    try { expect(gate.handle(req, res, new URL(target, "http://localhost"), (rq, rs, u) => handleSettingsRequest(rq, rs, u, ctx) || handleWebRequest(rq, rs, u, ctx))).toBe(true);
+      queueMicrotask(() => {
+        if (method === "POST") req.emit("data", Buffer.from(JSON.stringify({ confirm: "delete indexer" })));
+        req.emit("end");
+      }); } catch (e) { reject(e); }
   });
-  return { cfg, path, save, remove, removeWithTopic, store, request };
+  return { cfg, path, save, remove, removeWithTopic, store, request, revoke: () => { verified = false; } };
 }
+
+describe.each([
+  ["POST", "/ui/instances/indexer/delete"],
+  ["DELETE", "/api/settings/fleet/instances/indexer"],
+])("Windows deletion through %s %s", (method, path) => {
+  it("a fixed-link verified admin can hold and confirm the deletion", async () => {
+    const h = harness(true, true, true);
+    const held = await h.request(method, path, { named: true });
+    expect(held.status).toBe(202);
+    expect(h.removeWithTopic).not.toHaveBeenCalled();
+    expect(await h.store.decide(held.body.pending_change.id, "confirm", { label: "F", current: () => true })).toMatchObject({ state: "applied" });
+    expect(h.removeWithTopic).toHaveBeenCalledOnce();
+  });
+  it("refuses unnamed links, guests and a session without admin authority", async () => {
+    const h = harness(true, true, true);
+    for (const link of [{ named: false }, { named: true, guest: true }]) {
+      expect((await h.request(method, path, link)).status).toBe(403);
+    }
+    h.revoke();
+    expect((await h.request(method, path, { named: true })).status).toBe(403);
+    expect(h.removeWithTopic).not.toHaveBeenCalled();
+  });
+  it("rechecks fixed-link authority when following or applying a held request", async () => {
+    const h = harness(true, true, true);
+    const held = await h.request(method, path, { named: true });
+    expect(held.status).toBe(202);
+    h.revoke();
+    expect((await h.request(method, path, { named: true })).status).toBe(403);
+    expect((await h.store.decide(held.body.pending_change.id, "confirm", { label: "F", current: () => true })).state).not.toBe("applied");
+    expect(h.removeWithTopic).not.toHaveBeenCalled();
+  });
+});
 
 describe("confirmed, Settings' DELETE removes the agent the way delete_instance does", () => {
   it("held (202), nothing touched; confirmed: removeInstance once, with the confirmation's execution — gone from the config and from fleet.yaml", async () => {

@@ -165,8 +165,9 @@ describe("one fleet UI across runtimes",()=>{
     p.root.querySelectorAll('[role="menuitem"]').find((button:any)=>/Delete/i.test(button.textContent)).click();await settle();
     const input=p.root.querySelector("dialog input");input.value=`delete ${nativeName}`;fire(input,"input");await settle();
     p.root.querySelector("dialog .btn-danger").click();await settle(6);
-    expect(sent.find(item=>item.path===`/ui/instances/${nativeName}`&&item.method==="DELETE")).toBeTruthy();
-    expect(sent.some(item=>item.path===`/ui/instances/${nativeName}/delete`)).toBe(false);
+    expect(sent.find(item=>item.path===`/ui/instances/${nativeName}/delete`)).toMatchObject({
+      method:"POST",body:{confirm:`delete ${nativeName}`},
+    });
   });
   it("stages supported native metadata through the same settings editor",async()=>{
     const stageAgent=vi.fn();const inst={runtime:"windows",native_agent_id:nativeId,backend:"codex",display_name:"Master",working_directory:"C:\\Workspace",native_sandbox:"read-only",model:"",description:"",systemPrompt:"",tags:[]};
