@@ -47,7 +47,7 @@ import { RoomOffice } from "./hub-room-office.js";
 // M-3591: an HTML page in a room opens in the side panel, as in a one-to-one chat (panel-hub.js HubRoomView).
 import { PreviewPanel, closePanel, panelStore } from "/assets/preview-panel.js";
 import { msgKey } from "/assets/chat-thread.js";
-import { bindRoomFeedback, bootHubPreview, downloadHtml, draftWithLine, panelOpenFor, roomPanelKey, setHubPreviewOptIn } from "./hub-preview.js";
+import { bindRoomFeedback, bootHubPreview, roomPreviewSharing, downloadHtml, draftWithLine, panelOpenFor, roomPanelKey, setHubPreviewOptIn } from "./hub-preview.js";
 // M-3125 PR3: the one quote target an annotated room picture has (here, so a page with an older dictionary has the words).
 // M-4353: a question held for a sharing policy, released when the owner saved one (own namespace: a retained tab keeps its dictionary).
 register("hubPolicyReleased", { en: { line: "The owner set a sharing policy. Waiting for {0} to answer." }, "zh-TW": { line: "擁有者已設定分享原則。正在等 {0} 回答。" } });
@@ -294,7 +294,10 @@ export function toThreadMessages(messages, { meId, ids, direct = false, expanded
       // M-4257 (#4971): a person's own .html file gets the same preview card as an agent's — untrusted, in the Hub's isolated
       // preview frame (no Hub cookie, page or other file; connect-src 'none'). Their ```html text stays code, as before.
       ...(kind === "person" && !author.via && Array.isArray(m.files) && m.files.length ? { htmlFileCards: true } : {}),
-      roomMessage: m.id, canModerate: kind !== "system" && (!m.stage || m.stage === "answered"),
+      roomMessage: m.id,
+      shareablePreview: kind === "agent" && !m.removed && !!m.answerTo &&
+        (direct || byId.get(m.answerTo)?.author?.id === meId && !byId.get(m.answerTo)?.author?.via),
+      canModerate: kind !== "system" && (!m.stage || m.stage === "answered"),
       canDeleteAsOwner: m.canDeleteAsOwner === true, isAnswer: !!m.answerTo,
       ...(direct && kind === "agent" && m.id === `${quotedId}:answer`
         && quoted?.removed === "author" && !quoted.deletedQuestionAndAnswer && !quoted.author?.via && quoted.author?.id === meId
@@ -748,6 +751,7 @@ export function HubRoomPage({ roomId, listed = null, Thread, client, meId = "", 
     setPanelOpen(panelOpenFor(panelKey));
     const off = panelStore.subscribe(() => setPanelOpen(panelOpenFor(panelKey)));
     const release = bindRoomFeedback({
+      sharePage: roomPreviewSharing(client, roomId, listed?.kind === "direct" ? "direct" : "group", client.previewSharesOffered?.()),
       findMsg: (key) => store.messages().find((x) => msgKey(x) === key) || null,
       addLine: (line) => editDraft.current?.((d) => draftWithLine(d, line)),
       focus: () => {

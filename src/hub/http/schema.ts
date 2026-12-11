@@ -242,4 +242,10 @@ export const HUB_HTTP_MIGRATIONS: readonly HubHttpMigration[] = Object.freeze([
   HUB_MCP_FILE_LINKS_MIGRATION,
   HUB_MCP_UPLOAD_LINKS_MIGRATION,
   HUB_SESSION_ORIGIN_MIGRATION,   // M-4300
+  Object.freeze({ component: "preview-share-settings", version: 1, up(db: Database.Database) {
+    db.exec(`CREATE TABLE hub_preview_share_settings (
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL,
+      enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), everyone INTEGER NOT NULL CHECK(everyone IN (0,1)), subjects TEXT NOT NULL
+    ); INSERT INTO hub_preview_share_settings VALUES(1,1,0,1,'[]');`);
+  } }),
 ]);

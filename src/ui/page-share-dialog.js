@@ -5,57 +5,12 @@
 // GET / POST /ui/page-share, DELETE /ui/page-share/<id|all> (web-api.ts): an admin session (directly or over the public
 // link). The server reads the page itself from the chat history: the page only names the block.
 import { html, useEffect, useState } from "/assets/app-html.js";
-import { t, register } from "/assets/app-i18n.js";
 import { Dialog } from "/assets/ui-dialog.js";
 import { toast } from "/assets/ui-toast.js";
 import { clockFormat } from "/assets/clock-text.js";
 
-register("pshare", {
-  en: {
-    share: "Share page", shareTitle: "Make a link anyone can open to see this page, for a limited time",
-    shared: "Shared until {0}", sharedTitle: "This page is shared: see or stop it",
-    title: "Share this page", what: "Anyone with the link can open “{0}” from {1}'s reply ({2}).",
-    runs: "It runs the page's own scripts in their browser, apart from this dashboard. They see the page only — not the chat, the agent or the fleet.",
-    snapshot: "The link shows the page as it is now; a later version needs a new link. The chat is told when it starts and ends.",
-    cdn: "This page may load libraries from cdnjs / jsDelivr; viewers' browsers will request them.",
-    how: "For", create: "Share", creating: "Starting the link…", cancel: "Cancel", close: "Close",
-    made: "Anyone with this link can open the page until {0}. It is shown only now: copy it.", copy: "Copy link", copied: "Link copied",
-    stop: "Stop sharing", stopAll: "Stop all", stopping: "Stopping…", stopped: "The page is no longer shared.", untitled: "this page",
-    nowShared: "Shared until {0}. Stop sharing ends the link at once.",
-    m15: "15 minutes", h1: "1 hour", h8: "8 hours", h24: "24 hours",
-    e_disabled: "Page share links are off on this fleet (web.page_share.enabled: false).",
-    e_duration: "That is longer than this fleet allows (web.page_share.max_hours).", e_too_many: "At most 10 pages can be shared at once: stop one first.",
-    e_too_large: "This page is too large to share (over 8 MB): download it instead.", e_page_gone: "This page is no longer in the chat's history.",
-    e_message_gone: "This page is no longer in the chat's history.", e_not_an_agent_page: "Only a page an agent sent can be shared.",
-    e_rate: "Cloudflare is limiting new quick tunnels right now. Try again in a few minutes.", e_tunnel: "The share link's tunnel did not start ({0}). Try again later.",
-    failed: "The link could not be made.",
-    cardTitle: "Shared pages", cardHint: "Links to single agent pages, made from the HTML preview panel's Share page. Each ends at its time; stop one to end it now.",
-    none: "No pages are shared.", from: "from {0}", ends: "until {0}",
-  },
-  "zh-TW": {
-    share: "分享頁面", shareTitle: "建立一個連結，讓任何人在限定時間內開啟這個頁面",
-    shared: "分享到 {0}", sharedTitle: "這個頁面正在分享：查看或停止",
-    title: "分享這個頁面", what: "拿到連結的人都能開啟 {1} 回覆裡的「{0}」（{2}）。",
-    runs: "頁面本身的腳本會在對方的瀏覽器執行，與這個儀表板分開。對方只看得到這個頁面——看不到對話、agent 或 fleet。",
-    snapshot: "連結顯示的是頁面現在的樣子；之後的新版本需要新的連結。開始與結束分享時會告知這個對話。",
-    cdn: "這個頁面可能從 cdnjs / jsDelivr 載入函式庫；觀看者的瀏覽器會向它們發出請求。",
-    how: "時間", create: "分享", creating: "正在啟動連結…", cancel: "取消", close: "關閉",
-    made: "拿到這個連結的人可以開啟頁面到 {0}。連結只會顯示這一次：請複製。", copy: "複製連結", copied: "已複製連結",
-    stop: "停止分享", stopAll: "全部停止", stopping: "正在停止…", stopped: "這個頁面已停止分享。", untitled: "這個頁面",
-    nowShared: "分享到 {0}。按「停止分享」會立即結束連結。",
-    m15: "15 分鐘", h1: "1 小時", h8: "8 小時", h24: "24 小時",
-    e_disabled: "這個 fleet 已關閉頁面分享連結（web.page_share.enabled: false）。",
-    e_duration: "超過這個 fleet 允許的時間（web.page_share.max_hours）。", e_too_many: "同時最多分享 10 個頁面：先停止一個。",
-    e_too_large: "這個頁面太大（超過 8 MB），無法分享：請改用下載。", e_page_gone: "對話紀錄裡已經沒有這個頁面。",
-    e_message_gone: "對話紀錄裡已經沒有這個頁面。", e_not_an_agent_page: "只能分享 agent 傳來的頁面。",
-    e_rate: "Cloudflare 目前限制新的臨時通道，請過幾分鐘再試。", e_tunnel: "分享連結的通道沒有啟動（{0}），請稍後再試。",
-    failed: "無法建立連結。",
-    cardTitle: "分享中的頁面", cardHint: "單一 agent 頁面的連結，可在 HTML 預覽面板的「分享頁面」建立。每個連結到時間就結束；停止可立即結束。",
-    none: "目前沒有分享中的頁面。", from: "來自 {0}", ends: "到 {0} 為止",
-  },
-});
-const tp = (k, ...v) => t(`pshare.${k}`, ...v);
-export const DURATIONS = [["m15", 15], ["h1", 60], ["h8", 480], ["h24", 1440]];
+import { DURATIONS, tp } from "./page-share-strings.js";
+export { DURATIONS } from "./page-share-strings.js";
 const JSON_HEADERS = { "Content-Type": "application/json" };
 const when = (ms) => { try { return clockFormat({ hour: "2-digit", minute: "2-digit" }, undefined).format(new Date(ms)); } catch { return ""; } };
 /** The end of a share for the bar: the time today, with the day when it is not today (a share may last 24 h). */

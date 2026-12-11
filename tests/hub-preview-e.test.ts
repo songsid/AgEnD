@@ -72,14 +72,14 @@ describe("what the Hub page reaches", () => {
     }
     return seen;
   }
-  it("only Hub modules and /assets/: the panel's core, never Files & changes or Share", () => {
+  it("only Hub modules, shared strings and /assets/ for the panel", () => {
     const urls = [...closure().keys()];
     for (const u of urls) {
       if (u.startsWith("/assets/")) expect([u, isServedAsset(u.slice(8))]).toEqual([u, true]);
       else expect([u, HUB_UI_MODULES.includes(u.replace(/^\/ui\/js\//, ""))]).toEqual([u, true]);
     }
     expect(urls).toEqual(expect.arrayContaining(["/ui/js/hub-preview.js", "/assets/preview-panel.js", "/assets/preview-panel-actions.js"]));
-    expect(urls.filter((u) => /workspace-panel|page-share/.test(u))).toEqual([]);
+    expect(urls.filter((u) => /workspace-panel|page-share-dialog/.test(u))).toEqual([]);
   });
 });
 
