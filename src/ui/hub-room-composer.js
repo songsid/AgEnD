@@ -359,7 +359,10 @@ export function RoomComposer({ bubbleRef = null, draftKey = "", store, detail, r
     const draft = JSON.stringify([text, mentions, replyTo ?? null]);
     const idempotencyKey = retryOf.current?.draft === draft ? retryOf.current.key : newPostKey();
     // M-4396: what the room page needs to put this send back in the box (its words as typed, mentions, reply).
-    const r = await store.send(text, { mentions, ...(replyTo ? { replyTo } : {}), idempotencyKey, source: was.value, bindings: was.bindings, reply: was.reply, draftKey, since, epoch });
+    // M-4396 (Prism on #5159): a put-back post's key goes with the files it was posted with (the room page decides
+    // whether this send is that same post).
+    const retryFiles = retryOf.current?.draft === draft && typeof retryOf.current.files === "string" ? retryOf.current.files : undefined;
+    const r = await store.send(text, { mentions, ...(replyTo ? { replyTo } : {}), idempotencyKey, source: was.value, bindings: was.bindings, reply: was.reply, draftKey, since, epoch, ...(retryFiles !== undefined ? { retryFiles } : {}) });
     setBusy(false);
     // Prism #4676 (1): remember the key that was actually sent — the room page gives a key a new one when its files changed.
     retryOf.current = !r.ok && retryable(r) ? { draft, key: typeof r.sentKey === "string" ? r.sentKey : idempotencyKey } : null;

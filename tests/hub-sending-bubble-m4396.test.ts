@@ -534,4 +534,48 @@ describe("M-4396: the Hub's sending bubble", () => {
     await until(() => bubbles(pg).length === 0);
     expect(fx.rooms.find((r: any) => r.id === "room-weekly")!.messages.filter((m: any) => m.text === "Same words")).toHaveLength(2);
   });
+
+  // ── Prism on #5159, round 5 ──────────────────────────────────────────────────────────────────────────────────────
+  it("stored but its answer lost, put back, the key's record gone and no row of it shown: sent unchanged (words, reply, mention, file) it is the same post — one stored", async () => {
+    const thread = await import("/ui/js/hub-room-thread.js" as string);
+    const { pg, fx, posts } = await roomPage("room-weekly", 0, { lostQuietOnce: true });
+    const box = msgIn(pg);
+    const target = [...pg.root.querySelectorAll(".hub-room-page .thread .msg[data-key]")].filter((m: any) => !m.classList.contains("status-line")).pop() as any;
+    fire(target, "contextmenu"); await settle(10);
+    const replyItem = [...pg.root.querySelectorAll("[role=menu] button, [role=menuitem]")].find((b: any) => /^Reply/.test(b.textContent.trim())) as any;
+    if (replyItem) { fire(replyItem, "click"); await settle(10); }
+    await type(box, "@");
+    fire(box, "keydown", { key: "ArrowDown" }); await settle(3);
+    fire(box, "keydown", { key: "Enter" }); await settle(5);
+    await type(box, "@Room assistant the same post");
+    await attach(pg);
+    sendBtn(pg);
+    await until(() => bubble(pg)?.classList.contains("out-failed"));      // stored by the Hub; the answer lost; no row shown
+    act(pg, "putBackOut");
+    await until(() => box.value === "@Room assistant the same post" && !bubble(pg) && chips(pg).length === 1);
+    thread.forgetHubPostKeys();                                         // as after 500 later sends
+    sendBtn(pg);                                                        // unchanged
+    await until(() => posts.length === 2);
+    expect(posts[1].idempotencyKey).toBe(posts[0].idempotencyKey);
+    expect(posts[1].files).toEqual(posts[0].files);
+    expect(posts[1].mentions).toEqual(posts[0].mentions);
+    expect(posts[1].replyTo).toEqual(posts[0].replyTo);
+    await until(() => !bubble(pg));
+    expect(fx.rooms.find((r: any) => r.id === "room-weekly")!.messages.filter((m: any) => m.text === "@Room assistant the same post")).toHaveLength(1);
+  });
+
+  it("a session boundary between a send's binding and its dispatch: nothing is posted", async () => {
+    const thread = await import("/ui/js/hub-room-thread.js" as string);
+    const { pg, posts } = await roomPage("room-weekly", 0);
+    let crossed = false;
+    const offs = [...thread.hubOutboxesForTests().values()].map((o: any) => o.subscribe(() => {
+      if (!crossed && o.list().some((e: any) => e.bound)) { crossed = true; thread.forgetHubOutbox(); }   // the instant it is bound
+    }));
+    try {
+      await type(msgIn(pg), "Bound, then the session ends"); sendBtn(pg);
+      await until(() => crossed);
+      await new Promise((r) => setTimeout(r, 300));
+      expect(posts).toHaveLength(0);
+    } finally { for (const off of offs) off(); }
+  });
 });

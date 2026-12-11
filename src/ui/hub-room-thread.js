@@ -832,6 +832,8 @@ function makeOutbox() {
  * payload and key (it may have been stored: Retry is the same post). Either way the room's later sends go on.
  */
 export const hubOutboxTiming = { postMs: 60_000, stallMs: 90_000 };
+/** Tests only: the outboxes kept now, by their room key. */
+export function hubOutboxesForTests() { return outboxes; }
 function hubOutbox(key) { let o = outboxes.get(key); if (!o) { o = makeOutbox(); outboxes.set(key, o); } return o; }
 const outImage = (f) => (/^image\//.test(String(f.mime || f.file?.type || "")) ? (f.preview || f.url) : undefined);
 /**
@@ -900,15 +902,22 @@ async function deliverOut(box, client, roomId, clientId, ticket) {
     if (!e.bound) {
       const ids = e.files.map((f) => f.id), sig = fileSig(ids), me = box.store?.detail()?.me?.id || "";
       const row = me ? box.store?.raw().find((m) => mineWithKey(m, key, me)) : null;
-      const proven = key === clientId || (keyFilesSent.has(key) ? fileSig(keyFilesSent.get(key).split(",").filter(Boolean)) === sig : row ? fileSig(row.files) === sig : false);
+      // Prism on #5159: a Put back carries its key's own files (`keyFiles`), so an unchanged resend keeps the key even
+      // when the bounded map let it go and the room shows no row of it yet.
+      const proven = key === clientId || (keyFilesSent.has(key) ? fileSig(keyFilesSent.get(key).split(",").filter(Boolean)) === sig
+        : typeof e.keyFiles === "string" ? e.keyFiles === sig : row ? fileSig(row.files) === sig : false);
       if (!proven) key = freshPostKey();
       noteKeyFiles(key, ids.join(","));
       post = { text: e.text, mentions: e.ask.mentions, ...(e.ask.replyTo ? { replyTo: e.ask.replyTo } : {}), ...(ids.length ? { files: ids } : {}) };
       box.patch(clientId, (x) => ({ ...x, key, post, bound: true }));
     }
     const body = { ...post, idempotencyKey: key };
-    let r, timer = null;
-    const sending = Promise.resolve().then(() => client.sendRoomMessage(roomId, body)).catch(() => ({ ok: false, status: 0, code: "unreachable" }));
+    // Prism on #5159: the last word before the wire — this session's generation and this bound bubble, checked here and
+    // the post dispatched at once (nothing between them can hand it another session's credentials).
+    if (!box.current(g) || box.take(clientId)?.bound !== true) return;
+    let r, timer = null, sending;
+    try { sending = Promise.resolve(client.sendRoomMessage(roomId, body)).catch(() => ({ ok: false, status: 0, code: "unreachable" })); }
+    catch { sending = Promise.resolve({ ok: false, status: 0, code: "unreachable" }); }
     try {
       r = await Promise.race([sending, new Promise((res) => { timer = setTimeout(() => res({ ok: false, status: 0, code: "unreachable", timedOut: true }), hubOutboxTiming.postMs); })]);
     } finally { if (timer) clearTimeout(timer); }
@@ -1065,7 +1074,8 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
     // Prism on #5159: its files must all fit beside what the box holds now — else the bubble stays, and the box says why.
     if (e.files.length > Math.max(0, MAX_FILES - filesRef.current.length)) { setFileMsg(hf("tooMany", MAX_FILES)); return; }
     outbox.retire(clientId);
-    const put = { text: e.ask.source, bindings: e.ask.bindings, reply: e.ask.reply, retry: { draft: JSON.stringify([e.text, e.ask.mentions, e.ask.replyTo ?? null]), key: e.key } };
+    const put = { text: e.ask.source, bindings: e.ask.bindings, reply: e.ask.reply,
+      retry: { draft: JSON.stringify([e.text, e.ask.mentions, e.ask.replyTo ?? null]), key: e.key, ...(e.bound ? { files: fileSig(e.post?.files) } : {}) } };
     if (!bubbleRef.current?.putBack?.(put) && e.ask.source) putBackText(input.current, e.ask.source);
     if (e.ask.reply && !reply) setReply(e.ask.reply);
     const back = e.files;
@@ -1120,6 +1130,7 @@ export function HubRoomPage({ roomId, draftKey = "", listed = null, Thread, clie
     const clientId = freshPostKey(), key = typeof opts.idempotencyKey === "string" && opts.idempotencyKey ? opts.idempotencyKey : clientId;
     const r0 = opts.reply || null;
     const e = { boot: "out", id: clientId, role: "user", mine: true, pending: true, sender: store.detail()?.me?.name || "", text, clientId, key, bound: false,
+      ...(typeof opts.retryFiles === "string" && key === opts.idempotencyKey ? { keyFiles: opts.retryFiles } : {}),
       ts: new Date().toISOString(), ...(r0 ? { replyTo: { boot: r0.boot, id: r0.id, sender: r0.sender, text: r0.text } } : {}),
       files: chips.map(outFile), outgoing: { state: "sending" },
       ask: { mentions: opts.mentions || [], replyTo: opts.replyTo, bindings: (opts.bindings || []).map((b) => ({ ...b })), reply: r0, source: typeof opts.source === "string" ? opts.source : text,
