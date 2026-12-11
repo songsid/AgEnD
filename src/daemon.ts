@@ -5634,7 +5634,11 @@ export class Daemon extends EventEmitter {
             const SPECIAL_KEYS = new Set(["Up", "Down", "Enter", "Escape", "Right", "Left"]);
             for (const [keyIndex, key] of dialog.keys.entries()) {
               if (stale()) return;
-              const keyScreen = this.nativePaneLifecycle ? await pollTmux.capturePane() : currentPane;
+              // M-4417 (Prism #5144): a proof-bearing answer's baseline first, then the screen read and checked at the key —
+              // fresh (not the earlier capture) whatever the pane lifecycle, since the read in between takes time.
+              const proofKey = keyIndex === dialog.keys.length - 1 && !!dialog.answerConfirmed;
+              if (proofKey) { await this.takeAnswerBaseline(dialog, pollTmux); if (stale()) return; }
+              const keyScreen = this.nativePaneLifecycle || proofKey ? await pollTmux.capturePane() : currentPane;
               if (stale() || !Daemon.dialogMatches(dialog, keyScreen)) return;
               let sent = false;
               if (SPECIAL_KEYS.has(key)) {
@@ -11491,9 +11495,73 @@ export class Daemon extends EventEmitter {
     try { dialog.onAnswered?.(); } catch { /* bookkeeping never breaks the poller */ }
     if (logged) {
       this.logger.info({ dialog: dialog.description, ...logged.detail }, `Answered a CLI dialog: ${logged.event}`);
-      this.emit("dialog_answer_logged", { name: this.name, event: logged.event, detail: logged.detail });
+      // M-4417 (Prism #5144): an answer with a proof is put on the Log tab and in the chat only once proved, against the
+      // baseline taken on the answering pane BEFORE its final key (takeAnswerBaseline). No baseline: no proof.
+      if (dialog.answerConfirmed) {
+        const base = this.answerProofBaseline;
+        this.answerProofBaseline = null;
+        if (base && base.dialog === dialog && this.tmux === base.tmux && this.spawnGeneration === base.spawn && this.launchFenceEpoch === base.fence) this.watchAnswerConfirmed(base, logged);
+        else this.answerUnconfirmed(logged);
+      } else this.emit("dialog_answer_logged", { name: this.name, event: logged.event, detail: logged.detail });
     }
   }
+
+  /** M-4417: the proof and its scrollback baseline for the answer whose final key is about to be sent (null: none). */
+  private answerProofBaseline: { dialog: RuntimeDialog; proof: { count(pane: string): number; newest(pane: string): boolean }; baseline: number;
+    tmux: NonNullable<Daemon["tmux"]>; spawn: number; fence: number } | null = null;
+
+  /**
+   * M-4417 (Prism #5144): right before a dialog's final key, on the pane about to get it, how many proof rows its scrollback
+   * already holds — so a success row that appears the moment the key lands is new, and an old one never is. Read only.
+   * Nothing is kept when the dialog has no proof or the capture fails (then the answer cannot be proved: fail closed).
+   */
+  private async takeAnswerBaseline(dialog: RuntimeDialog, tmux: NonNullable<Daemon["tmux"]>): Promise<void> {
+    this.answerProofBaseline = null;
+    if (!dialog.answerConfirmed) return;
+    let proof: { count(pane: string): number; newest(pane: string): boolean } | null = null;
+    try { proof = dialog.answerConfirmed() ?? null; } catch { proof = null; }
+    if (!proof) return;
+    const spawn = this.spawnGeneration, fence = this.launchFenceEpoch;
+    let text: string | null = null;
+    try { text = await tmux.capturePaneWithHistory(Daemon.ANSWER_CONFIRM_HISTORY); } catch { text = null; }
+    if (text === null || this.tmux !== tmux || this.spawnGeneration !== spawn || this.launchFenceEpoch !== fence) return;
+    let baseline: number;
+    try { baseline = proof.count(text); } catch { return; }
+    this.answerProofBaseline = { dialog, proof, baseline, tmux, spawn, fence };
+  }
+
+  private answerUnconfirmed(logged: { event: string; detail: Record<string, unknown> }): void {
+    this.logger.warn({ event: logged.event }, "A CLI dialog answer was not confirmed on screen; nothing is said in the chat");
+    this.emit("dialog_answer_unconfirmed", { name: this.name, event: logged.event, detail: logged.detail });
+  }
+
+  /**
+   * M-4417 (Prism #5144): proof that a logged answer took effect, read only: one more proof row in the scrollback than the
+   * baseline taken before its final key, AND the newest of them on screen, within ANSWER_CONFIRM_MS, on the answering
+   * pane (its tmux, spawn and launch fence checked again after every capture). Proof → `dialog_answer_confirmed`; none
+   * in time → `dialog_answer_unconfirmed`. A capture that fails is no proof.
+   */
+  private watchAnswerConfirmed(base: { proof: { count(pane: string): number; newest(pane: string): boolean }; baseline: number; tmux: NonNullable<Daemon["tmux"]>; spawn: number; fence: number },
+    logged: { event: string; detail: Record<string, unknown> }): void {
+    const { proof, baseline, tmux, spawn, fence } = base, until = performance.now() + Daemon.ANSWER_CONFIRM_MS;
+    const ours = () => this.tmux === tmux && this.spawnGeneration === spawn && this.launchFenceEpoch === fence;
+    // Fable #5144: a restart or another launch during the watch ends it with "not confirmed", so the Log still has a line.
+    const check = async (): Promise<void> => {
+      if (!ours()) { this.answerUnconfirmed(logged); return; }
+      let screen: string | null = null, scroll: string | null = null;
+      try { screen = await tmux.capturePane(); scroll = await tmux.capturePaneWithHistory(Daemon.ANSWER_CONFIRM_HISTORY); } catch { screen = null; }
+      if (!ours()) { this.answerUnconfirmed(logged); return; }
+      let ok = false;
+      try { ok = screen !== null && scroll !== null && proof.count(scroll) > baseline && proof.newest(screen); } catch { ok = false; }
+      if (ok) { this.emit("dialog_answer_confirmed", { name: this.name, event: logged.event, detail: logged.detail }); return; }
+      if (performance.now() >= until) { this.answerUnconfirmed(logged); return; }
+      setTimeout(() => { void check(); }, Daemon.ANSWER_CONFIRM_POLL_MS);
+    };
+    void check();
+  }
+  static ANSWER_CONFIRM_HISTORY = 2_000;
+  static ANSWER_CONFIRM_MS = 20_000;
+  static ANSWER_CONFIRM_POLL_MS = 500;
 
   /** What an answered dialog says about the answer (RuntimeDialog.answerDetail); {} when it gives none. */
   private static answerDetailOf(dialog: RuntimeDialog, pane: string): Record<string, unknown> {
@@ -16461,12 +16529,15 @@ export class Daemon extends EventEmitter {
                 this.claimAutoDialog(dialog);
               }
               this.noteRetrySafeSend(dialog);
-              for (const key of dialog.keys) {
+              for (const [keyIndex, key] of dialog.keys.entries()) {
                 this.startupAdmission?.();
                 // Before every key, synchronously: the lock wait, the capture and the gap after the previous key can
                 // each have seen a respawn, pause or stop.
                 if (!owned()) return false;
-                const keyScreen = this.nativePaneLifecycle ? await this.tmux!.capturePane() : answeredPane;
+                // M-4417 (Prism #5144): as in the runtime loop — the baseline first, then a fresh screen check at the key.
+                const proofKey = keyIndex === dialog.keys.length - 1 && !!dialog.answerConfirmed;
+                if (proofKey) { await this.takeAnswerBaseline(dialog, this.tmux!); if (!owned()) return false; }
+                const keyScreen = this.nativePaneLifecycle || proofKey ? await this.tmux!.capturePane() : answeredPane;
                 if (!owned() || !Daemon.dialogMatches(dialog, keyScreen)) return false;
                 if (key === "Up" || key === "Down" || key === "Enter" || key === "Escape" || key === "Right") {
                   if (!await (this.nativePaneLifecycle ? this.tmux!.sendSpecialKey(key, undefined, { kind: "dialog", screen: keyScreen }) : this.tmux!.sendSpecialKey(key))) return false;
