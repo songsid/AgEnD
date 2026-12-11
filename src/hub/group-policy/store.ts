@@ -61,6 +61,8 @@ export interface GroupCheckContext {
    * registration): read the directory now, as before, not the person's kept answer. Server-set only.
    */
   fresh?: true;
+  /** Opt in only for the HTTP agent and v2 room lists. Resource checks still verify active provenance. */
+  listingRead?: true;
 }
 export type HubOperationalPolicy = HubCanonicalPolicy["policy"];
 export type HubSelfUseDecision = HubGroupDecision | RoleDecision;
@@ -88,7 +90,7 @@ export interface HubGroupPolicyStore {
   /** Caller must freshly require a Hub administrator and confirm the exact effective-access preview first. */
   replace(input: unknown, actor: PersonKey, context: GroupCheckContext): HubGroupPolicy;
   /** No cache. Result does not perform suspension; only authoritative negative may be used for that later. */
-  check(subject: PersonKey, capability: GroupCapability, context: GroupCheckContext): Promise<HubSelfUseDecision>;
+  check(subject: PersonKey, capability: GroupCapability, context: GroupCheckContext, omitAllowedAudit?: () => boolean): Promise<HubSelfUseDecision>;
   /**
    * S-89 welcome DISPLAY only: the current policy and the three pure decisions from ONE fresh membership read (no read when never
    * enabled). No audit, registration, suspension or permit; never reusable as authority — every action still calls `check` or a
@@ -271,7 +273,7 @@ export function createHubGroupPolicyStore(options: {
       if (updated.changes !== 1) throw new HubGroupPolicyError("conflict");
       return saved;
     }).immediate();
-  }, async check(subject, capability, incoming) {
+  }, async check(subject, capability, incoming, omitAllowedAudit) {
     const who = validated(person, subject), cap = parseGroupCapability(capability), ctx = context(incoming);
     assert(ctx.current); const before = operational(), image = JSON.stringify(before);
     if (before.state === "never-enabled") return evaluate(before, who, cap, { kind: "unknown" });
@@ -282,8 +284,12 @@ export function createHubGroupPolicyStore(options: {
         assert(ctx.current); const p = operational();
         if (JSON.stringify(p) !== image) throw new HubGroupPolicyError("conflict");
         const decision = evaluate(p, who, cap, facts);
-        record({ kind: "person", person: who }, `group-policy.${cap.replaceAll("_", "-")}`, decision.outcome === "allow" ? "allowed" : decision.outcome === "unknown" ? "held" : "denied", p, ctx,
-          { person: who, capability: cap, ...decision });
+        if (decision.outcome === "allow" && !ctx.fresh && omitAllowedAudit?.() === true) {
+          assert(ctx.current);
+        } else {
+          record({ kind: "person", person: who }, `group-policy.${cap.replaceAll("_", "-")}`, decision.outcome === "allow" ? "allowed" : decision.outcome === "unknown" ? "held" : "denied", p, ctx,
+            { person: who, capability: cap, ...decision });
+        }
         if (JSON.stringify(operational()) !== image) throw new HubGroupPolicyError("conflict");
         assertHubSelfUseDecisionCurrent(decision, now()); return decision;
       }).immediate();
