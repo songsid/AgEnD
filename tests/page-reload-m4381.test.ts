@@ -389,6 +389,35 @@ describe("#5160 leader (Lumen): a reload the page didn't start, and a Hub sign-i
     expect(sessionStorage.getItem(KEY)).toBeNull();
     fire("pageshow", { persisted: false });
   });
+  it("#5163 review: A → B → Back — a page the browser keeps stores nothing, and shown again it never takes a later page's copy", async () => {
+    const a = composer("chat", { text: "A's draft" }); offs.push(a.off);
+    await tick();
+    fire("pagehide", { persisted: true });                            // A goes into the back/forward cache: still alive
+    expect(sessionStorage.getItem(KEY)).toBeNull();                    // so B (a fresh page) can't take A's live draft
+    const bCopy = JSON.stringify({ drafts: { chat: { who: "session:A", v: { text: "B's newer draft" } } } });
+    sessionStorage.setItem(KEY, bCopy);                                 // B, a second document, stores its own copy as it goes
+    fire("pageshow", { persisted: true });                             // Back: A is shown again
+    expect(sessionStorage.getItem(KEY)).toBe(bCopy);                  // B's copy is not A's to remove
+    sessionStorage.removeItem(KEY);
+  });
+  it("#5163 review: a page shown again from the cache takes back the copy it stored itself", async () => {
+    const a = composer("chat", { text: "mine" }); offs.push(a.off);
+    await tick();
+    expect(R.keepForNextPage()).toBe(true);                            // a reload of its own, then undone (Back)
+    fire("pageshow", { persisted: true });
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+  });
+  it("#5163 review (Fable): after sign-out (or a session that ended) the page goes keeping nothing, and any copy is removed", async () => {
+    const a = composer("chat", { text: "private words" }); offs.push(a.off);
+    await tick();
+    expect(R.keepForNextPage()).toBe(true);                            // an earlier copy, from before the sign-out
+    const w = (globalThis as any).window, had = w.AgendAuth;
+    w.AgendAuth = { ...(had || {}), sessionEnded: () => true };        // AgendAuth.signOut ends the session first
+    try {
+      fire("pagehide");                                                // location.href = "/signin"
+      expect(sessionStorage.getItem(KEY)).toBeNull();
+    } finally { w.AgendAuth = had; }
+  });
   it("a quiet reload's notice survives the pagehide save that follows it", async () => {
     const c = composer("chat"); offs.push(c.off);
     await tick();
@@ -455,6 +484,23 @@ describe("#5160 review: the Hub's drafts are carried with no credential, for the
       expect(ann.hubDraft("room\nann\ncsrf-c\nr2")).toBeNull();
       const bob = await (async () => { sessionStorage.setItem(KEY, bobs); vi.resetModules(); await import("/assets/page-reload.js"); const m = await import("/ui/js/hub-room-composer.js") as any; m.setHubDraftSession("bob\ncsrf-d"); await tick(); await tick(); return m; })();
       expect(bob.hubDraft("room\nbob\ncsrf-d\nr2")).toEqual({ text: "bob's" });
+    }
+    // #5163 review: the Hub session ends (drafts parked), then F5 or a quiet reload before Ann signs in again.
+    {
+      sessionStorage.removeItem(KEY);
+      vi.resetModules();
+      const R4 = await import("/assets/page-reload.js") as any, C4 = await import("/ui/js/hub-room-composer.js") as any;
+      C4.setHubDraftSession("ann\ncsrf-x"); await tick();
+      C4.keepHubDraft("room\nann\ncsrf-x\nr9", { text: "parked text" });
+      C4.hubDraftsSessionChanged("ann\ncsrf-x", null); C4.setHubDraftSession(null);   // the session ended in the page
+      expect(R4.pageIdle()).toBe(false);                               // parked text: no quiet reload
+      expect(R4.keepForNextPage()).toBe(true);
+      const parkedCopy = sessionStorage.getItem(KEY)!;
+      expect(parkedCopy).not.toContain("csrf-x");
+      expect(JSON.parse(parkedCopy).drafts.hub).toEqual({ who: "hub-login:ann", v: { "room\nr9": { text: "parked text" } } });
+      const load = async (signedIn: string) => { sessionStorage.setItem(KEY, parkedCopy); vi.resetModules(); await import("/assets/page-reload.js"); const m = await import("/ui/js/hub-room-composer.js") as any; m.setHubDraftSession(signedIn); await tick(); await tick(); return m; };
+      expect((await load("ann\ncsrf-y")).hubDraft("room\nann\ncsrf-y\nr9")).toEqual({ text: "parked text" });
+      expect((await load("bob\ncsrf-z")).hubDraft("room\nbob\ncsrf-z\nr9")).toBeNull();
     }
     const same = await next("ann\ncsrf-two");                            // the same person, signed in again
     expect(same.hubDraft("room\nann\ncsrf-two\nr1")).toEqual({ text: "for the team" });

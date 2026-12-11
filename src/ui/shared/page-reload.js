@@ -138,7 +138,11 @@ export function pageIdle(doc = globalThis.document) {
  * (the Hub panel loads late) goes on with it.
  */
 let goingFor = null;   // the notice of a quiet reload under way: the pagehide save below keeps it
+let wrote = null;      // the copy this document last stored (only that one is ever taken back by it)
 export function keepForNextPage(notice = goingFor) {
+  // #5163 review (Fable): a signed-out or ended session keeps nothing — its copy could never come back (the next sign-in
+  // has a new handle), and on a shared computer it would sit in the tab after the person left. Any copy goes too.
+  if (sessionGone()) { try { storage()?.removeItem(RELOAD_KEY); } catch { /* */ } wrote = null; return false; }
   const drafts = {};
   for (const [id, saved] of Object.entries(carried?.drafts || {})) drafts[id] = saved;   // not restored yet: carried on
   let complete = true;
@@ -153,6 +157,7 @@ export function keepForNextPage(notice = goingFor) {
   const body = JSON.stringify({ drafts, ...(notice ? { notice } : {}) });
   try { const st = storage(); if (!st) return false; st.setItem(RELOAD_KEY, body); if (st.getItem(RELOAD_KEY) !== body) return false; }
   catch { return false; }
+  wrote = body;
   return complete;
 }
 
@@ -207,6 +212,8 @@ async function reloadAfterChecks({ reload = defaultReload, ask = confirmDialog, 
   return leave(reload, say);
 }
 
+/** The page's sign-in has ended (signed out, or the session expired: agend-auth.js). */
+function sessionGone() { try { return globalThis.AgendAuth?.sessionEnded?.() === true || globalThis.window?.AgendAuth?.sessionEnded?.() === true; } catch { return false; } }
 /** Text a reload carried for a composer that hasn't taken it yet (not loaded, or its person not known yet). */
 function carriedPending() { return Object.keys(carried?.drafts || {}).length > 0; }
 
@@ -226,5 +233,13 @@ export function quietReload(reason, { reload = defaultReload, doc = globalThis.d
 // text too — saved as the page goes, into the same session-keyed copy. A closed tab drops sessionStorage with it. A page
 // the browser keeps and shows again (the back/forward cache) is still this page: its copy goes, so none comes back later.
 const pageWindow = globalThis.window || globalThis;
-pageWindow.addEventListener?.("pagehide", () => { keepForNextPage(); });
-pageWindow.addEventListener?.("pageshow", (e) => { if (e && e.persisted) { goingFor = null; try { storage()?.removeItem(RELOAD_KEY); } catch { /* */ } } });
+// #5163 review: a page the browser keeps alive (pagehide persisted: the back/forward cache) is not going — it keeps its
+// own text in memory and stores nothing, so the next page never takes a draft that page still holds. Shown again, it
+// takes back only the copy it stored itself (a reload of its own that was then undone), never a later page's.
+pageWindow.addEventListener?.("pagehide", (e) => { if (!(e && e.persisted)) keepForNextPage(); });
+pageWindow.addEventListener?.("pageshow", (e) => {
+  if (!(e && e.persisted)) return;
+  goingFor = null;
+  try { const st = storage(); if (st && wrote !== null && st.getItem(RELOAD_KEY) === wrote) st.removeItem(RELOAD_KEY); } catch { /* */ }
+  wrote = null;
+});

@@ -269,10 +269,12 @@ const carriedKey = (key) => { const p = key.split("\n"); return p.length >= 4 ? 
 registerDraftSource({
   id: "hub",
   who: async () => { const login = await hubSessionKnown; return login ? `hub-login:${login}` : null; },
-  whoNow: () => (hubSession ? `hub-login:${hubSession.split("\n")[0]}` : null),
+  // Signed out with drafts parked (#5163 review): they are the parked login's, kept for that login alone.
+  whoNow: () => (hubSession ? `hub-login:${hubSession.split("\n")[0]}` : parked ? `hub-login:${parked.login}` : null),
   save: () => {
     const out = {};
-    for (const [k, d] of hubDrafts) { const c = carriedKey(k); if (c && d && (d.text || "").trim()) out[`${c[0]}\n${c[1]}`] = d; }
+    if (!hubSession && parked) for (const [kind, id, d] of parked.drafts) out[`${kind}\n${id}`] = d;   // no CSRF: none stored
+    else for (const [k, d] of hubDrafts) { const c = carriedKey(k); if (c && d && (d.text || "").trim()) out[`${c[0]}\n${c[1]}`] = d; }
     return Object.keys(out).length ? out : null;
   },
   restore: (kept, owner) => {
@@ -285,7 +287,7 @@ registerDraftSource({
       if (!hubDraft(key)) keepHubDraft(key, d);
     }
   },
-  unsent: () => ({ text: [...hubDrafts.values()].some((d) => d && (d.text || "").trim()), files: false }),
+  unsent: () => ({ text: [...hubDrafts.values()].some((d) => d && (d.text || "").trim()) || !!parked?.drafts.length, files: false }),
 });
 /**
  * A refused send's draft back, unless the room's draft moved since the send emptied it (`since`) or the session ended
