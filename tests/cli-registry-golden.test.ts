@@ -115,7 +115,7 @@ describe("host lists, as they were", () => {
 
   it("the install table: binary, command and the unattended form", () => {
     expect(Object.fromEntries(Object.entries(BACKEND_INSTALLATION_INFO).map(([id, i]) => [id, { binary: i.binary, install: i.install, ...(i.unattended ? { unattended: i.unattended } : {}) }]))).toEqual({
-      "claude-code": { binary: "claude", install: "curl -fsSL https://claude.ai/install.sh | bash" },
+      "claude-code": { binary: "claude", install: "bash -o pipefail -c 'curl -fsSL https://claude.ai/install.sh | bash'" },
       "kiro-cli": { binary: "kiro-cli", install: "curl -fsSL https://cli.kiro.dev/install | bash" },
       "codex": { binary: "codex", install: "curl -fsSL https://chatgpt.com/codex/install.sh | sh", unattended: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh" },
       "opencode": { binary: "opencode", install: "curl -fsSL https://opencode.ai/install | bash" },
@@ -128,7 +128,7 @@ describe("host lists, as they were", () => {
   // AGEND-136: the commands the dashboard's Update button runs, literally. `{version}` is filled with the newest AUDITED release (src/cli-audited.ts), never "latest".
   it("host.update: the update commands, each with the audited release in it", () => {
     expect(Object.fromEntries(hostIds("update").map(id => [id, hostFacts(id, "update")]))).toEqual({
-      "claude-code": { support: "yes", binary: "claude", command: "curl -fsSL https://claude.ai/install.sh | bash -s {version}" },
+      "claude-code": { support: "yes", binary: "claude", command: "bash -o pipefail -c 'curl -fsSL https://claude.ai/install.sh | bash -s {version}'" },
       "codex": { support: "yes", binary: "codex", command: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh -s -- --release {version}" },
       "kiro-cli": { support: "yes", binary: "kiro-cli", command: "curl -fsSL https://cli.kiro.dev/install | bash -s -- --version {version} --force" },
       "grok": { support: "yes", binary: "grok", command: "curl -fsSL https://x.ai/cli/install.sh | bash -s {version}" },

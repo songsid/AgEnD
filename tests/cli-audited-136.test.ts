@@ -160,7 +160,7 @@ describe("the update command", () => {
       expect(plan.command, id).not.toMatch(/\{|\}|latest|stable/);
     }
     expect(hostUpdatePlan("grok")).toEqual({ command: "curl -fsSL https://x.ai/cli/install.sh | bash -s 1.0.106", target: "1.0.106" });
-    expect(hostUpdatePlan("claude-code")!.command).toBe("curl -fsSL https://claude.ai/install.sh | bash -s 2.1.341");
+    expect(hostUpdatePlan("claude-code")!.command).toBe("bash -o pipefail -c 'curl -fsSL https://claude.ai/install.sh | bash -s 2.1.341'");
     expect(hostUpdatePlan("codex")!.command).toBe("curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh -s -- --release 0.175.0");
     expect(hostUpdatePlan("kiro-cli")!.command).toBe("curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.10.1 --force");
     expect(hostUpdatePlan("opencode")!.command).toBe("curl -fsSL https://opencode.ai/install | bash -s -- --version 1.19.6");

@@ -64,6 +64,7 @@ export interface StructuredSignInTransportOptions {
   /** #3212: with these two, a launch that carries a `profile` signs that named account in (above). Without them a profile is refused, never dropped. */
   backend?: string;
   dataDir?: string;
+  claudeNativeSwitchOffered?: () => Promise<boolean>;
 }
 
 export function createStructuredSignInTransport(options: StructuredSignInTransportOptions = {}): StructuredSignInTransport {
@@ -74,6 +75,7 @@ export function createStructuredSignInTransport(options: StructuredSignInTranspo
   // account is connected only if that file is there (the Runtime's `signInStatus` does the same): a CLI that stopped honouring the pin would have kept the login in the system keyring, i.e. in every
   // folder's, and `agy models` would still say "connected".
   let keptIn: (() => boolean) | null = null;
+  let claude = false;
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
     const result = chain.then(fn); chain = result.catch(() => {}); return result;
@@ -87,6 +89,7 @@ export function createStructuredSignInTransport(options: StructuredSignInTranspo
         // directory cannot say where that is, so it refuses: a profile is never silently dropped (that would sign the DEFAULT account in).
         const environment = structuredSignInEnvironment(options.env ?? process.env);
         let argv: readonly string[] = spec.argv;
+        claude = argv[0] === "claude";
         if (spec.profile !== undefined) {
           if (!options.backend || !options.dataDir) throw new Error("signin_profile_unsupported");
           Object.assign(environment, structuredSignInProfileEnvironment(options.dataDir, options.backend, spec.profile));
@@ -120,6 +123,11 @@ export function createStructuredSignInTransport(options: StructuredSignInTranspo
       guard(); const status = await native.paneStatus(socket);
       if (!status) throw new Error("signin_status_unknown");
       if (keptIn && !status.alive && status.exitCode === 0 && !keptIn()) return { ...status, isolated: false as const };
+      // POSIX sh could not execute Claude, even though the preflight found a path to it.
+      if (process.platform !== "win32" && claude && !status.alive && (status.exitCode === 126 || status.exitCode === 127)) {
+        const canSwitch = await options.claudeNativeSwitchOffered?.();
+        return { ...status, launchFailure: canSwitch ? "claude_npm_unavailable" as const : "cli_unavailable" as const };
+      }
       return status;
     }); },
     write(input, signal) { return serial(async () => {
