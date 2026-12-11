@@ -78,14 +78,14 @@ register("secretAsk", {
   en: {
     group: "Ask for a secret", value: "Secret value for {0}", save: "Save", forWho: "Only {0} can answer.",
     waitDiscord: "Waiting for {0} to answer in Discord.", waitTelegram: "Waiting for {0} to answer in Telegram.", saved: "{0} saved \"{1}\".", ended: "This ask ended.",
-    done: "Saved. The agent was told where it is.", e_not_for_you: "This ask is for someone else.", e_gone: "This ask has ended.",
+    done: "Saved. The agent was told how to use it.", e_not_for_you: "This ask is for someone else.", e_gone: "This ask has ended.",
     e_invalid_value: "The value must be 1 to 4,000 characters.", e_not_verified: "Only a verified administrator can answer.",
     e_failed: "Couldn't save the secret. Try again.",
   },
   "zh-TW": {
     group: "索取機密", value: "{0} 的機密內容", save: "儲存", forWho: "只有 {0} 可以回覆。",
     waitDiscord: "等待 {0} 在 Discord 回覆。", waitTelegram: "等待 {0} 在 Telegram 回覆。", saved: "{0} 已儲存「{1}」。", ended: "這次索取已結束。",
-    done: "已儲存，並已告訴 Agent 檔案位置。", e_not_for_you: "這次索取的對象是其他人。", e_gone: "這次索取已結束。",
+    done: "已儲存，並已告訴 Agent 如何使用。", e_not_for_you: "這次索取的對象是其他人。", e_gone: "這次索取已結束。",
     e_invalid_value: "內容須為 1 到 4,000 個字元。", e_not_verified: "只有已驗證的管理員可以回覆。",
     e_failed: "無法儲存機密，請再試一次。",
   },

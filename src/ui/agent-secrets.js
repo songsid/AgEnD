@@ -18,29 +18,30 @@ register("agentSecrets", {
     dialogTitle: "Send a secret to {0}",
     replaceTitle: "Replace the secret \"{0}\"",
     name: "Name",
-    nameHint: "Letters, numbers, dots, dashes and underscores. It becomes the file name.",
+    nameHint: "Use letters, numbers, dots, dashes and underscores.",
     value: "Value",
-    valueHint: "Saved to a private file in the agent's folder. The agent gets only the name and path, never the value.",
+    valueHint: "AgEnD encrypts this secret outside the agent's workspace. The agent receives its name and instructions for using it.",
     show: "Show value", hide: "Hide value",
     save: "Save", cancel: "Cancel",
     replaceAsk: "A secret named \"{0}\" is already saved for this agent. Replace it?",
     replaceGo: "Replace",
-    saved: "Saved \"{0}\". The agent was told where it is.",
+    saved: "Saved \"{0}\" and told the agent how to use it.",
     savedNotTold: "Saved \"{0}\", but the agent couldn't be told right now.",
     deleteAsk: "Delete the secret \"{0}\"? The agent can no longer use it.",
     deleteGo: "Delete",
     deleted: "Deleted \"{0}\".",
     title: "Secrets",
-    note: "Saved in {0}. This computer's user and every agent that works in this folder can read them.",
+    note: "AgEnD encrypts secrets outside the agent's workspace. Processes running as this computer's user can still access them.",
     none: "No secrets saved.",
     add: "Add a secret",
     replace: "Replace",
     savedAt: "Saved {0}",
+    unreadable: "Unreadable",
     e_not_verified: "Only a verified administrator can send or manage secrets.",
     e_invalid_name: "Use up to 64 letters, numbers, dots, dashes or underscores, starting with a letter or number.",
     e_invalid_value: "The value must be 1 to 4,000 characters.",
     e_not_supported: "Secrets aren't available for this agent.",
-    e_folder: "The agent's .agend-secrets folder can't be used: it must be created by AgEnD and readable only by you.",
+    e_folder: "AgEnD couldn't use its private secret store for this agent.",
     e_failed: "Couldn't save the secret. Try again.",
   },
   "zh-TW": {
@@ -48,29 +49,30 @@ register("agentSecrets", {
     dialogTitle: "傳送機密給 {0}",
     replaceTitle: "取代機密「{0}」",
     name: "名稱",
-    nameHint: "可使用英文字母、數字、句點、連字號和底線。名稱會成為檔案名稱。",
+    nameHint: "可使用英文字母、數字、句點、連字號和底線。",
     value: "內容",
-    valueHint: "會存成 Agent 資料夾裡的私人檔案。Agent 只會收到名稱和路徑，不會收到內容。",
+    valueHint: "AgEnD 會加密機密，並存放在 Agent 工作區之外。Agent 會收到名稱和使用方式。",
     show: "顯示內容", hide: "隱藏內容",
     save: "儲存", cancel: "取消",
     replaceAsk: "這個 Agent 已經存有名為「{0}」的機密。要取代嗎？",
     replaceGo: "取代",
-    saved: "已儲存「{0}」，並已告訴 Agent 檔案位置。",
+    saved: "已儲存「{0}」，並已告訴 Agent 如何使用。",
     savedNotTold: "已儲存「{0}」，但目前無法通知 Agent。",
     deleteAsk: "要刪除機密「{0}」嗎？刪除後 Agent 就無法再使用。",
     deleteGo: "刪除",
     deleted: "已刪除「{0}」。",
     title: "機密",
-    note: "存放在 {0}。這台電腦的使用者，以及在這個資料夾工作的每個 Agent，都能讀取。",
+    note: "AgEnD 會加密機密，並存放在 Agent 工作區之外。以這台電腦的使用者帳號執行的程式仍可存取。",
     none: "尚未儲存任何機密。",
     add: "新增機密",
     replace: "取代",
     savedAt: "儲存於 {0}",
+    unreadable: "無法讀取",
     e_not_verified: "只有已驗證的管理員可以傳送或管理機密。",
     e_invalid_name: "最多 64 個英文字母、數字、句點、連字號或底線，並以字母或數字開頭。",
     e_invalid_value: "內容須為 1 到 4,000 個字元。",
     e_not_supported: "這個 Agent 無法使用機密。",
-    e_folder: "無法使用 Agent 的 .agend-secrets 資料夾。這個資料夾必須由 AgEnD 建立，且只有你能讀取。",
+    e_folder: "AgEnD 無法使用 Agent 的機密儲存空間。",
     e_failed: "無法儲存機密，請再試一次。",
   },
 });
@@ -140,7 +142,7 @@ export function SecretDialog({ instance, label = instance, fixedName = "", onClo
 
 /** The agent page's list: names and when each was saved, Replace and Delete, and Add. */
 export function AgentSecrets({ name }) {
-  const [data, setData] = useState(null);          // { secrets, folder } | { error }
+  const [data, setData] = useState(null);          // { secrets } | { error }
   const [dialog, setDialog] = useState(null);      // { fixedName } while open
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
@@ -162,12 +164,12 @@ export function AgentSecrets({ name }) {
   if (data.error) return html`<p class="note">${data.error}</p>`;
   return html`<div class="agent-secrets">
     ${data.secrets.length ? html`<ul class="agent-secrets-list">${data.secrets.map((s) => html`<li key=${s.name}>
-        <span class="mono">${s.name}</span><span class="note">${sx("savedAt", dateTimeText(s.savedAt))}</span>
+        <span class="mono">${s.name}</span><span class="note">${s.state === "broken" ? sx("unreadable") : sx("savedAt", dateTimeText(s.savedAt))}</span>
         <button type="button" class="link-btn" onClick=${() => setDialog({ fixedName: s.name })}>${sx("replace")}</button>
         <button type="button" class="link-btn danger" onClick=${() => remove(s.name)}>${sx("deleteGo")}</button></li>`)}</ul>`
       : html`<p class="note">${sx("none")}</p>`}
     <button type="button" class="btn btn-sm" onClick=${() => setDialog({ fixedName: "" })}>${sx("add")}</button>
-    <p class="note">${sx("note", data.folder)}</p>
+    <p class="note">${sx("note")}</p>
     ${dialog ? html`<${SecretDialog} instance=${name} fixedName=${dialog.fixedName} onClose=${() => setDialog(null)} onDone=${load} />` : null}
   </div>`;
 }

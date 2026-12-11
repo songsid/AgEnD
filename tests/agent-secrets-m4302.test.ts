@@ -26,6 +26,7 @@ import { isPublicWebRoute } from "../src/public-web-gateway.js";
 import { csrfTokenFor, tokenEpoch } from "../src/web-session.js";
 import { setLocale } from "../src/locale.js";
 import { AgentSecretError, SECRETS_DIR, SECRETS_MARKER, deleteAgentSecret, listAgentSecrets, saveAgentSecret, validSecretName, validSecretValue } from "../src/agent-secrets.js";
+import { AgentSecretStore } from "../src/agent-secret-store.js";
 import { workspaceFile, workspaceFileDiff, workspaceList, workspaceRoot } from "../src/agent-workspace.js";
 import { isHiddenPath } from "../src/workspace-file-policy.js";
 
@@ -200,15 +201,16 @@ function nowhere(h: Rig, answer: string) {
 beforeEach(() => { setLocale("en"); });
 
 describe("§2 POST /ui/secrets", () => {
-  it("a web-verified admin saves one: the file holds it, the agent is handed one line with the name and path, as the person", async () => {
+  it("a web-verified admin saves one: an encrypted record holds it, the agent is handed one line with the name and CLI instructions, as the person", async () => {
     const h = rig(), a = session(h);
     const r = await web(h, "POST", "/ui/secrets", a, { instance: "general", name: "gh", value: CANARY, clientId: "c1" });
-    const path = join(h.work, SECRETS_DIR, "gh");
+    const store = new AgentSecretStore(h.dir, "general");
     expect(r.status).toBe(200);
-    expect(r.body).toEqual({ saved: true, name: "gh", path, told: true });
-    expect(readFileSync(path, "utf8")).toBe(CANARY);
+    expect(r.body).toEqual({ saved: true, name: "gh", level: "top_secret", told: true });
+    expect(store.use("gh").fields.raw).toBe(CANARY);
+    expect(existsSync(join(h.work, SECRETS_DIR))).toBe(false);
     expect(h.got).toHaveLength(1);
-    expect(h.got[0]!.payload.content).toContain(`saved the secret "gh" for you at ${path}`);
+    expect(h.got[0]!.payload.content).toContain("agend secret exec --env VAR=gh.<field> -- cmd");
     expect(h.got[0]!.typed).toBe(h.got[0]!.payload.content);
     expect(h.got[0]!.origin.authority).toMatchObject({ kind: "web-verified" });
     expect(h.sse.some(([e, d]: any) => e === "message" && d.text === h.got[0]!.payload.content)).toBe(true);
@@ -226,9 +228,9 @@ describe("§2 POST /ui/secrets", () => {
     await web(h, "POST", "/ui/secrets", a, { instance: "general", name: "gh", value: "old" });
     const again = await web(h, "POST", "/ui/secrets", a, { instance: "general", name: "gh", value: CANARY });
     expect(again).toMatchObject({ status: 409, body: { error: "secret_exists" } });
-    expect(readFileSync(join(h.work, SECRETS_DIR, "gh"), "utf8")).toBe("old");
+    expect(new AgentSecretStore(h.dir, "general").use("gh").fields.raw).toBe("old");
     expect((await web(h, "POST", "/ui/secrets", a, { instance: "general", name: "gh", value: CANARY, replace: true })).status).toBe(200);
-    expect(readFileSync(join(h.work, SECRETS_DIR, "gh"), "utf8")).toBe(CANARY);
+    expect(new AgentSecretStore(h.dir, "general").use("gh").fields.raw).toBe(CANARY);
     nowhere(h, again.out);
   });
   it.each([
@@ -240,7 +242,7 @@ describe("§2 POST /ui/secrets", () => {
     const r = await web(h, "POST", "/ui/secrets", who(h), { instance: "general", name: "gh", value: CANARY });
     expect(r.status).toBe(status);
     if (error) expect(r.body.error).toBe(error);
-    expect(existsSync(join(h.work, SECRETS_DIR, "gh"))).toBe(false);
+    expect(existsSync(join(h.dir, "agent-secrets", "general", "gh.enc"))).toBe(false);
     expect(h.got).toHaveLength(0);
     nowhere(h, r.out);
   });
@@ -248,7 +250,7 @@ describe("§2 POST /ui/secrets", () => {
     const h = rig();
     const r = await web(h, "POST", "/ui/secrets", { ...session(h), csrf: false }, { instance: "general", name: "gh", value: CANARY });
     expect([401, 403]).toContain(r.status);
-    expect(existsSync(join(h.work, SECRETS_DIR, "gh"))).toBe(false);
+    expect(existsSync(join(h.dir, "agent-secrets", "general", "gh.enc"))).toBe(false);
     nowhere(h, r.out);
   });
   it.each([
@@ -292,11 +294,11 @@ describe("§3 the agent page: list and delete", () => {
     const list = await web(h, "GET", "/ui/secrets?instance=general", a);
     expect(list.status).toBe(200);
     expect(list.body.secrets.map((s: any) => s.name)).toEqual(["gh"]);
-    expect(list.body.folder).toBe(join(h.work, SECRETS_DIR));
+    expect(list.body.secrets[0]).toMatchObject({ level: "top_secret", fields: { raw: { length: CANARY.length } } });
     expect(list.out).not.toContain(CANARY);
     const del = await web(h, "POST", "/ui/secrets/delete", a, { instance: "general", name: "gh" });
     expect(del).toMatchObject({ status: 200, body: { deleted: true, told: true } });
-    expect(existsSync(join(h.work, SECRETS_DIR, "gh"))).toBe(false);
+    expect(existsSync(join(h.dir, "agent-secrets", "general", "gh.enc"))).toBe(false);
     expect(h.got[1]!.payload.content).toContain(`deleted the secret "gh"`);
     expect((await web(h, "POST", "/ui/secrets/delete", a, { instance: "general", name: "gh" })).status).toBe(404);
   });

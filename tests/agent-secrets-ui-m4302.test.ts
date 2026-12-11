@@ -17,8 +17,8 @@ async function fixture(opts: { language?: string; list?: Answer; save?: (body: a
   (globalThis as any).fetch = async (path: string, options: any = {}) => {
     const body = options.body ? JSON.parse(options.body) : undefined;
     calls.push({ path, method: options.method ?? "GET", body });
-    const a: Answer = options.method === "POST" ? (opts.save ?? ((b) => ({ body: { saved: true, name: b.name, path: `/w/.agend-secrets/${b.name}`, told: true } })))(body)
-      : (opts.list ?? { body: { secrets: [{ name: "gh-token", savedAt: "2026-12-10T01:00:00.000Z" }], folder: "/w/.agend-secrets" } });
+    const a: Answer = options.method === "POST" ? (opts.save ?? ((b) => ({ body: { saved: true, name: b.name, level: "top_secret", told: true } })))(body)
+      : (opts.list ?? { body: { secrets: [{ name: "gh-token", savedAt: "2026-12-10T01:00:00.000Z" }] } });
     return { ok: (a.status ?? 200) < 300, status: a.status ?? 200, json: async () => a.body };
   };
   const i18n = await import("/assets/app-i18n.js"); i18n.setLang(opts.language ?? "en", { store: false });
@@ -32,11 +32,11 @@ async function fixture(opts: { language?: string; list?: Answer; save?: (body: a
 }
 
 describe("the agent page's Secrets card", () => {
-  it("lists the saved names and where they are, never a value", async () => {
+  it("lists saved names and explains the private store", async () => {
     const f = await fixture();
     expect(f.calls[0]).toMatchObject({ path: "/ui/secrets?instance=alpha", method: "GET" });
     expect(f.q(".agent-secrets-list").textContent).toContain("gh-token");
-    expect(f.text()).toContain("Saved in /w/.agend-secrets.");
+    expect(f.text()).toContain("AgEnD encrypts secrets outside the agent's workspace.");
   });
   it("Add: a masked value, not spell-checked; Save sends name and value once, replace off", async () => {
     const f = await fixture();
@@ -88,7 +88,7 @@ describe("the agent page's Secrets card", () => {
   });
   it("zh-TW", async () => {
     const f = await fixture({ language: "zh-TW" });
-    expect(f.text()).toContain("存放在 /w/.agend-secrets。");
+    expect(f.text()).toContain("AgEnD 會加密機密，並存放在 Agent 工作區之外。");
     expect(f.button("新增機密")).toBeTruthy();
   });
 });

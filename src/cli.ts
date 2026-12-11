@@ -22,6 +22,7 @@ import { Command, Option } from "commander";
 import { registerBuildInfoCommand } from "./build-provenance-cli.js";
 import { launchdServiceDomain } from "./launchd-service-domain.js";
 import { registerBugReportCommand } from "./bug-report-cli.js";
+import { registerAgentSecretCommand } from "./agent-secret-cli.js";
 import { basename, join, dirname, parse } from "node:path";
 import { SchedulerDb } from "./scheduler/db.js";
 import { Cron } from "croner";
@@ -448,6 +449,7 @@ program
 
 registerBugReportCommand(program, pkgVersion);
 registerBuildInfoCommand(program);
+registerAgentSecretCommand(program, DATA_DIR);
 
 function signalFleetReload(): void {
   const pidPath = join(DATA_DIR, "fleet.pid");

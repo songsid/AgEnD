@@ -7,9 +7,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AgentSecretStore } from "../src/agent-secret-store.js";
 const logged: unknown[] = [];
 vi.mock("node:child_process", async original => ({ ...await original<typeof import("node:child_process")>(),
   spawn: () => { throw Error("No process"); }, execFileSync: () => { throw Error("No CLI"); }, execSync: () => { throw Error("No CLI"); }, spawnSync: () => { throw Error("No CLI"); } }));
@@ -25,7 +26,6 @@ import { setLocale } from "../src/locale.js";
 import { AdapterWorld } from "../src/adapter-world.js";
 import { AccessManager } from "../src/channel/access-manager.js";
 import { SECRET_CAPTURE_MS, TelegramAdapter } from "../src/channel/adapters/telegram.js";
-import { SECRETS_DIR } from "../src/agent-secrets.js";
 import type { ChannelAdapter } from "../src/channel/types.js";
 import type { ChannelConfig } from "../src/types.js";
 
@@ -244,7 +244,7 @@ describe("§4.4 the fleet: a Telegram ask", () => {
     const sent = h.rec.sends[0]!;
     expect(sent.opts.replyButtons).toBeUndefined();
     expect(sent.opts.urlButtons).toEqual([{ label: "Enter secret", url: expect.stringMatching(/^https:\/\/t\.me\/agend_bot\?start=sr_[0-9a-f]{32}$/) }]);
-    expect(sent.text).toBe("I need a token.\n\n🔒 w asks Ann for the secret \"gh\". It's saved to a private file for w, and the value is never posted here.");
+    expect(sent.text).toBe("I need a token.\n\n🔒 w asks Ann for the secret \"gh\". AgEnD saves it encrypted for w.");
     expect(h.fm.webChatHistory.list("w").at(-1)!.secretRequest).toMatchObject({ for: "Ann", where: "telegram", state: "open" });
   });
   it("in the person's private chat: a callback button that asks right there", async () => {
@@ -273,10 +273,9 @@ describe("§4.4 the fleet: a Telegram ask", () => {
     h.bus.emit("secret_request_start", { id, userId: "7", begin: (p: string, c: string) => seen.push(`begin:${p}|${c}`), notice: () => seen.push("notice:7") });
     expect(seen).toEqual(["notice:This ask is for Ann.", "begin:Send the value for \"gh\" as your next message. I'll delete it once it's saved.|Cancel"]);
     const done = new Promise<string[]>((r) => h.bus.emit("secret_request_submit", { id, userId: "7", value: CANARY, done: (a: string, b?: string) => r([a, b ?? ""]) }));
-    expect(await done).toEqual(["Saved \"gh\". The agent was told where it is.", "I couldn't delete your message. Please delete it yourself."]);
-    const path = join(h.work, SECRETS_DIR, "gh");
-    expect(readFileSync(path, "utf8")).toBe(CANARY);
-    expect(h.notices.map(n => n.text)).toEqual([expect.stringContaining(`🔒 Ann saved the secret "gh" you asked for at ${path}.`)]);
+    expect(await done).toEqual(["Saved \"gh\" and told the agent how to use it.", "I couldn't delete your message. Please delete it yourself."]);
+    expect(new AgentSecretStore(h.fm.dataDir, "w").use("gh").fields.raw).toBe(CANARY);
+    expect(h.notices.map(n => n.text)).toEqual([expect.stringContaining("agend secret exec --env VAR=gh.<field> -- cmd")]);
     expect(h.rec.edits.map(e => e.text)).toEqual(["x\n\n🔒 Ann saved \"gh\"."]);
     expect(h.rec.disarmed).toEqual([id]);
     expect(h.fm.webChatHistory.list("w").at(-1)!.secretRequest?.state).toBe("saved");

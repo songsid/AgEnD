@@ -7,9 +7,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AgentSecretStore } from "../src/agent-secret-store.js";
 const logged: unknown[] = [];
 vi.mock("node:child_process", async original => ({ ...await original<typeof import("node:child_process")>(),
   spawn: () => { throw Error("No process"); }, execFileSync: () => { throw Error("No CLI"); }, execSync: () => { throw Error("No CLI"); }, spawnSync: () => { throw Error("No CLI"); } }));
@@ -118,10 +119,10 @@ describe("Fable's P1 follow-ups", () => {
     expect(ownerOnly({ uid: 8, mode: 0o100600 }, 7), "another user's").toBe(false);
     expect(ownerOnly({ uid: 8, mode: 0o100600 }, null), "no uids here").toBe(true);
   });
-  it("the example command quotes the path as one shell word, a ' in it included", () => {
+  it("the agent notice points to the CLI and preserves the secret name", () => {
     expect(shellQuoted("/a/b c")).toBe("'/a/b c'");
     expect(shellQuoted("/a/b'c")).toBe("'/a/b'\\''c'");
-    expect(agentSecretSavedLine("Ann", "gh", "/w/it's/.agend-secrets/gh")).toContain(`"$(cat '/w/it'\\''s/.agend-secrets/gh')"`);
+    expect(agentSecretSavedLine("Ann", "gh", "top_secret")).toContain("agend secret exec --env VAR=gh.<field> -- cmd");
   });
 });
 
@@ -246,7 +247,7 @@ describe("§4.1 the fleet: reply { secret_request }", () => {
     const answer = await h.reply({ text: "I need a token.", secret_request: { name: "gh", for: "Ann@dc#ann" } });
     expect(answer.error).toBeUndefined();
     const sent = h.rec.sends[0]!;
-    expect(sent.text).toBe("I need a token.\n\n🔒 w asks Ann for the secret \"gh\". It's saved to a private file for w, and the value is never posted here.");
+    expect(sent.text).toBe("I need a token.\n\n🔒 w asks Ann for the secret \"gh\". AgEnD saves it encrypted for w.");
     expect(sent.opts.replyButtons).toEqual([{ id: expect.stringMatching(/^sr:[0-9a-f]{32}$/), label: "Enter secret" }]);
     const id = askIdOf(h.rec);
     expect(h.any.secretRequests().get(id)).toMatchObject({ messageId: "msg-1-last", person: { adapterId: "dc", userId: "ann", name: "Ann" }, place: { adapterId: "dc", chatId: "guild" } });
@@ -256,7 +257,7 @@ describe("§4.1 the fleet: reply { secret_request }", () => {
   });
   it("a saved name: the line says it replaces it", async () => {
     const h = fleet();
-    mkdirSync(join(h.work, SECRETS_DIR), { recursive: true }); writeFileSync(join(h.work, SECRETS_DIR, "gh"), "old");
+    new AgentSecretStore(h.fm.dataDir, "w").put("gh", "old", { savedBy: "fixture" });
     await h.reply({ text: "x", secret_request: { name: "gh", for: "Ann@dc#ann" } });
     expect(h.rec.sends[0]!.text).toContain("It replaces the saved \"gh\".");
   });
@@ -321,20 +322,20 @@ describe("§4.1 the fleet: reply { secret_request }", () => {
 });
 
 describe("§4.1 the fleet: the answer", () => {
-  it("its person answers: saved 0600, the agent told the path (never the value), the card edited, the web chat's ask saved", async () => {
+  it("its person answers: saved 0600, the agent told how to use it, the card edited, the web chat's ask saved", async () => {
     const h = fleet();
     await h.reply({ text: "I need a token.", secret_request: { name: "gh", for: "Ann@dc#ann" } });
     const id = askIdOf(h.rec);
     expect(await h.fm.answerSecretRequest(id, { adapterId: "dc", userId: "ann" }, CANARY)).toEqual({ ok: true, name: "gh" });
-    const path = join(h.work, SECRETS_DIR, "gh");
-    expect(readFileSync(path, "utf8")).toBe(CANARY);
+    const store = new AgentSecretStore(h.fm.dataDir, "w"), path = join(store.directory, "gh.enc");
+    expect(store.use("gh").fields.raw).toBe(CANARY);
     expect(lstatSync(path).mode & 0o777).toBe(0o600);
     expect(h.notices).toEqual([{ set: { instance: "w", adapterId: "dc", chatId: "guild", threadId: "42" }, key: `secret:${id}`,
-      text: `🔒 Ann saved the secret "gh" you asked for at ${path}. Use it from the file, for example "$(cat '${path}')" in a command. Don't print it, echo it or put it in a message.` }]);
+      text: expect.stringContaining("agend secret exec --env VAR=gh.<field> -- cmd") }]);
     expect(h.rec.edits).toEqual([{ chatId: "guild", messageId: "msg-1-last", threadId: "42", text: "I need a token.\n\n🔒 Ann saved \"gh\"." }]);
     expect(h.fm.webChatHistory.list("w").at(-1)!.secretRequest?.state).toBe("saved");
     expect(await h.fm.answerSecretRequest(id, { adapterId: "dc", userId: "ann" }, "again"), "answered once").toEqual({ refused: "gone" });
-    expect(readFileSync(path, "utf8")).toBe(CANARY);
+    expect(store.use("gh").fields.raw).toBe(CANARY);
     everywhere(h);
   });
   it("anyone else, or a bad value: refused, nothing saved, the ask still open", async () => {
@@ -374,8 +375,8 @@ describe("§4.1 the fleet: the answer", () => {
     const wrong = new Promise<string>((r) => bus.emit("secret_request_submit", { id, userId: "bob", value: CANARY, done: r }));
     expect(await wrong, "a form someone else submitted").toBe("This ask is for Ann.");
     const done = new Promise<string>((r) => bus.emit("secret_request_submit", { id, userId: "ann", value: CANARY, done: r }));
-    expect(await done).toBe("Saved \"gh\". The agent was told where it is.");
-    expect(readFileSync(join(h.work, SECRETS_DIR, "gh"), "utf8")).toBe(CANARY);
+    expect(await done).toBe("Saved \"gh\" and told the agent how to use it.");
+    expect(new AgentSecretStore(h.fm.dataDir, "w").use("gh").fields.raw).toBe(CANARY);
     everywhere(h);
   });
 });
@@ -428,9 +429,9 @@ describe("§4.2 POST /ui/secret-request", () => {
     const h = webRig(), r = webAsk(h);
     const a = await post(h, webSession(h), { instance: "general", id: r.id, value: CANARY });
     expect(a).toMatchObject({ status: 200, body: { saved: true, name: "gh" } });
-    expect(readFileSync(join(h.work, SECRETS_DIR, "gh"), "utf8")).toBe(CANARY);
+    expect(new AgentSecretStore(h.fm.dataDir, "general").use("gh").fields.raw).toBe(CANARY);
     expect(h.notices).toHaveLength(1);
-    expect(h.notices[0]).toContain(join(h.work, SECRETS_DIR, "gh"));
+    expect(h.notices[0]).toContain("agend secret exec --env VAR=gh.<field> -- cmd");
     expect(a.out + JSON.stringify(h.notices) + JSON.stringify(logged)).not.toContain(CANARY);
   });
   it.each([

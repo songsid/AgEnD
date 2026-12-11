@@ -21,6 +21,7 @@ import { constants as fsConstants } from "node:fs";
 import { link, lstat, mkdir, open, readdir, readFile, rename, unlink } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
+import { getLocale } from "./locale.js";
 
 export const SECRET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const SECRET_VALUE_MAX = 4000;
@@ -32,7 +33,7 @@ const GITIGNORE_TEXT = "*\n";
 const TEMP = /^\.[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.[0-9a-f]{16}\.tmp$/;
 const TEMP_STALE_MS = 60 * 60 * 1000;
 
-export type AgentSecretProblem = "invalid_name" | "invalid_value" | "exists" | "not_found" | "folder" | "write";
+export type AgentSecretProblem = "invalid_name" | "invalid_value" | "exists" | "not_found" | "folder" | "write" | "refused" | "limit";
 export class AgentSecretError extends Error {
   constructor(readonly code: AgentSecretProblem) { super(code); }
 }
@@ -169,12 +170,12 @@ export async function deleteAgentSecret(root: string, name: unknown): Promise<vo
 /** A path as one shell word in single quotes (a `'` in it closed, escaped and reopened). */
 export function shellQuoted(path: string): string { return `'${path.replace(/'/g, `'\\''`)}'`; }
 /** The one line the agent is given (§1): its name and path, never the value. */
-export function agentSecretSavedLine(person: string, name: string, path: string): string {
-  return `🔒 ${person} saved the secret "${name}" for you at ${path}. Use it from the file, for example "$(cat ${shellQuoted(path)})" in a command. Don't print it, echo it or put it in a message.`;
-}
-/** §4.1: the line an agent is given when the person it asked saved the secret. */
-export function agentSecretAnsweredLine(person: string, name: string, path: string): string {
-  return `🔒 ${person} saved the secret "${name}" you asked for at ${path}. Use it from the file, for example "$(cat ${shellQuoted(path)})" in a command. Don't print it, echo it or put it in a message.`;
+export function agentSecretSavedLine(person: string, name: string, level: "secret" | "top_secret", asked = false): string {
+  if (getLocale() === "zh-TW") {
+    return `🔒 ${person}${asked ? "回覆了你的索取，" : ""}已為你儲存「${name}」（${level === "top_secret" ? "極機密" : "機密"}）。用 agend secret list 查看欄位，再用 agend secret exec --env VAR=${name}.<field> -- cmd。請勿印出內容。`;
+  }
+  const policy = level === "top_secret" ? "top secret" : "secret";
+  return `🔒 ${person} saved "${name}" (${policy}) ${asked ? "for your request" : "for you"}. Use agend secret list to see the fields, then agend secret exec --env VAR=${name}.<field> -- cmd. Do not print values.`;
 }
 export function agentSecretDeletedLine(person: string, name: string): string {
   return `🔒 ${person} deleted the secret "${name}".`;
