@@ -183,6 +183,42 @@ describe("M-4381 the chat's activity blocks after a long stay", () => {
     st.ingest(msg(601));                                               // a live message while the reader is up there: nothing goes
     expect(st.state.msgs.w.some((m: Mod) => m.id === 300)).toBe(true);
   });
+  it("#5135 review: a redraw while the quote's read is out (the thread reporting the reader at the bottom) does not drop the quote", async () => {
+    const store = await import("/ui/js/chat-store.js") as Mod;
+    const msg = (id: number) => ({ boot: "bb", id, instance: "w", sender: "w", role: "agent", text: `m${id}`, ts: new Date(1_800_000_000_000 + id * 1000).toISOString() });
+    let release: (() => void) | null = null;
+    const fetch = async (path: string) => {
+      if (path.startsWith("/ui/history/around")) return { ok: false, status: 403, json: async () => ({ error: "refused" }) };   // a guest's
+      await new Promise<void>((r) => { release = r; });
+      return { ok: true, status: 200, json: async () => ({ messages: Array.from({ length: 500 }, (_, i) => msg(i + 101)) }) };
+    };
+    const st = store.createChatStore({ fetch, t: (k: string) => k, toast: () => {}, announce: () => {}, now: () => 1, setTimeout, confirm: () => {} });
+    st.setCurrent("w");
+    // The chat as panel-chat wires it: the thread draws the store's rows and reports its Jump pill to setReadingUp.
+    pg = page({ storage: { agend_tour_done: "1" } });
+    const doc = pg.document as any;
+    const scroller = doc.createElement("div"), list = doc.createElement("div");
+    scroller.append(list); doc.body.append(scroller);
+    const th = thread.createThread(list, scroller, {
+      t: (k: string) => i18n.t(k), tf: (k: string, ...a: unknown[]) => i18n.t(k, ...a), isUser: () => false, onEmpty() {},
+      onJump: (j: Mod) => st.setReadingUp("w", !!j.show), setPreviewOptIn() {}, copyText: async () => true, download() {}, toggleWrap() {},
+    });
+    st.subscribe((name: string, kind: string) => { if (name === "w" && kind === "msgs") th.render(st.state.msgs.w); });
+    for (let id = 101; id <= 600; id++) st.ingest(msg(id));
+    expect(st.state.msgs.w).toHaveLength(store.LIVE_HELD);
+    const found = st.findQuoted("w", "bb-300");
+    await vi.waitFor(() => expect(release).not.toBeNull());
+    st.ingest(msg(601));                                               // a live message redraws the thread, still at the bottom
+    release!();
+    expect(await found).toBe(true);
+    expect(st.state.msgs.w.some((m: Mod) => m.id === 300)).toBe(true);
+    st.ingest(msg(602));                                               // and another redraw before the reveal
+    expect(st.state.msgs.w.some((m: Mod) => m.id === 300)).toBe(true);
+    st.setReadingUp("w", true);                                        // the reveal takes the reader up: the scroll state holds now
+    st.setReadingUp("w", false);                                       // back to the newest end: the next message trims again
+    st.ingest(msg(603));
+    expect(st.state.msgs.w).toHaveLength(store.LIVE_HELD);
+  });
   it("#5135 review: a chat holding its full 200 still announces each new reply once, and a replay of one it holds not at all", async () => {
     const store = await import("/ui/js/chat-store.js") as Mod;
     const announced: string[] = [];

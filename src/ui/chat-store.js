@@ -678,15 +678,16 @@ export function createChatStore(deps) {
     if (has()) return true;
     try {
       if (!s.paging[name]?.detached) {
-        // #5135 review: the reader is taken up to the quote — the live 500 hold while they read there (a guest's or a
-        // read-only page has no archive to fall back on: what this read brought must stay to be shown).
-        setReadingUp(name, true);
+        // #5135 review: the reader is taken up to the quote — the live 500 hold until they are (a guest's or a read-only
+        // page has no archive to fall back on: what this read brought must stay to be shown).
+        quoteHold.add(name);
         const r = await api("GET", `/ui/history?instance=${encodeURIComponent(name)}&limit=500`);
         if (r && Array.isArray(r.messages)) { s.msgs[name] = R().mergeMessages(s.msgs[name], r.messages, capOf(name)); settleOutgoing(name); changed(name, "msgs"); }
       }
       // M-3272: past the newest 500 — the archive's page around it (a search or pin jump to an older message).
       if (!has()) await loadAround(name, key);
     } catch { /* the jump says it is not there */ }
+    if (!has()) quoteHold.delete(name);
     return has();
   }
 
@@ -714,11 +715,17 @@ export function createChatStore(deps) {
    */
   function capOf(name) {
     if (s.paging[name]?.olderMore !== undefined || s.paging[name]?.detached) return SCREEN_MAX;
-    return readingUp.has(name) ? 500 : LIVE_HELD;
+    return readingUp.has(name) || quoteHold.has(name) ? 500 : LIVE_HELD;
   }
   /** M-4381: the chats whose reader is scrolled up from the newest (the thread says so as it reports its Jump pill). */
   const readingUp = new Set();
-  function setReadingUp(name, up) { if (up) readingUp.add(name); else readingUp.delete(name); }
+  /**
+   * #5135 review: a quote being looked up holds the live 500 whatever the thread says meanwhile — a redraw while the read
+   * is out still finds the reader at the bottom (show: false). Kept until the reveal takes the reader up (show: true),
+   * the quote is not found, or the chat is left.
+   */
+  const quoteHold = new Set();
+  function setReadingUp(name, up) { if (up) { readingUp.add(name); quoteHold.delete(name); } else readingUp.delete(name); }
   const keyOfRow = (m) => `${m.boot}-${m.id}`;
   /** The reader is at the very top: the PAGE_SIZE messages before the oldest held. False: none (more), or busy. */
   async function loadOlder(name) {
@@ -924,7 +931,7 @@ export function createChatStore(deps) {
     state: s,
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
     rev: () => rev,
-    setCurrent(name) { focused = null; s.current = name; },
+    setCurrent(name) { if (s.current !== name) quoteHold.delete(s.current); focused = null; s.current = name; },
     setReadingUp,
     show,
     onAgentReply: liveReplies.subscribe,
