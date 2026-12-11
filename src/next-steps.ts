@@ -3,15 +3,15 @@
  * setup` and `agend init` end with where the dashboard is and how to sign in to it — the same words from each.
  */
 import { readFileSync } from "node:fs";
-import yaml from "js-yaml";
 import { isWebOnlyFleetConfig } from "./web-only-fleet.js";
+import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 
 export const DEFAULT_HEALTH_PORT = 19280;
 
 /** The dashboard's port for the fleet configured at `configPath`: its `health_port`, else the default. Never throws. */
 export function dashboardPort(configPath: string): number {
   try {
-    const parsed = yaml.load(readFileSync(configPath, "utf-8")) as { health_port?: unknown } | null;
+    const parsed = loadYamlKeepingIds(readFileSync(configPath, "utf-8")) as { health_port?: unknown } | null;
     const port = parsed?.health_port;
     return typeof port === "number" && Number.isInteger(port) && port > 0 && port < 65536 ? port : DEFAULT_HEALTH_PORT;
   } catch {
@@ -24,7 +24,7 @@ export function dashboardPort(configPath: string): number {
  * cannot be read or parsed is not one (the wording that names both ways in stays). Never throws.
  */
 export function webOnlyConfigFile(configPath: string): boolean {
-  try { return isWebOnlyFleetConfig(yaml.load(readFileSync(configPath, "utf-8")) as never); } catch { return false; }
+  try { return isWebOnlyFleetConfig(loadYamlKeepingIds(readFileSync(configPath, "utf-8")) as never); } catch { return false; }
 }
 
 /**

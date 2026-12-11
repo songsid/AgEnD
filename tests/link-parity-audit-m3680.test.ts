@@ -95,6 +95,11 @@ describe("1. every route the dashboard calls is on the public link's list, or na
     const stale = Object.keys(NAMED).filter((p) => !paths.has(p) || routed(p));
     expect(stale, "a named path the dashboard no longer calls, or now routed: drop its name").toEqual([]);
   });
+  it("routes the dashboard's Chat and Settings delete methods", () => {
+    expect(isPublicWebRoute("POST", "/ui/instances/windows-abc/delete")).toBe(true);
+    expect(isPublicWebRoute("DELETE", "/api/settings/fleet/instances/windows-abc")).toBe(true);
+    expect(isPublicWebRoute("DELETE", "/ui/instances/windows-abc")).toBe(false);
+  });
   it("the admin routes this audit settled, with their real methods and shapes", () => {
     const H = "0123456789abcdef0123456789abcdef";
     for (const [m, p] of [["GET", "/api/ai-usage"], ["POST", "/api/card/dev/portrait"], ["POST", "/api/hub/member/pairing/connect"], ["POST", "/api/hub/member/sharing-policy-notice"], ["POST", "/api/settings/instances/dev/pause"],

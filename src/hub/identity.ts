@@ -48,7 +48,7 @@ export function operationDigest(input: HubAuthorizationRequest): string {
     r.phase === "release-answer" ? r.answer.answerId : null, r.phase === "release-answer" ? r.answer.contentDigest : null]));
 }
 /** Only the future horizon tolerates skew; actual expiry and the Hub's own lease record stay strict. */
-export const LEASE_SKEW_ALLOWANCE_MS = 1_000;
+export const LEASE_SKEW_ALLOWANCE_MS = 2_000;
 export function verifyLease(input: HubAuthorizationLease, request: HubAuthorizationRequest, expected: { linkEpoch: number; revocationVersion: number; now: number }): HubAuthorizationLease {
   const lease = validated(leaseSchema, input), r = validateAuthorization(request);
   if (!Number.isSafeInteger(expected.now) || expected.now < 0

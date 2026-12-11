@@ -11,6 +11,7 @@ import { SettingsConfirmationError } from "./settings-confirmation.js";
 import { performance } from "node:perf_hooks";
 import { withinBudget } from "./monotonic-budget.js";
 import { settingsFingerprint, settingsRevision } from "./settings-transaction.js";
+import { loadYamlKeepingIds } from "./yaml-id-safe.js";
 
 export const SETTINGS_BASELINE_MAX_FILE_BYTES = 512 * 1024;
 const MAX_FILE_BYTES = SETTINGS_BASELINE_MAX_FILE_BYTES;
@@ -91,7 +92,7 @@ export class SettingsBaselines {
     }
     // Classify the raw switch from the same bounded file snapshot as the confirmation fingerprint, not cached runtime config.
     const membership = this.options.hubMembership, pilotTrust = this.options.hubPilotTrust;
-    return { requestContextControl: () => control ?? null, hostAlertSettings:()=>parseHostAlertSettingsBytes(bytes[4]), hostMonitoringDrive:()=>parseHostMonitoringDrive(bytes[3]), hostMonitoringAvailable: this.options.hostMonitoringAvailable, config: structuredClone(this.options.config()), classic, proof: this.options.proof, generalLocation: this.options.generalLocation, hubBrowserCertificate: this.options.hubBrowserCertificate, hubMembership: membership ? () => membership(bytes[0] ? yaml.load(bytes[0].toString("utf8")) ?? {} : {}) : undefined, hubPilotTrust: pilotTrust ? () => pilotTrust(bytes[0] ? yaml.load(bytes[0].toString("utf8")) ?? {} : {}) : undefined, hubExposure: this.options.hubExposure, connectorChange: this.options.connectorChange, hubOwnerChanges: this.options.hubOwnerChanges, hubPairing: this.options.hubPairing, guestDerivedScopes: this.options.guestDerivedScopes,
+    return { requestContextControl: () => control ?? null, hostAlertSettings:()=>parseHostAlertSettingsBytes(bytes[4]), hostMonitoringDrive:()=>parseHostMonitoringDrive(bytes[3]), hostMonitoringAvailable: this.options.hostMonitoringAvailable, config: structuredClone(this.options.config()), classic, proof: this.options.proof, generalLocation: this.options.generalLocation, hubBrowserCertificate: this.options.hubBrowserCertificate, hubMembership: membership ? () => membership(bytes[0] ? loadYamlKeepingIds(bytes[0].toString("utf8")) ?? {} : {}) : undefined, hubPilotTrust: pilotTrust ? () => pilotTrust(bytes[0] ? loadYamlKeepingIds(bytes[0].toString("utf8")) ?? {} : {}) : undefined, hubExposure: this.options.hubExposure, connectorChange: this.options.connectorChange, hubOwnerChanges: this.options.hubOwnerChanges, hubPairing: this.options.hubPairing, guestDerivedScopes: this.options.guestDerivedScopes,
       fingerprint: settingsFingerprint([before, ...(this.options.requestContextControl ? [control] : []), ...bytes.map(item => item === null ? null : settingsFingerprint(item.toString("utf8")))]) };
   }
 }

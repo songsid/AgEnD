@@ -34,7 +34,7 @@ export type JoinRecord = Omit<z.infer<typeof schema>, "binding" | "delivery" | "
   binding: JoinBinding; delivery: DeliveryBinding | null; receipt: DeliveryReceipt | null;
 };
 export class CompanyJoinRecords {
-  constructor(readonly db: Database.Database, private readonly now: () => number) {}
+  constructor(readonly db: Database.Database, private readonly now: () => number, private readonly sessionCurrent = (_record: JoinRecord) => true) {}
   get(id: string): JoinRecord {
     validated(uuid, id);
     const row = this.db.prepare("SELECT body FROM hub_company_join_requests WHERE id=?").get(id) as { body: string } | undefined;
@@ -73,13 +73,16 @@ export class CompanyJoinRecords {
   reservations(owner: { realm: string; objectId: string }, except?: string): number {
     const rows = this.db.prepare("SELECT id FROM hub_company_join_requests WHERE person=? AND stage='identity-approved' AND outer_deadline>?")
       .all(personKeyString(owner), this.now()) as { id: string }[];
-    return rows.filter(row => { const r = this.get(row.id); return row.id !== except && !r.invitationId && r.redeemDeadline !== null && r.redeemDeadline > this.now(); }).length;
+    return rows.filter(row => { const r = this.get(row.id); return row.id !== except && !r.invitationId && r.redeemDeadline !== null && r.redeemDeadline > this.now() && this.sessionCurrent(r); }).length;
   }
   /** Retained automatic/manual admissions share the global headroom until their original ten-minute deadline. */
   retained(code = false): number {
     const rows = this.db.prepare("SELECT id FROM hub_company_join_requests WHERE (json_extract(body,'$.enrolmentCodeId') IS NOT NULL)=? AND person IS NOT NULL AND outer_deadline>? AND (stage='identity-approved' OR json_extract(body,'$.issuedHash') IS NOT NULL)")
       .all(Number(code), this.now()) as { id: string }[];
-    return rows.length;
+    return rows.filter(({ id }) => {
+      const record = this.get(id);
+      return record.issuedHash !== null || record.redeemDeadline !== null && record.redeemDeadline > this.now() && this.sessionCurrent(record);
+    }).length;
   }
   bindingDigest(binding: JoinBinding): string { return sha256(canonicalArguments(validateJoinBinding(binding))); }
 }
