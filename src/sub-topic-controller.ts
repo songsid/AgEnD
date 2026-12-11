@@ -83,7 +83,8 @@ export interface SubTopicHost {
 
 /** How the Fleet hands the conclusion prompt over: past an archived/closing child's delivery gate, after its running
  *  turn (waitForIdle), and `onInput` with the moment it goes into the pane, the fence for the conclusion reply. */
-export interface SubTopicTell { system?: boolean; onInput?: (ms: number) => void; /** How long the hand-off waits for the child to be quiet. */ quietWaitMs?: number }
+export interface SubTopicTell { system?: boolean; onInput?: (ms: number) => void; /** How long the hand-off waits for the child to be quiet. */ quietWaitMs?: number;
+  /** This close still the current one (the same child, the same close, within its time): asked through the hand-off. */ stillCurrent?: () => boolean }
 
 export interface SubTopicStart {
   parent: string;
@@ -353,27 +354,29 @@ export class SubTopicController {
     try {
       const config = this.config(child), r = subTopicOf(config);
       if (!config || !r || r.state !== "closing") return;
-      const asked = this.host.now();
+      const asked = this.host.now(), deadline = asked + SUB_TOPIC_CONCLUSION_TIMEOUT_MS, pin = closeIdentity(r);
+      // This close of this child, within its time: a reopen, a replacement or the deadline ends it.
+      const stillClosing = (): boolean => { const now = this.record(child); return !!now && now.state === "closing" && closeIdentity(now) === pin && this.host.now() < deadline; };
       // The fence: the moment the prompt goes into the pane, after the child's running turn. A reply to that earlier
       // turn is never taken for the conclusion.
       let since: number | null = null;
       let conclusion: string | null = null;
       try {
         await this.host.wake(child);
-        const deadline = asked + SUB_TOPIC_CONCLUSION_TIMEOUT_MS;
-        // The Fleet holds the prompt at the hand-off until the child is quiet (idle, nothing queued for its pane), within
-        // the conclusion's time: a message the person sent before Close is answered first, never taken for the conclusion.
+        // The Fleet holds the prompt at the hand-off until the child is quiet (idle, observed after its last delivery,
+        // nothing queued for its pane), within the conclusion's time: a message the person sent before Close is answered
+        // first, never taken for the conclusion.
         const told = await this.host.tell(child, conclusionPrompt(config.parent!), { system: true, onInput: ms => { since = ms; },
-          quietWaitMs: Math.max(0, deadline - this.host.now()) });
+          quietWaitMs: Math.max(0, deadline - this.host.now()), stillCurrent: stillClosing });
         if (told && since !== null) {
-          while (this.host.now() < deadline) {
+          while (stillClosing()) {
             conclusion = this.host.replyAfter(child, since!);
-            if (conclusion !== null || this.record(child)?.state !== "closing") break;
+            if (conclusion !== null) break;
             await (this.host.sleep ?? (ms => new Promise<void>(res => setTimeout(res, ms))))(2000);
           }
         }
       } catch (err) { this.host.logger.warn({ err, child }, "The sub-topic's conclusion turn failed"); }
-      await this.finishClose(child, conclusion);
+      await this.finishClose(child, conclusion, pin);
     } finally { this.closing.delete(child); }
   }
 
@@ -388,11 +391,15 @@ export class SubTopicController {
     } catch { return undefined; }
   }
 
-  private async finishClose(child: string, conclusion: string | null): Promise<void> {
+  private async finishClose(child: string, conclusion: string | null, pin?: string): Promise<void> {
     const config = this.config(child), r = subTopicOf(config);
-    if (!config || !r || r.state !== "closing") return;
+    if (!config || !r || r.state !== "closing" || (pin !== undefined && closeIdentity(r) !== pin)) return;
+    const closePin = closeIdentity(r);
     const parent = config.parent!;
     const uncommitted = await this.uncommittedPath(child);
+    // Still this close of this child after the worktree read (a reopen or a replacement meanwhile ends it here).
+    const now = this.record(child);
+    if (!now || now.state !== "closing" || closeIdentity(now) !== closePin) return;
     // The text is the line as it reads without the page (search, the public link); the page words it from `meta`.
     const text = `Sub-topic closed: ${r.title}\n${conclusion ?? "It closed without a conclusion, because the conclusion turn didn't finish."}`;
     if (this.config(parent)) {
@@ -548,12 +555,17 @@ export class SubTopicController {
       try {
         // The person's click, with the repo's own identity and hooks. The copied files stay out: they are the parent's.
         // One already staged would ride the commit, so that is refused, and the person commits there by hand.
+        // The grant (the same archived child, the person's admission) is asked before each write: ended before `add`,
+        // nothing is written; ended between `add` and `commit`, the work stays staged, uncommitted, and nothing is deleted.
         const dir = config.working_directory, copied = new Set(r.copied ?? []);
+        const granted = (): boolean => { const now = this.record(child); return !!now && now.state === "archived" && identityOf(now) === pending.identity && (!stillAdmitted || stillAdmitted()); };
         try {
           const staged = (await this.host.git(dir, ["diff", "--cached", "--name-only", "-z"])).split("\0").filter(Boolean);
           const mixed = staged.filter(p => copied.has(p));
           if (mixed.length) return { error: `copied files are staged in ${dir} (${mixed.join(", ")}): commit there yourself, or Discard` };
+          if (!granted()) return { error: `${child} changed; nothing was done` };
           await this.host.git(dir, ["add", "-A", "--", ".", ...[...copied].map(p => `:(exclude,literal)${p}`)]);
+          if (!granted()) return { error: `${child} changed: its work is staged in ${dir}, not committed, and nothing was deleted` };
           await this.host.git(dir, ["commit", "-q", "-m", `Sub-topic ${r.title}: work left uncommitted when it was deleted`]);
         } catch (err) { return { error: `the commit failed: ${(err as Error).message}` }; }
         this.pendingDeletes.delete(child);
@@ -567,3 +579,5 @@ export class SubTopicController {
 
 /** An archived child's identity for a deletion: its start and archive times (a reopen or a new child changes it). */
 function identityOf(r: SubTopicRecord): string { return `${r.started_at}|${r.archived_at ?? ""}`; }
+/** This close of a child: its start and close times (a reopen and a new Close is another close). */
+function closeIdentity(r: SubTopicRecord): string { return `${r.started_at}|${r.closing_at ?? ""}`; }

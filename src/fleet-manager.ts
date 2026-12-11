@@ -19218,6 +19218,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }, {
         isCrossInstance: true,
         ...(opts?.system ? { subTopicSystem: true } : {}),
+        ...(opts?.stillCurrent ? { stillCurrent: opts.stillCurrent } : {}),
         // The conclusion prompt: after the child's running turn, and the moment it goes in, for the reply's fence.
         // Held right before the hand-off until the child is quiet — idle, nothing queued for its pane (a message the
         // person sent before Close is pasted and answered first), nothing being written — then stamped. No earlier
@@ -19228,9 +19229,17 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           const began = performance.now(), until = began + (opts.quietWaitMs ?? 9 * 60_000);
           let told = false;
           for (;;) {
-            // Idle as the Fleet's idle gate reads it (the state the daemon reports), and the daemon's own queue empty.
-            const daemon = this.daemons.get(name);
-            if (daemon && this.instanceStateCache.get(name)?.state === "idle" && daemon.deliveryQueueEmpty?.() !== false) { opts.onInput!(Date.now()); return true; }
+            // This close first (the same child, the same close, within its time), then quiet: idle as the Fleet's idle
+            // gate reads it, observed after the child's last delivery (a send still in transit then has to be answered
+            // first, as the gate fences it), and the daemon's own queue for the pane empty.
+            if (opts.stillCurrent && !opts.stillCurrent()) return false;
+            const daemon = this.daemons.get(name), seen = this.instanceStateCache.get(name);
+            if (daemon && seen?.state === "idle" && seen.observedAt > (this.lastDeliveryAt.get(name) ?? 0) && daemon.deliveryQueueEmpty?.() !== false) {
+              opts.onInput!(Date.now()); return true;
+            }
+            // A fresh observation, as the idle gate asks for one.
+            const ipc = this.instanceIpcClients.get(name);
+            if (ipc?.connected) ipc.send({ type: "query_instance_state", requestId: `sub-topic-quiet-${Date.now()}`, deliveryIdle: true });
             if (!told && performance.now() - began > 10_000) {
               told = true;
               this.logger.info({ instance: name, state: this.instanceStateCache.get(name)?.state, queueEmpty: daemon?.deliveryQueueEmpty?.() },

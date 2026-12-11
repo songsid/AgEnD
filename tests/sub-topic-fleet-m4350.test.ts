@@ -164,6 +164,19 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 50, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
     expect(stamped).toBeNull();
     h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() });
+    // Idle, but observed before the child's last delivery (a send still in transit): it waits for a fresh observation.
+    stamped = null; quiet = true;
+    h.fm.lastDeliveryAt.set("dev-sub1", Date.now() + 60_000);
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 50, onInput: (ms: number) => { stamped = ms; } })).toBe(false);
+    expect(stamped).toBeNull();
+    h.fm.lastDeliveryAt.delete("dev-sub1");
+    // The close ends on the very poll that first sees it quiet: the close is asked first, so nothing goes in.
+    let current = true;
+    expect(await host.tell("dev-sub1", "conclude", { system: true, quietWaitMs: 5000, stillCurrent: () => { const was = current; current = false; return was && false; },
+      onInput: (ms: number) => { stamped = ms; } })).toBe(false);
+    expect(stamped).toBeNull();
+    expect(opts.stillCurrent).toBeTypeOf("function");
+    quiet = false;
     // No longer closing (reopened, or archived another way): it stops holding and sends nothing.
     quiet = false; stamped = null;
     setTimeout(() => { h.fm.fleetConfig.instances["dev-sub1"].sub_topic = { ...record, state: "open" }; }, 50);

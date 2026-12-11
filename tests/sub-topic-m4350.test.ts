@@ -699,3 +699,50 @@ describe("Prism #5126 r2: the remaining fences", () => {
     expect(h3.ctl.proposal(p3)?.state).toBe("pending");
   });
 });
+
+describe("Prism #5126 r3: grants and pins through every await", () => {
+  it("Commit asks its grant before each git write: ended during the staged-files read, nothing is written; ended after add, nothing is committed or deleted", async () => {
+    const h = harness({ git: true });
+    await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann" });
+    h.instances["dev-sub1"]!.sub_topic = { ...h.instances["dev-sub1"]!.sub_topic!, state: "archived", archived_by: "close",
+      archived_at: new Date(h.state.now - 31 * 86_400_000).toISOString() };
+    h.state.removeError = Object.assign(new Error("uncommitted"), { code: "uncommitted_changes", path: "/w/a", changes: 1 });
+    await h.ctl.sweep();
+    const writes: string[] = [];
+    let admitted = true, open!: () => void;
+    const held = new Promise<void>(res => { open = res; });
+    (h.ctl as any).host.git = async (_cwd: string, args: string[]) => {
+      if (args[0] === "diff") { await held; return ""; }
+      writes.push(args[0]!);
+      if (args[0] === "add") admitted = afterAdd;
+      return "";
+    };
+    let afterAdd = true;
+    const first = h.ctl.resolvePendingDelete("dev-sub1", "commit", cardId(h.ctl), () => admitted);
+    admitted = false; open();
+    expect(await first).toEqual({ error: "dev-sub1 changed; nothing was done" });
+    expect(writes).toEqual([]);
+    // Ended between add and commit: staged, not committed, not deleted.
+    await h.ctl.sweep();
+    admitted = true; afterAdd = false;
+    const second = await h.ctl.resolvePendingDelete("dev-sub1", "commit", cardId(h.ctl), () => admitted);
+    expect(second).toEqual({ error: "dev-sub1 changed: its work is staged in /repo/dev-dev-sub1, not committed, and nothing was deleted" });
+    expect(writes).toEqual(["add"]);
+    expect(h.instances["dev-sub1"]).toBeDefined();
+  });
+
+  it("finishClose is pinned to its close: a replacement during the worktree read, or a reopen, posts no conclusion and archives nothing", async () => {
+    const h = harness();
+    await h.ctl.start({ parent: "dev", title: "A", startedBy: "Ann" });
+    h.state.reply = "We chose X.";
+    (h.ctl as any).uncommittedPath = async (child: string) => {
+      h.instances[child] = { ...h.instances[child]!, sub_topic: { ...h.instances[child]!.sub_topic!, started_at: "2026-12-12T00:00:00.000Z" } };
+      return undefined;
+    };
+    const lines = h.calls.lines.length;
+    h.ctl.close("dev-sub1");
+    await viWait(() => !(h.ctl as any).closing.has("dev-sub1"));
+    expect(h.calls.lines.length).toBe(lines);
+    expect(h.instances["dev-sub1"]?.sub_topic?.state).toBe("closing");   // the replacement's own record, untouched
+  });
+});
