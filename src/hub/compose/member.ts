@@ -1064,7 +1064,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           // M-4399 PR2: its asker withdrew a question this Fleet holds (on this link: only its own deliveries are found).
           // Stop the answering agent's turn only when that turn is exactly this question; anything else is logged, unchanged.
           if (frame.type === "question.withdraw") {
-            const outcome = withdrawHubTurn(frame.payload, [room, service], options.representative.stopHubTurn);
+            const outcome = withdrawHubTurn(frame.payload, [room, service], options.representative.stopHubTurn, () => roomLink(l).current());
             options.log(outcome === "failed" ? "warn" : "info", "Hub question withdrawn by its asker", { messageId: frame.payload.messageId, outcome });
             return Promise.resolve();
           }
@@ -1195,13 +1195,15 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
 /**
  * M-4399 PR2: a question.withdraw from this Fleet's Hub link. Find the agent turn this Fleet gave that exact question (a
  * room delivery, else a 1:1 question; each checks the room) and ask the host to stop it — which it does only if that is
- * the agent's turn now. Nothing else is touched; the outcome is for the log.
+ * the agent's turn now. Nothing else is touched; the outcome is for the log. Fable #5158: only from the current link (a frame
+ * that arrives on a link already replaced is ignored, as room.answer-ack is).
  */
-export type HubWithdrawOutcome = "stopped" | "not-current" | "unavailable" | "not-found" | "failed";
+export type HubWithdrawOutcome = "stopped" | "not-current" | "unavailable" | "not-found" | "failed" | "stale-link";
 export function withdrawHubTurn(payload: { roomId: string; messageId: string },
   sources: readonly { withdrawnTurn(messageId: string, roomId: string): { agent: string; correlationId: string } | null }[],
-  stop: HubRepresentativeHost["stopHubTurn"]): HubWithdrawOutcome {
+  stop: HubRepresentativeHost["stopHubTurn"], current: () => boolean = () => true): HubWithdrawOutcome {
   try {
+    if (!current()) return "stale-link";
     for (const source of sources) {
       const turn = source.withdrawnTurn(payload.messageId, payload.roomId);
       if (turn) return stop ? stop(turn.agent, turn.correlationId) : "unavailable";

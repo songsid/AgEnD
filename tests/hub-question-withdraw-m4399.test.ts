@@ -150,6 +150,10 @@ describe("the member finds the turn and asks its host to stop it", () => {
     expect(stop).not.toHaveBeenCalled();
     expect(withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [source("m-1")], undefined)).toBe("unavailable");
     expect(withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [{ withdrawnTurn: () => { throw new Error("db closed"); } }], stop)).toBe("failed");
+    // Fable #5158: a frame on a link already replaced is ignored before any lookup.
+    const lookup = vi.fn(() => turn);
+    expect(withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [{ withdrawnTurn: lookup }], stop, () => false)).toBe("stale-link");
+    expect(lookup).not.toHaveBeenCalled();
   });
 });
 
