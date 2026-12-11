@@ -595,11 +595,13 @@ export function settingsChangeDiff(before: unknown, after: unknown, options: {
         add(changeLine(`${label}: ${settingsDisplay(old)} → ${settingsDisplay(next)}`, [label], old, next)); return;
       }
       const a = (old ?? []) as unknown[], b = (next ?? []) as unknown[];
-      // M-4386: a bare number past 2^53 has already lost its last digits, so no ID it names can be shown or kept. Say
-      // which one and how to write it, rather than refuse with a bare code.
-      const unsafe = [...a, ...b].find(id => typeof id !== "string" && (typeof id !== "number" || !Number.isSafeInteger(id)));
+      // M-4386: an integer past 2^53 cannot be trusted to hold the digits that were written, so no ID it names can be
+      // shown or kept. Say which one and how to write it; anything else that is not an ID keeps the bare refusal.
+      const unsafe = [...a, ...b].find(id => typeof id === "number" && Number.isInteger(id) && !Number.isSafeInteger(id));
       if (unsafe !== undefined)
         throw new SettingsConfirmationError(400, "unsupported_sensitive_identity", t("settings_confirm.unsafe_id", path.join("."), settingsDisplay(unsafe)));
+      if ([...a, ...b].some(id => typeof id !== "string" && (typeof id !== "number" || !Number.isSafeInteger(id))))
+        throw new SettingsConfirmationError(400, "unsupported_sensitive_identity");
       const role = key === "admin_users" ? path.includes("classic") ? "Classic admin (C)" : "fleet admin (F)" : key === "allowed_users" ? path.includes("access") && !path.includes("classic") ? "fleet admin (F)" : "user" : key === "allowed_groups" ? "group" : "guild";
       const roleKey = key === "admin_users" ? path.includes("classic") ? "classicAdmin" : "fleetAdmin" : key === "allowed_users" ? path.includes("access") && !path.includes("classic") ? "fleetAdmin" : "user" : key === "allowed_groups" ? "group" : "guild";
       for (const id of a) if (!b.some(candidate => same(candidate, id))) add(summaryLine(`${label}: remove ${role} ID ${settingsDisplay(id)}`, label, ": ", word("remove"), " ", word(`role.${roleKey}`), ` ID ${settingsDisplay(id)}`));

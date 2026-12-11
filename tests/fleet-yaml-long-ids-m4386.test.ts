@@ -5,7 +5,7 @@
  * carries such a number (sent as JSON) is refused with a sentence naming the list, the ID and the fix.
  */
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +18,8 @@ import { SettingsBaselines } from "../src/settings-baseline.js";
 import { handleSettingsRequest } from "../src/settings-api.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { setLocale } from "../src/locale.js";
+import { loadYamlKeepingIds } from "../src/yaml-id-safe.js";
+import yaml from "js-yaml";
 
 vi.mock("../src/logger.js", () => ({
   createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), child() { return this; } }),
@@ -49,10 +51,27 @@ describe("M-4386: fleet.yaml keeps long platform IDs as written", () => {
     ["a block list", fleet(`\n      - ${ID}`), [ID]],
     ["a quoted ID", fleet(`["${ID}", '${ID2}']`), [ID, ID2]],
     ["a numeric Telegram ID", fleet(`[123456789, -1001234567890]`), [123456789, -1001234567890]],
+    // Prism #5128 P3: a leading + and an explicit int tag take the same path.
+    ["a signed ID and an explicit !!int", fleet(`[+${ID}, !!int ${ID2}, !!int "${ID}"]`), [ID, ID2, ID]],
   ])("%s", (_name, source, expected) => {
     expect(users(loadFleetConfigSource(source))).toEqual(expected);
     expect(users(loadRawFleetConfigSource(source))).toEqual(expected);
     expect(users(checkConfigSyntax(source, "fleet.yaml"))).toEqual(expected);
+  });
+
+  it("ordinary integers and other int forms are unchanged", () => {
+    expect(loadYamlKeepingIds("a: [12, -3, 0x1F, 0o17, 9007199254740991, 1.5, !!int 12]")).toEqual({ a: [12, -3, 31, 15, "9007199254740991", 1.5, 12] });
+  });
+
+  it("Fable #5128: quickstart's fleet.yaml write-backs read with the same schema, so a long ID is dumped as it was written", () => {
+    const source = readFileSync(new URL("../src/quickstart.ts", import.meta.url), "utf8");
+    const loads = source.split("\n").filter(line => /yaml\.load\(/.test(line));
+    expect(loads.length).toBeGreaterThan(0);
+    for (const line of loads) expect(line, line).toContain("CLASSIC_BOT_PATH");          // only classicBot.yaml keeps the plain load
+    expect(source.match(/loadYamlKeepingIds\(/g)?.length).toBe(6);
+    const config = loadYamlKeepingIds(fleet(`[${ID}]`)) as any;
+    config.channel.access.allowed_users.push("42");
+    expect(users(loadYamlKeepingIds(yaml.dump(config, { quotingType: '"', forceQuotes: false })))).toEqual([ID, "42"]);
   });
 
   it("text that only looks like an ID (a block scalar) is not touched", () => {
@@ -87,6 +106,15 @@ describe("M-4386: fleet.yaml keeps long platform IDs as written", () => {
     expect(e.detail).toContain("fleet.channel.access.allowed_users");
     expect(e.detail).toContain("1234567890123456800");
     expect(e.detail).toContain(fix);
+  });
+});
+
+describe("Prism #5128 P3: only an unsafe integer gets the long-ID sentence", () => {
+  it.each([[true], [null], [1.5], [{ id: ID }]])("%j is refused with the bare code", (entry) => {
+    let error: unknown;
+    try { settingsChangeDiff({}, { fleet: { channel: { access: { allowed_users: [ID, entry] } } } }, { operation: "test" }); } catch (err) { error = err; }
+    expect((error as SettingsConfirmationError).code).toBe("unsupported_sensitive_identity");
+    expect((error as SettingsConfirmationError).detail).toBeUndefined();
   });
 });
 

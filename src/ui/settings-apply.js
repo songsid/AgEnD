@@ -32,9 +32,9 @@ let seq = 0;
 function view() {
   if (!op) return null;
   return {
-    id: op.id, phase: op.phase, error: op.error, job: op.job, lostJob: op.lostJob, restart: op.restart,
+    id: op.id, phase: op.phase, error: op.error, ...(op.message ? { message: op.message } : {}), job: op.job, lostJob: op.lostJob, restart: op.restart,
     // stageKey: which staged change a step is (#2367 review: the panel tells that change's section how it went).
-    steps: op.steps.map(({ label, impact, status, error, pendingId, note, stageKey, sharedDefaults, notes }) => ({ label, impact, status, error: error || null, pendingId: pendingId || null, ...(note ? { note } : {}), ...(sharedDefaults ? { sharedDefaults } : {}), ...(notes?.length ? { notes } : {}), ...(stageKey ? { stageKey } : {}) })),
+    steps: op.steps.map(({ label, impact, status, error, message, pendingId, note, stageKey, sharedDefaults, notes }) => ({ label, impact, status, error: error || null, ...(message ? { message } : {}), pendingId: pendingId || null, ...(note ? { note } : {}), ...(sharedDefaults ? { sharedDefaults } : {}), ...(notes?.length ? { notes } : {}), ...(stageKey ? { stageKey } : {}) })),
     leftover: op.leftover,
   };
 }
@@ -103,6 +103,8 @@ async function run(o) {
       step.status = "failed";
       step.ambiguous = !!(res && res.ambiguous);
       step.error = (res && res.body && (res.body.error || res.body.result)) || "failed";
+      // M-4386: the server's own sentence for a long ID it cannot keep (it names the ID and the fix).
+      step.message = res && res.body && typeof res.body.message === "string" ? res.body.message : undefined;
       stop(o, step);
       return;
     }
@@ -155,6 +157,7 @@ async function rotateConnectionSecret(step, o) {
 function stop(o, failed) {
   o.phase = "failed";
   o.error = failed ? failed.error : o.error;
+  o.message = failed ? failed.message : o.message;
   let after = false;
   for (const step of o.steps) {
     if (step === failed) after = true;
