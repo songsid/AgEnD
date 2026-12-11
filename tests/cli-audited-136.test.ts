@@ -52,7 +52,7 @@ describe("the ledger", () => {
   it("the newest audited release is the one an update goes to, compared by number (not as text)", () => {
     expect(Object.fromEntries(CLI_IDS.map(id => [id, auditedVersion(id)]))).toEqual({
       // Current audited targets; Muse 1.4.24-R9131.1 was added with M-3396, 1.4.25-R9361.1 with M-3550, 1.4.28-R10562.1 with M-4287.
-      "claude-code": "2.1.341", "codex": "0.175.0", "kiro-cli": "3.10.1", "antigravity": "1.5.28", "grok": "1.0.106", "muse": "1.4.28-R10562.1", "opencode": "1.19.6",
+      "claude-code": "2.1.341", "codex": "0.175.0", "kiro-cli": "3.10.2", "antigravity": "1.5.28", "grok": "1.0.106", "muse": "1.4.28-R10562.1", "opencode": "1.19.6",
     });
     expect(AUDITED_CLI_VERSIONS.antigravity).toEqual(expect.arrayContaining(["1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24", "1.5.25", "1.5.26", "1.5.27", "1.5.28"]));
     expect(compareVersions("2.1.99", "2.1.316")).toBe(-1);
@@ -162,7 +162,7 @@ describe("the update command", () => {
     expect(hostUpdatePlan("grok")).toEqual({ command: "curl -fsSL https://x.ai/cli/install.sh | bash -s 1.0.106", target: "1.0.106" });
     expect(hostUpdatePlan("claude-code")!.command).toBe("bash -o pipefail -c 'curl -fsSL https://claude.ai/install.sh | bash -s 2.1.341'");
     expect(hostUpdatePlan("codex")!.command).toBe("curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh -s -- --release 0.175.0");
-    expect(hostUpdatePlan("kiro-cli")!.command).toBe("curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.10.1 --force");
+    expect(hostUpdatePlan("kiro-cli")!.command).toBe("curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.10.2 --force");
     expect(hostUpdatePlan("opencode")!.command).toBe("curl -fsSL https://opencode.ai/install | bash -s -- --version 1.19.6");
   });
   it("a CLI that updates itself with no exception, or an id that is not a CLI, has none", () => {
