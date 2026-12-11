@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "id": "kaiba",
+  "name": "海馬懶人",
+  "affiliation": "公會的冒險者",
+  "npc": true,
+  "homeLocationId": "star-tavern-hall",
+  "absent": [
+    "noon",
+    "night"
+  ],
+  "idleImage": "chars/kaiba/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/kaiba/default/normal.webp",
+        "happy": "chars/kaiba/default/happy.webp",
+        "angry": "chars/kaiba/default/angry.webp",
+        "shy": "chars/kaiba/default/shy.webp",
+        "sleepy": "chars/kaiba/default/sleepy.webp",
+        "surprised": "chars/kaiba/default/surprised.webp",
+        "troubled": "chars/kaiba/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 193,
+      "y": 67,
+      "w": 195,
+      "h": 195
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "我是海馬懶人，叫我瀨人就可以了。",
+            "expression": "normal"
+          },
+          {
+            "text": "冒險者最不缺故事——話說，你有什麼故事可以跟我分享嗎？",
+            "expression": "happy"
+          },
+          {
+            "text": "雪見？她……她今天也會來嗎？",
+            "expression": "shy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

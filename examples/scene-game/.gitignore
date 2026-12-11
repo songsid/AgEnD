@@ -1,0 +1,4 @@
+dist/
+*.secret.json
+*.tmp
+assets/

@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "gululingbo",
+  "name": "咕嚕靈波",
+  "affiliation": "公會的冒險者",
+  "npc": true,
+  "homeLocationId": "star-tavern-bar",
+  "absent": [
+    "morning",
+    "noon",
+    "night"
+  ],
+  "idleImage": "chars/gululingbo/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/gululingbo/default/normal.webp",
+        "happy": "chars/gululingbo/default/happy.webp",
+        "angry": "chars/gululingbo/default/angry.webp",
+        "shy": "chars/gululingbo/default/shy.webp",
+        "sleepy": "chars/gululingbo/default/sleepy.webp",
+        "surprised": "chars/gululingbo/default/surprised.webp",
+        "troubled": "chars/gululingbo/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 166,
+      "y": 82,
+      "w": 240,
+      "h": 240
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "……嗯。",
+            "expression": "normal"
+          },
+          {
+            "text": "跟我無關。……你擋到光了。",
+            "expression": "angry"
+          },
+          {
+            "text": "黑瀨又拿了誰的東西？……我去還。",
+            "expression": "troubled"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

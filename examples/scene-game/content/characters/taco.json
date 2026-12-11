@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "taco",
+  "name": "塔可",
+  "affiliation": "公會的冒險者",
+  "npc": true,
+  "homeLocationId": "star-tavern-shop",
+  "absent": [
+    "noon",
+    "evening",
+    "night"
+  ],
+  "idleImage": "chars/taco/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/taco/default/normal.webp",
+        "happy": "chars/taco/default/happy.webp",
+        "angry": "chars/taco/default/angry.webp",
+        "shy": "chars/taco/default/shy.webp",
+        "sleepy": "chars/taco/default/sleepy.webp",
+        "surprised": "chars/taco/default/surprised.webp",
+        "troubled": "chars/taco/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 160,
+      "y": 224,
+      "w": 270,
+      "h": 270
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "哇！你身上有沒有閃亮亮的東西？給我看一下嘛！",
+            "expression": "surprised"
+          },
+          {
+            "text": "如果有飯飯吃，我們可以當好朋友嗎？",
+            "expression": "happy"
+          },
+          {
+            "text": "我可是會跟動物說話的喔！阿波羅也這麼覺得！",
+            "expression": "happy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}

@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>星象酒館</title>
+  <style>/* GAME_STYLE */</style>
+</head>
+<body>
+  <section id="rotate-phone" aria-label="手機顯示方式"><strong>請橫放手機</strong></section>
+  <dialog id="battle-hub" aria-labelledby="battle-hub-title"></dialog>
+  <main id="game" aria-label="星象酒館">
+    <header id="game-bar" class="bar" hidden>
+      <nav id="route" aria-label="所在位置">
+        <button id="route-back" type="button" hidden>↶ 返回</button>
+        <strong id="route-place" class="face-route-name"></strong>
+        <div id="time-readout">
+          <span id="time-status" aria-label="目前時段"></span>
+          <span id="time-notice" role="status"></span>
+        </div>
+      </nav>
+      <div class="tools">
+        <button id="world-return" type="button" hidden>返回星象酒館</button>
+        <span id="pack-status" hidden></span>
+        <button id="phone-button" type="button" aria-expanded="false" aria-controls="phone">傳訊水晶</button>
+        <button id="location-menu" type="button" aria-expanded="false" aria-controls="location-menu-contents">☰ 選單</button>
+      </div>
+    </header>
+    <section id="stage" aria-label="地圖與場景">
+      <div id="world-transition" role="status" hidden></div>
+      <dialog id="location-menu-contents" aria-labelledby="game-menu-title">
+        <header class="game-menu-heading"><h2 id="game-menu-title">選單</h2><button id="game-menu-close" type="button" aria-label="關閉選單">×</button></header>
+        <div class="game-menu-rows">
+          <button id="quest-button" aria-label="任務" type="button"><span aria-hidden="true">▤</span>任務</button>
+          <button id="memory-button" aria-label="回想" type="button"><span aria-hidden="true">▣</span>回想</button>
+          <div class="game-menu-save">
+            <button id="quick-save-button" type="button">快速存檔</button><button id="save-button" type="button">存檔</button>
+            <small id="save-status" role="status"></small>
+          </div>
+          <button id="reading-settings-game" aria-label="設定" class="reading-launch" type="button"><span aria-hidden="true">⚙</span>設定</button>
+          <fieldset id="opening-switches" hidden>
+            <legend>玩法開關</legend>
+            <label><input type="checkbox" data-opening-switch="agent"> 讓 agent 扮演角色</label>
+            <label><input type="checkbox" data-opening-switch="pat"> 摸頭</label>
+            <label><input type="checkbox" data-opening-switch="outfit"> 換裝</label>
+          </fieldset>
+          <button id="character-casting-button" type="button">角色配對</button>
+          <button id="character-casting-notices" type="button" hidden>通知角色</button>
+          <button id="game-title-return" aria-label="回標題" type="button"><span aria-hidden="true">⌂</span>回標題</button>
+        </div>
+        <div class="game-menu-extra">
+          <select id="time-override" aria-label="測試時段" hidden><option value="">遊戲時段</option></select>
+        </div>
+      </dialog>
+      <dialog id="character-casting" aria-labelledby="character-casting-title">
+        <div class="character-casting-panel">
+          <header><h2 id="character-casting-title">角色配對</h2></header>
+          <p id="character-casting-room"></p>
+          <div class="character-casting-tools">
+            <label class="character-casting-search"><input id="character-casting-search" type="search" autocomplete="off" aria-label="找角色或 Agent" placeholder="找角色或 Agent"></label>
+            <label class="character-casting-select character-casting-filter"><select id="character-casting-filter" aria-label="顯示哪些角色">
+              <option value="all">全部</option>
+              <option value="assigned">已指定 Agent</option>
+              <option value="unassigned">未指定 Agent</option>
+            </select><span class="character-casting-arrow" aria-hidden="true">▾</span></label>
+          </div>
+          <div id="character-casting-list"></div>
+          <p id="character-casting-status" role="status"></p>
+          <footer>
+            <button type="button" id="character-casting-skip">略過</button>
+            <button type="button" id="character-casting-save">儲存配對</button>
+          </footer>
+        </div>
+      </dialog>
+      <dialog id="memory-gallery" aria-labelledby="memory-title">
+        <header class="memory-gallery-heading">
+          <h2 id="memory-title">回想</h2><span id="memory-count"></span>
+          <div id="memory-filters" aria-label="按角色篩選"></div>
+          <button id="memory-close" type="button" aria-label="關閉回想">×</button>
+        </header>
+        <div class="memory-gallery-body">
+          <div id="memory-grid" tabindex="0" aria-label="已看劇情"></div>
+          <aside id="memory-detail" aria-label="劇情簡介" hidden></aside>
+        </div>
+      </dialog>
+      <button id="task-cycle-settings" type="button" hidden>週期設定</button>
+      <dialog id="task-cycle-dialog" aria-labelledby="task-cycle-title">
+        <form method="dialog">
+          <h2 id="task-cycle-title">任務板週期</h2>
+          <label>重置週期<select name="mode">
+            <option value="game">遊戲日</option><option value="real">現實日</option>
+            <option value="hours">每 N 小時</option><option value="week">每週</option>
+          </select></label>
+          <label data-cycle-field>重置時間<select name="resetHour"></select></label>
+          <label data-cycle-field>間隔小時<input name="intervalHours" type="number" min="1" max="168" required value="24"></label>
+          <label data-cycle-field>每週哪一天<select name="weekDay">
+            <option value="1">週一</option><option value="2">週二</option><option value="3">週三</option><option value="4">週四</option>
+            <option value="5">週五</option><option value="6">週六</option><option value="0">週日</option>
+          </select></label>
+          <fieldset id="daily-request-settings">
+            <legend>每週期的角色請求</legend>
+            <label>請求數量 <input name="request-count" type="number" min="0" max="6" step="1" required></label>
+            <label><input name="request-affection" type="checkbox"> 按好感加權</label>
+            <label><input name="request-absence" type="checkbox"> 優先久未互動的角色</label>
+            <label><input name="request-free" type="checkbox"> 只選當天有空的角色</label>
+            <label>優先名單 <select name="request-include" multiple></select></label>
+            <label>排除名單 <select name="request-exclude" multiple></select></label>
+          </fieldset>
+          <p data-cycle-status role="status" hidden>暫時無法儲存設定。</p>
+          <div><button type="button" value="cancel">取消</button><button type="button" value="save">儲存設定</button></div>
+        </form>
+      </dialog>
+      <dialog id="save-slots" aria-labelledby="save-slots-title">
+        <div class="save-screen">
+          <h2 id="save-slots-title">存檔</h2>
+          <button id="save-slots-close" type="button" aria-label="關閉"></button>
+          <div id="save-slot-list" role="list"></div>
+          <footer class="save-footer"><p id="save-slots-note"></p><button id="save-slots-quick" type="button">快速存檔</button></footer>
+          <div id="save-slot-confirm" role="alertdialog" aria-labelledby="save-slot-confirm-title" aria-describedby="save-slot-question" hidden>
+            <h3 id="save-slot-confirm-title">確認</h3>
+            <p id="save-slot-question"></p>
+            <div><button type="button" id="save-slot-no">取消</button><button type="button" id="save-slot-yes">確定</button></div>
+          </div>
+        </div>
+      </dialog>
+      <dialog id="pass-time-confirm" aria-labelledby="pass-time-title">
+        <form method="dialog">
+          <h2 id="pass-time-title">盯著水晶發呆？</h2>
+          <div><button type="button" value="cancel" autofocus>取消</button><button type="button" value="next">跳到下個時段</button></div>
+        </form>
+      </dialog>
+      <dialog id="reading-preferences" aria-labelledby="reading-label">
+        <div class="reading-fields">
+          <div class="reading-heading">
+            <h2 id="reading-label"><span id="hidden-start" class="start-entry" aria-hidden="true" hidden>✦</span>設定</h2>
+            <button type="button" data-reading-close aria-label="關閉設定">×</button>
+          </div>
+          <label>台詞顯示速度 <select id="reading-speed">
+            <option value="slow">慢速</option><option value="normal">一般</option>
+            <option value="fast">快速</option><option value="instant">立即顯示</option>
+          </select></label>
+          <label><input type="checkbox" id="reading-auto"> 自動播放下一句</label>
+          <div class="reading-actions">
+            <button id="gift-code" class="start-entry" type="button" hidden>虛寶碼</button>
+            <button type="button" data-reading-close>完成</button>
+          </div>
+        </div>
+      </dialog>
+      <canvas id="backdrop" aria-hidden="true"></canvas>
+      <section id="title-screen" aria-label="開始畫面">
+        <div class="image-layer title-layout">
+          <div id="title-heading"><h1>星象酒館</h1></div>
+        </div>
+        <div class="title-actions">
+          <p id="title-pack-status" role="status" hidden></p>
+          <div class="title-buttons">
+            <button id="new-start" type="button" disabled>開始</button>
+            <button id="continue-start" type="button" disabled>繼續</button>
+            <button id="reading-settings" class="reading-launch" type="button">設定</button>
+          </div>
+        </div>
+      </section>
+      <div id="view"></div>
+      <aside id="welcome-guide" aria-label="開局提示" hidden>
+        <strong id="welcome-location"></strong>
+        <button id="welcome-find" type="button">前往找角色</button>
+        <p>右上角的手機可以讀角色的遠端邀約。工作回報和任務可從「任務」查看。</p>
+        <button id="welcome-close" type="button">知道了</button>
+        <button id="welcome-skip" type="button">略過</button>
+      </aside>
+      <div id="portrait" hidden></div>
+      <section id="wardrobe" aria-label="換裝" role="dialog" aria-modal="true" hidden></section>
+      <section id="minigame" aria-label="小遊戲" role="dialog" aria-modal="true" hidden></section>
+      <section id="story-player" aria-label="遊戲劇情" role="dialog" aria-modal="true" hidden></section>
+      <aside id="phone" aria-label="傳訊水晶" hidden></aside>
+      <div id="level-up" role="status" hidden></div>
+      <button id="story-response" type="button" aria-live="polite" title="點一下收起" hidden></button>
+      <div id="notice" role="status" hidden></div>
+    </section>
+  </main>
+  <dialog id="start-key" aria-labelledby="start-key-title">
+    <h2 id="start-key-title">虛寶碼</h2>
+    <form autocomplete="off">
+      <label>帳號 <input id="start-key-account" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="128"></label>
+      <label>密碼 <input id="start-key-password" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="256"></label>
+      <p id="start-key-status" role="status"></p>
+      <button id="start-key-submit" type="button">確定</button>
+    </form>
+    <button id="start-key-close" type="button">取消</button>
+  </dialog>
+  <script id="content" type="application/json">/* GAME_CONTENT */</script>
+  <script>/* GAME_SCRIPTS */</script>
+</body>
+</html>

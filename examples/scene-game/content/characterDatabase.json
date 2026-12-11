@@ -1,0 +1,203 @@
+{
+  "version": 1,
+  "people": {
+    "silverbeard": {
+      "id": "silverbeard",
+      "name": "銀鬍子",
+      "group": "酒館老闆兼酒保",
+      "heightCm": 150
+    },
+    "glinda": {
+      "id": "glinda",
+      "name": "格琳達",
+      "group": "鍛造鋪店主",
+      "heightCm": 145
+    },
+    "selena": {
+      "id": "selena",
+      "name": "瑟琳娜",
+      "group": "附魔師兼飾品攤主",
+      "heightCm": 172
+    },
+    "vitherak": {
+      "id": "vitherak",
+      "name": "維瑟拉克",
+      "group": "流動商人",
+      "heightCm": 180
+    },
+    "herbert": {
+      "id": "herbert",
+      "name": "赫伯特",
+      "group": "冒險者公會會長（資深文書官）",
+      "heightCm": 178
+    },
+    "mork": {
+      "id": "mork",
+      "name": "莫克",
+      "group": "公會櫃檯兼訓練場教官",
+      "heightCm": 195
+    },
+    "veronica": {
+      "id": "veronica",
+      "name": "維若妮卡",
+      "group": "公會登記櫃檯資深職員",
+      "heightCm": 172
+    },
+    "ironwall": {
+      "id": "ironwall",
+      "name": "鐵壁",
+      "group": "公會大門警衛",
+      "heightCm": 190
+    },
+    "megan": {
+      "id": "megan",
+      "name": "梅根",
+      "group": "藥師（鎮東藥草鋪）",
+      "heightCm": 165
+    },
+    "federi": {
+      "id": "federi",
+      "name": "費德里神父",
+      "group": "星霜鎮神父（傍晚駐吧台棋桌）",
+      "heightCm": 175
+    },
+    "lyra": {
+      "id": "lyra",
+      "name": "萊拉",
+      "group": "德魯伊兼馴獸師（星露園）",
+      "heightCm": 172
+    },
+    "fedo": {
+      "id": "fedo",
+      "name": "費多",
+      "group": "構造體工匠（商店工作檯）",
+      "heightCm": 142
+    },
+    "mira": {
+      "id": "mira",
+      "name": "蜜拉",
+      "group": "隨隊治療者（牧師）",
+      "heightCm": 170
+    },
+    "gigi": {
+      "id": "gigi",
+      "name": "吉吉",
+      "group": "養蟲師兼生物學者",
+      "heightCm": 90
+    },
+    "thorn": {
+      "id": "thorn",
+      "name": "索恩",
+      "group": "冒險者（小雀的伴侶）",
+      "heightCm": 180
+    },
+    "kaiba": {
+      "id": "kaiba",
+      "name": "海馬懶人",
+      "group": "公會的冒險者",
+      "heightCm": 190
+    },
+    "nidhogg": {
+      "id": "nidhogg",
+      "name": "尼德霍格",
+      "group": "公會的冒險者",
+      "heightCm": 195
+    },
+    "salia": {
+      "id": "salia",
+      "name": "薩利亞",
+      "group": "公會的冒險者",
+      "heightCm": 100
+    },
+    "elion": {
+      "id": "elion",
+      "name": "艾利昂",
+      "group": "公會的冒險者",
+      "heightCm": 175
+    },
+    "charlotte": {
+      "id": "charlotte",
+      "name": "夏爾洛特",
+      "group": "公會的冒險者",
+      "heightCm": 178
+    },
+    "taco": {
+      "id": "taco",
+      "name": "塔可",
+      "group": "公會的冒險者",
+      "heightCm": 105
+    },
+    "plus7": {
+      "id": "plus7",
+      "name": "+7",
+      "group": "公會的冒險者",
+      "heightCm": 100
+    },
+    "g0jo": {
+      "id": "g0jo",
+      "name": "五倏悟",
+      "group": "公會的冒險者",
+      "heightCm": 188
+    },
+    "daku": {
+      "id": "daku",
+      "name": "達克",
+      "group": "公會的冒險者",
+      "heightCm": 172
+    },
+    "dymchabi": {
+      "id": "dymchabi",
+      "name": "迪姆恰比",
+      "group": "公會的冒險者",
+      "heightCm": 163
+    },
+    "zhuaigen": {
+      "id": "zhuaigen",
+      "name": "跩亙",
+      "group": "公會的冒險者",
+      "heightCm": 178
+    },
+    "nightwhisper": {
+      "id": "nightwhisper",
+      "name": "夜語",
+      "group": "情報販兼收藏家",
+      "heightCm": 172
+    },
+    "heise": {
+      "id": "heise",
+      "name": "黑瀨",
+      "group": "公會的冒險者",
+      "heightCm": 178
+    },
+    "seresael": {
+      "id": "seresael",
+      "name": "瑟雷賽爾",
+      "group": "公會的冒險者",
+      "heightCm": 176
+    },
+    "astraea": {
+      "id": "astraea",
+      "name": "艾絲翠雅",
+      "group": "吟遊詩人",
+      "heightCm": 170
+    },
+    "zelathos": {
+      "id": "zelathos",
+      "name": "澤拉索斯",
+      "group": "公會的冒險者",
+      "heightCm": 176
+    },
+    "yukimi": {
+      "id": "yukimi",
+      "name": "雪見",
+      "group": "公會的冒險者",
+      "heightCm": 168
+    },
+    "gululingbo": {
+      "id": "gululingbo",
+      "name": "咕嚕靈波",
+      "group": "公會的冒險者",
+      "heightCm": 180
+    }
+  }
+}

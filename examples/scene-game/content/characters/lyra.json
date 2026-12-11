@@ -1,0 +1,217 @@
+{
+  "version": 1,
+  "id": "lyra",
+  "name": "萊拉",
+  "affiliation": "德魯伊兼馴獸師（星露園）",
+  "npc": true,
+  "homeLocationId": "star-tavern-bar",
+  "absent": [
+    "morning",
+    "evening",
+    "night"
+  ],
+  "idleImage": "chars/lyra/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/lyra/default/normal.webp",
+        "happy": "chars/lyra/default/happy.webp",
+        "angry": "chars/lyra/default/angry.webp",
+        "shy": "chars/lyra/default/shy.webp",
+        "sleepy": "chars/lyra/default/sleepy.webp",
+        "surprised": "chars/lyra/default/surprised.webp",
+        "troubled": "chars/lyra/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 148,
+      "y": 87,
+      "w": 300,
+      "h": 300
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "嘿，你身上有馬的味道——你騎過來的？",
+            "expression": "happy"
+          },
+          {
+            "text": "（把書闔上）啊，抱歉，我來看書的。",
+            "expression": "shy"
+          },
+          {
+            "text": "別怕，牠比你想的溫馴。",
+            "expression": "happy"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "嘿！又見面了。牠今天心情不錯，要不要摸摸看？",
+            "expression": "happy"
+          },
+          {
+            "text": "（把書闔上）我就知道是你，腳步聲很穩。",
+            "expression": "normal"
+          },
+          {
+            "text": "今天人少，這個角落給你坐也行。",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "來！這次我帶你去看新來的小傢伙，保證不咬人！",
+            "expression": "happy"
+          },
+          {
+            "text": "你身上的泥土味——很好聞耶。不是客套，是真的。",
+            "expression": "shy"
+          },
+          {
+            "text": "要是哪天森林裡有什麼不對勁，我第一個告訴你。",
+            "expression": "troubled"
+          }
+        ]
+      }
+    ],
+    "pat": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "咦？（耳朵紅了）我不是小動物啦！",
+            "expression": "surprised"
+          },
+          {
+            "text": "（肩上的貓頭鷹炸毛）",
+            "expression": "troubled"
+          }
+        ]
+      },
+      {
+        "minLevel": 3,
+        "lines": [
+          {
+            "text": "（笑）好啦好啦，牠在看你，輕一點。",
+            "expression": "happy"
+          },
+          {
+            "text": "你跟動物一樣，不怕我。",
+            "expression": "normal"
+          }
+        ]
+      },
+      {
+        "minLevel": 6,
+        "lines": [
+          {
+            "text": "（耳朵紅了，笑得很爽朗）你是少數我肯讓摸的人！",
+            "expression": "shy"
+          },
+          {
+            "text": "（貓頭鷹蹭了蹭你的手）牠也同意了。",
+            "expression": "happy"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "q1",
+      "ask": "你住在哪裡？",
+      "answer": [
+        "鎮外東南的星露園。",
+        "有空來玩，我帶你看新來的動物。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q2",
+      "ask": "那是你的貓頭鷹？",
+      "answer": [
+        "牠是夥伴，不是我的東西。",
+        "動物不是工具，是夥伴。"
+      ],
+      "expression": "happy"
+    },
+    {
+      "id": "q3",
+      "ask": "你看什麼書？",
+      "answer": [
+        "動物和草藥的書。",
+        "中午人少，這個角落最安靜。"
+      ],
+      "expression": "normal"
+    },
+    {
+      "id": "q4",
+      "ask": "牠叫什麼名字？",
+      "answer": [
+        "牠自己有名字，我只是叫得出口。",
+        "聽得懂的話，牠會回你。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 3
+    },
+    {
+      "id": "q5",
+      "ask": "星露園怎麼走？",
+      "answer": [
+        "出鎮往東南，順著小溪。",
+        "別走大路，動物不喜歡。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "normal",
+      "minLevel": 3
+    },
+    {
+      "id": "q6",
+      "ask": "森林為什麼不住了？",
+      "answer": [
+        "那邊的動物開始生病，我才來鎮上找原因。",
+        "……人太多的地方，我還是不習慣。"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "troubled",
+      "minLevel": 6
+    },
+    {
+      "id": "q7",
+      "ask": "我陪你去看看吧。",
+      "answer": [
+        "真的？走！",
+        "這片林子只有我知道路，跟緊！"
+      ],
+      "openings": [
+        "standard"
+      ],
+      "expression": "happy",
+      "minLevel": 6
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "astraea",
+  "name": "艾絲翠雅",
+  "affiliation": "吟遊詩人",
+  "npc": true,
+  "homeLocationId": "star-tavern-shop",
+  "absent": [
+    "morning",
+    "noon",
+    "night"
+  ],
+  "idleImage": "chars/astraea/location-idle.webp",
+  "defaultOutfit": "default",
+  "outfits": {
+    "default": {
+      "name": "日常",
+      "defaultExpression": "normal",
+      "expressions": {
+        "normal": "chars/astraea/default/normal.webp",
+        "happy": "chars/astraea/default/happy.webp",
+        "angry": "chars/astraea/default/angry.webp",
+        "shy": "chars/astraea/default/shy.webp",
+        "sleepy": "chars/astraea/default/sleepy.webp",
+        "surprised": "chars/astraea/default/surprised.webp",
+        "troubled": "chars/astraea/default/troubled.webp"
+      }
+    }
+  },
+  "avatar": {
+    "outfit": "default",
+    "expression": "normal",
+    "crop": {
+      "x": 167,
+      "y": 97,
+      "w": 276,
+      "h": 276
+    }
+  },
+  "reactions": {
+    "greet": [
+      {
+        "minLevel": 1,
+        "lines": [
+          {
+            "text": "你身上的線……很有趣。",
+            "expression": "normal"
+          },
+          {
+            "text": "綽號是別人替你織下的線……你的，是誰織的呢？",
+            "expression": "normal"
+          },
+          {
+            "text": "瑟雷賽爾出門了。我在這裡等——等待，我很習慣。",
+            "expression": "normal"
+          }
+        ]
+      }
+    ]
+  },
+  "questions": []
+}
