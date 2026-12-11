@@ -1821,6 +1821,9 @@ img.amb-p { object-fit: contain; }
 .sub-topic-hd:hover { background: var(--surface); color: var(--text); }
 /* M-4429: the chip's menu (a block .menu) sits in the header's one-line subtitle: inline, or it breaks the line in rows. */
 .panel-sub .sub-topic-chip { display: inline-block; vertical-align: middle; }
+/* Its list in the top layer, where Menu anchors it (--menu-x / --menu-y): placed there, not by .menu-list's own absolute
+   place, which in the top layer is below the window. As the agent menu's (.agent-menu > .menu-list.menu-anchored). */
+.sub-topic-chip > .menu-list.menu-anchored { position: fixed; inset: auto; margin: 0; border: 0; left: var(--menu-x, 8px); top: var(--menu-y, 8px); right: auto; bottom: auto; transform: none; max-height: min(var(--menu-available, 70vh), calc(100vh - 16px)); }
 .ws-pane-head .panel-sub .sub-topic-new, .ws-pane-head .panel-sub .sub-topic-chip { display: none; }
 @media (max-width: 899px), (pointer: coarse) and (max-height: 500px) and (max-width: 1023px) { .sub-topic-hd { max-width: 9em; } }
 @media (max-width: 479px) { .sub-topic-new, .sub-topic-chip { display: none; } }   /* the parent's chip, as .hd-chip; a sub-topic's own Close stays */

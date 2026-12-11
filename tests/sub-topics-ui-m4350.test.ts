@@ -193,6 +193,8 @@ describe("the header and the child's notice", () => {
     } finally { (globalThis as any).getComputedStyle = priorStyle; }
     const css = readFileSync(new URL("../src/ui/shared/app.css", import.meta.url), "utf8");
     expect(css).toMatch(/\.panel-sub \.sub-topic-chip \{ display: inline-block; vertical-align: middle; \}/);
+    // Anchored, it is placed where Menu measured (fixed at --menu-x / --menu-y), as the agent menu is.
+    expect(css).toMatch(/\.sub-topic-chip > \.menu-list\.menu-anchored \{ position: fixed; inset: auto; margin: 0; border: 0; left: var\(--menu-x, 8px\); top: var\(--menu-y, 8px\);/);
   });
   it("an archived child: the notice and Reopen (posted); closing: Writing the conclusion…; open: none, composer shown", async () => {
     const { pg, sub } = await load([parent, child("archived")]);
