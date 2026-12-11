@@ -46,6 +46,8 @@ async function submit({ held = true, language = "zh-TW", topic }: { held?: boole
   expect(fetch.mock.calls.some(([url]) => url === "/ui/instances/kid3/delete")).toBe(true);
   const apply = async () => {
     app.applyStatus({ instances: agents.slice(1) });
+    await settle(3);
+    expect(p.root.textContent).not.toMatch(/No instance called|沒有叫「kid3」的 Agent/);
     await confirmations.track({ ...pending, state: "applied", outcome: { result } });
     await settle(5);
   };

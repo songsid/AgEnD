@@ -541,11 +541,14 @@ const headerName = ({ primary, secondary }) => (secondary ? html`<span title=${s
 const composerLabel = (inst, name) => (inst && typeof inst.display_name === "string" && inst.display_name.trim()) || name;
 /** #2478: a touch screen (a coarse pointer) — Return is a new line there and only the Send button sends. Asked each time. */
 
+const deletingChats = createStore([]);
+
 export function ChatPanel({ route, navKey }) {
   const pane = paneContext.usePane?.();
   const shown = useRef(null);
   const lease = useLease(navKey);
   const name = route.instance;
+  const deleting = useStore(deletingChats, (requests) => requests.some((request) => request.name === name));
   // S-356 (S-344 F3): only what this panel shows — a status frame that moves another agent doesn't draw it again.
   const app = useStore(appStore, (s) => ({ ready: s.ready, none: !s.instances.length, inst: name ? s.instances.find(i => i.name === name) ?? null : null,
     exec: name ? s.exec[name] : undefined, awaiting: name && Object.prototype.hasOwnProperty.call(s.awaiting, name) ? s.awaiting[name] : null }));
@@ -573,7 +576,7 @@ export function ChatPanel({ route, navKey }) {
         : html`<${Empty} icon="chat" title=${t("chat.pick")}
           action=${html`<button type="button" class="btn only-narrow" onClick=${openDrawer}>${t("chat.backToList")}</button>`} />`}</div></div>`;
   }
-  if (!app.ready) return html`<div class="panel p-chat"><${PanelHeader} title=${name} /><div class="panel-body"><${Skeleton} lines=${5} /></div></div>`;
+  if (!app.ready || (!inst && deleting)) return html`<div class="panel p-chat"><${PanelHeader} title=${name} /><div class="panel-body"><${Skeleton} lines=${5} /></div></div>`;
   if (!inst) return html`<${NotFound} name=${name} />`;
   return html`<${ChatView} key=${name} name=${name} inst=${inst} lease=${lease} navKey=${navKey} exec=${app.exec}
     awaiting=${app.awaiting} />`;
@@ -1772,6 +1775,12 @@ function DeleteDialog({ name, inst, onClose }) {
     if (typed !== want || busy) return;
     setBusy(true);
     const requestedFrom = navStore.get();
+    const request = { name };
+    deletingChats.set((requests) => [...requests, request]);
+    try { await remove(requestedFrom); }
+    finally { deletingChats.set((requests) => requests.filter((pending) => pending !== request)); }
+  }
+  async function remove(requestedFrom) {
     let res, handedOver = false;
     const outcome = (result) => [t("chat.instanceDeleted", name), deleteTopicNote(name, result)].filter(Boolean).join(" · ");
     // The confirmation card follows the delete after the dialog closes. Keep the original route's stamp independently.
