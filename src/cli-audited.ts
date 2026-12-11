@@ -40,7 +40,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 0.175.0: isolated mock-backed audit (M-4286, tests/codex-0175-audit.test.ts); no screen change. AgEnD now pins the
   // human approvals reviewer on its on-request launches (a resumed thread kept "Approve for me"), and the installer
   // picker matcher reads the `Update available · a → b` layout Codex has drawn since at least 0.174.
-  codex: Object.freeze(["0.165.0", "0.166.0", "0.167.0", "0.169.0", "0.170.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0", "0.175.0"]),
+  // 0.177.1: December 11 watch; audited, a precheck false positive (M-4415).
+  codex: Object.freeze(["0.165.0", "0.166.0", "0.167.0", "0.169.0", "0.170.0", "0.171.0", "0.172.0", "0.173.0", "0.174.0", "0.175.0", "0.177.1"]),
   // tests/kiro-*-audit.test.ts: 2.29.0 … 3.1.0. 3.3.0: no detector change (M-3072, #3831), on the maintainer's ledger.
   // 3.5.0: its chat.defaultModel warning is excluded from model_error (M-3398, tests/kiro-model-unavailable.test.ts).
   // 3.6.0: no detector change; it deleted the dead Classic (v1) harness (M-3752, tests/kiro-3.6.0-audit.test.ts).
@@ -68,7 +69,8 @@ export const AUDITED_CLI_VERSIONS: Readonly<Record<CliId, readonly string[]>> = 
   // 1.5.27: December 9 watch, static precheck against 1.5.26 MINOR: no detector literal changed, no new prompt near a detector (M-4288).
   // Windows x64 installs pinned its download.
   // 1.5.28: December 10 watch; audited, unaffected, no code change (M-4360). Windows x64 installs pin this one's download (M-4361).
-  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24", "1.5.25", "1.5.26", "1.5.27", "1.5.28"]),
+  // 1.5.29: December 11 watch; audited, a precheck false positive (M-4415). Windows x64 installs pin this one's download (M-4412).
+  antigravity: Object.freeze(["1.3.5", "1.3.6", "1.5.3", "1.5.9", "1.5.12", "1.5.13", "1.5.14", "1.5.15", "1.5.17", "1.5.18", "1.5.19", "1.5.20", "1.5.21", "1.5.22", "1.5.23", "1.5.24", "1.5.25", "1.5.26", "1.5.27", "1.5.28", "1.5.29"]),
   // tests/grok-1.0.*-audit.test.ts: 1.0.52 … 1.0.89; 1.0.89 lands with its isolated real-binary evidence (M-3335); 1.0.92: precheck false alarm, switch rig identical (M-3500); 1.0.97: the Stop-subagents modal answered after AgEnD's own Stop (M-4044); 1.0.98: December 2 watch, static review a false alarm (M-4091).
   // 1.0.100: December 3 watch, static review a false alarm (GrokCore; M-4125).
   // 1.0.104: audited on the maintainer ledger (M-4173); its free-usage modal is held for a person (#4848, tests/grok-free-usage-limit-4175.test.ts).
