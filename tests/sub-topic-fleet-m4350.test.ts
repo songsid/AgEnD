@@ -182,6 +182,23 @@ describe("M-4350 PR 2: sub-topics in the Fleet", () => {
     h.fm.lastDeliveryAt.set("dev-sub1", Date.now() + 60_000);
     expect(await tell(300)).toBe(false);
     h.fm.lastDeliveryAt.delete("dev-sub1");
+    // A reconnect after the child's last delivery (Prism #5126 r6): that delivery may still be buffered on the old client,
+    // and no probe on the new one can order it. No conclusion.
+    const oldClient = h.fm.instanceIpcClients.get("dev-sub1");
+    h.fm.lastDeliveryAt.set("dev-sub1", Date.now() - 1000);
+    h.fm.ipcClientSince.set("dev-sub1", Date.now());
+    expect(await tell(5000)).toBe(false);
+    expect(stamped).toBeNull();
+    // The client in place before the last delivery: proven, stamped — and the hand-off is bound to that client: a swap
+    // after the proof makes the send's own check refuse.
+    h.fm.ipcClientSince.set("dev-sub1", Date.now() - 5000);
+    h.fm.instanceStateCache.set("dev-sub1", { state: "idle", observedAt: Date.now() });
+    expect(await tell(5000)).toBe(true);
+    expect(opts.stillCurrent()).toBe(true);
+    h.fm.instanceIpcClients.set("dev-sub1", { connected: true, send: () => true });
+    expect(opts.stillCurrent()).toBe(false);
+    h.fm.instanceIpcClients.set("dev-sub1", oldClient);
+    h.fm.lastDeliveryAt.delete("dev-sub1"); stamped = null;
     // The close ends on the very poll that first sees it quiet: the close is asked first, so nothing goes in.
     expect(await tell(5000, () => false)).toBe(false);
     expect(stamped).toBeNull();

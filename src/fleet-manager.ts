@@ -18743,6 +18743,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     try {
       await ipc.connect();
       this.instanceIpcClients.set(name, ipc);
+      this.ipcClientSince.set(name, Date.now());   // M-4350: a sub-topic's conclusion fence needs one proven stream
       this.observeRequestContextResponses(name,ipc);
       ipc.on("message", safeHandler(async (msg: Record<string, unknown>) => {
         if ((msg.type === "fleet_outbound" || toolForIpcType(msg.type) !== null) && !this.captureRequestContextIpcCall(name, msg, ipc)) {
@@ -19171,6 +19172,8 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   // ── M-4350 PR 2: sub-topics (docs/design/sub-topic-chats.md, sub-topic-controller.ts) ──────────────────────────
   private subTopicsCtl: SubTopicController | null = null;
   private subTopicQuietWaiters = new Map<string, (answer: { empty: boolean; settledAt: number }) => void>();
+  /** When each instance's current IPC client was installed (epoch ms): a write before that went on an earlier stream. */
+  private ipcClientSince = new Map<string, number>();
   /**
    * Prism #5126 r5: ask the child's daemon, on the same connection as every earlier input, whether any input is still on
    * its way and when the last finished. IPC is ordered, so its answer covers every input written before it — even one
@@ -19232,13 +19235,15 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
           .catch(err => resolve({ error: err instanceof Error ? err.message : String(err) }));
       }),
       // As AgEnD's own work for the agent (the General assist request's shape): "[user:AgEnD]", answered with reply.
-      tell: async (name, text, opts) => (await this.deliverToInstance(name, {
+      tell: async (name, text, opts) => { let pinned: unknown = null; return (await this.deliverToInstance(name, {
         type: "fleet_inbound", content: text, targetSession: name,
         meta: { chat_id: "", message_id: "", user: "AgEnD", user_id: "", ts: new Date().toISOString(), thread_id: "", source: "" },
       }, {
         isCrossInstance: true,
         ...(opts?.system ? { subTopicSystem: true } : {}),
-        ...(opts?.stillCurrent ? { stillCurrent: opts.stillCurrent } : {}),
+        // The close still current, and once the probe has proven a stream, that same client to the very hand-off (the
+        // send checks this and takes its client in one step): a reconnect after the proof sends nothing.
+        ...(opts?.stillCurrent || opts?.onInput ? { stillCurrent: () => opts.stillCurrent?.() !== false && (pinned === null || this.instanceIpcClients.get(name) === pinned) } : {}),
         // The conclusion prompt: after the child's running turn, and the moment it goes in, for the reply's fence.
         // Held right before the hand-off until the child is quiet — idle, nothing queued for its pane (a message the
         // person sent before Close is pasted and answered first), nothing being written — then stamped. No earlier
@@ -19256,12 +19261,18 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             // after the last input finished (and after its last delivery). Every earlier turn then ended before this
             // stamp, so a reply after it is the conclusion turn's.
             const ipc = this.instanceIpcClients.get(name);
+            // One proven stream: the child's last delivery went on this client (installed before it). A delivery on an
+            // earlier client may still be buffered there, and no probe on this one can order it: no conclusion then.
+            if (ipc && (this.ipcClientSince.get(name) ?? 0) > (this.lastDeliveryAt.get(name) ?? 0) && this.lastDeliveryAt.has(name)) {
+              this.logger.info({ instance: name }, "The sub-topic's conclusion prompt was not sent: the child reconnected after its last delivery");
+              return false;
+            }
             if (ipc?.connected) ipc.send({ type: "query_instance_state", requestId: `sub-topic-quiet-${Date.now()}`, deliveryIdle: true });
             const answer = await this.subTopicQuietProbe(name, 2000);
             if (opts.stillCurrent && !opts.stillCurrent()) return false;
             const seen = this.instanceStateCache.get(name);
-            if (answer?.empty && seen?.state === "idle" && seen.observedAt > Math.max(this.lastDeliveryAt.get(name) ?? 0, answer.settledAt)) {
-              opts.onInput!(Date.now()); return true;
+            if (answer?.empty && this.instanceIpcClients.get(name) === ipc && seen?.state === "idle" && seen.observedAt > Math.max(this.lastDeliveryAt.get(name) ?? 0, answer.settledAt)) {
+              pinned = ipc; opts.onInput!(Date.now()); return true;
             }
             const daemon = this.daemons.get(name);
             if (!told && performance.now() - began > 10_000) {
@@ -19276,7 +19287,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
             await new Promise<void>(res => setTimeout(res, 500));
           }
         } } : {}),
-      })) !== false,
+      })) !== false; },
       carryState: key => {
         const at = key.indexOf(":"), kind = key.slice(0, at), id = key.slice(at + 1);
         if (kind === "human") {
