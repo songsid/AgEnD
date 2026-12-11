@@ -366,18 +366,6 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
     expect(f.saved()[kid]).toBeDefined();
   });
 
-  it("C: the last check is in the commit itself: a grant that ends right before it removes nothing", async () => {
-    const f = fleet();
-    const kid = await f.create("lead");
-    const ipcs = (f.fm as unknown as { instanceIpcClients: Map<string, unknown> }).instanceIpcClients;
-    ipcs.set(kid, { close: async () => undefined, connected: false });
-    const realDelete = ipcs.delete.bind(ipcs);
-    // The caller gets another nonce (as a replace would give it) in the last synchronous step before the commit.
-    vi.spyOn(ipcs, "delete").mockImplementation((k: string) => { if (k === kid) f.entry("lead").agent_nonce = "e".repeat(32); return realDelete(k); });
-    expect((await f.call("delete_instance", { name: kid }, "lead")).error).toMatch(REFUSED);
-    expect(f.saved()[kid]).toBeDefined();
-  });
-
   /** A schedule, a team place, a topic route and Hub consent for `name`, with spies on their clean-up. */
   const keepables = (f: ReturnType<typeof fleet>, name: string) => {
     f.fm.fleetConfig!.instances[name]!.topic_id = 905 as never;
@@ -402,6 +390,20 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
       },
     };
   };
+
+  it("C: the last check is in the commit itself: a grant that ends right before it removes nothing", async () => {
+    const f = fleet();
+    const kid = await f.create("lead");
+    const ipcs = (f.fm as unknown as { instanceIpcClients: Map<string, unknown> }).instanceIpcClients;
+    ipcs.set(kid, { close: async () => undefined, connected: false });
+    const realDelete = ipcs.delete.bind(ipcs);
+    // The caller gets another nonce (as a replace would give it) in the last synchronous step before the commit.
+    vi.spyOn(ipcs, "delete").mockImplementation((k: string) => { if (k === kid) f.entry("lead").agent_nonce = "e".repeat(32); return realDelete(k); });
+    const k = keepables(f, kid);
+    expect((await f.call("delete_instance", { name: kid }, "lead")).error).toMatch(REFUSED);
+    expect(f.saved()[kid]).toBeDefined();
+    k.kept();                                                                // the clean-up runs only after that check
+  });
 
   it("Prism r3 P2-2: a creator delete refused during the removal's own steps keeps the agent's schedules, team places, route and Hub consent", async () => {
     const f = fleet();
@@ -491,6 +493,13 @@ describe("P2-3: a creator delete is bound to the nonces it was granted on, up to
     await expect(f.fm.removeInstance("pane", auth)).rejects.toBeInstanceOf(RemovalGrantEndedError);
     expect(remove).not.toHaveBeenCalled();
     expect(guarded).toBe(true);                                              // the queued stop itself asks it
+  });
+
+  it("stopInstance hands its guard to the lifecycle's queued stop", async () => {
+    const f = fleet();
+    const guard = (): void => undefined;
+    await f.fm.stopInstance("other", undefined, guard);
+    expect(vi.mocked(f.fm.lifecycle.stop)).toHaveBeenCalledWith("other", undefined, undefined, guard);
   });
 
   it("(b) a creator delete of a worktree agent hands its grant to the worktree helper, from both removal steps", async () => {

@@ -2603,10 +2603,9 @@ export class InstanceLifecycle {
   }
 
   async stop(name: string, transition?: TransitionHandle, advance?: SettingsStopAdvance,
-    /** M-4372 (#5104 review): asked now and again when the queued stop begins, before any of its side effects (a
-     *  creator delete's grant); a throw stops nothing. */
+    /** M-4372 (#5104 review): asked when the queued stop begins, before any of its side effects (a creator delete's
+     *  grant; its callers ask it right before calling); a throw stops nothing. */
     guard?: () => void): Promise<void> {
-    guard?.();
     // Synchronously, before queueing: a start still spawning must see this and
     // not publish when it finishes (Phase 2a publication fence).
     if (!this.holds(name, transition)) {
