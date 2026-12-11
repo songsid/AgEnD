@@ -32,6 +32,8 @@ export interface ServerRecord {
   serverPid: number;
   /** The server's #{start_time} (epoch seconds). */
   serverStart: number;
+  /** M-4406: the kernel's boot id when the server was recorded (Linux /proc/sys/kernel/random/boot_id); absent elsewhere. */
+  bootId?: string;
 }
 
 export interface ServerFacts { version: string; pid: number; start: number }
@@ -47,6 +49,9 @@ const isRecord = (r: any): r is ServerRecord => !!r && typeof r === "object"
   && typeof r.socket === "string" && typeof r.binary === "string" && typeof r.version === "string"
   && typeof r.sha256 === "string" && /^[0-9a-f]{64}$/.test(r.sha256)
   && Number.isSafeInteger(r.serverPid) && r.serverPid > 1 && Number.isSafeInteger(r.serverStart) && r.serverStart > 0;
+
+/** A boot id as the kernel writes it; anything else in a record is ignored (M-4406). */
+const BOOT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function recordPath(agendHome: string): string { return join(agendHome, "tmux", SERVER_RECORD); }
 
@@ -118,6 +123,10 @@ export function decideServer(i: DecideInputs): ServerDecision {
   return { kind: "hold", reason: why };
 }
 
+/** M-4406: the hold when the socket is gone but the recorded process may live, with the way out. */
+export const unreachableHoldMessage = (pid: number, record: string): string =>
+  `AgEnD can't start: the tmux server it recorded last time (process ${pid}) can't be reached, and process ${pid} may still be running. After a computer restart that number usually belongs to another program: delete ${record} and start AgEnD again. If process ${pid} really is AgEnD's tmux server, end it first, then start AgEnD.`;
+
 export const holdMessage = (reason: string): string =>
   `AgEnD's previous tmux server is still running and can't be verified: ${reason}. Nothing was stopped and no agent was started. Close that tmux server (agend tmux kill-server, or end its process), then restart AgEnD.`;
 
@@ -127,8 +136,12 @@ export interface ServerProbes {
   accepts(path: string): Promise<boolean>;
   /** Run a tmux client: resolves stdout, rejects with stderr/exit. */
   run(binary: string, args: string[]): Promise<string>;
-  /** pid alive, its start time (epoch s) and executable path; null when gone/unknown. */
-  proc(pid: number): Promise<{ start: number | null; exe: string | null } | null>;
+  /** pid alive, its start time (epoch s), executable path and owner uid (M-4406); null when gone/unknown. */
+  proc(pid: number): Promise<{ start: number | null; exe: string | null; uid?: number | null; signalDenied?: boolean } | null>;
+  /** M-4406: this process's uid, null when the platform has none. Absent: process.getuid(). */
+  selfUid?(): number | null;
+  /** M-4406: the kernel's current boot id, null when unreadable. Absent: unknown (today's behaviour). */
+  bootId?(): string | null;
   kill(pid: number, signal: NodeJS.Signals): void;
   sleep(ms: number): Promise<void>;
   now(): number;
@@ -179,7 +192,21 @@ export async function reconcileServer(a: ReconcileArgs): Promise<string | null> 
   const facts = alive && record && intact && record.socket === a.socket ? await queryFacts(p, record.binary, a.socket) : null;
   const pr = record ? await p.proc(record.serverPid) : null;
   let pidOurs = false, pidMayBeLive = pr !== null;
-  if (pr && record) {
+  // M-4406 (#5134): after a reboot the recorded pid is often reused by another program, whose identity a hardened /proc
+  // (EPERM, ProcSubset=pid) hides, so it read as "maybe ours" and held the fleet. Two facts prove it is not the server
+  // AgEnD recorded: a different readable boot id (that server cannot outlive the boot it ran in), or a known owner uid
+  // other than ours (AgEnD's tmux runs as this user). Either only ever takes "ours" away: no kill path is added.
+  const boot = p.bootId ? p.bootId() : null;
+  const otherBoot = !!(record?.bootId && BOOT_ID.test(record.bootId) && boot && BOOT_ID.test(boot) && record.bootId !== boot);
+  const me = p.selfUid ? p.selfUid() : process.getuid?.() ?? null;
+  const foreignUid = !!pr && typeof pr.uid === "number" && typeof me === "number" && pr.uid !== me;
+  // Signal 0 refused (EPERM): the process is not this user's. This rests on one assumption: AgEnD's own tmux server
+  // always runs as the uid AgEnD runs as (AgEnD starts it itself, never through sudo or another user), so AgEnD may
+  // always signal it. Running as root, EPERM never happens (root may signal anyone), so it proves nothing and is not
+  // used. It only takes "ours" away (no pid fallback); unlike a known uid it does not release a hold on its own.
+  const signalDenied = !!pr && pr.signalDenied === true && me !== 0;
+  if (otherBoot || foreignUid) pidMayBeLive = false;
+  else if (pr && record && !signalDenied) {
     // A process start contradicting the recorded generation proves reuse. Missing identity
     // (e.g. EPERM) says nothing; a short ps name or an unresolvable path is not a different executable.
     const sameStart = pr.start !== null && Number.isSafeInteger(pr.start) && pr.start > 0
@@ -190,11 +217,12 @@ export async function reconcileServer(a: ReconcileArgs): Promise<string | null> 
   }
   const d = decideServer({ socket: a.socket, current: a.current, alive, record, recordedClientIntact: intact, facts,
     recordedPidOurs: pidOurs, recordedPidMayBeLive: pidMayBeLive });
-  a.log?.("tmux server reconcile", { decision: d.kind, ...(("reason" in d) ? { reason: d.reason } : {}) });
+  a.log?.("tmux server reconcile", { decision: d.kind, ...(("reason" in d) ? { reason: d.reason } : {}),
+    ...(otherBoot ? { recordedBoot: "other" } : {}), ...(foreignUid ? { recordedPidOwner: "another user" } : {}) });
   if (d.kind === "same") return null;
   if (d.kind === "fresh") { a.onFreshServer?.(); return null; }
   if (d.kind === "hold") {
-    if (!alive) return `AgEnD cannot start because ${d.reason}. Check the previous tmux server before retrying.`;
+    if (!alive && record) return unreachableHoldMessage(record.serverPid, recordPath(a.agendHome));
     return holdMessage(d.reason);
   }
   if (d.kind === "handover") {
@@ -211,7 +239,9 @@ export async function recordServer(a: ReconcileArgs & { version: string }): Prom
   const p = a.probes ?? realProbes;
   const facts = await queryFacts(p, a.current.binary, a.socket);
   if ("error" in facts) { a.log?.("tmux server record skipped", { error: facts.error }); return null; }
-  const record: ServerRecord = { socket: a.socket, binary: a.current.binary, version: facts.version, sha256: a.current.sha256, serverPid: facts.pid, serverStart: facts.start };
+  const boot = p.bootId ? p.bootId() : null;
+  const record: ServerRecord = { socket: a.socket, binary: a.current.binary, version: facts.version, sha256: a.current.sha256, serverPid: facts.pid, serverStart: facts.start,
+    ...(boot && BOOT_ID.test(boot) ? { bootId: boot } : {}) };
   writeServerRecord(a.agendHome, record);
   return record;
 }
@@ -259,20 +289,24 @@ export const realProbes: ServerProbes = {
   accepts: (path) => socketAccepts(path),
   run: execFileText,
   async proc(pid) {
-    try { process.kill(pid, 0); } catch (e) { if ((e as NodeJS.ErrnoException).code === "ESRCH") return null; }
+    let signalDenied = false;
+    try { process.kill(pid, 0); } catch (e) { const code = (e as NodeJS.ErrnoException).code; if (code === "ESRCH") return null; signalDenied = code === "EPERM"; }
     // macOS: `ps -o comm=` names the executable; when it is not an absolute path, the executable is unknown and the pid fallback
     // becomes a hold (fail closed).
     if (process.platform === "linux") {
-      let exe: string | null = null;
+      let exe: string | null = null, uid: number | null = null;
       try { exe = readlinkSync(`/proc/${pid}/exe`); } catch { /* unknown */ }
-      return { start: procStartLinux(pid), exe };
+      try { uid = statSync(`/proc/${pid}`).uid; } catch { /* unknown */ }
+      return { start: procStartLinux(pid), exe, uid, signalDenied };
     }
     try {
-      const out = (await execFileText("ps", ["-o", "lstart=", "-o", "comm=", "-p", String(pid)])).trim();
-      const m = /^(\w{3} \w{3}\s+\d+ [\d:]+ \d{4})\s+(.+)$/.exec(out);
-      return m ? { start: Math.floor(Date.parse(m[1]!) / 1000), exe: m[2]! } : { start: null, exe: null };
-    } catch { return { start: null, exe: null }; }
+      const out = (await execFileText("ps", ["-o", "uid=", "-o", "lstart=", "-o", "comm=", "-p", String(pid)])).trim();
+      const m = /^(\d+)\s+(\w{3} \w{3}\s+\d+ [\d:]+ \d{4})\s+(.+)$/.exec(out);
+      return m ? { start: Math.floor(Date.parse(m[2]!) / 1000), exe: m[3]!, uid: Number(m[1]), signalDenied } : { start: null, exe: null, signalDenied };
+    } catch { return { start: null, exe: null, signalDenied }; }
   },
+  selfUid: () => process.getuid?.() ?? null,
+  bootId() { try { return readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(); } catch { return null; } },
   kill: (pid, sig) => process.kill(pid, sig),
   sleep: (ms) => new Promise(r => setTimeout(r, ms)),
   now: () => performance.now(),

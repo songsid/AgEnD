@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   type DecideInputs, type ServerProbes, type ServerRecord, decideServer, holdMessage, pruneCopies, readServerRecord, realProbes,
-  reconcileServer, recordServer, sha256File, socketPath, writeServerRecord,
+  reconcileServer, recordServer, sha256File, socketPath, unreachableHoldMessage, writeServerRecord,
 } from "../src/tmux-server.js";
 
 import { dropFreshServerWindowIds, readJournal, tagWindowId } from "../src/tmux-legacy.js";
@@ -47,7 +47,8 @@ describe("decideServer (pure)", () => {
 });
 
 /** Fake probes: a server that is alive until `exitsAfter` waits after the end request (Infinity = never). */
-function fakes(o: { alive?: boolean; facts?: string | Error; proc?: { start: number | null; exe: string | null } | null; exitsAfter?: number } = {}) {
+function fakes(o: { alive?: boolean; facts?: string | Error; proc?: { start: number | null; exe: string | null; uid?: number | null; signalDenied?: boolean } | null; exitsAfter?: number;
+  selfUid?: number | null; bootId?: string | null } = {}) {
   const calls: string[] = [];
   let ended = false, polls = 0, t = 0;
   const gone = () => ended && polls >= (o.exitsAfter ?? 1);
@@ -63,6 +64,8 @@ function fakes(o: { alive?: boolean; facts?: string | Error; proc?: { start: num
     kill(pid, sig) { calls.push(`kill ${sig} ${pid}`); ended = true; },
     async sleep(ms) { t += ms; if (ended) polls++; },
     now: () => t,
+    ...("selfUid" in o ? { selfUid: () => o.selfUid ?? null } : {}),
+    ...("bootId" in o ? { bootId: () => o.bootId ?? null } : {}),
   };
   return { p, calls };
 }
@@ -149,7 +152,7 @@ describe("reconcileServer: the actions", () => {
     for (const proc of [{ start: rec.serverStart, exe: rec.binary }, { start: null, exe: null },
       { start: null, exe: "tmux" }, { start: rec.serverStart + 2, exe: null }]) {
       const { p, calls } = fakes({ alive: false, proc });
-      expect(await reconcileServer({ agendHome: h, socket: rec.socket, current: next, probes: p })).toMatch(/socket is unreachable/);
+      expect(await reconcileServer({ agendHome: h, socket: rec.socket, current: next, probes: p })).toBe(unreachableHoldMessage(rec.serverPid, join(h, "tmux", "server.json")));
       expect(calls).toEqual([]);
       expect(readServerRecord(h)).toEqual(rec);
     }
@@ -198,6 +201,90 @@ describe("reconcileServer: the actions", () => {
     const { p, calls } = fakes({ alive: false, proc: null });
     expect(await reconcileServer({ agendHome: h, socket: "agend", current: next, probes: p })).toBeNull();
     expect(calls).toEqual([]);
+  });
+});
+
+describe("M-4406 (#5134): a recorded pid reused after a reboot never holds the fleet", () => {
+  const BOOT_A = "11111111-2222-4333-8444-555555555555", BOOT_B = "99999999-8888-4777-8666-555555555555";
+  const ME = 1000;
+  const hidden = { start: null, exe: null };                       // ProcSubset=pid / EPERM: identity unreadable
+
+  it("socket gone, the pid owned by another user: a fresh start, nothing signalled", async () => {
+    const { h, rec, next } = home();
+    const { p, calls } = fakes({ alive: false, selfUid: ME, proc: { ...hidden, uid: 0 } });
+    let fresh = 0;
+    expect(await reconcileServer({ agendHome: h, socket: rec.socket, current: next, probes: p, onFreshServer: () => fresh++ })).toBeNull();
+    expect([fresh, calls]).toEqual([1, []]);
+  });
+
+  it("socket gone, signal 0 refused (EPERM) with the uid hidden: still held (EPERM only takes the pid fallback away)", async () => {
+    const { h, rec, next } = home();
+    for (const selfUid of [ME, 0]) {
+      const { p, calls } = fakes({ alive: false, selfUid, proc: { ...hidden, uid: null, signalDenied: true } });
+      expect(await reconcileServer({ agendHome: h, socket: rec.socket, current: next, probes: p })).toBe(unreachableHoldMessage(rec.serverPid, join(h, "tmux", "server.json")));
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("socket gone, the pid ours by uid but its start unknown: held as today, with the way out named", async () => {
+    const { h, rec, next } = home();
+    const { p, calls } = fakes({ alive: false, selfUid: ME, proc: { ...hidden, uid: ME } });
+    const held = await reconcileServer({ agendHome: h, socket: rec.socket, current: next, probes: p });
+    expect(held).toBe(unreachableHoldMessage(rec.serverPid, join(h, "tmux", "server.json")));
+    expect(held).toContain(`process ${rec.serverPid}`);
+    expect(held).toContain(`delete ${join(h, "tmux", "server.json")}`);
+    expect(calls).toEqual([]);
+  });
+
+  it.each<[string, string | undefined, string | null, "fresh" | "hold"]>([
+    ["a different boot id: that server cannot have outlived its boot", BOOT_A, BOOT_B, "fresh"],
+    ["the same boot id: today's rule (held)", BOOT_A, BOOT_A, "hold"],
+    ["no boot id in the record (an older AgEnD wrote it): today's rule", undefined, BOOT_B, "hold"],
+    ["the current boot id unreadable: today's rule", BOOT_A, null, "hold"],
+    ["a malformed recorded boot id is ignored: today's rule", "not-a-boot-id", BOOT_B, "hold"],
+  ])("socket gone, the pid unidentifiable; %s", async (_why, recorded, current, outcome) => {
+    const { h, rec, next } = home();
+    writeServerRecord(h, { ...rec, ...(recorded ? { bootId: recorded } : {}) });
+    const { p, calls } = fakes({ alive: false, selfUid: ME, bootId: current, proc: hidden });
+    const r = await reconcileServer({ agendHome: h, socket: rec.socket, current: next, probes: p });
+    expect(r === null ? "fresh" : "hold").toBe(outcome);
+    expect(calls).toEqual([]);
+  });
+
+  it("a live socket never takes the pid fallback on a foreign owner or another boot: held, nothing signalled", async () => {
+    const { h, rec, next } = home({ client: "changed" });
+    writeServerRecord(h, { ...readServerRecord(h)!, bootId: BOOT_A });
+    // The pid's start and executable match the record (it would be "ours"), but the owner or the boot says otherwise.
+    for (const over of [{ selfUid: ME, proc: { start: REC.serverStart, exe: rec.binary, uid: 0 } },
+      { selfUid: ME, proc: { start: REC.serverStart, exe: rec.binary, signalDenied: true } },
+      { selfUid: ME, bootId: BOOT_B, proc: { start: REC.serverStart, exe: rec.binary, uid: ME } }]) {
+      const { p, calls } = fakes(over);
+      expect(await reconcileServer({ agendHome: h, socket: rec.socket, current: next, probes: p })).toMatch(/can't be verified/);
+      expect(calls).toEqual([]);
+    }
+    // Control: same owner, same boot → the fallback as before.
+    const ours = fakes({ selfUid: ME, bootId: BOOT_A, proc: { start: REC.serverStart, exe: rec.binary, uid: ME } });
+    expect(await reconcileServer({ agendHome: h, socket: rec.socket, current: next, probes: ours.p })).toBeNull();
+    expect(ours.calls).toEqual(["kill SIGTERM 4242"]);
+  });
+
+  it("recordServer stores the boot id it can read, and none it cannot", async () => {
+    const h = scratch();
+    const read = fakes({ bootId: BOOT_A });
+    expect((await recordServer({ agendHome: h, socket: "agend", current: { binary: REC.binary, sha256: SHA_A }, version: "", probes: read.p }))?.bootId).toBe(BOOT_A);
+    expect(readServerRecord(h)?.bootId).toBe(BOOT_A);
+    const none = fakes({ bootId: null });
+    const rec = await recordServer({ agendHome: h, socket: "agend", current: { binary: REC.binary, sha256: SHA_A }, version: "", probes: none.p });
+    expect(rec && "bootId" in rec).toBe(false);
+  });
+
+  it("the real probes read this process's uid, the pid's owner and the kernel's boot id (Linux)", async () => {
+    if (process.platform !== "linux") return;
+    const self = await realProbes.proc(process.pid);
+    expect(self?.uid).toBe(process.getuid!());
+    expect(self?.signalDenied).toBe(false);
+    expect(realProbes.selfUid!()).toBe(process.getuid!());
+    expect(realProbes.bootId!()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   });
 });
 
