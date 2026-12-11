@@ -218,7 +218,7 @@ function rowNote(p) {
  * Numbers not current, a failed read or no login: one muted line in place of the bars, what is wrong as its tooltip.
  * Pressed, it opens its full card.
  */
-export function CompactRow({ p, onExpand, one = false }) {
+export function CompactRow({ p, onExpand, one = false, lease }) {
   const title = providerTitle(p), failed = p.status === "error" || p.status === "no-credentials";
   // Last known numbers (stale, e.g. an expired token) show as the others do (the user, 2026-10-23; the full card has since
   // #2386), with a small "cached at 07:47" on the name line; a window that reset since is left out (compactSlots).
@@ -239,7 +239,7 @@ export function CompactRow({ p, onExpand, one = false }) {
   return html`<div class=${`u-crow${p.stale ? " is-stale" : ""}${pools ? " is-pooled" : ""}${models ? " has-models" : ""}${one ? " is-one" : ""}`} title=${`${p.name} — ${tn("usageExpand")}`} onClick=${open}>
     <span class="u-crow-head"><button type="button" class="u-crow-open" aria-expanded="false"><span class="u-crow-name">${name}</span></button>
       ${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}
-      <${AgentsTip} p=${p} name=${name} />
+      <${AgentsTip} lease=${lease} p=${p} name=${name} />
       ${stale && metrics.length ? html`<span class="u-crow-stale" title=${detail}><span class="u-crow-stale-icon" aria-hidden="true"><${Icon} name="clock" size=${13} /></span><span class="u-crow-stale-text">${p.cachedAt ? tn("usageCachedAt", { at: usageClock(p.cachedAt) }) : stale.mark}</span><span class="sr-only"> (${detail})</span></span>` : null}</span>
     ${pools ? pools.map((x) => html`<${CompactMeter} key=${x.pool.label} m=${x.worst} tag=${usageText(x.pool.label, x.pool.labelI18n)}
         title=${x.metrics.map((m) => { const c = resetClock(m); return `${usageText(m.label, m.labelI18n)}: ${pctOf(m).toFixed(0)}%${c ? ` (${c})` : ""}`; }).join(" · ")} />`)
@@ -372,13 +372,13 @@ export function UsageBody({ owner }) {
   else {
     const providers = ordered(data.providers);
     const card = (p, i) => html`<section key=${key(p)} class=${p.stale ? "u-provider is-stale" : "u-provider"}>
-        <div class="u-head"><strong title=${p.name}>${providerTitle(p).base}</strong>${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}${!providerTitle(p).profile ? html`<${AgentsTip} p=${p} name=${providerTitle(p).base} />` : null}
+        <div class="u-head"><strong title=${p.name}>${providerTitle(p).base}</strong>${p.plan ? html`<span class="pill u-plan" title=${p.plan}><span aria-hidden="true">${planBadge(p.plan)}</span><span class="sr-only">${p.plan}</span></span>` : null}${!providerTitle(p).profile ? html`<${AgentsTip} lease=${lease} p=${p} name=${providerTitle(p).base} />` : null}
           <span class="u-order">${compact ? html`<button type="button" class="icon-btn u-collapse" aria-expanded="true" aria-label=${tn("usageCollapse")} title=${tn("usageCollapse")}
               onClick=${() => toggleOne(key(p))}><${Icon} name="minus" size=${14} /></button>` : null}
             <button type="button" class="icon-btn" disabled=${i === 0} aria-label=${tn("usageMoveUp")} title=${tn("usageMoveUp")} onClick=${() => move(key(p), -1, data.providers)}><${Icon} name="up" size=${14} /></button>
             <button type="button" class="icon-btn" disabled=${i === providers.length - 1} aria-label=${tn("usageMoveDown")} title=${tn("usageMoveDown")} onClick=${() => move(key(p), 1, data.providers)}><${Icon} name="down" size=${14} /></button>
           </span></div>
-        ${providerTitle(p).profile ? html`<div class="u-profile has-na" title=${p.name}><span class="u-profile-name">${providerTitle(p).profile}</span><${AgentsTip} p=${p} name=${providerTitle(p).profile} /></div>` : null}
+        ${providerTitle(p).profile ? html`<div class="u-profile has-na" title=${p.name}><span class="u-profile-name">${providerTitle(p).profile}</span><${AgentsTip} lease=${lease} p=${p} name=${providerTitle(p).profile} /></div>` : null}
         ${p.stale ? html`<p class="note u-stale" title=${staleNote(p).detail || null}>${staleNote(p).mark}</p>${staleNote(p).detail ? html`<p class="note u-stale-detail">${staleNote(p).detail}</p>` : null}` : null}
         ${p.status === "error" && !p.transient ? html`<p class="u-err">${usageText(p.error || tn("usage.error_fallback"), p.errorI18n)}</p>`
           : p.status === "error" && p.transient ? html`<p class="note">${usageText(p.error || tn("usage.error_fallback"), p.errorI18n)}</p>`
@@ -388,7 +388,7 @@ export function UsageBody({ owner }) {
       </section>`;
     content = html`${!providers.length ? html`<p class="note">${tn("usage.empty_active")}</p>` : null}
       ${compact ? compactGroups(providers).map((g) => html`<${CompactGroup} key=${g.base} group=${g} mode=${modes[g.base] || "expanded"} onCycle=${(m) => setGroupMode(g.base, m)}
-          line=${({ p, i }) => (expanded.has(key(p)) ? card(p, i) : html`<${CompactRow} key=${key(p)} p=${p} one=${(modes[g.base] || "expanded") === "compact" && g.items.length > 1} onExpand=${() => toggleOne(key(p))} />`)} />`)
+          line=${({ p, i }) => (expanded.has(key(p)) ? card(p, i) : html`<${CompactRow} key=${key(p)} lease=${lease} p=${p} one=${(modes[g.base] || "expanded") === "compact" && g.items.length > 1} onExpand=${() => toggleOne(key(p))} />`)} />`)
         : providers.map((p, i) => card(p, i))}
       <div class="u-foot"><span class="note" title=${dateTimeText(data.fetchedAt)}>${failed ? html`${updatedAgo(data.fetchedAt)} · <span class="u-refresh-failed" role="status">${tn("usageRefreshFailed")}</span>` : data.refreshing ? html`<span class="u-refreshing">${tn("usageRefreshing")}</span>` : updatedAgo(data.fetchedAt)}</span>
         ${byAgent() ? html`<a class="btn btn-ghost btn-sm u-by-agent" href="/ui/fleet/usage" title=${tn("usageByAgentTitle")}>${tn("usageByAgent")}</a>` : null}

@@ -2005,6 +2005,12 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .u-agents-state.is-running::before, .u-agents-state.is-crashed::before { content: "●"; margin-right: 4px; color: var(--ok); }
 .u-agents-state.is-crashed::before { color: var(--danger); }
 .u-agents-more { display: block; color: var(--text-3); }
+.u-local-usage, .u-local-window, .u-local-note { display: block; }
+.u-local-usage { margin-top: var(--s-2); }
+.u-local-window { margin-top: var(--s-2); }
+.u-local-window > a { display: inline-block; margin-top: var(--s-1); }
+.u-local-note { color: var(--text-2); }
+
 .u-profile.has-na .u-profile-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .u-na { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; color: var(--text-3); }
 .u-order { margin-left: auto; display: flex; gap: 2px; flex: none; }
