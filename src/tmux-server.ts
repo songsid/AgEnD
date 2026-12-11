@@ -298,7 +298,9 @@ export const realProbes: ServerProbes = {
     if (process.platform === "linux") {
       let exe: string | null = null, uid: number | null = null;
       try { exe = readlinkSync(`/proc/${pid}/exe`); } catch { /* unknown */ }
-      try { uid = statSync(`/proc/${pid}`).uid; } catch { /* unknown */ }
+      // The real uid from status (Fable #5136): the /proc/<pid> inode owner turns to root for a non-dumpable process on
+      // some kernels, which would make AgEnD's own server read as foreign. status stays readable under ProcSubset=pid.
+      try { const m = /^Uid:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/status`, "utf8")); uid = m ? Number(m[1]) : null; } catch { /* unknown */ }
       return { start: procStartLinux(pid), exe, uid, signalDenied };
     }
     try {
