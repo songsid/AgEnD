@@ -157,3 +157,28 @@ export const HUB_EMAIL_ANSWER_MENTIONS_MIGRATION: HubHttpMigration = {
     `);
   },
 };
+
+export const HUB_EMAIL_ACTIVITY_MIGRATION: HubHttpMigration = {
+  component: HUB_EMAIL_MIGRATION.component,
+  version: 3,
+  up(db) {
+    // Some isolated compositions apply the registry entry directly without a schema table.
+    const hasRegistry = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='hub_schema'").get();
+    if (!hasRegistry || !db.prepare("SELECT 1 FROM hub_schema WHERE component=? AND version>=2").get(HUB_EMAIL_MIGRATION.component)) {
+      HUB_EMAIL_ANSWER_MENTIONS_MIGRATION.up(db);
+    }
+    db.exec(`
+      CREATE TABLE hub_email_activity (
+        id INTEGER PRIMARY KEY CHECK(id=1), last_sent_at INTEGER, last_failure TEXT, last_failed_at INTEGER
+      );
+      INSERT INTO hub_email_activity(id,last_failure,last_failed_at)
+        SELECT id,failure,failed_at FROM hub_email_settings;
+      CREATE TABLE hub_email_daily (
+        day INTEGER NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('mention','direct','answer','test')),
+        sent INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(day,kind)
+      );
+    `);
+  },
+};

@@ -5,9 +5,9 @@ import { personFromString, type HubCore } from "../http/core.js";
 import { personKeyString } from "../identity.js";
 import { exposureOf, grantOf, grantSubjectApplies, readDirectAccess, readExposure } from "../catalog.js";
 import { HubProtocolError } from "../validation.js";
+import { emailKinds as kinds, pruneEmailActivity, readEmailActivity, recordEmailActivity } from "./activity.js";
 import { emailFailure, sendHubEmail, type HubEmailFailure, type HubEmailMessage, type HubSmtpSettings } from "./transport.js";
 
-const kinds = ["mention", "direct", "answer"] as const;
 type Kind = typeof kinds[number];
 type UnsubscribeTarget = [Kind, number];
 const unsubscribePayload = z.tuple([z.string(), z.array(z.tuple([z.enum(kinds), z.number().int().nonnegative()])).min(1).max(kinds.length)]);
@@ -106,6 +106,7 @@ export class HubEmail {
         row = settings(db);
       }
       return { ...configured(row), enabled: !!row.enabled, hasPassword: !!row.credential, skipped: row.skipped,
+        activity: readEmailActivity(db, this.core.now()),
         ...(row.failure ? { failure: { reason: row.failure, at: row.failed_at } } : {}) };
     }, fence);
   }
@@ -183,12 +184,21 @@ export class HubEmail {
     const row = this.core.atomic(settings, fence), cfg = configured(row);
     if (!cfg.host || !cfg.sender) throw new HubProtocolError("invalid");
     let to: string | null | undefined;
-    try { to = await this.recipient(person); } catch { return { ok: false, reason: "directory" }; }
+    try { to = await this.recipient(person); }
+    catch {
+      this.core.atomic(db => recordEmailActivity(db, this.core.now(), ["test"], "directory"));
+      return { ok: false, reason: "directory" };
+    }
     if (!to) return { ok: false, reason: "no-address" };
     const text = words[this.core.atomic(db => prefs(db, person), fence).lang];
     if (!sameSettings(row, this.core.atomic(settings, fence))) throw new HubProtocolError("stale");
     try { await this.deliver(cfg, this.password(row, cfg), { to, subject: text.test, text: `${text.testBody}\n\n${text.tail}` }); }
-    catch (error) { return { ok: false, reason: emailFailure(error) }; }
+    catch (error) {
+      const reason = emailFailure(error);
+      this.core.atomic(db => recordEmailActivity(db, this.core.now(), ["test"], reason));
+      return { ok: false, reason };
+    }
+    this.core.atomic(db => recordEmailActivity(db, this.core.now(), ["test"]));
     return { ok: true };
   }
 
@@ -292,6 +302,7 @@ export class HubEmail {
     try { await this.deliver(cfg, this.password(row, cfg), batch.message); }
     catch (error) { this.failed(person, row, batch.allowed, emailFailure(error)); return; }
     if (!this.stopped) this.core.atomic(db => {
+      recordEmailActivity(db, this.core.now(), batch.allowed.map(event => event.kind));
       this.remove(db, batch.allowed);
       db.prepare("UPDATE hub_email_delivery SET failures=0 WHERE person=?").run(person);
     });
@@ -300,8 +311,9 @@ export class HubEmail {
   private failed(person: string, row: SettingsRow, events: readonly MailEvent[], reason: HubEmailFailure) {
     if (this.stopped) return;
     this.core.atomic(db => {
-      if (!sameSettings(row, settings(db))) return;
       const now = this.core.now();
+      recordEmailActivity(db, now, events.map(event => event.kind), reason);
+      if (!sameSettings(row, settings(db))) return;
       const { failures } = db.prepare(`INSERT INTO hub_email_delivery(person,next_at,failures) VALUES(?,?,1)
         ON CONFLICT(person) DO UPDATE SET next_at=excluded.next_at,failures=failures+1 RETURNING failures`)
         .get(person, now + cooldown) as { failures: number };
@@ -324,6 +336,7 @@ export class HubEmail {
     const now = this.core.now();
     const { row, people } = this.core.atomic(db => {
       const row = settings(db);
+      pruneEmailActivity(db, now);
       if (!row.enabled) return { row, people: [] };
       db.prepare("DELETE FROM hub_email_queue WHERE at<?").run(now - lifetime);
       db.prepare("DELETE FROM hub_email_delivery WHERE next_at<? AND failures=0").run(now - lifetime);

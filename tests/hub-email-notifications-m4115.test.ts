@@ -1,10 +1,13 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import Database from "better-sqlite3";
 import { afterEach, expect, it, vi } from "vitest";
 import { applyHubMigrations } from "../src/hub/db.js";
-import { HUB_EMAIL_MIGRATION } from "../src/hub/email/schema.js";
+import { HUB_EMAIL_ANSWER_MENTIONS_MIGRATION, HUB_EMAIL_MIGRATION } from "../src/hub/email/schema.js";
+import { readEmailActivity, recordEmailActivity } from "../src/hub/email/activity.js";
 import { HUB_HTTP_MIGRATIONS } from "../src/hub/http/schema.js";
 import { HubEmail } from "../src/hub/email/service.js";
 import { HubCore } from "../src/hub/http/core.js";
@@ -384,6 +387,7 @@ it("upgrades the v1 email schema without resetting preferences, queue, relay set
   const db = new Database(":memory:");
   try {
     const previous = HUB_HTTP_MIGRATIONS.map(m => m.component === HUB_EMAIL_MIGRATION.component ? HUB_EMAIL_MIGRATION : m);
+    const next = HUB_HTTP_MIGRATIONS.map(m => m.component === HUB_EMAIL_MIGRATION.component ? HUB_EMAIL_ANSWER_MENTIONS_MIGRATION : m);
     applyHubMigrations(db, previous);
     const key = "corp/" + randomUUID();
     db.prepare("INSERT INTO hub_people(person,realm,object_id,display_name,login_label,status,last_checked_at) VALUES(?,'corp',?,'Aster','aster','active',1)")
@@ -403,8 +407,8 @@ it("upgrades the v1 email schema without resetting preferences, queue, relay set
     const before = state();
     const version = () => db.prepare("SELECT version FROM hub_schema WHERE component=?").get(HUB_EMAIL_MIGRATION.component);
     expect(version()).toEqual({ version: 1 });
-    applyHubMigrations(db, HUB_HTTP_MIGRATIONS);
-    applyHubMigrations(db, HUB_HTTP_MIGRATIONS);
+    applyHubMigrations(db, next);
+    applyHubMigrations(db, next);
     expect(version()).toEqual({ version: 2 });
     expect(state()).toEqual(before);
     insertPost.run("new-answer", 2, key, "answered");
@@ -417,6 +421,110 @@ it("upgrades the v1 email schema without resetting preferences, queue, relay set
     db.close();
   }
 });
+
+it("records each accepted digest by kind, tracks test sends and reports the latest failure immediately", async () => {
+  const f = await directFixture();
+  const activity = async () => (await f.r.call(f.admin, "GET", "/hub/v1/admin/email")).json.activity;
+  expect(await activity()).toEqual({
+    lastSentAt: null, sentLast7Days: { mention: 0, direct: 0, answer: 0, test: 0 }, lastFailure: null,
+  });
+  expect((await f.r.call(f.aster, "GET", "/hub/v1/admin/email")).status).toBe(403);
+  expect((await f.r.call(f.aster, "PUT", "/hub/v1/me/email", {
+    enabled: true, mention: true, direct: true, answer: true, lang: "en",
+  })).status).toBe(200);
+  await f.answer();
+  await f.directPost();
+  await f.post("@Aster a group mention in the same digest");
+  await f.post("@Aster a second group mention in the same digest");
+  await f.tick(15 * minute);
+  const firstSent = f.core.now();
+  expect(f.mail.received).toHaveLength(1);
+  expect(await activity()).toEqual({
+    lastSentAt: firstSent, sentLast7Days: { mention: 1, direct: 1, answer: 1, test: 0 }, lastFailure: null,
+  });
+  await f.tick(minute);
+  expect((await f.r.call(f.admin, "POST", "/hub/v1/admin/email/test", {})).json).toEqual({ ok: true });
+  const lastSentAt = f.core.now();
+  f.mail.reject();
+  await f.tick(minute);
+  expect((await f.r.call(f.admin, "POST", "/hub/v1/admin/email/test", {})).json).toEqual({ ok: false, reason: "relay" });
+  const testFailedAt = f.core.now();
+  expect(await activity()).toEqual({
+    lastSentAt, sentLast7Days: { mention: 1, direct: 1, answer: 1, test: 1 }, lastFailure: { reason: "relay", at: testFailedAt },
+  });
+  await f.post("@Aster a failed notification");
+  await f.tick(30 * minute);
+  const lastFailedAt = f.core.now();
+  expect((await f.r.call(f.admin, "GET", "/hub/v1/admin/email")).json.failure).toBeUndefined();
+  expect(await activity()).toEqual({
+    lastSentAt, sentLast7Days: { mention: 1, direct: 1, answer: 1, test: 1 }, lastFailure: { reason: "relay", at: lastFailedAt },
+  });
+  expect(f.r.db.prepare("SELECT SUM(sent) AS sent,SUM(failed) AS failed FROM hub_email_daily WHERE kind='test'").get())
+    .toEqual({ sent: 1, failed: 1 });
+  expect(f.r.db.prepare("SELECT SUM(sent) AS sent,SUM(failed) AS failed FROM hub_email_daily WHERE kind='mention'").get())
+    .toEqual({ sent: 1, failed: 1 });
+  await f.configure();
+  await f.r.restartHttp();
+  expect(await activity()).toMatchObject({ lastSentAt, lastFailure: { reason: "relay", at: lastFailedAt } });
+});
+
+it("reads the latest seven UTC dates and prunes older daily activity even with SMTP disabled", async () => {
+  const f = await fixture();
+  const day = 86_400_000, midnight = Math.floor(f.core.now() / day) * day, currentDay = midnight / day;
+  f.r.db.transaction(() => {
+    recordEmailActivity(f.r.db, midnight - 30 * day, ["mention"]);
+    recordEmailActivity(f.r.db, midnight - 29 * day, ["mention"]);
+    recordEmailActivity(f.r.db, midnight - 6 * day - 1, ["direct"]);
+    recordEmailActivity(f.r.db, midnight - 6 * day, ["direct"]);
+    recordEmailActivity(f.r.db, midnight, ["test"]);
+    recordEmailActivity(f.r.db, midnight + day, ["test"]);
+  })();
+  await f.tick();
+  const result = (await f.r.call(f.admin, "GET", "/hub/v1/admin/email")).json;
+  expect(result.enabled).toBe(false);
+  expect(result.activity.sentLast7Days).toEqual({ mention: 0, direct: 1, answer: 0, test: 1 });
+  expect(f.r.db.prepare("SELECT MIN(day) AS day FROM hub_email_daily").get()).toEqual({ day: currentDay - 29 });
+  expect(result.activity.lastSentAt).toBe(midnight + day);
+});
+
+it.each([HUB_EMAIL_MIGRATION, HUB_EMAIL_ANSWER_MENTIONS_MIGRATION])(
+  "preserves existing email data upgrading from schema v$version and persists aggregate-only activity after reopen",
+  migration => {
+    const scratch = mkdtempSync(join(tmpdir(), "hub-email-activity-"));
+    const path = join(scratch, "hub.sqlite");
+    let db = new Database(path);
+    try {
+      const previous = HUB_HTTP_MIGRATIONS.map(m => m.component === migration.component ? migration : m);
+      applyHubMigrations(db, previous);
+      db.prepare("UPDATE hub_email_settings SET enabled=1,skipped=5,failure='relay',failed_at=3").run();
+      db.prepare("INSERT INTO hub_email_queue VALUES('example-person','answer','example-room','example-message',4)").run();
+      applyHubMigrations(db, HUB_HTTP_MIGRATIONS);
+      expect(readEmailActivity(db, 10)).toEqual({
+        lastSentAt: null, sentLast7Days: { mention: 0, direct: 0, answer: 0, test: 0 }, lastFailure: { reason: "relay", at: 3 },
+      });
+      expect(db.prepare("SELECT enabled,skipped FROM hub_email_settings").get()).toEqual({ enabled: 1, skipped: 5 });
+      expect(db.prepare("SELECT count(*) AS count FROM hub_email_queue").get()).toEqual({ count: 1 });
+      db.transaction(() => {
+        recordEmailActivity(db, 5, ["mention", "mention", "answer"]);
+        recordEmailActivity(db, 6, ["test"], "tls");
+        recordEmailActivity(db, 5, ["direct"], "relay");
+      })();
+      db.close();
+      db = new Database(path);
+      applyHubMigrations(db, HUB_HTTP_MIGRATIONS);
+      expect(readEmailActivity(db, 10)).toEqual({
+        lastSentAt: 5, sentLast7Days: { mention: 1, direct: 0, answer: 1, test: 0 }, lastFailure: { reason: "tls", at: 6 },
+      });
+      const columns = (table: string) => (db.pragma(`table_info(${table})`) as { name: string }[]).map(column => column.name);
+      expect(columns("hub_email_activity")).toEqual(["id", "last_sent_at", "last_failure", "last_failed_at"]);
+      expect(columns("hub_email_daily")).toEqual(["day", "kind", "sent", "failed"]);
+      expect(() => applyHubMigrations(db, previous)).toThrow(/s3-email-notifications v3/);
+    } finally {
+      db.close();
+      rmSync(scratch, { recursive: true });
+    }
+  },
+);
 
 it.each(["closed room", "ineligible owner", "read permission removed", "proof retired before send"])(
   "does not mail a queued direct post after access changes: %s",
