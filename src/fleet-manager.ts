@@ -4801,6 +4801,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
                   && (interaction.kind === "permission" || interaction.kind === "dangerous_command") };
             },
             deliver: input => this.deliverHubQuestion(input),
+            stopHubTurn: (agent, cid) => this.stopWithdrawnHubTurn(agent, cid),
             updateHeld: () => this.quiescence?.armed() === true,
             agentToken: agent => this.hubAgentToken(agent),
             // attachments-v1: a question's files go into the agent's inbox; an answer's come from its own paths.
@@ -5287,6 +5288,22 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     });
     if (correlationId) this.hubQuestionInput(agent, correlationId, contactLimit);
     else { this.hubAnswerTurns.set(agent, null); this.notifyHubQuestionEnded(agent, null, background ?? undefined); }   // M-4279: not the one still waiting
+  }
+  /**
+   * M-4399 PR2: the Hub says the asker withdrew the question on `correlationId`. Stop the agent's answer only when the turn
+   * it is running now is exactly that question (its daemon's word, as kept here) — the adapter's own interrupt, nothing
+   * else: no queued message is dropped, no other question settled, no other state changed (the turn's own end arrives from
+   * the daemon as usual). Then one plain line in the owner's chat for this agent. Any other case: unchanged, logged.
+   */
+  private stopWithdrawnHubTurn(agent: string, correlationId: string): "stopped" | "not-current" | "unavailable" {
+    if (this.hubAnswerTurns.get(agent) !== correlationId) return "not-current";
+    const daemon = this.daemons.get(agent);
+    if (!daemon || isNativeExecInstance(this.fleetConfig?.instances[agent])) return "unavailable";
+    cancelRunner(daemon).catch(e => this.logger.warn({ err: e, instanceName: agent }, "Hub withdraw: interrupt failed"));
+    try { this.notifyInstanceTopic(agent, t("inst.hub_question_withdrawn")); }
+    catch (err) { this.logger.warn({ err, instanceName: agent }, "Hub withdraw: the owner's line could not be posted"); }
+    this.logger.info({ instanceName: agent }, "Hub question withdrawn by its asker: the answer was stopped");
+    return "stopped";
   }
   /** M-3660: a daemon's Hub turn signal (from its current connection). "unknown" (an unreadable turn record) changes nothing. */
   private hubTurnSignal(agent: string, msg: Record<string, unknown>): void {

@@ -1,4 +1,5 @@
 import { uuid } from "./validation.js";
+import { HUB_QUESTION_WITHDRAW_CAPABILITY } from "./question-withdraw-model.js";
 import { HUB_ELIGIBILITY_STALE_MS } from "./kept-age.js";
 import { previewSharePage, type PreviewPage } from "./preview-share-source.js";
 import { effectiveExposureState, exposureShared } from "./exposure-state.js";
@@ -659,16 +660,26 @@ export class HubRoomsService {
   async withdrawOwnQuestion(ctx: HubRequestContext, roomId: string, messageId: string): Promise<{ ok: boolean }> {
     if (ctx.application) throw new HubProtocolError("denied");
     const asker = await ctx.requirePerson(), me = personKeyString(asker);
-    return this.core.atomic((db, tx) => {
+    const done = this.core.atomic((db, tx) => {
       const msg = readMessage(db, messageId);
       if (!msg || msg.room_id !== roomId || msg.asker !== me) throw new HubProtocolError("not-found");
-      if (msg.deleted_at != null || msg.answer_id || !["queued", "delivered", "consumed"].includes(msg.stage)) return { ok: false };
+      if (msg.deleted_at != null || msg.answer_id || !["queued", "delivered", "consumed"].includes(msg.stage)) return { ok: false, fleetId: null };
       const now = this.core.now();
       db.prepare("UPDATE hub_messages SET stage='cancelled',reason_code='author-withdrawn',stage_at=? WHERE id=?").run(now, messageId);
       this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: asker },
         action: "question.withdrawn", result: "completed", reasonCode: "author", roomId, messageId });
-      return { ok: true };
+      // M-4399 PR2: a question already sent to its Fleet may be in its agent's hands: that Fleet is told after commit.
+      return { ok: true, fleetId: msg.fleet_id && (msg.sent_epoch > 0 || msg.stage !== "queued") ? msg.fleet_id : null };
     }, { assertCurrent() { if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } });
+    if (done.fleetId) await this.withdrawnNotice(done.fleetId, roomId, messageId);
+    return { ok: done.ok };
+  }
+  /** M-4399 PR2: the notice to the Fleet holding a withdrawn 1:1 question (its current link, question-withdraw-v1 only). */
+  private async withdrawnNotice(fleetId: string, roomId: string, messageId: string): Promise<void> {
+    const link = this.links.get(fleetId), transport = this.core.deps.transport();
+    if (!transport || !link?.current() || !link.features.has(HUB_QUESTION_WITHDRAW_CAPABILITY)) return;
+    try { await transport.send(fleetId, { v: 1, type: "question.withdraw", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: { roomId, messageId } }); }
+    catch { /* a notice: the Hub already refuses a late answer */ }
   }
 
   /** The room's entries after `after`, for its asker only — both people and the grant re-checked; paced per session. */

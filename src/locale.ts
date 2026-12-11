@@ -547,6 +547,8 @@ const enMessages = {
     "needs.reason.terminal_input": "May be waiting for input",
     "inst.session_oom_proof": "anonymous RSS {0}% of RAM; {1}× the largest other task's RSS",
     "inst.oom_unclear_stopped": "crashed repeatedly (out of memory, cause unclear)",
+    // M-4399 PR2: the owner's chat, when a Hub asker's withdraw stopped this agent's answer (no asker name).
+    "inst.hub_question_withdrawn": "The person who asked withdrew this Hub question, so the answer was stopped.",
     "inst.oom_unclear_choice": "🛑 {0}: crashed repeatedly (out of memory, cause unclear). Automatic recovery stopped at the ordinary crash limit. Resume retries the preserved session; Fresh session keeps its transcript and starts a new one.",
     "inst.session_oom_choice": "🛑 {0}: automatic recovery stopped after two self-caused OOMs ({1}). Resume retries the preserved session; Fresh session keeps its transcript and starts a new one.",
     "inst.session_oom_resume": "Resume",
@@ -2817,6 +2819,7 @@ const zhTWMessages: { [K in keyof typeof enMessages]: string } = {
     "needs.reason.terminal_input": "可能在等輸入",
     "inst.session_oom_proof": "匿名記憶體佔 RAM 的 {0}%，為其他最大程序 RSS 的 {1} 倍",
     "inst.oom_unclear_stopped": "反覆當機（記憶體不足，原因不明）",
+    "inst.hub_question_withdrawn": "提問的人撤回了這個 Hub 問題，回答已停止。",
     "inst.oom_unclear_choice": "🛑 {0}：反覆當機（記憶體不足，原因不明），已達一般當機重試上限並停止自動恢復。「繼續」會重試保留的工作階段；「新的工作階段」會保留舊對話紀錄並重新開始。",
     "inst.session_oom_choice": "🛑 {0}：已因兩次可歸因於自身的記憶體不足停止自動恢復（{1}）。「繼續」會重試保留的工作階段；「新的工作階段」會保留舊對話紀錄並重新開始。",
     "inst.session_oom_resume": "繼續",

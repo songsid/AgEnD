@@ -1,4 +1,5 @@
 import { sharingWaitReason, expiredSharingWait } from "../sharing-wait-model.js";
+import { HUB_QUESTION_WITHDRAW_CAPABILITY } from "../question-withdraw-model.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../room-react-ack-model.js";
 import {roomDeliveryAsker} from "./asker-identity.js";
 import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY,ROOM_ASKER_FRESH_MS,ROOM_ASKER_RETENTION_MS} from "../room-asker-identity-model.js";
@@ -71,6 +72,21 @@ export class HubRoomAgents {
     private readonly committed: (postId: string) => void = () => {}) {}
   private live(): boolean { return !this.stopped && this.core.live(); }
   private supports(link: HubLinkContext): boolean { return link.current() && link.features.has("welcome-caps-v1") && link.features.has(HUB_ROOM_ASK_CAPABILITY); }
+  /**
+   * M-4399 PR2: after a withdraw commits, tell each Fleet that was already sent one of these deliveries, on its current
+   * link and only if it took question-withdraw-v1, so its agent can stop answering. A notice: nothing waits on it, and a
+   * failure leaves the withdraw as it is (the late answer is discarded either way).
+   */
+  async withdrawn(sent: readonly { id: string; fleetId: string; roomId: string }[]): Promise<void> {
+    const transport = this.core.deps.transport();
+    if (!transport || !this.live()) return;
+    for (const d of sent) {
+      const link = this.links.get(d.fleetId);
+      if (!link?.current() || !link.features.has(HUB_QUESTION_WITHDRAW_CAPABILITY)) continue;
+      try { await transport.send(d.fleetId, { v: 1, type: "question.withdraw", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: { roomId: d.roomId, messageId: d.id } }); }
+      catch { /* a notice: the Hub already discards a late answer */ }
+    }
+  }
   noteLink(link: HubLinkContext): void {
     if (this.links.get(link.fleetId) === link) return;
     this.links.set(link.fleetId, link);

@@ -202,6 +202,16 @@ export class HubRoomAskAdapter {
     try { if (this.read(row).local.agent !== agent) return null; } catch { return null; }
     return row.state === "answered" || row.state === "acked" || this.reactionSettled(this.read(row));
   }
+  /**
+   * M-4399 PR2: the agent and correlation id of this room delivery (`messageId`: the delivery id room.ask carried) while
+   * its agent may be answering it — only for exactly `roomId`. null: not one here, another room, or not being answered.
+   */
+  withdrawnTurn(messageId: string, roomId: string): { agent: string; correlationId: string } | null {
+    if (this.closed) return null;
+    const row = this.row(messageId);
+    if (!row || (row.state !== "input" && row.state !== "delivered")) return null;
+    try { const saved = this.read(row); return saved.ask.roomId === roomId ? { agent: saved.local.agent, correlationId: row.cid } : null; } catch { return null; }
+  }
   hasOpenQuestion(agent:string):boolean {
     return !this.closed&&this.rows().some(row=>["input","delivered"].includes(row.state)&&this.read(row).local.agent===agent&&!this.reactionSettled(this.read(row)));
   }
