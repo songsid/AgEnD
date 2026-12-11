@@ -1,5 +1,5 @@
 import { sharingWaitReason, expiredSharingWait } from "../sharing-wait-model.js";
-import { HUB_QUESTION_WITHDRAW_CAPABILITY } from "../question-withdraw-model.js";
+import { HUB_QUESTION_WITHDRAW_CAPABILITY, withinNotice } from "../question-withdraw-model.js";
 import { HUB_ROOM_REACT_ACK_CAPABILITY } from "../room-react-ack-model.js";
 import {roomDeliveryAsker} from "./asker-identity.js";
 import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY,ROOM_ASKER_FRESH_MS,ROOM_ASKER_RETENTION_MS} from "../room-asker-identity-model.js";
@@ -77,15 +77,15 @@ export class HubRoomAgents {
    * link and only if it took question-withdraw-v1, so its agent can stop answering. A notice: nothing waits on it, and a
    * failure leaves the withdraw as it is (the late answer is discarded either way).
    */
-  async withdrawn(sent: readonly { id: string; fleetId: string; roomId: string }[]): Promise<void> {
+  withdrawn(sent: readonly { id: string; fleetId: string; roomId: string }[]): Promise<void> {
     const transport = this.core.deps.transport();
-    if (!transport || !this.live()) return;
-    for (const d of sent) {
+    if (!transport || !this.live()) return Promise.resolve();
+    // Prism #5158: in parallel, each bounded; the caller never waits on it (the withdraw is already committed).
+    return Promise.allSettled(sent.map(d => {
       const link = this.links.get(d.fleetId);
-      if (!link?.current() || !link.features.has(HUB_QUESTION_WITHDRAW_CAPABILITY)) continue;
-      try { await transport.send(d.fleetId, { v: 1, type: "question.withdraw", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: { roomId: d.roomId, messageId: d.id } }); }
-      catch { /* a notice: the Hub already discards a late answer */ }
-    }
+      if (!link?.current() || !link.features.has(HUB_QUESTION_WITHDRAW_CAPABILITY)) return Promise.resolve();
+      return withinNotice(transport.send(d.fleetId, { v: 1, type: "question.withdraw", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: { roomId: d.roomId, messageId: d.id } }));
+    })).then(() => undefined);
   }
   noteLink(link: HubLinkContext): void {
     if (this.links.get(link.fleetId) === link) return;

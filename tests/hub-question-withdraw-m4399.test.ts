@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { randomBytes, randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { s3bRig } from "./helpers/hub-s3b-rig.js";
@@ -21,6 +21,9 @@ import { memberLinkCapabilities, withdrawHubTurn } from "../src/hub/compose/memb
 import { hubLinkCapabilities } from "../src/hub/compose/server.js";
 import { HUB_QUESTION_WITHDRAW_CAPABILITY } from "../src/hub/question-withdraw-model.js";
 import { FleetManager } from "../src/fleet-manager.js";
+import { Daemon } from "../src/daemon.js";
+import { ClaudeCodeBackend } from "../src/backend/claude-code.js";
+import { withinNotice } from "../src/hub/question-withdraw-model.js";
 import type { HubExposure, HubRoomAsk } from "../src/hub/types.js";
 
 let r: Awaited<ReturnType<typeof s3bRig>> | undefined;
@@ -79,7 +82,7 @@ async function group() {
   const messages = `/hub/v1/rooms/${id}/messages`;
   const ask = async (mentions: string[]) => (await r!.call(a, "POST", messages, { text: "Q", mentions, idempotencyKey: randomUUID() })).json.id as string;
   const askOf = (exposureId: string) => r!.sent.filter(s => s.frame.type === "room.ask" && (s.frame.payload as HubRoomAsk).exposureId === exposureId).map(s => (s.frame.payload as HubRoomAsk).messageId);
-  return { a, id, messages, ask, askOf, eNew, eOld, fleetNew, fleetOld };
+  return { a, id, messages, ask, askOf, eNew, eOld, fleetNew, fleetOld, linkNew };
 }
 
 describe("the Hub tells the Fleet that holds a withdrawn group question", () => {
@@ -87,7 +90,15 @@ describe("the Hub tells the Fleet that holds a withdrawn group question", () => 
     const w = await group(), post = await w.ask([w.eNew.id, w.eOld.id]);
     await vi.waitFor(() => { expect(w.askOf(w.eNew.id)).toHaveLength(1); expect(w.askOf(w.eOld.id)).toHaveLength(1); });
     expect((await r!.call(w.a, "POST", `${w.messages}/${post}/withdraw`, {})).status).toBe(200);
-    expect(withdrawals()).toEqual([{ fleetId: w.fleetNew, payload: { roomId: w.id, messageId: w.askOf(w.eNew.id)[0] } }]);
+    await vi.waitFor(() => expect(withdrawals()).toEqual([{ fleetId: w.fleetNew, payload: { roomId: w.id, messageId: w.askOf(w.eNew.id)[0] } }]));
+  });
+  it("nothing to a Fleet whose link is no longer current (Fable #5158)", async () => {
+    const w = await group(), post = await w.ask([w.eNew.id]);
+    await vi.waitFor(() => expect(w.askOf(w.eNew.id)).toHaveLength(1));
+    w.linkNew.alive = false;                              // that link was replaced (or ended) since the question went out
+    expect((await r!.call(w.a, "POST", `${w.messages}/${post}/withdraw`, {})).status).toBe(200);
+    await new Promise(d => setTimeout(d, 20));
+    expect(withdrawals()).toEqual([]);
   });
   it("nothing for a delivery never sent (queued): no agent has it", async () => {
     const w = await group(); r!.setTransport(false);
@@ -108,15 +119,53 @@ async function direct(withdrawCap: boolean) {
   const roomId = (await r.call(a, "POST", "/hub/v1/rooms", { exposureId, grantId: grant.json.grant.id })).json.room.id as string;
   const messages = `/hub/v1/rooms/${roomId}/messages`;
   const ask = async () => (await r!.call(a, "POST", messages, { text: "Q", idempotencyKey: randomUUID() })).json.id as string;
-  return { a, fleetId, roomId, messages, ask };
+  return { a, fleetId, roomId, messages, ask, link };
 }
+
+describe("the withdraw never waits on a notice (Prism #5158)", () => {
+  const holdNotices = () => {
+    const real = r!.httpDeps.transport;
+    (r!.httpDeps as any).transport = () => { const t = real(); return t && { ...t, send: (fleetId: string, frame: any) => frame.type === "question.withdraw" ? new Promise(() => {}) : t.send(fleetId, frame) }; };
+  };
+  it("group: a Fleet that never accepts the notice does not hold the committed withdraw", async () => {
+    const w = await group(), post = await w.ask([w.eNew.id]);
+    await vi.waitFor(() => expect(w.askOf(w.eNew.id)).toHaveLength(1));
+    holdNotices();
+    const out = await Promise.race([r!.call(w.a, "POST", `${w.messages}/${post}/withdraw`, {}), new Promise<null>(d => setTimeout(() => d(null), 2_000))]);
+    expect(out?.status).toBe(200);
+  });
+  it("1:1: the same", async () => {
+    const w = await direct(true), id = await w.ask();
+    await vi.waitFor(() => expect(r!.sent.some(s => s.frame.type === "question")).toBe(true));
+    holdNotices();
+    const out = await Promise.race([r!.call(w.a, "POST", `${w.messages}/${id}/withdraw`, {}), new Promise<null>(d => setTimeout(() => d(null), 2_000))]);
+    expect(out?.status).toBe(200);
+  });
+  it("a notice the Fleet never accepts is given up after its bound", async () => {
+    vi.useFakeTimers();
+    try {
+      let settled = false;
+      void withinNotice(new Promise(() => {}), 5_000).then(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(4_999); expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1); expect(settled).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+});
 
 describe("the Hub tells the Fleet that holds a withdrawn 1:1 question", () => {
   it("once it was sent there, with question-withdraw-v1: the room and the question id", async () => {
     const w = await direct(true), id = await w.ask();
     await vi.waitFor(() => expect(r!.sent.some(s => s.frame.type === "question")).toBe(true));
     expect((await r!.call(w.a, "POST", `${w.messages}/${id}/withdraw`, {})).status).toBe(200);
-    expect(withdrawals()).toEqual([{ fleetId: w.fleetId, payload: { roomId: w.roomId, messageId: id } }]);
+    await vi.waitFor(() => expect(withdrawals()).toEqual([{ fleetId: w.fleetId, payload: { roomId: w.roomId, messageId: id } }]));
+  });
+  it("nothing to a Fleet whose link is no longer current (Fable #5158)", async () => {
+    const w = await direct(true), id = await w.ask();
+    await vi.waitFor(() => expect(r!.sent.some(s => s.frame.type === "question")).toBe(true));
+    w.link.alive = false;
+    expect((await r!.call(w.a, "POST", `${w.messages}/${id}/withdraw`, {})).status).toBe(200);
+    await new Promise(d => setTimeout(d, 20));
+    expect(withdrawals()).toEqual([]);
   });
   it("nothing to an older Fleet (no question-withdraw-v1)", async () => {
     const w = await direct(false), id = await w.ask();
@@ -137,63 +186,105 @@ describe("the Hub tells the Fleet that holds a withdrawn 1:1 question", () => {
 describe("the member finds the turn and asks its host to stop it", () => {
   const turn = { agent: "worker", correlationId: "hub-1" };
   const source = (hit: string | null, roomOk = "room-1") => ({ withdrawnTurn: (m: string, room: string) => m === hit && room === roomOk ? turn : null });
-  it("stops through the host for the source that has it; the outcome is the host's", () => {
-    const stop = vi.fn((_a: string, _c: string) => "stopped" as const);
-    expect(withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [source(null), source("m-1")], stop)).toBe("stopped");
+  it("stops through the host for the source that has it; the outcome is the host's", async () => {
+    const stop = vi.fn(async (_a: string, _c: string) => "stopped" as const);
+    expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [source(null), source("m-1")], stop)).toBe("stopped");
     expect(stop).toHaveBeenCalledExactlyOnceWith("worker", "hub-1");
-    expect(withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [source("m-1")], () => "not-current")).toBe("not-current");
+    expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [source("m-1")], async () => "not-current")).toBe("not-current");
+    expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [source("m-1")], async () => { throw new Error("gone"); })).toBe("failed");
   });
-  it("not found (another message, another room), no host, or a failing lookup: nothing is stopped", () => {
-    const stop = vi.fn(() => "stopped" as const);
-    expect(withdrawHubTurn({ roomId: "room-1", messageId: "m-2" }, [source("m-1")], stop)).toBe("not-found");
-    expect(withdrawHubTurn({ roomId: "room-2", messageId: "m-1" }, [source("m-1")], stop)).toBe("not-found");
+  it("not found (another message, another room), no host, or a failing lookup: nothing is stopped", async () => {
+    const stop = vi.fn(async () => "stopped" as const);
+    expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-2" }, [source("m-1")], stop)).toBe("not-found");
+    expect(await withdrawHubTurn({ roomId: "room-2", messageId: "m-1" }, [source("m-1")], stop)).toBe("not-found");
     expect(stop).not.toHaveBeenCalled();
-    expect(withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [source("m-1")], undefined)).toBe("unavailable");
-    expect(withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [{ withdrawnTurn: () => { throw new Error("db closed"); } }], stop)).toBe("failed");
+    expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [source("m-1")], undefined)).toBe("unavailable");
+    expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [{ withdrawnTurn: () => { throw new Error("db closed"); } }], stop)).toBe("failed");
     // Fable #5158: a frame on a link already replaced is ignored before any lookup.
     const lookup = vi.fn(() => turn);
-    expect(withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [{ withdrawnTurn: lookup }], stop, () => false)).toBe("stale-link");
+    expect(await withdrawHubTurn({ roomId: "room-1", messageId: "m-1" }, [{ withdrawnTurn: lookup }], stop, () => false)).toBe("stale-link");
     expect(lookup).not.toHaveBeenCalled();
   });
 });
 
-describe("FleetManager stops only the agent's current Hub turn, with one line for the owner", () => {
-  const withFm = (run: (fm: FleetManager, escapes: string[], lines: [string, string][]) => void) => () => {
+describe("FleetManager asks the agent's daemon, and tells the owner only once the stop is confirmed", () => {
+  type Answer = "stopped" | "not-current" | "no-key";
+  const withFm = (run: (fm: FleetManager, asked: [string, string][], lines: [string, string][], answer: (a: Answer | Error) => void) => Promise<void>) => async () => {
     const dir = mkdtempSync(join(tmpdir(), "hub-withdraw-m4399-"));
-    const fm = new FleetManager(dir), escapes: string[] = [], lines: [string, string][] = [];
+    const fm = new FleetManager(dir), asked: [string, string][] = [], lines: [string, string][] = [];
+    let next: Answer | Error = "stopped";
     try {
       (fm as any).fleetConfig = { instances: { worker: {}, other: {} } };
-      for (const name of ["worker", "other"]) (fm as any).daemons.set(name, { sendEscape: async () => { escapes.push(name); } });
+      for (const name of ["worker", "other"]) (fm as any).daemons.set(name, { stopWithdrawnHubTurn: async (cid: string) => { asked.push([name, cid]); if (next instanceof Error) throw next; return next; } });
       vi.spyOn(fm, "notifyInstanceTopic").mockImplementation((name: string, text: string) => { lines.push([name, text]); return true; });
-      run(fm, escapes, lines);
+      await run(fm, asked, lines, a => { next = a; });
     } finally { rmSync(dir, { recursive: true, force: true }); }
   };
-  const stop = (fm: FleetManager, agent: string, cid: string) => (fm as any).stopWithdrawnHubTurn(agent, cid);
-  it("the current turn is exactly that question: interrupted, and the owner's chat says so once", withFm((fm, escapes, lines) => {
-    (fm as any).hubTurnSignal("worker", { type: "hub_question_input", correlationId: "hub-q1", contactLimit: false });
+  const stop = (fm: FleetManager, agent: string, cid: string) => (fm as any).stopWithdrawnHubTurn(agent, cid) as Promise<string>;
+  it("the daemon confirms the stop: one line for the owner, and nothing like a person's Stop", withFm(async (fm, asked, lines) => {
     const cancel = vi.spyOn(fm, "cancelInstance");
-    expect(stop(fm, "worker", "hub-q1")).toBe("stopped");
-    expect(escapes).toEqual(["worker"]);
+    expect(await stop(fm, "worker", "hub-q1")).toBe("stopped");
+    expect(asked).toEqual([["worker", "hub-q1"]]);
     expect(lines).toEqual([["worker", "The person who asked withdrew this Hub question, so the answer was stopped."]]);
     expect(cancel).not.toHaveBeenCalled();                               // no queued message dropped, nothing else settled
   }));
-  it("another question's turn, no turn, or another agent: nothing is interrupted or posted", withFm((fm, escapes, lines) => {
-    (fm as any).hubTurnSignal("worker", { type: "hub_question_input", correlationId: "hub-q2", contactLimit: false });
-    expect(stop(fm, "worker", "hub-q1")).toBe("not-current");
-    expect(stop(fm, "other", "hub-q2")).toBe("not-current");
-    (fm as any).hubTurnSignal("worker", { type: "hub_question_turn_ended", correlationId: "hub-q2" });
-    expect(stop(fm, "worker", "hub-q2")).toBe("not-current");
-    expect(escapes).toEqual([]); expect(lines).toEqual([]);
+  it("not its turn, no key sent, or a failed interrupt: no line", withFm(async (fm, _asked, lines, answer) => {
+    answer("not-current"); expect(await stop(fm, "worker", "hub-q1")).toBe("not-current");
+    answer("no-key"); expect(await stop(fm, "worker", "hub-q1")).toBe("unavailable");
+    answer(new Error("pane gone")); expect(await stop(fm, "worker", "hub-q1")).toBe("unavailable");
+    expect(lines).toEqual([]);
   }));
-  it("an agent with no daemon, or a native runtime agent: unavailable, nothing posted", withFm((fm, escapes, lines) => {
-    (fm as any).hubTurnSignal("worker", { type: "hub_question_input", correlationId: "hub-q1", contactLimit: false });
-    (fm as any).hubTurnSignal("other", { type: "hub_question_input", correlationId: "hub-q2", contactLimit: false });
+  it("an agent with no daemon, a daemon without the guarded stop, or a native runtime agent: unavailable, not asked", withFm(async (fm, asked, lines) => {
     (fm as any).daemons.delete("worker");
-    expect(stop(fm, "worker", "hub-q1")).toBe("unavailable");
-    (fm as any).fleetConfig.instances.other = { runtime: "windows" };   // a native Windows agent: not interrupted from here
-    expect(stop(fm, "other", "hub-q2")).toBe("unavailable");
-    expect(escapes).toEqual([]); expect(lines).toEqual([]);
+    expect(await stop(fm, "worker", "hub-q1")).toBe("unavailable");
+    (fm as any).daemons.set("worker", { sendEscape: async () => {} });
+    expect(await stop(fm, "worker", "hub-q1")).toBe("unavailable");
+    (fm as any).fleetConfig.instances.other = { runtime: "windows" };
+    expect(await stop(fm, "other", "hub-q2")).toBe("unavailable");
+    expect(asked).toEqual([]); expect(lines).toEqual([]);
   }));
+});
+
+describe("the daemon interrupts only its own live turn for that question, under its pane write lock", () => {
+  const logger = { info() {}, warn() {}, error() {}, debug() {}, child() { return logger; } } as any;
+  function daemon(keyResult: boolean | Error = true) {
+    const root = mkdtempSync(join(tmpdir(), "hub-withdraw-d-")), dir = join(root, "instances", "rep");
+    mkdirSync(dir, { recursive: true });
+    const d: any = new Daemon("rep", { working_directory: root, backend: "claude-code", log_level: "silent",
+      restart_policy: { max_retries: 0, backoff: "linear", reset_after: 0 }, context_guardian: { grace_period_ms: 600_000, max_age_hours: 0 } } as any,
+      dir, false, new ClaudeCodeBackend(dir) as any, {} as any, logger);
+    const keys: string[] = [];
+    d.tmux = { sendSpecialKey: vi.fn(async (k: string) => { keys.push(k); if (keyResult instanceof Error) throw keyResult; return keyResult; }), capturePane: async () => "" };
+    const turn = (cid: string | null) => { d.hubAnswerTurnState = cid ? { correlationId: cid, contactLimit: true, sawWorking: true, restored: false } : null; };
+    return { d, keys, turn, done: () => rmSync(root, { recursive: true, force: true }) };
+  }
+  it("its live turn is that question: the key is sent, stopped", async () => {
+    const x = daemon(); try { x.turn("hub-a"); expect(await x.d.stopWithdrawnHubTurn("hub-a")).toBe("stopped"); expect(x.keys).toEqual(["Escape"]); } finally { x.done(); }
+  });
+  it("another question's turn, or none: no key", async () => {
+    const x = daemon(); try {
+      x.turn("hub-b"); expect(await x.d.stopWithdrawnHubTurn("hub-a")).toBe("not-current");
+      x.turn(null); expect(await x.d.stopWithdrawnHubTurn("hub-a")).toBe("not-current");
+      expect(x.keys).toEqual([]);
+    } finally { x.done(); }
+  });
+  it("a key refused or failed, or no pane: no-key (never reported stopped)", async () => {
+    for (const r of [false, new Error("tmux gone")]) { const x = daemon(r); try { x.turn("hub-a"); expect(await x.d.stopWithdrawnHubTurn("hub-a")).toBe("no-key"); } finally { x.done(); } }
+    const x = daemon(); try { x.turn("hub-a"); x.d.tmux = null; expect(await x.d.stopWithdrawnHubTurn("hub-a")).toBe("no-key"); } finally { x.done(); }
+  });
+  it("a new delivery's write already holds the pane (its turn set, the old turn's end not yet told): the old withdraw sends nothing", async () => {
+    const x = daemon(); try {
+      x.turn("hub-old");
+      let release!: () => void; const held = new Promise<void>(r => { release = r; });
+      const write = x.d.paneWriteLock.run(async () => { x.turn("hub-new"); await held; });   // the next question's write
+      const stopping = x.d.stopWithdrawnHubTurn("hub-old");
+      await new Promise(r => setTimeout(r, 10));
+      expect(x.keys).toEqual([]);                                        // waits for the write, never keys into it
+      release(); await write;
+      expect(await stopping).toBe("not-current");
+      expect(x.keys).toEqual([]);
+    } finally { x.done(); }
+  });
 });
 
 // End to end over pinned TLS/WSS: the real Hub, a real member link and the real room-ask adapter (as R3's integration).
@@ -218,7 +309,7 @@ describe("end to end: a withdrawn room question reaches the Fleet holding it, an
         const source = bridge(link); adapter!.connected(source);
         if (frame.type === "room.ask") adapter!.accept(frame.payload, source);
         if (frame.type === "room.answer-ack") adapter!.acknowledge(frame.payload, source);
-        if (frame.type === "question.withdraw") outcomes.push(withdrawHubTurn(frame.payload, [adapter!], (agent, cid) => { stops.push([agent, cid]); return "stopped"; }));
+        if (frame.type === "question.withdraw") outcomes.push(await withdrawHubTurn(frame.payload, [adapter!], async (agent, cid) => { stops.push([agent, cid]); return "stopped"; }));
       }, undefined, capabilities);
       await member.value.start(); adapter.connected(bridge(member.state.link!));
       expect(member.state.link!.features.has(W)).toBe(true);

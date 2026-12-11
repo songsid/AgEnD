@@ -1,5 +1,5 @@
 import { uuid } from "./validation.js";
-import { HUB_QUESTION_WITHDRAW_CAPABILITY } from "./question-withdraw-model.js";
+import { HUB_QUESTION_WITHDRAW_CAPABILITY, withinNotice } from "./question-withdraw-model.js";
 import { HUB_ELIGIBILITY_STALE_MS } from "./kept-age.js";
 import { previewSharePage, type PreviewPage } from "./preview-share-source.js";
 import { effectiveExposureState, exposureShared } from "./exposure-state.js";
@@ -671,15 +671,14 @@ export class HubRoomsService {
       // M-4399 PR2: a question already sent to its Fleet may be in its agent's hands: that Fleet is told after commit.
       return { ok: true, fleetId: msg.fleet_id && (msg.sent_epoch > 0 || msg.stage !== "queued") ? msg.fleet_id : null };
     }, { assertCurrent() { if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } });
-    if (done.fleetId) await this.withdrawnNotice(done.fleetId, roomId, messageId);
+    if (done.fleetId) void this.withdrawnNotice(done.fleetId, roomId, messageId);   // Prism #5158: after commit, never awaited
     return { ok: done.ok };
   }
   /** M-4399 PR2: the notice to the Fleet holding a withdrawn 1:1 question (its current link, question-withdraw-v1 only). */
   private async withdrawnNotice(fleetId: string, roomId: string, messageId: string): Promise<void> {
     const link = this.links.get(fleetId), transport = this.core.deps.transport();
     if (!transport || !link?.current() || !link.features.has(HUB_QUESTION_WITHDRAW_CAPABILITY)) return;
-    try { await transport.send(fleetId, { v: 1, type: "question.withdraw", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: { roomId, messageId } }); }
-    catch { /* a notice: the Hub already refuses a late answer */ }
+    await withinNotice(transport.send(fleetId, { v: 1, type: "question.withdraw", requestId: randomUUID(), linkEpoch: link.linkEpoch, payload: { roomId, messageId } }));
   }
 
   /** The room's entries after `after`, for its asker only — both people and the grant re-checked; paced per session. */

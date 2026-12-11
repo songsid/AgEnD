@@ -10,3 +10,10 @@ import { uuid } from "./validation.js";
 export const HUB_QUESTION_WITHDRAW_CAPABILITY = "question-withdraw-v1";
 export const questionWithdrawSchema = z.strictObject({ roomId: uuid, messageId: uuid });
 export type HubQuestionWithdraw = z.infer<typeof questionWithdrawSchema>;
+/** M-4399 PR2: how long a withdraw notice may take to be accepted before it is given up (a notice; the answer is discarded anyway). */
+export const WITHDRAW_NOTICE_MS = 5_000;
+export function withinNotice(send: Promise<unknown>, ms = WITHDRAW_NOTICE_MS): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([send.then(() => undefined, () => undefined), new Promise<void>(done => { timer = setTimeout(done, ms); timer.unref?.(); })])
+    .finally(() => clearTimeout(timer));
+}

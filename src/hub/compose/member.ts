@@ -201,7 +201,7 @@ export interface HubRepresentativeHost {
    * turn only if it is answering exactly that question now; change nothing else. Absent: this Fleet never offers
    * question-withdraw-v1, so the Hub never sends it (a late answer is discarded there).
    */
-  stopHubTurn?(agent: string, correlationId: string): "stopped" | "not-current" | "unavailable";
+  stopHubTurn?(agent: string, correlationId: string): Promise<"stopped" | "not-current" | "unavailable">;
   /** M-3127: the `react` hook for a room question's correlation id (null: detached). Absent: this Fleet has none. */
   attachReacts?(handler: ((input: { correlationId: string; caller: string; emoji: string; callerCurrent(): boolean; requestScope?:import("../../request-hub-output.js").RequestHubOutputScope }) => Promise<HubReportOutcome> | null) | null): void;
 }
@@ -1064,8 +1064,9 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           // M-4399 PR2: its asker withdrew a question this Fleet holds (on this link: only its own deliveries are found).
           // Stop the answering agent's turn only when that turn is exactly this question; anything else is logged, unchanged.
           if (frame.type === "question.withdraw") {
-            const outcome = withdrawHubTurn(frame.payload, [room, service], options.representative.stopHubTurn, () => roomLink(l).current());
-            options.log(outcome === "failed" ? "warn" : "info", "Hub question withdrawn by its asker", { messageId: frame.payload.messageId, outcome });
+            // A notice: the link is never held on the stop (the daemon waits for its pane lock).
+            void withdrawHubTurn(frame.payload, [room, service], options.representative.stopHubTurn, () => roomLink(l).current())
+              .then(outcome => options.log(outcome === "failed" ? "warn" : "info", "Hub question withdrawn by its asker", { messageId: frame.payload.messageId, outcome }));
             return Promise.resolve();
           }
           // M-3127: a reaction's result — a refusal is logged; nothing is retried (a gesture, not an answer).
@@ -1199,14 +1200,14 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
  * that arrives on a link already replaced is ignored, as room.answer-ack is).
  */
 export type HubWithdrawOutcome = "stopped" | "not-current" | "unavailable" | "not-found" | "failed" | "stale-link";
-export function withdrawHubTurn(payload: { roomId: string; messageId: string },
+export async function withdrawHubTurn(payload: { roomId: string; messageId: string },
   sources: readonly { withdrawnTurn(messageId: string, roomId: string): { agent: string; correlationId: string } | null }[],
-  stop: HubRepresentativeHost["stopHubTurn"], current: () => boolean = () => true): HubWithdrawOutcome {
+  stop: HubRepresentativeHost["stopHubTurn"], current: () => boolean = () => true): Promise<HubWithdrawOutcome> {
   try {
     if (!current()) return "stale-link";
     for (const source of sources) {
       const turn = source.withdrawnTurn(payload.messageId, payload.roomId);
-      if (turn) return stop ? stop(turn.agent, turn.correlationId) : "unavailable";
+      if (turn) return stop ? await stop(turn.agent, turn.correlationId) : "unavailable";
     }
     return "not-found";
   } catch { return "failed"; }

@@ -1377,7 +1377,7 @@ export class HubGroupRooms {
       const rows = [post.id, ...replies].map(id => db.prepare("SELECT * FROM hub_room_posts WHERE id=?").get(id) as PostRow);
       return { count: replies.length, rows, sent };
     }, this.fence(ctx));
-    await this.agents.withdrawn(done.sent);
+    void this.agents.withdrawn(done.sent);   // Prism #5158: after commit, never awaited
     for (const row of done.rows) this.emit({ type: "message.updated", roomId, data: { roomId, message: this.projection(row) }, sequence: row.sequence });
     this.emit({ type: "room.changed", roomId, data: { roomId } });
     return { ok: true, withdrawn: done.count };

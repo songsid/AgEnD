@@ -6149,23 +6149,39 @@ export class Daemon extends EventEmitter {
    * The cost is accepted: an Escape landing between a paste and its Enter discards
    * that message, which is what the user asked for anyway.
    */
-  async sendEscape(): Promise<void> {
+  async sendEscape(): Promise<void> { await this.sendCancelKey(); }
+
+  /** The interrupt key itself: true only when it was confirmed sent (no pane, an unreadable native screen, or a refused
+   *  write: false). */
+  private async sendCancelKey(): Promise<boolean> {
     const cancelKey = this.backend?.getCancelKey() ?? "Escape";
     const tmux = this.tmux;
-    if (!tmux) return;
+    if (!tmux) return false;
     // M-4044: the backend may meet this key with a question that only AgEnD's own Stop should answer — told only once
     // the key is confirmed sent (a failed or withheld write never arms an answer to someone else's question).
-    const noteSent = (sent: boolean) => { if (sent) try { this.backend?.noteCancelSent?.(); } catch { /* bookkeeping never blocks the Stop */ } };
+    const noteSent = (sent: boolean) => { if (sent) try { this.backend?.noteCancelSent?.(); } catch { /* bookkeeping never blocks the Stop */ } return sent; };
     if (this.nativePaneLifecycle) {
       // A native pane's composer proof cannot see a permission dialog, so an unproved key is withheld there. The cancel
       // is the person's own interrupt, keyed on the screen read just before (as the dialog answer path is): what Esc
       // does on Linux's tmux pane, on the same screen, with the same key.
       const screen = await tmux.capturePane().catch(() => null);
-      if (screen === null) return;
-      noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c", undefined, { kind: "dialog", screen, cancelTurn: true }));
-      return;
+      if (screen === null) return false;
+      return noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c", undefined, { kind: "dialog", screen, cancelTurn: true }) === true);
     }
-    noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c"));
+    return noteSent(await tmux.sendSpecialKey(cancelKey as "Enter" | "Escape" | "Up" | "Down" | "Right" | "Left" | "C-c") === true);
+  }
+
+  /**
+   * M-4399 PR2 (Prism #5158): the Hub asker withdrew the question on `correlationId`. Interrupt only while this pane's own
+   * Hub answer turn is exactly that question — checked and keyed inside paneWriteLock, so no write of another delivery
+   * can start between the check and the key (that write sets its own turn first). Unlike the person's Stop, nothing is
+   * cleared or cancelled besides the key: queued deliveries stay queued. "stopped" only when the key was confirmed sent.
+   */
+  async stopWithdrawnHubTurn(correlationId: string): Promise<"stopped" | "not-current" | "no-key"> {
+    return await this.paneWriteLock.run(async () => {
+      if (this.hubAnswerTurn?.correlationId !== correlationId) return "not-current" as const;
+      return (await this.sendCancelKey().catch(() => false)) ? "stopped" as const : "no-key" as const;
+    });
   }
 
   /**

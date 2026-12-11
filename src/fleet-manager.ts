@@ -5290,16 +5290,19 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     else { this.hubAnswerTurns.set(agent, null); this.notifyHubQuestionEnded(agent, null, background ?? undefined); }   // M-4279: not the one still waiting
   }
   /**
-   * M-4399 PR2: the Hub says the asker withdrew the question on `correlationId`. Stop the agent's answer only when the turn
-   * it is running now is exactly that question (its daemon's word, as kept here) — the adapter's own interrupt, nothing
-   * else: no queued message is dropped, no other question settled, no other state changed (the turn's own end arrives from
-   * the daemon as usual). Then one plain line in the owner's chat for this agent. Any other case: unchanged, logged.
+   * M-4399 PR2: the Hub says the asker withdrew the question on `correlationId`. The agent's daemon decides (Prism #5158):
+   * it interrupts only while its own live Hub answer turn is exactly that question, checked and keyed under its pane
+   * write lock, and says whether the key was really sent — nothing else changes (no queued message dropped, no other
+   * question settled; the turn's end arrives from the daemon as usual). One plain line in the owner's chat for this
+   * agent, only once the stop is confirmed. Any other case: unchanged, logged.
    */
-  private stopWithdrawnHubTurn(agent: string, correlationId: string): "stopped" | "not-current" | "unavailable" {
-    if (this.hubAnswerTurns.get(agent) !== correlationId) return "not-current";
+  private async stopWithdrawnHubTurn(agent: string, correlationId: string): Promise<"stopped" | "not-current" | "unavailable"> {
     const daemon = this.daemons.get(agent);
-    if (!daemon || isNativeExecInstance(this.fleetConfig?.instances[agent])) return "unavailable";
-    cancelRunner(daemon).catch(e => this.logger.warn({ err: e, instanceName: agent }, "Hub withdraw: interrupt failed"));
+    if (!daemon?.stopWithdrawnHubTurn || isNativeExecInstance(this.fleetConfig?.instances[agent])) return "unavailable";
+    let outcome: "stopped" | "not-current" | "no-key";
+    try { outcome = await daemon.stopWithdrawnHubTurn(correlationId); }
+    catch (err) { this.logger.warn({ err, instanceName: agent }, "Hub withdraw: the interrupt failed"); return "unavailable"; }
+    if (outcome !== "stopped") return outcome === "no-key" ? "unavailable" : "not-current";
     try { this.notifyInstanceTopic(agent, t("inst.hub_question_withdrawn")); }
     catch (err) { this.logger.warn({ err, instanceName: agent }, "Hub withdraw: the owner's line could not be posted"); }
     this.logger.info({ instanceName: agent }, "Hub question withdrawn by its asker: the answer was stopped");
