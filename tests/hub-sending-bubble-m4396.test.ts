@@ -578,4 +578,50 @@ describe("M-4396: the Hub's sending bubble", () => {
       expect(posts).toHaveLength(0);
     } finally { for (const off of offs) off(); }
   });
+
+  // ── the leader on #5159 (after #5160): the outbox in the page's reload check ──────────────────────────────────────
+  const MSG_Q = "Reloading removes messages that weren't sent. Reload now?", FILES_Q = "Reloading removes the files you attached. Reload now?";
+  async function askedOnReload() {
+    const pr = await import("/assets/page-reload.js" as string), asked: string[] = [];
+    let reloaded = 0;
+    const went = await pr.reloadPage({ ask: async (q: any) => { asked.push(q.message); return false; }, reload: () => { reloaded++; }, say: () => {}, waitMs: 200 });
+    return { asked, went, reloaded };
+  }
+  it("a failed bubble with words only: no quiet reload, and Reload asks about unsent messages", async () => {
+    const pr = await import("/assets/page-reload.js" as string);
+    const { pg } = await roomPage("room-weekly");
+    await type(msgIn(pg), "Words only, refused"); sendBtn(pg);
+    await until(() => bubble(pg)?.classList.contains("out-failed"));
+    (pg.document.activeElement as any)?.blur?.();
+    expect(pr.pageIdle(pg.document)).toBe(false);
+    expect(await askedOnReload()).toEqual({ asked: [MSG_Q], went: false, reloaded: 0 });
+  });
+  it("a failed bubble with a file only: Reload asks about the files", async () => {
+    const { pg } = await roomPage("room-weekly");
+    await attach(pg); sendBtn(pg);
+    await until(() => bubble(pg)?.classList.contains("out-failed"));
+    expect(await askedOnReload()).toEqual({ asked: [FILES_Q], went: false, reloaded: 0 });
+  });
+  it("a failed bubble with words and a file: Reload asks once, with the messages line", async () => {
+    const { pg } = await roomPage("room-weekly");
+    await attach(pg); await type(msgIn(pg), "Words and a file, refused"); sendBtn(pg);
+    await until(() => bubble(pg)?.classList.contains("out-failed"));
+    expect(await askedOnReload()).toEqual({ asked: [MSG_Q], went: false, reloaded: 0 });
+  });
+  it("a bubble still sending: no quiet reload; Reload waits, then says it is still sending; gone once it is sent", async () => {
+    const pr = await import("/assets/page-reload.js" as string);
+    const { pg, posts, releaseUploads } = await roomPage("room-weekly", 0, { holdUploads: true });
+    choose(pg); await until(() => chips(pg).includes("uploading"));
+    await type(msgIn(pg), "Still on its way"); sendBtn(pg);
+    await until(() => bubble(pg)?.classList.contains("out-sending"));
+    let quiet = 0;
+    expect(pr.quietReload("gap", { reload: () => { quiet++; }, doc: pg.document })).toBe(false);
+    const said: string[] = [];
+    expect(await pr.reloadPage({ ask: async () => true, reload: () => { quiet++; }, say: (x: string) => { said.push(x); }, waitMs: 200 })).toBe(false);
+    expect(said).toEqual(["A message is still sending. Reload once it's sent."]);
+    expect(quiet).toBe(0);
+    releaseUploads();
+    await until(() => posts.length === 1 && !bubble(pg));
+    expect((await askedOnReload()).asked).toEqual([]);                  // nothing held any more
+  });
 });

@@ -13,6 +13,7 @@ register("pageReload", {
     updated: "Updated to the latest version.",
     caughtUp: "Reloaded to catch up on what you missed.",
     filesQuestion: "Reloading removes the files you attached. Reload now?",
+    messagesQuestion: "Reloading removes messages that weren't sent. Reload now?",
     reload: "Reload",
     later: "Later",
     notKept: "Your unsent text can't be kept right now, so the page wasn't reloaded.",
@@ -22,6 +23,7 @@ register("pageReload", {
     updated: "已更新到最新版本。",
     caughtUp: "已重新載入，補上你錯過的內容。",
     filesQuestion: "重新載入會移除你附加的檔案。要現在重新載入嗎？",
+    messagesQuestion: "重新載入會移除沒有送出的訊息。要現在重新載入嗎？",
     reload: "重新載入",
     later: "稍後",
     notKept: "目前無法保留你未送出的文字，所以沒有重新載入。",
@@ -104,12 +106,24 @@ export function holdFiles(holder, files) {
   if (list.length) fileHolders.set(holder, list); else fileHolders.delete(holder);
 }
 export function holdSend(holder, on) { if (on) sendHolders.add(holder); else sendHolders.delete(holder); }
+/**
+ * M-4396: messages a component holds that were not sent (a Hub room's failed sending bubbles: their words live nowhere
+ * else). `ids`: one per message (strings), or 0/[] for none. A reload asks first — with its own line, which covers the
+ * files too when both are held.
+ */
+const messageHolders = new Map();
+export function holdMessages(holder, ids) {
+  const list = Array.isArray(ids) ? ids.filter((x) => typeof x === "string" && x).map((x) => `msg:${x}`) : [];
+  if (list.length) messageHolders.set(holder, list); else messageHolders.delete(holder);
+}
+const isMessage = (x) => typeof x === "string" && x.startsWith("msg:");
 
 /** text: unsent text; files: files attached or uploading; sending: a send not answered yet (its text is in neither). */
 function unsent() {
   let text = false, sending = sendHolders.size > 0;
   const items = [];
   for (const list of fileHolders.values()) items.push(...list);
+  for (const list of messageHolders.values()) items.push(...list);
   for (const { source: s } of sources.values()) {
     try {
       const u = s.unsent() || {}; text ||= !!u.text; sending ||= !!u.sending;
@@ -190,7 +204,8 @@ async function reloadAfterChecks({ reload = defaultReload, ask = confirmDialog, 
   for (let round = 0; round < 5; round++) {
     const fresh = unasked();
     if (fresh.length) {
-      const yes = await ask({ message: t("pageReload.filesQuestion"), confirmLabel: t("pageReload.reload"), cancelLabel: t("pageReload.later") });
+      // M-4396: unsent messages among them: their line (it covers files held beside them too); else the files' line.
+      const yes = await ask({ message: t(fresh.some(isMessage) ? "pageReload.messagesQuestion" : "pageReload.filesQuestion"), confirmLabel: t("pageReload.reload"), cancelLabel: t("pageReload.later") });
       if (!yes) return false;
       for (const f of fresh) agreed.add(f);
       continue;                                              // the dialog took time: look again

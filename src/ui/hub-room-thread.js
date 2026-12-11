@@ -30,6 +30,8 @@ import { hc } from "./hub-chat-strings.js";
 import {ha} from "./hub-ai-apps-strings.js";
 import { RoomComposer } from "./hub-room-composer.js";
 import { holdFiles } from "/assets/page-reload.js";
+// M-4396: the room outboxes' holds, through the namespace — a tab that kept an older page-reload.js still links.
+import * as pageReload from "/assets/page-reload.js";
 import { TextSizeButton, TEXT_SIZES, setTextSize, textSizeStore } from "/assets/header-tools.js";
 import { useStore } from "/assets/app-store.js";
 import { notifyStore, notifySupport } from "/assets/app-needs.js";
@@ -854,13 +856,26 @@ export function forgetHubOutbox() {
   outboxEpoch++;
   for (const o of outboxes.values()) o.drop();
 }
+/**
+ * M-4396 (the leader on #5159, after #5160): what an outbox holds keeps the page from reloading quietly, and makes Reload
+ * wait or ask — a send still out (holdSend: Reload waits, then says it is still sending), a failed one's files (holdFiles:
+ * Reload asks about the files) and its words (holdMessages: Reload asks about unsent messages).
+ */
+function outboxHolds(holds, list) {
+  try {
+    pageReload.holdSend?.(holds.send, list.some((e) => e.outgoing?.state === "sending" || e.outgoing?.state === "queued"));
+    const failed = list.filter((e) => e.outgoing?.state === "failed");
+    pageReload.holdFiles?.(holds.files, failed.flatMap((e) => (e.files || []).map((f) => ({ key: `out:${e.clientId}:${f.key}` }))));
+    pageReload.holdMessages?.(holds.words, failed.filter((e) => String(e.text || "").trim()).map((e) => e.clientId));
+  } catch { /* the page's reload check is never a reason a send fails */ }
+}
 function makeOutbox() {
-  const subs = new Set();
+  const subs = new Set(), holds = { send: {}, files: {}, words: {} };
   // `gen`: the session generation this outbox serves now. A session boundary empties it and moves it on (a mounted room
   // keeps its outbox: what is sent after the boundary is admitted in the new generation); a send in flight from before
   // carries its own generation and stops at the next step.
   let list = [], turn = Promise.resolve(), gen = outboxEpoch, store = null;
-  const notify = () => { for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } };
+  const notify = () => { outboxHolds(holds, list); for (const fn of [...subs]) { try { fn(); } catch { /* a subscriber's own failure */ } } };
   return {
     list: () => list,
     take: (clientId) => list.find((e) => e.clientId === clientId) || null,
@@ -872,7 +887,7 @@ function makeOutbox() {
       const e = list.find((x) => x.clientId === clientId);
       if (!e) return null;
       freeOutFiles(e); list = list.filter((x) => x !== e);
-      if (!quiet) notify();
+      if (!quiet) notify(); else outboxHolds(holds, list);
       return e;
     },
     drop() { for (const e of list) freeOutFiles(e); list = []; turn = Promise.resolve(); gen = outboxEpoch; notify(); },
