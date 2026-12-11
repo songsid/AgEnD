@@ -1998,6 +1998,12 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
    its state at the end in the secondary text colour, a running or crashed one marked by a coloured dot; "and N more"
    after twelve. */
 .u-agents-tip .info-tip-body { min-width: 12em; }
+.u-tip-tabs { display: flex; gap: var(--s-1); margin-bottom: var(--s-2); border-bottom: 1px solid var(--border); }
+.u-tip-tabs > button { flex: 1; padding: var(--s-1) var(--s-2); border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-2); font: inherit; cursor: pointer; }
+.u-tip-tabs > button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--text); font-weight: var(--fw-semibold); }
+.u-tip-tabs > button:focus-visible, .u-tip-panel:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.u-tip-panel { display: block; max-height: min(13rem, 40dvh); overflow: auto; overscroll-behavior: contain; white-space: normal; }
+@media (pointer: coarse) { .u-tip-tabs > button { min-height: var(--tap); } }
 .u-agents-title { display: block; margin-bottom: 2px; font-weight: var(--fw-semibold); }
 .u-agents-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-3); }
 .u-agents-name { min-width: 0; overflow-wrap: anywhere; }
@@ -2006,7 +2012,6 @@ body.side-resizing, body.side-resizing * { cursor: col-resize !important; user-s
 .u-agents-state.is-crashed::before { color: var(--danger); }
 .u-agents-more { display: block; color: var(--text-3); }
 .u-local-usage, .u-local-window, .u-local-note { display: block; }
-.u-local-usage { margin-top: var(--s-2); }
 .u-local-window { margin-top: var(--s-2); }
 .u-local-window > a { display: inline-block; margin-top: var(--s-1); }
 .u-local-note { color: var(--text-2); }

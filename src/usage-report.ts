@@ -237,6 +237,7 @@ export function buildUsageReport(input: UsageInput): UsageReport {
   const inRange = (date: string) => date >= from && date <= to;
   const hours = input.range.kind === "hours" ? input.range : undefined;
   const firstHour = hours ? Math.floor(hours.fromMs / HOUR_MS) * HOUR_MS : 0;
+  const datesByHour = new Map<number, string>();
   const slices: Slice[] = [];
   const notMeasured: UsageReport["notMeasured"] = [];
   const shared: UsageReport["shared"] = [];
@@ -259,7 +260,11 @@ export function buildUsageReport(input: UsageInput): UsageReport {
       const h = Number(hk);
       if (hours && (h < firstHour || h >= hours.toMs)) continue;
       if (h <= i.days.checkpoint) continue;                 // already in the rollup: counted once (§5.2)
-      const date = localDate(h, input.zone);
+      let date = datesByHour.get(h);
+      if (date === undefined) {
+        date = localDate(h, input.zone);
+        datesByHour.set(h, date);
+      }
       if (!inRange(date)) continue;
       for (const src of hourSources(hour)) {
         if (hours && (src.backend !== hours.backend || src.profile !== hours.profile)) continue;

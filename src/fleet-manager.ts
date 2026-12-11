@@ -24823,7 +24823,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
    */
   async usageReport(params: { range: import("./usage-report.js").UsageRange; group: import("./usage-report.js").UsageGroup; only?: string }): Promise<import("./usage-report.js").UsageReport> {
     const { buildUsageReport } = await import("./usage-report.js");
-    const data = await this.cacheServiceFor().usageData();
+    const data = await this.cacheServiceFor().usageData(params.range.kind === "hours" ? params.range : undefined);
     const team = new Map<string, string>();
     for (const [t, cfg] of Object.entries(this.fleetConfig?.teams ?? {})) for (const m of cfg?.members ?? []) if (!team.has(m)) team.set(m, t);
     const now = Date.now();

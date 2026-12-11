@@ -47,12 +47,17 @@ afterEach(async () => {
   store?.applyStatus({ instances: [] });
   i18n?.setLang("en");
 });
-async function mount(lang: "en" | "zh-TW", compact: boolean, instances: unknown[] = INSTANCES, providers: unknown[] = PROVIDERS) {
+async function mount(lang: "en" | "zh-TW", compact: boolean, instances: unknown[] = INSTANCES, providers: unknown[] = PROVIDERS,
+  accountReport?: (query: URLSearchParams) => unknown) {
   pg = page({ storage: { agend_tour_done: "1" } });
   i18n.setLang(lang);
   usage.usageViewStore.set({ compact });
   store.applyStatus({ instances });
-  (globalThis as any).fetch = async () => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => ({ fetchedAt: new Date().toISOString(), providers }) });
+  (globalThis as any).fetch = async (url: string) => ({
+    ok: true, status: 200, headers: { get: () => null }, json: async () => url.startsWith("/ui/usage-report?")
+      ? accountReport?.(new URL(url, "http://localhost").searchParams)
+      : { fetchedAt: new Date().toISOString(), providers },
+  });
   await pg.mount(htm.html`<${usage.UsageBody} owner="" />`);
   await settle(20);
   return pg;
@@ -102,7 +107,9 @@ describe("the bubble", () => {
     const spare = await open(rowOf(p, "spare"));
     expect(spare.textContent).toContain(lang === "en" ? "No agents on this profile" : "此帳號目前沒有 Agent");
     expect(tipOf(rowOf(p, "spare")).className).toContain("is-empty");
+    fire(spare.querySelectorAll('[role="tab"]')[1], "click"); await settle();
     expect(spare.querySelector(".u-local-usage").textContent).toContain(lang === "en" ? "Reset time unavailable" : "目前沒有重設時間");
+    fire(spare.querySelectorAll('[role="tab"]')[0], "click"); await settle();
     fire(p.document, "keydown", { key: "Escape" }); await settle();
     // Grok: its only login; the ⓘ after the plan's badge.
     const grok = rowOf(p, "Grok"), head = grok.querySelector(".u-crow-head");
@@ -131,6 +138,35 @@ describe("the bubble", () => {
     store.applyStatus({ instances: INSTANCES.map((i: any) => i.name === "web-dev" ? { ...i, credential_profile: "spare" } : i) }); await settle();
     expect(rowsIn(await open(rowOf(p, "spare")))).toEqual([["Web dev", "Running"]]);
     expect(reads).toBe(0);
+  });
+  it.each(["en", "zh-TW"] as const)("prefetches both windows, reuses the report without a hover read and remembers the selected tab (%s)", async lang => {
+    const requests: URLSearchParams[] = [];
+    const resetsAt = new Date(Date.now() + 60 * 60_000).toISOString();
+    const provider = { ...PROVIDERS[1], metrics: [
+      { ...pct("Session", 20), windowMs: 5 * 3_600_000, resetsAt },
+      { ...pct("Weekly", 60), resetsAt },
+    ] };
+    const p = await mount(lang, true, INSTANCES, [provider], query => {
+      requests.push(query);
+      const hours = { fromMs: Number(query.get("fromMs")), toMs: Number(query.get("toMs")), backend: query.get("backend"), profile: query.get("profile") };
+      return { range: { hours }, totals: { total: 49000 }, rows: [{ key: "web-dev", total: 49000 }] };
+    });
+    expect(requests).toHaveLength(2);
+    expect(requests.every(q => q.get("backend") === "claude-code" && q.get("profile") === "Han2")).toBe(true);
+    const row = rowOf(p, "Han2");
+    const body = await open(row);
+    expect(body.querySelector(".u-local-usage")).toBeNull();
+    const tabs = [...body.querySelectorAll('[role="tab"]')];
+    expect(tabs.map(tab => tab.textContent)).toEqual(lang === "en" ? ["Agents", "Token use"] : ["Agent", "Token 用量"]);
+    fire(tabs[1], "click"); await settle();
+    expect(body.querySelector(".u-local-usage").textContent).toContain("49k");
+    expect(body.querySelectorAll(".u-local-window")).toHaveLength(2);
+    expect(body.querySelector("[data-agent]")).toBeNull();
+    fire(p.document, "keydown", { key: "Escape" }); await settle();
+    const again = await open(row);
+    expect(again.querySelector('[role="tab"][aria-selected="true"]').textContent).toBe(lang === "en" ? "Token use" : "Token 用量");
+    expect(again.querySelector(".u-local-usage").textContent).toContain("49k");
+    expect(requests).toHaveLength(2);
   });
   it("a guest's frame (no account, no CLI): only what the row showed before — the server's no-agents mark, nothing else", async () => {
     const guest = guestStatus({ instances: INSTANCES }, new Set(INSTANCES.map(i => i.name)));
