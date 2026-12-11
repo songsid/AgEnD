@@ -288,6 +288,10 @@ export function guestFrameData(event: string, data: unknown, scope: ReadonlySet<
 export function guestDeliveries(history: WebChatHistory, guest: GuestRequest, scope: ReadonlySet<string>, since?: number | null): Array<{ instance: string; messageId: string; delivery: WebDeliveryState }> {
   return history.deliveries(since).filter((t) => scope.has(t.instance) && history.findByMessageId(t.instance, t.messageId)?.from === accountOf(guest.owner));
 }
+/** M-4381: a guest's deliveries as a stream (re)connect sends them: its own, the most recently moved, within the budget. */
+export function guestRecentDeliveries(history: WebChatHistory, guest: GuestRequest, scope: ReadonlySet<string>): ReturnType<WebChatHistory["recentDeliveries"]> {
+  return history.recentDeliveries(undefined, (instance, m) => scope.has(instance) && m.from === accountOf(guest.owner));
+}
 /** The ended (or open-poll) buttons a guest is caught up with: on replies it may see. */
 export function guestButtonStates(history: WebChatHistory, guest: GuestRequest, scope: ReadonlySet<string>, since?: number | null): Array<{ instance: string; buttons: WebChatButtons }> {
   return history.buttonStates(since).filter((b) => { const row = history.findByButtons(b.instance, b.buttons.id); return !!row && guestSeesMessage(row, guest, scope); });

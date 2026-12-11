@@ -25,6 +25,8 @@ export function directMessages(room: HubRoomListItem, entries: readonly HubRoomE
       ...(entry.receipt.reasonCode === "sharing-policy-wait" || entry.receipt.reasonCode === "sharing-policy-expired" || entry.receipt.reasonCode === "sharing-owner-decision" || entry.receipt.reasonCode === "sharing-owner-expired" ? { reasonCode: entry.receipt.reasonCode } : {}),
       ...(entry.receipt.reasonCode === "access-ended" ? { reasonCode: "access-ended" as const } : {}),
       ...(entry.receipt.reasonCode === "owner-declined" ? { reasonCode: "owner-declined" as const } : {}),
+      // M-4399: the asker withdrew it (the question stays; the thread says so where the answer would be).
+      ...(entry.receipt.reasonCode === "author-withdrawn" ? { reasonCode: "asker-withdrawn" as const } : {}),
       ...(entry.receipt.reasonCode === "share-needs-reshare" ? { reasonCode: "share-needs-reshare" as const } : {}),
       ...(entry.idempotencyKey ? { idempotencyKey: entry.idempotencyKey } : {}), ...(entry.questionFiles?.length ? { files: entry.questionFiles } : {}) };
     const agent = { kind: "agent" as const, id: room.exposureId, name: room.exposureName, owner: { name: room.ownerName } };
