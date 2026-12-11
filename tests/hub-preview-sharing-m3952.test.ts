@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { HubPreviewShares } from "../src/hub/preview-shares.js";
 import { hubPreviewRig, seedPreviewAnswer } from "./helpers/hub-preview-rig.js";
@@ -73,6 +74,32 @@ describe("Hub preview page share", () => {
       expect((await rig.call(admin, "DELETE", `${ADMIN}/${id}`)).status).toBe(200);
       const ended = await read(path), missing = await read("/p/" + "a".repeat(43));
       expect([ended.status, ended.text]).toEqual([missing.status, missing.text]);
+    } finally { await w.rig.close(); }
+  }, 30_000);
+
+  it.each(["wrapper", "frame"] as const)("retires the share store when the %s sees a second connection's write", async first => {
+    const w = await world();
+    try {
+      await w.enable();
+      const made = await w.mint();
+      expect(made.status, made.text).toBe(201);
+      const path = new URL(made.json.url).pathname;
+      const wrapper = await w.read(path);
+      expect(wrapper.status).toBe(200);
+      const ticket = wrapper.text.match(/\/p\/f\/[A-Za-z0-9_-]{43}/)![0];
+
+      // An extension leaves the grant usable. Only the foreign-write fence should retire the store.
+      const other = new Database(w.rig.write(db => db.name), { fileMustExist: true });
+      try {
+        expect(other.prepare("UPDATE hub_grants SET expires_at=expires_at+60000 WHERE id=?").run(w.grant.id).changes).toBe(1);
+      } finally { other.close(); }
+
+      const openWrapper = () => w.read(path), openFrame = () => w.read(ticket, true);
+      const reads = first === "wrapper" ? [openWrapper, openFrame] : [openFrame, openWrapper];
+      for (const open of reads) expect((await open()).status).toBe(404);
+      const refused = await w.mint();
+      expect(refused.status).toBe(503);
+      expect(refused.json).toEqual({ code: "unavailable" });
     } finally { await w.rig.close(); }
   }, 30_000);
 
