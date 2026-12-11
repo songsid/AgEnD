@@ -4,7 +4,7 @@ import { HUB_SHARING_WAIT_CAPABILITY, type HubSharingWait } from "../sharing-wai
 import { clearHubReadStatements } from "../read-statement.js";
 import type { HubHeldCloseOutcome } from "../question-close-model.js";
 import { HUB_QUESTION_CLOSE_CAPABILITY } from "../question-close-model.js";
-import { recordPolicyWait, readSharingPolicy } from "../member/sharing-policy.js";
+import { recordPolicyWait, readSharingPolicy, sharingAnswerOnly } from "../member/sharing-policy.js";
 import { HUB_NO_REPLY_RECEIPT_CAPABILITY } from "../receipt-reason.js";
 import {HubRoomAskerStore} from "../member/room-asker-store.js";
 import {HUB_ROOM_ASKER_IDENTITY_CAPABILITY} from "../room-asker-identity-model.js";
@@ -654,6 +654,7 @@ export function createHubMemberFactory(options: HubMemberFactoryOptions) {
           const view = readSharingPolicy(db, exposureId, local.consentId);
           return !view.legacy && !view.policy;
         },
+        sharingAnswerOnly: (exposureId: string) => sharingAnswerOnly(db, exposureId, exposures.localExposure(exposureId)?.consentId),
         policyWait(messageId: string, exposureId: string, consentId: string, admittedAt?: number) {
           if (recordPolicyWait(db, messageId, exposureId, consentId, now(), admittedAt)) sharingAttentionChanged();
         },
