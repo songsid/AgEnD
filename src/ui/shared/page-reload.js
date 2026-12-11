@@ -53,7 +53,7 @@ export function takeCarried() {
   try { raw = st?.getItem(RELOAD_KEY) ?? null; st?.removeItem(RELOAD_KEY); } catch { /* storage blocked */ }
   let v = null;
   try { v = raw ? JSON.parse(raw) : null; } catch { v = null; }
-  carried = v && typeof v === "object" ? { drafts: v.drafts && typeof v.drafts === "object" ? v.drafts : {}, notice: typeof v.notice === "string" ? v.notice : null } : null;
+  carried = v && typeof v === "object" ? { drafts: v.drafts && typeof v.drafts === "object" ? v.drafts : {}, notice: typeof v.notice === "string" ? v.notice : null, from: snapshotId(v) } : null;
   cameFor = carried?.notice ?? null;
   return carried;
 }
@@ -69,7 +69,7 @@ export function registerDraftSource(source) {
   void whoNow.then((w) => { entry.who = w; });
   entry.whoReady = whoNow;
   const saved = carried?.drafts?.[source.id];
-  if (saved !== undefined) handOver(entry, saved);
+  if (saved !== undefined) handOver(entry, saved, carried.from);
   return () => { if (sources.get(source.id) === entry) sources.delete(source.id); };
 }
 
@@ -78,7 +78,7 @@ export function registerDraftSource(source) {
  * #5160 review: the person may have changed since `who()` answered (the Hub's sign-in): asked again now, and the
  * composer is handed the owner it must restore for — it checks that against its own state as it builds anything.
  */
-function handOver(entry, saved) {
+function handOver(entry, saved, from) {
   const source = entry.source;
   void entry.whoReady.then((w) => {
       if (carried?.drafts?.[source.id] !== saved) return;
@@ -87,7 +87,8 @@ function handOver(entry, saved) {
       let now = w;
       try { if (typeof source.whoNow === "function") now = source.whoNow() || null; } catch { now = null; }
       if (now !== saved.who) return;
-      try { source.restore(saved.v, saved.who); } catch { /* a composer that changed shape: its text is lost, never the page */ }
+      // `from`: which stored copy this is (its write id) — a composer never puts the same copy back twice (#5163 review).
+      try { source.restore(saved.v, saved.who, from); } catch { /* a composer that changed shape: its text is lost, never the page */ }
   });
 }
 
@@ -225,6 +226,8 @@ async function reloadAfterChecks({ reload = defaultReload, ask = confirmDialog, 
 
 /** The page's sign-in has ended (signed out, or the session expired: agend-auth.js). */
 function sessionGone() { try { return globalThis.AgendAuth?.sessionEnded?.() === true || globalThis.window?.AgendAuth?.sessionEnded?.() === true; } catch { return false; } }
+/** The stored copy's identity: its write id, or (an older page's, with none) one made up as it is read. */
+function snapshotId(v) { return typeof v?.w === "string" && v.w ? v.w : `read-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`; }
 /** Text a reload carried for a composer that hasn't taken it yet (not loaded, or its person not known yet). */
 function carriedPending() { return Object.keys(carried?.drafts || {}).length > 0; }
 
@@ -264,10 +267,11 @@ pageWindow.addEventListener?.("pageshow", (e) => {
   // A copy with no write id is an older page's (#5160's format): another document's, taken in (#5163 review).
   const mine = v.w !== undefined && v.w === lastWrite;
   if (mine || !v.drafts || typeof v.drafts !== "object") return;
-  carried = { drafts: { ...(carried?.drafts || {}) }, notice: null };
+  const from = snapshotId(v);
+  carried = { drafts: { ...(carried?.drafts || {}) }, notice: null, from };
   for (const [id, saved] of Object.entries(v.drafts)) {
     carried.drafts[id] = saved;
     const entry = sources.get(id);
-    if (entry) handOver(entry, saved);
+    if (entry) handOver(entry, saved, from);
   }
 });

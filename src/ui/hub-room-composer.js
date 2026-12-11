@@ -247,7 +247,7 @@ hubSessionKnown = new Promise((r) => { knownNow = r; });
  * CSRF — and come back under the new key when that same login is signed in next; another login, never.
  */
 let parked = null;   // { login, drafts: [[kind, id, draft]] }
-const restoredHub = new Set();   // `<key>\0<text>` put back by a reload already (never twice)
+const restoredHub = new Set();   // `<copy>\0<key>\0<text>`: what one stored copy put back already (never twice)
 export function hubDraftsSessionChanged(was, next) {
   if (was) {
     const login = was.split("\n")[0], drafts = [];
@@ -278,7 +278,7 @@ registerDraftSource({
     else for (const [k, d] of hubDrafts) { const c = carriedKey(k); if (c && d && (d.text || "").trim()) out[`${c[0]}\n${c[1]}`] = d; }
     return Object.keys(out).length ? out : null;
   },
-  restore: (kept, owner) => {
+  restore: (kept, owner, from) => {
     // One snapshot of the session: the owner is proved against it, and every key is built from it (#5160 review).
     const snap = hubSession;
     if (!snap || !kept || typeof kept !== "object" || owner !== `hub-login:${snap.split("\n")[0]}`) return;
@@ -287,9 +287,9 @@ registerDraftSource({
       const key = `${k.slice(0, at)}\n${snap}\n${k.slice(at + 1)}`;
       // #5163 review: never over something typed since — the kept text goes below it (unless it is that very text, or
       // was put back here already), and a box already on screen gets it through its watcher, as a refused send does.
-      const have = hubDraft(key), mark = `${key}\u0000${d.text}`;
-      if (restoredHub.has(mark) || (have && have.text === d.text)) continue;
-      restoredHub.add(mark);
+      const have = hubDraft(key), mark = from ? `${from}\u0000${key}\u0000${d.text}` : null;
+      if ((mark && restoredHub.has(mark)) || (have && have.text === d.text)) continue;
+      if (mark) restoredHub.add(mark);
       const next = !have || !(have.text || "").trim() ? d : { ...have, text: `${have.text}\n\n${d.text}` };
       keepHubDraft(key, next);
       for (const fn of [...(draftWatchers.get(key) || [])]) { try { fn(next); } catch { /* one box's failure stops no other */ } }

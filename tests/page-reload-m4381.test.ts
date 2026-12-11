@@ -183,9 +183,9 @@ describe("M-4381 PR2: the chat store's unsent work", () => {
     expect(st.keptDrafts()).toEqual({ w: "draft in w", x: "failed send" });
     const next = createChatStore({ fetch: vi.fn(), t: (k: string) => k, toast: vi.fn(), announce: vi.fn(), now: () => 1, setTimeout, confirm: vi.fn() });
     next.setDraft("x", "typed since");
-    next.restoreDrafts({ w: "draft in w", x: "failed send" });
+    next.restoreDrafts({ w: "draft in w", x: "failed send" }, "who", "copy-1");
     expect([next.state.drafts.w, next.state.drafts.x]).toEqual(["draft in w", "typed since\n\nfailed send"]);   // both kept
-    next.restoreDrafts({ x: "failed send" });                            // already in it: not twice
+    next.restoreDrafts({ x: "failed send" }, "who", "copy-1");          // the same copy again: not twice
     expect(next.state.drafts.x).toBe("typed since\n\nfailed send");
   });
 });
@@ -428,10 +428,28 @@ describe("#5160 leader (Lumen): a reload the page didn't start, and a Hub sign-i
     const { createChatStore } = await import("/ui/js/chat-store.js") as any;
     const st = createChatStore({ fetch: vi.fn(), t: (k: string) => k, toast: vi.fn(), announce: vi.fn(), now: () => 1, setTimeout, confirm: vi.fn() });
     st.setDraft("x", "planning");
-    st.restoreDrafts({ x: "plan" });
+    st.restoreDrafts({ x: "plan" }, "who", "copy-1");
     expect(st.state.drafts.x).toBe("planning\n\nplan");
-    st.restoreDrafts({ x: "plan" });                                   // the same restored entry again: not twice
+    st.restoreDrafts({ x: "plan" }, "who", "copy-1");                  // the same stored copy again: not twice
     expect(st.state.drafts.x).toBe("planning\n\nplan");
+    // #5163 review 5: sent (or cleared), then a later page's copy with the same words: a new draft, and it comes back.
+    st.setDraft("x", "");
+    st.restoreDrafts({ x: "plan" }, "who", "copy-2");
+    expect(st.state.drafts.x).toBe("plan");
+  });
+  it("#5163 review 5: a Hub draft restored, then sent, comes back again from a later page's copy with the same words", async () => {
+    const C = await import("/ui/js/hub-room-composer.js") as any;
+    C.setHubDraftSession("ann\ncsrf-5");
+    await tick();
+    const back = async (w: string) => {
+      sessionStorage.setItem(KEY, JSON.stringify({ drafts: { hub: { who: "hub-login:ann", v: { "room\nr5": { text: "plan" } } } }, w }));
+      fire("pageshow", { persisted: true }); await tick(); await tick();
+    };
+    await back("copy-1");
+    expect(C.hubDraft("room\nann\ncsrf-5\nr5")).toEqual({ text: "plan" });
+    C.keepHubDraft("room\nann\ncsrf-5\nr5", null);                    // sent: the room's draft is empty
+    await back("copy-2");                                              // a later page wrote "plan" again
+    expect(C.hubDraft("room\nann\ncsrf-5\nr5")).toEqual({ text: "plan" });
   });
   it("#5163 review 4: a Hub room's box already on screen shows the merged text after Back, and keeps it through an edit and a save", async () => {
     const C = await import("/ui/js/hub-room-composer.js") as any;
