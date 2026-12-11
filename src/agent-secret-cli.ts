@@ -201,6 +201,7 @@ export function registerAgentSecretCommand(program: Command, home: string): void
   program.command("secret")
     .description("List and use the current agent's secrets")
     .allowUnknownOption(true)
+    .passThroughOptions()
     .helpOption(false)
     .argument("[arguments...]")
     .action(async (args: string[]) => {

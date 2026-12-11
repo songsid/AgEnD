@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { afterEach, expect, it } from "vitest";
-import { runAgentSecretCommand } from "../src/agent-secret-cli.js";
+import { Command } from "commander";
+import { afterEach, expect, it, vi } from "vitest";
+import { registerAgentSecretCommand, runAgentSecretCommand } from "../src/agent-secret-cli.js";
 import { AgentSecretStore } from "../src/agent-secret-store.js";
 import { drainAgentSecretNotices } from "../src/agent-secret-notice.js";
 
@@ -21,7 +22,7 @@ function setup() {
     errors.setEncoding("utf8").on("data", text => { stderr += text; });
     return { code: await runAgentSecretCommand(args, { store: () => store, output, errors }), stdout, stderr };
   }
-  return { store, run };
+  return { home, store, run };
 }
 
 it("injects only the selected fields, masks both child streams and passes through its exit status", async () => {
@@ -70,4 +71,30 @@ it("records test results without output or injected values and queues the owner'
   expect(notices.join(" ")).toContain("Passed");
   expect(notices.join(" ")).not.toContain(long);
   expect(store.use("token").fields.raw).toBeUndefined();
+});
+
+it("preserves the separator and child arguments through the registered CLI", async () => {
+  const { home, store } = setup();
+  store.put("token", long, options);
+  const config = join(home, "fleet.yaml");
+  writeFileSync(config, "instances:\n  atlas:\n    backend: codex\n");
+  vi.stubEnv("AGEND_INSTANCE_NAME", "atlas");
+  vi.stubEnv("AGEND_FLEET_DATA_DIR", home);
+  vi.stubEnv("AGEND_FLEET_CONFIG_PATH", config);
+  const originalStatus = process.exitCode;
+  const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  try {
+    const program = new Command().enablePositionalOptions();
+    registerAgentSecretCommand(program, home);
+    await program.parseAsync(["secret", "test", "token", "--", process.execPath, "-e",
+      "process.exitCode = process.env.TOKEN_RAW && process.argv[1] === '--help' ? 0 : 23",
+      "--", "--help"], { from: "user" });
+    expect(process.exitCode).toBe(0);
+    expect(stderr).not.toHaveBeenCalled();
+    expect(store.list()[0]).toMatchObject({ test: { state: "passed", exit: 0 } });
+  } finally {
+    process.exitCode = originalStatus;
+    stderr.mockRestore();
+    vi.unstubAllEnvs();
+  }
 });
