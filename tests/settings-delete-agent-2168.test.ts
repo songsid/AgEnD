@@ -69,6 +69,7 @@ function harness(withRemove = true, withTopic = false, windows = false) {
   const baseline = new SettingsBaselines({ dataDir: root, configPath: () => path, config: () => cfg, current: () => null });
   const store = new SettingsConfirmationStore({ audit: vi.fn() }); stores.push(store);
   let verified = true;
+  let linkCurrent = true;
   const gate = new SettingsHttpConfirmation(store, { principal: req => ({ id: "browser", label: "browser",
     source: req.headers.host ? "public_link" : "web_session", current: () => true, localAdmin: () => req.headers.cookie !== "guest" }),
     verifiedNamedLinkAdmin: () => verified, baseline: () => baseline.read(), snapshot: () => baseline.snapshot() });
@@ -77,7 +78,7 @@ function harness(withRemove = true, withTopic = false, windows = false) {
     if (link) {
       req.headers.host = "fleet.example";
       if (link.guest) req.headers.cookie = "guest";
-      bindGatewayRequest(req, { surface: "gateway", exposureId: "e", named: link.named, expectedOrigin: "https://fleet.example", isCurrent: () => true });
+      bindGatewayRequest(req, { surface: "gateway", exposureId: "e", named: link.named, expectedOrigin: "https://fleet.example", isCurrent: () => linkCurrent });
     }
     const res: any = { destroyed: false, headersSent: false, setHeader: vi.fn(), once: vi.fn(), writeHead(status: number) { this.status = status; this.headersSent = true; },
       end(text: string) { resolve({ status: this.status, body: JSON.parse(text) }); } };
@@ -87,7 +88,8 @@ function harness(withRemove = true, withTopic = false, windows = false) {
         req.emit("end");
       }); } catch (e) { reject(e); }
   });
-  return { cfg, path, save, remove, removeWithTopic, store, request, revoke: () => { verified = false; } };
+  return { cfg, path, save, remove, removeWithTopic, store, request,
+    revoke: () => { verified = false; }, withdrawLink: () => { linkCurrent = false; } };
 }
 
 describe.each([
@@ -119,6 +121,18 @@ describe.each([
     expect((await h.request(method, path, { named: true })).status).toBe(403);
     expect((await h.store.decide(held.body.pending_change.id, "confirm", { label: "F", current: () => true })).state).not.toBe("applied");
     expect(h.removeWithTopic).not.toHaveBeenCalled();
+  });
+  it("leaves the Windows agent in place when the fixed link is withdrawn before confirmation", async () => {
+    const h = harness(true, true, true);
+    const held = await h.request(method, path, { named: true });
+    expect(held.status).toBe(202);
+    h.withdrawLink();
+
+    const result = await h.store.decide(held.body.pending_change.id, "confirm", { label: "F", current: () => true });
+
+    expect(result.state).toBe("stale");
+    expect(h.removeWithTopic).not.toHaveBeenCalled();
+    expect(h.cfg.instances.indexer).toMatchObject({ runtime: "windows" });
   });
 });
 
