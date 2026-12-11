@@ -815,7 +815,7 @@ export function handleSettingsRequest(
     if (!caller()) { json(res, 403, { error: "admin_required" }, true); return true; }
     if (method === "GET" && path === "/api/settings/muse-door") {
       const rows = new MuseDoorTokens(ctx.dataDir).list().map(t => ({ id: t.id, label: t.label,
-        person: t.personLabel, created_at: t.createdAt, revoked_at: t.revokedAt }));
+        person: t.personLabel, created_at: t.createdAt, revoked_at: t.revokedAt, last_used_at: t.lastUsedAt ?? null }));
       json(res, 200, { tokens: rows }, true); return true;
     }
     if (method !== "POST") { json(res, 405, { error: "method_not_allowed" }, true); return true; }

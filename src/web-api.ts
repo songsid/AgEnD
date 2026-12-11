@@ -3003,6 +3003,10 @@ export function handleWebRequest(
       if (res.destroyed) return;
       if (!authorized()) { refused(); return; }
       if (!service) { json(res, 503, { error: "muse_door_unavailable" }); return; }
+      // M-4378: any door request that gets this far (tools/list included) shows in Settings as the token's last use —
+      // after the last authority check and a usable service, so a request refused after its waits records nothing.
+      // Throttled in markUsed; a failed write never stops the request.
+      try { tokens.markUsed(record.id); } catch { /* the token file could not be written: the request goes on */ }
       const startAgent = ctx.museDoorStartAgent
         ? (args: unknown, current: () => boolean) => ctx.museDoorStartAgent!(record.id, record.personLabel, { user: via.user, userId: via.userId, source: via.source }, args, current)
         : undefined;
