@@ -1,5 +1,8 @@
 # Give an agent a secret (M-4302)
 
+The encrypted store that superseded this design keeps records outside the workspace. Other agents and programs running
+as the Fleet's operating-system account can access them. See [the current security model](../SECURITY.md).
+
 A person hands an agent a value such as an API token. The value is saved to a private file in the agent's folder, and the
 agent gets only the name and path. The value never enters web chat history, the channel echo, search, logs or the
 agent's message. There are two ways in:

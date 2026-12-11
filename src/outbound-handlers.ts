@@ -2294,31 +2294,43 @@ function defaultReportsTo(ctx: Pick<OutboundContext, "fleetConfig">, caller: str
   return caller;
 }
 
+function manageInstanceGrant(ctx: OutboundContext, caller: string, target: string): false | "self" | "general" | (() => boolean) {
+  if (caller && caller === target) return "self";
+  const instances = ctx.fleetConfig?.instances;
+  if (instances && Object.hasOwn(instances, caller) && instances[caller]?.general_topic === true) return "general";
+  return creatorGrant(() => ctx.fleetConfig?.instances, caller, target) ?? false;
+}
+
 const deleteInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(DeleteInstanceArgs, rawArgs, "delete_instance");
   if (!v.ok) { respond(null, v.error); return; }
-  const targetName = v.data.name;
   const caller = meta.instanceName;
-  const callerConfig = ctx.fleetConfig?.instances[caller];
-  const isSelf = targetName === caller;
-  const isCoordinator = callerConfig?.general_topic === true;
-  // M-4372: or the agent that created it, by the nonces only the Fleet writes on both entries (instance-provenance.ts;
-  // never from arguments or Settings). The grant is bound to both agents and asked again before every destructive step
-  // of the removal (#5104 review).
-  const grant = !isSelf && !isCoordinator && !!callerConfig ? creatorGrant(() => ctx.fleetConfig?.instances, caller, targetName) : null;
-  if (!isSelf && !isCoordinator && !grant) {
+  const grant = manageInstanceGrant(ctx, caller, v.data.name);
+  if (!grant) {
     respond(null, `delete_instance denied: '${caller}' may delete only itself and the agents it created (General may delete any)`);
     return;
   }
-  if (grant) await ctx.lifecycle.handleDelete(v.data, respond, grant);
+  if (typeof grant === "function") await ctx.lifecycle.handleDelete(v.data, respond, grant);
   else await ctx.lifecycle.handleDelete(v.data, respond);
 };
 
-const replaceInstance: Handler = async (ctx, rawArgs, respond) => {
+const replaceInstance: Handler = async (ctx, rawArgs, respond, meta) => {
   const v = validateArgs(ReplaceInstanceArgs, rawArgs, "replace_instance");
   if (!v.ok) { respond(null, v.error); return; }
-  if (isWindowsInstance(ctx.fleetConfig?.instances?.[v.data.name])) { respond(null, WINDOWS_CONFIG_REFUSED); return; }
-  await ctx.lifecycle.handleReplace(v.data, respond);
+  const caller = meta.instanceName, target = v.data.name;
+  const grant = manageInstanceGrant(ctx, caller, target);
+  if (!grant) {
+    respond(null, `replace_instance denied: '${caller}' may replace only itself and the agents it created (General may replace other agents)`);
+    return;
+  }
+  const instances = ctx.fleetConfig?.instances;
+  const entry = instances && Object.hasOwn(instances, target) ? instances[target] : undefined;
+  const callerEntry = instances?.[caller];
+  if (isWindowsInstance(entry)) { respond(null, WINDOWS_CONFIG_REFUSED); return; }
+  const stillGranted = typeof grant === "function" ? grant : () =>
+    ctx.fleetConfig?.instances[target] === entry && (grant === "self" ||
+      (ctx.fleetConfig?.instances[caller] === callerEntry && callerEntry?.general_topic === true));
+  await ctx.lifecycle.handleReplace(v.data, respond, stillGranted);
 };
 
 const broadcast: Handler = async (ctx, rawArgs, respond, meta) => {

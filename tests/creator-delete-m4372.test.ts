@@ -19,7 +19,8 @@ import { handleSettingsRequest } from "../src/settings-api.js";
 import { getEffectiveInstanceDefaults } from "../src/config.js";
 import { prepareSettingsEffect } from "../src/settings-effect.js";
 import { isCreator, pinCreator, PROVENANCE_KEYS, stampChild } from "../src/instance-provenance.js";
-import { authorizeExplicitInstanceRemoval, RemovalGrantEndedError } from "../src/instance-removal.js";
+import { authorizeExplicitInstanceRemoval, RemovalGrantEndedError, UncommittedWorktreeError } from "../src/instance-removal.js";
+import { AgentSecretStore } from "../src/agent-secret-store.js";
 
 const dirs: string[] = [];
 const managers: FleetManager[] = [];
@@ -85,6 +86,76 @@ const replace = async (f: ReturnType<typeof fleet>, name: string) => {
   await f.fm.lifecycle.handleReplace({ name, reason: "test" }, (value, err) => { result = value; error = err; });
   return { result, error };
 };
+
+describe("M-4434: deleting an agent retires its secrets", () => {
+  it("removes the partition and old forms before the same name is registered again", async () => {
+    const f = fleet();
+    const store = new AgentSecretStore(f.dataDir, "lead");
+    store.put("example", "synthetic local value", { savedBy: "fixture" });
+    const other = new AgentSecretStore(f.dataDir, "other");
+    other.put("example", "different synthetic value", { savedBy: "fixture" });
+    const person = { adapterId: "web", userId: "fixture", name: "Fixture" };
+    const ask = f.fm.secretRequests().create({
+      instance: "lead", name: "pending", replaces: false, person, place: { adapterId: "web", chatId: "lead" },
+    });
+    if ("refused" in ask) throw Error("fixture ask was refused");
+    const dir = f.entry("lead").working_directory;
+    expect((await f.call("delete_instance", { name: "lead" }, "admin")).error).toBeUndefined();
+    expect(existsSync(store.directory)).toBe(false);
+    expect((await settingsRequest(f.fm, "/api/settings/fleet/instances", "POST", { name: "lead", working_directory: dir })).status).toBe(200);
+    expect(await f.fm.answerSecretRequest(ask.id, person, "synthetic late value")).toEqual({ refused: "gone" });
+    expect(new AgentSecretStore(f.dataDir, "lead").list()).toEqual([]);
+    expect(other.list().map(row => row.name)).toEqual(["example"]);
+  });
+
+  it("keeps secrets when a worktree check refuses deletion or saving the deletion fails", async () => {
+    const f = fleet();
+    const store = new AgentSecretStore(f.dataDir, "lead");
+    store.put("example", "synthetic local value", { savedBy: "fixture" });
+    const auth = authorizeExplicitInstanceRemoval("dashboard-confirmed");
+    const refusal = new UncommittedWorktreeError("lead", String(f.entry("lead").working_directory), 1);
+    vi.spyOn(f.fm.lifecycle, "refuseUncommittedWork").mockRejectedValueOnce(refusal);
+    await expect(f.fm.removeInstance("lead", auth)).rejects.toBe(refusal);
+    expect(store.list().map(row => row.name)).toEqual(["example"]);
+    vi.spyOn(f.fm, "saveFleetConfig").mockImplementationOnce(() => { throw Error("fixture save failed"); });
+    await expect(f.fm.removeInstance("lead", auth)).rejects.toThrow("fixture save failed");
+    expect(f.saved().lead).toBeDefined();
+    expect(store.use("example").fields.raw).toBe("synthetic local value");
+  });
+});
+
+describe("M-4434: replace_instance management grants", () => {
+  it("admits self, General and the creator, and preserves secrets during replacement", async () => {
+    const f = fleet();
+    const kid = await f.create("lead");
+    const store = new AgentSecretStore(f.dataDir, kid);
+    store.put("example", "synthetic local value", { savedBy: "fixture" });
+    expect((await f.call("replace_instance", { name: kid }, "other")).error).toMatch(/^replace_instance denied:/);
+    expect((await f.call("replace_instance", { name: "lead" }, "other")).error).toMatch(/^replace_instance denied:/);
+    expect(f.fm.lifecycle.stop).not.toHaveBeenCalled();
+    expect((await f.call("replace_instance", { name: kid }, "lead")).result).toMatchObject({ success: true });
+    expect((await f.call("replace_instance", { name: "lead" }, "lead")).result).toMatchObject({ success: true });
+    expect((await f.call("replace_instance", { name: "other" }, "admin")).result).toMatchObject({ success: true });
+    expect(store.use("example").fields.raw).toBe("synthetic local value");
+  });
+
+  it("rechecks the creator after stop and leaves the target's files, entry and topic in place after a revoke", async () => {
+    const f = fleet();
+    const kid = await f.create("lead");
+    const entry = f.entry(kid);
+    const instanceDir = f.fm.getInstanceDir(kid);
+    mkdirSync(instanceDir, { recursive: true });
+    const marker = join(instanceDir, "keep.txt");
+    writeFileSync(marker, "keep");
+    const unregister = vi.spyOn(f.fm.routing, "unregister");
+    vi.spyOn(f.fm.lifecycle, "stop").mockImplementationOnce(async () => { f.entry("lead").agent_nonce = "f".repeat(32); });
+    const result = await f.call("replace_instance", { name: kid }, "lead");
+    expect(result.error).toContain("The replacement stopped");
+    expect(f.entry(kid)).toBe(entry);
+    expect(readFileSync(marker, "utf8")).toBe("keep");
+    expect(unregister).not.toHaveBeenCalled();
+  });
+});
 
 describe("delete_instance: the agent itself, General, or the agent that created it", () => {
   it("the creator deletes its child; a sibling is denied; General and the agent itself still may", async () => {

@@ -3038,6 +3038,7 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
       }):null,
       warn:(message,error)=>this.logger.warn({err:error},message),
       removed:name=>this.nativeInstanceRemoved(name),
+      commitRemoval:(name,persist)=>this.commitInstanceRemoval(name,persist),
       paneCurrent:name=>this.daemons.get(name)?.nativePaneCurrent?.() === true,
       verifyLocalWorkspace: cwd => {
         if (this.localPaneRootChanging) throw Error("local_pane_layout_transition_unconfirmed");
@@ -23020,6 +23021,21 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
   }
 
   getSettingsConfigPath(): string { return this.configPath; }
+
+  commitInstanceRemoval(name: string, persist: () => void): void {
+    if (validSecretName(name) && process.platform !== "win32") {
+      const store = new AgentSecretStore(this.dataDir, name);
+      const purged = store.removePartition(persist, () => {
+        if (this.agentSecretWritesHeld()) throw new Error(t("secret.updating"));
+      });
+      if (!purged) this.logger.warn({ name }, "A removed agent's detached secret store needs cleanup");
+    } else persist();
+    for (const request of this.secretRequestsStore?.forgetInstance(name) ?? []) {
+      this.secretAskTexts.delete(request.id);
+      const adapter = this.worlds.get(request.person.adapterId)?.adapter as { disarmSecretCapture?(id: string): void } | undefined;
+      try { adapter?.disarmSecretCapture?.(request.id); } catch { /* The now-closed request refuses its value. */ }
+    }
+  }
 
   async removeInstance(name: string, authorization: ExplicitInstanceRemoval, execution?: SettingsExecution): Promise<void> {
     if (isWindowsInstance(this.fleetConfig?.instances[name])) {

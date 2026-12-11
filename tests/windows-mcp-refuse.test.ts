@@ -16,7 +16,7 @@ const META = { instanceName: "general", requestId: undefined, fleetRequestId: un
 
 function ctx() {
   return {
-    fleetConfig: { defaults: {}, instances: { dev: { working_directory: "/tmp" }, win: WINDOWS } },
+    fleetConfig: { defaults: {}, instances: { general: { general_topic: true }, dev: { working_directory: "/tmp" }, win: WINDOWS } },
     classicChannels: { getAll: () => [] },
     saveFleetConfig: vi.fn(),
     lifecycle: { handleCreate: vi.fn().mockResolvedValue(undefined), handleReplace: vi.fn().mockResolvedValue(undefined) },
