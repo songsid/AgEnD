@@ -57,7 +57,7 @@ describe("M-4378: the Muse access card's address", () => {
     const w = await openMuse("https://Agend.Example.net/");
     expect(w.$("museCloudAddress").textContent).toBe("https://agend.example.net/mcp/fleet");
     expect(w.text()).toContain("Address for Muse in the cloud");
-    expect(w.text()).toContain("Muse runs in the cloud, so use this address. It reaches this Fleet through your fixed named link.");
+    expect(w.text()).toContain("If Muse runs in the cloud, use this address. It reaches this Fleet through your fixed named link.");
     expect(w.text().indexOf("https://agend.example.net/mcp/fleet")).toBeLessThan(w.text().indexOf("http://localhost:19280/mcp/fleet"));
     expect(w.$("museLocalAddress").textContent).toBe("http://localhost:19280/mcp/fleet");
     expect(w.text()).toContain("Address on this computer only");
@@ -77,7 +77,7 @@ describe("M-4378: the Muse access card's address", () => {
   it("worded in zh-TW too", async () => {
     let w = await openMuse("agend.example.net", "zh-TW");
     expect(w.text()).toContain("雲端 Muse 用的網址");
-    expect(w.text()).toContain("Muse 在雲端執行，請用這個網址。它會透過你的固定網址連到這個 Fleet。");
+    expect(w.text()).toContain("如果 Muse 在雲端執行，請用這個網址。它會透過你的固定網址連到這個 Fleet。");
     expect(w.text()).toContain("只在這台電腦上可用的網址");
     w = await openMuse(undefined, "zh-TW");
     expect(w.$("museNeedsFixed").textContent).toBe("雲端的 Muse 連不到 localhost 網址，需要固定網址。請到「設定 › 存取與安全 › 公開與分享」填寫「固定公開網域」。");
