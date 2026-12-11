@@ -116,10 +116,15 @@ export const PAGE_WRAPPER_CSP = ["default-src 'none'", "script-src 'none'", "sty
 const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[c]!);
 /** The wrapper for a share: its title (escaped) and the one sandboxed frame of /p/<token>/frame. */
 export function pageWrapper(token: string, title: string): string {
+  return pageWrapperForFrame(`/p/${token}/frame`, title);
+}
+
+/** The Hub also uses this wrapper with a single-use frame path that carries no share bearer. */
+export function pageWrapperForFrame(path: string, title: string): string {
   const name = escapeHtml(oneLine(title) || "Shared page");
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">`
     + `<meta name="referrer" content="no-referrer"><title>${name}</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style></head>`
-    + `<body><iframe src="/p/${token}/frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="${name}"></iframe></body></html>`;
+    + `<body><iframe src="${escapeHtml(path)}" sandbox="allow-scripts" referrerpolicy="no-referrer" title="${name}"></iframe></body></html>`;
 }
 /** As the preview listener's /frame (web-preview.ts). */
 export const PAGE_SHARE_PERMISSIONS = "camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=(), usb=(), serial=(), hid=(), bluetooth=(), payment=(), display-capture=(), fullscreen=()";
@@ -150,7 +155,7 @@ export class PageShares {
   }
 
   /** A new share of `html` (a snapshot): `minutes` from 15 to `maxMinutes` (60 unless asked). */
-  create(opts: { html: string; instance: string; title: string; owner: string; from?: PageShare["from"]; cdn?: boolean; minutes?: number; maxMinutes?: number }): PageShareCreate {
+  create(opts: { html: string; instance: string; title: string; owner: string; from?: PageShare["from"]; cdn?: boolean; minutes?: number; maxMinutes?: number; maxLifetimeMs?: number }): PageShareCreate {
     // Shares past their deadline go now — and are announced now, once, whether this one is made or refused (#2917 review
     // P3: dropped silently, their end was never said and their bookkeeping never cleared).
     const ended = this.prune();
@@ -166,7 +171,8 @@ export class PageShares {
     const token = random(32).toString("base64url");
     let id = random(4).toString("hex");
     while (this.list().some(s => s.id === id)) id = random(4).toString("hex");
-    const ms = minutes * MINUTE_MS, wall = this.wall();
+    const ms = Math.min(minutes * MINUTE_MS, opts.maxLifetimeMs ?? Infinity), wall = this.wall();
+    if (!Number.isFinite(ms) || ms <= 0) return { ok: false, error: "duration" };
     const share: PageShare = { id, instance: opts.instance, title: oneLine(opts.title), owner: opts.owner, from: { ...(opts.from ?? { boot: "", id: 0 }) }, cdn: opts.cdn === true, bytes, createdAt: wall, expiresAt: wall + ms };
     const timer = (this.deps.setTimer ?? ((fn, t) => { const h = setTimeout(fn, t); h.unref?.(); return h; }))(() => { const ended = this.prune(); if (ended.length) this.announce(ended); }, ms + 50);
     this.byHash.set(hashShareToken(token), { share, html: opts.html, deadline: this.now() + ms, timer });
@@ -177,7 +183,17 @@ export class PageShares {
   /** The open share a token names and its snapshot, or null (unknown, malformed, ended). */
   find(token: string): { share: PageShare; html: string } | null {
     if (!TOKEN.test(token)) return null;
-    const entry = this.byHash.get(hashShareToken(token));
+    return this.read(hashShareToken(token));
+  }
+
+  /** Internal lookup for the Hub's spent frame ticket. The management id is not an anonymous credential. */
+  findById(id: string): { share: PageShare; html: string } | null {
+    for (const [hash, entry] of this.byHash) if (entry.share.id === id) return this.read(hash);
+    return null;
+  }
+
+  private read(hash: string): { share: PageShare; html: string } | null {
+    const entry = this.byHash.get(hash);
     if (!entry) return null;
     if (entry.deadline <= this.now()) { const ended = this.prune(); if (ended.length) this.announce(ended); return null; }
     return { share: { ...entry.share }, html: entry.html };

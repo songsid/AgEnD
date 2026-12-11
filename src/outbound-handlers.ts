@@ -2766,57 +2766,77 @@ const teardownDeployment: Handler = async (ctx, rawArgs, respond, meta) => {
 
   if (!ctx.fleetConfig) { respond(null, "Fleet config not available"); return; }
 
-  // Find instances by deployment tag
   const deploymentTag = `deployment:${name}`;
-  const deploymentInstances = Object.entries(ctx.fleetConfig.instances)
-    .filter(([_, config]) => config.tags?.includes(deploymentTag))
-    .map(([instanceName]) => instanceName);
-
-  if (deploymentInstances.length === 0) {
+  const members = Object.entries(ctx.fleetConfig.instances).filter(([, entry]) => entry.tags?.includes(deploymentTag));
+  if (members.length === 0) {
     respond(null, `No deployment found with name "${name}"`);
     return;
   }
-  // M-4283 (H2): as delete_instance — General, or the agent that deployed every one of its instances. The tag alone proves
-  // nothing (any create_instance can carry it); deployed_by is written only by deploy_template.
+
   const caller = meta?.instanceName ?? "";
-  if (ctx.fleetConfig.instances[caller]?.general_topic !== true) {
-    const creators = deploymentInstances.map(n => ctx.fleetConfig!.instances[n]?.deployed_by);
-    if (creators.some(c => !c)) {
-      respond(null, `teardown_deployment denied: AgEnD has no record of who deployed "${name}", so only General can tear it down. Nothing was deleted.`);
-      return;
-    }
-    if (creators.some(c => c !== caller)) {
-      respond(null, `teardown_deployment denied: only the agent that deployed "${name}", or General, can tear it down. Nothing was deleted.`);
-      return;
-    }
+  const instances = () => ctx.fleetConfig?.instances;
+  const callerEntry = Object.hasOwn(ctx.fleetConfig.instances, caller) ? ctx.fleetConfig.instances[caller] : undefined;
+  const general = callerEntry?.general_topic === true;
+  const callerNonce = callerEntry?.agent_nonce;
+  const notDeployer = `teardown_deployment denied: only the agent that deployed "${name}", or General, can tear it down.`;
+  if (!general && members.some(([, entry]) => !entry.deployed_by)) {
+    respond(null, `teardown_deployment denied: AgEnD has no record of who deployed "${name}", so only General can tear it down. Nothing was deleted.`);
+    return;
   }
 
+  // deploy_template stamps deployed_by and the existing creator nonce from the same pinned caller. A tag alone, or
+  // a legacy entry with just the deployer's name, cannot grant access to a deployment.
+  const grants = members.map(([instanceName, entry]) => {
+    const creator = general ? null : creatorGrant(instances, caller, instanceName);
+    return () => {
+      const live = instances();
+      return live?.[instanceName] === entry && entry.tags?.includes(deploymentTag) === true &&
+        (general ? live[caller] === callerEntry && callerEntry?.general_topic === true
+          : entry.deployed_by === caller && creator?.() === true);
+    };
+  });
+  if (grants.some(granted => !granted())) {
+    respond(null, `${notDeployer} Nothing was deleted.`);
+    return;
+  }
+
+  const team = ctx.fleetConfig.teams && Object.hasOwn(ctx.fleetConfig.teams, name) ? ctx.fleetConfig.teams[name] : undefined;
+  const memberNames = new Set(members.map(([instanceName]) => instanceName));
+  const ownsTeam = team && team.members.length > 0 && team.members.every(member => memberNames.has(member));
   const deleted: string[] = [];
   const errors: string[] = [];
 
-  for (const instanceName of deploymentInstances) {
+  for (const [index, [instanceName]] of members.entries()) {
+    const granted = grants[index]!;
+    if (!granted()) {
+      errors.push(`${instanceName}: ${notDeployer}`);
+      continue;
+    }
     try {
-      await new Promise<void>((resolve) => {
-        ctx.lifecycle.handleDelete(
-          { name: instanceName, delete_topic: true },
-          (_res, err) => {
-            if (err) errors.push(`${instanceName}: ${err}`);
-            else deleted.push(instanceName);
-            resolve();
-          },
-        );
-      });
+      await ctx.lifecycle.handleDelete({ name: instanceName, delete_topic: true }, (_res, err) => {
+        if (err) errors.push(`${instanceName}: ${err}`);
+        else deleted.push(instanceName);
+      }, granted);
     } catch (e) {
       errors.push(`${instanceName}: ${sanitizeError(e, ctx, `teardown_deployment(${instanceName})`)}`);
     }
   }
 
-  // Delete team if exists (best-effort)
+  // Removing the last member can already have removed the team. A surviving member or replacement team keeps
+  // its place, even if it has the same name as this deployment.
   let teamDeleted = false;
-  if (ctx.fleetConfig.teams?.[name]) {
-    delete ctx.fleetConfig.teams[name];
-    ctx.saveFleetConfig();
-    teamDeleted = true;
+  const teams = ctx.fleetConfig?.teams;
+  const currentTeam = teams && Object.hasOwn(teams, name) ? teams[name] : undefined;
+  const stillDeployer = general ? instances()?.[caller] === callerEntry && callerEntry?.general_topic === true
+    : !!callerNonce && instances()?.[caller]?.agent_nonce === callerNonce;
+  if (ownsTeam && errors.length === 0 && deleted.length === members.length && stillDeployer &&
+    members.every(([instanceName]) => !Object.hasOwn(instances() ?? {}, instanceName))) {
+    if (!currentTeam) teamDeleted = true;
+    else if (currentTeam === team && currentTeam.members.every(member => memberNames.has(member))) {
+      delete teams![name];
+      try { ctx.saveFleetConfig(); teamDeleted = true; }
+      catch (err) { teams![name] = currentTeam; throw err; }
+    }
   }
 
   respond({

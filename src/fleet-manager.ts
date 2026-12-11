@@ -22882,50 +22882,38 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     // teams, its Hub incarnation): a refused delete leaves it exactly as it was.
     await this.lifecycle.refuseUncommittedWork(name, authorization);
     check();
-    // …then, with nobody's choice to discard, the agent stops and its worktree is removed the way git keeps work: only
-    // when nothing but AgEnD's own files is there, without --force (anything written meanwhile makes git refuse). All of
-    // it before anything below changes the fleet, so a refusal at any point leaves its schedules, teams and Hub
-    // incarnation as they were; the agent stays, stopped. (The lifecycle then finds the folder gone.)
-    if (!authorization.discardChanges && this.fleetConfig?.instances[name]?.worktree_source) {
-      const group = await this.lifecycle.agentProcessGroup(name); check();
-      await this.lifecycle.stop(name, transition, undefined, () => assertRemovalGranted(authorization, name)); check();
-      await this.lifecycle.removeWorktreeKeepingWork(name, execution, group, authorization); check();
-    }
-    // What a delete takes that it can't give back: Hub consent, schedules, team places. M-4372 (#5104 review): for a
-    // creator delete (a grant that can end), the lifecycle runs it at its first step that can't be undone, right after a
-    // grant check, so a refused delete leaves all of it as it was. Any other delete runs it here, before the lifecycle
-    // removal, as it always has: nothing it schedules or shares stays live while the agent goes.
+    // The lifecycle owns the worktree's reversible preparation. Its commit callback keeps cleanup after that check
+    // and preserves the existing grant fence for creator deletes.
     const cleanUp = (): void => {
-    // #1774 / #3147: a re-added instance never inherits Hub consent; not durable → refused (before the entry goes).
-    this.forgetHubAgentIncarnation(name, true);
-    // Drop cached pane context — the map is keyed by instance name and nothing
-    // else evicted deleted entries, so it grew for the life of the process.
-    forgetInstanceContext(name);
-    // Clean up schedules (scheduler is fleet-level, not lifecycle-level)
-    const config = this.fleetConfig?.instances[name];
-    if (this.scheduler && config?.topic_id) {
-      const count = this.scheduler.deleteByInstanceOrThread(name, String(config.topic_id));
-      if (count > 0) {
-        this.logger.info({ name, count }, "Cleaned up schedules for deleted instance");
+      // #1774 / #3147: a re-added instance never inherits Hub consent; not durable → refused (before the entry goes).
+      this.forgetHubAgentIncarnation(name, true);
+      // Drop cached pane context — the map is keyed by instance name and nothing
+      // else evicted deleted entries, so it grew for the life of the process.
+      forgetInstanceContext(name);
+      // Clean up schedules (scheduler is fleet-level, not lifecycle-level)
+      const config = this.fleetConfig?.instances[name];
+      if (this.scheduler && config) {
+        const count = this.scheduler.deleteByInstanceOrThread(name, config.topic_id ? String(config.topic_id) : null);
+        if (count > 0) {
+          this.logger.info({ name, count }, "Cleaned up schedules for deleted instance");
+        }
       }
-    }
-    // Clean up team memberships
-    if (this.fleetConfig?.teams) {
-      for (const [teamName, team] of Object.entries(this.fleetConfig.teams)) {
-        const idx = team.members.indexOf(name);
-        if (idx !== -1) {
+      // Clean up team memberships
+      if (this.fleetConfig?.teams) {
+        for (const [teamName, team] of Object.entries(this.fleetConfig.teams)) {
+          const idx = team.members.indexOf(name);
+          if (idx === -1) continue;
           team.members.splice(idx, 1);
           this.logger.info({ team: teamName, instance: name }, "Removed deleted instance from team");
-        }
-        if (team.members.length === 0) {
-          delete this.fleetConfig.teams[teamName];
-          this.logger.info({ team: teamName }, "Deleted empty team");
+          if (team.members.length === 0) {
+            delete this.fleetConfig.teams[teamName];
+            this.logger.info({ team: teamName }, "Deleted empty team");
+          }
         }
       }
-    }
-
     };
-    const inCommit = authorization.stillGranted ? cleanUp : undefined;
+    const checkWorktree = !authorization.discardChanges && !!this.fleetConfig?.instances[name]?.worktree_source;
+    const inCommit = authorization.stillGranted || checkWorktree ? cleanUp : undefined;
     if (!inCommit) { if (execution) execution.mutate(cleanUp); else cleanUp(); }
     // Capture instance dir BEFORE lifecycle.remove, which deletes the instance
     // from fleetConfig. (The backend would be unresolvable afterwards.)
@@ -22938,8 +22926,9 @@ export class FleetManager extends PromptMechanism implements FleetContext, Lifec
     const removalPending = { below: removedBelow, ...(removedDaemon !== undefined ? { daemon: removedDaemon } : {}), done: new Promise<void>(r => { settleRemoval = r; }) };
     this.webChatRemovalsPending.set(name, removalPending);
     try {
-      if (execution) await (inCommit ? this.lifecycle.remove(name, authorization, execution, transition, inCommit) : this.lifecycle.remove(name, authorization, execution, transition));
-      else await (inCommit ? this.lifecycle.remove(name, authorization, undefined, undefined, inCommit) : this.lifecycle.remove(name, authorization));
+      if (inCommit) await this.lifecycle.remove(name, authorization, execution, transition, inCommit);
+      else if (execution) await this.lifecycle.remove(name, authorization, execution, transition);
+      else await this.lifecycle.remove(name, authorization);
       // M-3302: a removed instance is no longer held for its missing binary (the watch would only skip it).
       if (this.missingBinaryHolds?.delete(name)) { this.needsYou?.poke(); this.stopMissingBinaryWatchIfIdle(); }
       // #1490 row 27: its hang/exit offers were for the instance now gone (stopInstance clears them; removal stops

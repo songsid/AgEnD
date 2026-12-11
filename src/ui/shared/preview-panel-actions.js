@@ -23,8 +23,7 @@ export function setPanelFeedback(deps) { chat = deps || null; }
 /** Hub E (#3226): the deps in force, so a room that leaves clears only its own (#3278 review). */
 export const panelFeedback = () => chat;
 /**
- * Hub E (#3226): a page's Share (page-share-dialog.js) is the fleet's only. The fleet registers it (its
- * /ui/js/preview-panel.js); without it the bar has no Share.
+ * The Fleet and Hub register their own share actions. The shared panel only passes a source reference.
  */
 let ShareButton = null;
 export function setShareButton(component) { ShareButton = component || null; }
@@ -163,6 +162,6 @@ export function PanelActions({ open, run }) {
   const key = open && frameKey(open.key);
   const canPick = run && run.state === "running" && typeof P().pick === "function";
   const point = () => { P().pick(key, !picking); };
-  return html`${ShareButton ? html`<${ShareButton} block=${shareBlock(open)} Icon=${Icon} />` : null}${canPick ? html`<button type="button" class=${`btn btn-sm pv-fb-pick${picking ? " on" : ""}`} aria-pressed=${picking ? "true" : "false"}
+  return html`${ShareButton ? html`<${ShareButton} block=${shareBlock(open)} preview=${chat.sharePage?.(open, chat.findMsg(open.instance, open.msgKey))} Icon=${Icon} />` : null}${canPick ? html`<button type="button" class=${`btn btn-sm pv-fb-pick${picking ? " on" : ""}`} aria-pressed=${picking ? "true" : "false"}
       title=${t(picking ? "chat.pvFbPickCancelTitle" : "chat.pvFbPickTitle")} onClick=${point}><${Icon} name="edit" size=${14} /><span class="lbl">${t(picking ? "chat.pvFbPickCancel" : "chat.pvFbPick")}</span></button>` : null}${n ? html`<button type="button" class="btn btn-sm pv-fb-errors" title=${t("chat.pvFbErrTitle")} onClick=${send}><${Icon} name="alert" size=${14} /><span class="pv-fb-n">${n >= P().ERRORS.maxCount ? `${n}+` : String(n)}</span><span class="lbl">${t(n === 1 ? "chat.pvFbErrOne" : "chat.pvFbErrMany")}</span></button>` : null}<button type="button" class="btn btn-sm pv-fb-reply" title=${t("chat.pvFbReplyTitle")} onClick=${reply}><${Icon} name="chat" size=${14} /><span class="lbl">${t("chat.pvFbReply")}</span></button>`;
 }

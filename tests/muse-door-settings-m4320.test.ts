@@ -55,8 +55,12 @@ describe("settings muse-door tokens", () => {
     // The stored verifier authenticates the bearer on the door.
     expect(new MuseDoorTokens(dir).verify(secret)?.id).toBe(id);
     const listed = await call("GET", "/api/settings/muse-door");
-    expect(listed.body).toEqual({ tokens: [{ id, label: "my Muse", person: expect.any(String), created_at: expect.any(String), revoked_at: null }] });
+    expect(listed.body).toEqual({ tokens: [{ id, label: "my Muse", person: expect.any(String), created_at: expect.any(String), revoked_at: null, last_used_at: null }] });
     expect(JSON.stringify(listed.body)).not.toContain(secret);
+    // M-4378: the door's last use, once there is one.
+    new MuseDoorTokens(dir).markUsed(id, Date.parse("2026-12-11T01:00:00.000Z"));
+    expect(((await call("GET", "/api/settings/muse-door")).body as { tokens: Array<{ last_used_at: string | null }> }).tokens[0]!.last_used_at)
+      .toBe("2026-12-11T01:00:00.000Z");
   });
 
   it("revokes, and an unknown id revokes nothing", async () => {

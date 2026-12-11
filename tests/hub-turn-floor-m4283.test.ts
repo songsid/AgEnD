@@ -256,10 +256,16 @@ describe("H1: sinks 2 and 3", () => {
 describe("H2: teardown_deployment is for General or the agent that deployed it", () => {
   function ctxFor(instances: Record<string, Record<string, unknown>>) {
     const deleted: string[] = [];
+    const team = { members: Object.entries(instances).filter(([, entry]) => (entry.tags as string[] | undefined)?.includes("deployment:pack")).map(([name]) => name) };
     const ctx = {
-      fleetConfig: { defaults: {}, instances, teams: { pack: { members: [] } } as Record<string, unknown> },
+      fleetConfig: { defaults: {}, instances, teams: { pack: team } },
       saveFleetConfig: vi.fn(),
-      lifecycle: { handleDelete: vi.fn(async (a: { name: string }, respond: (r: unknown) => void) => { deleted.push(a.name); respond({}); }) },
+      lifecycle: { handleDelete: vi.fn(async (a: { name: string }, respond: (r: unknown, e?: string) => void, granted: () => boolean) => {
+        if (!granted()) { respond(null, "grant ended"); return; }
+        deleted.push(a.name);
+        delete instances[a.name];
+        respond({});
+      }) },
       logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() },
     } as any;
     return { ctx, deleted };
@@ -270,11 +276,13 @@ describe("H2: teardown_deployment is for General or the agent that deployed it",
     return { result, error };
   }
   const tag = ["deployment:pack"];
+  const nonce = "a".repeat(32);
+  const deployed = { tags: tag, deployed_by: "lead", created_by: "lead", creator_nonce: nonce };
   const notYours = 'teardown_deployment denied: only the agent that deployed "pack", or General, can tear it down. Nothing was deleted.';
   const unknown = 'teardown_deployment denied: AgEnD has no record of who deployed "pack", so only General can tear it down. Nothing was deleted.';
 
   it("lets the creator tear down its own deployment", async () => {
-    const { ctx, deleted } = ctxFor({ lead: {}, a: { tags: tag, deployed_by: "lead" }, b: { tags: tag, deployed_by: "lead" } });
+    const { ctx, deleted } = ctxFor({ lead: { agent_nonce: nonce }, a: { ...deployed }, b: { ...deployed } });
     const out = await teardown(ctx, "lead");
     expect(out.error).toBeUndefined();
     expect(deleted).toEqual(["a", "b"]);
@@ -307,6 +315,73 @@ describe("H2: teardown_deployment is for General or the agent that deployed it",
     expect(deleted).toEqual(["a", "b"]);
   });
 
+  it.each([undefined, "b".repeat(32)])("refuses name reuse with nonce %s and legacy name-only grants", async agentNonce => {
+    const { ctx, deleted } = ctxFor({ lead: { agent_nonce: agentNonce }, a: { ...deployed } });
+    expect((await teardown(ctx, "lead")).error).toBe(notYours);
+    expect(deleted).toEqual([]);
+    expect(ctx.fleetConfig.teams.pack.members).toEqual(["a"]);
+
+    ctx.fleetConfig.instances.lead.agent_nonce = nonce;
+    delete ctx.fleetConfig.instances.a.creator_nonce;
+    expect((await teardown(ctx, "lead")).error).toBe(notYours);
+    expect(deleted).toEqual([]);
+  });
+
+  it("rechecks the deployer nonce in each asynchronous deletion and keeps the team on failure", async () => {
+    const { ctx } = ctxFor({ lead: { agent_nonce: nonce }, a: { ...deployed }, b: { ...deployed } });
+    const deleted: string[] = [];
+    ctx.lifecycle.handleDelete.mockImplementation(async ({ name }: { name: string }, respond: (r: unknown, error?: string) => void, granted: () => boolean) => {
+      await Promise.resolve();
+      if (name === "b") ctx.fleetConfig.instances.lead.agent_nonce = "b".repeat(32);
+      if (!granted()) { respond(null, "grant ended"); return; }
+      deleted.push(name);
+      delete ctx.fleetConfig.instances[name];
+      respond({});
+    });
+    expect((await teardown(ctx, "lead")).result).toMatchObject({ success: false, deleted: ["a"], team_deleted: false });
+    expect(deleted).toEqual(["a"]);
+    expect(ctx.fleetConfig.instances.b).toBeDefined();
+    expect(ctx.fleetConfig.teams.pack).toBeDefined();
+    expect(ctx.saveFleetConfig).not.toHaveBeenCalled();
+  });
+
+  it("General's teardown refuses a same-name member replacement before its turn", async () => {
+    const { ctx, deleted } = ctxFor({ admin: { general_topic: true }, a: { tags: tag }, b: { tags: tag } });
+    const replacement = { agent_nonce: "b".repeat(32) };
+    ctx.lifecycle.handleDelete.mockImplementationOnce(async ({ name }: { name: string }, respond: (r: unknown) => void) => {
+      expect(name).toBe("a");
+      await Promise.resolve();
+      deleted.push(name);
+      delete ctx.fleetConfig.instances[name];
+      ctx.fleetConfig.instances.b = replacement;
+      respond({});
+    });
+
+    const out = await teardown(ctx, "admin");
+    expect(out.error).toBeUndefined();
+    expect(out.result).toMatchObject({
+      success: false, deleted: ["a"], team_deleted: false,
+      errors: [expect.stringMatching(/^b: teardown_deployment denied/)],
+    });
+    expect(ctx.fleetConfig.instances.b).toBe(replacement);
+    expect(ctx.lifecycle.handleDelete).toHaveBeenCalledTimes(1);
+    expect(ctx.fleetConfig.teams.pack).toBeDefined();
+    expect(ctx.saveFleetConfig).not.toHaveBeenCalled();
+  });
+
+  it("keeps a different team created under the same name during teardown", async () => {
+    const { ctx } = ctxFor({ lead: { agent_nonce: nonce }, a: { ...deployed } });
+    const replacement = { members: ["other"] };
+    ctx.lifecycle.handleDelete.mockImplementation(async ({ name }: { name: string }, respond: (r: unknown) => void) => {
+      delete ctx.fleetConfig.instances[name];
+      ctx.fleetConfig.teams.pack = replacement;
+      respond({});
+    });
+    expect((await teardown(ctx, "lead")).result).toMatchObject({ success: true, deleted: ["a"], team_deleted: false });
+    expect(ctx.fleetConfig.teams.pack).toBe(replacement);
+    expect(ctx.saveFleetConfig).not.toHaveBeenCalled();
+  });
+
   it("a name that is no deployment still answers as before", async () => {
     const { ctx } = ctxFor({ lead: {} });
     expect((await teardown(ctx, "lead")).error).toBe('No deployment found with name "pack"');
@@ -319,7 +394,7 @@ describe("H2: deploy_template records the creator; tool args can't", () => {
     const configPath = join(dataDir, "fleet.yaml");
     writeFileSync(configPath, yaml.dump({
       instances: { lead: { working_directory: temp("agend-m4283-lead-"), tool_set: "coordinator" } },
-      templates: { pack: { instances: { dev: {} } } },
+      templates: { pack: { instances: { dev: {} }, team: true } },
     }));
     const fm = new FleetManager(dataDir);
     vi.spyOn(fm as any, "startCliEnvProbeWorker").mockReturnValue({ promise: Promise.resolve(null), stopped: Promise.resolve(), terminate() {} });
@@ -342,8 +417,12 @@ describe("H2: deploy_template records the creator; tool args can't", () => {
     expect(out.error).toBeUndefined();
     const made = Object.entries(saved()).filter(([, c]) => (c.tags as string[] | undefined)?.includes("deployment:pack"));
     expect(made).toHaveLength(1);
-    expect(made[0]![1].deployed_by).toBe("lead");
+    expect(made[0]![1]).toMatchObject({ deployed_by: "lead", created_by: "lead", creator_nonce: saved().lead!.agent_nonce });
+    expect(saved().lead!.agent_nonce).toMatch(/^[a-f0-9]{32}$/);
     expect(saved().lead!.deployed_by).toBeUndefined();
+    const removed = await call("teardown_deployment", { name: "pack" }, "lead");
+    expect(removed.result).toMatchObject({ success: true, deleted: [made[0]![0]], team_deleted: true });
+    expect(saved()[made[0]![0]]).toBeUndefined();
   });
 
   it("create_instance and update_instance_config never write it from their arguments", async () => {

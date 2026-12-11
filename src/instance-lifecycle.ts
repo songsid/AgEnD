@@ -64,7 +64,7 @@ import type { SpawnGate } from "./spawn-gate.js";
 import type { StormWindow } from "./storm-window.js";
 import type { BackendOutageTracker } from "./backend-outage.js";
 import { AgentProcessRunningError, assertExplicitInstanceRemoval, assertRemovalGranted, authorizeExplicitInstanceRemoval, RemovalGrantEndedError, UncommittedWorktreeError, WorktreeInUseError, type ExplicitInstanceRemoval } from "./instance-removal.js";
-import { groupMembers, processStart, worktreeInUse } from "./worktree-in-use.js";
+import { worktreeInUse } from "./worktree-in-use.js";
 import { worktreeChanges } from "./worktree-changes.js";
 import type { DeliveryOutbox } from "./delivery-outbox.js";
 import { WINDOWS_CREATE_REFUSED, isNativePaneInstance, isWindowsInstance } from "./native-instance-registry.js";
@@ -81,50 +81,25 @@ import { noPlaceMarkers, placeRef } from "./topic-link.js";
 /** M-4350: where a worktree waits while it is checked for removal, and its marker: fixed, so startup finds both. */
 export const worktreeAside = (path: string): string => `${path}.agend-removing`;
 export const worktreeAsideMarker = (path: string): string => `${path}.agend-removing.json`;
-/** M-4350: the agent's pane process (its process group's leader) and when it started, read before its stop. */
-/**
- * M-4350: the agent's pane process (its process group's leader) as read before its stop: its start time, and every
- * process then in its group with theirs (null: this host couldn't tell).
- */
-export interface AgentProcessGroup { pid: number; start: string | null; members: Array<[number, string]> | null }
-/**
- * M-4350: wait for the agent's process group (captured before its stop) to exit, ending it if it doesn't (TERM, then
- * KILL): true once it is gone. #5082 review r5/r6: a signal goes only to a group proven to be the same —
- *  - its leader still the process read before the stop (the same start time), or
- *  - its leader provably gone, and every process now in the group one that was in it before the stop (pid and start
- *    time; a process it forked since makes it unprovable);
- * and only while `current` says this removal still stands. Anything this host can't tell is never signalled: a group
- * still there then refuses.
- */
+/** The pane's process group captured before stop. A surviving or unreadable group blocks removal. */
+export interface AgentProcessGroup { pid: number }
+
 async function processGroupGone(group: AgentProcessGroup, current: () => void): Promise<boolean> {
-  const gone = (): boolean | null => {
-    try { process.kill(-group.pid, 0); return false; } catch (err) { return (err as NodeJS.ErrnoException).code === "ESRCH" ? true : null; }
-  };
-  const waitGone = async (ms: number): Promise<boolean> => {
-    for (const end = performance.now() + ms; ; await new Promise(r => setTimeout(r, 100))) {
-      const now = gone();
-      if (now !== false) return now === true;
-      if (performance.now() >= end) return false;
-    }
-  };
-  const same = async (): Promise<boolean> => {
-    if (group.start === null) return false;                 // never read: not provable
-    const leader = await processStart(group.pid);
-    if (leader === null) return false;                      // can't tell now: not provable
-    if (leader !== "gone") return leader.start === group.start;
-    const now = await groupMembers(group.pid);              // the leader has exited: who holds its group now?
-    const before = group.members;
-    return !!now && !!before && now.length > 0 && now.every(([pid, start]) => before.some(([p, s]) => p === pid && s === start));
-  };
-  if (await waitGone(2_000)) return true;
-  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
-    if (!(await same())) return gone() === true;
+  const end = performance.now() + 2_000;
+  for (;;) {
     current();
-    try { process.kill(-group.pid, signal); } catch { /* gone meanwhile */ }
-    if (await waitGone(2_000)) return true;
+    try { process.kill(-group.pid, 0); }
+    catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+    if (performance.now() >= end) return false;
+    await new Promise(resolve => setTimeout(resolve, 100));
   }
-  return false;
 }
+
+interface PreparedWorktreeRemoval {
+  restore(): Promise<void>;
+  finish(): Promise<void>;
+}
+
 /** The reason AgEnD locks a worktree with while it removes it; only a lock with this reason is ever AgEnD's to unlock. */
 const AGEND_WORKTREE_LOCK = "agend-removing";
 /** Unlocks a worktree (git's record: its gitdir) only when the lock is AgEnD's own, never anyone else's. */
@@ -2606,16 +2581,16 @@ export class InstanceLifecycle {
     /** M-4372 (#5104 review): a creator delete's grant, asked when the queued stop begins and again right before its
      *  first step that can't be undone (the delivery fence); a throw before that stops nothing. Its callers ask it right
      *  before calling. */
-    guard?: () => void): Promise<void> {
+    guard?: () => void, preserveWorkspace = false): Promise<void> {
     // Synchronously, before queueing: a start still spawning must see this and
     // not publish when it finishes (Phase 2a publication fence).
     if (!this.holds(name, transition)) {
       const before = this.epochOf(name); this.invalidate(name); advance?.(before, this.epochOf(name));
     }
-    return this.runTransition(name, () => { guard?.(); return this.stopInTransition(name, undefined, advance, guard); }, transition);
+    return this.runTransition(name, () => { guard?.(); return this.stopInTransition(name, undefined, advance, guard, preserveWorkspace); }, transition);
   }
 
-  private async stopInTransition(name: string,nativeOwner?:symbol,advance?:SettingsStopAdvance,guard?:()=>void): Promise<void> {
+  private async stopInTransition(name: string,nativeOwner?:symbol,advance?:SettingsStopAdvance,guard?:()=>void,preserveWorkspace=false): Promise<void> {
     const before = this.epochOf(name); this.invalidate(name,nativeOwner); advance?.(before,this.epochOf(name));
     this.wokeAt.delete(name);
     this.ctx.setTopicIcon(name, "remove");
@@ -2660,6 +2635,7 @@ export class InstanceLifecycle {
       let stopped = false;
       try {
         if (daemon.usesNativePane?.()) await daemon.stop({ nativePane: "close" });
+        else if (preserveWorkspace) await daemon.stop({ preserveWorkspace: true });
         else {
           const adapter = adapterOf(daemon);
           if (adapter) await adapter.stop(); else await daemon.stop();
@@ -2754,7 +2730,7 @@ export class InstanceLifecycle {
   /**
    * M-4350 (#5082 review r3): the removal of a stopped agent's worktree when nobody chose to discard anything. Never
    * forced, and only what was checked is deleted:
-   * 0. the agent's own process group has exited (ended if need be, only while it is provably the same group);
+   * 0. the agent's own process group has exited after normal stop; a surviving group blocks removal;
    * 1. checked in place (worktree-changes.ts): anything that isn't provably AgEnD's refuses, and nothing changes;
    * 2. a marker naming the agent (and git's record of the worktree) is written next to it, before anything else changes;
    * 3. locked in git (`git worktree lock`, reason `agend-removing`): a prune anywhere in the repo, while its folder is
@@ -2767,7 +2743,7 @@ export class InstanceLifecycle {
    *    it after that check came from a process that had it open when it was looked for (a new one gets in only by its
    *    aside name). Anything that counts, an open one, or any failure renames it back (then the lock and the marker
    *    go) and refuses;
-   * 5. otherwise the copy is deleted, then unlocked and pruned (the branch stays), then the marker goes.
+   * 5. keep the checked copy until the removal is saved. After that, delete the copy, unlock and prune its record.
    * If AgEnD stops between 3 and 5, startup puts the copy back (restoreInterruptedWorktreeRemovals); it never deletes
    * it. The execution and the instance are re-checked after every await, before anything moves. Ignored files go with
    * the worktree, as git's own clean removal takes them.
@@ -2776,15 +2752,13 @@ export class InstanceLifecycle {
   async agentProcessGroup(name: string): Promise<AgentProcessGroup | null> {
     try {
       const pid = await this.daemons.get(name)?.processGroup?.();
-      if (!pid) return null;
-      const leader = await processStart(pid);
-      return { pid, start: leader && leader !== "gone" ? leader.start : null, members: await groupMembers(pid) };
+      return typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? { pid } : null;
     } catch { return null; }
   }
 
   async removeWorktreeKeepingWork(name: string, execution?: SettingsExecution, group?: AgentProcessGroup | null,
     /** M-4372 (#5104 review): a creator delete's grant is asked at every check here too, the last one right before rm. */
-    authorization?: ExplicitInstanceRemoval): Promise<void> {
+    authorization?: ExplicitInstanceRemoval): Promise<PreparedWorktreeRemoval | undefined> {
     const config = this.ctx.fleetConfig?.instances[name];
     if (!config?.worktree_source || !config.working_directory) return;
     let superseded = false;
@@ -2800,21 +2774,35 @@ export class InstanceLifecycle {
     const refused = (changes: number | null) => new UncommittedWorktreeError(name, path, changes);
     const { readFile, rename, rm, unlink, writeFile } = await import("node:fs/promises"); check();
     // The agent's own processes (its pane's process group, captured before the stop) have exited before anything is
-    // looked at: whatever they wrote is in the check, and they write nothing after it. Any still there are ended (only
-    // while provably the same group); a group that won't end refuses.
+    // looked at: whatever they wrote is in the check. Normal stop owns signalling; a group still alive refuses.
     if (group && !(await processGroupGone(group, check))) { check(); throw new AgentProcessRunningError(name); }
     check();
     const first = await worktreeChanges(config, instanceDir); check();
     if (!first) return;                                                     // already gone
     if (first.changes !== 0) throw refused(first.changes);
     // Only a real worktree is moved (its `.git` is git's pointer file), and never over an earlier attempt's copy.
-    const dotGit = await readFile(join(path, ".git"), "utf8").catch(() => ""); check();
-    if (!dotGit.startsWith("gitdir: ") || existsSync(aside) || existsSync(marker)) throw refused(null);
-    const gitdir = resolve(path, dotGit.slice("gitdir: ".length).trim());
+    const pointer = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(await readFile(join(path, ".git"), "utf8").catch(() => "")); check();
+    if (!pointer?.[1]?.trim() || existsSync(aside) || existsSync(marker)) throw refused(null);
+    const gitdir = resolve(path, pointer[1].trim());
     const why = (err: unknown): unknown => superseded || err instanceof UncommittedWorktreeError || err instanceof WorktreeInUseError ? err : refused(null);
     // The marker first (#5082 review r4): a stop at any later point — locked, renamed aside, deleting — leaves it for
     // startup, which undoes only what is AgEnD's own.
     let stage: "none" | "marked" | "locked" | "aside" = "none";
+    const restore = async (): Promise<void> => {
+      if (stage === "aside") {
+        try {
+          if (existsSync(path)) throw new Error("worktree path is in use");
+          await rename(aside, path);
+          stage = "locked";
+        }
+        catch (err) {
+          this.ctx.logger.error({ err, worktree: path, aside }, "Couldn't put a checked worktree back; kept beside it, startup puts it back");
+          return;
+        }
+      }
+      if (stage === "locked") await unlockOwnWorktree(gitdir);
+      if (stage !== "none") await unlink(marker).catch(() => undefined);
+    };
     try {
       await writeFile(marker, JSON.stringify({ agent: name, worktree: path, source, gitdir }) + "\n", { flag: "wx" }); stage = "marked"; check();
       // Locked so a prune anywhere in the repo keeps its record while the folder is away; one someone else locked is
@@ -2830,23 +2818,23 @@ export class InstanceLifecycle {
       const frozen = await worktreeChanges({ ...config, working_directory: aside }, instanceDir); check();
       if (!frozen || frozen.changes !== 0) throw refused(frozen ? frozen.changes : null);
     } catch (err) {
-      if (stage === "aside") {
-        try { await rename(aside, path); stage = "locked"; } catch (back) {
-          // Kept, with its marker and lock: startup puts it back. Said, so it is never silently lost.
-          this.ctx.logger.error({ err: back, worktree: path, aside }, "Couldn't put a checked worktree back; kept beside it, startup puts it back");
-          throw why(err);
-        }
-      }
-      if (stage === "locked") await unlockOwnWorktree(gitdir);          // before the marker goes: a stop between is still found
-      if (stage !== "none") await unlink(marker).catch(() => undefined);
+      await restore();
       throw why(err);
     }
-    // What was checked is what goes. From here nothing is put back.
-    await rm(aside, { recursive: true, force: true });
-    await unlockOwnWorktree(gitdir);
-    await gitAsync(["worktree", "prune"], source).catch(() => undefined);
-    await unlink(marker).catch(() => undefined);
-    this.ctx.logger.info({ worktree: path }, "Removed git worktree (nothing uncommitted)");
+    return {
+      restore,
+      finish: async () => {
+        try { await rm(aside, { recursive: true, force: true }); }
+        catch (err) {
+          this.ctx.logger.error({ err, worktree: path, aside }, "Agent removed; its checked worktree copy was kept beside it");
+          return;
+        }
+        await unlockOwnWorktree(gitdir);
+        await gitAsync(["worktree", "prune"], source).catch(() => undefined);
+        await unlink(marker).catch(() => undefined);
+        this.ctx.logger.info({ worktree: path }, "Removed git worktree (nothing uncommitted)");
+      },
+    };
   }
 
   /**
@@ -2928,13 +2916,12 @@ export class InstanceLifecycle {
     // FleetManager asks first too (refuseUncommittedWork), before its own clean-up; this is for every other caller.
     await this.refuseUncommittedWork(name, authorization); check();
 
-    // Clean up schedules
-    // Access scheduler through fleetConfig — scheduler is managed by FleetManager
-    // We just clean up instance-related data here
-
-    // Stop daemon and clean up tmux window (handles both in-memory and orphaned cases)
+    const effectiveBackend = config.backend ?? this.ctx.fleetConfig?.defaults?.backend;
+    const keepWork = !!(config.worktree_source && config.working_directory && !authorization.discardChanges);
+    // Kiro can unlink a tagged file even after a user edited it. Keep its workspace unchanged until the worktree check.
+    const preserveWorkspace = keepWork && effectiveBackend === "kiro-cli";
     const group = await this.agentProcessGroup(name); check();
-    await this.stop(name, transition, undefined, () => assertRemovalGranted(authorization, name)); check();
+    await this.stop(name, transition, undefined, () => assertRemovalGranted(authorization, name), preserveWorkspace); check();
 
     // Clean up backend config files (MCP config, instructions, etc.)
     // This is needed even when daemon is not in memory — stop() only calls
@@ -2942,8 +2929,7 @@ export class InstanceLifecycle {
     // entries remain in the working directory and crash new instances.
     // By the effective backend: an instance on the fleet default backend (no per-instance `backend`) has the same
     // files to clean up (#906 review: an inherited kiro left its agent, steering and shared entry behind).
-    const effectiveBackend = config.backend ?? this.ctx.fleetConfig?.defaults?.backend;
-    if (config.working_directory && effectiveBackend) {
+    if (config.working_directory && effectiveBackend && !preserveWorkspace) {
       try {
         const { createBackend } = await import("./backend/factory.js");
         check(); const instanceDir = this.ctx.getInstanceDir(name);
@@ -2967,21 +2953,15 @@ export class InstanceLifecycle {
     }
     // State a backend keeps outside the instance directory (kiro: which conversations it owns, #906) — by the
     // effective backend, so an instance on the fleet default is forgotten too.
-    try {
-      const { createBackend } = await import("./backend/factory.js");
-      check(); const effective = config.backend ?? this.ctx.fleetConfig?.defaults?.backend ?? "claude-code";
-      createBackend(effective, this.ctx.getInstanceDir(name))?.forget?.(name);
-    } catch { /* best effort */ }
+    const forgetBackend = await import("./backend/factory.js").catch(() => undefined);
+    check();
+    const forget = (): void => {
+      try { forgetBackend?.createBackend(effectiveBackend ?? "claude-code", this.ctx.getInstanceDir(name))?.forget?.(name); }
+      catch { /* best effort */ }
+    };
+    if (!preserveWorkspace) forget();
 
-    // Clean up git worktree if applicable
-    // M-4350: without the person's choice to discard, nothing is forced, whatever is at the path now (one that
-    // reappeared included): checked, then removed or refused (removeWorktreeKeepingWork); a refusal keeps the agent's
-    // entry and its worktree, the agent stopped. A record left by a folder already gone is pruned (a worktree set
-    // aside by a removal is locked, so a prune keeps it).
-    if (config.worktree_source && config.working_directory && !authorization.discardChanges) {
-      check(); await this.removeWorktreeKeepingWork(name, execution, group, authorization); check();
-      await gitAsync(["worktree", "prune"], config.worktree_source).catch(() => undefined); check();
-    } else if (config.worktree_source && config.working_directory) {
+    if (!keepWork && config.worktree_source && config.working_directory) {
       // The person chose to discard what is there: git removes it with --force, or rm as the backstop.
       if (!existsSync(config.working_directory)) {
         this.ctx.logger.info({ worktree: config.working_directory }, "Worktree directory already gone, skipping removal");
@@ -3028,29 +3008,39 @@ export class InstanceLifecycle {
       if (this.ctx.instanceIpcClients.get(name) === ipc) this.ctx.instanceIpcClients.delete(name);
     }
 
-    // Remove from fleet config and save
-    const persist = (): void => {
-      const instances = this.ctx.fleetConfig!.instances;
-      delete instances[name];
-      const children = clearReportingParent(instances, name);
-      try {
-        this.ctx.saveFleetConfig();
-      } catch (error) {
-        instances[name] = config;
-        for (const child of children) child.reports_to = name;
-        throw error;
-      }
-    };
-    // M-4372: check() asks a creator delete's grant the last time, synchronously in the commit (no await before it).
-    // Everything a refused delete couldn't give back happens only here, after it: the caller's clean-up, then routing.
-    const commit = (): void => {
-      commitTo();
-      // Remove from routing table (this instance only: #1085, another Telegram world may own the same topic number)
-      if (config.topic_id != null) this.ctx.routing.unregister(config.topic_id, name);
-      persist();
-    };
-    if (execution) execution.mutate(commit); else { check(); commit(); }
+    const prepared = keepWork ? await this.removeWorktreeKeepingWork(name, execution, group, authorization) : undefined;
+    try {
+      check();
+      // Remove from fleet config and save
+      const persist = (): void => {
+        const instances = this.ctx.fleetConfig!.instances;
+        delete instances[name];
+        const children = clearReportingParent(instances, name);
+        try {
+          this.ctx.saveFleetConfig();
+        } catch (error) {
+          instances[name] = config;
+          for (const child of children) child.reports_to = name;
+          throw error;
+        }
+      };
+      // M-4372: check() asks a creator delete's grant the last time, synchronously in the commit (no await before it).
+      // Everything a refused delete couldn't give back happens only here, after it: the caller's clean-up, then routing.
+      const commit = (): void => {
+        commitTo();
+        persist();
+      };
+      if (execution) execution.mutate(commit); else { check(); commit(); }
+    } catch (error) {
+      await prepared?.restore();
+      throw error;
+    }
+    // Remove only this instance's route after the config commit (#1085).
+    if (config.topic_id != null) this.ctx.routing.unregister(config.topic_id, name);
     clearPausedMarker(this.ctx.getInstanceDir(name));
+    if (preserveWorkspace) forget();
+    if (prepared) await prepared.finish();
+    else if (keepWork && config.worktree_source) await gitAsync(["worktree", "prune"], config.worktree_source).catch(() => undefined);
 
     this.ctx.logger.info({ name }, "Instance removed");
   }

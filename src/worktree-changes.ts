@@ -32,7 +32,8 @@
  * `git worktree remove`): build output and dependencies would otherwise make every worktree read as holding work.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { kiroServerKey, kiroWrapperPath } from "./backend/kiro-agent.js";
 import { agendWrittenHashes, sha256 } from "./agend-written.js";
 import { BUNDLED_SKILLS_DIR, bundledSkillContents } from "./bundled-skills.js";
 import { requestContextSkillText, requestContextSteeringText, type RequestContextKnowledgeMode } from "./request-context-knowledge.js";
@@ -96,22 +97,34 @@ const BLOCKS = [
 const stripBlocks = (text: string): string => BLOCKS.reduce((t, re) => t.replace(re, "\n"), text).trim();
 
 /** An MCP config with AgEnD's own entries taken out; undefined when it isn't a JSON object. */
-function stripMcp(text: string, instanceDir: string): unknown {
+function stripMcp(text: string, instanceDir: string, kiro: boolean): unknown {
   let doc: unknown;
   try { doc = JSON.parse(text); } catch { return undefined; }
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return undefined;
   const out = { ...(doc as Record<string, unknown>) };
-  const ours = (v: unknown): boolean => {
+  const ours = (key: string, v: unknown): boolean => {
+    if (kiro) {
+      if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+      const { command, args, ...other } = v as Record<string, unknown>;
+      if (typeof command !== "string" || Object.keys(other).length) return false;
+      const instance = basename(instanceDir);
+      if (command === join(instanceDir, "kiro-mcp-wrapper")) return key === kiroServerKey("agend", instance) && args === undefined;
+      const wrapper = /^mcp-wrapper-([A-Za-z0-9_][A-Za-z0-9_.-]{0,99})\.sh$/.exec(basename(command));
+      const server = wrapper?.[1];
+      return !!server && !server.includes("..") && command === kiroWrapperPath(instanceDir, server) &&
+        key === kiroServerKey(server, instance) && Array.isArray(args) && args.length === 0;
+    }
     const s = JSON.stringify(v) ?? "";
     // The folder itself or a path inside it ("…/dev" never matches "…/dev-2/…").
     return s.includes(`${instanceDir}/`) || s.includes(JSON.stringify(instanceDir)) || s.includes("AGEND_GROK_MCP_DIR");
   };
-  for (const key of ["mcpServers", "mcp"]) {
+  for (const key of kiro ? ["mcpServers"] : ["mcpServers", "mcp"]) {
     const servers = out[key];
     if (!servers || typeof servers !== "object" || Array.isArray(servers)) continue;
-    const kept = Object.fromEntries(Object.entries(servers as Record<string, unknown>).filter(([, v]) => !ours(v)));
+    const kept = Object.fromEntries(Object.entries(servers as Record<string, unknown>).filter(([name, v]) => !ours(name, v)));
     if (Object.keys(kept).length) out[key] = kept; else delete out[key];
   }
+  if (kiro) return out;
   if (Array.isArray(out.instructions)) {
     const kept = out.instructions.filter(p => !(typeof p === "string" && (p === instanceDir || p.startsWith(`${instanceDir}/`))));
     if (kept.length) out.instructions = kept; else delete out.instructions;
@@ -170,9 +183,10 @@ export async function worktreeChanges(config: { worktree_source?: string; workin
         return (await copies()).every(text => stripBlocks(text) === base);
       }
       if (MCP_FILES.has(file)) {
-        const base = isNew ? {} : stripMcp(await show(`HEAD:${file}`), instanceDir);
+        const kiro = file === ".kiro/settings/mcp.json";
+        const base = isNew ? {} : stripMcp(await show(`HEAD:${file}`), instanceDir, kiro);
         if (base === undefined) return false;
-        return (await copies()).every(text => { const now = stripMcp(text, instanceDir); return now !== undefined && stable(now) === stable(base); });
+        return (await copies()).every(text => { const now = stripMcp(text, instanceDir, kiro); return now !== undefined && stable(now) === stable(base); });
       }
       return false;
     };

@@ -1,12 +1,13 @@
 // #3226 E: an answer's HTML page in the Hub's side panel — the fleet's own panel (/assets/preview-panel.js: versions,
 // pages, Point at it, errors), run at the Hub's own preview address (hub.web.preview_port; the shell's data-preview-*).
 // A module of its own: a tab that loaded panel-hub.js or the Hub's words before E keeps them, so E's words come only from
-// here. What the fleet's panel has that the Hub has not (Files & changes, Share page) is never loaded here.
+// here. Hub sharing uses the Hub’s own session and source references.
+import { HubShareButton } from "./hub-preview-sharing.js";
 import { register, t } from "/assets/app-i18n.js";
 import { confirmDialog } from "/assets/ui-confirm.js";
 import "/assets/preview.js";
 import { claimPanel, openMarkdown, openPanel, panelClaims, panelStore, panelVersion, shownKey } from "/assets/preview-panel.js";
-import { panelFeedback, setPanelFeedback } from "/assets/preview-panel-actions.js";
+import { panelFeedback, setPanelFeedback, setShareButton } from "/assets/preview-panel-actions.js";
 
 register("hubPreview", {
   en: {
@@ -62,6 +63,7 @@ export function bootHubPreview(doc = typeof document !== "undefined" ? document 
   const p = P();
   if (!p || !doc || !doc.body || bootedFor === doc) return;
   bootedFor = doc;
+  setShareButton(HubShareButton);
   p.init(doc.body.dataset, { text: (key, ...v) => {
     if (Object.hasOwn(OWN, key)) return hp(OWN[key], ...v);
     const k = `chat.${key}`, s = t(k, ...v);
@@ -113,12 +115,24 @@ export const panelOpenFor = (key) => { const s = panelStore.get(); return !!(s &
 export function bindRoomFeedback(deps) {
   const mine = {
     findMsg: (_instance, key) => deps.findMsg(key),
+    sharePage: deps.sharePage,
     startReply: () => {}, clearReply: () => {},
     addToDraft: (_instance, line) => deps.addLine(line),
     focus: () => deps.focus(),
   };
   setPanelFeedback(mine);
   return () => { if (panelFeedback() === mine) setPanelFeedback(null); };
+}
+
+export function roomPreviewSharing(client, room, kind, offered) {
+  if (!offered) return undefined;
+  const scope = client.previewShareScope?.();
+  return (open, message) => {
+    if (!scope || !message?.shareablePreview) return null;
+    const page = open.att?.id ? { kind: "file", id: open.att.id }
+      : Number.isInteger(open.n) ? { kind: "fence", index: open.n } : null;
+    return page && { client, scope, key: open.key, input: { kind, room, answer: message.roomMessage, page } };
+  };
 }
 
 /** A line added to a draft, once: on its own line after what is there. */
