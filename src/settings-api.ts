@@ -244,6 +244,7 @@ export interface SettingsApiContext extends AppShellContext {
   hubWebAliases?():Promise<import("./hub/settings-web-aliases-http.js").HubWebAliasesControl>;
   hubMemberAddress?():Promise<import("./hub/settings-member-address-control.js").HubMemberAddressControl>;
   hubSetupSession?(req:IncomingMessage):import("./hub/init/types.js").HubInitHostOwner|null;
+  hubLinkHostSession?(req: IncomingMessage): import("./hub/init/types.js").HubInitHostOwner | null;
   hubSetup?():Promise<import("./hub/init/web.js").HubWebInitializer>;
   hubDirectoryNotices?(): Promise<import("./hub/settings-directory-host-notices.js").HubDirectoryHostNotices>;
   hubDirectorySettings?(): Promise<import("./hub/settings-directory-control.js").HubDirectorySettingsControl>;
@@ -1345,18 +1346,20 @@ export function handleSettingsRequest(
     // M-3278 (decision 7933bf90): the public link's admin session too (each method asks for an admin below).
     if (method === "GET") {
       if (!guestSettingsCaller(req, url, ctx)) { json(res, 403, { error: "admin_required" }); return true; }
-      // v2 is an explicit local-owner read. Older clients keep the pure boolean response and lazy-off behavior.
+      // v2 reads pairing for the direct owner or the fixed link's verified admin. Company join keeps its own session.
       if (!pilot && url.searchParams.has("v")) {
         if (url.searchParams.get("v") !== "2" || [...url.searchParams.keys()].length !== 1) { json(res, 400, { ok: false, error: invalid }); return true; }
-        const owner = ctx.hubCompanySession?.(req), read = ctx.hubMemberPairingView?.bind(ctx), raw = ctx.getRawFleetConfig(), configPath = ctx.configPath;
+        const link = gatewayRequestContext(req);
+        const owner = link ? (link.named === true ? ctx.hubLinkHostSession?.(req) : null) : ctx.hubCompanySession?.(req);
         if (!owner?.current()) { json(res, 403, { ok: false, error: "admin_required" }); return true; }
+        const read = ctx.hubMemberPairingView?.bind(ctx), raw = ctx.getRawFleetConfig(), configPath = ctx.configPath;
         if (!read) { json(res, 404, { ok: false, error: "unavailable" }); return true; }
         void (async () => {
           const pairing = await read();
           if (!owner.current() || !guestSettingsCaller(req, url, ctx) || ctx.fleetConfig !== cfg || ctx.configPath !== configPath || hubMembershipSettings(ctx.getRawFleetConfig()).enabled !== hubMembershipSettings(raw).enabled) {
             json(res, 409, { ok: false, error: "unavailable" }); return;
           }
-          json(res, 200, { ok: true, connectionCardV1: true, ...hubMembershipSettings(raw), pairing });
+          json(res, 200, { ok: true, connectionCardV1: true, ...hubMembershipSettings(raw), pairing, ...(link ? { companySignInOnHost: true } : {}) });
         })().catch(() => json(res, 503, { ok: false, error: "unavailable" }));
         return true;
       }

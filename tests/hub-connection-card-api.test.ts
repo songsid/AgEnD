@@ -5,20 +5,29 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { handleSettingsRequest } from "../src/settings-api.js";
 import { bindGatewayRequest } from "../src/web-request-context.js";
+import { WebSessionStore, tokenEpoch } from "../src/web-session.js";
 import { FleetManager } from "../src/fleet-manager.js";
 import { hubRig } from "./helpers/hub-rig.js";
 const deferred = () => { let release!: (v: unknown) => void; const promise = new Promise<unknown>(r => { release = r; }); return { promise, release }; };
-function request(options: { query?: string; owner?: boolean; admin?: boolean; gateway?: boolean; read?: () => Promise<unknown> } = {}) {
+function request(options: { query?: string; owner?: boolean; admin?: boolean; gateway?: boolean; named?: boolean; guest?: boolean; verified?: boolean; read?: () => Promise<unknown> } = {}) {
   let live = true, raw: unknown = { hub_member: { enabled: false } };
-  const req = Object.assign(new EventEmitter(), { method: "GET", url: "/api/settings/hub/membership" + (options.query ?? "?v=2"), headers: { "x-agend-token": options.admin === false ? "wrong" : "fixture-token" } });
-  if (options.gateway) bindGatewayRequest(req as never, { surface: "gateway", exposureId: "fixture", expectedOrigin: "https://fixture.invalid", isCurrent: () => true });
+  const token = "fixture-token", exposureId = "fixture", host = "fixture.invalid";
+  const sessions = options.named === undefined ? null : new WebSessionStore();
+  const session = sessions?.create({ tier: options.guest ? "guest" : "admin", surface: "gateway", exposureId, label: "fixture", tokenEpoch: tokenEpoch(token) });
+  const req = Object.assign(new EventEmitter(), { method: "GET", url: "/api/settings/hub/membership" + (options.query ?? "?v=2"),
+    headers: session ? { host, cookie: `__Host-agend_session=${session.sessionId}` } : { "x-agend-token": options.admin === false ? "wrong" : token } });
+  if (options.gateway || session) bindGatewayRequest(req, { surface: "gateway", named: options.named, exposureId, expectedOrigin: `https://${host}`, isCurrent: () => live });
   const read = vi.fn(options.read ?? (async () => ({ state: "unpaired" })));
-  const ctx: any = { webToken: "fixture-token", webSessions: null, configPath: "/owned/fixture/fleet.yaml", fleetConfig: { defaults: {}, instances: {} }, getRawFleetConfig: () => structuredClone(raw),
-    hubCompanySession: () => options.owner === false ? null : { current: () => live }, hubMemberPairingView: read };
+  const ctx: any = { webToken: token, webSessions: sessions, configPath: "/owned/fixture/fleet.yaml", fleetConfig: { defaults: {}, instances: {} }, getRawFleetConfig: () => structuredClone(raw),
+    hubCompanySession: () => options.owner === false || session ? null : { current: () => live }, hubMemberPairingView: read,
+    shuttingDown: false, webAuthorityState: () => ({ epoch: 1 }), settingsRole: () => ({
+      role: options.verified === false ? { ok: false, reason: "link_off" } : { ok: true, actor: { user_id: "admin", adapter_id: "discord" }, account: true },
+      handle: session?.record.handle,
+    }), webPerson: () => ({ name: "Admin" }), hubLinkHostSession: FleetManager.prototype.hubLinkHostSession };
   const answer = new Promise<{ status: number; body: any }>(resolve => {
     let status = 0;
     const res: any = { writeHead(n: number) { status = n; }, setHeader() {}, end(text: string) { resolve({ status, body: JSON.parse(text) }); } };
-    expect(handleSettingsRequest(req as never, res, new URL(req.url, "http://127.0.0.1"), ctx)).toBe(true);
+    expect(handleSettingsRequest(req as never, res, new URL(req.url, session ? `https://${host}` : "http://127.0.0.1"), ctx)).toBe(true);
   });
   return { answer, read, expire: () => { live = false; }, replace: () => { raw = { hub_member: { enabled: false } }; ctx.fleetConfig = { defaults: {}, instances: {} }; }, move: () => { ctx.configPath += ".new"; }, enable: () => { raw = { hub_member: { enabled: true } }; } };
 }
@@ -31,6 +40,24 @@ describe("connection card's passive Settings projection", () => {
   });
   it.each([{ owner: false }, { admin: false }, { gateway: true }])("refuses before private-file access %j", async options => {
     const r = request(options); expect((await r.answer).status).toBe(403); expect(r.read).not.toHaveBeenCalled();
+  });
+  it("reads the same passive projection for a verified fixed-link admin without a company session", async () => {
+    const pairing = { state: "held", hold: "revoked", memberOrigin: "https://hub.invalid" };
+    const r = request({ named: true, read: async () => pairing });
+    expect(await r.answer).toEqual({ status: 200, body: { ok: true, enabled: false, connectionCardV1: true, pairing, companySignInOnHost: true } });
+    expect(r.read).toHaveBeenCalledOnce();
+  });
+  it.each([{ named: false }, { named: true, guest: true }, { named: true, verified: false }])("refuses before reading pairing over the gateway %j", async options => {
+    const r = request(options);
+    expect((await r.answer).status).toBe(403);
+    expect(r.read).not.toHaveBeenCalled();
+  });
+  it("does not publish the projection after the fixed link closes", async () => {
+    const d = deferred(), r = request({ named: true, read: () => d.promise });
+    expect(r.read).toHaveBeenCalledOnce();
+    r.expire();
+    d.release({ state: "unpaired" });
+    expect(await r.answer).toEqual({ status: 409, body: { ok: false, error: "unavailable" } });
   });
   it.each(["?v=1", "?v=2&v=2", "?v=2&extra=1"])("refuses an ambiguous version %s", async query => {
     const r = request({ query }); expect((await r.answer).status).toBe(400); expect(r.read).not.toHaveBeenCalled();

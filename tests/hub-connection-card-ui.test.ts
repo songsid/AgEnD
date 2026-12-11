@@ -18,9 +18,9 @@ afterEach(async () => {
   for (const p of pages.splice(0)) { await p.unmount(); p.restore(); }
   confirmations.resetConfirmations(); clientModule.setHubClient(null); vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
-async function fixture(options: { enabled?: boolean; pairing?: any; language?: string; legacy?: boolean; public?: boolean; bad?: any; heldRead?: Promise<any>; write?: Promise<any>; pending?: boolean; operation?: any; failedAfterWrite?: number; display?: any; probe?: (address: string) => any; start?: (body: any) => any } = {}) {
+async function fixture(options: { enabled?: boolean; pairing?: any; language?: string; legacy?: boolean; public?: boolean; fixed?: boolean; bad?: any; heldRead?: Promise<any>; write?: Promise<any>; pending?: boolean; operation?: any; failedAfterWrite?: number; display?: any; probe?: (address: string) => any; start?: (body: any) => any } = {}) {
   const p = page({ url: "http://127.0.0.1:19290/settings/hub", storage: { agend_lang: options.language ?? "en" } }); pages.push(p);
-  vi.stubGlobal("crypto", webcrypto); if (options.public) p.document.body.dataset.publicLink = "1";
+  vi.stubGlobal("crypto", webcrypto); if (options.public || options.fixed) p.document.body.dataset.publicLink = "1";
   words.setLang(options.language ?? "en");
   let enabled = options.enabled ?? false, pairing = options.pairing ?? { state: "unpaired" }, changed = false, failures = options.failedAfterWrite ?? 0;
   const calls: any[] = [], listeners = new Set<(p: any) => void>(), off = vi.fn();
@@ -40,7 +40,7 @@ async function fixture(options: { enabled?: boolean; pairing?: any; language?: s
       }
       if (changed && failures-- > 0) return response({ error: "unavailable" }, 503);
       if (options.heldRead) return options.heldRead;
-      return response(options.bad ?? { ok: true, enabled, ...(!options.legacy && path.includes("?v=2") ? { connectionCardV1: true, pairing } : {}) });
+      return response(options.bad ?? { ok: true, enabled, ...(!options.legacy && path.includes("?v=2") ? { connectionCardV1: true, pairing, ...(options.fixed ? { companySignInOnHost: true } : {}) } : {}) });
     }
     if (path.endsWith("/company-join/probe") && options.probe) return response(options.probe(JSON.parse(init.body).address));
     if (path.endsWith("/company-join/cancel") && options.start) return response({ ok: true, operation: { operationId: id, state: "cancelled", issued: false, outcomeKnown: true } });
@@ -56,6 +56,27 @@ async function fixture(options: { enabled?: boolean; pairing?: any; language?: s
 const button = (p: AppPage, label: string) => [...p.root.querySelectorAll("button")].find((b: any) => b.textContent === label);
 async function click(p: AppPage, label: string) { const b = button(p, label); expect(b, label).toBeTruthy(); fire(b, "click"); await settle(20); }
 describe("one Hub connection card", () => {
+  it.each([
+    ["en", "To sign in with your company account, open Settings › Hub on the AgEnD computer."],
+    ["zh-TW", "要用公司帳號登入，請到執行 AgEnD 的電腦上開啟「設定 › Hub」。"],
+  ])("a fixed link shows the local sign-in note and keeps pairing-code entry available (%s)", async (language, note) => {
+    const f = await fixture({ fixed: true, enabled: true, language });
+    await until(() => f.p.root.querySelector("#hubAddress"));
+    expect(f.p.root.querySelector("#hubCompanyAddress")).toBeNull();
+    expect(f.p.root.textContent).toContain(note);
+    expect(f.calls.some(c => c.path.includes("/company-join"))).toBe(false);
+  });
+  it("a connected fixed link shows the Hub address and can share an agent without a company session", async () => {
+    const f = await fixture({ fixed: true, enabled: true, pairing: paired() });
+    await until(() => f.p.root.querySelector(".hub-exposure-main input"));
+    expect(f.p.root.querySelector("#hub-connection").getAttribute("data-state")).toBe("connected");
+    expect(f.p.root.textContent).toContain("https://hub.example.test");
+    expect(f.calls.some(c => c.path.includes("/company-join"))).toBe(false);
+    const input = f.p.root.querySelector(".hub-exposure-main input");
+    input.checked = true; fire(input, "change");
+    await until(() => f.c.setExposed.mock.calls.length);
+    expect(f.c.setExposed).toHaveBeenCalledWith("atlas", true, 0, { dataViewId: "agent" });
+  });
   it.each(["en", "zh-TW"])("off and unconnected: one frame, main sign-in, manual switch under Advanced, no implicit writes (%s)", async language => {
     const f = await fixture({ language }); await until(() => f.p.root.querySelector("#hubCompanyAddress"));
     expect(f.p.root.querySelectorAll("section.card")).toHaveLength(1); expect(f.p.root.querySelector("#hub-membership")).toBeNull();
