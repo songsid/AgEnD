@@ -51,11 +51,30 @@ export function chatTime(ts, opts = {}) {
   return d.year === today.year ? `${d.month}/${d.day} ${hm}` : `${d.year}/${d.month}/${d.day} ${hm}`;
 }
 
-/** The full date, time and zone of `ts`, for a tooltip; "" when it cannot be read. */
+/**
+ * The full date, time and zone of `ts`, for a tooltip; "" when it cannot be read. M-4381: each message's is asked for on
+ * every draw of its thread (its html is compared each time), so the answers are kept — a time's tooltip depends only on
+ * the time, the zone and the page's language. Bounded: least recently used out.
+ */
+const fullKept = new Map();
+export const FULL_KEPT_MAX = 4000;
 export function chatTimeFull(ts, opts = {}) {
   const ms = toMs(ts);
   if (!Number.isFinite(ms)) return "";
-  return fmt("full", "tz" in opts ? known(opts.tz) : fleetTz(), opts.locale).format(ms);
+  const tz = "tz" in opts ? known(opts.tz) : fleetTz();
+  const key = `${tz || ""}|${opts.locale || ""}|${zhPage() ? "zh" : ""}|${ms}`;
+  let v = fullKept.get(key);
+  if (v === undefined) v = fmt("full", tz, opts.locale).format(ms);
+  else fullKept.delete(key);
+  fullKept.set(key, v);
+  if (fullKept.size > FULL_KEPT_MAX) fullKept.delete(fullKept.keys().next().value);
+  return v;
+}
+
+/** M-4381: the fleet's day now ("2026-10-13"): what a thread's labels were written for (they change only when it moves). */
+export function dayKey(now = Date.now(), tz = fleetTz()) {
+  const w = wall(now, known(tz));
+  return `${w.year}-${w.month}-${w.day}`;
 }
 
 /** Milliseconds until the fleet's next midnight (when "today" labels change), at most an hour (a DST day self-corrects). */

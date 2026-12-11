@@ -8,13 +8,13 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, settle, type AppPage } from "./helpers/app-harness.js";
 import { fire, installDom } from "./helpers/mini-dom.js";
 import { ClaudeStepParser, type LogStep } from "../src/log-steps.js";
 
 type Mod = any;
-let thread: Mod, act: Mod, groups: Mod, i18n: Mod;
+let thread: Mod, act: Mod, groups: Mod, i18n: Mod, time: Mod;
 beforeAll(async () => {
   // @ts-expect-error — a JS module of the app, with no types
   await import("../src/ui/chat-render.js");
@@ -24,6 +24,7 @@ beforeAll(async () => {
   groups = await import("/ui/js/chat-activity-groups.js");
   await import("/ui/js/chat-strings.js");
   i18n = await import("/assets/app-i18n.js");
+  time = await import("/ui/js/chat-time.js");
   base.restore();
 });
 let pg: AppPage | null = null;
@@ -117,6 +118,31 @@ describe("M-4381 the chat's activity blocks after a long stay", () => {
     draw(th, ledger, steps()); await settle();                           // a redraw meanwhile
     fire(summary(), "click"); await settle();                            // opens it again
     expect(opened()).toEqual(was);
+  });
+  it("the time labels: written when a row is made, not on every redraw; all again once the fleet's day moved", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-11-11T07:00:00Z"), toFake: ["Date"] });
+    try {
+      const { list, th } = mount();
+      draw(th, ledger, steps());
+      await settle();
+      const first = () => list.querySelector(".meta .time[data-ts]") as Mod;
+      const written = first().textContent;
+      expect(written).not.toBe("");
+      first().textContent = "untouched";                                  // a marker: a relabel would overwrite it
+      for (let i = 0; i < 3; i++) draw(th, ledger, steps());              // redraws the same day
+      expect(first().textContent).toBe("untouched");
+      vi.setSystemTime(Date.parse("2026-11-14T07:00:00Z"));               // days later, the midnight timer late or gone
+      draw(th, ledger, steps());
+      expect(first().textContent).not.toBe("untouched");
+    } finally { vi.useRealTimers(); }
+  });
+  it("chatTimeFull keeps its answers (bounded): the same time gives the same tooltip, and an unreadable one stays empty", () => {
+    const ts = "2026-11-11T07:00:00Z";
+    expect(time.chatTimeFull(ts)).toBe(time.chatTimeFull(ts));
+    expect(time.chatTimeFull(ts)).toMatch(/2026/);
+    expect(time.chatTimeFull("not a time")).toBe("");
+    for (let i = 0; i <= time.FULL_KEPT_MAX + 10; i++) time.chatTimeFull(1_800_000_000_000 + i * 60_000);
+    expect(time.chatTimeFull(ts)).toMatch(/2026/);
   });
   it("sameGroup: equal scalars and the same step objects; a different step, field or count is a change", () => {
     const s1 = { id: "a" }, s2 = { id: "b" };
