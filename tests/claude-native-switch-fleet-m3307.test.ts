@@ -84,11 +84,31 @@ describe("M-3307: switch to Claude's native install", () => {
     expect(await fm.startWebInstall("claude-code", r, undefined, "native")).toEqual({ started: true });
     expect(fakeSessions).toHaveLength(1);
     expect(fakeSessions[0]!.flow.command).toContain(`claude.ai/install.sh | bash -s ${AUDITED()}`);
+    expect(fakeSessions[0]!.flow.command).toContain("bash -o pipefail");
     const file = installNative(AUDITED());
     await fakeSessions[0]!.events.onDone({ ok: true, detail: "clean exit" });
     expect(r.done).toHaveBeenCalledTimes(1);
     // The page is told paths `~`-abbreviated (Fable note 2): the native file is under HOME; the npm prefix (a scratch system-like path) names no user and is kept.
     expect(r.done.mock.calls[0]![0]).toMatchObject({ ok: true, claude: { kind: "native", path: `~${file.slice(home.length)}`, npmLeftover: npmDir } });
+  });
+
+  it("reads the version of an npm copy found only by the login shell before switching to native", async () => {
+    process.env.PATH = `${join(home, ".local", "bin")}:/usr/bin:/bin`;
+    const { fm, reporter } = fleet();
+    const r = reporter();
+    expect(await fm.isCliInstalledOffLoop("claude-code")).toBe(false);
+    expect(await fm.startWebInstall("claude-code", r, undefined, "native")).toEqual({ started: true });
+    expect(r.update).toHaveBeenCalledWith("2.1.300", AUDITED());
+    expect(fakeSessions).toHaveLength(1);
+  });
+
+  it("switches the service's npm copy when the login shell finds a different Claude", async () => {
+    installNative();
+    const { fm, reporter } = fleet();
+    const r = reporter();
+    expect(await fm.startWebInstall("claude-code", r, undefined, "native")).toEqual({ started: true });
+    expect(r.update).toHaveBeenCalledWith("2.1.300", AUDITED());
+    expect(fakeSessions).toHaveLength(1);
   });
 
   it("refused when `claude` is not an npm install (already native): nothing runs", async () => {

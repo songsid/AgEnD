@@ -19,6 +19,8 @@ import { InstallStream, renderInstallFrame, INSTALL_STREAM_BYTES, INSTALL_STREAM
 import { LoginSession, type LoginTmux } from "../src/login-manager.js";
 import { t } from "../src/locale.js";
 import { shellQuote } from "../src/backend/types.js";
+import { hostFacts } from "../src/cli-registry.js";
+import { hostUpdatePlan } from "../src/web-host-install.js";
 
 /** Wrapper subprocesses outside the owned pane must never inherit the host's live tmux selectors. */
 function installEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
@@ -87,6 +89,22 @@ describe("the install wrapper: nothing can wait on a terminal (M-2281)", () => {
     const r = spawnSync("sh", ["-c", unattendedInstallCommand("echo out; exit 3", null)], { encoding: "utf8", env: fixtureEnv });
     expect(r.status).toBe(3);
     expect(r.stdout).toContain("out");
+  });
+
+  it.each([
+    ["Install", hostFacts("claude-code", "install")!.command],
+    ["Switch to native install", hostUpdatePlan("claude-code")!.command],
+  ])("Claude %s keeps the download failure even if Bash exits successfully", (_mode, command) => {
+    const bin = join(dir, "failed-claude-download");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "curl"), "#!/bin/sh\necho 'download failed' >&2\nexit 22\n", { mode: 0o755 });
+    const marker = installExitMarker();
+    const r = spawnSync("sh", ["-c", unattendedInstallCommand(command, null, marker)], {
+      encoding: "utf8", timeout: 5000, env: installEnv({ PATH: `${bin}:${process.env.PATH}` }),
+    });
+    expect(r.stderr).toContain("download failed");
+    expect(r.status).toBe(22);
+    expect(exitCodeFromMarker(r.stdout, marker)).toBe(22);
   });
 
   it("an ionice that refuses (a container) does not stop the install", () => {

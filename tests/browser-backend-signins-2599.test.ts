@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BrowserBackendSignIns } from "../src/browser-backend-signins.js";
@@ -7,6 +8,7 @@ import { readPendingBackendSignIns, writePendingBackendSignIns } from "../src/ba
 import { createStructuredSignInTransport, structuredSignInEnvironment } from "../src/structured-signin-transport.js";
 import type { TerminalBackend } from "../src/web-terminal.js";
 import type { StructuredBackend } from "../src/structured-signin.js";
+import { registerExecutableFixture } from "./support/process-guard.js";
 
 const dirs: string[] = [], coordinators: BrowserBackendSignIns[] = [];
 const temp = () => { const dir = mkdtempSync(join(tmpdir(), "agend-signins-test-")); dirs.push(dir); return dir; };
@@ -155,6 +157,39 @@ it("native adapter uses an empty private directory, unique socket, clean env and
   for (const bad of ["live-must-not-inherit", "TMUX=", "BASH_ENV", "synthetic-no-credential"]) expect(opts.command).not.toContain(bad);
   expect(structuredSignInEnvironment(h.env)).toEqual({ HOME: h.env.HOME, PATH: "/stub/bin", LANG: "en_US.UTF-8", TERM: "xterm-256color", BROWSER: "false", EDITOR: "false", VISUAL: "false" });
   await h.transport.close(); expect(h.native.kill).toHaveBeenCalledWith(opts.socket);
+});
+it.skipIf(process.platform === "win32")("offers the native switch when the login shell has Node but the Claude sign-in environment does not", async () => {
+  const { native, env } = nativeRig();
+  const serviceBin = join(env.HOME, "service-bin"), terminalBin = join(env.HOME, "terminal-bin");
+  mkdirSync(serviceBin); mkdirSync(terminalBin);
+  const claude = join(serviceBin, "claude");
+  writeFileSync(claude, '#!/usr/bin/env node\nconsole.log("synthetic Claude");\n', { mode: 0o755 });
+  registerExecutableFixture(claude);
+  symlinkSync("/bin/sh", join(serviceBin, "sh"));
+  symlinkSync(process.execPath, join(terminalBin, "node"));
+  env.PATH = serviceBin;
+  const terminal = spawnSync(claude, ["--version"], { env: { PATH: `${serviceBin}:${terminalBin}` }, encoding: "utf8", timeout: 5000 });
+  expect(terminal.status).toBe(0);
+  expect(terminal.stdout).toContain("synthetic Claude");
+
+  let exitCode: number | undefined;
+  vi.mocked(native.start).mockImplementation(async ({ command, cwd }) => {
+    const result = spawnSync("/bin/sh", ["-c", command], { cwd, env: { PATH: `${serviceBin}:/usr/bin:/bin` }, encoding: "utf8", timeout: 5000 });
+    exitCode = result.status ?? undefined;
+    expect(result.stderr).toContain("node");
+  });
+  vi.mocked(native.paneStatus).mockImplementation(async () => ({ alive: false, exitCode }));
+  const owner = {};
+  const signIns = new BrowserBackendSignIns({
+    dataDir: env.HOME, selected: ["claude-code"], current: who => who === owner,
+    installed: async () => ["claude-code"], checkAuth: async () => "unknown",
+    transport: () => createStructuredSignInTransport({ native, env, claudeNativeSwitchOffered: async () => true }),
+  });
+  coordinators.push(signIns);
+  const result = await signIns.begin(owner, "claude-code");
+  expect(exitCode).toBe(127);
+  expect(result.login).toMatchObject({ phase: "failed", reason: "claude_npm_unavailable" });
+  expect(native.kill).toHaveBeenCalledOnce();
 });
 it("code bytes use the existing stdin-buffer sender, are absent from the launch argv, and abort fences Enter", async () => {
   const h = nativeRig(), abort = new AbortController(); await h.transport.start({ argv: ["claude", "auth", "login"] }, abort.signal);
