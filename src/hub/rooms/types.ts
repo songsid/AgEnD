@@ -19,13 +19,14 @@ export interface RoomMessage {
   text: string; mentions: string[]; replyTo?: string; idempotencyKey?: string;
   files?: { id: string; name: string; size: number; mime: string; url: string }[];
   warning?: "assistant-unavailable";
-  ask?: { total: number; answered: number; working: number; later: number; failed?: number; blocked?: number; reason?: "share-needs-reshare" | "finished-without-answer" | "owner-stopped-sharing" | "expired" | "retired" | "unavailable" | "interrupted" | "unknown" };
+  /** M-4399: `withdrawn` answers ended because the asker withdrew the question (counted in neither failed nor blocked). */
+  ask?: { total: number; answered: number; working: number; later: number; failed?: number; blocked?: number; withdrawn?: number; reason?: "share-needs-reshare" | "finished-without-answer" | "owner-stopped-sharing" | "expired" | "retired" | "unavailable" | "interrupted" | "unknown" | "withdrawn" };
   answerTo?: string;
   /** A completed reaction has no text bubble and is never a pending worker. */
   acknowledgedByReaction?: true;
   /** The immediate question's person-member id (same identity as room.me.id), never an agent owner's id. */
   askedBy?: string;
-  reasonCode?: "sharing-policy-wait" | "sharing-policy-released" | "sharing-policy-expired" | "sharing-owner-decision" | "sharing-owner-expired" | "access-ended" | "owner-declined" | "finished-without-answer" | "owner-stopped-sharing" | "share-needs-reshare";
+  reasonCode?: "sharing-policy-wait" | "sharing-policy-released" | "sharing-policy-expired" | "sharing-owner-decision" | "sharing-owner-expired" | "access-ended" | "owner-declined" | "finished-without-answer" | "owner-stopped-sharing" | "share-needs-reshare" | "asker-withdrawn";
   stage?: "queued" | "working" | "answered" | "not-answered";
   /** M-3951, a 1:1 question (the asker's own): the Hub's receipt stage its delivery mark shows (Fleet chat ticks). */
   receiptStage?: import("../types.js").HubReceiptStage;

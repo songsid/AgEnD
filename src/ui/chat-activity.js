@@ -92,6 +92,12 @@ export const EARLIER_STEP = 12;
 export const STEPS_MAX = 800;
 export const POLL_MS = 4000;
 export const RENEW_MS = 30_000;
+/**
+ * M-4381: a tab shown again asked for the steps once for being shown, then once per batch of messages its catch-up
+ * brought (the poll, the history after a gap) — four reads of the same window within a third of a second. Being shown
+ * now reads this long after, and a message that comes meanwhile rides on that read; a message otherwise reads at once.
+ */
+export const SETTLE_MS = 250;
 
 // ── this browser's choices (the chat's ⋯ menu) ─────────────────────────────────────────────────────────────
 const ACT_KEY = "agend_chat_activity", THINK_KEY = "agend_chat_thinking";
@@ -325,10 +331,10 @@ function statusRows(rows, since, statusOnly, phase) {
  * block only caught up on the renewal, after the reply.
  */
 export function observeActivity(name, opts) {
-  const { fetcher = (u, o) => fetch(u, o), changed, streamOn, polling: pollingOpt = false, wantThinking = () => true, working = () => false, setTimer = setInterval, clearTimer = clearInterval, shown = () => !globalThis.document?.hidden, now = Date.now } = opts;
+  const { fetcher = (u, o) => fetch(u, o), changed, streamOn, polling: pollingOpt = false, wantThinking = () => true, working = () => false, setTimer = setInterval, clearTimer = clearInterval, defer = (fn, ms) => setTimeout(fn, ms), undefer = clearTimeout, shown = () => !globalThis.document?.hidden, now = Date.now } = opts;
   let s = memory.get(name);
   if (!s) memory.set(name, s = { steps: [], key: null, after: null, skip: false, before: null, ev: 0, complete: false, asked: null, info: { supported: null, thinking: false }, dead: false, stale: false, watchers: 0 });
-  let running = false, busy = false, again = false;
+  let running = false, busy = false, again = false, soon = null;
   const offs = [];
   const polling = () => (typeof pollingOpt === "function" ? !!pollingOpt() : !!pollingOpt);
   const q = (params) => `/ui/steps?${new URLSearchParams({ instance: name, chat: "1", ...params })}`;
@@ -404,17 +410,24 @@ export function observeActivity(name, opts) {
     running = true;
     // M-4321: steps held from an earlier showing, while no other feed kept them current, are stale until the first read.
     if (s.watchers++ === 0 && s.steps.length) s.stale = true;
-    if (streamOn) offs.push(streamOn("steps_tick", (d) => { if (d && d.instance === name) void pull(); }));
-    { const h = setTimer(() => { if (polling() && shown()) void pull(); }, POLL_MS); offs.push(() => clearTimer(h)); }
-    const r = setTimer(() => { if (shown()) void pull(); }, RENEW_MS); offs.push(() => clearTimer(r));
+    // #5157 review: a tick or an overdue timer inside a showing's settle window rides on its read (nudge), never a second one.
+    if (streamOn) offs.push(streamOn("steps_tick", (d) => { if (d && d.instance === name) nudge(); }));
+    { const h = setTimer(() => { if (polling() && shown()) nudge(); }, POLL_MS); offs.push(() => clearTimer(h)); }
+    const r = setTimer(() => { if (shown()) nudge(); }, RENEW_MS); offs.push(() => clearTimer(r));
     const doc = globalThis.document;
-    if (doc && doc.addEventListener) { const v = () => { if (shown()) void pull(); }; doc.addEventListener("visibilitychange", v); offs.push(() => doc.removeEventListener("visibilitychange", v)); }
+    if (doc && doc.addEventListener) { const v = () => { if (shown()) settled(); }; doc.addEventListener("visibilitychange", v); offs.push(() => doc.removeEventListener("visibilitychange", v)); }
+    offs.push(() => { if (soon !== null) { undefer(soon); soon = null; } });
     void (s.steps.length ? pull() : open());
   }
   function stop() { if (running) s.watchers = Math.max(0, (s.watchers || 0) - 1); running = false; while (offs.length) offs.pop()(); }
   /** The thread's rows with each turn's group put in (the rows themselves untouched). */
   const compose = (rows) => composeActivity(name, rows, now(), { busy: !!working() });
-  /** Read what is new now (a message came or went): once, serialized with every other read. */
-  const nudge = () => { if (running && !s.dead) void pull(); };
+  /** Shown again: one read SETTLE_MS from now, which the catch-up's messages ride on (M-4381). */
+  function settled() {
+    if (!running || s.dead || soon !== null) return;
+    soon = defer(() => { soon = null; void pull(); }, SETTLE_MS);
+  }
+  /** Read what is new now (a message came or went): once, serialized with every other read — or with the read a showing has due. */
+  const nudge = () => { if (running && !s.dead && soon === null) void pull(); };
   return { start, stop, nudge, compose, info: () => s.info, dead: () => s.dead };
 }

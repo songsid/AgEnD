@@ -582,6 +582,8 @@ export function createHubWebClient({ fetchImpl = (...a) => fetch(...a), readTime
     ownedMessage(messageId) { return call("GET", `/hub/v1/agent-messages/${id(messageId)}`); },
     deleteOwnedMessage(messageId) { return call("DELETE", `/hub/v1/agent-messages/${id(messageId)}`); },
     deleteRoomMessage(roomId, messageId) { return call("DELETE", `/hub/v1/rooms/${id(roomId)}/messages/${id(messageId)}`); },
+    /** M-4399: take back my own open question (it stays; its open answers end as withdrawn). */
+    withdrawRoomQuestion(roomId, messageId) { return call("POST", `/hub/v1/rooms/${id(roomId)}/messages/${id(messageId)}/withdraw`, {}); },
     pinRoomMessage(roomId, messageId, on) { return call(on ? "PUT" : "DELETE", `/hub/v1/rooms/${id(roomId)}/pins/${id(messageId)}`); },
     /** Read through `upTo` (an open room's newest message); without it (M-4116: Mark as read), the whole room. */
     markRoomRead(roomId, upTo) { return call("POST", `/hub/v1/rooms/${id(roomId)}/read`, upTo === undefined ? {} : { upTo }); },

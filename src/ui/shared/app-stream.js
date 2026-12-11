@@ -50,7 +50,8 @@
 // pins — an agent's pinned messages changed ({ instance, rev }, M-3271; SSE only: its open chat reads /ui/pins again).
 // contact-auth — an agent's contact permissions or one of its contact requests changed ({ instance, ticketId?, revision },
 // M-3339; SSE only: an open Permissions tab or Authorizations page reads its own scoped route again).
-const EVENTS = ["status", "message", "agent_reply_live", "delivery", "deliveries", "prompt", "prompts", "prompt_resolved", "activity", "needs", "reply_buttons", "secret_request", "reactions", "steps_tick", "clock", "traffic", "delegation", "backend_login", "models", "tasks", "task_wakes", "offices", "office_skins", "office_acts", "office_pack_changes", "agent_proposals", "pins", "contact-auth", "request-context-control", "notice"];
+// gap — M-4381: a reconnect's replay (Last-Event-ID) left older messages out, as a truncated poll does (M-2260).
+const EVENTS = ["status", "message", "agent_reply_live", "delivery", "deliveries", "prompt", "prompts", "prompt_resolved", "activity", "needs", "reply_buttons", "secret_request", "reactions", "steps_tick", "clock", "traffic", "delegation", "backend_login", "models", "tasks", "task_wakes", "offices", "office_skins", "office_acts", "office_pack_changes", "agent_proposals", "pins", "contact-auth", "request-context-control", "gap", "notice"];
 const MAX_HELD = 1000;                    // live events held during one catch-up read; more → read again afterwards
 const RETRY_DELAYS = [1000, 2000, 4000];  // after the first failed catch-up read; then it waits for Retry
 const POLL_LIMIT_MS = 10000;              // a poll that has not answered by then counts as failed
@@ -158,6 +159,10 @@ export function createStream(opts) {
         if (closed || mine !== pollSeq) return false;
         if (typeof d.now === "number") emit("clock", { now: d.now });   // #1823: read just now, handed over at once
         if (d.status) emit("status", d.status);
+        // M-4381: a catch-up's messages in one hand-over first (`messages`, one redraw per chat) for a listener that takes
+        // them so; then each one to every `message` listener, as before (#5157 review: the Test Room's dialogue). A listener
+        // of both knows the batch's own objects (the chat store skips them).
+        if ((d.messages || []).length && listeners.get("messages")?.size) emit("messages", d.messages, { source: "poll" });
         for (const m of d.messages || []) emit("message", m, { source: "poll" });
         if (typeof d.cursor === "string") state.cursor = d.cursor;
         // M-2260: the server sent only the newest messages of a long absence (its catch-up budget): the chats read their

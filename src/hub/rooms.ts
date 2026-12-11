@@ -691,6 +691,28 @@ export class HubRoomsService {
     }, { assertCurrent() { if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } });
   }
 
+  /**
+   * M-4399: the asker withdraws their own open question (queued, delivered or already handed to the agent). Unlike delete,
+   * the question stays; it ends cancelled with `author-withdrawn` even while the agent works on it, so a late answer is
+   * refused (messageFacts: terminal) and a late member receipt cannot revive it. Anything else (answered, failed,
+   * cancelled, deleted): `{ ok: false }`, which the route sends as 409 not-open. Only the asker; apps are refused.
+   * Audited question.withdrawn.
+   */
+  async withdrawOwnQuestion(ctx: HubRequestContext, roomId: string, messageId: string): Promise<{ ok: boolean }> {
+    if (ctx.application) throw new HubProtocolError("denied");
+    const asker = await ctx.requirePerson(), me = personKeyString(asker);
+    return this.core.atomic((db, tx) => {
+      const msg = readMessage(db, messageId);
+      if (!msg || msg.room_id !== roomId || msg.asker !== me) throw new HubProtocolError("not-found");
+      if (msg.deleted_at != null || msg.answer_id || !["queued", "delivered", "consumed"].includes(msg.stage)) return { ok: false };
+      const now = this.core.now();
+      db.prepare("UPDATE hub_messages SET stage='cancelled',reason_code='author-withdrawn',stage_at=? WHERE id=?").run(now, messageId);
+      this.core.audit(tx, { requestId: ctx.requestId, actor: { kind: "person", person: asker },
+        action: "question.withdrawn", result: "completed", reasonCode: "author", roomId, messageId });
+      return { ok: true };
+    }, { assertCurrent() { if (ctx.isCurrent?.() !== true) throw new HubProtocolError("revoked"); } });
+  }
+
   /** The room's entries after `after`, for its asker only — both people and the grant re-checked; paced per session. */
   async read(ctx: HubRequestContext, roomId: string, after: number, sessionKey: string): Promise<readonly HubRoomEntryView[]> {
     return (await this.readPage(ctx, roomId, after, sessionKey)).entries;
@@ -968,7 +990,7 @@ export class HubRoomsService {
       if (POSITIVE.includes(msg.stage) && next !== 0 && next < known) throw new HubProtocolError("stale");   // never downgrade evidence
       db.prepare("INSERT INTO hub_receipts(fleet_id, sequence, message_id, content_digest, stage, at, member_delivery_id, reason_code) VALUES(?,?,?,?,?,?,?,?)")
         .run(link.fleetId, r.sequence, r.messageId, r.contentDigest, r.stage, r.at, r.memberDeliveryId ?? null, r.reasonCode ?? null);
-      const stopped = msg.stage === "cancelled" && (msg.reason_code === "owner-stopped-sharing" || msg.reason_code === "share-needs-reshare" || msg.reason_code === "owner-declined" || msg.reason_code === "author-deleted" || msg.reason_code === "author-deleted-derived");
+      const stopped = msg.stage === "cancelled" && (msg.reason_code === "owner-stopped-sharing" || msg.reason_code === "share-needs-reshare" || msg.reason_code === "owner-declined" || msg.reason_code === "author-deleted" || msg.reason_code === "author-deleted-derived" || msg.reason_code === "author-withdrawn");
       const policyExpired = r.stage === "failed" && (msg.reason_code === "sharing-policy-expired"
         || msg.reason_code === "sharing-policy-wait" && now >= msg.expires_at);
       const stage = stopped ? msg.stage : msg.stage === "answered" && r.stage !== "answered" && !TERMINAL.has(r.stage) ? msg.stage : r.stage;

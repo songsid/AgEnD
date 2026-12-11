@@ -50,9 +50,11 @@ const reactionAnswered = (d: Delivery) => d.state === "answered" && d.reason_cod
  * A delivery's state as members see it (a message's progress, the room office's "answering"): one that finished without an
  * answer is expired; a personal agent's queued one its job is working on is sent.
  */
-const SEEN_PERSONAL = "CASE WHEN d.state='sent' AND d.reason_code IN ('sharing-policy-wait','sharing-owner-decision') THEN 'queued' WHEN d.reason_code='finished-without-answer' AND d.state IN ('queued','sent') THEN 'expired' WHEN d.state='queued' AND j.state='working' THEN 'sent' ELSE d.state END";
+// M-4399: a withdraw also retires a delivery whose agent finished without replying (so its late answer is discarded);
+// it keeps its reason and still reads as that miss (failed), never as blocked.
+const SEEN_PERSONAL = "CASE WHEN d.state='sent' AND d.reason_code IN ('sharing-policy-wait','sharing-owner-decision') THEN 'queued' WHEN d.reason_code='finished-without-answer' AND d.state IN ('queued','sent','retired') THEN 'expired' WHEN d.state='queued' AND j.state='working' THEN 'sent' ELSE d.state END";
 const FROM_PERSONAL = "hub_room_deliveries d LEFT JOIN hub_personal_jobs j ON j.room_delivery_id=d.id";
-const SEEN_FLEET = "CASE WHEN state='sent' AND reason_code IN ('sharing-policy-wait','sharing-owner-decision') THEN 'queued' WHEN reason_code='finished-without-answer' AND state IN ('queued','sent') THEN 'expired' ELSE state END";
+const SEEN_FLEET = "CASE WHEN state='sent' AND reason_code IN ('sharing-policy-wait','sharing-owner-decision') THEN 'queued' WHEN reason_code='finished-without-answer' AND state IN ('queued','sent','retired') THEN 'expired' ELSE state END";
 export class HubRoomAgents {
   private links = new Map<string, HubLinkContext>();
   private states = new Map<string, { link: HubLinkContext; value: HubAgentState }>();
@@ -172,13 +174,16 @@ export class HubRoomAgents {
       : db.prepare(`SELECT ${SEEN_FLEET} state,COUNT(*) AS n FROM hub_room_deliveries WHERE parent_id=? GROUP BY 1`).all(parentId)) as { state: Delivery["state"]; n: number }[];
     if (!rows.length) return undefined;
     const n = (state: Delivery["state"]) => rows.find(r => r.state === state)?.n ?? 0;
-    const total = rows.reduce((v, r) => v + r.n, 0), failed = n("expired"), blocked = n("retired");
+    // M-4399: retired because the asker withdrew the question: its own count, not "blocked".
+    const withdrawn = (db.prepare("SELECT COUNT(*) n FROM hub_room_deliveries WHERE parent_id=? AND state='retired' AND reason_code='asker-withdrawn'").get(parentId) as { n: number }).n;
+    const total = rows.reduce((v, r) => v + r.n, 0), failed = n("expired"), blocked = n("retired") - withdrawn;
     const missing=total===1&&failed===1&&db.prepare("SELECT 1 FROM hub_room_deliveries WHERE parent_id=? AND reason_code='finished-without-answer'").get(parentId);
     const stopped = total === 1 && blocked === 1 && db.prepare("SELECT 1 FROM hub_room_deliveries WHERE parent_id=? AND reason_code='owner-stopped-sharing'").get(parentId);
     const lapsed = total === 1 && blocked === 1 && db.prepare("SELECT 1 FROM hub_room_deliveries WHERE parent_id=? AND reason_code='share-needs-reshare'").get(parentId);
     return { total, answered: n("answered"), working: n("sent"), later: n("queued"),
-      ...(failed ? { failed } : {}), ...(blocked ? { blocked } : {}),
-      ...(total === 1 && failed === 1 ? { reason: missing?"finished-without-answer" as const:"expired" as const } : total === 1 && blocked === 1 ? { reason: lapsed ? "share-needs-reshare" as const : stopped ? "owner-stopped-sharing" as const : "retired" as const } : {}) };
+      ...(failed ? { failed } : {}), ...(blocked ? { blocked } : {}), ...(withdrawn ? { withdrawn } : {}),
+      ...(total === 1 && failed === 1 ? { reason: missing?"finished-without-answer" as const:"expired" as const } : total === 1 && blocked === 1 ? { reason: lapsed ? "share-needs-reshare" as const : stopped ? "owner-stopped-sharing" as const : "retired" as const }
+        : total === 1 && withdrawn === 1 ? { reason: "withdrawn" as const } : {}) };
   }
   /** Called inside the person's message transaction, once per idempotency key. */
   /**

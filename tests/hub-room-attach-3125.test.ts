@@ -78,9 +78,10 @@ it("a room that takes files: Attach uploads at once, shows the chip, and Send na
 it("files alone: Send is on with ready files and an empty box, and posts the files with no text", async () => {
   const { pg, posts } = await roomPage({ features: true });
   const sendBtn = () => pg.root.querySelector(".hub-room-page #sendBtn") as any;
-  expect(sendBtn().disabled).toBe(true);
+  // M-4399: my @all question in this room still has answers waiting: an empty box with no files offers Withdraw.
+  expect(sendBtn().className).toContain("is-stop");
   await choose(pg); await until(() => chips(pg).includes("ready"));
-  expect(sendBtn().disabled).toBe(false);
+  expect(sendBtn().disabled).toBe(false); expect(sendBtn().className).not.toContain("is-stop");
   fire(sendBtn(), "click"); await until(() => posts.length);
   expect(posts[0]).toMatchObject({ text: "", files: [FILE_ID] });
 });
@@ -89,6 +90,10 @@ it("M-4396: Send while a file is still uploading — the message shows at once a
   const { pg, posts, release } = await roomPage({ features: true, hold: true });
   await choose(pg);
   expect(chips(pg)).toEqual(["uploading"]);
+  // M-4399 (Prism #5154): a file on its way: the button stays Send (held: nothing ready, no words), never Withdraw,
+  // though my @all question is open.
+  const sendBtn = pg.root.querySelector(".hub-room-page #sendBtn") as any;
+  expect(sendBtn.className).not.toContain("is-stop"); expect(sendBtn.disabled).toBe(true);
   await send(pg, "Not waiting");
   const bubble = () => pg.root.querySelector(".hub-room-page .thread .msg.out") as any;
   await until(() => bubble());
