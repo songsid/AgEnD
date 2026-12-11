@@ -10,6 +10,7 @@ import { confirmDialog } from "./ui-confirm.js";
 import { Dialog } from "./ui-dialog.js";
 import { Icon } from "./ui-icons.js";
 import { toast } from "./ui-toast.js";
+import { quietReload, reloadPage } from "./page-reload.js";
 // M-3770 1.4: the one update card (a module of its own: the module-skew rule).
 import { PickTimeHost, cardLine, updateAttention } from "./update-card-ui.js";
 import { navStore } from "./app-nav.js";
@@ -332,6 +333,20 @@ export function UpdateLine() {
   const info = s.info;
   const active = updateActive(info);
   useEffect(() => { if (!active) return undefined; const id = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(id); }, [active]);
+  // M-4381 PR2: a tab on an older version than AgEnD now can't be trusted. The line below offers Reload; while the tab
+  // is hidden and the page idle (nothing unsent, no dialog, no one typing) it reloads by itself, and says so after.
+  // Dismissing the line puts off the button only: the page still runs the older code, so the quiet reload stays.
+  // #5160 review: a fleet that went back to an older version stays a Reload the person chooses (its line says it went
+  // back); only a newer one reloads quietly, with "Updated to the latest version."
+  const newer = info && s.loadedVersion && info.current !== s.loadedVersion && !isOlderVersion(info.current, s.loadedVersion) ? info.current : null;
+  useEffect(() => {
+    const doc = globalThis.document;
+    if (!newer || !doc?.addEventListener) return undefined;
+    const go = () => { if (doc.hidden) quietReload("version"); };
+    go();
+    doc.addEventListener("visibilitychange", go);
+    return () => doc.removeEventListener("visibilitychange", go);
+  }, [newer]);
   if (!info) return html`<${LogDialog} /><${CardDialog} />`;
   const p = info.progress;
   let line = null;
@@ -343,7 +358,7 @@ export function UpdateLine() {
   if (gb && !active && gb.outcome === "went-back" && gb.version === info.current) {
     line = html`<${Line} tone="ok" icon="check" title=${t("update.wentBack", gb.version)}
       sub=${[...(gb.installed ? [t("update.wentBackSub", gb.version, gb.installed)] : []), ...(stale ? [t("update.wentBackReload", gb.version)] : [])]}>
-      ${stale ? html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => location.reload()}>${t("update.reload")}</button>` : null}
+      ${stale ? html`<button type="button" class="btn btn-sm btn-primary" onClick=${() => void reloadPage()}>${t("update.reload")}</button>` : null}
       <${Dismiss} onClick=${dismissGoBack} /></${Line}>`;
   } else if (gb && !active && info.admin && (gb.outcome === "rolled-back" || gb.outcome === "unknown")) {
     // The fallback (no outcome in the journal) says nothing about what changed: the log does.
@@ -356,7 +371,7 @@ export function UpdateLine() {
     // S-329 says nothing of it): never "updated".
     const back = isOlderVersion(info.current, s.loadedVersion);
     line = html`<${Line} tone="ok" icon="check" title=${t(back ? "update.wentBack" : "update.updated", info.current)} sub=${[back ? t("update.wentBackReload", info.current) : t("update.reloadSub")]}>
-      <button type="button" class="btn btn-sm btn-primary" onClick=${() => location.reload()}>${t("update.reload")}</button>
+      <button type="button" class="btn btn-sm btn-primary" onClick=${() => void reloadPage()}>${t("update.reload")}</button>
       <${Dismiss} onClick=${() => updateStore.set({ reloadDismissed: info.current })} /></${Line}>`;
   } else if (!info.admin) {
     line = null;

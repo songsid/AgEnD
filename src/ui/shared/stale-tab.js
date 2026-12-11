@@ -8,6 +8,7 @@
 import { html } from "./app-html.js";
 import { register, t } from "./app-i18n.js";
 import { Icon } from "./ui-icons.js";
+import { reloadPage } from "./page-reload.js";
 
 register("staleTab", {
   en: {
@@ -42,7 +43,8 @@ function staleStyles() {
 }
 
 /** In place of what could not load: why, and one button that reloads the tab. */
-export function StaleTabPrompt({ reload = () => globalThis.location?.reload() } = {}) {
+// M-4381 PR2: Reload keeps unsent text (and asks first when files are attached), as every reload the person asks for.
+export function StaleTabPrompt({ reload = () => void reloadPage() } = {}) {
   staleStyles();
   return html`<div class="error-state stale-tab" role="alert" data-stale-tab="1"><${Icon} name="alert" size=${24} />
     <p>${t("staleTab.title")}</p><p class="muted">${t("staleTab.hint")}</p>

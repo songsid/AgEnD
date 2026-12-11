@@ -23,6 +23,7 @@ import { usageRailStore } from "./header-tools.js";
 import { RightRail, sidePanelStore } from "./side-panel.js";
 import { OwnerCssKeepBar } from "./owner-css.js";
 import { UpdateLine } from "./app-update.js";
+import { quietReload, reloadPage, showCarriedNotice } from "./page-reload.js";
 import { AgentWidget, fleetBinds, sidebarWidget, sidebarWidgetStore } from "./agent-widget.js";
 import { initSettingsContentWidth } from "./settings-width.js";
 import * as paneContext from "./app-ctx.js";
@@ -651,12 +652,15 @@ function BottomTabs({ route, viewOnly }) {
 
 export function ConnectionLine() {
   const { connection, hydration, retryHydration } = useStore(appStore);
+  // M-4381 PR2: a catch-up that failed for good leaves a page that can't be trusted: when idle it reloads by itself (its
+  // notice says so after); otherwise the line below stays, with its Reload.
+  useEffect(() => { if (hydration === "failed") quietReload("gap"); }, [hydration]);
   // A late catch-up that is not done: the chat may be missing what was open before it loaded (#1425 review).
   // M-2260: never a dead end — beside Try again, a reload reads everything current, whatever kept the catch-up from it.
   if (hydration === "retrying" || hydration === "failed") {
     return html`<div data-trust="status" class="conn" role="status">${hydration === "failed" ? t("app.hydrateFailed") : t("app.hydrating")}
       ${hydration === "failed" && retryHydration ? html` <button type="button" class="btn btn-sm" onClick=${() => retryHydration()}>${t("app.retry")}</button>` : null}
-      ${hydration === "failed" ? html` <button type="button" class="btn btn-sm" onClick=${() => location.reload()}>${t("app.reloadPage")}</button>` : null}</div>`;
+      ${hydration === "failed" ? html` <button type="button" class="btn btn-sm" onClick=${() => void reloadPage()}>${t("app.reloadPage")}</button>` : null}</div>`;
   }
   if (connection === "reconnecting") return html`<${Reconnecting} />`;
   // #1603: polling is a working transport (the public link polls by design; a buffering proxy makes a page poll), not
@@ -1385,6 +1389,8 @@ export function Shell({ panels, onNewInstance, viewOnly = false }) {
   const shell = useStore(shellStore);
   const root = useRef(null);
   useLayoutEffect(() => { initSettingsContentWidth(); }, []);
+  // M-4381 PR2: a quiet reload says why, once, as the new page shows.
+  useEffect(() => { showCarriedNotice(); }, []);
   usePageTheme(root, nav.route);
   const [, relang] = useState(0);
   // A language switch re-renders everything and gives the panel a new lease (its key includes the language).

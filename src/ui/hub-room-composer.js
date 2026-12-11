@@ -15,6 +15,7 @@ import { Icon } from "/assets/ui-icons.js";
 import { hroom } from "./hub-room-strings.js";
 import { presenceDot } from "./hub-room-presence.js";
 import { pasteToAttach } from "./hub-attachments.js";
+import { holdSend, registerDraftSource } from "/assets/page-reload.js";
 
 const ONLINE = new Set(["online", "idle", "working"]);
 const agentsOf = (detail) => (detail?.members || []).filter((m) => m.kind === "agent" || m.kind === "later");
@@ -242,6 +243,39 @@ export function keepHubDraft(key, draft) {
   if (next) hubDrafts.set(key, draft); else hubDrafts.delete(key);
   draftVersions.set(key, hubDraftVersion(key) + 1);
 }
+// M-4381 PR2: a reload keeps the rooms' unsent text, and a quiet one waits while there is any. #5160: only for the same
+// person, and never a credential in storage. A draft's key here is `<kind>\n<login>\n<CSRF>\n<id>` (panel-hub.js
+// signedInAs: the in-memory fence of one sign-in, unchanged); what is carried is `<kind>\n<id>` for the login alone —
+// no CSRF — and it comes back under the key of that login's session now (setHubDraftSession). Another login: dropped.
+let hubSession = null, hubSessionKnown = null, knownNow = () => {};
+hubSessionKnown = new Promise((r) => { knownNow = r; });
+/** panel-hub.js: who the Hub page is signed in as now (`login\nCSRF`, or null). */
+export function setHubDraftSession(signedIn) {
+  hubSession = signedIn || null;
+  if (hubSession) knownNow(hubSession.split("\n")[0]);
+}
+const carriedKey = (key) => { const p = key.split("\n"); return p.length >= 4 ? [p[0], p.slice(3).join("\n"), p[1]] : null; };
+registerDraftSource({
+  id: "hub",
+  who: async () => { const login = await hubSessionKnown; return login ? `hub-login:${login}` : null; },
+  whoNow: () => (hubSession ? `hub-login:${hubSession.split("\n")[0]}` : null),
+  save: () => {
+    const out = {};
+    for (const [k, d] of hubDrafts) { const c = carriedKey(k); if (c && d && (d.text || "").trim()) out[`${c[0]}\n${c[1]}`] = d; }
+    return Object.keys(out).length ? out : null;
+  },
+  restore: (kept, owner) => {
+    // One snapshot of the session: the owner is proved against it, and every key is built from it (#5160 review).
+    const snap = hubSession;
+    if (!snap || !kept || typeof kept !== "object" || owner !== `hub-login:${snap.split("\n")[0]}`) return;
+    for (const [k, d] of Object.entries(kept)) {
+      const at = k.indexOf("\n"); if (at < 0 || !d || typeof d.text !== "string") continue;
+      const key = `${k.slice(0, at)}\n${snap}\n${k.slice(at + 1)}`;
+      if (!hubDraft(key)) keepHubDraft(key, d);
+    }
+  },
+  unsent: () => ({ text: [...hubDrafts.values()].some((d) => d && (d.text || "").trim()), files: false }),
+});
 /**
  * A refused send's draft back, unless the room's draft moved since the send emptied it (`since`) or the session ended
  * (`epoch`). #5146 review: the box shown for that room now (this composer, or the one of the room opened again before the
@@ -367,7 +401,13 @@ export function RoomComposer({ bubbleRef = null, draftKey = "", store, detail, r
     // M-4396 (Prism on #5159): a put-back post's key goes with the files it was posted with (the room page decides
     // whether this send is that same post).
     const retryFiles = retryOf.current?.draft === draft && typeof retryOf.current.files === "string" ? retryOf.current.files : undefined;
-    const r = await store.send(text, { mentions, ...(replyTo ? { replyTo } : {}), idempotencyKey, source: was.value, bindings: was.bindings, reply: was.reply, draftKey, since, epoch, ...(retryFiles !== undefined ? { retryFiles } : {}) });
+    // M-4381 PR2 (#5160 review): the text is in no draft until this is answered — a reload waits for it. (A room page
+    // takes it into its outbox at once, which holds it from there.)
+    const sendHold = {};
+    holdSend(sendHold, true);
+    let r;
+    try { r = await store.send(text, { mentions, ...(replyTo ? { replyTo } : {}), idempotencyKey, source: was.value, bindings: was.bindings, reply: was.reply, draftKey, since, epoch, ...(retryFiles !== undefined ? { retryFiles } : {}) }); }
+    finally { queueMicrotask(() => holdSend(sendHold, false)); }   // after a refusal has put the draft back (below)
     setBusy(false);
     // Prism #4676 (1): remember the key that was actually sent — the room page gives a key a new one when its files changed.
     retryOf.current = !r.ok && retryable(r) ? { draft, key: typeof r.sentKey === "string" ? r.sentKey : idempotencyKey } : null;

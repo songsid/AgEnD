@@ -51,6 +51,10 @@ const { useRoomStar } = roomFavorites;
 import { HubRoomPage } from "./hub-room-thread.js";
 import * as hubRoomThread from "./hub-room-thread.js";
 import { forgetHubDrafts, hubDraft, hubDraftEpoch, hubDraftVersion, keepHubDraft, restoreHubDraft, watchHubDraft } from "./hub-room-composer.js";
+// #5160 review (#4676): a new composer export is called through the namespace, so this panel still links when a tab keeps
+// an older hub-room-composer.js (it has no setHubDraftSession: nothing is carried then).
+import * as hubComposer from "./hub-room-composer.js";
+import { holdFiles, holdSend } from "/assets/page-reload.js";
 import * as hubButtonActions from "./hub-button-actions.js";
 import { TEXT_SIZES, TextSizeButton, setTextSize, textSizeStore } from "/assets/header-tools.js";
 import { notifyStore, notifySupport, refreshNotify } from "/assets/app-needs.js";
@@ -262,6 +266,7 @@ function setSession(next) {
   // M-4396: the room outboxes too (read through the namespace: a tab that kept an older hub-room-thread.js still links).
   if (was && (!next || was.login !== next.login || was.csrf !== next.csrf)) { forgetHubDrafts(); hubRoomThread.forgetHubOutbox?.(); }
   session = next;
+  hubComposer.setHubDraftSession?.(signedInAs());   // M-4381 PR2 (#5160): who a reload keeps the Hub's drafts for, and under which key
   roomFavorites.configureHubFavorites?.(hubClient(), next);
   // #3226 B: the conversation list is this person's: cleared when no one is signed in, read again when someone is.
   if (!next || !was || was.login !== next.login) retireRooms();
@@ -1307,7 +1312,9 @@ function HubRoomView({ room: given }) {
   // #3226 D: files chosen for the next question (uploaded at once; Send names the uploaded ids).
   const [files, setFilesState] = useState([]);
   const filesRef = useRef([]);
-  const setFiles = (next) => { filesRef.current = next; setFilesState(next); };
+  // M-4381 PR2 (#5160): the page's reload check sees these files (attached or uploading) — no quiet reload, and Reload asks.
+  const setFiles = (next) => { filesRef.current = next; setFilesState(next); holdFiles(filesRef, next); };
+  useEffect(() => () => holdFiles(filesRef, 0), []);
   // Uploads still queued when the room is left are not started.
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
@@ -1365,7 +1372,12 @@ function HubRoomView({ room: given }) {
     keepHubDraft(draftKey, null);
     const since = hubDraftVersion(draftKey), epoch = hubDraftEpoch();
     // Prism (#4811): `shown` keeps the sent files on the question's own row until the history read brings it back.
-    const r = await store.send(q, chosen.length ? { files: chosen.map((f) => f.id), shown: chosen.map(({ id, name, size, mime, url }) => ({ id, name, size, mime, url })) } : {});
+    // M-4381 PR2 (#5160 review): the text is in no draft until this is answered — a reload waits for it.
+    const sendHold = {};
+    holdSend(sendHold, true);
+    let r;
+    try { r = await store.send(q, chosen.length ? { files: chosen.map((f) => f.id), shown: chosen.map(({ id, name, size, mime, url }) => ({ id, name, size, mime, url })) } : {}); }
+    finally { queueMicrotask(() => holdSend(sendHold, false)); }   // after a refusal has put the draft back (below)
     setSending(false);
     if (!r.ok) { restoreHubDraft(draftKey, { text: was }, since, epoch); setMsg(r.code === "sharing-paused" ? null : errText(r)); return; }
     // Only the files this question carried; ones chosen while it was on its way stay for the next.
